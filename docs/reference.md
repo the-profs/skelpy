@@ -7,7 +7,7 @@ Forms the interpreter in this repository accepts, including changes that are not
 ```
 skelpy dev <file.sky> [--at <iso>] [--slow]
 skelpy test [file.sky]
-skelpy build <file.sky>
+skelpy build <file.sky> [--host]
 skelpy call <effect> <file.sky> [arguments] [--remote]
 skelpy forget <id-hex> <file.sky>
 skelpy copy <file.sky> <dest>

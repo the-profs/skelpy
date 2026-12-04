@@ -109,6 +109,8 @@ export type ServeOptions = {
   at?: bigint | null;
   port?: number;
   embedded?: boolean;
+  // The browser client, for a server that has no bundler. Without it an embedded server reads `runtime.js` beside itself.
+  runtime?: string;
 };
 
 export function serveProgram(source: string, opts: ServeOptions = {}) {
@@ -133,7 +135,7 @@ function embeddedRuntime(): string {
 function listen(world: World, source: string, opts: ServeOptions) {
   const sessions = new Map<object, string>();
   let n = 0;
-  const runtime = opts.embedded ? embeddedRuntime() : "";
+  const runtime = opts.embedded ? (opts.runtime ?? embeddedRuntime()) : "";
   const lanes = new Map<object, { chunks: Uint8Array[]; readyAt: number }>();
 
   const server = Bun.serve({
