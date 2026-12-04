@@ -18,6 +18,7 @@ step "commit cost, personal fields"
 bun bench/personal.ts
 step "a row update reaching 300 windows"
 bun bench/fanout.ts
+bun bench/mine.ts
 step "release build"
 # The release script replaces dist/ and release/, so what was there is put away first and put back after.
 kept=$(mktemp -d)
