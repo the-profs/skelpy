@@ -13,6 +13,7 @@ export type Program = {
   shared: Map<string, Item & { k: "shared" }>;
   records: Map<string, Item & { k: "record" }>;
   views: Map<string, Item & { k: "view" }>;
+  messages: Map<string, Item & { k: "message" }>;
   pures: Map<string, Item & { k: "pure" }>;
   effects: Map<string, Item & { k: "effect" }>;
   screens: Map<string, Item & { k: "screen" }>;
@@ -35,6 +36,7 @@ export function compile(source: string, items: Item[]): Program {
     shared: new Map(),
     records: new Map(),
     views: new Map(),
+    messages: new Map(),
     pures: new Map(),
     effects: new Map(),
     screens: new Map(),
@@ -54,6 +56,7 @@ export function compile(source: string, items: Item[]): Program {
     if (item.k === "shared") prog.shared.set(item.name, item);
     if (item.k === "record") prog.records.set(item.name, item);
     if (item.k === "view") prog.views.set(item.name, item);
+    if (item.k === "message") prog.messages.set(item.name, item);
     if (item.k === "pure") prog.pures.set(item.name, item);
     if (item.k === "effect") prog.effects.set(item.name, item);
     if (item.k === "screen") prog.screens.set(item.name, item);
@@ -98,6 +101,16 @@ export function compile(source: string, items: Item[]): Program {
       fail(miss.span, `effect ${effect.name} must locks ${miss.name}`);
     }
     checkCrossings(effect, prog);
+    checkPayload(effect, prog);
+  }
+  for (const message of prog.messages.values()) {
+    if (prog.views.has(message.name)) fail(message.span, `${message.name} is already a view`);
+    if (!message.allow) fail(message.span, `message ${message.name} must allow`);
+    const record = prog.records.get(message.of);
+    if (!record) fail(message.span, `unknown record ${message.of}`);
+    for (const name of message.fields) {
+      if (!record?.fields.some((field) => field.name === name)) fail(message.span, `${name} is not a field of ${message.of}`);
+    }
   }
   for (const pure of prog.pures.values()) {
     if (writesShared(pure.body)) fail(pure.span, "a pure cannot write shared state");
@@ -316,6 +329,7 @@ function checkFlow(flow: Item & { k: "flow" }, prog: Program) {
   if (flow.limit > FLOW_CAP) fail(flow.span, `limit ${flow.limit} is above the server ceiling ${FLOW_CAP}`);
   if (!prog.shared.has(flow.collection)) fail(flow.span, `unknown collection ${flow.collection}`);
   const view = flow.view ? prog.views.get(flow.view) : undefined;
+  if (flow.view && !view && prog.messages.has(flow.view)) fail(flow.span, `${flow.view} is a message, not a view`);
   if (flow.view && !view) fail(flow.span, `unknown view ${flow.view}`);
   const record = view ? prog.records.get(view.of) : undefined;
   if (view && !record) fail(flow.span, `unknown record ${view.of}`);
@@ -337,6 +351,8 @@ function checkValueExpr(e: SExpr, prog: Program) {
   if (e.k === "binop" && (e.op === "==" || e.op === "!=") && (isOptionExpr(e.a) || isOptionExpr(e.b))) {
     fail(e.span, "== is not defined on Option");
   }
+  if (e.k === "call" && prog.views.has(e.name)) fail(e.span, `${e.name} is a view, not a message`);
+  if (e.k === "call" && prog.messages.has(e.name) && e.args.length !== 1) fail(e.span, `message ${e.name} takes the record`);
   if (e.k === "name" && /^[A-Z]/.test(e.n) && e.n !== "Id" && !prog.tags.has(e.n)) {
     fail(e.span, `unknown tag ${e.n}`);
   }
@@ -402,6 +418,7 @@ function walkItem(item: Item, fn: (e: SExpr) => void) {
   if (item.k === "shared") fn(item.init);
   if (item.k === "pure") fn(item.body);
   if (item.k === "view" && item.allow) fn(item.allow);
+  if (item.k === "message" && item.allow) fn(item.allow);
   if (item.k === "flow" && item.where) fn(item.where);
   if (item.k === "migrate") fn(item.body);
   if (item.k === "effect") walkStmts(item.body, fn);
@@ -447,6 +464,7 @@ function hiddenFields(screen: Item & { k: "screen" }, prog: Program): Set<string
   const allowed = new Set<string>();
   for (const see of screen.sees) {
     const view = prog.views.get(see);
+    if (!view && prog.messages.has(see)) fail(screen.span, `${see} is a message, not a view`);
     if (!view) fail(screen.span, `unknown view ${see}`);
     for (const f of view.fields) allowed.add(f);
     const rec = prog.records.get(view.of);
@@ -681,6 +699,43 @@ export function effectNeeds(prog: Program, name: string): QueueNeed[] {
   const effect = prog.effects.get(name);
   if (!effect) return [];
   return [...analyzeEffect(prog, effect).needs, ...personalLocks(prog, effect)];
+}
+
+function checkPayload(effect: Item & { k: "effect" }, prog: Program) {
+  const walk = (stmts: Stmt[], bound: Map<string, "row" | "record">) => {
+    for (const stmt of stmts) {
+      if (stmt.k === "let") {
+        const kind = payloadKind(stmt.expr, prog, bound);
+        if (kind) bound.set(stmt.name, kind);
+      }
+      if (stmt.k === "if") {
+        walk(stmt.then, new Map(bound));
+        walk(stmt.else, new Map(bound));
+      }
+      if (stmt.k === "after" && stmt.key) {
+        for (const arg of stmt.args) rejectPayload(arg, bound, prog);
+        if (stmt.compensate) for (const arg of stmt.compensate.args) rejectPayload(arg, bound, prog);
+      }
+      if (stmt.k === "at" || stmt.k === "gateCall" || stmt.k === "queueFull") walk(stmt.body, bound);
+    }
+  };
+  walk(effect.body, new Map());
+}
+
+function payloadKind(expr: SExpr, prog: Program, bound: Map<string, "row" | "record">): "row" | "record" | null {
+  if (expr.k === "record") return "record";
+  if (expr.k === "index" && expr.a.k === "name" && prog.shared.get(expr.a.n)?.init.k === "list") return "row";
+  if (expr.k === "name") return bound.get(expr.n) ?? null;
+  return null;
+}
+
+function rejectPayload(expr: SExpr, bound: Map<string, "row" | "record">, prog: Program) {
+  if (expr.k === "call" && prog.messages.has(expr.name)) return;
+  if (expr.k === "call" && prog.views.has(expr.name)) fail(expr.span, `${expr.name} is a view, not a message`);
+  if (expr.k === "record") fail(expr.span, "a record needs a message");
+  if (expr.k === "index" && expr.a.k === "name" && prog.shared.get(expr.a.n)?.init.k === "list") fail(expr.span, "a row needs a message");
+  if (expr.k === "name" && bound.has(expr.n)) fail(expr.span, "a row needs a message");
+  if (expr.k === "list") for (const item of expr.xs) rejectPayload(item, bound, prog);
 }
 
 function checkCrossings(effect: Item & { k: "effect" }, prog: Program) {

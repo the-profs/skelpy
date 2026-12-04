@@ -1880,6 +1880,111 @@ describe("client runtime", () => {
 });
 
 describe("crossings", () => {
+  test("a message keeps only its fields", () => {
+    const source = `
+      record Order {
+        id: Id
+        label: Text
+        personal note of id: Text
+        hidden: Text
+      }
+      message Credit(Order) {
+        allow anyone
+        id
+        label
+        note
+      }
+      view Slip(Order) {
+        allow anyone
+        id
+        label
+        hidden
+      }
+      shared orders = []
+      effect send() {
+        allow anyone
+        let id = Id.new()
+        orders[id] <- Order { id: id, label: "kept", note: "marked", hidden: "left-out" }
+        after 0.ms take(Credit(orders[id])) key "a" else take(Credit(orders[id]))
+      }
+      effect take(label: Text) {
+        allow caller == clock
+      }
+      screen Page { text "x" }
+    `;
+    expect(() => load(`
+      record Order { id: Id hidden: Text }
+      message Credit(Order) { allow anyone id }
+      screen Page sees Credit { text "x" }
+    `)).toThrow(/message, not a view/);
+    expect(() => load(`
+      record Order { id: Id }
+      shared orders = []
+      message Credit(Order) { allow anyone id }
+      flow rows(orders) as Credit limit 1
+      screen Page { text "x" }
+    `)).toThrow(/message, not a view/);
+    expect(() => load(`
+      record Order { id: Id label: Text personal note of id: Text hidden: Text }
+      view Slip(Order) { allow anyone id hidden }
+      shared orders = []
+      effect send(id: Id) {
+        allow anyone
+        after 0.ms take(orders[id]) key id else take(orders[id])
+      }
+      effect take(id: Id) { allow caller == clock }
+      screen Page { text "x" }
+    `)).toThrow(/a row needs a message/);
+    expect(() => load(`
+      record Order { id: Id label: Text personal note of id: Text hidden: Text }
+      shared orders = []
+      effect send(id: Id) {
+        allow anyone
+        let item = orders[id]
+        after 0.ms take(item) key id else take(item)
+      }
+      effect take(id: Id) { allow caller == clock }
+      screen Page { text "x" }
+    `)).toThrow(/a row needs a message/);
+    expect(() => load(`
+      record Order { id: Id label: Text personal note of id: Text hidden: Text }
+      view Slip(Order) { allow anyone id hidden }
+      shared orders = []
+      effect send(id: Id) {
+        allow anyone
+        after 0.ms take(Slip(orders[id])) key id else take(Slip(orders[id]))
+      }
+      effect take(id: Id) { allow caller == clock }
+      screen Page { text "x" }
+    `)).toThrow(/view, not a message/);
+    const world = new World(load(source));
+    expect(world.call("send", "anna").ok).toBe(true);
+    const schedule = world.log[0]?.schedule;
+    const op = schedule?.t === "list" ? schedule.xs[0] : undefined;
+    const args = op ? field(op, "args") : undefined;
+    const sent = args?.t === "list" ? args.xs[0] : undefined;
+    expect(field(sent, "label")).toEqual(vtext("kept"));
+    expect(field(sent, "hidden")).toBeUndefined();
+    expect(field(sent, "note")?.t).toBe("personal");
+    expect(shows(sent, "left-out")).toBe(false);
+    expect(shows(sent, "marked")).toBe(true);
+    const closed = new World(load(`
+      record Order { id: Id label: Text personal note of id: Text hidden: Text }
+      message Credit(Order) { allow label == "open" id label }
+      shared orders = []
+      effect send() {
+        allow anyone
+        let id = Id.new()
+        orders[id] <- Order { id: id, label: "shut", note: "marked", hidden: "left-out" }
+        after 0.ms take(Credit(orders[id])) key "a" else take(Credit(orders[id]))
+      }
+      effect take(label: Text) { allow caller == clock }
+      screen Page { text "x" }
+    `));
+    expect(closed.call("send", "anna").failure).toBe("forbidden");
+    expect(closed.log).toHaveLength(0);
+  });
+
   test("an effect that touches two rows does not compile", () => {
     expect(() => load(`
       shared accounts = []

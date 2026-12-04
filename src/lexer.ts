@@ -9,7 +9,7 @@ export type Tok =
   | { k: "eof"; span: Span };
 
 const KEYWORDS = new Set([
-  "shared", "local", "presence", "secret", "pure", "effect", "view", "screen", "sees",
+  "shared", "local", "presence", "secret", "pure", "effect", "view", "message", "screen", "sees",
   "flow", "limit", "key", "if", "else", "for", "in", "preview", "tell", "live", "test",
   "expect", "history", "session", "close", "as", "not", "and", "or", "true", "false",
   "allow", "anyone", "reject", "record", "let", "drop", "export", "use", "component",

@@ -33,6 +33,7 @@ export type Item =
   | { k: "record"; name: string; fields: { name: string; type: SType; personal?: string }[]; span: Span }
   | { k: "migrate"; record: string; from: number; to: number; body: SExpr; span: Span }
   | { k: "view"; name: string; of: string; fields: string[]; allow: SExpr | null; span: Span }
+  | { k: "message"; name: string; of: string; fields: string[]; allow: SExpr | null; span: Span }
   | { k: "pure"; name: string; params: Param[]; ret: SType; body: SExpr; span: Span }
   | { k: "effect"; name: string; params: Param[]; locks: string[]; body: Stmt[]; span: Span }
   | { k: "screen"; name: string; params: Param[]; sees: string[]; allow: SExpr | null; locals: Stmt[]; presence: Stmt[]; ui: Ui[]; span: Span }
@@ -78,6 +79,7 @@ class Parser {
     if (t.k === "kw" && t.s === "shared") return this.shared();
     if (t.k === "kw" && t.s === "record") return this.record();
     if (t.k === "kw" && t.s === "view") return this.view();
+    if (t.k === "kw" && t.s === "message") return this.message();
     if (t.k === "kw" && t.s === "pure") return this.pure();
     if (t.k === "kw" && t.s === "effect") return this.effect();
     if (t.k === "kw" && t.s === "screen") return this.screen();
@@ -192,6 +194,30 @@ class Parser {
     }
     this.eatSym("}");
     return { k: "record", name, fields, span };
+  }
+
+  private message(): Item {
+    const span = this.eatKw("message").span;
+    const name = this.eatId();
+    this.eatSym("(");
+    const of = this.eatId();
+    this.eatSym(")");
+    this.eatSym("{");
+    let allow: SExpr | null = null;
+    if (this.isKw("allow")) {
+      this.eatKw("allow");
+      allow = this.expr();
+    }
+    const fields: string[] = [];
+    while (!this.isSym("}")) {
+      if (this.isSym(",")) {
+        this.i++;
+        continue;
+      }
+      fields.push(this.eatId());
+    }
+    this.eatSym("}");
+    return { k: "message", name, of, fields, allow, span };
   }
 
   private view(): Item {

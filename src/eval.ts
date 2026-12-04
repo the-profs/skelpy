@@ -17,6 +17,8 @@ export type EvalHooks = {
   textMax?: number;
   query?: (recv: Value, sql: string, params: Value[]) => Value;
   pure?: (name: string, args: Value[], env: Env) => Value | undefined;
+  isMessage?: (name: string) => boolean;
+  message?: (name: string, args: Value[], env: Env) => Value;
 };
 
 export type PureRef = { params: string[]; body: SExpr };
@@ -119,6 +121,10 @@ export function evalExpr(e: SExpr, env: Env, hooks?: EvalHooks): Value {
       return { ...rec(fields), type: e.name, ver };
     }
     case "call":
+      if (hooks?.isMessage?.(e.name)) {
+        const args = e.args.map((arg) => evalExpr(arg, env, hooks));
+        return hooks.message?.(e.name, args, env) ?? NONE;
+      }
       if (e.name === "append" && e.args.length === 2) {
         const list = evalExpr(e.args[0]!, env, hooks);
         if (list.t !== "list") throw new Error("append expects a list");

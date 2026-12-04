@@ -689,7 +689,31 @@ export class World {
       },
       declassify: (expr, value) => this.declassify(expr, value),
       query: (recv, sql, params) => this.query(recv, sql, params),
+      isMessage: (name) => this.prog.messages.has(name),
+      message: (name, args, env) => this.projectMessage(name, args, env),
     });
+  }
+
+  private projectMessage(name: string, args: Value[], env: Env): Value {
+    const message = this.prog.messages.get(name);
+    const raw = args[0];
+    const row = raw?.t === "some" ? raw.v : raw;
+    if (!message || args.length !== 1 || row?.t !== "rec") throw new Halt("unavailable");
+    const record = this.prog.records.get(message.of);
+    const allowEnv = new Map(env);
+    for (const [key, value] of row.f) allowEnv.set(key, reveal(value) ?? value);
+    if (message.allow && !isTruthy(this.ev(message.allow, allowEnv))) throw new Halt("forbidden");
+    const fields: Record<string, Value> = {};
+    for (const fieldName of message.fields) {
+      const found = row.f.find((pair) => pair[0] === fieldName)?.[1];
+      if (!found) continue;
+      const decl = record?.fields.find((item) => item.name === fieldName);
+      if (decl?.personal && found.t !== "personal") {
+        const subject = reveal(row.f.find((pair) => pair[0] === decl.personal)?.[1]) ?? NONE;
+        fields[fieldName] = { t: "personal", subject, v: found };
+      } else fields[fieldName] = found;
+    }
+    return { ...rec(fields), type: message.of, ...(row.ver ? { ver: row.ver } : {}) };
   }
 
   private personalField(name: string): boolean {

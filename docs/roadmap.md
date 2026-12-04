@@ -42,7 +42,7 @@ after 0.ms apply(intent) key intent else undo(intent)
 
 The key is `Text`, `Int`, or `Id`. Delivery is at least once. The same key does not append a second event. Messages from one effect run in source order, and a later one waits until the earlier one has an outcome. `else` runs when the later effect rejects, and that event carries the same key, so a duplicate does not compensate twice. `pending` on the first effect stays until the later effect commits, or the `else` effect commits. `stop` removes a message that has not run. A crash after the first commit reloads the message and delivers it again.
 
-This is the delivery. One process can still run both commits in one turn when nothing holds them apart. The tests hold delivery, then delay it, duplicate it, drop it, reorder it, and reload the log between the two commits. A message type that is not a view, a replica that may lag, and `forget` across domains are still this milestone.
+This is the delivery. One process can still run both commits in one turn when nothing holds them apart. The tests hold delivery, then delay it, duplicate it, drop it, reorder it, and reload the log between the two commits. A replica that may lag, and `forget` across domains, are still this milestone.
 
 ### Reference data
 
@@ -50,7 +50,7 @@ An effect does not read a second domain. A price list that every domain needs is
 
 ### What may be copied
 
-A value allowed onto a device, through a view, is not thereby allowed onto another node. A message between domains is its own type, with its own `allow`. The protocol carries only what that type lets out.
+A value allowed onto a device, through a view, is not thereby allowed onto another node. A `message` is its own declaration, with its own `allow`. The value that crosses keeps only the fields that declaration lists. A `personal` field keeps its mark.
 
 A `personal` value that is copied keeps its mark. It enters the personal index of the domain that receives it. Otherwise `forget` cannot see the copy. `forget` is then an operation across the domains that hold a mark for that person, and the language has a way to know when it has finished. A `secret` still does not appear in a message, any more than it appears in a patch.
 

@@ -26,7 +26,7 @@ skelpy publish
 
 ## Keywords
 
-`shared` `local` `presence` `secret` `pure` `effect` `view` `screen` `sees` `flow` `limit` `key` `if` `else` `for` `in` `preview` `tell` `live` `test` `expect` `history` `session` `close` `as` `not` `and` `or` `true` `false` `allow` `anyone` `reject` `record` `let` `drop` `export` `use` `component` `pending` `failure` `enum` `migrate` `personal` `none` `some` `is` `where` `sort` `after` `stop` `every` `gate` `locks` `at` `queue` `forget` `declassify`
+`shared` `local` `presence` `secret` `pure` `effect` `view` `message` `screen` `sees` `flow` `limit` `key` `if` `else` `for` `in` `preview` `tell` `live` `test` `expect` `history` `session` `close` `as` `not` `and` `or` `true` `false` `allow` `anyone` `reject` `record` `let` `drop` `export` `use` `component` `pending` `failure` `enum` `migrate` `personal` `none` `some` `is` `where` `sort` `after` `stop` `every` `gate` `locks` `at` `queue` `forget` `declassify`
 
 After `tell`, the gestures are `focus`, `scroll`, `go`, `back`, and `download`. `go` takes a screen: `tell go Detail(id)`.
 
@@ -111,6 +111,18 @@ A package is source for both sides. `skelpy add` copies it and records the hash.
 ## Crossing
 
 An effect that reads or writes two rows does not compile. One row is one transaction. Two rows are a crossing.
+
+A `message` is not a `view`. A screen cannot `sees` it, and a `flow` cannot use it as its row shape. `allow` reads the whole record. The value that crosses keeps only the listed fields. A `personal` field keeps its mark. A row, a record literal, or a `view` in that position does not compile.
+
+```sky
+message Credit(Order) {
+  allow anyone
+  id
+  total
+}
+
+after 0.ms apply(Credit(orders[id])) key id else undo(id)
+```
 
 `after` with a `key` is a message to a later effect. The key is `Text`, `Int`, or `Id`. The same key does not append a second event. `else` names the effect that runs if the later effect rejects. Messages from one effect run in source order. `pending` on the first effect stays until the later effect commits, or the `else` effect commits. `stop` removes a message that has not run.
 
