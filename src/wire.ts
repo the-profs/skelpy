@@ -1,6 +1,6 @@
 import type { SExpr } from "./expr.ts";
 import type { Ui } from "./ui.ts";
-import { rec, vint, vtext, NONE, type Value } from "./value.ts";
+import { field, rec, vint, vtext, NONE, type Value } from "./value.ts";
 
 export function uiValue(ui: Ui[]): Value {
   return { t: "list", xs: ui.map(oneUi) };
@@ -143,4 +143,93 @@ export function exprValue(e: SExpr): Value {
     default:
       return rec({ k: vtext(e.k) });
   }
+}
+
+export function valueToExpr(v: Value): SExpr {
+  const span = { line: 1, col: 1 };
+  if (v.t !== "rec") return { k: "int", n: 0n, span };
+  const k = field(v, "k");
+  const kind = k?.t === "text" ? k.s : "";
+  const get = (name: string) => field(v, name);
+  if (kind === "int") return { k: "int", n: (get("n")?.t === "int" ? get("n")!.n : 0n), span };
+  if (kind === "text") return { k: "text", s: get("s")?.t === "text" ? get("s")!.s : "", span };
+  if (kind === "bool") return { k: "bool", v: get("v")?.t === "bool" ? get("v")!.v : false, span };
+  if (kind === "money") {
+    return {
+      k: "money",
+      cents: get("cents")?.t === "int" ? get("cents")!.n : 0n,
+      cur: get("cur")?.t === "text" ? get("cur")!.s : "EUR",
+      span,
+    };
+  }
+  if (kind === "name") return { k: "name", n: get("n")?.t === "text" ? get("n")!.s : "", span };
+  if (kind === "pending") return { k: "pending", name: get("name")?.t === "text" ? get("name")!.s : "", span };
+  if (kind === "forgotten") return { k: "forgotten", subject: valueToExpr(get("subject") ?? { t: "none" }), span };
+  if (kind === "unop") {
+    return { k: "unop", op: get("op")?.t === "text" && get("op")!.s === "neg" ? "neg" : "not", a: valueToExpr(get("a") ?? NONE), span };
+  }
+  if (kind === "binop") {
+    return {
+      k: "binop",
+      op: get("op")?.t === "text" ? get("op")!.s : "+",
+      a: valueToExpr(get("a") ?? NONE),
+      b: valueToExpr(get("b") ?? NONE),
+      span,
+    };
+  }
+  if (kind === "preview") {
+    const args = get("args");
+    return {
+      k: "preview",
+      name: get("name")?.t === "text" ? get("name")!.s : "",
+      args: args?.t === "list" ? args.xs.map(valueToExpr) : [],
+      span,
+    };
+  }
+  if (kind === "field") {
+    return { k: "field", a: valueToExpr(get("a") ?? NONE), name: get("name")?.t === "text" ? get("name")!.s : "", span };
+  }
+  if (kind === "index") {
+    return { k: "index", a: valueToExpr(get("a") ?? NONE), i: valueToExpr(get("i") ?? NONE), span };
+  }
+  if (kind === "currency") {
+    return { k: "currency", a: valueToExpr(get("a") ?? NONE), cur: get("cur")?.t === "text" ? get("cur")!.s : "EUR", span };
+  }
+  if (kind === "none") return { k: "none", span };
+  if (kind === "some") return { k: "some", value: valueToExpr(get("value") ?? NONE), span };
+  if (kind === "is") {
+    const pat = get("pat")?.t === "text" ? get("pat")!.s : "none";
+    const name = get("name")?.t === "text" ? get("name")!.s : "";
+    const pattern = pat === "some" ? { k: "some" as const, name } : pat === "tag" ? { k: "tag" as const, name } : { k: "none" as const };
+    return { k: "is", a: valueToExpr(get("a") ?? NONE), pattern, span };
+  }
+  if (kind === "fold") {
+    return {
+      k: "fold",
+      list: valueToExpr(get("list") ?? NONE),
+      init: valueToExpr(get("init") ?? NONE),
+      acc: get("acc")?.t === "text" ? get("acc")!.s : "acc",
+      item: get("item")?.t === "text" ? get("item")!.s : "item",
+      body: valueToExpr(get("body") ?? NONE),
+      span,
+    };
+  }
+  if (kind === "map") {
+    return {
+      k: "map",
+      list: valueToExpr(get("list") ?? NONE),
+      item: get("item")?.t === "text" ? get("item")!.s : "item",
+      body: valueToExpr(get("body") ?? NONE),
+      span,
+    };
+  }
+  if (kind === "call") {
+    const args = get("args");
+    return { k: "call", name: get("name")?.t === "text" ? get("name")!.s : "", args: args?.t === "list" ? args.xs.map(valueToExpr) : [], span };
+  }
+  if (kind === "list") {
+    const xs = get("xs");
+    return { k: "list", xs: xs?.t === "list" ? xs.xs.map(valueToExpr) : [], span };
+  }
+  return { k: "name", n: "", span };
 }

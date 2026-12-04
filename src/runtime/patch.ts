@@ -1,0 +1,90 @@
+import { sharingEncode } from "../codec.ts";
+import { vint, vtext, rec, type Value } from "../value.ts";
+import type { FlowCache } from "./flow.ts";
+
+export type FrameShell = {
+  fields: Value;
+  flows: Value;
+  effects: Value;
+  slow: Value;
+  bytes: Value;
+  presence: Value;
+  seq: Value;
+};
+
+export type PatchCache = {
+  frameSeq: bigint;
+  frameShell: FrameShell | null;
+  shared: Map<string, { changed: Value; windows: [string, Value][] }>;
+  envelopes: Map<string, Value>;
+  extra: Record<string, Value>;
+};
+
+export function createPatchCache(): PatchCache {
+  return {
+    frameSeq: -1n,
+    frameShell: null,
+    shared: new Map(),
+    envelopes: new Map(),
+    extra: {},
+  };
+}
+
+export function fanout(flow: FlowCache, patch: PatchCache, body: () => void) {
+  const outer = flow.on;
+  flow.on = true;
+  if (!outer) {
+    flow.windows.clear();
+    patch.shared.clear();
+    patch.envelopes.clear();
+  }
+  sharingEncode(() => {
+    try {
+      body();
+    } finally {
+      flow.on = outer;
+    }
+  });
+}
+
+export function scrollKey(scroll: Map<string, number>): string {
+  return [...scroll.entries()]
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([name, at]) => `${name}=${at}`)
+    .join(",");
+}
+
+export function cachedShell(
+  cache: PatchCache,
+  fresh: boolean,
+  seq: bigint,
+  fields: string[],
+  flows: string[],
+  effect: string,
+  slow: boolean,
+  bytes: number,
+  present: number,
+): FrameShell {
+  if (fresh && cache.frameShell && cache.frameSeq === seq) return cache.frameShell;
+  cache.frameSeq = seq;
+  cache.frameShell = {
+    fields: { t: "list", xs: fields.map((name) => vtext(name)) },
+    flows: { t: "list", xs: flows.map((name) => vtext(name)) },
+    effects: { t: "list", xs: effect ? [vtext(effect)] : [] },
+    slow: { t: "bool", v: slow },
+    bytes: vint(bytes),
+    presence: vint(present),
+    seq: vint(seq),
+  };
+  return cache.frameShell;
+}
+
+export function cachedEnvelope(cache: PatchCache, fresh: boolean, key: string, body: Record<string, Value>): Value {
+  if (fresh) {
+    const hit = cache.envelopes.get(key);
+    if (hit) return hit;
+  }
+  const value = rec(body);
+  if (fresh) cache.envelopes.set(key, value);
+  return value;
+}

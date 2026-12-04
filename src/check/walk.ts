@@ -58,88 +58,91 @@ export function walkItem(item: Item, fn: (e: SExpr) => void) {
   }
 }
 
-export function walkStmts(stmts: Stmt[], fn: (e: SExpr) => void) {
-  for (const stmt of stmts) {
-    if (stmt.k === "allow" || stmt.k === "let" || stmt.k === "expect" || stmt.k === "assign") fn(stmt.expr);
-    if (stmt.k === "write") {
-      fn(stmt.expr);
-      for (const step of stmt.path.steps) if (step.k === "index") fn(step.i);
-    }
-    if (stmt.k === "call") for (const arg of stmt.args) fn(arg);
-    if (stmt.k === "after") {
-      for (const arg of stmt.args) fn(arg);
-      if (stmt.key) fn(stmt.key);
-      if (stmt.compensate) for (const arg of stmt.compensate.args) fn(arg);
-    }
-    if (stmt.k === "if") {
-      fn(stmt.cond);
-      walkStmts(stmt.then, fn);
-      walkStmts(stmt.else, fn);
-    }
-    if (stmt.k === "queueFull") walkStmts(stmt.body, fn);
-  }
+export function walkExpr(e: SExpr, fn: (e: SExpr) => void) {
+  fn(e);
+  for (const child of childExprs(e)) walkExpr(child, fn);
 }
 
 export function idents(e: SExpr, out = new Set<string>()): Set<string> {
-  switch (e.k) {
-    case "name":
-      out.add(e.n);
-      break;
-    case "unop":
-      idents(e.a, out);
-      break;
-    case "binop":
-      idents(e.a, out);
-      idents(e.b, out);
-      break;
-    case "call":
-    case "preview":
-      for (const a of e.args) idents(a, out);
-      break;
-    case "field":
-      idents(e.a, out);
-      break;
-    case "index":
-      idents(e.a, out);
-      idents(e.i, out);
-      break;
-    case "method":
-      idents(e.recv, out);
-      for (const a of e.args) idents(a, out);
-      break;
-    case "fold":
-      idents(e.list, out);
-      idents(e.init, out);
-      idents(e.body, out);
-      break;
-    case "map":
-      idents(e.list, out);
-      idents(e.body, out);
-      break;
-    case "is":
-      idents(e.a, out);
-      break;
-    case "some":
-      idents(e.value, out);
-      break;
-    case "if":
-      idents(e.cond, out);
-      idents(e.then, out);
-      idents(e.else, out);
-      break;
-    case "list":
-      for (const item of e.xs) idents(item, out);
-      break;
-    case "record":
-      for (const field of e.fields) idents(field.value, out);
-      break;
-    case "currency":
-      idents(e.a, out);
-      break;
-    default:
-      break;
-  }
+  walkExpr(e, (node) => {
+    if (node.k === "name") out.add(node.n);
+  });
   return out;
+}
+
+export function freeNames(expr: SExpr, bound = new Set<string>()): string[] {
+  if (expr.k === "name") return bound.has(expr.n) ? [] : [expr.n];
+  if (expr.k === "fold") {
+    const inner = new Set(bound);
+    inner.add(expr.acc);
+    inner.add(expr.item);
+    return [...freeNames(expr.list, bound), ...freeNames(expr.init, bound), ...freeNames(expr.body, inner)];
+  }
+  if (expr.k === "map") {
+    const inner = new Set(bound);
+    inner.add(expr.item);
+    return [...freeNames(expr.list, bound), ...freeNames(expr.body, inner)];
+  }
+  return childExprs(expr).flatMap((child) => freeNames(child, bound));
+}
+
+export function mentionsField(expr: SExpr, pred: (name: string) => boolean): boolean {
+  if (expr.k === "field" && pred(expr.name)) return true;
+  return childExprs(expr).some((child) => mentionsField(child, pred));
+}
+
+function pathIndexes(path: { steps: Array<{ k: string; i?: SExpr }> }): SExpr[] {
+  const out: SExpr[] = [];
+  for (const step of path.steps) if (step.k === "index" && step.i) out.push(step.i);
+  return out;
+}
+
+export function walkStmtExprs(stmt: Stmt, fn: (e: SExpr) => void) {
+  switch (stmt.k) {
+    case "allow":
+    case "let":
+    case "expect":
+    case "assign":
+    case "local":
+    case "presence":
+    case "result":
+      walkExpr(stmt.expr, fn);
+      return;
+    case "forget":
+      walkExpr(stmt.subject, fn);
+      return;
+    case "write":
+      walkExpr(stmt.expr, fn);
+      for (const index of pathIndexes(stmt.path)) walkExpr(index, fn);
+      return;
+    case "drop":
+      for (const index of pathIndexes(stmt.path)) walkExpr(index, fn);
+      return;
+    case "call":
+    case "stop":
+    case "tell":
+      for (const arg of stmt.args) walkExpr(arg, fn);
+      return;
+    case "after":
+      for (const arg of stmt.args) walkExpr(arg, fn);
+      if (stmt.key) walkExpr(stmt.key, fn);
+      if (stmt.compensate) for (const arg of stmt.compensate.args) walkExpr(arg, fn);
+      return;
+    default:
+      return;
+  }
+}
+
+export function walkStmts(stmts: Stmt[], fn: (e: SExpr) => void) {
+  for (const stmt of stmts) {
+    walkStmtExprs(stmt, fn);
+    if (stmt.k === "if") {
+      walkExpr(stmt.cond, fn);
+      walkStmts(stmt.then, fn);
+      walkStmts(stmt.else, fn);
+    }
+    if (stmt.k === "at" || stmt.k === "gateCall" || stmt.k === "queueFull") walkStmts(stmt.body, fn);
+  }
 }
 
 export function walkUi(ui: Ui[], fn: (e: SExpr) => void) {
@@ -171,33 +174,3 @@ export function walkAction(a: { k: string; args?: SExpr[]; expr?: SExpr }, fn: (
   if ("expr" in a && a.expr) walkExpr(a.expr, fn);
 }
 
-export function walkExpr(e: SExpr, fn: (e: SExpr) => void) {
-  fn(e);
-  if (e.k === "unop") walkExpr(e.a, fn);
-  if (e.k === "binop") {
-    walkExpr(e.a, fn);
-    walkExpr(e.b, fn);
-  }
-  if (e.k === "call" || e.k === "preview") for (const a of e.args) walkExpr(a, fn);
-  if (e.k === "field") walkExpr(e.a, fn);
-  if (e.k === "index") {
-    walkExpr(e.a, fn);
-    walkExpr(e.i, fn);
-  }
-  if (e.k === "method") {
-    walkExpr(e.recv, fn);
-    for (const a of e.args) walkExpr(a, fn);
-  }
-  if (e.k === "fold") {
-    walkExpr(e.list, fn);
-    walkExpr(e.init, fn);
-    walkExpr(e.body, fn);
-  }
-  if (e.k === "map") {
-    walkExpr(e.list, fn);
-    walkExpr(e.body, fn);
-  }
-  if (e.k === "is") walkExpr(e.a, fn);
-  if (e.k === "some") walkExpr(e.value, fn);
-  if (e.k === "list") for (const x of e.xs) walkExpr(x, fn);
-}

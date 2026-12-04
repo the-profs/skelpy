@@ -1,17 +1,19 @@
 import { assertSchema, compile, effectNeeds, FLOW_CAP, personalField, reachablePures, schemaHeader, type Program, type QueueNeed, type SchemaHeader } from "./check.ts";
-import { rowDelta } from "./delta.ts";
 import { runQuery, type Database } from "./query.ts";
 import { createHmac } from "crypto";
-import { encode, sharingEncode } from "./codec.ts";
+import { encode } from "./codec.ts";
 import { evalExpr, type Env } from "./eval.ts";
 import { fail } from "./errors.ts";
 import type { SExpr } from "./expr.ts";
 import { parse, type Item, type Stmt } from "./parser.ts";
-import type { Ui } from "./ui.ts";
 import { CROSS, carriedKey, applySchedule, eventFrom, eventValue, foldCrossings, frame, hasMagic, intOf, legacyFrames, LOG_MAGIC, readHeader, replayPending, sameArgs, scanFrames, snapshotFrom, snapshotValue, textOf, touches, u32bytes, crossingText, type Crossing, type Event, type LogSnapshot, type PendingJob } from "./log.ts";
 import { exprValue, uiValue } from "./wire.ts";
 import { indexMarks, redactValue, sealValue } from "./personal.ts";
-import { equal, field, idKey, isTruthy, mapContainers, rec, reveal, setField, show, vid, vint, vtext, NONE, type Value } from "./value.ts";
+import { equal, field, idKey, isTruthy, mapContainers, rec, reveal, setField, vid, vint, vtext, NONE, type Value } from "./value.ts";
+import { crossingOrders, deliverReady, headCrossing } from "./runtime/crossing.ts";
+import { cachedWindow, createFlowCache, flowNames, flowPatch as patchFlow, rowFields as fieldsOf, screenCalls } from "./runtime/flow.ts";
+import { cachedEnvelope, cachedShell, createPatchCache, fanout as runFanout, scrollKey } from "./runtime/patch.ts";
+import { layerLocal, openSession, presenceList, resetSurface as fillSurface, screenAllowed as allowScreen, shownPresence as showPresence, type SessionState } from "./runtime/presence.ts";
 
 export type { Crossing, Event } from "./log.ts";
 export { exprValue };
@@ -42,19 +44,6 @@ type Flight = { gen: bigint; finish: () => Outcome; abort: () => void };
 type Slot = { exclusive: number; intents: number; since: bigint; pin: number; wall: number };
 
 export type Patch = { seq: bigint; changed: Record<string, Value>; bytes: number };
-
-
-type SessionState = {
-  id: Value;
-  locals: Map<string, Value>;
-  presence: Map<string, Value>;
-  cursor: bigint;
-  screen: string;
-  args: Value[];
-  stack: { screen: string; args: Value[] }[];
-  scroll: Map<string, number>;
-  mode: "connected" | "late" | "suspended" | "caught_up";
-};
 
 export class World {
   shared = new Map<string, Value>();
@@ -119,10 +108,9 @@ export class World {
   patchMax = 65_536;
   flowCap = FLOW_CAP;
   logs: string[] = [];
-  private extra: Record<string, Value> = {};
-  private appliedScroll = new Map<string, number>();
+  private readonly flow = createFlowCache();
+  private readonly patches = createPatchCache();
   private liveGen = new Map<string, bigint>();
-  private windows = new Map<string, Value>();
   private secretMaterial = new Map<string, string>();
   private down = new Set<string>();
   private readsOn = false;
@@ -147,31 +135,9 @@ export class World {
   afterCommit: (() => Promise<void>) | null = null;
   flush: (() => void) | null = null;
   private durable = 0;
-  private windowCacheOn = false;
-  private windowCacheSeq = -1n;
-  private windowCache = new Map<string, { value: Value; start: number }>();
-  private whereFree = new Map<string, string[]>();
-  private screenCalls = new Map<string, Map<string, SExpr[]>>();
-  private frameSeq = -1n;
-  private frameShell: { fields: Value; flows: Value; effects: Value; slow: Value; bytes: Value; presence: Value; seq: Value } | null = null;
-  private sharedPatches = new Map<string, { changed: Value; windows: [string, Value][] }>();
-  private sharedEnvelopes = new Map<string, Value>();
 
   fanout(body: () => void) {
-    const outer = this.windowCacheOn;
-    this.windowCacheOn = true;
-    if (!outer) {
-      this.windowCache.clear();
-      this.sharedPatches.clear();
-      this.sharedEnvelopes.clear();
-    }
-    sharingEncode(() => {
-      try {
-        body();
-      } finally {
-        this.windowCacheOn = outer;
-      }
-    });
+    runFanout(this.flow, this.patches, body);
   }
   private nextId = 1;
 
@@ -195,33 +161,7 @@ export class World {
   }
 
   session(name: string, id?: Value): Value {
-    let state = this.sessions.get(name);
-    if (!state) {
-      const home = this.homeScreen();
-      const locals = new Map<string, Value>();
-      const presence = new Map<string, Value>();
-      const base = this.visibleShared();
-      for (const local of home.locals) {
-        if (local.k === "local") locals.set(local.name, evalExpr(local.expr, base));
-      }
-      for (const p of home.presence) {
-        if (p.k === "presence") presence.set(p.name, evalExpr(p.expr, base));
-      }
-      state = {
-        id: id ?? vid(this.nextId++),
-        locals,
-        presence,
-        cursor: 0n,
-        screen: home.name,
-        args: [],
-        stack: [],
-        scroll: new Map(),
-        mode: "connected",
-      };
-      this.sessions.set(name, state);
-    } else if (id) state.id = id;
-    if (state.mode !== "suspended") this.present.add(name);
-    return state.id;
+    return openSession(this.sessions, this.present, name, id, this.homeScreen(), this.visibleShared(), () => vid(this.nextId++));
   }
 
   account(token: string): Value {
@@ -308,7 +248,7 @@ export class World {
     if (flag && isTruthy(state.locals.get(flag) ?? { t: "bool", v: false })) {
       const closed = { t: "bool" as const, v: false };
       state.locals.set(flag, closed);
-      this.extra[flag] = closed;
+      this.patches.extra[flag] = closed;
       return true;
     }
     const prev = state.stack.at(-1);
@@ -392,7 +332,7 @@ export class World {
     const state = this.sessions.get(session)!;
     state.scroll.set(flow, Math.max(0, Math.floor(offset)));
     this.publishFlows(session);
-    const applied = this.appliedScroll.get(flow);
+    const applied = this.flow.applied.get(flow);
     if (applied !== undefined) state.scroll.set(flow, applied);
   }
 
@@ -682,8 +622,8 @@ export class World {
 
   reload(prog: Program) {
     Object.assign(this, { prog });
-    this.screenCalls.clear();
-    this.whereFree.clear();
+    this.flow.calls.clear();
+    this.flow.names.clear();
   }
 
   private ev(e: SExpr, env: Env): Value {
@@ -836,7 +776,7 @@ export class World {
     this.session(session);
     const screen = this.screenFor(session);
     const state = this.sessions.get(session)!;
-    if (!full && this.windowCacheOn && this.canSharePatch(screen)) {
+    if (!full && this.flow.on && this.canSharePatch(screen)) {
       const shared = this.sharedPatch(session, screen, state);
       state.cursor = this.seq;
       return this.patchEnvelope(session, screen, state, shared.changed);
@@ -865,7 +805,7 @@ export class World {
       body.ui = uiValue(screen.ui);
       body.pures = this.purePayload(screen);
       for (const flow of this.prog.flows.values()) {
-        if (env.has(flow.name)) this.windows.set(`${session}\0${flow.name}`, env.get(flow.name)!);
+        if (env.has(flow.name)) this.flow.seen.set(`${session}\0${flow.name}`, env.get(flow.name)!);
       }
     } else {
       body.changed = rec(this.clientChanges(session, env));
@@ -875,7 +815,7 @@ export class World {
   }
 
   private canSharePatch(screen: Item & { k: "screen" }): boolean {
-    if (Object.keys(this.extra).length > 0) return false;
+    if (Object.keys(this.patches.extra).length > 0) return false;
     if (this.patchNeedsPresence(screen)) return false;
     const calls = this.callsFor(screen);
     for (const flow of this.prog.flows.values()) {
@@ -895,10 +835,10 @@ export class World {
     screen: Item & { k: "screen" },
     state: { scroll: Map<string, number> },
   ): { changed: Value; windows: [string, Value][] } {
-    const key = `${screen.name}\0${this.scrollKey(state.scroll)}`;
-    const hit = this.sharedPatches.get(key);
+    const key = `${screen.name}\0${scrollKey(state.scroll)}`;
+    const hit = this.patches.shared.get(key);
     if (hit) {
-      for (const [name, value] of hit.windows) this.windows.set(`${session}\0${name}`, value);
+      for (const [name, value] of hit.windows) this.flow.seen.set(`${session}\0${name}`, value);
       return hit;
     }
     const env = this.visibleEnv(session, screen, false);
@@ -910,15 +850,8 @@ export class World {
       if (value) windows.push([flow.name, value]);
     }
     const built = { changed, windows };
-    this.sharedPatches.set(key, built);
+    this.patches.shared.set(key, built);
     return built;
-  }
-
-  private scrollKey(scroll: Map<string, number>): string {
-    return [...scroll.entries()]
-      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-      .map(([name, at]) => `${name}=${at}`)
-      .join(",");
   }
 
   private openList(session: string): Value {
@@ -931,9 +864,9 @@ export class World {
     state: { mode: string; scroll: Map<string, number> },
     changed: Value,
   ): Value {
-    const key = `${screen.name}\0${state.mode}\0${this.scrollKey(state.scroll)}\0${this.openEffects(session).join(",")}\0${this.callerForgotten(session) ? 1 : 0}`;
-    if (this.windowCacheOn) {
-      const hit = this.sharedEnvelopes.get(key);
+    const key = `${screen.name}\0${state.mode}\0${scrollKey(state.scroll)}\0${this.openEffects(session).join(",")}\0${this.callerForgotten(session) ? 1 : 0}`;
+    if (this.flow.on) {
+      const hit = this.patches.envelopes.get(key);
       if (hit) return hit;
     }
     const shell = this.patchShell();
@@ -953,9 +886,7 @@ export class World {
       forgotten: { t: "bool", v: this.callerForgotten(session) },
       changed,
     };
-    const value = rec(body);
-    if (this.windowCacheOn) this.sharedEnvelopes.set(key, value);
-    return value;
+    return cachedEnvelope(this.patches, this.flow.on, key, body);
   }
 
   screenPayload(name: string): Value {
@@ -1278,18 +1209,17 @@ export class World {
   }
 
   private patchShell() {
-    if (this.windowCacheOn && this.frameShell && this.frameSeq === this.seq) return this.frameShell;
-    this.frameSeq = this.seq;
-    this.frameShell = {
-      fields: { t: "list", xs: this.lastFields.map((name) => vtext(name)) },
-      flows: { t: "list", xs: this.lastFlows.map((name) => vtext(name)) },
-      effects: { t: "list", xs: this.lastEffect ? [vtext(this.lastEffect)] : [] },
-      slow: { t: "bool", v: this.slow },
-      bytes: vint(this.lastPatchBytes),
-      presence: vint(this.present.size),
-      seq: vint(this.seq),
-    };
-    return this.frameShell;
+    return cachedShell(
+      this.patches,
+      this.flow.on,
+      this.seq,
+      this.lastFields,
+      this.lastFlows,
+      this.lastEffect,
+      this.slow,
+      this.lastPatchBytes,
+      this.present.size,
+    );
   }
 
   private patchNeedsPresence(screen: Item & { k: "screen" }): boolean {
@@ -1308,11 +1238,7 @@ export class World {
   }
 
   private callsFor(screen: Item & { k: "screen" }): Map<string, SExpr[]> {
-    const found = this.screenCalls.get(screen.name);
-    if (found) return found;
-    const calls = flowCalls(screen.ui);
-    this.screenCalls.set(screen.name, calls);
-    return calls;
+    return screenCalls(this.flow, screen);
   }
 
   private visibleEnv(session: string, screen: Item & { k: "screen" }, withPresence = true): Env {
@@ -1357,39 +1283,11 @@ export class World {
   }
 
   private presenceRecord(session: string, screen: Item & { k: "screen" }): Value {
-    const fields: Record<string, Value> = { count: vint(this.present.size) };
-    const viewer = this.sessions.get(session);
-    const allowed = !viewer || this.screenAllowed(session, screen, viewer.args);
-    for (const item of screen.presence) {
-      if (item.k !== "presence") continue;
-      const xs: Value[] = [];
-      if (allowed) {
-        for (const [other, state] of this.sessions) {
-          if (other === session || !this.present.has(other) || state.screen !== screen.name) continue;
-          if (!this.screenAllowed(other, screen, state.args)) continue;
-          const value = state.presence.get(item.name);
-          if (value) xs.push(value);
-        }
-      }
-      fields[item.name] = { t: "list", xs };
-    }
-    return rec(fields);
+    return presenceList(this.sessions, this.present, session, screen, (name, item, args) => this.screenAllowed(name, item, args));
   }
 
   private shownPresence(session: string, screen: Item & { k: "screen" }, name: string, own: Value | undefined, fallback: Value): Value {
-    const mine = own ?? fallback;
-    const viewer = this.sessions.get(session);
-    if (viewer && !this.screenAllowed(session, screen, viewer.args)) return mine;
-    const others = [...this.sessions.entries()].filter(([other, state]) => {
-      if (other === session || !this.present.has(other) || state.screen !== screen.name) return false;
-      return this.screenAllowed(other, screen, state.args);
-    });
-    if (mine.t !== "bool") return mine;
-    const on = mine.v || others.some(([, state]) => {
-      const value = state.presence.get(name);
-      return value?.t === "bool" && value.v;
-    });
-    return { t: "bool", v: on };
+    return showPresence(this.sessions, this.present, session, screen, name, own, fallback, (who, item, args) => this.screenAllowed(who, item, args));
   }
 
   private collectionName(name: string): boolean {
@@ -1397,8 +1295,8 @@ export class World {
   }
 
   private clientChanges(session: string, env: Env): Record<string, Value> {
-    const changed: Record<string, Value> = { ...this.extra };
-    this.extra = {};
+    const changed: Record<string, Value> = { ...this.patches.extra };
+    this.patches.extra = {};
     for (const [name, value] of Object.entries(this.lastChanged)) {
       if (this.collectionName(name)) continue;
       changed[name] = name === "presence" && env.has("presence")
@@ -1430,89 +1328,19 @@ export class World {
   }
 
   private window(flow: Item & { k: "flow" }, env: Env, offset = 0): Value {
-    const cacheKey = this.windowCacheOn ? this.windowKey(flow, env, offset) : null;
-    if (cacheKey) {
-      if (this.windowCacheSeq !== this.seq) {
-        this.windowCache.clear();
-        this.windowCacheSeq = this.seq;
-      }
-      const hit = this.windowCache.get(cacheKey);
-      if (hit) {
-        this.appliedScroll.set(flow.name, hit.start);
-        return hit.value;
-      }
-    }
-    const value = this.computeWindow(flow, env, offset);
-    if (cacheKey) this.windowCache.set(cacheKey, { value, start: this.appliedScroll.get(flow.name) ?? offset });
-    return value;
-  }
-
-  private windowKey(flow: Item & { k: "flow" }, env: Env, offset: number): string | null {
-    const fields = this.rowFields(flow);
-    const parts = [flow.name, String(offset)];
-    for (const param of flow.params) {
-      const printed = finger(env.get(param.name));
-      if (printed === null) return null;
-      parts.push(param.name, printed);
-    }
-    for (const name of this.whereNames(flow)) {
-      if (flow.params.some((param) => param.name === name)) continue;
-      if (name !== "caller" && fields?.has(name)) continue;
-      if (!fields && name !== "caller") return null;
-      const printed = finger(env.get(name));
-      if (printed === null) return null;
-      parts.push(name, printed);
-    }
-    return parts.join("\0");
+    return cachedWindow(this.prog, this.flow, this.seq, flow, env, offset, this.flowCap);
   }
 
   private whereNames(flow: Item & { k: "flow" }): string[] {
-    const found = this.whereFree.get(flow.name);
-    if (found) return found;
-    const names = flow.where ? [...new Set(freeNames(flow.where))] : [];
-    this.whereFree.set(flow.name, names);
-    return names;
+    return flowNames(this.flow, flow);
   }
 
   private rowFields(flow: Item & { k: "flow" }): Set<string> | null {
-    if (!flow.view) return null;
-    const view = this.prog.views.get(flow.view);
-    const record = view ? this.prog.records.get(view.of) : undefined;
-    if (!record) return null;
-    return new Set(record.fields.map((item) => item.name));
-  }
-
-  private computeWindow(flow: Item & { k: "flow" }, env: Env, offset: number): Value {
-    const coll = env.get(flow.collection);
-    const rows = coll?.t === "list" ? coll.xs : [];
-    let xs = rows.filter((row) => {
-      if (!flow.where) return true;
-      const scope = new Map(env);
-      if (row.t === "rec") {
-        for (const [key, value] of row.f) {
-          if (key === "caller" || flow.params.some((p) => p.name === key)) continue;
-          scope.set(key, reveal(value) ?? NONE);
-        }
-      }
-      return isTruthy(evalExpr(flow.where, scope));
-    });
-    if (flow.sort) {
-      const key = flow.sort;
-      xs.sort((a, b) => compareValues(field(a, key), field(b, key)));
-    }
-    const take = Math.min(flow.limit, this.flowCap);
-    const start = Math.min(Math.max(0, offset), Math.max(0, xs.length - take));
-    this.appliedScroll.set(flow.name, start);
-    xs = xs.slice(start, start + take).map((row) => project(this.prog, flow.view, row));
-    return { t: "list", xs };
+    return fieldsOf(this.prog, flow);
   }
 
   private flowPatch(session: string, name: string, next: Value): Value {
-    const key = `${session}\0${name}`;
-    const prev = this.windows.get(key);
-    this.windows.set(key, next);
-    if (!prev) return next;
-    return rowDelta(prev, next);
+    return patchFlow(this.flow, session, name, next);
   }
 
   private publishFlows(session: string) {
@@ -1556,25 +1384,11 @@ export class World {
   }
 
   private screenAllowed(session: string, screen: Item & { k: "screen" }, args: Value[]): boolean {
-    if (!screen.allow) return true;
-    const env = this.visibleShared();
-    const state = this.sessions.get(session);
-    env.set("caller", state?.id ?? NONE);
-    this.bindRuntime(env);
-    screen.params.forEach((param, index) => env.set(param.name, args[index] ?? NONE));
-    return isTruthy(this.ev(screen.allow, env));
+    return allowScreen(this.sessions, session, screen, args, this.visibleShared(), (env) => this.bindRuntime(env), (expr, env) => this.ev(expr, env));
   }
 
   private resetSurface(state: SessionState, screen: Item & { k: "screen" }) {
-    const base = this.visibleShared();
-    state.locals.clear();
-    state.presence.clear();
-    for (const local of screen.locals) {
-      if (local.k === "local") state.locals.set(local.name, evalExpr(local.expr, base));
-    }
-    for (const item of screen.presence) {
-      if (item.k === "presence") state.presence.set(item.name, evalExpr(item.expr, base));
-    }
+    fillSurface(state, screen, this.visibleShared());
   }
 
   private scrollWord(session: string, word: string) {
@@ -1780,21 +1594,14 @@ export class World {
   }
 
   deliverCrossings(): number {
-    if (this.delivering) return 0;
-    this.delivering = true;
-    let count = 0;
-    try {
-      for (;;) {
-        const job = this.headCrossing();
-        if (!job) break;
-        const result = this.receive(job);
-        if (result !== "done") break;
-        count++;
-      }
-    } finally {
-      this.delivering = false;
-    }
-    return count;
+    return deliverReady(
+      this.delivering,
+      (busy) => {
+        this.delivering = busy;
+      },
+      () => headCrossing(this.outbox, this.time),
+      (job) => this.receive(job),
+    );
   }
 
   step(index: number): string {
@@ -1809,13 +1616,13 @@ export class World {
   }
 
   miss(): string {
-    if (!this.headCrossing()) return "later";
+    if (!headCrossing(this.outbox, this.time)) return "later";
     this.dropped++;
     return "drop";
   }
 
   hand(other: World): string {
-    const job = this.headCrossing();
+    const job = headCrossing(this.outbox, this.time);
     if (!job) return "later";
     const result = other.accept(job, `${job.from || this.worldId}:${job.intent}`);
     if (result === "done" || result === "duplicate") this.acknowledge(job.key);
@@ -1860,16 +1667,7 @@ export class World {
   }
 
   private rebuildOrder() {
-    this.nextOrd.clear();
-    for (const event of this.log) {
-      if (!event.gateKey.startsWith(CROSS)) continue;
-      const parts = event.gateKey.slice(CROSS.length).split("\0");
-      if (parts.length < 3) continue;
-      const intent = parts[1]!;
-      const ord = Number(parts[2]);
-      const seen = this.nextOrd.get(intent) ?? 0;
-      if (ord + 1 > seen) this.nextOrd.set(intent, ord + 1);
-    }
+    this.nextOrd = crossingOrders(this.log);
   }
 
   private guard<T>(body: () => T): T {
@@ -1880,17 +1678,6 @@ export class World {
     } finally {
       this.delivering = outer;
     }
-  }
-
-  private headCrossing(): Crossing | undefined {
-    let best: Crossing | undefined;
-    for (const job of this.outbox) {
-      if (job.at > this.time) continue;
-      const head = this.outbox.reduce((min, item) => (item.intent === job.intent ? Math.min(min, item.ord) : min), job.ord);
-      if (job.ord !== head) continue;
-      if (!best || job.intent < best.intent || (job.intent === best.intent && job.ord < best.ord)) best = job;
-    }
-    return best;
   }
 
   private receive(job: Crossing): string {
@@ -2075,45 +1862,6 @@ class Reject extends Error {
   }
 }
 
-function flowCalls(ui: Ui[]): Map<string, SExpr[]> {
-  const calls = new Map<string, SExpr[]>();
-  const walk = (nodes: Ui[]) => {
-    for (const node of nodes) {
-      if (node.k === "column" || node.k === "row" || node.k === "scroll" || node.k === "table" || node.k === "cell" || node.k === "layer") walk(node.children);
-      if (node.k === "if") {
-        walk(node.then);
-        walk(node.else);
-      }
-      if (node.k === "for" && node.flow) {
-        calls.set(node.flow, node.args);
-        walk(node.children);
-      }
-    }
-  };
-  walk(ui);
-  return calls;
-}
-
-function project(prog: Program, viewName: string | null, row: Value): Value {
-  if (!viewName || row.t !== "rec") return row;
-  const view = prog.views.get(viewName);
-  if (!view) return row;
-  const allowed = new Set(view.fields);
-  return rec(Object.fromEntries(row.f.filter(([key]) => allowed.has(key)).map(([key, value]) => [key, reveal(value) ?? NONE])));
-}
-
-function compareValues(a: Value | undefined, b: Value | undefined): number {
-  a = reveal(a);
-  b = reveal(b);
-  if (!a && !b) return 0;
-  if (!a) return -1;
-  if (!b) return 1;
-  if (a.t === "int" && b.t === "int") return a.n < b.n ? -1 : a.n > b.n ? 1 : 0;
-  if (a.t === "money" && b.t === "money" && a.cur === b.cur) return a.cents < b.cents ? -1 : a.cents > b.cents ? 1 : 0;
-  return show(a).localeCompare(show(b));
-}
-
-
 function sameRow(item: Value, key: Value): boolean {
   return equal(item, key) || equal(reveal(field(item, "id")) ?? NONE, key);
 }
@@ -2138,28 +1886,6 @@ function emptySlot(): Slot {
   return { exclusive: 0, intents: 0, since: 0n, pin: 0, wall: 0 };
 }
 
-function layerLocal(ui: Ui[]): string | null {
-  const walk = (nodes: Ui[], flag: string | null): string | null => {
-    for (const node of nodes) {
-      if (node.k === "if") {
-        const next = node.cond.k === "name" ? node.cond.n : flag;
-        const then = walk(node.then, next);
-        if (then) return then;
-        const other = walk(node.else, flag);
-        if (other) return other;
-        continue;
-      }
-      if (node.k === "layer") return flag;
-      if (node.k === "column" || node.k === "row" || node.k === "scroll" || node.k === "table" || node.k === "cell") {
-        const found = walk(node.children, flag);
-        if (found) return found;
-      }
-    }
-    return null;
-  };
-  return walk(ui, null);
-}
-
 function decodeGate(params: { type: { name: string } }[], body: string): Value[] | null {
   const param = params[0];
   if (!param) return body.length === 0 ? [] : null;
@@ -2176,73 +1902,6 @@ function decodeGate(params: { type: { name: string } }[], body: string): Value[]
     return [{ t: "id", b: bytes }];
   }
   return null;
-}
-
-function finger(value: Value | undefined): string | null {
-  if (!value) return "missing";
-  switch (value.t) {
-    case "int":
-      return `i:${value.n}`;
-    case "text":
-      return `t:${value.s}`;
-    case "bool":
-      return value.v ? "b:1" : "b:0";
-    case "none":
-      return "none";
-    case "tag":
-      return `tag:${value.name}`;
-    case "money":
-      return `m:${value.cents}:${value.cur}`;
-    case "id":
-      return `id:${[...value.b].join(".")}`;
-    default:
-      return null;
-  }
-}
-
-function freeNames(expr: SExpr, bound = new Set<string>()): string[] {
-  switch (expr.k) {
-    case "name":
-      return bound.has(expr.n) ? [] : [expr.n];
-    case "unop":
-      return freeNames(expr.a, bound);
-    case "binop":
-      return [...freeNames(expr.a, bound), ...freeNames(expr.b, bound)];
-    case "call":
-    case "preview":
-      return expr.args.flatMap((arg) => freeNames(arg, bound));
-    case "field":
-    case "currency":
-    case "declassify":
-      return freeNames("expr" in expr ? expr.expr : expr.a, bound);
-    case "index":
-      return [...freeNames(expr.a, bound), ...freeNames(expr.i, bound)];
-    case "method":
-      return [expr.recv, ...expr.args].flatMap((arg) => freeNames(arg, bound));
-    case "list":
-      return expr.xs.flatMap((arg) => freeNames(arg, bound));
-    case "some":
-      return freeNames(expr.value, bound);
-    case "is":
-      return freeNames(expr.a, bound);
-    case "fold": {
-      const inner = new Set(bound);
-      inner.add(expr.acc);
-      inner.add(expr.item);
-      return [...freeNames(expr.list, bound), ...freeNames(expr.init, bound), ...freeNames(expr.body, inner)];
-    }
-    case "map": {
-      const inner = new Set(bound);
-      inner.add(expr.item);
-      return [...freeNames(expr.list, bound), ...freeNames(expr.body, inner)];
-    }
-    case "if":
-      return [expr.cond, expr.then, expr.else].flatMap((arg) => freeNames(arg, bound));
-    case "record":
-      return expr.fields.flatMap((item) => freeNames(item.value, bound));
-    default:
-      return [];
-  }
 }
 
 export function runSource(source: string): string[] {

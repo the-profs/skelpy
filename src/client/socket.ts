@@ -1,0 +1,174 @@
+import { decode, encode } from "../codec.ts";
+import { applyDelta, isDelta } from "../delta.ts";
+import type { Env, PureRef } from "../eval.ts";
+import { field, vint, vtext, type Value } from "../value.ts";
+import { valueToExpr } from "../wire.ts";
+import { rec, textField } from "./fields.ts";
+
+export type Pending = { id: string; name: string; args: Value; field: string; gen: bigint };
+
+export type Page = {
+  seq: bigint;
+  slowMode: boolean;
+  hasView: boolean;
+  structural: boolean;
+  status: string;
+  callerForgotten: boolean;
+  env: Env;
+  ui: Value[];
+  pures: Map<string, PureRef>;
+  openEffects: Set<string>;
+  pending: Pending[];
+  inflight: Set<string>;
+  dirty: Set<string>;
+};
+
+export type LiveHost = {
+  page(): Page;
+  set(next: Partial<Page>): void;
+  windowSlot(name: string): { offset: number };
+  schedulePaint(): void;
+  dispatch(item: Pending): void;
+  rememberCost(msg: Value): void;
+  useSend(send: (value: Value) => void): void;
+};
+
+const cursorKey = "skelpy.seq";
+
+export function attachSocket(host: LiveHost) {
+  let ws: WebSocket;
+  const send = (value: Value) => {
+    if (ws && ws.readyState === WebSocket.OPEN) ws.send(encode(value));
+  };
+  host.useSend(send);
+
+  const connect = () => {
+    ws = new WebSocket(`ws://${location.host}/live`);
+    ws.binaryType = "arraybuffer";
+    ws.onopen = () => {
+      const page = host.page();
+      send(rec({ k: vtext("hello"), seq: vint(page.seq), base: { t: "bool", v: page.hasView } }));
+      for (const call of page.pending) host.dispatch(call);
+    };
+    ws.onmessage = (ev) => onMessage(host, decode(new Uint8Array(ev.data as ArrayBuffer)));
+    ws.onclose = () => setTimeout(connect, host.page().slowMode ? 600 : 200);
+  };
+  connect();
+  document.addEventListener("visibilitychange", () => {
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    const page = host.page();
+    if (document.hidden) send(rec({ k: vtext("suspend") }));
+    else send(rec({ k: vtext("resume"), seq: vint(page.seq) }));
+  });
+}
+
+function onMessage(host: LiveHost, msg: Value) {
+  const kind = textField(msg, "k");
+  const page = host.page();
+  if (kind === "snap" || kind === "patch") {
+    const next = field(msg, "seq");
+    if (next?.t === "int") {
+      host.set({ seq: next.n });
+      localStorage.setItem(cursorKey, String(next.n));
+    }
+    const slow = field(msg, "slow");
+    host.set({ slowMode: slow?.t === "bool" && slow.v });
+    host.rememberCost(msg);
+    if (kind === "snap") {
+      host.set({
+        env: envFrom(field(msg, "env")),
+        ui: field(msg, "ui")?.t === "list" ? field(msg, "ui")!.xs : [],
+        pures: puresFrom(field(msg, "pures")),
+        hasView: true,
+        structural: true,
+      });
+    } else {
+      const changed = field(msg, "changed");
+      if (changed?.t === "rec") for (const [key, val] of changed.f) {
+        put(host.page().env, key, val);
+        host.page().dirty.add(key);
+      }
+    }
+    readOpen(host, msg);
+    readForgotten(host, msg);
+    const scrolls = field(msg, "scrolls");
+    if (scrolls?.t === "rec") {
+      for (const [name, value] of scrolls.f) {
+        if (value.t !== "int") continue;
+        host.windowSlot(name).offset = Number(value.n);
+      }
+    }
+    host.schedulePaint();
+  }
+  if (kind === "tell") {
+    const op = textField(msg, "op");
+    const arg = textField(msg, "arg");
+    if (op === "focus") {
+      const el = document.querySelector(`[data-name="${arg}"]`);
+      if (el instanceof HTMLElement) el.focus();
+    }
+    if (op === "scroll") {
+      const el = document.querySelector(".scroll");
+      if (el instanceof HTMLElement) el.scrollTop = arg === "bottom" ? el.scrollHeight : 0;
+    }
+    if (op === "download") {
+      const link = document.createElement("a");
+      link.download = arg || "download";
+      link.href = URL.createObjectURL(new Blob([arg]));
+      link.click();
+    }
+  }
+  if (kind === "ok" || kind === "fail") {
+    const id = textField(msg, "id");
+    const index = page.pending.findIndex((item) => item.id === id);
+    if (index >= 0) page.pending.splice(index, 1);
+    else if (!id) page.pending.splice(0);
+    host.set({ status: kind === "fail" ? textField(msg, "failure") : "" });
+    for (const name of page.inflight) page.dirty.add(`pending:${name}`);
+    page.inflight.clear();
+    host.schedulePaint();
+  }
+}
+
+function readForgotten(host: LiveHost, msg: Value) {
+  const flag = field(msg, "forgotten");
+  if (flag?.t === "bool") host.set({ callerForgotten: flag.v });
+}
+
+function readOpen(host: LiveHost, msg: Value) {
+  const open = field(msg, "open");
+  if (open?.t !== "list") return;
+  const page = host.page();
+  const next = new Set<string>();
+  for (const item of open.xs) if (item.t === "text") next.add(item.s);
+  for (const name of page.openEffects) if (!next.has(name)) page.dirty.add(`pending:${name}`);
+  for (const name of next) if (!page.openEffects.has(name)) page.dirty.add(`pending:${name}`);
+  host.set({ openEffects: next });
+}
+
+function put(env: Env, key: string, value: Value) {
+  env.set(key, isDelta(value) ? applyDelta(env.get(key), value) : value);
+}
+
+function envFrom(v: Value | undefined): Env {
+  const next: Env = new Map();
+  if (v?.t === "rec") for (const [k, val] of v.f) next.set(k, val);
+  return next;
+}
+
+function puresFrom(v: Value | undefined): Map<string, PureRef> {
+  const map = new Map<string, PureRef>();
+  if (v?.t !== "list") return map;
+  for (const item of v.xs) {
+    const name = textField(item, "name");
+    const body = field(item, "body");
+    const params = field(item, "params");
+    if (name && body) {
+      map.set(name, {
+        params: params?.t === "list" ? params.xs.flatMap((param) => (param.t === "text" ? [param.s] : [])) : [],
+        body: valueToExpr(body),
+      });
+    }
+  }
+  return map;
+}

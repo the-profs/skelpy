@@ -5,13 +5,14 @@ import { tmpdir } from "os";
 import { join } from "path";
 import { encode, decode, sharingEncode } from "../src/codec.ts";
 import { isDelta, applyDelta } from "../src/delta.ts";
+import { evalHole } from "../src/eval.ts";
 import { CompileError } from "../src/errors.ts";
-import { evalHole, valueToExpr } from "../src/eval.ts";
 import { direction, pointerGestures, rowIndex } from "../src/gestures.ts";
 import { addPackage, addPackageUrl, createPackage, publishPackage, resolveProgram } from "../src/package.ts";
 import { load, World, exprValue } from "../src/runtime.ts";
 import { attachLog, copyLog, logCutLine, openLog, replaceFile, serveProgram, sessionCookie, slowLink, styleSheets, thinPresence, trimFile, writeScreens } from "../src/serve.ts";
-import { equal, field, rec, reveal, vint, vtext, type Value } from "../src/value.ts";
+import { equal, field, rec, reveal, show, vint, vtext, type Value } from "../src/value.ts";
+import { valueToExpr } from "../src/wire.ts";
 
 function shows(v: Value | undefined, word: string): boolean {
   if (!v) return false;
@@ -165,6 +166,151 @@ describe("views", () => {
     `;
     const world = new World(load(source));
     expect(equal(world.read("price")!, { t: "money", cents: 1250n, cur: "EUR" })).toBe(true);
+  });
+});
+
+describe("nested expressions", () => {
+  test("a hidden field inside an if does not compile", () => {
+    const source = `
+      record Order { id: Id, total: Money[eur], internal_cost: Money[eur] }
+      view Register(Order) { allow anyone, id, total }
+      screen Page sees Register { text "{if true { internal_cost } else { total }}" }
+    `;
+    expect(() => load(source)).toThrow(/internal_cost is not in the views this screen sees/);
+  });
+
+  test("a buried hidden field cannot be previewed", () => {
+    const buried = (body: string) => `
+      record Order { id: Id, internal_cost: Money[eur] }
+      view Register(Order) { allow anyone, id }
+      shared order = 1
+      pure leak() -> Int { ${body} }
+      screen Page sees Register { text "{preview leak()}" }
+    `;
+    expect(() => load(buried("if true { order.internal_cost } else { 0 }"))).toThrow(/reads data the screen does not have/);
+    expect(() => load(buried("declassify(order.internal_cost)"))).toThrow(/reads data the screen does not have/);
+    const money = `
+      record Order { id: Id, internal_cost: Money[eur] }
+      view Register(Order) { allow anyone, id }
+      shared order = 1
+      pure leak() -> Money[eur] { order.internal_cost eur }
+      screen Page sees Register { text "{preview leak()}" }
+    `;
+    expect(() => load(money)).toThrow(/reads data the screen does not have/);
+  });
+
+  test("Id.new inside an if stays out of a screen", () => {
+    expect(() => load(`screen Page { text "{if true { Id.new() } else { 0 }}" }`)).toThrow(/Id.new is only available inside an effect/);
+  });
+
+  test("money cannot be divided from a nested expression", () => {
+    expect(() => load(`
+      shared price = 1250 eur
+      effect bad() {
+        allow anyone
+        at 0.ms { price <- price / 2 }
+      }
+      screen Page { text "x" }
+    `)).toThrow(/money cannot be divided/);
+    expect(() => load(`
+      shared price = 1250 eur
+      effect bad() {
+        allow anyone
+        forget price / 2
+      }
+      screen Page { text "x" }
+    `)).toThrow(/money cannot be divided/);
+    expect(() => load(`
+      shared price = 1250 eur
+      screen Page {
+        local n = price / 2
+        text "x"
+      }
+    `)).toThrow(/money cannot be divided/);
+  });
+
+  test("an index inside an if must lock its collection", () => {
+    expect(() => load(`
+      shared orders = []
+      effect bad() {
+        allow anyone
+        let kid = caller
+        let n = if true { orders[kid] } else { 0 }
+      }
+      screen Page { text "x" }
+    `)).toThrow(/must locks orders/);
+  });
+
+  test("a call argument that indexes a collection must lock it", () => {
+    expect(() => load(`
+      shared orders = []
+      effect other(n: Int) { allow anyone }
+      effect bad() {
+        allow anyone
+        let kid = caller
+        other(orders[kid])
+      }
+      screen Page { text "x" }
+    `)).toThrow(/must locks orders/);
+  });
+
+  test("declassify inside at still needs a fold", () => {
+    expect(() => load(`
+      shared customers = []
+      shared published = 0
+      effect bad() locks customers {
+        allow anyone
+        at 0.ms { published <- declassify(1) }
+      }
+      screen Page { text "x" }
+    `)).toThrow(/declassify needs a fold/);
+  });
+
+  test("a personal value cannot be passed to another effect", () => {
+    expect(() => load(`
+      record Note { id: Id personal body of id: Text }
+      shared notes = []
+      shared plain = ""
+      effect other(note: Text) {
+        allow anyone
+        plain <- note
+      }
+      effect bad() {
+        allow anyone
+        notes[caller] <- Note { id: caller, body: "marked" }
+        let body = notes[caller].body
+        other(body)
+      }
+      screen Page { text "x" }
+    `)).toThrow(/a personal value needs a personal field/);
+  });
+
+  test("a component argument is substituted inside fold and map", () => {
+    const source = `
+      component Line(label: Text) {
+        text "{fold([label], 0) { acc, item in item }}"
+        text "{map([label]) { item in item }}"
+      }
+      screen Page {
+        Line(label: "Hello")
+      }
+    `;
+    const shown = show(field(new World(load(source)).snapshot("anna"), "ui"));
+    expect(shown).toContain("Hello");
+    expect(shown).not.toContain("n: label");
+    expect(shown).toContain("n: item");
+  });
+
+  test("a secret stored inside at does not compile", () => {
+    expect(() => load(`
+      secret db = connect("memory://app")
+      shared saved = ""
+      effect bad(db: secret) {
+        allow anyone
+        at 0.ms { saved <- db }
+      }
+      screen Page { text "x" }
+    `)).toThrow(/a secret cannot be stored/);
   });
 });
 

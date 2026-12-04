@@ -2,7 +2,7 @@ import { fail, type Span } from "../errors.ts";
 import type { SExpr } from "../expr.ts";
 import type { Item, Stmt } from "../parser.ts";
 import type { Program, QueueNeed } from "./program.ts";
-import { childExprs } from "./walk.ts";
+import { childExprs, mentionsField, walkStmts } from "./walk.ts";
 
 export function checkPersonal(prog: Program) {
   for (const record of prog.records.values()) {
@@ -24,7 +24,7 @@ export function checkPersonal(prog: Program) {
         if (stmt.k === "let" && isTainted(stmt.expr, tainted, prog)) tainted.add(stmt.name);
         if (stmt.k === "result" && isTainted(stmt.expr, tainted, prog)) fail(stmt.span, "a personal value needs a personal field");
         if (stmt.k === "write" && isTainted(stmt.expr, tainted, prog)) checkPersonalWrite(stmt, tainted, prog);
-        if (stmt.k === "after" || stmt.k === "stop" || stmt.k === "tell") {
+        if (stmt.k === "after" || stmt.k === "stop" || stmt.k === "tell" || stmt.k === "call") {
           const args = stmt.k === "after" ? [...stmt.args, ...(stmt.compensate?.args ?? []), ...(stmt.key ? [stmt.key] : [])] : stmt.args;
           for (const arg of args) if (isTainted(arg, tainted, prog)) fail(stmt.span, "a personal value needs a personal field");
         }
@@ -52,35 +52,23 @@ function checkDeclassify(effect: Item & { k: "effect" }, prog: Program) {
         remember(stmt.then);
         remember(stmt.else);
       }
+      if (stmt.k === "at" || stmt.k === "gateCall" || stmt.k === "queueFull") remember(stmt.body);
     }
   };
   remember(effect.body);
   const visit = (expr: SExpr) => {
-    if (expr.k === "declassify") {
-      const fold = expr.expr.k === "fold" ? expr.expr : expr.expr.k === "name" ? folds.get(expr.expr.n) : undefined;
-      if (!fold) fail(expr.span, "declassify needs a fold");
-      if (fold.list.k !== "name" || !effect.locks.includes(fold.list.n)) fail(expr.span, "declassify fold must lock its collection");
-      if (!mentionsPersonalField(fold.body, prog)) fail(expr.span, "declassify needs a personal aggregate");
-      if (leaksRow(fold.body)) fail(expr.span, "declassify cannot publish a single row");
-    }
-    for (const child of childExprs(expr)) visit(child);
+    if (expr.k !== "declassify") return;
+    const fold = expr.expr.k === "fold" ? expr.expr : expr.expr.k === "name" ? folds.get(expr.expr.n) : undefined;
+    if (!fold) fail(expr.span, "declassify needs a fold");
+    if (fold.list.k !== "name" || !effect.locks.includes(fold.list.n)) fail(expr.span, "declassify fold must lock its collection");
+    if (!mentionsPersonalField(fold.body, prog)) fail(expr.span, "declassify needs a personal aggregate");
+    if (leaksRow(fold.body)) fail(expr.span, "declassify cannot publish a single row");
   };
-  const walkExprStmts = (stmts: Stmt[]) => {
-    for (const stmt of stmts) {
-      if (stmt.k === "let" || stmt.k === "write" || stmt.k === "allow" || stmt.k === "expect") visit(stmt.expr);
-      if (stmt.k === "if") {
-        visit(stmt.cond);
-        walkExprStmts(stmt.then);
-        walkExprStmts(stmt.else);
-      }
-    }
-  };
-  walkExprStmts(effect.body);
+  walkStmts(effect.body, visit);
 }
 
 function mentionsPersonalField(expr: SExpr, prog: Program): boolean {
-  if (expr.k === "field" && personalField(prog, expr.name)) return true;
-  return childExprs(expr).some((child) => mentionsPersonalField(child, prog));
+  return mentionsField(expr, (name) => personalField(prog, name));
 }
 
 function leaksRow(expr: SExpr): boolean {
@@ -121,33 +109,10 @@ function checkShape(e: SExpr, tainted: Set<string>, prog: Program) {
 }
 
 function isTainted(e: SExpr, names: Set<string>, prog: Program): boolean {
-  switch (e.k) {
-    case "name":
-      return names.has(e.n);
-    case "field":
-      return personalField(prog, e.name) || isTainted(e.a, names, prog);
-    case "unop":
-      return isTainted(e.a, names, prog);
-    case "binop":
-      return isTainted(e.a, names, prog) || isTainted(e.b, names, prog);
-    case "list":
-      return e.xs.some((item) => isTainted(item, names, prog));
-    case "record":
-      return e.fields.some((field) => isTainted(field.value, names, prog));
-    case "fold":
-      return isTainted(e.list, names, prog) || isTainted(e.init, names, prog) || isTainted(e.body, names, prog);
-    case "if":
-      return isTainted(e.cond, names, prog) || isTainted(e.then, names, prog) || isTainted(e.else, names, prog);
-    case "declassify":
-      return false;
-    case "map":
-      return isTainted(e.list, names, prog) || isTainted(e.body, names, prog);
-    case "some":
-    case "is":
-      return isTainted(e.k === "some" ? e.value : e.a, names, prog);
-    default:
-      return false;
-  }
+  if (e.k === "declassify") return false;
+  if (e.k === "name") return names.has(e.n);
+  if (e.k === "field") return personalField(prog, e.name) || isTainted(e.a, names, prog);
+  return childExprs(e).some((child) => isTainted(child, names, prog));
 }
 
 export function personalField(prog: Program, name: string): boolean {
@@ -181,6 +146,7 @@ export function personalLocks(prog: Program, effect: Item & { k: "effect" }): Qu
         walk(stmt.then);
         walk(stmt.else);
       }
+      if (stmt.k === "at" || stmt.k === "gateCall" || stmt.k === "queueFull") walk(stmt.body);
     }
   };
   walk(effect.body);

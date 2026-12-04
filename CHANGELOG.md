@@ -15,6 +15,7 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 
 ### Fixed
 
+- A hidden field, `Id.new`, or a division of money is rejected inside `if`, `at`, `forget`, and a screen `local`, the same way as on the outside of the expression. An index or a personal value buried in a call or an `if` still demands its lock or its personal field. `declassify` inside `at` still needs a fold. A component argument is substituted inside `fold` and `map`, and a `secret` stored inside `at` does not compile.
 - `forget` commits with its effect. A `reject` leaves the marked values in place, and a write in that same effect is cleared too. A value wrapped in `some`, and a timer that has not fired, are cleared the same way as a message that has not been delivered. A personal field cannot be passed to `after` once its mark has been stripped.
 - An effect that calls another effect keeps the `after` it recorded. A `replica` cannot be renamed through `if` or a list, or compared inside `let`.
 - The account token stays in the cookie. It is not written into the patch.

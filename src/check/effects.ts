@@ -1,10 +1,10 @@
 import type { Span } from "../errors.ts";
 import type { SExpr } from "../expr.ts";
-import type { Item } from "../parser.ts";
+import type { Item, Stmt } from "../parser.ts";
 import type { Ui } from "../ui.ts";
 import { personalLocks } from "./personal.ts";
 import type { Program, QueueNeed } from "./program.ts";
-import { walkExpr, walkUi } from "./walk.ts";
+import { childExprs, walkExpr, walkUi } from "./walk.ts";
 
 type Origin = "param" | "fresh" | "other";
 
@@ -94,30 +94,7 @@ export function analyzeEffect(prog: Program, effect: Item & { k: "effect" }): { 
       walkExpr(e.i, origin, false);
       return;
     }
-    if (e.k === "unop") walkExpr(e.a, origin, false);
-    if (e.k === "binop") {
-      walkExpr(e.a, origin, false);
-      walkExpr(e.b, origin, false);
-    }
-    if (e.k === "field") walkExpr(e.a, origin, false);
-    if (e.k === "list") for (const x of e.xs) walkExpr(x, origin, false);
-    if (e.k === "call" || e.k === "preview") for (const a of e.args) walkExpr(a, origin, false);
-    if (e.k === "method") {
-      walkExpr(e.recv, origin, false);
-      for (const a of e.args) walkExpr(a, origin, false);
-    }
-    if (e.k === "fold") {
-      walkExpr(e.list, origin, false);
-      walkExpr(e.init, origin, false);
-      walkExpr(e.body, origin, false);
-    }
-    if (e.k === "map") {
-      walkExpr(e.list, origin, false);
-      walkExpr(e.body, origin, false);
-    }
-    if (e.k === "is") walkExpr(e.a, origin, false);
-    if (e.k === "some") walkExpr(e.value, origin, false);
-    if (e.k === "list") for (const x of e.xs) walkExpr(x, origin, false);
+    for (const child of childExprs(e)) walkExpr(child, origin, false);
   };
 
   const walkStmt = (stmt: Stmt, origin: Map<string, Origin>) => {
@@ -159,6 +136,11 @@ export function analyzeEffect(prog: Program, effect: Item & { k: "effect" }): { 
       if (stmt.key) walkExpr(stmt.key, origin, false);
       if (stmt.compensate) for (const arg of stmt.compensate.args) walkExpr(arg, origin, false);
     }
+    if (stmt.k === "call" || stmt.k === "stop" || stmt.k === "tell") {
+      for (const arg of stmt.args) walkExpr(arg, origin, false);
+    }
+    if (stmt.k === "assign" || stmt.k === "result") walkExpr(stmt.expr, origin, false);
+    if (stmt.k === "forget") walkExpr(stmt.subject, origin, false);
     if (stmt.k === "at" || stmt.k === "gateCall") for (const s of stmt.body) walkStmt(s, origin);
     if (stmt.k === "queueFull") for (const s of stmt.body) walkStmt(s, origin);
   };

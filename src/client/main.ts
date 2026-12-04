@@ -1,9 +1,10 @@
-import { decode, encode } from "../codec.ts";
-import { applyDelta, isDelta } from "../delta.ts";
-import { evalHole, valueToExpr, type Env, type PureRef } from "../eval.ts";
+import { evalHole, type Env, type PureRef } from "../eval.ts";
 import type { SExpr } from "../expr.ts";
 import { FRAME_MS, pointerGestures } from "../gestures.ts";
 import { equal, field, isTruthy, show, vint, vtext, type Value } from "../value.ts";
+import { valueToExpr } from "../wire.ts";
+import { num, rec, textField } from "./fields.ts";
+import { attachSocket, type Pending } from "./socket.ts";
 
 const app = document.querySelector("#app")!;
 const note = document.querySelector("#note")!;
@@ -21,123 +22,56 @@ let structural = true;
 const dirty = new Set<string>();
 const bound = new Map<string, Set<HTMLElement>>();
 const bindOf = new WeakMap<HTMLElement, string[]>();
-let ws: WebSocket;
-const cursorKey = "skelpy.seq";
 const inflight = new Set<string>();
 const specOf = new WeakMap<HTMLElement, Value>();
 const captured = new WeakMap<HTMLElement, { name: string; value: Value }>();
 let rowBinding: { name: string; value: Value } | null = null;
 const cost = { bytes: 0n, fields: "", flows: "", effects: "" };
-type Pending = { id: string; name: string; args: Value; field: string; gen: bigint };
 const pending: Pending[] = [];
 let openEffects = new Set<string>();
 let callerForgotten = false;
+let sender = (_value: Value) => {};
 
-connect();
-document.addEventListener("visibilitychange", () => {
-  if (ws.readyState !== WebSocket.OPEN) return;
-  if (document.hidden) sendRaw(rec({ k: vtext("suspend") }));
-  else sendRaw(rec({ k: vtext("resume"), seq: vint(seq) }));
+attachSocket({
+  page: () => ({
+    seq,
+    slowMode,
+    hasView,
+    structural,
+    status,
+    callerForgotten,
+    env,
+    ui,
+    pures,
+    openEffects,
+    pending,
+    inflight,
+    dirty,
+  }),
+  set(next) {
+    if (next.seq !== undefined) seq = next.seq;
+    if (next.slowMode !== undefined) slowMode = next.slowMode;
+    if (next.hasView !== undefined) hasView = next.hasView;
+    if (next.structural !== undefined) structural = next.structural;
+    if (next.status !== undefined) status = next.status;
+    if (next.callerForgotten !== undefined) callerForgotten = next.callerForgotten;
+    if (next.env) env = next.env;
+    if (next.ui) ui = next.ui;
+    if (next.pures) pures = next.pures;
+    if (next.openEffects) openEffects = next.openEffects;
+  },
+  windowSlot,
+  schedulePaint,
+  dispatch,
+  rememberCost,
+  useSend(send) {
+    sender = send;
+  },
 });
 window.addEventListener("resize", () => {
   structural = true;
   schedulePaint();
 });
-
-function connect() {
-  ws = new WebSocket(`ws://${location.host}/live`);
-  ws.binaryType = "arraybuffer";
-  ws.onopen = () => {
-    sendRaw(rec({ k: vtext("hello"), seq: vint(seq), base: { t: "bool", v: hasView } }));
-    for (const call of pending) dispatch(call);
-  };
-  ws.onmessage = (ev) => onMessage(decode(new Uint8Array(ev.data as ArrayBuffer)));
-  ws.onclose = () => setTimeout(connect, slowMode ? 600 : 200);
-}
-
-function onMessage(msg: Value) {
-  const kind = textField(msg, "k");
-  if (kind === "snap" || kind === "patch") {
-    const next = field(msg, "seq");
-    if (next?.t === "int") {
-      seq = next.n;
-      localStorage.setItem(cursorKey, String(seq));
-    }
-    const slow = field(msg, "slow");
-    slowMode = slow?.t === "bool" && slow.v;
-    rememberCost(msg);
-    if (kind === "snap") {
-      env = envFrom(field(msg, "env"));
-      ui = field(msg, "ui")?.t === "list" ? field(msg, "ui")!.xs : [];
-      pures = puresFrom(field(msg, "pures"));
-      hasView = true;
-      structural = true;
-    } else {
-      const changed = field(msg, "changed");
-      if (changed?.t === "rec") for (const [key, val] of changed.f) {
-        put(key, val);
-        dirty.add(key);
-      }
-    }
-    readOpen(msg);
-    readForgotten(msg);
-    const scrolls = field(msg, "scrolls");
-    if (scrolls?.t === "rec") {
-      for (const [name, value] of scrolls.f) {
-        if (value.t !== "int") continue;
-        windowSlot(name).offset = Number(value.n);
-      }
-    }
-    schedulePaint();
-  }
-  if (kind === "tell") {
-    const op = textField(msg, "op");
-    const arg = textField(msg, "arg");
-    if (op === "focus") {
-      const el = document.querySelector(`[data-name="${arg}"]`);
-      if (el instanceof HTMLElement) el.focus();
-    }
-    if (op === "scroll") {
-      const el = document.querySelector(".scroll");
-      if (el instanceof HTMLElement) el.scrollTop = arg === "bottom" ? el.scrollHeight : 0;
-    }
-    if (op === "download") {
-      const link = document.createElement("a");
-      link.download = arg || "download";
-      link.href = URL.createObjectURL(new Blob([arg]));
-      link.click();
-    }
-  }
-  if (kind === "ok" || kind === "fail") {
-    const id = textField(msg, "id");
-    const index = pending.findIndex((item) => item.id === id);
-    if (index >= 0) pending.splice(index, 1);
-    else if (!id) pending.splice(0);
-    status = kind === "fail" ? textField(msg, "failure") : "";
-    for (const name of inflight) dirty.add(`pending:${name}`);
-    inflight.clear();
-    schedulePaint();
-  }
-}
-
-function readForgotten(msg: Value) {
-  const flag = field(msg, "forgotten");
-  if (flag?.t === "bool") callerForgotten = flag.v;
-}
-
-function readOpen(msg: Value) {
-  const open = field(msg, "open");
-  if (open?.t !== "list") return;
-  const next = new Set<string>();
-  for (const item of open.xs) if (item.t === "text") next.add(item.s);
-  for (const name of openEffects) if (!next.has(name)) dirty.add(`pending:${name}`);
-  for (const name of next) if (!openEffects.has(name)) dirty.add(`pending:${name}`);
-  openEffects = next;
-}
-
-function put(key: string, value: Value) {
-  env.set(key, isDelta(value) ? applyDelta(env.get(key), value) : value);
-}
 
 function schedulePaint() {
   if (queued) return;
@@ -754,41 +688,5 @@ function evalAt(v: Value | undefined, el?: HTMLElement): Value {
 }
 
 function sendRaw(value: Value) {
-  if (ws.readyState === WebSocket.OPEN) ws.send(encode(value));
-}
-
-function envFrom(v: Value | undefined): Env {
-  const next: Env = new Map();
-  if (v?.t === "rec") for (const [k, val] of v.f) next.set(k, val);
-  return next;
-}
-
-function puresFrom(v: Value | undefined): Map<string, PureRef> {
-  const map = new Map<string, PureRef>();
-  if (v?.t !== "list") return map;
-  for (const item of v.xs) {
-    const name = textField(item, "name");
-    const body = field(item, "body");
-    const params = field(item, "params");
-    if (name && body) {
-      map.set(name, {
-        params: params?.t === "list" ? params.xs.flatMap((param) => (param.t === "text" ? [param.s] : [])) : [],
-        body: valueToExpr(body),
-      });
-    }
-  }
-  return map;
-}
-
-function textField(v: Value | undefined, name: string): string {
-  const found = v ? field(v, name) : undefined;
-  return found?.t === "text" ? found.s : "";
-}
-
-function num(v: Value | undefined): number {
-  return v?.t === "int" ? Number(v.n) : 0;
-}
-
-function rec(fields: Record<string, Value>): Value {
-  return { t: "rec", f: Object.entries(fields).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)) };
+  sender(value);
 }
