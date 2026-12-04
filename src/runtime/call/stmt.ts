@@ -4,6 +4,7 @@ import { argsHash, crossingText, type Event } from "../../log/log.ts";
 import type { Stmt } from "../../syntax/parser.ts";
 import type { SessionState } from "../session/presence.ts";
 import type { Program } from "../../check/program.ts";
+import { carryRows, rowAt, sameRow } from "../../value/rows.ts";
 import { equal, field, isTruthy, rec, reveal, setField, vint, vtext, NONE, type Value } from "../../value/value.ts";
 import type { Outcome } from "./outcome.ts";
 
@@ -107,12 +108,14 @@ export function runStmts(host: StmtHost, body: Stmt[], env: Env, writes: [string
       if (index?.k === "index" && named?.k === "field") {
         const key = host.ev(index.i, env);
         const cur = env.get(stmt.path.root);
-        const xs = cur?.t === "list" ? [...cur.xs] : [];
-        const at = xs.findIndex((item) => sameRow(item, key));
+        const prev = cur?.t === "list" ? cur.xs : [];
+        const xs = prev.slice();
+        const at = rowAt(prev, key);
         const row = at >= 0 ? xs[at]! : rec({ id: key });
         const nextRow = keepType(row, setField(row, named.name, value));
-        if (at >= 0) xs[at] = nextRow;
-        else xs.push(nextRow);
+        const place = at >= 0 ? at : xs.length;
+        xs[place] = nextRow;
+        carryRows(prev, xs, place, place + 1);
         const next: Value = { t: "list", xs };
         writes.push([stmt.path.root, next]);
         host.noteWrite(stmt.path.root, next);
@@ -122,10 +125,12 @@ export function runStmts(host: StmtHost, body: Stmt[], env: Env, writes: [string
       if (index?.k === "index" && stmt.path.steps.length === 1) {
         const key = host.ev(index.i, env);
         const cur = env.get(stmt.path.root);
-        const xs = cur?.t === "list" ? [...cur.xs] : [];
-        const at = xs.findIndex((item) => sameRow(item, key));
-        if (at >= 0) xs[at] = value;
-        else xs.push(value);
+        const prev = cur?.t === "list" ? cur.xs : [];
+        const xs = prev.slice();
+        const at = rowAt(prev, key);
+        const place = at >= 0 ? at : xs.length;
+        xs[place] = value;
+        carryRows(prev, xs, place, place + 1);
         const next: Value = { t: "list", xs };
         writes.push([stmt.path.root, next]);
         host.noteWrite(stmt.path.root, next);
@@ -175,7 +180,7 @@ export function runStmts(host: StmtHost, body: Stmt[], env: Env, writes: [string
       if (index?.k === "index") {
         const key = host.ev(index.i, env);
         const cur = env.get(stmt.path.root);
-        const xs = cur?.t === "list" ? cur.xs.filter((item) => !sameRow(item, key)) : [];
+        const xs = cur?.t === "list" && rowAt(cur.xs, key) >= 0 ? cur.xs.filter((item) => !sameRow(item, key)) : cur?.t === "list" ? cur.xs : [];
         const next: Value = { t: "list", xs };
         writes.push([stmt.path.root, next]);
         host.noteWrite(stmt.path.root, next);
@@ -290,10 +295,6 @@ function historyValue(log: Event[]): Value {
     last: last ? rec({ name: vtext(last.name), who: last.caller }) : rec({ name: vtext(""), who: NONE }),
     names: { t: "list", xs: log.map((event) => vtext(event.name)) },
   });
-}
-
-function sameRow(item: Value, key: Value): boolean {
-  return equal(item, key) || equal(reveal(field(item, "id")) ?? NONE, key);
 }
 
 function keepType(row: Value, next: Value): Value {

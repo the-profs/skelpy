@@ -13,6 +13,7 @@ import { attachLog, copyLog, logCutLine, openLog, replaceFile, trimFile } from "
 import { load, World } from "../src/runtime/world.ts";
 import { serveProgram, sessionCookie, slowLink, styleSheets, thin, writeScreens } from "../src/serve/http.ts";
 import { eventValue } from "../src/log/log.ts";
+import { carryRows, rowAt, sameRow } from "../src/value/rows.ts";
 import { callArgs } from "../src/serve/args.ts";
 import { equal, field, rec, reveal, show, vid, vint, vtext, type Value } from "../src/value/value.ts";
 import { exprValue, valueToExpr } from "../src/wire/wire.ts";
@@ -3318,6 +3319,105 @@ describe("personal marks", () => {
       expect(marks()).toEqual(live);
       expect(people.map((p) => world.forgotten(world.session(p)))).toEqual(forgotten);
     }
+  });
+});
+
+describe("rows by place", () => {
+  let seed = 11;
+  const next = (n: number) => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) % n;
+  const keys: Value[] = [vtext("7"), vint(7), vint(8), vtext("a"), vid(3), vid(4)];
+  const row = (key: Value, n: number): Value => rec({ id: key, n: vint(n) });
+
+  // What a scan finds is what the places must find, for every kind of key and row, after any run
+  // of writes that carry the places from one list to the next.
+  test("the place of a row is the place a scan finds", () => {
+    for (let round = 0; round < 40; round++) {
+      let xs: Value[] = Array.from({ length: 40 + next(40) }, (_, n) => (n % 3 === 0 ? keys[n % keys.length]! : row(vint(100 + n), n)));
+      const siblings: Value[][] = [];
+      for (let step = 0; step < 60; step++) {
+        const key = next(3) === 0 ? vint(100 + next(120)) : next(3) === 0 ? vint(500 + next(20)) : keys[next(keys.length)]!;
+        expect(rowAt(xs, key)).toBe(xs.findIndex((item) => sameRow(item, key)));
+        const at = rowAt(xs, key);
+        const copy = xs.slice();
+        const place = at >= 0 ? at : copy.length;
+        // A new row for the same key, or another row that answers to another key.
+        copy[place] = next(5) === 0 ? row(vint(500 + next(20)), step) : next(2) === 0 ? row(key, step) : key;
+        carryRows(xs, copy, place, place + 1);
+        if (next(4) === 0) {
+          // Another list made from the same one, with another row at the same place.
+          const other = xs.slice();
+          other[other.length] = row(vint(900 + step), step);
+          carryRows(xs, other, xs.length, xs.length + 1);
+          siblings.push(other);
+        }
+        siblings.push(xs);
+        xs = copy;
+      }
+      // A list that shares its places with a sibling still answers as a scan does.
+      const asked = [...keys, ...Array.from({ length: 20 }, (_, n) => vint(500 + n)), ...Array.from({ length: 70 }, (_, n) => vint(900 + n))];
+      for (const old of siblings) for (const key of asked) expect(rowAt(old, key)).toBe(old.findIndex((item) => sameRow(item, key)));
+    }
+  });
+
+  test("a list of text and a list of numbers do not share a key", () => {
+    const xs = Array.from({ length: 50 }, (_, n) => rec({ id: n % 2 ? vint(n) : vtext(String(n)), n: vint(n) }));
+    expect(rowAt(xs, vtext("7"))).toBe(-1);
+    expect(rowAt(xs, vint(7))).toBe(7);
+    expect(rowAt(xs, vtext("8"))).toBe(8);
+    expect(rowAt(xs, vint(8))).toBe(-1);
+  });
+
+  const source = `
+    record Customer {
+      id: Id
+      personal name of id: Text
+      city: Text
+    }
+    shared customers = []
+    effect join(personal name of caller: Text) {
+      allow anyone
+      customers[caller] <- Customer { id: caller, name: name, city: "Rome" }
+    }
+    effect move(city: Text) {
+      allow anyone
+      customers[caller].city <- city
+    }
+    effect leave() {
+      allow anyone
+      drop customers[caller]
+    }
+    screen Page { text "x" }
+  `;
+
+  // The collection that commits leave behind is the collection that the same calls make with a
+  // plain list: the same rows, in the same order, with the same cities.
+  test("a collection of 100 people ends as a model of it does", () => {
+    const world = new World(load(source));
+    const people = Array.from({ length: 100 }, (_, n) => `user${n}`);
+    const model: { who: string; city: string }[] = [];
+    for (let step = 0; step < 600; step++) {
+      const who = people[next(people.length)]!;
+      const at = model.findIndex((m) => m.who === who);
+      const pick = next(10);
+      if (pick < 4) {
+        expect(world.call("join", who, [vtext(`name ${step}`)]).ok).toBe(true);
+        if (at < 0) model.push({ who, city: "Rome" });
+        else model[at]!.city = "Rome";
+      } else if (pick < 8) {
+        expect(world.call("move", who, [vtext(`city ${step}`)]).ok).toBe(true);
+        if (at >= 0) model[at]!.city = `city ${step}`;
+        else model.push({ who, city: `city ${step}` });
+      } else {
+        expect(world.call("leave", who, []).ok).toBe(true);
+        if (at >= 0) model.splice(at, 1);
+      }
+    }
+    const rows = (world.read("customers") as Value & { t: "list" }).xs;
+    expect(rows).toHaveLength(model.length);
+    model.forEach((m, n) => {
+      expect(equal(field(rows[n]!, "id")!, world.session(m.who))).toBe(true);
+      expect(show(reveal(field(rows[n]!, "city")!))).toBe(m.city);
+    });
   });
 });
 

@@ -1,5 +1,6 @@
 import type { Program } from "../check/program.ts";
 import { sharedEnds } from "../log/log.ts";
+import { carryRows } from "./rows.ts";
 import { equal, idKey, mapContainers, reveal, type Value } from "./value.ts";
 
 export function sealValue(value: Value, prog: Program): Value {
@@ -85,5 +86,6 @@ export function sealAgainst(before: Value | undefined, value: Value, prog: Progr
   const { head, tail } = sharedEnds(before.xs, value.xs);
   const xs = value.xs.slice();
   for (let i = head; i < xs.length - tail; i++) xs[i] = sealValue(xs[i]!, prog);
+  carryRows(before.xs, xs, head, xs.length - tail);
   return { t: "list", xs };
 }

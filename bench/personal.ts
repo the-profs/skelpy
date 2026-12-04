@@ -36,7 +36,8 @@ function median(): number {
   const times: number[] = [];
   for (let i = 0; i < sample; i++) {
     const start = performance.now();
-    if (!world.call("join", `user${i}`, [vtext(`again${i}`)]).ok) throw new Error("update failed");
+    // The last rows joined: a scan for the row would read the whole collection to find them.
+    if (!world.call("join", `user${joined - 1 - i}`, [vtext(`again${i}`)]).ok) throw new Error("update failed");
     times.push(performance.now() - start);
   }
   return times.sort((a, b) => a - b)[sample >> 1]!;
