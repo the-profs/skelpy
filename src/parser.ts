@@ -20,7 +20,7 @@ export type Stmt =
   | { k: "tell"; op: string; arg: string; args: SExpr[]; span: Span }
   | { k: "reject"; text: string; span: Span }
   | { k: "forget"; subject: SExpr; span: Span }
-  | { k: "after"; ms: number; name: string; args: SExpr[]; span: Span }
+  | { k: "after"; ms: number; name: string; args: SExpr[]; key?: SExpr; compensate?: { name: string; args: SExpr[] }; span: Span }
   | { k: "stop"; name: string; args: SExpr[]; span: Span }
   | { k: "drop"; path: Path; span: Span }
   | { k: "at"; ms: number; body: Stmt[]; span: Span }
@@ -355,7 +355,12 @@ class Parser {
       const span = this.eatKw("after").span;
       const ms = this.duration();
       const name = this.eatId();
-      return { k: "after", ms, name, args: this.args(), span };
+      const args = this.args();
+      const key = this.isKw("key") ? (this.eatKw("key"), this.expr()) : undefined;
+      const compensate = this.isKw("else")
+        ? (this.eatKw("else"), { name: this.eatId(), args: this.args() })
+        : undefined;
+      return { k: "after", ms, name, args, ...(key ? { key } : {}), ...(compensate ? { compensate } : {}), span };
     }
     if (t.k === "kw" && t.s === "stop") {
       const span = this.eatKw("stop").span;

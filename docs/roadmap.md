@@ -34,17 +34,15 @@ Queues and locks on a single identity are a second concurrency level inside a do
 
 ### Delivery
 
-Crossing is a later effect. The first domain commits the intention. A following effect, on the other domain, applies the result. Inside a domain the guarantee stays the one from 0.1: one commit, or none. Between domains the outcome is eventual. A window reads the latest commit of its own domain. It does not read a draft from another machine.
+Crossing is a later effect. The first effect commits its own writes and the message. A following effect applies the result. Inside a domain the guarantee stays the one from 0.1: one commit, or none. Between domains the outcome is eventual. A window reads the latest commit of its own domain. It does not read a draft from another machine.
 
-The pieces that already exist are the ones this will use: `after` and `stop` for a later effect, an idempotency key of the same kind as a gate key, and `pending` on the screen while there is no outcome yet. They are not yet the protocol. The milestone has to name all of these before it can be built:
+```sky
+after 0.ms apply(intent) key intent else undo(intent)
+```
 
-- delivery at least once
-- the idempotency key on the receiving effect, so a duplicate does not append a second event
-- an order between the messages of one intention
-- a compensating effect on the first domain if the second rejects
-- how `pending` ends: the later effect committed, or the rejection arrived
+The key is `Text`, `Int`, or `Id`. Delivery is at least once. The same key does not append a second event. Messages from one effect run in source order, and a later one waits until the earlier one has an outcome. `else` runs when the later effect rejects, and that event carries the same key, so a duplicate does not compensate twice. `pending` on the first effect stays until the later effect commits, or the `else` effect commits. `stop` removes a message that has not run. A crash after the first commit reloads the message and delivers it again.
 
-Until those are named, "a later effect applies the result" is the shape, not a proof.
+This is the delivery. One process can still run both commits in one turn when nothing holds them apart. The tests hold delivery, then delay it, duplicate it, drop it, reorder it, and reload the log between the two commits. A collection partitioned by row `Id`, a message type that is not a view, a replica that may lag, and `forget` across domains are still this milestone.
 
 ### Reference data
 
@@ -60,6 +58,6 @@ A `personal` value that is copied keeps its mark. It enters the personal index o
 
 ### Tests
 
-0.1 is held in place by tests. Domains need the same. A simulated network, deterministic: delivery delayed, duplicated, dropped, and reordered, and a crash between the two commits. Without that, "eventual" is a sentence, not a behavior.
+0.1 is held in place by tests. Delivery is held the same way: a deterministic network delays, duplicates, drops, and reorders a message, and a crash sits between the two commits. The rest of this milestone needs the same kind of proof.
 
 This is not absolute consistency at an unbounded scale. The absolute consistency stays inside the domain. The scale grows by adding domains, not by making one log pretend to be many.

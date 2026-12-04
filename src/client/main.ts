@@ -30,6 +30,7 @@ let rowBinding: { name: string; value: Value } | null = null;
 const cost = { bytes: 0n, fields: "", flows: "", effects: "" };
 type Pending = { id: string; name: string; args: Value; field: string; gen: bigint };
 const pending: Pending[] = [];
+let openEffects = new Set<string>();
 
 connect();
 document.addEventListener("visibilitychange", () => {
@@ -77,6 +78,7 @@ function onMessage(msg: Value) {
         dirty.add(key);
       }
     }
+    readOpen(msg);
     const scrolls = field(msg, "scrolls");
     if (scrolls?.t === "rec") {
       for (const [name, value] of scrolls.f) {
@@ -114,6 +116,16 @@ function onMessage(msg: Value) {
     inflight.clear();
     schedulePaint();
   }
+}
+
+function readOpen(msg: Value) {
+  const open = field(msg, "open");
+  if (open?.t !== "list") return;
+  const next = new Set<string>();
+  for (const item of open.xs) if (item.t === "text") next.add(item.s);
+  for (const name of openEffects) if (!next.has(name)) dirty.add(`pending:${name}`);
+  for (const name of next) if (!openEffects.has(name)) dirty.add(`pending:${name}`);
+  openEffects = next;
 }
 
 function put(key: string, value: Value) {
@@ -428,8 +440,8 @@ function branch(node: Value): Value[] {
   const had = binding ? env.has(binding) : false;
   const matched = binding
     ? matchSome(cond.k === "is" ? cond.a : cond, binding)
-    : cond.k === "pending"
-      ? inflight.has(cond.name)
+      : cond.k === "pending"
+      ? inflight.has(cond.name) || openEffects.has(cond.name)
       : isTruthy(evalHole(cond, env, pures));
   const chosen = matched ? field(node, "then") : field(node, "else");
   const nodes = chosen?.t === "list" ? chosen.xs : [];

@@ -54,12 +54,28 @@ export type Event = {
 
 type PendingJob = { name: string; args: Value[]; at: bigint };
 
+const CROSS = "cross\0";
+
+type Crossing = {
+  intent: bigint;
+  ord: number;
+  source: string;
+  callerKey: string;
+  name: string;
+  args: Value[];
+  key: string;
+  elseName: string;
+  elseArgs: Value[];
+  at: bigint;
+};
+
 type LogSnapshot = {
   time: bigint;
   seq: bigint;
   state: Map<string, Value>;
   pending: PendingJob[];
   gateKeys: string[];
+  crossings: Crossing[];
 };
 
 type SessionState = {
@@ -105,6 +121,13 @@ export class World {
   declassifyEvery = 60_000;
   gateIds = new Map<string, Value>();
   pending: PendingJob[] = [];
+  outbox: Crossing[] = [];
+  doneCross = new Set<string>();
+  autoDeliver = true;
+  dropped = 0;
+  private delivering = false;
+  private forcedGateKey = "";
+  private lastCrossing: Crossing | null = null;
   everyNext: { name: string; args: SExpr[]; ms: number; at: bigint }[] = [];
   gateKeys = new Set<string>();
   gateSeen = new Map<string, bigint>();
@@ -364,6 +387,7 @@ export class World {
     const held = this.kept;
     this.kept = null;
     if (held) this.release(held);
+    if (this.autoDeliver) this.deliverCrossings();
   }
 
   takeWait(): Promise<Outcome> {
@@ -451,6 +475,7 @@ export class World {
     let held: QueueNeed[] | null = null;
     let parked = false;
     let hold = false;
+    let committed = false;
     try {
       const slot = this.acquire(needs);
       if (slot === "wait") {
@@ -490,7 +515,7 @@ export class World {
         t: "list",
         xs: [...this.turnReads].map(([name, seq]) => rec({ name: vtext(name), seq: vint(seq) })),
       };
-      const gateKey = this.turnGateKey;
+      const gateKey = this.turnGateKey || this.forcedGateKey;
       const declassify = this.turnDeclassify;
       const commit = (): Outcome => {
         if (live && this.liveStale(as, live)) {
@@ -550,6 +575,7 @@ export class World {
           return { ok: false, reject: "unavailable" };
         }
         this.pending = applySchedule(schedule, this.pending);
+        this.noteEvent(this.log.at(-1)!);
         this.afters.set(owner, (this.afters.get(owner) ?? 0) + added);
         this.lastChanged = changed;
         this.lastPatchBytes = bytes;
@@ -578,6 +604,7 @@ export class World {
             return commit();
           } finally {
             this.release(held!);
+            if (this.autoDeliver && !this.delivering) this.deliverCrossings();
           }
         };
         this.flights.set(key, { gen: live.gen, abort, finish });
@@ -585,6 +612,7 @@ export class World {
         return { ok: true, result: NONE, parked: true };
       }
       const outcome = commit();
+      committed = outcome.ok;
       if (mode?.keep && outcome.ok && held) {
         this.kept = held;
         hold = true;
@@ -600,6 +628,7 @@ export class World {
       this.depth--;
       this.readsOn = false;
       if (held && !parked && !hold) this.release(held);
+      if (committed && !hold && !parked && this.autoDeliver && !this.delivering) this.deliverCrossings();
     }
   }
 
@@ -780,7 +809,7 @@ export class World {
     if (!full && this.windowCacheOn && this.canSharePatch(screen)) {
       const shared = this.sharedPatch(session, screen, state);
       state.cursor = this.seq;
-      return this.patchEnvelope(screen, state, shared.changed);
+      return this.patchEnvelope(session, screen, state, shared.changed);
     }
     const env = this.visibleEnv(session, screen, full || this.patchNeedsPresence(screen));
     this.applyFlows(env, screen, session);
@@ -797,6 +826,7 @@ export class World {
       flows: shell.flows,
       effects: shell.effects,
       scrolls: rec(Object.fromEntries([...state.scroll].map(([name, at]) => [name, vint(BigInt(at))]))),
+      open: this.openList(session),
     };
     if (full) {
       const visible = Object.fromEntries([...env].filter(([key]) => !this.collectionName(key)));
@@ -860,12 +890,17 @@ export class World {
       .join(",");
   }
 
+  private openList(session: string): Value {
+    return { t: "list", xs: this.openEffects(session).map((name) => vtext(name)) };
+  }
+
   private patchEnvelope(
+    session: string,
     screen: Item & { k: "screen" },
     state: { mode: string; scroll: Map<string, number> },
     changed: Value,
   ): Value {
-    const key = `${screen.name}\0${state.mode}\0${this.scrollKey(state.scroll)}`;
+    const key = `${screen.name}\0${state.mode}\0${this.scrollKey(state.scroll)}\0${this.openEffects(session).join(",")}`;
     if (this.windowCacheOn) {
       const hit = this.sharedEnvelopes.get(key);
       if (hit) return hit;
@@ -883,6 +918,7 @@ export class World {
       flows: shell.flows,
       effects: shell.effects,
       scrolls: rec(Object.fromEntries([...state.scroll].map(([name, at]) => [name, vint(BigInt(at))]))),
+      open: this.openList(session),
       changed,
     };
     const value = rec(body);
@@ -1019,7 +1055,15 @@ export class World {
       if (stmt.k === "after") {
         const at = this.time + BigInt(stmt.ms);
         const args = stmt.args.map((arg) => this.ev(arg, env));
-        this.turnSchedule.push(rec({ op: vtext("after"), name: vtext(stmt.name), args: { t: "list", xs: args }, at: vint(at) }));
+        const op: Record<string, Value> = { op: vtext("after"), name: vtext(stmt.name), args: { t: "list", xs: args }, at: vint(at) };
+        if (stmt.key) {
+          const key = crossingText(this.ev(stmt.key, env));
+          if (!key || !stmt.compensate) throw new Halt("unavailable");
+          op.key = vtext(key);
+          op.undo = vtext(stmt.compensate.name);
+          op.undoArgs = { t: "list", xs: stmt.compensate.args.map((arg) => this.ev(arg, env)) };
+        }
+        this.turnSchedule.push(rec(op));
         continue;
       }
       if (stmt.k === "stop") {
@@ -1654,6 +1698,9 @@ export class World {
     this.pending = replayPending(this.log, this.compacted?.pending ?? []);
     const kept = this.compacted?.gateKeys ?? [];
     this.gateKeys = new Set([...kept, ...this.log.map((event) => event.gateKey).filter((key) => key.length > 0)]);
+    this.doneCross = new Set([...this.gateKeys].filter((key) => key.startsWith(CROSS)).map((key) => key.slice(CROSS.length)));
+    this.outbox = foldCrossings(this.log, this.compacted?.crossings ?? [], this.doneCross);
+    if (this.autoDeliver) this.deliverCrossings();
     for (const job of this.everyNext) {
       const last = [...this.log].reverse().find((event) => event.name === job.name);
       job.at = (last?.time ?? this.time) + BigInt(job.ms);
@@ -1666,6 +1713,100 @@ export class World {
   advance(ms: number) {
     this.time += BigInt(ms);
     this.fireDue();
+    if (this.autoDeliver) this.deliverCrossings();
+  }
+
+  openEffects(session: string): string[] {
+    const id = this.sessions.get(session)?.id;
+    if (!id) return [];
+    const caller = idKey(id);
+    return [...new Set(this.outbox.filter((job) => job.callerKey === caller).map((job) => job.source))];
+  }
+
+  deliverCrossings(): number {
+    if (this.delivering) return 0;
+    this.delivering = true;
+    let count = 0;
+    try {
+      for (;;) {
+        const job = this.headCrossing();
+        if (!job) break;
+        const result = this.receive(job);
+        if (result !== "done") break;
+        count++;
+      }
+    } finally {
+      this.delivering = false;
+    }
+    return count;
+  }
+
+  step(index: number): string {
+    const job = this.outbox[index];
+    if (!job) return "duplicate";
+    return this.guard(() => this.receive(job));
+  }
+
+  again(): string {
+    if (!this.lastCrossing) return "later";
+    return this.guard(() => this.receive(this.lastCrossing!));
+  }
+
+  miss(): string {
+    if (!this.headCrossing()) return "later";
+    this.dropped++;
+    return "drop";
+  }
+
+  private guard<T>(body: () => T): T {
+    const outer = this.delivering;
+    this.delivering = true;
+    try {
+      return body();
+    } finally {
+      this.delivering = outer;
+    }
+  }
+
+  private headCrossing(): Crossing | undefined {
+    let best: Crossing | undefined;
+    for (const job of this.outbox) {
+      if (job.at > this.time) continue;
+      const head = this.outbox.reduce((min, item) => (item.intent === job.intent ? Math.min(min, item.ord) : min), job.ord);
+      if (job.ord !== head) continue;
+      if (!best || job.intent < best.intent || (job.intent === best.intent && job.ord < best.ord)) best = job;
+    }
+    return best;
+  }
+
+  private receive(job: Crossing): string {
+    if (this.doneCross.has(job.key)) return "duplicate";
+    if (job.at > this.time) return "later";
+    const listed = this.outbox.find((item) => item.intent === job.intent && item.key === job.key);
+    if (!listed) return "duplicate";
+    const head = this.outbox.reduce((min, item) => (item.intent === job.intent ? Math.min(min, item.ord) : min), listed.ord);
+    if (listed.ord !== head) return "held";
+    this.outbox = this.outbox.filter((item) => item !== listed);
+    this.lastCrossing = listed;
+    const ran = this.runCrossing(listed.name, listed.args);
+    if (ran) return "done";
+    const undone = listed.elseName ? this.runCrossing(listed.elseName, listed.elseArgs) : false;
+    if (undone) return "done";
+    this.outbox.push(listed);
+    return "retry";
+  }
+
+  private runCrossing(name: string, args: Value[]): boolean {
+    const before = this.seq;
+    this.forcedGateKey = CROSS + (this.lastCrossing?.key ?? "");
+    const outcome = this.call(name, "clock", args, this.clockId);
+    this.forcedGateKey = "";
+    return outcome.ok && this.seq > before;
+  }
+
+  private noteEvent(event: Event) {
+    this.outbox = foldCrossings([event], this.outbox, this.doneCross);
+    if (event.gateKey.startsWith(CROSS)) this.gateKeys.add(event.gateKey);
   }
 
   compact(untilSeq: bigint) {
@@ -1675,10 +1816,14 @@ export class World {
     const state = this.folded(cutoff.time);
     const pending = replayPending(dropped, this.compacted?.pending ?? []);
     const gateKeys = [...(this.compacted?.gateKeys ?? []), ...dropped.map((event) => event.gateKey).filter((key) => key.length > 0)];
-    this.compacted = { time: cutoff.time, seq: cutoff.seq, state, pending, gateKeys };
+    const folded = new Set(gateKeys.filter((key) => key.startsWith(CROSS)).map((key) => key.slice(CROSS.length)));
+    const crossings = foldCrossings(dropped, this.compacted?.crossings ?? [], folded);
+    this.compacted = { time: cutoff.time, seq: cutoff.seq, state, pending, gateKeys, crossings };
     this.log = this.log.filter((event) => event.seq > untilSeq);
     this.pending = replayPending(this.log, pending);
     this.gateKeys = new Set([...gateKeys, ...this.log.map((event) => event.gateKey).filter((key) => key.length > 0)]);
+    this.doneCross = new Set([...this.gateKeys].filter((key) => key.startsWith(CROSS)).map((key) => key.slice(CROSS.length)));
+    this.outbox = foldCrossings(this.log, crossings, this.doneCross);
     this.saved();
   }
 
@@ -2007,6 +2152,7 @@ function snapshotValue(snapshot: LogSnapshot | null): Value {
       xs: snapshot.pending.map((job) => rec({ name: vtext(job.name), args: { t: "list", xs: job.args }, at: vint(job.at) })),
     },
     gates: { t: "list", xs: snapshot.gateKeys.map((key) => vtext(key)) },
+    crossings: { t: "list", xs: snapshot.crossings.map(crossingValue) },
   });
 }
 
@@ -2031,7 +2177,88 @@ function snapshotFrom(value: Value | undefined): LogSnapshot | null {
         }))
       : [],
     gateKeys: gates?.t === "list" ? gates.xs.flatMap((item) => (item.t === "text" ? [item.s] : [])) : [],
+    crossings: crossingList(field(value, "crossings")),
   };
+}
+
+function crossingValue(job: Crossing): Value {
+  return rec({
+    intent: vint(job.intent),
+    ord: vint(BigInt(job.ord)),
+    source: vtext(job.source),
+    caller: vtext(job.callerKey),
+    name: vtext(job.name),
+    args: { t: "list", xs: job.args },
+    key: vtext(job.key),
+    undo: vtext(job.elseName),
+    undoArgs: { t: "list", xs: job.elseArgs },
+    at: vint(job.at),
+  });
+}
+
+function crossingList(value: Value | undefined): Crossing[] {
+  if (value?.t !== "list") return [];
+  return value.xs.map((job) => ({
+    intent: intOf(job, "intent"),
+    ord: Number(intOf(job, "ord")),
+    source: textOf(job, "source"),
+    callerKey: textOf(job, "caller"),
+    name: textOf(job, "name"),
+    args: field(job, "args")?.t === "list" ? field(job, "args")!.xs : [],
+    key: textOf(job, "key"),
+    elseName: textOf(job, "undo"),
+    elseArgs: field(job, "undoArgs")?.t === "list" ? field(job, "undoArgs")!.xs : [],
+    at: intOf(job, "at"),
+  }));
+}
+
+function foldCrossings(events: Event[], open: Crossing[], done: Set<string>): Crossing[] {
+  let box = open.filter((job) => !done.has(job.key));
+  for (const event of events) {
+    if (event.gateKey.startsWith(CROSS)) {
+      done.add(event.gateKey.slice(CROSS.length));
+      const key = event.gateKey.slice(CROSS.length);
+      box = box.filter((job) => job.key !== key);
+    }
+    const ops = event.schedule?.t === "list" ? event.schedule.xs : [];
+    let ord = 0;
+    for (const op of ops) {
+      const kind = textOf(op, "op");
+      if (kind === "stop") {
+        const name = textOf(op, "name");
+        const args = field(op, "args")?.t === "list" ? field(op, "args")!.xs : [];
+        box = box.filter((job) => job.name !== name || !sameArgs(job.args, args));
+      }
+      if (kind === "after" && textOf(op, "key")) {
+        const key = textOf(op, "key");
+        if (!done.has(key) && !box.some((job) => job.intent === event.seq && job.key === key)) box.push(crossingFrom(event, op, ord));
+        ord++;
+      }
+    }
+  }
+  return box;
+}
+
+function crossingFrom(event: Event, op: Value, ord: number): Crossing {
+  return {
+    intent: event.seq,
+    ord,
+    source: event.name,
+    callerKey: idKey(event.caller),
+    name: textOf(op, "name"),
+    args: field(op, "args")?.t === "list" ? field(op, "args")!.xs : [],
+    key: textOf(op, "key"),
+    elseName: textOf(op, "undo"),
+    elseArgs: field(op, "undoArgs")?.t === "list" ? field(op, "undoArgs")!.xs : [],
+    at: intOf(op, "at"),
+  };
+}
+
+function crossingText(value: Value): string | null {
+  if (value.t === "text") return `t:${value.s}`;
+  if (value.t === "int") return `i:${value.n}`;
+  if (value.t === "id") return `d:${idKey(value)}`;
+  return null;
 }
 
 function touches(event: Event, name: string): boolean {
@@ -2052,7 +2279,7 @@ function applySchedule(ops: Value[], pending: PendingJob[]) {
     const kind = textOf(op, "op");
     const name = textOf(op, "name");
     const args = field(op, "args")?.t === "list" ? field(op, "args")!.xs : [];
-    if (kind === "after") open = [...open, { name, args, at: intOf(op, "at") }];
+    if (kind === "after" && !textOf(op, "key")) open = [...open, { name, args, at: intOf(op, "at") }];
     if (kind === "stop") open = open.filter((job) => job.name !== name || !sameArgs(job.args, args));
   }
   return open;

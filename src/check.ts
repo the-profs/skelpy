@@ -92,6 +92,7 @@ export function compile(source: string, items: Item[]): Program {
     for (const miss of analyzeEffect(prog, effect).missing) {
       fail(miss.span, `effect ${effect.name} must locks ${miss.name}`);
     }
+    checkCrossings(effect, prog);
   }
   for (const pure of prog.pures.values()) {
     if (writesShared(pure.body)) fail(pure.span, "a pure cannot write shared state");
@@ -415,6 +416,11 @@ function walkStmts(stmts: Stmt[], fn: (e: SExpr) => void) {
       for (const step of stmt.path.steps) if (step.k === "index") fn(step.i);
     }
     if (stmt.k === "call") for (const arg of stmt.args) fn(arg);
+    if (stmt.k === "after") {
+      for (const arg of stmt.args) fn(arg);
+      if (stmt.key) fn(stmt.key);
+      if (stmt.compensate) for (const arg of stmt.compensate.args) fn(arg);
+    }
     if (stmt.k === "if") {
       fn(stmt.cond);
       walkStmts(stmt.then, fn);
@@ -670,6 +676,38 @@ export function effectNeeds(prog: Program, name: string): QueueNeed[] {
   const effect = prog.effects.get(name);
   if (!effect) return [];
   return [...analyzeEffect(prog, effect).needs, ...personalLocks(prog, effect)];
+}
+
+function checkCrossings(effect: Item & { k: "effect" }, prog: Program) {
+  const seen = new Set<string>();
+  for (const stmt of effect.body) {
+    if (stmt.k !== "after" || (!stmt.key && !stmt.compensate)) continue;
+    if (!stmt.key) fail(stmt.span, "a crossing names a key");
+    if (!stmt.compensate) fail(stmt.span, "a crossing names the effect that runs if the other rejects");
+    if (!crossingKey(stmt.key, effect)) fail(stmt.key.span, "a crossing key is Text, Int, or Id");
+    if (!prog.effects.has(stmt.name)) fail(stmt.span, `unknown effect ${stmt.name}`);
+    if (!prog.effects.has(stmt.compensate.name)) fail(stmt.span, `unknown effect ${stmt.compensate.name}`);
+    const mark = crossingMark(stmt.key);
+    if (mark) {
+      if (seen.has(mark)) fail(stmt.span, "a crossing key is used twice");
+      seen.add(mark);
+    }
+  }
+}
+
+function crossingKey(expr: SExpr, effect: Item & { k: "effect" }): boolean {
+  if (expr.k === "text" || expr.k === "int") return true;
+  if (expr.k !== "name") return false;
+  if (expr.n === "caller") return true;
+  const param = effect.params.find((item) => item.name === expr.n);
+  return param?.type.name === "Text" || param?.type.name === "Int" || param?.type.name === "Id";
+}
+
+function crossingMark(expr: SExpr): string | null {
+  if (expr.k === "text") return `t:${expr.s}`;
+  if (expr.k === "int") return `i:${expr.n}`;
+  if (expr.k === "name") return `n:${expr.n}`;
+  return null;
 }
 
 function analyzeEffect(prog: Program, effect: Item & { k: "effect" }): { needs: QueueNeed[]; missing: { name: string; span: Span }[] } {

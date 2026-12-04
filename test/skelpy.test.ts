@@ -1878,3 +1878,196 @@ describe("client runtime", () => {
     expect(js.length).toBeLessThan(150 * 1024);
   });
 });
+
+describe("crossings", () => {
+  const source = `
+    shared debit = 0
+    shared credit = 0
+    shared refunds = 0
+    effect transfer(intent: Text) {
+      allow anyone
+      debit <- debit + 1
+      after 0.ms apply(intent) key intent else undo(intent)
+    }
+    effect apply(intent: Text) {
+      allow caller == clock
+      credit <- credit + 1
+    }
+    effect undo(intent: Text) {
+      allow caller == clock
+      refunds <- refunds + 1
+    }
+    screen Page { text "{debit}" }
+  `;
+
+  test("a crossing key is Text, Int, or Id", () => {
+    expect(() => load(`
+      shared n = 0
+      effect send(amount: Money[eur]) {
+        allow anyone
+        after 0.ms apply() key amount else undo()
+      }
+      effect apply() { allow anyone n <- 1 }
+      effect undo() { allow anyone n <- 0 }
+      screen Page { text "x" }
+    `)).toThrow(/crossing key/);
+    expect(() => load(`
+      shared n = 0
+      effect send() {
+        allow anyone
+        after 0.ms apply() else undo()
+      }
+      effect apply() { allow anyone n <- 1 }
+      effect undo() { allow anyone n <- 0 }
+      screen Page { text "x" }
+    `)).toThrow(/names a key/);
+  });
+
+  test("the same key does not append twice", () => {
+    const world = new World(load(source));
+    world.call("transfer", "anna", [vtext("a")]);
+    expect(world.read("credit")).toEqual(vint(1));
+    expect(world.again()).toBe("duplicate");
+    expect(world.read("credit")).toEqual(vint(1));
+    expect(world.log.filter((event) => event.name === "apply")).toHaveLength(1);
+  });
+
+  test("a crash between the commits delivers the message once", () => {
+    const world = new World(load(source));
+    world.autoDeliver = false;
+    world.call("transfer", "anna", [vtext("a")]);
+    expect(world.read("debit")).toEqual(vint(1));
+    expect(world.read("credit")).toEqual(vint(0));
+    expect(field(world.snapshot("anna"), "open")).toEqual({ t: "list", xs: [vtext("transfer")] });
+    const bytes = world.exportLog();
+    const next = new World(load(source));
+    next.autoDeliver = false;
+    next.loadLog(bytes);
+    expect(next.read("credit")).toEqual(vint(0));
+    expect(next.deliverCrossings()).toBe(1);
+    expect(next.read("credit")).toEqual(vint(1));
+    expect(next.again()).toBe("duplicate");
+    expect(next.log.filter((event) => event.name === "apply")).toHaveLength(1);
+  });
+
+  test("a dropped delivery stays until a later one commits", () => {
+    const world = new World(load(source));
+    world.autoDeliver = false;
+    world.call("transfer", "anna", [vtext("a")]);
+    expect(world.miss()).toBe("drop");
+    expect(world.read("credit")).toEqual(vint(0));
+    expect(world.deliverCrossings()).toBe(1);
+    expect(world.read("credit")).toEqual(vint(1));
+    expect(world.openEffects("anna")).toEqual([]);
+  });
+
+  test("a later message waits for the earlier one", () => {
+    const world = new World(load(`
+      shared first = 0
+      shared second = 0
+      effect send(a: Text, b: Text) {
+        allow anyone
+        after 0.ms left(a) key a else left(a)
+        after 0.ms right(b) key b else right(b)
+      }
+      effect left(a: Text) {
+        allow caller == clock
+        first <- 1
+      }
+      effect right(b: Text) {
+        allow caller == clock
+        second <- first
+      }
+      screen Page { text "{first}" }
+    `));
+    world.autoDeliver = false;
+    world.call("send", "anna", [vtext("a"), vtext("b")]);
+    expect(world.step(1)).toBe("held");
+    expect(world.read("second")).toEqual(vint(0));
+    expect(world.step(0)).toBe("done");
+    expect(world.step(0)).toBe("done");
+    expect(world.read("first")).toEqual(vint(1));
+    expect(world.read("second")).toEqual(vint(1));
+  });
+
+  test("a rejection runs the other effect once", () => {
+    const world = new World(load(`
+      shared refunds = 0
+      effect transfer(intent: Text) {
+        allow anyone
+        after 0.ms apply(intent) key intent else undo(intent)
+      }
+      effect apply(intent: Text) {
+        allow caller == clock
+        reject "no"
+      }
+      effect undo(intent: Text) {
+        allow caller == clock
+        refunds <- refunds + 1
+      }
+      screen Page { text "{refunds}" }
+    `));
+    world.autoDeliver = false;
+    world.call("transfer", "anna", [vtext("a")]);
+    expect(world.deliverCrossings()).toBe(1);
+    expect(world.read("refunds")).toEqual(vint(1));
+    expect(world.again()).toBe("duplicate");
+    expect(world.read("refunds")).toEqual(vint(1));
+    expect(world.log.map((event) => event.name)).toEqual(["transfer", "undo"]);
+  });
+
+  test("a delayed message waits for its time", () => {
+    const world = new World(load(`
+      shared credit = 0
+      effect transfer(intent: Text) {
+        allow anyone
+        after 1.min apply(intent) key intent else undo(intent)
+      }
+      effect apply(intent: Text) {
+        allow caller == clock
+        credit <- 1
+      }
+      effect undo(intent: Text) {
+        allow caller == clock
+        credit <- 0
+      }
+      screen Page { text "{credit}" }
+    `));
+    world.autoDeliver = false;
+    world.call("transfer", "anna", [vtext("a")]);
+    expect(world.deliverCrossings()).toBe(0);
+    world.autoDeliver = true;
+    world.advance(60_000);
+    expect(world.read("credit")).toEqual(vint(1));
+  });
+
+  test("stop removes a crossing that has not run", () => {
+    const world = new World(load(`
+      shared credit = 0
+      effect transfer(intent: Text) {
+        allow anyone
+        after 1.min apply(intent) key intent else undo(intent)
+      }
+      effect cancel(intent: Text) {
+        allow anyone
+        stop apply(intent)
+      }
+      effect apply(intent: Text) {
+        allow caller == clock
+        credit <- 1
+      }
+      effect undo(intent: Text) {
+        allow caller == clock
+        credit <- 0
+      }
+      screen Page { text "x" }
+    `));
+    world.autoDeliver = false;
+    world.call("transfer", "anna", [vtext("a")]);
+    world.call("cancel", "anna", [vtext("a")]);
+    world.autoDeliver = true;
+    world.advance(60_000);
+    expect(world.read("credit")).toEqual(vint(0));
+    expect(world.outbox).toHaveLength(0);
+  });
+});
