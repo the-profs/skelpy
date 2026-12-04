@@ -9,12 +9,12 @@ What Skelpy does not do yet, as of `main`. Each line was checked against the cod
 
 ## Cost of a commit
 
-Measured by `bench/commit.ts` and `bench/personal.ts`, which CI runs.
+Measured by `bench/commit.ts` and `bench/personal.ts`, which CI runs. The second one measures a commit and a `forget`.
 
 - A scalar commit does not depend on the length of the log: about 0.02 ms at 200 events and at 6400.
 - A commit with a `personal` field costs about 0.16 ms with 8000 rows. It was 51 ms with 4000 rows before the sealing, the row patch, and the marks looked only at the rows written.
 - A write by index, `orders[id] <- row` or `orders[id].total <- ...`, finds its row by a place kept beside the list, so it does not read the other rows. A row at the end of 8000 costs 0.16 ms, where a scan took 1.5 ms. What stays linear is the copy of the list, which is a copy of pointers. A `drop` of a row that is there reads the whole list. A list of fewer than 32 rows is scanned.
-- A commit that carries a `forget` rebuilds the marks of the whole state.
+- A `forget` clears a person where the index of marks says they are: the events that name them, the rows that hold them, and the messages that carry them. It reads neither the other events nor the other rows. With 8000 rows it takes 0.2 ms, where it took 50 ms. A log kept on disk is written again whole, which is what takes the time there, and a snapshot made by `compact` is read whole.
 - `locks` on a collection reads every row of it.
 
 ## Sizes

@@ -1,6 +1,7 @@
 // Commit cost with `personal` fields, at a small and at a large state. A commit swaps the marks of
 // the rows it wrote and reads no other row, so the cost stays nearly flat as the state grows. A
-// commit that walks the state is linear in it and scores about 20 here. This fails above `limit`.
+// commit that walks the state is linear in it and scores about 20 here. A forget clears one person
+// where the marks are, and the same ratio is taken for it. This fails above `limit`.
 import { load, World } from "../src/runtime/world.ts";
 import { vtext } from "../src/value/value.ts";
 
@@ -14,6 +15,10 @@ const source = `
   effect join(personal name of caller: Text) {
     allow anyone
     customers[caller] <- Customer { id: caller, name: name, city: "Rome" }
+  }
+  effect leave_for_good() {
+    allow anyone
+    forget caller
   }
   screen Page { text "x" }
 `;
@@ -49,10 +54,36 @@ grow(large);
 const late = median();
 const ratio = late / Math.max(early, 0.005);
 
+// A forget at a small and a large state. A forget that rebuilds every mark, or reads the whole log,
+// takes time in proportion to the state and scores about 15 here.
+function forgetCost(rows: number): number {
+  const many = new World(load(source));
+  for (let i = 0; i < rows; i++) if (!many.call("join", `user${i}`, [vtext(`name${i}`)]).ok) throw new Error("join failed");
+  const times: number[] = [];
+  for (let i = 0; i < sample; i++) {
+    const start = performance.now();
+    if (!many.call("leave_for_good", `user${rows - 1 - i}`, []).ok) throw new Error("forget failed");
+    times.push(performance.now() - start);
+  }
+  return times.sort((a, b) => a - b)[sample >> 1]!;
+}
+
 console.log(`commit with ${small} personal rows: ${early.toFixed(3)} ms`);
 console.log(`commit with ${large} personal rows: ${late.toFixed(3)} ms`);
 console.log(`ratio: ${ratio.toFixed(2)} for ${large / small} times the rows (limit ${limit})`);
+
+const forgetEarly = forgetCost(small);
+const forgetLate = forgetCost(large);
+const forgetRatio = forgetLate / Math.max(forgetEarly, 0.05);
+console.log(`forget with ${small} personal rows: ${forgetEarly.toFixed(3)} ms`);
+console.log(`forget with ${large} personal rows: ${forgetLate.toFixed(3)} ms`);
+console.log(`ratio: ${forgetRatio.toFixed(2)} for ${large / small} times the rows (limit ${limit})`);
+
 if (ratio > limit) {
   console.error("a commit got slower as the state grew");
+  process.exit(1);
+}
+if (forgetRatio > limit) {
+  console.error("a forget got slower as the state grew");
   process.exit(1);
 }

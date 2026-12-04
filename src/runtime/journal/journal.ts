@@ -29,6 +29,7 @@ import {
 } from "../../log/log.ts";
 import { crossingOrders } from "./crossing.ts";
 import { redactValue } from "../../value/personal.ts";
+import { carryRows, rowsWritten } from "../../value/rows.ts";
 import { field, idKey, mapContainers, rec, reveal, vint, vtext, vid, NONE, type Value } from "../../value/value.ts";
 
 export type EveryJob = { name: string; args: SExpr[]; ms: number; at: bigint };
@@ -140,7 +141,12 @@ export function compactJournal(state: Journal, untilSeq: bigint, hooks: { reinde
   hooks.save();
 }
 
-export function revertForgets(state: Journal, ids: Value[], reindex: () => void): () => void {
+// Where the marks of a person are, as the index of marks knows them: `log:<seq>` is an event,
+// `name:<collection>` is the state, and `msg:<key>` is a message not yet delivered. `drop` takes the
+// person out of the index once they are cleared.
+export type ForgetHooks = { where(id: Value): string[]; drop(id: Value): void; reindex(): void };
+
+export function revertForgets(state: Journal, ids: Value[], hooks: ForgetHooks): () => void {
   const log = state.log;
   const shared = new Map(state.shared);
   const outbox = state.outbox;
@@ -148,8 +154,11 @@ export function revertForgets(state: Journal, ids: Value[], reindex: () => void)
   const compacted = state.compacted;
   const lastCrossing = state.lastCrossing;
   const forgetDone = new Set(state.forgetDone);
-  state.log = log.map((event) => ({ ...event }));
-  for (const id of ids) redactId(state, id, reindex);
+  // The events that hold a mark are copied before they are cleared, and every other event is the
+  // same object as before.
+  state.log = log.slice();
+  const copied = new Set<Event>();
+  for (const id of ids) redactId(state, id, hooks, copied);
   return () => {
     state.log = log;
     state.shared = shared;
@@ -158,7 +167,7 @@ export function revertForgets(state: Journal, ids: Value[], reindex: () => void)
     state.compacted = compacted;
     state.lastCrossing = lastCrossing;
     state.forgetDone = forgetDone;
-    reindex();
+    hooks.reindex();
   };
 }
 
@@ -212,9 +221,63 @@ export function patchesAfter(state: Journal, seq: bigint): Record<string, Value>
   return changed;
 }
 
-function redactId(state: Journal, id: Value, reindex: () => void) {
+// The place of an event in a log that is in order of seq.
+function eventAt(log: readonly Event[], seq: bigint): number {
+  let low = 0;
+  let high = log.length - 1;
+  while (low <= high) {
+    const mid = (low + high) >> 1;
+    const found = log[mid]!.seq;
+    if (found === seq) return mid;
+    if (found < seq) low = mid + 1;
+    else high = mid - 1;
+  }
+  return log.findIndex((event) => event.seq === seq);
+}
+
+// Clears the rows of a collection that the places name, and no other row. A row id may hold a colon
+// itself, so each stretch of a place that ends at a colon is tried as the id. Any row that is hit and
+// is not the right one is cleared of the same person and no more, so a hit too many does no harm. When a
+// place names no row, or the list cannot say which row a place is, the whole list is cleared.
+function redactRows(value: Value, places: string[], walk: (value: Value) => Value): Value {
+  if (value.t !== "list") return walk(value);
+  const at = new Set<number>();
+  for (const place of places) {
+    const parts = place.split(":");
+    let found = false;
+    for (let n = 1; n <= parts.length; n++) {
+      const hits = rowsWritten(value.xs, parts.slice(0, n).join(":"));
+      if (hits === null) return walk(value);
+      for (const hit of hits) {
+        at.add(hit);
+        found = true;
+      }
+    }
+    if (!found) return walk(value);
+  }
+  const xs = value.xs.slice();
+  for (const hit of at) xs[hit] = walk(xs[hit]!);
+  carryRows(value.xs, xs, Math.min(...at), Math.max(...at) + 1);
+  return { t: "list", xs };
+}
+
+// Clears one person where the index says their marks are, and only there: the events that name
+// them, the collections that hold them, and the messages that carry them. A snapshot is not in the
+// index, so it is read whole.
+function redactId(state: Journal, id: Value, hooks: ForgetHooks, copied: Set<Event>) {
   const walk = (value: Value) => redactValue(value, id);
-  for (const event of state.log) {
+  const places = hooks.where(id);
+  const named = (prefix: string) => places.filter((place) => place.startsWith(prefix)).map((place) => place.slice(prefix.length));
+  // A collection inside a value adds `:<id>` to a place, so the seq is what stands before the first colon.
+  for (const seq of new Set(named("log:").map((place) => place.split(":")[0]!))) {
+    const at = eventAt(state.log, BigInt(seq));
+    if (at < 0) continue;
+    let event = state.log[at]!;
+    if (!copied.has(event)) {
+      event = { ...event };
+      copied.add(event);
+      state.log[at] = event;
+    }
     event.writes = walk(event.writes);
     event.args = walk(event.args);
     event.result = walk(event.result);
@@ -231,13 +294,28 @@ function redactId(state: Journal, id: Value, reindex: () => void) {
       crossings: state.compacted.crossings.map((job) => ({ ...job, args: job.args.map(walk), elseArgs: job.elseArgs.map(walk) })),
     };
   }
-  for (const [key, value] of state.shared) state.shared.set(key, walk(value));
+  // A place in the state is the collection, and the row after it when the marks sit in a row.
+  const held = new Map<string, string[] | null>();
+  for (const place of named("name:")) {
+    const cut = place.indexOf(":");
+    const name = cut < 0 ? place : place.slice(0, cut);
+    const rows = held.get(name);
+    if (cut < 0 || rows === null) held.set(name, null);
+    else held.set(name, [...(rows ?? []), place.slice(cut + 1)]);
+  }
+  for (const [name, rows] of held) {
+    const value = state.shared.get(name);
+    if (value) state.shared.set(name, rows ? redactRows(value, rows, walk) : walk(value));
+  }
   const redactJob = (job: Crossing): Crossing => ({ ...job, args: job.args.map(walk), elseArgs: job.elseArgs.map(walk) });
-  state.outbox = state.outbox.map(redactJob);
+  // A key may hold colons itself, so a message is matched by its whole place, with or without a row after it.
+  const sent = named("msg:");
+  const carries = (job: Crossing) => sent.some((place) => place === job.key || place.startsWith(`${job.key}:`));
+  state.outbox = state.outbox.map((job) => (carries(job) ? redactJob(job) : job));
   if (state.lastCrossing) state.lastCrossing = redactJob(state.lastCrossing);
-  state.pending = replayPending(state.log, state.compacted?.pending ?? []);
-  reindex();
+  state.pending = state.pending.map((job) => ({ ...job, args: job.args.map(walk) }));
   state.forgetDone.add(idKey(id));
+  hooks.drop(id);
 }
 
 function journalBytes(state: Journal): Uint8Array {

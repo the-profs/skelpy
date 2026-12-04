@@ -480,6 +480,8 @@ export class World {
         });
         let undoForget: (() => void) | null = null;
         if (forgets.length) {
+          // What this commit wrote is in the index before the marks of the people are looked up in it.
+          this.reindexLive(this.log.at(-1)!, rewritten);
           const marked = this.markedNames(forgets);
           undoForget = this.applyForgets(forgets);
           this.rewrite = true;
@@ -498,11 +500,13 @@ export class World {
             else this.shared.delete(item.name);
           }
           this.tells.length = tellsBefore;
+          if (forgets.length) this.reindex();
           this.serverLog(err instanceof Error ? err.message : String(err));
           return { ok: false, reject: "unavailable" };
         }
         if (!forgets.length) this.pending = applySchedule(schedule, this.pending);
-        this.noteEvent(this.log.at(-1)!, forgets.length ? undefined : rewritten);
+        // A commit that forgot has put its writes in the index already, and cleared them since.
+        this.noteEvent(this.log.at(-1)!, forgets.length ? [] : rewritten);
         this.afters.set(owner, (this.afters.get(owner) ?? 0) + added);
         // The commits that a call sends on to other effects are one change to the people watching.
         this.lastChanged = this.carrying ? { ...this.lastChanged, ...changed } : changed;
@@ -908,7 +912,15 @@ export class World {
   }
 
   private applyForgets(ids: Value[]): () => void {
-    return revertForgets(this.journal(), ids, () => this.reindex());
+    return revertForgets(this.journal(), ids, {
+      where: (id) => this.domains(id),
+      // Nothing of them is left to find, and no one else's marks moved.
+      drop: (id) => {
+        this.personalIndex.delete(idKey(id));
+        this.indexedOutbox = this.outbox;
+      },
+      reindex: () => this.reindex(),
+    });
   }
 
   exportLog(): Uint8Array {
@@ -1107,7 +1119,7 @@ export class World {
       this.serverLog(err instanceof Error ? err.message : String(err));
       return false;
     }
-    this.noteEvent(event);
+    this.noteEvent(event, []);
     const cleared = Object.fromEntries(marked.map((name) => [name, this.shared.get(name) ?? NONE]));
     this.lastChanged = this.carrying ? { ...this.lastChanged, ...cleared } : cleared;
     noteSession(this.surface(), "clock", "forget");
@@ -1214,6 +1226,8 @@ export class World {
     indexMarks(this.personalIndex, this.forgetDone, event.writes, `log:${event.seq}`);
     indexMarks(this.personalIndex, this.forgetDone, event.args, `log:${event.seq}`);
     indexMarks(this.personalIndex, this.forgetDone, event.schedule, `log:${event.seq}`);
+    indexMarks(this.personalIndex, this.forgetDone, event.result, `log:${event.seq}`);
+    indexMarks(this.personalIndex, this.forgetDone, event.declassify, `log:${event.seq}`);
   }
 
   private markJob(job: PendingJob, mark: (value: Value, domain: string) => void) {
