@@ -2484,11 +2484,11 @@ describe("crossings", () => {
     };
     expect(world.call("pay", "anna", [vtext("k"), vtext("n"), vint(100)]).ok).toBe(true);
     expect(world.read("sender")).toEqual(vint(900));
-    expect(keys(0)).toEqual([vtext("t:k"), vtext("t:n")]);
+    expect(keys(0)).toEqual([vtext("credit|t:k"), vtext("credit|t:n")]);
     expect(world.call("pay", "anna", [vtext("k"), vtext("m"), vint(100)]).ok).toBe(true);
     expect(world.read("sender")).toEqual(vint(800));
     expect(world.log).toHaveLength(2);
-    expect(keys(1)).toEqual([vtext("t:m")]);
+    expect(keys(1)).toEqual([vtext("credit|t:m")]);
     const length = world.log.length;
     expect(world.call("pay", "anna", [vtext("k"), vtext("m"), vint(100)]).ok).toBe(true);
     expect(world.log).toHaveLength(length);
@@ -3698,5 +3698,102 @@ describe("the booking project", () => {
     expect(world.call("decline", "clock", [anna], world.clockId).ok).toBe(true);
     expect(world.step(0)).toBe("done");
     expect(seats()).toEqual(vint(4));
+  });
+});
+
+describe("crossing keys are scoped to the effect they call", () => {
+  const source = `
+    shared taken = 0
+    shared confirmed = 0
+    effect request() {
+      allow anyone
+      after 0.ms take(caller) key caller else release(caller)
+    }
+    effect take(who: Id) {
+      allow caller == clock
+      taken <- taken + 1
+      after 0.ms confirm(who) key who else release(who)
+    }
+    effect confirm(who: Id) {
+      allow caller == clock
+      confirmed <- confirmed + 1
+    }
+    effect release(who: Id) {
+      allow caller == clock
+      taken <- 0
+    }
+    screen Page { text "{taken} {confirmed}" }
+  `;
+
+  test("the same key value to two effects is two keys", () => {
+    const world = new World(load(source));
+    expect(world.call("request", "anna").ok).toBe(true);
+    expect(world.log.map((event) => event.name)).toEqual(["request", "take", "confirm"]);
+    expect(world.read("taken")).toEqual(vint(1));
+    expect(world.read("confirmed")).toEqual(vint(1));
+  });
+
+  test("the same key to the same effect with other arguments is still a conflict", () => {
+    const world = new World(load(`
+      shared total = 0
+      effect send(n: Int) {
+        allow anyone
+        after 0.ms apply(n) key caller else undo(n)
+      }
+      effect apply(n: Int) {
+        allow caller == clock
+        total <- total + n
+      }
+      effect undo(n: Int) {
+        allow caller == clock
+        total <- 0
+      }
+      screen Page { text "{total}" }
+    `));
+    expect(world.call("send", "anna", [vint(2)]).ok).toBe(true);
+    expect(world.call("send", "anna", [vint(3)]).ok).toBe(true);
+    expect(world.read("total")).toEqual(vint(0));
+  });
+
+  test("one effect may send the same key to two effects, but not twice to one", () => {
+    const two = (second: string) => `
+      shared n = 0
+      effect fan(k: Text) {
+        allow anyone
+        after 0.ms a(1) key k else b(1)
+        after 0.ms ${second} key k else b(1)
+      }
+      effect a(x: Int) { allow caller == clock
+        n <- x }
+      effect b(x: Int) { allow caller == clock
+        n <- 0 }
+      effect c(x: Int) { allow caller == clock
+        n <- x }
+      screen Page { text "{n}" }
+    `;
+    expect(() => load(two("c(1)"))).not.toThrow();
+    expect(() => load(two("a(2)"))).toThrow(/a crossing key is used twice/);
+  });
+
+  test("a log written before the keys were scoped still loads and delivers", () => {
+    const sender = new World(load(source));
+    sender.autoDeliver = false;
+    expect(sender.call("request", "anna").ok).toBe(true);
+    // The old format kept the key as written, without the name of the effect in front of it.
+    const unscope = (value: Value): Value => {
+      if (value.t === "text") return value.s.startsWith("take|") ? vtext(value.s.slice("take|".length)) : value;
+      if (value.t === "list") return { t: "list", xs: value.xs.map(unscope) };
+      if (value.t === "rec") return { ...value, f: value.f.map(([key, item]) => [key, key === "key" ? unscope(item) : item] as [string, Value]) };
+      return value;
+    };
+    for (const event of sender.log) event.schedule = unscope(event.schedule);
+    const old = new World(load(source));
+    old.autoDeliver = false;
+    old.loadLog(sender.exportLog());
+    expect(old.outbox.map((job) => job.key.startsWith("d:"))).toEqual([true]);
+    expect(old.deliverCrossings()).toBeGreaterThan(0);
+    expect(old.outbox).toHaveLength(0);
+    expect(old.read("taken")).toEqual(vint(1));
+    expect(old.read("confirmed")).toEqual(vint(1));
   });
 });

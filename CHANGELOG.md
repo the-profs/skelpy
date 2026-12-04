@@ -20,6 +20,7 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 
 - A log event records each written row, the collection and the id with the value before and after, and leaves untouched rows out. A scalar write stays a scalar before and after. An older event that stored the whole collection still loads.
 - `locks` on a collection remains a read of every row on one log. It is not a per-row operation.
+- A crossing key is scoped to the effect it calls. `take` with the key `anna` and `confirm` with the key `anna` are two keys, where they used to collide and run `else`. To one effect the same key with other arguments still fails. Two `after` in one effect may share a key value if they call different effects. A log written before this keeps its keys, and loads and delivers as before.
 
 ### Fixed
 

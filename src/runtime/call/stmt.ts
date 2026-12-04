@@ -155,7 +155,8 @@ export function runStmts(host: StmtHost, body: Stmt[], env: Env, writes: [string
       if (stmt.key) {
         const key = crossingText(host.ev(stmt.key, env));
         if (!key || !stmt.compensate) throw new Halt("unavailable");
-        op.key = vtext(key);
+        // The key is scoped to the effect it calls, so one value may name two intentions.
+        op.key = vtext(`${stmt.name}|${key}`);
         op.hash = vtext(argsHash(args));
         op.from = vtext(host.worldId);
         op.undo = vtext(stmt.compensate.name);
