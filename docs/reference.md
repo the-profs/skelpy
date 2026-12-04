@@ -128,6 +128,8 @@ after 0.ms apply(Credit(orders[id])) key id else undo(id)
 
 `forget` clears a `personal` value in every place it was stored, including a message that has not been delivered. `forgotten caller` is true when none of those places remain.
 
+A crossing can commit its first effect on one log and the later effect on another. The first log keeps the message until the second log has recorded the key.
+
 `after` with a `key` is a message to a later effect. The key is `Text`, `Int`, or `Id`. The same key does not append a second event. `else` names the effect that runs if the later effect rejects. Messages from one effect run in source order. `pending` on the first effect stays until the later effect commits, or the `else` effect commits. `stop` removes a message that has not run.
 
 ```sky

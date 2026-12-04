@@ -56,7 +56,14 @@ type PendingJob = { name: string; args: Value[]; at: bigint };
 
 const CROSS = "cross\0";
 
-type Crossing = {
+function carriedKey(gate: string): string {
+  if (!gate.startsWith(CROSS)) return "";
+  const body = gate.slice(CROSS.length);
+  const cut = body.indexOf("\0");
+  return cut < 0 ? body : body.slice(0, cut);
+}
+
+export type Crossing = {
   intent: bigint;
   ord: number;
   source: string;
@@ -124,6 +131,7 @@ export class World {
   outbox: Crossing[] = [];
   private personalIndex = new Map<string, Set<string>>();
   private forgetDone = new Set<string>();
+  private nextOrd = new Map<string, number>();
   doneCross = new Set<string>();
   autoDeliver = true;
   dropped = 0;
@@ -1734,9 +1742,10 @@ export class World {
     this.pending = replayPending(this.log, this.compacted?.pending ?? []);
     const kept = this.compacted?.gateKeys ?? [];
     this.gateKeys = new Set([...kept, ...this.log.map((event) => event.gateKey).filter((key) => key.length > 0)]);
-    this.doneCross = new Set([...this.gateKeys].filter((key) => key.startsWith(CROSS)).map((key) => key.slice(CROSS.length)));
+    this.doneCross = new Set([...this.gateKeys].filter((key) => key.startsWith(CROSS)).map(carriedKey));
     this.outbox = foldCrossings(this.log, this.compacted?.crossings ?? [], this.doneCross);
     this.reindex();
+    this.rebuildOrder();
     if (this.autoDeliver) this.deliverCrossings();
     for (const job of this.everyNext) {
       const last = [...this.log].reverse().find((event) => event.name === job.name);
@@ -1795,6 +1804,64 @@ export class World {
     return "drop";
   }
 
+  hand(other: World): string {
+    const job = this.headCrossing();
+    if (!job) return "later";
+    const result = other.accept(job);
+    if (result === "done" || result === "duplicate") this.acknowledge(job.key);
+    return result;
+  }
+
+  accept(job: Crossing): string {
+    if (this.doneCross.has(job.key)) return "duplicate";
+    const intent = job.intent.toString();
+    if (job.ord !== (this.nextOrd.get(intent) ?? 0)) return "held";
+    const result = this.guard(() => {
+      this.lastCrossing = job;
+      const gate = `${CROSS}${job.key}\0${job.intent}\0${job.ord}`;
+      if (this.runCrossing(job.name, job.args, gate)) return "done";
+      if (job.elseName && this.runCrossing(job.elseName, job.elseArgs, gate)) return "done";
+      return "retry";
+    });
+    if (result === "done") this.nextOrd.set(intent, job.ord + 1);
+    return result;
+  }
+
+  private acknowledge(key: string) {
+    if (this.doneCross.has(key)) return;
+    this.seq += 1n;
+    const event: Event = {
+      seq: this.seq,
+      time: this.time,
+      caller: this.clockId,
+      name: "ack",
+      args: { t: "list", xs: [] },
+      result: NONE,
+      reads: { t: "list", xs: [] },
+      writes: rec({}),
+      schema: Object.fromEntries(this.prog.version),
+      schedule: { t: "list", xs: [] },
+      gateKey: CROSS + key,
+      declassify: NONE,
+    };
+    this.log.push(event);
+    this.noteEvent(event);
+    this.saved(event);
+  }
+
+  private rebuildOrder() {
+    this.nextOrd.clear();
+    for (const event of this.log) {
+      if (!event.gateKey.startsWith(CROSS)) continue;
+      const parts = event.gateKey.slice(CROSS.length).split("\0");
+      if (parts.length < 3) continue;
+      const intent = parts[1]!;
+      const ord = Number(parts[2]);
+      const seen = this.nextOrd.get(intent) ?? 0;
+      if (ord + 1 > seen) this.nextOrd.set(intent, ord + 1);
+    }
+  }
+
   private guard<T>(body: () => T): T {
     const outer = this.delivering;
     this.delivering = true;
@@ -1833,9 +1900,9 @@ export class World {
     return "retry";
   }
 
-  private runCrossing(name: string, args: Value[]): boolean {
+  private runCrossing(name: string, args: Value[], gate?: string): boolean {
     const before = this.seq;
-    this.forcedGateKey = CROSS + (this.lastCrossing?.key ?? "");
+    this.forcedGateKey = gate ?? CROSS + (this.lastCrossing?.key ?? "");
     const outcome = this.call(name, "clock", args, this.clockId);
     this.forcedGateKey = "";
     return outcome.ok && this.seq > before;
@@ -1906,13 +1973,13 @@ export class World {
     const state = this.folded(cutoff.time);
     const pending = replayPending(dropped, this.compacted?.pending ?? []);
     const gateKeys = [...(this.compacted?.gateKeys ?? []), ...dropped.map((event) => event.gateKey).filter((key) => key.length > 0)];
-    const folded = new Set(gateKeys.filter((key) => key.startsWith(CROSS)).map((key) => key.slice(CROSS.length)));
+    const folded = new Set(gateKeys.filter((key) => key.startsWith(CROSS)).map(carriedKey));
     const crossings = foldCrossings(dropped, this.compacted?.crossings ?? [], folded);
     this.compacted = { time: cutoff.time, seq: cutoff.seq, state, pending, gateKeys, crossings };
     this.log = this.log.filter((event) => event.seq > untilSeq);
     this.pending = replayPending(this.log, pending);
     this.gateKeys = new Set([...gateKeys, ...this.log.map((event) => event.gateKey).filter((key) => key.length > 0)]);
-    this.doneCross = new Set([...this.gateKeys].filter((key) => key.startsWith(CROSS)).map((key) => key.slice(CROSS.length)));
+    this.doneCross = new Set([...this.gateKeys].filter((key) => key.startsWith(CROSS)).map(carriedKey));
     this.outbox = foldCrossings(this.log, crossings, this.doneCross);
     this.reindex();
     this.saved();
@@ -2307,8 +2374,8 @@ function foldCrossings(events: Event[], open: Crossing[], done: Set<string>): Cr
   let box = open.filter((job) => !done.has(job.key));
   for (const event of events) {
     if (event.gateKey.startsWith(CROSS)) {
-      done.add(event.gateKey.slice(CROSS.length));
-      const key = event.gateKey.slice(CROSS.length);
+      const key = carriedKey(event.gateKey);
+      done.add(key);
       box = box.filter((job) => job.key !== key);
     }
     const ops = event.schedule?.t === "list" ? event.schedule.xs : [];

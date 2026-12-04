@@ -2333,3 +2333,104 @@ describe("forget across copies", () => {
     expect(field(note, "body")).toEqual({ t: "forgotten" });
   });
 });
+
+describe("two logs", () => {
+  const source = `
+    shared debit = 0
+    shared credit = 0
+    effect transfer(intent: Text) {
+      allow anyone
+      debit <- debit + 1
+      after 0.ms apply(intent) key intent else undo(intent)
+    }
+    effect apply(intent: Text) {
+      allow caller == clock
+      credit <- credit + 1
+    }
+    effect undo(intent: Text) {
+      allow caller == clock
+      credit <- 0
+    }
+    screen Page { text "{debit}" }
+  `;
+
+  test("the second commit lands on the other log", () => {
+    const sender = new World(load(source));
+    sender.autoDeliver = false;
+    expect(sender.call("transfer", "anna", [vtext("a")]).ok).toBe(true);
+    const crashed = new World(load(source));
+    crashed.autoDeliver = false;
+    crashed.loadLog(sender.exportLog());
+    const receiver = new World(load(source));
+    receiver.autoDeliver = false;
+    expect(crashed.read("debit")).toEqual(vint(1));
+    expect(crashed.read("credit")).toEqual(vint(0));
+    const job = crashed.outbox[0]!;
+    expect(receiver.accept(job)).toBe("done");
+    expect(receiver.accept(job)).toBe("duplicate");
+    expect(receiver.read("credit")).toEqual(vint(1));
+    expect(receiver.read("debit")).toEqual(vint(0));
+    expect(crashed.hand(receiver)).toBe("duplicate");
+    expect(crashed.read("credit")).toEqual(vint(0));
+    expect(crashed.outbox).toHaveLength(0);
+  });
+
+  test("a dropped message waits on the sender", () => {
+    const sender = new World(load(source));
+    const receiver = new World(load(source));
+    sender.autoDeliver = false;
+    receiver.autoDeliver = false;
+    sender.call("transfer", "anna", [vtext("a")]);
+    expect(sender.miss()).toBe("drop");
+    expect(receiver.read("credit")).toEqual(vint(0));
+    expect(sender.hand(receiver)).toBe("done");
+    expect(receiver.read("credit")).toEqual(vint(1));
+  });
+
+  test("a rejection is committed on the receiving log", () => {
+    const program = source.replace("credit <- credit + 1", "reject \"no\"").replace("credit <- 0", "credit <- credit + 1");
+    const sender = new World(load(program));
+    const receiver = new World(load(program));
+    sender.autoDeliver = false;
+    receiver.autoDeliver = false;
+    sender.call("transfer", "anna", [vtext("a")]);
+    expect(sender.hand(receiver)).toBe("done");
+    expect(sender.read("debit")).toEqual(vint(1));
+    expect(sender.read("credit")).toEqual(vint(0));
+    expect(receiver.read("credit")).toEqual(vint(1));
+    expect(receiver.log.map((event) => event.name)).toEqual(["undo"]);
+  });
+
+  test("a later message waits until the earlier one is on the other log", () => {
+    const program = `
+      shared first = 0
+      shared second = 0
+      effect send(a: Text, b: Text) {
+        allow anyone
+        after 0.ms left(a) key a else left(a)
+        after 0.ms right(b) key b else right(b)
+      }
+      effect left(a: Text) {
+        allow caller == clock
+        first <- 1
+      }
+      effect right(b: Text) {
+        allow caller == clock
+        second <- first
+      }
+      screen Page { text "{first}" }
+    `;
+    const sender = new World(load(program));
+    const receiver = new World(load(program));
+    sender.autoDeliver = false;
+    receiver.autoDeliver = false;
+    sender.call("send", "anna", [vtext("a"), vtext("b")]);
+    expect(receiver.accept(sender.outbox[1]!)).toBe("held");
+    expect(receiver.read("second")).toEqual(vint(0));
+    expect(sender.hand(receiver)).toBe("done");
+    expect(receiver.read("first")).toEqual(vint(1));
+    expect(sender.hand(receiver)).toBe("done");
+    expect(receiver.read("second")).toEqual(vint(1));
+    expect(sender.read("first")).toEqual(vint(0));
+  });
+});
