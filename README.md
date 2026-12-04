@@ -6,6 +6,8 @@ Skelpy is a language for applications where several people look at the same data
 
 A Skelpy file is a program. Saving it, testing it, and running it are commands of the language. The same source runs in a phone browser, in a desktop browser, and, for the server half, as a process on Windows, Linux, and macOS.
 
+![Two windows. Buy on the left, and the right shows the same stock.](docs/two-windows.gif)
+
 ```sky
 shared stock = 5
 
@@ -51,20 +53,29 @@ Then open [http://localhost:4173](http://localhost:4173) in two windows.
 
 `dev` accepts `--slow` (a tight link, so you can see what a phone would wait for) and `--at <iso>` (the shared state as it was at that instant).
 
-Tagged releases publish the stock example as a standalone server for Windows, Linux, and macOS. That binary is the example, not the toolchain. Day-to-day work uses Bun and this repository.
+The [0.1.0 release](https://github.com/the-profs/skelpy/releases/tag/v0.1.0) publishes the stock example as a standalone server for Windows, Linux, and macOS. That binary is the example, not the toolchain. Day-to-day work uses Bun and this repository. A version tag `v*.*.*` builds the next one.
 
 ## A slightly larger program
 
 `examples/stock.sky` is the program above, with a local panel, a presence flag, a pure preview, and tests. `examples/register.sky` is a list of records, a view that hides a field, and a second screen.
 
 ```sky
-record Order { id: Id, customer: Text, total: Money[eur], internal_cost: Money[eur] }
+record Order {
+  id: Id
+  customer: Text
+  total: Money[eur]
+  internal_cost: Money[eur]
+}
 
 view Register(Order) {
   allow anyone
   id
   total
 }
+
+shared orders = []
+
+flow rows(orders) as Register limit 8 sort total
 
 screen Page sees Register {
   for item in rows key item.id {

@@ -116,19 +116,32 @@ Inside a test, `stock = 5` sets the starting state. It is not an event. `buy() a
 
 `skelpy test file.sky` runs these blocks. `bun test` runs the interpreter suite in this repository.
 
+## Personal data
+
+A field or an argument can be marked `personal`, with the person it belongs to:
+
+```sky
+record Customer {
+  id: Id
+  personal name of id: Text
+}
+```
+
+`forget` removes that person's marked values. It rewrites them in the log, in the live state, and in the checkpoints this process holds. The event that records the deletion does not contain the deleted values.
+
 ## What gets committed
 
-The log is append-only. A successful effect adds one event and then `fsync`. Compaction and the deletion of personal data rewrite the file, because they change bytes that were already written. The folded state, the patches, and `skelpy dev --at` read that log. The device does not download it.
+The log is append-only. A successful effect adds one event and then `fsync`. Compaction rewrites the file, and so does `forget`, because both change bytes that were already written. The folded state, the patches, and `skelpy dev --at` read that log. The device does not download it.
 
 ## Brackets
 
 | Form | Role |
 | --- | --- |
 | `( )` | Calls, arguments, grouping |
-| `{ }` | Blocks. A record is `Order { id: id }`, with the type before the brace |
+| `{ }` | Blocks. A record has its type before the brace: `Order {` |
 | `[ ]` | Lists and identity access: `orders[id]`, `Money[eur]` |
 
-A block opens with `{` at the end of its header line and closes with `}` alone on a line. Indentation is for the reader. The compiler follows the braces.
+The programs in this repository open a block with `{` at the end of its header and close it with `}` alone on the following line. A record is one field per line, in that same shape. That is the form to copy. The compiler follows the braces, not the line breaks, so a record written on a single line is the same program. Indentation is for the reader.
 
 Comments are `//`.
 

@@ -54,9 +54,16 @@ effect buy() {
   stock <- stock - 1
 }
 
-record Order { id: Id, total: Money[eur] }
+record Order {
+  id: Id
+  total: Money[eur]
+}
 
-view Register(Order) { allow anyone, id, total }
+view Register(Order) {
+  allow anyone
+  id
+  total
+}
 
 flow rows(orders) as Register limit 8 sort total
 
@@ -71,6 +78,8 @@ test "name" {
 ```
 
 `let` binds a name that is not reassigned, inside `pure` and `effect`.
+
+A record in the files here is one field per line, and its closing `}` is alone on the following line. The compiler follows the braces, so the same record on a single line is the same program.
 
 ## Outcomes
 

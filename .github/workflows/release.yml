@@ -20,6 +20,7 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.5
+      - run: bun --version
       - run: bun test
       - run: bun src/cli.ts test examples/stock.sky
 
@@ -32,6 +33,7 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.5
+      - run: bun --version
       - name: Build the stock example
         run: bun src/cli.ts build examples/stock.sky
       - name: Collect binaries
