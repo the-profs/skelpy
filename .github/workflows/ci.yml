@@ -26,4 +26,4 @@ jobs:
       - name: Interpreter suite
         run: bun test
       - name: Program tests
-        run: bun src/cli.ts test examples/stock.sky
+        run: bun src/serve/cli.ts test examples/stock.sky

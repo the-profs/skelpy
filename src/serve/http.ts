@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, watch, writeFileSync } from "fs";
 import { basename, dirname, join, resolve } from "path";
 import { attachLog, logCutLine } from "../log/disk.ts";
-import { resolveProgram } from "../package.ts";
+import { resolveProgram } from "../package/package.ts";
 import { World } from "../runtime/world.ts";
 import { encode, decode } from "../value/codec.ts";
 import { field, rec, vtext, type Value } from "../value/value.ts";

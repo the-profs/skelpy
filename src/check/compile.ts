@@ -1,4 +1,4 @@
-import { fail } from "../errors.ts";
+import { fail } from "../errors/errors.ts";
 import type { Item, Stmt } from "../syntax/parser.ts";
 import { analyzeEffect, showIdentity } from "./effect/effects.ts";
 import { checkCrossings, checkPayload } from "./effect/payload.ts";

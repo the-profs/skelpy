@@ -2,10 +2,10 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "fs";
 import { dirname, resolve } from "path";
 import { createHmac } from "crypto";
-import { addPackage, addPackageUrl, createPackage, publishPackage, resolveProgram } from "./package.ts";
-import { attachLog, copyLog, logCutLine } from "./log/disk.ts";
-import { World } from "./runtime/world.ts";
-import { bundleRuntime, pageHtml, serveProgram, writeScreens } from "./serve/http.ts";
+import { addPackage, addPackageUrl, createPackage, publishPackage, resolveProgram } from "../package/package.ts";
+import { attachLog, copyLog, logCutLine } from "../log/disk.ts";
+import { World } from "../runtime/world.ts";
+import { bundleRuntime, pageHtml, serveProgram, writeScreens } from "./http.ts";
 
 const [cmd, file, ...rest] = process.argv.slice(2);
 

@@ -1,5 +1,5 @@
 import type { SExpr } from "../../syntax/expr.ts";
-import { evalExpr, type Env } from "../../eval.ts";
+import { evalExpr, type Env } from "../../eval/eval.ts";
 import type { Item } from "../../syntax/parser.ts";
 import type { Ui } from "../../syntax/ui.ts";
 import { isTruthy, NONE, rec, vint, type Value } from "../../value/value.ts";

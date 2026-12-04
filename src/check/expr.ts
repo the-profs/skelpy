@@ -1,4 +1,4 @@
-import { fail } from "../errors.ts";
+import { fail } from "../errors/errors.ts";
 import type { SExpr } from "../syntax/expr.ts";
 import { childExprs } from "./walk.ts";
 import type { Program } from "./program.ts";

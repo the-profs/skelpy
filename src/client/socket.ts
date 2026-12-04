@@ -1,9 +1,9 @@
 import { decode, encode } from "../value/codec.ts";
 import { applyDelta, isDelta } from "../value/delta.ts";
-import type { Env, PureRef } from "../eval.ts";
-import { field, vint, vtext, type Value } from "../value/value.ts";
-import { valueToExpr } from "../wire.ts";
-import { rec, textField } from "./fields.ts";
+import type { Env, PureRef } from "../eval/eval.ts";
+import { field, rec, vint, vtext, type Value } from "../value/value.ts";
+import { valueToExpr } from "../wire/wire.ts";
+import { textField } from "./fields.ts";
 
 export type Pending = { id: string; name: string; args: Value; field: string; gen: bigint };
 

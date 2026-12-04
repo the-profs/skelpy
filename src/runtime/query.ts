@@ -1,4 +1,4 @@
-import { equal, rec, type Value } from "./value/value.ts";
+import { equal, rec, type Value } from "../value/value.ts";
 
 export type Row = Map<string, Value>;
 export type Database = Map<string, Row[]>;

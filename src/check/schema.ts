@@ -1,4 +1,4 @@
-import { fail } from "../errors.ts";
+import { fail } from "../errors/errors.ts";
 import type { Item } from "../syntax/parser.ts";
 import type { Program } from "./program.ts";
 

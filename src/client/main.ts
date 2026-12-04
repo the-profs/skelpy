@@ -1,9 +1,9 @@
-import { evalHole, type Env, type PureRef } from "../eval.ts";
+import { evalHole, type Env, type PureRef } from "../eval/eval.ts";
 import type { SExpr } from "../syntax/expr.ts";
 import { FRAME_MS, pointerGestures } from "./gestures.ts";
-import { equal, field, isTruthy, show, vint, vtext, type Value } from "../value/value.ts";
-import { valueToExpr } from "../wire.ts";
-import { num, rec, textField } from "./fields.ts";
+import { equal, field, isTruthy, rec, show, vint, vtext, type Value } from "../value/value.ts";
+import { valueToExpr } from "../wire/wire.ts";
+import { num, textField } from "./fields.ts";
 import { attachSocket, type Pending } from "./socket.ts";
 
 const app = document.querySelector("#app")!;

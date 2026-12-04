@@ -1,4 +1,4 @@
-import type { Span } from "../../errors.ts";
+import type { Span } from "../../errors/errors.ts";
 import type { SExpr } from "../../syntax/expr.ts";
 import type { Item, Stmt } from "../../syntax/parser.ts";
 import type { Ui } from "../../syntax/ui.ts";

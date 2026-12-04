@@ -1,4 +1,4 @@
-import type { Value } from "../value/value.ts";
+import type { Value } from "../../value/value.ts";
 
 export type Outcome =
   | { ok: true; result: Value; parked?: boolean }

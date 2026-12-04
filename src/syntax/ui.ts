@@ -1,4 +1,4 @@
-import type { Span } from "../errors.ts";
+import type { Span } from "../errors/errors.ts";
 import type { SExpr } from "./expr.ts";
 
 export type Action =

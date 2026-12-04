@@ -1,6 +1,6 @@
-import { mentionsField } from "./check/walk.ts";
-import type { SExpr } from "./syntax/expr.ts";
-import { equal, field, isTruthy, rec, reveal, show, vint, vbool, vtext, NONE, type Value } from "./value/value.ts";
+import { mentionsField } from "../check/walk.ts";
+import type { SExpr } from "../syntax/expr.ts";
+import { equal, field, isTruthy, rec, reveal, show, vint, vbool, vtext, NONE, type Value } from "../value/value.ts";
 
 export type Env = Map<string, Value>;
 
@@ -67,7 +67,7 @@ export function evalExpr(e: SExpr, env: Env, hooks?: EvalHooks): Value {
       const list = evalExpr(e.list, env, hooks);
       if (list.t !== "list") throw new Error("fold expects a list");
       let acc = evalExpr(e.init, env, hooks);
-      const personal = mentionsPersonal(e.body, hooks?.personal ?? (() => false));
+      const personal = mentionsField(e.body, hooks?.personal ?? (() => false));
       let rows = 0;
       for (const item of list.xs) {
         const scope = new Map(env);
@@ -202,14 +202,10 @@ export function evalHole(e: SExpr, env: Env, pures: Map<string, PureRef>): Value
 
 function contributes(expr: SExpr, env: Env, hooks: EvalHooks | undefined, personal: (name: string) => boolean): boolean {
   if (expr.k === "if") {
-    if (mentionsPersonal(expr.cond, personal)) return true;
+    if (mentionsField(expr.cond, personal)) return true;
     const branch = isTruthy(evalExpr(expr.cond, env, hooks)) ? expr.then : expr.else;
     return contributes(branch, env, hooks, personal);
   }
-  return mentionsPersonal(expr, personal);
-}
-
-function mentionsPersonal(expr: SExpr, personal: (name: string) => boolean): boolean {
   return mentionsField(expr, personal);
 }
 

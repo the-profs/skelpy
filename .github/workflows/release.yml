@@ -22,7 +22,7 @@ jobs:
           bun-version: 1.4.5
       - run: bun --version
       - run: bun test
-      - run: bun src/cli.ts test examples/stock.sky
+      - run: bun src/serve/cli.ts test examples/stock.sky
 
   stock:
     name: stock server
@@ -35,16 +35,16 @@ jobs:
           bun-version: 1.4.5
       - run: bun --version
       - name: Build the stock example
-        run: bun src/cli.ts build examples/stock.sky
+        run: bun src/serve/cli.ts build examples/stock.sky
       - name: Embed the browser client and compile the skelpy command
         run: |
           bun build src/client/main.ts --target=browser --minify --outfile=dist/runtime.js
           bun -e 'import { readFileSync, writeFileSync } from "fs"; const js = readFileSync("dist/runtime.js", "utf8"); writeFileSync("src/serve/browser-runtime.ts", "export const browserRuntime: string | null = " + JSON.stringify(js) + ";\n");'
           mkdir -p release
-          bun build src/cli.ts --compile --target=bun-linux-x64 --outfile=release/skelpy-linux-x64
-          bun build src/cli.ts --compile --target=bun-windows-x64 --outfile=release/skelpy-windows-x64.exe
-          bun build src/cli.ts --compile --target=bun-darwin-x64 --outfile=release/skelpy-darwin-x64
-          bun build src/cli.ts --compile --target=bun-darwin-arm64 --outfile=release/skelpy-darwin-arm64
+          bun build src/serve/cli.ts --compile --target=bun-linux-x64 --outfile=release/skelpy-linux-x64
+          bun build src/serve/cli.ts --compile --target=bun-windows-x64 --outfile=release/skelpy-windows-x64.exe
+          bun build src/serve/cli.ts --compile --target=bun-darwin-x64 --outfile=release/skelpy-darwin-x64
+          bun build src/serve/cli.ts --compile --target=bun-darwin-arm64 --outfile=release/skelpy-darwin-arm64
           chmod +x release/skelpy-linux-x64 release/skelpy-darwin-x64 release/skelpy-darwin-arm64
       - name: Collect the stock servers
         run: |

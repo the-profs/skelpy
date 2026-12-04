@@ -1,4 +1,4 @@
-import { CompileError, fail, type Span } from "../errors.ts";
+import { CompileError, fail, type Span } from "../errors/errors.ts";
 import type { Param, Path, Pattern, SExpr, SType } from "./expr.ts";
 import { lex, type Tok } from "./lexer.ts";
 import type { Action, Look, Ui } from "./ui.ts";

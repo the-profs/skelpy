@@ -2,24 +2,24 @@ import { compile } from "../check/compile.ts";
 import { personalField } from "../check/personal.ts";
 import { FLOW_CAP, type Program, type QueueNeed } from "../check/program.ts";
 import { assertSchema, schemaHeader, type SchemaHeader } from "../check/schema.ts";
-import { runQuery, type Database } from "../query.ts";
+import { runQuery, type Database } from "./query.ts";
 import { encode } from "../value/codec.ts";
-import { evalExpr, type Env } from "../eval.ts";
-import { fail } from "../errors.ts";
+import { evalExpr, type Env } from "../eval/eval.ts";
+import { fail } from "../errors/errors.ts";
 import type { SExpr } from "../syntax/expr.ts";
 import { parse, type Item, type Stmt } from "../syntax/parser.ts";
 import { CROSS, applySchedule, foldCrossings, textOf, touches, type Crossing, type Event, type LogSnapshot, type PendingJob } from "../log/log.ts";
 import { indexMarks, sealValue } from "../value/personal.ts";
 import { idKey, isTruthy, rec, reveal, vid, vint, vtext, NONE, type Value } from "../value/value.ts";
-import { accountId, admitAddress, openGate, verifyOperator } from "./admit.ts";
+import { accountId, admitAddress, openGate, verifyOperator } from "./call/admit.ts";
 import { deliverReady, headCrossing } from "./journal/crossing.ts";
 import { createFlowCache } from "./session/flow.ts";
 import { compactJournal, exportJournal, foldShared, ingestLog, patchesAfter, persistJournal, revertForgets, type Journal } from "./journal/journal.ts";
-import { type CallMode, type LiveCall, type Outcome } from "./outcome.ts";
+import { type CallMode, type LiveCall, type Outcome } from "./call/outcome.ts";
 import { createPatchCache, fanout as runFanout } from "./session/patch.ts";
 import { layerLocal, openSession, resetSurface as fillSurface, screenAllowed as allowScreen, type SessionState } from "./session/presence.ts";
-import { acquireSlots, pinSlot, releaseSlots, resolveQueueNeeds, touchSlots, unpinSlot, waitExpired, type Slot } from "./queue.ts";
-import { Halt, Reject, runStmts, type StmtHost } from "./stmt.ts";
+import { acquireSlots, pinSlot, releaseSlots, resolveQueueNeeds, touchSlots, unpinSlot, waitExpired, type Slot } from "./call/queue.ts";
+import { Halt, Reject, runStmts, type StmtHost } from "./call/stmt.ts";
 import { noteSession, projectSnapshot, publishSession, reconnectView, screenDocument, type SurfaceHost } from "./session/surface.ts";
 
 type Waiter = {
@@ -355,7 +355,7 @@ export class World {
     if (!allow || allow.k !== "allow" || !isTruthy(this.ev(allow.expr, env))) {
       return this.remember(callId, { ok: false, failure: "forbidden" });
     }
-    const needs = this.resolveNeeds(effect, fn.params.map((p) => p.name), args, caller);
+    const needs = resolveQueueNeeds(this.prog, effect, fn.params.map((p) => p.name), args, caller);
     const argBytes = encode({ t: "list", xs: args.filter((_, i) => !fn.params[i]?.secret) }).length;
     this.depth++;
     let held: QueueNeed[] | null = null;
@@ -364,7 +364,7 @@ export class World {
     let committed = false;
     let restoreTurn: (() => void) | null = null;
     try {
-      const slot = this.acquire(needs);
+      const slot = acquireSlots(this.slots, needs, { cap: this.queueCap, depth: this.depth, time: this.time, forced: this.forcedFull });
       if (slot === "wait") {
         this.waiters.push({ effect, as, args, callerId, callId, stamp, live, at: this.time, wall: Date.now() });
         return { ok: false, waiting: true };
@@ -632,14 +632,6 @@ export class World {
     return value;
   }
 
-  private resolveNeeds(effect: string, params: string[], args: Value[], caller: Value): QueueNeed[] {
-    return resolveQueueNeeds(this.prog, effect, params, args, caller);
-  }
-
-  private acquire(needs: QueueNeed[]): QueueNeed[] | "wait" | null {
-    return acquireSlots(this.slots, needs, { cap: this.queueCap, depth: this.depth, time: this.time, forced: this.forcedFull });
-  }
-
   private release(needs: QueueNeed[]) {
     releaseSlots(this.slots, needs);
     if (this.waiters.length) this.pump();
@@ -706,10 +698,6 @@ export class World {
     const name = this.sessions.get(session)?.screen ?? this.screen;
     const screen = this.prog.screens.get(name) ?? this.homeScreen();
     return screen;
-  }
-
-  private currentScreen(): Item & { k: "screen" } {
-    return this.prog.screens.get(this.screen) ?? this.homeScreen();
   }
 
   execTest(body: Stmt[]) {

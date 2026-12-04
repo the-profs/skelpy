@@ -5,16 +5,15 @@ import { tmpdir } from "os";
 import { join } from "path";
 import { encode, decode, sharingEncode } from "../src/value/codec.ts";
 import { isDelta, applyDelta } from "../src/value/delta.ts";
-import { evalHole } from "../src/eval.ts";
-import { CompileError } from "../src/errors.ts";
+import { evalHole } from "../src/eval/eval.ts";
+import { CompileError } from "../src/errors/errors.ts";
 import { direction, pointerGestures, rowIndex } from "../src/client/gestures.ts";
-import { addPackage, addPackageUrl, createPackage, publishPackage, resolveProgram } from "../src/package.ts";
-import { exprValue } from "../src/wire.ts";
+import { addPackage, addPackageUrl, createPackage, publishPackage, resolveProgram } from "../src/package/package.ts";
 import { attachLog, copyLog, logCutLine, openLog, replaceFile, trimFile } from "../src/log/disk.ts";
 import { load, World } from "../src/runtime/world.ts";
 import { serveProgram, sessionCookie, slowLink, styleSheets, thin, writeScreens } from "../src/serve/http.ts";
 import { equal, field, rec, reveal, show, vint, vtext, type Value } from "../src/value/value.ts";
-import { valueToExpr } from "../src/wire.ts";
+import { exprValue, valueToExpr } from "../src/wire/wire.ts";
 
 function shows(v: Value | undefined, word: string): boolean {
   if (!v) return false;
@@ -1091,7 +1090,7 @@ describe("disk log", () => {
     expect(line).toBe(logCutLine({ bytes: new Uint8Array(readFileSync(`${path}.tail`)).length, events: 1 }));
     expect(line).toContain("lost 1 event");
     writeFileSync(path, flipped);
-    const proc = Bun.spawnSync([process.execPath, join(import.meta.dir, "../src/cli.ts"), "call", "buy", sky], {
+    const proc = Bun.spawnSync([process.execPath, join(import.meta.dir, "../src/serve/cli.ts"), "call", "buy", sky], {
       cwd: join(import.meta.dir, ".."),
       stdout: "pipe",
       stderr: "pipe",

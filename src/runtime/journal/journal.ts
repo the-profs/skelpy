@@ -1,7 +1,7 @@
 import type { Program } from "../../check/program.ts";
 import { assertSchema, type SchemaHeader } from "../../check/schema.ts";
 import { encode } from "../../value/codec.ts";
-import { evalExpr } from "../../eval.ts";
+import { evalExpr } from "../../eval/eval.ts";
 import type { SExpr } from "../../syntax/expr.ts";
 import {
   CROSS,

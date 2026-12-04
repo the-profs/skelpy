@@ -9,12 +9,12 @@
     "url": "git+https://github.com/the-profs/skelpy.git"
   },
   "bin": {
-    "skelpy": "src/cli.ts"
+    "skelpy": "src/serve/cli.ts"
   },
   "scripts": {
     "test": "bun test",
-    "dev": "bun src/cli.ts dev examples/stock.sky",
-    "check": "bun src/cli.ts test examples/stock.sky"
+    "dev": "bun src/serve/cli.ts dev examples/stock.sky",
+    "check": "bun src/serve/cli.ts test examples/stock.sky"
   },
   "engines": {
     "bun": ">=1.4.5"

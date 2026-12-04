@@ -8,8 +8,8 @@ Skelpy is early. A useful change is small, has a test, and leaves `examples/stoc
 
 ```sh
 bun test
-bun src/cli.ts dev examples/stock.sky
-bun src/cli.ts test examples/stock.sky
+bun src/serve/cli.ts dev examples/stock.sky
+bun src/serve/cli.ts test examples/stock.sky
 ```
 
 `bun test` is the interpreter suite. `skelpy test` runs the `test` blocks inside a program.

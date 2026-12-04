@@ -44,12 +44,12 @@ To work on the language itself, use [Bun](https://bun.sh) 1.4.5 or newer:
 git clone https://github.com/the-profs/skelpy.git
 cd skelpy
 bun test
-bun src/cli.ts dev examples/stock.sky
+bun src/serve/cli.ts dev examples/stock.sky
 ```
 
 Then open [http://localhost:4173](http://localhost:4173) in two windows.
 
-`bun src/cli.ts` is the `skelpy` command. The useful ones:
+`bun src/serve/cli.ts` is the `skelpy` command. The useful ones:
 
 | Command | What it does |
 | --- | --- |
@@ -106,7 +106,7 @@ Read the [guide](docs/guide.md) for the model, and the [reference](docs/referenc
 
 ```sh
 bun test
-bun src/cli.ts test examples/stock.sky
+bun src/serve/cli.ts test examples/stock.sky
 ```
 
 `bun test` is the language suite. `skelpy test` runs the `test` blocks inside a `.sky` file. Both should pass before a change is proposed. See [CONTRIBUTING.md](CONTRIBUTING.md).
