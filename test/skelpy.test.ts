@@ -13,7 +13,7 @@ import { attachLog, copyLog, logCutLine, openLog, replaceFile, trimFile } from "
 import { load, World } from "../src/runtime/world.ts";
 import { serveProgram, sessionCookie, slowLink, styleSheets, thin, writeScreens } from "../src/serve/http.ts";
 import { applyRowPatch, eventValue, RowFold } from "../src/log/log.ts";
-import { carryRows, hasTwins, placeStats, rowAt, rowsWritten, sameRow } from "../src/value/rows.ts";
+import { carryRows, fingerprint, hasTwins, lookupStats, placeStats, rowAt, rowsWith, rowsWritten, sameRow } from "../src/value/rows.ts";
 import { callArgs } from "../src/serve/args.ts";
 import { equal, field, rec, reveal, show, vid, vint, vtext, type Value } from "../src/value/value.ts";
 import { exprValue, valueToExpr } from "../src/wire/wire.ts";
@@ -3599,6 +3599,109 @@ describe("forget finds every mark", () => {
     }
     // The words of the people who were not forgotten are still there.
     expect(people.some((who) => written.get(who)!.some(everywhere))).toBe(true);
+  });
+});
+
+describe("rows by what a field holds", () => {
+  // Every row whose field has that fingerprint, and every row that has none, in the order of the list.
+  const expected = (xs: readonly Value[], name: string, print: string) =>
+    xs.filter((row) => {
+      const own = field(row, name);
+      const found = own ? fingerprint(reveal(own)) : null;
+      return found === null || found === print;
+    });
+  const prints = Array.from({ length: 6 }, (_, n) => fingerprint(vint(n))!);
+
+  test("a list made by writes keeps its lookup right without building it again", () => {
+    const next = random(5);
+    for (let round = 0; round < 12; round++) {
+      const row = (n: number): Value => rec({ id: vid(n), k: next(9) === 0 ? { t: "list", xs: [] } : vint(next(6)) });
+      let xs: Value[] = Array.from({ length: 70 + next(40) }, (_, n) => row(n));
+      let fresh = 1000;
+      // The lookup is built once, then carried.
+      for (const print of prints) expect(rowsWith(xs, "k", print)).toEqual(expected(xs, "k", print));
+      const built = lookupStats.built;
+      for (let step = 0; step < 80; step++) {
+        const prev = xs;
+        const kind = next(5);
+        const at = next(xs.length);
+        const copy = xs.slice();
+        if (kind === 0) {
+          // A row is replaced.
+          copy[at] = rec({ id: field(xs[at]!, "id")!, k: vint(next(6)) });
+          carryRows(prev, copy, at, at + 1);
+        } else if (kind === 1) {
+          // A row is added at the end.
+          copy.push(row(fresh++));
+          carryRows(prev, copy, prev.length, copy.length);
+        } else if (kind === 2) {
+          // A row is dropped.
+          copy.splice(at, 1);
+          carryRows(prev, copy, at, at);
+        } else if (kind === 3) {
+          // A sibling made from the same list is set aside, as a write that is not kept is.
+          const aside = prev.slice();
+          aside[at] = rec({ id: field(xs[at]!, "id")!, k: vint(next(6)) });
+          carryRows(prev, aside, at, at + 1);
+          copy[at] = rec({ id: field(xs[at]!, "id")!, k: vint(next(6)) });
+          carryRows(prev, copy, at, at + 1);
+        } else {
+          // A row is put in the middle, which moves the rest and is not carried.
+          copy.splice(at, 0, row(fresh++));
+          carryRows(prev, copy, at, at + 1);
+        }
+        xs = copy;
+        for (const print of prints) expect(rowsWith(xs, "k", print)).toEqual(expected(xs, "k", print));
+        // The list that was left behind still answers as it did.
+        for (const print of prints) expect(rowsWith(prev, "k", print)).toEqual(expected(prev, "k", print));
+      }
+      // Only a row in the middle, a sibling, and a list read after it was left may build again: a quarter of the steps at most.
+      expect(lookupStats.built - built).toBeLessThan(80 * 2);
+    }
+  });
+
+  test("a row that stands in two places is not lost", () => {
+    // Rows may be tested that do not match, and none that match may be missing.
+    const covers = (got: Value[], want: Value[]) => {
+      const rest = got.filter((row) => want.includes(row));
+      return rest.length === want.length && rest.every((row, i) => row === want[i]);
+    };
+    const twice = rec({ id: vid(1), k: vint(2) });
+    const xs: Value[] = [...Array.from({ length: 80 }, (_, n) => rec({ id: vid(n + 10), k: vint(n % 6) })), twice, twice];
+    for (const print of prints) expect(covers(rowsWith(xs, "k", print), expected(xs, "k", print))).toBe(true);
+    const copy = xs.slice();
+    copy[3] = rec({ id: vid(13), k: vint(2) });
+    carryRows(xs, copy, 3, 4);
+    for (const print of prints) expect(covers(rowsWith(copy, "k", print), expected(copy, "k", print))).toBe(true);
+  });
+
+  test("writes one after another build the lookup once", () => {
+    let xs: Value[] = Array.from({ length: 200 }, (_, n) => rec({ id: vid(n), k: vint(n % 6) }));
+    rowsWith(xs, "k", prints[0]!);
+    const built = lookupStats.built;
+    for (let step = 0; step < 100; step++) {
+      const copy = xs.slice();
+      const at = (step * 7) % xs.length;
+      copy[at] = rec({ id: field(xs[at]!, "id")!, k: vint((step + 1) % 6) });
+      carryRows(xs, copy, at, at + 1);
+      xs = copy;
+      rowsWith(xs, "k", prints[step % 6]!);
+    }
+    // A row dropped and a row added keep it too.
+    for (let step = 0; step < 60; step++) {
+      const copy = xs.slice();
+      const at = (step * 11) % xs.length;
+      if (step % 2 === 0) {
+        copy.splice(at, 1);
+        carryRows(xs, copy, at, at);
+      } else {
+        copy.push(rec({ id: vid(5000 + step), k: vint(step % 6) }));
+        carryRows(xs, copy, xs.length, copy.length);
+      }
+      xs = copy;
+      expect(rowsWith(xs, "k", prints[step % 6]!)).toEqual(expected(xs, "k", prints[step % 6]!));
+    }
+    expect(lookupStats.built).toBe(built);
   });
 });
 

@@ -5,6 +5,7 @@ import { evalExpr, type Env } from "../../eval/eval.ts";
 import type { SExpr } from "../../syntax/expr.ts";
 import type { Item } from "../../syntax/parser.ts";
 import type { Ui } from "../../syntax/ui.ts";
+import { fingerprint, rowsWith } from "../../value/rows.ts";
 import { field, isTruthy, rec, reveal, show, NONE, type Value } from "../../value/value.ts";
 
 export type FlowCache = {
@@ -110,7 +111,7 @@ function windowKey(prog: Program, cache: FlowCache, flow: Item & { k: "flow" }, 
   const fields = rowFields(prog, flow);
   const parts = [flow.name, String(offset)];
   for (const param of flow.params) {
-    const printed = finger(env.get(param.name));
+    const printed = fingerprint(env.get(param.name));
     if (printed === null) return null;
     parts.push(param.name, printed);
   }
@@ -118,7 +119,7 @@ function windowKey(prog: Program, cache: FlowCache, flow: Item & { k: "flow" }, 
     if (flow.params.some((param) => param.name === name)) continue;
     if (name !== "caller" && fields?.has(name)) continue;
     if (!fields && name !== "caller") return null;
-    const printed = finger(env.get(name));
+    const printed = fingerprint(env.get(name));
     if (printed === null) return null;
     parts.push(name, printed);
   }
@@ -166,53 +167,18 @@ function makePlan(prog: Program, flow: Item & { k: "flow" }): Plan | null {
   return null;
 }
 
-// What a field of the rows of one list holds, by value. A row whose field cannot be told apart by its
-// fingerprint (a list, a record) or that does not have it is in `loose` and is always tested.
-type Lookup = { found: Map<string, number[]>; loose: number[] };
-
-const lookups = new WeakMap<readonly Value[], Map<string, Lookup>>();
-
-function lookupOf(rows: readonly Value[], name: string): Lookup {
-  let byField = lookups.get(rows);
-  if (!byField) {
-    byField = new Map();
-    lookups.set(rows, byField);
-  }
-  let held = byField.get(name);
-  if (held) return held;
-  held = { found: new Map(), loose: [] };
-  for (let at = 0; at < rows.length; at++) {
-    const row = rows[at]!;
-    const own = row.t === "rec" ? row.f.find(([key]) => key === name) : undefined;
-    const print = own ? finger(reveal(own[1]) ?? NONE) : null;
-    if (print === null) {
-      held.loose.push(at);
-      continue;
-    }
-    const bucket = held.found.get(print);
-    if (bucket) bucket.push(at);
-    else held.found.set(print, [at]);
-  }
-  byField.set(name, held);
-  return held;
-}
-
-// The places in the list of the rows the window may hold, in the order of the list, or null when every row must be read.
-function candidates(prog: Program, flow: Item & { k: "flow" }, rows: readonly Value[], env: Env): number[] | null {
+// The rows the window may hold, in the order of the list, or null when every row must be read.
+function candidates(prog: Program, flow: Item & { k: "flow" }, rows: readonly Value[], env: Env): Value[] | null {
   if (rows.length < INDEXED) return null;
   const plan = planFor(prog, flow);
   if (!plan) return null;
   let print: string | null;
   try {
-    print = finger(evalExpr(plan.probe, env));
+    print = fingerprint(evalExpr(plan.probe, env));
   } catch {
     return null;
   }
-  if (print === null) return null;
-  const held = lookupOf(rows, plan.field);
-  const hit = held.found.get(print) ?? [];
-  if (held.loose.length === 0) return hit;
-  return [...hit, ...held.loose].sort((a, b) => a - b);
+  return print === null ? null : rowsWith(rows, plan.field, print);
 }
 
 function computeWindow(prog: Program, cache: FlowCache, flow: Item & { k: "flow" }, env: Env, offset: number, cap: number): Value {
@@ -241,8 +207,8 @@ function computeWindow(prog: Program, cache: FlowCache, flow: Item & { k: "flow"
       }
     }
   };
-  const at = candidates(prog, flow, rows, env);
-  let xs = at ? at.map((i) => rows[i]!).filter(passes) : rows.filter(passes);
+  const found = candidates(prog, flow, rows, env);
+  let xs = (found ?? rows).filter(passes);
   if (flow.sort) {
     const key = flow.sort;
     xs.sort((a, b) => compareValues(field(a, key), field(b, key)));
@@ -271,26 +237,4 @@ function compareValues(a: Value | undefined, b: Value | undefined): number {
   if (a.t === "int" && b.t === "int") return a.n < b.n ? -1 : a.n > b.n ? 1 : 0;
   if (a.t === "money" && b.t === "money" && a.cur === b.cur) return a.cents < b.cents ? -1 : a.cents > b.cents ? 1 : 0;
   return show(a).localeCompare(show(b));
-}
-
-function finger(value: Value | undefined): string | null {
-  if (!value) return "missing";
-  switch (value.t) {
-    case "int":
-      return `i:${value.n}`;
-    case "text":
-      return `t:${value.s}`;
-    case "bool":
-      return value.v ? "b:1" : "b:0";
-    case "none":
-      return "none";
-    case "tag":
-      return `tag:${value.name}`;
-    case "money":
-      return `m:${value.cents}:${value.cur}`;
-    case "id":
-      return `id:${[...value.b].join(".")}`;
-    default:
-      return null;
-  }
 }

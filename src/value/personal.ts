@@ -86,6 +86,8 @@ export function sealAgainst(before: Value | undefined, value: Value, prog: Progr
   const { head, tail } = sharedEnds(before.xs, value.xs);
   const xs = value.xs.slice();
   for (let i = head; i < xs.length - tail; i++) xs[i] = sealValue(xs[i]!, prog);
+  // The list the effect made carries what it took from the list before it, and the list sealed from it takes that on. One that did not come from the list before takes from it.
+  carryRows(value.xs, xs, head, xs.length - tail);
   carryRows(before.xs, xs, head, xs.length - tail);
   return { t: "list", xs };
 }
