@@ -264,10 +264,11 @@ export function runStmts(host: StmtHost, body: Stmt[], env: Env, writes: [string
         const subject = host.ev(stmt.cond.a, env);
         if (subject.t === "some") {
           const name = stmt.cond.pattern.name;
-          const prev = env.get(name);
-          const had = env.has(name);
-          env.set(name, subject.v);
+          const prev = name ? env.get(name) : undefined;
+          const had = name ? env.has(name) : false;
+          if (name) env.set(name, subject.v);
           runStmts(host, stmt.then, env, writes, session);
+          if (!name) continue;
           if (had && prev) env.set(name, prev);
           else env.delete(name);
         } else runStmts(host, stmt.else, env, writes, session);
@@ -332,7 +333,7 @@ function showExpr(expr: SExpr): string {
     case "method":
       return `${showExpr(expr.recv)}.${expr.name}(${expr.args.map(showExpr).join(", ")})`;
     case "is":
-      return `${showExpr(expr.a)} is ${expr.pattern.k === "some" ? `some(${expr.pattern.name})` : expr.pattern.k === "tag" ? expr.pattern.name : "none"}`;
+      return `${showExpr(expr.a)} is ${expr.pattern.k === "some" ? (expr.pattern.name ? `some(${expr.pattern.name})` : "some") : expr.pattern.k === "tag" ? expr.pattern.name : "none"}`;
     case "forgotten":
       return `forgotten ${showExpr(expr.subject)}`;
     default:

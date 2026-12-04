@@ -44,7 +44,7 @@ Measured by `bench/commit.ts`, `bench/personal.ts`, and `bench/fanout.ts`, which
 
 - An effect calls a `pure` only when the pure depends on its arguments alone, and the pures it calls do too. A pure that reads shared state would read what the effect has not locked, so the effect reads it and passes it in. A test calls any pure.
 - An `input` has no label of its own. `placeholder` says what to type while it is empty, and a `text` above it names it once it holds text. `hint` is the message that `check` shows.
-- A number inside a row cannot be compared in a test without `if orders[id] is some(found)`. A missing row is `none`, and `none == 2` does not compare.
+- A field of a row that may be missing does not compare: `none == 2` fails with a message that says to test `is some` or `is none` first. Whether a program may compare an Option is decided when it runs, not when it is compiled.
 
 ## Where it runs
 

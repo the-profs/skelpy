@@ -222,7 +222,7 @@ function indexValue(a: Value, i: Value): Value {
 
 function bin(op: string, a: Value, b: Value): Value {
   if (op === "==" || op === "!=") {
-    if (a.t === "none" || a.t === "some" || b.t === "none" || b.t === "some") throw new Error("cannot compare Option");
+    if (a.t === "none" || a.t === "some" || b.t === "none" || b.t === "some") throw new Error("cannot compare an Option: a row that may be missing is tested with `is some` or `is none`, or named with `is some(found)`");
     if ((a.t === "tag") !== (b.t === "tag")) throw new Error("cannot compare a tag with another type");
     const same = equal(a, b);
     return vbool(op === "==" ? same : !same);

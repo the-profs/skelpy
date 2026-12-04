@@ -15,6 +15,7 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 - `skelpy call open_slot booking.sky 19:00 4` passes arguments to the effect, one word for each parameter: `Text`, `Int`, `Money` in minor units, and `Id` as 32 hex digits. `skelpy test` with no file also runs the programs under `projects/`.
 - In a `test` block `as operator` calls the effect as the operator, so an effect with `allow caller == operator` can be tested.
 - A `let` that binds `Id.new()` can be a crossing key. A key names one intention, and a fresh `Id` is a new one.
+- `is some` with no name asks whether an Option holds a value, as `is none` asks whether it does not. `is some(found)` still names what is in it. Comparing a missing row's field fails with a message that says what to write.
 - `input name placeholder "Your name"` shows its text while the input is empty. `check`, `hint`, and `placeholder` come in any order. `placeholder` is a keyword now.
 - An effect can call a `pure` that depends on its arguments alone, and so can a pure that it calls. A test can call any `pure`. A pure sees its arguments and the shared state, and not the names of the one that calls it. A pure that reads shared state in an effect fails to compile with `reads shared state: read it in the effect and pass it in`.
 
