@@ -94,7 +94,7 @@ screen Page sees Register {
 - Presence (a cursor, "someone is typing") stored next to the real data
 - A live channel that resends a whole list to a phone
 
-Read the [guide](docs/guide.md) for the model, and the [reference](docs/reference.md) for the commands and the forms.
+Read the [guide](docs/guide.md) for the model, and the [reference](docs/reference.md) for the commands and the forms. The [roadmap](docs/roadmap.md) says what 0.1 is, and what many domains would mean later.
 
 ## Development
 
