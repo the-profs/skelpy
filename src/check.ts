@@ -417,6 +417,8 @@ function childExprs(e: SExpr): SExpr[] {
       return [e.expr];
     case "pending":
       return [];
+    case "forgotten":
+      return [e.subject];
     default:
       return [];
   }

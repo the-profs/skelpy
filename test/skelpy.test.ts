@@ -2278,3 +2278,58 @@ describe("replicas", () => {
     expect(world.read("price")).toEqual(vint(5));
   });
 });
+
+describe("forget across copies", () => {
+  test("forget clears a personal copy that is still waiting", () => {
+    const source = `
+      record Note {
+        id: Id
+        personal body of id: Text
+      }
+      message Copy(Note) {
+        allow anyone
+        id
+        body
+      }
+      shared notes = []
+      shared slips = []
+      effect keep() {
+        allow anyone
+        notes[caller] <- Note { id: caller, body: "marked" }
+      }
+      effect send() {
+        allow anyone
+        after 0.ms file(caller, Copy(notes[caller])) key caller else file(caller, Copy(notes[caller]))
+      }
+      effect file(id: Id, copy: Text) {
+        allow caller == clock
+        slips[id] <- copy
+      }
+      effect forget_me() {
+        allow anyone
+        forget caller
+      }
+      screen Page { text "x" }
+    `;
+    const world = new World(load(source));
+    world.autoDeliver = false;
+    expect(world.call("keep", "anna").ok).toBe(true);
+    expect(world.call("send", "anna").ok).toBe(true);
+    const anna = world.session("anna");
+    expect(world.domains(anna).length).toBeGreaterThan(1);
+    expect(world.forgotten(anna)).toBe(false);
+    expect(shows(world.outbox[0]?.args[1], "marked")).toBe(true);
+    expect(world.call("forget_me", "anna").ok).toBe(true);
+    expect(world.forgotten(anna)).toBe(true);
+    expect(world.domains(anna)).toEqual([]);
+    expect(shows(world.outbox[0]?.args[1], "marked")).toBe(false);
+    expect(world.deliverCrossings()).toBe(1);
+    const slips = world.read("slips");
+    const row = slips?.t === "list" ? slips.xs.find((item) => equal(reveal(field(item, "id")) ?? { t: "none" }, anna)) : undefined;
+    expect(field(row, "body")).toEqual({ t: "forgotten" });
+    expect(shows(row, "marked")).toBe(false);
+    const notes = world.read("notes");
+    const note = notes?.t === "list" ? notes.xs.find((item) => equal(reveal(field(item, "id")) ?? { t: "none" }, anna)) : undefined;
+    expect(field(note, "body")).toEqual({ t: "forgotten" });
+  });
+});

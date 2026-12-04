@@ -14,6 +14,7 @@ export type EvalHooks = {
   onRead?: (name: string) => void;
   declassify?: (expr: SExpr, value: Value) => Value;
   pending?: (name: string) => boolean;
+  forgotten?: (id: Value) => boolean;
   textMax?: number;
   query?: (recv: Value, sql: string, params: Value[]) => Value;
   pure?: (name: string, args: Value[], env: Env) => Value | undefined;
@@ -32,6 +33,8 @@ export function evalExpr(e: SExpr, env: Env, hooks?: EvalHooks): Value {
       return vtext(e.s);
     case "pending":
       return vbool(hooks?.pending?.(e.name) ?? false);
+    case "forgotten":
+      return vbool(hooks?.forgotten?.(evalExpr(e.subject, env, hooks)) ?? false);
     case "bool":
       return vbool(e.v);
     case "money":
@@ -202,6 +205,7 @@ export function valueToExpr(v: Value): SExpr {
   }
   if (kind === "name") return { k: "name", n: get("n")?.t === "text" ? get("n")!.s : "", span };
   if (kind === "pending") return { k: "pending", name: get("name")?.t === "text" ? get("name")!.s : "", span };
+  if (kind === "forgotten") return { k: "forgotten", subject: valueToExpr(get("subject") ?? { t: "none" }), span };
   if (kind === "unop") {
     return { k: "unop", op: get("op")?.t === "text" && get("op")!.s === "neg" ? "neg" : "not", a: valueToExpr(get("a") ?? NONE), span };
   }

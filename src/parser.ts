@@ -877,6 +877,10 @@ class Parser {
       const span = this.eatKw("pending").span;
       return { k: "pending", name: this.eatId(), span };
     }
+    if (this.isKw("forgotten")) {
+      const span = this.eatKw("forgotten").span;
+      return { k: "forgotten", subject: this.unary(), span };
+    }
     if (this.isKw("declassify")) {
       const span = this.eatKw("declassify").span;
       this.eatSym("(");

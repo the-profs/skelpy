@@ -31,6 +31,7 @@ const cost = { bytes: 0n, fields: "", flows: "", effects: "" };
 type Pending = { id: string; name: string; args: Value; field: string; gen: bigint };
 const pending: Pending[] = [];
 let openEffects = new Set<string>();
+let callerForgotten = false;
 
 connect();
 document.addEventListener("visibilitychange", () => {
@@ -79,6 +80,7 @@ function onMessage(msg: Value) {
       }
     }
     readOpen(msg);
+    readForgotten(msg);
     const scrolls = field(msg, "scrolls");
     if (scrolls?.t === "rec") {
       for (const [name, value] of scrolls.f) {
@@ -116,6 +118,11 @@ function onMessage(msg: Value) {
     inflight.clear();
     schedulePaint();
   }
+}
+
+function readForgotten(msg: Value) {
+  const flag = field(msg, "forgotten");
+  if (flag?.t === "bool") callerForgotten = flag.v;
 }
 
 function readOpen(msg: Value) {
@@ -442,6 +449,8 @@ function branch(node: Value): Value[] {
     ? matchSome(cond.k === "is" ? cond.a : cond, binding)
       : cond.k === "pending"
       ? inflight.has(cond.name) || openEffects.has(cond.name)
+      : cond.k === "forgotten"
+        ? cond.subject.k === "name" && cond.subject.n === "caller" && callerForgotten
       : isTruthy(evalHole(cond, env, pures));
   const chosen = matched ? field(node, "then") : field(node, "else");
   const nodes = chosen?.t === "list" ? chosen.xs : [];

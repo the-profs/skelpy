@@ -13,7 +13,7 @@ const KEYWORDS = new Set([
   "flow", "limit", "key", "if", "else", "for", "in", "preview", "tell", "live", "test",
   "expect", "history", "session", "close", "as", "not", "and", "or", "true", "false",
   "allow", "anyone", "reject", "record", "let", "drop", "export", "use", "component",
-  "pending", "failure", "enum", "migrate", "personal", "none", "some", "is", "where", "sort",
+  "pending", "forgotten", "failure", "enum", "migrate", "personal", "none", "some", "is", "where", "sort",
   "after", "stop", "every", "gate", "locks", "at", "queue", "forget", "declassify", "replica",
   "column", "row", "text", "button", "input", "scroll", "table", "cell", "go", "layer",
   "check", "hint", "back",

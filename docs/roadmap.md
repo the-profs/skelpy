@@ -42,7 +42,7 @@ after 0.ms apply(intent) key intent else undo(intent)
 
 The key is `Text`, `Int`, or `Id`. Delivery is at least once. The same key does not append a second event. Messages from one effect run in source order, and a later one waits until the earlier one has an outcome. `else` runs when the later effect rejects, and that event carries the same key, so a duplicate does not compensate twice. `pending` on the first effect stays until the later effect commits, or the `else` effect commits. `stop` removes a message that has not run. A crash after the first commit reloads the message and delivers it again.
 
-This is the delivery. One process can still run both commits in one turn when nothing holds them apart. The tests hold delivery, then delay it, duplicate it, drop it, reorder it, and reload the log between the two commits. `forget` across domains is still this milestone.
+This is the delivery. One process can still run both commits in one turn when nothing holds them apart. The tests hold delivery, then delay it, duplicate it, drop it, reorder it, and reload the log between the two commits. These pieces run on one log. A second machine is still not this milestone.
 
 ### Reference data
 
@@ -58,7 +58,7 @@ replica listed of price = 5
 
 A value allowed onto a device, through a view, is not thereby allowed onto another node. A `message` is its own declaration, with its own `allow`. The value that crosses keeps only the fields that declaration lists. A `personal` field keeps its mark.
 
-A `personal` value that is copied keeps its mark. It enters the personal index of the domain that receives it. Otherwise `forget` cannot see the copy. `forget` is then an operation across the domains that hold a mark for that person, and the language has a way to know when it has finished. A `secret` still does not appear in a message, any more than it appears in a patch.
+A `personal` value that is copied keeps its mark. It enters the index of every place it was stored, including a message that has not been delivered. `forget` clears each of those places. `forgotten caller` is true when none remain. A `secret` still does not appear in a message, any more than it appears in a patch.
 
 `allow`, views, secrets, and personal fields do not get looser because there are more machines.
 

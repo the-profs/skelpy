@@ -122,6 +122,8 @@ export class World {
   gateIds = new Map<string, Value>();
   pending: PendingJob[] = [];
   outbox: Crossing[] = [];
+  private personalIndex = new Map<string, Set<string>>();
+  private forgetDone = new Set<string>();
   doneCross = new Set<string>();
   autoDeliver = true;
   dropped = 0;
@@ -691,6 +693,7 @@ export class World {
       query: (recv, sql, params) => this.query(recv, sql, params),
       isMessage: (name) => this.prog.messages.has(name),
       message: (name, args, env) => this.projectMessage(name, args, env),
+      forgotten: (id) => this.forgotten(id),
     });
   }
 
@@ -851,6 +854,7 @@ export class World {
       effects: shell.effects,
       scrolls: rec(Object.fromEntries([...state.scroll].map(([name, at]) => [name, vint(BigInt(at))]))),
       open: this.openList(session),
+      forgotten: { t: "bool", v: this.callerForgotten(session) },
     };
     if (full) {
       const visible = Object.fromEntries([...env].filter(([key]) => !this.collectionName(key)));
@@ -924,7 +928,7 @@ export class World {
     state: { mode: string; scroll: Map<string, number> },
     changed: Value,
   ): Value {
-    const key = `${screen.name}\0${state.mode}\0${this.scrollKey(state.scroll)}\0${this.openEffects(session).join(",")}`;
+    const key = `${screen.name}\0${state.mode}\0${this.scrollKey(state.scroll)}\0${this.openEffects(session).join(",")}\0${this.callerForgotten(session) ? 1 : 0}`;
     if (this.windowCacheOn) {
       const hit = this.sharedEnvelopes.get(key);
       if (hit) return hit;
@@ -943,6 +947,7 @@ export class World {
       effects: shell.effects,
       scrolls: rec(Object.fromEntries([...state.scroll].map(([name, at]) => [name, vint(BigInt(at))]))),
       open: this.openList(session),
+      forgotten: { t: "bool", v: this.callerForgotten(session) },
       changed,
     };
     const value = rec(body);
@@ -1627,6 +1632,8 @@ export class World {
       if (!record) return value;
       const f = value.f.map(([key, fieldValue]) => {
         const decl = record.fields.find((field) => field.name === key);
+        const revealed = fieldValue.t === "personal" ? fieldValue.v : fieldValue;
+        if (fieldValue.t === "forgotten" || revealed.t === "forgotten") return [key, { t: "forgotten" }] as [string, Value];
         const inner = this.seal(plain(fieldValue));
         if (!decl?.personal) return [key, inner] as [string, Value];
         const subject = reveal(value.f.find((pair) => pair[0] === decl.personal)?.[1]) ?? NONE;
@@ -1651,6 +1658,11 @@ export class World {
       event.schedule = walk(event.schedule);
     }
     for (const [key, value] of this.shared) this.shared.set(key, walk(value));
+    const redactJob = (job: Crossing): Crossing => ({ ...job, args: job.args.map(walk), elseArgs: job.elseArgs.map(walk) });
+    this.outbox = this.outbox.map(redactJob);
+    if (this.lastCrossing) this.lastCrossing = redactJob(this.lastCrossing);
+    this.reindex();
+    this.forgetDone.add(idKey(id));
     this.saved();
   }
 
@@ -1724,6 +1736,7 @@ export class World {
     this.gateKeys = new Set([...kept, ...this.log.map((event) => event.gateKey).filter((key) => key.length > 0)]);
     this.doneCross = new Set([...this.gateKeys].filter((key) => key.startsWith(CROSS)).map((key) => key.slice(CROSS.length)));
     this.outbox = foldCrossings(this.log, this.compacted?.crossings ?? [], this.doneCross);
+    this.reindex();
     if (this.autoDeliver) this.deliverCrossings();
     for (const job of this.everyNext) {
       const last = [...this.log].reverse().find((event) => event.name === job.name);
@@ -1831,6 +1844,59 @@ export class World {
   private noteEvent(event: Event) {
     this.outbox = foldCrossings([event], this.outbox, this.doneCross);
     if (event.gateKey.startsWith(CROSS)) this.gateKeys.add(event.gateKey);
+    this.reindex();
+  }
+
+  forgotten(id: Value): boolean {
+    const key = idKey(id);
+    return this.forgetDone.has(key) && (this.personalIndex.get(key)?.size ?? 0) === 0;
+  }
+
+  domains(id: Value): string[] {
+    return [...(this.personalIndex.get(idKey(id)) ?? [])];
+  }
+
+  private callerForgotten(session: string): boolean {
+    const id = this.sessions.get(session)?.id;
+    return id ? this.forgotten(id) : false;
+  }
+
+  private reindex() {
+    this.personalIndex.clear();
+    for (const [name, value] of this.shared) this.indexPersonal(value, `name:${name}`);
+    for (const event of this.log) {
+      this.indexPersonal(event.writes, `log:${event.seq}`);
+      this.indexPersonal(event.args, `log:${event.seq}`);
+      this.indexPersonal(event.schedule, `log:${event.seq}`);
+    }
+    for (const job of this.outbox) {
+      for (const arg of job.args) this.indexPersonal(arg, `msg:${job.key}`);
+      for (const arg of job.elseArgs) this.indexPersonal(arg, `msg:${job.key}`);
+    }
+  }
+
+  private indexPersonal(value: Value, domain: string) {
+    const walk = (item: Value, dom: string) => {
+      if (item.t === "personal") {
+        const key = idKey(item.subject);
+        const found = this.personalIndex.get(key) ?? new Set<string>();
+        found.add(dom);
+        this.personalIndex.set(key, found);
+        this.forgetDone.delete(key);
+        walk(item.v, dom);
+        return;
+      }
+      if (item.t === "list") {
+        for (const child of item.xs) {
+          const id = child.t === "rec" ? child.f.find((pair) => pair[0] === "id")?.[1] : undefined;
+          walk(child, id ? `${dom}:${idKey(reveal(id) ?? id)}` : dom);
+        }
+        return;
+      }
+      if (item.t === "rec") for (const [, child] of item.f) walk(child, dom);
+      if (item.t === "some") walk(item.v, dom);
+    };
+    walk(value, domain);
   }
 
   compact(untilSeq: bigint) {
@@ -1848,6 +1914,7 @@ export class World {
     this.gateKeys = new Set([...gateKeys, ...this.log.map((event) => event.gateKey).filter((key) => key.length > 0)]);
     this.doneCross = new Set([...this.gateKeys].filter((key) => key.startsWith(CROSS)).map((key) => key.slice(CROSS.length)));
     this.outbox = foldCrossings(this.log, crossings, this.doneCross);
+    this.reindex();
     this.saved();
   }
 
@@ -2451,6 +2518,8 @@ export function exprValue(e: SExpr): Value {
       return rec({ k: vtext("name"), n: vtext(e.n) });
     case "pending":
       return rec({ k: vtext("pending"), name: vtext(e.name) });
+    case "forgotten":
+      return rec({ k: vtext("forgotten"), subject: exprValue(e.subject) });
     case "list":
       return rec({ k: vtext("list"), xs: { t: "list", xs: e.xs.map(exprValue) } });
     case "unop":

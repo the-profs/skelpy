@@ -23,6 +23,7 @@ export type SExpr = {
   | { k: "if"; cond: SExpr; then: SExpr; else: SExpr }
   | { k: "declassify"; expr: SExpr }
   | { k: "pending"; name: string }
+  | { k: "forgotten"; subject: SExpr }
   | { k: "map"; list: SExpr; item: string; body: SExpr }
   | { k: "record"; name: string; fields: { name: string; value: SExpr }[] }
   | { k: "currency"; a: SExpr; cur: string }
