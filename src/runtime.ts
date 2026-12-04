@@ -150,6 +150,20 @@ export class World {
   append: ((bytes: Uint8Array) => void) | null = null;
   count: ((events: number) => void) | null = null;
   private durable = 0;
+  private windowCacheOn = false;
+  private windowCacheSeq = -1n;
+  private windowCache = new Map<string, { value: Value; start: number }>();
+
+  fanout(body: () => void) {
+    const outer = this.windowCacheOn;
+    this.windowCacheOn = true;
+    if (!outer) this.windowCache.clear();
+    try {
+      body();
+    } finally {
+      this.windowCacheOn = outer;
+    }
+  }
   private nextId = 1;
 
   readonly header: SchemaHeader;
@@ -1200,6 +1214,25 @@ export class World {
   }
 
   private window(flow: Item & { k: "flow" }, env: Env, offset = 0): Value {
+    const cacheable = this.windowCacheOn && flow.where === null;
+    const cacheKey = `${flow.name}\0${offset}`;
+    if (cacheable) {
+      if (this.windowCacheSeq !== this.seq) {
+        this.windowCache.clear();
+        this.windowCacheSeq = this.seq;
+      }
+      const hit = this.windowCache.get(cacheKey);
+      if (hit) {
+        this.appliedScroll.set(flow.name, hit.start);
+        return hit.value;
+      }
+    }
+    const value = this.computeWindow(flow, env, offset);
+    if (cacheable) this.windowCache.set(cacheKey, { value, start: this.appliedScroll.get(flow.name) ?? offset });
+    return value;
+  }
+
+  private computeWindow(flow: Item & { k: "flow" }, env: Env, offset: number): Value {
     const coll = env.get(flow.collection);
     const rows = coll?.t === "list" ? coll.xs : [];
     let xs = rows.filter((row) => {

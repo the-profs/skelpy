@@ -384,11 +384,13 @@ function listen(world: World, source: string, opts: ServeOptions) {
   return server;
 
   function broadcast(full: boolean, onlyScreen?: string) {
-    for (const [client, who] of sessions) {
-      if (!world.isAwake(who)) continue;
-      if (onlyScreen && world.screenName(who) !== onlyScreen) continue;
-      send(client as { send(data: Uint8Array): void }, world.snapshot(who, full));
-    }
+    world.fanout(() => {
+      for (const [client, who] of sessions) {
+        if (!world.isAwake(who)) continue;
+        if (onlyScreen && world.screenName(who) !== onlyScreen) continue;
+        send(client as { send(data: Uint8Array): void }, world.snapshot(who, full));
+      }
+    });
   }
 
   function flushTells(ws: { send(data: Uint8Array): void }) {

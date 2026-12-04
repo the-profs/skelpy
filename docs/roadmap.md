@@ -14,7 +14,7 @@ These come before any second machine. They are what the first people who run a p
 
 **The same thread.** Several commits can share one `fsync`. Building the patch for each session can leave the thread that appends. The language stays as it is. The ceiling moves up without a new meaning for `effect`.
 
-**The first measurement.** The limit that shows up first may be the patch, not the log. A commit recalculates the patch for every awake session and every `flow` that commit touches. That cost is measured here for one client. The next measurement is hundreds of sessions on one screen, before anyone assumes the disk is the bottleneck.
+**The first measurement.** At 300 sessions the commit itself is about 0.3 ms. Building the patch for every session is about 10 ms, and about 23 ms when each session rescans 500 rows. The disk is not the first ceiling. A `flow` with no `where` is now calculated once per commit and reused for every session on the same scroll. What remains is one patch record per session. A `where` still runs per session, because its result can differ. The next measurement is that path, still on one machine.
 
 **What a first user needs.** An account that survives a new device. A copy of the log that lives outside the process. An install that is not "clone this repository and install Bun". Login, backups, and installation stay outside 0.1.
 

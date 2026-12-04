@@ -1677,6 +1677,37 @@ describe("flow window", () => {
     const nums = page?.t === "list" ? page.xs.map((row) => field(row, "n")) : [];
     expect(nums).toEqual([vint(2), vint(9)]);
   });
+
+  test("sessions looking at the same rows share one window", () => {
+    const source = `
+      record Item { id: Id, n: Int }
+      view Row(Item) { allow anyone, id, n }
+      shared items = []
+      flow page(items) as Row limit 2 sort n
+      screen Page sees Row {
+        for item in page key item.id { text "{item.n}" }
+      }
+      effect add(n: Int) {
+        allow anyone
+        let id = Id.new()
+        items[id] <- Item { id: id, n: n }
+      }
+    `;
+    const world = new World(load(source));
+    world.call("add", "anna", [vint(1)]);
+    world.call("add", "anna", [vint(2)]);
+    world.call("add", "anna", [vint(9)]);
+    world.snapshot("anna");
+    world.snapshot("luigi");
+    world.call("add", "anna", [vint(4)]);
+    const anna = field(field(world.snapshot("anna", false), "changed"), "page");
+    const luigi = field(field(world.snapshot("luigi", false), "changed"), "page");
+    expect(equal(anna!, luigi!)).toBe(true);
+    world.setScroll("luigi", "page", 100);
+    const top = field(field(world.snapshot("anna"), "env"), "page");
+    const scrolled = field(field(world.snapshot("luigi"), "env"), "page");
+    expect(equal(top!, scrolled!)).toBe(false);
+  });
 });
 
 describe("face", () => {
