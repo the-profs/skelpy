@@ -3681,6 +3681,64 @@ describe("reading a log by id", () => {
   });
 });
 
+describe("is some without a name", () => {
+  const source = `
+    record Order {
+      id: Id
+      total: Int
+    }
+    shared orders = []
+    shared seen = 0
+    effect open(total: Int) {
+      allow anyone
+      orders[caller] <- Order { id: caller, total: total }
+    }
+    effect count() {
+      allow anyone
+      if orders[caller] is some {
+        seen <- seen + 1
+      } else {
+        seen <- seen + 100
+      }
+    }
+    effect keep(extra: Int) {
+      allow anyone
+      if orders[caller] is some(found) {
+        seen <- found.total + extra
+      }
+    }
+    test "a row is there or it is not" {
+      session anna
+      expect orders[anna] is none
+      count() as anna
+      expect seen == 100
+      open(5) as anna
+      expect orders[anna] is some
+      expect orders[anna].total == 5
+      count() as anna
+      expect seen == 101
+      keep(2) as anna
+      expect seen == 7
+    }
+    screen Page {
+      if orders[caller] is some {
+        text "yours"
+      }
+    }
+  `;
+
+  test("it asks whether the row is there, and is some(found) still names what is in it", () => {
+    expect(new World(load(source)).runTests()).toEqual([]);
+  });
+
+  test("a field of a row that is not there says what to do, in a test", () => {
+    const missing = source.replace("expect orders[anna].total == 5", "expect orders[Id.new()].total == 5");
+    const errors = new World(load(missing)).runTests();
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toContain("is tested with `is some` or `is none`");
+  });
+});
+
 describe("test blocks and the operator", () => {
   const source = `
     shared opened = 0

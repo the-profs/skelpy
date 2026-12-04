@@ -114,7 +114,7 @@ test "two buys drop the stock" {
 
 Inside a test, `stock = 5` sets the starting state. It is not an event. `buy() as anna` runs the effect as that session. `expect reject "sold out"` checks a refusal.
 
-`skelpy test file.sky` runs these blocks. In a test, `open_slot("19:00", 4) as operator` calls an effect as the operator, and `expect failure forbidden` and `expect reject "text"` follow the call they check. A test reads a row with `if orders[id] is some(found) { ... }`, or `expect orders[id].state is Paid` for a tag. A test may call any `pure`, and the pure reads the state at that line. `bun test` runs the interpreter suite in this repository.
+`skelpy test file.sky` runs these blocks. In a test, `open_slot("19:00", 4) as operator` calls an effect as the operator, and `expect failure forbidden` and `expect reject "text"` follow the call they check. A row that may be missing is `none` or `some`. `orders[id] is some` asks whether it is there, `orders[id] is none` asks whether it is not, and `if orders[id] is some(found) { ... }` names what is in it. A field of a row that is there compares directly, `expect orders[id].total == 2`, and `expect orders[id].state is Paid` is the same for a tag. A field of a row that is missing does not compare, and the failure says to test `is some` first. A test may call any `pure`, and the pure reads the state at that line. `bun test` runs the interpreter suite in this repository.
 
 ## Personal data
 

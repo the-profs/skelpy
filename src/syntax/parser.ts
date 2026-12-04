@@ -1080,6 +1080,8 @@ class Parser {
     }
     if (this.isKw("some")) {
       this.eatKw("some");
+      // `is some` asks whether it is there. `is some(found)` asks, and names what is in it.
+      if (!this.isSym("(")) return { k: "some", name: "" };
       this.eatSym("(");
       const name = this.eatBinder();
       this.eatSym(")");
