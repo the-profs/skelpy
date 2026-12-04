@@ -72,6 +72,7 @@ export class World {
   pending: PendingJob[] = [];
   outbox: Crossing[] = [];
   private personalIndex = new Map<string, Set<string>>();
+  private personalDeclared: boolean | null = null;
   private forgetDone = new Set<string>();
   private nextOrd = new Map<string, number>();
   private readonly worldId = Math.random().toString(36).slice(2);
@@ -1132,7 +1133,40 @@ export class World {
   private noteEvent(event: Event) {
     this.outbox = foldCrossings([event], this.outbox, this.doneCross, this.crossHash);
     if (event.gateKey.startsWith(CROSS)) this.gateKeys.add(event.gateKey);
-    this.reindex();
+    this.reindexLive(event);
+  }
+
+  // A commit only adds one event, so it does not walk the log again. The state and the outbox
+  // change in place, so their marks are rebuilt. Nothing is walked when no value can be personal.
+  private reindexLive(event: Event) {
+    if (!this.declaresPersonal()) return;
+    for (const [key, domains] of this.personalIndex) {
+      for (const domain of domains) if (domain.startsWith("name:") || domain.startsWith("msg:")) domains.delete(domain);
+      if (!domains.size) this.personalIndex.delete(key);
+    }
+    for (const [name, value] of this.shared) indexMarks(this.personalIndex, this.forgetDone, value, `name:${name}`);
+    this.indexEvent(event);
+    this.indexOutbox();
+  }
+
+  private declaresPersonal(): boolean {
+    this.personalDeclared ??=
+      [...this.prog.records.values()].some((record) => record.fields.some((field) => field.personal)) ||
+      [...this.prog.effects.values()].some((effect) => effect.params.some((param) => param.personal));
+    return this.personalDeclared;
+  }
+
+  private indexEvent(event: Event) {
+    indexMarks(this.personalIndex, this.forgetDone, event.writes, `log:${event.seq}`);
+    indexMarks(this.personalIndex, this.forgetDone, event.args, `log:${event.seq}`);
+    indexMarks(this.personalIndex, this.forgetDone, event.schedule, `log:${event.seq}`);
+  }
+
+  private indexOutbox() {
+    for (const job of this.outbox) {
+      for (const arg of job.args) indexMarks(this.personalIndex, this.forgetDone, arg, `msg:${job.key}`);
+      for (const arg of job.elseArgs) indexMarks(this.personalIndex, this.forgetDone, arg, `msg:${job.key}`);
+    }
   }
 
   forgotten(id: Value): boolean {
@@ -1153,15 +1187,8 @@ export class World {
   private reindex() {
     this.personalIndex.clear();
     for (const [name, value] of this.shared) indexMarks(this.personalIndex, this.forgetDone, value, `name:${name}`);
-    for (const event of this.log) {
-      indexMarks(this.personalIndex, this.forgetDone, event.writes, `log:${event.seq}`);
-      indexMarks(this.personalIndex, this.forgetDone, event.args, `log:${event.seq}`);
-      indexMarks(this.personalIndex, this.forgetDone, event.schedule, `log:${event.seq}`);
-    }
-    for (const job of this.outbox) {
-      for (const arg of job.args) indexMarks(this.personalIndex, this.forgetDone, arg, `msg:${job.key}`);
-      for (const arg of job.elseArgs) indexMarks(this.personalIndex, this.forgetDone, arg, `msg:${job.key}`);
-    }
+    for (const event of this.log) this.indexEvent(event);
+    this.indexOutbox();
   }
 
   compact(untilSeq: bigint) {
