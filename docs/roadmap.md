@@ -2,20 +2,64 @@
 
 Version 0.1 is one process and one log. An effect runs on a snapshot of that log and appends one event, or nothing. That is the guarantee this repository holds, and the tests pin it down.
 
-The list below is what comes after. Nothing here is part of 0.1, and none of it weakens `allow`, views, secrets, or personal data.
+Nothing below is part of 0.1. None of it weakens `allow`, views, secrets, or personal data.
 
 ## Now
 
 One machine. Hundreds of people on a shared screen, not tens of thousands of sockets and not thousands of commits a second. Every commit is an append and an `fsync` on the same thread that builds the patches.
 
+## Next
+
+These come before any second machine. They are what the first people who run a program will hit, and they do not change the transaction.
+
+**The same thread.** Several commits can share one `fsync`. Building the patch for each session can leave the thread that appends. The language stays as it is. The ceiling moves up without a new meaning for `effect`.
+
+**The first measurement.** The limit that shows up first may be the patch, not the log. A commit recalculates the patch for every awake session and every `flow` that commit touches. That cost is measured here for one client. The next measurement is hundreds of sessions on one screen, before anyone assumes the disk is the bottleneck.
+
+**What a first user needs.** An account that survives a new device. A copy of the log that lives outside the process. An install that is not "clone this repository and install Bun". Login, backups, and installation stay outside 0.1.
+
 ## Milestone: many domains
 
-A domain is the unit that has one log and today's transaction.
+A domain is the unit that has one log and today's transaction. Adding domains is how the model grows. It is not, by itself, survival of a dead machine: if the node that holds a domain stops, that domain does not answer. Replication and failover are not this milestone.
 
-The compiler is told which shared values belong to which domain. An effect that reads or writes two domains does not compile. That is the same rule as today: an effect is either a transaction on shared state, or a call that waits on the outside, never both. A call that waited across domains would hold the transaction open for the whole trip, and a crash between the reply and the append could run it twice.
+### Where a domain is
 
-Crossing a domain is a later effect. The first domain commits the intention. A following effect, on the other domain, applies the result. Inside a domain the guarantee stays the one from 0.1: one commit, or none. Between domains the outcome is eventual. A window reads the latest commit of its own domain. It does not read a draft from another machine.
+A scalar name is one domain. `stock` does not split.
 
-`allow`, views, secrets, and personal fields do not get looser because there are more machines. A field a view does not list still does not travel. A `secret` still does not appear in a patch. The compiler keeps rejecting what must not cross. The protocol between nodes carries only values the type system already allowed out.
+A collection is partitioned by the row `Id`. Each row is its own domain. A hot collection does not stay on one machine just because it has one name.
+
+An effect that touches two row identities is a crossing, including a transfer from one row to another. It does not compile as one transaction. The same rule as today: an effect is either a transaction on shared state, or a call that waits on the outside, never both. A call that waited across domains would hold the transaction open for the whole trip, and a crash between the reply and the append could run it twice.
+
+Queues and locks on a single identity are a second concurrency level inside a domain. They stay specified. On one thread they are not something a program can watch. They are not how domains scale. The unit that serializes a transaction is the domain.
+
+### Delivery
+
+Crossing is a later effect. The first domain commits the intention. A following effect, on the other domain, applies the result. Inside a domain the guarantee stays the one from 0.1: one commit, or none. Between domains the outcome is eventual. A window reads the latest commit of its own domain. It does not read a draft from another machine.
+
+The pieces that already exist are the ones this will use: `after` and `stop` for a later effect, an idempotency key of the same kind as a gate key, and `pending` on the screen while there is no outcome yet. They are not yet the protocol. The milestone has to name all of these before it can be built:
+
+- delivery at least once
+- the idempotency key on the receiving effect, so a duplicate does not append a second event
+- an order between the messages of one intention
+- a compensating effect on the first domain if the second rejects
+- how `pending` ends: the later effect committed, or the rejection arrived
+
+Until those are named, "a later effect applies the result" is the shape, not a proof.
+
+### Reference data
+
+An effect does not read a second domain. A price list that every domain needs is an explicit replica, copied in, not a live read. The type says the replica may lag. A program cannot use it where the current value of the other domain is required. A stale copy must not look like the latest commit.
+
+### What may be copied
+
+A value allowed onto a device, through a view, is not thereby allowed onto another node. A message between domains is its own type, with its own `allow`. The protocol carries only what that type lets out.
+
+A `personal` value that is copied keeps its mark. It enters the personal index of the domain that receives it. Otherwise `forget` cannot see the copy. `forget` is then an operation across the domains that hold a mark for that person, and the language has a way to know when it has finished. A `secret` still does not appear in a message, any more than it appears in a patch.
+
+`allow`, views, secrets, and personal fields do not get looser because there are more machines.
+
+### Tests
+
+0.1 is held in place by tests. Domains need the same. A simulated network, deterministic: delivery delayed, duplicated, dropped, and reordered, and a crash between the two commits. Without that, "eventual" is a sentence, not a behavior.
 
 This is not absolute consistency at an unbounded scale. The absolute consistency stays inside the domain. The scale grows by adding domains, not by making one log pretend to be many.
