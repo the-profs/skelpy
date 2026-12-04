@@ -21,6 +21,7 @@ bun src/cli.ts test examples/stock.sky
 - Do not add a special case that only one program needs. If a feature is real, any `.sky` file can name it, and a test proves it with generic data.
 - Keywords stay the closed list in [docs/reference.md](docs/reference.md). A package adds names.
 - Keep pull requests focused. One behavior, one review.
+- A change that a user can see gets a line under `Unreleased` in [CHANGELOG.md](CHANGELOG.md). The version in `package.json` changes when that section becomes a release, not before.
 
 ## Commits
 

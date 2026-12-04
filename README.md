@@ -26,7 +26,7 @@ Open that file twice. Buy in one window. The other window shows the new stock. Y
 
 ## Status
 
-Version 0.1. This repository is the interpreter, the browser runtime, the test suite, and the command-line tool. It is early, and the tests are how the behavior is held in place.
+The latest release is [0.1.1](https://github.com/the-profs/skelpy/releases/tag/v0.1.1). `package.json` carries that number until the next tag. This repository is ahead of 0.1.1. The [changelog](CHANGELOG.md) lists what is already released and what is only on `main`.
 
 Skelpy is a poor fit for a brochure site, a batch job with no interface, or an app that is almost entirely local animation and has no shared truth.
 
@@ -59,7 +59,7 @@ Then open [http://localhost:4173](http://localhost:4173) in two windows.
 
 `dev` accepts `--slow` (a tight link, so you can see what a phone would wait for) and `--at <iso>` (the shared state as it was at that instant).
 
-The [0.1.0 release](https://github.com/the-profs/skelpy/releases/tag/v0.1.0) publishes the stock example as a standalone server for Windows, Linux, and macOS. That binary is the example, not the toolchain. Day-to-day work uses Bun and this repository. A version tag `v*.*.*` builds the next one.
+[0.1.1](https://github.com/the-profs/skelpy/releases/tag/v0.1.1) is the `skelpy` command for Windows, Linux, and macOS. [0.1.0](https://github.com/the-profs/skelpy/releases/tag/v0.1.0) published the stock example as a server. Those `stock-*` files are the example, not the command. A version tag `v*.*.*` builds the next release. The changes go in [CHANGELOG.md](CHANGELOG.md) first, under Unreleased.
 
 ## A slightly larger program
 
@@ -100,7 +100,7 @@ screen Page sees Register {
 - Presence (a cursor, "someone is typing") stored next to the real data
 - A live channel that resends a whole list to a phone
 
-Read the [guide](docs/guide.md) for the model, and the [reference](docs/reference.md) for the commands and the forms. The [roadmap](docs/roadmap.md) says what 0.1 is, and what many domains would mean later.
+Read the [guide](docs/guide.md) for the model, and the [reference](docs/reference.md) for the commands and the forms. The [roadmap](docs/roadmap.md) says what the releases hold, and what many domains still leave open. The [changelog](CHANGELOG.md) is the list of versions.
 
 ## Development
 

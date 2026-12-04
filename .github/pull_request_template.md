@@ -6,3 +6,7 @@
 
 - [ ] `bun test`
 - [ ] `bun src/cli.ts test examples/stock.sky`
+
+## Changelog
+
+- [ ] `CHANGELOG.md` has a line under Unreleased, or this change has no user-facing effect

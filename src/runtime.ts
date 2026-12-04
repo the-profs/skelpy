@@ -132,6 +132,7 @@ export class World {
   private personalIndex = new Map<string, Set<string>>();
   private forgetDone = new Set<string>();
   private nextOrd = new Map<string, number>();
+  private readonly worldId = Math.random().toString(36).slice(2);
   doneCross = new Set<string>();
   autoDeliver = true;
   dropped = 0;
@@ -1807,14 +1808,14 @@ export class World {
   hand(other: World): string {
     const job = this.headCrossing();
     if (!job) return "later";
-    const result = other.accept(job);
+    const result = other.accept(job, `${this.worldId}:${job.intent}`);
     if (result === "done" || result === "duplicate") this.acknowledge(job.key);
     return result;
   }
 
-  accept(job: Crossing): string {
+  accept(job: Crossing, group?: string): string {
     if (this.doneCross.has(job.key)) return "duplicate";
-    const intent = job.intent.toString();
+    const intent = group ?? `${job.callerKey}:${job.intent}`;
     if (job.ord !== (this.nextOrd.get(intent) ?? 0)) return "held";
     const result = this.guard(() => {
       this.lastCrossing = job;

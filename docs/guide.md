@@ -127,11 +127,11 @@ record Customer {
 }
 ```
 
-`forget` removes that person's marked values. It rewrites them in the log, in the live state, and in the checkpoints this process holds. The event that records the deletion does not contain the deleted values.
+`forget` removes that person's marked values. It rewrites them in the log, in the live state, in a message that has not been delivered yet, and in the checkpoints this process holds. The event that records the deletion does not contain the deleted values. `forgotten caller` is true when none of those places remain. A copy already committed on another log is not in this process.
 
 ## What gets committed
 
-The log is append-only. A successful effect adds one event and then `fsync`. Compaction rewrites the file, and so does `forget`, because both change bytes that were already written. The folded state, the patches, and `skelpy dev --at` read that log. The device does not download it.
+The log is append-only. A successful effect adds one event. Commits that are ready in the same turn share one `fsync`, and the acknowledgement is sent after it. Compaction rewrites the file, and so does `forget`, because both change bytes that were already written. The folded state, the patches, and `skelpy dev --at` read that log. The device does not download it.
 
 ## Brackets
 

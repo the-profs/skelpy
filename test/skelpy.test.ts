@@ -2266,6 +2266,29 @@ describe("replicas", () => {
       }
       screen Page { text "x" }
     `)).toThrow(/listed is a replica of price/);
+    expect(() => load(`
+      shared price = 5
+      replica listed of price = 5
+      effect alias() {
+        allow anyone
+        let current = listed
+        price <- current
+      }
+      screen Page { text "x" }
+    `)).toThrow(/current is a replica of price/);
+    expect(() => load(`
+      shared price = 5
+      replica listed of price = 5
+      effect send(intent: Text) {
+        allow anyone
+        after 0.ms apply(listed) key intent else apply(listed)
+      }
+      effect apply(n: Int) {
+        allow caller == clock
+        price <- n
+      }
+      screen Page { text "x" }
+    `)).toThrow(/listed is a replica of price/);
     const world = new World(load(source));
     expect(world.call("nudge", "anna").ok).toBe(true);
     expect(world.read("listed")).toEqual(vint(6));
@@ -2432,5 +2455,19 @@ describe("two logs", () => {
     expect(sender.hand(receiver)).toBe("done");
     expect(receiver.read("second")).toEqual(vint(1));
     expect(sender.read("first")).toEqual(vint(0));
+  });
+
+  test("two senders do not block each other", () => {
+    const left = new World(load(source));
+    const right = new World(load(source));
+    const receiver = new World(load(source));
+    left.autoDeliver = false;
+    right.autoDeliver = false;
+    receiver.autoDeliver = false;
+    left.call("transfer", "anna", [vtext("a")]);
+    right.call("transfer", "anna", [vtext("b")]);
+    expect(left.hand(receiver)).toBe("done");
+    expect(right.hand(receiver)).toBe("done");
+    expect(receiver.read("credit")).toEqual(vint(2));
   });
 });

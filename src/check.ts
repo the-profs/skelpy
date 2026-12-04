@@ -726,49 +726,64 @@ function checkReplica(effect: Item & { k: "effect" }, prog: Program) {
     }
   };
   collect(effect.body);
-  const visit = (stmts: Stmt[]) => {
+  const visit = (stmts: Stmt[], alias: Map<string, string>) => {
     for (const stmt of stmts) {
-      if (stmt.k === "allow" || stmt.k === "expect") scanReplica(stmt.expr, writes, prog, stmt.span);
+      if (stmt.k === "let") {
+        for (const name of idents(stmt.expr)) {
+          const of = alias.get(name) ?? prog.shared.get(name)?.replicaOf;
+          if (of) alias.set(stmt.name, of);
+        }
+      }
+      if (stmt.k === "allow" || stmt.k === "expect") scanReplica(stmt.expr, writes, prog, stmt.span, alias);
       if (stmt.k === "write") {
         const target = stmt.path.steps.length === 0 ? stmt.path.root : undefined;
         for (const name of idents(stmt.expr)) {
-          const of = prog.shared.get(name)?.replicaOf;
+          const of = alias.get(name) ?? prog.shared.get(name)?.replicaOf;
           if (!of) continue;
           const into = target ? prog.shared.get(target)?.replicaOf : undefined;
           if (into === of) continue;
           fail(stmt.span, `${name} is a replica of ${of}`);
         }
-        scanReplica(stmt.expr, writes, prog, stmt.span);
+        scanReplica(stmt.expr, writes, prog, stmt.span, alias);
+      }
+      if (stmt.k === "after") {
+        const args = [...stmt.args, ...(stmt.compensate?.args ?? [])];
+        for (const arg of args) {
+          for (const name of idents(arg)) {
+            const of = alias.get(name) ?? prog.shared.get(name)?.replicaOf;
+            if (of) fail(stmt.span, `${name} is a replica of ${of}`);
+          }
+        }
       }
       if (stmt.k === "if") {
-        scanReplica(stmt.cond, writes, prog, stmt.span);
-        visit(stmt.then);
-        visit(stmt.else);
+        scanReplica(stmt.cond, writes, prog, stmt.span, alias);
+        visit(stmt.then, new Map(alias));
+        visit(stmt.else, new Map(alias));
       }
-      if (stmt.k === "at" || stmt.k === "gateCall" || stmt.k === "queueFull") visit(stmt.body);
+      if (stmt.k === "at" || stmt.k === "gateCall" || stmt.k === "queueFull") visit(stmt.body, alias);
     }
   };
-  visit(effect.body);
+  visit(effect.body, new Map());
 }
 
-function scanReplica(expr: SExpr, writes: Set<string>, prog: Program, span: Span) {
+function scanReplica(expr: SExpr, writes: Set<string>, prog: Program, span: Span, alias: Map<string, string>) {
   if (expr.k === "binop" && (expr.op === "==" || expr.op === "!=")) {
     const left = idents(expr.a);
     const right = idents(expr.b);
     for (const name of left) {
-      const of = prog.shared.get(name)?.replicaOf;
+      const of = alias.get(name) ?? prog.shared.get(name)?.replicaOf;
       if (of && right.has(of)) fail(span, `${name} is a replica of ${of}`);
     }
     for (const name of right) {
-      const of = prog.shared.get(name)?.replicaOf;
+      const of = alias.get(name) ?? prog.shared.get(name)?.replicaOf;
       if (of && left.has(of)) fail(span, `${name} is a replica of ${of}`);
     }
   }
   for (const name of idents(expr)) {
-    const of = prog.shared.get(name)?.replicaOf;
+    const of = alias.get(name) ?? prog.shared.get(name)?.replicaOf;
     if (of && writes.has(of)) fail(span, `${name} is a replica of ${of}`);
   }
-  for (const child of childExprs(expr)) scanReplica(child, writes, prog, span);
+  for (const child of childExprs(expr)) scanReplica(child, writes, prog, span, alias);
 }
 
 function checkPayload(effect: Item & { k: "effect" }, prog: Program) {

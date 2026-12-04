@@ -1,0 +1,41 @@
+# Changelog
+
+Versions follow `major.minor.patch`. The number in `package.json` is the latest release. Work on `main` that is not in a tag is listed under Unreleased.
+
+## [Unreleased]
+
+### Added
+
+- A crossing is `after 0.ms apply(intent) key intent else undo(intent)`. The key is `Text`, `Int`, or `Id`. The same key does not append a second event. Messages from one effect run in source order. `else` runs when the later effect rejects.
+- An effect that reads or writes two rows does not compile.
+- A `message` lists the fields that may cross. It is not a `view`. A `personal` field keeps its mark.
+- `replica listed of price = 5` is a copy. It cannot be written where the current `price` is required, compared with `price`, renamed with `let` and then written back, or sent with `after`.
+- `forget` clears a `personal` value in every place on that log, including a message that has not been delivered. `forgotten caller` is true when none remain.
+- A crossing can commit on a second log. The sender keeps the message until that log has the key. Two senders do not share one queue.
+
+### Fixed
+
+- The account token stays in the cookie. It is not written into the patch.
+
+## [0.1.1] - 2026-12-04
+
+### Added
+
+- The release publishes the `skelpy` command for Windows, Linux, and macOS. The browser client is inside that file. `stock-*` remains the stock example, not the command.
+- `skelpy copy` writes the log to another file and `fsync`s it. `forget` does not rewrite that copy.
+
+### Changed
+
+- Commits that are ready in the same turn share one `fsync`. The acknowledgement is sent after it.
+- When a patch does not depend on who is looking, it is built once. Sessions that share the screen, the mode, and the scroll share one encoding of it.
+
+## [0.1.0] - 2026-12-04
+
+### Added
+
+- First public release. The stock example is a standalone server for Windows, Linux, and macOS. Those binaries are the example, not the `skelpy` command.
+- One program for the screen and the server: `shared`, `effect`, `allow`, screens, views, the append-only log, and `skelpy dev`.
+
+[Unreleased]: https://github.com/the-profs/skelpy/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/the-profs/skelpy/releases/tag/v0.1.1
+[0.1.0]: https://github.com/the-profs/skelpy/releases/tag/v0.1.0
