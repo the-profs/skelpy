@@ -13,7 +13,7 @@
   },
   "scripts": {
     "test": "bun test",
-    "bench": "bun bench/commit.ts",
+    "bench": "bun bench/commit.ts && bun bench/personal.ts",
     "dev": "bun src/serve/cli.ts dev examples/stock.sky",
     "check": "bun src/serve/cli.ts test examples/stock.sky"
   },
