@@ -6,7 +6,7 @@ import { checkPersonal } from "./personal.ts";
 import type { Program } from "./program.ts";
 import { checkReplica } from "./effect/replica.ts";
 import { checkMigrates } from "./schema.ts";
-import { walkItem } from "./walk.ts";
+import { walkItem, walkStmts } from "./walk.ts";
 import { expandUi } from "./ui/expand.ts";
 import { checkValueExpr } from "./expr.ts";
 import { checkPure, propagateServerPures } from "./pure.ts";
@@ -115,6 +115,12 @@ function checkEffects(prog: Program) {
     for (const miss of found.missing) {
       fail(miss.span, `effect ${effect.name} must lock ${miss.name}`);
     }
+    // The server has no pure to run, so a call to one would only fail when the effect runs.
+    walkStmts(effect.body, (e) => {
+      if (e.k === "call" && prog.pures.has(e.name) && !prog.effects.has(e.name)) {
+        fail(e.span, `${e.name} is a pure: call it with preview on a screen, not inside an effect`);
+      }
+    });
     checkCrossings(effect, prog);
     checkPayload(effect, prog);
     checkReplica(effect, prog);

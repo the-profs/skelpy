@@ -973,7 +973,7 @@ class Parser {
       this.eatSym(")");
       return { k: "some", value, span };
     }
-    if (t.k === "id" && /^[A-Z]/.test(t.s) && this.peekAt(1).k === "sym" && this.peekAt(1).s === "{") {
+    if (t.k === "id" && /^[A-Z]/.test(t.s) && this.peekAt(1).k === "sym" && this.peekAt(1).s === "{" && this.startsRecord()) {
       const span = t.span;
       const name = this.eatId();
       this.eatSym("{");
@@ -1158,6 +1158,15 @@ class Parser {
 
   private peek(): Tok {
     return this.peekAt(0);
+  }
+
+  // `Name {` opens a record only when a field follows, `Name { field:`, or when it is empty.
+  // Otherwise the name is a tag and the brace opens a block: `if state == Paid {`.
+  private startsRecord(): boolean {
+    const next = this.peekAt(2);
+    if (next.k === "sym" && next.s === "}") return true;
+    const after = this.peekAt(3);
+    return next.k === "id" && after.k === "sym" && after.s === ":";
   }
 
   private peekAt(n: number): Tok {

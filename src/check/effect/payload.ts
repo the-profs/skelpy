@@ -74,10 +74,25 @@ export function checkCrossings(effect: Item & { k: "effect" }, prog: Program) {
   walk(effect.body);
 }
 
+// A key that is a fresh `Id` names one intention. It is chosen once in the commit and the message
+// keeps it, so a delivery that is repeated carries the same key.
+function freshId(stmts: Stmt[], name: string): boolean {
+  return stmts.some((stmt) => {
+    if (stmt.k === "let") {
+      const e = stmt.expr;
+      return stmt.name === name && e.k === "method" && e.recv.k === "name" && e.recv.n === "Id" && e.name === "new" && e.args.length === 0;
+    }
+    if (stmt.k === "if") return freshId(stmt.then, name) || freshId(stmt.else, name);
+    if (stmt.k === "at") return freshId(stmt.body, name);
+    return false;
+  });
+}
+
 function crossingKey(expr: SExpr, effect: Item & { k: "effect" }): boolean {
   if (expr.k === "text" || expr.k === "int") return true;
   if (expr.k !== "name") return false;
   if (expr.n === "caller") return true;
+  if (freshId(effect.body, expr.n)) return true;
   const param = effect.params.find((item) => item.name === expr.n);
   return param?.type.name === "Text" || param?.type.name === "Int" || param?.type.name === "Id";
 }

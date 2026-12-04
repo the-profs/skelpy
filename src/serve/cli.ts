@@ -5,12 +5,13 @@ import { createHmac } from "crypto";
 import { addPackage, addPackageUrl, createPackage, publishPackage, resolveProgram } from "../package/package.ts";
 import { attachLog, copyLog, logCutLine } from "../log/disk.ts";
 import { World } from "../runtime/world.ts";
+import { callArgs } from "./args.ts";
 import { bundleRuntime, pageHtml, serveProgram, writeScreens } from "./http.ts";
 
 const [cmd, file, ...rest] = process.argv.slice(2);
 
 if (!cmd || ((cmd !== "test" && cmd !== "publish") && !file)) {
-  console.log("usage: skelpy dev <file.sky> [--at <iso>] [--slow]\n       skelpy test [file.sky]\n       skelpy build <file.sky>\n       skelpy package <name>\n       skelpy add <path>\n       skelpy publish\n       skelpy call <effect> <file.sky> [--remote]\n       skelpy forget <id-hex> <file.sky>\n       skelpy copy <file.sky> <dest>");
+  console.log("usage: skelpy dev <file.sky> [--at <iso>] [--slow]\n       skelpy test [file.sky]\n       skelpy build <file.sky>\n       skelpy package <name>\n       skelpy add <path>\n       skelpy publish\n       skelpy call <effect> <file.sky> [arguments] [--remote]\n       skelpy forget <id-hex> <file.sky>\n       skelpy copy <file.sky> <dest>");
   process.exit(cmd ? 1 : 0);
 }
 
@@ -69,7 +70,7 @@ if (cmd === "call") {
   const effect = file!;
   const sky = rest[0];
   if (!sky) {
-    console.error("usage: skelpy call <effect> <file.sky>");
+    console.error("usage: skelpy call <effect> <file.sky> [arguments] [--remote]");
     process.exit(1);
   }
   const program = resolveProgram(await Bun.file(sky).text(), dirname(resolve(sky)));
@@ -89,7 +90,19 @@ if (cmd === "call") {
     const keysPath = `${dirname(resolve(sky))}/sky.operator.json`;
     if (existsSync(keysPath)) world.operatorKeys = JSON.parse(readFileSync(keysPath, "utf8")).keys ?? [];
   }
-  const outcome = world.call(effect, "operator", [], world.operatorId, undefined, stamp);
+  const decl = program.effects.get(effect);
+  if (!decl) {
+    console.error(`unknown effect ${effect}`);
+    process.exit(1);
+  }
+  let args: ReturnType<typeof callArgs>;
+  try {
+    args = callArgs(effect, decl.params, rest.slice(1).filter((word) => word !== "--remote"));
+  } catch (err) {
+    console.error(err instanceof Error ? err.message : String(err));
+    process.exit(1);
+  }
+  const outcome = world.call(effect, "operator", args, world.operatorId, undefined, stamp);
   world.flush?.();
   if (!outcome.ok) {
     console.error(outcome.failure ?? outcome.reject ?? "failed");
@@ -105,7 +118,7 @@ if (cmd === "publish") {
 }
 
 if (cmd === "test") {
-  const files = file ? [file] : new Bun.Glob("examples/**/*.sky").scanSync(".");
+  const files = file ? [file] : [...new Bun.Glob("examples/**/*.sky").scanSync("."), ...new Bun.Glob("projects/**/*.sky").scanSync(".")];
   let failed = 0;
   for (const path of files) {
     const source = await Bun.file(path).text();

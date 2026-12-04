@@ -1,0 +1,67 @@
+// Shared by the browser checks: Playwright when it is installed, and a dev server on a copy of a
+// program, so the log of the repository copy is never written.
+import { cpSync, mkdtempSync, rmSync } from "fs";
+import { tmpdir } from "os";
+import { basename, join } from "path";
+
+const root = join(import.meta.dir, "../..");
+
+export async function loadChromium() {
+  try {
+    return (await import("playwright")).chromium;
+  } catch {
+    // On a machine without Playwright the check is skipped. In CI a missing install is a failure.
+    if (process.env.CI) {
+      console.log("FAIL Playwright is not installed");
+      process.exit(1);
+    }
+    console.log("browser check skipped: Playwright is not installed");
+    process.exit(0);
+  }
+}
+
+export type Dev = { url: string; dir: string; stop: () => void };
+
+export async function startDev(program: string, before: (copy: string) => void = () => {}): Promise<Dev> {
+  const dir = mkdtempSync(join(tmpdir(), "skelpy-browser-"));
+  const copy = join(dir, basename(program));
+  cpSync(join(root, program), copy);
+  before(copy);
+  const server = Bun.spawn(["bun", join(root, "src/serve/cli.ts"), "dev", copy], { stdout: "pipe", stderr: "pipe" });
+  const reader = server.stdout.getReader();
+  let seen = "";
+  const stop = Date.now() + 15_000;
+  let url = "";
+  while (Date.now() < stop && !url) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    seen += new TextDecoder().decode(value);
+    url = seen.match(/http:\/\/localhost:\d+/)?.[0] ?? "";
+  }
+  const end = () => {
+    server.kill();
+    rmSync(dir, { recursive: true, force: true });
+  };
+  if (!url) {
+    end();
+    throw new Error(`the server did not start: ${seen}`);
+  }
+  return { url, dir, stop: end };
+}
+
+export function reporter() {
+  let failed = false;
+  return {
+    check(name: string, ok: boolean) {
+      console.log(`${ok ? "ok  " : "FAIL"} ${name}`);
+      if (!ok) failed = true;
+    },
+    fail(message: string) {
+      console.log(`FAIL ${message}`);
+      failed = true;
+    },
+    get failed() {
+      return failed;
+    },
+  };
+}

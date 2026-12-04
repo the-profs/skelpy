@@ -13,6 +13,7 @@ import { attachLog, copyLog, logCutLine, openLog, replaceFile, trimFile } from "
 import { load, World } from "../src/runtime/world.ts";
 import { serveProgram, sessionCookie, slowLink, styleSheets, thin, writeScreens } from "../src/serve/http.ts";
 import { eventValue } from "../src/log/log.ts";
+import { callArgs } from "../src/serve/args.ts";
 import { equal, field, rec, reveal, show, vid, vint, vtext, type Value } from "../src/value/value.ts";
 import { exprValue, valueToExpr } from "../src/wire/wire.ts";
 
@@ -3317,5 +3318,385 @@ describe("personal marks", () => {
       expect(marks()).toEqual(live);
       expect(people.map((p) => world.forgotten(world.session(p)))).toEqual(forgotten);
     }
+  });
+});
+
+describe("test blocks and the operator", () => {
+  const source = `
+    shared opened = 0
+    effect open() {
+      allow caller == operator
+      opened <- opened + 1
+    }
+    test "the operator opens" {
+      session anna
+      open() as operator
+      expect opened == 1
+      open() as anna
+      expect failure forbidden
+      expect opened == 1
+    }
+    screen Page { text "{opened}" }
+  `;
+
+  test("as operator calls an effect as the operator", () => {
+    expect(new World(load(source)).runTests()).toEqual([]);
+  });
+});
+
+describe("crossing keys", () => {
+  const program = (key: string, before = "") => `
+    shared total = 0
+    effect send(n: Int) {
+      allow anyone
+      ${before}
+      after 0.ms apply(n) key ${key} else undo(n)
+    }
+    effect apply(n: Int) {
+      allow caller == clock
+      total <- total + n
+    }
+    effect undo(n: Int) {
+      allow caller == clock
+      total <- 0
+    }
+    screen Page { text "{total}" }
+  `;
+
+  test("a fresh Id bound with let is a key, and another let is not", () => {
+    expect(() => load(program("ticket", "let ticket = Id.new()"))).not.toThrow();
+    expect(() => load(program("ticket", "let ticket = n + 1"))).toThrow(/a crossing key is Text, Int, or Id/);
+    expect(() => load(program("ticket"))).toThrow(/a crossing key is Text, Int, or Id/);
+  });
+
+  test("a fresh Id key keeps two sends with different arguments apart", () => {
+    const world = new World(load(program("ticket", "let ticket = Id.new()")));
+    expect(world.call("send", "anna", [vint(2)]).ok).toBe(true);
+    expect(world.call("send", "anna", [vint(3)]).ok).toBe(true);
+    expect(world.read("total")).toEqual(vint(5));
+  });
+});
+
+describe("hidden field names on a screen", () => {
+  const program = (ui: string) => `
+    record Guest {
+      id: Id
+      phone: Text
+      city: Text
+    }
+    view Card(Guest) {
+      allow anyone
+      id
+      city
+    }
+    shared guests = []
+    flow cards(guests) as Card limit 5
+    screen Page sees Card {
+      local phone = ""
+      ${ui}
+    }
+  `;
+
+  test("a local or a loop variable may share the name of a hidden field", () => {
+    expect(() => load(program(`text "{phone}"`))).not.toThrow();
+    expect(() => load(program(`for city in cards key city.id { text "{city.city}" }`))).not.toThrow();
+    expect(() => load(program(`for phone in cards key phone.id { text "{phone.city}" }`))).not.toThrow();
+  });
+
+  test("the hidden field itself stays out of reach", () => {
+    expect(() => load(program(`for card in cards key card.id { text "{card.phone}" }`))).toThrow(/phone is not in the views this screen sees/);
+  });
+});
+
+describe("skelpy call arguments", () => {
+  const source = `
+    shared total = 0
+    effect add(label: Text, n: Int, price: Money[eur], who: Id) {
+      allow caller == operator
+      total <- total + n
+    }
+    screen Page { text "{total}" }
+  `;
+  const params = () => [...load(source).effects.get("add")!.params];
+
+  test("words become the effect's arguments by type", () => {
+    const id = "00000000000000000000000001000000";
+    const args = callArgs("add", params(), ["19:00", "4", "1000", id]);
+    expect(args[0]).toEqual(vtext("19:00"));
+    expect(args[1]).toEqual(vint(4));
+    expect(args[2]).toEqual({ t: "money", cents: 1000n, cur: "eur" });
+    const world = new World(load(source));
+    expect(world.call("add", "operator", args, world.operatorId).ok).toBe(true);
+    expect(world.read("total")).toEqual(vint(4));
+  });
+
+  test("a wrong count or a wrong word says what the effect takes", () => {
+    expect(() => callArgs("add", params(), ["a"])).toThrow(/add takes 4 arguments, 1 given. usage: skelpy call add <file.sky> <label: Text> <n: Int> <price: Money> <who: Id>/);
+    expect(() => callArgs("add", params(), ["a", "x", "1", "0".repeat(32)])).toThrow(/n is Int: "x" is not a whole number/);
+    expect(() => callArgs("add", params(), ["a", "1", "1", "zz"])).toThrow(/who is Id: "zz" is not 32 hex digits/);
+  });
+});
+
+describe("patches after a crossing", () => {
+  const source = `
+    record Slot {
+      id: Id
+      seats: Int
+    }
+    record Held {
+      id: Id
+      ok: Bool
+    }
+    view SlotCard(Slot) {
+      allow anyone
+      id
+      seats
+    }
+    view HeldCard(Held) {
+      allow anyone
+      id
+      ok
+    }
+    shared slots = []
+    shared held = []
+    flow open_slots(slots) as SlotCard limit 5
+    flow holds(held) as HeldCard limit 5
+    effect open() {
+      allow caller == operator
+      let id = Id.new()
+      slots[id] <- Slot { id: id, seats: 4 }
+      id
+    }
+    effect ask(slot: Id) {
+      allow anyone
+      held[caller] <- Held { id: caller, ok: false }
+      let attempt = Id.new()
+      after 0.ms take(slot, caller) key attempt else drop_hold(caller)
+    }
+    effect take(slot: Id, who: Id) {
+      allow caller == clock
+      if slots[slot] is some(found) {
+        slots[slot].seats <- found.seats - 1
+        let ticket = Id.new()
+        after 0.ms confirm(who) key ticket else drop_hold(who)
+      }
+    }
+    effect confirm(who: Id) {
+      allow caller == clock
+      held[who].ok <- true
+    }
+    effect drop_hold(who: Id) {
+      allow caller == clock
+      drop held[who]
+    }
+    screen Page sees SlotCard, HeldCard {
+      for item in open_slots key item.id { text "{item.seats}" }
+      for mine in holds key mine.id { text "held" }
+    }
+  `;
+
+  test("a patch carries every collection that a chain of commits changed", () => {
+    const world = new World(load(source));
+    const slot = (world.call("open", "host", [], world.operatorId) as { result: Value }).result;
+    world.session("luigi");
+    world.snapshot("luigi");
+    expect(world.call("ask", "anna", [slot]).ok).toBe(true);
+    expect(world.log.map((event) => event.name)).toEqual(["open", "ask", "take", "confirm"]);
+    expect(Object.keys(world.lastChanged).sort()).toEqual(["held", "slots"]);
+    const patch = world.snapshot("luigi", false);
+    const flows = field(patch, "flows");
+    expect(flows?.t === "list" && flows.xs.map((item) => (item.t === "text" ? item.s : ""))).toContain("open_slots");
+  });
+
+  test("the same holds when the browser's call is kept and the chain is delivered after", () => {
+    const world = new World(load(source));
+    const slot = (world.call("open", "host", [], world.operatorId) as { result: Value }).result;
+    world.session("luigi");
+    world.snapshot("luigi");
+    expect(world.call("ask", "anna", [slot], undefined, undefined, undefined, undefined, { keep: true }).ok).toBe(true);
+    world.unlock();
+    expect(world.log.map((event) => event.name)).toEqual(["open", "ask", "take", "confirm"]);
+    expect(Object.keys(world.lastChanged).sort()).toEqual(["held", "slots"]);
+  });
+});
+
+describe("forget and the people watching", () => {
+  const source = `
+    record Guest {
+      id: Id
+      personal name of id: Text
+      city: Text
+    }
+    view Card(Guest) {
+      allow anyone
+      id
+      name
+      city
+    }
+    shared guests = []
+    flow cards(guests) as Card limit 5
+    effect join(personal name of caller: Text) {
+      allow anyone
+      guests[caller] <- Guest { id: caller, name: name, city: "Rome" }
+    }
+    effect leave() {
+      allow anyone
+      forget caller
+    }
+    screen Page sees Card {
+      for card in cards key card.id { text "{card.name}" }
+    }
+  `;
+
+  test("a forget sends the collection it cleared to the windows", () => {
+    const world = new World(load(source));
+    world.session("luigi");
+    expect(world.call("join", "anna", [vtext("Anna")]).ok).toBe(true);
+    world.snapshot("luigi");
+    expect(world.call("leave", "anna").ok).toBe(true);
+    expect(Object.keys(world.lastChanged)).toEqual(["guests"]);
+    const patch = world.snapshot("luigi", false);
+    const flows = field(patch, "flows");
+    expect(flows?.t === "list" && flows.xs.map((item) => (item.t === "text" ? item.s : ""))).toContain("cards");
+  });
+
+  test("a deletion that arrives from another log does the same", () => {
+    const source = `
+      record Note {
+        id: Id
+        personal body of id: Text
+      }
+      message Copy(Note) {
+        allow anyone
+        id
+        body
+      }
+      shared notes = []
+      shared slips = []
+      effect keep() {
+        allow anyone
+        notes[caller] <- Note { id: caller, body: "marked" }
+        after 0.ms file(caller, Copy(notes[caller])) key caller else file(caller, Copy(notes[caller]))
+      }
+      effect file(id: Id, copy: Text) {
+        allow caller == clock
+        slips[id] <- copy
+      }
+      effect forget_me() {
+        allow anyone
+        forget caller
+      }
+      screen Page { text "x" }
+    `;
+    const sender = new World(load(source));
+    sender.autoDeliver = false;
+    const receiver = new World(load(source));
+    receiver.autoDeliver = false;
+    expect(sender.call("keep", "anna").ok).toBe(true);
+    expect(sender.hand(receiver)).toBe("done");
+    expect(shows(receiver.read("slips"), "marked")).toBe(true);
+    expect(sender.call("forget_me", "anna").ok).toBe(true);
+    receiver.lastChanged = {};
+    expect(sender.hand(receiver)).toBe("done");
+    expect(shows(receiver.read("slips"), "marked")).toBe(false);
+    expect(Object.keys(receiver.lastChanged)).toEqual(["slips"]);
+  });
+});
+
+describe("a failed expect says what it expected", () => {
+  const source = (expect: string) => `
+    enum State { Held Paid }
+    shared stock = 5
+    shared orders = []
+    effect buy() {
+      allow anyone
+      stock <- stock - 1
+    }
+    test "t" {
+      session anna
+      buy() as anna
+      ${expect}
+    }
+    screen Page { text "{stock}" }
+  `;
+  const failure = (line: string) => new World(load(source(line))).runTests()[0];
+
+  test("the message shows the expression, not only its kind", () => {
+    expect(failure("expect stock == 5")).toBe("t: expected stock == 5 at seq 1");
+    expect(failure('expect orders[anna].state is Paid')).toBe("t: expected orders[anna].state is Paid at seq 1");
+    expect(failure("expect orders[anna] is some(found)")).toBe("t: expected orders[anna] is some(found) at seq 1");
+    expect(failure('expect stock == 7 and history.last.name == "sell"')).toBe('t: expected stock == 7 and history.last.name == "sell" at seq 1');
+  });
+});
+
+describe("a pure inside an effect", () => {
+  const source = (body: string) => `
+    shared n = 1
+    pure twice(x: Int) -> Int { x * 2 }
+    effect e() {
+      allow anyone
+      ${body}
+    }
+    screen Page { text "{n} {preview twice(n)}" }
+  `;
+
+  test("it does not compile, because the server does not run a pure", () => {
+    expect(() => load(source("n <- twice(n)"))).toThrow(/twice is a pure: call it with preview on a screen/);
+    expect(() => load(source("n <- n * 2"))).not.toThrow();
+  });
+});
+
+describe("a tag before a block", () => {
+  const source = (cond: string) => `
+    enum State { Held Paid }
+    record Order {
+      id: Id
+      state: State
+    }
+    shared orders = []
+    effect pay() {
+      allow anyone
+      if orders[caller] is some(found) {
+        if ${cond} {
+          reject "already paid"
+        }
+      }
+      orders[caller] <- Order { id: caller, state: Paid }
+    }
+    screen Page { text "x" }
+  `;
+
+  test("a tag that ends a condition is not a record", () => {
+    expect(() => load(source("found.state == Paid"))).not.toThrow();
+    expect(() => load(source("found.state is Paid"))).not.toThrow();
+    expect(() => load(source("(found.state is Held) or (found.state is Paid)"))).not.toThrow();
+    const world = new World(load(source("found.state == Paid")));
+    expect(world.call("pay", "anna").ok).toBe(true);
+    expect(world.call("pay", "anna").reject).toBe("already paid");
+  });
+});
+
+describe("the booking project", () => {
+  const read = () => Bun.file("projects/booking/booking.sky").text();
+
+  test("its own tests pass", async () => {
+    expect(new World(load(await read())).runTests()).toEqual([]);
+  });
+
+  test("a confirm that finds the booking no longer pending gives the seats back", async () => {
+    const world = new World(load(await read()));
+    world.autoDeliver = false;
+    const slot = (world.call("open_slot", "host", [vtext("19:00"), vint(4)], world.operatorId) as { result: Value }).result;
+    const anna = world.session("anna");
+    expect(world.call("request", "anna", [slot, vint(2), vtext("Anna"), vtext("555")]).ok).toBe(true);
+    expect(world.step(0)).toBe("done");
+    const seats = () => {
+      const slots = world.read("slots");
+      return slots?.t === "list" ? field(slots.xs[0]!, "seats_left") : undefined;
+    };
+    expect(seats()).toEqual(vint(2));
+    expect(world.call("decline", "clock", [anna], world.clockId).ok).toBe(true);
+    expect(world.step(0)).toBe("done");
+    expect(seats()).toEqual(vint(4));
   });
 });

@@ -1,0 +1,254 @@
+// Evening bookings for one restaurant. A guest asks for a slot, the slot holds the seats,
+// and the booking is confirmed. Two rows are involved, so the request is a crossing.
+enum State { Pending Confirmed Declined Cancelled }
+
+record Slot {
+  id: Id
+  label: Text
+  seats_left: Int
+}
+
+record Booking {
+  id: Id
+  slot: Id
+  party: Int
+  state: State
+  personal name of id: Text
+  personal phone of id: Text
+}
+
+view SlotCard(Slot) {
+  allow anyone
+  id
+  label
+  seats_left
+}
+
+view Mine(Booking) {
+  allow anyone
+  id
+  party
+  state
+  name
+}
+
+shared slots = []
+shared bookings = []
+shared deposit = 1000 eur
+replica quoted of deposit = 1000 eur
+
+flow open_slots(slots) as SlotCard limit 12 sort label
+flow mine(bookings) as Mine limit 1 where id == caller
+
+// The host opens a slot with a number of seats.
+effect open_slot(label: Text, seats: Int) {
+  allow caller == operator
+  if seats < 1 {
+    reject "a slot needs seats"
+  }
+  let id = Id.new()
+  slots[id] <- Slot { id: id, label: label, seats_left: seats }
+  id
+}
+
+// The host changes the deposit. Guests keep seeing the quoted one until it is published.
+effect set_deposit(amount: Money[eur]) {
+  allow caller == operator
+  deposit <- amount
+}
+
+effect publish_deposit() {
+  allow caller == operator
+  quoted <- deposit
+}
+
+// A guest asks for a slot. The booking is written here. The seats are taken on the slot's row.
+effect request(slot: Id, party: Int, personal name of caller: Text, personal phone of caller: Text) {
+  allow anyone
+  if party < 1 or party > 8 {
+    reject "a table seats one to eight"
+  }
+  if bookings[caller] is some(held) {
+    if held.state == Pending or held.state == Confirmed {
+      reject "you already have a booking"
+    }
+  }
+  bookings[caller] <- Booking { id: caller, slot: slot, party: party, state: Pending, name: name, phone: phone }
+  let attempt = Id.new()
+  after 0.ms take(slot, party, caller) key attempt else decline(caller)
+}
+
+effect take(slot: Id, party: Int, who: Id) {
+  allow caller == clock
+  if slots[slot] is some(found) {
+    if found.seats_left < party {
+      reject "not enough seats"
+    }
+    slots[slot].seats_left <- found.seats_left - party
+    let ticket = Id.new()
+    after 0.ms confirm(who) key ticket else give_back(slot, party)
+  } else {
+    reject "no such slot"
+  }
+}
+
+effect confirm(who: Id) {
+  allow caller == clock
+  if bookings[who] is some(held) {
+    if held.state != Pending {
+      reject "the booking is gone"
+    }
+    bookings[who].state <- Confirmed
+  } else {
+    reject "the booking is gone"
+  }
+}
+
+effect decline(who: Id) {
+  allow caller == clock
+  if bookings[who] is some(held) {
+    bookings[who].state <- Declined
+  }
+}
+
+effect give_back(slot: Id, party: Int) {
+  allow caller == clock
+  if slots[slot] is some(found) {
+    slots[slot].seats_left <- found.seats_left + party
+  }
+}
+
+// The guest cancels. The seats go back to the slot.
+effect cancel() {
+  allow anyone
+  if bookings[caller] is some(held) {
+    if held.state != Confirmed {
+      reject "nothing to cancel"
+    }
+    bookings[caller].state <- Cancelled
+    let refund = Id.new()
+    after 0.ms give_back(held.slot, held.party) key refund else give_back(held.slot, 0)
+  } else {
+    reject "nothing to cancel"
+  }
+}
+
+// The guest asks to be forgotten. The name and the phone go. The seats stay taken.
+effect forget_me() {
+  allow anyone
+  forget caller
+}
+
+test "a guest books and the seats are taken" {
+  session anna
+  let evening = open_slot("19:00", 4) as operator
+  request(evening, 2, "Anna", "555 0101") as anna
+  expect bookings[anna].state is Confirmed
+  expect slots[evening] is some(found)
+  if slots[evening] is some(found) {
+    expect found.seats_left == 2
+  }
+}
+
+test "a full slot declines and leaves the seats alone" {
+  session anna
+  session luigi
+  let evening = open_slot("19:00", 3) as operator
+  request(evening, 2, "Anna", "555 0101") as anna
+  request(evening, 2, "Luigi", "555 0102") as luigi
+  expect bookings[anna].state is Confirmed
+  expect bookings[luigi].state is Declined
+  expect slots[evening] is some(found)
+  if slots[evening] is some(found) {
+    expect found.seats_left == 1
+  }
+}
+
+test "a party is one to eight, and a guest holds one booking" {
+  session anna
+  let evening = open_slot("19:00", 20) as operator
+  request(evening, 9, "Anna", "555 0101") as anna
+  expect reject "a table seats one to eight"
+  request(evening, 2, "Anna", "555 0101") as anna
+  request(evening, 2, "Anna", "555 0101") as anna
+  expect reject "you already have a booking"
+  expect slots[evening] is some(found)
+  if slots[evening] is some(found) {
+    expect found.seats_left == 18
+  }
+}
+
+test "a cancelled booking gives the seats back and frees the guest" {
+  session anna
+  let evening = open_slot("19:00", 4) as operator
+  request(evening, 3, "Anna", "555 0101") as anna
+  cancel() as anna
+  expect bookings[anna].state is Cancelled
+  expect slots[evening] is some(found)
+  if slots[evening] is some(found) {
+    expect found.seats_left == 4
+  }
+  request(evening, 1, "Anna", "555 0101") as anna
+  expect bookings[anna].state is Confirmed
+}
+
+test "only the host opens slots" {
+  session anna
+  open_slot("19:00", 4) as anna
+  expect failure forbidden
+}
+
+test "forgetting a guest removes the name and keeps the seats taken" {
+  session anna
+  let evening = open_slot("19:00", 4) as operator
+  request(evening, 2, "Anna", "555 0101") as anna
+  forget_me() as anna
+  expect forgotten anna
+  expect slots[evening] is some(found)
+  if slots[evening] is some(found) {
+    expect found.seats_left == 2
+  }
+}
+
+test "the quoted deposit moves when the host publishes it" {
+  session anna
+  set_deposit(2000 eur) as operator
+  expect quoted == 1000 eur
+  publish_deposit() as operator
+  expect quoted == 2000 eur
+}
+
+screen Page sees SlotCard, Mine {
+  local party = 2
+  local name = ""
+  local phone = ""
+
+  column gap 12 {
+    text "Tonight"
+    text "deposit {quoted}"
+    for item in open_slots key item.id {
+      row gap 8 {
+        text "{item.label}: {item.seats_left} seats"
+        button "book" -> request(item.id, party, name, phone)
+      }
+    }
+    row gap 8 {
+      button "fewer" -> party = party - 1
+      text "{party} guests"
+      button "more" -> party = party + 1
+    }
+    text "Your name"
+    input name
+    text "Your phone"
+    input phone
+    for booking in mine key booking.id {
+      column gap 8 {
+        text "{booking.name}: {booking.party} guests, {booking.state}"
+        row gap 8 {
+          button "cancel" -> cancel()
+          button "forget me" -> forget_me()
+        }
+      }
+    }
+  }
+}
