@@ -38,8 +38,10 @@ jobs:
           bun-version: 1.4.5
       - name: Commit cost at a short and a long log
         run: bun bench/commit.ts
-      - name: Commit cost with personal fields
+      - name: Commit cost with personal fields, a drop, and a forget
         run: bun bench/personal.ts
+      - name: A row update reaching 300 windows
+        run: bun bench/fanout.ts
 
   release:
     name: release build

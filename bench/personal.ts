@@ -1,6 +1,6 @@
 // Commit cost with `personal` fields, at a small and at a large state. A commit swaps the marks of
 // the rows it wrote and reads no other row, so the cost stays nearly flat as the state grows. A
-// commit that walks the state is linear in it and scores about 20 here. A forget clears one person
+// commit that walks the state is linear in it and scores about 20 here. A drop and a forget are measured too: a forget clears one person
 // where the marks are, and a ratio is taken for it too. This fails above `limit`.
 import { load, World } from "../src/runtime/world.ts";
 import { vtext } from "../src/value/value.ts";
@@ -15,6 +15,10 @@ const source = `
   effect join(personal name of caller: Text) {
     allow anyone
     customers[caller] <- Customer { id: caller, name: name, city: "Rome" }
+  }
+  effect leave() {
+    allow anyone
+    drop customers[caller]
   }
   effect leave_for_good() {
     allow anyone
@@ -56,6 +60,22 @@ grow(large);
 const late = median();
 const ratio = late / Math.max(early, 0.005);
 
+// A row dropped and written again, at a small and a large state. The places of the other rows move up by
+// one, and the list says so without a pass over it, so this stays flat. A pass over the list scores about 20.
+function dropCost(rows: number): number {
+  const many = new World(load(source));
+  for (let i = 0; i < rows; i++) if (!many.call("join", `user${i}`, [vtext(`name${i}`)]).ok) throw new Error("join failed");
+  const times: number[] = [];
+  for (let i = 0; i < sample; i++) {
+    const who = `user${rows - 1 - i}`;
+    const start = performance.now();
+    if (!many.call("leave", who, []).ok) throw new Error("drop failed");
+    if (!many.call("join", who, [vtext(`back${i}`)]).ok) throw new Error("join failed");
+    times.push(performance.now() - start);
+  }
+  return times.sort((a, b) => a - b)[sample >> 1]!;
+}
+
 // A forget at a small and a large state. A forget that rebuilds every mark, or reads the whole log,
 // takes time in proportion to the state and scores about 15 here.
 function forgetCost(rows: number): number {
@@ -81,8 +101,19 @@ console.log(`forget with ${small} personal rows: ${forgetEarly.toFixed(3)} ms`);
 console.log(`forget with ${large} personal rows: ${forgetLate.toFixed(3)} ms`);
 console.log(`ratio: ${forgetRatio.toFixed(2)} for ${large / small} times the rows (limit ${forgetLimit})`);
 
+const dropEarly = dropCost(small);
+const dropLate = dropCost(large);
+const dropRatio = dropLate / Math.max(dropEarly, 0.05);
+console.log(`drop and join with ${small} personal rows: ${dropEarly.toFixed(3)} ms`);
+console.log(`drop and join with ${large} personal rows: ${dropLate.toFixed(3)} ms`);
+console.log(`ratio: ${dropRatio.toFixed(2)} for ${large / small} times the rows (limit ${limit})`);
+
 if (ratio > limit) {
   console.error("a commit got slower as the state grew");
+  process.exit(1);
+}
+if (dropRatio > limit) {
+  console.error("a drop got slower as the state grew");
   process.exit(1);
 }
 if (forgetRatio > forgetLimit) {

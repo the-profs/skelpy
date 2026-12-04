@@ -1,5 +1,6 @@
 import { mentionsField } from "../check/walk.ts";
 import type { SExpr } from "../syntax/expr.ts";
+import { rowAt } from "../value/rows.ts";
 import { equal, field, isTruthy, rec, reveal, show, vint, vbool, vtext, NONE, type Value } from "../value/value.ts";
 
 export type Env = Map<string, Value>;
@@ -215,12 +216,8 @@ function indexValue(a: Value, i: Value): Value {
     const item = a.xs[Number(i.n)];
     return item ? { t: "some", v: item } : NONE;
   }
-  for (const item of a.xs) {
-    if (equal(item, i)) return { t: "some", v: item };
-    const id = field(item, "id");
-    if (id && equal(id, i)) return { t: "some", v: item };
-  }
-  return NONE;
+  const at = rowAt(a.xs, i);
+  return at >= 0 ? { t: "some", v: a.xs[at]! } : NONE;
 }
 
 function bin(op: string, a: Value, b: Value): Value {

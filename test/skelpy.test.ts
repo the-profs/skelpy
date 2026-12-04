@@ -12,8 +12,8 @@ import { addPackage, addPackageUrl, createPackage, publishPackage, resolveProgra
 import { attachLog, copyLog, logCutLine, openLog, replaceFile, trimFile } from "../src/log/disk.ts";
 import { load, World } from "../src/runtime/world.ts";
 import { serveProgram, sessionCookie, slowLink, styleSheets, thin, writeScreens } from "../src/serve/http.ts";
-import { eventValue } from "../src/log/log.ts";
-import { carryRows, rowAt, rowsWritten, sameRow } from "../src/value/rows.ts";
+import { applyRowPatch, eventValue, RowFold } from "../src/log/log.ts";
+import { carryRows, hasTwins, placeStats, rowAt, rowsWritten, sameRow } from "../src/value/rows.ts";
 import { callArgs } from "../src/serve/args.ts";
 import { equal, field, rec, reveal, show, vid, vint, vtext, type Value } from "../src/value/value.ts";
 import { exprValue, valueToExpr } from "../src/wire/wire.ts";
@@ -3344,10 +3344,19 @@ describe("rows by place", () => {
     for (let round = 0; round < 40; round++) {
       let xs: Value[] = Array.from({ length: 40 + next(40) }, (_, n) => (n % 3 === 0 ? keys[n % keys.length]! : row(vint(100 + n), n)));
       const siblings: Value[][] = [];
-      for (let step = 0; step < 60; step++) {
+      for (let step = 0; step < 120; step++) {
         const key = next(3) === 0 ? vint(100 + next(120)) : next(3) === 0 ? vint(500 + next(20)) : keys[next(keys.length)]!;
         expect(rowAt(xs, key)).toBe(xs.findIndex((item) => sameRow(item, key)));
         const at = rowAt(xs, key);
+        if (next(5) === 0 && xs.length > 0) {
+          // A row dropped: the rows after it move up, and the places say so without a pass over the list.
+          const gone = next(xs.length);
+          const shorter = xs.filter((_, n) => n !== gone);
+          carryRows(xs, shorter, gone, gone);
+          siblings.push(xs);
+          xs = shorter;
+          continue;
+        }
         const copy = xs.slice();
         const place = at >= 0 ? at : copy.length;
         // A new row for the same key, or another row that answers to another key.
@@ -3369,6 +3378,44 @@ describe("rows by place", () => {
     }
   });
 
+  // The places are checked before they are used, so a wrong place would still give the right answer, a
+  // scan later. This counts the wrong places, and a list that was made by one write after another has none.
+  test("a run of writes, drops and additions keeps every place right", () => {
+    for (let round = 0; round < 20; round++) {
+      let xs: Value[] = Array.from({ length: 40 + next(40) }, (_, n) => row(vid(1000 + n), n));
+      let fresh = 5000;
+      placeStats.wrong = 0;
+      rowAt(xs, vid(1000), true);
+      for (let step = 0; step < 300; step++) {
+        const present = xs.length ? (xs[next(xs.length)] as Value & { t: "rec" }) : undefined;
+        const pick = next(3);
+        const at = pick === 2 && present ? rowAt(xs, field(present, "id")!, true) : -1;
+        if (pick === 0 || !present) {
+          // A row added.
+          const copy = xs.slice();
+          copy.push(row(vid(fresh++), step));
+          carryRows(xs, copy, xs.length, copy.length);
+          xs = copy;
+        } else if (pick === 1) {
+          // A row put back where it was, written again.
+          const place = rowAt(xs, field(present, "id")!, true);
+          const copy = xs.slice();
+          copy[place] = row(field(present, "id")!, step);
+          carryRows(xs, copy, place, place + 1);
+          xs = copy;
+        } else {
+          const shorter = xs.filter((_, n) => n !== at);
+          carryRows(xs, shorter, at, at);
+          xs = shorter;
+        }
+        for (const probe of [vid(1000 + next(100)), vid(5000 + next(300)), ...xs.slice(0, 3).map((item) => field(item, "id")!)]) {
+          expect(rowAt(xs, probe, true)).toBe(xs.findIndex((item) => sameRow(item, probe)));
+        }
+      }
+      expect(placeStats.wrong).toBe(0);
+    }
+  });
+
   test("the rows written as a text are found, and a list with two of them says it cannot tell", () => {
     const xs = Array.from({ length: 50 }, (_, n) => rec({ id: n % 2 ? vint(n) : vtext(String(n)), n: vint(n) }));
     expect(rowsWritten(xs, "7")).toEqual([7]);
@@ -3377,6 +3424,24 @@ describe("rows by place", () => {
     const twice = [...xs, rec({ id: vint(7), n: vint(0) })];
     expect(rowsWritten(twice, "7")).toBeNull();
     expect(rowsWritten(twice.slice(0, 20), "7")).toEqual([7]);
+  });
+
+  // A read by index goes through the same places as a write, and answers as a scan does, including
+  // the first time a list is asked and the times after.
+  test("reading a row by its id finds the row a scan finds, before and after the places are built", () => {
+    const xs: Value[] = Array.from({ length: 80 }, (_, n) => (n % 4 === 0 ? vid(n) : rec({ id: vid(n), n: vint(n) })));
+    const list: Value = { t: "list", xs };
+    const env = new Map<string, Value>([["xs", list]]);
+    const read = (key: Value) => {
+      env.set("key", key);
+      return evalHole({ k: "index", a: { k: "name", n: "xs" }, i: { k: "name", n: "key" } } as never, env, new Map());
+    };
+    for (let round = 0; round < 3; round++) {
+      for (let n = 0; n < 85; n++) {
+        const found = xs.find((item) => sameRow(item, vid(n)));
+        expect(read(vid(n))).toEqual(found ? { t: "some", v: found } : { t: "none" });
+      }
+    }
   });
 
   test("a list of text and a list of numbers do not share a key", () => {
@@ -3415,6 +3480,8 @@ describe("rows by place", () => {
     const world = new World(load(source));
     const people = Array.from({ length: 100 }, (_, n) => `user${n}`);
     const model: { who: string; city: string }[] = [];
+    placeStats.built = 0;
+    placeStats.wrong = 0;
     for (let step = 0; step < 600; step++) {
       const who = people[next(people.length)]!;
       const at = model.findIndex((m) => m.who === who);
@@ -3434,6 +3501,10 @@ describe("rows by place", () => {
     }
     const rows = (world.read("customers") as Value & { t: "list" }).xs;
     expect(rows).toHaveLength(model.length);
+    // The places went from one commit to the next. They were built again only after many rows had been dropped, and never found wrong.
+    expect(placeStats.wrong).toBe(0);
+    expect(placeStats.built).toBeLessThan(8);
+    expect(hasTwins(rows)).toBe(false);
     model.forEach((m, n) => {
       expect(equal(field(rows[n]!, "id")!, world.session(m.who))).toBe(true);
       expect(show(reveal(field(rows[n]!, "city")!))).toBe(m.city);
@@ -3528,6 +3599,85 @@ describe("forget finds every mark", () => {
     }
     // The words of the people who were not forgotten are still there.
     expect(people.some((who) => written.get(who)!.some(everywhere))).toBe(true);
+  });
+});
+
+describe("reading a log by id", () => {
+  // The way a patch was applied before the log was read in one pass: one list copied and scanned for each row.
+  const longhand = (current: Value, rows: Value[]): Value => {
+    const xs = current.t === "list" ? [...current.xs] : [];
+    for (const item of rows) {
+      const id = field(item, "id")!;
+      const after = field(item, "after")!;
+      const at = xs.findIndex((row) => {
+        const found = row.t === "rec" ? reveal(field(row, "id")) : row;
+        return found && (found.t === "id" || found.t === "int" || found.t === "text") ? equal(found, id) : equal(row, id);
+      });
+      if (after.t === "none") {
+        if (at >= 0) xs.splice(at, 1);
+      } else if (at >= 0) xs[at] = after;
+      else xs.push(after);
+    }
+    return { t: "list", xs };
+  };
+
+  test("a fold of patches ends as the same patches applied one at a time do", () => {
+    const next = random(3);
+    for (let round = 0; round < 60; round++) {
+      const ids = [...Array.from({ length: 12 }, (_, n) => vid(n)), vint(3), vtext("3"), vtext("a")];
+      const start: Value = { t: "list", xs: round % 3 === 0 ? [] : Array.from({ length: 5 }, (_, n) => rec({ id: vid(n), n: vint(n) })) };
+      const patches: Value[][] = Array.from({ length: 10 }, () =>
+        Array.from({ length: 1 + next(4) }, () => {
+          const id = ids[next(ids.length)]!;
+          // Most rows keep the id they are written under. One in eight is another row put in that place.
+          const written = next(8) === 0 ? ids[next(ids.length)]! : id;
+          const after: Value = next(3) === 0 ? { t: "none" } : next(4) === 0 ? written : rec({ id: written, n: vint(next(100)) });
+          return rec({ id, before: { t: "none" }, after });
+        }),
+      );
+      let slow = start;
+      const fold = new RowFold(start);
+      for (const rows of patches) {
+        slow = longhand(slow, rows);
+        fold.apply(rec({ k: vtext("rows"), rows: { t: "list", xs: rows } }));
+        expect(applyRowPatch(slow, rec({ k: vtext("rows"), rows: { t: "list", xs: [] } }))).toEqual(slow);
+      }
+      expect(fold.finish()).toEqual(slow);
+    }
+  });
+
+  test("the state at the end of a long log is what the commits left, and it is read in a time that follows the log", () => {
+    const source = `
+      record Item {
+        id: Id
+        label: Text
+      }
+      shared items = []
+      effect add(label: Text) {
+        allow anyone
+        items[caller] <- Item { id: caller, label: label }
+      }
+      effect leave() {
+        allow anyone
+        drop items[caller]
+      }
+      screen Page { text "x" }
+    `;
+    const next = random(9);
+    const world = new World(load(source));
+    for (let step = 0; step < 6000; step++) {
+      const who = `user${next(4) === 0 ? next(step + 1) : step}`;
+      if (next(8) === 0) world.call("leave", who, []);
+      else world.call("add", who, [vtext(`label ${step}`)]);
+    }
+    expect(world.folded(null).get("items")).toEqual(world.read("items"));
+    const again = new World(load(source));
+    again.loadLog(world.exportLog());
+    expect(again.read("items")).toEqual(world.read("items"));
+    const start = performance.now();
+    world.folded(null);
+    // Read one patch at a time, 6000 events took seconds. Here it is some milliseconds, and a slow machine has room.
+    expect(performance.now() - start).toBeLessThan(400);
   });
 });
 
