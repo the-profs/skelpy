@@ -45,7 +45,6 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 - `forget` sends the collection it cleared to the windows, on this log and when the deletion comes from another one. The window of the person who asked used to keep showing the name until a reload.
 - A screen `local`, a `for` variable, a `presence`, or a screen parameter may share the name of a hidden field. `item.phone` is still refused.
 - A tag at the end of a condition, `if state == Paid {`, is not read as a record. A record literal still needs a field after the brace, or none.
-- An effect that calls a `pure` does not compile. The server has no pure to run, and the call used to fail with `unavailable` when the effect ran.
 - A failed `expect` in a program test shows the expression, `expected orders[anna].state is Paid`, and not only its kind.
 - An effect that calls another effect keeps the `after` it recorded. A `replica` cannot be renamed through `if` or a list, or compared inside `let`.
 - The account token stays in the cookie. It is not written into the patch.
