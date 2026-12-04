@@ -1,4 +1,5 @@
 import type { Program } from "../check/program.ts";
+import { sharedEnds } from "../log/log.ts";
 import { equal, idKey, mapContainers, reveal, type Value } from "./value.ts";
 
 export function sealValue(value: Value, prog: Program): Value {
@@ -37,14 +38,10 @@ export function personalSubjects(value: Value, out: Value[] = []): Value[] {
   return out;
 }
 
-export function indexMarks(index: Map<string, Set<string>>, forgetDone: Set<string>, value: Value, domain: string) {
+function walkMarks(value: Value, domain: string, visit: (key: string, domain: string) => void) {
   const walk = (item: Value, dom: string) => {
     if (item.t === "personal") {
-      const key = idKey(item.subject);
-      const found = index.get(key) ?? new Set<string>();
-      found.add(dom);
-      index.set(key, found);
-      forgetDone.delete(key);
+      visit(idKey(item.subject), dom);
       walk(item.v, dom);
       return;
     }
@@ -60,4 +57,33 @@ export function indexMarks(index: Map<string, Set<string>>, forgetDone: Set<stri
     if (item.t === "some") walk(item.v, dom);
   };
   walk(value, domain);
+}
+
+export function indexMarks(index: Map<string, Set<string>>, forgetDone: Set<string>, value: Value, domain: string) {
+  walkMarks(value, domain, (key, dom) => {
+    const found = index.get(key) ?? new Set<string>();
+    found.add(dom);
+    index.set(key, found);
+    forgetDone.delete(key);
+  });
+}
+
+// The exact inverse of indexMarks: it visits the same marks under the same domains.
+export function unindexMarks(index: Map<string, Set<string>>, value: Value, domain: string) {
+  walkMarks(value, domain, (key, dom) => {
+    const found = index.get(key);
+    if (!found) return;
+    found.delete(dom);
+    if (!found.size) index.delete(key);
+  });
+}
+
+// A value that came out of the last commit is already sealed, and sealing is idempotent, so
+// only the rows of a collection that are new objects are sealed again.
+export function sealAgainst(before: Value | undefined, value: Value, prog: Program): Value {
+  if (value.t !== "list" || before?.t !== "list") return sealValue(value, prog);
+  const { head, tail } = sharedEnds(before.xs, value.xs);
+  const xs = value.xs.slice();
+  for (let i = head; i < xs.length - tail; i++) xs[i] = sealValue(xs[i]!, prog);
+  return { t: "list", xs };
 }
