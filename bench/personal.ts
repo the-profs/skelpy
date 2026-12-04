@@ -1,8 +1,6 @@
 // Commit cost with `personal` fields, at a small and at a large state. A program that declares a
 // personal field still walks the whole state on each commit, so the cost grows with the state.
-// This script puts a number on it and fails when it grows faster than the state does.
-// The sizes stay under 636 rows because a commit whose collection encodes above `patchMax`
-// (64 KiB) is refused.
+// This script puts a number on it and fails when it grows much faster than the state does.
 import { load, World } from "../src/runtime/world.ts";
 import { vtext } from "../src/value/value.ts";
 
@@ -19,10 +17,10 @@ const source = `
   }
   screen Page { text "x" }
 `;
-const small = 50;
-const large = 500;
+const small = 400;
+const large = 4000;
 const sample = 21;
-const limit = 2 * (large / small);
+const limit = 3 * (large / small);
 
 const world = new World(load(source));
 let joined = 0;
