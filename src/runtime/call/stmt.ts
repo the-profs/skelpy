@@ -4,7 +4,7 @@ import { argsHash, crossingText, type Event } from "../../log/log.ts";
 import type { Stmt } from "../../syntax/parser.ts";
 import type { SessionState } from "../session/presence.ts";
 import type { Program } from "../../check/program.ts";
-import { carryRows, rowAt, sameRow } from "../../value/rows.ts";
+import { carryRows, hasTwins, rowAt, sameRow } from "../../value/rows.ts";
 import { equal, field, isTruthy, rec, reveal, setField, vint, vtext, NONE, type Value } from "../../value/value.ts";
 import type { Outcome } from "./outcome.ts";
 
@@ -110,7 +110,7 @@ export function runStmts(host: StmtHost, body: Stmt[], env: Env, writes: [string
         const cur = env.get(stmt.path.root);
         const prev = cur?.t === "list" ? cur.xs : [];
         const xs = prev.slice();
-        const at = rowAt(prev, key);
+        const at = rowAt(prev, key, true);
         const row = at >= 0 ? xs[at]! : rec({ id: key });
         const nextRow = keepType(row, setField(row, named.name, value));
         const place = at >= 0 ? at : xs.length;
@@ -127,7 +127,7 @@ export function runStmts(host: StmtHost, body: Stmt[], env: Env, writes: [string
         const cur = env.get(stmt.path.root);
         const prev = cur?.t === "list" ? cur.xs : [];
         const xs = prev.slice();
-        const at = rowAt(prev, key);
+        const at = rowAt(prev, key, true);
         const place = at >= 0 ? at : xs.length;
         xs[place] = value;
         carryRows(prev, xs, place, place + 1);
@@ -180,7 +180,11 @@ export function runStmts(host: StmtHost, body: Stmt[], env: Env, writes: [string
       if (index?.k === "index") {
         const key = host.ev(index.i, env);
         const cur = env.get(stmt.path.root);
-        const xs = cur?.t === "list" && rowAt(cur.xs, key) >= 0 ? cur.xs.filter((item) => !sameRow(item, key)) : cur?.t === "list" ? cur.xs : [];
+        const prev = cur?.t === "list" ? cur.xs : [];
+        const at = rowAt(prev, key, true);
+        const twin = at >= 0 && hasTwins(prev);
+        const xs = at < 0 ? prev : twin ? prev.filter((item) => !sameRow(item, key)) : prev.slice(0, at).concat(prev.slice(at + 1));
+        if (at >= 0 && !twin) carryRows(prev, xs, at, at);
         const next: Value = { t: "list", xs };
         writes.push([stmt.path.root, next]);
         host.noteWrite(stmt.path.root, next);

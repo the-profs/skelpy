@@ -9,7 +9,7 @@ import {
   foreignDeliveries,
   eventFrom,
   eventValue,
-  applyRowPatch,
+  RowFold,
   foldCrossings,
   frame,
   hasMagic,
@@ -197,6 +197,7 @@ export function foldShared(state: Journal, until: bigint | null): Map<string, Va
     throw new Error("instant is outside the compaction window");
   }
   const shared = new Map<string, Value>();
+  const folds = new Map<string, RowFold>();
   const fromSnapshot = state.compacted && (until === null || until >= state.compacted.time);
   if (fromSnapshot && state.compacted) for (const [name, value] of state.compacted.state) shared.set(name, value);
   else for (const item of state.prog.shared.values()) shared.set(item.name, evalExpr(item.init, new Map()));
@@ -204,8 +205,9 @@ export function foldShared(state: Journal, until: bigint | null): Map<string, Va
     if (until !== null && event.time > until) break;
     if (state.compacted && event.seq <= state.compacted.seq) continue;
     if (event.writes.t !== "rec") continue;
-    for (const [name, value] of event.writes.f) applyLogged(shared, name, value, state.prog, event.schema);
+    for (const [name, value] of event.writes.f) applyLogged(shared, folds, name, value, state.prog, event.schema);
   }
+  for (const [name, fold] of folds) shared.set(name, fold.finish());
   return shared;
 }
 
@@ -372,8 +374,11 @@ function migrateValue(prog: Program, value: Value, schema: Record<string, number
   return current;
 }
 
-function applyLogged(shared: Map<string, Value>, name: string, value: Value, prog: Program, schema: Record<string, number> | undefined) {
+// What a write in the log does to a collection is kept in `folds` until the log has been read, so that
+// the patches of a long log are applied to one list that is followed by id, not to a copy of it each time.
+function applyLogged(shared: Map<string, Value>, folds: Map<string, RowFold>, name: string, value: Value, prog: Program, schema: Record<string, number> | undefined) {
   if (!isRowPatch(value)) {
+    folds.delete(name);
     shared.set(name, migrateValue(prog, committedValue(value), schema));
     return;
   }
@@ -387,8 +392,12 @@ function applyLogged(shared: Map<string, Value>, name: string, value: Value, pro
         return rec({ id, before: migrateValue(prog, before, schema), after: migrateValue(prog, after, schema) });
       })
     : [];
-  const current = shared.get(name) ?? { t: "list", xs: [] };
-  shared.set(name, applyRowPatch(current, rec({ k: vtext("rows"), rows: { t: "list", xs } })));
+  let fold = folds.get(name);
+  if (!fold) {
+    fold = new RowFold(shared.get(name));
+    folds.set(name, fold);
+  }
+  fold.apply(rec({ k: vtext("rows"), rows: { t: "list", xs } }));
 }
 
 function committedValue(value: Value): Value {

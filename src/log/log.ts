@@ -402,23 +402,91 @@ export function rowPatch(before: Value, after: Value): Value | null {
   return rec({ k: vtext("rows"), rows: { t: "list", xs: patches } });
 }
 
-export function applyRowPatch(current: Value, patch: Value): Value {
-  const rows = field(patch, "rows");
-  const xs = current.t === "list" ? [...current.xs] : [];
-  if (rows?.t !== "list") return current.t === "list" ? current : { t: "list", xs };
-  for (const item of rows.xs) {
-    const id = field(item, "id") ?? NONE;
-    const after = field(item, "after") ?? NONE;
-    const at = xs.findIndex((row) => {
+// The rows of a collection while row patches are applied to it one after another, as a log is read.
+// Each row is found by its id and a row that is dropped leaves a gap that `finish` closes, so a patch
+// costs the rows it names and not the rows the collection holds. Applying one patch to a list at a
+// time is linear in the list for every patch, and a log of n events was quadratic.
+export class RowFold {
+  private xs: (Value | undefined)[];
+  private at = new Map<string, number>();
+  // A list that holds two rows with one id cannot be followed by id, and is applied the long way.
+  private twice = false;
+
+  constructor(current: Value | undefined) {
+    this.xs = current?.t === "list" ? [...current.xs] : [];
+    this.xs.forEach((row, place) => this.note(row!, place));
+  }
+
+  private static keyOf(row: Value): string | undefined {
+    const id = writtenId(row);
+    if (id) return `${id.t}:${idKey(id)}`;
+    return row.t === "int" || row.t === "text" ? `${row.t}:${idKey(row)}` : undefined;
+  }
+
+  private note(row: Value, place: number) {
+    const key = RowFold.keyOf(row);
+    if (key === undefined) return;
+    if (this.at.has(key)) this.twice = true;
+    else this.at.set(key, place);
+  }
+
+  apply(patch: Value): this {
+    const rows = field(patch, "rows");
+    if (rows?.t !== "list") return this;
+    for (const item of rows.xs) {
+      const id = field(item, "id") ?? NONE;
+      const after = field(item, "after") ?? NONE;
+      const key = `${id.t}:${idKey(id)}`;
+      const place = this.twice ? this.scan(id) : (this.at.get(key) ?? -1);
+      if (after.t === "none") {
+        if (place >= 0) this.drop(place);
+      } else if (place >= 0) {
+        this.xs[place] = after;
+        if (this.twice) continue;
+        // A row put in another's place keeps the place under its own id.
+        const now = RowFold.keyOf(after);
+        if (now !== key) {
+          this.at.delete(key);
+          if (now !== undefined) {
+            if (this.at.has(now)) this.twice = true;
+            else this.at.set(now, place);
+          }
+        }
+      } else {
+        this.xs.push(after);
+        this.note(after, this.xs.length - 1);
+      }
+    }
+    return this;
+  }
+
+  private scan(id: Value): number {
+    return this.xs.findIndex((row) => {
+      if (!row) return false;
       const found = writtenId(row);
       return found ? equal(found, id) : equal(row, id);
     });
-    if (after.t === "none") {
-      if (at >= 0) xs.splice(at, 1);
-    } else if (at >= 0) xs[at] = after;
-    else xs.push(after);
   }
-  return { t: "list", xs };
+
+  private drop(place: number) {
+    const key = RowFold.keyOf(this.xs[place]!);
+    if (this.twice) {
+      this.xs.splice(place, 1);
+      return;
+    }
+    this.xs[place] = undefined;
+    if (key !== undefined) this.at.delete(key);
+  }
+
+  finish(): Value {
+    return { t: "list", xs: this.xs.filter((row): row is Value => row !== undefined) };
+  }
+}
+
+export function applyRowPatch(current: Value, patch: Value): Value {
+  const rows = field(patch, "rows");
+  if (rows?.t !== "list") return current.t === "list" ? current : { t: "list", xs: [] };
+  return new RowFold(current).apply(patch).finish();
 }
 
 function pairList(value: Value | undefined, fieldName: string): { key: string; hash: string }[] {

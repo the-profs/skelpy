@@ -9,13 +9,19 @@ What Skelpy does not do yet, as of `main`. Each line was checked against the cod
 
 ## Cost of a commit
 
-Measured by `bench/commit.ts` and `bench/personal.ts`, which CI runs. The second one measures a commit and a `forget`.
+Measured by `bench/commit.ts`, `bench/personal.ts`, and `bench/fanout.ts`, which CI runs. The second one measures a commit, a drop, and a `forget`. The third measures a row update that reaches 300 windows.
+
+- A row update reaches 300 windows in about 1 ms, with 500 rows or with 8000. The patch is built once for the windows that see the same thing.
 
 - A scalar commit does not depend on the length of the log: about 0.02 ms at 200 events and at 6400.
 - A commit with a `personal` field costs about 0.16 ms with 8000 rows. It was 51 ms with 4000 rows before the sealing, the row patch, and the marks looked only at the rows written.
-- A write by index, `orders[id] <- row` or `orders[id].total <- ...`, finds its row by a place kept beside the list, so it does not read the other rows. A row at the end of 8000 costs 0.16 ms, where a scan took 1.5 ms. What stays linear is the copy of the list, which is a copy of pointers. A `drop` of a row that is there reads the whole list. A list of fewer than 32 rows is scanned.
+- A write by index, `orders[id] <- row` or `orders[id].total <- ...`, a read `orders[id]`, and a `drop orders[id]` find their row by a place kept beside the list, so they do not read the other rows. A row at the end of 8000 costs 0.16 ms, where a scan took 1.5 ms. A drop and a new write of a row cost 0.2 ms at 8000 rows, where they took 5 ms. What stays linear is the copy of the list, which is a copy of pointers. A list of fewer than 32 rows is scanned. The places are built again after 64 rows have been dropped.
 - A `forget` clears a person where the index of marks says they are: the events that name them, the rows that hold them, and the messages that carry them. It reads neither the other events nor the other rows. With 8000 rows it takes 0.2 ms, where it took 50 ms. A log kept on disk is written again whole, which is what takes the time there, and a snapshot made by `compact` is read whole.
 - `locks` on a collection reads every row of it.
+
+## Reading the log
+
+- A log is read in one pass, with each collection followed by id. 8000 events load in about 0.15 s, and 32000 in about 0.6 s. A row patch was applied to a copy of the whole collection before, and 8000 events took 6.9 s. `skelpy dev --at` reads the state at an instant the same way: 20 ms for 8000 events, where it took 4.9 s.
 
 ## Sizes
 
