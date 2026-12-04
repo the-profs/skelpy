@@ -546,13 +546,19 @@ class Parser {
       const name = this.eatId();
       let check: string | null = null;
       let hint: string | null = null;
-      if (this.isKw("check")) {
-        this.eatKw("check");
-        check = this.eatId();
-      }
-      if (this.isKw("hint")) {
-        this.eatKw("hint");
-        hint = this.eatStr();
+      let placeholder: string | null = null;
+      // `check`, `hint`, and `placeholder` come in any order, and each once.
+      for (;;) {
+        if (this.isKw("check") && check === null) {
+          this.eatKw("check");
+          check = this.eatId();
+        } else if (this.isKw("hint") && hint === null) {
+          this.eatKw("hint");
+          hint = this.eatStr();
+        } else if (this.isKw("placeholder") && placeholder === null) {
+          this.eatKw("placeholder");
+          placeholder = this.eatStr();
+        } else break;
       }
       let liveMs = 0;
       if (this.isKw("live")) {
@@ -574,7 +580,7 @@ class Parser {
         els = { name: c.name, args: c.args };
       }
       const look = this.face();
-      return { k: "input", name, liveMs, check, hint, call, else: els, ...(look ? { look } : {}), span };
+      return { k: "input", name, liveMs, check, hint, placeholder, call, else: els, ...(look ? { look } : {}), span };
     }
     if (t.k === "kw" && t.s === "if") {
       const span = this.eatKw("if").span;

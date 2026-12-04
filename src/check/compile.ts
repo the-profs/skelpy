@@ -9,7 +9,7 @@ import { checkMigrates } from "./schema.ts";
 import { walkItem, walkStmts } from "./walk.ts";
 import { expandUi } from "./ui/expand.ts";
 import { checkValueExpr } from "./expr.ts";
-import { checkPure, propagateServerPures } from "./pure.ts";
+import { checkPure, propagateServerPures, pureIsClosed } from "./pure.ts";
 import { checkFlow, checkPresenceStore, checkScreen } from "./ui/screen.ts";
 
 export function compile(source: string, items: Item[]): Program {
@@ -17,11 +17,12 @@ export function compile(source: string, items: Item[]): Program {
   for (const screen of prog.screens.values()) screen.ui = expandUi(screen.ui, prog.components, 0);
   checkRecords(prog);
   checkSecrets(prog);
+  // What a pure reads is known before an effect that calls one is checked.
+  for (const pure of prog.pures.values()) checkPure(prog, pure);
+  propagateServerPures(prog);
   checkEffects(prog);
   checkReplicas(prog);
   checkMessages(prog);
-  for (const pure of prog.pures.values()) checkPure(prog, pure);
-  propagateServerPures(prog);
   for (const screen of prog.screens.values()) checkScreen(prog, screen);
   checkPresenceStore(prog);
   checkMigrates(prog);
@@ -115,10 +116,11 @@ function checkEffects(prog: Program) {
     for (const miss of found.missing) {
       fail(miss.span, `effect ${effect.name} must lock ${miss.name}`);
     }
-    // The server has no pure to run, so a call to one would only fail when the effect runs.
+    // A pure that reads shared state would read what the effect has not locked, so only a pure of its
+    // arguments alone may be called here.
     walkStmts(effect.body, (e) => {
-      if (e.k === "call" && prog.pures.has(e.name) && !prog.effects.has(e.name)) {
-        fail(e.span, `${e.name} is a pure: call it with preview on a screen, not inside an effect`);
+      if ((e.k === "call" || e.k === "preview") && prog.pures.has(e.name) && !prog.effects.has(e.name) && !pureIsClosed(prog, e.name)) {
+        fail(e.span, `${e.name} reads shared state: read it in the effect and pass it in`);
       }
     });
     checkCrossings(effect, prog);

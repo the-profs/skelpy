@@ -68,6 +68,7 @@ export function nodeBody(node: Ui): Record<string, Value> {
     live: vint(node.liveMs),
     check: vtext(node.check ?? ""),
     hint: vtext(node.hint ?? ""),
+    placeholder: vtext(node.placeholder ?? ""),
     call: callOf(node.call),
     else: callOf(node.else),
   };

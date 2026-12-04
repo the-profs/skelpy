@@ -398,6 +398,7 @@ function branch(node: Value): Value[] {
 function fillInput(el: HTMLInputElement, node: Value) {
   const name = textField(node, "name");
   el.dataset.name = name;
+  el.placeholder = textField(node, "placeholder");
   if (document.activeElement !== el) el.value = show(env.get(name) ?? { t: "text", s: "" });
   const hint = el.parentElement?.querySelector(`[data-hint="${name}"]`);
   const text = textField(node, "hint");

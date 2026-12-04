@@ -674,7 +674,29 @@ export class World {
       isMessage: (name) => this.prog.messages.has(name),
       message: (name, args, env) => this.projectMessage(name, args, env),
       forgotten: (id) => this.forgotten(id),
+      pure: (name, args, scope) => this.runPure(name, args, scope),
     });
+  }
+
+  private pureDepth = 0;
+
+  // A pure sees its arguments and the shared state, and nothing else of the one that calls it.
+  private runPure(name: string, args: Value[], scope: Env): Value | undefined {
+    const pure = this.prog.pures.get(name);
+    if (!pure) return undefined;
+    if (this.pureDepth >= 32) throw new Error(`${name} calls pures too deep`);
+    const env: Env = new Map();
+    for (const shared of this.prog.shared.keys()) {
+      const value = scope.get(shared);
+      if (value) env.set(shared, value);
+    }
+    pure.params.forEach((param, index) => env.set(param.name, args[index] ?? NONE));
+    this.pureDepth++;
+    try {
+      return this.ev(pure.body, env);
+    } finally {
+      this.pureDepth--;
+    }
   }
 
   private projectMessage(name: string, args: Value[], env: Env): Value {

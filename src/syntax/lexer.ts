@@ -16,7 +16,7 @@ const KEYWORDS = new Set([
   "pending", "forgotten", "failure", "enum", "migrate", "personal", "none", "some", "is", "where", "sort",
   "after", "stop", "every", "gate", "locks", "at", "queue", "forget", "declassify", "replica",
   "column", "row", "text", "button", "input", "scroll", "table", "cell", "go", "layer",
-  "check", "hint", "back",
+  "check", "hint", "placeholder", "back",
 ]);
 
 export function lex(source: string): Tok[] {
