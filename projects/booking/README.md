@@ -21,7 +21,7 @@ request  ->  take (slot)  ->  confirm (booking)
 
 A slot with too few seats rejects `take`, and the booking becomes `Declined`. A booking that is gone when `confirm` arrives gives the seats back.
 
-**A key names one intention.** The key of `take` is a fresh `Id`, made with `let attempt = Id.new()`. The guest's own `Id` would be wrong: the same guest booking again, with other arguments, would hit the first key and be declined.
+**A key names one intention.** The key of `take` is a fresh `Id`, made with `let attempt = Id.new()`. The guest's own `Id` would be wrong: the same guest booking again, with other arguments, would hit the first key of `take` and be declined.
 
 **Personal data.** The name and the phone of a booking are `personal` and belong to the guest. `forget_me` clears them in the log, in the state, and in the window of the guest, and the seats stay taken. A guest's window holds only that guest's booking: `flow mine ... where id == caller`.
 
@@ -49,4 +49,4 @@ This project is a record of what a program that is not a test exposed. Each of t
 - A test could not call an effect that is for the operator, and `skelpy call` could not pass arguments.
 - A tag before a block, `if state == Paid {`, was read as a record.
 
-One thing is not changed and is written in the [reference](../../docs/reference.md): the key of a crossing is not scoped to the effect it calls.
+- The key of a crossing was shared by every effect, so `take` and `confirm` with the same key value collided and `confirm` ran its `else`. A key is now scoped to the effect it calls.

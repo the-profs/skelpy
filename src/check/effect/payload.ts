@@ -59,9 +59,11 @@ export function checkCrossings(effect: Item & { k: "effect" }, prog: Program) {
         if (!prog.effects.has(stmt.name)) fail(stmt.span, `unknown effect ${stmt.name}`);
         if (!prog.effects.has(stmt.compensate.name)) fail(stmt.span, `unknown effect ${stmt.compensate.name}`);
         const mark = crossingMark(stmt.key);
-        if (mark) {
-          if (seen.has(mark)) fail(stmt.span, "a crossing key is used twice");
-          seen.add(mark);
+        // The same key to two effects is two keys. To one effect twice it is a mistake.
+        const scoped = mark ? `${stmt.name}|${mark}` : null;
+        if (scoped) {
+          if (seen.has(scoped)) fail(stmt.span, "a crossing key is used twice");
+          seen.add(scoped);
         }
       }
       if (stmt.k === "if") {
