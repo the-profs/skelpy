@@ -18,7 +18,7 @@ Measured by `bench/commit.ts`, `bench/personal.ts`, `bench/fanout.ts`, and `benc
 - A commit with a `personal` field costs about 0.16 ms with 8000 rows. It was 51 ms with 4000 rows before the sealing, the row patch, and the marks looked only at the rows written.
 - A write by index, `orders[id] <- row` or `orders[id].total <- ...`, a read `orders[id]`, and a `drop orders[id]` find their row by a place kept beside the list, so they do not read the other rows. A row at the end of 8000 costs 0.16 ms, where a scan took 1.5 ms. A drop and a new write of a row cost 0.2 ms at 8000 rows, where they took 5 ms. What stays linear is the copy of the list, which is a copy of pointers. A list of fewer than 32 rows is scanned. The places are built again after 64 rows have been dropped.
 - A `forget` clears a person where the index of marks says they are: the events that name them, the rows that hold them, and the messages that carry them. It reads neither the other events nor the other rows. With 8000 rows it takes 0.2 ms, where it took 50 ms. A log kept on disk is written again whole, which is what takes the time there, and a snapshot made by `compact` is read whole.
-- `locks` on a collection reads every row of it.
+- An effect that `locks` a collection holds it alone while it runs, so a fold over it reads every row and no other write to that collection runs meanwhile. That is what the lock is for. Use it for a total or a `declassify`, not for a write to one row.
 
 ## Reading the log
 
