@@ -1,4 +1,4 @@
-import { closeSync, existsSync, fsyncSync, ftruncateSync, mkdirSync, openSync, readFileSync, renameSync, watch, writeFileSync, writeSync } from "fs";
+import { closeSync, existsSync, fsyncSync, ftruncateSync, mkdirSync, openSync, readFileSync, renameSync, statSync, watch, writeFileSync, writeSync } from "fs";
 import { basename, dirname, join, resolve } from "path";
 import { encode, decode } from "./codec.ts";
 import { resolveProgram } from "./package.ts";
@@ -50,6 +50,88 @@ export function logCutLine(cut: { bytes: number; events: number }): string {
   return `log: trimmed ${cut.bytes} bytes, ${events}`;
 }
 
+export type LogWriter = {
+  write(bytes: Uint8Array): void;
+  setCount(events: number): void;
+  adopt(bytes: number): void;
+  close(): void;
+  flush(): void;
+  synced(): Promise<void>;
+  syncs: number;
+};
+
+export function openLog(path: string): LogWriter {
+  let fd: number | null = null;
+  let size = existsSync(path) ? statSync(path).size : 0;
+  let dirty = false;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let waiters: Array<() => void> = [];
+  let syncs = 0;
+  const handle = () => {
+    if (fd === null) fd = openSync(path, existsSync(path) ? "r+" : "w+");
+    return fd;
+  };
+  const flush = () => {
+    if (timer) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    if (fd !== null && dirty) {
+      fsyncSync(fd);
+      syncs += 1;
+    }
+    dirty = false;
+    const pending = waiters;
+    waiters = [];
+    for (const done of pending) done();
+  };
+  const touch = () => {
+    dirty = true;
+    if (timer) return;
+    timer = setTimeout(flush, 0);
+  };
+  return {
+    get syncs() {
+      return syncs;
+    },
+    write(bytes) {
+      writeSync(handle(), bytes, 0, bytes.length, size);
+      size += bytes.length;
+      touch();
+    },
+    setCount(events) {
+      const note = new Uint8Array(4);
+      new DataView(note.buffer).setUint32(0, events, true);
+      writeSync(handle(), note, 0, 4, 4);
+      touch();
+    },
+    adopt(bytes) {
+      if (fd !== null) {
+        closeSync(fd);
+        fd = null;
+      }
+      size = bytes;
+      dirty = false;
+      flush();
+    },
+    close() {
+      flush();
+      if (fd !== null) {
+        closeSync(fd);
+        fd = null;
+      }
+    },
+    flush,
+    synced() {
+      if (!dirty && !timer) return Promise.resolve();
+      return new Promise((resolve) => {
+        waiters.push(resolve);
+        touch();
+      });
+    },
+  };
+}
+
 export function attachLog(world: World, logPath: string): { bytes: number; events: number } | null {
   let cut: { bytes: number; events: number } | null = null;
   if (existsSync(logPath)) {
@@ -61,27 +143,16 @@ export function attachLog(world: World, logPath: string): { bytes: number; event
     }
     cut = world.logCut;
   }
-  world.store = (bytes) => replaceFile(logPath, bytes);
-  world.append = (bytes) => {
-    const fd = openSync(logPath, "a");
-    try {
-      writeSync(fd, bytes);
-      fsyncSync(fd);
-    } finally {
-      closeSync(fd);
-    }
+  const log = openLog(logPath);
+  world.store = (bytes) => {
+    log.close();
+    replaceFile(logPath, bytes);
+    log.adopt(bytes.length);
   };
-  world.count = (events) => {
-    const fd = openSync(logPath, "r+");
-    try {
-      const note = new Uint8Array(4);
-      new DataView(note.buffer).setUint32(0, events, true);
-      writeSync(fd, note, 0, 4, 4);
-      fsyncSync(fd);
-    } finally {
-      closeSync(fd);
-    }
-  };
+  world.append = (bytes) => log.write(bytes);
+  world.count = (events) => log.setCount(events);
+  world.flush = () => log.flush();
+  world.afterCommit = () => log.synced();
   return cut;
 }
 
@@ -309,6 +380,7 @@ function listen(world: World, source: string, opts: ServeOptions) {
             if (live) world.noteLive(name, fieldName, gen);
             const before = world.log.length;
             const outcome = world.call(effect, name, args, undefined, id, undefined, live, live ? { park: true } : { keep: true });
+            if (world.afterCommit) await world.afterCommit();
             const finish = (done: typeof outcome) => {
               if (world.log.length !== before) broadcast(false);
               if (world.sessions.get(name)?.screen !== screenBefore) send(ws, world.snapshot(name, true));

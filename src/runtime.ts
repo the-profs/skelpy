@@ -149,6 +149,8 @@ export class World {
   store: ((bytes: Uint8Array) => void) | null = null;
   append: ((bytes: Uint8Array) => void) | null = null;
   count: ((events: number) => void) | null = null;
+  afterCommit: (() => Promise<void>) | null = null;
+  flush: (() => void) | null = null;
   private durable = 0;
   private windowCacheOn = false;
   private windowCacheSeq = -1n;

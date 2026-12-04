@@ -40,6 +40,7 @@ if (cmd === "forget") {
   const hex = file.replace(/[^0-9a-f]/gi, "");
   for (let i = 0; i < Math.min(16, hex.length / 2); i++) bytes[i] = Number.parseInt(hex.slice(i * 2, i * 2 + 2), 16);
   const outcome = world.call("forget", "operator", [{ t: "id", b: bytes }], world.operatorId);
+  world.flush?.();
   if (!outcome.ok) {
     console.error(outcome.failure ?? outcome.reject ?? "failed");
     process.exit(1);
@@ -72,6 +73,7 @@ if (cmd === "call") {
     if (existsSync(keysPath)) world.operatorKeys = JSON.parse(readFileSync(keysPath, "utf8")).keys ?? [];
   }
   const outcome = world.call(effect, "operator", [], world.operatorId, undefined, stamp);
+  world.flush?.();
   if (!outcome.ok) {
     console.error(outcome.failure ?? outcome.reject ?? "failed");
     process.exit(1);

@@ -6,13 +6,13 @@ Nothing below is part of 0.1. None of it weakens `allow`, views, secrets, or per
 
 ## Now
 
-One machine. Hundreds of people on a shared screen, not tens of thousands of sockets and not thousands of commits a second. Every commit is an append and an `fsync` on the same thread that builds the patches.
+One machine. Hundreds of people on a shared screen, not tens of thousands of sockets and not thousands of commits a second. Commits already waiting share one `fsync`, and the acknowledgement is sent after it.
 
 ## Next
 
 These come before any second machine. They are what the first people who run a program will hit, and they do not change the transaction.
 
-**The same thread.** Several commits can share one `fsync`. Building the patch for each session can leave the thread that appends. The language stays as it is. The ceiling moves up without a new meaning for `effect`.
+**The same thread.** Commits that are ready in the same turn share one `fsync`, and the answer is sent after that `fsync`. A crash loses only the group that was not acknowledged. The meaning of `effect` is unchanged: one event, or nothing. Building the patch for each session is still the larger cost, and it happens after the append.
 
 **The first measurement.** At 300 sessions the commit itself is about 0.3 ms. Building the patch for every session is about 10 ms, and about 23 ms when each session rescans 500 rows. The disk is not the first ceiling. A `flow` with no `where` is now calculated once per commit and reused for every session on the same scroll. What remains is one patch record per session. A `where` still runs per session, because its result can differ. The next measurement is that path, still on one machine.
 

@@ -10,7 +10,7 @@ import { evalHole, valueToExpr } from "../src/eval.ts";
 import { direction, pointerGestures, rowIndex } from "../src/gestures.ts";
 import { addPackage, addPackageUrl, createPackage, publishPackage, resolveProgram } from "../src/package.ts";
 import { load, World, exprValue } from "../src/runtime.ts";
-import { attachLog, logCutLine, replaceFile, serveProgram, sessionCookie, slowLink, styleSheets, thinPresence, trimFile, writeScreens } from "../src/serve.ts";
+import { attachLog, logCutLine, openLog, replaceFile, serveProgram, sessionCookie, slowLink, styleSheets, thinPresence, trimFile, writeScreens } from "../src/serve.ts";
 import { equal, field, rec, reveal, vint, vtext, type Value } from "../src/value.ts";
 
 function shows(v: Value | undefined, word: string): boolean {
@@ -990,6 +990,19 @@ describe("disk log", () => {
     again.loadLog(grown);
     expect(equal(again.read("stock")!, vint(2))).toBe(true);
     expect(again.log).toHaveLength(2);
+  });
+
+  test("commits that are ready together share one fsync", async () => {
+    const path = join(tmpdir(), `skelpy-sync-${Date.now()}`);
+    replaceFile(path, new Uint8Array([1, 2, 3, 4]));
+    const log = openLog(path);
+    log.adopt(4);
+    log.write(new Uint8Array([5]));
+    log.write(new Uint8Array([6, 7]));
+    await Promise.all([log.synced(), log.synced()]);
+    expect(log.syncs).toBe(1);
+    expect(new Uint8Array(readFileSync(path))).toEqual(new Uint8Array([1, 2, 3, 4, 5, 6, 7]));
+    log.close();
   });
 });
 
