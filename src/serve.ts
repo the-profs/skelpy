@@ -4,7 +4,7 @@ import { browserRuntime } from "./browser-runtime.ts";
 import { encode, decode } from "./codec.ts";
 import { resolveProgram } from "./package.ts";
 import { World } from "./runtime.ts";
-import { field, vtext, type Value } from "./value.ts";
+import { field, rec, vtext, type Value } from "./value.ts";
 
 const LATENCY_MS = 300;
 const BAND_BYTES = 256;
@@ -280,7 +280,7 @@ function listen(world: World, source: string, opts: ServeOptions) {
           const fieldName = text(msg, "name");
           const gen = int(msg, "gen");
           if (gen > 0n) world.noteLive(name, fieldName, gen);
-          world.setLocal(name, fieldName, fieldValue(msg, "value") ?? { t: "bool", v: false });
+          world.setLocal(name, fieldName, field(msg, "value") ?? { t: "bool", v: false });
           if (world.hasPresence(name, fieldName)) broadcast(false, world.screenName(name));
           else send(ws, world.snapshot(name, false));
         }
@@ -384,10 +384,6 @@ function newToken(): string {
   return [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-function rec(fields: Record<string, Value>): Value {
-  return { t: "rec", f: Object.entries(fields).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)) };
-}
-
 function text(v: Value, name: string): string {
   const found = field(v, name);
   return found?.t === "text" ? found.s : "";
@@ -406,8 +402,4 @@ function bool(v: Value, name: string): boolean {
 function list(v: Value, name: string): Value[] {
   const found = field(v, name);
   return found?.t === "list" ? found.xs : [];
-}
-
-function fieldValue(v: Value, name: string): Value | undefined {
-  return field(v, name);
 }

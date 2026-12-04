@@ -1,0 +1,309 @@
+import { reachablePures } from "../check/effects.ts";
+import type { Program } from "../check/program.ts";
+import { encode } from "../codec.ts";
+import { evalExpr, type Env } from "../eval.ts";
+import { exprValue, uiValue } from "../wire.ts";
+import { rec, vint, vtext, NONE, type Value } from "../value.ts";
+import { cachedWindow, flowNames, flowPatch, rowFields, screenCalls, type FlowCache } from "./flow.ts";
+import { cachedEnvelope, cachedShell, scrollKey, type PatchCache } from "./patch.ts";
+import { presenceList, shownPresence, type ScreenItem, type SessionState } from "./presence.ts";
+
+export type SurfaceHost = {
+  readonly prog: Program;
+  readonly seq: bigint;
+  readonly screen: string;
+  readonly screenArgs: Value[];
+  readonly slow: boolean;
+  readonly flowCap: number;
+  lastPatchBytes: number;
+  lastChanged: Record<string, Value>;
+  lastFields: string[];
+  lastFlows: string[];
+  lastEffect: string;
+  readonly sessions: Map<string, SessionState>;
+  readonly present: Set<string>;
+  readonly flow: FlowCache;
+  readonly patches: PatchCache;
+  session(name: string): Value;
+  visibleShared(): Env;
+  hasPresence(session: string, name: string): boolean;
+  screenFor(session: string): ScreenItem;
+  screenAllowed(session: string, screen: ScreenItem, args: Value[]): boolean;
+  callerForgotten(session: string): boolean;
+  openEffects(session: string): string[];
+  patchesSince(seq: bigint): Record<string, Value>;
+};
+
+export function projectSnapshot(host: SurfaceHost, session: string, full = true): Value {
+  host.session(session);
+  const screen = host.screenFor(session);
+  const state = host.sessions.get(session)!;
+  if (!full && host.flow.on && canSharePatch(host, screen)) {
+    const shared = sharedPatch(host, session, screen, state);
+    state.cursor = host.seq;
+    return patchEnvelope(host, session, screen, state, shared.changed);
+  }
+  const env = visibleEnv(host, session, screen, full || patchNeedsPresence(host, screen));
+  applyFlows(host, env, screen, session);
+  const shell = patchShell(host);
+  const body: Record<string, Value> = {
+    k: vtext(full ? "snap" : "patch"),
+    screen: vtext(screen.name),
+    seq: shell.seq,
+    bytes: shell.bytes,
+    slow: shell.slow,
+    presence: shell.presence,
+    mode: vtext(state.mode),
+    fields: shell.fields,
+    flows: shell.flows,
+    effects: shell.effects,
+    scrolls: rec(Object.fromEntries([...state.scroll].map(([name, at]) => [name, vint(BigInt(at))]))),
+    open: openList(host, session),
+    forgotten: { t: "bool", v: host.callerForgotten(session) },
+  };
+  if (full) {
+    const visible = Object.fromEntries([...env].filter(([key]) => !collectionName(host.prog, key)));
+    body.env = rec(visible);
+    body.ui = uiValue(screen.ui);
+    body.pures = purePayload(host, screen);
+    for (const flow of host.prog.flows.values()) {
+      if (env.has(flow.name)) host.flow.seen.set(`${session}\0${flow.name}`, env.get(flow.name)!);
+    }
+  } else {
+    body.changed = rec(clientChanges(host, session, env));
+  }
+  state.cursor = host.seq;
+  return rec(body);
+}
+
+export function screenDocument(host: SurfaceHost, name: string): Value {
+  const screen = host.prog.screens.get(name);
+  if (!screen) return rec({ k: vtext("screen"), screen: vtext(name) });
+  return rec({
+    k: vtext("screen"),
+    screen: vtext(name),
+    ui: uiValue(screen.ui),
+    pures: purePayload(host, screen),
+  });
+}
+
+export function reconnectView(host: SurfaceHost, session: string, cursor: bigint): Value {
+  host.session(session);
+  if (cursor <= 0n || cursor > host.seq) return projectSnapshot(host, session, true);
+  const changed = host.patchesSince(cursor);
+  host.lastChanged = changed;
+  host.lastPatchBytes = encode(rec(changed)).length;
+  return projectSnapshot(host, session, false);
+}
+
+export function publishSession(host: SurfaceHost, session: string) {
+  const screen = host.screenFor(session);
+  const env = visibleEnv(host, session, screen);
+  applyFlows(host, env, screen, session);
+  const changed: Record<string, Value> = {};
+  for (const flow of host.prog.flows.values()) {
+    if (env.has(flow.name)) changed[flow.name] = flowPatch(host.flow, session, flow.name, env.get(flow.name)!);
+  }
+  host.lastChanged = changed;
+  noteSession(host, session, "");
+}
+
+export function noteSession(host: SurfaceHost, session: string, effect: string) {
+  const fields = Object.keys(host.lastChanged).filter((name) => !host.prog.flows.has(name) && !collectionName(host.prog, name));
+  const flows = Object.keys(host.lastChanged).filter((name) => host.prog.flows.has(name));
+  for (const flow of host.prog.flows.values()) {
+    if (host.lastChanged[flow.collection] && !flows.includes(flow.name)) flows.push(flow.name);
+  }
+  host.lastFields = fields;
+  host.lastFlows = flows;
+  host.lastEffect = effect;
+  void session;
+}
+
+function canSharePatch(host: SurfaceHost, screen: ScreenItem): boolean {
+  if (Object.keys(host.patches.extra).length > 0) return false;
+  if (patchNeedsPresence(host, screen)) return false;
+  const calls = screenCalls(host.flow, screen);
+  for (const flow of host.prog.flows.values()) {
+    if (!calls.has(flow.name) || !host.lastChanged[flow.collection]) continue;
+    if (flow.params.length > 0) return false;
+    for (const name of flowNames(host.flow, flow)) {
+      if (name === "caller") return false;
+      const fields = rowFields(host.prog, flow);
+      if (!fields?.has(name)) return false;
+    }
+  }
+  return true;
+}
+
+function sharedPatch(
+  host: SurfaceHost,
+  session: string,
+  screen: ScreenItem,
+  state: { scroll: Map<string, number> },
+): { changed: Value; windows: [string, Value][] } {
+  const key = `${screen.name}\0${scrollKey(state.scroll)}`;
+  const hit = host.patches.shared.get(key);
+  if (hit) {
+    for (const [name, value] of hit.windows) host.flow.seen.set(`${session}\0${name}`, value);
+    return hit;
+  }
+  const env = visibleEnv(host, session, screen, false);
+  applyFlows(host, env, screen, session);
+  const changed = rec(clientChanges(host, session, env));
+  const windows: [string, Value][] = [];
+  for (const flow of host.prog.flows.values()) {
+    const value = env.get(flow.name);
+    if (value) windows.push([flow.name, value]);
+  }
+  const built = { changed, windows };
+  host.patches.shared.set(key, built);
+  return built;
+}
+
+function openList(host: SurfaceHost, session: string): Value {
+  return { t: "list", xs: host.openEffects(session).map((name) => vtext(name)) };
+}
+
+function patchEnvelope(
+  host: SurfaceHost,
+  session: string,
+  screen: ScreenItem,
+  state: { mode: string; scroll: Map<string, number> },
+  changed: Value,
+): Value {
+  const key = `${screen.name}\0${state.mode}\0${scrollKey(state.scroll)}\0${host.openEffects(session).join(",")}\0${host.callerForgotten(session) ? 1 : 0}`;
+  if (host.flow.on) {
+    const hit = host.patches.envelopes.get(key);
+    if (hit) return hit;
+  }
+  const shell = patchShell(host);
+  const body: Record<string, Value> = {
+    k: vtext("patch"),
+    screen: vtext(screen.name),
+    seq: shell.seq,
+    bytes: shell.bytes,
+    slow: shell.slow,
+    presence: shell.presence,
+    mode: vtext(state.mode),
+    fields: shell.fields,
+    flows: shell.flows,
+    effects: shell.effects,
+    scrolls: rec(Object.fromEntries([...state.scroll].map(([name, at]) => [name, vint(BigInt(at))]))),
+    open: openList(host, session),
+    forgotten: { t: "bool", v: host.callerForgotten(session) },
+    changed,
+  };
+  return cachedEnvelope(host.patches, host.flow.on, key, body);
+}
+
+function patchShell(host: SurfaceHost) {
+  return cachedShell(
+    host.patches,
+    host.flow.on,
+    host.seq,
+    host.lastFields,
+    host.lastFlows,
+    host.lastEffect,
+    host.slow,
+    host.lastPatchBytes,
+    host.present.size,
+  );
+}
+
+function patchNeedsPresence(host: SurfaceHost, screen: ScreenItem): boolean {
+  const presence = new Set(screen.presence.flatMap((item) => (item.k === "presence" ? [item.name] : [])));
+  for (const name of Object.keys(host.lastChanged)) {
+    if (name === "presence" || presence.has(name)) return true;
+  }
+  const calls = screenCalls(host.flow, screen);
+  for (const flow of host.prog.flows.values()) {
+    if (!calls.has(flow.name) || !host.lastChanged[flow.collection]) continue;
+    for (const name of flowNames(host.flow, flow)) if (presence.has(name)) return true;
+  }
+  return false;
+}
+
+function visibleEnv(host: SurfaceHost, session: string, screen: ScreenItem, withPresence = true): Env {
+  const env = host.visibleShared();
+  const state = host.sessions.get(session);
+  if (state) {
+    env.set("caller", state.id);
+    for (const [k, v] of state.locals) env.set(k, v);
+    for (const [k, v] of state.presence) env.set(k, v);
+  }
+  for (const local of screen.locals) {
+    if (local.k === "local" && !env.has(local.name)) env.set(local.name, evalExpr(local.expr, env));
+  }
+  for (const p of screen.presence) {
+    if (p.k !== "presence") continue;
+    const own = state?.presence.get(p.name);
+    if (!withPresence) {
+      if (!env.has(p.name)) env.set(p.name, own ?? evalExpr(p.expr, env));
+      continue;
+    }
+    const fallback = evalExpr(p.expr, env);
+    env.set(p.name, shownPresence(host.sessions, host.present, session, screen, p.name, own, fallback, (who, item, args) => host.screenAllowed(who, item, args)));
+  }
+  const args = state?.args ?? host.screenArgs;
+  screen.params.forEach((param, index) => {
+    if (!env.has(param.name)) env.set(param.name, args[index] ?? NONE);
+  });
+  if (withPresence) {
+    env.set("presence", presenceList(host.sessions, host.present, session, screen, (name, item, args) => host.screenAllowed(name, item, args)));
+  }
+  return env;
+}
+
+function clientChanges(host: SurfaceHost, session: string, env: Env): Record<string, Value> {
+  const changed: Record<string, Value> = { ...host.patches.extra };
+  host.patches.extra = {};
+  for (const [name, value] of Object.entries(host.lastChanged)) {
+    if (collectionName(host.prog, name)) continue;
+    changed[name] = name === "presence" && env.has("presence")
+      ? env.get("presence")!
+      : host.hasPresence(session, name) && env.has(name)
+        ? env.get(name)!
+        : value;
+  }
+  for (const flow of host.prog.flows.values()) {
+    if (host.lastChanged[flow.collection] && env.has(flow.name)) {
+      changed[flow.name] = flowPatch(host.flow, session, flow.name, env.get(flow.name)!);
+    }
+  }
+  return changed;
+}
+
+function applyFlows(host: SurfaceHost, env: Env, screen: ScreenItem, session: string) {
+  const calls = screenCalls(host.flow, screen);
+  for (const flow of host.prog.flows.values()) {
+    const args = calls.get(flow.name);
+    if (flow.params.length > 0 && !args) continue;
+    const scope = new Map(env);
+    flow.params.forEach((param, i) => {
+      const arg = args?.[i];
+      if (arg) scope.set(param.name, evalExpr(arg, env));
+    });
+    env.set(flow.name, cachedWindow(host.prog, host.flow, host.seq, flow, scope, host.sessions.get(session)?.scroll.get(flow.name) ?? 0, host.flowCap));
+  }
+}
+
+function purePayload(host: SurfaceHost, screen: ScreenItem): Value {
+  const names = new Set(reachablePures(host.prog, screen));
+  return {
+    t: "list",
+    xs: [...host.prog.pures.values()]
+      .filter((pure) => names.has(pure.name))
+      .map((pure) =>
+        rec({
+          name: vtext(pure.name),
+          params: { t: "list", xs: pure.params.map((param) => vtext(param.name)) },
+          body: exprValue(pure.body),
+        }),
+      ),
+  };
+}
+
+function collectionName(prog: Program, name: string): boolean {
+  return prog.shared.get(name)?.init.k === "list";
+}

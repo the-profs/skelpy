@@ -1,30 +1,27 @@
-import { assertSchema, compile, effectNeeds, FLOW_CAP, personalField, reachablePures, schemaHeader, type Program, type QueueNeed, type SchemaHeader } from "./check.ts";
+import { assertSchema, compile, FLOW_CAP, personalField, schemaHeader, type Program, type QueueNeed, type SchemaHeader } from "./check.ts";
 import { runQuery, type Database } from "./query.ts";
-import { createHmac } from "crypto";
 import { encode } from "./codec.ts";
 import { evalExpr, type Env } from "./eval.ts";
 import { fail } from "./errors.ts";
 import type { SExpr } from "./expr.ts";
 import { parse, type Item, type Stmt } from "./parser.ts";
-import { CROSS, carriedKey, applySchedule, eventFrom, eventValue, foldCrossings, frame, hasMagic, intOf, legacyFrames, LOG_MAGIC, readHeader, replayPending, sameArgs, scanFrames, snapshotFrom, snapshotValue, textOf, touches, u32bytes, crossingText, type Crossing, type Event, type LogSnapshot, type PendingJob } from "./log.ts";
-import { exprValue, uiValue } from "./wire.ts";
-import { indexMarks, redactValue, sealValue } from "./personal.ts";
-import { equal, field, idKey, isTruthy, mapContainers, rec, reveal, setField, vid, vint, vtext, NONE, type Value } from "./value.ts";
-import { crossingOrders, deliverReady, headCrossing } from "./runtime/crossing.ts";
-import { cachedWindow, createFlowCache, flowNames, flowPatch as patchFlow, rowFields as fieldsOf, screenCalls } from "./runtime/flow.ts";
-import { cachedEnvelope, cachedShell, createPatchCache, fanout as runFanout, scrollKey } from "./runtime/patch.ts";
-import { layerLocal, openSession, presenceList, resetSurface as fillSurface, screenAllowed as allowScreen, shownPresence as showPresence, type SessionState } from "./runtime/presence.ts";
+import { CROSS, applySchedule, foldCrossings, textOf, touches, type Crossing, type Event, type LogSnapshot, type PendingJob } from "./log.ts";
+import { indexMarks, sealValue } from "./personal.ts";
+import { idKey, isTruthy, rec, reveal, vid, vint, vtext, NONE, type Value } from "./value.ts";
+import { accountId, admitAddress, openGate, verifyOperator } from "./runtime/admit.ts";
+import { deliverReady, headCrossing } from "./runtime/crossing.ts";
+import { createFlowCache } from "./runtime/flow.ts";
+import { compactJournal, exportJournal, foldShared, ingestLog, patchesAfter, persistJournal, revertForgets, type Journal } from "./runtime/journal.ts";
+import { type CallMode, type LiveCall, type Outcome } from "./runtime/outcome.ts";
+import { createPatchCache, fanout as runFanout } from "./runtime/patch.ts";
+import { layerLocal, openSession, resetSurface as fillSurface, screenAllowed as allowScreen, type SessionState } from "./runtime/presence.ts";
+import { acquireSlots, pinSlot, releaseSlots, resolveQueueNeeds, touchSlots, unpinSlot, waitExpired, type Slot } from "./runtime/queue.ts";
+import { Halt, Reject, runStmts, type StmtHost } from "./runtime/stmt.ts";
+import { noteSession, projectSnapshot, publishSession, reconnectView, screenDocument, type SurfaceHost } from "./runtime/surface.ts";
 
 export type { Crossing, Event } from "./log.ts";
-export { exprValue };
-
-export type Outcome =
-  | { ok: true; result: Value; parked?: boolean }
-  | { ok: false; failure?: string; reject?: string; waiting?: boolean };
-
-type LiveCall = { field: string; gen: bigint };
-
-type CallMode = { keep?: boolean; park?: boolean };
+export type { Outcome } from "./runtime/outcome.ts";
+export { exprValue } from "./wire.ts";
 
 type Waiter = {
   effect: string;
@@ -40,8 +37,6 @@ type Waiter = {
 };
 
 type Flight = { gen: bigint; finish: () => Outcome; abort: () => void };
-
-type Slot = { exclusive: number; intents: number; since: bigint; pin: number; wall: number };
 
 export type Patch = { seq: bigint; changed: Record<string, Value>; bytes: number };
 
@@ -165,12 +160,7 @@ export class World {
   }
 
   account(token: string): Value {
-    let id = this.accounts.get(token);
-    if (!id) {
-      id = vid(this.nextId++);
-      this.accounts.set(token, id);
-    }
-    return id;
+    return accountId(this.accounts, token, () => vid(this.nextId++));
   }
 
   bind(name: string, token: string): Value {
@@ -197,7 +187,7 @@ export class World {
       changed.presence = rec({ count: vint(this.present.size) });
     }
     this.lastChanged = changed;
-    this.noteCost(name, "");
+    noteSession(this.surface(), name, "");
   }
 
   resume(name: string): Value {
@@ -260,20 +250,11 @@ export class World {
   }
 
   pin(key: string) {
-    const slot = this.slots.get(key) ?? emptySlot();
-    if (slot.pin === 0 && slot.exclusive === 0 && slot.intents === 0) {
-      slot.since = this.time;
-      slot.wall = Date.now();
-    }
-    slot.pin++;
-    this.slots.set(key, slot);
+    pinSlot(this.slots, key, this.time);
   }
 
   unpin(key: string) {
-    const slot = this.slots.get(key);
-    if (!slot || slot.pin === 0) return;
-    slot.pin--;
-    this.pump();
+    if (unpinSlot(this.slots, key)) this.pump();
   }
 
   noteLive(session: string, field: string, gen: bigint) {
@@ -314,7 +295,7 @@ export class World {
   expireWaits() {
     const pending: Waiter[] = [];
     for (const job of this.waiters) {
-      if (this.time - job.at > 1000n || Date.now() - job.wall > 1000) {
+      if (waitExpired(job.at, job.wall, this.time)) {
         const outcome: Outcome = { ok: false, failure: "busy" };
         this.lastOutcome = outcome;
         job.resolve?.(outcome);
@@ -331,27 +312,21 @@ export class World {
     this.session(session);
     const state = this.sessions.get(session)!;
     state.scroll.set(flow, Math.max(0, Math.floor(offset)));
-    this.publishFlows(session);
+    publishSession(this.surface(), session);
     const applied = this.flow.applied.get(flow);
     if (applied !== undefined) state.scroll.set(flow, applied);
   }
 
   deliver(gate: string, key: string, body: string, signature: string): Outcome {
     const found = this.prog.gates.find((item) => item.name === gate);
-    if (!found) return { ok: false, failure: "unavailable" };
-    const material = this.secretMaterial.get(found.secret) ?? "";
-    if (!material) {
-      this.serverLog(`gate ${gate}: missing secret ${found.secret}`);
-      return { ok: false, reject: "unavailable" };
+    const opened = openGate(found, found ? (this.secretMaterial.get(found.secret) ?? "") : "", key, body, signature);
+    if (!opened.ok) {
+      if (opened.log) this.serverLog(opened.log);
+      if (opened.reject) return { ok: false, reject: opened.reject };
+      return { ok: false, failure: opened.failure };
     }
-    const expected = createHmac("sha256", material).update(body).digest("hex");
-    if (expected !== signature) return { ok: false, failure: "forbidden" };
-    const call = found.calls[0];
-    if (!call) return { ok: false, failure: "unavailable" };
-    const args = decodeGate(call.params, body);
-    if (!args) return { ok: false, failure: "unavailable" };
     const caller = this.gateIds.get(gate) ?? this.clockId;
-    return this.call(call.name, gate, args, caller, `gate:${gate}:${key}`);
+    return this.call(opened.effect, gate, opened.args, caller, opened.callId);
   }
 
   call(
@@ -405,12 +380,7 @@ export class World {
       const writes: [string, Value][] = [];
       let result = NONE;
       try {
-        this.execStmts(
-          fn.body.filter((s) => s.k !== "allow"),
-          env,
-          writes,
-          as,
-        );
+        runStmts(this.stmtHost(), fn.body.filter((s) => s.k !== "allow"), env, writes, as);
         result = this.effectResult;
       } catch (err) {
         if (err instanceof Reject) return this.remember(callId, { ok: false, reject: err.text });
@@ -495,7 +465,7 @@ export class World {
         this.lastChanged = changed;
         this.lastPatchBytes = bytes;
         this.lastEffect = effect;
-        this.noteCost(as, effect);
+        noteSession(this.surface(), as, effect);
         const state = this.sessions.get(as);
         if (state) state.cursor = this.seq;
         return this.remember(callId, { ok: true, result });
@@ -527,15 +497,10 @@ export class World {
       }
       const outcome = commit();
       committed = outcome.ok;
-      if (mode?.keep && outcome.ok && held) {
+        if (mode?.keep && outcome.ok && held) {
         this.kept = held;
         hold = true;
-        for (const need of held) {
-          const slot = this.slots.get(need.key);
-          if (!slot) continue;
-          slot.since = this.time;
-          slot.wall = Date.now();
-        }
+        touchSlots(this.slots, held, this.time);
       }
       return outcome;
     } finally {
@@ -601,23 +566,11 @@ export class World {
   }
 
   admit(address: string, token: string): boolean {
-    if (this.accounts.has(token)) return true;
-    const seen = this.addresses.get(address) ?? 0;
-    if (seen >= this.addressQuota) return false;
-    this.addresses.set(address, seen + 1);
-    return true;
+    return admitAddress(this.accounts, this.addresses, address, token, this.addressQuota);
   }
 
   verifyStamp(effect: string, stamp: { key: string; nonce: string; time: bigint; signature: string }): boolean {
-    const key = this.operatorKeys.find((item) => item.id === stamp.key);
-    if (!key?.active) return false;
-    if (this.nonces.has(stamp.nonce)) return false;
-    const skew = this.time > stamp.time ? this.time - stamp.time : stamp.time - this.time;
-    if (skew > this.operatorWindow) return false;
-    const expected = createHmac("sha256", key.secret).update(`${effect}.${stamp.time}.${stamp.nonce}`).digest("hex");
-    if (expected !== stamp.signature) return false;
-    this.nonces.add(stamp.nonce);
-    return true;
+    return verifyOperator(this.operatorKeys, this.nonces, this.time, this.operatorWindow, effect, stamp);
   }
 
   reload(prog: Program) {
@@ -681,62 +634,22 @@ export class World {
   }
 
   private resolveNeeds(effect: string, params: string[], args: Value[], caller: Value): QueueNeed[] {
-    const seen = new Set<string>();
-    const needs: QueueNeed[] = [];
-    for (const need of effectNeeds(this.prog, effect)) {
-      let next = need;
-      const subject = (param: string) => (param === "caller" ? caller : args[params.indexOf(param)] ?? NONE);
-      if (need.param && need.level === 1) next = { ...need, key: `1:${idKey(subject(need.param))}` };
-      if (need.param && need.level === 3) next = { ...need, key: `3:${need.name}:${idKey(subject(need.param))}` };
-      if (seen.has(next.key)) continue;
-      seen.add(next.key);
-      needs.push(next);
-    }
-    return needs;
+    return resolveQueueNeeds(this.prog, effect, params, args, caller);
   }
 
   private acquire(needs: QueueNeed[]): QueueNeed[] | "wait" | null {
-    const ordered = [...needs].sort((a, b) => a.level - b.level || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
-    for (const need of ordered) {
-      if (this.forcedFull.has(need.name)) return null;
-      const slot = this.slots.get(need.key) ?? emptySlot();
-      if (slot.exclusive + slot.intents + slot.pin >= this.queueCap) return null;
-      const blocked =
-        (need.mode === "exclusive" && (slot.exclusive > 0 || slot.intents > 0 || slot.pin > 0)) ||
-        (need.mode === "intent" && (slot.exclusive > 0 || slot.pin > 0));
-      if (!blocked) continue;
-      const waited = this.time - (slot.since || this.time);
-      const wall = slot.wall ? Date.now() - slot.wall : 0;
-      if (this.depth > 1 || waited > 1000n || wall > 1000) return null;
-      return "wait";
-    }
-    for (const need of ordered) {
-      const slot = this.slots.get(need.key) ?? emptySlot();
-      if (slot.exclusive === 0 && slot.intents === 0 && slot.pin === 0) {
-        slot.since = this.time;
-        slot.wall = Date.now();
-      }
-      if (need.mode === "exclusive") slot.exclusive++;
-      else slot.intents++;
-      this.slots.set(need.key, slot);
-    }
-    return ordered;
+    return acquireSlots(this.slots, needs, { cap: this.queueCap, depth: this.depth, time: this.time, forced: this.forcedFull });
   }
 
   private release(needs: QueueNeed[]) {
-    for (const need of needs) {
-      const slot = this.slots.get(need.key);
-      if (!slot) continue;
-      if (need.mode === "exclusive") slot.exclusive = Math.max(0, slot.exclusive - 1);
-      else slot.intents = Math.max(0, slot.intents - 1);
-    }
+    releaseSlots(this.slots, needs);
     if (this.waiters.length) this.pump();
   }
 
   private pump() {
     const queued = this.waiters.splice(0);
     for (const job of queued) {
-      if (this.time - job.at > 1000n || Date.now() - job.wall > 1000) {
+      if (waitExpired(job.at, job.wall, this.time)) {
         const outcome: Outcome = { ok: false, failure: "busy" };
         this.lastOutcome = outcome;
         job.resolve?.(outcome);
@@ -753,10 +666,10 @@ export class World {
     if (state.presence.has(name)) state.presence.set(name, value);
     else state.locals.set(name, value);
     this.lastChanged = { [name]: value };
-    this.publishFlows(session);
+    publishSession(this.surface(), session);
     this.lastChanged = { ...this.lastChanged, [name]: value };
     if (state.presence.has(name)) this.lastChanged.presence = rec({ count: vint(this.present.size) });
-    this.noteCost(session, "");
+    noteSession(this.surface(), session, "");
   }
 
   runTests(): string[] {
@@ -773,139 +686,15 @@ export class World {
   }
 
   snapshot(session: string, full = true): Value {
-    this.session(session);
-    const screen = this.screenFor(session);
-    const state = this.sessions.get(session)!;
-    if (!full && this.flow.on && this.canSharePatch(screen)) {
-      const shared = this.sharedPatch(session, screen, state);
-      state.cursor = this.seq;
-      return this.patchEnvelope(session, screen, state, shared.changed);
-    }
-    const env = this.visibleEnv(session, screen, full || this.patchNeedsPresence(screen));
-    this.applyFlows(env, screen, session);
-    const shell = this.patchShell();
-    const body: Record<string, Value> = {
-      k: vtext(full ? "snap" : "patch"),
-      screen: vtext(screen.name),
-      seq: shell.seq,
-      bytes: shell.bytes,
-      slow: shell.slow,
-      presence: shell.presence,
-      mode: vtext(state.mode),
-      fields: shell.fields,
-      flows: shell.flows,
-      effects: shell.effects,
-      scrolls: rec(Object.fromEntries([...state.scroll].map(([name, at]) => [name, vint(BigInt(at))]))),
-      open: this.openList(session),
-      forgotten: { t: "bool", v: this.callerForgotten(session) },
-    };
-    if (full) {
-      const visible = Object.fromEntries([...env].filter(([key]) => !this.collectionName(key)));
-      body.env = rec(visible);
-      body.ui = uiValue(screen.ui);
-      body.pures = this.purePayload(screen);
-      for (const flow of this.prog.flows.values()) {
-        if (env.has(flow.name)) this.flow.seen.set(`${session}\0${flow.name}`, env.get(flow.name)!);
-      }
-    } else {
-      body.changed = rec(this.clientChanges(session, env));
-    }
-    state.cursor = this.seq;
-    return rec(body);
-  }
-
-  private canSharePatch(screen: Item & { k: "screen" }): boolean {
-    if (Object.keys(this.patches.extra).length > 0) return false;
-    if (this.patchNeedsPresence(screen)) return false;
-    const calls = this.callsFor(screen);
-    for (const flow of this.prog.flows.values()) {
-      if (!calls.has(flow.name) || !this.lastChanged[flow.collection]) continue;
-      if (flow.params.length > 0) return false;
-      for (const name of this.whereNames(flow)) {
-        if (name === "caller") return false;
-        const fields = this.rowFields(flow);
-        if (!fields?.has(name)) return false;
-      }
-    }
-    return true;
-  }
-
-  private sharedPatch(
-    session: string,
-    screen: Item & { k: "screen" },
-    state: { scroll: Map<string, number> },
-  ): { changed: Value; windows: [string, Value][] } {
-    const key = `${screen.name}\0${scrollKey(state.scroll)}`;
-    const hit = this.patches.shared.get(key);
-    if (hit) {
-      for (const [name, value] of hit.windows) this.flow.seen.set(`${session}\0${name}`, value);
-      return hit;
-    }
-    const env = this.visibleEnv(session, screen, false);
-    this.applyFlows(env, screen, session);
-    const changed = rec(this.clientChanges(session, env));
-    const windows: [string, Value][] = [];
-    for (const flow of this.prog.flows.values()) {
-      const value = env.get(flow.name);
-      if (value) windows.push([flow.name, value]);
-    }
-    const built = { changed, windows };
-    this.patches.shared.set(key, built);
-    return built;
-  }
-
-  private openList(session: string): Value {
-    return { t: "list", xs: this.openEffects(session).map((name) => vtext(name)) };
-  }
-
-  private patchEnvelope(
-    session: string,
-    screen: Item & { k: "screen" },
-    state: { mode: string; scroll: Map<string, number> },
-    changed: Value,
-  ): Value {
-    const key = `${screen.name}\0${state.mode}\0${scrollKey(state.scroll)}\0${this.openEffects(session).join(",")}\0${this.callerForgotten(session) ? 1 : 0}`;
-    if (this.flow.on) {
-      const hit = this.patches.envelopes.get(key);
-      if (hit) return hit;
-    }
-    const shell = this.patchShell();
-    const body: Record<string, Value> = {
-      k: vtext("patch"),
-      screen: vtext(screen.name),
-      seq: shell.seq,
-      bytes: shell.bytes,
-      slow: shell.slow,
-      presence: shell.presence,
-      mode: vtext(state.mode),
-      fields: shell.fields,
-      flows: shell.flows,
-      effects: shell.effects,
-      scrolls: rec(Object.fromEntries([...state.scroll].map(([name, at]) => [name, vint(BigInt(at))]))),
-      open: this.openList(session),
-      forgotten: { t: "bool", v: this.callerForgotten(session) },
-      changed,
-    };
-    return cachedEnvelope(this.patches, this.flow.on, key, body);
+    return projectSnapshot(this.surface(), session, full);
   }
 
   screenPayload(name: string): Value {
-    const screen = this.prog.screens.get(name);
-    if (!screen) return rec({ k: vtext("screen"), screen: vtext(name) });
-    return rec({
-      k: vtext("screen"),
-      screen: vtext(name),
-      ui: uiValue(screen.ui),
-      pures: this.purePayload(screen),
-    });
+    return screenDocument(this.surface(), name);
   }
 
   reconnect(session: string, cursor: bigint): Value {
-    this.session(session);
-    if (cursor <= 0n || cursor > this.seq) return this.snapshot(session, true);
-    this.lastChanged = this.patchesSince(cursor);
-    this.lastPatchBytes = encode(rec(this.lastChanged)).length;
-    return this.snapshot(session, false);
+    return reconnectView(this.surface(), session, cursor);
   }
 
   private homeScreen(): Item & { k: "screen" } {
@@ -926,234 +715,7 @@ export class World {
 
   execTest(body: Stmt[]) {
     const env = this.env(NONE);
-    this.execStmts(body, env, [], "test");
-  }
-
-  private execStmts(body: Stmt[], env: Env, writes: [string, Value][], session: string) {
-    for (const stmt of body) {
-      if (stmt.k === "allow") continue;
-      if (stmt.k === "session") {
-        this.session(stmt.name);
-        env.set(stmt.name, this.sessions.get(stmt.name)!.id);
-        continue;
-      }
-      if (stmt.k === "close") {
-        this.close(stmt.name);
-        continue;
-      }
-      if (stmt.k === "let") {
-        this.pendingFold = null;
-        const value = stmt.expr.k === "call" ? this.invoke(stmt.expr, env, session).result : this.ev(stmt.expr, env);
-        env.set(stmt.name, value);
-        if (this.pendingFold) this.foldStats.set(stmt.name, this.pendingFold);
-        continue;
-      }
-      if (stmt.k === "queueFull") {
-        this.forcedFull.add(stmt.name);
-        try {
-          this.execStmts(stmt.body, env, writes, session);
-        } finally {
-          this.forcedFull.delete(stmt.name);
-        }
-        continue;
-      }
-      if (stmt.k === "assign") {
-        const value = this.ev(stmt.expr, env);
-        if (this.prog.shared.has(stmt.name)) {
-          this.shared.set(stmt.name, value);
-          writes.push([stmt.name, value]);
-        } else if (session !== "test") this.setLocal(session, stmt.name, value);
-        env.set(stmt.name, value);
-        continue;
-      }
-      if (stmt.k === "forget") {
-        this.turnForgets.push(this.ev(stmt.subject, env));
-        continue;
-      }
-      if (stmt.k === "write") {
-        const value = reveal(this.ev(stmt.expr, env));
-        const index = stmt.path.steps.find((step) => step.k === "index");
-        const named = stmt.path.steps.find((step) => step.k === "field");
-        if (index?.k === "index" && named?.k === "field") {
-          const key = this.ev(index.i, env);
-          const cur = env.get(stmt.path.root);
-          const xs = cur?.t === "list" ? [...cur.xs] : [];
-          const at = xs.findIndex((item) => sameRow(item, key));
-          const row = at >= 0 ? xs[at]! : rec({ id: key });
-          const nextRow = keepType(row, setField(row, named.name, value));
-          if (at >= 0) xs[at] = nextRow;
-          else xs.push(nextRow);
-          const next: Value = { t: "list", xs };
-          writes.push([stmt.path.root, next]);
-          env.set(stmt.path.root, next);
-          continue;
-        }
-        if (index?.k === "index" && stmt.path.steps.length === 1) {
-          const key = this.ev(index.i, env);
-          const cur = env.get(stmt.path.root);
-          const xs = cur?.t === "list" ? [...cur.xs] : [];
-          const at = xs.findIndex((item) => sameRow(item, key));
-          if (at >= 0) xs[at] = value;
-          else xs.push(value);
-          const next: Value = { t: "list", xs };
-          writes.push([stmt.path.root, next]);
-          env.set(stmt.path.root, next);
-          continue;
-        }
-        if (stmt.path.steps.length === 0) {
-          writes.push([stmt.path.root, value]);
-          env.set(stmt.path.root, value);
-        }
-        continue;
-      }
-      if (stmt.k === "reject") throw new Reject(stmt.text);
-      if (stmt.k === "call") {
-        this.invoke(stmt, env, session);
-        continue;
-      }
-      if (stmt.k === "result") {
-        this.effectResult = this.ev(stmt.expr, env);
-        continue;
-      }
-      if (stmt.k === "after") {
-        const at = this.time + BigInt(stmt.ms);
-        const args = stmt.args.map((arg) => this.ev(arg, env));
-        const op: Record<string, Value> = { op: vtext("after"), name: vtext(stmt.name), args: { t: "list", xs: args }, at: vint(at) };
-        if (stmt.key) {
-          const key = crossingText(this.ev(stmt.key, env));
-          if (!key || !stmt.compensate) throw new Halt("unavailable");
-          op.key = vtext(key);
-          op.from = vtext(this.worldId);
-          op.undo = vtext(stmt.compensate.name);
-          op.undoArgs = { t: "list", xs: stmt.compensate.args.map((arg) => this.ev(arg, env)) };
-        }
-        this.turnSchedule.push(rec(op));
-        continue;
-      }
-      if (stmt.k === "stop") {
-        const args = stmt.args.map((arg) => this.ev(arg, env));
-        this.turnSchedule.push(rec({ op: vtext("stop"), name: vtext(stmt.name), args: { t: "list", xs: args } }));
-        continue;
-      }
-      if (stmt.k === "drop") {
-        const index = stmt.path.steps.find((step) => step.k === "index");
-        if (index?.k === "index") {
-          const key = this.ev(index.i, env);
-          const cur = env.get(stmt.path.root);
-          const xs = cur?.t === "list" ? cur.xs.filter((item) => !sameRow(item, key)) : [];
-          const next: Value = { t: "list", xs };
-          writes.push([stmt.path.root, next]);
-          env.set(stmt.path.root, next);
-        }
-        continue;
-      }
-      if (stmt.k === "at") {
-        this.advance(stmt.ms);
-        this.execStmts(stmt.body, env, writes, session);
-        continue;
-      }
-      if (stmt.k === "gateCall") {
-        const token = `${stmt.name}\0${stmt.key}`;
-        const seenAt = this.gateSeen.get(token);
-        if (seenAt !== undefined && this.gateKeyTtl > 0 && this.time - seenAt > BigInt(this.gateKeyTtl)) {
-          this.lastOutcome = { ok: false, failure: "unavailable" };
-          continue;
-        }
-        if (!this.gateKeys.has(token)) {
-          const before = this.seq;
-          const caller = this.gateIds.get(stmt.name) ?? this.clockId;
-          const prevCaller = this.forcedCaller;
-          const prevAs = this.forcedAs;
-          const prevKey = this.turnGateKey;
-          this.forcedCaller = caller;
-          this.forcedAs = stmt.name;
-          this.turnGateKey = token;
-          this.session(stmt.name, caller);
-          this.execStmts(stmt.body, env, writes, stmt.name);
-          this.forcedCaller = prevCaller;
-          this.forcedAs = prevAs;
-          this.turnGateKey = prevKey;
-          if (this.seq > before) {
-            this.gateKeys.add(token);
-            this.gateSeen.set(token, this.time);
-          }
-        }
-        continue;
-      }
-      if (stmt.k === "expect") {
-        if (!isTruthy(this.evalTest(stmt.expr, env))) {
-          throw new Error(`expected ${showExpr(stmt.expr)} at seq ${this.seq}`);
-        }
-        continue;
-      }
-      if (stmt.k === "expectFailure") {
-        if (!(this.lastOutcome.ok === false && this.lastOutcome.failure === stmt.name)) {
-          throw new Error(`expected failure ${stmt.name}`);
-        }
-        this.lastOutcome = { ok: true, result: NONE };
-        continue;
-      }
-      if (stmt.k === "expectReject") {
-        if (!(this.lastOutcome.ok === false && this.lastOutcome.reject === stmt.text)) {
-          throw new Error(`expected reject ${stmt.text}`);
-        }
-        this.lastOutcome = { ok: true, result: NONE };
-        continue;
-      }
-      if (stmt.k === "tell") {
-        const told = stmt.args.map((arg) => this.ev(arg, env));
-        const who = session === "test" ? ([...this.sessions.keys()].at(-1) ?? "test") : session;
-        if (stmt.op === "go") {
-          this.screenArgs = told;
-          if (!this.go(who, stmt.arg, told)) continue;
-        } else if (stmt.op === "back") {
-          this.back(who);
-        } else if (stmt.op === "scroll") {
-          this.scrollWord(who, stmt.arg);
-        }
-        this.tells.push({ op: stmt.op, arg: stmt.arg, args: told });
-        continue;
-      }
-      if (stmt.k === "if") {
-        if (stmt.cond.k === "is" && stmt.cond.pattern.k === "some") {
-          const subject = this.ev(stmt.cond.a, env);
-          if (subject.t === "some") {
-            const name = stmt.cond.pattern.name;
-            const prev = env.get(name);
-            const had = env.has(name);
-            env.set(name, subject.v);
-            this.execStmts(stmt.then, env, writes, session);
-            if (had && prev) env.set(name, prev);
-            else env.delete(name);
-          } else this.execStmts(stmt.else, env, writes, session);
-          continue;
-        }
-        const branch = isTruthy(this.ev(stmt.cond, env)) ? stmt.then : stmt.else;
-        this.execStmts(branch, env, writes, session);
-      }
-    }
-  }
-
-  private evalTest(e: SExpr, env: Env): Value {
-    const wrapped = new Map(env);
-    this.bindRuntime(wrapped);
-    wrapped.set("history", this.historyValue());
-    wrapped.set("presence", rec({ count: vint(this.present.size) }));
-    for (const [name, state] of this.sessions) wrapped.set(name, state.id);
-    for (const effect of this.prog.effects.keys()) {
-      if (!wrapped.has(effect)) wrapped.set(effect, vtext(effect));
-    }
-    for (const [name, value] of this.visibleShared()) wrapped.set(name, value);
-    return this.ev(e, wrapped);
-  }
-
-  private historyValue(): Value {
-    const last = this.log.at(-1);
-    return rec({
-      empty: { t: "bool", v: this.log.length === 0 },
-      last: last ? rec({ name: vtext(last.name), who: last.caller }) : rec({ name: vtext(""), who: NONE }),
-      names: { t: "list", xs: this.log.map((event) => vtext(event.name)) },
-    });
+    runStmts(this.stmtHost(), body, env, [], "test");
   }
 
   private bindRuntime(env: Env) {
@@ -1208,68 +770,6 @@ export class World {
     return env;
   }
 
-  private patchShell() {
-    return cachedShell(
-      this.patches,
-      this.flow.on,
-      this.seq,
-      this.lastFields,
-      this.lastFlows,
-      this.lastEffect,
-      this.slow,
-      this.lastPatchBytes,
-      this.present.size,
-    );
-  }
-
-  private patchNeedsPresence(screen: Item & { k: "screen" }): boolean {
-    const presence = new Set(
-      screen.presence.flatMap((item) => (item.k === "presence" ? [item.name] : [])),
-    );
-    for (const name of Object.keys(this.lastChanged)) {
-      if (name === "presence" || presence.has(name)) return true;
-    }
-    const calls = this.callsFor(screen);
-    for (const flow of this.prog.flows.values()) {
-      if (!calls.has(flow.name) || !this.lastChanged[flow.collection]) continue;
-      for (const name of this.whereNames(flow)) if (presence.has(name)) return true;
-    }
-    return false;
-  }
-
-  private callsFor(screen: Item & { k: "screen" }): Map<string, SExpr[]> {
-    return screenCalls(this.flow, screen);
-  }
-
-  private visibleEnv(session: string, screen: Item & { k: "screen" }, withPresence = true): Env {
-    const env = this.visibleShared();
-    const state = this.sessions.get(session);
-    if (state) {
-      env.set("caller", state.id);
-      for (const [k, v] of state.locals) env.set(k, v);
-      for (const [k, v] of state.presence) env.set(k, v);
-    }
-    for (const local of screen.locals) {
-      if (local.k === "local" && !env.has(local.name)) env.set(local.name, evalExpr(local.expr, env));
-    }
-    for (const p of screen.presence) {
-      if (p.k !== "presence") continue;
-      const own = state?.presence.get(p.name);
-      if (!withPresence) {
-        if (!env.has(p.name)) env.set(p.name, own ?? evalExpr(p.expr, env));
-        continue;
-      }
-      const fallback = evalExpr(p.expr, env);
-      env.set(p.name, this.shownPresence(session, screen, p.name, own, fallback));
-    }
-    const args = state?.args ?? this.screenArgs;
-    screen.params.forEach((param, index) => {
-      if (!env.has(param.name)) env.set(param.name, args[index] ?? NONE);
-    });
-    if (withPresence) env.set("presence", this.presenceRecord(session, screen));
-    return env;
-  }
-
   arrive(name: string, cursor: bigint) {
     this.session(name);
     const state = this.sessions.get(name)!;
@@ -1280,107 +780,6 @@ export class World {
   markCaughtUp(name: string) {
     const state = this.sessions.get(name);
     if (state && state.mode !== "suspended") state.mode = "caught_up";
-  }
-
-  private presenceRecord(session: string, screen: Item & { k: "screen" }): Value {
-    return presenceList(this.sessions, this.present, session, screen, (name, item, args) => this.screenAllowed(name, item, args));
-  }
-
-  private shownPresence(session: string, screen: Item & { k: "screen" }, name: string, own: Value | undefined, fallback: Value): Value {
-    return showPresence(this.sessions, this.present, session, screen, name, own, fallback, (who, item, args) => this.screenAllowed(who, item, args));
-  }
-
-  private collectionName(name: string): boolean {
-    return this.prog.shared.get(name)?.init.k === "list";
-  }
-
-  private clientChanges(session: string, env: Env): Record<string, Value> {
-    const changed: Record<string, Value> = { ...this.patches.extra };
-    this.patches.extra = {};
-    for (const [name, value] of Object.entries(this.lastChanged)) {
-      if (this.collectionName(name)) continue;
-      changed[name] = name === "presence" && env.has("presence")
-        ? env.get("presence")!
-        : this.hasPresence(session, name) && env.has(name)
-          ? env.get(name)!
-          : value;
-    }
-    for (const flow of this.prog.flows.values()) {
-      if (this.lastChanged[flow.collection] && env.has(flow.name)) {
-        changed[flow.name] = this.flowPatch(session, flow.name, env.get(flow.name)!);
-      }
-    }
-    return changed;
-  }
-
-  private applyFlows(env: Env, screen: Item & { k: "screen" }, session: string) {
-    const calls = this.callsFor(screen);
-    for (const flow of this.prog.flows.values()) {
-      const args = calls.get(flow.name);
-      if (flow.params.length > 0 && !args) continue;
-      const scope = new Map(env);
-      flow.params.forEach((param, i) => {
-        const arg = args?.[i];
-        if (arg) scope.set(param.name, evalExpr(arg, env));
-      });
-      env.set(flow.name, this.window(flow, scope, this.sessions.get(session)?.scroll.get(flow.name) ?? 0));
-    }
-  }
-
-  private window(flow: Item & { k: "flow" }, env: Env, offset = 0): Value {
-    return cachedWindow(this.prog, this.flow, this.seq, flow, env, offset, this.flowCap);
-  }
-
-  private whereNames(flow: Item & { k: "flow" }): string[] {
-    return flowNames(this.flow, flow);
-  }
-
-  private rowFields(flow: Item & { k: "flow" }): Set<string> | null {
-    return fieldsOf(this.prog, flow);
-  }
-
-  private flowPatch(session: string, name: string, next: Value): Value {
-    return patchFlow(this.flow, session, name, next);
-  }
-
-  private publishFlows(session: string) {
-    const screen = this.screenFor(session);
-    const env = this.visibleEnv(session, screen);
-    this.applyFlows(env, screen, session);
-    const changed: Record<string, Value> = {};
-    for (const flow of this.prog.flows.values()) {
-      if (env.has(flow.name)) changed[flow.name] = this.flowPatch(session, flow.name, env.get(flow.name)!);
-    }
-    this.lastChanged = changed;
-    this.noteCost(session, "");
-  }
-
-  private noteCost(session: string, effect: string) {
-    const fields = Object.keys(this.lastChanged).filter((name) => !this.prog.flows.has(name) && !this.collectionName(name));
-    const flows = Object.keys(this.lastChanged).filter((name) => this.prog.flows.has(name));
-    for (const flow of this.prog.flows.values()) {
-      if (this.lastChanged[flow.collection] && !flows.includes(flow.name)) flows.push(flow.name);
-    }
-    this.lastFields = fields;
-    this.lastFlows = flows;
-    this.lastEffect = effect;
-    void session;
-  }
-
-  private purePayload(screen: Item & { k: "screen" }): Value {
-    const names = new Set(reachablePures(this.prog, screen));
-    return {
-      t: "list",
-      xs: [...this.prog.pures.values()]
-        .filter((pure) => names.has(pure.name))
-        .map((pure) =>
-          rec({
-            name: vtext(pure.name),
-            params: { t: "list", xs: pure.params.map((param) => vtext(param.name)) },
-            body: exprValue(pure.body),
-          }),
-        ),
-    };
   }
 
   private screenAllowed(session: string, screen: Item & { k: "screen" }, args: Value[]): boolean {
@@ -1443,141 +842,21 @@ export class World {
     return logged;
   }
 
-  private redact(id: Value) {
-    const walk = (value: Value) => redactValue(value, id);
-    for (const event of this.log) {
-      event.writes = walk(event.writes);
-      event.args = walk(event.args);
-      event.result = walk(event.result);
-      event.declassify = walk(event.declassify);
-      event.schedule = walk(event.schedule);
-    }
-    if (this.compacted) {
-      const state = new Map<string, Value>();
-      for (const [key, value] of this.compacted.state) state.set(key, walk(value));
-      this.compacted = {
-        ...this.compacted,
-        state,
-        pending: this.compacted.pending.map((job) => ({ ...job, args: job.args.map(walk) })),
-        crossings: this.compacted.crossings.map((job) => ({ ...job, args: job.args.map(walk), elseArgs: job.elseArgs.map(walk) })),
-      };
-    }
-    for (const [key, value] of this.shared) this.shared.set(key, walk(value));
-    const redactJob = (job: Crossing): Crossing => ({ ...job, args: job.args.map(walk), elseArgs: job.elseArgs.map(walk) });
-    this.outbox = this.outbox.map(redactJob);
-    if (this.lastCrossing) this.lastCrossing = redactJob(this.lastCrossing);
-    this.pending = replayPending(this.log, this.compacted?.pending ?? []);
-    this.reindex();
-    this.forgetDone.add(idKey(id));
-  }
-
   private applyForgets(ids: Value[]): () => void {
-    const log = this.log;
-    const shared = new Map(this.shared);
-    const outbox = this.outbox;
-    const pending = this.pending;
-    const compacted = this.compacted;
-    const lastCrossing = this.lastCrossing;
-    const forgetDone = new Set(this.forgetDone);
-    this.log = log.map((event) => ({ ...event }));
-    for (const id of ids) this.redact(id);
-    return () => {
-      this.log = log;
-      this.shared = shared;
-      this.outbox = outbox;
-      this.pending = pending;
-      this.compacted = compacted;
-      this.lastCrossing = lastCrossing;
-      this.forgetDone = forgetDone;
-      this.reindex();
-    };
+    return revertForgets(this.journal(), ids, () => this.reindex());
   }
 
   exportLog(): Uint8Array {
-    return encode(this.logRoot(this.log.map(eventValue)));
-  }
-
-  private diskLog(): Uint8Array {
-    const parts = [LOG_MAGIC, u32bytes(this.log.length), frame(encode(this.logRoot([]))), ...this.log.map((event) => frame(encode(eventValue(event))))];
-    const len = parts.reduce((sum, part) => sum + part.length, 0);
-    const out = new Uint8Array(len);
-    let at = 0;
-    for (const part of parts) {
-      out.set(part, at);
-      at += part.length;
-    }
-    return out;
-  }
-
-  private logRoot(events: Value[]): Value {
-    const accounts: Record<string, Value> = {};
-    for (const [token, id] of this.accounts) accounts[token] = id;
-    const gates: Record<string, Value> = {};
-    for (const [name, id] of this.gateIds) gates[name] = id;
-    return rec({
-      k: vtext("skelpy-log"),
-      header: {
-        t: "list",
-        xs: this.header.records.map((record) => rec({ name: vtext(record.name), version: vint(record.version), hash: vtext(record.hash) })),
-      },
-      next: vint(this.nextId),
-      seq: vint(this.seq),
-      time: vint(this.time),
-      accounts: rec(accounts),
-      gates: rec(gates),
-      events: { t: "list", xs: events },
-      snapshot: snapshotValue(this.compacted),
-      forgotten: { t: "list", xs: [...this.forgetDone].map((key) => vtext(key)) },
-    });
+    return exportJournal(this.journal());
   }
 
   logCut: { bytes: number; events: number } | null = null;
 
   loadLog(bytes: Uint8Array): number {
-    const framed = hasMagic(bytes);
-    const scanned = framed ? scanFrames(bytes) : legacyFrames(bytes);
-    const { values: frames, end, lost } = scanned;
-    this.logCut = lost > 0 || end < bytes.length ? { bytes: bytes.length - end, events: lost } : null;
-    const root = frames[0];
-    if (!root) return end;
-    const header = readHeader(root);
-    assertSchema(this.prog, header);
-    const embedded = field(root, "events");
-    const embeddedEvents = embedded?.t === "list" ? embedded.xs : [];
-    this.log = (embeddedEvents.length > 0 ? embeddedEvents : frames.slice(1)).map(eventFrom);
-    const seq = field(root, "seq");
-    const time = field(root, "time");
-    const next = field(root, "next");
-    if (seq?.t === "int") this.seq = seq.n;
-    if (time?.t === "int") this.time = time.n;
-    if (next?.t === "int") this.nextId = Number(next.n);
-    this.accounts.clear();
-    const accounts = field(root, "accounts");
-    if (accounts?.t === "rec") for (const [token, id] of accounts.f) this.accounts.set(token, id);
-    const gates = field(root, "gates");
-    if (gates?.t === "rec") for (const [name, id] of gates.f) this.gateIds.set(name, id);
-    for (const gate of this.prog.gates) if (!this.gateIds.has(gate.name)) this.gateIds.set(gate.name, vid(this.nextId++));
-    this.compacted = snapshotFrom(field(root, "snapshot"));
-    this.restoreShared();
-    this.pending = replayPending(this.log, this.compacted?.pending ?? []);
-    const kept = this.compacted?.gateKeys ?? [];
-    this.gateKeys = new Set([...kept, ...this.log.map((event) => event.gateKey).filter((key) => key.length > 0)]);
-    this.doneCross = new Set([...this.gateKeys].filter((key) => key.startsWith(CROSS)).map(carriedKey));
-    this.outbox = foldCrossings(this.log, this.compacted?.crossings ?? [], this.doneCross);
-    const forgotten = field(root, "forgotten");
-    if (forgotten?.t === "list") {
-      for (const item of forgotten.xs) if (item.t === "text") this.forgetDone.add(item.s);
-    }
-    this.reindex();
-    this.rebuildOrder();
-    if (this.autoDeliver) this.deliverCrossings();
-    for (const job of this.everyNext) {
-      const last = [...this.log].reverse().find((event) => event.name === job.name);
-      job.at = (last?.time ?? this.time) + BigInt(job.ms);
-    }
-    const oneFrame = embeddedEvents.length > 0 && frames.length === 1;
-    this.durable = framed && !oneFrame ? this.log.length : 0;
-    return end;
+    return ingestLog(this.journal(), bytes, {
+      reindex: () => this.reindex(),
+      deliver: () => this.deliverCrossings(),
+    });
   }
 
   advance(ms: number) {
@@ -1666,10 +945,6 @@ export class World {
     this.saved(event);
   }
 
-  private rebuildOrder() {
-    this.nextOrd = crossingOrders(this.log);
-  }
-
   private guard<T>(body: () => T): T {
     const outer = this.delivering;
     this.delivering = true;
@@ -1740,86 +1015,22 @@ export class World {
   }
 
   compact(untilSeq: bigint) {
-    const dropped = this.log.filter((event) => event.seq <= untilSeq);
-    if (dropped.length === 0) return;
-    const cutoff = dropped.at(-1)!;
-    const state = this.folded(cutoff.time);
-    const pending = replayPending(dropped, this.compacted?.pending ?? []);
-    const gateKeys = [...(this.compacted?.gateKeys ?? []), ...dropped.map((event) => event.gateKey).filter((key) => key.length > 0)];
-    const folded = new Set(gateKeys.filter((key) => key.startsWith(CROSS)).map(carriedKey));
-    const crossings = foldCrossings(dropped, this.compacted?.crossings ?? [], folded);
-    this.compacted = { time: cutoff.time, seq: cutoff.seq, state, pending, gateKeys, crossings };
-    this.log = this.log.filter((event) => event.seq > untilSeq);
-    this.pending = replayPending(this.log, pending);
-    this.gateKeys = new Set([...gateKeys, ...this.log.map((event) => event.gateKey).filter((key) => key.length > 0)]);
-    this.doneCross = new Set([...this.gateKeys].filter((key) => key.startsWith(CROSS)).map(carriedKey));
-    this.outbox = foldCrossings(this.log, crossings, this.doneCross);
-    this.reindex();
-    this.saved();
-  }
-
-  private restoreShared() {
-    const state = this.folded(null);
-    this.shared = state;
+    compactJournal(this.journal(), untilSeq, {
+      reindex: () => this.reindex(),
+      save: () => this.saved(),
+    });
   }
 
   private saved(event?: Event) {
-    const rewrite = this.rewrite;
-    this.rewrite = false;
-    if (!rewrite && event && this.append && this.durable > 0 && this.durable === this.log.length - 1) {
-      this.append(frame(encode(eventValue(event))));
-      this.durable = this.log.length;
-      this.count?.(this.log.length);
-      return;
-    }
-    this.store?.(this.diskLog());
-    this.durable = this.log.length;
-  }
-
-  private migrateValue(value: Value, schema: Record<string, number> | undefined): Value {
-    if (value.t === "list" || value.t === "some" || value.t === "personal") {
-      return mapContainers(value, (child) => this.migrateValue(child, schema)) ?? value;
-    }
-    if (value.t !== "rec" || !value.type) return value;
-    const type = value.type;
-    let current = value;
-    let version = value.ver ?? schema?.[type] ?? this.prog.version.get(type) ?? 1;
-    while (version < (this.prog.version.get(type) ?? 1)) {
-      const step = this.prog.migrates.find((item) => item.record === type && item.from === version && item.to === version + 1);
-      if (!step) break;
-      const env = new Map<string, Value>();
-      for (const [key, fieldValue] of current.f) env.set(key, reveal(fieldValue) ?? NONE);
-      const next = evalExpr(step.body, env, { recordVersion: () => step.to });
-      current = next.t === "rec" ? { ...next, type, ver: step.to } : current;
-      version = step.to;
-    }
-    return current;
+    persistJournal(this.journal(), event, { append: this.append, store: this.store, count: this.count });
   }
 
   folded(until: bigint | null): Map<string, Value> {
-    if (this.compacted && until !== null && until < this.compacted.time) {
-      throw new Error("instant is outside the compaction window");
-    }
-    const state = new Map<string, Value>();
-    const fromSnapshot = this.compacted && (until === null || until >= this.compacted.time);
-    if (fromSnapshot && this.compacted) for (const [name, value] of this.compacted.state) state.set(name, value);
-    else for (const shared of this.prog.shared.values()) state.set(shared.name, evalExpr(shared.init, new Map()));
-    for (const event of this.log) {
-      if (until !== null && event.time > until) break;
-      if (this.compacted && event.seq <= this.compacted.seq) continue;
-      if (event.writes.t !== "rec") continue;
-      for (const [name, value] of event.writes.f) state.set(name, this.migrateValue(committedValue(value), event.schema));
-    }
-    return state;
+    return foldShared(this.journal(), until);
   }
 
   patchesSince(seq: bigint): Record<string, Value> {
-    const changed: Record<string, Value> = {};
-    for (const event of this.log) {
-      if (event.seq <= seq || event.writes.t !== "rec") continue;
-      for (const [name, value] of event.writes.f) changed[name] = this.migrateValue(committedValue(value), event.schema);
-    }
-    return changed;
+    return patchesAfter(this.journal(), seq);
   }
 
   read(name: string): Value | undefined {
@@ -1834,14 +1045,134 @@ export class World {
     }
     return this.log.filter((event) => touches(event, name)).map((event) => event.name);
   }
-}
 
-function committedValue(value: Value): Value {
-  if (value.t !== "rec") return value;
-  const before = value.f.find((pair) => pair[0] === "before");
-  const after = value.f.find((pair) => pair[0] === "after");
-  if (before && after && value.f.length === 2) return after[1];
-  return value;
+  private stmtHost(): StmtHost {
+    const w = this;
+    return {
+      get seq() { return w.seq; },
+      get time() { return w.time; },
+      get worldId() { return w.worldId; },
+      get gateKeyTtl() { return w.gateKeyTtl; },
+      get clockId() { return w.clockId; },
+      get prog() { return w.prog; },
+      get shared() { return w.shared; },
+      get sessions() { return w.sessions; },
+      get forcedFull() { return w.forcedFull; },
+      get foldStats() { return w.foldStats; },
+      get turnForgets() { return w.turnForgets; },
+      get turnSchedule() { return w.turnSchedule; },
+      get gateSeen() { return w.gateSeen; },
+      get gateKeys() { return w.gateKeys; },
+      get gateIds() { return w.gateIds; },
+      get tells() { return w.tells; },
+      get log() { return w.log; },
+      get presentCount() { return w.present.size; },
+      get pendingFold() { return w.pendingFold; },
+      set pendingFold(value) { w.pendingFold = value; },
+      get effectResult() { return w.effectResult; },
+      set effectResult(value) { w.effectResult = value; },
+      get lastOutcome() { return w.lastOutcome; },
+      set lastOutcome(value) { w.lastOutcome = value; },
+      get forcedCaller() { return w.forcedCaller; },
+      set forcedCaller(value) { w.forcedCaller = value; },
+      get forcedAs() { return w.forcedAs; },
+      set forcedAs(value) { w.forcedAs = value; },
+      get turnGateKey() { return w.turnGateKey; },
+      set turnGateKey(value) { w.turnGateKey = value; },
+      get screenArgs() { return w.screenArgs; },
+      set screenArgs(value) { w.screenArgs = value; },
+      session: (name, id) => w.session(name, id),
+      close: (name) => w.close(name),
+      ev: (expr, env) => w.ev(expr, env),
+      invoke: (stmt, env, session) => w.invoke(stmt, env, session),
+      setLocal: (session, name, value) => w.setLocal(session, name, value),
+      advance: (ms) => w.advance(ms),
+      go: (session, screen, args) => w.go(session, screen, args),
+      back: (session) => w.back(session),
+      scrollWord: (session, word) => w.scrollWord(session, word),
+      bindRuntime: (env) => w.bindRuntime(env),
+      visibleShared: () => w.visibleShared(),
+    };
+  }
+
+  private surface(): SurfaceHost {
+    const w = this;
+    return {
+      get prog() { return w.prog; },
+      get seq() { return w.seq; },
+      get screen() { return w.screen; },
+      get screenArgs() { return w.screenArgs; },
+      get slow() { return w.slow; },
+      get flowCap() { return w.flowCap; },
+      get lastPatchBytes() { return w.lastPatchBytes; },
+      set lastPatchBytes(value) { w.lastPatchBytes = value; },
+      get lastChanged() { return w.lastChanged; },
+      set lastChanged(value) { w.lastChanged = value; },
+      get lastFields() { return w.lastFields; },
+      set lastFields(value) { w.lastFields = value; },
+      get lastFlows() { return w.lastFlows; },
+      set lastFlows(value) { w.lastFlows = value; },
+      get lastEffect() { return w.lastEffect; },
+      set lastEffect(value) { w.lastEffect = value; },
+      get sessions() { return w.sessions; },
+      get present() { return w.present; },
+      get flow() { return w.flow; },
+      get patches() { return w.patches; },
+      session: (name) => w.session(name),
+      visibleShared: () => w.visibleShared(),
+      hasPresence: (session, name) => w.hasPresence(session, name),
+      screenFor: (session) => w.screenFor(session),
+      screenAllowed: (session, screen, args) => w.screenAllowed(session, screen, args),
+      callerForgotten: (session) => w.callerForgotten(session),
+      openEffects: (session) => w.openEffects(session),
+      patchesSince: (seq) => w.patchesSince(seq),
+    };
+  }
+
+  private journal(): Journal {
+    const w = this;
+    return {
+      get prog() { return w.prog; },
+      get header() { return w.header; },
+      get log() { return w.log; },
+      set log(value) { w.log = value; },
+      get compacted() { return w.compacted; },
+      set compacted(value) { w.compacted = value; },
+      get seq() { return w.seq; },
+      set seq(value) { w.seq = value; },
+      get time() { return w.time; },
+      set time(value) { w.time = value; },
+      get nextId() { return w.nextId; },
+      set nextId(value) { w.nextId = value; },
+      get accounts() { return w.accounts; },
+      get gateIds() { return w.gateIds; },
+      get shared() { return w.shared; },
+      set shared(value) { w.shared = value; },
+      get pending() { return w.pending; },
+      set pending(value) { w.pending = value; },
+      get gateKeys() { return w.gateKeys; },
+      set gateKeys(value) { w.gateKeys = value; },
+      get doneCross() { return w.doneCross; },
+      set doneCross(value) { w.doneCross = value; },
+      get outbox() { return w.outbox; },
+      set outbox(value) { w.outbox = value; },
+      get forgetDone() { return w.forgetDone; },
+      set forgetDone(value) { w.forgetDone = value; },
+      get everyNext() { return w.everyNext; },
+      get durable() { return w.durable; },
+      set durable(value) { w.durable = value; },
+      get rewrite() { return w.rewrite; },
+      set rewrite(value) { w.rewrite = value; },
+      get logCut() { return w.logCut; },
+      set logCut(value) { w.logCut = value; },
+      get autoDeliver() { return w.autoDeliver; },
+      get lastCrossing() { return w.lastCrossing; },
+      set lastCrossing(value) { w.lastCrossing = value; },
+      get nextOrd() { return w.nextOrd; },
+      set nextOrd(value) { w.nextOrd = value; },
+    };
+  }
+
 }
 
 function operatorId(): Value {
@@ -1850,59 +1181,10 @@ function operatorId(): Value {
   return { t: "id", b: bytes };
 }
 
-class Halt extends Error {
-  constructor(readonly failure: string) {
-    super(failure);
-  }
-}
-
-class Reject extends Error {
-  constructor(readonly text: string) {
-    super(text);
-  }
-}
-
-function sameRow(item: Value, key: Value): boolean {
-  return equal(item, key) || equal(reveal(field(item, "id")) ?? NONE, key);
-}
-
-function keepType(row: Value, next: Value): Value {
-  if (row.t === "rec" && next.t === "rec") return { ...next, type: row.type, ver: row.ver };
-  return next;
-}
-
-function showExpr(e: SExpr): string {
-  if (e.k === "name") return e.n;
-  if (e.k === "binop") return `${showExpr(e.a)} ${e.op} ${showExpr(e.b)}`;
-  return e.k;
-}
-
 export function load(source: string): Program {
   return compile(source, parse(source));
 }
 
-
-function emptySlot(): Slot {
-  return { exclusive: 0, intents: 0, since: 0n, pin: 0, wall: 0 };
-}
-
-function decodeGate(params: { type: { name: string } }[], body: string): Value[] | null {
-  const param = params[0];
-  if (!param) return body.length === 0 ? [] : null;
-  if (params.length !== 1) return null;
-  if (param.type.name === "Text") return [vtext(body)];
-  if (param.type.name === "Int") {
-    if (!/^-?\d+$/.test(body)) return null;
-    return [vint(BigInt(body))];
-  }
-  if (param.type.name === "Id") {
-    if (!/^[0-9a-fA-F]{32}$/.test(body)) return null;
-    const bytes = new Uint8Array(16);
-    for (let i = 0; i < 16; i++) bytes[i] = Number.parseInt(body.slice(i * 2, i * 2 + 2), 16);
-    return [{ t: "id", b: bytes }];
-  }
-  return null;
-}
 
 export function runSource(source: string): string[] {
   return new World(load(source)).runTests();
