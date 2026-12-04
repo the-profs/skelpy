@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, watch, writeFileSync } from "fs";
 import { basename, dirname, join, resolve } from "path";
 import { attachLog, logCutLine } from "../log/disk.ts";
 import { resolveProgram } from "../package.ts";
-import { World } from "../runtime.ts";
+import { World } from "../runtime/world.ts";
 import { encode, decode } from "../value/codec.ts";
 import { field, rec, vtext, type Value } from "../value/value.ts";
 import { browserRuntime } from "./browser-runtime.ts";
@@ -12,10 +12,6 @@ const BAND_BYTES = 256;
 const TICK_MS = 250;
 
 export const slowLink = { latencyMs: LATENCY_MS, bandBytes: BAND_BYTES, tickMs: TICK_MS };
-
-export function thinPresence(world: World, value: Value): Value {
-  return thin(world, value);
-}
 
 export function sessionCookie(value: string): string {
   return `skelpy=${encodeURIComponent(value)}; HttpOnly; Secure; SameSite=Lax; Path=/`;
@@ -350,7 +346,7 @@ function listen(world: World, source: string, opts: ServeOptions) {
   }
 }
 
-function thin(world: World, value: Value): Value {
+export function thin(world: World, value: Value): Value {
   if (encode(value).length <= BAND_BYTES || value.t !== "rec") return value;
   const names = new Set<string>();
   for (const screen of world.prog.screens.values()) {

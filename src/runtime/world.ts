@@ -1,4 +1,7 @@
-import { assertSchema, compile, FLOW_CAP, personalField, schemaHeader, type Program, type QueueNeed, type SchemaHeader } from "../check.ts";
+import { compile } from "../check/compile.ts";
+import { personalField } from "../check/personal.ts";
+import { FLOW_CAP, type Program, type QueueNeed } from "../check/program.ts";
+import { assertSchema, schemaHeader, type SchemaHeader } from "../check/schema.ts";
 import { runQuery, type Database } from "../query.ts";
 import { encode } from "../value/codec.ts";
 import { evalExpr, type Env } from "../eval.ts";

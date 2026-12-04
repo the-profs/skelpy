@@ -1,5 +1,5 @@
 import { decode, decodeFrames } from "../value/codec.ts";
-import type { SchemaHeader } from "../check.ts";
+import type { SchemaHeader } from "../check/schema.ts";
 import { equal, field, hasField, idKey, rec, vint, vtext, NONE, type Value } from "../value/value.ts";
 
 export type Event = {

@@ -1,7 +1,8 @@
 import { createHash } from "crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "fs";
 import { basename, join, resolve } from "path";
-import { compile, type Program } from "./check.ts";
+import { compile } from "./check/compile.ts";
+import type { Program } from "./check/program.ts";
 import { fail } from "./errors.ts";
 import { parse, type Item, type Param } from "./syntax/parser.ts";
 import type { SType } from "./syntax/expr.ts";

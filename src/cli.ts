@@ -3,8 +3,9 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "fs";
 import { dirname, resolve } from "path";
 import { createHmac } from "crypto";
 import { addPackage, addPackageUrl, createPackage, publishPackage, resolveProgram } from "./package.ts";
-import { attachLog, bundleRuntime, copyLog, logCutLine, pageHtml, serveProgram, writeScreens } from "./serve.ts";
-import { World } from "./runtime.ts";
+import { attachLog, copyLog, logCutLine } from "./log/disk.ts";
+import { World } from "./runtime/world.ts";
+import { bundleRuntime, pageHtml, serveProgram, writeScreens } from "./serve/http.ts";
 
 const [cmd, file, ...rest] = process.argv.slice(2);
 
@@ -132,7 +133,7 @@ if (cmd === "build") {
   await Bun.write("dist/app.sky", source);
   await Bun.write(
     "dist/entry.ts",
-    `import { serveProgram } from "../src/serve.ts";\nconst source = ${JSON.stringify(source)};\nserveProgram(source, { embedded: true });\n`,
+    `import { serveProgram } from "../src/serve/http.ts";\nconst source = ${JSON.stringify(source)};\nserveProgram(source, { embedded: true });\n`,
   );
   const results = await compileTargets();
   await Bun.write("dist/targets.json", `${JSON.stringify(results, null, 2)}\n`);

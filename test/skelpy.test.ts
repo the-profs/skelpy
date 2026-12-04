@@ -9,8 +9,10 @@ import { evalHole } from "../src/eval.ts";
 import { CompileError } from "../src/errors.ts";
 import { direction, pointerGestures, rowIndex } from "../src/client/gestures.ts";
 import { addPackage, addPackageUrl, createPackage, publishPackage, resolveProgram } from "../src/package.ts";
-import { load, World, exprValue } from "../src/runtime.ts";
-import { attachLog, copyLog, logCutLine, openLog, replaceFile, serveProgram, sessionCookie, slowLink, styleSheets, thinPresence, trimFile, writeScreens } from "../src/serve.ts";
+import { exprValue } from "../src/wire.ts";
+import { attachLog, copyLog, logCutLine, openLog, replaceFile, trimFile } from "../src/log/disk.ts";
+import { load, World } from "../src/runtime/world.ts";
+import { serveProgram, sessionCookie, slowLink, styleSheets, thin, writeScreens } from "../src/serve/http.ts";
 import { equal, field, rec, reveal, show, vint, vtext, type Value } from "../src/value/value.ts";
 import { valueToExpr } from "../src/wire.ts";
 
@@ -1741,7 +1743,7 @@ describe("the rest of v1", () => {
     expect(slowLink).toEqual({ latencyMs: 300, bandBytes: 256, tickMs: 250 });
     const slowWorld = new World(load(`shared stock = 1\nscreen Page {\n presence typing = false\n text "{stock}"\n}\n`));
     const bulky = rec({ changed: rec({ typing: vtext("x".repeat(400)), stock: vint(1) }) });
-    const thinned = thinPresence(slowWorld, bulky);
+    const thinned = thin(slowWorld, bulky);
     const kept = field(thinned, "changed");
     expect(field(kept, "typing")).toBeUndefined();
     expect(field(kept, "stock")).toEqual(vint(1));
