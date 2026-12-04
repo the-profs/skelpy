@@ -1,0 +1,36 @@
+import type { Item } from "../parser.ts";
+
+export type PureKind = "closed" | "view" | "server";
+
+/** Server ceiling above any flow limit the program may declare. */
+export const FLOW_CAP = 100;
+
+export type QueueNeed = {
+  level: number;
+  key: string;
+  name: string;
+  mode: "exclusive" | "intent";
+  param?: string;
+};
+
+export type Program = {
+  items: Item[];
+  shared: Map<string, Item & { k: "shared" }>;
+  records: Map<string, Item & { k: "record" }>;
+  views: Map<string, Item & { k: "view" }>;
+  messages: Map<string, Item & { k: "message" }>;
+  pures: Map<string, Item & { k: "pure" }>;
+  effects: Map<string, Item & { k: "effect" }>;
+  screens: Map<string, Item & { k: "screen" }>;
+  flows: Map<string, Item & { k: "flow" }>;
+  enums: Map<string, Item & { k: "enum" }>;
+  tags: Map<string, string>;
+  migrates: Array<Item & { k: "migrate" }>;
+  everies: Array<Item & { k: "every" }>;
+  gates: Array<Item & { k: "gate" }>;
+  secrets: Array<Item & { k: "secret" }>;
+  components: Map<string, Item & { k: "component" }>;
+  version: Map<string, number>;
+  tests: Array<Item & { k: "test" }>;
+  pureKind: Map<string, PureKind>;
+};

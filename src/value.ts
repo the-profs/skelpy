@@ -131,9 +131,28 @@ export function show(v: Value): string {
   }
 }
 
+export function reveal(v: Value): Value;
+export function reveal(v: Value | undefined): Value | undefined;
 export function reveal(v: Value | undefined): Value | undefined {
   if (v?.t === "personal") return v.v;
   return v;
+}
+
+/** A value can hold another value in a list, a record, `some`, or `personal`. */
+export function mapContainers(value: Value, fn: (child: Value) => Value): Value | undefined {
+  if (value.t === "list") return { t: "list", xs: value.xs.map(fn) };
+  if (value.t === "some") return { t: "some", v: fn(value.v) };
+  if (value.t === "personal") return { ...value, v: fn(value.v) };
+  if (value.t === "rec") return { ...value, f: value.f.map(([key, child]) => [key, fn(child)]) };
+  return undefined;
+}
+
+export function hasField(value: Value, name: string): boolean {
+  if (value.t === "rec" && value.f.some(([key]) => key === name)) return true;
+  if (value.t === "list") return value.xs.some((child) => hasField(child, name));
+  if (value.t === "some" || value.t === "personal") return hasField(value.v, name);
+  if (value.t === "rec") return value.f.some(([, child]) => hasField(child, name));
+  return false;
 }
 
 export function isTruthy(v: Value): boolean {

@@ -15,6 +15,8 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 
 ### Fixed
 
+- `forget` commits with its effect. A `reject` leaves the marked values in place, and a write in that same effect is cleared too. A value wrapped in `some`, and a timer that has not fired, are cleared the same way as a message that has not been delivered. A personal field cannot be passed to `after` once its mark has been stripped.
+- An effect that calls another effect keeps the `after` it recorded. A `replica` cannot be renamed through `if` or a list, or compared inside `let`.
 - The account token stays in the cookie. It is not written into the patch.
 - `forget` still holds after the log is compacted and loaded again. `forgotten caller` stays true after that load. The result of an effect cannot carry a personal field out of its mark.
 - A crossing inside `if` is checked the same way as one at the top of an effect. A field taken from a row cannot cross without a `message`.

@@ -1,14 +1,20 @@
-import { assertSchema, compile, effectNeeds, FLOW_CAP, reachablePures, schemaHeader, type Program, type QueueNeed, type SchemaHeader } from "./check.ts";
+import { assertSchema, compile, effectNeeds, FLOW_CAP, personalField, reachablePures, schemaHeader, type Program, type QueueNeed, type SchemaHeader } from "./check.ts";
 import { rowDelta } from "./delta.ts";
 import { runQuery, type Database } from "./query.ts";
 import { createHmac } from "crypto";
-import { decode, decodeFrames, encode, sharingEncode } from "./codec.ts";
+import { encode, sharingEncode } from "./codec.ts";
 import { evalExpr, type Env } from "./eval.ts";
 import { fail } from "./errors.ts";
 import type { SExpr } from "./expr.ts";
 import { parse, type Item, type Stmt } from "./parser.ts";
 import type { Ui } from "./ui.ts";
-import { equal, field, idKey, isTruthy, rec, reveal, setField, show, vid, vint, vtext, NONE, type Value } from "./value.ts";
+import { CROSS, carriedKey, applySchedule, eventFrom, eventValue, foldCrossings, frame, hasMagic, intOf, legacyFrames, LOG_MAGIC, readHeader, replayPending, sameArgs, scanFrames, snapshotFrom, snapshotValue, textOf, touches, u32bytes, crossingText, type Crossing, type Event, type LogSnapshot, type PendingJob } from "./log.ts";
+import { exprValue, uiValue } from "./wire.ts";
+import { indexMarks, redactValue, sealValue } from "./personal.ts";
+import { equal, field, idKey, isTruthy, mapContainers, rec, reveal, setField, show, vid, vint, vtext, NONE, type Value } from "./value.ts";
+
+export type { Crossing, Event } from "./log.ts";
+export { exprValue };
 
 export type Outcome =
   | { ok: true; result: Value; parked?: boolean }
@@ -37,54 +43,6 @@ type Slot = { exclusive: number; intents: number; since: bigint; pin: number; wa
 
 export type Patch = { seq: bigint; changed: Record<string, Value>; bytes: number };
 
-export type Event = {
-  seq: bigint;
-  time: bigint;
-  caller: Value;
-  name: string;
-  args: Value;
-  result: Value;
-  reads: Value;
-  writes: Value;
-  schema: Record<string, number>;
-  schedule: Value;
-  gateKey: string;
-  declassify: Value;
-};
-
-type PendingJob = { name: string; args: Value[]; at: bigint };
-
-const CROSS = "cross\0";
-
-function carriedKey(gate: string): string {
-  if (!gate.startsWith(CROSS)) return "";
-  const body = gate.slice(CROSS.length);
-  const cut = body.indexOf("\0");
-  return cut < 0 ? body : body.slice(0, cut);
-}
-
-export type Crossing = {
-  intent: bigint;
-  ord: number;
-  source: string;
-  callerKey: string;
-  from: string;
-  name: string;
-  args: Value[];
-  key: string;
-  elseName: string;
-  elseArgs: Value[];
-  at: bigint;
-};
-
-type LogSnapshot = {
-  time: bigint;
-  seq: bigint;
-  state: Map<string, Value>;
-  pending: PendingJob[];
-  gateKeys: string[];
-  crossings: Crossing[];
-};
 
 type SessionState = {
   id: Value;
@@ -178,6 +136,8 @@ export class World {
   private turnSchedule: Value[] = [];
   private turnGateKey = "";
   private turnDeclassify: Value = NONE;
+  private turnForgets: Value[] = [];
+  private rewrite = false;
   private pendingFold: { collection: string; rows: number; personal: boolean } | null = null;
   private foldStats = new Map<string, { collection: string; rows: number; personal: boolean }>();
   private declassifyAt = new Map<string, bigint>();
@@ -488,6 +448,7 @@ export class World {
     let parked = false;
     let hold = false;
     let committed = false;
+    let restoreTurn: (() => void) | null = null;
     try {
       const slot = this.acquire(needs);
       if (slot === "wait") {
@@ -497,16 +458,11 @@ export class World {
       if (!slot) return { ok: false, failure: "busy" };
       held = slot;
       if (!this.charge(caller, argBytes)) return { ok: false, failure: "quota" };
-      this.readsOn = true;
-      this.turnReads = new Map();
+      const turn = this.pushTurn();
+      restoreTurn = turn.restore;
       const tellsBefore = this.tells.length;
       if (!isTruthy(this.ev(allow.expr, env))) return this.remember(callId, { ok: false, failure: "forbidden" });
       const writes: [string, Value][] = [];
-      const saved = this.effectResult;
-      this.effectResult = NONE;
-      this.turnSchedule = [];
-      this.turnDeclassify = NONE;
-      this.foldStats.clear();
       let result = NONE;
       try {
         this.execStmts(
@@ -523,11 +479,12 @@ export class World {
         return { ok: false, reject: "unavailable" };
       }
       const schedule = [...this.turnSchedule];
+      const forgets = [...this.turnForgets];
       const readList: Value = {
         t: "list",
         xs: [...this.turnReads].map(([name, seq]) => rec({ name: vtext(name), seq: vint(seq) })),
       };
-      const gateKey = this.turnGateKey || this.forcedGateKey;
+      const gateKey = turn.gateKey;
       const declassify = this.turnDeclassify;
       const commit = (): Outcome => {
         if (live && this.liveStale(as, live)) {
@@ -539,7 +496,7 @@ export class World {
         if ((this.afters.get(owner) ?? 0) + added > this.afterQuota) return { ok: false, failure: "quota" };
         const planned: { name: string; before: Value; existed: boolean; sealed: Value }[] = [];
         for (const [name, value] of writes) {
-          planned.push({ name, before: this.shared.get(name) ?? NONE, existed: this.shared.has(name), sealed: this.seal(value) });
+          planned.push({ name, before: this.shared.get(name) ?? NONE, existed: this.shared.has(name), sealed: sealValue(value, this.prog) });
         }
         const changed: Record<string, Value> = {};
         const logged: Record<string, Value> = {};
@@ -572,9 +529,15 @@ export class World {
           gateKey,
           declassify,
         });
+        let undoForget: (() => void) | null = null;
+        if (forgets.length) {
+          undoForget = this.applyForgets(forgets);
+          this.rewrite = true;
+        }
         try {
           this.saved(this.log.at(-1));
         } catch (err) {
+          undoForget?.();
           this.log.pop();
           this.seq = seen;
           this.time -= step;
@@ -586,7 +549,7 @@ export class World {
           this.serverLog(err instanceof Error ? err.message : String(err));
           return { ok: false, reject: "unavailable" };
         }
-        this.pending = applySchedule(schedule, this.pending);
+        if (!forgets.length) this.pending = applySchedule(schedule, this.pending);
         this.noteEvent(this.log.at(-1)!);
         this.afters.set(owner, (this.afters.get(owner) ?? 0) + added);
         this.lastChanged = changed;
@@ -595,7 +558,6 @@ export class World {
         this.noteCost(as, effect);
         const state = this.sessions.get(as);
         if (state) state.cursor = this.seq;
-        this.effectResult = saved;
         return this.remember(callId, { ok: true, result });
       };
       if (mode?.park && live) {
@@ -637,11 +599,49 @@ export class World {
       }
       return outcome;
     } finally {
+      restoreTurn?.();
       this.depth--;
-      this.readsOn = false;
       if (held && !parked && !hold) this.release(held);
       if (committed && !hold && !parked && this.autoDeliver && !this.delivering) this.deliverCrossings();
     }
+  }
+
+  private pushTurn(): { gateKey: string; restore: () => void } {
+    const readsOn = this.readsOn;
+    const turnReads = this.turnReads;
+    const turnSchedule = this.turnSchedule;
+    const turnDeclassify = this.turnDeclassify;
+    const foldStats = this.foldStats;
+    const turnGateKey = this.turnGateKey;
+    const forcedGateKey = this.forcedGateKey;
+    const turnForgets = this.turnForgets;
+    const effectResult = this.effectResult;
+    const pendingFold = this.pendingFold;
+    this.readsOn = true;
+    this.turnReads = new Map();
+    this.turnSchedule = [];
+    this.turnDeclassify = NONE;
+    this.foldStats = new Map();
+    this.turnForgets = [];
+    this.effectResult = NONE;
+    this.pendingFold = null;
+    this.turnGateKey = "";
+    this.forcedGateKey = "";
+    return {
+      gateKey: turnGateKey || forcedGateKey,
+      restore: () => {
+        this.readsOn = readsOn;
+        this.turnReads = turnReads;
+        this.turnSchedule = turnSchedule;
+        this.turnDeclassify = turnDeclassify;
+        this.foldStats = foldStats;
+        this.turnGateKey = turnGateKey;
+        this.forcedGateKey = forcedGateKey;
+        this.turnForgets = turnForgets;
+        this.effectResult = effectResult;
+        this.pendingFold = pendingFold;
+      },
+    };
   }
 
   private remember(callId: string | undefined, outcome: Outcome): Outcome {
@@ -691,7 +691,7 @@ export class World {
       idNew: () => vid(this.nextId++),
       versions: this.prog.version,
       textMax: this.textMax,
-      personal: (name) => this.personalField(name),
+      personal: (name) => personalField(this.prog, name),
       onRead: (name) => {
         if (!this.readsOn || !this.prog.shared.has(name) || this.turnReads.has(name)) return;
         this.turnReads.set(name, this.seq);
@@ -727,13 +727,6 @@ export class World {
       } else fields[fieldName] = found;
     }
     return { ...rec(fields), type: message.of, ...(row.ver ? { ver: row.ver } : {}) };
-  }
-
-  private personalField(name: string): boolean {
-    for (const record of this.prog.records.values()) {
-      if (record.fields.some((field) => field.name === name && field.personal)) return true;
-    }
-    return false;
   }
 
   private declassify(expr: SExpr, value: Value): Value {
@@ -1043,11 +1036,11 @@ export class World {
         continue;
       }
       if (stmt.k === "forget") {
-        this.redact(this.ev(stmt.subject, env));
+        this.turnForgets.push(this.ev(stmt.subject, env));
         continue;
       }
       if (stmt.k === "write") {
-        const value = plain(this.ev(stmt.expr, env));
+        const value = reveal(this.ev(stmt.expr, env));
         const index = stmt.path.steps.find((step) => step.k === "index");
         const named = stmt.path.steps.find((step) => step.k === "field");
         if (index?.k === "index" && named?.k === "field") {
@@ -1631,38 +1624,13 @@ export class World {
         return;
       }
       const subject = param.personal === "caller" ? caller : args[params.findIndex((item) => item.name === param.personal)] ?? NONE;
-      logged.push({ t: "personal", subject, v: plain(arg) });
+      logged.push({ t: "personal", subject, v: reveal(arg) });
     });
     return logged;
   }
 
-  private seal(value: Value): Value {
-    if (value.t === "list") return { t: "list", xs: value.xs.map((item) => this.seal(item)) };
-    if (value.t === "rec" && value.type) {
-      const record = this.prog.records.get(value.type);
-      if (!record) return value;
-      const f = value.f.map(([key, fieldValue]) => {
-        const decl = record.fields.find((field) => field.name === key);
-        const revealed = fieldValue.t === "personal" ? fieldValue.v : fieldValue;
-        if (fieldValue.t === "forgotten" || revealed.t === "forgotten") return [key, { t: "forgotten" }] as [string, Value];
-        const inner = this.seal(plain(fieldValue));
-        if (!decl?.personal) return [key, inner] as [string, Value];
-        const subject = reveal(value.f.find((pair) => pair[0] === decl.personal)?.[1]) ?? NONE;
-        return [key, { t: "personal" as const, subject, v: inner }] as [string, Value];
-      });
-      return { ...value, f };
-    }
-    if (value.t === "personal") return { ...value, v: this.seal(value.v) };
-    return value;
-  }
-
   private redact(id: Value) {
-    const walk = (value: Value): Value => {
-      if (value.t === "personal") return equal(value.subject, id) ? { t: "forgotten" } : { ...value, v: walk(value.v) };
-      if (value.t === "list") return { t: "list", xs: value.xs.map(walk) };
-      if (value.t === "rec") return { ...value, f: value.f.map(([key, fieldValue]) => [key, walk(fieldValue)]) };
-      return value;
-    };
+    const walk = (value: Value) => redactValue(value, id);
     for (const event of this.log) {
       event.writes = walk(event.writes);
       event.args = walk(event.args);
@@ -1684,9 +1652,31 @@ export class World {
     const redactJob = (job: Crossing): Crossing => ({ ...job, args: job.args.map(walk), elseArgs: job.elseArgs.map(walk) });
     this.outbox = this.outbox.map(redactJob);
     if (this.lastCrossing) this.lastCrossing = redactJob(this.lastCrossing);
+    this.pending = replayPending(this.log, this.compacted?.pending ?? []);
     this.reindex();
     this.forgetDone.add(idKey(id));
-    this.saved();
+  }
+
+  private applyForgets(ids: Value[]): () => void {
+    const log = this.log;
+    const shared = new Map(this.shared);
+    const outbox = this.outbox;
+    const pending = this.pending;
+    const compacted = this.compacted;
+    const lastCrossing = this.lastCrossing;
+    const forgetDone = new Set(this.forgetDone);
+    this.log = log.map((event) => ({ ...event }));
+    for (const id of ids) this.redact(id);
+    return () => {
+      this.log = log;
+      this.shared = shared;
+      this.outbox = outbox;
+      this.pending = pending;
+      this.compacted = compacted;
+      this.lastCrossing = lastCrossing;
+      this.forgetDone = forgetDone;
+      this.reindex();
+    };
   }
 
   exportLog(): Uint8Array {
@@ -1950,40 +1940,16 @@ export class World {
 
   private reindex() {
     this.personalIndex.clear();
-    for (const [name, value] of this.shared) this.indexPersonal(value, `name:${name}`);
+    for (const [name, value] of this.shared) indexMarks(this.personalIndex, this.forgetDone, value, `name:${name}`);
     for (const event of this.log) {
-      this.indexPersonal(event.writes, `log:${event.seq}`);
-      this.indexPersonal(event.args, `log:${event.seq}`);
-      this.indexPersonal(event.schedule, `log:${event.seq}`);
+      indexMarks(this.personalIndex, this.forgetDone, event.writes, `log:${event.seq}`);
+      indexMarks(this.personalIndex, this.forgetDone, event.args, `log:${event.seq}`);
+      indexMarks(this.personalIndex, this.forgetDone, event.schedule, `log:${event.seq}`);
     }
     for (const job of this.outbox) {
-      for (const arg of job.args) this.indexPersonal(arg, `msg:${job.key}`);
-      for (const arg of job.elseArgs) this.indexPersonal(arg, `msg:${job.key}`);
+      for (const arg of job.args) indexMarks(this.personalIndex, this.forgetDone, arg, `msg:${job.key}`);
+      for (const arg of job.elseArgs) indexMarks(this.personalIndex, this.forgetDone, arg, `msg:${job.key}`);
     }
-  }
-
-  private indexPersonal(value: Value, domain: string) {
-    const walk = (item: Value, dom: string) => {
-      if (item.t === "personal") {
-        const key = idKey(item.subject);
-        const found = this.personalIndex.get(key) ?? new Set<string>();
-        found.add(dom);
-        this.personalIndex.set(key, found);
-        this.forgetDone.delete(key);
-        walk(item.v, dom);
-        return;
-      }
-      if (item.t === "list") {
-        for (const child of item.xs) {
-          const id = child.t === "rec" ? child.f.find((pair) => pair[0] === "id")?.[1] : undefined;
-          walk(child, id ? `${dom}:${idKey(reveal(id) ?? id)}` : dom);
-        }
-        return;
-      }
-      if (item.t === "rec") for (const [, child] of item.f) walk(child, dom);
-      if (item.t === "some") walk(item.v, dom);
-    };
-    walk(value, domain);
   }
 
   compact(untilSeq: bigint) {
@@ -2011,7 +1977,9 @@ export class World {
   }
 
   private saved(event?: Event) {
-    if (event && this.append && this.durable > 0 && this.durable === this.log.length - 1) {
+    const rewrite = this.rewrite;
+    this.rewrite = false;
+    if (!rewrite && event && this.append && this.durable > 0 && this.durable === this.log.length - 1) {
       this.append(frame(encode(eventValue(event))));
       this.durable = this.log.length;
       this.count?.(this.log.length);
@@ -2022,8 +1990,9 @@ export class World {
   }
 
   private migrateValue(value: Value, schema: Record<string, number> | undefined): Value {
-    if (value.t === "list") return { t: "list", xs: value.xs.map((item) => this.migrateValue(item, schema)) };
-    if (value.t === "personal") return { ...value, v: this.migrateValue(value.v, schema) };
+    if (value.t === "list" || value.t === "some" || value.t === "personal") {
+      return mapContainers(value, (child) => this.migrateValue(child, schema)) ?? value;
+    }
     if (value.t !== "rec" || !value.type) return value;
     const type = value.type;
     let current = value;
@@ -2144,355 +2113,6 @@ function compareValues(a: Value | undefined, b: Value | undefined): number {
   return show(a).localeCompare(show(b));
 }
 
-const LOG_MAGIC = new Uint8Array([0x53, 0x4b, 0x4c, 0x33]);
-const LOG_MAGIC_V2 = new Uint8Array([0x53, 0x4b, 0x4c, 0x32]);
-const CRC = (() => {
-  const table = new Uint32Array(256);
-  for (let n = 0; n < 256; n++) {
-    let c = n;
-    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
-    table[n] = c;
-  }
-  return table;
-})();
-
-function crc32(bytes: Uint8Array): number {
-  let c = 0xffffffff;
-  for (let i = 0; i < bytes.length; i++) c = CRC[(c ^ bytes[i]!) & 0xff]! ^ (c >>> 8);
-  return (c ^ 0xffffffff) >>> 0;
-}
-
-function sameMagic(bytes: Uint8Array, magic: Uint8Array): boolean {
-  return bytes.length >= 4 && magic.every((byte, i) => bytes[i] === byte);
-}
-
-function hasMagic(bytes: Uint8Array): boolean {
-  return sameMagic(bytes, LOG_MAGIC) || sameMagic(bytes, LOG_MAGIC_V2);
-}
-
-function u32bytes(n: number): Uint8Array {
-  const out = new Uint8Array(4);
-  new DataView(out.buffer).setUint32(0, n, true);
-  return out;
-}
-
-function frame(payload: Uint8Array): Uint8Array {
-  const out = new Uint8Array(8 + payload.length);
-  const view = new DataView(out.buffer);
-  view.setUint32(0, payload.length, true);
-  out.set(payload, 4);
-  view.setUint32(4 + payload.length, crc32(out.subarray(0, 4 + payload.length)), true);
-  return out;
-}
-
-function u32at(buf: Uint8Array, offset: number): number {
-  return new DataView(buf.buffer, buf.byteOffset + offset, 4).getUint32(0, true);
-}
-
-function logValue(value: Value): boolean {
-  if (value.t !== "rec") return false;
-  const kind = field(value, "k");
-  if (kind?.t === "text" && kind.s === "skelpy-log") return true;
-  return field(value, "seq")?.t === "int" && field(value, "name")?.t === "text";
-}
-
-function readFrame(buf: Uint8Array, at: number): { ok: true; value: Value; next: number } | { ok: false } | null {
-  if (buf.length - at < 8) return null;
-  const length = u32at(buf, at);
-  if (buf.length - at < 8 + length) return null;
-  const crc = u32at(buf, at + 4 + length);
-  if (crc32(buf.subarray(at, at + 4 + length)) !== crc) return { ok: false };
-  try {
-    const value = decode(buf.subarray(at + 4, at + 4 + length));
-    if (!logValue(value)) return { ok: false };
-    return { ok: true, value, next: at + 8 + length };
-  } catch {
-    return { ok: false };
-  }
-}
-
-function laterFrame(buf: Uint8Array, from: number): boolean {
-  for (let j = from; j + 8 <= buf.length; j++) {
-    const found = readFrame(buf, j);
-    if (found?.ok) return true;
-  }
-  return false;
-}
-
-function isHeader(value: Value): boolean {
-  const kind = field(value, "k");
-  return kind?.t === "text" && kind.s === "skelpy-log";
-}
-
-function countTail(buf: Uint8Array, from: number): number {
-  let records = 0;
-  let at = from;
-  while (at < buf.length) {
-    records++;
-    if (buf.length - at < 8) break;
-    const length = u32at(buf, at);
-    const next = at + 8 + length;
-    if (length > buf.length || next > buf.length || next <= at) break;
-    at = next;
-  }
-  return records;
-}
-
-function lostEvents(buf: Uint8Array, values: Value[], end: number, committed: number | null): number {
-  const loaded = values.filter((value) => !isHeader(value)).length;
-  const tail = end < buf.length ? countTail(buf, end) : 0;
-  const missing = committed === null ? 0 : Math.max(0, committed - loaded);
-  return Math.max(missing, tail);
-}
-
-function scanFrames(buf: Uint8Array): { values: Value[]; end: number; lost: number } {
-  const version3 = sameMagic(buf, LOG_MAGIC);
-  if (version3 && buf.length < 8) return { values: [], end: 0, lost: buf.length > 0 ? 1 : 0 };
-  const committed = version3 ? u32at(buf, 4) : null;
-  const values: Value[] = [];
-  let at = version3 ? 8 : 4;
-  while (at < buf.length) {
-    const found = readFrame(buf, at);
-    if (found?.ok) {
-      if (found.next <= at) throw new Error(`unreadable log record at byte ${at}`);
-      values.push(found.value);
-      at = found.next;
-      continue;
-    }
-    if (laterFrame(buf, at + 1)) throw new Error(`unreadable log record at byte ${at}`);
-    return { values, end: at, lost: lostEvents(buf, values, at, committed) };
-  }
-  return { values, end: at, lost: lostEvents(buf, values, at, committed) };
-}
-
-function legacyFrames(buf: Uint8Array): { values: Value[]; end: number; lost: number } {
-  const decoded = decodeFrames(buf);
-  return { values: decoded.values, end: decoded.end, lost: decoded.end < buf.length ? 1 : 0 };
-}
-
-function eventValue(event: Event): Value {
-  const schema: Record<string, Value> = {};
-  for (const [name, version] of Object.entries(event.schema)) schema[name] = vint(version);
-  return rec({
-    seq: vint(event.seq),
-    time: vint(event.time),
-    caller: event.caller,
-    name: vtext(event.name),
-    args: event.args,
-    result: event.result,
-    reads: event.reads,
-    writes: event.writes,
-    schema: rec(schema),
-    schedule: event.schedule?.t === "list" ? event.schedule : { t: "list", xs: [] },
-    gate: vtext(event.gateKey ?? ""),
-    declassify: event.declassify ?? NONE,
-  });
-}
-
-function eventFrom(value: Value): Event {
-  const schema: Record<string, number> = {};
-  const raw = field(value, "schema");
-  if (raw?.t === "rec") for (const [name, version] of raw.f) if (version.t === "int") schema[name] = Number(version.n);
-  return {
-    seq: intOf(value, "seq"),
-    time: intOf(value, "time"),
-    caller: field(value, "caller") ?? NONE,
-    name: textOf(value, "name"),
-    args: field(value, "args") ?? { t: "list", xs: [] },
-    result: field(value, "result") ?? NONE,
-    reads: field(value, "reads") ?? { t: "list", xs: [] },
-    writes: field(value, "writes") ?? rec({}),
-    schema,
-    schedule: field(value, "schedule") ?? { t: "list", xs: [] },
-    gateKey: textOf(value, "gate"),
-    declassify: field(value, "declassify") ?? NONE,
-  };
-}
-
-function readHeader(root: Value): SchemaHeader {
-  const list = field(root, "header");
-  const records = list?.t === "list"
-    ? list.xs.map((item) => ({ name: textOf(item, "name"), version: Number(intOf(item, "version")), hash: textOf(item, "hash") }))
-    : [];
-  return { records };
-}
-
-function snapshotValue(snapshot: LogSnapshot | null): Value {
-  if (!snapshot) return NONE;
-  const state: Record<string, Value> = {};
-  for (const [name, value] of snapshot.state) state[name] = value;
-  return rec({
-    time: vint(snapshot.time),
-    seq: vint(snapshot.seq),
-    state: rec(state),
-    pending: {
-      t: "list",
-      xs: snapshot.pending.map((job) => rec({ name: vtext(job.name), args: { t: "list", xs: job.args }, at: vint(job.at) })),
-    },
-    gates: { t: "list", xs: snapshot.gateKeys.map((key) => vtext(key)) },
-    crossings: { t: "list", xs: snapshot.crossings.map(crossingValue) },
-  });
-}
-
-function snapshotFrom(value: Value | undefined): LogSnapshot | null {
-  if (!value || value.t !== "rec") return null;
-  const time = field(value, "time");
-  const seq = field(value, "seq");
-  const state = new Map<string, Value>();
-  const raw = field(value, "state");
-  if (raw?.t === "rec") for (const [name, item] of raw.f) state.set(name, item);
-  const pending = field(value, "pending");
-  const gates = field(value, "gates");
-  return {
-    time: time?.t === "int" ? time.n : 0n,
-    seq: seq?.t === "int" ? seq.n : 0n,
-    state,
-    pending: pending?.t === "list"
-      ? pending.xs.map((job) => ({
-          name: textOf(job, "name"),
-          args: field(job, "args")?.t === "list" ? field(job, "args")!.xs : [],
-          at: intOf(job, "at"),
-        }))
-      : [],
-    gateKeys: gates?.t === "list" ? gates.xs.flatMap((item) => (item.t === "text" ? [item.s] : [])) : [],
-    crossings: crossingList(field(value, "crossings")),
-  };
-}
-
-function crossingValue(job: Crossing): Value {
-  return rec({
-    intent: vint(job.intent),
-    ord: vint(BigInt(job.ord)),
-    source: vtext(job.source),
-    caller: vtext(job.callerKey),
-    from: vtext(job.from),
-    name: vtext(job.name),
-    args: { t: "list", xs: job.args },
-    key: vtext(job.key),
-    undo: vtext(job.elseName),
-    undoArgs: { t: "list", xs: job.elseArgs },
-    at: vint(job.at),
-  });
-}
-
-function crossingList(value: Value | undefined): Crossing[] {
-  if (value?.t !== "list") return [];
-  return value.xs.map((job) => ({
-    intent: intOf(job, "intent"),
-    ord: Number(intOf(job, "ord")),
-    source: textOf(job, "source"),
-    callerKey: textOf(job, "caller"),
-    from: textOf(job, "from"),
-    name: textOf(job, "name"),
-    args: field(job, "args")?.t === "list" ? field(job, "args")!.xs : [],
-    key: textOf(job, "key"),
-    elseName: textOf(job, "undo"),
-    elseArgs: field(job, "undoArgs")?.t === "list" ? field(job, "undoArgs")!.xs : [],
-    at: intOf(job, "at"),
-  }));
-}
-
-function foldCrossings(events: Event[], open: Crossing[], done: Set<string>): Crossing[] {
-  let box = open.filter((job) => !done.has(job.key));
-  for (const event of events) {
-    if (event.gateKey.startsWith(CROSS)) {
-      const key = carriedKey(event.gateKey);
-      done.add(key);
-      box = box.filter((job) => job.key !== key);
-    }
-    const ops = event.schedule?.t === "list" ? event.schedule.xs : [];
-    let ord = 0;
-    for (const op of ops) {
-      const kind = textOf(op, "op");
-      if (kind === "stop") {
-        const name = textOf(op, "name");
-        const args = field(op, "args")?.t === "list" ? field(op, "args")!.xs : [];
-        box = box.filter((job) => job.name !== name || !sameArgs(job.args, args));
-      }
-      if (kind === "after" && textOf(op, "key")) {
-        const key = textOf(op, "key");
-        if (!done.has(key) && !box.some((job) => job.intent === event.seq && job.key === key)) box.push(crossingFrom(event, op, ord));
-        ord++;
-      }
-    }
-  }
-  return box;
-}
-
-function crossingFrom(event: Event, op: Value, ord: number): Crossing {
-  return {
-    intent: event.seq,
-    ord,
-    source: event.name,
-    callerKey: idKey(event.caller),
-    from: textOf(op, "from"),
-    name: textOf(op, "name"),
-    args: field(op, "args")?.t === "list" ? field(op, "args")!.xs : [],
-    key: textOf(op, "key"),
-    elseName: textOf(op, "undo"),
-    elseArgs: field(op, "undoArgs")?.t === "list" ? field(op, "undoArgs")!.xs : [],
-    at: intOf(op, "at"),
-  };
-}
-
-function crossingText(value: Value): string | null {
-  if (value.t === "text") return `t:${value.s}`;
-  if (value.t === "int") return `i:${value.n}`;
-  if (value.t === "id") return `d:${idKey(value)}`;
-  return null;
-}
-
-function touches(event: Event, name: string): boolean {
-  if (event.writes.t !== "rec") return false;
-  return event.writes.f.some(([key, value]) => key === name || hasField(value, name));
-}
-
-function hasField(value: Value, name: string): boolean {
-  if (value.t === "rec") return value.f.some(([key, child]) => key === name || hasField(child, name));
-  if (value.t === "list") return value.xs.some((item) => hasField(item, name));
-  if (value.t === "personal" || value.t === "some") return hasField(value.v, name);
-  return false;
-}
-
-function applySchedule(ops: Value[], pending: PendingJob[]) {
-  let open = pending;
-  for (const op of ops) {
-    const kind = textOf(op, "op");
-    const name = textOf(op, "name");
-    const args = field(op, "args")?.t === "list" ? field(op, "args")!.xs : [];
-    if (kind === "after" && !textOf(op, "key")) open = [...open, { name, args, at: intOf(op, "at") }];
-    if (kind === "stop") open = open.filter((job) => job.name !== name || !sameArgs(job.args, args));
-  }
-  return open;
-}
-
-function replayPending(log: Event[], open: PendingJob[] = []): PendingJob[] {
-  for (const event of log) {
-    const ops = event.schedule?.t === "list" ? event.schedule.xs : [];
-    open = applySchedule(ops, open);
-    const fired = event.args?.t === "list" ? event.args.xs : [];
-    open = open.filter((job) => !(job.name === event.name && sameArgs(job.args, fired) && job.at <= event.time));
-  }
-  return open;
-}
-
-function textOf(value: Value | undefined, name: string): string {
-  const found = value ? field(value, name) : undefined;
-  return found?.t === "text" ? found.s : "";
-}
-
-function intOf(value: Value | undefined, name: string): bigint {
-  const found = value ? field(value, name) : undefined;
-  return found?.t === "int" ? found.n : 0n;
-}
-
-function sameArgs(a: Value[], b: Value[]): boolean {
-  return a.length === b.length && a.every((value, i) => equal(value, b[i]!));
-}
-
-function plain(v: Value): Value {
-  return v.t === "personal" ? v.v : v;
-}
 
 function sameRow(item: Value, key: Value): boolean {
   return equal(item, key) || equal(reveal(field(item, "id")) ?? NONE, key);
@@ -2513,148 +2133,6 @@ export function load(source: string): Program {
   return compile(source, parse(source));
 }
 
-function uiValue(ui: Ui[]): Value {
-  return { t: "list", xs: ui.map(oneUi) };
-}
-
-function oneUi(node: Ui): Value {
-  return faced(node, nodeBody(node));
-}
-
-function faced(node: Ui, fields: Record<string, Value>): Value {
-  const look = node.look;
-  if (!look) return rec(fields);
-  const face: Record<string, Value> = {};
-  if (look.ink) face.ink = vtext(look.ink);
-  if (look.paper) face.paper = vtext(look.paper);
-  if (look.pad !== undefined) face.pad = vint(look.pad);
-  if (look.radius !== undefined) face.radius = vint(look.radius);
-  if (look.size !== undefined) face.size = vint(look.size);
-  if (look.cap !== undefined) face.cap = vint(look.cap);
-  if (look.grow !== undefined) face.grow = vint(look.grow);
-  if (look.face) face.face = vtext(look.face);
-  if (!Object.keys(face).length) return rec(fields);
-  return rec({ ...fields, look: rec(face) });
-}
-
-function nodeBody(node: Ui): Record<string, Value> {
-  if (node.k === "column" || node.k === "row") {
-    return { k: vtext(node.k), gap: vint(node.gap), children: uiValue(node.children) };
-  }
-  if (node.k === "scroll" || node.k === "table" || node.k === "cell" || node.k === "layer") {
-    return { k: vtext(node.k), children: uiValue(node.children) };
-  }
-  if (node.k === "text") {
-    return {
-      k: vtext("text"),
-      parts: {
-        t: "list",
-        xs: node.parts.map((p) =>
-          p.k === "lit" ? rec({ k: vtext("lit"), s: vtext(p.s) }) : rec({ k: vtext("expr"), e: exprValue(p.e) }),
-        ),
-      },
-    };
-  }
-  if (node.k === "button") return { k: vtext("button"), label: vtext(node.label), action: actionValue(node.action) };
-  if (node.k === "if") {
-    return { k: vtext("if"), cond: exprValue(node.cond), then: uiValue(node.then), else: uiValue(node.else) };
-  }
-  if (node.k === "for") {
-    return {
-      k: vtext("for"),
-      item: vtext(node.item),
-      flow: vtext(node.flow),
-      args: { t: "list", xs: node.args.map(exprValue) },
-      key: node.key ? exprValue(node.key) : NONE,
-      source: node.source ? exprValue(node.source) : NONE,
-      children: uiValue(node.children),
-    };
-  }
-  if (node.k !== "input") return { k: vtext(node.k) };
-  const callOf = (call: { name: string; args: SExpr[] } | null) =>
-    call ? rec({ k: vtext("call"), name: vtext(call.name), args: { t: "list", xs: call.args.map(exprValue) } }) : NONE;
-  return {
-    k: vtext("input"),
-    name: vtext(node.name),
-    live: vint(node.liveMs),
-    check: vtext(node.check ?? ""),
-    hint: vtext(node.hint ?? ""),
-    call: callOf(node.call),
-    else: callOf(node.else),
-  };
-}
-
-function actionValue(a: { k: string; name?: string; args?: SExpr[]; expr?: SExpr }): Value {
-  if (a.k === "back") return rec({ k: vtext("back") });
-  if (a.k === "assign" && a.name && a.expr) return rec({ k: vtext("assign"), name: vtext(a.name), expr: exprValue(a.expr) });
-  return rec({
-    k: vtext(a.k),
-    name: vtext(a.name ?? ""),
-    args: { t: "list", xs: (a.args ?? []).map(exprValue) },
-  });
-}
-
-export function exprValue(e: SExpr): Value {
-  switch (e.k) {
-    case "int":
-      return rec({ k: vtext("int"), n: vint(e.n) });
-    case "text":
-      return rec({ k: vtext("text"), s: vtext(e.s) });
-    case "bool":
-      return rec({ k: vtext("bool"), v: { t: "bool", v: e.v } });
-    case "money":
-      return rec({ k: vtext("money"), cents: vint(e.cents), cur: vtext(e.cur) });
-    case "name":
-      return rec({ k: vtext("name"), n: vtext(e.n) });
-    case "pending":
-      return rec({ k: vtext("pending"), name: vtext(e.name) });
-    case "forgotten":
-      return rec({ k: vtext("forgotten"), subject: exprValue(e.subject) });
-    case "list":
-      return rec({ k: vtext("list"), xs: { t: "list", xs: e.xs.map(exprValue) } });
-    case "unop":
-      return rec({ k: vtext("unop"), op: vtext(e.op), a: exprValue(e.a) });
-    case "binop":
-      return rec({ k: vtext("binop"), op: vtext(e.op), a: exprValue(e.a), b: exprValue(e.b) });
-    case "preview":
-      return rec({ k: vtext("preview"), name: vtext(e.name), args: { t: "list", xs: e.args.map(exprValue) } });
-    case "field":
-      return rec({ k: vtext("field"), a: exprValue(e.a), name: vtext(e.name) });
-    case "index":
-      return rec({ k: vtext("index"), a: exprValue(e.a), i: exprValue(e.i) });
-    case "none":
-      return rec({ k: vtext("none") });
-    case "some":
-      return rec({ k: vtext("some"), value: exprValue(e.value) });
-    case "is":
-      return rec({
-        k: vtext("is"),
-        a: exprValue(e.a),
-        pat: vtext(e.pattern.k),
-        name: vtext(e.pattern.k === "none" ? "" : e.pattern.name),
-      });
-    case "fold":
-      return rec({
-        k: vtext("fold"),
-        list: exprValue(e.list),
-        init: exprValue(e.init),
-        acc: vtext(e.acc),
-        item: vtext(e.item),
-        body: exprValue(e.body),
-      });
-    case "map":
-      return rec({
-        k: vtext("map"),
-        list: exprValue(e.list),
-        item: vtext(e.item),
-        body: exprValue(e.body),
-      });
-    case "call":
-      return rec({ k: vtext("call"), name: vtext(e.name), args: { t: "list", xs: e.args.map(exprValue) } });
-    default:
-      return rec({ k: vtext(e.k) });
-  }
-}
 
 function emptySlot(): Slot {
   return { exclusive: 0, intents: 0, since: 0n, pin: 0, wall: 0 };

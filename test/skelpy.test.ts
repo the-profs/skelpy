@@ -2219,6 +2219,31 @@ describe("crossings", () => {
     expect(world.read("credit")).toEqual(vint(1));
   });
 
+  test("a nested call keeps the caller's after", () => {
+    const world = new World(load(`
+      shared n = 0
+      effect inner() {
+        allow anyone
+        n <- n + 1
+      }
+      effect outer() {
+        allow anyone
+        after 0.ms later()
+        inner()
+      }
+      effect later() {
+        allow caller == clock
+        n <- n + 10
+      }
+      screen Page { text "x" }
+    `));
+    expect(world.call("outer", "anna").ok).toBe(true);
+    expect(world.read("n")).toEqual(vint(1));
+    expect(world.pending).toHaveLength(1);
+    world.advance(0);
+    expect(world.read("n")).toEqual(vint(11));
+  });
+
   test("stop removes a crossing that has not run", () => {
     const world = new World(load(`
       shared credit = 0
@@ -2330,6 +2355,40 @@ describe("replicas", () => {
     expect(world.read("listed")).toEqual(vint(5));
     expect(world.read("price")).toEqual(vint(5));
   });
+
+  test("a replica stays a replica through if, a list, and a comparison", () => {
+    expect(() => load(`
+      shared price = 5
+      replica listed of price = 5
+      effect alias() {
+        allow anyone
+        let current = if true { listed } else { 0 }
+        price <- current
+      }
+      screen Page { text "x" }
+    `)).toThrow(/current is a replica of price/);
+    expect(() => load(`
+      shared price = 5
+      replica listed of price = 5
+      effect alias() {
+        allow anyone
+        let current = [listed]
+        price <- current
+      }
+      screen Page { text "x" }
+    `)).toThrow(/current is a replica of price/);
+    expect(() => load(`
+      shared price = 5
+      replica listed of price = 5
+      effect alias() {
+        allow anyone
+        let same = listed == price
+        allow same
+        listed <- 1
+      }
+      screen Page { text "x" }
+    `)).toThrow(/listed is a replica of price/);
+  });
 });
 
 describe("forget across copies", () => {
@@ -2401,6 +2460,129 @@ describe("forget across copies", () => {
         notes[caller] <- Note { id: caller, body: "marked" }
         let body = notes[caller].body
         body
+      }
+      screen Page { text "x" }
+    `)).toThrow(/a personal value needs a personal field/);
+  });
+
+  test("a waiting timer is cleared with the log", () => {
+    const source = `
+      record Note { id: Id personal body of id: Text }
+      message Copy(Note) { allow anyone id body }
+      shared notes = []
+      shared slips = []
+      effect keep() {
+        allow anyone
+        notes[caller] <- Note { id: caller, body: "marked" }
+      }
+      effect send() {
+        allow anyone
+        after 1.min file(caller, Copy(notes[caller]))
+      }
+      effect file(id: Id, copy: Text) {
+        allow caller == clock
+        slips[id] <- copy
+      }
+      effect forget_me() {
+        allow anyone
+        forget caller
+      }
+      screen Page { text "x" }
+    `;
+    const world = new World(load(source));
+    expect(world.call("keep", "anna").ok).toBe(true);
+    expect(world.call("send", "anna").ok).toBe(true);
+    const anna = world.session("anna");
+    expect(world.call("forget_me", "anna").ok).toBe(true);
+    expect(world.forgotten(anna)).toBe(true);
+    expect(shows(world.pending[0]?.args[1], "marked")).toBe(false);
+    world.advance(60_000);
+    expect(world.forgotten(anna)).toBe(true);
+    expect(shows(world.read("slips"), "marked")).toBe(false);
+    expect(shows(world.log[0]?.writes, "marked")).toBe(false);
+  });
+
+  test("a rejected effect does not forget", () => {
+    const source = `
+      record Note { id: Id personal body of id: Text }
+      shared notes = []
+      effect keep() {
+        allow anyone
+        notes[caller] <- Note { id: caller, body: "marked" }
+      }
+      effect forget_me() {
+        allow anyone
+        forget caller
+        reject "no"
+      }
+      screen Page { text "x" }
+    `;
+    const world = new World(load(source));
+    expect(world.call("keep", "anna").ok).toBe(true);
+    const anna = world.session("anna");
+    expect(world.call("forget_me", "anna").reject).toBe("no");
+    expect(world.forgotten(anna)).toBe(false);
+    expect(shows(world.read("notes"), "marked")).toBe(true);
+    expect(world.log.map((event) => event.name)).toEqual(["keep"]);
+  });
+
+  test("forget clears a personal value wrapped in some", () => {
+    const source = `
+      record Note { id: Id personal body of id: Text }
+      shared notes = []
+      shared slot = none
+      effect keep() {
+        allow anyone
+        notes[caller] <- Note { id: caller, body: "marked" }
+        slot <- some(notes[caller])
+      }
+      effect forget_me() {
+        allow anyone
+        forget caller
+      }
+      screen Page { text "x" }
+    `;
+    const world = new World(load(source));
+    expect(world.call("keep", "anna").ok).toBe(true);
+    const anna = world.session("anna");
+    expect(shows(world.read("slot"), "marked")).toBe(true);
+    expect(world.call("forget_me", "anna").ok).toBe(true);
+    expect(world.forgotten(anna)).toBe(true);
+    expect(shows(world.read("slot"), "marked")).toBe(false);
+    expect(shows(world.read("notes"), "marked")).toBe(false);
+  });
+
+  test("forget in the same effect clears the write it just made", () => {
+    const source = `
+      record Note { id: Id personal body of id: Text }
+      shared notes = []
+      effect both() {
+        allow anyone
+        notes[caller] <- Note { id: caller, body: "marked" }
+        forget caller
+      }
+      screen Page { text "x" }
+    `;
+    const world = new World(load(source));
+    expect(world.call("both", "anna").ok).toBe(true);
+    const anna = world.session("anna");
+    expect(world.forgotten(anna)).toBe(true);
+    expect(shows(world.read("notes"), "marked")).toBe(false);
+    expect(shows(world.log[0]?.writes, "marked")).toBe(false);
+  });
+
+  test("a personal field cannot ride an after without its mark", () => {
+    expect(() => load(`
+      record Note { id: Id personal body of id: Text }
+      shared notes = []
+      shared slip = ""
+      effect send() {
+        allow anyone
+        after 1.min file(notes[caller].body)
+      }
+      effect file(copy: Text) {
+        allow caller == clock
+        slip <- copy
       }
       screen Page { text "x" }
     `)).toThrow(/a personal value needs a personal field/);

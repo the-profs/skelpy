@@ -1,0 +1,90 @@
+import { fail, type Span } from "../errors.ts";
+import type { SExpr } from "../expr.ts";
+import type { Item, Stmt } from "../parser.ts";
+import type { Program } from "./program.ts";
+
+export function checkPayload(effect: Item & { k: "effect" }, prog: Program) {
+  const walk = (stmts: Stmt[], bound: Map<string, "row" | "record">) => {
+    for (const stmt of stmts) {
+      if (stmt.k === "let") {
+        const kind = payloadKind(stmt.expr, prog, bound);
+        if (kind) bound.set(stmt.name, kind);
+      }
+      if (stmt.k === "if") {
+        walk(stmt.then, new Map(bound));
+        walk(stmt.else, new Map(bound));
+      }
+      if (stmt.k === "after" && stmt.key) {
+        for (const arg of stmt.args) rejectPayload(arg, bound, prog);
+        if (stmt.compensate) for (const arg of stmt.compensate.args) rejectPayload(arg, bound, prog);
+      }
+      if (stmt.k === "at" || stmt.k === "gateCall" || stmt.k === "queueFull") walk(stmt.body, bound);
+    }
+  };
+  walk(effect.body, new Map());
+}
+
+function payloadKind(expr: SExpr, prog: Program, bound: Map<string, "row" | "record">): "row" | "record" | null {
+  if (expr.k === "record") return "record";
+  if (expr.k === "field" && carriesRow(expr.a, prog, bound)) return "row";
+  if (expr.k === "index" && expr.a.k === "name" && prog.shared.get(expr.a.n)?.init.k === "list") return "row";
+  if (expr.k === "name") return bound.get(expr.n) ?? null;
+  return null;
+}
+
+function carriesRow(expr: SExpr, prog: Program, bound: Map<string, "row" | "record">): boolean {
+  if (expr.k === "call" && prog.messages.has(expr.name)) return false;
+  if (expr.k === "index" && expr.a.k === "name" && prog.shared.get(expr.a.n)?.init.k === "list") return true;
+  if (expr.k === "field") return carriesRow(expr.a, prog, bound);
+  if (expr.k === "name") return bound.has(expr.n);
+  return false;
+}
+
+function rejectPayload(expr: SExpr, bound: Map<string, "row" | "record">, prog: Program) {
+  if (expr.k === "call" && prog.messages.has(expr.name)) return;
+  if (expr.k === "call" && prog.views.has(expr.name)) fail(expr.span, `${expr.name} is a view, not a message`);
+  if (expr.k === "record") fail(expr.span, "a record needs a message");
+  if (carriesRow(expr, prog, bound)) fail(expr.span, "a row needs a message");
+  if (expr.k === "list") for (const item of expr.xs) rejectPayload(item, bound, prog);
+}
+
+export function checkCrossings(effect: Item & { k: "effect" }, prog: Program) {
+  const seen = new Set<string>();
+  const walk = (stmts: Stmt[]) => {
+    for (const stmt of stmts) {
+      if (stmt.k === "after" && (stmt.key || stmt.compensate)) {
+        if (!stmt.key) fail(stmt.span, "a crossing names a key");
+        if (!stmt.compensate) fail(stmt.span, "a crossing names the effect that runs if the other rejects");
+        if (!crossingKey(stmt.key, effect)) fail(stmt.key.span, "a crossing key is Text, Int, or Id");
+        if (!prog.effects.has(stmt.name)) fail(stmt.span, `unknown effect ${stmt.name}`);
+        if (!prog.effects.has(stmt.compensate.name)) fail(stmt.span, `unknown effect ${stmt.compensate.name}`);
+        const mark = crossingMark(stmt.key);
+        if (mark) {
+          if (seen.has(mark)) fail(stmt.span, "a crossing key is used twice");
+          seen.add(mark);
+        }
+      }
+      if (stmt.k === "if") {
+        walk(stmt.then);
+        walk(stmt.else);
+      }
+      if (stmt.k === "at" || stmt.k === "gateCall" || stmt.k === "queueFull") walk(stmt.body);
+    }
+  };
+  walk(effect.body);
+}
+
+function crossingKey(expr: SExpr, effect: Item & { k: "effect" }): boolean {
+  if (expr.k === "text" || expr.k === "int") return true;
+  if (expr.k !== "name") return false;
+  if (expr.n === "caller") return true;
+  const param = effect.params.find((item) => item.name === expr.n);
+  return param?.type.name === "Text" || param?.type.name === "Int" || param?.type.name === "Id";
+}
+
+function crossingMark(expr: SExpr): string | null {
+  if (expr.k === "text") return `t:${expr.s}`;
+  if (expr.k === "int") return `i:${expr.n}`;
+  if (expr.k === "name") return `n:${expr.n}`;
+  return null;
+}
