@@ -27,3 +27,14 @@ jobs:
         run: bun test
       - name: Program tests
         run: bun src/serve/cli.ts test examples/stock.sky
+
+  bench:
+    name: commit cost
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - name: Commit cost at a short and a long log
+        run: bun bench/commit.ts

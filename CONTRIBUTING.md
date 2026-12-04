@@ -8,11 +8,12 @@ Skelpy is early. A useful change is small, has a test, and leaves `examples/stoc
 
 ```sh
 bun test
+bun bench/commit.ts
 bun src/serve/cli.ts dev examples/stock.sky
 bun src/serve/cli.ts test examples/stock.sky
 ```
 
-`bun test` is the interpreter suite. `skelpy test` runs the `test` blocks inside a program.
+`bun test` is the interpreter suite. `skelpy test` runs the `test` blocks inside a program. `bench/commit.ts` fails when a commit gets slower as the log grows. CI runs it on Linux.
 
 ## Changes
 
