@@ -16,7 +16,7 @@ These come before any second machine. They are what the first people who run a p
 
 **The first measurement.** At 300 sessions the commit itself is about 0.3 ms. When the patch does not depend on who is looking, it is built once: about 0.8 ms for 500 rows, where it used to be about 23 ms. A `where` that reads `caller` or a local still runs per session. The record that is different for each session, mode and scroll, is still written per session.
 
-**What a first user needs.** An account that survives a new device. A copy of the log that lives outside the process. An install that is not "clone this repository and install Bun". Login, backups, and installation stay outside 0.1.
+**What a first user needs.** `skelpy copy` writes the log to another file. `forget` does not rewrite that copy. An account that survives a new device, and an install that is not "clone this repository and install Bun", stay outside 0.1.
 
 ## Milestone: many domains
 

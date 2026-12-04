@@ -156,6 +156,13 @@ export function attachLog(world: World, logPath: string): { bytes: number; event
   return cut;
 }
 
+export function copyLog(from: string, to: string): number {
+  if (!existsSync(from)) throw new Error(`no log at ${from}`);
+  const bytes = new Uint8Array(readFileSync(from));
+  replaceFile(to, bytes);
+  return bytes.length;
+}
+
 export function trimFile(path: string, end: number) {
   const fd = openSync(path, "r+");
   try {

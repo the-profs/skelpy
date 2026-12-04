@@ -10,6 +10,7 @@ skelpy test [file.sky]
 skelpy build <file.sky>
 skelpy call <effect> <file.sky> [--remote]
 skelpy forget <id-hex> <file.sky>
+skelpy copy <file.sky> <dest>
 skelpy package <name>
 skelpy add <path>
 skelpy publish
@@ -20,6 +21,8 @@ skelpy publish
 `build` writes `dist/`: the screens, the browser runtime, and a standalone server of that program for the host and for Windows, Linux, and macOS. A target that cannot be compiled on this machine is reported and skipped. The command succeeds if one target succeeds.
 
 `call` runs an effect as the operator. A trimmed log prints a line on standard error and leaves `ok` on standard output.
+
+`copy` writes the log to another file and `fsync`s that file. `forget` rewrites the live log and does not touch this copy. Removing the copy is the operator's job.
 
 ## Keywords
 

@@ -3,16 +3,32 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "fs";
 import { dirname, resolve } from "path";
 import { createHmac } from "crypto";
 import { addPackage, addPackageUrl, createPackage, publishPackage, resolveProgram } from "./package.ts";
-import { attachLog, bundleRuntime, logCutLine, pageHtml, serveProgram, writeScreens } from "./serve.ts";
+import { attachLog, bundleRuntime, copyLog, logCutLine, pageHtml, serveProgram, writeScreens } from "./serve.ts";
 import { World } from "./runtime.ts";
 
 const [cmd, file, ...rest] = process.argv.slice(2);
 
 if (!cmd || ((cmd !== "test" && cmd !== "publish") && !file)) {
-  console.log("usage: skelpy dev <file.sky> [--at <iso>] [--slow]\n       skelpy test [file.sky]\n       skelpy build <file.sky>\n       skelpy package <name>\n       skelpy add <path>\n       skelpy publish\n       skelpy call <effect> <file.sky> [--remote]\n       skelpy forget <id-hex> <file.sky>");
+  console.log("usage: skelpy dev <file.sky> [--at <iso>] [--slow]\n       skelpy test [file.sky]\n       skelpy build <file.sky>\n       skelpy package <name>\n       skelpy add <path>\n       skelpy publish\n       skelpy call <effect> <file.sky> [--remote]\n       skelpy forget <id-hex> <file.sky>\n       skelpy copy <file.sky> <dest>");
   process.exit(cmd ? 1 : 0);
 }
 
+if (cmd === "copy") {
+  const sky = file;
+  const dest = rest[0];
+  if (!sky || !dest) {
+    console.error("usage: skelpy copy <file.sky> <dest>");
+    process.exit(1);
+  }
+  try {
+    const copied = copyLog(`${sky}.log`, dest);
+    console.log(`copied ${copied} bytes`);
+  } catch (err) {
+    console.error(err instanceof Error ? err.message : String(err));
+    process.exit(1);
+  }
+  process.exit(0);
+}
 if (cmd === "package") {
   console.log(createPackage(process.cwd(), file!));
   process.exit(0);

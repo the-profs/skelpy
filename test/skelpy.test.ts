@@ -10,7 +10,7 @@ import { evalHole, valueToExpr } from "../src/eval.ts";
 import { direction, pointerGestures, rowIndex } from "../src/gestures.ts";
 import { addPackage, addPackageUrl, createPackage, publishPackage, resolveProgram } from "../src/package.ts";
 import { load, World, exprValue } from "../src/runtime.ts";
-import { attachLog, logCutLine, openLog, replaceFile, serveProgram, sessionCookie, slowLink, styleSheets, thinPresence, trimFile, writeScreens } from "../src/serve.ts";
+import { attachLog, copyLog, logCutLine, openLog, replaceFile, serveProgram, sessionCookie, slowLink, styleSheets, thinPresence, trimFile, writeScreens } from "../src/serve.ts";
 import { equal, field, rec, reveal, vint, vtext, type Value } from "../src/value.ts";
 
 function shows(v: Value | undefined, word: string): boolean {
@@ -1003,6 +1003,28 @@ describe("disk log", () => {
     expect(log.syncs).toBe(1);
     expect(new Uint8Array(readFileSync(path))).toEqual(new Uint8Array([1, 2, 3, 4, 5, 6, 7]));
     log.close();
+  });
+
+  test("a copied log stays when the live log moves on", async () => {
+    const source = await Bun.file("examples/stock.sky").text();
+    const path = join(tmpdir(), `skelpy-copy-${Date.now()}`);
+    const world = new World(load(source));
+    world.store = (bytes) => writeFileSync(path, bytes);
+    world.append = (bytes) => {
+      const fd = openSync(path, "a");
+      try {
+        writeSync(fd, bytes);
+      } finally {
+        closeSync(fd);
+      }
+    };
+    world.call("buy", "anna");
+    const backup = `${path}.bak`;
+    expect(copyLog(path, backup)).toBe(statSync(path).size);
+    const kept = new Uint8Array(readFileSync(backup));
+    world.call("buy", "anna");
+    expect(new Uint8Array(readFileSync(backup))).toEqual(kept);
+    expect(statSync(path).size).toBeGreaterThan(kept.length);
   });
 });
 
