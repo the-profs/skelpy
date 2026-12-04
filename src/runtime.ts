@@ -68,6 +68,7 @@ export type Crossing = {
   ord: number;
   source: string;
   callerKey: string;
+  from: string;
   name: string;
   args: Value[];
   key: string;
@@ -1098,6 +1099,7 @@ export class World {
           const key = crossingText(this.ev(stmt.key, env));
           if (!key || !stmt.compensate) throw new Halt("unavailable");
           op.key = vtext(key);
+          op.from = vtext(this.worldId);
           op.undo = vtext(stmt.compensate.name);
           op.undoArgs = { t: "list", xs: stmt.compensate.args.map((arg) => this.ev(arg, env)) };
         }
@@ -1666,6 +1668,16 @@ export class World {
       event.args = walk(event.args);
       event.schedule = walk(event.schedule);
     }
+    if (this.compacted) {
+      const state = new Map<string, Value>();
+      for (const [key, value] of this.compacted.state) state.set(key, walk(value));
+      this.compacted = {
+        ...this.compacted,
+        state,
+        pending: this.compacted.pending.map((job) => ({ ...job, args: job.args.map(walk) })),
+        crossings: this.compacted.crossings.map((job) => ({ ...job, args: job.args.map(walk), elseArgs: job.elseArgs.map(walk) })),
+      };
+    }
     for (const [key, value] of this.shared) this.shared.set(key, walk(value));
     const redactJob = (job: Crossing): Crossing => ({ ...job, args: job.args.map(walk), elseArgs: job.elseArgs.map(walk) });
     this.outbox = this.outbox.map(redactJob);
@@ -1808,7 +1820,7 @@ export class World {
   hand(other: World): string {
     const job = this.headCrossing();
     if (!job) return "later";
-    const result = other.accept(job, `${this.worldId}:${job.intent}`);
+    const result = other.accept(job, `${job.from || this.worldId}:${job.intent}`);
     if (result === "done" || result === "duplicate") this.acknowledge(job.key);
     return result;
   }
@@ -1819,7 +1831,7 @@ export class World {
     if (job.ord !== (this.nextOrd.get(intent) ?? 0)) return "held";
     const result = this.guard(() => {
       this.lastCrossing = job;
-      const gate = `${CROSS}${job.key}\0${job.intent}\0${job.ord}`;
+      const gate = `${CROSS}${job.key}\0${intent}\0${job.ord}`;
       if (this.runCrossing(job.name, job.args, gate)) return "done";
       if (job.elseName && this.runCrossing(job.elseName, job.elseArgs, gate)) return "done";
       return "retry";
@@ -2346,6 +2358,7 @@ function crossingValue(job: Crossing): Value {
     ord: vint(BigInt(job.ord)),
     source: vtext(job.source),
     caller: vtext(job.callerKey),
+    from: vtext(job.from),
     name: vtext(job.name),
     args: { t: "list", xs: job.args },
     key: vtext(job.key),
@@ -2362,6 +2375,7 @@ function crossingList(value: Value | undefined): Crossing[] {
     ord: Number(intOf(job, "ord")),
     source: textOf(job, "source"),
     callerKey: textOf(job, "caller"),
+    from: textOf(job, "from"),
     name: textOf(job, "name"),
     args: field(job, "args")?.t === "list" ? field(job, "args")!.xs : [],
     key: textOf(job, "key"),
@@ -2404,6 +2418,7 @@ function crossingFrom(event: Event, op: Value, ord: number): Crossing {
     ord,
     source: event.name,
     callerKey: idKey(event.caller),
+    from: textOf(op, "from"),
     name: textOf(op, "name"),
     args: field(op, "args")?.t === "list" ? field(op, "args")!.xs : [],
     key: textOf(op, "key"),

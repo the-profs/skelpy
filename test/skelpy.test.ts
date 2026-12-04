@@ -1948,15 +1948,45 @@ describe("crossings", () => {
     `)).toThrow(/a row needs a message/);
     expect(() => load(`
       record Order { id: Id label: Text personal note of id: Text hidden: Text }
+      shared orders = []
+      effect send(id: Id) {
+        allow anyone
+        after 0.ms take(orders[id].hidden) key "a" else take(orders[id].hidden)
+      }
+      effect take(hidden: Text) { allow caller == clock }
+      screen Page { text "x" }
+    `)).toThrow(/a row needs a message/);
+    expect(() => load(`
+      record Order { id: Id hidden: Text }
+      shared orders = []
+      effect send(id: Id) {
+        allow anyone
+        let hidden = orders[id].hidden
+        after 0.ms take(hidden) key "a" else take(hidden)
+      }
+      effect take(hidden: Text) { allow caller == clock }
+      screen Page { text "x" }
+    `)).toThrow(/a row needs a message/);
+    expect(() => load(`
+      record Order { id: Id hidden: Text }
       view Slip(Order) { allow anyone id hidden }
       shared orders = []
       effect send(id: Id) {
         allow anyone
-        after 0.ms take(Slip(orders[id])) key id else take(Slip(orders[id]))
+        after 0.ms take(Slip(orders[id])) key "a" else take(Slip(orders[id]))
       }
       effect take(id: Id) { allow caller == clock }
       screen Page { text "x" }
     `)).toThrow(/view, not a message/);
+    expect(() => load(`
+      shared n = 0
+      effect send(intent: Text) {
+        allow anyone
+        if true { after 0.ms apply(intent) key intent }
+      }
+      effect apply(intent: Text) { allow caller == clock n <- 1 }
+      screen Page { text "x" }
+    `)).toThrow(/names the effect that runs if the other rejects/);
     const world = new World(load(source));
     expect(world.call("send", "anna").ok).toBe(true);
     const schedule = world.log[0]?.schedule;
@@ -2354,6 +2384,14 @@ describe("forget across copies", () => {
     const notes = world.read("notes");
     const note = notes?.t === "list" ? notes.xs.find((item) => equal(reveal(field(item, "id")) ?? { t: "none" }, anna)) : undefined;
     expect(field(note, "body")).toEqual({ t: "forgotten" });
+    const kept = new World(load(source));
+    kept.autoDeliver = false;
+    expect(kept.call("keep", "anna").ok).toBe(true);
+    kept.compact(kept.seq);
+    expect(kept.call("forget_me", "anna").ok).toBe(true);
+    const reloaded = new World(load(source));
+    reloaded.loadLog(kept.exportLog());
+    expect(shows(reloaded.read("notes"), "marked")).toBe(false);
   });
 });
 
@@ -2455,6 +2493,13 @@ describe("two logs", () => {
     expect(sender.hand(receiver)).toBe("done");
     expect(receiver.read("second")).toEqual(vint(1));
     expect(sender.read("first")).toEqual(vint(0));
+    const restarted = new World(load(program));
+    restarted.autoDeliver = false;
+    sender.call("send", "anna", [vtext("c"), vtext("d")]);
+    expect(sender.hand(restarted)).toBe("done");
+    restarted.loadLog(restarted.exportLog());
+    expect(sender.hand(restarted)).toBe("done");
+    expect(restarted.read("second")).toEqual(vint(1));
   });
 
   test("two senders do not block each other", () => {
