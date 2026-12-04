@@ -1721,6 +1721,39 @@ describe("flow window", () => {
     const scrolled = field(field(world.snapshot("luigi"), "env"), "page");
     expect(equal(top!, scrolled!)).toBe(false);
   });
+
+  test("a where on the row is shared and a where on the caller is not", () => {
+    const source = `
+      record Item { id: Id, owner: Id, n: Int }
+      view Row(Item) { allow anyone, id, n }
+      shared items = []
+      flow big(items) as Row limit 4 where n > 1
+      flow mine(items) as Row limit 4 where owner == caller
+      screen Page sees Row {
+        for item in big key item.id { text "{item.n}" }
+        for item in mine key item.id { text "{item.n}" }
+      }
+      effect add(n: Int) {
+        allow anyone
+        let id = Id.new()
+        items[id] <- Item { id: id, owner: caller, n: n }
+      }
+    `;
+    const world = new World(load(source));
+    world.call("add", "anna", [vint(1)]);
+    world.call("add", "anna", [vint(2)]);
+    world.call("add", "luigi", [vint(9)]);
+    world.fanout(() => {
+      const anna = world.snapshot("anna");
+      const luigi = world.snapshot("luigi");
+      const big = (snap: ReturnType<typeof world.snapshot>) => field(field(snap, "env"), "big");
+      const mine = (snap: ReturnType<typeof world.snapshot>) => field(field(snap, "env"), "mine");
+      expect(equal(big(anna)!, big(luigi)!)).toBe(true);
+      expect(equal(mine(anna)!, mine(luigi)!)).toBe(false);
+      const nums = big(anna)?.t === "list" ? big(anna)!.xs.map((row) => field(row, "n")) : [];
+      expect(nums).toEqual([vint(2), vint(9)]);
+    });
+  });
 });
 
 describe("face", () => {

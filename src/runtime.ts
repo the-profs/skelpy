@@ -155,6 +155,7 @@ export class World {
   private windowCacheOn = false;
   private windowCacheSeq = -1n;
   private windowCache = new Map<string, { value: Value; start: number }>();
+  private whereFree = new Map<string, string[]>();
 
   fanout(body: () => void) {
     const outer = this.windowCacheOn;
@@ -1216,9 +1217,8 @@ export class World {
   }
 
   private window(flow: Item & { k: "flow" }, env: Env, offset = 0): Value {
-    const cacheable = this.windowCacheOn && flow.where === null;
-    const cacheKey = `${flow.name}\0${offset}`;
-    if (cacheable) {
+    const cacheKey = this.windowCacheOn ? this.windowKey(flow, env, offset) : null;
+    if (cacheKey) {
       if (this.windowCacheSeq !== this.seq) {
         this.windowCache.clear();
         this.windowCacheSeq = this.seq;
@@ -1230,8 +1230,43 @@ export class World {
       }
     }
     const value = this.computeWindow(flow, env, offset);
-    if (cacheable) this.windowCache.set(cacheKey, { value, start: this.appliedScroll.get(flow.name) ?? offset });
+    if (cacheKey) this.windowCache.set(cacheKey, { value, start: this.appliedScroll.get(flow.name) ?? offset });
     return value;
+  }
+
+  private windowKey(flow: Item & { k: "flow" }, env: Env, offset: number): string | null {
+    const fields = this.rowFields(flow);
+    const parts = [flow.name, String(offset)];
+    for (const param of flow.params) {
+      const printed = finger(env.get(param.name));
+      if (printed === null) return null;
+      parts.push(param.name, printed);
+    }
+    for (const name of this.whereNames(flow)) {
+      if (flow.params.some((param) => param.name === name)) continue;
+      if (name !== "caller" && fields?.has(name)) continue;
+      if (!fields && name !== "caller") return null;
+      const printed = finger(env.get(name));
+      if (printed === null) return null;
+      parts.push(name, printed);
+    }
+    return parts.join("\0");
+  }
+
+  private whereNames(flow: Item & { k: "flow" }): string[] {
+    const found = this.whereFree.get(flow.name);
+    if (found) return found;
+    const names = flow.where ? [...new Set(freeNames(flow.where))] : [];
+    this.whereFree.set(flow.name, names);
+    return names;
+  }
+
+  private rowFields(flow: Item & { k: "flow" }): Set<string> | null {
+    if (!flow.view) return null;
+    const view = this.prog.views.get(flow.view);
+    const record = view ? this.prog.records.get(view.of) : undefined;
+    if (!record) return null;
+    return new Set(record.fields.map((item) => item.name));
   }
 
   private computeWindow(flow: Item & { k: "flow" }, env: Env, offset: number): Value {
@@ -2117,6 +2152,73 @@ function decodeGate(params: { type: { name: string } }[], body: string): Value[]
     return [{ t: "id", b: bytes }];
   }
   return null;
+}
+
+function finger(value: Value | undefined): string | null {
+  if (!value) return "missing";
+  switch (value.t) {
+    case "int":
+      return `i:${value.n}`;
+    case "text":
+      return `t:${value.s}`;
+    case "bool":
+      return value.v ? "b:1" : "b:0";
+    case "none":
+      return "none";
+    case "tag":
+      return `tag:${value.name}`;
+    case "money":
+      return `m:${value.cents}:${value.cur}`;
+    case "id":
+      return `id:${[...value.b].join(".")}`;
+    default:
+      return null;
+  }
+}
+
+function freeNames(expr: SExpr, bound = new Set<string>()): string[] {
+  switch (expr.k) {
+    case "name":
+      return bound.has(expr.n) ? [] : [expr.n];
+    case "unop":
+      return freeNames(expr.a, bound);
+    case "binop":
+      return [...freeNames(expr.a, bound), ...freeNames(expr.b, bound)];
+    case "call":
+    case "preview":
+      return expr.args.flatMap((arg) => freeNames(arg, bound));
+    case "field":
+    case "currency":
+    case "declassify":
+      return freeNames("expr" in expr ? expr.expr : expr.a, bound);
+    case "index":
+      return [...freeNames(expr.a, bound), ...freeNames(expr.i, bound)];
+    case "method":
+      return [expr.recv, ...expr.args].flatMap((arg) => freeNames(arg, bound));
+    case "list":
+      return expr.xs.flatMap((arg) => freeNames(arg, bound));
+    case "some":
+      return freeNames(expr.value, bound);
+    case "is":
+      return freeNames(expr.a, bound);
+    case "fold": {
+      const inner = new Set(bound);
+      inner.add(expr.acc);
+      inner.add(expr.item);
+      return [...freeNames(expr.list, bound), ...freeNames(expr.init, bound), ...freeNames(expr.body, inner)];
+    }
+    case "map": {
+      const inner = new Set(bound);
+      inner.add(expr.item);
+      return [...freeNames(expr.list, bound), ...freeNames(expr.body, inner)];
+    }
+    case "if":
+      return [expr.cond, expr.then, expr.else].flatMap((arg) => freeNames(arg, bound));
+    case "record":
+      return expr.fields.flatMap((item) => freeNames(item.value, bound));
+    default:
+      return [];
+  }
 }
 
 export function runSource(source: string): string[] {
