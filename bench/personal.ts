@@ -1,6 +1,6 @@
-// Commit cost with `personal` fields, at a small and at a large state. A program that declares a
-// personal field still walks the whole state on each commit, so the cost grows with the state.
-// This script puts a number on it and fails when it grows much faster than the state does.
+// Commit cost with `personal` fields, at a small and at a large state. A commit swaps the marks of
+// the rows it wrote and reads no other row, so the cost stays nearly flat as the state grows. A
+// commit that walks the state is linear in it and scores about 20 here. This fails above `limit`.
 import { load, World } from "../src/runtime/world.ts";
 import { vtext } from "../src/value/value.ts";
 
@@ -18,9 +18,9 @@ const source = `
   screen Page { text "x" }
 `;
 const small = 400;
-const large = 4000;
+const large = 8000;
 const sample = 21;
-const limit = 3 * (large / small);
+const limit = 8;
 
 const world = new World(load(source));
 let joined = 0;
@@ -52,6 +52,6 @@ console.log(`commit with ${small} personal rows: ${early.toFixed(3)} ms`);
 console.log(`commit with ${large} personal rows: ${late.toFixed(3)} ms`);
 console.log(`ratio: ${ratio.toFixed(2)} for ${large / small} times the rows (limit ${limit})`);
 if (ratio > limit) {
-  console.error("a commit got slower than the state grew");
+  console.error("a commit got slower as the state grew");
   process.exit(1);
 }

@@ -3268,3 +3268,54 @@ describe("patch size", () => {
     expect(world.read("notes")).toEqual({ t: "list", xs: [] });
   });
 });
+
+describe("personal marks", () => {
+  const source = `
+    record Customer {
+      id: Id
+      personal name of id: Text
+      city: Text
+    }
+    shared customers = []
+    effect join(personal name of caller: Text) {
+      allow anyone
+      customers[caller] <- Customer { id: caller, name: name, city: "Rome" }
+    }
+    effect move(city: Text) {
+      allow anyone
+      customers[caller].city <- city
+    }
+    effect leave() {
+      allow anyone
+      drop customers[caller]
+    }
+    effect forget_me() {
+      allow anyone
+      forget caller
+    }
+    screen Page { text "x" }
+  `;
+
+  // The marks that a commit swaps in place must be the marks that a rebuild from the state, the
+  // log and the outbox finds.
+  test("a commit leaves the same marks as a full rebuild", () => {
+    const world = new World(load(source));
+    const people = Array.from({ length: 8 }, (_, n) => `user${n}`);
+    const marks = () => new Map(people.map((who) => [who, world.domains(world.session(who)).sort().join(",")]));
+    let seed = 7;
+    const next = (n: number) => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) % n;
+    for (let step = 0; step < 300; step++) {
+      const who = people[next(people.length)]!;
+      const pick = next(10);
+      if (pick < 4) world.call("join", who, [vtext(`name ${step}`)]);
+      else if (pick < 7) world.call("move", who, [vtext(`city ${step}`)]);
+      else if (pick < 9) world.call("leave", who, []);
+      else world.call("forget_me", who, []);
+      const live = marks();
+      const forgotten = people.map((p) => world.forgotten(world.session(p)));
+      (world as unknown as { reindex(): void }).reindex();
+      expect(marks()).toEqual(live);
+      expect(people.map((p) => world.forgotten(world.session(p)))).toEqual(forgotten);
+    }
+  });
+});

@@ -92,9 +92,18 @@ export function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
   return true;
 }
 
+const HEX = Array.from({ length: 256 }, (_, n) => n.toString(16).padStart(2, "0"));
+const idKeys = new WeakMap<Uint8Array, string>();
+
 export function idKey(v: Value): string {
   if (v.t !== "id") return show(v);
-  return [...v.b].map((x) => x.toString(16).padStart(2, "0")).join("");
+  let key = idKeys.get(v.b);
+  if (key === undefined) {
+    key = "";
+    for (let i = 0; i < v.b.length; i++) key += HEX[v.b[i]!];
+    idKeys.set(v.b, key);
+  }
+  return key;
 }
 
 export function show(v: Value): string {

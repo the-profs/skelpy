@@ -350,12 +350,40 @@ export function isRowPatch(value: Value): boolean {
   return kind?.t === "text" && kind.s === "rows";
 }
 
+const withId = new WeakSet<Value>();
+const idLists = new WeakSet<Value[]>();
+
+function carriesId(row: Value): boolean {
+  if (withId.has(row)) return true;
+  if (!writtenId(row)) return false;
+  withId.add(row);
+  return true;
+}
+
+// How many rows two lists share at the start and at the end, as the same objects. A write copies
+// the list and replaces, adds, or drops the rows it touches, so what lies between is the rows
+// written. A row in that stretch that did not change is the same by value and makes no patch.
+export function sharedEnds(prev: readonly Value[], next: readonly Value[]): { head: number; tail: number } {
+  let head = 0;
+  while (head < prev.length && head < next.length && prev[head] === next[head]) head++;
+  let tail = 0;
+  while (tail < prev.length - head && tail < next.length - head && prev[prev.length - 1 - tail] === next[next.length - 1 - tail]) tail++;
+  return { head, tail };
+}
+
 export function rowPatch(before: Value, after: Value): Value | null {
   if (after.t !== "list" || (before.t !== "list" && before.t !== "none")) return null;
   const prev = before.t === "list" ? before.xs : [];
-  if (prev.some((item) => !writtenId(item)) || after.xs.some((item) => !writtenId(item))) return null;
-  const prevBy = new Map(prev.map((row) => [idKey(writtenId(row)!), row]));
-  const nextBy = new Map(after.xs.map((row) => [idKey(writtenId(row)!), row]));
+  const { head, tail } = sharedEnds(prev, after.xs);
+  // The rows outside the stretch are the same objects in both lists. A list that came out of a
+  // row patch was checked whole, so only a list met for the first time is checked again.
+  if (!idLists.has(prev) && !prev.every(carriesId)) return null;
+  const gone = prev.slice(head, prev.length - tail);
+  const fresh = after.xs.slice(head, after.xs.length - tail);
+  if (!fresh.every(carriesId)) return null;
+  idLists.add(after.xs);
+  const prevBy = new Map(gone.map((row) => [idKey(writtenId(row)!), row]));
+  const nextBy = new Map(fresh.map((row) => [idKey(writtenId(row)!), row]));
   const patches: Value[] = [];
   for (const [key, row] of prevBy) {
     const updated = nextBy.get(key);

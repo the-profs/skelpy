@@ -9,7 +9,7 @@ import { fail } from "../errors/errors.ts";
 import type { SExpr } from "../syntax/expr.ts";
 import { parse, type Item, type Stmt } from "../syntax/parser.ts";
 import { CROSS, applySchedule, argsHash, conflictMark, foldCrossings, foreignDeliveries, rowPatch, textOf, touches, type Crossing, type Event, type LogSnapshot, type PendingJob } from "../log/log.ts";
-import { indexMarks, personalSubjects, sealValue } from "../value/personal.ts";
+import { indexMarks, personalSubjects, sealAgainst, sealValue, unindexMarks } from "../value/personal.ts";
 import { field, idKey, isTruthy, rec, reveal, vid, vint, vtext, NONE, type Value } from "../value/value.ts";
 import { accountId, admitAddress, openGate, verifyOperator } from "./call/admit.ts";
 import { deliverReady, headCrossing } from "./journal/crossing.ts";
@@ -73,6 +73,7 @@ export class World {
   outbox: Crossing[] = [];
   private personalIndex = new Map<string, Set<string>>();
   private personalDeclared: boolean | null = null;
+  private indexedOutbox: PendingJob[] = [];
   private forgetDone = new Set<string>();
   private nextOrd = new Map<string, number>();
   private readonly worldId = Math.random().toString(36).slice(2);
@@ -435,11 +436,12 @@ export class World {
         for (const [name, value] of writes) final.set(name, value);
         const planned: { name: string; before: Value; existed: boolean; sealed: Value }[] = [];
         for (const [name, value] of final) {
-          planned.push({ name, before: this.shared.get(name) ?? NONE, existed: this.shared.has(name), sealed: sealValue(value, this.prog) });
+          planned.push({ name, before: this.shared.get(name) ?? NONE, existed: this.shared.has(name), sealed: sealAgainst(this.shared.get(name), value, this.prog) });
         }
         const changed: Record<string, Value> = {};
         const logged: Record<string, Value> = {};
         const written: Record<string, Value> = {};
+        const rewritten: { name: string; before: Value; after: Value; rows: Value | null }[] = [];
         for (const item of planned) {
           changed[item.name] = item.sealed;
           const collection = this.prog.shared.get(item.name)?.init.k === "list";
@@ -448,6 +450,7 @@ export class World {
           if (patch && rows?.t === "list" && rows.xs.length === 0) continue;
           logged[item.name] = patch ?? rec({ before: item.before, after: item.sealed });
           written[item.name] = patch ?? item.sealed;
+          rewritten.push({ name: item.name, before: item.before, after: item.sealed, rows: patch });
         }
         // The cap is on what one commit writes: the changed rows of a collection, not the collection.
         const bytes = encode(rec(written)).length;
@@ -496,7 +499,7 @@ export class World {
           return { ok: false, reject: "unavailable" };
         }
         if (!forgets.length) this.pending = applySchedule(schedule, this.pending);
-        this.noteEvent(this.log.at(-1)!);
+        this.noteEvent(this.log.at(-1)!, forgets.length ? undefined : rewritten);
         this.afters.set(owner, (this.afters.get(owner) ?? 0) + added);
         this.lastChanged = changed;
         this.lastPatchBytes = bytes;
@@ -1133,23 +1136,42 @@ export class World {
     return outcome.ok && this.seq > before;
   }
 
-  private noteEvent(event: Event) {
+  private noteEvent(event: Event, rewritten?: { name: string; before: Value; after: Value; rows: Value | null }[]) {
     this.outbox = foldCrossings([event], this.outbox, this.doneCross, this.crossHash);
     if (event.gateKey.startsWith(CROSS)) this.gateKeys.add(event.gateKey);
-    this.reindexLive(event);
+    this.reindexLive(event, rewritten);
   }
 
-  // A commit only adds one event, so it does not walk the log again. The state and the outbox
-  // change in place, so their marks are rebuilt. Nothing is walked when no value can be personal.
-  private reindexLive(event: Event) {
+  // A commit adds one event, so it does not walk the log again. When it says what it wrote, the
+  // marks of the written rows are swapped and nothing else is read. Without that, the marks of the
+  // whole state are rebuilt. Nothing is walked when no value can be personal.
+  private reindexLive(event: Event, rewritten?: { name: string; before: Value; after: Value; rows: Value | null }[]) {
     if (!this.declaresPersonal()) return;
-    for (const [key, domains] of this.personalIndex) {
-      for (const domain of domains) if (domain.startsWith("name:") || domain.startsWith("msg:")) domains.delete(domain);
-      if (!domains.size) this.personalIndex.delete(key);
+    if (rewritten) {
+      for (const write of rewritten) this.remarkShared(write);
+    } else {
+      for (const [key, domains] of this.personalIndex) {
+        for (const domain of domains) if (domain.startsWith("name:")) domains.delete(domain);
+        if (!domains.size) this.personalIndex.delete(key);
+      }
+      for (const [name, value] of this.shared) indexMarks(this.personalIndex, this.forgetDone, value, `name:${name}`);
     }
-    for (const [name, value] of this.shared) indexMarks(this.personalIndex, this.forgetDone, value, `name:${name}`);
     this.indexEvent(event);
-    this.indexOutbox();
+    this.remarkOutbox();
+  }
+
+  private remarkShared(write: { name: string; before: Value; after: Value; rows: Value | null }) {
+    const rows = write.rows ? field(write.rows, "rows") : undefined;
+    if (rows?.t !== "list") {
+      unindexMarks(this.personalIndex, write.before, `name:${write.name}`);
+      indexMarks(this.personalIndex, this.forgetDone, write.after, `name:${write.name}`);
+      return;
+    }
+    for (const item of rows.xs) {
+      const domain = `name:${write.name}:${idKey(field(item, "id") ?? NONE)}`;
+      unindexMarks(this.personalIndex, field(item, "before") ?? NONE, domain);
+      indexMarks(this.personalIndex, this.forgetDone, field(item, "after") ?? NONE, domain);
+    }
   }
 
   private declaresPersonal(): boolean {
@@ -1165,11 +1187,18 @@ export class World {
     indexMarks(this.personalIndex, this.forgetDone, event.schedule, `log:${event.seq}`);
   }
 
-  private indexOutbox() {
-    for (const job of this.outbox) {
-      for (const arg of job.args) indexMarks(this.personalIndex, this.forgetDone, arg, `msg:${job.key}`);
-      for (const arg of job.elseArgs) indexMarks(this.personalIndex, this.forgetDone, arg, `msg:${job.key}`);
-    }
+  private markJob(job: PendingJob, mark: (value: Value, domain: string) => void) {
+    for (const arg of job.args) mark(arg, `msg:${job.key}`);
+    for (const arg of job.elseArgs) mark(arg, `msg:${job.key}`);
+  }
+
+  // Only the jobs that entered or left the outbox since the last commit are marked or unmarked.
+  private remarkOutbox() {
+    const now = new Set(this.outbox);
+    const was = new Set(this.indexedOutbox);
+    for (const job of this.indexedOutbox) if (!now.has(job)) this.markJob(job, (value, domain) => unindexMarks(this.personalIndex, value, domain));
+    for (const job of this.outbox) if (!was.has(job)) this.markJob(job, (value, domain) => indexMarks(this.personalIndex, this.forgetDone, value, domain));
+    this.indexedOutbox = this.outbox;
   }
 
   forgotten(id: Value): boolean {
@@ -1191,7 +1220,8 @@ export class World {
     this.personalIndex.clear();
     for (const [name, value] of this.shared) indexMarks(this.personalIndex, this.forgetDone, value, `name:${name}`);
     for (const event of this.log) this.indexEvent(event);
-    this.indexOutbox();
+    this.indexedOutbox = [];
+    this.remarkOutbox();
   }
 
   compact(untilSeq: bigint) {
