@@ -89,7 +89,12 @@ export function compile(source: string, items: Item[]): Program {
   for (const effect of prog.effects.values()) {
     const first = effect.body[0];
     if (!first || first.k !== "allow") fail(effect.span, `effect ${effect.name} must start with allow`);
-    for (const miss of analyzeEffect(prog, effect).missing) {
+    const found = analyzeEffect(prog, effect);
+    if (found.identities.size > 1) {
+      const shown = [...found.identities].sort().map(showIdentity).join(" and ");
+      fail(effect.span, `effect ${effect.name} touches ${shown}`);
+    }
+    for (const miss of found.missing) {
       fail(miss.span, `effect ${effect.name} must locks ${miss.name}`);
     }
     checkCrossings(effect, prog);
@@ -710,13 +715,35 @@ function crossingMark(expr: SExpr): string | null {
   return null;
 }
 
-function analyzeEffect(prog: Program, effect: Item & { k: "effect" }): { needs: QueueNeed[]; missing: { name: string; span: Span }[] } {
+function showIdentity(key: string): string {
+  const cut = key.indexOf("\0");
+  const collection = key.slice(0, cut);
+  const who = key.slice(cut + 1);
+  const name = who.startsWith("param:") || who.startsWith("fresh:") ? who.slice(who.indexOf(":") + 1) : who;
+  return `${collection}[${name}]`;
+}
+
+function rowIdentity(expr: SExpr, origin: Map<string, Origin>): string | null {
+  if (expr.k !== "name") return null;
+  if (expr.n === "caller") return "caller";
+  const kind = origin.get(expr.n);
+  if (kind === "param" || kind === "fresh") return `${kind}:${expr.n}`;
+  return null;
+}
+
+function analyzeEffect(prog: Program, effect: Item & { k: "effect" }): { needs: QueueNeed[]; missing: { name: string; span: Span }[]; identities: Set<string> } {
   const params = new Set(effect.params.map((p) => p.name));
   const locked = new Set(effect.locks);
   const scalars = new Set<string>();
   const rows = new Map<string, string>();
+  const identities = new Set<string>();
   const missing: { name: string; span: Span }[] = [];
   const seenMissing = new Set<string>();
+
+  const noteRow = (collection: string, index: SExpr, origin: Map<string, Origin>) => {
+    const who = rowIdentity(index, origin);
+    if (who) identities.add(`${collection}\0${who}`);
+  };
 
   const demand = (name: string, span: Span) => {
     if (locked.has(name) || seenMissing.has(name)) return;
@@ -730,6 +757,7 @@ function analyzeEffect(prog: Program, effect: Item & { k: "effect" }): { needs: 
     if (e.k === "index" && e.a.k === "name" && prog.shared.has(e.a.n)) {
       const kind = originOf(e.i, origin);
       const indexed = indexParam(e.i, origin);
+      noteRow(e.a.n, e.i, origin);
       if (indexed && !locked.has(e.a.n)) rows.set(`${e.a.n}:${indexed}`, indexed);
       else if (kind !== "fresh") demand(e.a.n, e.span);
       walkExpr(e.a, origin, true);
@@ -770,6 +798,7 @@ function analyzeEffect(prog: Program, effect: Item & { k: "effect" }): { needs: 
       if (index && index.k === "index" && prog.shared.has(stmt.path.root)) {
         const kind = originOf(index.i, origin);
         const indexed = indexParam(index.i, origin);
+        noteRow(stmt.path.root, index.i, origin);
         if (indexed && !locked.has(stmt.path.root)) rows.set(`${stmt.path.root}:${indexed}`, indexed);
         else if (kind !== "fresh") demand(stmt.path.root, stmt.span);
         walkExpr(index.i, origin, false);
@@ -790,9 +819,15 @@ function analyzeEffect(prog: Program, effect: Item & { k: "effect" }): { needs: 
       const index = stmt.path.steps.find((step) => step.k === "index");
       if (index?.k === "index" && prog.shared.has(stmt.path.root)) {
         const indexed = indexParam(index.i, origin);
+        noteRow(stmt.path.root, index.i, origin);
         if (indexed && !locked.has(stmt.path.root)) rows.set(`${stmt.path.root}:${indexed}`, indexed);
         else if (originOf(index.i, origin) !== "fresh") demand(stmt.path.root, stmt.span);
       }
+    }
+    if (stmt.k === "after") {
+      for (const arg of stmt.args) walkExpr(arg, origin, false);
+      if (stmt.key) walkExpr(stmt.key, origin, false);
+      if (stmt.compensate) for (const arg of stmt.compensate.args) walkExpr(arg, origin, false);
     }
     if (stmt.k === "at" || stmt.k === "gateCall") for (const s of stmt.body) walkStmt(s, origin);
     if (stmt.k === "queueFull") for (const s of stmt.body) walkStmt(s, origin);
@@ -809,7 +844,7 @@ function analyzeEffect(prog: Program, effect: Item & { k: "effect" }): { needs: 
     const collection = key.slice(0, key.lastIndexOf(":"));
     needs.push({ level: 3, key: `3:${collection}:${param}`, name: collection, mode: "intent", param });
   }
-  return { needs, missing };
+  return { needs, missing, identities };
 }
 
 function originOf(e: SExpr, origin: Map<string, Origin>): Origin {

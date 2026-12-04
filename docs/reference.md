@@ -110,6 +110,8 @@ A package is source for both sides. `skelpy add` copies it and records the hash.
 
 ## Crossing
 
+An effect that reads or writes two rows does not compile. One row is one transaction. Two rows are a crossing.
+
 `after` with a `key` is a message to a later effect. The key is `Text`, `Int`, or `Id`. The same key does not append a second event. `else` names the effect that runs if the later effect rejects. Messages from one effect run in source order. `pending` on the first effect stays until the later effect commits, or the `else` effect commits. `stop` removes a message that has not run.
 
 ```sky

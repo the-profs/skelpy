@@ -1880,6 +1880,49 @@ describe("client runtime", () => {
 });
 
 describe("crossings", () => {
+  test("an effect that touches two rows does not compile", () => {
+    expect(() => load(`
+      shared accounts = []
+      effect transfer(from: Id, to: Id) {
+        allow anyone
+        accounts[from] <- from
+        accounts[to] <- to
+      }
+      screen Page { text "x" }
+    `)).toThrow(/touches accounts\[from\] and accounts\[to\]/);
+    expect(() => load(`
+      shared orders = []
+      shared payments = []
+      effect bill(id: Id) {
+        allow anyone
+        orders[id] <- id
+        payments[id] <- id
+      }
+      screen Page { text "x" }
+    `)).toThrow(/touches orders\[id\] and payments\[id\]/);
+    expect(() => load(`
+      shared orders = []
+      effect place() {
+        allow anyone
+        let a = Id.new()
+        let b = Id.new()
+        orders[a] <- a
+        orders[b] <- b
+      }
+      screen Page { text "x" }
+    `)).toThrow(/touches orders\[a\] and orders\[b\]/);
+    expect(() => load(`
+      shared orders = []
+      shared stock = 5
+      effect fill(id: Id) {
+        allow anyone
+        orders[id] <- id
+        stock <- stock - 1
+      }
+      screen Page { text "x" }
+    `)).not.toThrow();
+  });
+
   const source = `
     shared debit = 0
     shared credit = 0

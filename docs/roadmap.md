@@ -28,7 +28,7 @@ A scalar name is one domain. `stock` does not split.
 
 A collection is partitioned by the row `Id`. Each row is its own domain. A hot collection does not stay on one machine just because it has one name.
 
-An effect that touches two row identities is a crossing, including a transfer from one row to another. It does not compile as one transaction. The same rule as today: an effect is either a transaction on shared state, or a call that waits on the outside, never both. A call that waited across domains would hold the transaction open for the whole trip, and a crash between the reply and the append could run it twice.
+An effect that touches two row identities is a crossing, including a transfer from one row to another. It does not compile. One row is one transaction, and so is one row together with a scalar. The same rule as today: an effect is either a transaction on shared state, or a call that waits on the outside, never both. A call that waited across domains would hold the transaction open for the whole trip, and a crash between the reply and the append could run it twice.
 
 Queues and locks on a single identity are a second concurrency level inside a domain. They stay specified. On one thread they are not something a program can watch. They are not how domains scale. The unit that serializes a transaction is the domain.
 
@@ -42,7 +42,7 @@ after 0.ms apply(intent) key intent else undo(intent)
 
 The key is `Text`, `Int`, or `Id`. Delivery is at least once. The same key does not append a second event. Messages from one effect run in source order, and a later one waits until the earlier one has an outcome. `else` runs when the later effect rejects, and that event carries the same key, so a duplicate does not compensate twice. `pending` on the first effect stays until the later effect commits, or the `else` effect commits. `stop` removes a message that has not run. A crash after the first commit reloads the message and delivers it again.
 
-This is the delivery. One process can still run both commits in one turn when nothing holds them apart. The tests hold delivery, then delay it, duplicate it, drop it, reorder it, and reload the log between the two commits. A collection partitioned by row `Id`, a message type that is not a view, a replica that may lag, and `forget` across domains are still this milestone.
+This is the delivery. One process can still run both commits in one turn when nothing holds them apart. The tests hold delivery, then delay it, duplicate it, drop it, reorder it, and reload the log between the two commits. A message type that is not a view, a replica that may lag, and `forget` across domains are still this milestone.
 
 ### Reference data
 
