@@ -156,6 +156,9 @@ export class World {
   private windowCacheSeq = -1n;
   private windowCache = new Map<string, { value: Value; start: number }>();
   private whereFree = new Map<string, string[]>();
+  private screenCalls = new Map<string, Map<string, SExpr[]>>();
+  private frameSeq = -1n;
+  private frameShell: { fields: Value; flows: Value; effects: Value; slow: Value; bytes: Value; presence: Value; seq: Value } | null = null;
 
   fanout(body: () => void) {
     const outer = this.windowCacheOn;
@@ -630,6 +633,8 @@ export class World {
 
   reload(prog: Program) {
     Object.assign(this, { prog });
+    this.screenCalls.clear();
+    this.whereFree.clear();
   }
 
   private ev(e: SExpr, env: Env): Value {
@@ -763,20 +768,21 @@ export class World {
   snapshot(session: string, full = true): Value {
     this.session(session);
     const screen = this.screenFor(session);
-    const env = this.visibleEnv(session, screen);
+    const env = this.visibleEnv(session, screen, full || this.patchNeedsPresence(screen));
     this.applyFlows(env, screen, session);
     const state = this.sessions.get(session)!;
+    const shell = this.patchShell();
     const body: Record<string, Value> = {
       k: vtext(full ? "snap" : "patch"),
       screen: vtext(screen.name),
-      seq: vint(this.seq),
-      bytes: vint(this.lastPatchBytes),
-      slow: { t: "bool", v: this.slow },
-      presence: vint(this.present.size),
+      seq: shell.seq,
+      bytes: shell.bytes,
+      slow: shell.slow,
+      presence: shell.presence,
       mode: vtext(state.mode),
-      fields: { t: "list", xs: this.lastFields.map((name) => vtext(name)) },
-      flows: { t: "list", xs: this.lastFlows.map((name) => vtext(name)) },
-      effects: { t: "list", xs: this.lastEffect ? [vtext(this.lastEffect)] : [] },
+      fields: shell.fields,
+      flows: shell.flows,
+      effects: shell.effects,
       scrolls: rec(Object.fromEntries([...state.scroll].map(([name, at]) => [name, vint(BigInt(at))]))),
     };
     const token = this.tokens.get(session);
@@ -1106,7 +1112,45 @@ export class World {
     return env;
   }
 
-  private visibleEnv(session: string, screen: Item & { k: "screen" }): Env {
+  private patchShell() {
+    if (this.windowCacheOn && this.frameShell && this.frameSeq === this.seq) return this.frameShell;
+    this.frameSeq = this.seq;
+    this.frameShell = {
+      fields: { t: "list", xs: this.lastFields.map((name) => vtext(name)) },
+      flows: { t: "list", xs: this.lastFlows.map((name) => vtext(name)) },
+      effects: { t: "list", xs: this.lastEffect ? [vtext(this.lastEffect)] : [] },
+      slow: { t: "bool", v: this.slow },
+      bytes: vint(this.lastPatchBytes),
+      presence: vint(this.present.size),
+      seq: vint(this.seq),
+    };
+    return this.frameShell;
+  }
+
+  private patchNeedsPresence(screen: Item & { k: "screen" }): boolean {
+    const presence = new Set(
+      screen.presence.flatMap((item) => (item.k === "presence" ? [item.name] : [])),
+    );
+    for (const name of Object.keys(this.lastChanged)) {
+      if (name === "presence" || presence.has(name)) return true;
+    }
+    const calls = this.callsFor(screen);
+    for (const flow of this.prog.flows.values()) {
+      if (!calls.has(flow.name) || !this.lastChanged[flow.collection]) continue;
+      for (const name of this.whereNames(flow)) if (presence.has(name)) return true;
+    }
+    return false;
+  }
+
+  private callsFor(screen: Item & { k: "screen" }): Map<string, SExpr[]> {
+    const found = this.screenCalls.get(screen.name);
+    if (found) return found;
+    const calls = flowCalls(screen.ui);
+    this.screenCalls.set(screen.name, calls);
+    return calls;
+  }
+
+  private visibleEnv(session: string, screen: Item & { k: "screen" }, withPresence = true): Env {
     const env = this.visibleShared();
     const state = this.sessions.get(session);
     if (state) {
@@ -1119,15 +1163,19 @@ export class World {
     }
     for (const p of screen.presence) {
       if (p.k !== "presence") continue;
-      const fallback = evalExpr(p.expr, env);
       const own = state?.presence.get(p.name);
+      if (!withPresence) {
+        if (!env.has(p.name)) env.set(p.name, own ?? evalExpr(p.expr, env));
+        continue;
+      }
+      const fallback = evalExpr(p.expr, env);
       env.set(p.name, this.shownPresence(session, screen, p.name, own, fallback));
     }
     const args = state?.args ?? this.screenArgs;
     screen.params.forEach((param, index) => {
       if (!env.has(param.name)) env.set(param.name, args[index] ?? NONE);
     });
-    env.set("presence", this.presenceRecord(session, screen));
+    if (withPresence) env.set("presence", this.presenceRecord(session, screen));
     return env;
   }
 
@@ -1203,7 +1251,7 @@ export class World {
   }
 
   private applyFlows(env: Env, screen: Item & { k: "screen" }, session: string) {
-    const calls = flowCalls(screen.ui);
+    const calls = this.callsFor(screen);
     for (const flow of this.prog.flows.values()) {
       const args = calls.get(flow.name);
       if (flow.params.length > 0 && !args) continue;
