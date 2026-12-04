@@ -2,7 +2,7 @@ import { assertSchema, compile, effectNeeds, FLOW_CAP, reachablePures, schemaHea
 import { rowDelta } from "./delta.ts";
 import { runQuery, type Database } from "./query.ts";
 import { createHmac } from "crypto";
-import { decode, decodeFrames, encode } from "./codec.ts";
+import { decode, decodeFrames, encode, sharingEncode } from "./codec.ts";
 import { evalExpr, type Env } from "./eval.ts";
 import { fail } from "./errors.ts";
 import type { SExpr } from "./expr.ts";
@@ -160,6 +160,7 @@ export class World {
   private frameSeq = -1n;
   private frameShell: { fields: Value; flows: Value; effects: Value; slow: Value; bytes: Value; presence: Value; seq: Value } | null = null;
   private sharedPatches = new Map<string, { changed: Value; windows: [string, Value][] }>();
+  private sharedEnvelopes = new Map<string, Value>();
 
   fanout(body: () => void) {
     const outer = this.windowCacheOn;
@@ -167,12 +168,15 @@ export class World {
     if (!outer) {
       this.windowCache.clear();
       this.sharedPatches.clear();
+      this.sharedEnvelopes.clear();
     }
-    try {
-      body();
-    } finally {
-      this.windowCacheOn = outer;
-    }
+    sharingEncode(() => {
+      try {
+        body();
+      } finally {
+        this.windowCacheOn = outer;
+      }
+    });
   }
   private nextId = 1;
 
@@ -776,7 +780,7 @@ export class World {
     if (!full && this.windowCacheOn && this.canSharePatch(screen)) {
       const shared = this.sharedPatch(session, screen, state);
       state.cursor = this.seq;
-      return this.patchEnvelope(session, screen, state, shared.changed);
+      return this.patchEnvelope(screen, state, shared.changed);
     }
     const env = this.visibleEnv(session, screen, full || this.patchNeedsPresence(screen));
     this.applyFlows(env, screen, session);
@@ -794,8 +798,6 @@ export class World {
       effects: shell.effects,
       scrolls: rec(Object.fromEntries([...state.scroll].map(([name, at]) => [name, vint(BigInt(at))]))),
     };
-    const token = this.tokens.get(session);
-    if (token) body.token = vtext(token);
     if (full) {
       const visible = Object.fromEntries([...env].filter(([key]) => !this.collectionName(key)));
       body.env = rec(visible);
@@ -832,11 +834,7 @@ export class World {
     screen: Item & { k: "screen" },
     state: { scroll: Map<string, number> },
   ): { changed: Value; windows: [string, Value][] } {
-    const scroll = [...state.scroll.entries()]
-      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-      .map(([name, at]) => `${name}=${at}`)
-      .join(",");
-    const key = `${screen.name}\0${scroll}`;
+    const key = `${screen.name}\0${this.scrollKey(state.scroll)}`;
     const hit = this.sharedPatches.get(key);
     if (hit) {
       for (const [name, value] of hit.windows) this.windows.set(`${session}\0${name}`, value);
@@ -855,12 +853,23 @@ export class World {
     return built;
   }
 
+  private scrollKey(scroll: Map<string, number>): string {
+    return [...scroll.entries()]
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .map(([name, at]) => `${name}=${at}`)
+      .join(",");
+  }
+
   private patchEnvelope(
-    session: string,
     screen: Item & { k: "screen" },
     state: { mode: string; scroll: Map<string, number> },
     changed: Value,
   ): Value {
+    const key = `${screen.name}\0${state.mode}\0${this.scrollKey(state.scroll)}`;
+    if (this.windowCacheOn) {
+      const hit = this.sharedEnvelopes.get(key);
+      if (hit) return hit;
+    }
     const shell = this.patchShell();
     const body: Record<string, Value> = {
       k: vtext("patch"),
@@ -876,9 +885,9 @@ export class World {
       scrolls: rec(Object.fromEntries([...state.scroll].map(([name, at]) => [name, vint(BigInt(at))]))),
       changed,
     };
-    const token = this.tokens.get(session);
-    if (token) body.token = vtext(token);
-    return rec(body);
+    const value = rec(body);
+    if (this.windowCacheOn) this.sharedEnvelopes.set(key, value);
+    return value;
   }
 
   screenPayload(name: string): Value {

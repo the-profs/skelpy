@@ -3,7 +3,7 @@ import { describe, expect, test } from "bun:test";
 import { closeSync, existsSync, fsyncSync, ftruncateSync, mkdirSync, mkdtempSync, openSync, readFileSync, statSync, writeFileSync, writeSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
-import { encode, decode } from "../src/codec.ts";
+import { encode, decode, sharingEncode } from "../src/codec.ts";
 import { isDelta, applyDelta } from "../src/delta.ts";
 import { CompileError } from "../src/errors.ts";
 import { evalHole, valueToExpr } from "../src/eval.ts";
@@ -30,6 +30,21 @@ describe("codec", () => {
     const twice = encode(value);
     expect(Buffer.from(once).equals(Buffer.from(twice))).toBe(true);
     expect(equal(decode(once), value)).toBe(true);
+  });
+
+  test("a shared record is encoded once and decodes the same", () => {
+    const shared = rec({ n: vint(1n) });
+    const left = rec({ k: vtext("a"), changed: shared });
+    const right = rec({ k: vtext("b"), changed: shared });
+    const plainLeft = encode(left);
+    const plainRight = encode(right);
+    sharingEncode(() => {
+      const child = encode(shared);
+      expect(encode(left)).toEqual(plainLeft);
+      expect(encode(right)).toEqual(plainRight);
+      expect(encode(shared)).toBe(child);
+      expect(equal(decode(encode(left)), left)).toBe(true);
+    });
   });
 
   test("a declared length longer than the message is rejected", () => {
@@ -1792,12 +1807,18 @@ describe("flow window", () => {
     const world = new World(load(source));
     world.snapshot("anna");
     world.snapshot("luigi");
+    world.bind("anna", "secret-a");
+    world.bind("luigi", "secret-b");
     world.call("buy", "anna");
     world.fanout(() => {
-      const anna = field(field(world.snapshot("anna", false), "changed"), "stock");
-      const luigi = field(field(world.snapshot("luigi", false), "changed"), "stock");
-      expect(anna).toEqual(vint(4));
-      expect(luigi).toEqual(vint(4));
+      const anna = world.snapshot("anna", false);
+      const luigi = world.snapshot("luigi", false);
+      expect(field(field(anna, "changed"), "stock")).toEqual(vint(4));
+      expect(field(field(luigi, "changed"), "stock")).toEqual(vint(4));
+      expect(field(anna, "token")).toBeUndefined();
+      expect(shows(anna, "secret-a")).toBe(false);
+      expect(anna).toBe(luigi);
+      expect(encode(anna)).toBe(encode(luigi));
     });
   });
 });

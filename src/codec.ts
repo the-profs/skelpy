@@ -14,17 +14,26 @@ const T_PERSONAL = 10;
 const T_FORGOTTEN = 11;
 const T_TYPED = 12;
 
+let reuse: Map<Value, Uint8Array> | null = null;
+
+export function sharingEncode<T>(body: () => T): T {
+  const prev = reuse;
+  reuse = new Map();
+  try {
+    return body();
+  } finally {
+    reuse = prev;
+  }
+}
+
 export function encode(v: Value): Uint8Array {
+  const hit = reuse?.get(v);
+  if (hit) return hit;
   const parts: Uint8Array[] = [];
   write(v, parts);
-  const len = parts.reduce((n, p) => n + p.length, 0);
-  const out = new Uint8Array(len);
-  let o = 0;
-  for (const p of parts) {
-    out.set(p, o);
-    o += p.length;
-  }
-  return out;
+  const cached = reuse?.get(v);
+  if (cached) return cached;
+  return concat(parts);
 }
 
 export function decode(buf: Uint8Array): Value {
@@ -49,7 +58,35 @@ export function decodeFrames(buf: Uint8Array): { values: Value[]; end: number } 
   return { values, end: r.i };
 }
 
+function concat(parts: Uint8Array[]): Uint8Array {
+  const len = parts.reduce((n, p) => n + p.length, 0);
+  const out = new Uint8Array(len);
+  let o = 0;
+  for (const p of parts) {
+    out.set(p, o);
+    o += p.length;
+  }
+  return out;
+}
+
 function write(v: Value, parts: Uint8Array[]) {
+  if (reuse && (v.t === "rec" || v.t === "list")) {
+    const hit = reuse.get(v);
+    if (hit) {
+      parts.push(hit);
+      return;
+    }
+    const nested: Uint8Array[] = [];
+    writeOne(v, nested);
+    const bytes = concat(nested);
+    reuse.set(v, bytes);
+    parts.push(bytes);
+    return;
+  }
+  writeOne(v, parts);
+}
+
+function writeOne(v: Value, parts: Uint8Array[]) {
   switch (v.t) {
     case "none":
       parts.push(new Uint8Array([T_NONE]));
