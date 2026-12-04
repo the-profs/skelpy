@@ -63,7 +63,7 @@ Then open [http://localhost:4173](http://localhost:4173) in two windows.
 
 ## A slightly larger program
 
-`examples/stock.sky` is the program above, with a local panel, a presence flag, a pure preview, and tests. `examples/register.sky` is a list of records, a view that hides a field, and a second screen.
+`examples/stock.sky` is the program above, with a local panel, a presence flag, a pure preview, and tests. `examples/register.sky` is a list of records, a view that hides a field, and a second screen. [`projects/`](projects) holds programs that someone could run, such as a booking system for a restaurant.
 
 ```sky
 record Order {
@@ -100,7 +100,7 @@ screen Page sees Register {
 - Presence (a cursor, "someone is typing") stored next to the real data
 - A live channel that resends a whole list to a phone
 
-Read the [guide](docs/guide.md) for the model, and the [reference](docs/reference.md) for the commands and the forms. The [roadmap](docs/roadmap.md) says what the releases hold, and what many domains still leave open. The [changelog](CHANGELOG.md) is the list of versions.
+Read the [guide](docs/guide.md) for the model, and the [reference](docs/reference.md) for the commands and the forms. The [roadmap](docs/roadmap.md) says what the releases hold, and what many domains still leave open. The [known limits](docs/limits.md) are listed in one place. The [changelog](CHANGELOG.md) is the list of versions.
 
 ## Development
 
