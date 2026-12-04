@@ -1,5 +1,5 @@
 import { createHmac } from "crypto";
-import { vint, vtext, type Value } from "../value.ts";
+import { vint, vtext, type Value } from "../value/value.ts";
 
 export function accountId(accounts: Map<string, Value>, token: string, alloc: () => Value): Value {
   let id = accounts.get(token);

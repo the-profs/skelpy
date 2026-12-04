@@ -1,6 +1,6 @@
 import { fail, type Span } from "../errors.ts";
-import type { SExpr } from "../expr.ts";
-import type { Item, Stmt } from "../parser.ts";
+import type { SExpr } from "../syntax/expr.ts";
+import type { Item, Stmt } from "../syntax/parser.ts";
 import type { Program, QueueNeed } from "./program.ts";
 import { childExprs, mentionsField, walkStmts } from "./walk.ts";
 

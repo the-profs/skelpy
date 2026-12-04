@@ -1,4 +1,4 @@
-import type { Program } from "./check/program.ts";
+import type { Program } from "../check/program.ts";
 import { equal, idKey, mapContainers, reveal, type Value } from "./value.ts";
 
 export function sealValue(value: Value, prog: Program): Value {

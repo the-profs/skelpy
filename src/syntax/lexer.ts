@@ -1,4 +1,4 @@
-import { CompileError, type Span } from "./errors.ts";
+import { CompileError, type Span } from "../errors.ts";
 
 export type Tok =
   | { k: "id"; s: string; span: Span }

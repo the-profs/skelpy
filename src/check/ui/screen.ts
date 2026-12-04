@@ -1,10 +1,10 @@
-import { fail } from "../errors.ts";
-import type { SExpr } from "../expr.ts";
-import type { Item } from "../parser.ts";
-import type { Ui } from "../ui.ts";
-import { FLOW_CAP, type Program } from "./program.ts";
-import { walkExpr, walkUi } from "./walk.ts";
-import { rejectIdNew } from "./expr.ts";
+import { fail } from "../../errors.ts";
+import type { SExpr } from "../../syntax/expr.ts";
+import type { Item } from "../../syntax/parser.ts";
+import type { Ui } from "../../syntax/ui.ts";
+import { FLOW_CAP, type Program } from "../program.ts";
+import { walkExpr, walkUi } from "../walk.ts";
+import { rejectIdNew } from "../expr.ts";
 
 export function checkScreen(prog: Program, screen: Item & { k: "screen" }) {
   const hidden = hiddenFields(screen, prog);

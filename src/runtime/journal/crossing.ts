@@ -1,4 +1,4 @@
-import { CROSS, type Crossing, type Event } from "../log.ts";
+import { CROSS, type Crossing, type Event } from "../../log/log.ts";
 
 export function headCrossing(outbox: Crossing[], time: bigint): Crossing | undefined {
   let best: Crossing | undefined;

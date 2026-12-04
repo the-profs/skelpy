@@ -1,0 +1,1187 @@
+import { assertSchema, compile, FLOW_CAP, personalField, schemaHeader, type Program, type QueueNeed, type SchemaHeader } from "../check.ts";
+import { runQuery, type Database } from "../query.ts";
+import { encode } from "../value/codec.ts";
+import { evalExpr, type Env } from "../eval.ts";
+import { fail } from "../errors.ts";
+import type { SExpr } from "../syntax/expr.ts";
+import { parse, type Item, type Stmt } from "../syntax/parser.ts";
+import { CROSS, applySchedule, foldCrossings, textOf, touches, type Crossing, type Event, type LogSnapshot, type PendingJob } from "../log/log.ts";
+import { indexMarks, sealValue } from "../value/personal.ts";
+import { idKey, isTruthy, rec, reveal, vid, vint, vtext, NONE, type Value } from "../value/value.ts";
+import { accountId, admitAddress, openGate, verifyOperator } from "./admit.ts";
+import { deliverReady, headCrossing } from "./journal/crossing.ts";
+import { createFlowCache } from "./session/flow.ts";
+import { compactJournal, exportJournal, foldShared, ingestLog, patchesAfter, persistJournal, revertForgets, type Journal } from "./journal/journal.ts";
+import { type CallMode, type LiveCall, type Outcome } from "./outcome.ts";
+import { createPatchCache, fanout as runFanout } from "./session/patch.ts";
+import { layerLocal, openSession, resetSurface as fillSurface, screenAllowed as allowScreen, type SessionState } from "./session/presence.ts";
+import { acquireSlots, pinSlot, releaseSlots, resolveQueueNeeds, touchSlots, unpinSlot, waitExpired, type Slot } from "./queue.ts";
+import { Halt, Reject, runStmts, type StmtHost } from "./stmt.ts";
+import { noteSession, projectSnapshot, publishSession, reconnectView, screenDocument, type SurfaceHost } from "./session/surface.ts";
+
+type Waiter = {
+  effect: string;
+  as: string;
+  args: Value[];
+  callerId?: Value;
+  callId?: string;
+  stamp?: { key: string; nonce: string; time: bigint; signature: string };
+  live?: LiveCall;
+  at: bigint;
+  wall: number;
+  resolve?: (outcome: Outcome) => void;
+};
+
+type Flight = { gen: bigint; finish: () => Outcome; abort: () => void };
+
+export type Patch = { seq: bigint; changed: Record<string, Value>; bytes: number };
+
+export class World {
+  shared = new Map<string, Value>();
+  sessions = new Map<string, SessionState>();
+  log: Event[] = [];
+  compacted: LogSnapshot | null = null;
+  seq = 0n;
+  time = 1_700_000_000_000n;
+  present = new Set<string>();
+  screen = "Page";
+  queueCap = 64;
+  accounts = new Map<string, Value>();
+  tokens = new Map<string, string>();
+  private slots = new Map<string, Slot>();
+  private waiters: Waiter[] = [];
+  private depth = 0;
+  private kept: QueueNeed[] | null = null;
+  private flights = new Map<string, Flight>();
+  private databases = new Map<string, Database>();
+  private forcedFull = new Set<string>();
+  lastPatchBytes = 0;
+  lastChanged: Record<string, Value> = {};
+  slow = false;
+  at: bigint | null = null;
+  tells: { op: string; arg: string; args: Value[] }[] = [];
+  lastOutcome: Outcome = { ok: true, result: NONE };
+  readonly clockId = vid(0);
+  readonly operatorId: Value = operatorId();
+  declassifyMin = 5;
+  declassifyEvery = 60_000;
+  gateIds = new Map<string, Value>();
+  pending: PendingJob[] = [];
+  outbox: Crossing[] = [];
+  private personalIndex = new Map<string, Set<string>>();
+  private forgetDone = new Set<string>();
+  private nextOrd = new Map<string, number>();
+  private readonly worldId = Math.random().toString(36).slice(2);
+  doneCross = new Set<string>();
+  autoDeliver = true;
+  dropped = 0;
+  private delivering = false;
+  private forcedGateKey = "";
+  private lastCrossing: Crossing | null = null;
+  everyNext: { name: string; args: SExpr[]; ms: number; at: bigint }[] = [];
+  gateKeys = new Set<string>();
+  gateSeen = new Map<string, bigint>();
+  gateKeyTtl = 0;
+  memo = new Map<string, Outcome>();
+  usage = new Map<string, { calls: number; bytes: number }>();
+  afters = new Map<string, number>();
+  callQuota = 10_000;
+  byteQuota = 1_000_000;
+  afterQuota = 100;
+  addressQuota = 100;
+  addresses = new Map<string, number>();
+  secrets = new Map<string, Value>();
+  operatorKeys: { id: string; secret: string; active: boolean }[] = [];
+  nonces = new Set<string>();
+  operatorWindow = 300_000n;
+  screenArgs: Value[] = [];
+  textMax = 4096;
+  patchMax = 65_536;
+  flowCap = FLOW_CAP;
+  logs: string[] = [];
+  private readonly flow = createFlowCache();
+  private readonly patches = createPatchCache();
+  private liveGen = new Map<string, bigint>();
+  private secretMaterial = new Map<string, string>();
+  private down = new Set<string>();
+  private readsOn = false;
+  private turnReads = new Map<string, bigint>();
+  lastFields: string[] = [];
+  lastFlows: string[] = [];
+  lastEffect = "";
+  private forcedCaller: Value | undefined;
+  private forcedAs: string | undefined;
+  private effectResult: Value = NONE;
+  private turnSchedule: Value[] = [];
+  private turnGateKey = "";
+  private turnDeclassify: Value = NONE;
+  private turnForgets: Value[] = [];
+  private rewrite = false;
+  private pendingFold: { collection: string; rows: number; personal: boolean } | null = null;
+  private foldStats = new Map<string, { collection: string; rows: number; personal: boolean }>();
+  private declassifyAt = new Map<string, bigint>();
+  store: ((bytes: Uint8Array) => void) | null = null;
+  append: ((bytes: Uint8Array) => void) | null = null;
+  count: ((events: number) => void) | null = null;
+  afterCommit: (() => Promise<void>) | null = null;
+  flush: (() => void) | null = null;
+  private durable = 0;
+
+  fanout(body: () => void) {
+    runFanout(this.flow, this.patches, body);
+  }
+  private nextId = 1;
+
+  readonly header: SchemaHeader;
+
+  constructor(readonly prog: Program, prior?: SchemaHeader) {
+    if (prior) assertSchema(prog, prior);
+    this.header = schemaHeader(prog);
+    for (const gate of prog.gates) this.gateIds.set(gate.name, vid(this.nextId++));
+    for (const secret of prog.secrets) {
+      this.secrets.set(secret.name, { t: "tag", name: `secret:${secret.name}` });
+      const material = secret.source === "env" ? (process.env[secret.env] ?? "") : secret.env;
+      this.secretMaterial.set(secret.name, material);
+    }
+    for (const job of prog.everies) this.everyNext.push({ name: job.name, args: job.args, ms: job.ms, at: this.time + BigInt(job.ms) });
+    for (const shared of prog.shared.values()) {
+      this.shared.set(shared.name, evalExpr(shared.init, new Map()));
+    }
+    const screen = [...prog.screens.values()][0];
+    if (screen) this.screen = screen.name;
+  }
+
+  session(name: string, id?: Value): Value {
+    return openSession(this.sessions, this.present, name, id, this.homeScreen(), this.visibleShared(), () => vid(this.nextId++));
+  }
+
+  account(token: string): Value {
+    return accountId(this.accounts, token, () => vid(this.nextId++));
+  }
+
+  bind(name: string, token: string): Value {
+    const id = this.account(token);
+    this.tokens.set(name, token);
+    return this.session(name, id);
+  }
+
+  close(name: string) {
+    this.present.delete(name);
+    const state = this.sessions.get(name);
+    if (state) state.mode = "suspended";
+  }
+
+  suspend(name: string) {
+    const state = this.sessions.get(name);
+    if (!state) return;
+    state.mode = "suspended";
+    this.present.delete(name);
+    const screen = this.prog.screens.get(state.screen);
+    const changed: Record<string, Value> = {};
+    if (screen) {
+      for (const item of screen.presence) if (item.k === "presence") changed[item.name] = { t: "bool", v: false };
+      changed.presence = rec({ count: vint(this.present.size) });
+    }
+    this.lastChanged = changed;
+    noteSession(this.surface(), name, "");
+  }
+
+  resume(name: string): Value {
+    const state = this.sessions.get(name) ?? (this.session(name), this.sessions.get(name)!);
+    const behind = state.cursor > 0n && state.cursor < this.seq;
+    state.mode = behind ? "late" : "caught_up";
+    this.present.add(name);
+    const msg = behind ? this.reconnect(name, state.cursor) : this.snapshot(name, true);
+    state.mode = "caught_up";
+    return msg;
+  }
+
+  isAwake(name: string): boolean {
+    return this.sessions.get(name)?.mode !== "suspended";
+  }
+
+  screenName(name: string): string {
+    return this.sessions.get(name)?.screen ?? this.screen;
+  }
+
+  hasPresence(session: string, name: string): boolean {
+    const state = this.sessions.get(session);
+    const screen = state ? this.prog.screens.get(state.screen) : undefined;
+    if (!screen) return false;
+    return screen.presence.some((item) => item.k === "presence" && item.name === name);
+  }
+
+  go(session: string, screen: string, args = this.screenArgs, push = true): boolean {
+    const next = this.prog.screens.get(screen);
+    if (!next) return false;
+    this.session(session);
+    const state = this.sessions.get(session)!;
+    if (!this.screenAllowed(session, next, args)) return false;
+    if (push && state.screen !== screen) state.stack.push({ screen: state.screen, args: state.args });
+    state.screen = screen;
+    state.args = args;
+    this.screen = screen;
+    this.screenArgs = args;
+    this.resetSurface(state, next);
+    return true;
+  }
+
+  back(session: string): boolean {
+    this.session(session);
+    const state = this.sessions.get(session)!;
+    const screen = this.screenFor(session);
+    const flag = layerLocal(screen.ui);
+    if (flag && isTruthy(state.locals.get(flag) ?? { t: "bool", v: false })) {
+      const closed = { t: "bool" as const, v: false };
+      state.locals.set(flag, closed);
+      this.patches.extra[flag] = closed;
+      return true;
+    }
+    const prev = state.stack.at(-1);
+    if (!prev) return false;
+    const dest = this.prog.screens.get(prev.screen);
+    if (!dest || !this.screenAllowed(session, dest, prev.args)) return false;
+    state.stack.pop();
+    return this.go(session, prev.screen, prev.args, false);
+  }
+
+  pin(key: string) {
+    pinSlot(this.slots, key, this.time);
+  }
+
+  unpin(key: string) {
+    if (unpinSlot(this.slots, key)) this.pump();
+  }
+
+  noteLive(session: string, field: string, gen: bigint) {
+    const key = `${session}\0${field}`;
+    const cur = this.liveGen.get(key) ?? 0n;
+    if (gen >= cur) this.liveGen.set(key, gen);
+    const flight = this.flights.get(key);
+    if (flight && flight.gen < gen) {
+      this.flights.delete(key);
+      flight.abort();
+    }
+  }
+
+  finishFlight(session: string, field: string): Outcome {
+    const key = `${session}\0${field}`;
+    const flight = this.flights.get(key);
+    if (!flight) return { ok: true, result: NONE };
+    this.flights.delete(key);
+    return flight.finish();
+  }
+
+  unlock() {
+    const held = this.kept;
+    this.kept = null;
+    if (held) this.release(held);
+    if (this.autoDeliver) this.deliverCrossings();
+  }
+
+  takeWait(): Promise<Outcome> {
+    const job = this.waiters.at(-1);
+    if (!job) return Promise.resolve(this.lastOutcome);
+    return new Promise((resolve) => {
+      job.resolve = resolve;
+      setTimeout(() => this.expireWaits(), 1000);
+    });
+  }
+
+  expireWaits() {
+    const pending: Waiter[] = [];
+    for (const job of this.waiters) {
+      if (waitExpired(job.at, job.wall, this.time)) {
+        const outcome: Outcome = { ok: false, failure: "busy" };
+        this.lastOutcome = outcome;
+        job.resolve?.(outcome);
+      } else pending.push(job);
+    }
+    this.waiters = pending;
+  }
+
+  breakSecret(name: string) {
+    this.down.add(name);
+  }
+
+  setScroll(session: string, flow: string, offset: number) {
+    this.session(session);
+    const state = this.sessions.get(session)!;
+    state.scroll.set(flow, Math.max(0, Math.floor(offset)));
+    publishSession(this.surface(), session);
+    const applied = this.flow.applied.get(flow);
+    if (applied !== undefined) state.scroll.set(flow, applied);
+  }
+
+  deliver(gate: string, key: string, body: string, signature: string): Outcome {
+    const found = this.prog.gates.find((item) => item.name === gate);
+    const opened = openGate(found, found ? (this.secretMaterial.get(found.secret) ?? "") : "", key, body, signature);
+    if (!opened.ok) {
+      if (opened.log) this.serverLog(opened.log);
+      if (opened.reject) return { ok: false, reject: opened.reject };
+      return { ok: false, failure: opened.failure };
+    }
+    const caller = this.gateIds.get(gate) ?? this.clockId;
+    return this.call(opened.effect, gate, opened.args, caller, opened.callId);
+  }
+
+  call(
+    effect: string,
+    as: string,
+    args: Value[] = [],
+    callerId?: Value,
+    callId?: string,
+    stamp?: { key: string; nonce: string; time: bigint; signature: string },
+    live?: LiveCall,
+    mode?: CallMode,
+  ): Outcome {
+    if (callId) {
+      const saved = this.memo.get(callId);
+      if (saved) return saved;
+    }
+    if (stamp && !this.verifyStamp(effect, stamp)) return { ok: false, failure: "forbidden" };
+    const fn = this.prog.effects.get(effect);
+    if (!fn) return { ok: false, failure: "unavailable" };
+    if (live && this.liveStale(as, live)) return { ok: true, result: NONE };
+    if (live) this.noteLive(as, live.field, live.gen);
+    if (callerId) this.session(as, callerId);
+    const caller = callerId ?? this.session(as);
+    const env = this.env(caller, as);
+    fn.params.forEach((p, i) => env.set(p.name, args[i] ?? NONE));
+    const allow = fn.body.find((s) => s.k === "allow");
+    if (!allow || allow.k !== "allow" || !isTruthy(this.ev(allow.expr, env))) {
+      return this.remember(callId, { ok: false, failure: "forbidden" });
+    }
+    const needs = this.resolveNeeds(effect, fn.params.map((p) => p.name), args, caller);
+    const argBytes = encode({ t: "list", xs: args.filter((_, i) => !fn.params[i]?.secret) }).length;
+    this.depth++;
+    let held: QueueNeed[] | null = null;
+    let parked = false;
+    let hold = false;
+    let committed = false;
+    let restoreTurn: (() => void) | null = null;
+    try {
+      const slot = this.acquire(needs);
+      if (slot === "wait") {
+        this.waiters.push({ effect, as, args, callerId, callId, stamp, live, at: this.time, wall: Date.now() });
+        return { ok: false, waiting: true };
+      }
+      if (!slot) return { ok: false, failure: "busy" };
+      held = slot;
+      if (!this.charge(caller, argBytes)) return { ok: false, failure: "quota" };
+      const turn = this.pushTurn();
+      restoreTurn = turn.restore;
+      const tellsBefore = this.tells.length;
+      if (!isTruthy(this.ev(allow.expr, env))) return this.remember(callId, { ok: false, failure: "forbidden" });
+      const writes: [string, Value][] = [];
+      let result = NONE;
+      try {
+        runStmts(this.stmtHost(), fn.body.filter((s) => s.k !== "allow"), env, writes, as);
+        result = this.effectResult;
+      } catch (err) {
+        if (err instanceof Reject) return this.remember(callId, { ok: false, reject: err.text });
+        if (err instanceof Halt) return { ok: false, failure: err.failure };
+        this.serverLog(err instanceof Error ? err.message : String(err));
+        return { ok: false, reject: "unavailable" };
+      }
+      const schedule = [...this.turnSchedule];
+      const forgets = [...this.turnForgets];
+      const readList: Value = {
+        t: "list",
+        xs: [...this.turnReads].map(([name, seq]) => rec({ name: vtext(name), seq: vint(seq) })),
+      };
+      const gateKey = turn.gateKey;
+      const declassify = this.turnDeclassify;
+      const commit = (): Outcome => {
+        if (live && this.liveStale(as, live)) {
+          this.tells.length = tellsBefore;
+          return { ok: true, result: NONE };
+        }
+        const owner = idKey(caller);
+        const added = schedule.filter((op) => textOf(op, "op") === "after").length;
+        if ((this.afters.get(owner) ?? 0) + added > this.afterQuota) return { ok: false, failure: "quota" };
+        const planned: { name: string; before: Value; existed: boolean; sealed: Value }[] = [];
+        for (const [name, value] of writes) {
+          planned.push({ name, before: this.shared.get(name) ?? NONE, existed: this.shared.has(name), sealed: sealValue(value, this.prog) });
+        }
+        const changed: Record<string, Value> = {};
+        const logged: Record<string, Value> = {};
+        for (const item of planned) {
+          changed[item.name] = item.sealed;
+          logged[item.name] = rec({ before: item.before, after: item.sealed });
+        }
+        const bytes = encode(rec(changed)).length;
+        if (bytes > this.patchMax) {
+          this.tells.length = tellsBefore;
+          this.serverLog(`patch is ${bytes} bytes, above ${this.patchMax}`);
+          return { ok: false, reject: "unavailable" };
+        }
+        for (const item of planned) this.shared.set(item.name, item.sealed);
+        const seen = this.seq;
+        this.seq++;
+        const step = this.slow ? 250n : 1000n;
+        this.time += step;
+        this.log.push({
+          seq: this.seq,
+          time: this.time,
+          caller,
+          name: effect,
+          args: { t: "list", xs: this.markArgs(fn.params, args, caller) },
+          result,
+          reads: readList,
+          writes: rec(logged),
+          schema: Object.fromEntries(this.prog.version),
+          schedule: { t: "list", xs: schedule },
+          gateKey,
+          declassify,
+        });
+        let undoForget: (() => void) | null = null;
+        if (forgets.length) {
+          undoForget = this.applyForgets(forgets);
+          this.rewrite = true;
+        }
+        try {
+          this.saved(this.log.at(-1));
+        } catch (err) {
+          undoForget?.();
+          this.log.pop();
+          this.seq = seen;
+          this.time -= step;
+          for (const item of planned) {
+            if (item.existed) this.shared.set(item.name, item.before);
+            else this.shared.delete(item.name);
+          }
+          this.tells.length = tellsBefore;
+          this.serverLog(err instanceof Error ? err.message : String(err));
+          return { ok: false, reject: "unavailable" };
+        }
+        if (!forgets.length) this.pending = applySchedule(schedule, this.pending);
+        this.noteEvent(this.log.at(-1)!);
+        this.afters.set(owner, (this.afters.get(owner) ?? 0) + added);
+        this.lastChanged = changed;
+        this.lastPatchBytes = bytes;
+        this.lastEffect = effect;
+        noteSession(this.surface(), as, effect);
+        const state = this.sessions.get(as);
+        if (state) state.cursor = this.seq;
+        return this.remember(callId, { ok: true, result });
+      };
+      if (mode?.park && live) {
+        const key = `${as}\0${live.field}`;
+        const previous = this.flights.get(key);
+        if (previous) previous.abort();
+        let settled = false;
+        const abort = () => {
+          if (settled) return;
+          settled = true;
+          this.tells.length = tellsBefore;
+          this.release(held!);
+        };
+        const finish = () => {
+          if (settled) return { ok: true, result: NONE };
+          settled = true;
+          try {
+            return commit();
+          } finally {
+            this.release(held!);
+            if (this.autoDeliver && !this.delivering) this.deliverCrossings();
+          }
+        };
+        this.flights.set(key, { gen: live.gen, abort, finish });
+        parked = true;
+        return { ok: true, result: NONE, parked: true };
+      }
+      const outcome = commit();
+      committed = outcome.ok;
+        if (mode?.keep && outcome.ok && held) {
+        this.kept = held;
+        hold = true;
+        touchSlots(this.slots, held, this.time);
+      }
+      return outcome;
+    } finally {
+      restoreTurn?.();
+      this.depth--;
+      if (held && !parked && !hold) this.release(held);
+      if (committed && !hold && !parked && this.autoDeliver && !this.delivering) this.deliverCrossings();
+    }
+  }
+
+  private pushTurn(): { gateKey: string; restore: () => void } {
+    const readsOn = this.readsOn;
+    const turnReads = this.turnReads;
+    const turnSchedule = this.turnSchedule;
+    const turnDeclassify = this.turnDeclassify;
+    const foldStats = this.foldStats;
+    const turnGateKey = this.turnGateKey;
+    const forcedGateKey = this.forcedGateKey;
+    const turnForgets = this.turnForgets;
+    const effectResult = this.effectResult;
+    const pendingFold = this.pendingFold;
+    this.readsOn = true;
+    this.turnReads = new Map();
+    this.turnSchedule = [];
+    this.turnDeclassify = NONE;
+    this.foldStats = new Map();
+    this.turnForgets = [];
+    this.effectResult = NONE;
+    this.pendingFold = null;
+    this.turnGateKey = "";
+    this.forcedGateKey = "";
+    return {
+      gateKey: turnGateKey || forcedGateKey,
+      restore: () => {
+        this.readsOn = readsOn;
+        this.turnReads = turnReads;
+        this.turnSchedule = turnSchedule;
+        this.turnDeclassify = turnDeclassify;
+        this.foldStats = foldStats;
+        this.turnGateKey = turnGateKey;
+        this.forcedGateKey = forcedGateKey;
+        this.turnForgets = turnForgets;
+        this.effectResult = effectResult;
+        this.pendingFold = pendingFold;
+      },
+    };
+  }
+
+  private remember(callId: string | undefined, outcome: Outcome): Outcome {
+    const memo = outcome.ok || (outcome.reject !== undefined && outcome.reject !== "unavailable") || outcome.failure === "forbidden";
+    if (callId && memo) this.memo.set(callId, outcome);
+    return outcome;
+  }
+
+  private charge(caller: Value, bytes: number): boolean {
+    const key = idKey(caller);
+    const use = this.usage.get(key) ?? { calls: 0, bytes: 0 };
+    if (use.calls >= this.callQuota || use.bytes + bytes > this.byteQuota) return false;
+    use.calls += 1;
+    use.bytes += bytes;
+    this.usage.set(key, use);
+    return true;
+  }
+
+  admit(address: string, token: string): boolean {
+    return admitAddress(this.accounts, this.addresses, address, token, this.addressQuota);
+  }
+
+  verifyStamp(effect: string, stamp: { key: string; nonce: string; time: bigint; signature: string }): boolean {
+    return verifyOperator(this.operatorKeys, this.nonces, this.time, this.operatorWindow, effect, stamp);
+  }
+
+  reload(prog: Program) {
+    Object.assign(this, { prog });
+    this.flow.calls.clear();
+    this.flow.names.clear();
+  }
+
+  private ev(e: SExpr, env: Env): Value {
+    return evalExpr(e, env, {
+      idNew: () => vid(this.nextId++),
+      versions: this.prog.version,
+      textMax: this.textMax,
+      personal: (name) => personalField(this.prog, name),
+      onRead: (name) => {
+        if (!this.readsOn || !this.prog.shared.has(name) || this.turnReads.has(name)) return;
+        this.turnReads.set(name, this.seq);
+      },
+      onFold: (stat) => {
+        this.pendingFold = stat;
+      },
+      declassify: (expr, value) => this.declassify(expr, value),
+      query: (recv, sql, params) => this.query(recv, sql, params),
+      isMessage: (name) => this.prog.messages.has(name),
+      message: (name, args, env) => this.projectMessage(name, args, env),
+      forgotten: (id) => this.forgotten(id),
+    });
+  }
+
+  private projectMessage(name: string, args: Value[], env: Env): Value {
+    const message = this.prog.messages.get(name);
+    const raw = args[0];
+    const row = raw?.t === "some" ? raw.v : raw;
+    if (!message || args.length !== 1 || row?.t !== "rec") throw new Halt("unavailable");
+    const record = this.prog.records.get(message.of);
+    const allowEnv = new Map(env);
+    for (const [key, value] of row.f) allowEnv.set(key, reveal(value) ?? value);
+    if (message.allow && !isTruthy(this.ev(message.allow, allowEnv))) throw new Halt("forbidden");
+    const fields: Record<string, Value> = {};
+    for (const fieldName of message.fields) {
+      const found = row.f.find((pair) => pair[0] === fieldName)?.[1];
+      if (!found) continue;
+      const decl = record?.fields.find((item) => item.name === fieldName);
+      if (decl?.personal && found.t !== "personal") {
+        const subject = reveal(row.f.find((pair) => pair[0] === decl.personal)?.[1]) ?? NONE;
+        fields[fieldName] = { t: "personal", subject, v: found };
+      } else fields[fieldName] = found;
+    }
+    return { ...rec(fields), type: message.of, ...(row.ver ? { ver: row.ver } : {}) };
+  }
+
+  private declassify(expr: SExpr, value: Value): Value {
+    if (expr.k !== "name") throw new Halt("forbidden");
+    const stat = this.foldStats.get(expr.n);
+    if (!stat?.personal || stat.rows < this.declassifyMin) throw new Halt("forbidden");
+    const last = this.declassifyAt.get(stat.collection);
+    if (this.declassifyEvery > 0 && last !== undefined && this.time - last < BigInt(this.declassifyEvery)) throw new Halt("quota");
+    this.declassifyAt.set(stat.collection, this.time);
+    this.turnDeclassify = rec({ collection: vtext(stat.collection), rows: vint(stat.rows), result: value });
+    return value;
+  }
+
+  private resolveNeeds(effect: string, params: string[], args: Value[], caller: Value): QueueNeed[] {
+    return resolveQueueNeeds(this.prog, effect, params, args, caller);
+  }
+
+  private acquire(needs: QueueNeed[]): QueueNeed[] | "wait" | null {
+    return acquireSlots(this.slots, needs, { cap: this.queueCap, depth: this.depth, time: this.time, forced: this.forcedFull });
+  }
+
+  private release(needs: QueueNeed[]) {
+    releaseSlots(this.slots, needs);
+    if (this.waiters.length) this.pump();
+  }
+
+  private pump() {
+    const queued = this.waiters.splice(0);
+    for (const job of queued) {
+      if (waitExpired(job.at, job.wall, this.time)) {
+        const outcome: Outcome = { ok: false, failure: "busy" };
+        this.lastOutcome = outcome;
+        job.resolve?.(outcome);
+        continue;
+      }
+      const outcome = this.call(job.effect, job.as, job.args, job.callerId, job.callId, job.stamp, job.live);
+      this.lastOutcome = outcome;
+      job.resolve?.(outcome);
+    }
+  }
+
+  setLocal(session: string, name: string, value: Value) {
+    const state = this.sessions.get(session) ?? (this.session(session), this.sessions.get(session)!);
+    if (state.presence.has(name)) state.presence.set(name, value);
+    else state.locals.set(name, value);
+    this.lastChanged = { [name]: value };
+    publishSession(this.surface(), session);
+    this.lastChanged = { ...this.lastChanged, [name]: value };
+    if (state.presence.has(name)) this.lastChanged.presence = rec({ count: vint(this.present.size) });
+    noteSession(this.surface(), session, "");
+  }
+
+  runTests(): string[] {
+    const failures: string[] = [];
+    for (const test of this.prog.tests) {
+      const world = new World(this.prog);
+      try {
+        world.execTest(test.body);
+      } catch (err) {
+        failures.push(`${test.name}: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+    return failures;
+  }
+
+  snapshot(session: string, full = true): Value {
+    return projectSnapshot(this.surface(), session, full);
+  }
+
+  screenPayload(name: string): Value {
+    return screenDocument(this.surface(), name);
+  }
+
+  reconnect(session: string, cursor: bigint): Value {
+    return reconnectView(this.surface(), session, cursor);
+  }
+
+  private homeScreen(): Item & { k: "screen" } {
+    const screen = [...this.prog.screens.values()][0];
+    if (!screen) fail({ line: 1, col: 1 }, "no screen");
+    return screen;
+  }
+
+  private screenFor(session: string): Item & { k: "screen" } {
+    const name = this.sessions.get(session)?.screen ?? this.screen;
+    const screen = this.prog.screens.get(name) ?? this.homeScreen();
+    return screen;
+  }
+
+  private currentScreen(): Item & { k: "screen" } {
+    return this.prog.screens.get(this.screen) ?? this.homeScreen();
+  }
+
+  execTest(body: Stmt[]) {
+    const env = this.env(NONE);
+    runStmts(this.stmtHost(), body, env, [], "test");
+  }
+
+  private bindRuntime(env: Env) {
+    env.set("clock", this.clockId);
+    env.set("operator", this.operatorId);
+    for (const [name, id] of this.gateIds) env.set(name, id);
+    for (const [name, value] of this.secrets) env.set(name, value);
+  }
+
+  private invoke(stmt: { name: string; args: SExpr[]; as?: string }, env: Env, session: string): Outcome & { result: Value } {
+    const as = stmt.as ?? this.forcedAs ?? ([...this.sessions.keys()].at(-1) ?? session);
+    if (stmt.as) this.session(stmt.as);
+    const args = stmt.args.map((arg) => this.ev(arg, env));
+    const outcome = this.call(stmt.name, as, args, stmt.as ? undefined : this.forcedCaller);
+    this.lastOutcome = outcome;
+    if (outcome.ok) this.sync(env);
+    return outcome.ok ? outcome : { ...outcome, result: NONE };
+  }
+
+  private fireDue() {
+    const due = this.pending.filter((job) => job.at <= this.time);
+    this.pending = this.pending.filter((job) => job.at > this.time);
+    for (const job of due) this.call(job.name, "clock", job.args, this.clockId);
+    for (const job of this.everyNext) {
+      if (job.ms <= 0) continue;
+      while (job.at <= this.time) {
+        const env = this.env(this.clockId, "clock");
+        this.call(job.name, "clock", job.args.map((arg) => this.ev(arg, env)), this.clockId);
+        job.at += BigInt(job.ms);
+      }
+    }
+  }
+
+  private env(caller: Value, session?: string): Env {
+    const env = this.visibleShared();
+    env.set("caller", caller);
+    this.bindRuntime(env);
+    if (session) {
+      const state = this.sessions.get(session);
+      if (state) {
+        for (const [k, v] of state.locals) env.set(k, v);
+        for (const [k, v] of state.presence) env.set(k, v);
+      }
+    }
+    return env;
+  }
+
+  private visibleShared(): Env {
+    const env: Env = new Map();
+    const state = this.at === null ? this.shared : this.folded(this.at);
+    for (const [name, value] of state) env.set(name, value);
+    return env;
+  }
+
+  arrive(name: string, cursor: bigint) {
+    this.session(name);
+    const state = this.sessions.get(name)!;
+    state.mode = cursor > 0n && cursor < this.seq ? "late" : "caught_up";
+    this.present.add(name);
+  }
+
+  markCaughtUp(name: string) {
+    const state = this.sessions.get(name);
+    if (state && state.mode !== "suspended") state.mode = "caught_up";
+  }
+
+  private screenAllowed(session: string, screen: Item & { k: "screen" }, args: Value[]): boolean {
+    return allowScreen(this.sessions, session, screen, args, this.visibleShared(), (env) => this.bindRuntime(env), (expr, env) => this.ev(expr, env));
+  }
+
+  private resetSurface(state: SessionState, screen: Item & { k: "screen" }) {
+    fillSurface(state, screen, this.visibleShared());
+  }
+
+  private scrollWord(session: string, word: string) {
+    this.session(session);
+    const state = this.sessions.get(session)!;
+    const offset = word === "bottom" ? 1_000_000 : 0;
+    for (const flow of this.prog.flows.values()) state.scroll.set(flow.name, offset);
+  }
+
+  private liveStale(session: string, live: LiveCall): boolean {
+    const cur = this.liveGen.get(`${session}\0${live.field}`) ?? 0n;
+    return live.gen < cur;
+  }
+
+  private query(recv: Value, sql: string, params: Value[]): Value {
+    if (recv.t !== "tag" || !recv.name.startsWith("secret:")) throw new Error("query needs a secret");
+    const name = recv.name.slice("secret:".length);
+    const secret = this.prog.secrets.find((item) => item.name === name);
+    if (!secret || secret.source !== "connect") throw new Error("query needs a connection");
+    if (this.down.has(name) || this.secretMaterial.get(name) === "down") {
+      throw new Error(`connection ${name} is down`);
+    }
+    let db = this.databases.get(name);
+    if (!db) {
+      db = new Map();
+      this.databases.set(name, db);
+    }
+    return runQuery(db, sql, params);
+  }
+
+  private serverLog(detail: string) {
+    this.logs.push(detail);
+    console.error(detail);
+  }
+
+  private sync(env: Env) {
+    for (const [name, value] of this.shared) env.set(name, value);
+  }
+
+  private markArgs(params: { personal?: string; name: string }[], args: Value[], caller: Value): Value[] {
+    const logged: Value[] = [];
+    args.forEach((arg, i) => {
+      const param = params[i];
+      if (param?.secret) return;
+      if (!param?.personal) {
+        logged.push(arg);
+        return;
+      }
+      const subject = param.personal === "caller" ? caller : args[params.findIndex((item) => item.name === param.personal)] ?? NONE;
+      logged.push({ t: "personal", subject, v: reveal(arg) });
+    });
+    return logged;
+  }
+
+  private applyForgets(ids: Value[]): () => void {
+    return revertForgets(this.journal(), ids, () => this.reindex());
+  }
+
+  exportLog(): Uint8Array {
+    return exportJournal(this.journal());
+  }
+
+  logCut: { bytes: number; events: number } | null = null;
+
+  loadLog(bytes: Uint8Array): number {
+    return ingestLog(this.journal(), bytes, {
+      reindex: () => this.reindex(),
+      deliver: () => this.deliverCrossings(),
+    });
+  }
+
+  advance(ms: number) {
+    this.time += BigInt(ms);
+    this.fireDue();
+    if (this.autoDeliver) this.deliverCrossings();
+  }
+
+  openEffects(session: string): string[] {
+    const id = this.sessions.get(session)?.id;
+    if (!id) return [];
+    const caller = idKey(id);
+    return [...new Set(this.outbox.filter((job) => job.callerKey === caller).map((job) => job.source))];
+  }
+
+  deliverCrossings(): number {
+    return deliverReady(
+      this.delivering,
+      (busy) => {
+        this.delivering = busy;
+      },
+      () => headCrossing(this.outbox, this.time),
+      (job) => this.receive(job),
+    );
+  }
+
+  step(index: number): string {
+    const job = this.outbox[index];
+    if (!job) return "duplicate";
+    return this.guard(() => this.receive(job));
+  }
+
+  again(): string {
+    if (!this.lastCrossing) return "later";
+    return this.guard(() => this.receive(this.lastCrossing!));
+  }
+
+  miss(): string {
+    if (!headCrossing(this.outbox, this.time)) return "later";
+    this.dropped++;
+    return "drop";
+  }
+
+  hand(other: World): string {
+    const job = headCrossing(this.outbox, this.time);
+    if (!job) return "later";
+    const result = other.accept(job, `${job.from || this.worldId}:${job.intent}`);
+    if (result === "done" || result === "duplicate") this.acknowledge(job.key);
+    return result;
+  }
+
+  accept(job: Crossing, group?: string): string {
+    if (this.doneCross.has(job.key)) return "duplicate";
+    const intent = group ?? `${job.callerKey}:${job.intent}`;
+    if (job.ord !== (this.nextOrd.get(intent) ?? 0)) return "held";
+    const result = this.guard(() => {
+      this.lastCrossing = job;
+      const gate = `${CROSS}${job.key}\0${intent}\0${job.ord}`;
+      if (this.runCrossing(job.name, job.args, gate)) return "done";
+      if (job.elseName && this.runCrossing(job.elseName, job.elseArgs, gate)) return "done";
+      return "retry";
+    });
+    if (result === "done") this.nextOrd.set(intent, job.ord + 1);
+    return result;
+  }
+
+  private acknowledge(key: string) {
+    if (this.doneCross.has(key)) return;
+    this.seq += 1n;
+    const event: Event = {
+      seq: this.seq,
+      time: this.time,
+      caller: this.clockId,
+      name: "ack",
+      args: { t: "list", xs: [] },
+      result: NONE,
+      reads: { t: "list", xs: [] },
+      writes: rec({}),
+      schema: Object.fromEntries(this.prog.version),
+      schedule: { t: "list", xs: [] },
+      gateKey: CROSS + key,
+      declassify: NONE,
+    };
+    this.log.push(event);
+    this.noteEvent(event);
+    this.saved(event);
+  }
+
+  private guard<T>(body: () => T): T {
+    const outer = this.delivering;
+    this.delivering = true;
+    try {
+      return body();
+    } finally {
+      this.delivering = outer;
+    }
+  }
+
+  private receive(job: Crossing): string {
+    if (this.doneCross.has(job.key)) return "duplicate";
+    if (job.at > this.time) return "later";
+    const listed = this.outbox.find((item) => item.intent === job.intent && item.key === job.key);
+    if (!listed) return "duplicate";
+    const head = this.outbox.reduce((min, item) => (item.intent === job.intent ? Math.min(min, item.ord) : min), listed.ord);
+    if (listed.ord !== head) return "held";
+    this.outbox = this.outbox.filter((item) => item !== listed);
+    this.lastCrossing = listed;
+    const ran = this.runCrossing(listed.name, listed.args);
+    if (ran) return "done";
+    const undone = listed.elseName ? this.runCrossing(listed.elseName, listed.elseArgs) : false;
+    if (undone) return "done";
+    this.outbox.push(listed);
+    return "retry";
+  }
+
+  private runCrossing(name: string, args: Value[], gate?: string): boolean {
+    const before = this.seq;
+    this.forcedGateKey = gate ?? CROSS + (this.lastCrossing?.key ?? "");
+    const outcome = this.call(name, "clock", args, this.clockId);
+    this.forcedGateKey = "";
+    return outcome.ok && this.seq > before;
+  }
+
+  private noteEvent(event: Event) {
+    this.outbox = foldCrossings([event], this.outbox, this.doneCross);
+    if (event.gateKey.startsWith(CROSS)) this.gateKeys.add(event.gateKey);
+    this.reindex();
+  }
+
+  forgotten(id: Value): boolean {
+    const key = idKey(id);
+    return this.forgetDone.has(key) && (this.personalIndex.get(key)?.size ?? 0) === 0;
+  }
+
+  domains(id: Value): string[] {
+    return [...(this.personalIndex.get(idKey(id)) ?? [])];
+  }
+
+  private callerForgotten(session: string): boolean {
+    const id = this.sessions.get(session)?.id;
+    return id ? this.forgotten(id) : false;
+  }
+
+  private reindex() {
+    this.personalIndex.clear();
+    for (const [name, value] of this.shared) indexMarks(this.personalIndex, this.forgetDone, value, `name:${name}`);
+    for (const event of this.log) {
+      indexMarks(this.personalIndex, this.forgetDone, event.writes, `log:${event.seq}`);
+      indexMarks(this.personalIndex, this.forgetDone, event.args, `log:${event.seq}`);
+      indexMarks(this.personalIndex, this.forgetDone, event.schedule, `log:${event.seq}`);
+    }
+    for (const job of this.outbox) {
+      for (const arg of job.args) indexMarks(this.personalIndex, this.forgetDone, arg, `msg:${job.key}`);
+      for (const arg of job.elseArgs) indexMarks(this.personalIndex, this.forgetDone, arg, `msg:${job.key}`);
+    }
+  }
+
+  compact(untilSeq: bigint) {
+    compactJournal(this.journal(), untilSeq, {
+      reindex: () => this.reindex(),
+      save: () => this.saved(),
+    });
+  }
+
+  private saved(event?: Event) {
+    persistJournal(this.journal(), event, { append: this.append, store: this.store, count: this.count });
+  }
+
+  folded(until: bigint | null): Map<string, Value> {
+    return foldShared(this.journal(), until);
+  }
+
+  patchesSince(seq: bigint): Record<string, Value> {
+    return patchesAfter(this.journal(), seq);
+  }
+
+  read(name: string): Value | undefined {
+    return this.visibleShared().get(name);
+  }
+
+  explain(name: string, viewName?: string): string[] {
+    if (viewName) {
+      const view = this.prog.views.get(viewName);
+      if (!view) throw new Error(`unknown view ${viewName}`);
+      if (!view.fields.includes(name)) throw new Error(`${name} is not in ${viewName}`);
+    }
+    return this.log.filter((event) => touches(event, name)).map((event) => event.name);
+  }
+
+  private stmtHost(): StmtHost {
+    const w = this;
+    return {
+      get seq() { return w.seq; },
+      get time() { return w.time; },
+      get worldId() { return w.worldId; },
+      get gateKeyTtl() { return w.gateKeyTtl; },
+      get clockId() { return w.clockId; },
+      get prog() { return w.prog; },
+      get shared() { return w.shared; },
+      get sessions() { return w.sessions; },
+      get forcedFull() { return w.forcedFull; },
+      get foldStats() { return w.foldStats; },
+      get turnForgets() { return w.turnForgets; },
+      get turnSchedule() { return w.turnSchedule; },
+      get gateSeen() { return w.gateSeen; },
+      get gateKeys() { return w.gateKeys; },
+      get gateIds() { return w.gateIds; },
+      get tells() { return w.tells; },
+      get log() { return w.log; },
+      get presentCount() { return w.present.size; },
+      get pendingFold() { return w.pendingFold; },
+      set pendingFold(value) { w.pendingFold = value; },
+      get effectResult() { return w.effectResult; },
+      set effectResult(value) { w.effectResult = value; },
+      get lastOutcome() { return w.lastOutcome; },
+      set lastOutcome(value) { w.lastOutcome = value; },
+      get forcedCaller() { return w.forcedCaller; },
+      set forcedCaller(value) { w.forcedCaller = value; },
+      get forcedAs() { return w.forcedAs; },
+      set forcedAs(value) { w.forcedAs = value; },
+      get turnGateKey() { return w.turnGateKey; },
+      set turnGateKey(value) { w.turnGateKey = value; },
+      get screenArgs() { return w.screenArgs; },
+      set screenArgs(value) { w.screenArgs = value; },
+      session: (name, id) => w.session(name, id),
+      close: (name) => w.close(name),
+      ev: (expr, env) => w.ev(expr, env),
+      invoke: (stmt, env, session) => w.invoke(stmt, env, session),
+      setLocal: (session, name, value) => w.setLocal(session, name, value),
+      advance: (ms) => w.advance(ms),
+      go: (session, screen, args) => w.go(session, screen, args),
+      back: (session) => w.back(session),
+      scrollWord: (session, word) => w.scrollWord(session, word),
+      bindRuntime: (env) => w.bindRuntime(env),
+      visibleShared: () => w.visibleShared(),
+    };
+  }
+
+  private surface(): SurfaceHost {
+    const w = this;
+    return {
+      get prog() { return w.prog; },
+      get seq() { return w.seq; },
+      get screen() { return w.screen; },
+      get screenArgs() { return w.screenArgs; },
+      get slow() { return w.slow; },
+      get flowCap() { return w.flowCap; },
+      get lastPatchBytes() { return w.lastPatchBytes; },
+      set lastPatchBytes(value) { w.lastPatchBytes = value; },
+      get lastChanged() { return w.lastChanged; },
+      set lastChanged(value) { w.lastChanged = value; },
+      get lastFields() { return w.lastFields; },
+      set lastFields(value) { w.lastFields = value; },
+      get lastFlows() { return w.lastFlows; },
+      set lastFlows(value) { w.lastFlows = value; },
+      get lastEffect() { return w.lastEffect; },
+      set lastEffect(value) { w.lastEffect = value; },
+      get sessions() { return w.sessions; },
+      get present() { return w.present; },
+      get flow() { return w.flow; },
+      get patches() { return w.patches; },
+      session: (name) => w.session(name),
+      visibleShared: () => w.visibleShared(),
+      hasPresence: (session, name) => w.hasPresence(session, name),
+      screenFor: (session) => w.screenFor(session),
+      screenAllowed: (session, screen, args) => w.screenAllowed(session, screen, args),
+      callerForgotten: (session) => w.callerForgotten(session),
+      openEffects: (session) => w.openEffects(session),
+      patchesSince: (seq) => w.patchesSince(seq),
+    };
+  }
+
+  private journal(): Journal {
+    const w = this;
+    return {
+      get prog() { return w.prog; },
+      get header() { return w.header; },
+      get log() { return w.log; },
+      set log(value) { w.log = value; },
+      get compacted() { return w.compacted; },
+      set compacted(value) { w.compacted = value; },
+      get seq() { return w.seq; },
+      set seq(value) { w.seq = value; },
+      get time() { return w.time; },
+      set time(value) { w.time = value; },
+      get nextId() { return w.nextId; },
+      set nextId(value) { w.nextId = value; },
+      get accounts() { return w.accounts; },
+      get gateIds() { return w.gateIds; },
+      get shared() { return w.shared; },
+      set shared(value) { w.shared = value; },
+      get pending() { return w.pending; },
+      set pending(value) { w.pending = value; },
+      get gateKeys() { return w.gateKeys; },
+      set gateKeys(value) { w.gateKeys = value; },
+      get doneCross() { return w.doneCross; },
+      set doneCross(value) { w.doneCross = value; },
+      get outbox() { return w.outbox; },
+      set outbox(value) { w.outbox = value; },
+      get forgetDone() { return w.forgetDone; },
+      set forgetDone(value) { w.forgetDone = value; },
+      get everyNext() { return w.everyNext; },
+      get durable() { return w.durable; },
+      set durable(value) { w.durable = value; },
+      get rewrite() { return w.rewrite; },
+      set rewrite(value) { w.rewrite = value; },
+      get logCut() { return w.logCut; },
+      set logCut(value) { w.logCut = value; },
+      get autoDeliver() { return w.autoDeliver; },
+      get lastCrossing() { return w.lastCrossing; },
+      set lastCrossing(value) { w.lastCrossing = value; },
+      get nextOrd() { return w.nextOrd; },
+      set nextOrd(value) { w.nextOrd = value; },
+    };
+  }
+
+}
+
+function operatorId(): Value {
+  const bytes = new Uint8Array(16);
+  bytes[0] = 1;
+  return { t: "id", b: bytes };
+}
+
+export function load(source: string): Program {
+  return compile(source, parse(source));
+}
+
+
+export function runSource(source: string): string[] {
+  return new World(load(source)).runTests();
+}

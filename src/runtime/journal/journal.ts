@@ -1,8 +1,8 @@
-import type { Program } from "../check/program.ts";
-import { assertSchema, type SchemaHeader } from "../check/schema.ts";
-import { encode } from "../codec.ts";
-import { evalExpr } from "../eval.ts";
-import type { SExpr } from "../expr.ts";
+import type { Program } from "../../check/program.ts";
+import { assertSchema, type SchemaHeader } from "../../check/schema.ts";
+import { encode } from "../../value/codec.ts";
+import { evalExpr } from "../../eval.ts";
+import type { SExpr } from "../../syntax/expr.ts";
 import {
   CROSS,
   carriedKey,
@@ -23,10 +23,10 @@ import {
   type Event,
   type LogSnapshot,
   type PendingJob,
-} from "../log.ts";
+} from "../../log/log.ts";
 import { crossingOrders } from "./crossing.ts";
-import { redactValue } from "../personal.ts";
-import { field, idKey, mapContainers, rec, reveal, vint, vtext, vid, NONE, type Value } from "../value.ts";
+import { redactValue } from "../../value/personal.ts";
+import { field, idKey, mapContainers, rec, reveal, vint, vtext, vid, NONE, type Value } from "../../value/value.ts";
 
 export type EveryJob = { name: string; args: SExpr[]; ms: number; at: bigint };
 

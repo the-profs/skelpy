@@ -1,11 +1,11 @@
-import type { Program } from "../check/program.ts";
-import { freeNames } from "../check/walk.ts";
-import { rowDelta } from "../delta.ts";
-import { evalExpr, type Env } from "../eval.ts";
-import type { SExpr } from "../expr.ts";
-import type { Item } from "../parser.ts";
-import type { Ui } from "../ui.ts";
-import { field, isTruthy, rec, reveal, show, NONE, type Value } from "../value.ts";
+import type { Program } from "../../check/program.ts";
+import { freeNames } from "../../check/walk.ts";
+import { rowDelta } from "../../value/delta.ts";
+import { evalExpr, type Env } from "../../eval.ts";
+import type { SExpr } from "../../syntax/expr.ts";
+import type { Item } from "../../syntax/parser.ts";
+import type { Ui } from "../../syntax/ui.ts";
+import { field, isTruthy, rec, reveal, show, NONE, type Value } from "../../value/value.ts";
 
 export type FlowCache = {
   on: boolean;

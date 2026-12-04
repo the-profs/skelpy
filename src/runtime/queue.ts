@@ -1,6 +1,6 @@
-import { effectNeeds } from "../check/effects.ts";
+import { effectNeeds } from "../check/effect/effects.ts";
 import type { Program, QueueNeed } from "../check/program.ts";
-import { idKey, NONE, type Value } from "../value.ts";
+import { idKey, NONE, type Value } from "../value/value.ts";
 
 export type Slot = { exclusive: number; intents: number; since: bigint; pin: number; wall: number };
 

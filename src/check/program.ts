@@ -1,4 +1,4 @@
-import type { Item } from "../parser.ts";
+import type { Item } from "../syntax/parser.ts";
 
 export type PureKind = "closed" | "view" | "server";
 

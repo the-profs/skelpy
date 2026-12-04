@@ -3,15 +3,15 @@ import { describe, expect, test } from "bun:test";
 import { closeSync, existsSync, fsyncSync, ftruncateSync, mkdirSync, mkdtempSync, openSync, readFileSync, statSync, writeFileSync, writeSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
-import { encode, decode, sharingEncode } from "../src/codec.ts";
-import { isDelta, applyDelta } from "../src/delta.ts";
+import { encode, decode, sharingEncode } from "../src/value/codec.ts";
+import { isDelta, applyDelta } from "../src/value/delta.ts";
 import { evalHole } from "../src/eval.ts";
 import { CompileError } from "../src/errors.ts";
-import { direction, pointerGestures, rowIndex } from "../src/gestures.ts";
+import { direction, pointerGestures, rowIndex } from "../src/client/gestures.ts";
 import { addPackage, addPackageUrl, createPackage, publishPackage, resolveProgram } from "../src/package.ts";
 import { load, World, exprValue } from "../src/runtime.ts";
 import { attachLog, copyLog, logCutLine, openLog, replaceFile, serveProgram, sessionCookie, slowLink, styleSheets, thinPresence, trimFile, writeScreens } from "../src/serve.ts";
-import { equal, field, rec, reveal, show, vint, vtext, type Value } from "../src/value.ts";
+import { equal, field, rec, reveal, show, vint, vtext, type Value } from "../src/value/value.ts";
 import { valueToExpr } from "../src/wire.ts";
 
 function shows(v: Value | undefined, word: string): boolean {

@@ -1,10 +1,10 @@
-import type { Span } from "../errors.ts";
-import type { SExpr } from "../expr.ts";
-import type { Item, Stmt } from "../parser.ts";
-import type { Ui } from "../ui.ts";
-import { personalLocks } from "./personal.ts";
-import type { Program, QueueNeed } from "./program.ts";
-import { childExprs, walkExpr, walkUi } from "./walk.ts";
+import type { Span } from "../../errors.ts";
+import type { SExpr } from "../../syntax/expr.ts";
+import type { Item, Stmt } from "../../syntax/parser.ts";
+import type { Ui } from "../../syntax/ui.ts";
+import { personalLocks } from "../personal.ts";
+import type { Program, QueueNeed } from "../program.ts";
+import { childExprs, walkExpr, walkUi } from "../walk.ts";
 
 type Origin = "param" | "fresh" | "other";
 

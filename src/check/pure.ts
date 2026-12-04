@@ -1,6 +1,6 @@
 import { fail } from "../errors.ts";
-import type { SExpr } from "../expr.ts";
-import type { Item } from "../parser.ts";
+import type { SExpr } from "../syntax/expr.ts";
+import type { Item } from "../syntax/parser.ts";
 import { childExprs, idents, walkExpr } from "./walk.ts";
 import type { Program, PureKind } from "./program.ts";
 import { rejectIdNew } from "./expr.ts";

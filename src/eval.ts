@@ -1,6 +1,6 @@
 import { mentionsField } from "./check/walk.ts";
-import type { SExpr } from "./expr.ts";
-import { equal, field, isTruthy, rec, reveal, show, vint, vbool, vtext, NONE, type Value } from "./value.ts";
+import type { SExpr } from "./syntax/expr.ts";
+import { equal, field, isTruthy, rec, reveal, show, vint, vbool, vtext, NONE, type Value } from "./value/value.ts";
 
 export type Env = Map<string, Value>;
 

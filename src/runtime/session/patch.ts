@@ -1,5 +1,5 @@
-import { sharingEncode } from "../codec.ts";
-import { vint, vtext, rec, type Value } from "../value.ts";
+import { sharingEncode } from "../../value/codec.ts";
+import { vint, vtext, rec, type Value } from "../../value/value.ts";
 import type { FlowCache } from "./flow.ts";
 
 export type FrameShell = {

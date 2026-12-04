@@ -1,4 +1,4 @@
-import { field, type Value } from "../value.ts";
+import { field, type Value } from "../value/value.ts";
 
 export function textField(v: Value | undefined, name: string): string {
   const found = v ? field(v, name) : undefined;

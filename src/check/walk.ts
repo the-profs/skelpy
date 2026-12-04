@@ -1,6 +1,6 @@
-import type { SExpr } from "../expr.ts";
-import type { Item, Stmt } from "../parser.ts";
-import type { Ui } from "../ui.ts";
+import type { SExpr } from "../syntax/expr.ts";
+import type { Item, Stmt } from "../syntax/parser.ts";
+import type { Ui } from "../syntax/ui.ts";
 
 export function childExprs(e: SExpr): SExpr[] {
   switch (e.k) {

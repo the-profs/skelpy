@@ -1,7 +1,7 @@
-import { decode, encode } from "../codec.ts";
-import { applyDelta, isDelta } from "../delta.ts";
+import { decode, encode } from "../value/codec.ts";
+import { applyDelta, isDelta } from "../value/delta.ts";
 import type { Env, PureRef } from "../eval.ts";
-import { field, vint, vtext, type Value } from "../value.ts";
+import { field, vint, vtext, type Value } from "../value/value.ts";
 import { valueToExpr } from "../wire.ts";
 import { rec, textField } from "./fields.ts";
 

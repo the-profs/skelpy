@@ -1,9 +1,9 @@
-import { reachablePures } from "../check/effects.ts";
-import type { Program } from "../check/program.ts";
-import { encode } from "../codec.ts";
-import { evalExpr, type Env } from "../eval.ts";
-import { exprValue, uiValue } from "../wire.ts";
-import { rec, vint, vtext, NONE, type Value } from "../value.ts";
+import { reachablePures } from "../../check/effect/effects.ts";
+import type { Program } from "../../check/program.ts";
+import { encode } from "../../value/codec.ts";
+import { evalExpr, type Env } from "../../eval.ts";
+import { exprValue, uiValue } from "../../wire.ts";
+import { rec, vint, vtext, NONE, type Value } from "../../value/value.ts";
 import { cachedWindow, flowNames, flowPatch, rowFields, screenCalls, type FlowCache } from "./flow.ts";
 import { cachedEnvelope, cachedShell, scrollKey, type PatchCache } from "./patch.ts";
 import { presenceList, shownPresence, type ScreenItem, type SessionState } from "./presence.ts";

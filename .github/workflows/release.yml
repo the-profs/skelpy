@@ -39,7 +39,7 @@ jobs:
       - name: Embed the browser client and compile the skelpy command
         run: |
           bun build src/client/main.ts --target=browser --minify --outfile=dist/runtime.js
-          bun -e 'import { readFileSync, writeFileSync } from "fs"; const js = readFileSync("dist/runtime.js", "utf8"); writeFileSync("src/browser-runtime.ts", "export const browserRuntime: string | null = " + JSON.stringify(js) + ";\n");'
+          bun -e 'import { readFileSync, writeFileSync } from "fs"; const js = readFileSync("dist/runtime.js", "utf8"); writeFileSync("src/serve/browser-runtime.ts", "export const browserRuntime: string | null = " + JSON.stringify(js) + ";\n");'
           mkdir -p release
           bun build src/cli.ts --compile --target=bun-linux-x64 --outfile=release/skelpy-linux-x64
           bun build src/cli.ts --compile --target=bun-windows-x64 --outfile=release/skelpy-windows-x64.exe

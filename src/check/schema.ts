@@ -1,5 +1,5 @@
 import { fail } from "../errors.ts";
-import type { Item } from "../parser.ts";
+import type { Item } from "../syntax/parser.ts";
 import type { Program } from "./program.ts";
 
 export function checkMigrates(prog: Program) {

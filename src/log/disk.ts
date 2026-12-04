@@ -1,6 +1,6 @@
 import { closeSync, existsSync, fsyncSync, ftruncateSync, openSync, readFileSync, renameSync, statSync, writeSync } from "fs";
 import { dirname } from "path";
-import type { World } from "./runtime.ts";
+import type { World } from "../runtime.ts";
 
 export function replaceFile(path: string, bytes: Uint8Array) {
   const tmp = `${path}.tmp`;

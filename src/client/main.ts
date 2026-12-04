@@ -1,7 +1,7 @@
 import { evalHole, type Env, type PureRef } from "../eval.ts";
-import type { SExpr } from "../expr.ts";
-import { FRAME_MS, pointerGestures } from "../gestures.ts";
-import { equal, field, isTruthy, show, vint, vtext, type Value } from "../value.ts";
+import type { SExpr } from "../syntax/expr.ts";
+import { FRAME_MS, pointerGestures } from "./gestures.ts";
+import { equal, field, isTruthy, show, vint, vtext, type Value } from "../value/value.ts";
 import { valueToExpr } from "../wire.ts";
 import { num, rec, textField } from "./fields.ts";
 import { attachSocket, type Pending } from "./socket.ts";

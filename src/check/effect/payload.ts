@@ -1,7 +1,7 @@
-import { fail, type Span } from "../errors.ts";
-import type { SExpr } from "../expr.ts";
-import type { Item, Stmt } from "../parser.ts";
-import type { Program } from "./program.ts";
+import { fail, type Span } from "../../errors.ts";
+import type { SExpr } from "../../syntax/expr.ts";
+import type { Item, Stmt } from "../../syntax/parser.ts";
+import type { Program } from "../program.ts";
 
 export function checkPayload(effect: Item & { k: "effect" }, prog: Program) {
   const walk = (stmts: Stmt[], bound: Map<string, "row" | "record">) => {

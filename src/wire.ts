@@ -1,6 +1,6 @@
-import type { SExpr } from "./expr.ts";
-import type { Ui } from "./ui.ts";
-import { field, rec, vint, vtext, NONE, type Value } from "./value.ts";
+import type { SExpr } from "./syntax/expr.ts";
+import type { Ui } from "./syntax/ui.ts";
+import { field, rec, vint, vtext, NONE, type Value } from "./value/value.ts";
 
 export function uiValue(ui: Ui[]): Value {
   return { t: "list", xs: ui.map(oneUi) };

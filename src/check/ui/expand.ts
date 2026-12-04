@@ -1,7 +1,7 @@
-import { fail, type Span } from "../errors.ts";
-import type { SExpr } from "../expr.ts";
-import type { Item } from "../parser.ts";
-import type { Action, Ui } from "../ui.ts";
+import { fail, type Span } from "../../errors.ts";
+import type { SExpr } from "../../syntax/expr.ts";
+import type { Item } from "../../syntax/parser.ts";
+import type { Action, Ui } from "../../syntax/ui.ts";
 
 type Subst = { exprs: Map<string, SExpr>; actions: Map<string, Action> };
 

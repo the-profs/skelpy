@@ -1,8 +1,8 @@
-import { fail, type Span } from "../errors.ts";
-import type { SExpr } from "../expr.ts";
-import type { Item, Stmt } from "../parser.ts";
-import type { Program } from "./program.ts";
-import { childExprs, idents } from "./walk.ts";
+import { fail, type Span } from "../../errors.ts";
+import type { SExpr } from "../../syntax/expr.ts";
+import type { Item, Stmt } from "../../syntax/parser.ts";
+import type { Program } from "../program.ts";
+import { childExprs, idents } from "../walk.ts";
 
 export function checkReplica(effect: Item & { k: "effect" }, prog: Program) {
   const writes = new Set<string>();

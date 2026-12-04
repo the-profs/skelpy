@@ -3,8 +3,8 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 
 import { basename, join, resolve } from "path";
 import { compile, type Program } from "./check.ts";
 import { fail } from "./errors.ts";
-import { parse, type Item, type Param } from "./parser.ts";
-import type { SType } from "./expr.ts";
+import { parse, type Item, type Param } from "./syntax/parser.ts";
+import type { SType } from "./syntax/expr.ts";
 
 export type Manifest = {
   name: string;

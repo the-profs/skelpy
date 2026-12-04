@@ -1,10 +1,10 @@
 import type { Env, FoldStat } from "../eval.ts";
-import type { SExpr } from "../expr.ts";
-import { crossingText, type Event } from "../log.ts";
-import type { Stmt } from "../parser.ts";
-import type { SessionState } from "./presence.ts";
+import type { SExpr } from "../syntax/expr.ts";
+import { crossingText, type Event } from "../log/log.ts";
+import type { Stmt } from "../syntax/parser.ts";
+import type { SessionState } from "./session/presence.ts";
 import type { Program } from "../check/program.ts";
-import { equal, field, isTruthy, rec, reveal, setField, vint, vtext, NONE, type Value } from "../value.ts";
+import { equal, field, isTruthy, rec, reveal, setField, vint, vtext, NONE, type Value } from "../value/value.ts";
 import type { Outcome } from "./outcome.ts";
 
 export class Halt extends Error {

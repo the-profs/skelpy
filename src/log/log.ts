@@ -1,6 +1,6 @@
-import { decode, decodeFrames } from "./codec.ts";
-import type { SchemaHeader } from "./check.ts";
-import { equal, field, hasField, idKey, rec, vint, vtext, NONE, type Value } from "./value.ts";
+import { decode, decodeFrames } from "../value/codec.ts";
+import type { SchemaHeader } from "../check.ts";
+import { equal, field, hasField, idKey, rec, vint, vtext, NONE, type Value } from "../value/value.ts";
 
 export type Event = {
   seq: bigint;

@@ -1,16 +1,16 @@
 import { fail } from "../errors.ts";
-import type { Item, Stmt } from "../parser.ts";
-import { analyzeEffect, showIdentity } from "./effects.ts";
-import { checkCrossings, checkPayload } from "./payload.ts";
+import type { Item, Stmt } from "../syntax/parser.ts";
+import { analyzeEffect, showIdentity } from "./effect/effects.ts";
+import { checkCrossings, checkPayload } from "./effect/payload.ts";
 import { checkPersonal } from "./personal.ts";
 import type { Program } from "./program.ts";
-import { checkReplica } from "./replica.ts";
+import { checkReplica } from "./effect/replica.ts";
 import { checkMigrates } from "./schema.ts";
 import { walkItem } from "./walk.ts";
-import { expandUi } from "./expand.ts";
+import { expandUi } from "./ui/expand.ts";
 import { checkValueExpr } from "./expr.ts";
 import { checkPure, propagateServerPures } from "./pure.ts";
-import { checkFlow, checkPresenceStore, checkScreen } from "./screen.ts";
+import { checkFlow, checkPresenceStore, checkScreen } from "./ui/screen.ts";
 
 export function compile(source: string, items: Item[]): Program {
   const prog = indexItems(items);
