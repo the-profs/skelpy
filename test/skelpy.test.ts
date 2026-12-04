@@ -3602,6 +3602,92 @@ describe("forget finds every mark", () => {
   });
 });
 
+describe("a window that depends on who is looking", () => {
+  // A `where` the index cannot take apart, with the same meaning: the window it gives is the one to match.
+  const source = `
+    record Item {
+      id: Id
+      owner: Id
+      kind: Int
+    }
+    view Card(Item) {
+      allow anyone
+      id
+      owner
+      kind
+    }
+    shared items = []
+    flow mine(items) as Card limit 6 where owner == caller sort kind
+    flow mine_slow(items) as Card limit 6 where (owner == caller) == true sort kind
+    flow odd(items) as Card limit 6 where caller == owner and kind > 40 sort kind
+    flow odd_slow(items) as Card limit 6 where (caller == owner) == true and kind > 40 sort kind
+    flow none_found(items) as Card limit 6 where kind == 7 and owner == caller
+    flow none_found_slow(items) as Card limit 6 where (kind == 7) == true and (owner == caller) == true
+    effect add(kind: Int) {
+      allow anyone
+      let id = Id.new()
+      items[id] <- Item { id: id, owner: caller, kind: kind }
+    }
+    effect drop_first() {
+      allow anyone
+      items[caller] <- Item { id: caller, owner: caller, kind: 0 }
+    }
+    screen Page sees Card {
+      for c in mine key c.id {
+        text "{c.kind}"
+      }
+      for c in mine_slow key c.id {
+        text "{c.kind}"
+      }
+      for c in odd key c.id {
+        text "{c.kind}"
+      }
+      for c in odd_slow key c.id {
+        text "{c.kind}"
+      }
+      for c in none_found key c.id {
+        text "{c.kind}"
+      }
+      for c in none_found_slow key c.id {
+        text "{c.kind}"
+      }
+    }
+  `;
+
+  test("the window found by the person's rows is the one found by reading every row", () => {
+    const next = random(11);
+    const world = new World(load(source));
+    const people = ["ada", "bo", "cy", "di", "ed"];
+    for (const name of people) {
+      world.session(name);
+      world.arrive(name, 0n);
+    }
+    for (let round = 0; round < 40; round++) {
+      for (let i = 0; i < 8; i++) {
+        const who = people[next(people.length)]!;
+        expect(world.call("add", who, [vint(next(80))]).ok).toBe(true);
+      }
+      world.fanout(() => {
+        for (const name of people) {
+          const env = field(world.snapshot(name), "env");
+          for (const [fast, slow] of [["mine", "mine_slow"], ["odd", "odd_slow"], ["none_found", "none_found_slow"]] as const) {
+            expect(field(env, fast)).toBeDefined();
+            expect(field(env, fast)).toEqual(field(env, slow));
+          }
+        }
+      });
+    }
+    // The comparison is not between empty windows.
+    world.fanout(() => {
+      const env = field(world.snapshot("ada"), "env");
+      const mine = field(env, "mine");
+      const odd = field(env, "odd");
+      expect(mine?.t === "list" && mine.xs.length).toBe(6);
+      expect(odd?.t === "list" && odd.xs.length).toBeGreaterThan(0);
+    });
+  });
+});
+
 describe("reading a log by id", () => {
   // The way a patch was applied before the log was read in one pass: one list copied and scanned for each row.
   const longhand = (current: Value, rows: Value[]): Value => {

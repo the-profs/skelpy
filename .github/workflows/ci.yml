@@ -42,6 +42,8 @@ jobs:
         run: bun bench/personal.ts
       - name: A row update reaching 300 windows
         run: bun bench/fanout.ts
+      - name: Commit cost with a window for each person
+        run: bun bench/mine.ts
 
   release:
     name: release build
