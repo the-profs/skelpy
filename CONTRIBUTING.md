@@ -14,7 +14,7 @@ bun src/serve/cli.ts dev examples/stock.sky
 bun src/serve/cli.ts test examples/stock.sky
 ```
 
-`bun test` is the interpreter suite. `skelpy test` runs the `test` blocks inside a program. `bench/commit.ts` fails when a commit gets slower as the log grows. `bench/personal.ts` fails when a commit with `personal` fields gets slower as the state grows. CI runs both on Linux. `bun run verify` runs the suite, the program tests, both benchmarks, the release build and, when Playwright is installed, `scripts/browser.ts` and `projects/booking/browser.ts`, which open two windows in a real browser.
+`bun test` is the interpreter suite. `skelpy test` runs the `test` blocks inside a program. `bench/commit.ts` fails when a commit gets slower as the log grows. `bench/personal.ts` fails when a commit with `personal` fields gets slower as the state grows. CI runs both on Linux, and `bash scripts/release.sh --host` builds the command and the stock server and starts them, as the release does. `bun run verify` runs the suite, the program tests, both benchmarks, the release build and, when Playwright is installed, `scripts/browser.ts` and `projects/booking/browser.ts`, which open two windows in a real browser.
 
 ## Changes
 

@@ -4076,3 +4076,16 @@ describe("crossing keys are scoped to the effect they call", () => {
     expect(old.read("confirmed")).toEqual(vint(1));
   });
 });
+
+describe("a server built into one file", () => {
+  test("it serves the client it was built with, and reads no file beside it", async () => {
+    const server = serveProgram(await Bun.file("examples/stock.sky").text(), { embedded: true, runtime: "/* the client */", port: 0 });
+    try {
+      const res = await fetch(`http://localhost:${server.port}/runtime.js`);
+      expect(res.status).toBe(200);
+      expect(await res.text()).toBe("/* the client */");
+    } finally {
+      server.stop(true);
+    }
+  });
+});

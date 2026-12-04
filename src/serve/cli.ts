@@ -11,7 +11,7 @@ import { bundleRuntime, pageHtml, serveProgram, writeScreens } from "./http.ts";
 const [cmd, file, ...rest] = process.argv.slice(2);
 
 if (!cmd || ((cmd !== "test" && cmd !== "publish") && !file)) {
-  console.log("usage: skelpy dev <file.sky> [--at <iso>] [--slow]\n       skelpy test [file.sky]\n       skelpy build <file.sky>\n       skelpy package <name>\n       skelpy add <path>\n       skelpy publish\n       skelpy call <effect> <file.sky> [arguments] [--remote]\n       skelpy forget <id-hex> <file.sky>\n       skelpy copy <file.sky> <dest>");
+  console.log("usage: skelpy dev <file.sky> [--at <iso>] [--slow]\n       skelpy test [file.sky]\n       skelpy build <file.sky> [--host]\n       skelpy package <name>\n       skelpy add <path>\n       skelpy publish\n       skelpy call <effect> <file.sky> [arguments] [--remote]\n       skelpy forget <id-hex> <file.sky>\n       skelpy copy <file.sky> <dest>");
   process.exit(cmd ? 1 : 0);
 }
 
@@ -146,9 +146,9 @@ if (cmd === "build") {
   await Bun.write("dist/app.sky", source);
   await Bun.write(
     "dist/entry.ts",
-    `import { serveProgram } from "../src/serve/http.ts";\nconst source = ${JSON.stringify(source)};\nserveProgram(source, { embedded: true });\n`,
+    `import { serveProgram } from "../src/serve/http.ts";\nconst source = ${JSON.stringify(source)};\nconst runtime = ${JSON.stringify(js)};\nserveProgram(source, { embedded: true, runtime });\n`,
   );
-  const results = await compileTargets();
+  const results = await compileTargets(rest.includes("--host"));
   await Bun.write("dist/targets.json", `${JSON.stringify(results, null, 2)}\n`);
   console.log(`built dist/ (${js.length} bytes of runtime, ${world.prog.screens.size} screens)`);
   process.exit(results.some((item) => item.ok) ? 0 : 1);
@@ -161,9 +161,9 @@ try {
   process.exit(1);
 }
 
-async function compileTargets(): Promise<{ target: string; ok: boolean; outfile: string }[]> {
+async function compileTargets(hostOnly: boolean): Promise<{ target: string; ok: boolean; outfile: string }[]> {
   const host = hostTarget();
-  const targets = [...new Set([host, "bun-windows-x64", "bun-linux-x64", "bun-darwin-x64", "bun-darwin-arm64"])];
+  const targets = hostOnly ? [host] : [...new Set([host, "bun-windows-x64", "bun-linux-x64", "bun-darwin-x64", "bun-darwin-arm64"])];
   const results: { target: string; ok: boolean; outfile: string }[] = [];
   for (const target of targets) {
     const outfile = resolve("dist", `skelpy-${target}${target.includes("windows") ? ".exe" : ""}`);

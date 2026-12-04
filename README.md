@@ -55,7 +55,7 @@ Then open [http://localhost:4173](http://localhost:4173) in two windows.
 | --- | --- |
 | `skelpy dev <file.sky>` | Run the program and serve the screens |
 | `skelpy test [file.sky]` | Run the `test` blocks in the source |
-| `skelpy build <file.sky>` | Write a standalone server for that program under `dist/` |
+| `skelpy build <file.sky> [--host]` | Write a standalone server for that program under `dist/`, for four platforms, or for this one with `--host` |
 
 `dev` accepts `--slow` (a tight link, so you can see what a phone would wait for) and `--at <iso>` (the shared state as it was at that instant).
 

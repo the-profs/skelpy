@@ -41,6 +41,17 @@ jobs:
       - name: Commit cost with personal fields
         run: bun bench/personal.ts
 
+  release:
+    name: release build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - name: Build the command and the stock server for this machine, and run them
+        run: bash scripts/release.sh --host
+
   browser:
     name: browser
     runs-on: ubuntu-latest
