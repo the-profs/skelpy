@@ -1,6 +1,6 @@
 # Reference
 
-Forms the interpreter in this repository accepts, including changes that are not in release 0.1.1 yet. Released versions are in the [changelog](../CHANGELOG.md). The [guide](guide.md) explains why the forms are shaped this way.
+Forms the interpreter in this repository accepts, including changes that are not in a release yet. Released versions are in the [changelog](../CHANGELOG.md). The [guide](guide.md) explains why the forms are shaped this way.
 
 ## Commands
 

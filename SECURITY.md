@@ -1,6 +1,6 @@
 # Security
 
-The latest release is Skelpy 0.1.1. This repository may be ahead of that tag. It is an early interpreter. Do not put production secrets in it.
+The latest release is Skelpy 0.2.0. This repository may be ahead of that tag. It is an early interpreter. Do not put production secrets in it.
 
 If you believe a program can be made to reveal a `secret`, a field a view does not list, or another session's `local` data, report it privately.
 
