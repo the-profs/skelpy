@@ -159,11 +159,15 @@ export class World {
   private screenCalls = new Map<string, Map<string, SExpr[]>>();
   private frameSeq = -1n;
   private frameShell: { fields: Value; flows: Value; effects: Value; slow: Value; bytes: Value; presence: Value; seq: Value } | null = null;
+  private sharedPatches = new Map<string, { changed: Value; windows: [string, Value][] }>();
 
   fanout(body: () => void) {
     const outer = this.windowCacheOn;
     this.windowCacheOn = true;
-    if (!outer) this.windowCache.clear();
+    if (!outer) {
+      this.windowCache.clear();
+      this.sharedPatches.clear();
+    }
     try {
       body();
     } finally {
@@ -768,9 +772,14 @@ export class World {
   snapshot(session: string, full = true): Value {
     this.session(session);
     const screen = this.screenFor(session);
+    const state = this.sessions.get(session)!;
+    if (!full && this.windowCacheOn && this.canSharePatch(screen)) {
+      const shared = this.sharedPatch(session, screen, state);
+      state.cursor = this.seq;
+      return this.patchEnvelope(session, screen, state, shared.changed);
+    }
     const env = this.visibleEnv(session, screen, full || this.patchNeedsPresence(screen));
     this.applyFlows(env, screen, session);
-    const state = this.sessions.get(session)!;
     const shell = this.patchShell();
     const body: Record<string, Value> = {
       k: vtext(full ? "snap" : "patch"),
@@ -799,6 +808,76 @@ export class World {
       body.changed = rec(this.clientChanges(session, env));
     }
     state.cursor = this.seq;
+    return rec(body);
+  }
+
+  private canSharePatch(screen: Item & { k: "screen" }): boolean {
+    if (Object.keys(this.extra).length > 0) return false;
+    if (this.patchNeedsPresence(screen)) return false;
+    const calls = this.callsFor(screen);
+    for (const flow of this.prog.flows.values()) {
+      if (!calls.has(flow.name) || !this.lastChanged[flow.collection]) continue;
+      if (flow.params.length > 0) return false;
+      for (const name of this.whereNames(flow)) {
+        if (name === "caller") return false;
+        const fields = this.rowFields(flow);
+        if (!fields?.has(name)) return false;
+      }
+    }
+    return true;
+  }
+
+  private sharedPatch(
+    session: string,
+    screen: Item & { k: "screen" },
+    state: { scroll: Map<string, number> },
+  ): { changed: Value; windows: [string, Value][] } {
+    const scroll = [...state.scroll.entries()]
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .map(([name, at]) => `${name}=${at}`)
+      .join(",");
+    const key = `${screen.name}\0${scroll}`;
+    const hit = this.sharedPatches.get(key);
+    if (hit) {
+      for (const [name, value] of hit.windows) this.windows.set(`${session}\0${name}`, value);
+      return hit;
+    }
+    const env = this.visibleEnv(session, screen, false);
+    this.applyFlows(env, screen, session);
+    const changed = rec(this.clientChanges(session, env));
+    const windows: [string, Value][] = [];
+    for (const flow of this.prog.flows.values()) {
+      const value = env.get(flow.name);
+      if (value) windows.push([flow.name, value]);
+    }
+    const built = { changed, windows };
+    this.sharedPatches.set(key, built);
+    return built;
+  }
+
+  private patchEnvelope(
+    session: string,
+    screen: Item & { k: "screen" },
+    state: { mode: string; scroll: Map<string, number> },
+    changed: Value,
+  ): Value {
+    const shell = this.patchShell();
+    const body: Record<string, Value> = {
+      k: vtext("patch"),
+      screen: vtext(screen.name),
+      seq: shell.seq,
+      bytes: shell.bytes,
+      slow: shell.slow,
+      presence: shell.presence,
+      mode: vtext(state.mode),
+      fields: shell.fields,
+      flows: shell.flows,
+      effects: shell.effects,
+      scrolls: rec(Object.fromEntries([...state.scroll].map(([name, at]) => [name, vint(BigInt(at))]))),
+      changed,
+    };
+    const token = this.tokens.get(session);
+    if (token) body.token = vtext(token);
     return rec(body);
   }
 

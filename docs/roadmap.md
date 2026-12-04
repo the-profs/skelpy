@@ -14,7 +14,7 @@ These come before any second machine. They are what the first people who run a p
 
 **The same thread.** Commits that are ready in the same turn share one `fsync`, and the answer is sent after that `fsync`. A crash loses only the group that was not acknowledged. The meaning of `effect` is unchanged: one event, or nothing. Building the patch for each session is still the larger cost, and it happens after the append.
 
-**The first measurement.** At 300 sessions the commit itself is about 0.3 ms. A patch that only changes shared data, and does not touch presence, is about 1.6 ms for all of them. It was about 10 ms when every session scanned every other session. A `flow` with no `where`, and a `where` that reads only the row, are calculated once per commit. A `where` that reads `caller` or a local still runs per session, because those values differ. What remains is the record sent to each session, and any filter that really depends on that session.
+**The first measurement.** At 300 sessions the commit itself is about 0.3 ms. When the patch does not depend on who is looking, it is built once: about 0.8 ms for 500 rows, where it used to be about 23 ms. A `where` that reads `caller` or a local still runs per session. The record that is different for each session, mode and scroll, is still written per session.
 
 **What a first user needs.** An account that survives a new device. A copy of the log that lives outside the process. An install that is not "clone this repository and install Bun". Login, backups, and installation stay outside 0.1.
 

@@ -1754,6 +1754,30 @@ describe("flow window", () => {
       expect(nums).toEqual([vint(2), vint(9)]);
     });
   });
+
+  test("one stock patch is enough for every session", () => {
+    const source = `
+      shared stock = 5
+      screen Page {
+        presence typing = false
+        text "{stock}"
+      }
+      effect buy() {
+        allow anyone
+        stock <- stock - 1
+      }
+    `;
+    const world = new World(load(source));
+    world.snapshot("anna");
+    world.snapshot("luigi");
+    world.call("buy", "anna");
+    world.fanout(() => {
+      const anna = field(field(world.snapshot("anna", false), "changed"), "stock");
+      const luigi = field(field(world.snapshot("luigi", false), "changed"), "stock");
+      expect(anna).toEqual(vint(4));
+      expect(luigi).toEqual(vint(4));
+    });
+  });
 });
 
 describe("face", () => {
