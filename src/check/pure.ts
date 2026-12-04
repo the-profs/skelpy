@@ -54,3 +54,17 @@ function readsHidden(expr: SExpr, prog: Program): boolean {
   });
   return bad;
 }
+
+// A pure that depends on its arguments alone, and calls no pure that does not. An effect may call
+// one, because it reads nothing that the effect has to lock.
+export function pureIsClosed(prog: Program, name: string, seen = new Set<string>()): boolean {
+  const pure = prog.pures.get(name);
+  if (!pure || seen.has(name)) return !!pure;
+  if (prog.pureKind.get(name) !== "closed") return false;
+  seen.add(name);
+  let closed = true;
+  walkExpr(pure.body, (e) => {
+    if ((e.k === "call" || e.k === "preview") && prog.pures.has(e.name) && !pureIsClosed(prog, e.name, seen)) closed = false;
+  });
+  return closed;
+}

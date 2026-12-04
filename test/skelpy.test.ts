@@ -3839,10 +3839,14 @@ describe("a failed expect says what it expected", () => {
   });
 });
 
-describe("a pure inside an effect", () => {
-  const source = (body: string) => `
+describe("a pure inside an effect or a test", () => {
+  const source = (body: string, extra = "") => `
     shared n = 1
     pure twice(x: Int) -> Int { x * 2 }
+    pure both(x: Int) -> Int { twice(x) + twice(x) }
+    pure seen() -> Int { n }
+    pure mixed(x: Int) -> Int { twice(x) + seen() }
+    ${extra}
     effect e() {
       allow anyone
       ${body}
@@ -3850,9 +3854,74 @@ describe("a pure inside an effect", () => {
     screen Page { text "{n} {preview twice(n)}" }
   `;
 
-  test("it does not compile, because the server does not run a pure", () => {
-    expect(() => load(source("n <- twice(n)"))).toThrow(/twice is a pure: call it with preview on a screen/);
-    expect(() => load(source("n <- n * 2"))).not.toThrow();
+  test("a pure of its arguments alone is called in an effect, and runs the same there", () => {
+    const world = new World(load(source("n <- twice(n) + both(1)")));
+    expect(world.call("e", "anna").ok).toBe(true);
+    expect(world.read("n")).toEqual(vint(6));
+    expect(() => load(source("n <- preview twice(n)"))).not.toThrow();
+  });
+
+  test("a pure that reads shared state does not compile in an effect, with the pure that calls one", () => {
+    expect(() => load(source("n <- seen()"))).toThrow(/seen reads shared state: read it in the effect and pass it in/);
+    expect(() => load(source("n <- mixed(1)"))).toThrow(/mixed reads shared state/);
+  });
+
+  test("a pure does not see the names of the effect that calls it", () => {
+    const world = new World(load(source("let y = 5\n      n <- leak(1)", "pure leak(x: Int) -> Int { x + y }")));
+    expect(world.call("e", "anna").ok).toBe(false);
+    expect(world.read("n")).toEqual(vint(1));
+  });
+
+  test("a pure that calls itself stops, and the effect fails", () => {
+    const world = new World(load(source("n <- forever(1)", "pure forever(x: Int) -> Int { forever(x) }")));
+    expect(world.call("e", "anna").ok).toBe(false);
+    expect(world.read("n")).toEqual(vint(1));
+  });
+
+  test("a test calls any pure, and the state it reads is the state at that line", () => {
+    const body = `
+      test "pures in a test" {
+        session anna
+        expect twice(2) == 4
+        expect seen() == 1
+        e()
+        expect seen() == 6
+        expect mixed(1) == 8
+      }
+    `;
+    expect(new World(load(source("n <- twice(n) + both(1)", body))).runTests()).toEqual([]);
+  });
+});
+
+describe("an input with a placeholder", () => {
+  const source = (clauses: string) => `
+    shared last = ""
+    effect rename(next: Text) {
+      allow anyone
+      last <- next
+    }
+    pure filled(value: Text) -> Bool { value != "" }
+    screen Page {
+      local name = ""
+      input name ${clauses} -> rename(name)
+    }
+  `;
+  const placeholder = (clauses: string) => {
+    const ui = field(new World(load(source(clauses))).snapshot("anna"), "ui");
+    return JSON.stringify(ui, (_, v) => (typeof v === "bigint" ? String(v) : v));
+  };
+
+  test("the placeholder reaches the window, in any order with check and hint", () => {
+    expect(placeholder(`placeholder "Your name"`)).toContain("Your name");
+    const both = placeholder(`hint "fill it in" placeholder "Your name" check filled`);
+    expect(both).toContain("Your name");
+    expect(both).toContain("fill it in");
+    expect(placeholder(`check filled placeholder "Your name" hint "fill it in"`)).toContain("Your name");
+  });
+
+  test("an input says its placeholder once, and without one it is empty", () => {
+    expect(() => load(source(`placeholder "a" placeholder "b"`))).toThrow();
+    expect(placeholder("")).not.toContain("Your name");
   });
 });
 

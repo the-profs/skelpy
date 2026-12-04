@@ -36,8 +36,8 @@ Measured by `bench/commit.ts` and `bench/personal.ts`, which CI runs. The second
 
 ## The language
 
-- A `pure` runs on a screen with `preview`. An effect or a test cannot call one.
-- An `input` has no placeholder and no label. Put a `text` above it. `hint` is the message that `check` shows.
+- An effect calls a `pure` only when the pure depends on its arguments alone, and the pures it calls do too. A pure that reads shared state would read what the effect has not locked, so the effect reads it and passes it in. A test calls any pure.
+- An `input` has no label of its own. `placeholder` says what to type while it is empty, and a `text` above it names it once it holds text. `hint` is the message that `check` shows.
 - A number inside a row cannot be compared in a test without `if orders[id] is some(found)`. A missing row is `none`, and `none == 2` does not compare.
 
 ## Where it runs

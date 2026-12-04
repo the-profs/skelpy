@@ -45,7 +45,7 @@ The keyword at the declaration is the place. It does not change later.
 
 There is no `fn`.
 
-- `pure` computes a value. The device may run it as a preview. It does not commit.
+- `pure` computes a value. The device may run it as a preview. It does not commit. An effect or a test may call a `pure` that depends on its arguments alone, `twice(n)`. A `pure` that reads shared state is read on a screen, or in a test, and an effect reads that state itself and passes it in, because the effect has to lock what it reads.
 - `effect` is a transaction on `shared` state, or a call to a `secret`. Not both in the same body. It ends by appending one event, or by appending nothing.
 
 `allow` is required. Without it, the program does not compile. It is the rule for who may run the effect or see the view. `allow anyone` is the open rule. A failed `allow` is `failure forbidden`. `reject "sold out"` is a refusal the effect writes itself, and a test can expect that text.
@@ -54,7 +54,7 @@ An effect body runs on a snapshot of the committed state. Other sessions do not 
 
 ## The screen
 
-`screen` is what one window draws. The built-in pieces are `column`, `row`, `text`, `button`, and `input`. They are a library, not keywords. `gap`, `pad`, and `face` are arguments.
+`screen` is what one window draws. The built-in pieces are `column`, `row`, `text`, `button`, and `input`. They are a library, not keywords. `gap`, `pad`, and `face` are arguments. An `input` takes `placeholder "Your name"`, the text it shows while it is empty, and `check` with `hint`, the pure that decides whether the text is right and the message to show when it is not. The three come in any order.
 
 `button "buy" -> buy()` is an action. On a function, `->` is the result type: `pure after_buy() -> Int`.
 
@@ -114,7 +114,7 @@ test "two buys drop the stock" {
 
 Inside a test, `stock = 5` sets the starting state. It is not an event. `buy() as anna` runs the effect as that session. `expect reject "sold out"` checks a refusal.
 
-`skelpy test file.sky` runs these blocks. In a test, `open_slot("19:00", 4) as operator` calls an effect as the operator, and `expect failure forbidden` and `expect reject "text"` follow the call they check. A test reads a row with `if orders[id] is some(found) { ... }`, or `expect orders[id].state is Paid` for a tag. A test cannot call a `pure`. `bun test` runs the interpreter suite in this repository.
+`skelpy test file.sky` runs these blocks. In a test, `open_slot("19:00", 4) as operator` calls an effect as the operator, and `expect failure forbidden` and `expect reject "text"` follow the call they check. A test reads a row with `if orders[id] is some(found) { ... }`, or `expect orders[id].state is Paid` for a tag. A test may call any `pure`, and the pure reads the state at that line. `bun test` runs the interpreter suite in this repository.
 
 ## Personal data
 

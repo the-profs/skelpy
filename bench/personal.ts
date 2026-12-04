@@ -1,7 +1,7 @@
 // Commit cost with `personal` fields, at a small and at a large state. A commit swaps the marks of
 // the rows it wrote and reads no other row, so the cost stays nearly flat as the state grows. A
 // commit that walks the state is linear in it and scores about 20 here. A forget clears one person
-// where the marks are, and the same ratio is taken for it. This fails above `limit`.
+// where the marks are, and a ratio is taken for it too. This fails above `limit`.
 import { load, World } from "../src/runtime/world.ts";
 import { vtext } from "../src/value/value.ts";
 
@@ -26,6 +26,8 @@ const small = 400;
 const large = 8000;
 const sample = 21;
 const limit = 8;
+// A forget copies the log and the list that holds the person, so it keeps a slope that a commit does not.
+const forgetLimit = 12;
 
 const world = new World(load(source));
 let joined = 0;
@@ -77,13 +79,13 @@ const forgetLate = forgetCost(large);
 const forgetRatio = forgetLate / Math.max(forgetEarly, 0.05);
 console.log(`forget with ${small} personal rows: ${forgetEarly.toFixed(3)} ms`);
 console.log(`forget with ${large} personal rows: ${forgetLate.toFixed(3)} ms`);
-console.log(`ratio: ${forgetRatio.toFixed(2)} for ${large / small} times the rows (limit ${limit})`);
+console.log(`ratio: ${forgetRatio.toFixed(2)} for ${large / small} times the rows (limit ${forgetLimit})`);
 
 if (ratio > limit) {
   console.error("a commit got slower as the state grew");
   process.exit(1);
 }
-if (forgetRatio > limit) {
+if (forgetRatio > forgetLimit) {
   console.error("a forget got slower as the state grew");
   process.exit(1);
 }
