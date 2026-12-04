@@ -14,6 +14,7 @@
   "scripts": {
     "test": "bun test",
     "bench": "bun bench/commit.ts && bun bench/personal.ts",
+    "verify": "bash scripts/verify.sh",
     "dev": "bun src/serve/cli.ts dev examples/stock.sky",
     "check": "bun src/serve/cli.ts test examples/stock.sky"
   },
