@@ -102,6 +102,14 @@ export function compile(source: string, items: Item[]): Program {
     }
     checkCrossings(effect, prog);
     checkPayload(effect, prog);
+    checkReplica(effect, prog);
+  }
+  for (const shared of prog.shared.values()) {
+    if (!shared.replicaOf) continue;
+    if (shared.replicaOf === shared.name) fail(shared.span, `${shared.name} cannot copy itself`);
+    const source = prog.shared.get(shared.replicaOf);
+    if (!source) fail(shared.span, `unknown shared ${shared.replicaOf}`);
+    if (source?.replicaOf) fail(shared.span, `${shared.replicaOf} is a replica`);
   }
   for (const message of prog.messages.values()) {
     if (prog.views.has(message.name)) fail(message.span, `${message.name} is already a view`);
@@ -699,6 +707,66 @@ export function effectNeeds(prog: Program, name: string): QueueNeed[] {
   const effect = prog.effects.get(name);
   if (!effect) return [];
   return [...analyzeEffect(prog, effect).needs, ...personalLocks(prog, effect)];
+}
+
+function checkReplica(effect: Item & { k: "effect" }, prog: Program) {
+  const writes = new Set<string>();
+  const collect = (stmts: Stmt[]) => {
+    for (const stmt of stmts) {
+      if (stmt.k === "write" && stmt.path.steps.length === 0 && prog.shared.has(stmt.path.root) && !prog.shared.get(stmt.path.root)?.replicaOf) {
+        writes.add(stmt.path.root);
+      }
+      if (stmt.k === "if") {
+        collect(stmt.then);
+        collect(stmt.else);
+      }
+      if (stmt.k === "at" || stmt.k === "gateCall" || stmt.k === "queueFull") collect(stmt.body);
+    }
+  };
+  collect(effect.body);
+  const visit = (stmts: Stmt[]) => {
+    for (const stmt of stmts) {
+      if (stmt.k === "allow" || stmt.k === "expect") scanReplica(stmt.expr, writes, prog, stmt.span);
+      if (stmt.k === "write") {
+        const target = stmt.path.steps.length === 0 ? stmt.path.root : undefined;
+        for (const name of idents(stmt.expr)) {
+          const of = prog.shared.get(name)?.replicaOf;
+          if (!of) continue;
+          const into = target ? prog.shared.get(target)?.replicaOf : undefined;
+          if (into === of) continue;
+          fail(stmt.span, `${name} is a replica of ${of}`);
+        }
+        scanReplica(stmt.expr, writes, prog, stmt.span);
+      }
+      if (stmt.k === "if") {
+        scanReplica(stmt.cond, writes, prog, stmt.span);
+        visit(stmt.then);
+        visit(stmt.else);
+      }
+      if (stmt.k === "at" || stmt.k === "gateCall" || stmt.k === "queueFull") visit(stmt.body);
+    }
+  };
+  visit(effect.body);
+}
+
+function scanReplica(expr: SExpr, writes: Set<string>, prog: Program, span: Span) {
+  if (expr.k === "binop" && (expr.op === "==" || expr.op === "!=")) {
+    const left = idents(expr.a);
+    const right = idents(expr.b);
+    for (const name of left) {
+      const of = prog.shared.get(name)?.replicaOf;
+      if (of && right.has(of)) fail(span, `${name} is a replica of ${of}`);
+    }
+    for (const name of right) {
+      const of = prog.shared.get(name)?.replicaOf;
+      if (of && left.has(of)) fail(span, `${name} is a replica of ${of}`);
+    }
+  }
+  for (const name of idents(expr)) {
+    const of = prog.shared.get(name)?.replicaOf;
+    if (of && writes.has(of)) fail(span, `${name} is a replica of ${of}`);
+  }
+  for (const child of childExprs(expr)) scanReplica(child, writes, prog, span);
 }
 
 function checkPayload(effect: Item & { k: "effect" }, prog: Program) {

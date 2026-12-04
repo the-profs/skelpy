@@ -42,11 +42,17 @@ after 0.ms apply(intent) key intent else undo(intent)
 
 The key is `Text`, `Int`, or `Id`. Delivery is at least once. The same key does not append a second event. Messages from one effect run in source order, and a later one waits until the earlier one has an outcome. `else` runs when the later effect rejects, and that event carries the same key, so a duplicate does not compensate twice. `pending` on the first effect stays until the later effect commits, or the `else` effect commits. `stop` removes a message that has not run. A crash after the first commit reloads the message and delivers it again.
 
-This is the delivery. One process can still run both commits in one turn when nothing holds them apart. The tests hold delivery, then delay it, duplicate it, drop it, reorder it, and reload the log between the two commits. A replica that may lag, and `forget` across domains, are still this milestone.
+This is the delivery. One process can still run both commits in one turn when nothing holds them apart. The tests hold delivery, then delay it, duplicate it, drop it, reorder it, and reload the log between the two commits. `forget` across domains is still this milestone.
 
 ### Reference data
 
-An effect does not read a second domain. A price list that every domain needs is an explicit replica, copied in, not a live read. The type says the replica may lag. A program cannot use it where the current value of the other domain is required. A stale copy must not look like the latest commit.
+An effect does not read a second domain. A price list that every domain needs is an explicit replica, copied in, not a live read.
+
+```sky
+replica listed of price = 5
+```
+
+`listed` can move on its own. Writing it where the current `price` is required does not compile, and neither does comparing the two. A later effect that only reads `listed` does not read `price`.
 
 ### What may be copied
 

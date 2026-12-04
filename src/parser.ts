@@ -29,7 +29,7 @@ export type Stmt =
   | { k: "queueFull"; name: string; body: Stmt[]; span: Span };
 
 export type Item =
-  | { k: "shared"; name: string; init: SExpr; span: Span }
+  | { k: "shared"; name: string; init: SExpr; replicaOf?: string; span: Span }
   | { k: "record"; name: string; fields: { name: string; type: SType; personal?: string }[]; span: Span }
   | { k: "migrate"; record: string; from: number; to: number; body: SExpr; span: Span }
   | { k: "view"; name: string; of: string; fields: string[]; allow: SExpr | null; span: Span }
@@ -77,6 +77,7 @@ class Parser {
   private one(): Item {
     const t = this.peek();
     if (t.k === "kw" && t.s === "shared") return this.shared();
+    if (t.k === "kw" && t.s === "replica") return this.replica();
     if (t.k === "kw" && t.s === "record") return this.record();
     if (t.k === "kw" && t.s === "view") return this.view();
     if (t.k === "kw" && t.s === "message") return this.message();
@@ -140,6 +141,16 @@ class Parser {
     this.eatSym("=");
     const init = this.expr();
     return { k: "shared", name, init, span };
+  }
+
+  private replica(): Item {
+    const span = this.eatKw("replica").span;
+    const name = this.eatId();
+    if (this.eatId() !== "of") fail(this.peek().span, "expected of");
+    const replicaOf = this.eatId();
+    this.eatSym("=");
+    const init = this.expr();
+    return { k: "shared", name, init, replicaOf, span };
   }
 
   private personalMark(): { name: string; subject?: string } {

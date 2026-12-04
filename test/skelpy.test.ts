@@ -2219,3 +2219,62 @@ describe("crossings", () => {
     expect(world.outbox).toHaveLength(0);
   });
 });
+
+describe("replicas", () => {
+  const source = `
+    shared price = 5
+    replica listed of price = 5
+    shared orders = []
+    effect copy() {
+      allow anyone
+      listed <- price
+    }
+    effect nudge() {
+      allow anyone
+      listed <- listed + 1
+    }
+    screen Page { text "{listed}" }
+  `;
+
+  test("a replica stays apart from the current value", () => {
+    expect(() => load(`replica listed of missing = 1\nscreen Page { text "x" }`)).toThrow(/unknown shared missing/);
+    expect(() => load(`
+      shared price = 5
+      replica listed of price = 5
+      effect put() {
+        allow anyone
+        price <- listed
+      }
+      screen Page { text "x" }
+    `)).toThrow(/listed is a replica of price/);
+    expect(() => load(`
+      shared price = 5
+      replica listed of price = 5
+      shared orders = []
+      effect bill(id: Id) {
+        allow anyone
+        orders[id] <- listed
+      }
+      screen Page { text "x" }
+    `)).toThrow(/listed is a replica of price/);
+    expect(() => load(`
+      shared price = 5
+      replica listed of price = 5
+      effect same() {
+        allow listed == price
+        price <- 1
+      }
+      screen Page { text "x" }
+    `)).toThrow(/listed is a replica of price/);
+    const world = new World(load(source));
+    expect(world.call("nudge", "anna").ok).toBe(true);
+    expect(world.read("listed")).toEqual(vint(6));
+    expect(world.read("price")).toEqual(vint(5));
+    const reads = world.log[0]!.reads;
+    const names = reads.t === "list" ? reads.xs.map((item) => field(item, "name")) : [];
+    expect(names).toEqual([vtext("listed")]);
+    expect(world.call("copy", "anna").ok).toBe(true);
+    expect(world.read("listed")).toEqual(vint(5));
+    expect(world.read("price")).toEqual(vint(5));
+  });
+});

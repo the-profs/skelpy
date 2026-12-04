@@ -26,7 +26,7 @@ skelpy publish
 
 ## Keywords
 
-`shared` `local` `presence` `secret` `pure` `effect` `view` `message` `screen` `sees` `flow` `limit` `key` `if` `else` `for` `in` `preview` `tell` `live` `test` `expect` `history` `session` `close` `as` `not` `and` `or` `true` `false` `allow` `anyone` `reject` `record` `let` `drop` `export` `use` `component` `pending` `failure` `enum` `migrate` `personal` `none` `some` `is` `where` `sort` `after` `stop` `every` `gate` `locks` `at` `queue` `forget` `declassify`
+`shared` `local` `presence` `secret` `pure` `effect` `view` `message` `screen` `sees` `flow` `limit` `key` `if` `else` `for` `in` `preview` `tell` `live` `test` `expect` `history` `session` `close` `as` `not` `and` `or` `true` `false` `allow` `anyone` `reject` `record` `let` `drop` `export` `use` `component` `pending` `failure` `enum` `migrate` `personal` `none` `some` `is` `where` `sort` `after` `stop` `every` `gate` `locks` `at` `queue` `forget` `declassify` `replica`
 
 After `tell`, the gestures are `focus`, `scroll`, `go`, `back`, and `download`. `go` takes a screen: `tell go Detail(id)`.
 
@@ -123,6 +123,8 @@ message Credit(Order) {
 
 after 0.ms apply(Credit(orders[id])) key id else undo(id)
 ```
+
+`replica listed of price = 5` is a copy of `price`. The copy can move on its own. It cannot be written where the current `price` is required, and it cannot be compared with `price`.
 
 `after` with a `key` is a message to a later effect. The key is `Text`, `Int`, or `Id`. The same key does not append a second event. `else` names the effect that runs if the later effect rejects. Messages from one effect run in source order. `pending` on the first effect stays until the later effect commits, or the `else` effect commits. `stop` removes a message that has not run.
 
