@@ -32,7 +32,13 @@ Skelpy is a poor fit for a brochure site, a batch job with no interface, or an a
 
 ## Install
 
-[Bun](https://bun.sh) 1.4.5 or newer.
+Download `skelpy` for your system from the [latest release](https://github.com/the-profs/skelpy/releases/latest). That file is the command. It runs a `.sky` program without a separate install of this repository.
+
+```sh
+skelpy dev examples/stock.sky
+```
+
+To work on the language itself, use [Bun](https://bun.sh) 1.4.5 or newer:
 
 ```sh
 git clone https://github.com/the-profs/skelpy.git

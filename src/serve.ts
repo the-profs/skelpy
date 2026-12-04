@@ -1,5 +1,6 @@
 import { closeSync, existsSync, fsyncSync, ftruncateSync, mkdirSync, openSync, readFileSync, renameSync, statSync, watch, writeFileSync, writeSync } from "fs";
 import { basename, dirname, join, resolve } from "path";
+import { browserRuntime } from "./browser-runtime.ts";
 import { encode, decode } from "./codec.ts";
 import { resolveProgram } from "./package.ts";
 import { World } from "./runtime.ts";
@@ -185,13 +186,21 @@ export function writeScreens(dir: string, world: World) {
 }
 
 export async function bundleRuntime(): Promise<string> {
-  const built = await Bun.build({
-    entrypoints: [`${import.meta.dir}/client/main.ts`],
-    target: "browser",
-    minify: true,
-  });
-  if (!built.success) throw new Error(built.logs.map((item) => item.message).join("\n"));
-  return built.outputs[0]!.text();
+  const entry = join(import.meta.dir, "client/main.ts");
+  if (existsSync(entry)) {
+    try {
+      const built = await Bun.build({
+        entrypoints: [entry],
+        target: "browser",
+        minify: true,
+      });
+      if (built.success) return built.outputs[0]!.text();
+    } catch {
+      // A compiled skelpy has no bundler. The release embeds the client instead.
+    }
+  }
+  if (browserRuntime) return browserRuntime;
+  return embeddedRuntime();
 }
 
 export type StyleSheet = { href: string; file: string };
