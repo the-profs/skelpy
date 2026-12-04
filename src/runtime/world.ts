@@ -480,8 +480,11 @@ export class World {
         });
         let undoForget: (() => void) | null = null;
         if (forgets.length) {
+          const marked = this.markedNames(forgets);
           undoForget = this.applyForgets(forgets);
           this.rewrite = true;
+          // What a forget cleared is a change to the people watching, as much as a write is.
+          for (const name of marked) changed[name] = this.shared.get(name) ?? NONE;
         }
         try {
           this.saved(this.log.at(-1));
@@ -501,7 +504,8 @@ export class World {
         if (!forgets.length) this.pending = applySchedule(schedule, this.pending);
         this.noteEvent(this.log.at(-1)!, forgets.length ? undefined : rewritten);
         this.afters.set(owner, (this.afters.get(owner) ?? 0) + added);
-        this.lastChanged = changed;
+        // The commits that a call sends on to other effects are one change to the people watching.
+        this.lastChanged = this.carrying ? { ...this.lastChanged, ...changed } : changed;
         this.lastPatchBytes = bytes;
         this.lastEffect = effect;
         noteSession(this.surface(), as, effect);
@@ -786,7 +790,9 @@ export class World {
     const as = stmt.as ?? this.forcedAs ?? ([...this.sessions.keys()].at(-1) ?? session);
     if (stmt.as) this.session(stmt.as);
     const args = stmt.args.map((arg) => this.ev(arg, env));
-    const outcome = this.call(stmt.name, as, args, stmt.as ? undefined : this.forcedCaller);
+    // In a test block `as operator` is the operator, the same name the program reads in `allow`.
+    const caller = stmt.as === "operator" ? this.operatorId : stmt.as ? undefined : this.forcedCaller;
+    const outcome = this.call(stmt.name, as, args, caller);
     this.lastOutcome = outcome;
     if (outcome.ok) this.sync(env);
     return outcome.ok ? outcome : { ...outcome, result: NONE };
@@ -940,15 +946,25 @@ export class World {
     return [...new Set(this.outbox.filter((job) => job.callerKey === caller).map((job) => job.source))];
   }
 
+  private carrying = false;
+
+  // The commits of one delivery pass are one change to the people watching, so their changed
+  // names are joined and the patch carries each collection that any of them wrote.
   deliverCrossings(): number {
-    return deliverReady(
-      this.delivering,
-      (busy) => {
-        this.delivering = busy;
-      },
-      () => headCrossing(this.outbox, this.time, (job) => job.kind !== "forget"),
-      (job) => this.receive(job),
-    );
+    const outer = this.carrying;
+    this.carrying = true;
+    try {
+      return deliverReady(
+        this.delivering,
+        (busy) => {
+          this.delivering = busy;
+        },
+        () => headCrossing(this.outbox, this.time, (job) => job.kind !== "forget"),
+        (job) => this.receive(job),
+      );
+    } finally {
+      this.carrying = outer;
+    }
   }
 
   step(index: number): string {
@@ -1052,7 +1068,17 @@ export class World {
     this.saved(event);
   }
 
+  // The shared names that hold a mark of these people. It is read before their values are cleared.
+  private markedNames(ids: Value[]): string[] {
+    const names = new Set<string>();
+    for (const id of ids) {
+      for (const domain of this.domains(id)) if (domain.startsWith("name:")) names.add(domain.slice("name:".length).split(":")[0]!);
+    }
+    return [...names];
+  }
+
   private commitDeletion(subject: Value, gate: string): boolean {
+    const marked = this.markedNames([subject]);
     const undo = this.applyForgets([subject]);
     this.rewrite = true;
     const seen = this.seq;
@@ -1082,6 +1108,9 @@ export class World {
       return false;
     }
     this.noteEvent(event);
+    const cleared = Object.fromEntries(marked.map((name) => [name, this.shared.get(name) ?? NONE]));
+    this.lastChanged = this.carrying ? { ...this.lastChanged, ...cleared } : cleared;
+    noteSession(this.surface(), "clock", "forget");
     return true;
   }
 

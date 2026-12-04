@@ -301,7 +301,35 @@ function keepType(row: Value, next: Value): Value {
 }
 
 function showExpr(expr: SExpr): string {
-  if (expr.k === "name") return expr.n;
-  if (expr.k === "binop") return `${showExpr(expr.a)} ${expr.op} ${showExpr(expr.b)}`;
-  return expr.k;
+  switch (expr.k) {
+    case "name":
+      return expr.n;
+    case "int":
+      return String(expr.n);
+    case "text":
+      return JSON.stringify(expr.s);
+    case "bool":
+      return String(expr.v);
+    case "money":
+      return `${expr.cents} ${expr.cur}`;
+    case "unop":
+      return `${expr.op === "not" ? "not " : "-"}${showExpr(expr.a)}`;
+    case "binop":
+      return `${showExpr(expr.a)} ${expr.op} ${showExpr(expr.b)}`;
+    case "field":
+      return `${showExpr(expr.a)}.${expr.name}`;
+    case "index":
+      return `${showExpr(expr.a)}[${showExpr(expr.i)}]`;
+    case "call":
+    case "preview":
+      return `${expr.k === "preview" ? "preview " : ""}${expr.name}(${expr.args.map(showExpr).join(", ")})`;
+    case "method":
+      return `${showExpr(expr.recv)}.${expr.name}(${expr.args.map(showExpr).join(", ")})`;
+    case "is":
+      return `${showExpr(expr.a)} is ${expr.pattern.k === "some" ? `some(${expr.pattern.name})` : expr.pattern.k === "tag" ? expr.pattern.name : "none"}`;
+    case "forgotten":
+      return `forgotten ${showExpr(expr.subject)}`;
+    default:
+      return expr.k;
+  }
 }

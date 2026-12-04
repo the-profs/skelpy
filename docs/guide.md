@@ -114,7 +114,7 @@ test "two buys drop the stock" {
 
 Inside a test, `stock = 5` sets the starting state. It is not an event. `buy() as anna` runs the effect as that session. `expect reject "sold out"` checks a refusal.
 
-`skelpy test file.sky` runs these blocks. `bun test` runs the interpreter suite in this repository.
+`skelpy test file.sky` runs these blocks. In a test, `open_slot("19:00", 4) as operator` calls an effect as the operator, and `expect failure forbidden` and `expect reject "text"` follow the call they check. A test reads a row with `if orders[id] is some(found) { ... }`, or `expect orders[id].state is Paid` for a tag. A test cannot call a `pure`. `bun test` runs the interpreter suite in this repository.
 
 ## Personal data
 

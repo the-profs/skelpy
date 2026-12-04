@@ -8,7 +8,7 @@ Forms the interpreter in this repository accepts, including changes that are not
 skelpy dev <file.sky> [--at <iso>] [--slow]
 skelpy test [file.sky]
 skelpy build <file.sky>
-skelpy call <effect> <file.sky> [--remote]
+skelpy call <effect> <file.sky> [arguments] [--remote]
 skelpy forget <id-hex> <file.sky>
 skelpy copy <file.sky> <dest>
 skelpy package <name>
@@ -20,7 +20,7 @@ skelpy publish
 
 `build` writes `dist/`: the screens, the browser runtime, and a standalone server of that program for the host and for Windows, Linux, and macOS. A target that cannot be compiled on this machine is reported and skipped. The command succeeds if one target succeeds.
 
-`call` runs an effect as the operator. A trimmed log prints a line on standard error and leaves `ok` on standard output.
+`call` runs an effect as the operator. The words after the file are its arguments, one word for each parameter: `Text` as it is, `Int` and `Money` as whole numbers (`Money` in minor units), `Id` as 32 hex digits. `skelpy call open_slot projects/booking/booking.sky 19:00 4` opens a slot. A trimmed log prints a line on standard error and leaves `ok` on standard output.
 
 `copy` writes the log to another file and `fsync`s that file. `forget` rewrites the live log and does not touch this copy. Removing the copy is the operator's job.
 
@@ -134,7 +134,7 @@ after 0.ms apply(Credit(orders[id])) key id else undo(id)
 
 A crossing can commit its first effect on one log and the later effect on another. The first log keeps the message until the second log has recorded the key.
 
-`after` with a `key` is a message to a later effect. The key is `Text`, `Int`, or `Id`, kept with a hash of the canonical argument bytes. The same key and the same arguments do not append a second event. The same key with different arguments fails and runs `else` once. The hash is stored, so a reload does not forget the mismatch. `else` also runs when the later effect rejects. Messages from one effect run in source order. `pending` on the first effect stays until the later effect commits, or the `else` effect commits. `stop` removes a message that has not run.
+`after` with a `key` is a message to a later effect. The key is `Text`, `Int`, `caller`, a parameter, or a name bound by `let x = Id.new()`, kept with a hash of the canonical argument bytes. A key names one intention. It is not scoped to the effect it calls: two messages with the same key value, even to different effects, are one key, and the second one with other arguments fails and runs `else`. A guest's `Id` is therefore the wrong key for a request that the same guest can make again. A fresh `Id` is a new intention. The same key and the same arguments do not append a second event. The same key with different arguments fails and runs `else` once. The hash is stored, so a reload does not forget the mismatch. `else` also runs when the later effect rejects. Messages from one effect run in source order. `pending` on the first effect stays until the later effect commits, or the `else` effect commits. `stop` removes a message that has not run.
 
 ```sky
 after 0.ms apply(intent) key intent else undo(intent)

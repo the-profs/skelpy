@@ -8,6 +8,9 @@ import { rejectIdNew } from "../expr.ts";
 
 export function checkScreen(prog: Program, screen: Item & { k: "screen" }) {
   const hidden = hiddenFields(screen, prog);
+  // A bare name that the screen binds itself is not a read of a hidden field.
+  const own = new Set<string>([...screen.params.map((p) => p.name), ...[...screen.locals, ...screen.presence].flatMap((s) => (s.k === "local" || s.k === "presence" ? [s.name] : []))]);
+  loopNames(screen.ui, own);
   for (const local of [...screen.locals, ...screen.presence]) {
     if (local.k === "local" || local.k === "presence") walkExpr(local.expr, (e) => rejectIdNew(e));
   }
@@ -16,7 +19,7 @@ export function checkScreen(prog: Program, screen: Item & { k: "screen" }) {
   checkInputs(screen.ui, prog);
   walkUi(screen.ui, (e) => {
     rejectIdNew(e);
-    if ((e.k === "field" || e.k === "name") && hidden.has(e.k === "field" ? e.name : e.n)) {
+    if ((e.k === "field" || (e.k === "name" && !own.has(e.n))) && hidden.has(e.k === "field" ? e.name : e.n)) {
       const shown = e.k === "field" ? e.name : e.n;
       fail(e.span, `${shown} is not in the views this screen sees`);
     }
@@ -62,6 +65,20 @@ export function checkFlow(flow: Item & { k: "flow" }, prog: Program) {
   walkExpr(flow.where, (e) => {
     if (e.k === "name" && !known.has(e.n)) fail(e.span, `${e.n} is not in scope for this flow`);
   });
+}
+
+function loopNames(ui: Ui[], into: Set<string>) {
+  for (const node of ui) {
+    if (node.k === "column" || node.k === "row" || node.k === "scroll" || node.k === "table" || node.k === "cell" || node.k === "layer") loopNames(node.children, into);
+    if (node.k === "if") {
+      loopNames(node.then, into);
+      loopNames(node.else, into);
+    }
+    if (node.k === "for") {
+      into.add(node.item);
+      loopNames(node.children, into);
+    }
+  }
 }
 
 function checkFors(ui: Ui[], prog: Program) {

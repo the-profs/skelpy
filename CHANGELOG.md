@@ -12,6 +12,9 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 - `replica listed of price = 5` is a copy. It cannot be written where the current `price` is required, compared with `price`, renamed with `let` and then written back, or sent with `after`.
 - `forget` clears a `personal` value on this log, including a message that has not been delivered. A copy already committed on another log is deleted only after that log confirms. Until then `forgotten caller` is false. A node that never answers leaves it false. `skelpy copy` is not rewritten.
 - A crossing can commit on a second log. The sender keeps the message until that log has the key. Two senders do not share one queue.
+- `skelpy call open_slot booking.sky 19:00 4` passes arguments to the effect, one word for each parameter: `Text`, `Int`, `Money` in minor units, and `Id` as 32 hex digits. `skelpy test` with no file also runs the programs under `projects/`.
+- In a `test` block `as operator` calls the effect as the operator, so an effect with `allow caller == operator` can be tested.
+- A `let` that binds `Id.new()` can be a crossing key. A key names one intention, and a fresh `Id` is a new one.
 
 ### Changed
 
@@ -26,6 +29,12 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 - A commit no longer walks the whole log. Its cost stays flat as the log grows, where it used to grow with the number of events (0.25 ms at 200 events, 5.3 ms at 6400). A program with no `personal` field skips the walk of marks altogether.
 - A commit with `personal` fields no longer reads the rows it did not write. It seals, diffs and marks only the rows that changed, and a key for an `Id` is computed once. With 4000 rows a commit went from 51 ms to 0.1 ms, and it stays about flat as the collection grows. The write still looks its own row up by scanning the list.
 - The 64 KiB cap on a patch counts what a commit writes, which is the changed rows of a collection. It used to count the whole collection, so a collection of about 600 rows with a `personal` field refused every write with `unavailable`. A single write above the cap is still refused.
+- A patch carries every collection that a chain of crossing commits wrote. A window used to receive only the last commit of the chain, so the seats that `take` changed did not move until the page was reloaded.
+- `forget` sends the collection it cleared to the windows, on this log and when the deletion comes from another one. The window of the person who asked used to keep showing the name until a reload.
+- A screen `local`, a `for` variable, a `presence`, or a screen parameter may share the name of a hidden field. `item.phone` is still refused.
+- A tag at the end of a condition, `if state == Paid {`, is not read as a record. A record literal still needs a field after the brace, or none.
+- An effect that calls a `pure` does not compile. The server has no pure to run, and the call used to fail with `unavailable` when the effect ran.
+- A failed `expect` in a program test shows the expression, `expected orders[anna].state is Paid`, and not only its kind.
 - An effect that calls another effect keeps the `after` it recorded. A `replica` cannot be renamed through `if` or a list, or compared inside `let`.
 - The account token stays in the cookie. It is not written into the patch.
 - `forget` still holds after the log is compacted and loaded again. `forgotten caller` stays true after that load. The result of an effect cannot carry a personal field out of its mark.
