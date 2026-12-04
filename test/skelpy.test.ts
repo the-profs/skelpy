@@ -13,10 +13,22 @@ import { attachLog, copyLog, logCutLine, openLog, replaceFile, trimFile } from "
 import { load, World } from "../src/runtime/world.ts";
 import { serveProgram, sessionCookie, slowLink, styleSheets, thin, writeScreens } from "../src/serve/http.ts";
 import { eventValue } from "../src/log/log.ts";
-import { carryRows, rowAt, sameRow } from "../src/value/rows.ts";
+import { carryRows, rowAt, rowsWritten, sameRow } from "../src/value/rows.ts";
 import { callArgs } from "../src/serve/args.ts";
 import { equal, field, rec, reveal, show, vid, vint, vtext, type Value } from "../src/value/value.ts";
 import { exprValue, valueToExpr } from "../src/wire/wire.ts";
+
+// A seeded generator that keeps all its bits, so a run can be repeated and no choice is missed.
+function random(seed: number): (n: number) => number {
+  let state = seed >>> 0;
+  return (n) => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) % n;
+  };
+}
 
 function shows(v: Value | undefined, word: string): boolean {
   if (!v) return false;
@@ -3304,8 +3316,7 @@ describe("personal marks", () => {
     const world = new World(load(source));
     const people = Array.from({ length: 8 }, (_, n) => `user${n}`);
     const marks = () => new Map(people.map((who) => [who, world.domains(world.session(who)).sort().join(",")]));
-    let seed = 7;
-    const next = (n: number) => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) % n;
+    const next = random(7);
     for (let step = 0; step < 300; step++) {
       const who = people[next(people.length)]!;
       const pick = next(10);
@@ -3323,8 +3334,7 @@ describe("personal marks", () => {
 });
 
 describe("rows by place", () => {
-  let seed = 11;
-  const next = (n: number) => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) % n;
+  const next = random(11);
   const keys: Value[] = [vtext("7"), vint(7), vint(8), vtext("a"), vid(3), vid(4)];
   const row = (key: Value, n: number): Value => rec({ id: key, n: vint(n) });
 
@@ -3357,6 +3367,16 @@ describe("rows by place", () => {
       const asked = [...keys, ...Array.from({ length: 20 }, (_, n) => vint(500 + n)), ...Array.from({ length: 70 }, (_, n) => vint(900 + n))];
       for (const old of siblings) for (const key of asked) expect(rowAt(old, key)).toBe(old.findIndex((item) => sameRow(item, key)));
     }
+  });
+
+  test("the rows written as a text are found, and a list with two of them says it cannot tell", () => {
+    const xs = Array.from({ length: 50 }, (_, n) => rec({ id: n % 2 ? vint(n) : vtext(String(n)), n: vint(n) }));
+    expect(rowsWritten(xs, "7")).toEqual([7]);
+    expect(rowsWritten(xs, "8")).toEqual([8]);
+    expect(rowsWritten(xs, "99")).toEqual([]);
+    const twice = [...xs, rec({ id: vint(7), n: vint(0) })];
+    expect(rowsWritten(twice, "7")).toBeNull();
+    expect(rowsWritten(twice.slice(0, 20), "7")).toEqual([7]);
   });
 
   test("a list of text and a list of numbers do not share a key", () => {
@@ -3418,6 +3438,96 @@ describe("rows by place", () => {
       expect(equal(field(rows[n]!, "id")!, world.session(m.who))).toBe(true);
       expect(show(reveal(field(rows[n]!, "city")!))).toBe(m.city);
     });
+  });
+});
+
+describe("forget finds every mark", () => {
+  const source = `
+    record Note {
+      id: Id
+      personal body of id: Text
+      city: Text
+    }
+    message Copy(Note) {
+      allow anyone
+      id
+      body
+    }
+    shared notes = []
+    shared slips = []
+    effect keep(personal body of caller: Text) {
+      allow anyone
+      notes[caller] <- Note { id: caller, body: body, city: "Rome" }
+    }
+    effect move(city: Text) {
+      allow anyone
+      notes[caller].city <- city
+    }
+    effect send() {
+      allow anyone
+      after 0.ms file(caller, Copy(notes[caller])) key caller else file(caller, Copy(notes[caller]))
+    }
+    effect file(id: Id, copy: Text) {
+      allow caller == clock
+      slips[id] <- copy
+    }
+    effect forget_me() {
+      allow anyone
+      forget caller
+    }
+    screen Page { text "x" }
+  `;
+
+  // The index says where a person is, and a forget clears only there. So the search that proves it
+  // does not use the index: it reads the log, the state, the messages, the pending jobs and the
+  // snapshot for the words that the person wrote, and finds none.
+  // With 6 people the rows are read one by one. With 60 the collection is long enough to keep the
+  // place of each row, and a forget clears the rows that hold the person and no others.
+  for (const count of [6, 60]) test(`after a forget nothing the person wrote is left in the log, the state, or a message (${count} people)`, () => {
+    const world = new World(load(source));
+    world.autoDeliver = false;
+    const people = Array.from({ length: count }, (_, n) => `user${n}`);
+    const written = new Map<string, string[]>(people.map((who) => [who, []]));
+    const inside = world as unknown as { compacted: { state: Map<string, Value>; pending: { args: Value[] }[]; crossings: { args: Value[]; elseArgs: Value[] }[] } | null; pending: { args: Value[] }[]; lastCrossing: { args: Value[]; elseArgs: Value[] } | null };
+    const everywhere = (word: string): boolean => {
+      const hit = (value: Value | undefined) => shows(value, word);
+      for (const event of world.log) if ([event.args, event.result, event.writes, event.schedule, event.declassify, event.reads].some(hit)) return true;
+      for (const name of ["notes", "slips"]) if (hit(world.read(name))) return true;
+      for (const job of world.outbox) if (job.args.some(hit) || job.elseArgs.some(hit)) return true;
+      for (const job of inside.pending) if (job.args.some(hit)) return true;
+      if (inside.lastCrossing && (inside.lastCrossing.args.some(hit) || inside.lastCrossing.elseArgs.some(hit))) return true;
+      const snap = inside.compacted;
+      if (snap) {
+        for (const value of snap.state.values()) if (hit(value)) return true;
+        for (const job of snap.pending) if (job.args.some(hit)) return true;
+        for (const job of snap.crossings) if (job.args.some(hit) || job.elseArgs.some(hit)) return true;
+      }
+      return false;
+    };
+    const marks = () => new Map(people.map((who) => [who, world.domains(world.session(who)).sort().join(",")]));
+    const next = random(5);
+    for (let step = 0; step < count * 60; step++) {
+      const who = people[next(people.length)]!;
+      const pick = next(12);
+      if (pick < 4) {
+        const word = `secret-${who}-${step}`;
+        written.get(who)!.push(word);
+        world.call("keep", who, [vtext(word)]);
+      } else if (pick < 6) world.call("move", who, [vtext(`city ${step}`)]);
+      else if (pick < 8) world.call("send", who, []);
+      else if (pick < 9) world.deliverCrossings();
+      else if (pick < 10 && next(4) === 0) world.compact(world.seq);
+      else if (pick >= 10) {
+        world.call("forget_me", who, []);
+        for (const word of written.get(who)!) expect(everywhere(word)).toBe(false);
+        written.set(who, []);
+      }
+      const live = marks();
+      (world as unknown as { reindex(): void }).reindex();
+      expect(marks()).toEqual(live);
+    }
+    // The words of the people who were not forgotten are still there.
+    expect(people.some((who) => written.get(who)!.some(everywhere))).toBe(true);
   });
 });
 

@@ -18,6 +18,8 @@ export function sameRow(item: Value, key: Value): boolean {
 }
 
 const places = new WeakMap<readonly Value[], Map<string, number>>();
+// Places that two rows answer to, where a place cannot name one row alone.
+const shared = new WeakSet<Map<string, number>>();
 
 function scalar(v: Value): boolean {
   return v.t === "id" || v.t === "text" || v.t === "int" || v.t === "money" || v.t === "bool" || v.t === "tag";
@@ -38,7 +40,9 @@ function build(xs: readonly Value[]): Map<string, number> {
   const map = new Map<string, number>();
   for (let i = 0; i < xs.length; i++) {
     const id = identity(xs[i]!);
-    if (id !== undefined && !map.has(id)) map.set(id, i);
+    if (id === undefined) continue;
+    if (map.has(id)) shared.add(map);
+    else map.set(id, i);
   }
   places.set(xs, map);
   return map;
@@ -66,7 +70,38 @@ export function carryRows(prev: readonly Value[], next: readonly Value[], from: 
     const id = identity(next[i]!);
     if (i < prev.length) {
       if (id !== identity(prev[i]!)) return;
-    } else if (id !== undefined && !map.has(id)) map.set(id, i);
+    } else if (id !== undefined) {
+      if (map.has(id)) shared.add(map);
+      else map.set(id, i);
+    }
   }
   places.set(next, map);
+}
+
+const KINDS = ["id", "text", "int", "money", "bool", "tag"];
+
+// The places of the rows whose id is written as `text` (a person's marks name their row so). The
+// kind of the id is not in the text, so a row of any kind that is written so is a hit. It is null
+// when the places cannot say, which is a list that holds two rows with one id, and the caller then
+// reads the whole list.
+export function rowsWritten(xs: readonly Value[], text: string): number[] | null {
+  if (xs.length < SMALL) {
+    const hits: number[] = [];
+    xs.forEach((item, at) => {
+      const id = identity(item);
+      if (id !== undefined && id.slice(id.indexOf(":") + 1) === text) hits.push(at);
+    });
+    return hits;
+  }
+  const map = places.get(xs) ?? build(xs);
+  if (shared.has(map)) return null;
+  const hits: number[] = [];
+  for (const kind of KINDS) {
+    const at = map.get(`${kind}:${text}`);
+    // A place that the list does not agree with is a list that shares its places with another.
+    if (at === undefined) continue;
+    if (at >= xs.length || identity(xs[at]!) !== `${kind}:${text}`) return null;
+    hits.push(at);
+  }
+  return hits;
 }
