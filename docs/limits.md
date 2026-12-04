@@ -13,7 +13,7 @@ Measured by `bench/commit.ts` and `bench/personal.ts`, which CI runs.
 
 - A scalar commit does not depend on the length of the log: about 0.02 ms at 200 events and at 6400.
 - A commit with a `personal` field costs about 0.16 ms with 8000 rows. It was 51 ms with 4000 rows before the sealing, the row patch, and the marks looked only at the rows written.
-- A write by index, `orders[id] <- row` or `orders[id].total <- ...`, finds its row by scanning the list. The scan is linear in the collection: about 0.16 ms of a commit at 8000 rows. A collection keyed by `Id` would remove it.
+- A write by index, `orders[id] <- row` or `orders[id].total <- ...`, finds its row by a place kept beside the list, so it does not read the other rows. A row at the end of 8000 costs 0.16 ms, where a scan took 1.5 ms. What stays linear is the copy of the list, which is a copy of pointers. A `drop` of a row that is there reads the whole list. A list of fewer than 32 rows is scanned.
 - A commit that carries a `forget` rebuilds the marks of the whole state.
 - `locks` on a collection reads every row of it.
 
