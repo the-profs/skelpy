@@ -113,6 +113,11 @@ export function rowAt(xs: readonly Value[], key: Value, carried = false): number
 // the last. The map is shared, not copied. It only gains places beyond the end of the shorter list,
 // and a lookup checks what it finds.
 export function carryRows(prev: readonly Value[], next: readonly Value[], from: number, to: number) {
+  carryLookups(prev, next, from, to);
+  carryPlaces(prev, next, from, to);
+}
+
+function carryPlaces(prev: readonly Value[], next: readonly Value[], from: number, to: number) {
   const held = places.get(prev);
   if (!held || places.has(next)) return;
   if (next.length === prev.length - 1 && from === to) {
@@ -179,4 +184,120 @@ export function rowsWritten(xs: readonly Value[], text: string): number[] | null
 export function hasTwins(xs: readonly Value[]): boolean {
   const held = places.get(xs);
   return held ? twins.has(held.map) : false;
+}
+
+// What a field holds, as a string that two values share when they are equal, or null for a value that
+// is not one scalar (a list, a record), which a string cannot stand for. The kind is part of it, so the
+// text "7" and the number 7 are two.
+export function fingerprint(value: Value | undefined): string | null {
+  if (!value) return "missing";
+  switch (value.t) {
+    case "int":
+      return `i:${value.n}`;
+    case "text":
+      return `t:${value.s}`;
+    case "bool":
+      return value.v ? "b:1" : "b:0";
+    case "none":
+      return "none";
+    case "tag":
+      return `tag:${value.name}`;
+    case "money":
+      return `m:${value.cents}:${value.cur}`;
+    case "id":
+      return `id:${[...value.b].join(".")}`;
+    default:
+      return null;
+  }
+}
+
+// The rows of a list by what one of their fields holds. A row that has no such field, or whose field
+// has no fingerprint, is `loose`, and the reader tests it itself. `total` is the rows the sets hold, which
+// is the length of the list when they are right.
+type Lookup = { found: Map<string, Set<Value>>; loose: Set<Value>; total: number };
+
+const lookups = new WeakMap<readonly Value[], Map<string, Lookup>>();
+// How many times a lookup was built by a pass over the list. A list made by one write after another never builds one again, and a test says so.
+export const lookupStats = { built: 0 };
+
+function printOf(row: Value, name: string): string | null {
+  const own = row.t === "rec" ? row.f.find(([key]) => key === name) : undefined;
+  return own ? fingerprint(reveal(own[1]) ?? NONE) : null;
+}
+
+function enter(held: Lookup, name: string, row: Value) {
+  const print = printOf(row, name);
+  const set = print === null ? held.loose : (held.found.get(print) ?? held.found.set(print, new Set()).get(print)!);
+  if (set.has(row)) return;
+  set.add(row);
+  held.total++;
+}
+
+function leave(held: Lookup, name: string, row: Value) {
+  const print = printOf(row, name);
+  const set = print === null ? held.loose : held.found.get(print);
+  if (!set?.delete(row)) return;
+  held.total--;
+  if (print !== null && set.size === 0) held.found.delete(print);
+}
+
+function lookupBy(xs: readonly Value[], name: string): Lookup {
+  let byField = lookups.get(xs);
+  if (!byField) lookups.set(xs, (byField = new Map()));
+  const held = byField.get(name);
+  if (held && held.total === xs.length) return held;
+  lookupStats.built++;
+  const built: Lookup = { found: new Map(), loose: new Set(), total: 0 };
+  for (const row of xs) enter(built, name, row);
+  byField.set(name, built);
+  return built;
+}
+
+// `next` is `prev` with the rows from `from` up to `to` replaced or added, or the one row at `from`
+// dropped, as `carryRows` says. The lookups pass to `next` and are changed by those rows alone. They
+// leave `prev`, which builds them again if it is read, so a list that was set aside is never wrong.
+function carryLookups(prev: readonly Value[], next: readonly Value[], from: number, to: number) {
+  const byField = lookups.get(prev);
+  if (!byField || lookups.has(next)) return;
+  const dropped = next.length === prev.length - 1 && from === to;
+  const added = next.length > prev.length && to === next.length;
+  if (!dropped && !added && next.length !== prev.length) return;
+  for (const [name, held] of byField) {
+    if (dropped) {
+      leave(held, name, prev[from]!);
+      continue;
+    }
+    for (let i = from; i < to; i++) {
+      if (i < prev.length) {
+        if (prev[i] === next[i]) continue;
+        leave(held, name, prev[i]!);
+      }
+      enter(held, name, next[i]!);
+    }
+  }
+  lookups.set(next, byField);
+  lookups.delete(prev);
+}
+
+// The rows of the list whose field holds what `print` stands for, and the rows that must be tested
+// because no fingerprint tells, in the order of the list.
+export function rowsWith(xs: readonly Value[], name: string, print: string): Value[] {
+  const held = lookupBy(xs, name);
+  // One row object in two places is held once, so the sets cannot say which rows there are: every row is tested.
+  if (held.total !== xs.length) return xs.slice();
+  const hit = held.found.get(print);
+  const rows = hit ? [...hit, ...held.loose] : [...held.loose];
+  if (rows.length < 2) return rows;
+  // A row is found by its id where the list can say it. Where it cannot, the list is read once.
+  const at = rows.map((row) => {
+    const id = row.t === "rec" ? reveal(field(row, "id")) : undefined;
+    const place = id && scalar(id) ? rowAt(xs, id, true) : -1;
+    return place >= 0 && xs[place] === row ? place : -1;
+  });
+  if (at.every((place) => place >= 0)) {
+    return rows.map((row, i) => [at[i]!, row] as const).sort((a, b) => a[0] - b[0]).map(([, row]) => row);
+  }
+  const order = new Map<Value, number>();
+  xs.forEach((row, place) => order.set(row, place));
+  return rows.sort((a, b) => order.get(a)! - order.get(b)!);
 }
