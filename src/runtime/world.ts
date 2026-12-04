@@ -439,6 +439,7 @@ export class World {
         }
         const changed: Record<string, Value> = {};
         const logged: Record<string, Value> = {};
+        const written: Record<string, Value> = {};
         for (const item of planned) {
           changed[item.name] = item.sealed;
           const collection = this.prog.shared.get(item.name)?.init.k === "list";
@@ -446,8 +447,10 @@ export class World {
           const rows = patch ? field(patch, "rows") : undefined;
           if (patch && rows?.t === "list" && rows.xs.length === 0) continue;
           logged[item.name] = patch ?? rec({ before: item.before, after: item.sealed });
+          written[item.name] = patch ?? item.sealed;
         }
-        const bytes = encode(rec(changed)).length;
+        // The cap is on what one commit writes: the changed rows of a collection, not the collection.
+        const bytes = encode(rec(written)).length;
         if (bytes > this.patchMax) {
           this.tells.length = tellsBefore;
           this.serverLog(`patch is ${bytes} bytes, above ${this.patchMax}`);

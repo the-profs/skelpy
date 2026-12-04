@@ -3240,3 +3240,31 @@ describe("commit cost", () => {
     expect(late).toBeLessThan(early * 4 + 0.2);
   });
 });
+
+describe("patch size", () => {
+  const source = `
+    record Note { id: Id body: Text }
+    shared notes = []
+    effect add(body: Text) locks notes {
+      allow anyone
+      let id = Id.new()
+      notes[id] <- Note { id: id, body: body }
+    }
+    screen Page { text "x" }
+  `;
+
+  test("a collection larger than the cap still takes a small write", () => {
+    const world = new World(load(source));
+    world.patchMax = 600;
+    for (let i = 0; i < 40; i++) expect(world.call("add", "anna", [vtext(`note ${i}`)]).ok).toBe(true);
+    expect(encode(world.read("notes")!).length).toBeGreaterThan(world.patchMax);
+    expect(world.call("add", "anna", [vtext("one more")]).ok).toBe(true);
+  });
+
+  test("a single write above the cap is refused", () => {
+    const world = new World(load(source));
+    world.patchMax = 600;
+    expect(world.call("add", "anna", [vtext("x".repeat(2000))]).reject).toBe("unavailable");
+    expect(world.read("notes")).toEqual({ t: "list", xs: [] });
+  });
+});
