@@ -3211,3 +3211,32 @@ describe("two logs", () => {
     expect(receiver.read("credit")).toEqual(vint(2));
   });
 });
+
+describe("commit cost", () => {
+  const source = `
+    shared stock = 0
+    effect restock() {
+      allow anyone
+      stock <- stock + 1
+    }
+    screen Page { text "{stock}" }
+  `;
+
+  function commitMs(world: World, count: number): number {
+    const times: number[] = [];
+    for (let i = 0; i < count; i++) {
+      const start = performance.now();
+      expect(world.call("restock", "anna", []).ok).toBe(true);
+      times.push(performance.now() - start);
+    }
+    return times.sort((a, b) => a - b)[Math.floor(count / 2)]!;
+  }
+
+  test("a commit does not get slower as the log grows", () => {
+    const world = new World(load(source));
+    const early = commitMs(world, 101);
+    for (let i = 0; i < 3000; i++) world.call("restock", "anna", []);
+    const late = commitMs(world, 101);
+    expect(late).toBeLessThan(early * 4 + 0.2);
+  });
+});
