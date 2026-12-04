@@ -1,6 +1,6 @@
 import type { Env, FoldStat } from "../../eval/eval.ts";
 import type { SExpr } from "../../syntax/expr.ts";
-import { crossingText, type Event } from "../../log/log.ts";
+import { argsHash, crossingText, type Event } from "../../log/log.ts";
 import type { Stmt } from "../../syntax/parser.ts";
 import type { SessionState } from "../session/presence.ts";
 import type { Program } from "../../check/program.ts";
@@ -56,6 +56,7 @@ export type StmtHost = {
   scrollWord(session: string, word: string): void;
   bindRuntime(env: Env): void;
   visibleShared(): Env;
+  noteWrite(name: string, value: Value): void;
 };
 
 export function runStmts(host: StmtHost, body: Stmt[], env: Env, writes: [string, Value][], session: string) {
@@ -89,7 +90,7 @@ export function runStmts(host: StmtHost, body: Stmt[], env: Env, writes: [string
     if (stmt.k === "assign") {
       const value = host.ev(stmt.expr, env);
       if (host.prog.shared.has(stmt.name)) {
-        host.shared.set(stmt.name, value);
+        host.noteWrite(stmt.name, value);
         writes.push([stmt.name, value]);
       } else if (session !== "test") host.setLocal(session, stmt.name, value);
       env.set(stmt.name, value);
@@ -114,6 +115,7 @@ export function runStmts(host: StmtHost, body: Stmt[], env: Env, writes: [string
         else xs.push(nextRow);
         const next: Value = { t: "list", xs };
         writes.push([stmt.path.root, next]);
+        host.noteWrite(stmt.path.root, next);
         env.set(stmt.path.root, next);
         continue;
       }
@@ -126,11 +128,13 @@ export function runStmts(host: StmtHost, body: Stmt[], env: Env, writes: [string
         else xs.push(value);
         const next: Value = { t: "list", xs };
         writes.push([stmt.path.root, next]);
+        host.noteWrite(stmt.path.root, next);
         env.set(stmt.path.root, next);
         continue;
       }
       if (stmt.path.steps.length === 0) {
         writes.push([stmt.path.root, value]);
+        host.noteWrite(stmt.path.root, value);
         env.set(stmt.path.root, value);
       }
       continue;
@@ -152,6 +156,7 @@ export function runStmts(host: StmtHost, body: Stmt[], env: Env, writes: [string
         const key = crossingText(host.ev(stmt.key, env));
         if (!key || !stmt.compensate) throw new Halt("unavailable");
         op.key = vtext(key);
+        op.hash = vtext(argsHash(args));
         op.from = vtext(host.worldId);
         op.undo = vtext(stmt.compensate.name);
         op.undoArgs = { t: "list", xs: stmt.compensate.args.map((arg) => host.ev(arg, env)) };
@@ -172,6 +177,7 @@ export function runStmts(host: StmtHost, body: Stmt[], env: Env, writes: [string
         const xs = cur?.t === "list" ? cur.xs.filter((item) => !sameRow(item, key)) : [];
         const next: Value = { t: "list", xs };
         writes.push([stmt.path.root, next]);
+        host.noteWrite(stmt.path.root, next);
         env.set(stmt.path.root, next);
       }
       continue;

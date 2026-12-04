@@ -113,7 +113,7 @@ function checkEffects(prog: Program) {
       fail(effect.span, `effect ${effect.name} touches ${shown}`);
     }
     for (const miss of found.missing) {
-      fail(miss.span, `effect ${effect.name} must locks ${miss.name}`);
+      fail(miss.span, `effect ${effect.name} must lock ${miss.name}`);
     }
     checkCrossings(effect, prog);
     checkPayload(effect, prog);

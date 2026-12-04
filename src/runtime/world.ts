@@ -8,9 +8,9 @@ import { evalExpr, type Env } from "../eval/eval.ts";
 import { fail } from "../errors/errors.ts";
 import type { SExpr } from "../syntax/expr.ts";
 import { parse, type Item, type Stmt } from "../syntax/parser.ts";
-import { CROSS, applySchedule, foldCrossings, textOf, touches, type Crossing, type Event, type LogSnapshot, type PendingJob } from "../log/log.ts";
-import { indexMarks, sealValue } from "../value/personal.ts";
-import { idKey, isTruthy, rec, reveal, vid, vint, vtext, NONE, type Value } from "../value/value.ts";
+import { CROSS, applySchedule, argsHash, conflictMark, foldCrossings, foreignDeliveries, rowPatch, textOf, touches, type Crossing, type Event, type LogSnapshot, type PendingJob } from "../log/log.ts";
+import { indexMarks, personalSubjects, sealValue } from "../value/personal.ts";
+import { field, idKey, isTruthy, rec, reveal, vid, vint, vtext, NONE, type Value } from "../value/value.ts";
 import { accountId, admitAddress, openGate, verifyOperator } from "./call/admit.ts";
 import { deliverReady, headCrossing } from "./journal/crossing.ts";
 import { createFlowCache } from "./session/flow.ts";
@@ -119,6 +119,9 @@ export class World {
   private turnGateKey = "";
   private turnDeclassify: Value = NONE;
   private turnForgets: Value[] = [];
+  private turnWrites: [string, Value][] | null = null;
+  private draft: Map<string, Value> | null = null;
+  private crossHash = new Map<string, string>();
   private rewrite = false;
   private pendingFold: { collection: string; rows: number; personal: boolean } | null = null;
   private foldStats = new Map<string, { collection: string; rows: number; personal: boolean }>();
@@ -338,6 +341,7 @@ export class World {
     live?: LiveCall,
     mode?: CallMode,
   ): Outcome {
+    if (this.turnWrites) return this.nestedCall(effect, as, args, callerId);
     if (callId) {
       const saved = this.memo.get(callId);
       if (saved) return saved;
@@ -377,6 +381,8 @@ export class World {
       const tellsBefore = this.tells.length;
       if (!isTruthy(this.ev(allow.expr, env))) return this.remember(callId, { ok: false, failure: "forbidden" });
       const writes: [string, Value][] = [];
+      this.turnWrites = writes;
+      this.draft = new Map();
       let result = NONE;
       try {
         runStmts(this.stmtHost(), fn.body.filter((s) => s.k !== "allow"), env, writes, as);
@@ -400,18 +406,45 @@ export class World {
           this.tells.length = tellsBefore;
           return { ok: true, result: NONE };
         }
+        const keyed = schedule.flatMap((op) => {
+          if (textOf(op, "op") !== "after") return [];
+          const key = textOf(op, "key");
+          if (!key) return [];
+          const args = field(op, "args")?.t === "list" ? field(op, "args")!.xs : [];
+          const hash = textOf(op, "hash") || argsHash(args);
+          const known = this.crossHash.get(key);
+          return [{ op, duplicate: known !== undefined && known === hash }];
+        });
+        if (keyed.length > 0 && keyed.every((item) => item.duplicate)) {
+          this.tells.length = tellsBefore;
+          return this.remember(callId, { ok: true, result });
+        }
+        if (keyed.some((item) => item.duplicate)) {
+          const drop = new Set(keyed.filter((item) => item.duplicate).map((item) => item.op));
+          for (let i = schedule.length - 1; i >= 0; i--) if (drop.has(schedule[i]!)) schedule.splice(i, 1);
+        }
         const owner = idKey(caller);
         const added = schedule.filter((op) => textOf(op, "op") === "after").length;
         if ((this.afters.get(owner) ?? 0) + added > this.afterQuota) return { ok: false, failure: "quota" };
+        if (forgets.length) {
+          const deliveries = foreignDeliveries(this.log, this.compacted?.deliveries ?? []);
+          for (const id of forgets) for (const op of deletionOps(id, deliveries, this.worldId, this.time)) schedule.push(op);
+        }
+        const final = new Map<string, Value>();
+        for (const [name, value] of writes) final.set(name, value);
         const planned: { name: string; before: Value; existed: boolean; sealed: Value }[] = [];
-        for (const [name, value] of writes) {
+        for (const [name, value] of final) {
           planned.push({ name, before: this.shared.get(name) ?? NONE, existed: this.shared.has(name), sealed: sealValue(value, this.prog) });
         }
         const changed: Record<string, Value> = {};
         const logged: Record<string, Value> = {};
         for (const item of planned) {
           changed[item.name] = item.sealed;
-          logged[item.name] = rec({ before: item.before, after: item.sealed });
+          const collection = this.prog.shared.get(item.name)?.init.k === "list";
+          const patch = collection ? rowPatch(item.before, item.sealed) : null;
+          const rows = patch ? field(patch, "rows") : undefined;
+          if (patch && rows?.t === "list" && rows.xs.length === 0) continue;
+          logged[item.name] = patch ?? rec({ before: item.before, after: item.sealed });
         }
         const bytes = encode(rec(changed)).length;
         if (bytes > this.patchMax) {
@@ -496,7 +529,7 @@ export class World {
       }
       const outcome = commit();
       committed = outcome.ok;
-        if (mode?.keep && outcome.ok && held) {
+      if (mode?.keep && outcome.ok && held) {
         this.kept = held;
         hold = true;
         touchSlots(this.slots, held, this.time);
@@ -504,9 +537,39 @@ export class World {
       return outcome;
     } finally {
       restoreTurn?.();
+      this.turnWrites = null;
+      this.draft = null;
       this.depth--;
       if (held && !parked && !hold) this.release(held);
       if (committed && !hold && !parked && this.autoDeliver && !this.delivering) this.deliverCrossings();
+    }
+  }
+
+  private nestedCall(effect: string, as: string, args: Value[], callerId?: Value): Outcome {
+    const fn = this.prog.effects.get(effect);
+    if (!fn) throw new Halt("unavailable");
+    const caller = callerId ?? this.session(as);
+    const env = this.env(caller, as);
+    fn.params.forEach((p, i) => env.set(p.name, args[i] ?? NONE));
+    const allow = fn.body.find((s) => s.k === "allow");
+    if (!allow || allow.k !== "allow" || !isTruthy(this.ev(allow.expr, env))) throw new Halt("forbidden");
+    const needs = resolveQueueNeeds(this.prog, effect, fn.params.map((p) => p.name), args, caller);
+    const argBytes = encode({ t: "list", xs: args.filter((_, i) => !fn.params[i]?.secret) }).length;
+    this.depth++;
+    let held: QueueNeed[] | null = null;
+    const savedResult = this.effectResult;
+    this.effectResult = NONE;
+    try {
+      const slot = acquireSlots(this.slots, needs, { cap: this.queueCap, depth: this.depth, time: this.time, forced: this.forcedFull });
+      if (slot === "wait" || !slot) throw new Halt("busy");
+      held = slot;
+      if (!this.charge(caller, argBytes)) throw new Halt("quota");
+      runStmts(this.stmtHost(), fn.body.filter((s) => s.k !== "allow"), env, this.turnWrites!, as);
+      return { ok: true, result: this.effectResult };
+    } finally {
+      this.effectResult = savedResult;
+      this.depth--;
+      if (held) this.release(held);
     }
   }
 
@@ -634,7 +697,7 @@ export class World {
 
   private release(needs: QueueNeed[]) {
     releaseSlots(this.slots, needs);
-    if (this.waiters.length) this.pump();
+    if (this.waiters.length && !this.turnWrites) this.pump();
   }
 
   private pump() {
@@ -754,6 +817,7 @@ export class World {
     const env: Env = new Map();
     const state = this.at === null ? this.shared : this.folded(this.at);
     for (const [name, value] of state) env.set(name, value);
+    if (this.at === null && this.draft) for (const [name, value] of this.draft) env.set(name, value);
     return env;
   }
 
@@ -812,6 +876,7 @@ export class World {
 
   private sync(env: Env) {
     for (const [name, value] of this.shared) env.set(name, value);
+    if (this.draft) for (const [name, value] of this.draft) env.set(name, value);
   }
 
   private markArgs(params: { personal?: string; name: string }[], args: Value[], caller: Value): Value[] {
@@ -847,9 +912,18 @@ export class World {
   }
 
   advance(ms: number) {
-    this.time += BigInt(ms);
-    this.fireDue();
-    if (this.autoDeliver) this.deliverCrossings();
+    const writes = this.turnWrites;
+    const draft = this.draft;
+    this.turnWrites = null;
+    this.draft = null;
+    try {
+      this.time += BigInt(ms);
+      this.fireDue();
+      if (this.autoDeliver) this.deliverCrossings();
+    } finally {
+      this.turnWrites = writes;
+      this.draft = draft;
+    }
   }
 
   openEffects(session: string): string[] {
@@ -865,7 +939,7 @@ export class World {
       (busy) => {
         this.delivering = busy;
       },
-      () => headCrossing(this.outbox, this.time),
+      () => headCrossing(this.outbox, this.time, (job) => job.kind !== "forget"),
       (job) => this.receive(job),
     );
   }
@@ -890,12 +964,15 @@ export class World {
   hand(other: World): string {
     const job = headCrossing(this.outbox, this.time);
     if (!job) return "later";
-    const result = other.accept(job, `${job.from || this.worldId}:${job.intent}`);
-    if (result === "done" || result === "duplicate") this.acknowledge(job.key);
+    const group = job.kind === "forget" ? `${job.from || this.worldId}:forget:${job.key}` : `${job.from || this.worldId}:${job.intent}`;
+    const result = other.accept(job, group);
+    if (result === "done" || result === "duplicate") this.acknowledge(job);
     return result;
   }
 
   accept(job: Crossing, group?: string): string {
+    if (job.kind === "forget") return this.acceptForget(job, group);
+    if (this.mismatch(job)) return this.compensate(job, group);
     if (this.doneCross.has(job.key)) return "duplicate";
     const intent = group ?? `${job.callerKey}:${job.intent}`;
     if (job.ord !== (this.nextOrd.get(intent) ?? 0)) return "held";
@@ -910,26 +987,95 @@ export class World {
     return result;
   }
 
-  private acknowledge(key: string) {
-    if (this.doneCross.has(key)) return;
+  private acceptForget(job: Crossing, group?: string): string {
+    if (this.doneCross.has(job.key)) return "duplicate";
+    const intent = group ?? `${job.callerKey}:forget:${job.key}`;
+    if (job.ord !== (this.nextOrd.get(intent) ?? 0)) return "held";
+    const subject = job.args.find((arg) => arg.t === "id");
+    if (!subject) return "retry";
+    const ok = this.guard(() => this.commitDeletion(subject, CROSS + job.key));
+    if (!ok) return "retry";
+    this.nextOrd.set(intent, job.ord + 1);
+    return "done";
+  }
+
+  private mismatch(job: Crossing): boolean {
+    if (job.kind === "forget") return false;
+    const known = this.crossHash.get(job.key);
+    const hash = job.hash || argsHash(job.args);
+    return !!known && !!hash && known !== hash;
+  }
+
+  private compensate(job: Crossing, group?: string): string {
+    const hash = job.hash || argsHash(job.args);
+    const mark = conflictMark(job.key, hash);
+    if (this.doneCross.has(mark)) return "duplicate";
+    const intent = group ?? `${job.callerKey}:${job.intent}`;
+    if (job.ord !== (this.nextOrd.get(intent) ?? 0)) return "held";
+    const result = this.guard(() => {
+      this.lastCrossing = job;
+      if (job.elseName && this.runCrossing(job.elseName, job.elseArgs, CROSS + mark)) return "done";
+      return "retry";
+    });
+    if (result === "done") this.nextOrd.set(intent, job.ord + 1);
+    return result;
+  }
+
+  private acknowledge(job: Crossing) {
+    if (this.doneCross.has(job.key)) return;
+    const subjects: Value[] = [];
+    if (job.kind !== "forget") for (const arg of [...job.args, ...job.elseArgs]) personalSubjects(arg, subjects);
     this.seq += 1n;
     const event: Event = {
       seq: this.seq,
       time: this.time,
       caller: this.clockId,
       name: "ack",
-      args: { t: "list", xs: [] },
+      args: { t: "list", xs: subjects },
       result: NONE,
       reads: { t: "list", xs: [] },
       writes: rec({}),
       schema: Object.fromEntries(this.prog.version),
       schedule: { t: "list", xs: [] },
-      gateKey: CROSS + key,
+      gateKey: CROSS + job.key,
       declassify: NONE,
     };
     this.log.push(event);
     this.noteEvent(event);
     this.saved(event);
+  }
+
+  private commitDeletion(subject: Value, gate: string): boolean {
+    const undo = this.applyForgets([subject]);
+    this.rewrite = true;
+    const seen = this.seq;
+    this.seq += 1n;
+    const event: Event = {
+      seq: this.seq,
+      time: this.time,
+      caller: this.clockId,
+      name: "forget",
+      args: { t: "list", xs: [subject] },
+      result: NONE,
+      reads: { t: "list", xs: [] },
+      writes: rec({}),
+      schema: Object.fromEntries(this.prog.version),
+      schedule: { t: "list", xs: [] },
+      gateKey: gate,
+      declassify: NONE,
+    };
+    this.log.push(event);
+    try {
+      this.saved(event);
+    } catch (err) {
+      this.log.pop();
+      this.seq = seen;
+      undo();
+      this.serverLog(err instanceof Error ? err.message : String(err));
+      return false;
+    }
+    this.noteEvent(event);
+    return true;
   }
 
   private guard<T>(body: () => T): T {
@@ -943,6 +1089,22 @@ export class World {
   }
 
   private receive(job: Crossing): string {
+    if (job.kind === "forget") return "later";
+    if (this.mismatch(job)) {
+      const mark = conflictMark(job.key, job.hash || argsHash(job.args));
+      if (this.doneCross.has(mark)) return "duplicate";
+      if (job.at > this.time) return "later";
+      const listed = this.outbox.find((item) => item.intent === job.intent && item.key === job.key && item.hash === (job.hash || argsHash(job.args)));
+      if (!listed) return "duplicate";
+      const head = this.outbox.reduce((min, item) => (item.intent === job.intent ? Math.min(min, item.ord) : min), listed.ord);
+      if (listed.ord !== head) return "held";
+      this.outbox = this.outbox.filter((item) => item !== listed);
+      this.lastCrossing = listed;
+      const undone = listed.elseName ? this.runCrossing(listed.elseName, listed.elseArgs, CROSS + mark) : false;
+      if (undone) return "done";
+      this.outbox.push(listed);
+      return "retry";
+    }
     if (this.doneCross.has(job.key)) return "duplicate";
     if (job.at > this.time) return "later";
     const listed = this.outbox.find((item) => item.intent === job.intent && item.key === job.key);
@@ -968,14 +1130,15 @@ export class World {
   }
 
   private noteEvent(event: Event) {
-    this.outbox = foldCrossings([event], this.outbox, this.doneCross);
+    this.outbox = foldCrossings([event], this.outbox, this.doneCross, this.crossHash);
     if (event.gateKey.startsWith(CROSS)) this.gateKeys.add(event.gateKey);
     this.reindex();
   }
 
   forgotten(id: Value): boolean {
     const key = idKey(id);
-    return this.forgetDone.has(key) && (this.personalIndex.get(key)?.size ?? 0) === 0;
+    if (!this.forgetDone.has(key) || (this.personalIndex.get(key)?.size ?? 0) !== 0) return false;
+    return !this.outbox.some((job) => job.kind === "forget" && job.args.some((arg) => arg.t === "id" && idKey(arg) === key));
   }
 
   domains(id: Value): string[] {
@@ -1079,6 +1242,10 @@ export class World {
       scrollWord: (session, word) => w.scrollWord(session, word),
       bindRuntime: (env) => w.bindRuntime(env),
       visibleShared: () => w.visibleShared(),
+      noteWrite: (name, value) => {
+        if (w.draft) w.draft.set(name, value);
+        else if (w.prog.shared.has(name)) w.shared.set(name, value);
+      },
     };
   }
 
@@ -1157,9 +1324,35 @@ export class World {
       set lastCrossing(value) { w.lastCrossing = value; },
       get nextOrd() { return w.nextOrd; },
       set nextOrd(value) { w.nextOrd = value; },
+      get crossHash() { return w.crossHash; },
+      set crossHash(value) { w.crossHash = value; },
     };
   }
 
+}
+
+function deletionOps(id: Value, deliveries: { key: string; subjects: string[] }[], from: string, time: bigint): Value[] {
+  const key = idKey(id);
+  const seen = new Set<string>();
+  const ops: Value[] = [];
+  for (const delivery of deliveries) {
+    if (!delivery.subjects.includes(key)) continue;
+    const mark = `f:${key}:${delivery.key}`;
+    if (seen.has(mark)) continue;
+    seen.add(mark);
+    ops.push(rec({
+      op: vtext("forget"),
+      name: vtext("forget"),
+      args: { t: "list", xs: [id] },
+      at: vint(time),
+      key: vtext(mark),
+      hash: vtext(argsHash([id])),
+      from: vtext(from),
+      undo: vtext(""),
+      undoArgs: { t: "list", xs: [] },
+    }));
+  }
+  return ops;
 }
 
 function operatorId(): Value {

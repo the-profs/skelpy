@@ -1,6 +1,7 @@
-import { decode, decodeFrames } from "../value/codec.ts";
+import { createHash } from "crypto";
+import { decode, decodeFrames, encode } from "../value/codec.ts";
 import type { SchemaHeader } from "../check/schema.ts";
-import { equal, field, hasField, idKey, rec, vint, vtext, NONE, type Value } from "../value/value.ts";
+import { equal, field, hasField, idKey, rec, reveal, vint, vtext, NONE, type Value } from "../value/value.ts";
 
 export type Event = {
   seq: bigint;
@@ -40,7 +41,11 @@ export type Crossing = {
   elseName: string;
   elseArgs: Value[];
   at: bigint;
+  hash: string;
+  kind: "" | "forget";
 };
+
+export type Delivery = { key: string; subjects: string[] };
 
 export type LogSnapshot = {
   time: bigint;
@@ -49,6 +54,8 @@ export type LogSnapshot = {
   pending: PendingJob[];
   gateKeys: string[];
   crossings: Crossing[];
+  hashes: { key: string; hash: string }[];
+  deliveries: Delivery[];
 };
 
 export const LOG_MAGIC = new Uint8Array([0x53, 0x4b, 0x4c, 0x33]);
@@ -238,6 +245,11 @@ export function snapshotValue(snapshot: LogSnapshot | null): Value {
     },
     gates: { t: "list", xs: snapshot.gateKeys.map((key) => vtext(key)) },
     crossings: { t: "list", xs: snapshot.crossings.map(crossingValue) },
+    hashes: { t: "list", xs: snapshot.hashes.map((item) => rec({ key: vtext(item.key), hash: vtext(item.hash) })) },
+    deliveries: {
+      t: "list",
+      xs: snapshot.deliveries.map((item) => rec({ key: vtext(item.key), subjects: { t: "list", xs: item.subjects.map((subject) => vtext(subject)) } })),
+    },
   });
 }
 
@@ -263,6 +275,8 @@ export function snapshotFrom(value: Value | undefined): LogSnapshot | null {
       : [],
     gateKeys: gates?.t === "list" ? gates.xs.flatMap((item) => (item.t === "text" ? [item.s] : [])) : [],
     crossings: crossingList(field(value, "crossings")),
+    hashes: pairList(field(value, "hashes"), "hash"),
+    deliveries: deliveryList(field(value, "deliveries")),
   };
 }
 
@@ -279,6 +293,8 @@ export function crossingValue(job: Crossing): Value {
     undo: vtext(job.elseName),
     undoArgs: { t: "list", xs: job.elseArgs },
     at: vint(job.at),
+    hash: vtext(job.hash),
+    kind: vtext(job.kind),
   });
 }
 
@@ -296,16 +312,120 @@ export function crossingList(value: Value | undefined): Crossing[] {
     elseName: textOf(job, "undo"),
     elseArgs: field(job, "undoArgs")?.t === "list" ? field(job, "undoArgs")!.xs : [],
     at: intOf(job, "at"),
+    hash: textOf(job, "hash"),
+    kind: textOf(job, "kind") === "forget" ? "forget" : "",
   }));
 }
 
-export function foldCrossings(events: Event[], open: Crossing[], done: Set<string>): Crossing[] {
-  let box = open.filter((job) => !done.has(job.key));
+export function argsHash(args: Value[]): string {
+  return createHash("sha256").update(encode({ t: "list", xs: args })).digest("hex");
+}
+
+export function conflictMark(key: string, hash: string): string {
+  return `~${hash}:${key}`;
+}
+
+export function foreignDeliveries(events: Event[], saved: Delivery[]): Delivery[] {
+  const found = [...saved];
+  for (const event of events) {
+    if (event.name !== "ack" || !event.gateKey.startsWith(CROSS)) continue;
+    const key = carriedKey(event.gateKey);
+    if (key.startsWith("f:") || key.startsWith("~")) continue;
+    const subjects = event.args?.t === "list" ? event.args.xs.flatMap((item) => (item.t === "id" ? [idKey(item)] : [])) : [];
+    found.push({ key, subjects });
+  }
+  return found;
+}
+
+function writtenId(item: Value): Value | null {
+  if (item.t === "id") return item;
+  if (item.t !== "rec") return null;
+  const id = reveal(field(item, "id"));
+  if (id && (id.t === "id" || id.t === "int" || id.t === "text")) return id;
+  return null;
+}
+
+export function isRowPatch(value: Value): boolean {
+  const kind = field(value, "k");
+  return kind?.t === "text" && kind.s === "rows";
+}
+
+export function rowPatch(before: Value, after: Value): Value | null {
+  if (after.t !== "list" || (before.t !== "list" && before.t !== "none")) return null;
+  const prev = before.t === "list" ? before.xs : [];
+  if (prev.some((item) => !writtenId(item)) || after.xs.some((item) => !writtenId(item))) return null;
+  const prevBy = new Map(prev.map((row) => [idKey(writtenId(row)!), row]));
+  const nextBy = new Map(after.xs.map((row) => [idKey(writtenId(row)!), row]));
+  const patches: Value[] = [];
+  for (const [key, row] of prevBy) {
+    const updated = nextBy.get(key);
+    const id = writtenId(row)!;
+    if (!updated) patches.push(rec({ id, before: row, after: NONE }));
+    else if (!equal(row, updated)) patches.push(rec({ id, before: row, after: updated }));
+  }
+  for (const [key, row] of nextBy) {
+    if (!prevBy.has(key)) patches.push(rec({ id: writtenId(row)!, before: NONE, after: row }));
+  }
+  patches.sort((a, b) => {
+    const ak = idKey(field(a, "id") ?? NONE);
+    const bk = idKey(field(b, "id") ?? NONE);
+    return ak < bk ? -1 : ak > bk ? 1 : 0;
+  });
+  return rec({ k: vtext("rows"), rows: { t: "list", xs: patches } });
+}
+
+export function applyRowPatch(current: Value, patch: Value): Value {
+  const rows = field(patch, "rows");
+  const xs = current.t === "list" ? [...current.xs] : [];
+  if (rows?.t !== "list") return current.t === "list" ? current : { t: "list", xs };
+  for (const item of rows.xs) {
+    const id = field(item, "id") ?? NONE;
+    const after = field(item, "after") ?? NONE;
+    const at = xs.findIndex((row) => {
+      const found = writtenId(row);
+      return found ? equal(found, id) : equal(row, id);
+    });
+    if (after.t === "none") {
+      if (at >= 0) xs.splice(at, 1);
+    } else if (at >= 0) xs[at] = after;
+    else xs.push(after);
+  }
+  return { t: "list", xs };
+}
+
+function pairList(value: Value | undefined, fieldName: string): { key: string; hash: string }[] {
+  if (value?.t !== "list") return [];
+  return value.xs.flatMap((item) => {
+    const key = textOf(item, "key");
+    const hash = textOf(item, fieldName);
+    return key ? [{ key, hash }] : [];
+  });
+}
+
+function deliveryList(value: Value | undefined): Delivery[] {
+  if (value?.t !== "list") return [];
+  return value.xs.flatMap((item) => {
+    const key = textOf(item, "key");
+    if (!key) return [];
+    const subjects = field(item, "subjects");
+    return [{ key, subjects: subjects?.t === "list" ? subjects.xs.flatMap((subject) => (subject.t === "text" ? [subject.s] : [])) : [] }];
+  });
+}
+
+function settled(job: Crossing, done: Set<string>, hashes: Map<string, string>): boolean {
+  if (job.kind === "forget") return done.has(job.key);
+  const known = hashes.get(job.key);
+  if (job.hash && known && known !== job.hash) return done.has(conflictMark(job.key, job.hash));
+  return done.has(job.key);
+}
+
+export function foldCrossings(events: Event[], open: Crossing[], done: Set<string>, hashes: Map<string, string> = new Map()): Crossing[] {
+  for (const job of open) if (job.hash && !hashes.has(job.key)) hashes.set(job.key, job.hash);
+  let box = open.filter((job) => !settled(job, done, hashes));
   for (const event of events) {
     if (event.gateKey.startsWith(CROSS)) {
-      const key = carriedKey(event.gateKey);
-      done.add(key);
-      box = box.filter((job) => job.key !== key);
+      done.add(carriedKey(event.gateKey));
+      box = box.filter((job) => !settled(job, done, hashes));
     }
     const ops = event.schedule?.t === "list" ? event.schedule.xs : [];
     let ord = 0;
@@ -316,9 +436,21 @@ export function foldCrossings(events: Event[], open: Crossing[], done: Set<strin
         const args = field(op, "args")?.t === "list" ? field(op, "args")!.xs : [];
         box = box.filter((job) => job.name !== name || !sameArgs(job.args, args));
       }
-      if (kind === "after" && textOf(op, "key")) {
+      if ((kind === "after" || kind === "forget") && textOf(op, "key")) {
         const key = textOf(op, "key");
-        if (!done.has(key) && !box.some((job) => job.intent === event.seq && job.key === key)) box.push(crossingFrom(event, op, ord));
+        const args = field(op, "args")?.t === "list" ? field(op, "args")!.xs : [];
+        const hash = textOf(op, "hash") || argsHash(args);
+        const known = hashes.get(key);
+        if (known === undefined) hashes.set(key, hash);
+        const job = crossingFrom(event, op, kind === "forget" ? 0 : ord);
+        if (kind === "forget") {
+          if (!done.has(key) && !box.some((item) => item.key === key)) box.push(job);
+          continue;
+        }
+        const conflict = known !== undefined && known !== hash;
+        if (conflict) {
+          if (!done.has(conflictMark(key, hash)) && !box.some((item) => item.key === key && item.hash === hash)) box.push(job);
+        } else if (!done.has(key) && !box.some((item) => item.intent === event.seq && item.key === key)) box.push(job);
         ord++;
       }
     }
@@ -339,6 +471,8 @@ export function crossingFrom(event: Event, op: Value, ord: number): Crossing {
     elseName: textOf(op, "undo"),
     elseArgs: field(op, "undoArgs")?.t === "list" ? field(op, "undoArgs")!.xs : [],
     at: intOf(op, "at"),
+    hash: textOf(op, "hash") || argsHash(field(op, "args")?.t === "list" ? field(op, "args")!.xs : []),
+    kind: textOf(op, "op") === "forget" ? "forget" : "",
   };
 }
 

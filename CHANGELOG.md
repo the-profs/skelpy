@@ -6,15 +6,21 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 
 ### Added
 
-- A crossing is `after 0.ms apply(intent) key intent else undo(intent)`. The key is `Text`, `Int`, or `Id`. The same key does not append a second event. Messages from one effect run in source order. `else` runs when the later effect rejects.
-- An effect that reads or writes two rows does not compile.
+- A crossing is `after 0.ms apply(intent) key intent else undo(intent)`. The key is `Text`, `Int`, or `Id`, kept with a hash of the arguments. The same key and the same arguments do not commit the sending effect again. The same key with different arguments fails and runs `else` once. Messages from one effect run in source order. `else` also runs when the later effect rejects.
+- An effect that reads or writes two rows does not compile, including a call that touches a second row. A call on the same row is the caller's transaction.
 - A `message` lists the fields that may cross. It is not a `view`. A `personal` field keeps its mark.
 - `replica listed of price = 5` is a copy. It cannot be written where the current `price` is required, compared with `price`, renamed with `let` and then written back, or sent with `after`.
-- `forget` clears a `personal` value in every place on that log, including a message that has not been delivered. `forgotten caller` is true when none remain.
+- `forget` clears a `personal` value on this log, including a message that has not been delivered. A copy already committed on another log is deleted only after that log confirms. Until then `forgotten caller` is false. A node that never answers leaves it false. `skelpy copy` is not rewritten.
 - A crossing can commit on a second log. The sender keeps the message until that log has the key. Two senders do not share one queue.
+
+### Changed
+
+- A log event records each written row, the collection and the id with the value before and after, and leaves untouched rows out. A scalar write stays a scalar before and after. An older event that stored the whole collection still loads.
+- `locks` on a collection remains a read of every row on one log. It is not a per-row operation.
 
 ### Fixed
 
+- A call that writes the same row as its caller keeps both updates in one commit. A `reject` after the inner call leaves the row and the log as they were. The compile error says `must lock`.
 - A hidden field, `Id.new`, or a division of money is rejected inside `if`, `at`, `forget`, and a screen `local`, the same way as on the outside of the expression. An index or a personal value buried in a call or an `if` still demands its lock or its personal field. `declassify` inside `at` still needs a fold. A component argument is substituted inside `fold` and `map`, and a `secret` stored inside `at` does not compile.
 - `forget` commits with its effect. A `reject` leaves the marked values in place, and a write in that same effect is cleared too. A value wrapped in `some`, and a timer that has not fired, are cleared the same way as a message that has not been delivered. A personal field cannot be passed to `after` once its mark has been stripped.
 - An effect that calls another effect keeps the `after` it recorded. A `replica` cannot be renamed through `if` or a list, or compared inside `let`.

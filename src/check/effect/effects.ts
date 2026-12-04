@@ -49,7 +49,7 @@ export function showIdentity(key: string): string {
   const cut = key.indexOf("\0");
   const collection = key.slice(0, cut);
   const who = key.slice(cut + 1);
-  const name = who.startsWith("param:") || who.startsWith("fresh:") ? who.slice(who.indexOf(":") + 1) : who;
+  const name = who.startsWith("param:") || who.startsWith("fresh:") || who.startsWith("arg:") ? who.slice(who.lastIndexOf(":") + 1) : who;
   return `${collection}[${name}]`;
 }
 
@@ -61,7 +61,16 @@ function rowIdentity(expr: SExpr, origin: Map<string, Origin>): string | null {
   return null;
 }
 
-export function analyzeEffect(prog: Program, effect: Item & { k: "effect" }): { needs: QueueNeed[]; missing: { name: string; span: Span }[]; identities: Set<string> } {
+export function analyzeEffect(
+  prog: Program,
+  effect: Item & { k: "effect" },
+  subst = new Map<string, string>(),
+  stack = new Set<string>(),
+  top = effect.name,
+): { needs: QueueNeed[]; missing: { name: string; span: Span }[]; identities: Set<string> } {
+  if (stack.has(effect.name)) return { needs: [], missing: [], identities: new Set() };
+  const here = new Set(stack);
+  here.add(effect.name);
   const params = new Set(effect.params.map((p) => p.name));
   const locked = new Set(effect.locks);
   const scalars = new Set<string>();
@@ -70,9 +79,32 @@ export function analyzeEffect(prog: Program, effect: Item & { k: "effect" }): { 
   const missing: { name: string; span: Span }[] = [];
   const seenMissing = new Set<string>();
 
+  const qualify = (who: string) => {
+    if (who === "caller") return who;
+    if (who.startsWith("param:")) return subst.get(who.slice("param:".length)) ?? who;
+    if (who.startsWith("fresh:") && effect.name !== top) {
+      const rest = who.slice("fresh:".length);
+      return rest.startsWith(`${effect.name}:`) ? who : `fresh:${effect.name}:${rest}`;
+    }
+    return who;
+  };
+
   const noteRow = (collection: string, index: SExpr, origin: Map<string, Origin>) => {
     const who = rowIdentity(index, origin);
-    if (who) identities.add(`${collection}\0${who}`);
+    if (who) identities.add(`${collection}\0${qualify(who)}`);
+  };
+
+  const absorb = (name: string, args: SExpr[], origin: Map<string, Origin>) => {
+    const callee = prog.effects.get(name);
+    if (!callee || here.has(name)) return;
+    const bound = new Map<string, string>();
+    callee.params.forEach((param, i) => {
+      const arg = args[i];
+      const token = identityToken(arg, origin, subst);
+      bound.set(param.name, token ? qualify(token) : `arg:${effect.name}:${param.name}:${arg?.span.line ?? 0}:${arg?.span.col ?? i}`);
+    });
+    const found = analyzeEffect(prog, callee, bound, here, top);
+    for (const id of found.identities) identities.add(id);
   };
 
   const demand = (name: string, span: Span) => {
@@ -82,6 +114,7 @@ export function analyzeEffect(prog: Program, effect: Item & { k: "effect" }): { 
   };
 
   const walkExpr = (e: SExpr, origin: Map<string, Origin>, asIndexBase: boolean) => {
+    if (e.k === "call") absorb(e.name, e.args, origin);
     if (e.k === "name" && !asIndexBase && isCollection(prog, e.n)) demand(e.n, e.span);
     if (e.k === "name" && !asIndexBase && prog.shared.has(e.n) && !isCollection(prog, e.n)) scalars.add(e.n);
     if (e.k === "index" && e.a.k === "name" && prog.shared.has(e.a.n)) {
@@ -138,6 +171,7 @@ export function analyzeEffect(prog: Program, effect: Item & { k: "effect" }): { 
     }
     if (stmt.k === "call" || stmt.k === "stop" || stmt.k === "tell") {
       for (const arg of stmt.args) walkExpr(arg, origin, false);
+      if (stmt.k === "call") absorb(stmt.name, stmt.args, origin);
     }
     if (stmt.k === "assign" || stmt.k === "result") walkExpr(stmt.expr, origin, false);
     if (stmt.k === "forget") walkExpr(stmt.subject, origin, false);
@@ -164,6 +198,15 @@ function originOf(e: SExpr, origin: Map<string, Origin>): Origin {
   if (e.k === "name" && origin.get(e.n) === "param") return "param";
   if (e.k === "name" && origin.get(e.n) === "fresh") return "fresh";
   return "other";
+}
+
+function identityToken(expr: SExpr | undefined, origin: Map<string, Origin>, subst: Map<string, string>): string | null {
+  if (!expr || expr.k !== "name") return null;
+  if (expr.n === "caller") return "caller";
+  const kind = origin.get(expr.n);
+  if (kind === "param") return subst.get(expr.n) ?? `param:${expr.n}`;
+  if (kind === "fresh") return `fresh:${expr.n}`;
+  return null;
 }
 
 function indexParam(e: SExpr, origin: Map<string, Origin>): string | null {

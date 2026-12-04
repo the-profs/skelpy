@@ -12,7 +12,8 @@ import { addPackage, addPackageUrl, createPackage, publishPackage, resolveProgra
 import { attachLog, copyLog, logCutLine, openLog, replaceFile, trimFile } from "../src/log/disk.ts";
 import { load, World } from "../src/runtime/world.ts";
 import { serveProgram, sessionCookie, slowLink, styleSheets, thin, writeScreens } from "../src/serve/http.ts";
-import { equal, field, rec, reveal, show, vint, vtext, type Value } from "../src/value/value.ts";
+import { eventValue } from "../src/log/log.ts";
+import { equal, field, rec, reveal, show, vid, vint, vtext, type Value } from "../src/value/value.ts";
 import { exprValue, valueToExpr } from "../src/wire/wire.ts";
 
 function shows(v: Value | undefined, word: string): boolean {
@@ -239,7 +240,7 @@ describe("nested expressions", () => {
         let n = if true { orders[kid] } else { 0 }
       }
       screen Page { text "x" }
-    `)).toThrow(/must locks orders/);
+    `)).toThrow(/must lock orders/);
   });
 
   test("a call argument that indexes a collection must lock it", () => {
@@ -252,7 +253,7 @@ describe("nested expressions", () => {
         other(orders[kid])
       }
       screen Page { text "x" }
-    `)).toThrow(/must locks orders/);
+    `)).toThrow(/must lock orders/);
   });
 
   test("declassify inside at still needs a fold", () => {
@@ -2203,6 +2204,157 @@ describe("crossings", () => {
       }
       screen Page { text "x" }
     `)).not.toThrow();
+    expect(() => load(`
+      record Box { id: Id n: Int }
+      shared boxes = []
+      effect inner(id: Id) {
+        allow anyone
+        boxes[id] <- Box { id: id, n: 1 }
+      }
+      effect outer(a: Id, b: Id) {
+        allow anyone
+        boxes[a] <- Box { id: a, n: 1 }
+        inner(b)
+      }
+      screen Page { text "x" }
+    `)).toThrow(/touches boxes\[a\] and boxes\[b\]/);
+    expect(() => load(`
+      record Box { id: Id n: Int }
+      shared boxes = []
+      effect peek(id: Id) {
+        allow anyone
+        let n = boxes[id].n
+      }
+      effect outer(a: Id, b: Id) {
+        allow anyone
+        boxes[a] <- Box { id: a, n: 1 }
+        peek(b)
+      }
+      screen Page { text "x" }
+    `)).toThrow(/touches boxes\[a\] and boxes\[b\]/);
+  });
+
+  test("a call on the same row commits both writes", () => {
+    const source = `
+      record Box { id: Id n: Int }
+      shared boxes = []
+      effect open() {
+        allow anyone
+        boxes[caller] <- Box { id: caller, n: 0 }
+      }
+      effect inner() {
+        allow anyone
+        let cur = boxes[caller].n
+        boxes[caller] <- Box { id: caller, n: cur + 1 }
+      }
+      effect then_call() {
+        allow anyone
+        let cur = boxes[caller].n
+        boxes[caller] <- Box { id: caller, n: cur + 10 }
+        inner()
+      }
+      effect call_then() {
+        allow anyone
+        inner()
+        let cur = boxes[caller].n
+        boxes[caller] <- Box { id: caller, n: cur + 10 }
+      }
+      screen Page { text "x" }
+    `;
+    const row = (world: World) => {
+      const list = world.read("boxes");
+      const id = world.session("anna");
+      return list?.t === "list" ? list.xs.find((item) => equal(reveal(field(item, "id")) ?? { t: "none" }, id)) : undefined;
+    };
+    const first = new World(load(source));
+    expect(first.call("open", "anna").ok).toBe(true);
+    expect(first.call("then_call", "anna").ok).toBe(true);
+    expect(field(row(first)!, "n")).toEqual(vint(11));
+    expect(first.log.map((event) => event.name)).toEqual(["open", "then_call"]);
+    const folded = new World(load(source));
+    folded.loadLog(first.exportLog());
+    folded.session("anna", first.session("anna"));
+    expect(field(row(folded)!, "n")).toEqual(vint(11));
+    const second = new World(load(source));
+    expect(second.call("open", "anna").ok).toBe(true);
+    expect(second.call("call_then", "anna").ok).toBe(true);
+    expect(field(row(second)!, "n")).toEqual(vint(11));
+    expect(second.log.map((event) => event.name)).toEqual(["open", "call_then"]);
+  });
+
+  test("a reject drops the inner call", () => {
+    const source = `
+      record Box { id: Id n: Int }
+      shared boxes = []
+      effect open() {
+        allow anyone
+        boxes[caller] <- Box { id: caller, n: 0 }
+      }
+      effect inner() {
+        allow anyone
+        let cur = boxes[caller].n
+        boxes[caller] <- Box { id: caller, n: cur + 1 }
+      }
+      effect abort() {
+        allow anyone
+        let cur = boxes[caller].n
+        boxes[caller] <- Box { id: caller, n: cur + 10 }
+        inner()
+        reject "no"
+      }
+      screen Page { text "x" }
+    `;
+    const world = new World(load(source));
+    expect(world.call("open", "anna").ok).toBe(true);
+    expect(world.call("abort", "anna").reject).toBe("no");
+    const list = world.read("boxes");
+    const id = world.session("anna");
+    const found = list?.t === "list" ? list.xs.find((item) => equal(reveal(field(item, "id")) ?? { t: "none" }, id)) : undefined;
+    expect(field(found!, "n")).toEqual(vint(0));
+    expect(world.log.map((event) => event.name)).toEqual(["open"]);
+  });
+
+  test("a row write does not grow with the collection", () => {
+    const source = `
+      record Item { id: Id n: Int }
+      shared items = []
+      effect make(id: Id) {
+        allow anyone
+        items[id] <- Item { id: id, n: 1 }
+      }
+      effect touch(id: Id) {
+        allow anyone
+        items[id].n <- items[id].n + 1
+      }
+      screen Page { text "x" }
+    `;
+    const bytes = (count: number) => {
+      const world = new World(load(source));
+      for (let i = 0; i < count; i++) expect(world.call("make", "anna", [vid(i + 1)]).ok).toBe(true);
+      expect(world.call("touch", "anna", [vid(1)]).ok).toBe(true);
+      const live = world.read("items");
+      expect(live?.t === "list" && live.xs.length).toBe(count);
+      const liveRow = live?.t === "list" ? live.xs.find((item) => equal(field(item, "id") ?? { t: "none" }, vid(1))) : undefined;
+      expect(field(liveRow!, "n")).toEqual(vint(2));
+      const wrote = field(world.log.at(-1)!.writes, "items");
+      const rows = wrote ? field(wrote, "rows") : undefined;
+      expect(rows?.t === "list" && rows.xs.length).toBe(1);
+      const again = new World(load(source));
+      again.loadLog(world.exportLog());
+      const folded = again.read("items");
+      expect(folded?.t === "list" && folded.xs.length).toBe(count);
+      const touched = folded?.t === "list" ? folded.xs.find((item) => equal(field(item, "id") ?? { t: "none" }, vid(1))) : undefined;
+      expect(field(touched!, "n")).toEqual(vint(2));
+      if (count > 1) {
+        const kept = folded?.t === "list" ? folded.xs.find((item) => equal(field(item, "id") ?? { t: "none" }, vid(count))) : undefined;
+        expect(field(kept!, "n")).toEqual(vint(1));
+      }
+      return encode(eventValue(world.log.at(-1)!)).length;
+    };
+    const one = bytes(1);
+    const many = bytes(160);
+    expect(many).toBeLessThan(one * 3);
+    expect(many).toBeLessThan(2048);
   });
 
   const source = `
@@ -2255,6 +2407,144 @@ describe("crossings", () => {
     expect(world.again()).toBe("duplicate");
     expect(world.read("credit")).toEqual(vint(1));
     expect(world.log.filter((event) => event.name === "apply")).toHaveLength(1);
+  });
+
+  test("the same key and the same arguments stay idempotent", () => {
+    const program = `
+      shared sender = 1000
+      shared receiver = 0
+      effect pay(intent: Text, amount: Int) {
+        allow anyone
+        sender <- sender - amount
+        after 0.ms credit(amount) key intent else undo(amount)
+      }
+      effect credit(amount: Int) {
+        allow caller == clock
+        receiver <- receiver + amount
+      }
+      effect undo(amount: Int) {
+        allow caller == clock
+        sender <- sender + amount
+      }
+      screen Page { text "x" }
+    `;
+    const check = (autoDeliver: boolean) => {
+      const world = new World(load(program));
+      world.autoDeliver = autoDeliver;
+      expect(world.call("pay", "anna", [vtext("k"), vint(100)]).ok).toBe(true);
+      const length = world.log.length;
+      expect(world.call("pay", "anna", [vtext("k"), vint(100)]).ok).toBe(true);
+      expect(world.log).toHaveLength(length);
+      expect(world.read("sender")).toEqual(vint(900));
+      if (!autoDeliver) {
+        expect(world.read("receiver")).toEqual(vint(0));
+        expect(world.deliverCrossings()).toBe(1);
+      }
+      expect(world.read("sender")).toEqual(vint(900));
+      expect(world.read("receiver")).toEqual(vint(100));
+      expect(world.log.filter((event) => event.name === "credit")).toHaveLength(1);
+      expect(world.log.filter((event) => event.name === "undo")).toHaveLength(0);
+      expect(world.again()).toBe("duplicate");
+      expect(world.log.filter((event) => event.name === "credit")).toHaveLength(1);
+      expect(world.call("pay", "anna", [vtext("fresh"), vint(50)]).ok).toBe(true);
+      if (!autoDeliver) expect(world.deliverCrossings()).toBe(1);
+      expect(world.read("sender")).toEqual(vint(850));
+      expect(world.read("receiver")).toEqual(vint(150));
+    };
+    check(true);
+    check(false);
+  });
+
+  test("a duplicate key beside a new key commits only the new one", () => {
+    const world = new World(load(`
+      shared sender = 1000
+      shared receiver = 0
+      effect pay(left: Text, right: Text, amount: Int) {
+        allow anyone
+        sender <- sender - amount
+        after 0.ms credit(amount) key left else undo(amount)
+        after 0.ms credit(amount) key right else undo(amount)
+      }
+      effect credit(amount: Int) {
+        allow caller == clock
+        receiver <- receiver + amount
+      }
+      effect undo(amount: Int) {
+        allow caller == clock
+        sender <- sender + amount
+      }
+      screen Page { text "x" }
+    `));
+    world.autoDeliver = false;
+    const keys = (index: number) => {
+      const schedule = world.log[index]?.schedule;
+      const ops = schedule?.t === "list" ? schedule.xs : [];
+      return ops.map((op) => field(op, "key"));
+    };
+    expect(world.call("pay", "anna", [vtext("k"), vtext("n"), vint(100)]).ok).toBe(true);
+    expect(world.read("sender")).toEqual(vint(900));
+    expect(keys(0)).toEqual([vtext("t:k"), vtext("t:n")]);
+    expect(world.call("pay", "anna", [vtext("k"), vtext("m"), vint(100)]).ok).toBe(true);
+    expect(world.read("sender")).toEqual(vint(800));
+    expect(world.log).toHaveLength(2);
+    expect(keys(1)).toEqual([vtext("t:m")]);
+    const length = world.log.length;
+    expect(world.call("pay", "anna", [vtext("k"), vtext("m"), vint(100)]).ok).toBe(true);
+    expect(world.log).toHaveLength(length);
+    expect(world.read("sender")).toEqual(vint(800));
+    expect(world.deliverCrossings()).toBe(3);
+    expect(world.read("sender")).toEqual(vint(800));
+    expect(world.read("receiver")).toEqual(vint(300));
+    expect(world.log.filter((event) => event.name === "credit")).toHaveLength(3);
+    expect(world.log.filter((event) => event.name === "undo")).toHaveLength(0);
+  });
+
+  test("the same key with different arguments fails and runs else once", () => {
+    const program = `
+      shared sender = 1000
+      shared receiver = 0
+      effect pay(intent: Text, amount: Int) {
+        allow anyone
+        sender <- sender - amount
+        after 0.ms credit(amount) key intent else undo(amount)
+      }
+      effect credit(amount: Int) {
+        allow caller == clock
+        receiver <- receiver + amount
+      }
+      effect undo(amount: Int) {
+        allow caller == clock
+        sender <- sender + amount
+      }
+      screen Page { text "x" }
+    `;
+    const world = new World(load(program));
+    world.autoDeliver = false;
+    expect(world.call("pay", "anna", [vtext("k"), vint(100)]).ok).toBe(true);
+    expect(world.deliverCrossings()).toBe(1);
+    expect(world.read("sender")).toEqual(vint(900));
+    expect(world.read("receiver")).toEqual(vint(100));
+    expect(world.call("pay", "anna", [vtext("k"), vint(350)]).ok).toBe(true);
+    expect(world.read("sender")).toEqual(vint(550));
+    expect(world.read("receiver")).toEqual(vint(100));
+    const held = new World(load(program));
+    held.autoDeliver = false;
+    held.loadLog(world.exportLog());
+    expect(held.read("receiver")).toEqual(vint(100));
+    expect(held.deliverCrossings()).toBe(1);
+    expect(held.read("receiver")).toEqual(vint(100));
+    expect(held.read("sender")).toEqual(vint(900));
+    expect(held.log.filter((event) => event.name === "credit")).toHaveLength(1);
+    expect(held.log.filter((event) => event.name === "undo")).toHaveLength(1);
+    expect(held.deliverCrossings()).toBe(0);
+    expect(held.again()).toBe("duplicate");
+    expect(held.log.filter((event) => event.name === "undo")).toHaveLength(1);
+    const kept = new World(load(program));
+    kept.loadLog(held.exportLog());
+    expect(kept.read("sender")).toEqual(vint(900));
+    expect(kept.read("receiver")).toEqual(vint(100));
+    expect(kept.log.filter((event) => event.name === "undo")).toHaveLength(1);
+    expect(kept.deliverCrossings()).toBe(0);
   });
 
   test("a crash between the commits delivers the message once", () => {
@@ -2716,6 +3006,70 @@ describe("forget across copies", () => {
     expect(world.forgotten(anna)).toBe(true);
     expect(shows(world.read("notes"), "marked")).toBe(false);
     expect(shows(world.log[0]?.writes, "marked")).toBe(false);
+  });
+
+  test("forget of a delivered copy waits until the other log confirms", () => {
+    const source = `
+      record Note {
+        id: Id
+        personal body of id: Text
+      }
+      message Copy(Note) {
+        allow anyone
+        id
+        body
+      }
+      shared notes = []
+      shared slips = []
+      effect keep() {
+        allow anyone
+        notes[caller] <- Note { id: caller, body: "marked" }
+      }
+      effect send() {
+        allow anyone
+        after 0.ms file(caller, Copy(notes[caller])) key caller else file(caller, Copy(notes[caller]))
+      }
+      effect file(id: Id, copy: Text) {
+        allow caller == clock
+        slips[id] <- copy
+      }
+      effect forget_me() {
+        allow anyone
+        forget caller
+      }
+      screen Page { text "x" }
+    `;
+    const sender = new World(load(source));
+    const receiver = new World(load(source));
+    sender.autoDeliver = false;
+    receiver.autoDeliver = false;
+    expect(sender.call("keep", "anna").ok).toBe(true);
+    expect(sender.call("send", "anna").ok).toBe(true);
+    expect(sender.hand(receiver)).toBe("done");
+    const anna = sender.session("anna");
+    expect(shows(receiver.read("slips"), "marked")).toBe(true);
+    expect(sender.call("forget_me", "anna").ok).toBe(true);
+    expect(shows(sender.read("notes"), "marked")).toBe(false);
+    expect(shows(receiver.read("slips"), "marked")).toBe(true);
+    expect(sender.forgotten(anna)).toBe(false);
+    const resumed = new World(load(source));
+    resumed.autoDeliver = false;
+    resumed.loadLog(sender.exportLog());
+    expect(resumed.forgotten(anna)).toBe(false);
+    expect(resumed.miss()).toBe("drop");
+    expect(resumed.forgotten(anna)).toBe(false);
+    expect(shows(receiver.read("slips"), "marked")).toBe(true);
+    const job = resumed.outbox[0]!;
+    const before = receiver.log.length;
+    expect(receiver.accept(job)).toBe("done");
+    expect(shows(receiver.read("slips"), "marked")).toBe(false);
+    expect(receiver.forgotten(anna)).toBe(true);
+    expect(resumed.forgotten(anna)).toBe(false);
+    expect(receiver.accept(job)).toBe("duplicate");
+    expect(receiver.log.length).toBe(before + 1);
+    expect(resumed.hand(receiver)).toBe("duplicate");
+    expect(resumed.forgotten(anna)).toBe(true);
+    expect(shows(receiver.read("slips"), "marked")).toBe(false);
   });
 
   test("a personal field cannot ride an after without its mark", () => {

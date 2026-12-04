@@ -1,9 +1,10 @@
 import { CROSS, type Crossing, type Event } from "../../log/log.ts";
 
-export function headCrossing(outbox: Crossing[], time: bigint): Crossing | undefined {
+export function headCrossing(outbox: Crossing[], time: bigint, allow?: (job: Crossing) => boolean): Crossing | undefined {
   let best: Crossing | undefined;
   for (const job of outbox) {
     if (job.at > time) continue;
+    if (allow && !allow(job)) continue;
     const head = outbox.reduce((min, item) => (item.intent === job.intent ? Math.min(min, item.ord) : min), job.ord);
     if (job.ord !== head) continue;
     if (!best || job.intent < best.intent || (job.intent === best.intent && job.ord < best.ord)) best = job;

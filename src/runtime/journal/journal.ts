@@ -6,11 +6,14 @@ import type { SExpr } from "../../syntax/expr.ts";
 import {
   CROSS,
   carriedKey,
+  foreignDeliveries,
   eventFrom,
   eventValue,
+  applyRowPatch,
   foldCrossings,
   frame,
   hasMagic,
+  isRowPatch,
   legacyFrames,
   LOG_MAGIC,
   readHeader,
@@ -53,6 +56,7 @@ export type Journal = {
   readonly autoDeliver: boolean;
   lastCrossing: Crossing | null;
   nextOrd: Map<string, number>;
+  crossHash: Map<string, string>;
 };
 
 export function exportJournal(state: Journal): Uint8Array {
@@ -89,7 +93,8 @@ export function ingestLog(state: Journal, bytes: Uint8Array, hooks: { reindex():
   const kept = state.compacted?.gateKeys ?? [];
   state.gateKeys = new Set([...kept, ...state.log.map((event) => event.gateKey).filter((key) => key.length > 0)]);
   state.doneCross = new Set([...state.gateKeys].filter((key) => key.startsWith(CROSS)).map(carriedKey));
-  state.outbox = foldCrossings(state.log, state.compacted?.crossings ?? [], state.doneCross);
+  state.crossHash = new Map((state.compacted?.hashes ?? []).map((item) => [item.key, item.hash]));
+  state.outbox = foldCrossings(state.log, state.compacted?.crossings ?? [], state.doneCross, state.crossHash);
   const forgotten = field(root, "forgotten");
   if (forgotten?.t === "list") {
     for (const item of forgotten.xs) if (item.t === "text") state.forgetDone.add(item.s);
@@ -114,13 +119,23 @@ export function compactJournal(state: Journal, untilSeq: bigint, hooks: { reinde
   const pending = replayPending(dropped, state.compacted?.pending ?? []);
   const gateKeys = [...(state.compacted?.gateKeys ?? []), ...dropped.map((event) => event.gateKey).filter((key) => key.length > 0)];
   const folded = new Set(gateKeys.filter((key) => key.startsWith(CROSS)).map(carriedKey));
-  const crossings = foldCrossings(dropped, state.compacted?.crossings ?? [], folded);
-  state.compacted = { time: cutoff.time, seq: cutoff.seq, state: shared, pending, gateKeys, crossings };
+  const crossings = foldCrossings(dropped, state.compacted?.crossings ?? [], folded, state.crossHash);
+  const deliveries = foreignDeliveries(dropped, state.compacted?.deliveries ?? []);
+  state.compacted = {
+    time: cutoff.time,
+    seq: cutoff.seq,
+    state: shared,
+    pending,
+    gateKeys,
+    crossings,
+    hashes: [...state.crossHash].map(([key, hash]) => ({ key, hash })),
+    deliveries,
+  };
   state.log = state.log.filter((event) => event.seq > untilSeq);
   state.pending = replayPending(state.log, pending);
   state.gateKeys = new Set([...gateKeys, ...state.log.map((event) => event.gateKey).filter((key) => key.length > 0)]);
   state.doneCross = new Set([...state.gateKeys].filter((key) => key.startsWith(CROSS)).map(carriedKey));
-  state.outbox = foldCrossings(state.log, crossings, state.doneCross);
+  state.outbox = foldCrossings(state.log, crossings, state.doneCross, state.crossHash);
   hooks.reindex();
   hooks.save();
 }
@@ -180,7 +195,7 @@ export function foldShared(state: Journal, until: bigint | null): Map<string, Va
     if (until !== null && event.time > until) break;
     if (state.compacted && event.seq <= state.compacted.seq) continue;
     if (event.writes.t !== "rec") continue;
-    for (const [name, value] of event.writes.f) shared.set(name, migrateValue(state.prog, committedValue(value), event.schema));
+    for (const [name, value] of event.writes.f) applyLogged(shared, name, value, state.prog, event.schema);
   }
   return shared;
 }
@@ -189,7 +204,10 @@ export function patchesAfter(state: Journal, seq: bigint): Record<string, Value>
   const changed: Record<string, Value> = {};
   for (const event of state.log) {
     if (event.seq <= seq || event.writes.t !== "rec") continue;
-    for (const [name, value] of event.writes.f) changed[name] = migrateValue(state.prog, committedValue(value), event.schema);
+    for (const [name, value] of event.writes.f) {
+      if (isRowPatch(value)) changed[name] = value;
+      else changed[name] = migrateValue(state.prog, committedValue(value), event.schema);
+    }
   }
   return changed;
 }
@@ -274,6 +292,25 @@ function migrateValue(prog: Program, value: Value, schema: Record<string, number
     version = step.to;
   }
   return current;
+}
+
+function applyLogged(shared: Map<string, Value>, name: string, value: Value, prog: Program, schema: Record<string, number> | undefined) {
+  if (!isRowPatch(value)) {
+    shared.set(name, migrateValue(prog, committedValue(value), schema));
+    return;
+  }
+  const rows = field(value, "rows");
+  const xs = rows?.t === "list"
+    ? rows.xs.map((item) => {
+        if (item.t !== "rec") return item;
+        const id = field(item, "id") ?? NONE;
+        const before = field(item, "before") ?? NONE;
+        const after = field(item, "after") ?? NONE;
+        return rec({ id, before: migrateValue(prog, before, schema), after: migrateValue(prog, after, schema) });
+      })
+    : [];
+  const current = shared.get(name) ?? { t: "list", xs: [] };
+  shared.set(name, applyRowPatch(current, rec({ k: vtext("rows"), rows: { t: "list", xs } })));
 }
 
 function committedValue(value: Value): Value {

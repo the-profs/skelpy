@@ -25,6 +25,18 @@ export function redactValue(value: Value, id: Value): Value {
   return mapContainers(value, (child) => redactValue(child, id)) ?? value;
 }
 
+export function personalSubjects(value: Value, out: Value[] = []): Value[] {
+  if (value.t === "personal") {
+    if (value.subject.t === "id" && !out.some((id) => equal(id, value.subject))) out.push(value.subject);
+    personalSubjects(value.v, out);
+    return out;
+  }
+  if (value.t === "list") for (const child of value.xs) personalSubjects(child, out);
+  if (value.t === "rec") for (const [, child] of value.f) personalSubjects(child, out);
+  if (value.t === "some") personalSubjects(value.v, out);
+  return out;
+}
+
 export function indexMarks(index: Map<string, Set<string>>, forgetDone: Set<string>, value: Value, domain: string) {
   const walk = (item: Value, dom: string) => {
     if (item.t === "personal") {

@@ -63,9 +63,11 @@ export function acquireSlots(
     if (opts.forced.has(need.name)) return null;
     const slot = slots.get(need.key) ?? emptySlot();
     if (slot.exclusive + slot.intents + slot.pin >= opts.cap) return null;
+    const reentered = opts.depth > 1 && (slot.exclusive > 0 || slot.intents > 0);
     const blocked =
-      (need.mode === "exclusive" && (slot.exclusive > 0 || slot.intents > 0 || slot.pin > 0)) ||
-      (need.mode === "intent" && (slot.exclusive > 0 || slot.pin > 0));
+      !reentered &&
+      ((need.mode === "exclusive" && (slot.exclusive > 0 || slot.intents > 0 || slot.pin > 0)) ||
+        (need.mode === "intent" && (slot.exclusive > 0 || slot.pin > 0)));
     if (!blocked) continue;
     const waited = opts.time - (slot.since || opts.time);
     const wall = slot.wall ? Date.now() - slot.wall : 0;

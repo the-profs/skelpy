@@ -110,7 +110,11 @@ A package is source for both sides. `skelpy add` copies it and records the hash.
 
 ## Crossing
 
-An effect that reads or writes two rows does not compile. One row is one transaction. Two rows are a crossing.
+An effect that reads or writes two rows does not compile, and neither does a call to an effect that touches a second row. One row is one transaction. Two rows are a crossing. A call that stays on the same row runs in the caller's transaction: the chain appends one event, and a `reject` anywhere in the chain appends nothing.
+
+A write of a row records that row: the collection, its id, the value before, and the value after. Rows the effect did not touch are not in the event. A scalar write is still that scalar before and after. An older event that stored the whole collection still loads.
+
+`locks orders` reads every row of that collection and may write the whole collection. It stays on this log. It is not a per-row operation, and it does not cross to another log.
 
 A `message` is not a `view`. A screen cannot `sees` it, and a `flow` cannot use it as its row shape. `allow` reads the whole record. The value that crosses keeps only the listed fields. A `personal` field keeps its mark. A row, a record literal, or a `view` in that position does not compile.
 
@@ -126,11 +130,11 @@ after 0.ms apply(Credit(orders[id])) key id else undo(id)
 
 `replica listed of price = 5` is a copy of `price`. The copy can move on its own. It cannot be written where the current `price` is required, and it cannot be compared with `price`.
 
-`forget` clears a `personal` value in every place it was stored, including a message that has not been delivered. `forgotten caller` is true when none of those places remain.
+`forget` clears a `personal` value on this log, including a message that has not been delivered. A copy already committed on another log is cleared by a deletion sent to that log. `forgotten caller` is true only when the local index is empty and every delivered copy has been confirmed deleted. Until that acknowledgement, `forgotten` is false, even when the text on this log is already gone. A dropped deletion stays pending and is delivered again. A duplicate does not append a second event. A node that never answers leaves `forgotten` false. A file written by `skelpy copy` is still not rewritten.
 
 A crossing can commit its first effect on one log and the later effect on another. The first log keeps the message until the second log has recorded the key.
 
-`after` with a `key` is a message to a later effect. The key is `Text`, `Int`, or `Id`. The same key does not append a second event. `else` names the effect that runs if the later effect rejects. Messages from one effect run in source order. `pending` on the first effect stays until the later effect commits, or the `else` effect commits. `stop` removes a message that has not run.
+`after` with a `key` is a message to a later effect. The key is `Text`, `Int`, or `Id`, kept with a hash of the canonical argument bytes. The same key and the same arguments do not append a second event. The same key with different arguments fails and runs `else` once. The hash is stored, so a reload does not forget the mismatch. `else` also runs when the later effect rejects. Messages from one effect run in source order. `pending` on the first effect stays until the later effect commits, or the `else` effect commits. `stop` removes a message that has not run.
 
 ```sky
 after 0.ms apply(intent) key intent else undo(intent)
