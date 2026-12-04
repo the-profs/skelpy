@@ -1,0 +1,47 @@
+# Known limits
+
+What Skelpy does not do yet, as of `main`. Each line was checked against the code or measured. The [roadmap](roadmap.md) says what is planned. The [changelog](../CHANGELOG.md) says what changed.
+
+## One machine, one log
+
+- All commits of a program go through one log, one after the other. A second machine is not part of a release. `skelpy copy` makes a file, not a replica.
+- Commits that are ready at the same time share one `fsync`.
+
+## Cost of a commit
+
+Measured by `bench/commit.ts` and `bench/personal.ts`, which CI runs.
+
+- A scalar commit does not depend on the length of the log: about 0.02 ms at 200 events and at 6400.
+- A commit with a `personal` field costs about 0.16 ms with 8000 rows. It was 51 ms with 4000 rows before the sealing, the row patch, and the marks looked only at the rows written.
+- A write by index, `orders[id] <- row` or `orders[id].total <- ...`, finds its row by scanning the list. The scan is linear in the collection: about 0.16 ms of a commit at 8000 rows. A collection keyed by `Id` would remove it.
+- A commit that carries a `forget` rebuilds the marks of the whole state.
+- `locks` on a collection reads every row of it.
+
+## Sizes
+
+- A commit that writes more than 64 KiB is refused with `unavailable`. For a collection the count is the changed rows, not the collection.
+- A `flow` shows at most 100 rows. `limit 101` does not compile.
+- An effect that waits more than one second for the values it needs fails with `busy`. A caller that goes over its limit gets `quota`.
+
+## Personal data
+
+- `forget` clears this log. A copy made by `skelpy copy` is not rewritten.
+- A copy on another log is deleted only after that log confirms. A node that never answers leaves `forgotten` false.
+- `declassify` needs a fold over at least 5 rows.
+
+## Crossings
+
+- Delivery is at least once. The key and a hash of the arguments make the later effect run once. The same key with other arguments fails and runs `else`.
+- An effect that reads or writes two rows does not compile. That is a rule of the language: one row is one transaction.
+
+## The language
+
+- A `pure` runs on a screen with `preview`. An effect or a test cannot call one.
+- An `input` has no placeholder and no label. Put a `text` above it. `hint` is the message that `check` shows.
+- A number inside a row cannot be compared in a test without `if orders[id] is some(found)`. A missing row is `none`, and `none == 2` does not compare.
+
+## Where it runs
+
+- Bun 1.4.5 or later. CI pins 1.4.5 on Linux, Windows, and macOS.
+- A person's account that survives a new device is not part of a release.
+- The browser client is checked on Chromium only, by `scripts/browser.ts` on the stock example. `projects/booking/browser.ts` does the same for the booking project: two guests, a booking, a refusal, a cancellation, and a `forget`.

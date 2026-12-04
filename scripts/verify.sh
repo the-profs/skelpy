@@ -11,8 +11,7 @@ step "bun $(bun --version)"
 step "interpreter suite"
 bun test
 step "program tests"
-bun src/serve/cli.ts test examples/stock.sky
-bun src/serve/cli.ts test examples/register.sky
+bun src/serve/cli.ts test
 step "commit cost, short and long log"
 bun bench/commit.ts
 step "commit cost, personal fields"
@@ -25,4 +24,5 @@ test -s dist/runtime.js
 [ "$had_dist" = 1 ] || rm -rf dist
 step "browser"
 bun scripts/browser.ts
+bun projects/booking/browser.ts
 printf '\nall checks passed\n'
