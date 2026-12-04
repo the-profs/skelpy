@@ -1,0 +1,33 @@
+# Contributing
+
+Skelpy is early. A useful change is small, has a test, and leaves `examples/stock.sky` working in two windows.
+
+## Setup
+
+[Bun](https://bun.sh) 1.4.5 or newer.
+
+```sh
+bun test
+bun src/cli.ts dev examples/stock.sky
+bun src/cli.ts test examples/stock.sky
+```
+
+`bun test` is the interpreter suite. `skelpy test` runs the `test` blocks inside a program.
+
+## Changes
+
+- Write in English: source, tests, docs, and commit messages.
+- A behavior change needs a test that fails without it.
+- Do not add a special case that only one program needs. If a feature is real, any `.sky` file can name it, and a test proves it with generic data.
+- Keywords stay the closed list in [docs/reference.md](docs/reference.md). A package adds names.
+- Keep pull requests focused. One behavior, one review.
+
+## Commits
+
+[Conventional Commits](https://www.conventionalcommits.org/): `feat`, `fix`, `docs`, `test`, `refactor`, `chore`.
+
+The subject says why.
+
+## Reporting a bug
+
+Include the `.sky` program, the command you ran, and what you expected. A failing `test` block is the best report. Use the bug template.

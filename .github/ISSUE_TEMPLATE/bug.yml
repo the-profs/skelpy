@@ -1,0 +1,32 @@
+name: Bug
+description: A program does the wrong thing
+title: "bug: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: program
+    attributes:
+      label: Program
+      description: The smallest .sky file that shows the bug.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: command
+    attributes:
+      label: Command
+      description: What you ran, and the Skelpy commit or version.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual
+    validations:
+      required: true

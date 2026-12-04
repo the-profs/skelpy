@@ -1,0 +1,37 @@
+import type { Span } from "./errors.ts";
+
+export type SExpr = {
+  span: Span;
+} & (
+  | { k: "int"; n: bigint }
+  | { k: "text"; s: string }
+  | { k: "bool"; v: boolean }
+  | { k: "money"; cents: bigint; cur: string }
+  | { k: "name"; n: string }
+  | { k: "unop"; op: "not" | "neg"; a: SExpr }
+  | { k: "binop"; op: string; a: SExpr; b: SExpr }
+  | { k: "call"; name: string; args: SExpr[]; as?: string }
+  | { k: "field"; a: SExpr; name: string }
+  | { k: "index"; a: SExpr; i: SExpr }
+  | { k: "preview"; name: string; args: SExpr[] }
+  | { k: "method"; recv: SExpr; name: string; args: SExpr[] }
+  | { k: "list"; xs: SExpr[] }
+  | { k: "none" }
+  | { k: "some"; value: SExpr }
+  | { k: "is"; a: SExpr; pattern: Pattern }
+  | { k: "fold"; list: SExpr; init: SExpr; acc: string; item: string; body: SExpr }
+  | { k: "if"; cond: SExpr; then: SExpr; else: SExpr }
+  | { k: "declassify"; expr: SExpr }
+  | { k: "pending"; name: string }
+  | { k: "map"; list: SExpr; item: string; body: SExpr }
+  | { k: "record"; name: string; fields: { name: string; value: SExpr }[] }
+  | { k: "currency"; a: SExpr; cur: string }
+);
+
+export type Pattern = { k: "none" } | { k: "some"; name: string } | { k: "tag"; name: string };
+
+export type SType = { name: string; arg?: SType; span: Span };
+
+export type Param = { name: string; type: SType; span: Span; personal?: string; secret?: boolean };
+
+export type Path = { root: string; steps: Array<{ k: "field"; name: string } | { k: "index"; i: SExpr }>; span: Span };

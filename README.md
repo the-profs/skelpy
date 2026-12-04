@@ -1,0 +1,99 @@
+# Skelpy
+
+One program for the screen and the server.
+
+Skelpy is a language for applications where several people look at the same data and the screen has to stay current. The device draws and reacts. The server keeps the real values. The language knows what lives on each side, what is allowed to cross, and what it costs to show on a slow phone.
+
+A Skelpy file is a program. Saving it, testing it, and running it are commands of the language. The same source runs in a phone browser, in a desktop browser, and, for the server half, as a process on Windows, Linux, and macOS.
+
+```sky
+shared stock = 5
+
+effect buy() {
+  allow anyone
+  stock <- stock - 1
+}
+
+screen Page {
+  text "{stock} left"
+  button "buy" -> buy()
+}
+```
+
+Open that file twice. Buy in one window. The other window shows the new stock. You did not write a request, a cache, or a socket message.
+
+## Status
+
+Version 0.1. This repository is the interpreter, the browser runtime, the test suite, and the command-line tool. It is early, and the tests are how the behavior is held in place.
+
+Skelpy is a poor fit for a brochure site, a batch job with no interface, or an app that is almost entirely local animation and has no shared truth.
+
+## Install
+
+[Bun](https://bun.sh) 1.4.5 or newer.
+
+```sh
+git clone https://github.com/the-profs/skelpy.git
+cd skelpy
+bun test
+bun src/cli.ts dev examples/stock.sky
+```
+
+Then open [http://localhost:4173](http://localhost:4173) in two windows.
+
+`bun src/cli.ts` is the `skelpy` command. The useful ones:
+
+| Command | What it does |
+| --- | --- |
+| `skelpy dev <file.sky>` | Run the program and serve the screens |
+| `skelpy test [file.sky]` | Run the `test` blocks in the source |
+| `skelpy build <file.sky>` | Write a standalone server for that program under `dist/` |
+
+`dev` accepts `--slow` (a tight link, so you can see what a phone would wait for) and `--at <iso>` (the shared state as it was at that instant).
+
+Tagged releases publish the stock example as a standalone server for Windows, Linux, and macOS. That binary is the example, not the toolchain. Day-to-day work uses Bun and this repository.
+
+## A slightly larger program
+
+`examples/stock.sky` is the program above, with a local panel, a presence flag, a pure preview, and tests. `examples/register.sky` is a list of records, a view that hides a field, and a second screen.
+
+```sky
+record Order { id: Id, customer: Text, total: Money[eur], internal_cost: Money[eur] }
+
+view Register(Order) {
+  allow anyone
+  id
+  total
+}
+
+screen Page sees Register {
+  for item in rows key item.id {
+    text "{item.total}"
+  }
+}
+```
+
+`internal_cost` is on the server. The screen cannot name it, because `Register` does not list it. `120 eur` is 1.20 EUR: money is an integer number of cents, and a float literal is not money.
+
+## What you stop writing
+
+- A hand-written request between the interface and the server
+- A second project for the client
+- Loading states and caches kept in sync by hand
+- Presence (a cursor, "someone is typing") stored next to the real data
+- A live channel that resends a whole list to a phone
+
+Read the [guide](docs/guide.md) for the model, and the [reference](docs/reference.md) for the commands and the forms.
+
+## Development
+
+```sh
+bun test
+bun src/cli.ts test examples/stock.sky
+```
+
+`bun test` is the language suite. `skelpy test` runs the `test` blocks inside a `.sky` file. Both should pass before a change is proposed. See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## License
+
+[MIT](LICENSE)

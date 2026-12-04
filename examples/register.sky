@@ -1,0 +1,33 @@
+record Order {
+  id: Id
+  customer: Text
+  total: Money[eur]
+  internal_cost: Money[eur]
+}
+
+view Register(Order) {
+  allow anyone
+  id
+  total
+}
+
+shared orders = []
+
+flow rows(orders) as Register limit 1 sort total
+
+screen Page sees Register {
+  for item in rows key item.id {
+    button "open" -> go Detail()
+    text "{item.total}"
+  }
+}
+
+screen Detail sees Register {
+  text "detail"
+}
+
+effect place() {
+  allow anyone
+  tell focus "search"
+  tell go Detail
+}

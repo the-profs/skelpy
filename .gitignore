@@ -1,0 +1,9 @@
+node_modules/
+dist/
+.bun-cache/
+*.log
+*.tmp
+
+SKELPY.md
+.cursor/
+.cursorrules

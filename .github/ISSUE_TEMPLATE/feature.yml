@@ -1,0 +1,19 @@
+name: Feature
+description: A change to the language
+title: "feat: "
+labels: ["feature"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What a program cannot say today.
+    validations:
+      required: true
+  - type: textarea
+    id: shape
+    attributes:
+      label: Shape
+      description: The .sky you want to write. It has to work for every program, not one app.
+    validations:
+      required: true

@@ -1,0 +1,143 @@
+export type Value =
+  | { t: "int"; n: bigint }
+  | { t: "text"; s: string }
+  | { t: "bool"; v: boolean }
+  | { t: "money"; cents: bigint; cur: string }
+  | { t: "id"; b: Uint8Array }
+  | { t: "list"; xs: Value[] }
+  | { t: "rec"; f: [string, Value][]; type?: string; ver?: number }
+  | { t: "none" }
+  | { t: "some"; v: Value }
+  | { t: "personal"; subject: Value; v: Value }
+  | { t: "forgotten" }
+  | { t: "tag"; name: string };
+
+export const NONE: Value = { t: "none" };
+
+export function vint(n: bigint | number): Value {
+  return { t: "int", n: typeof n === "bigint" ? n : BigInt(n) };
+}
+
+export function vtext(s: string): Value {
+  return { t: "text", s };
+}
+
+export function vbool(v: boolean): Value {
+  return { t: "bool", v };
+}
+
+export function vid(n: number): Value {
+  const b = new Uint8Array(16);
+  const view = new DataView(b.buffer);
+  view.setUint32(12, n, true);
+  return { t: "id", b };
+}
+
+export function rec(fields: Record<string, Value>): Value {
+  const f = Object.entries(fields).sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+  return { t: "rec", f };
+}
+
+export function field(v: Value, name: string): Value | undefined {
+  if (v.t !== "rec") return undefined;
+  return v.f.find((p) => p[0] === name)?.[1];
+}
+
+export function setField(v: Value, name: string, next: Value): Value {
+  if (v.t !== "rec") return rec({ [name]: next });
+  const map = new Map(v.f);
+  map.set(name, next);
+  return rec(Object.fromEntries(map));
+}
+
+export function equal(a: Value, b: Value): boolean {
+  if (a.t !== b.t) return false;
+  switch (a.t) {
+    case "int":
+      return b.t === "int" && a.n === b.n;
+    case "text":
+      return b.t === "text" && a.s === b.s;
+    case "bool":
+      return b.t === "bool" && a.v === b.v;
+    case "money":
+      return b.t === "money" && a.cents === b.cents && a.cur === b.cur;
+    case "id":
+      return b.t === "id" && bytesEqual(a.b, b.b);
+    case "none":
+      return true;
+    case "some":
+      return b.t === "some" && equal(a.v, b.v);
+    case "personal":
+      return b.t === "personal" && equal(a.subject, b.subject) && equal(a.v, b.v);
+    case "forgotten":
+      return true;
+    case "tag":
+      return b.t === "tag" && a.name === b.name;
+    case "list":
+      return b.t === "list" && a.xs.length === b.xs.length && a.xs.every((x, i) => equal(x, b.xs[i]!));
+    case "rec":
+      return (
+        b.t === "rec" &&
+        a.type === b.type &&
+        a.ver === b.ver &&
+        a.f.length === b.f.length &&
+        a.f.every((p, i) => p[0] === b.f[i]![0] && equal(p[1], b.f[i]![1]))
+      );
+  }
+}
+
+export function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+
+export function idKey(v: Value): string {
+  if (v.t !== "id") return show(v);
+  return [...v.b].map((x) => x.toString(16).padStart(2, "0")).join("");
+}
+
+export function show(v: Value): string {
+  switch (v.t) {
+    case "int":
+      return v.n.toString();
+    case "text":
+      return v.s;
+    case "bool":
+      return v.v ? "true" : "false";
+    case "money": {
+      const sign = v.cents < 0n ? "-" : "";
+      const abs = v.cents < 0n ? -v.cents : v.cents;
+      const whole = abs / 100n;
+      const frac = (abs % 100n).toString().padStart(2, "0");
+      return `${sign}${v.cur} ${whole}.${frac}`;
+    }
+    case "id":
+      return idKey(v);
+    case "none":
+      return "none";
+    case "some":
+      return `some(${show(v.v)})`;
+    case "personal":
+      return show(v.v);
+    case "forgotten":
+      return "forgotten";
+    case "tag":
+      return v.name;
+    case "list":
+      return `[${v.xs.map(show).join(", ")}]`;
+    case "rec":
+      return `{ ${v.f.map(([k, val]) => `${k}: ${show(val)}`).join(", ")} }`;
+  }
+}
+
+export function reveal(v: Value | undefined): Value | undefined {
+  if (v?.t === "personal") return v.v;
+  return v;
+}
+
+export function isTruthy(v: Value): boolean {
+  if (v.t === "bool") return v.v;
+  if (v.t === "none" || v.t === "forgotten") return false;
+  return true;
+}

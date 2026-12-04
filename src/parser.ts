@@ -1,0 +1,1170 @@
+import { CompileError, fail, type Span } from "./errors.ts";
+import type { Param, Path, Pattern, SExpr, SType } from "./expr.ts";
+import { lex, type Tok } from "./lexer.ts";
+import type { Action, Look, Ui } from "./ui.ts";
+
+export type Stmt =
+  | { k: "allow"; expr: SExpr; span: Span }
+  | { k: "let"; name: string; expr: SExpr; span: Span }
+  | { k: "if"; cond: SExpr; then: Stmt[]; else: Stmt[]; span: Span }
+  | { k: "assign"; name: string; expr: SExpr; span: Span }
+  | { k: "write"; path: Path; expr: SExpr; span: Span }
+  | { k: "call"; name: string; args: SExpr[]; as?: string; span: Span }
+  | { k: "session"; name: string; span: Span }
+  | { k: "close"; name: string; span: Span }
+  | { k: "expect"; expr: SExpr; span: Span }
+  | { k: "expectFailure"; name: string; span: Span }
+  | { k: "expectReject"; text: string; span: Span }
+  | { k: "local"; name: string; expr: SExpr; span: Span }
+  | { k: "presence"; name: string; expr: SExpr; span: Span }
+  | { k: "tell"; op: string; arg: string; args: SExpr[]; span: Span }
+  | { k: "reject"; text: string; span: Span }
+  | { k: "forget"; subject: SExpr; span: Span }
+  | { k: "after"; ms: number; name: string; args: SExpr[]; span: Span }
+  | { k: "stop"; name: string; args: SExpr[]; span: Span }
+  | { k: "drop"; path: Path; span: Span }
+  | { k: "at"; ms: number; body: Stmt[]; span: Span }
+  | { k: "gateCall"; name: string; key: string; body: Stmt[]; span: Span }
+  | { k: "result"; expr: SExpr; span: Span }
+  | { k: "queueFull"; name: string; body: Stmt[]; span: Span };
+
+export type Item =
+  | { k: "shared"; name: string; init: SExpr; span: Span }
+  | { k: "record"; name: string; fields: { name: string; type: SType; personal?: string }[]; span: Span }
+  | { k: "migrate"; record: string; from: number; to: number; body: SExpr; span: Span }
+  | { k: "view"; name: string; of: string; fields: string[]; allow: SExpr | null; span: Span }
+  | { k: "pure"; name: string; params: Param[]; ret: SType; body: SExpr; span: Span }
+  | { k: "effect"; name: string; params: Param[]; locks: string[]; body: Stmt[]; span: Span }
+  | { k: "screen"; name: string; params: Param[]; sees: string[]; allow: SExpr | null; locals: Stmt[]; presence: Stmt[]; ui: Ui[]; span: Span }
+  | { k: "flow"; name: string; collection: string; params: Param[]; view: string | null; limit: number; where: SExpr | null; sort: string | null; span: Span }
+  | { k: "enum"; name: string; tags: string[]; span: Span }
+  | { k: "test"; name: string; body: Stmt[]; span: Span }
+  | { k: "component"; name: string; params: Param[]; ui: Ui[]; span: Span }
+  | { k: "use"; package: string; names: { name: string; as: string }[]; span: Span }
+  | { k: "every"; ms: number; name: string; args: SExpr[]; span: Span }
+  | { k: "secret"; name: string; env: string; source: "env" | "connect"; span: Span }
+  | { k: "gate"; name: string; secret: string; key: string; calls: { name: string; params: Param[] }[]; span: Span };
+
+const UNITS = new Set(["ms", "min", "day", "s"]);
+
+export function parse(source: string): Item[] {
+  return new Parser(lex(source)).program();
+}
+
+class Parser {
+  private i = 0;
+  constructor(private readonly toks: Tok[]) {}
+
+  program(): Item[] {
+    const items: Item[] = [];
+    while (!this.eof()) items.push(this.item());
+    return items;
+  }
+
+  private item(): Item {
+    if (this.isKw("export")) {
+      const span = this.eatKw("export").span;
+      const item = this.one();
+      if (item.k === "shared" || item.k === "screen" || item.k === "secret" || item.k === "test") {
+        fail(span, `${item.k} cannot be exported`);
+      }
+      return { ...item, exported: true } as Item;
+    }
+    return this.one();
+  }
+
+  private one(): Item {
+    const t = this.peek();
+    if (t.k === "kw" && t.s === "shared") return this.shared();
+    if (t.k === "kw" && t.s === "record") return this.record();
+    if (t.k === "kw" && t.s === "view") return this.view();
+    if (t.k === "kw" && t.s === "pure") return this.pure();
+    if (t.k === "kw" && t.s === "effect") return this.effect();
+    if (t.k === "kw" && t.s === "screen") return this.screen();
+    if (t.k === "kw" && t.s === "flow") return this.flow();
+    if (t.k === "kw" && t.s === "enum") return this.enumItem();
+    if (t.k === "kw" && t.s === "migrate") return this.migrate();
+    if (t.k === "kw" && t.s === "every") return this.every();
+    if (t.k === "kw" && t.s === "secret") return this.secretItem();
+    if (t.k === "kw" && t.s === "gate") return this.gateItem();
+    if (t.k === "kw" && t.s === "component") return this.component();
+    if (t.k === "kw" && t.s === "use") return this.useItem();
+    if (t.k === "kw" && t.s === "test") return this.test();
+    fail(t.span, `unexpected ${this.desc(t)}`);
+  }
+
+  private component(): Item {
+    const span = this.eatKw("component").span;
+    const name = this.eatId();
+    const params = this.params();
+    this.eatSym("{");
+    const ui: Ui[] = [];
+    while (!this.isSym("}")) ui.push(this.ui());
+    this.eatSym("}");
+    return { k: "component", name, params, ui, span };
+  }
+
+  private useItem(): Item {
+    const span = this.eatKw("use").span;
+    const pkg = this.packageName();
+    this.eatSym("{");
+    const names: { name: string; as: string }[] = [];
+    while (!this.isSym("}")) {
+      if (names.length) this.eatSym(",");
+      const name = this.eatId();
+      let alias = name;
+      if (this.isKw("as")) {
+        this.eatKw("as");
+        alias = this.eatId();
+      }
+      names.push({ name, as: alias });
+    }
+    this.eatSym("}");
+    return { k: "use", package: pkg, names, span };
+  }
+
+  private packageName(): string {
+    let name = this.eatId();
+    while (this.isSym(".")) {
+      this.eatSym(".");
+      name += "." + this.eatId();
+    }
+    return name;
+  }
+
+  private shared(): Item {
+    const span = this.eatKw("shared").span;
+    const name = this.eatId();
+    this.eatSym("=");
+    const init = this.expr();
+    return { k: "shared", name, init, span };
+  }
+
+  private personalMark(): { name: string; subject?: string } {
+    if (!this.isKw("personal")) return { name: this.eatId() };
+    this.eatKw("personal");
+    const name = this.eatId();
+    if (this.eatId() !== "of") fail(this.peek().span, "expected of");
+    return { name, subject: this.eatBinder() };
+  }
+
+  private migrate(): Item {
+    const span = this.eatKw("migrate").span;
+    const record = this.eatId();
+    const from = Number(this.eatNum());
+    this.eatSym("->");
+    const to = Number(this.eatNum());
+    this.eatSym("{");
+    const body = this.expr();
+    this.eatSym("}");
+    return { k: "migrate", record, from, to, body, span };
+  }
+
+  private enumItem(): Item {
+    const span = this.eatKw("enum").span;
+    const name = this.eatId();
+    this.eatSym("{");
+    const tags: string[] = [];
+    while (!this.isSym("}")) {
+      if (this.isSym(",")) {
+        this.i++;
+        continue;
+      }
+      tags.push(this.eatId());
+    }
+    this.eatSym("}");
+    return { k: "enum", name, tags, span };
+  }
+
+  private record(): Item {
+    const span = this.eatKw("record").span;
+    const name = this.eatId();
+    this.eatSym("{");
+    const fields: { name: string; type: SType }[] = [];
+    while (!this.isSym("}")) {
+      if (this.isSym(",")) {
+        this.i++;
+        continue;
+      }
+      const mark = this.personalMark();
+      this.eatSym(":");
+      fields.push({ name: mark.name, type: this.type(), personal: mark.subject });
+    }
+    this.eatSym("}");
+    return { k: "record", name, fields, span };
+  }
+
+  private view(): Item {
+    const span = this.eatKw("view").span;
+    const name = this.eatId();
+    this.eatSym("(");
+    const of = this.eatId();
+    this.eatSym(")");
+    this.eatSym("{");
+    let allow: SExpr | null = null;
+    if (this.isKw("allow")) {
+      this.eatKw("allow");
+      allow = this.expr();
+    }
+    const fields: string[] = [];
+    while (!this.isSym("}")) {
+      if (this.isSym(",")) {
+        this.i++;
+        continue;
+      }
+      fields.push(this.eatId());
+    }
+    this.eatSym("}");
+    return { k: "view", name, of, fields, allow, span };
+  }
+
+  private pure(): Item {
+    const span = this.eatKw("pure").span;
+    const name = this.eatId();
+    const params = this.params();
+    this.eatSym("->");
+    const ret = this.type();
+    this.eatSym("{");
+    const body = this.expr();
+    this.eatSym("}");
+    return { k: "pure", name, params, ret, body, span };
+  }
+
+  private effect(): Item {
+    const span = this.eatKw("effect").span;
+    const name = this.eatId();
+    const params = this.params();
+    if (this.isSym("->")) {
+      this.eatSym("->");
+      this.type();
+    }
+    const locks: string[] = [];
+    while (this.isKw("locks")) {
+      this.eatKw("locks");
+      locks.push(this.eatId());
+    }
+    const body = this.stmts();
+    return { k: "effect", name, params, locks, body, span };
+  }
+
+  private screen(): Item {
+    const span = this.eatKw("screen").span;
+    const name = this.eatId();
+    let params: Param[] = [];
+    if (this.isSym("(")) params = this.params();
+    const sees: string[] = [];
+    if (this.isKw("sees")) {
+      this.eatKw("sees");
+      sees.push(this.eatId());
+      while (this.isSym(",")) {
+        this.eatSym(",");
+        sees.push(this.eatId());
+      }
+    }
+    this.eatSym("{");
+    const locals: Stmt[] = [];
+    const presence: Stmt[] = [];
+    while (this.isKw("local") || this.isKw("presence")) {
+      if (this.isKw("local")) {
+        const s = this.eatKw("local").span;
+        const n = this.eatId();
+        this.eatSym("=");
+        locals.push({ k: "local", name: n, expr: this.expr(), span: s });
+      } else {
+        const s = this.eatKw("presence").span;
+        const n = this.eatId();
+        this.eatSym("=");
+        presence.push({ k: "presence", name: n, expr: this.expr(), span: s });
+      }
+    }
+    let allow: SExpr | null = null;
+    if (this.isKw("allow")) {
+      this.eatKw("allow");
+      allow = this.expr();
+    }
+    const ui: Ui[] = [];
+    while (!this.isSym("}")) ui.push(this.ui());
+    this.eatSym("}");
+    return { k: "screen", name, params, sees, allow, locals, presence, ui, span };
+  }
+
+  private flow(): Item {
+    const span = this.eatKw("flow").span;
+    const name = this.eatId();
+    this.eatSym("(");
+    const collection = this.eatId();
+    const params: Param[] = [];
+    while (this.isSym(",")) {
+      this.eatSym(",");
+      const pspan = this.peek().span;
+      const pname = this.eatId();
+      this.eatSym(":");
+      params.push({ name: pname, type: this.type(), span: pspan });
+    }
+    this.eatSym(")");
+    let view: string | null = null;
+    if (this.isKw("as")) {
+      this.eatKw("as");
+      view = this.eatId();
+    }
+    this.eatKw("limit");
+    const limit = Number(this.eatNum());
+    let where: SExpr | null = null;
+    if (this.isKw("where")) {
+      this.eatKw("where");
+      where = this.expr();
+    }
+    let sort: string | null = null;
+    if (this.isKw("sort")) {
+      this.eatKw("sort");
+      sort = this.eatId();
+    }
+    return { k: "flow", name, collection, params, view, limit, where, sort, span };
+  }
+
+  private test(): Item {
+    const span = this.eatKw("test").span;
+    const name = this.eatStr();
+    const body = this.stmts();
+    return { k: "test", name, body, span };
+  }
+
+  private stmts(): Stmt[] {
+    this.eatSym("{");
+    const body: Stmt[] = [];
+    while (!this.isSym("}")) body.push(this.stmt());
+    this.eatSym("}");
+    return body;
+  }
+
+  private stmt(): Stmt {
+    const t = this.peek();
+    if (t.k === "kw" && t.s === "allow") {
+      const span = this.eatKw("allow").span;
+      return { k: "allow", expr: this.expr(), span };
+    }
+    if (t.k === "kw" && t.s === "reject") {
+      const span = this.eatKw("reject").span;
+      return { k: "reject", text: this.eatStr(), span };
+    }
+    if (t.k === "kw" && t.s === "forget") {
+      const span = this.eatKw("forget").span;
+      return { k: "forget", subject: this.expr(), span };
+    }
+    if (t.k === "kw" && t.s === "after") {
+      const span = this.eatKw("after").span;
+      const ms = this.duration();
+      const name = this.eatId();
+      return { k: "after", ms, name, args: this.args(), span };
+    }
+    if (t.k === "kw" && t.s === "stop") {
+      const span = this.eatKw("stop").span;
+      const name = this.eatId();
+      return { k: "stop", name, args: this.args(), span };
+    }
+    if (t.k === "kw" && t.s === "drop") {
+      const span = this.eatKw("drop").span;
+      return { k: "drop", path: this.path(), span };
+    }
+    if (t.k === "kw" && t.s === "at") {
+      const span = this.eatKw("at").span;
+      const ms = this.duration();
+      return { k: "at", ms, body: this.stmts(), span };
+    }
+    if (t.k === "kw" && t.s === "gate") {
+      const span = this.eatKw("gate").span;
+      const name = this.eatId();
+      this.eatKw("key");
+      const key = this.eatStr();
+      return { k: "gateCall", name, key, body: this.stmts(), span };
+    }
+    if (t.k === "kw" && t.s === "queue") {
+      const span = this.eatKw("queue").span;
+      const name = this.eatId();
+      if (this.eatId() !== "full") fail(span, "expected full");
+      return { k: "queueFull", name, body: this.stmts(), span };
+    }
+    if (t.k === "kw" && t.s === "let") {
+      const span = this.eatKw("let").span;
+      const name = this.eatId();
+      this.eatSym("=");
+      return { k: "let", name, expr: this.expr(), span };
+    }
+    if (t.k === "kw" && t.s === "if") {
+      const span = this.eatKw("if").span;
+      const cond = this.expr();
+      const then = this.stmts();
+      let els: Stmt[] = [];
+      if (this.isKw("else")) {
+        this.eatKw("else");
+        els = this.stmts();
+      }
+      return { k: "if", cond, then, else: els, span };
+    }
+    if (t.k === "kw" && t.s === "session") {
+      const span = this.eatKw("session").span;
+      return { k: "session", name: this.eatId(), span };
+    }
+    if (t.k === "kw" && t.s === "close") {
+      const span = this.eatKw("close").span;
+      this.eatKw("session");
+      return { k: "close", name: this.eatId(), span };
+    }
+    if (t.k === "kw" && t.s === "tell") {
+      const span = this.eatKw("tell").span;
+      if (this.isKw("go")) {
+        this.eatKw("go");
+        const name = this.eatId();
+        const args = this.isSym("(") ? this.args() : [];
+        return { k: "tell", op: "go", arg: name, args, span };
+      }
+      const op = this.eatBinder();
+      const arg = this.peek().k === "str" ? this.eatStr() : "";
+      const args = this.isSym("(") ? this.args() : [];
+      return { k: "tell", op, arg, args, span };
+    }
+    if (t.k === "kw" && t.s === "expect") {
+      const span = this.eatKw("expect").span;
+      if (this.isKw("failure")) {
+        this.eatKw("failure");
+        return { k: "expectFailure", name: this.eatId(), span };
+      }
+      if (this.isKw("reject")) {
+        this.eatKw("reject");
+        return { k: "expectReject", text: this.eatStr(), span };
+      }
+      return { k: "expect", expr: this.expr(), span };
+    }
+    if (t.k === "id" && !this.followsCall(1) && !this.isSymAt(1, ".") && !this.isSymAt(1, "[") && !this.isSymAt(1, "<-") && !this.isSymAt(1, "=")) {
+      const span = t.span;
+      return { k: "result", expr: this.expr(), span };
+    }
+    if (t.k === "id") {
+      const path = this.path();
+      if (this.isSym("<-")) {
+        const span = this.eatSym("<-").span;
+        return { k: "write", path, expr: this.expr(), span };
+      }
+      if (this.isSym("=") && path.steps.length === 0) {
+        const span = this.eatSym("=").span;
+        return { k: "assign", name: path.root, expr: this.expr(), span };
+      }
+      if (this.isSym("(") && path.steps.length === 0) {
+        const args = this.args();
+        let as: string | undefined;
+        if (this.isKw("as")) {
+          this.eatKw("as");
+          as = this.eatId();
+        }
+        return { k: "call", name: path.root, args, as, span: path.span };
+      }
+    }
+    fail(t.span, `expected a statement, found ${this.desc(t)}`);
+  }
+
+  private ui(): Ui {
+    const t = this.peek();
+    if (t.k === "kw" && (t.s === "column" || t.s === "row")) {
+      const span = this.eatKw(t.s).span;
+      let gap = 0;
+      const look: Look = {};
+      let faced = false;
+      for (;;) {
+        if (this.isId("gap")) {
+          this.eatId();
+          gap = Number(this.eatNum());
+          continue;
+        }
+        if (!this.isFace()) break;
+        faced = true;
+        this.readFace(look);
+      }
+      return { k: t.s, gap, children: this.uiBlock(), ...(faced ? { look } : {}), span };
+    }
+    if (t.k === "kw" && (t.s === "scroll" || t.s === "table" || t.s === "cell" || t.s === "layer")) {
+      const span = this.eatKw(t.s).span;
+      const look = this.face();
+      return { k: t.s, children: this.uiBlock(), ...(look ? { look } : {}), span };
+    }
+    if (t.k === "kw" && t.s === "text") {
+      const span = this.eatKw("text").span;
+      const parts = this.textParts(this.eatStr());
+      const look = this.face();
+      return { k: "text", parts, ...(look ? { look } : {}), span };
+    }
+    if (t.k === "kw" && t.s === "button") {
+      const span = this.eatKw("button").span;
+      const label = this.eatStr();
+      const look = this.face();
+      this.eatSym("->");
+      return { k: "button", label, action: this.action(), ...(look ? { look } : {}), span };
+    }
+    if (t.k === "kw" && t.s === "input") {
+      const span = this.eatKw("input").span;
+      const name = this.eatId();
+      let check: string | null = null;
+      let hint: string | null = null;
+      if (this.isKw("check")) {
+        this.eatKw("check");
+        check = this.eatId();
+      }
+      if (this.isKw("hint")) {
+        this.eatKw("hint");
+        hint = this.eatStr();
+      }
+      let liveMs = 0;
+      if (this.isKw("live")) {
+        this.eatKw("live");
+        liveMs = this.duration();
+      }
+      let call: { name: string; args: SExpr[] } | null = null;
+      if (this.isSym("->")) {
+        this.eatSym("->");
+        const c = this.action();
+        if (c.k !== "call") fail(span, "input action must be a call");
+        call = { name: c.name, args: c.args };
+      }
+      let els: { name: string; args: SExpr[] } | null = null;
+      if (this.isKw("else")) {
+        this.eatKw("else");
+        const c = this.action();
+        if (c.k !== "call") fail(span, "input else must be a call");
+        els = { name: c.name, args: c.args };
+      }
+      const look = this.face();
+      return { k: "input", name, liveMs, check, hint, call, else: els, ...(look ? { look } : {}), span };
+    }
+    if (t.k === "kw" && t.s === "if") {
+      const span = this.eatKw("if").span;
+      const cond = this.expr();
+      this.eatSym("{");
+      const then: Ui[] = [];
+      while (!this.isSym("}")) then.push(this.ui());
+      this.eatSym("}");
+      let els: Ui[] = [];
+      if (this.isKw("else")) {
+        this.eatKw("else");
+        this.eatSym("{");
+        while (!this.isSym("}")) els.push(this.ui());
+        this.eatSym("}");
+      }
+      return { k: "if", cond, then, else: els, span };
+    }
+    if (t.k === "kw" && t.s === "for") {
+      const span = this.eatKw("for").span;
+      const item = this.eatId();
+      this.eatKw("in");
+      const head = this.isKw("presence") ? this.eatKw("presence").s : this.eatId();
+      let flow = head;
+      let source: SExpr | null = null;
+      if (this.isSym(".")) {
+        let expr: SExpr = { k: "name", n: head, span };
+        while (this.isSym(".")) {
+          this.eatSym(".");
+          expr = { k: "field", a: expr, name: this.eatId(), span };
+        }
+        source = expr;
+        flow = "";
+      }
+      const args = !source && this.isSym("(") ? this.args() : [];
+      let key: SExpr | null = null;
+      if (this.isKw("key")) {
+        this.eatKw("key");
+        key = this.expr();
+      }
+      this.eatSym("{");
+      const children: Ui[] = [];
+      while (!this.isSym("}")) children.push(this.ui());
+      this.eatSym("}");
+      return { k: "for", item, flow, source, args, key, children, span };
+    }
+    if (t.k === "id" && this.peekAt(1).k === "sym" && this.peekAt(1).s === "(") {
+      const span = t.span;
+      const name = this.eatId();
+      return { k: "component", name, args: this.componentArgs(), span };
+    }
+    fail(t.span, `expected interface, found ${this.desc(t)}`);
+  }
+
+  private componentArgs(): { name: string; expr?: SExpr; action?: Action }[] {
+    this.eatSym("(");
+    const args: { name: string; expr?: SExpr; action?: Action }[] = [];
+    if (!this.isSym(")")) {
+      do {
+        if (args.length) this.eatSym(",");
+        const named = this.peekAt(1).k === "sym" && this.peekAt(1).s === ":";
+        const name = named ? this.eatId() : "";
+        if (named) this.eatSym(":");
+        if (this.isSym("{")) {
+          this.eatSym("{");
+          const action = this.action();
+          this.eatSym("}");
+          args.push({ name, action });
+        } else args.push({ name, expr: this.expr() });
+      } while (this.isSym(","));
+    }
+    this.eatSym(")");
+    return args;
+  }
+
+  private face(): Look | undefined {
+    const look: Look = {};
+    let any = false;
+    while (this.isFace()) {
+      any = true;
+      this.readFace(look);
+    }
+    return any ? look : undefined;
+  }
+
+  private isFace(): boolean {
+    const t = this.peek();
+    return t.k === "id" && (t.s === "ink" || t.s === "paper" || t.s === "pad" || t.s === "radius" || t.s === "size" || t.s === "cap" || t.s === "grow" || t.s === "face");
+  }
+
+  private readFace(look: Look) {
+    const name = this.eatId() as "ink" | "paper" | "pad" | "radius" | "size" | "cap" | "grow" | "face";
+    if (look[name] !== undefined) fail(this.peek().span, `${name} is already set`);
+    if (name === "face") {
+      const span = this.peek().span;
+      const face = this.eatStr();
+      if (!/^[a-z][a-z0-9-]*$/.test(face)) fail(span, "a face is a name");
+      look.face = face;
+      return;
+    }
+    if (name === "ink" || name === "paper") {
+      const span = this.peek().span;
+      const color = this.eatStr();
+      if (!/^#[0-9A-Fa-f]{6}$/.test(color)) fail(span, "ink and paper are a color #RRGGBB");
+      look[name] = color.toUpperCase();
+      return;
+    }
+    const span = this.peek().span;
+    const n = Number(this.eatNum());
+    const cap = name === "radius" ? 999 : name === "cap" ? 960 : name === "size" ? 96 : name === "grow" ? 8 : 64;
+    if (n > cap) fail(span, `${name} stays within ${cap}`);
+    look[name] = n;
+  }
+
+  private uiBlock(): Ui[] {
+    this.eatSym("{");
+    const children: Ui[] = [];
+    while (!this.isSym("}")) children.push(this.ui());
+    this.eatSym("}");
+    return children;
+  }
+
+  private action(): Action {
+    if (this.isKw("back")) {
+      const span = this.eatKw("back").span;
+      this.eatSym("(");
+      this.eatSym(")");
+      return { k: "back", span };
+    }
+    if (this.isKw("go")) {
+      const span = this.eatKw("go").span;
+      const name = this.eatId();
+      const args = this.isSym("(") ? this.args() : [];
+      return { k: "go", name, args, span };
+    }
+    const path = this.path();
+    if (this.isSym("=") && path.steps.length === 0) {
+      const span = this.eatSym("=").span;
+      return { k: "assign", name: path.root, expr: this.expr(), span };
+    }
+    if (this.isSym("(") && path.steps.length === 0) {
+      return { k: "call", name: path.root, args: this.args(), span: path.span };
+    }
+    fail(path.span, "expected an action");
+  }
+
+  private textParts(raw: string): Ui extends never ? never : Array<{ k: "lit"; s: string } | { k: "expr"; e: SExpr }> {
+    const parts: Array<{ k: "lit"; s: string } | { k: "expr"; e: SExpr }> = [];
+    let i = 0;
+    let lit = "";
+    const flush = () => {
+      if (lit) parts.push({ k: "lit", s: lit });
+      lit = "";
+    };
+    while (i < raw.length) {
+      if (raw[i] === "{") {
+        flush();
+        let depth = 1;
+        const start = i + 1;
+        i++;
+        while (i < raw.length && depth > 0) {
+          if (raw[i] === "{") depth++;
+          else if (raw[i] === "}") depth--;
+          if (depth > 0) i++;
+        }
+        const inner = raw.slice(start, i);
+        parts.push({ k: "expr", e: parseExprOnly(inner) });
+        i++;
+        continue;
+      }
+      lit += raw[i];
+      i++;
+    }
+    flush();
+    return parts;
+  }
+
+  private path(): Path {
+    const id = this.peek();
+    const root = this.eatId();
+    const steps: Path["steps"] = [];
+    while (this.isSym(".") || this.isSym("[")) {
+      if (this.isSym(".")) {
+        this.eatSym(".");
+        steps.push({ k: "field", name: this.eatId() });
+      } else {
+        this.eatSym("[");
+        const i = this.expr();
+        this.eatSym("]");
+        steps.push({ k: "index", i });
+      }
+    }
+    return { root, steps, span: id.span };
+  }
+
+  private params(): Param[] {
+    this.eatSym("(");
+    const params: Param[] = [];
+    if (!this.isSym(")")) {
+      do {
+        if (params.length) this.eatSym(",");
+        const span = this.peek().span;
+        const mark = this.personalMark();
+        this.eatSym(":");
+        const secret = this.isKw("secret");
+        const type = secret ? { name: "secret", span: this.eatKw("secret").span } : this.type();
+        params.push({ name: mark.name, type, span, personal: mark.subject, secret });
+      } while (this.isSym(","));
+    }
+    this.eatSym(")");
+    return params;
+  }
+
+  private args(): SExpr[] {
+    this.eatSym("(");
+    const args: SExpr[] = [];
+    if (!this.isSym(")")) {
+      args.push(this.expr());
+      while (this.isSym(",")) {
+        this.eatSym(",");
+        args.push(this.expr());
+      }
+    }
+    this.eatSym(")");
+    return args;
+  }
+
+  private type(): SType {
+    const span = this.peek().span;
+    const name = this.isKw("Id") ? (this.eatKw("Id").s) : this.eatIdOrKwType();
+    let arg: SType | undefined;
+    if (this.isSym("[")) {
+      this.eatSym("[");
+      arg = this.type();
+      this.eatSym("]");
+    }
+    return { name, arg, span };
+  }
+
+  private eatIdOrKwType(): string {
+    const t = this.peek();
+    if ((t.k === "id" || t.k === "kw") && /^[A-Z]/.test(t.s)) {
+      this.i++;
+      return t.s;
+    }
+    return this.eatId();
+  }
+
+  private ifExpr(): SExpr {
+    const span = this.eatKw("if").span;
+    const cond = this.expr();
+    this.eatSym("{");
+    const then = this.isKw("if") ? this.ifExpr() : this.expr();
+    this.eatSym("}");
+    if (!this.isKw("else")) fail(span, "if expression needs else");
+    this.eatKw("else");
+    this.eatSym("{");
+    const els = this.isKw("if") ? this.ifExpr() : this.expr();
+    this.eatSym("}");
+    return { k: "if", cond, then, else: els, span };
+  }
+
+  private expr(): SExpr {
+    return this.bin(0);
+  }
+
+  private bin(min: number): SExpr {
+    let left = this.unary();
+    for (;;) {
+      const op = this.peek();
+      if (op.k === "kw" && op.s === "is" && 3 >= min) {
+        this.i++;
+        left = { k: "is", a: left, pattern: this.isPattern(), span: op.span };
+        continue;
+      }
+      const prec = op.k === "sym" || op.k === "kw" ? PREC[op.s] ?? -1 : -1;
+      if (prec < min) break;
+      this.i++;
+      const right = this.bin(prec + 1);
+      left = { k: "binop", op: op.s, a: left, b: right, span: op.span };
+    }
+    return left;
+  }
+
+  private unary(): SExpr {
+    if (this.isKw("not")) {
+      const span = this.eatKw("not").span;
+      return { k: "unop", op: "not", a: this.unary(), span };
+    }
+    if (this.isSym("-")) {
+      const span = this.eatSym("-").span;
+      return { k: "unop", op: "neg", a: this.unary(), span };
+    }
+    if (this.isKw("preview")) {
+      const span = this.eatKw("preview").span;
+      const name = this.eatId();
+      const args = this.isSym("(") ? this.args() : [];
+      return { k: "preview", name, args, span };
+    }
+    if (this.isKw("pending")) {
+      const span = this.eatKw("pending").span;
+      return { k: "pending", name: this.eatId(), span };
+    }
+    if (this.isKw("declassify")) {
+      const span = this.eatKw("declassify").span;
+      this.eatSym("(");
+      const expr = this.expr();
+      this.eatSym(")");
+      return { k: "declassify", expr, span };
+    }
+    if (this.isKw("if")) return this.ifExpr();
+    return this.postfix();
+  }
+
+  private postfix(): SExpr {
+    let e = this.primary();
+    for (;;) {
+      if (this.isSym("(")) {
+        if (e.k !== "name") fail(e.span, "only a name can be called");
+        const args = this.args();
+        if (e.n === "fold" || e.n === "map") {
+          e = this.collectionBlock(e.n, args, e.span);
+          continue;
+        }
+        let as: string | undefined;
+        if (this.isKw("as")) {
+          this.eatKw("as");
+          as = this.eatId();
+        }
+        e = { k: "call", name: e.n, args, as, span: e.span };
+        continue;
+      }
+      if (this.isSym(".")) {
+        this.eatSym(".");
+        const name = this.eatId();
+        if (this.isSym("(")) {
+          const args = this.args();
+          e = { k: "method", recv: e, name, args, span: e.span };
+        } else e = { k: "field", a: e, name, span: e.span };
+        continue;
+      }
+      if (this.isSym("[")) {
+        this.eatSym("[");
+        const i = this.expr();
+        this.eatSym("]");
+        e = { k: "index", a: e, i, span: e.span };
+        continue;
+      }
+      const word = this.peek();
+      if (word.k === "id" && /^[a-z]{3}$/.test(word.s) && word.span.line === e.span.line) {
+        this.i++;
+        e = { k: "currency", a: e, cur: word.s.toUpperCase(), span: word.span };
+        continue;
+      }
+      break;
+    }
+    return e;
+  }
+
+  private primary(): SExpr {
+    const t = this.peek();
+    if (t.k === "num") {
+      this.i++;
+      const word = this.peek();
+      const after = this.peekAt(1);
+      const stops = new Set(["(", "=", "<-", ".", "{"]);
+      if (word.k === "id" && /^[a-z]{3}$/.test(word.s) && !(after.k === "sym" && stops.has(after.s))) {
+        this.i++;
+        return { k: "money", cents: t.n, cur: word.s.toUpperCase(), span: t.span };
+      }
+      return { k: "int", n: t.n, span: t.span };
+    }
+    if (t.k === "str") {
+      this.i++;
+      return { k: "text", s: t.s, span: t.span };
+    }
+    if (t.k === "kw" && (t.s === "true" || t.s === "false")) {
+      this.i++;
+      return { k: "bool", v: t.s === "true", span: t.span };
+    }
+    if (t.k === "kw" && t.s === "anyone") {
+      this.i++;
+      return { k: "name", n: "anyone", span: t.span };
+    }
+    if (t.k === "kw" && t.s === "none") {
+      this.i++;
+      return { k: "none", span: t.span };
+    }
+    if (t.k === "kw" && t.s === "some") {
+      const span = this.eatKw("some").span;
+      this.eatSym("(");
+      const value = this.expr();
+      this.eatSym(")");
+      return { k: "some", value, span };
+    }
+    if (t.k === "id" && /^[A-Z]/.test(t.s) && this.peekAt(1).k === "sym" && this.peekAt(1).s === "{") {
+      const span = t.span;
+      const name = this.eatId();
+      this.eatSym("{");
+      const fields: { name: string; value: SExpr }[] = [];
+      while (!this.isSym("}")) {
+        if (this.isSym(",")) {
+          this.i++;
+          continue;
+        }
+        const fname = this.eatId();
+        this.eatSym(":");
+        fields.push({ name: fname, value: this.expr() });
+      }
+      this.eatSym("}");
+      return { k: "record", name, fields, span };
+    }
+    if (t.k === "id" || (t.k === "kw" && (t.s === "history" || t.s === "presence" || t.s === "caller"))) {
+      const name = t.s;
+      this.i++;
+      return { k: "name", n: name, span: t.span };
+    }
+    if (t.k === "sym" && t.s === "[") {
+      this.eatSym("[");
+      const xs: SExpr[] = [];
+      if (!this.isSym("]")) {
+        xs.push(this.expr());
+        while (this.isSym(",")) {
+          this.eatSym(",");
+          xs.push(this.expr());
+        }
+      }
+      this.eatSym("]");
+      return { k: "list", xs, span: t.span };
+    }
+    if (t.k === "sym" && t.s === "(") {
+      this.eatSym("(");
+      const e = this.expr();
+      this.eatSym(")");
+      return e;
+    }
+    fail(t.span, `expected an expression, found ${this.desc(t)}`);
+  }
+
+  private every(): Item {
+    const span = this.eatKw("every").span;
+    const ms = this.duration();
+    this.eatSym("{");
+    const name = this.eatId();
+    const args = this.isSym("(") ? this.args() : [];
+    this.eatSym("}");
+    return { k: "every", ms, name, args, span };
+  }
+
+  private secretItem(): Item {
+    const span = this.eatKw("secret").span;
+    const name = this.eatId();
+    this.eatSym("=");
+    const source = this.eatId();
+    if (source !== "env" && source !== "connect") fail(span, "expected env or connect");
+    this.eatSym("(");
+    const env = this.eatStr();
+    this.eatSym(")");
+    return { k: "secret", name, env, source, span };
+  }
+
+  private gateItem(): Item {
+    const span = this.eatKw("gate").span;
+    const name = this.eatId();
+    this.eatKw("secret");
+    const secret = this.eatId();
+    this.eatKw("key");
+    const key = this.eatId();
+    this.eatSym(":");
+    this.type();
+    this.eatSym("{");
+    const calls: { name: string; params: Param[] }[] = [];
+    while (!this.isSym("}")) {
+      const call = this.eatId();
+      calls.push({ name: call, params: this.params() });
+    }
+    this.eatSym("}");
+    return { k: "gate", name, secret, key, calls, span };
+  }
+
+  private followsCall(n: number): boolean {
+    return this.peekAt(n).k === "sym" && this.peekAt(n).s === "(";
+  }
+
+  private isSymAt(n: number, s: string): boolean {
+    const t = this.peekAt(n);
+    return t.k === "sym" && t.s === s;
+  }
+
+  private isPattern(): Pattern {
+    if (this.isKw("none")) {
+      this.eatKw("none");
+      return { k: "none" };
+    }
+    if (this.isKw("some")) {
+      this.eatKw("some");
+      this.eatSym("(");
+      const name = this.eatBinder();
+      this.eatSym(")");
+      return { k: "some", name };
+    }
+    return { k: "tag", name: this.eatId() };
+  }
+
+  private collectionBlock(name: string, args: SExpr[], span: Span): SExpr {
+    this.eatSym("{");
+    if (name === "fold") {
+      if (args.length !== 2) fail(span, "fold takes a list and a start value");
+      const acc = this.eatId();
+      this.eatSym(",");
+      const item = this.eatId();
+      this.eatKw("in");
+      const body = this.expr();
+      this.eatSym("}");
+      return { k: "fold", list: args[0]!, init: args[1]!, acc, item, body, span };
+    }
+    if (args.length !== 1) fail(span, "map takes a list");
+    const item = this.eatId();
+    this.eatKw("in");
+    const body = this.expr();
+    this.eatSym("}");
+    return { k: "map", list: args[0]!, item, body, span };
+  }
+
+  private duration(): number {
+    const n = this.eatNum();
+    this.eatSym(".");
+    const unit = this.eatId();
+    if (!UNITS.has(unit)) fail(this.peek().span, `unknown duration ${unit}`);
+    const v = Number(n);
+    if (unit === "ms") return v;
+    if (unit === "s") return v * 1000;
+    if (unit === "min") return v * 60_000;
+    return v * 86_400_000;
+  }
+
+  private eatNum(): bigint {
+    const t = this.peek();
+    if (t.k !== "num") fail(t.span, "expected a number");
+    this.i++;
+    return t.n;
+  }
+
+  private eatBinder(): string {
+    const t = this.peek();
+    if (t.k !== "id" && t.k !== "kw") fail(t.span, `expected a name, found ${this.desc(t)}`);
+    this.i++;
+    return t.s;
+  }
+
+  private eatId(): string {
+    const t = this.peek();
+    if (t.k !== "id") fail(t.span, `expected a name, found ${this.desc(t)}`);
+    this.i++;
+    return t.s;
+  }
+
+  private eatStr(): string {
+    const t = this.peek();
+    if (t.k !== "str") fail(t.span, "expected a string");
+    this.i++;
+    return t.s;
+  }
+
+  private eatKw(s: string): Tok {
+    const t = this.peek();
+    if (t.k !== "kw" || t.s !== s) fail(t.span, `expected ${s}`);
+    this.i++;
+    return t;
+  }
+
+  private eatSym(s: string): Tok {
+    const t = this.peek();
+    if (t.k !== "sym" || t.s !== s) fail(t.span, `expected ${s}`);
+    this.i++;
+    return t;
+  }
+
+  private peek(): Tok {
+    return this.peekAt(0);
+  }
+
+  private peekAt(n: number): Tok {
+    return this.toks[this.i + n] ?? this.toks[this.toks.length - 1]!;
+  }
+
+  private eof(): boolean {
+    return this.peek().k === "eof";
+  }
+
+  private isKw(s: string): boolean {
+    const t = this.peek();
+    return t.k === "kw" && t.s === s;
+  }
+
+  private isId(s: string): boolean {
+    const t = this.peek();
+    return t.k === "id" && t.s === s;
+  }
+
+  private isSym(s: string): boolean {
+    const t = this.peek();
+    return t.k === "sym" && t.s === s;
+  }
+
+  private desc(t: Tok): string {
+    if (t.k === "eof") return "end of file";
+    if (t.k === "id" || t.k === "kw" || t.k === "sym") return t.s;
+    if (t.k === "num") return t.n.toString();
+    if (t.k === "str") return `"${t.s}"`;
+    return "token";
+  }
+}
+
+const PREC: Record<string, number> = {
+  or: 1,
+  and: 2,
+  "==": 3,
+  "!=": 3,
+  "<": 3,
+  ">": 3,
+  "+": 4,
+  "-": 4,
+  "*": 5,
+  "/": 5,
+};
+
+function parseExprOnly(source: string): SExpr {
+  const p = new Parser(lex(source));
+  const e = p["expr"]();
+  if (!p["eof"]()) {
+    const t = p["peek"]();
+    throw new CompileError("extra tokens in interpolation", t.span);
+  }
+  return e;
+}

@@ -1,0 +1,1736 @@
+import { createHmac } from "crypto";
+import { describe, expect, test } from "bun:test";
+import { closeSync, existsSync, fsyncSync, ftruncateSync, mkdirSync, mkdtempSync, openSync, readFileSync, statSync, writeFileSync, writeSync } from "fs";
+import { tmpdir } from "os";
+import { join } from "path";
+import { encode, decode } from "../src/codec.ts";
+import { isDelta, applyDelta } from "../src/delta.ts";
+import { CompileError } from "../src/errors.ts";
+import { evalHole, valueToExpr } from "../src/eval.ts";
+import { direction, pointerGestures, rowIndex } from "../src/gestures.ts";
+import { addPackage, addPackageUrl, createPackage, publishPackage, resolveProgram } from "../src/package.ts";
+import { load, World, exprValue } from "../src/runtime.ts";
+import { attachLog, logCutLine, replaceFile, serveProgram, sessionCookie, slowLink, styleSheets, thinPresence, trimFile, writeScreens } from "../src/serve.ts";
+import { equal, field, rec, reveal, vint, vtext, type Value } from "../src/value.ts";
+
+function shows(v: Value | undefined, word: string): boolean {
+  if (!v) return false;
+  if (v.t === "text") return v.s.includes(word);
+  if (v.t === "list") return v.xs.some((item) => shows(item, word));
+  if (v.t === "rec") return v.f.some(([key, item]) => key === word || shows(item, word));
+  if (v.t === "some") return shows(v.v, word);
+  if (v.t === "personal") return shows(v.subject, word) || shows(v.v, word);
+  return false;
+}
+
+describe("codec", () => {
+  test("is deterministic", () => {
+    const value = { t: "rec" as const, f: [["b", vint(2)], ["a", vint(1)]] as [string, ReturnType<typeof vint>][] };
+    const once = encode(value);
+    const twice = encode(value);
+    expect(Buffer.from(once).equals(Buffer.from(twice))).toBe(true);
+    expect(equal(decode(once), value)).toBe(true);
+  });
+
+  test("a declared length longer than the message is rejected", () => {
+    const list = new Uint8Array(5);
+    list[0] = 6;
+    new DataView(list.buffer).setUint32(1, 1_000_000_000, true);
+    expect(() => decode(list)).toThrow(/length exceeds the remaining bytes/);
+    const text = new Uint8Array(5);
+    text[0] = 3;
+    new DataView(text.buffer).setUint32(1, 1_000_000_000, true);
+    expect(() => decode(text)).toThrow(/length exceeds the remaining bytes/);
+    const rec = new Uint8Array(5);
+    rec[0] = 7;
+    new DataView(rec.buffer).setUint32(1, 1_000_000_000, true);
+    expect(() => decode(rec)).toThrow(/length exceeds the remaining bytes/);
+  });
+});
+
+describe("stock", () => {
+  test("two sessions see the same stock", async () => {
+    const source = await Bun.file("examples/stock.sky").text();
+    const world = new World(load(source));
+    world.session("anna");
+    world.session("luigi");
+    expect(world.call("buy", "anna").ok).toBe(true);
+    const anna = world.patchesSince(0n).stock;
+    const luigi = world.read("stock");
+    expect(anna && luigi && equal(anna, luigi)).toBe(true);
+    expect(equal(luigi!, vint(4))).toBe(true);
+    world.call("buy", "luigi");
+    expect(equal(world.read("stock")!, vint(3))).toBe(true);
+    expect(world.patchesSince(world.seq).stock).toBeUndefined();
+  });
+
+  test("file tests pass", async () => {
+    const source = await Bun.file("examples/stock.sky").text();
+    expect(new World(load(source)).runTests()).toEqual([]);
+  });
+
+  test("history folds to a past instant", async () => {
+    const source = await Bun.file("examples/stock.sky").text();
+    const world = new World(load(source));
+    world.call("buy", "anna");
+    const first = world.log[0]!.time;
+    world.call("buy", "luigi");
+    world.at = first;
+    expect(equal(world.read("stock")!, vint(4))).toBe(true);
+    expect(world.explain("stock")).toEqual(["buy", "buy"]);
+  });
+
+  test("a patch has a byte size", async () => {
+    const source = await Bun.file("examples/stock.sky").text();
+    const world = new World(load(source));
+    world.call("buy", "anna");
+    expect(world.lastPatchBytes).toBeGreaterThan(0);
+  });
+});
+
+describe("views", () => {
+  test("a hidden field does not compile", () => {
+    const source = `
+      record Order { id: Id, total: Money[eur], internal_cost: Money[eur] }
+      view Register(Order) { allow anyone, id, total }
+      screen Page sees Register { text "{internal_cost}" }
+    `;
+    expect(() => load(source)).toThrow(CompileError);
+  });
+
+  test("a field outside the view does not reach the screen", () => {
+    const source = `
+      record Order { id: Id, seat: Text, hidden: Text }
+      view Ticket(Order) { allow anyone, id, seat }
+      shared orders = []
+      flow rows(orders) as Ticket limit 4
+      screen Page sees Ticket {
+        for item in rows key item.id { text "{item.seat}" }
+      }
+      effect place() {
+        allow anyone
+        let id = Id.new()
+        orders[id] <- Order { id: id, seat: "3", hidden: "private-row" }
+      }
+    `;
+    const world = new World(load(source));
+    world.call("place", "anna");
+    const shown = world.snapshot("anna");
+    expect(shows(shown, "private-row")).toBe(false);
+    expect(shows(shown, "hidden")).toBe(false);
+    expect(shows(world.read("orders"), "private-row")).toBe(true);
+  });
+
+  test("presence cannot be stored", () => {
+    const source = `
+      shared stock = 0
+      screen Page { presence typing = false, text "x" }
+      effect bad() { allow anyone, typing <- 1 }
+    `;
+    expect(() => load(source)).toThrow(CompileError);
+  });
+
+  test("preview of a server pure does not compile", () => {
+    const source = `
+      record Order { id: Id, internal_cost: Money[eur] }
+      view Register(Order) { allow anyone, id }
+      shared order = 1
+      pure leak() -> Int { order.internal_cost }
+      screen Page sees Register { text "{preview leak()}" }
+    `;
+    expect(() => load(source)).toThrow(CompileError);
+  });
+
+  test("money and id parse in records", () => {
+    const source = `
+      record Order { id: Id, total: Money[eur] }
+      view Register(Order) { allow anyone, id, total }
+      shared price = 1250 eur
+      screen Page sees Register { text "{price}" }
+    `;
+    const world = new World(load(source));
+    expect(equal(world.read("price")!, { t: "money", cents: 1250n, cur: "EUR" })).toBe(true);
+  });
+});
+
+describe("patches and presence", () => {
+  test("reconnect sends only later writes", async () => {
+    const source = await Bun.file("examples/stock.sky").text();
+    const world = new World(load(source));
+    world.call("buy", "anna");
+    const cursor = world.seq;
+    world.call("buy", "luigi");
+    const patch = world.reconnect("anna", cursor);
+    expect(field(patch, "k")).toEqual(vtext("patch"));
+    const changed = field(patch, "changed");
+    expect(changed?.t === "rec" && equal(field(changed, "stock")!, vint(3))).toBe(true);
+  });
+
+  test("snapshot exposes presence count and locals", async () => {
+    const source = await Bun.file("examples/stock.sky").text();
+    const world = new World(load(source));
+    world.session("anna");
+    world.session("luigi");
+    const snap = world.snapshot("anna");
+    expect(field(snap, "presence")).toEqual(vint(2));
+    const env = field(snap, "env");
+    expect(env?.t === "rec" && field(env, "open")).toEqual({ t: "bool", v: false });
+    expect(env?.t === "rec" && field(env, "typing")).toEqual({ t: "bool", v: false });
+  });
+
+  test("slow mode shortens event spacing", async () => {
+    const source = await Bun.file("examples/stock.sky").text();
+    const world = new World(load(source));
+    world.slow = true;
+    world.call("buy", "anna");
+    world.call("buy", "luigi");
+    expect(world.log[1]!.time - world.log[0]!.time).toBe(250n);
+  });
+});
+
+describe("flow and navigation", () => {
+  test("tell go changes the screen", async () => {
+    const source = await Bun.file("examples/register.sky").text();
+    const world = new World(load(source));
+    world.call("place", "anna");
+    expect(world.screen).toBe("Detail");
+    expect(world.tells.some((t) => t.op === "focus")).toBe(true);
+  });
+
+  test("flow window appears in the snapshot", async () => {
+    const source = await Bun.file("examples/register.sky").text();
+    const world = new World(load(source));
+    world.shared.set("orders", {
+      t: "list",
+      xs: [
+        { t: "rec", f: [["id", vint(1)], ["total", { t: "money", cents: 100n, cur: "eur" }]] },
+        { t: "rec", f: [["id", vint(2)], ["total", { t: "money", cents: 500n, cur: "eur" }]] },
+      ],
+    });
+    const snap = world.snapshot("anna");
+    const env = field(snap, "env");
+    const rows = env?.t === "rec" ? field(env, "rows") : undefined;
+    expect(rows?.t === "list" && rows.xs.length).toBe(1);
+  });
+
+  test("live delay is parsed", () => {
+    const source = `
+      shared stock = 1
+      effect search() {
+        allow anyone
+        stock <- 2
+      }
+      screen Page {
+        input q live 300.ms -> search()
+        text "{stock}"
+      }
+    `;
+    const world = new World(load(source));
+    const screen = [...world.prog.screens.values()][0]!;
+    const input = screen.ui.find((n) => n.k === "input");
+    expect(input && input.k === "input" && input.liveMs).toBe(300);
+  });
+
+  test("reject and expect failure work", () => {
+    const source = `
+      shared stock = 0
+      effect buy() {
+        allow anyone
+        reject "sold out"
+      }
+      effect admin() {
+        allow false
+        stock <- 1
+      }
+      test "reject" {
+        session anna
+        buy() as anna
+        expect reject "sold out"
+        expect stock == 0
+      }
+      test "forbidden" {
+        session anna
+        admin() as anna
+        expect failure forbidden
+      }
+      screen Page { text "{stock}" }
+    `;
+    expect(new World(load(source)).runTests()).toEqual([]);
+  });
+});
+
+describe("accounts and queues", () => {
+  test("one token is one anonymous account", async () => {
+    const source = await Bun.file("examples/stock.sky").text();
+    const world = new World(load(source));
+    const a = world.bind("win-a", "tok");
+    const b = world.bind("win-b", "tok");
+    const c = world.bind("win-c", "other");
+    expect(equal(a, b)).toBe(true);
+    expect(equal(a, c)).toBe(false);
+    world.call("buy", "win-a");
+    expect(equal(world.log[0]!.caller, a)).toBe(true);
+  });
+
+  test("a full queue is busy and writes no history", () => {
+    const source = `
+      shared stock = 5
+      effect buy() {
+        allow anyone
+        stock <- stock - 1
+      }
+      test "a full stock queue is busy" {
+        session anna
+        queue stock full {
+          buy() as anna
+          expect failure busy
+          expect history.empty
+        }
+        buy() as anna
+        expect stock == 4
+      }
+      screen Page { text "{stock}" }
+    `;
+    expect(new World(load(source)).runTests()).toEqual([]);
+  });
+
+  test("allow false does not take a queue slot", () => {
+    const source = `
+      shared stock = 1
+      effect admin() {
+        allow false
+        stock <- 2
+      }
+      screen Page { text "{stock}" }
+    `;
+    const world = new World(load(source));
+    world.queueCap = 0;
+    const outcome = world.call("admin", "anna");
+    expect(outcome).toEqual({ ok: false, failure: "forbidden" });
+    expect(world.log).toHaveLength(0);
+  });
+
+  test("Id.new stays inside effects and locks a scanned collection", () => {
+    const fresh = `
+      shared orders = []
+      effect place() locks orders {
+        allow anyone
+        let id = Id.new()
+        orders <- [id]
+      }
+      test "place" {
+        session anna
+        place() as anna
+        expect history.last.name == place
+      }
+      screen Page { text "x" }
+    `;
+    expect(new World(load(fresh)).runTests()).toEqual([]);
+    const derived = `
+      shared orders = []
+      effect touch(id: Id) {
+        allow anyone
+        let other = id
+        orders[other] <- 1
+      }
+      screen Page { text "x" }
+    `;
+    expect(() => load(derived)).toThrow(CompileError);
+    const pure = `
+      pure leak() -> Int { Id.new() }
+      screen Page { text "x" }
+    `;
+    expect(() => load(pure)).toThrow(CompileError);
+  });
+
+  test("a row argument does not need locks", () => {
+    const source = `
+      shared orders = []
+      effect set(id: Id) {
+        allow anyone
+        orders[id] <- 1
+      }
+      screen Page { text "x" }
+    `;
+    expect(() => load(source)).not.toThrow();
+  });
+});
+
+describe("enum option fold", () => {
+  test("a tag is not text and a missing row is none", () => {
+    const source = `
+      enum OrderState { Held Paid }
+      shared state = Held
+      shared orders = []
+      shared seen = 0
+      effect pay() {
+        allow state is Held
+        state <- Paid
+      }
+      effect put(id: Id) {
+        allow anyone
+        orders[id] <- id
+      }
+      effect take(id: Id) {
+        allow anyone
+        if orders[id] is some(order) {
+          seen <- 1
+        }
+      }
+      test "pay once" {
+        session anna
+        pay() as anna
+        expect state is Paid
+        expect orders[anna] is none
+        take(anna) as anna
+        expect seen == 0
+        put(anna) as anna
+        take(anna) as anna
+        expect seen == 1
+        expect orders[anna] is some(order)
+      }
+      screen Page { text "{state}" }
+    `;
+    expect(new World(load(source)).runTests()).toEqual([]);
+    expect(() => load(`shared state = Held\nscreen Page { text "x" }`)).toThrow(CompileError);
+    expect(() =>
+      load(`
+        shared stock = 1
+        effect bad() {
+          allow none == none
+          stock <- 1
+        }
+        screen Page { text "x" }
+      `),
+    ).toThrow(CompileError);
+  });
+
+  test("fold and map build a new list", () => {
+    const source = `
+      shared lines = [1, 2]
+      shared total = 0
+      effect bump() locks lines {
+        allow anyone
+        lines <- map(lines) { line in line + 1 }
+        lines <- append(lines, 4)
+        total <- fold(lines, 0) { sum, line in sum + line }
+      }
+      test "sum" {
+        session anna
+        bump() as anna
+        expect total == 9
+      }
+      screen Page { text "{total}" }
+    `;
+    expect(new World(load(source)).runTests()).toEqual([]);
+  });
+
+  test("the same tag cannot belong to two enums", () => {
+    const source = `
+      enum A { Held }
+      enum B { Held }
+      screen Page { text "x" }
+    `;
+    expect(() => load(source)).toThrow(CompileError);
+  });
+});
+
+describe("flows", () => {
+  const source = `
+    record Order {
+      id: Id
+      owner: Id
+      customer: Text
+      total: Money[eur]
+      internal_cost: Money[eur]
+    }
+    view Register(Order) {
+      allow anyone
+      id
+      customer
+      total
+    }
+    shared orders = []
+    flow rows(orders) as Register limit 2 where owner == caller sort total
+    flow found(orders, q: Text) as Register limit 10 where customer == q
+    flow costly(orders) as Register limit 5 where internal_cost == 1 eur
+    screen Page sees Register {
+      local q = "a"
+      for item in found(q) key item.id { text "{item.customer}" }
+      for item in rows key item.id { text "{item.total}" }
+    }
+  `;
+
+  test("where, sort and the view window", () => {
+    const world = new World(load(source));
+    const anna = world.session("anna");
+    const other = world.session("other");
+    const row = (id: number, owner: Value, customer: string, total: bigint, cost: bigint) =>
+      rec({
+        id: vint(id),
+        owner,
+        customer: vtext(customer),
+        total: { t: "money", cents: total, cur: "EUR" },
+        internal_cost: { t: "money", cents: cost, cur: "EUR" },
+      });
+    world.shared.set("orders", {
+      t: "list",
+      xs: [row(1, anna, "a", 500n, 1n), row(2, anna, "b", 100n, 9n), row(3, other, "a", 50n, 1n)],
+    });
+    const env = field(world.snapshot("anna"), "env");
+    const rows = env?.t === "rec" ? field(env, "rows") : undefined;
+    expect(rows?.t === "list" && rows.xs.length).toBe(2);
+    expect(rows?.t === "list" && field(rows.xs[0]!, "id")).toEqual(vint(2));
+    expect(rows?.t === "list" && field(rows.xs[0]!, "internal_cost")).toBeUndefined();
+    const found = env?.t === "rec" ? field(env, "found") : undefined;
+    expect(found?.t === "list" && found.xs.map((r) => field(r, "id"))).toEqual([vint(1), vint(3)]);
+    const costly = env?.t === "rec" ? field(env, "costly") : undefined;
+    expect(costly?.t === "list" && costly.xs.length).toBe(2);
+    world.setLocal("anna", "q", vtext(""));
+    const again = field(world.snapshot("anna"), "env");
+    const empty = again?.t === "rec" ? field(again, "found") : undefined;
+    expect(empty?.t === "list" && empty.xs.length).toBe(0);
+  });
+
+  test("for over a shared collection does not compile", () => {
+    expect(() => load(`shared orders = []\nscreen Page { for item in orders { text "x" } }`)).toThrow(CompileError);
+  });
+});
+
+describe("migrate and personal", () => {
+  test("an old order folds into the current shape", () => {
+    const source = `
+      record Order { id: Id, owner: Id, total: Money[eur], lines: List[Int] }
+      migrate Order 1 -> 2 {
+        Order { id: id, owner: owner, total: cents eur, lines: [] }
+      }
+      shared orders = []
+      screen Page { text "x" }
+    `;
+    const world = new World(load(source));
+    const when = 1_700_000_000_000n;
+    world.log.push({
+      seq: 1n,
+      time: when,
+      caller: { t: "none" },
+      name: "seed",
+      args: { t: "list", xs: [] },
+      result: { t: "none" },
+      reads: { t: "list", xs: [] },
+      writes: {
+        t: "rec",
+        f: [[
+          "orders",
+          {
+            t: "list",
+            xs: [{ t: "rec", type: "Order", ver: 1, f: [["cents", vint(1299)], ["id", vint(1)], ["owner", vint(2)]] }],
+          },
+        ]],
+      },
+      schema: { Order: 1 },
+      schedule: { t: "list", xs: [] },
+      gateKey: "",
+      declassify: { t: "none" },
+    });
+    world.at = when;
+    const orders = world.read("orders");
+    const row = orders?.t === "list" ? orders.xs[0] : undefined;
+    expect(row?.t === "rec" && field(row, "total")).toEqual({ t: "money", cents: 1299n, cur: "EUR" });
+    expect(row?.t === "rec" && field(row, "lines")).toEqual({ t: "list", xs: [] });
+    expect(row?.t === "rec" && field(row, "cents")).toBeUndefined();
+    const broken = { records: world.header.records.map((record) => ({ ...record, hash: "nope" })) };
+    expect(() => new World(load(source), broken)).toThrow();
+    expect(() => new World(load(source), { records: [{ name: "Order", version: 1, hash: "" }] })).not.toThrow();
+    expect(() => new World(load(source), { records: [{ name: "Order", version: 9, hash: "" }] })).toThrow();
+  });
+
+  test("forget removes a personal value and leaves the rest", () => {
+    const source = `
+      record Customer {
+        id: Id
+        personal name of id: Text
+        city: Text
+      }
+      shared customers = []
+      effect join(personal name of caller: Text) {
+        allow anyone
+        customers[caller] <- Customer { id: caller, name: name, city: "Rome" }
+      }
+      effect forget_me() {
+        allow anyone
+        forget caller
+      }
+      screen Page { text "x" }
+    `;
+    const world = new World(load(source));
+    expect(world.call("join", "anna", [vtext("Ada")]).ok).toBe(true);
+    expect(world.call("join", "bob", [vtext("Bob")]).ok).toBe(true);
+    const anna = world.session("anna");
+    const bob = world.session("bob");
+    const row = (id: Value) => {
+      const list = world.read("customers");
+      return list?.t === "list" ? list.xs.find((item) => equal(reveal(field(item, "id")) ?? { t: "none" }, id)) : undefined;
+    };
+    expect(field(row(anna)!, "name")?.t).toBe("personal");
+    world.call("forget_me", "anna");
+    expect(field(row(anna)!, "name")).toEqual({ t: "forgotten" });
+    expect(reveal(field(row(anna)!, "city"))).toEqual(vtext("Rome"));
+    expect(field(row(bob)!, "name")?.t).toBe("personal");
+    const leaked = (value: Value): boolean => {
+      if (value.t === "personal") return equal(value.subject, anna);
+      if (value.t === "list") return value.xs.some(leaked);
+      if (value.t === "rec") return value.f.some((pair) => leaked(pair[1]));
+      return false;
+    };
+    expect(world.log.some((event) => leaked(event.writes) || leaked(event.args))).toBe(false);
+  });
+
+  test("personal marks are checked before the program runs", () => {
+    expect(() =>
+      load(`
+        effect bad(personal name of owner: Text) {
+          allow anyone
+          name <- name
+        }
+        screen Page { text "x" }
+      `),
+    ).toThrow(CompileError);
+    expect(() =>
+      load(`
+        shared published = ""
+        effect leak(personal name of caller: Text) {
+          allow anyone
+          published <- name
+        }
+        screen Page { text "x" }
+      `),
+    ).toThrow(CompileError);
+    expect(() =>
+      load(`
+        record Order { id: Id }
+        migrate Order 1 -> 3 { Order { id: id } }
+        screen Page { text "x" }
+      `),
+    ).toThrow(CompileError);
+  });
+});
+
+describe("time and gates", () => {
+  const source = `
+    enum State { Held Paid }
+    record Order { id: Id, owner: Id, total: Money[eur], state: State }
+    shared orders = []
+    shared ticks = 0
+    shared paid = 0
+    secret stripe_secret = env("STRIPE_SECRET")
+    gate stripe secret stripe_secret key event: Text {
+      settled(id: Id)
+    }
+    every 1.day { reconcile() }
+    effect hold() {
+      allow anyone
+      let id = Id.new()
+      orders[id] <- Order { id: id, owner: caller, total: 0 eur, state: Held }
+      after 15.min expire(id)
+      id
+    }
+    effect pay(id: Id) {
+      allow orders[id].owner == caller
+      stop expire(id)
+      orders[id].state <- Paid
+    }
+    effect expire(id: Id) {
+      allow caller == clock
+      if orders[id] is some(order) {
+        if order.state is Held {
+          drop orders[id]
+        }
+      }
+    }
+    effect reconcile() {
+      allow caller == clock
+      ticks <- ticks + 1
+    }
+    effect settled(id: Id) {
+      allow caller == stripe
+      paid <- paid + 1
+    }
+    test "a hold expires if it stays held" {
+      session anna
+      let id = hold() as anna
+      at 15.min {
+        expect orders[id] is none
+      }
+    }
+    test "pay stops the expiry" {
+      session anna
+      let id = hold() as anna
+      pay(id) as anna
+      at 15.min {
+        expect orders[id] is some(order)
+      }
+    }
+    test "every day reconciles" {
+      at 1.day { expect ticks == 1 }
+      at 1.day { expect ticks == 2 }
+    }
+    test "stripe delivers once" {
+      session anna
+      let id = hold() as anna
+      gate stripe key "evt_1" { settled(id) }
+      gate stripe key "evt_1" { settled(id) }
+      expect history.of(settled) == 1
+      expect paid == 1
+    }
+    screen Page { text "x" }
+  `;
+
+  test("deadlines, clocks and gates", () => {
+    expect(new World(load(source)).runTests()).toEqual([]);
+  });
+});
+
+describe("disk log", () => {
+  test("a reloaded log keeps the stock and the account", async () => {
+    const source = await Bun.file("examples/stock.sky").text();
+    const world = new World(load(source));
+    const anna = world.bind("anna", "tok");
+    world.call("buy", "anna");
+    world.call("buy", "anna");
+    const again = new World(load(source));
+    again.loadLog(world.exportLog());
+    expect(equal(again.read("stock")!, vint(3))).toBe(true);
+    expect(again.seq).toBe(world.seq);
+    expect(equal(again.account("tok"), anna)).toBe(true);
+    const fresh = again.session("new");
+    expect(equal(fresh, anna)).toBe(false);
+  });
+
+  test("a deadline survives the reload", () => {
+    const source = `
+      shared stock = 1
+      effect later() {
+        allow caller == clock
+        stock <- 0
+      }
+      effect arm() {
+        allow anyone
+        after 15.min later()
+      }
+      effect disarm() {
+        allow anyone
+        stop later()
+      }
+      screen Page { text "{stock}" }
+    `;
+    const armed = new World(load(source));
+    armed.call("arm", "anna");
+    const loaded = new World(load(source));
+    loaded.loadLog(armed.exportLog());
+    expect(loaded.pending).toHaveLength(1);
+    loaded.advance(15 * 60 * 1000);
+    expect(equal(loaded.read("stock")!, vint(0))).toBe(true);
+    const stopped = new World(load(source));
+    stopped.call("arm", "anna");
+    stopped.call("disarm", "anna");
+    const quiet = new World(load(source));
+    quiet.loadLog(stopped.exportLog());
+    expect(quiet.pending).toHaveLength(0);
+  });
+
+  test("an older program cannot open a newer log", () => {
+    const current = `
+      record Order { id: Id, owner: Id }
+      migrate Order 1 -> 2 { Order { id: id, owner: owner } }
+      shared n = 0
+      screen Page { text "x" }
+    `;
+    const bytes = new World(load(current)).exportLog();
+    const older = `
+      record Order { id: Id, owner: Id }
+      shared n = 0
+      screen Page { text "x" }
+    `;
+    expect(() => new World(load(older)).loadLog(bytes)).toThrow();
+  });
+
+  test("a commit appends one event instead of rewriting the file", async () => {
+    const source = await Bun.file("examples/stock.sky").text();
+    const path = join(tmpdir(), `skelpy-log-${Date.now()}`);
+    const world = new World(load(source));
+    world.store = (bytes) => writeFileSync(path, bytes);
+    world.append = (bytes) => {
+      const fd = openSync(path, "a");
+      try {
+        writeSync(fd, bytes);
+        fsyncSync(fd);
+      } finally {
+        closeSync(fd);
+      }
+    };
+    world.call("buy", "anna");
+    const first = statSync(path).size;
+    world.call("buy", "anna");
+    const second = statSync(path).size;
+    world.call("buy", "anna");
+    const third = statSync(path).size;
+    expect(third - second).toBeLessThan(first);
+    expect(third - second).toBe(second - first);
+    const again = new World(load(source));
+    again.loadLog(new Uint8Array(readFileSync(path)));
+    expect(equal(again.read("stock")!, vint(2))).toBe(true);
+  });
+
+  test("a torn tail is dropped and the last whole event remains", async () => {
+    const source = await Bun.file("examples/stock.sky").text();
+    const path = join(tmpdir(), `skelpy-torn-${Date.now()}`);
+    const world = new World(load(source));
+    world.store = (bytes) => writeFileSync(path, bytes);
+    world.append = (bytes) => {
+      const fd = openSync(path, "a");
+      try {
+        writeSync(fd, bytes);
+      } finally {
+        closeSync(fd);
+      }
+    };
+    world.call("buy", "anna");
+    world.call("buy", "anna");
+    const whole = new Uint8Array(readFileSync(path));
+    for (const cut of [1, 7, 40]) {
+      const torn = whole.slice(0, whole.length - cut);
+      writeFileSync(path, torn);
+      const loaded = new World(load(source));
+      const end = loaded.loadLog(new Uint8Array(readFileSync(path)));
+      expect(end).toBeLessThan(torn.length);
+      expect(equal(loaded.read("stock")!, vint(4))).toBe(true);
+      trimFile(path, end);
+      const kept = new World(load(source));
+      const again = kept.loadLog(new Uint8Array(readFileSync(path)));
+      expect(again).toBe(statSync(path).size);
+      expect(equal(kept.read("stock")!, vint(4))).toBe(true);
+    }
+  });
+
+  test("every prefix keeps the last whole event", async () => {
+    const source = await Bun.file("examples/stock.sky").text();
+    const prog = load(source);
+    const path = join(tmpdir(), `skelpy-every-${Date.now()}`);
+    const world = new World(prog);
+    world.store = (bytes) => writeFileSync(path, bytes);
+    world.append = (bytes) => {
+      const fd = openSync(path, "a");
+      try {
+        writeSync(fd, bytes);
+      } finally {
+        closeSync(fd);
+      }
+    };
+    const marks: { size: number; stock: bigint }[] = [{ size: 0, stock: 5n }];
+    world.call("buy", "anna");
+    marks.push({ size: statSync(path).size, stock: 4n });
+    world.call("buy", "anna");
+    marks.push({ size: statSync(path).size, stock: 3n });
+    const whole = new Uint8Array(readFileSync(path));
+    for (let n = 0; n <= whole.length; n++) {
+      let stock = 5n;
+      for (const mark of marks) if (mark.size <= n && mark.size > 0) stock = mark.stock;
+      const loaded = new World(prog);
+      loaded.loadLog(whole.slice(0, n));
+      expect(equal(loaded.read("stock")!, vint(stock))).toBe(true);
+    }
+  });
+
+  test("a broken record with bytes after it is kept and reported", async () => {
+    const source = await Bun.file("examples/stock.sky").text();
+    const path = join(tmpdir(), `skelpy-mid-${Date.now()}`);
+    const world = new World(load(source));
+    world.store = (bytes) => writeFileSync(path, bytes);
+    world.append = (bytes) => {
+      const fd = openSync(path, "a");
+      try {
+        writeSync(fd, bytes);
+      } finally {
+        closeSync(fd);
+      }
+    };
+    world.call("buy", "anna");
+    const first = statSync(path).size;
+    world.call("buy", "anna");
+    const whole = new Uint8Array(readFileSync(path));
+    const flipped = whole.slice();
+    flipped[first - 1] ^= 0xff;
+    writeFileSync(path, flipped);
+    expect(() => attachLog(new World(load(source)), path)).toThrow(/unreadable log record/);
+    expect(statSync(path).size).toBe(flipped.length);
+    expect(existsSync(`${path}.tail`)).toBe(false);
+    expect(Buffer.from(readFileSync(path)).equals(Buffer.from(flipped))).toBe(true);
+  });
+
+  test("a torn tail is saved beside the log", async () => {
+    const source = await Bun.file("examples/stock.sky").text();
+    const path = join(tmpdir(), `skelpy-tail-${Date.now()}`);
+    const world = new World(load(source));
+    world.store = (bytes) => writeFileSync(path, bytes);
+    world.append = (bytes) => {
+      const fd = openSync(path, "a");
+      try {
+        writeSync(fd, bytes);
+      } finally {
+        closeSync(fd);
+      }
+    };
+    world.call("buy", "anna");
+    world.call("buy", "anna");
+    const whole = new Uint8Array(readFileSync(path));
+    const damaged = whole.slice(0, whole.length - 40);
+    writeFileSync(path, damaged);
+    const loaded = new World(load(source));
+    attachLog(loaded, path);
+    const kept = new Uint8Array(readFileSync(path));
+    const tail = new Uint8Array(readFileSync(`${path}.tail`));
+    expect(Buffer.concat([kept, tail]).equals(Buffer.from(damaged))).toBe(true);
+    expect(tail.length).toBeGreaterThan(0);
+    expect(equal(loaded.read("stock")!, vint(4))).toBe(true);
+  });
+
+  test("a trimmed tail is reported at startup and by skelpy call", async () => {
+    const source = await Bun.file("examples/stock.sky").text();
+    const dir = mkdtempSync(join(tmpdir(), "skelpy-warn-"));
+    const sky = join(dir, "stock.sky");
+    writeFileSync(sky, source);
+    const path = `${sky}.log`;
+    const world = new World(load(source));
+    world.store = (bytes) => writeFileSync(path, bytes);
+    world.append = (bytes) => {
+      const fd = openSync(path, "a");
+      try {
+        writeSync(fd, bytes);
+      } finally {
+        closeSync(fd);
+      }
+    };
+    world.call("buy", "anna");
+    world.call("buy", "anna");
+    const whole = new Uint8Array(readFileSync(path));
+    const flipped = whole.slice();
+    flipped[flipped.length - 1] ^= 0xff;
+    writeFileSync(path, flipped);
+    const warnings: string[] = [];
+    const previous = console.warn;
+    console.warn = (line?: unknown) => {
+      warnings.push(String(line));
+    };
+    const server = serveProgram(source, { file: sky, port: 0 });
+    console.warn = previous;
+    server.stop(true);
+    const line = warnings.find((item) => item.startsWith("log:"));
+    expect(line).toBe(logCutLine({ bytes: new Uint8Array(readFileSync(`${path}.tail`)).length, events: 1 }));
+    expect(line).toContain("lost 1 event");
+    writeFileSync(path, flipped);
+    const proc = Bun.spawnSync([process.execPath, join(import.meta.dir, "../src/cli.ts"), "call", "buy", sky], {
+      cwd: join(import.meta.dir, ".."),
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    expect(new TextDecoder().decode(proc.stdout)).toBe("ok\n");
+    expect(new TextDecoder().decode(proc.stderr)).toContain(line!);
+  });
+
+  test("commits removed from the file are counted", async () => {
+    const source = await Bun.file("examples/stock.sky").text();
+    const dir = mkdtempSync(join(tmpdir(), "skelpy-gap-"));
+    const sky = join(dir, "stock.sky");
+    writeFileSync(sky, source);
+    const world = new World(load(source));
+    attachLog(world, `${sky}.log`);
+    world.call("buy", "anna");
+    world.call("buy", "anna");
+    const kept = statSync(`${sky}.log`).size;
+    world.call("buy", "anna");
+    world.call("buy", "anna");
+    const fd = openSync(`${sky}.log`, "r+");
+    try {
+      ftruncateSync(fd, kept);
+    } finally {
+      closeSync(fd);
+    }
+    const again = new World(load(source));
+    const cut = attachLog(again, `${sky}.log`);
+    expect(cut).toEqual({ bytes: 0, events: 2 });
+    expect(again.log).toHaveLength(2);
+    expect(equal(again.read("stock")!, vint(3))).toBe(true);
+  });
+
+  test("an append after compact lands on the renamed file", async () => {
+    const source = await Bun.file("examples/stock.sky").text();
+    const path = join(tmpdir(), `skelpy-rename-${Date.now()}`);
+    const world = new World(load(source));
+    world.store = (bytes) => replaceFile(path, bytes);
+    world.append = (bytes) => {
+      const fd = openSync(path, "a");
+      try {
+        writeSync(fd, bytes);
+        fsyncSync(fd);
+      } finally {
+        closeSync(fd);
+      }
+    };
+    world.call("buy", "anna");
+    world.call("buy", "anna");
+    world.compact(world.log[0]!.seq);
+    expect(existsSync(`${path}.tmp`)).toBe(false);
+    const rewritten = new Uint8Array(readFileSync(path));
+    world.call("buy", "anna");
+    const grown = new Uint8Array(readFileSync(path));
+    expect(Buffer.from(grown.subarray(0, rewritten.length)).equals(Buffer.from(rewritten))).toBe(true);
+    expect(grown.length).toBeGreaterThan(rewritten.length);
+    expect(existsSync(`${path}.tmp`)).toBe(false);
+    const again = new World(load(source));
+    again.loadLog(grown);
+    expect(equal(again.read("stock")!, vint(2))).toBe(true);
+    expect(again.log).toHaveLength(2);
+  });
+});
+
+describe("packages", () => {
+  test("package, add and publish use json", () => {
+    const root = mkdtempSync(join(tmpdir(), "skelpy-pkg-"));
+    const created = createPackage(root, "shop.price");
+    const manifest = JSON.parse(readFileSync(join(created, "sky.json"), "utf8")) as { name: string; version: string };
+    expect(manifest).toEqual({ name: "shop.price", version: "0.1.0" });
+    expect(existsSync(join(created, "sky.toml"))).toBe(false);
+    writeFileSync(
+      join(created, "lib.sky"),
+      `export pure format(value: Money[eur]) -> Text {\n  "price"\n}\nexport component Price(value: Money[eur]) {\n  text "{value}"\n}\n`,
+    );
+    const app = join(root, "app");
+    mkdirSync(app);
+    const added = addPackage(app, created);
+    const appManifest = JSON.parse(readFileSync(join(app, "sky.json"), "utf8")) as { require: Record<string, string> };
+    const lock = JSON.parse(readFileSync(join(app, "sky.lock.json"), "utf8")) as { packages: Record<string, { hash: string }> };
+    expect(appManifest.require["shop.price"]).toBe("0.1.0");
+    expect(lock.packages["shop.price"]?.hash).toBe(added.hash);
+    expect(JSON.stringify(lock).includes("\\\\")).toBe(false);
+    const source = `use shop.price { format, Price }\nscreen Page { Price(1 eur) }\n`;
+    const program = resolveProgram(source, app);
+    expect(program.pures.has("format")).toBe(true);
+    const screen = [...program.screens.values()][0]!;
+    expect(screen.ui[0]?.k).toBe("text");
+    writeFileSync(join(app, "packages", "shop.price", "lib.sky"), "export pure format(value: Money[eur]) -> Text { \"other\" }\n");
+    expect(() => resolveProgram(source, app)).toThrow();
+    publishPackage(created);
+    const signed = readFileSync(join(created, "lib.sky"), "utf8");
+    writeFileSync(join(created, "lib.sky"), `export pure format(value: Money[eur]) -> Text {\n  "price"\n}\n`);
+    writeFileSync(join(created, "sky.json"), JSON.stringify({ name: "shop.price", version: "0.1.1" }));
+    expect(() => publishPackage(created)).toThrow();
+    writeFileSync(join(created, "sky.json"), JSON.stringify({ name: "shop.price", version: "0.2.0" }));
+    writeFileSync(join(created, "lib.sky"), `${signed}\nexport pure extra() -> Int { 1 }\n`);
+    expect(publishPackage(created).some((item) => item.name === "extra")).toBe(true);
+  });
+
+  test("a package cannot own shared state", () => {
+    const root = mkdtempSync(join(tmpdir(), "skelpy-pkg-"));
+    const created = createPackage(root, "shop.bad");
+    writeFileSync(join(created, "lib.sky"), "export pure ok() -> Int { 1 }\nshared stock = 1\n");
+    const app = join(root, "app");
+    mkdirSync(app);
+    addPackage(app, created);
+    expect(() => resolveProgram(`use shop.bad { ok }\nscreen Page { text "x" }\n`, app)).toThrow();
+  });
+});
+
+describe("declassify", () => {
+  const source = `
+    record Customer {
+      id: Id
+      city: Text
+      personal spent of id: Money[eur]
+    }
+    shared customers = []
+    shared published = 0 eur
+    effect add(city: Text, spent: Money[eur]) {
+      allow anyone
+      let id = Id.new()
+      customers[id] <- Customer { id: id, name: "a", city: city, spent: spent }
+    }
+    effect publish_total() locks customers {
+      allow caller == operator
+      let n = fold(customers, 0 eur) { sum, customer in
+        sum + customer.spent
+      }
+      published <- declassify(n)
+    }
+    effect publish_city() locks customers {
+      allow caller == operator
+      let n = fold(customers, 0 eur) { sum, customer in
+        if customer.city == "rome" {
+          sum + customer.spent
+        } else {
+          sum
+        }
+      }
+      published <- declassify(n)
+    }
+    screen Page { text "{published}" }
+  `;
+
+  test("an operator publishes a personal total", () => {
+    const plain = `
+      effect publish_plain() locks customers {
+        allow caller == operator
+        let n = fold(customers, 0) { sum, customer in sum + 1 }
+        published <- declassify(n)
+      }
+      screen Page { text "x" }
+    `;
+    expect(() => load(plain)).toThrow(CompileError);
+    const world = new World(load(source));
+    world.declassifyMin = 2;
+    world.declassifyEvery = 0;
+    expect(world.call("publish_total", "anna").failure).toBe("forbidden");
+    world.call("add", "anna", [vtext("rome"), { t: "money", cents: 100n, cur: "EUR" }]);
+    const early = world.call("publish_total", "operator", [], world.operatorId);
+    expect(early).toEqual({ ok: false, failure: "forbidden" });
+    expect(world.log.some((event) => event.name === "publish_total")).toBe(false);
+    world.call("add", "anna", [vtext("milan"), { t: "money", cents: 250n, cur: "EUR" }]);
+    const published = world.call("publish_total", "operator", [], world.operatorId);
+    expect(published.ok).toBe(true);
+    expect(equal(world.read("published")!, { t: "money", cents: 350n, cur: "EUR" })).toBe(true);
+    expect(field(world.log.at(-1)!.declassify, "rows")).toEqual(vint(2));
+    world.declassifyEvery = 100_000;
+    expect(world.call("publish_total", "operator", [], world.operatorId)).toEqual({ ok: false, failure: "quota" });
+    expect(equal(world.read("published")!, { t: "money", cents: 350n, cur: "EUR" })).toBe(true);
+  });
+
+  test("a non personal condition counts only the rows that were read", () => {
+    const world = new World(load(source));
+    world.declassifyMin = 2;
+    world.declassifyEvery = 0;
+    world.call("add", "anna", [vtext("rome"), { t: "money", cents: 100n, cur: "EUR" }]);
+    world.call("add", "anna", [vtext("milan"), { t: "money", cents: 900n, cur: "EUR" }]);
+    expect(world.call("publish_city", "operator", [], world.operatorId).failure).toBe("forbidden");
+    world.declassifyMin = 1;
+    expect(world.call("publish_city", "operator", [], world.operatorId).ok).toBe(true);
+    expect(equal(world.read("published")!, { t: "money", cents: 100n, cur: "EUR" })).toBe(true);
+  });
+});
+
+describe("compaction", () => {
+  test("an instant before the window is rejected", async () => {
+    const source = await Bun.file("examples/stock.sky").text();
+    const world = new World(load(source));
+    world.call("buy", "anna");
+    const first = world.log[0]!.time;
+    world.call("buy", "anna");
+    const middle = world.log[1]!;
+    world.call("buy", "anna");
+    expect(world.explain("stock")).toEqual(["buy", "buy", "buy"]);
+    world.compact(middle.seq);
+    expect(world.log).toHaveLength(1);
+    expect(equal(world.read("stock")!, vint(2))).toBe(true);
+    expect(world.explain("stock")).toEqual(["buy"]);
+    world.at = middle.time;
+    expect(equal(world.read("stock")!, vint(3))).toBe(true);
+    world.at = first;
+    expect(() => world.read("stock")).toThrow("instant is outside the compaction window");
+    const loaded = new World(load(source));
+    loaded.loadLog(world.exportLog());
+    expect(equal(loaded.read("stock")!, vint(2))).toBe(true);
+    loaded.at = first;
+    expect(() => loaded.read("stock")).toThrow("instant is outside the compaction window");
+  });
+
+  test("a view filters the explanation", () => {
+    const source = `
+      record Order { id: Id, total: Money[eur], internal_cost: Money[eur] }
+      view Register(Order) { allow anyone, id, total }
+      shared orders = []
+      effect place() {
+        allow anyone
+        let id = Id.new()
+        orders[id] <- Order { id: id, total: 1 eur, internal_cost: 2 eur }
+      }
+      screen Page sees Register { text "x" }
+    `;
+    const world = new World(load(source));
+    world.call("place", "anna");
+    expect(world.explain("total", "Register")).toEqual(["place"]);
+    expect(() => world.explain("internal_cost", "Register")).toThrow("internal_cost is not in Register");
+  });
+});
+
+describe("the remaining v1 edges", () => {
+  test("a repeated call id does not apply twice", async () => {
+    const source = await Bun.file("examples/stock.sky").text();
+    const world = new World(load(source));
+    expect(world.call("buy", "anna", [], undefined, "c1").ok).toBe(true);
+    expect(world.call("buy", "anna", [], undefined, "c1").ok).toBe(true);
+    expect(equal(world.read("stock")!, vint(4))).toBe(true);
+    world.queueCap = 0;
+    expect(world.call("buy", "anna", [], undefined, "busy").failure).toBe("busy");
+    expect(world.call("buy", "anna", [], undefined, "busy").failure).toBe("busy");
+    world.queueCap = 64;
+    expect(world.call("buy", "anna", [], undefined, "busy").ok).toBe(true);
+    expect(equal(world.read("stock")!, vint(3))).toBe(true);
+  });
+
+  test("quota, secrets, tells and indexes", () => {
+    const source = `
+      secret db = connect("postgres://app")
+      shared stock = 5
+      shared published = 0
+      shared orders = []
+      effect buy() {
+        allow anyone
+        stock <- stock - 1
+      }
+      effect charge(db: secret, total: Int) {
+        allow anyone
+        published <- total
+      }
+      effect hold() {
+        allow anyone
+        let id = Id.new()
+        orders[id] <- id
+        tell go Detail(id)
+        tell scroll "top"
+        tell back
+        tell download "report"
+        after 1.min expire()
+        id
+      }
+      effect expire() {
+        allow caller == clock
+        stock <- 0
+      }
+      screen Detail(id: Id) { text "{id}" }
+      screen Page { text "{stock}" }
+    `;
+    expect(() => load(`shared price = 1 eur\neffect bad() {\n allow anyone\n price <- price / 2\n}\nscreen Page { text "x" }`)).toThrow(CompileError);
+    expect(() => load(`record Node { child: Node }\nscreen Page { text "x" }`)).toThrow(CompileError);
+    expect(() => load(`shared orders = []\nscreen Page { text "{orders[0]}" }`)).toThrow(CompileError);
+    const world = new World(load(source));
+    world.callQuota = 1;
+    expect(world.call("buy", "anna").ok).toBe(true);
+    expect(world.call("buy", "anna").failure).toBe("quota");
+    world.callQuota = 10;
+    const secret = world.secrets.get("db")!;
+    expect(world.call("charge", "anna", [secret, vint(4)]).ok).toBe(true);
+    const buy = world.log[0]!;
+    expect(buy.reads.t === "list" && buy.reads.xs.map((item) => field(item, "name"))).toEqual([vtext("stock")]);
+    const logged = world.log.at(-1)!;
+    expect(logged.args.t === "list" && logged.args.xs).toHaveLength(1);
+    expect(logged.reads.t === "list" && logged.reads.xs).toHaveLength(0);
+    const stockWrite = field(logged.writes, "published");
+    expect(field(stockWrite!, "before")).toEqual(vint(0));
+    expect(field(stockWrite!, "after")).toEqual(vint(4));
+    world.call("hold", "anna");
+    expect(world.screen).toBe("Detail");
+    expect(world.screenArgs).toHaveLength(1);
+    expect(world.tells.map((tell) => tell.op)).toEqual(["go", "scroll", "back", "download"]);
+    world.afterQuota = 0;
+    world.callQuota = 10;
+    expect(world.call("hold", "anna").failure).toBe("quota");
+  });
+
+  test("an expired gate key is unavailable", () => {
+    const source = `
+      secret stripe_secret = env("STRIPE_SECRET")
+      gate stripe secret stripe_secret key event: Text { settled(id: Id) }
+      shared paid = 0
+      effect settled(id: Id) {
+        allow caller == stripe
+        paid <- paid + 1
+      }
+      test "deliver" {
+        gate stripe key "evt" { settled(1) }
+      }
+      screen Page { text "x" }
+    `;
+    const world = new World(load(source));
+    world.execTest(world.prog.tests[0]!.body);
+    expect(equal(world.read("paid")!, vint(1))).toBe(true);
+    world.gateKeyTtl = 5;
+    world.advance(10);
+    world.execTest(world.prog.tests[0]!.body);
+    expect(world.lastOutcome.failure).toBe("unavailable");
+    expect(equal(world.read("paid")!, vint(1))).toBe(true);
+  });
+
+  test("a signed operator call rejects a reused nonce", () => {
+    const source = `shared stock = 1\neffect ping() {\n allow caller == operator\n stock <- 2\n}\nscreen Page { text "x" }\n`;
+    const world = new World(load(source));
+    world.operatorKeys = [{ id: "op", secret: "key", active: true }];
+    const stamp = (nonce: string, time = world.time) => ({
+      key: "op",
+      nonce,
+      time,
+      signature: createHmac("sha256", "key").update(`ping.${time}.${nonce}`).digest("hex"),
+    });
+    expect(world.call("ping", "operator", [], world.operatorId, undefined, stamp("n1")).ok).toBe(true);
+    expect(world.call("ping", "operator", [], world.operatorId, undefined, stamp("n1")).failure).toBe("forbidden");
+    world.operatorKeys[0]!.active = false;
+    expect(world.call("ping", "operator", [], world.operatorId, undefined, stamp("n2")).failure).toBe("forbidden");
+  });
+});
+
+describe("the rest of v1", () => {
+  test("a screen allow is the full record, and back returns only when it may", () => {
+    const source = `
+      record Order { id: Id, owner: Id, note: Text }
+      view Shelf(Order) { allow anyone, id }
+      shared orders = []
+      shared stock = 5
+      screen Page { text "{stock}" }
+      screen Detail(id: Id) sees Shelf {
+        allow orders[id].owner == caller
+        text "detail"
+      }
+      effect stamp() {
+        allow anyone
+        let id = Id.new()
+        orders[id] <- Order { id: id, owner: caller, note: "secret" }
+        id
+      }
+      effect open(id: Id) {
+        allow anyone
+        tell go Detail(id)
+      }
+      effect buygo(id: Id) {
+        allow anyone
+        stock <- stock - 1
+        tell go Detail(id)
+      }
+    `;
+    const world = new World(load(source));
+    const made = world.call("stamp", "anna");
+    const id = made.ok ? made.result : { t: "none" as const };
+    expect(world.call("open", "anna", [id]).ok).toBe(true);
+    expect(world.sessions.get("anna")!.screen).toBe("Detail");
+    expect(world.call("open", "luigi", [id]).ok).toBe(true);
+    expect(world.sessions.get("luigi")!.screen).toBe("Page");
+    expect(world.call("buygo", "luigi", [id]).ok).toBe(true);
+    expect(equal(world.read("stock")!, vint(4))).toBe(true);
+    expect(world.sessions.get("luigi")!.screen).toBe("Page");
+    expect(world.back("anna")).toBe(true);
+    expect(world.sessions.get("anna")!.screen).toBe("Page");
+    expect(world.back("anna")).toBe(false);
+    const snap = world.snapshot("anna");
+    const rows = field(field(snap, "env") ?? { t: "none" }, "note");
+    expect(rows).toBeUndefined();
+  });
+
+  test("layer closes before the screen, and scroll keeps only the window", () => {
+    const source = `
+      shared orders = []
+      flow rows(orders) limit 1
+      screen Page {
+        local open = true
+        if open {
+          layer { text "box" }
+        }
+        scroll {
+          table {
+            for item in rows key item.id {
+              row { cell { text "{item.id}" } }
+            }
+          }
+        }
+      }
+      effect shut() {
+        allow anyone
+        tell back
+      }
+    `;
+    const world = new World(load(source));
+    const screen = [...world.prog.screens.values()][0]!;
+    expect(screen.ui.some((node) => node.k === "scroll")).toBe(true);
+    const input = screen.ui.find((node) => node.k === "scroll");
+    expect(input && input.k === "scroll").toBe(true);
+    world.call("shut", "anna");
+    expect(world.sessions.get("anna")!.locals.get("open")).toEqual({ t: "bool", v: false });
+    expect(world.sessions.get("anna")!.screen).toBe("Page");
+    world.shared.set("orders", { t: "list", xs: [rec({ id: vint(1) }), rec({ id: vint(2) }), rec({ id: vint(3) })] });
+    world.setScroll("anna", "rows", 1);
+    const env = field(world.snapshot("anna"), "env");
+    const rows = env?.t === "rec" ? field(env, "rows") : undefined;
+    expect(rows?.t === "list" && rows.xs.length).toBe(1);
+    expect(rows?.t === "list" && field(rows.xs[0]!, "id")).toEqual(vint(2));
+  });
+
+  test("live generation, precise patch cost, ceilings and a dropped connection", () => {
+    const source = `
+      secret db = connect("memory://app")
+      shared stock = 5
+      shared found = []
+      effect search() {
+        allow anyone
+        stock <- stock - 1
+      }
+      effect lookup(id: Id) locks found {
+        allow anyone
+        found <- db.query("insert into item (id) values ($1)", id)
+      }
+      effect load(id: Id) locks found {
+        allow anyone
+        found <- db.query("select id from item where id = $1", id)
+      }
+      screen Page {
+        input q check shown hint "required" live 300.ms -> search() else search()
+        text "{stock}"
+      }
+      pure shown() -> Int { 1 }
+      pure hidden() -> Int { 2 }
+    `;
+    expect(() => load(`secret db = connect("x")\neffect bad(id: Id) {\n allow anyone\n id <- db.query("select " + id)\n}\nscreen Page { text "x" }`)).toThrow(CompileError);
+    expect(() => load(`shared orders = []\nflow rows(orders) limit 101\nscreen Page { text "x" }`)).toThrow(CompileError);
+    const world = new World(load(source));
+    const input = [...world.prog.screens.values()][0]!.ui.find((node) => node.k === "input");
+    expect(input && input.k === "input" && input.check).toBe("shown");
+    expect(input && input.k === "input" && input.hint).toBe("required");
+    expect(input && input.k === "input" && input.else?.name).toBe("search");
+    world.noteLive("anna", "q", 2n);
+    expect(world.call("search", "anna", [], undefined, undefined, undefined, { field: "q", gen: 1n }).ok).toBe(true);
+    expect(world.log).toHaveLength(0);
+    expect(world.call("search", "anna", [], undefined, "new", undefined, { field: "q", gen: 2n }).ok).toBe(true);
+    expect(world.log).toHaveLength(1);
+    const snap = world.snapshot("anna", false);
+    expect(field(snap, "fields")).toEqual({ t: "list", xs: [vtext("stock")] });
+    expect(field(snap, "effects")).toEqual({ t: "list", xs: [vtext("search")] });
+    const full = world.snapshot("anna");
+    const pures = field(full, "pures");
+    expect(pures?.t === "list" && pures.xs.map((item) => field(item, "name"))).toEqual([vtext("shown")]);
+    world.patchMax = 1;
+    expect(world.call("search", "anna", [], undefined, "huge").reject).toBe("unavailable");
+    expect(equal(world.read("stock")!, vint(4))).toBe(true);
+    world.patchMax = 65_536;
+    world.flowCap = 1;
+    const id = world.session("anna");
+    expect(world.call("lookup", "anna", [id]).ok).toBe(true);
+    const inserted = world.read("found");
+    expect(inserted?.t === "list" && inserted.xs).toHaveLength(1);
+    expect(inserted?.t === "list" && equal(field(inserted.xs[0]!, "id")!, id)).toBe(true);
+    expect(world.call("load", "anna", [id]).ok).toBe(true);
+    expect(world.read("found")?.t === "list" && world.read("found")!.t === "list" && world.read("found")!.xs).toHaveLength(1);
+    expect(world.call("load", "anna", [world.session("other")]).ok).toBe(true);
+    expect(world.read("found")?.t === "list" && world.read("found")!.t === "list" && world.read("found")!.xs).toHaveLength(0);
+    const logged = JSON.stringify(world.log.at(-1), (_key, value) => (typeof value === "bigint" ? value.toString() : value));
+    expect(logged).not.toContain("select");
+    expect(logged).not.toContain("insert");
+    world.breakSecret("db");
+    expect(world.call("lookup", "anna", [id], undefined, "down").reject).toBe("unavailable");
+    expect(world.logs.some((line) => line.includes("down"))).toBe(true);
+    world.store = () => {
+      throw new Error("disk full");
+    };
+    expect(world.call("search", "anna", [], undefined, "disk").reject).toBe("unavailable");
+    expect(world.logs.some((line) => line.includes("disk"))).toBe(true);
+    expect(world.log.filter((event) => event.name === "search")).toHaveLength(1);
+  });
+
+  test("a gate verifies the body before the effect, and a hot queue waits one second", () => {
+    const source = `
+      secret stripe_secret = connect("sek")
+      gate stripe secret stripe_secret key event: Text { settled(id: Text) }
+      shared paid = 0
+      shared stock = 5
+      effect settled(id: Text) {
+        allow caller == stripe
+        paid <- paid + 1
+      }
+      effect buy() {
+        allow anyone
+        stock <- stock - 1
+      }
+      screen Page { text "{stock}" }
+    `;
+    const world = new World(load(source));
+    const body = "evt";
+    const signature = createHmac("sha256", "sek").update(body).digest("hex");
+    expect(world.deliver("stripe", "evt", body, "nope").failure).toBe("forbidden");
+    expect(world.log).toHaveLength(0);
+    expect(world.deliver("stripe", "evt", body, signature).ok).toBe(true);
+    expect(equal(world.read("paid")!, vint(1))).toBe(true);
+    expect(world.deliver("stripe", "evt", body, signature).ok).toBe(true);
+    expect(equal(world.read("paid")!, vint(1))).toBe(true);
+    world.pin("0:stock");
+    expect(world.call("buy", "anna").waiting).toBe(true);
+    expect(world.log.filter((event) => event.name === "buy")).toHaveLength(0);
+    world.time += 1001n;
+    world.unpin("0:stock");
+    expect(world.lastOutcome.failure).toBe("busy");
+    expect(equal(world.read("stock")!, vint(5))).toBe(true);
+    const other = new World(load(source));
+    other.pin("0:stock");
+    expect(other.call("buy", "anna").waiting).toBe(true);
+    other.unpin("0:stock");
+    expect(equal(other.read("stock")!, vint(4))).toBe(true);
+    const held = new World(load(source));
+    expect(held.call("buy", "anna", [], undefined, "held", undefined, undefined, { keep: true }).ok).toBe(true);
+    expect(held.call("buy", "luigi").waiting).toBe(true);
+    held.time += 1001n;
+    held.expireWaits();
+    expect(held.lastOutcome.failure).toBe("busy");
+    held.unlock();
+    expect(equal(held.read("stock")!, vint(4))).toBe(true);
+    const queued = new World(load(source));
+    expect(queued.call("buy", "anna", [], undefined, "q1", undefined, undefined, { keep: true }).ok).toBe(true);
+    expect(queued.call("buy", "luigi").waiting).toBe(true);
+    queued.unlock();
+    expect(equal(queued.read("stock")!, vint(3))).toBe(true);
+    const slow = new World(load(`shared stock = 5\neffect search() {\n allow anyone\n stock <- stock - 1\n}\nscreen Page { text "{stock}" }\n`));
+    expect(slow.call("search", "anna", [], undefined, "a", undefined, { field: "q", gen: 1n }, { park: true }).parked).toBe(true);
+    expect(slow.log).toHaveLength(0);
+    slow.noteLive("anna", "q", 2n);
+    expect(slow.finishFlight("anna", "q").ok).toBe(true);
+    expect(slow.log).toHaveLength(0);
+    expect(equal(slow.read("stock")!, vint(5))).toBe(true);
+    expect(slow.call("search", "anna", [], undefined, "b", undefined, { field: "q", gen: 2n }, { park: true }).parked).toBe(true);
+    expect(slow.finishFlight("anna", "q").ok).toBe(true);
+    expect(equal(slow.read("stock")!, vint(4))).toBe(true);
+  });
+
+  test("a live call holds the queue until it commits", () => {
+    const source = `
+      shared stock = 5
+      effect buy() {
+        allow anyone
+        stock <- stock - 1
+      }
+      screen Page { text "{stock}" }
+    `;
+    const world = new World(load(source));
+    const parked = world.call("buy", "anna", [], undefined, "live", undefined, { field: "q", gen: 1n }, { park: true });
+    expect(parked.parked).toBe(true);
+    expect(world.call("buy", "luigi", [], undefined, "next").waiting).toBe(true);
+    expect(world.log).toHaveLength(0);
+    expect(equal(world.read("stock")!, vint(5))).toBe(true);
+    expect(world.finishFlight("anna", "q").ok).toBe(true);
+    expect(world.log).toHaveLength(2);
+    expect(equal(world.read("stock")!, vint(3))).toBe(true);
+  });
+
+  test("patches name the changed row, screens travel apart, and a registry is fetched", async () => {
+    const source = `
+      record Order { id: Id, total: Int }
+      view Shelf(Order) { allow anyone, id, total }
+      shared orders = []
+      flow rows(orders) as Shelf limit 2
+      screen Page sees Shelf { text "alpha" }
+      screen Detail { text "beta" }
+    `;
+    const world = new World(load(source));
+    world.shared.set("orders", { t: "list", xs: [rec({ id: vint(1), total: vint(5) }), rec({ id: vint(2), total: vint(8) })] });
+    world.snapshot("anna");
+    const orders = world.read("orders");
+    if (orders?.t === "list") orders.xs[0] = rec({ id: vint(1), total: vint(9) });
+    world.lastChanged = { orders: world.read("orders")! };
+    const patch = world.snapshot("anna", false);
+    const changed = field(patch, "changed");
+    const rows = changed?.t === "rec" ? field(changed, "rows") : undefined;
+    expect(rows && isDelta(rows)).toBe(true);
+    if (rows && isDelta(rows)) {
+      const merged = applyDelta({ t: "list", xs: [rec({ id: vint(1), total: vint(5) }), rec({ id: vint(2), total: vint(8) })] }, rows);
+      expect(merged.t === "list" && field(merged.xs[0]!, "total")).toEqual(vint(9));
+    }
+    const dir = mkdtempSync(join(tmpdir(), "skelpy-screens-"));
+    writeScreens(dir, world);
+    const page = decode(new Uint8Array(readFileSync(join(dir, "Page.bin"))));
+    const detail = decode(new Uint8Array(readFileSync(join(dir, "Detail.bin"))));
+    expect(JSON.stringify(page)).toContain("alpha");
+    expect(JSON.stringify(page)).not.toContain("beta");
+    expect(JSON.stringify(detail)).toContain("beta");
+    expect(sessionCookie("tok")).toBe("skelpy=tok; HttpOnly; Secure; SameSite=Lax; Path=/");
+    expect(slowLink).toEqual({ latencyMs: 300, bandBytes: 256, tickMs: 250 });
+    const slowWorld = new World(load(`shared stock = 1\nscreen Page {\n presence typing = false\n text "{stock}"\n}\n`));
+    const bulky = rec({ changed: rec({ typing: vtext("x".repeat(400)), stock: vint(1) }) });
+    const thinned = thinPresence(slowWorld, bulky);
+    const kept = field(thinned, "changed");
+    expect(field(kept, "typing")).toBeUndefined();
+    expect(field(kept, "stock")).toEqual(vint(1));
+    expect(pointerGestures.hover).toBeNull();
+    expect(pointerGestures.press).toBe("pointerdown");
+    expect(pointerGestures.drag).toBe("pointermove");
+    expect(direction(320)).toBe("column");
+    expect(direction(900)).toBe("row");
+    expect(rowIndex(0, 24)).toBe(0);
+    expect(rowIndex(48, 24)).toBe(2);
+    expect(rowIndex(10, 0)).toBe(0);
+    const server = Bun.serve({
+      port: 0,
+      fetch(req) {
+        const path = new URL(req.url).pathname;
+        if (path.endsWith("/sky.json")) return Response.json({ name: "shop.demo", version: "1.2.0", files: ["lib.sky"] });
+        if (path.endsWith("/lib.sky")) return new Response(`export pure hello() -> Text {\n  "hello"\n}\n`);
+        return new Response("no", { status: 404 });
+      },
+    });
+    const app = mkdtempSync(join(tmpdir(), "skelpy-reg-"));
+    const added = await addPackageUrl(app, `http://127.0.0.1:${server.port}/shop.demo`);
+    server.stop();
+    expect(added.name).toBe("shop.demo");
+    expect(readFileSync(join(app, "packages", "shop.demo", "lib.sky"), "utf8")).toContain("hello");
+    expect(existsSync(join(app, "sky.lock.json"))).toBe(true);
+  });
+});
+
+describe("presence and session", () => {
+  test("another window sees the presence and a hidden window drops it", () => {
+    const source = `
+      screen Page {
+        presence typing = false
+        text "x"
+      }
+    `;
+    const world = new World(load(source));
+    world.session("anna");
+    world.session("luigi");
+    world.setLocal("anna", "typing", { t: "bool", v: true });
+    const anna = field(world.snapshot("anna"), "env");
+    const luigi = field(world.snapshot("luigi"), "env");
+    expect(field(anna, "typing")).toEqual({ t: "bool", v: true });
+    expect(field(luigi, "typing")).toEqual({ t: "bool", v: true });
+    world.suspend("anna");
+    expect(field(world.snapshot("luigi"), "presence")).toEqual(vint(1));
+    expect(field(field(world.snapshot("luigi"), "env"), "typing")).toEqual({ t: "bool", v: false });
+    const back = world.resume("anna");
+    expect(field(back, "mode")).toEqual(vtext("caught_up"));
+    expect(world.isAwake("anna")).toBe(true);
+  });
+
+  test("a cursor stays yours and the other windows see it", () => {
+    const source = `
+      screen Page {
+        presence cursor = 0
+        for item in presence.cursor { text "{item}" }
+      }
+    `;
+    const world = new World(load(source));
+    world.session("anna");
+    world.session("luigi");
+    world.setLocal("anna", "cursor", vint(1));
+    world.setLocal("luigi", "cursor", vint(3));
+    const anna = field(world.snapshot("anna"), "env");
+    const luigi = field(world.snapshot("luigi"), "env");
+    expect(field(anna, "cursor")).toEqual(vint(1));
+    expect(field(luigi, "cursor")).toEqual(vint(3));
+    const annaOthers = field(field(anna, "presence"), "cursor");
+    const luigiOthers = field(field(luigi, "presence"), "cursor");
+    expect(annaOthers).toEqual({ t: "list", xs: [vint(3)] });
+    expect(luigiOthers).toEqual({ t: "list", xs: [vint(1)] });
+  });
+});
+
+describe("look", () => {
+  test("a package chooses the ink and the runtime only carries it", () => {
+    const source = `
+      export component Open(on_press: Action) {
+        button "open" paper "#112233" ink "#F7F1E6" radius 12 -> on_press()
+      }
+      screen Page {
+        column paper "#F3EFE6" pad 8 {
+          text "Hello" ink "#241C15" size 28
+          Open(on_press: { go Detail })
+        }
+      }
+      screen Detail { text "there" }
+    `;
+    const world = new World(load(source));
+    const ui = field(world.snapshot("anna"), "ui");
+    const column = ui?.t === "list" ? ui.xs[0] : undefined;
+    const paper = column ? field(field(column, "look"), "paper") : undefined;
+    expect(paper).toEqual(vtext("#F3EFE6"));
+    const children = column ? field(column, "children") : undefined;
+    const button = children?.t === "list" ? children.xs[1] : undefined;
+    expect(field(field(button, "look"), "paper")).toEqual(vtext("#112233"));
+    expect(field(field(button, "action"), "k")).toEqual(vtext("go"));
+    expect(field(field(button, "action"), "name")).toEqual(vtext("Detail"));
+    expect(() => load(`screen Page { text "x" ink "red" }`)).toThrow(/#RRGGBB/);
+  });
+});
+
+describe("flow window", () => {
+  test("scrolling past the end stays on the last rows", () => {
+    const source = `
+      record Item { id: Id, n: Int }
+      view Row(Item) { allow anyone, id, n }
+      shared items = []
+      flow page(items) as Row limit 2 sort n
+      screen Page sees Row {
+        for item in page key item.id { text "{item.n}" }
+      }
+      effect add(n: Int) {
+        allow anyone
+        let id = Id.new()
+        items[id] <- Item { id: id, n: n }
+      }
+    `;
+    const world = new World(load(source));
+    world.call("add", "anna", [vint(1)]);
+    world.call("add", "anna", [vint(2)]);
+    world.call("add", "anna", [vint(9)]);
+    world.setScroll("anna", "page", 100);
+    const snap = world.snapshot("anna");
+    expect(field(field(snap, "scrolls"), "page")).toEqual(vint(1));
+    const page = field(field(snap, "env"), "page");
+    const nums = page?.t === "list" ? page.xs.map((row) => field(row, "n")) : [];
+    expect(nums).toEqual([vint(2), vint(9)]);
+  });
+});
+
+describe("face", () => {
+  test("a face is a name on the node and a stylesheet is served beside the program", () => {
+    const world = new World(load(`screen Page { text "hi" face "ticket" }`));
+    const ui = field(world.snapshot("anna"), "ui");
+    const text = ui?.t === "list" ? ui.xs[0] : undefined;
+    expect(field(field(text, "look"), "face")).toEqual(vtext("ticket"));
+    expect(() => load(`screen Page { text "hi" face "red;" }`)).toThrow(/face is a name/);
+    const dir = mkdtempSync(join(tmpdir(), "skelpy-style-"));
+    writeFileSync(join(dir, "app.css"), `[data-face="ticket"] { color: #112233; }\n`);
+    mkdirSync(join(dir, "packages", "shop.ui"), { recursive: true });
+    writeFileSync(join(dir, "packages", "shop.ui", "sky.json"), JSON.stringify({ name: "shop.ui", version: "0.1.0", style: "ui.css" }));
+    writeFileSync(join(dir, "packages", "shop.ui", "ui.css"), `[data-face="card"] { }\n`);
+    writeFileSync(join(dir, "sky.lock.json"), JSON.stringify({ packages: { "shop.ui": { version: "0.1.0", hash: "x", path: "." } } }));
+    const sheets = styleSheets(dir);
+    expect(sheets.map((sheet) => sheet.href)).toEqual(["/app.css", "/styles/shop.ui"]);
+  });
+});
+
+describe("client runtime", () => {
+  test("preview binds the arguments to the pure parameters", () => {
+    const span = { line: 1, col: 1 };
+    const body = {
+      k: "binop",
+      op: "+",
+      a: { k: "name", n: "totale", span },
+      b: { k: "money", cents: 120n, cur: "EUR", span },
+      span,
+    };
+    const shown = evalHole(
+      { k: "preview", name: "con_caffe", args: [{ k: "money", cents: 500n, cur: "EUR", span }], span },
+      new Map(),
+      new Map([["con_caffe", { params: ["totale"], body }]]),
+    );
+    expect(shown).toEqual({ t: "money", cents: 620n, cur: "EUR" });
+  });
+
+  test("a field in a row survives the trip to the browser", () => {
+    const span = { line: 1, col: 1 };
+    const encoded = exprValue({ k: "field", a: { k: "name", n: "item", span }, name: "label", span });
+    const expr = valueToExpr(encoded);
+    const shown = evalHole(expr, new Map([["item", rec({ label: vtext("1") })]]), new Map());
+    expect(shown).toEqual(vtext("1"));
+  });
+
+  test("stays under 150 KB", async () => {
+    const built = await Bun.build({
+      entrypoints: ["src/client/main.ts"],
+      target: "browser",
+      minify: true,
+    });
+    expect(built.success).toBe(true);
+    const js = await built.outputs[0]!.text();
+    expect(js.length).toBeLessThan(150 * 1024);
+  });
+});

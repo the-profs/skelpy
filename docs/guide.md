@@ -1,0 +1,135 @@
+# Guide
+
+Skelpy programs are read from the top: where the data lives, then the functions, then the screen.
+
+```sky
+shared stock = 5
+
+pure after_buy() -> Int {
+  stock - 1
+}
+
+effect buy() {
+  allow anyone
+  stock <- stock - 1
+}
+
+screen Page {
+  local open = false
+  presence typing = false
+
+  column gap 12 {
+    button "buy" -> buy()
+    text "{stock} left"
+    text "then {preview after_buy()}"
+  }
+}
+```
+
+## Where a value lives
+
+The keyword at the declaration is the place. It does not change later.
+
+| Place | Who has it | How it changes |
+| --- | --- | --- |
+| `shared` | The server. Every session reads the latest commit | `<-` inside an `effect` |
+| `local` | This window only | `=` |
+| `presence` | This window, visible to the others on the same screen while it is awake | `=` |
+| `secret` | The server. It never crosses to the device | Not from the screen |
+
+`presence` lasts as long as the connection. It is not written into `shared`, and it is not stored in the log.
+
+`=` updates `local` and `presence`. `<-` is the only write of `shared` state. On a row it replaces the row. On a field, `orders[id].total <- orders[id].total + 120 eur` changes that field. A `pure` cannot use `<-`.
+
+## Functions
+
+There is no `fn`.
+
+- `pure` computes a value. The device may run it as a preview. It does not commit.
+- `effect` is a transaction on `shared` state, or a call to a `secret`. Not both in the same body. It ends by appending one event, or by appending nothing.
+
+`allow` is required. Without it, the program does not compile. It is the rule for who may run the effect or see the view. `allow anyone` is the open rule. A failed `allow` is `failure forbidden`. `reject "sold out"` is a refusal the effect writes itself, and a test can expect that text.
+
+An effect body runs on a snapshot of the committed state. Other sessions do not see a draft. Two effects that touch the same value run one after the other. The second sees the first commit.
+
+## The screen
+
+`screen` is what one window draws. The built-in pieces are `column`, `row`, `text`, `button`, and `input`. They are a library, not keywords. `gap`, `pad`, and `face` are arguments.
+
+`button "buy" -> buy()` is an action. On a function, `->` is the result type: `pure after_buy() -> Int`.
+
+`"{stock} left"` is text with an expression in braces. Braces inside quotes do not open a block.
+
+`local` on a screen stays on that window. `preview` of a `pure` runs there too, so the screen can show the next stock before the effect has committed.
+
+A `view` is the shape of a record a screen is allowed to receive.
+
+```sky
+view Register(Order) {
+  allow anyone
+  id
+  total
+}
+
+screen Page sees Register {
+  text "{item.total}"
+}
+```
+
+A field that `Register` does not list cannot be named on that screen. The full record stays on the server.
+
+`flow` is a window over a `shared` collection: a view, a `where`, a `sort`, and a `limit`. The device receives that window, not the collection.
+
+## Records, money, identity
+
+Names of screens, views, and types are CapitalCase. Values and functions are snake_case.
+
+```sky
+record Order {
+  id: Id
+  total: Money[eur]
+}
+```
+
+`Id` is an identity, not a list index. `orders[id]` finds a row. `orders[0]` on shared data is an error, because positions move when someone inserts a row.
+
+`Money` is an integer number of minor units. `120 eur` is 1.20 EUR. There is no float literal: money that cannot be written as cents cannot be written.
+
+`Int` is a 64-bit integer. On the device it is a `BigInt`, not a JavaScript number.
+
+## Tests
+
+Tests live in the same file as the program.
+
+```sky
+test "two buys drop the stock" {
+  session anna
+  session luigi
+  stock = 5
+  buy() as anna
+  buy() as luigi
+  expect stock == 3
+}
+```
+
+Inside a test, `stock = 5` sets the starting state. It is not an event. `buy() as anna` runs the effect as that session. `expect reject "sold out"` checks a refusal.
+
+`skelpy test file.sky` runs these blocks. `bun test` runs the interpreter suite in this repository.
+
+## What gets committed
+
+The log is append-only. A successful effect adds one event and then `fsync`. Compaction and the deletion of personal data rewrite the file, because they change bytes that were already written. The folded state, the patches, and `skelpy dev --at` read that log. The device does not download it.
+
+## Brackets
+
+| Form | Role |
+| --- | --- |
+| `( )` | Calls, arguments, grouping |
+| `{ }` | Blocks. A record is `Order { id: id }`, with the type before the brace |
+| `[ ]` | Lists and identity access: `orders[id]`, `Money[eur]` |
+
+A block opens with `{` at the end of its header line and closes with `}` alone on a line. Indentation is for the reader. The compiler follows the braces.
+
+Comments are `//`.
+
+The closed keyword list is in the [reference](reference.md). A package adds names. It does not add keywords.

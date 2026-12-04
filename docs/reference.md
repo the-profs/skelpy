@@ -1,0 +1,97 @@
+# Reference
+
+Version 0.1. Forms the interpreter accepts. The [guide](guide.md) explains why they are shaped this way.
+
+## Commands
+
+```
+skelpy dev <file.sky> [--at <iso>] [--slow]
+skelpy test [file.sky]
+skelpy build <file.sky>
+skelpy call <effect> <file.sky> [--remote]
+skelpy forget <id-hex> <file.sky>
+skelpy package <name>
+skelpy add <path>
+skelpy publish
+```
+
+`dev` serves the program at `http://localhost:4173`. The log is `<file.sky>.log`, next to the source.
+
+`build` writes `dist/`: the screens, the browser runtime, and a standalone server of that program for the host and for Windows, Linux, and macOS. A target that cannot be compiled on this machine is reported and skipped. The command succeeds if one target succeeds.
+
+`call` runs an effect as the operator. A trimmed log prints a line on standard error and leaves `ok` on standard output.
+
+## Keywords
+
+`shared` `local` `presence` `secret` `pure` `effect` `view` `screen` `sees` `flow` `limit` `key` `if` `else` `for` `in` `preview` `tell` `live` `test` `expect` `history` `session` `close` `as` `not` `and` `or` `true` `false` `allow` `anyone` `reject` `record` `let` `drop` `export` `use` `component` `pending` `failure` `enum` `migrate` `personal` `none` `some` `is` `where` `sort` `after` `stop` `every` `gate` `locks` `at` `queue` `forget` `declassify`
+
+After `tell`, the gestures are `focus`, `scroll`, `go`, `back`, and `download`. `go` takes a screen: `tell go Detail(id)`.
+
+## Types
+
+| Type | Meaning |
+| --- | --- |
+| `Int` | Signed 64-bit integer |
+| `Text` | Text |
+| `Id` | A stable identity. `Id.new()` exists inside an effect |
+| `Money[eur]` | Integer minor units. `120 eur` is 1.20 EUR |
+| `Time` | An instant |
+| `List` | A list. Shared rows are addressed by `Id`, not by position |
+
+Every parameter declares its type: `effect buy(id: Id)`. A missing type does not compile. The call site does not repeat it: `buy(order)`.
+
+## Declarations
+
+```sky
+shared stock = 5
+local open = false
+presence typing = false
+
+pure after_buy() -> Int { stock - 1 }
+
+effect buy() {
+  allow anyone
+  stock <- stock - 1
+}
+
+record Order { id: Id, total: Money[eur] }
+
+view Register(Order) { allow anyone, id, total }
+
+flow rows(orders) as Register limit 8 sort total
+
+screen Page sees Register {
+  for item in rows key item.id { text "{item.total}" }
+}
+
+test "name" {
+  session anna
+  expect stock == 5
+}
+```
+
+`let` binds a name that is not reassigned, inside `pure` and `effect`.
+
+## Outcomes
+
+| Result | When |
+| --- | --- |
+| commit | The effect appended one event |
+| `reject "..."` | The effect refused. The draft is dropped |
+| `failure forbidden` | `allow` is false |
+| `failure busy` | The effect waited more than one second for the values it needs |
+| `failure quota` | The caller exceeded a limit |
+
+A `reject`, a `failure`, and a `live` call overtaken by a newer one append nothing.
+
+## Files
+
+| File | Role |
+| --- | --- |
+| `*.sky` | A program, or a package |
+| `*.sky.log` | The append-only log. Not source |
+| `sky.json` | Package manifest. JSON |
+| `sky.lock.json` | The hash of an installed package. Paths use `/` |
+| `app.css` | A stylesheet next to the program. The compiler does not parse it |
+
+A package is source for both sides. `skelpy add` copies it and records the hash. Installing a package does not run it.
