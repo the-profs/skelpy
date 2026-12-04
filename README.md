@@ -26,7 +26,7 @@ Open that file twice. Buy in one window. The other window shows the new stock. Y
 
 ## Status
 
-The latest release is [0.1.1](https://github.com/the-profs/skelpy/releases/tag/v0.1.1). `package.json` carries that number until the next tag. This repository is ahead of 0.1.1. The [changelog](CHANGELOG.md) lists what is already released and what is only on `main`.
+The latest release is [0.2.0](https://github.com/the-profs/skelpy/releases/tag/v0.2.0). `package.json` carries that number until the next tag. This repository may be ahead of 0.2.0. The [changelog](CHANGELOG.md) lists what is already released and what is only on `main`.
 
 Skelpy is a poor fit for a brochure site, a batch job with no interface, or an app that is almost entirely local animation and has no shared truth.
 
@@ -59,7 +59,7 @@ Then open [http://localhost:4173](http://localhost:4173) in two windows.
 
 `dev` accepts `--slow` (a tight link, so you can see what a phone would wait for) and `--at <iso>` (the shared state as it was at that instant).
 
-[0.1.1](https://github.com/the-profs/skelpy/releases/tag/v0.1.1) is the `skelpy` command for Windows, Linux, and macOS. [0.1.0](https://github.com/the-profs/skelpy/releases/tag/v0.1.0) published the stock example as a server. Those `stock-*` files are the example, not the command. A version tag `v*.*.*` builds the next release. The changes go in [CHANGELOG.md](CHANGELOG.md) first, under Unreleased.
+[0.2.0](https://github.com/the-profs/skelpy/releases/tag/v0.2.0) is the `skelpy` command and the stock server, each for Windows, Linux, and macOS. [0.1.1](https://github.com/the-profs/skelpy/releases/tag/v0.1.1) was the command alone. [0.1.0](https://github.com/the-profs/skelpy/releases/tag/v0.1.0) published the stock example as a server. Those `stock-*` files are the example, not the command. A version tag `v*.*.*` builds the next release. The changes go in [CHANGELOG.md](CHANGELOG.md) first, under Unreleased.
 
 ## A slightly larger program
 

@@ -1,8 +1,8 @@
 # Roadmap
 
-Release 0.1.1 is one process and one log. An effect runs on a snapshot of that log and appends one event, or nothing. That is the guarantee the release holds. The [changelog](../CHANGELOG.md) separates that release from the work on `main`.
+Release 0.2.0 is one process and one log. An effect runs on a snapshot of that log and appends one event, or nothing. That is the guarantee the release holds. The [changelog](../CHANGELOG.md) separates that release from the work on `main`.
 
-The domain work below is in this repository. It is not in 0.1.1. None of it weakens `allow`, views, secrets, or personal data.
+The domain work below is in this repository. It is in 0.2.0. None of it weakens `allow`, views, secrets, or personal data.
 
 ## Now
 
@@ -16,7 +16,7 @@ These come before any second machine. They are what the first people who run a p
 
 **The first measurement.** At 300 sessions the commit of a scalar such as `stock` is about 0.3 ms. That figure is not a collection. A row write records that row, not the rest of the collection: one row update encodes to 473 bytes without `fsync`, in a collection of one row or of 160. When the patch does not depend on who is looking, it is built once: about 0.8 ms for 500 rows, where it used to be about 23 ms. Sessions that share the screen, the mode, and the scroll share one encoding of that patch. A `where` that reads `caller` or a local still runs per session. The account token stays in the cookie. It is not written into the patch.
 
-**What a first user needs.** `skelpy copy` writes the log to another file. `forget` does not rewrite that copy. Release 0.1.1 runs a program without cloning this repository. An account that survives a new device stays outside these releases.
+**What a first user needs.** `skelpy copy` writes the log to another file. `forget` does not rewrite that copy. Release 0.2.0 runs a program without cloning this repository. An account that survives a new device stays outside these releases.
 
 ## Milestone: many domains
 
@@ -66,6 +66,6 @@ A `personal` value that is copied keeps its mark. It enters the index of every p
 
 ### Tests
 
-0.1.1 is held in place by tests. The domain behavior in this repository is held the same way: a deterministic network delays, duplicates, drops, and reorders a message, and a crash sits between the two commits. `skelpy dev` still opens one process. A name is not placed on one machine yet. `forget` of a copy already committed on another log stays unfinished until that log confirms the deletion. If the other node never answers, `forgotten` stays false.
+0.2.0 is held in place by tests. The domain behavior in this repository is held the same way: a deterministic network delays, duplicates, drops, and reorders a message, and a crash sits between the two commits. `skelpy dev` still opens one process. A name is not placed on one machine yet. `forget` of a copy already committed on another log stays unfinished until that log confirms the deletion. If the other node never answers, `forgotten` stays false.
 
 This is not absolute consistency at an unbounded scale. The absolute consistency stays inside the domain. The scale grows by adding domains, not by making one log pretend to be many.

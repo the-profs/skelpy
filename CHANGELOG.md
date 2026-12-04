@@ -4,6 +4,8 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-04
+
 ### Added
 
 - A crossing is `after 0.ms apply(intent) key intent else undo(intent)`. The key is `Text`, `Int`, or `Id`, kept with a hash of the arguments. The same key and the same arguments do not commit the sending effect again. The same key with different arguments fails and runs `else` once. Messages from one effect run in source order. `else` also runs when the later effect rejects.
@@ -70,6 +72,7 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 - First public release. The stock example is a standalone server for Windows, Linux, and macOS. Those binaries are the example, not the `skelpy` command.
 - One program for the screen and the server: `shared`, `effect`, `allow`, screens, views, the append-only log, and `skelpy dev`.
 
-[Unreleased]: https://github.com/the-profs/skelpy/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/the-profs/skelpy/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/the-profs/skelpy/releases/tag/v0.2.0
 [0.1.1]: https://github.com/the-profs/skelpy/releases/tag/v0.1.1
 [0.1.0]: https://github.com/the-profs/skelpy/releases/tag/v0.1.0
