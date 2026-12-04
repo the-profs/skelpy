@@ -1058,6 +1058,7 @@ function checkPersonal(prog: Program) {
     const walk = (stmts: Stmt[]) => {
       for (const stmt of stmts) {
         if (stmt.k === "let" && isTainted(stmt.expr, tainted, prog)) tainted.add(stmt.name);
+        if (stmt.k === "result" && isTainted(stmt.expr, tainted, prog)) fail(stmt.span, "a personal value needs a personal field");
         if (stmt.k === "write" && isTainted(stmt.expr, tainted, prog)) checkPersonalWrite(stmt, tainted, prog);
         if (stmt.k === "if") {
           if (isTainted(stmt.cond, tainted, prog) && stmtsHave(stmt.then.concat(stmt.else), (s) => s.k === "reject" || s.k === "tell")) {

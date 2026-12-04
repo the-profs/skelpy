@@ -1666,6 +1666,8 @@ export class World {
     for (const event of this.log) {
       event.writes = walk(event.writes);
       event.args = walk(event.args);
+      event.result = walk(event.result);
+      event.declassify = walk(event.declassify);
       event.schedule = walk(event.schedule);
     }
     if (this.compacted) {
@@ -1721,6 +1723,7 @@ export class World {
       gates: rec(gates),
       events: { t: "list", xs: events },
       snapshot: snapshotValue(this.compacted),
+      forgotten: { t: "list", xs: [...this.forgetDone].map((key) => vtext(key)) },
     });
   }
 
@@ -1757,6 +1760,10 @@ export class World {
     this.gateKeys = new Set([...kept, ...this.log.map((event) => event.gateKey).filter((key) => key.length > 0)]);
     this.doneCross = new Set([...this.gateKeys].filter((key) => key.startsWith(CROSS)).map(carriedKey));
     this.outbox = foldCrossings(this.log, this.compacted?.crossings ?? [], this.doneCross);
+    const forgotten = field(root, "forgotten");
+    if (forgotten?.t === "list") {
+      for (const item of forgotten.xs) if (item.t === "text") this.forgetDone.add(item.s);
+    }
     this.reindex();
     this.rebuildOrder();
     if (this.autoDeliver) this.deliverCrossings();

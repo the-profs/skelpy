@@ -16,7 +16,7 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 ### Fixed
 
 - The account token stays in the cookie. It is not written into the patch.
-- `forget` still holds after the log is compacted and loaded again.
+- `forget` still holds after the log is compacted and loaded again. `forgotten caller` stays true after that load. The result of an effect cannot carry a personal field out of its mark.
 - A crossing inside `if` is checked the same way as one at the top of an effect. A field taken from a row cannot cross without a `message`.
 - Message order on a second log still holds after that log is loaded again.
 

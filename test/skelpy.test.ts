@@ -2392,6 +2392,18 @@ describe("forget across copies", () => {
     const reloaded = new World(load(source));
     reloaded.loadLog(kept.exportLog());
     expect(shows(reloaded.read("notes"), "marked")).toBe(false);
+    expect(reloaded.forgotten(kept.session("anna"))).toBe(true);
+    expect(() => load(`
+      record Note { id: Id personal body of id: Text }
+      shared notes = []
+      effect keep() {
+        allow anyone
+        notes[caller] <- Note { id: caller, body: "marked" }
+        let body = notes[caller].body
+        body
+      }
+      screen Page { text "x" }
+    `)).toThrow(/a personal value needs a personal field/);
   });
 });
 
