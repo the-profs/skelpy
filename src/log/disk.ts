@@ -139,6 +139,7 @@ export function attachLog(world: World, logPath: string): { bytes: number; event
   world.append = (bytes) => log.write(bytes);
   world.count = (events) => log.setCount(events);
   world.flush = () => log.flush();
+  world.closeLog = () => log.close();
   world.afterCommit = () => log.synced();
   return cut;
 }

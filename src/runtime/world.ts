@@ -133,6 +133,8 @@ export class World {
   count: ((events: number) => void) | null = null;
   afterCommit: (() => Promise<void>) | null = null;
   flush: (() => void) | null = null;
+  // Lets go of the file, as a process that ends does. A world that is replaced by another on the same file closes first.
+  closeLog: (() => void) | null = null;
   private durable = 0;
   private headed = false;
 
