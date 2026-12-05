@@ -1,0 +1,110 @@
+import type { Program } from "../check/program.ts";
+import type { SType } from "../syntax/expr.ts";
+import type { Value } from "./value.ts";
+
+// What a value is, said the way a program says it: `Int`, `Money[eur]`, `List[Id]`, `Slot`. It is the
+// runtime side of what the checker holds at compile time, for what comes from outside the program.
+// A window sends whatever it likes, so an effect checks every argument against its parameters before
+// it runs, and a value of the wrong kind never reaches `allow`, a write, or the log.
+export function kindName(value: Value): string {
+  switch (value.t) {
+    case "int":
+      return "Int";
+    case "text":
+      return "Text";
+    case "bool":
+      return "Bool";
+    case "id":
+      return "Id";
+    case "money":
+      return `Money[${value.cur.toLowerCase()}]`;
+    case "list":
+      return "List";
+    case "rec":
+      return value.type ?? "a record";
+    case "tag":
+      return value.name;
+    case "none":
+      return "none";
+    case "some":
+      return "some";
+    case "personal":
+      return `personal ${kindName(value.v)}`;
+    case "forgotten":
+      return "forgotten";
+  }
+}
+
+// `null` when the value is of the kind, and what is wrong with it otherwise.
+export function kindError(prog: Program, value: Value, type: SType): string | null {
+  // A personal value is of the kind of what it holds. The server decides whose it is.
+  if (value.t === "personal") return kindError(prog, value.v, type);
+  if (value.t === "forgotten") return null;
+  switch (type.name) {
+    case "Int":
+    case "Time":
+      return value.t === "int" ? null : mismatch(type, value);
+    case "Text":
+      return value.t === "text" ? null : mismatch(type, value);
+    case "Bool":
+      return value.t === "bool" ? null : mismatch(type, value);
+    case "Id":
+      return value.t === "id" && value.b.length === 16 ? null : mismatch(type, value);
+    case "Money": {
+      if (value.t !== "money") return mismatch(type, value);
+      // A currency is written in capitals, as `1000 eur` is read, so another spelling is not one of ours.
+      const want = type.arg?.name.toUpperCase();
+      return !want || want === value.cur ? null : mismatch(type, value);
+    }
+    case "List": {
+      if (value.t !== "list") return mismatch(type, value);
+      if (!type.arg) return null;
+      for (const item of value.xs) {
+        const wrong = kindError(prog, item, type.arg);
+        if (wrong) return wrong;
+      }
+      return null;
+    }
+    case "Option": {
+      if (value.t === "none") return null;
+      if (!type.arg) return null;
+      return kindError(prog, value.t === "some" ? value.v : value, type.arg);
+    }
+    case "secret":
+      return null;
+  }
+  const tags = prog.enums.get(type.name);
+  if (tags) return value.t === "tag" && tags.tags.includes(value.name) ? null : mismatch(type, value);
+  const record = prog.records.get(type.name);
+  const message = prog.messages.get(type.name);
+  if (record || message) {
+    if (value.t !== "rec") return mismatch(type, value);
+    const source = record ?? prog.records.get(message!.of);
+    for (const [key, item] of value.f) {
+      if (record ? false : !message!.fields.includes(key)) return `${key} is not a field of ${type.name}`;
+      const declared = source?.fields.find((f) => f.name === key);
+      if (!declared) return `${key} is not a field of ${type.name}`;
+      const wrong = kindError(prog, item, declared.type);
+      if (wrong) return `${key} of ${type.name}: ${wrong}`;
+    }
+    return null;
+  }
+  return null;
+}
+
+function mismatch(type: SType, value: Value): string {
+  const want = type.arg ? `${type.name}[${type.arg.name}]` : type.name;
+  return `${kindName(value)} where ${want} is asked for`;
+}
+
+// The arguments of a call against the parameters of the effect: how many, and each one's kind.
+export function argumentError(prog: Program, effect: string, params: { name: string; type: SType; secret?: boolean }[], args: Value[]): string | null {
+  if (args.length !== params.length) return `${effect} takes ${params.length} arguments, ${args.length} given`;
+  for (let i = 0; i < params.length; i++) {
+    const param = params[i]!;
+    if (param.secret) continue;
+    const wrong = kindError(prog, args[i]!, param.type);
+    if (wrong) return `${param.name} of ${effect} is ${wrong}`;
+  }
+  return null;
+}
