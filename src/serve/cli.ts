@@ -1,8 +1,10 @@
 #!/usr/bin/env bun
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "fs";
-import { dirname, resolve } from "path";
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "fs";
+import { basename, dirname, join, resolve } from "path";
 import { createHmac } from "crypto";
-import { addPackage, addPackageUrl, createPackage, publishPackage, resolveProgram } from "../package/package.ts";
+import { addPackage, addPackageUrl, createPackage, mapTree, publishPackage, resolveProgram } from "../package/package.ts";
+import { carriedBy, collectProgram, payload } from "./bundle.ts";
+import manifest from "../../package.json";
 import { attachLog, copyLog, lockLog, logCutLine, logHolder, replaceFile } from "../log/disk.ts";
 import { encode } from "../value/codec.ts";
 import { rec, vtext, type Value } from "../value/value.ts";
@@ -10,6 +12,31 @@ import { World } from "../runtime/world.ts";
 import { renderErrors } from "../errors/render.ts";
 import { callArgs } from "./args.ts";
 import { bundleRuntime, pageHtml, serveProgram, writeScreens } from "./http.ts";
+
+// A built server is this command with a program after it. It serves that program, and is not a command.
+const carried = carriedBy(process.execPath);
+if (carried) {
+  const args = process.argv.slice(2);
+  const flag = (name: string) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
+  if (args.includes("--version")) {
+    console.log(`${carried.name} on skelpy ${carried.version}`);
+    process.exit(0);
+  }
+  // The log is beside the server unless it is told where: `--data <folder>` or `SKELPY_DATA`.
+  const data = flag("--data") ?? process.env.SKELPY_DATA ?? dirname(process.execPath);
+  mkdirSync(data, { recursive: true });
+  serveProgram(carried.files.get("app.sky") ?? "", {
+    embedded: true,
+    runtime: carried.runtime,
+    tree: mapTree(carried.files),
+    log: join(data, `${carried.name}.sky.log`),
+  });
+  // The server runs until it is stopped, and what follows is the command, which this binary is not.
+  await new Promise(() => {});
+}
+
+// The systems a server is built for, besides this one.
+const TARGETS = ["linux-x64", "windows-x64", "darwin-x64", "darwin-arm64"];
 
 const [cmd, file, ...rest] = process.argv.slice(2);
 
@@ -223,6 +250,12 @@ const at = rest.includes("--at") ? Date.parse(rest[rest.indexOf("--at") + 1] ?? 
 const slow = rest.includes("--slow");
 
 if (cmd === "build") {
+  let files: Map<string, string>;
+  try {
+    files = collectProgram(file!, source);
+  } catch (err) {
+    report(err, file!, source);
+  }
   const world = new World(compiled(file!, source));
   mkdirSync("dist/screens", { recursive: true });
   writeScreens("dist/screens", world);
@@ -230,14 +263,34 @@ if (cmd === "build") {
   await Bun.write("dist/runtime.js", js);
   await Bun.write("dist/index.html", pageHtml());
   await Bun.write("dist/app.sky", source);
-  await Bun.write(
-    "dist/entry.ts",
-    `import { serveProgram } from "../src/serve/http.ts";\nconst source = ${JSON.stringify(source)};\nconst runtime = ${JSON.stringify(js)};\nserveProgram(source, { embedded: true, runtime });\n`,
-  );
-  const results = await compileTargets(rest.includes("--host"));
+  const name = basename(file!).replace(/\.sky$/, "");
+  const carried = payload({ name, version: manifest.version, runtime: js, files });
+  const runtimes = rest.includes("--runtime") ? rest[rest.indexOf("--runtime") + 1] : undefined;
+  const results: { target: string; ok: boolean; outfile: string; why?: string }[] = [];
+  for (const target of rest.includes("--host") ? [hostTarget()] : [...new Set([hostTarget(), ...TARGETS])]) {
+    const outfile = resolve("dist", `${name}-${target}${target.startsWith("windows") ? ".exe" : ""}`);
+    const runtime = await runtimeFor(target, runtimes);
+    if (typeof runtime !== "string" || !existsSync(runtime)) {
+      results.push({ target, ok: false, outfile, why: runtime.why });
+      console.error(`${target}: ${runtime.why}`);
+      continue;
+    }
+    const bytes = new Uint8Array(readFileSync(runtime));
+    const out = new Uint8Array(bytes.length + carried.length);
+    out.set(bytes, 0);
+    out.set(carried, bytes.length);
+    writeFileSync(outfile, out);
+    if (!target.startsWith("windows")) chmodSync(outfile, 0o755);
+    results.push({ target, ok: true, outfile });
+  }
   await Bun.write("dist/targets.json", `${JSON.stringify(results, null, 2)}\n`);
-  console.log(`built dist/ (${js.length} bytes of runtime, ${world.prog.screens.size} screens)`);
-  process.exit(results.some((item) => item.ok) ? 0 : 1);
+  const built = results.filter((item) => item.ok);
+  if (built.length === 0) {
+    console.error("built nothing");
+    process.exit(1);
+  }
+  console.log(`built ${built.map((item) => basename(item.outfile)).join(", ")} (${world.prog.screens.size} screens)`);
+  process.exit(0);
 }
 
 try {
@@ -246,28 +299,25 @@ try {
   report(err, file!, source);
 }
 
-async function compileTargets(hostOnly: boolean): Promise<{ target: string; ok: boolean; outfile: string }[]> {
-  const host = hostTarget();
-  const targets = hostOnly ? [host] : [...new Set([host, "bun-windows-x64", "bun-linux-x64", "bun-darwin-x64", "bun-darwin-arm64"])];
-  const results: { target: string; ok: boolean; outfile: string }[] = [];
-  for (const target of targets) {
-    const outfile = resolve("dist", `skelpy-${target}${target.includes("windows") ? ".exe" : ""}`);
-    const proc = Bun.spawn([process.execPath, "build", resolve("dist/entry.ts"), "--compile", `--target=${target}`, `--outfile=${outfile}`], {
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-    const code = await proc.exited;
-    results.push({ target, ok: code === 0, outfile });
-    if (code !== 0) {
-      const err = await new Response(proc.stderr).text();
-      console.error(err.trim() || `${target} did not compile`);
-    }
+// The command of the system a server is built for, which it carries its program after. This one, when it was
+// compiled for that system; one in the folder given by `--runtime`, as a release publishes them; or, from a checkout
+// of this repository, one compiled now, which for another system needs the network.
+async function runtimeFor(target: string, folder: string | undefined): Promise<string | { why: string }> {
+  const exe = target.startsWith("windows") ? ".exe" : "";
+  if (folder) {
+    const path = resolve(folder, `skelpy-${target}${exe}`);
+    return existsSync(path) ? path : { why: `no ${basename(path)} in ${folder}` };
   }
-  return results;
+  const compiledCommand = !/^bun(\.exe)?$/.test(basename(process.execPath));
+  if (compiledCommand) return target === hostTarget() ? process.execPath : { why: `give --runtime <folder> with skelpy-${target}${exe} to build for it` };
+  const outfile = resolve("dist", ".runtime", `skelpy-${target}${exe}`);
+  const proc = Bun.spawn([process.execPath, "build", join(import.meta.dir, "cli.ts"), "--compile", `--target=bun-${target}`, `--outfile=${outfile}`], { stdout: "pipe", stderr: "pipe" });
+  if ((await proc.exited) !== 0) return { why: (await new Response(proc.stderr).text()).trim() || "did not compile" };
+  return outfile;
 }
 
 function hostTarget(): string {
-  if (process.platform === "win32") return "bun-windows-x64";
-  if (process.platform === "darwin") return process.arch === "arm64" ? "bun-darwin-arm64" : "bun-darwin-x64";
-  return process.arch === "arm64" ? "bun-linux-arm64" : "bun-linux-x64";
+  if (process.platform === "win32") return "windows-x64";
+  if (process.platform === "darwin") return process.arch === "arm64" ? "darwin-arm64" : "darwin-x64";
+  return process.arch === "arm64" ? "linux-arm64" : "linux-x64";
 }

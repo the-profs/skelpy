@@ -7,7 +7,7 @@ Forms the interpreter in this repository accepts, including changes that are not
 ```
 skelpy dev <file.sky> [--at <iso>] [--slow]
 skelpy test [file.sky]
-skelpy build <file.sky> [--host]
+skelpy build <file.sky> [--host] [--runtime <folder>]
 skelpy call <effect> <file.sky> [arguments] [--remote]
 skelpy forget <id-hex> <file.sky>
 skelpy copy <file.sky> <dest>
@@ -19,7 +19,9 @@ skelpy publish
 
 `dev` serves the program at `http://localhost:4173`. The log is `<file.sky>.log`, next to the source.
 
-`build` writes `dist/`: the screens, the browser runtime, and a standalone server of that program for the host and for Windows, Linux, and macOS. A target that cannot be compiled on this machine is reported and skipped. The command succeeds if one target succeeds.
+`build` writes `dist/`: the screens, the browser runtime, and a standalone server of that program, `dist/<name>-<system>`, for this machine and for Windows, Linux, and macOS, or for this one alone with `--host`. A server is the `skelpy` command of its system with the program after it: its source, `app.css`, `sky.lock.json`, and the packages it uses, checked against the lock when it is built. A downloaded `skelpy` builds for its own system, and for another with `--runtime <folder>`, a folder that holds `skelpy-<system>` as a release publishes them; from a checkout it compiles the command of another system, which needs the network. A system that has no command is reported and skipped; the command fails only when nothing was built.
+
+A built server keeps its log beside itself, `<name>.sky.log`, or in the folder given by `--data <folder>` or `SKELPY_DATA`, and reads `PORT`. `--version` prints what it serves and on which version.
 
 `call` runs an effect as the operator. The words after the file are its arguments, one word for each parameter: `Text` as it is, `Int` and `Money` as whole numbers (`Money` in minor units), `Id` as 32 hex digits. `skelpy call open_slot projects/booking/booking.sky 19:00 4` opens a slot. A trimmed log prints a line on standard error and leaves `ok` on standard output.
 

@@ -8,7 +8,7 @@ import { isDelta, applyDelta } from "../src/value/delta.ts";
 import { evalHole } from "../src/eval/eval.ts";
 import { CompileError } from "../src/errors/errors.ts";
 import { direction, pointerGestures, rowIndex } from "../src/client/gestures.ts";
-import { addPackage, addPackageUrl, createPackage, publishPackage, resolveProgram } from "../src/package/package.ts";
+import { addPackage, addPackageUrl, createPackage, diskTree, publishPackage, resolveProgram } from "../src/package/package.ts";
 import { attachLog, copyLog, logCutLine, openLog, replaceFile, trimFile } from "../src/log/disk.ts";
 import { load, World } from "../src/runtime/world.ts";
 import { serveProgram, sessionCookie, slowLink, styleSheets, thin, writeScreens } from "../src/serve/http.ts";
@@ -2020,8 +2020,9 @@ describe("face", () => {
     writeFileSync(join(dir, "packages", "shop.ui", "sky.json"), JSON.stringify({ name: "shop.ui", version: "0.1.0", style: "ui.css" }));
     writeFileSync(join(dir, "packages", "shop.ui", "ui.css"), `[data-face="card"] { }\n`);
     writeFileSync(join(dir, "sky.lock.json"), JSON.stringify({ packages: { "shop.ui": { version: "0.1.0", hash: "x", path: "." } } }));
-    const sheets = styleSheets(dir);
+    const sheets = styleSheets(diskTree(dir), `use shop.ui {}\nscreen Page { text "x" }`);
     expect(sheets.map((sheet) => sheet.href)).toEqual(["/app.css", "/styles/shop.ui"]);
+    expect(styleSheets(diskTree(dir), `screen Page { text "x" }`).map((sheet) => sheet.href)).toEqual(["/app.css"]);
   });
 });
 

@@ -61,11 +61,17 @@ jobs:
           - os: macos-latest
             command: skelpy-darwin-arm64
             stock: stock-darwin-arm64
+          - os: macos-13
+            command: skelpy-darwin-x64
+            stock: stock-darwin-x64
     defaults:
       run:
         shell: bash
     steps:
       - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
       - uses: actions/download-artifact@v5
         with:
           name: release
@@ -87,6 +93,8 @@ jobs:
           size=$(curl -fs "http://localhost:$port/runtime.js" | wc -c)
           kill "$pid" || true
           [ "$ok" = 1 ] && [ "$size" -gt 1000 ]
+      - name: The stock server keeps its log across a restart
+        run: bun scripts/keeps.ts "release/${{ matrix.stock }}"
 
   publish:
     name: publish

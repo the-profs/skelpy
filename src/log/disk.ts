@@ -160,6 +160,15 @@ export function trimFile(path: string, end: number) {
 export type LogHolder = { pid: number; port?: number; token?: string };
 
 const held = new Set<string>();
+let signals = false;
+// A server that is stopped by a signal lets go of its log as one that ends does.
+function onSignals() {
+  if (signals) return;
+  signals = true;
+  for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143]] as const) {
+    process.once(signal, () => process.exit(code));
+  }
+}
 process.on("exit", () => {
   for (const lock of held) {
     try {
@@ -201,6 +210,7 @@ export function lockLog(logPath: string): () => void {
         closeSync(fd);
       }
       held.add(lock);
+      onSignals();
       return () => {
         if (!held.delete(lock)) return;
         try {
