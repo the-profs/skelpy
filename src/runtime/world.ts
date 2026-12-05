@@ -514,7 +514,10 @@ export class World {
         result = this.effectResult;
       } catch (err) {
         if (err instanceof Reject) return this.remember(memoKey, { ok: false, reject: err.text });
-        if (err instanceof Halt) return { ok: false, failure: err.failure };
+        if (err instanceof Halt) {
+          if (err.detail) this.serverLog(err.detail);
+          return { ok: false, failure: err.failure };
+        }
         this.serverLog(err instanceof Error ? err.message : String(err));
         return { ok: false, reject: "unavailable" };
       }

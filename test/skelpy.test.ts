@@ -3526,9 +3526,10 @@ describe("rows by place", () => {
         if (at < 0) model.push({ who, city: "Rome" });
         else model[at]!.city = "Rome";
       } else if (pick < 8) {
-        expect(world.call("move", who, [vtext(`city ${step}`)]).ok).toBe(true);
+        // A field is written on a row that is there; with no row, the call is refused and nothing is made.
+        const moved = world.call("move", who, [vtext(`city ${step}`)]);
+        expect(moved.ok).toBe(at >= 0);
         if (at >= 0) model[at]!.city = `city ${step}`;
-        else model.push({ who, city: `city ${step}` });
       } else {
         expect(world.call("leave", who, []).ok).toBe(true);
         if (at >= 0) model.splice(at, 1);

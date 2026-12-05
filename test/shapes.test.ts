@@ -221,3 +221,28 @@ describe("a replica may be old, and is never mixed with what it copies", () => {
     expect(w.call("add", "anna", [vid(1)]).ok).toBe(true);
   });
 });
+
+describe("a line carries something out", () => {
+  const wrong = (src: string) => {
+    try {
+      load(src);
+      return "";
+    } catch (err) {
+      return String(err);
+    }
+  };
+
+  test("a value is the last line of an effect, and nothing in the middle or in a test", () => {
+    expect(wrong(`shared n = 0\neffect e() {\n allow anyone\n n == 5\n n <- 1\n}\nscreen Page { text "x" }`)).toContain("does nothing here");
+    expect(wrong(`shared n = 0\nscreen Page { text "x" }\ntest "t" {\n n == 100\n}`)).toContain("does nothing in a test");
+    const w = new World(load(`shared items: List[Int] = [4]\nshared n = 2\npure twice(x: Int) -> Int { x * 2 }\neffect a() -> Int {\n allow anyone\n 5\n}\neffect b() -> Int {\n allow anyone\n twice(2) + 1\n}\neffect c() -> Text {\n allow anyone\n "x"\n}\nscreen Page { text "x" }`));
+    expect(w.call("a", "anna", []).result).toEqual(vint(5));
+    expect(w.call("b", "anna", []).result).toEqual(vint(5));
+  });
+
+  test("a field is written on a row that is there", () => {
+    const w = new World(load(`record A {\n id: Id\n owner: Text\n bal: Int\n}\nshared accts: List[A] = []\neffect set() {\n allow anyone\n accts[caller].bal <- 5\n}\nscreen Page { text "x" }`));
+    expect(w.call("set", "anna", []).failure).toBe("unavailable");
+    expect((w.read("accts") as { xs: Value[] }).xs).toHaveLength(0);
+  });
+});

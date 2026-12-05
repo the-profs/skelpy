@@ -423,7 +423,7 @@ class Checker {
     this.callEffect(item.name, item.args, this.globals(), item.span, "every");
   }
 
-  // Every place that names an effect to run, a button, an input, \`after\`, \`stop\`, an \`else\`, \`every\`, says
+  // Every place that names an effect to run, a button, an input, `after`, `stop`, an `else`, `every`, says
   // one that the program has, with the arguments it takes. A name that is not one is a mistake, with the nearest.
   private callEffect(name: string, args: SExpr[], scope: Scope, span: Span, where: string) {
     const effect = this.prog.effects.get(name);
@@ -448,7 +448,7 @@ class Checker {
         this.need(stmt.expr, scope, BOOL);
         return;
       case "let":
-        // \`let x = effect(...)\` is a call of an effect on a line of its own, which gives its result.
+        // `let x = effect(...)` is a call of an effect on a line of its own, which gives its result.
         if (stmt.expr.k === "call" && this.prog.effects.has(stmt.expr.name)) this.letCall = stmt.expr;
         scope.set(stmt.name, this.expr(stmt.expr, scope));
         this.letCall = null;
@@ -1047,7 +1047,7 @@ class Checker {
       this.callEffect(action.name, action.args, scope, action.span, "a button");
     } else if (action.k === "assign") {
       const got = this.expr(action.expr, scope);
-      // A button changes what its window keeps, as \`=\` does in an effect, and nothing else.
+      // A button changes what its window keeps, as `=` does in an effect, and nothing else.
       const kept = this.prog.windows.get(this.screenName)?.get(action.name);
       if (!kept) {
         const near = didYouMean(action.name, [...(this.prog.windows.get(this.screenName)?.keys() ?? [])]);

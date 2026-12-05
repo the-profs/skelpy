@@ -482,10 +482,9 @@ class Parser {
       }
       return { k: "expect", expr: this.expr(), span };
     }
-    if (t.k === "id" && !this.followsCall(1) && !this.isSymAt(1, ".") && !this.isSymAt(1, "[") && !this.isSymAt(1, "<-") && !this.isSymAt(1, "=")) {
-      const span = t.span;
-      return { k: "result", expr: this.expr(), span };
-    }
+    // A line that does not start with a keyword is a write `path <- value`, a change `name = value`, a call on a
+    // line of its own, or else a value: the result of an effect, whatever expression it is.
+    const start = this.i;
     if (t.k === "id") {
       const path = this.path();
       if (this.isSym("<-")) {
@@ -503,10 +502,11 @@ class Parser {
           this.eatKw("as");
           as = this.eatId();
         }
-        return { k: "call", name: path.root, args, as, span: path.span };
+        if (as !== undefined || !this.continuesExpr()) return { k: "call", name: path.root, args, as, span: path.span };
       }
+      this.i = start;
     }
-    fail(t.span, `expected a statement, found ${this.desc(t)}`);
+    return { k: "result", expr: this.expr(), span: t.span };
   }
 
   private ui(): Ui {
@@ -1082,6 +1082,13 @@ class Parser {
     }
     this.eatSym("}");
     return { k: "gate", name, secret, key, calls, span };
+  }
+
+  // Whether what was just read goes on as an expression: an operator, a field, an index, or a method follows.
+  private continuesExpr(): boolean {
+    const t = this.peek();
+    if (t.k === "sym") return ["+", "-", "*", "/", "==", "!=", "<", ">", ".", "["].includes(t.s);
+    return t.k === "kw" && (t.s === "and" || t.s === "or" || t.s === "is");
   }
 
   private followsCall(n: number): boolean {

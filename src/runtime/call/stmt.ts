@@ -8,8 +8,9 @@ import { carryRows, hasTwins, rowAt, sameRow } from "../../value/rows.ts";
 import { equal, field, isTruthy, rec, reveal, setField, vint, vtext, NONE, type Value } from "../../value/value.ts";
 import type { Outcome } from "./outcome.ts";
 
+// An effect that stops with an outcome. `detail` says why in the server log, for what the caller is not told.
 export class Halt extends Error {
-  constructor(readonly failure: string) {
+  constructor(readonly failure: string, readonly detail?: string) {
     super(failure);
   }
 }
@@ -112,7 +113,9 @@ export function runStmts(host: StmtHost, body: Stmt[], env: Env, writes: [string
         const prev = cur?.t === "list" ? cur.xs : [];
         const xs = prev.slice();
         const at = rowAt(prev, key, true);
-        const row = at >= 0 ? xs[at]! : rec({ id: key });
+        // A field is written on a row that is there. A row is made whole, with `rows[id] <- Record { ... }`.
+        if (at < 0) throw new Halt("unavailable", `${stmt.path.root} has no row at that key, so its ${named.name} is not written`);
+        const row = xs[at]!;
         const nextRow = keepType(row, setField(row, named.name, value));
         const place = at >= 0 ? at : xs.length;
         xs[place] = nextRow;
