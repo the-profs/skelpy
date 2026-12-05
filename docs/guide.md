@@ -135,6 +135,8 @@ record Customer {
 }
 ```
 
+What is personal is the field of the record that marks it: `customer.name` is personal, and the `name` of another record that does not mark it is not. A value of a record that holds a personal field carries it, so two customers compared with `==` are compared in their names too, and that comparison cannot decide a `reject`, a `tell`, or an `allow`. Whether a row is there, `customers[id] is some`, is not personal. Where the compiler cannot know the record of a value, as for a collection with no declared kind that nothing writes, a field is taken as personal when any record marks a field of that name.
+
 `forget` removes that person's marked values. It rewrites them in the log, in the live state, in a message that has not been delivered yet, and in the checkpoints this process holds. The event that records the deletion does not contain the deleted values. A copy already committed on another log receives a deletion. `forgotten caller` is true only when the local index is empty and every delivered copy has been confirmed deleted. Until the acknowledgement, `forgotten` is false, even when the text on this log is already gone. A node that never answers leaves `forgotten` false. A file written by `skelpy copy` is not rewritten.
 
 ## What gets committed

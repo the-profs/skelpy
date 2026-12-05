@@ -2,11 +2,11 @@ import { fail, type Span } from "../errors/errors.ts";
 import { parse, type Item, type Stmt } from "../syntax/parser.ts";
 import { analyzeEffect, showIdentity } from "./effect/effects.ts";
 import { checkCrossings, checkPayload } from "./effect/payload.ts";
-import { checkPersonal, personalField } from "./personal.ts";
+import { checkPersonal } from "./personal.ts";
 import type { Program } from "./program.ts";
 import { checkReplicas as checkReplicaFlows } from "./effect/replica.ts";
 import { checkMigrates } from "./schema.ts";
-import { walkExpr, walkItem, walkStmts } from "./walk.ts";
+import { walkItem, walkStmts } from "./walk.ts";
 import { checkComponents, expandUi } from "./ui/expand.ts";
 import { checkValueExpr } from "./expr.ts";
 import { checkPure, propagateServerPures, pureIsClosed } from "./pure.ts";
@@ -42,11 +42,11 @@ export function compile(source: string, items: Item[]): Program {
   for (const screen of prog.screens.values()) checkScreen(prog, screen);
   checkPresenceStore(prog);
   checkMigrates(prog);
-  checkPersonal(prog);
   for (const flow of prog.flows.values()) checkFlow(flow, prog);
   for (const item of items) walkItem(item, (e) => checkValueExpr(e, prog));
   checkTypes(prog, source);
-  void source;
+  // What is personal is known by the kinds, so it is checked once the kinds are known.
+  checkPersonal(prog);
   return prog;
 }
 
@@ -73,6 +73,7 @@ function indexItems(items: Item[]): Program {
     pureKind: new Map(),
     windows: new Map(),
     reads: new Map(),
+    types: new WeakMap(),
   };
   for (const item of items) {
     if (item.k === "shared") prog.shared.set(item.name, item);
@@ -175,13 +176,5 @@ function checkMessages(prog: Program) {
     for (const name of item.fields) {
       if (!record.fields.some((field) => field.name === name)) fail(item.span, `${name} is not a field of ${item.of}`);
     }
-    // Who may see a row is not decided by what is personal in it, since the answer is seen by whoever asks.
-    const personal = new Set(record.fields.filter((field) => field.personal).map((field) => field.name));
-    walkExpr(item.allow, (e) => {
-      const name = e.k === "name" ? e.n : e.k === "field" ? e.name : "";
-      if (personal.has(name) || (e.k === "field" && personalField(prog, e.name))) {
-        fail(e.span, `the allow of ${item.name} reads ${name}, which is personal`, "decide who may see a row by its owner, such as owner == caller");
-      }
-    });
   }
 }

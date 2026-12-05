@@ -86,8 +86,8 @@ export function freeNames(expr: SExpr, bound = new Set<string>()): string[] {
   return childExprs(expr).flatMap((child) => freeNames(child, bound));
 }
 
-export function mentionsField(expr: SExpr, pred: (name: string) => boolean): boolean {
-  if (expr.k === "field" && pred(expr.name)) return true;
+export function mentionsField(expr: SExpr, pred: (field: SExpr & { k: "field" }) => boolean): boolean {
+  if (expr.k === "field" && pred(expr)) return true;
   return childExprs(expr).some((child) => mentionsField(child, pred));
 }
 

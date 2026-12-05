@@ -14,10 +14,6 @@ The order is by what a wrong result costs. Inside a level, the entries that othe
 
 ## Medium
 
-**I-68. `personal` is recognised by the names of fields.**
-The checker finds a personal value by the name of a field (`personalField` is true for a name that any record declares personal), so a field of the same name in another record is treated as personal, and a value of a record type that holds a personal field is not treated as one when it is not read by its field. A window no longer receives such a value (I-28 seals it on the way out), so what is left is precision: programs refused for nothing, and a rule that rests on names.
-Fix: `personal` is carried by the types. The checker records the record of each field access, a field access is personal when the field of that record is, and a record type that holds a personal field carries it; `personalField` and the name matching go.
-
 **I-57. Presence ignores the arguments of a screen.**
 `presence.count` of `screen Chat(here: Id)` counts people in every room: anna in `dev` and luigi in `xy` both see `2 here`. The guide says on the same screen.
 Fix: presence is keyed by the screen and its arguments, and `presence typing = false across` takes the whole screen.

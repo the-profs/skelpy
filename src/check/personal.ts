@@ -1,10 +1,56 @@
 import { fail, type Span } from "../errors/errors.ts";
-import type { SExpr } from "../syntax/expr.ts";
+import type { SExpr, SType } from "../syntax/expr.ts";
 import type { Item, Stmt } from "../syntax/parser.ts";
 import type { Program, QueueNeed } from "./program.ts";
-import { childExprs, mentionsField, walkStmts } from "./walk.ts";
+import type { Ty } from "./types.ts";
+import { childExprs, mentionsField, walkExpr, walkStmts } from "./walk.ts";
+
+// What is personal is a field of a record, and a value of a record that holds one carries it. The type checker
+// writes on each field it reads the record it is read from, so this pass runs after it and asks the record.
+
+// Whether the field `name` of the record `rec` is personal. Where the checker could not know the record (a
+// value of no known kind, as a field of an older record in a migrate), any record that declares a personal
+// field of that name counts, so that what is not known is taken as personal where that is the careful side.
+export function personalAccess(prog: Program, rec: string | undefined, name: string): boolean {
+  const known = personalOf(prog, rec, name);
+  if (known !== null) return known;
+  for (const record of prog.records.values()) if (record.fields.some((field) => field.name === name && field.personal)) return true;
+  return false;
+}
+
+// The same, null where the record is not known: a write is accepted into a personal field only when it is known to be one.
+function personalOf(prog: Program, rec: string | undefined, name: string): boolean | null {
+  const record = rec === undefined ? undefined : prog.records.get(rec);
+  if (!record) return null;
+  return record.fields.some((field) => field.name === name && !!field.personal);
+}
+
+function personalRead(prog: Program, e: SExpr & { k: "field" }): boolean {
+  return personalAccess(prog, e.rec, e.name);
+}
+
+// Whether a value of this kind holds a personal field somewhere inside it.
+export function carriesPersonal(prog: Program, ty: Ty | undefined): boolean {
+  if (!ty) return false;
+  if (ty.k === "list" || ty.k === "opt") return carriesPersonal(prog, ty.of);
+  return ty.k === "rec" && recordCarries(prog, ty.name, new Set());
+}
+
+function recordCarries(prog: Program, name: string, seen: Set<string>): boolean {
+  if (seen.has(name)) return false;
+  seen.add(name);
+  const record = prog.records.get(name);
+  if (!record) return false;
+  return record.fields.some((field) => !!field.personal || typeCarries(prog, field.type, seen));
+}
+
+function typeCarries(prog: Program, type: SType, seen: Set<string>): boolean {
+  if (prog.records.has(type.name) && recordCarries(prog, type.name, seen)) return true;
+  return type.arg ? typeCarries(prog, type.arg, seen) : false;
+}
 
 export function checkPersonal(prog: Program) {
+  checkViewAllows(prog);
   for (const record of prog.records.values()) {
     for (const field of record.fields) {
       if (field.personal && !record.fields.some((other) => other.name === field.personal)) {
@@ -96,7 +142,30 @@ function checkDeclassify(effect: Item & { k: "effect" }, prog: Program) {
 }
 
 function mentionsPersonalField(expr: SExpr, prog: Program): boolean {
-  return mentionsField(expr, (name) => personalField(prog, name));
+  return mentionsField(expr, (field) => personalRead(prog, field));
+}
+
+// Who may see a row is not decided by what is personal in it, since the answer is seen by whoever asks. In the
+// allow of a view or a message the row's fields are names, and a field read from a value is read by its record.
+function checkViewAllows(prog: Program) {
+  for (const item of [...prog.views.values(), ...prog.messages.values()]) {
+    const record = prog.records.get(item.of);
+    if (!record || !item.allow) continue;
+    const personal = new Set(record.fields.filter((field) => field.personal).map((field) => field.name));
+    walkExpr(item.allow, (e) => {
+      const name = e.k === "name" ? e.n : e.k === "field" ? e.name : "";
+      const reads = e.k === "name" ? personal.has(e.n) : e.k === "field" ? personalRead(prog, e) : false;
+      if (reads || (e.k === "binop" && comparesPersonal(prog, e))) {
+        fail(e.span, `the allow of ${item.name} reads ${name || "a value that holds something personal"}, which is personal`, "decide who may see a row by its owner, such as owner == caller");
+      }
+    });
+  }
+}
+
+// Two values compared whole are compared in everything they hold, a personal field too.
+function comparesPersonal(prog: Program, e: SExpr & { k: "binop" }): boolean {
+  if (e.op !== "==" && e.op !== "!=") return false;
+  return carriesPersonal(prog, prog.types.get(e.a)) || carriesPersonal(prog, prog.types.get(e.b));
 }
 
 function checkPersonalWrite(stmt: Stmt & { k: "write" }, tainted: Set<string>, prog: Program) {
@@ -106,7 +175,7 @@ function checkPersonalWrite(stmt: Stmt & { k: "write" }, tainted: Set<string>, p
     return;
   }
   const last = stmt.path.steps.at(-1);
-  if (last?.k === "field" && personalField(prog, last.name)) return;
+  if (last?.k === "field" && personalOf(prog, last.rec, last.name)) return;
   fail(stmt.span, "a personal value needs a personal field");
 }
 
@@ -132,13 +201,9 @@ function checkShape(e: SExpr, tainted: Set<string>, prog: Program) {
 function isTainted(e: SExpr, names: Set<string>, prog: Program): boolean {
   if (e.k === "declassify") return false;
   if (e.k === "name") return names.has(e.n);
-  if (e.k === "field") return personalField(prog, e.name) || isTainted(e.a, names, prog);
+  if (e.k === "field") return personalRead(prog, e) || isTainted(e.a, names, prog);
+  if (e.k === "binop" && comparesPersonal(prog, e)) return true;
   return childExprs(e).some((child) => isTainted(child, names, prog));
-}
-
-export function personalField(prog: Program, name: string): boolean {
-  for (const record of prog.records.values()) if (record.fields.some((field) => field.name === name && field.personal)) return true;
-  return false;
 }
 
 function stmtsHave(stmts: Stmt[], pred: (stmt: Stmt) => boolean): boolean {
@@ -160,7 +225,7 @@ export function personalLocks(prog: Program, effect: Item & { k: "effect" }): Qu
         const index = stmt.path.steps.find((step) => step.k === "index");
         const fieldStep = stmt.path.steps.find((step) => step.k === "field");
         const literal = stmt.expr.k === "record" ? prog.records.get(stmt.expr.name) : undefined;
-        const marked = (fieldStep?.k === "field" && personalField(prog, fieldStep.name)) || literal?.fields.some((field) => field.personal);
+        const marked = (fieldStep?.k === "field" && personalAccess(prog, fieldStep.rec, fieldStep.name)) || literal?.fields.some((field) => field.personal);
         if (marked && index?.k === "index" && index.i.k === "name") add(index.i.n);
       }
       if (stmt.k === "if") {

@@ -41,6 +41,7 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 
 ### Fixed
 
+- `personal` was found by the name of a field, so a field of the same name in another record was taken as personal and a program was refused for nothing. A field is personal as its record declares it: the compiler knows the record of every field it reads. A value of a record that holds a personal field carries it, so comparing two of them whole is a personal condition.
 - A window could make the server grow: every closed window left its session, its live calls, and its flow windows behind, and every line of the server log was kept in memory. A closed window's state goes, and the server keeps its last thousand lines. A refused effect still moved its window with `tell go` and sent its tells; a window is now told what an effect said only when it commits.
 - `secret db = connect("postgres://...")` connected nowhere and kept rows in memory without a word, lost at the next start. A connection's address is `memory://` or the program does not compile, and the known limits say there is no database driver yet.
 - A pure could call itself, bounded only in depth, so `fan(x)` that calls itself twice made two billion calls on one thread from one window's call. Recursion among pures does not compile; `fold`, `map`, `sum`, and `count` are the loops.
