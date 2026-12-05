@@ -85,8 +85,13 @@ export function kindError(prog: Program, value: Value, type: SType): string | nu
   if (record || message) {
     if (value.t !== "rec") return mismatch(type, value);
     const source = record ?? prog.records.get(message!.of);
+    // A record names its record when it says one, and it has every field it is made of: one that a window left
+    // out would be a row that the program reads and finds without it.
+    if (value.type !== undefined && value.type !== (record ? type.name : message!.of)) return `${value.type} where ${type.name} is asked for`;
+    const wanted = record ? record.fields.map((f) => f.name) : message!.fields;
+    for (const name of wanted) if (!value.f.some(([key]) => key === name)) return `${type.name} has no ${name}`;
     for (const [key, item] of value.f) {
-      if (record ? false : !message!.fields.includes(key)) return `${key} is not a field of ${type.name}`;
+      if (!wanted.includes(key)) return `${key} is not a field of ${type.name}`;
       const declared = source?.fields.find((f) => f.name === key);
       if (!declared) return `${key} is not a field of ${type.name}`;
       const wrong = kindError(prog, item, declared.type);
@@ -104,11 +109,13 @@ function mismatch(type: SType, value: Value): string {
 
 // The arguments of a call against the parameters of the effect: how many, and each one's kind.
 // A secret parameter is not among them: the server gives the secret, and a caller never sends it.
-export function argumentError(prog: Program, effect: string, all: { name: string; type: SType; secret?: boolean }[], args: Value[]): string | null {
+// What the clock delivers was made by this server, a message with its marks; anything else came from outside.
+export function argumentError(prog: Program, effect: string, all: { name: string; type: SType; secret?: boolean }[], args: Value[], outside = true): string | null {
   const params = all.filter((param) => !param.secret);
   if (args.length !== params.length) return `${effect} takes ${params.length} arguments, ${args.length} given`;
   for (let i = 0; i < params.length; i++) {
     const param = params[i]!;
+    if (outside && madeByServer(args[i]!)) return `${param.name} of ${effect} holds a value that only the server makes`;
     const wrong = kindError(prog, args[i]!, param.type);
     if (wrong) return `${param.name} of ${effect} is ${wrong}`;
   }

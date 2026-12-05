@@ -12,10 +12,6 @@ The order is by what a wrong result costs. Inside a level, the entries that othe
 
 ## High
 
-**I-41. What a window sends as a call argument can still be a value that the server makes.**
-`kindError` accepts `t:"forgotten"`, and for `t:"personal"` it checks the inner value only (`kind.ts:40`). A record is checked for extra fields and not for missing ones, and `value.type` is never compared. A window sends `say(forgotten)` and the shared Text is poisoned, so every effect that reads it answers `unavailable`; it sends `say(personal of anna)` and the text is kept as anna's; it sends `save({id, label})` and a row with no `owner` is stored.
-Fix: `personal` and `forgotten` are never accepted from outside, at any depth. A record argument has exactly the declared fields and names its record, and a message argument has the listed fields. Better, each argument is decoded against its parameter type by a decoder that is made from the program, and not decoded as a generic `Value` and checked after.
-
 **I-42. A call is resolved by where it is written and not by what it names.**
 `let x = twice(2)` always goes through `invoke`, which calls an effect, so a pure gives `unavailable` (`stmt.ts:76`). An effect call anywhere else in an expression throws "two is not a value expression" every time (`eval.ts:134`). A cycle hidden in an argument, `x(a())`, or in a pure that calls an effect, is not refused by `checkCycles` and fails at run time. The checker accepts an effect call in any expression (`types.ts:858`).
 Fix: the checker resolves every call to a pure call or an effect call, two nodes. An effect call is allowed as a statement or as the whole right side of a `let`, and not in a pure. `stmt.ts` goes by the resolved node, and `checkCycles` and the lock analysis walk what runs.

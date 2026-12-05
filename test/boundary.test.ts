@@ -111,8 +111,11 @@ describe("what a window sends is checked against what the effect asks for", () =
   test("a personal value is checked for what it holds, and is still the caller's", () => {
     const w = world();
     refused(w, "write", [vint(1)]);
+    // A mark of a person is made by the server, so one sent from outside is refused, and so is a forgotten value.
     const forged: Value = { t: "personal", subject: vid(77), v: vtext("EVIL") };
-    expect(w.call("write", "anna", [forged]).ok).toBe(true);
+    expect(w.call("write", "anna", [forged]).failure).toBe("unavailable");
+    expect(w.call("write", "anna", [{ t: "forgotten" }]).failure).toBe("unavailable");
+    expect(w.call("write", "anna", [vtext("mine")]).ok).toBe(true);
     const rows = w.read("notes");
     const stored = rows?.t === "list" ? rows.xs[0] : undefined;
     const body = stored?.t === "rec" ? stored.f.find(([key]) => key === "body")?.[1] : undefined;
@@ -125,7 +128,9 @@ describe("what a window sends is checked against what the effect asks for", () =
     const type = { name: "Note", span: { line: 1, col: 1 } };
     expect(kindError(prog, rec({ id: vid(1), body: vtext("x") }), type)).toBeNull();
     expect(kindError(prog, rec({ id: vid(1), body: vint(1) }), type)).toMatch(/body of Note/);
-    expect(kindError(prog, rec({ id: vid(1), secret: vtext("x") }), type)).toMatch(/secret is not a field of Note/);
+    expect(kindError(prog, rec({ id: vid(1), body: vtext("x"), secret: vtext("x") }), type)).toMatch(/secret is not a field of Note/);
+    expect(kindError(prog, rec({ id: vid(1) }), type)).toMatch(/Note has no body/);
+    expect(kindError(prog, { ...rec({ id: vid(1), body: vtext("x") }), type: "Other" }, type)).toMatch(/Other where Note/);
     expect(kindError(prog, rec({ body: vtext("x"), id: vid(1) }), { name: "Brief", span: type.span })).toMatch(/id is not a field of Brief/);
   });
 });
