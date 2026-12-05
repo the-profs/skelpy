@@ -1,9 +1,9 @@
 import { createHmac } from "crypto";
 import { operatorText } from "../src/runtime/call/admit.ts";
 import { describe, expect, test } from "bun:test";
-import { closeSync, existsSync, fsyncSync, ftruncateSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, statSync, writeFileSync, writeSync } from "fs";
+import { closeSync, existsSync, fsyncSync, ftruncateSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync, writeSync } from "fs";
 import { tmpdir } from "os";
-import { join } from "path";
+import { basename, join } from "path";
 import { encode, decode, sharingEncode } from "../src/value/codec.ts";
 import { isDelta, applyDelta } from "../src/value/delta.ts";
 import { evalHole } from "../src/eval/eval.ts";
@@ -1248,11 +1248,21 @@ describe("disk log", () => {
     };
     world.call("buy", "anna");
     const backup = `${path}.bak`;
-    expect(copyLog(path, backup)).toBe(statSync(path).size);
+    expect(copyLog(path, backup)).toEqual({ bytes: statSync(path).size, path: backup });
     const kept = new Uint8Array(readFileSync(backup));
     world.call("buy", "anna");
     expect(new Uint8Array(readFileSync(backup))).toEqual(kept);
     expect(statSync(path).size).toBeGreaterThan(kept.length);
+    // A copy goes into a folder by the log's name, replaces a log, and never anything else.
+    const into = mkdtempSync(join(tmpdir(), "skelpy-copy-into-"));
+    expect(copyLog(path, into).path).toBe(join(into, basename(path)));
+    expect(copyLog(path, backup).path).toBe(backup);
+    const program = join(into, "app.sky");
+    writeFileSync(program, "screen Page { text \"x\" }\n");
+    expect(() => copyLog(path, program)).toThrow(/is not a log/);
+    expect(readFileSync(program, "utf8")).toContain("screen Page");
+    expect(() => copyLog(path, path)).toThrow(/the log itself/);
+    expect(readdirSync(into).filter((name) => name.endsWith(".tmp"))).toEqual([]);
   });
 });
 

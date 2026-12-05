@@ -53,11 +53,12 @@ Then open [http://localhost:4173](http://localhost:4173) in two windows.
 
 | Command | What it does |
 | --- | --- |
-| `skelpy dev <file.sky>` | Run the program and serve the screens |
-| `skelpy test [file.sky]` | Run the `test` blocks in the source |
+| `skelpy dev <file.sky>` | Run the program and serve the screens to this machine; `--host 0.0.0.0` opens it to the network |
+| `skelpy check <file.sky>` | Compile the program and say every mistake |
+| `skelpy test [file.sky \| folder]` | Run the `test` blocks of a program, or of every program under a folder |
 | `skelpy build <file.sky> [--host] [--runtime <folder>]` | Write a standalone server for that program under `dist/`: the `skelpy` command of each system with the program after it. It keeps its log beside itself |
 
-`dev` accepts `--slow` (a tight link, so you can see what a phone would wait for) and `--at <iso>` (the shared state as it was at that instant).
+`dev` accepts `--port <port>`, `--slow` (a tight link, so you can see what a phone would wait for), and `--at <instant>` (the shared state as it was at that instant). `skelpy --help` lists every command, and the [reference](docs/reference.md#commands) says each one.
 
 [0.2.0](https://github.com/the-profs/skelpy/releases/tag/v0.2.0) is the `skelpy` command and the stock server, each for Windows, Linux, and macOS. [0.1.1](https://github.com/the-profs/skelpy/releases/tag/v0.1.1) was the command alone. [0.1.0](https://github.com/the-profs/skelpy/releases/tag/v0.1.0) published the stock example as a server. Those `stock-*` files are the example, not the command. A version tag `v*.*.*` builds the next release. The changes go in [CHANGELOG.md](CHANGELOG.md) first, under Unreleased.
 

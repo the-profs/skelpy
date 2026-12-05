@@ -1,17 +1,24 @@
 import { closeSync, existsSync, fsyncSync, ftruncateSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync, writeSync } from "fs";
-import { dirname } from "path";
+import { basename, dirname, join, resolve } from "path";
 import type { World } from "../runtime/world.ts";
+import { hasMagic } from "./log.ts";
 
 export function replaceFile(path: string, bytes: Uint8Array) {
   const tmp = `${path}.tmp`;
-  const fd = openSync(tmp, "w");
   try {
-    writeSync(fd, bytes);
-    fsyncSync(fd);
-  } finally {
-    closeSync(fd);
+    const fd = openSync(tmp, "w");
+    try {
+      writeSync(fd, bytes);
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
+    renameSync(tmp, path);
+  } catch (err) {
+    // A file half written is not left beside the one it was to replace.
+    if (existsSync(tmp)) unlinkSync(tmp);
+    throw err;
   }
-  renameSync(tmp, path);
   // A directory fsync makes the rename durable. Windows does not allow it.
   if (process.platform === "win32") return;
   const dir = openSync(dirname(path), "r");
@@ -137,11 +144,20 @@ export function attachLog(world: World, logPath: string): { bytes: number; event
   return cut;
 }
 
-export function copyLog(from: string, to: string): number {
+// A copy is written as a log beside nothing it could replace: into a folder it takes the log's name, and over a
+// file only when that file is a log too, so a slip of the arguments never overwrites a program.
+export function copyLog(from: string, to: string): { bytes: number; path: string } {
   if (!existsSync(from)) throw new Error(`no log at ${from}`);
   const bytes = new Uint8Array(readFileSync(from));
-  replaceFile(to, bytes);
-  return bytes.length;
+  if (!hasMagic(bytes)) throw new Error(`${from} is not a log`);
+  const path = existsSync(to) && statSync(to).isDirectory() ? join(to, basename(from)) : to;
+  if (resolve(path) === resolve(from)) throw new Error(`${path} is the log itself`);
+  if (existsSync(path)) {
+    const there = new Uint8Array(readFileSync(path).subarray(0, 4));
+    if (!statSync(path).isFile() || !hasMagic(there)) throw new Error(`${path} is there and is not a log; a copy does not replace it`);
+  }
+  replaceFile(path, bytes);
+  return { bytes: bytes.length, path };
 }
 
 export function trimFile(path: string, end: number) {
