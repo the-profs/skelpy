@@ -33,6 +33,8 @@ export function kindName(value: Value): string {
       return `personal ${kindName(value.v)}`;
     case "forgotten":
       return "forgotten";
+    case "sealed":
+      return "sealed";
   }
 }
 
@@ -115,6 +117,7 @@ export function madeByServer(value: Value): boolean {
   switch (value.t) {
     case "personal":
     case "forgotten":
+    case "sealed":
       return true;
     case "list":
       return value.xs.some(madeByServer);

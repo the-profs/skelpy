@@ -17,6 +17,17 @@ export function checkPersonal(prog: Program) {
       if (!param.personal) continue;
       const known = param.personal === "caller" || effect.params.some((other) => other.name === param.personal);
       if (!known) fail(param.span, `personal of ${param.personal} is not known before the queues`);
+      // What a person types is theirs. Only the operator files a value as someone else's.
+      if (param.personal !== "caller" && !operatorOnly(effect)) {
+        fail(param.span, `${param.name} would be ${param.personal}'s, and what a caller sends is the caller's`, `write personal ${param.name} of caller, or allow caller == operator to enter someone's data`);
+      }
+    }
+    // An `allow` answers the caller with `ok` or `forbidden`, so it cannot depend on another person's value.
+    const others = new Set(effect.params.filter((p) => p.personal && p.personal !== "caller").map((p) => p.name));
+    for (const stmt of effect.body) {
+      if (stmt.k === "allow" && isTainted(stmt.expr, others, prog)) {
+        fail(stmt.span, "an allow cannot read a personal value", "an allow answers the caller; read the row's owner, such as held.id == caller, and not what is personal");
+      }
     }
     const tainted = new Set(effect.params.filter((p) => p.personal).map((p) => p.name));
     const walk = (stmts: Stmt[]) => {
@@ -41,6 +52,18 @@ export function checkPersonal(prog: Program) {
     walk(effect.body);
     checkDeclassify(effect, prog);
   }
+}
+
+// Whether the effect's `allow` holds only for the operator: one of its conjuncts is `caller == operator`.
+function operatorOnly(effect: Item & { k: "effect" }): boolean {
+  const allow = effect.body.find((stmt) => stmt.k === "allow");
+  if (allow?.k !== "allow") return false;
+  const parts = (e: SExpr): SExpr[] => (e.k === "binop" && e.op === "and" ? [...parts(e.a), ...parts(e.b)] : [e]);
+  return parts(allow.expr).some((e) => {
+    if (e.k !== "binop" || e.op !== "==") return false;
+    const names = [e.a, e.b].map((side) => (side.k === "name" ? side.n : ""));
+    return names.includes("caller") && names.includes("operator");
+  });
 }
 
 function checkDeclassify(effect: Item & { k: "effect" }, prog: Program) {

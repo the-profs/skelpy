@@ -13,6 +13,7 @@ const T_SOME = 9;
 const T_PERSONAL = 10;
 const T_FORGOTTEN = 11;
 const T_TYPED = 12;
+const T_SEALED = 13;
 
 let reuse: Map<Value, Uint8Array> | null = null;
 
@@ -136,6 +137,9 @@ function writeOne(v: Value, parts: Uint8Array[]) {
     case "forgotten":
       parts.push(new Uint8Array([T_FORGOTTEN]));
       return;
+    case "sealed":
+      parts.push(new Uint8Array([T_SEALED]));
+      return;
     case "tag":
       parts.push(new Uint8Array([T_TAG]));
       parts.push(text(v.name));
@@ -184,6 +188,8 @@ function read(r: { buf: Uint8Array; i: number }): Value {
       return { t: "personal", subject: read(r), v: read(r) };
     case T_FORGOTTEN:
       return { t: "forgotten" };
+    case T_SEALED:
+      return { t: "sealed" };
     case T_TAG:
       return { t: "tag", name: readText(r) };
     case T_SOME:
