@@ -134,6 +134,7 @@ export class World {
   afterCommit: (() => Promise<void>) | null = null;
   flush: (() => void) | null = null;
   private durable = 0;
+  private headed = false;
 
   fanout(body: () => void) {
     runFanout(this.flow, this.patches, body);
@@ -164,7 +165,7 @@ export class World {
   }
 
   account(token: string): Value {
-    return accountId(this.accounts, token, () => vid(this.nextId++), (key, id) => persistAccount(this.journal(), key, id, this.append));
+    return accountId(this.accounts, token, () => vid(this.nextId++), (key, id) => persistAccount(this.journal(), key, id, { append: this.append, store: this.store }));
   }
 
   // ---- one person on more than one device
@@ -207,7 +208,7 @@ export class World {
     const token = newToken();
     const hashed = tokenKey(token);
     this.accounts.set(hashed, link.id);
-    persistAccount(this.journal(), hashed, link.id, this.append);
+    persistAccount(this.journal(), hashed, link.id, { append: this.append, store: this.store });
     return { token };
   }
 
@@ -1521,6 +1522,8 @@ export class World {
       get everyNext() { return w.everyNext; },
       get durable() { return w.durable; },
       set durable(value) { w.durable = value; },
+      get headed() { return w.headed; },
+      set headed(value) { w.headed = value; },
       get rewrite() { return w.rewrite; },
       set rewrite(value) { w.rewrite = value; },
       get logCut() { return w.logCut; },

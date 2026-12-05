@@ -1,11 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { mkdtempSync, readFileSync, rmSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { attachLog } from "../src/log/disk.ts";
 import { typedCode } from "../src/runtime/call/admit.ts";
 import { load, World } from "../src/runtime/world.ts";
-import { serveProgram } from "../src/serve/http.ts";
+import { loopback, serveProgram, sessionCookie } from "../src/serve/http.ts";
 import { vtext, type Value } from "../src/value/value.ts";
 
 const source = `
@@ -173,15 +173,11 @@ describe("and it is still so after a restart", () => {
 
 describe("the page and its routes", () => {
   async function serve<T>(use: (base: string) => Promise<T>): Promise<T> {
-    const dir = mkdtempSync(join(tmpdir(), "skelpy-http-"));
-    const sky = join(dir, "app.sky");
-    writeFileSync(sky, source);
-    const server = serveProgram(source, { file: sky, port: 0 });
+    const server = serveProgram(source, { embedded: true, runtime: "/* the client */", port: 0 });
     try {
       return await use(`http://localhost:${server.port}`);
     } finally {
       server.stop(true);
-      rmSync(dir, { recursive: true, force: true });
     }
   }
   const same = (base: string) => ({ origin: base, "content-type": "application/json" });
@@ -233,5 +229,28 @@ describe("the page and its routes", () => {
       expect(reused.status).toBe(404);
       socket.close();
     });
+  });
+});
+
+describe("the cookie", () => {
+  test("is Secure everywhere but on the machine itself, where WebKit would not keep it", () => {
+    expect(sessionCookie("t")).toContain("Secure");
+    expect(sessionCookie("t", false)).not.toContain("Secure");
+    for (const host of ["localhost:4173", "127.0.0.1:4173", "[::1]:4173", "app.localhost", "localhost"]) expect(loopback(host)).toBe(true);
+    for (const host of ["example.com", "localhost.example.com", "10.0.0.5:4173", "192.168.1.2", null]) expect(loopback(host)).toBe(false);
+  });
+
+  test("a server asked on localhost sets one that a browser on the same machine can keep", async () => {
+    const server = serveProgram(source, { embedded: true, runtime: "/* the client */", port: 0 });
+    try {
+      const res = await fetch(`http://localhost:${server.port}/account`);
+      const cookie = res.headers.get("set-cookie") ?? "";
+      expect(cookie).toContain("HttpOnly");
+      expect(cookie).not.toContain("Secure");
+      const named = await fetch(`http://127.0.0.1:${server.port}/account`, { headers: { host: "example.com" } });
+      expect(named.headers.get("set-cookie") ?? "").toContain("Secure");
+    } finally {
+      server.stop(true);
+    }
   });
 });
