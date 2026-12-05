@@ -12,6 +12,7 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 
 ### Changed
 
+- A row that may be missing, `orders[id]`, and its fields are Options, and an Option is not added, ordered, or compared. `orders[id].total + 1`, `orders[id].total <- orders[id].total + 1`, and `allow orders[id].owner == caller` do not compile. The row is named with `if orders[id] is some(held)`, and `allow orders[id] is some(held) and held.owner == caller` is the check of an owner. An `expect` still reads `orders[id].total` as the field. These ran before and failed with `unavailable` when the row was not there.
 - A `pure` that names something its caller has, such as a `let` of the effect, no longer compiles. It used to fail when it ran.
 
 ## [0.2.0] - 2026-12-04

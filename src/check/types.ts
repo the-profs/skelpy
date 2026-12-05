@@ -117,6 +117,8 @@ export function checkTypes(prog: Program, source = "") {
 class Checker {
   private errors: TypeError[] = [];
   private at = "";
+  // Inside an `expect`, where a missing row fails the line and is not an error of the program.
+  private asserting = false;
   private shared = new Map<string, Ty>();
   private rows = new Map<string, Ty>();
   private results = new Map<string, Ty>();
@@ -359,7 +361,12 @@ class Checker {
         return;
       }
       case "expect":
-        this.need(stmt.expr, scope, BOOL);
+        this.asserting = true;
+        try {
+          this.need(stmt.expr, scope, BOOL);
+        } finally {
+          this.asserting = false;
+        }
         return;
       case "session":
         scope.set(stmt.name, ID);
@@ -587,10 +594,12 @@ class Checker {
 
   private fieldOf(t: Ty, name: string, span: Span): Ty {
     if (t.k === "any") return ANY;
-    // The field of a row that may be missing is read as the field of a row that is there. When the row
-    // is not there the run fails or the test is false, as the guide says, and `is some` is how a program
-    // asks first.
-    if (t.k === "opt") return this.fieldOf(t.of, name, span);
+    // The field of a row that may be missing may be missing. In an `expect` it is read as the field of a
+    // row that is there, because a row that is not there is a failed assertion, which is what the line says.
+    if (t.k === "opt") {
+      const inner = this.fieldOf(t.of, name, span);
+      return this.asserting || inner.k === "opt" ? inner : { k: "opt", of: inner };
+    }
     if (t.k === "rec") {
       const found = this.fieldType(t.name, name);
       if (!found) {

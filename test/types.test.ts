@@ -77,6 +77,18 @@ describe("kinds are checked before a program runs", () => {
     expect(() => load(effect(`if total < 5 eur and count > 1 { count <- 1 }`))).not.toThrow();
   });
 
+  test("a row that may be missing, and its field, are Options", () => {
+    const row = `items[caller] <- ${item}\n`;
+    refuses(effect(`${row} count <- items[caller].n + 1`), /Option\[Int\] may be missing/);
+    refuses(effect(`${row} items[caller].n <- items[caller].n + 1`), /Option\[Int\] may be missing/);
+    refuses(effect(`${row} if items[caller].label == "a" { count <- 1 }`), /an Option is tested with `is some`/);
+    refuses(`${head}\n effect g() { allow items[caller].n == 1\n count <- 1 }`, /an Option is tested with `is some`/);
+    expect(() => load(effect(`${row} if items[caller] is some(held) { items[caller].n <- held.n + 1 }`))).not.toThrow();
+    expect(() => load(`${head}\n effect g() { allow items[caller] is some(held) and held.n == 1\n count <- 1 }`)).not.toThrow();
+    // A test says what it expects, and a row that is not there fails the line.
+    expect(() => load(`${head}\n test "t" { session a\n expect items[a].n == 1\n expect items[a].state is Open }`)).not.toThrow();
+  });
+
   test("a tag belongs to its enum", () => {
     refuses(effect(`items[caller] <- ${item}\n if items[caller].state is Left { count <- 1 }`), /Left is a tag of Other, and this is State/);
     refuses(effect(`if count is Open { count <- 1 }`), /Int is not a tag/);

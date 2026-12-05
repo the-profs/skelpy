@@ -39,7 +39,7 @@ The keyword at the declaration is the place. It does not change later.
 
 `presence` lasts as long as the connection. It is not written into `shared`, and it is not stored in the log.
 
-`=` updates `local` and `presence`. `<-` is the only write of `shared` state. On a row it replaces the row. On a field, `orders[id].total <- orders[id].total + 120 eur` changes that field. A `pure` cannot use `<-`.
+`=` updates `local` and `presence`. `<-` is the only write of `shared` state. On a row it replaces the row. On a field, `orders[id].total <- held.total + 120 eur` changes that field, where `held` is the row, named by `if orders[id] is some(held)`. A `pure` cannot use `<-`.
 
 ## Functions
 
@@ -116,7 +116,7 @@ test "two buys drop the stock" {
 
 Inside a test, `stock = 5` sets the starting state. It is not an event. `buy() as anna` runs the effect as that session. `expect reject "sold out"` checks a refusal.
 
-`skelpy test file.sky` runs these blocks. In a test, `open_slot("19:00", 4) as operator` calls an effect as the operator, and `expect failure forbidden` and `expect reject "text"` follow the call they check. A row that may be missing is `none` or `some`. `orders[id] is some` asks whether it is there, `orders[id] is none` asks whether it is not, and `if orders[id] is some(found) { ... }` names what is in it. A field of a row that is there compares directly, `expect orders[id].total == 2`, and `expect orders[id].state is Paid` is the same for a tag. A field of a row that is missing does not compare, and the failure says to test `is some` first. In an `allow` or an `if`, `orders[id] is some(held) and held.owner == caller` names the row and reads `held` only when the row is there. A test may call any `pure`, and the pure reads the state at that line. `bun test` runs the interpreter suite in this repository.
+`skelpy test file.sky` runs these blocks. In a test, `open_slot("19:00", 4) as operator` calls an effect as the operator, and `expect failure forbidden` and `expect reject "text"` follow the call they check. A row that may be missing is `none` or `some`. `orders[id] is some` asks whether it is there, `orders[id] is none` asks whether it is not, and `if orders[id] is some(found) { ... }` names what is in it. In an `expect`, a field of the row compares directly, `expect orders[id].total == 2`, and `expect orders[id].state is Paid` is the same for a tag. If the row is not there the line fails, which is what it says. Anywhere else a field of a row that may be missing is an Option, and the compiler asks for `is some` first. In an `allow` or an `if`, `orders[id] is some(held) and held.owner == caller` names the row and reads `held` only when the row is there. A test may call any `pure`, and the pure reads the state at that line. `bun test` runs the interpreter suite in this repository.
 
 ## Personal data
 
