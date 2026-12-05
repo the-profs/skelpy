@@ -238,22 +238,53 @@ describe("the page and its routes", () => {
 });
 
 describe("the cookie", () => {
-  test("is Secure everywhere but on the machine itself, where WebKit would not keep it", () => {
+  test("is Secure when it is asked for, and the machine itself is told apart", () => {
     expect(sessionCookie("t")).toContain("Secure");
     expect(sessionCookie("t", false)).not.toContain("Secure");
     for (const host of ["localhost:4173", "127.0.0.1:4173", "[::1]:4173", "app.localhost", "localhost"]) expect(loopback(host)).toBe(true);
     for (const host of ["example.com", "localhost.example.com", "10.0.0.5:4173", "192.168.1.2", null]) expect(loopback(host)).toBe(false);
   });
 
-  test("a server asked on localhost sets one that a browser on the same machine can keep", async () => {
-    const server = serveProgram(source, { embedded: true, runtime: "/* the client */", port: 0 });
+  test("is Secure when the request came over https, and a browser on plain http can keep it", async () => {
+    const warned: string[] = [];
+    const previous = console.warn;
+    console.warn = (line: string) => warned.push(line);
+    const server = serveProgram(source, { embedded: true, runtime: "/* the client */", port: 0, trustProxy: true });
     try {
       const res = await fetch(`http://localhost:${server.port}/account`);
       const cookie = res.headers.get("set-cookie") ?? "";
       expect(cookie).toContain("HttpOnly");
       expect(cookie).not.toContain("Secure");
+      // A server reached by a name over plain http sets a cookie the browser sends back, and says why it is not Secure.
       const named = await fetch(`http://127.0.0.1:${server.port}/account`, { headers: { host: "example.com" } });
-      expect(named.headers.get("set-cookie") ?? "").toContain("Secure");
+      expect(named.headers.get("set-cookie") ?? "").not.toContain("Secure");
+      expect(warned.some((line) => line.includes("example.com is served over plain http"))).toBe(true);
+      const proxied = await fetch(`http://127.0.0.1:${server.port}/account`, { headers: { host: "example.com", "x-forwarded-proto": "https" } });
+      expect(proxied.headers.get("set-cookie") ?? "").toContain("Secure");
+    } finally {
+      server.stop(true);
+      console.warn = previous;
+    }
+  });
+
+  test("a window whose first request is the socket is given its cookie on the upgrade", async () => {
+    const server = serveProgram(source, { embedded: true, runtime: "/* the client */", port: 0 });
+    try {
+      let answer = "";
+      const socket = await Bun.connect({
+        hostname: "127.0.0.1",
+        port: server.port!,
+        socket: {
+          data(_, bytes) {
+            answer += new TextDecoder().decode(bytes);
+          },
+        },
+      });
+      socket.write(`GET /live HTTP/1.1\r\nHost: localhost:${server.port}\r\nOrigin: http://localhost:${server.port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n`);
+      for (let i = 0; i < 50 && !answer.includes("\r\n\r\n"); i++) await Bun.sleep(20);
+      socket.end();
+      expect(answer).toStartWith("HTTP/1.1 101");
+      expect(answer.toLowerCase()).toContain("set-cookie: skelpy=");
     } finally {
       server.stop(true);
     }

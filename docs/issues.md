@@ -14,10 +14,6 @@ The order is by what a wrong result costs. Inside a level, the entries that othe
 
 ## Medium
 
-**I-62. A new session cookie is not sent on the WebSocket upgrade, and `Secure` follows the host name.**
-`srv.upgrade(req, { data: { token } })` sends no `Set-Cookie` (`http.ts:236`), so a client whose first request is the socket never keeps its identity and a call it sends again misses the memo. `Secure` is set whenever the host is not loopback (`http.ts:504`, `:20`), so a server on a real host name over plain HTTP sets a cookie that the browser does not return, and every request is a stranger.
-Fix: the upgrade carries the header. `Secure` follows the scheme of the request (`x-forwarded-proto` when `trustProxy`), with a line of warning when a non-loopback server is on plain HTTP.
-
 ## Low
 
 **I-63. Errors point at the wrong place, and only some are collected.**

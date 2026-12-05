@@ -23,6 +23,14 @@ export function sessionCookie(value: string, secure = true): string {
   return `skelpy=${encodeURIComponent(value)}; HttpOnly;${secure ? " Secure;" : ""} SameSite=Lax; Path=/`;
 }
 
+// A cookie is Secure when the request came over https: to this server, or to a proxy that it trusts and that says so
+// in `x-forwarded-proto`. A browser does not send a Secure cookie back over plain http, so one set on a plain
+// connection would make every request a stranger's.
+export function secureRequest(req: Request, trustProxy: boolean): boolean {
+  if (new URL(req.url).protocol === "https:") return true;
+  return trustProxy && req.headers.get("x-forwarded-proto")?.split(",").at(-1)?.trim().toLowerCase() === "https";
+}
+
 export function loopback(host: string | null): boolean {
   const name = (host ?? "").replace(/:\d+$/, "").replace(/^\[|\]$/g, "");
   return name === "localhost" || name === "127.0.0.1" || name === "::1" || name.endsWith(".localhost");
@@ -254,6 +262,17 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
   // Read when asked, so that `dev` serves a style as it is edited.
   const sheets = () => (opts.tree ? styleSheets(opts.tree, world.prog) : []);
   const trustProxy = opts.trustProxy ?? process.env.SKELPY_TRUST_PROXY === "1";
+  // Whether a request came over https, and once, for a server reached by a name over plain http, a line that says
+  // its cookie cannot be Secure there.
+  let warnedPlain = false;
+  const secureOf = (req: Request): boolean => {
+    const secure = secureRequest(req, trustProxy);
+    if (!secure && !warnedPlain && !loopback(req.headers.get("host"))) {
+      warnedPlain = true;
+      console.warn(`${req.headers.get("host")} is served over plain http, so its session cookie is not Secure. Serve it over https, or behind a proxy that does with SKELPY_TRUST_PROXY=1.`);
+    }
+    return secure;
+  };
   const sessions = new Map<object, string>();
   let timer: ReturnType<typeof setTimeout> | undefined;
   let n = 0;
@@ -268,10 +287,11 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
       const url = new URL(req.url);
       if (url.pathname === "/live") {
         if (!sameOrigin(req.headers.get("origin"), req.headers.get("host"))) return new Response("origin", { status: 403 });
-        const token = cookieToken(req);
+        const token = cookieToken(req, secureOf(req));
         const address = addressOf(req, srv.requestIP(req)?.address ?? null, trustProxy);
         if (!world.admit(address, token.value)) return new Response("quota", { status: 429 });
-        if (srv.upgrade(req, { data: { token: token.value, address } })) return undefined;
+        // A window whose first request is the socket keeps its identity from the answer to the upgrade.
+        if (srv.upgrade(req, { data: { token: token.value, address }, ...(token.fresh ? { headers: { "set-cookie": token.header } } : {}) })) return undefined;
         world.leave(address, token.value);
         return new Response("upgrade failed", { status: 400 });
       }
@@ -313,7 +333,7 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
         return Response.json({ ok: outcome.ok, failure: outcome.failure, reject: outcome.reject });
       }
       if (url.pathname === "/account" && req.method === "GET") {
-        const token = cookieToken(req);
+        const token = cookieToken(req, secureOf(req));
         const headers: Record<string, string> = { "content-type": "text/html", "cache-control": "no-store" };
         if (token.fresh) headers["set-cookie"] = token.header;
         return new Response(accountPage(), { headers });
@@ -321,7 +341,7 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
       if (url.pathname.startsWith("/account/") && req.method === "POST") {
         const host = req.headers.get("host");
         if (!sameOrigin(req.headers.get("origin"), host)) return new Response("origin", { status: 403 });
-        const token = cookieToken(req);
+        const token = cookieToken(req, secureOf(req));
         const address = addressOf(req, srv.requestIP(req)?.address ?? null, trustProxy);
         if (url.pathname === "/account/link") {
           const code = world.linkCode(token.value);
@@ -332,7 +352,7 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
           const joined = world.join(typeof body.code === "string" ? body.code : "", address);
           if (joined === "busy") return new Response("wait", { status: 429 });
           if (!joined) return new Response("no such code", { status: 404 });
-          return new Response("joined", { headers: { "set-cookie": sessionCookie(joined.token, !loopback(host)), "cache-control": "no-store" } });
+          return new Response("joined", { headers: { "set-cookie": sessionCookie(joined.token, secureOf(req)), "cache-control": "no-store" } });
         }
         if (url.pathname === "/account/others") {
           const gone = world.signOutOthers(token.value);
@@ -359,7 +379,7 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
         if (!world.prog.screens.has(name)) return new Response("no such screen", { status: 404 });
         return new Response(encode(world.screenPayload(name)), { headers: { "content-type": "application/octet-stream" } });
       }
-      const token = cookieToken(req);
+      const token = cookieToken(req, secureOf(req));
       const headers: Record<string, string> = { "content-type": "text/html", "cache-control": "no-store" };
       if (token.fresh) headers["set-cookie"] = token.header;
       return new Response(pageHtml(sheets()), { headers });
@@ -629,13 +649,13 @@ export function thin(world: World, value: Value): Value {
   };
 }
 
-function cookieToken(req: Request): { value: string; fresh: boolean; header: string } {
+function cookieToken(req: Request, secure: boolean): { value: string; fresh: boolean; header: string } {
   const jar = req.headers.get("cookie") ?? "";
   const found = jar.split(";").map((part) => part.trim()).find((part) => part.startsWith("skelpy="));
   const value0 = found ? decoded(found.slice("skelpy=".length)) : null;
   if (found && value0) return { value: value0, fresh: false, header: "" };
   const value = newToken();
-  return { value, fresh: true, header: sessionCookie(value, !loopback(req.headers.get("host"))) };
+  return { value, fresh: true, header: sessionCookie(value, secure) };
 }
 
 
