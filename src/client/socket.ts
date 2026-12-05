@@ -6,7 +6,8 @@ import { valueToExpr } from "../wire/wire.ts";
 import { textField } from "./fields.ts";
 import { reconnectDelay, socketUrl } from "./net.ts";
 
-export type Pending = { id: string; name: string; args: Value; field: string; gen: bigint };
+// `onOk` runs when the call commits: an input that sent it on Enter is cleared then.
+export type Pending = { id: string; name: string; args: Value; field: string; gen: bigint; onOk?: () => void };
 
 export type Page = {
   seq: bigint;
@@ -133,7 +134,10 @@ function onMessage(host: LiveHost, msg: Value) {
   if (kind === "ok" || kind === "fail") {
     const id = textField(msg, "id");
     const index = page.pending.findIndex((item) => item.id === id);
-    if (index >= 0) page.pending.splice(index, 1);
+    if (index >= 0) {
+      const [done] = page.pending.splice(index, 1);
+      if (kind === "ok") done?.onOk?.();
+    }
     else if (!id) page.pending.splice(0);
     host.set({ status: kind === "fail" ? textField(msg, "failure") : "" });
     for (const name of page.inflight) page.dirty.add(`pending:${name}`);

@@ -12,10 +12,6 @@ The order is by what a wrong result costs. Inside a level, the entries that othe
 
 ## High
 
-**I-45. An `input` with an effect commits on every keystroke.**
-`bindInput` sends the call on every `input` event and `live` only debounces it (`main.ts`). `examples/signup.sky` joined five times for `ann@x.it`, and a room made from `input title -> open_room(title)` made `x`, `xy`, and `xyz`. The input keeps its text after the commit. The guide says an input that is refused sends nothing, which suggests that one that is accepted sends once.
-Fix: a binding and a submission are two things. `input name` binds a `local`. A form submits on Enter or on a button inside it, once per gesture with one call id, and clears the local when the effect commits and keeps it when the effect refuses. The per-keystroke call stays only as an explicit `live 300.ms`, and the compiler requires that its effect writes the caller's own row or a presence. See "Forms" in the roadmap.
-
 **I-46. A window is left on the old screen after the server restarts.**
 After a restart the server has no session and a returning cookie gets the home screen. `reconnectView` answers a patch that names that screen and carries no `ui` (`surface.ts:90`), and the client's patch branch never reads `screen` or refreshes `ui` (`socket.ts:72`). A window that had gone to `Detail` stays on `Detail`, fed the values of the home screen. In Chromium: `SCREEN=detail` before and after the restart.
 Fix: the server owns the current screen. The client sends the screen it shows in `hello`, and the server answers a snapshot when it is not the session's. A patch always carries `screen`, and the client asks for a snapshot when it differs from the one its `ui` was built for.
