@@ -23,11 +23,13 @@ screen Page sees Register {
 }
 
 screen Detail sees Register {
+  local search = ""
   text "detail"
+  input search label "Search"
 }
 
 effect place() {
   allow anyone
-  tell focus "search"
   tell go Detail
+  tell focus "search"
 }
