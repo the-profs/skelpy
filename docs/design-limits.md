@@ -1,0 +1,98 @@
+# Design limits
+
+**What this file is.** The rules Skelpy keeps on purpose. Each one forbids something that would be easy to allow, and each one is a reason the language is worth using. Together they are the contract of the language: a program can rely on them, and a change to Skelpy is checked against them.
+
+**What it is not.** These are not bugs and they are not things waiting for time. They are never "resolved". A rule here is lifted only by deciding that Skelpy is a different language, and that decision is written in this file, with the reason, in the same commit.
+
+| File | What it holds | Is it ever lifted? |
+| --- | --- | --- |
+| `design-limits.md` (this file) | Rules that make Skelpy what it is | No. A change needs a change to the language, and a reason written here |
+| [`limits.md`](limits.md) | What is not built yet or not fast enough yet | Yes, and the line is deleted |
+| [`issues.md`](issues.md) | Known mistakes | Yes, and the entry is deleted |
+
+Each rule says what it forbids, why, and what would break if it were lifted. If you are about to "fix" something that looks like a limit, find it here first.
+
+## Transactions
+
+**1. One effect, one row, one transaction.**
+*Forbids:* an effect that reads or writes two rows (two identities) does not compile. A transfer from one row to another, or a call to an effect that touches a second row, is a crossing and is written as one.
+*Why:* a row is the unit that has one log and one commit. The guarantee "one event, or nothing" is simple enough to state, test, and keep.
+*If lifted:* a transaction would span rows, so rows could not be moved to separate machines, and the guarantee would need locks or two-phase commit.
+
+**2. A crossing is a later effect, and delivery is at least once.**
+*Forbids:* pretending that two rows commit together. The first effect commits its own writes and the message. A later effect applies the result. The key and a hash of the arguments make it run once. The same key with other arguments fails and runs `else`.
+*Why:* between rows the outcome is eventual, and the language says so instead of hiding it.
+*If lifted:* a program would read a state that never existed on any one row.
+
+**3. An effect appends one event, or nothing.**
+*Forbids:* a partial effect. A `reject`, a failure, or a crash leaves no trace in the state.
+*Why:* the log is the truth, and a reader of the log can replay it.
+
+**4. The log is append-only, and only `forget` removes anything from it.**
+*Forbids:* editing, reordering, or deleting history for any other reason.
+*Why:* a state can be rebuilt at any instant, and a copy can be checked against the log.
+
+## What crosses to a screen
+
+**5. A screen reads only what a `view` lists.**
+*Forbids:* a screen, a flow, or a `message` carrying a field that its view does not name. This is checked by the compiler, not by a filter that someone must remember.
+*Why:* a hidden field cannot reach a window by a mistake in the program.
+*If lifted:* every program would need to filter its own output, and one forgotten line would leak.
+
+**6. A `secret` is never stored, shown, or sent.**
+*Forbids:* writing a secret parameter, or anything made from it, into the state or the log.
+
+**7. A `personal` value always belongs to someone, and it is fenced.**
+*Forbids:* a `personal` value without a subject, one that carries another person's subject, or one that leaves through a view that does not list it. A sealed value in a window is the window's own.
+*Why:* `forget` needs to know whose each value is.
+
+**8. `declassify` needs a fold over at least five rows.**
+*Forbids:* a "total" that is really one person's value.
+*Why:* an aggregate of fewer than five people can be read back to one of them.
+
+## Who is who
+
+**9. The server is the truth. A screen only previews.**
+*Forbids:* a window that decides. A `pure` may run in the window as a preview, and it never commits. Only an `effect`, on the server, writes.
+*Why:* a window can be altered by the person who holds it.
+
+**10. `allow` comes first, and nothing is allowed by default.**
+*Forbids:* an effect that does not begin with `allow`. A call that fails `allow` changes nothing.
+
+**11. `caller` and `operator` cannot be made by the program.**
+*Forbids:* a parameter, a `let`, or a `local` that takes either name, and an identity built from client input.
+*Why:* `allow caller == operator` is only a guard if `caller` is what the server knows.
+
+## Forgetting
+
+**12. `forget` is a promise about every copy.**
+*Forbids:* a design in which a person is forgotten on the log and kept somewhere else the program put them. A copy on another log is deleted when that log confirms, and `forgotten` stays false until it has.
+*Why:* a right to be forgotten that stops at one file is not one.
+*Note:* today `skelpy copy` makes files that `forget` does not rewrite. That gap is a temporary limit in [limits.md](limits.md), and it is to be closed, not kept.
+
+## Values
+
+**13. Money is an integer in minor units with its currency, and never a float.**
+*Forbids:* adding, comparing, or assigning `Money[eur]` and `Money[usd]`, or a `Money` and an `Int`. `<` and `>` order two `Money` of one currency.
+
+**14. A row that may be missing is an Option.**
+*Forbids:* `orders[id].total + 1` and `allow orders[id].owner == caller`. A program says `is some(held)` first. In an `expect`, a missing row fails the line.
+*Why:* a missing row is a case, not an error that appears later.
+
+**15. A name whose kind a program does not fix is open, never wrong.**
+*Forbids:* refusing a program for what it did not say. The checker is gradual: it refuses what it can show is wrong and does not guess the rest.
+
+## Bounded work
+
+**16. Every commit, window, and wait has a bound.**
+*Forbids:* an unbounded one. A commit that writes more than 64 KiB is refused with `unavailable`. A `flow` shows at most 100 rows and `limit 101` does not compile. An effect that waits more than one second for what it needs fails with `busy`. A caller over its limit gets `quota`.
+*Why:* one caller cannot take the machine from the others, and a window cannot be made to hold a whole table.
+*Note:* the numbers may be tuned. The fact that each is bounded may not.
+
+**17. An effect that `locks` a collection holds it alone while it runs.**
+*Why:* that is what lets a fold read every row. It is for a total or a `declassify`, not for a write to one row.
+
+## One program
+
+**18. The screen and the server are one program.**
+*Forbids:* a second language, a second schema, or a hand-written API between the window and the server. A name has one meaning on both sides.

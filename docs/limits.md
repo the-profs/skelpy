@@ -1,6 +1,14 @@
 # Known limits
 
-What Skelpy does not do yet, as of `main`. Each line was checked against the code or measured. The [roadmap](roadmap.md) says what is planned. The [changelog](../CHANGELOG.md) says what changed. [Open problems](issues.md) lists the mistakes that are known and not fixed.
+**What this file is.** The limits of Skelpy as it is today, each one checked against the code or measured. They are temporary: each is a thing the project would like to do and does not yet. When one is lifted, its line is deleted here and the [changelog](../CHANGELOG.md) says so.
+
+**What it is not.** It is not the list of rules the language keeps on purpose. Those are in [design limits](design-limits.md), and they are not lifted. It is not the list of mistakes either: a bug, a hole, or a doc that disagrees with the code is in [open problems](issues.md).
+
+| File | What it holds | Is it ever lifted? |
+| --- | --- | --- |
+| [`design-limits.md`](design-limits.md) | Rules that make Skelpy what it is | No. A change needs a change to the language, and a reason written there |
+| `limits.md` (this file) | What is not built yet or not fast enough yet | Yes, and the line is deleted |
+| [`issues.md`](issues.md) | Known mistakes | Yes, and the entry is deleted |
 
 ## One machine, one log
 
@@ -24,27 +32,15 @@ Measured by `bench/commit.ts`, `bench/personal.ts`, `bench/fanout.ts`, and `benc
 
 - A log is read in one pass, with each collection followed by id. 8000 events load in about 0.15 s, and 32000 in about 0.6 s. A row patch was applied to a copy of the whole collection before, and 8000 events took 6.9 s. `skelpy dev --at` reads the state at an instant the same way: 20 ms for 8000 events, where it took 4.9 s.
 
-## Sizes
-
-- A commit that writes more than 64 KiB is refused with `unavailable`. For a collection the count is the changed rows, not the collection.
-- A `flow` shows at most 100 rows. `limit 101` does not compile.
-- An effect that waits more than one second for the values it needs fails with `busy`. A caller that goes over its limit gets `quota`.
-
 ## Personal data
 
-- `forget` clears this log. A copy made by `skelpy copy` is not rewritten.
+- `forget` clears this log. A copy made by `skelpy copy` is not rewritten. [Design limits](design-limits.md) says `forget` is meant to reach every copy, so this one is to be lifted.
 - A copy on another log is deleted only after that log confirms. A node that never answers leaves `forgotten` false.
-- `declassify` needs a fold over at least 5 rows.
-
-## Crossings
-
-- Delivery is at least once. The key and a hash of the arguments make the later effect run once. The same key with other arguments fails and runs `else`.
-- An effect that reads or writes two rows does not compile. That is a rule of the language: one row is one transaction.
 
 ## The language
 
 - The kinds of a program are checked when it loads, as far as the program fixes them. What it does not fix stays open: a collection that does not say its rows with `shared items: List[Item]` and that nothing writes a record into or shows, a `query` result, the first step of a `migrate`, which reads fields the program no longer says. The reference lists them.
-- A row that may be missing is an Option, and so is its field. `orders[id].total + 1` and `allow orders[id].owner == caller` do not compile, and `if orders[id] is some(held) { ... held.total ... }` and `allow orders[id] is some(held) and held.owner == caller` do. In an `expect` the field is read as there, since a missing row fails the line.
+
 
 ## People
 
