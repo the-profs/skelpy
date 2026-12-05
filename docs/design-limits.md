@@ -62,6 +62,7 @@ Each rule says what it forbids, why, and what would break if it were lifted. If 
 **11. `caller` and `operator` cannot be made by the program.**
 *Forbids:* a parameter, a `let`, or a `local` that takes either name, and an identity built from client input.
 *Why:* `allow caller == operator` is only a guard if `caller` is what the server knows.
+*Note:* the compiler does not yet enforce this, and it is tracked as an open problem in [issues.md](issues.md) (I-01 to I-03 hold the rest of what keeps rules 1 and 11 from being true in every case).
 
 ## Forgetting
 

@@ -1,6 +1,6 @@
 # Open problems
 
-Bugs, holes, and gaps that are known and not fixed. This is not [known limits](limits.md), which are choices the language makes today. Everything here is a mistake, or a thing that is said and not true.
+Bugs, holes, and gaps that are known and not fixed. This is not [known limits](limits.md), which are things not built yet, and it is not [design limits](design-limits.md), which are rules kept on purpose. Everything here is a mistake, or a thing that is said and not true.
 
 When a problem is fixed, its entry is deleted in the same commit as the fix, and the [changelog](../CHANGELOG.md) says what changed. When a new one is found, it is added with a way to see it. Nothing stays here as history.
 
