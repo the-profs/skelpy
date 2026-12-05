@@ -56,7 +56,9 @@ A log has one writer, which holds `<file.sky>.log.lock`. While `dev` or a built 
 
 ## Keywords
 
-`shared` `local` `presence` `secret` `pure` `effect` `view` `message` `screen` `sees` `flow` `limit` `key` `if` `else` `for` `in` `preview` `tell` `live` `test` `expect` `history` `session` `close` `as` `not` `and` `or` `true` `false` `allow` `anyone` `reject` `record` `let` `drop` `export` `use` `component` `pending` `forgotten` `failure` `enum` `migrate` `personal` `none` `some` `is` `where` `sort` `after` `stop` `every` `gate` `locks` `at` `queue` `forget` `declassify` `replica` `placeholder`
+`shared` `local` `presence` `secret` `pure` `effect` `view` `message` `screen` `sees` `flow` `if` `else` `for` `in` `preview` `tell` `live` `test` `expect` `history` `session` `close` `as` `not` `and` `or` `true` `false` `allow` `anyone` `reject` `record` `let` `drop` `export` `use` `component` `forgotten` `failure` `enum` `migrate` `personal` `none` `some` `is` `after` `stop` `every` `gate` `forget` `declassify` `replica` `go` `back`
+
+These are the only words a program cannot use as a name. Other words are words only where a form puts them, and names everywhere else: the nodes of a screen (`column`, `row`, `text`, `button`, `input`, `scroll`, `table`, `cell`, `layer`) where a node starts, the options of an input (`label`, `check`, `hint`, `placeholder`), `key`, `limit`, `where`, `sort`, and `locks` in their forms, `at` before a duration, `queue` before `name full`, and `pending` before the name of an effect. So `record Line { text: Text, key: Text, limit: Int }` compiles. A name that something is bound to, as in `is some(found)`, is not a keyword.
 
 After `tell`, the gestures are `focus`, `scroll`, `go`, `back`, and `download`, and no others. `go` takes a screen: `tell go Detail(id)`. `scroll` takes `"top"` or `"bottom"`, `focus` the name of an input, `back` nothing, and `download` the name of the file and the text that it holds: `tell download "report.csv"(text)`.
 

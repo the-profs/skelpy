@@ -15,16 +15,20 @@ export type StrPart = { k: "lit"; s: string } | { k: "hole"; src: string; span: 
 // What a backslash may stand for in a text. Anything else after it is a mistake, not a letter dropped.
 const ESCAPES: Record<string, string> = { n: "\n", t: "\t", "\\": "\\", '"': '"', "{": "{", "}": "}" };
 
-const KEYWORDS = new Set([
-  "shared", "local", "presence", "secret", "pure", "effect", "view", "message", "screen", "sees",
-  "flow", "limit", "key", "if", "else", "for", "in", "preview", "tell", "live", "test",
-  "expect", "history", "session", "close", "as", "not", "and", "or", "true", "false",
-  "allow", "anyone", "reject", "record", "let", "drop", "export", "use", "component",
-  "pending", "forgotten", "failure", "enum", "migrate", "personal", "none", "some", "is", "where", "sort",
-  "after", "stop", "every", "gate", "locks", "at", "queue", "forget", "declassify", "replica",
-  "column", "row", "text", "button", "input", "scroll", "table", "cell", "go", "layer",
-  "check", "hint", "placeholder", "back",
+export const KEYWORDS: ReadonlySet<string> = new Set([
+  "shared", "local", "presence", "secret", "pure", "effect", "view", "message", "screen", "sees", "flow",
+  "if", "else", "for", "in", "preview", "tell", "live", "test", "expect", "history", "session", "close",
+  "as", "not", "and", "or", "true", "false", "allow", "anyone", "reject", "record", "let", "drop", "export",
+  "use", "component", "forgotten", "failure", "enum", "migrate", "personal", "none", "some", "is", "after",
+  "stop", "every", "gate", "forget", "declassify", "replica", "go", "back",
 ]);
+
+// `key`, `limit`, `sort`, `where`, `locks`, `at`, `queue`, and `pending` are words only where they stand in a
+// form, and names everywhere else, so a record may have a field `key` or `limit`.
+// The words of a screen are names everywhere else: `text`, `row`, and `check` are fields and parameters as often
+// as they are nodes, so they are read as words only where a node of a screen, or an option of an input, starts.
+export const UI_WORDS: ReadonlySet<string> = new Set(["column", "row", "text", "button", "input", "scroll", "table", "cell", "layer"]);
+
 
 // `file` is the file the text is from when it is not the program's own, so an error in a package names it. `at` is
 // where the text starts in that file, for a hole of a string, which is lexed at its own place.

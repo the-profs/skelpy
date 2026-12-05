@@ -158,3 +158,55 @@ describe("what was missing to write a comparison", () => {
     expect(failure(`shared m = 1 eur\npure f() -> Money[eur] { m % 2 }\nscreen Page { text "x" }`).reason).toContain("money cannot be divided");
   });
 });
+
+describe("the common words are names", () => {
+  test("a field, a parameter, and a binding may be called as a screen's node or a form's word", () => {
+    const world = new World(load(`
+      record Line {
+        id: Id
+        text: Text
+        key: Text
+        limit: Int
+        row: Int
+      }
+      shared lines: List[Line] = []
+      pure check(text: Text) -> Bool { text != "" }
+      effect add(text: Text, limit: Int, at: Int) {
+        allow anyone
+        if check(text) and limit >= at {
+          lines[caller] <- Line { id: caller, text: text, key: "k", limit: limit, row: at }
+        }
+      }
+      effect show_row(pending: Int) {
+        allow anyone
+        if lines[caller] is some(row) {
+          lines[caller].row <- row.row + pending
+        }
+      }
+      screen Page {
+        local text = ""
+        column {
+          input text check check placeholder "say something"
+          text "{text}"
+        }
+      }
+    `));
+    world.call("add", "anna", [vtext("hi"), vint(5), vint(3)]);
+    world.call("show_row", "anna", [vint(1)]);
+    expect(JSON.stringify(world.read("lines"), (_, v) => (typeof v === "bigint" ? Number(v) : v))).toContain('"n":4');
+  });
+
+  test("a keyword cannot be bound, and says so", () => {
+    expect(failure(`shared rs = []\neffect e(id: Id) {\n  allow anyone\n  if rs[id] is some(record) { reject "x" }\n}\nscreen Page { text "x" }`).reason).toContain("record is a word of the language");
+  });
+});
+
+describe("the reference says the words of the language", () => {
+  test("its keyword list is the lexer's", async () => {
+    const { KEYWORDS } = await import("../src/syntax/lexer.ts");
+    const reference = await Bun.file(new URL("../docs/reference.md", import.meta.url)).text();
+    const section = reference.slice(reference.indexOf("## Keywords"), reference.indexOf("\n\n", reference.indexOf("## Keywords") + 13));
+    const listed = [...section.matchAll(/`([a-z_]+)`/g)].map((m) => m[1]);
+    expect(listed).toEqual([...KEYWORDS]);
+  });
+});
