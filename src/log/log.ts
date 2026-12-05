@@ -258,7 +258,15 @@ export function eventFrom(value: Value): Event {
 export function readHeader(root: Value): SchemaHeader {
   const list = field(root, "header");
   const records = list?.t === "list"
-    ? list.xs.map((item) => ({ name: textOf(item, "name"), version: Number(intOf(item, "version")), hash: textOf(item, "hash") }))
+    ? list.xs.map((item) => {
+      const fields = field(item, "fields");
+      return {
+        name: textOf(item, "name"),
+        version: Number(intOf(item, "version")),
+        hash: textOf(item, "hash"),
+        ...(fields?.t === "list" ? { fields: fields.xs.flatMap((f) => (f.t === "text" ? [f.s] : [])) } : {}),
+      };
+    })
     : [];
   return { records };
 }

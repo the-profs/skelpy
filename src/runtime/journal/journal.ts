@@ -325,7 +325,8 @@ export function foldShared(state: Journal, until: bigint | null): Map<string, Va
   const shared = new Map<string, Value>();
   const folds = new Map<string, RowFold>();
   const fromSnapshot = state.compacted && (until === null || until >= state.compacted.time);
-  if (fromSnapshot && state.compacted) for (const [name, value] of state.compacted.state) shared.set(name, value);
+  // A snapshot holds rows as they were when it was made, each with its version, so it is migrated as the log is.
+  if (fromSnapshot && state.compacted) for (const [name, value] of state.compacted.state) shared.set(name, migrateValue(state.prog, value, undefined));
   else for (const item of state.prog.shared.values()) shared.set(item.name, evalExpr(item.init, new Map()));
   for (const event of state.log) {
     if (until !== null && event.time > until) break;
@@ -468,7 +469,12 @@ function logRoot(state: Journal, events: Value[]): Value {
     format: vint(LOG_FORMAT),
     header: {
       t: "list",
-      xs: state.header.records.map((record) => rec({ name: vtext(record.name), version: vint(record.version), hash: vtext(record.hash) })),
+      xs: state.header.records.map((record) => rec({
+        name: vtext(record.name),
+        version: vint(record.version),
+        hash: vtext(record.hash),
+        fields: { t: "list", xs: (record.fields ?? []).map((item) => vtext(item)) },
+      })),
     },
     next: vint(state.nextId),
     seq: vint(state.seq),
