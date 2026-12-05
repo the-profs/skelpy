@@ -249,7 +249,7 @@ class Checker {
       if (want.k === "list" && want.of.k !== "any") learn(shared.name, want.of, shared.span);
     }
     for (const flow of this.prog.flows.values()) {
-      const view = flow.view ? this.prog.views.get(flow.view) : undefined;
+      const view = this.prog.views.get(flow.view);
       if (view && this.prog.records.has(view.of)) learn(flow.collection, { k: "rec", name: view.of }, flow.span);
     }
     const walk = (stmts: Stmt[]) => {
@@ -317,7 +317,7 @@ class Checker {
   // ---- the items
 
   private flow(flow: Item & { k: "flow" }) {
-    const view = flow.view ? this.prog.views.get(flow.view) : undefined;
+    const view = this.prog.views.get(flow.view);
     const record = view?.of ?? "";
     const rec = this.prog.records.get(record);
     if (!flow.where) return;
@@ -907,7 +907,7 @@ class Checker {
   private screen(screen: Item & { k: "screen" }) {
     const scope = this.paramScope(screen.params, this.globals());
     for (const flow of this.prog.flows.values()) {
-      const view = flow.view ? this.prog.views.get(flow.view) : undefined;
+      const view = this.prog.views.get(flow.view);
       scope.set(flow.name, { k: "list", of: view && this.prog.records.has(view.of) ? { k: "rec", name: view.of } : ANY });
     }
     for (const local of [...screen.locals, ...screen.presence]) this.stmt(local, scope, { effect: null, result: null, out: { result: null } });

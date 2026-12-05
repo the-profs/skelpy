@@ -7,7 +7,7 @@ import { load, World } from "../src/runtime/world.ts";
 import { addressOf, sameOrigin, serveProgram } from "../src/serve/http.ts";
 import { encode } from "../src/value/codec.ts";
 import { kindError } from "../src/value/kind.ts";
-import { rec, vid, vint, vtext, type Value } from "../src/value/value.ts";
+import { field, rec, vid, vint, vtext, type Value } from "../src/value/value.ts";
 
 const source = `
   enum Mood { Happy Sad }
@@ -328,5 +328,76 @@ describe("a window sets only what its screen keeps", () => {
     expect(wrong(`shared n = 0\nscreen Page {\n presence n = 0\n text "x"\n}`)).toContain("already a shared");
     expect(wrong(`screen Page {\n local x = 0\n presence x = 0\n text "x"\n}`)).toContain("already made here");
     expect(wrong(`effect e() {\n allow anyone\n x = 5\n}\nscreen Page {\n local x = "a"\n text "{x}"\n}`)).toContain("x is Text on screen Page, found Int");
+  });
+});
+
+describe("a row reaches a window only through a view that allows it", () => {
+  const program = `
+    record Guest {
+      id: Id
+      name: Text
+      salary: Int
+    }
+    view Pub(Guest) {
+      allow anyone
+      id
+      name
+    }
+    view Own(Guest) {
+      allow id == caller
+      id
+      salary
+    }
+    view Admin(Guest) {
+      allow caller == operator
+      id
+      salary
+    }
+    shared guests: List[Guest] = []
+    flow everyone(guests) as Pub limit 10
+    flow mine(guests) as Own limit 10
+    flow all(guests) as Admin limit 10
+    effect join(name: Text, salary: Int) {
+      allow anyone
+      guests[caller] <- Guest { id: caller, name: name, salary: salary }
+    }
+    screen Page sees Pub, Own, Admin {
+      for g in everyone key g.id { text "{g.name}" }
+      for g in mine key g.id { text "{g.salary}" }
+      for g in all key g.id { text "{g.salary}" }
+    }
+  `;
+  const bytes = (w: World, who: string) => new TextDecoder().decode(encode(w.snapshot(who, true)));
+
+  test("a field the view does not list is not on the wire, and a row the view does not allow is not sent", () => {
+    const w = new World(load(program));
+    w.session("anna");
+    w.session("bob");
+    w.call("join", "anna", [vtext("anna"), vint(250001)]);
+    w.call("join", "bob", [vtext("bob"), vint(30001)]);
+    const env = field(w.snapshot("bob", true), "env")!;
+    const rows = (name: string) => (field(env, name) as { xs: Value[] }).xs;
+    expect(rows("everyone").map((row) => (row as { f: [string, Value][] }).f.map(([key]) => key))).toEqual([["id", "name"], ["id", "name"]]);
+    expect(rows("mine").length).toBe(1);
+    expect(field(rows("mine")[0]!, "salary")).toEqual(vint(30001));
+    expect(rows("all").length).toBe(0);
+    expect(bytes(w, "bob")).toContain("anna");
+  });
+
+  test("a flow names its view, a view says who may see it, and a screen sees what it names", () => {
+    const wrong = (src: string) => {
+      try {
+        load(src);
+        return "";
+      } catch (err) {
+        return String(err);
+      }
+    };
+    const base = `record G {\n id: Id\n n: Int\n}\nshared gs: List[G] = []\n`;
+    expect(wrong(`${base}flow raw(gs) limit 10\nscreen Page { text "x" }`)).toContain("names the view it sends");
+    expect(wrong(`${base}view V(G) {\n id\n}\nflow f(gs) as V limit 10\nscreen Page sees V { text "x" }`)).toContain("view V must allow");
+    expect(wrong(`${base}view V(H) {\n allow anyone\n id\n}\nscreen Page { text "x" }`)).toContain("unknown record H");
+    expect(wrong(`${base}view V(G) {\n allow anyone\n nope\n}\nscreen Page { text "x" }`)).toContain("nope is not a field of G");
+    expect(wrong(`${base}view V(G) {\n allow anyone\n id\n}\nflow f(gs) as V limit 10\nscreen Page {\n for g in f key g.id { text "{g.id}" }\n}`)).toContain("does not see");
   });
 });

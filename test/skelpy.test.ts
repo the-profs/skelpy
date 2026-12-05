@@ -1537,9 +1537,16 @@ describe("the rest of v1", () => {
 
   test("layer closes before the screen, and scroll keeps only the window", () => {
     const source = `
-      shared orders = []
-      flow rows(orders) limit 1
-      screen Page {
+      record Order {
+        id: Id
+      }
+      view Line(Order) {
+        allow anyone
+        id
+      }
+      shared orders: List[Order] = []
+      flow rows(orders) as Line limit 1
+      screen Page sees Line {
         local open = true
         if open {
           layer { text "box" }
