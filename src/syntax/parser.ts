@@ -1064,6 +1064,11 @@ class Parser {
     this.eatSym("(");
     const env = this.eatStr();
     this.eatSym(")");
+    // The one connection there is keeps its rows in memory, as a stand-in for tests. A database that the address
+    // seems to name would not be reached, and its rows would be gone at the next start, so no other is taken.
+    if (source === "connect" && !env.startsWith("memory://")) {
+      fail(span, `${env} is not reached: the only connection is memory://, which keeps its rows in memory until the server stops`, `secret ${name} = connect("memory://${name}")`);
+    }
     return { k: "secret", name, env, source, span };
   }
 

@@ -18,10 +18,6 @@ The order is by what a wrong result costs. Inside a level, the entries that othe
 The checker finds a personal value by the name of a field (`personalField` is true for a name that any record declares personal), so a field of the same name in another record is treated as personal, and a value of a record type that holds a personal field is not treated as one when it is not read by its field. A window no longer receives such a value (I-28 seals it on the way out), so what is left is precision: programs refused for nothing, and a rule that rests on names.
 Fix: `personal` is carried by the types. The checker records the record of each field access, a field access is personal when the field of that record is, and a record type that holds a personal field carries it; `personalField` and the name matching go.
 
-**I-55. A secret `connect` is a map in memory.**
-`secret db = connect("postgres://...")` connects nowhere (`world.ts:1003`, `query.ts`). Rows are not in the log, are lost at restart, and an `insert` stays when the effect fails after it. Nothing says so.
-Fix: refuse every scheme but `memory://` and call it a test double, until a real driver exists. A query that writes is a step of the effect that commits with it, as an outbox delivered once the event is durable, as crossings are.
-
 **I-56. Growth that a window can drive.**
 `serverLog` pushes into `world.logs` for ever, and a wrong argument reaches it before `charge()`, so it is free (200,000 lines kept). `close()` only sets a mode, so each socket's session, `flow.seen`, and `liveGen` stay (5,001 sessions after 5,000 windows closed). `nonces`, `joinFailures`, `usage`, and `addresses` are never pruned. A refused call at commit time with `quota` does not undo `tells` and the charge, and a refused call can still send `tell go` or `download`.
 Fix: charge before checking arguments, or close the socket on a bad argument. `logs` is a ring. The state of a session goes when its socket closes (a reconnect uses the cursor). Every record that has a window is dropped when the window ends. Every non-commit exit of `commit()` goes through one rollback.
