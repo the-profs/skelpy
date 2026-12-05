@@ -50,5 +50,5 @@ Measured by `bench/commit.ts`, `bench/personal.ts`, `bench/fanout.ts`, and `benc
 ## Where it runs
 
 - Bun 1.4.5 or later. CI pins 1.4.5 on Linux, Windows, and macOS.
-- A person's account that survives a new device is not part of a release.
+- A person who loses every device they were signed in on is a new person: there is no email or password, and no way back in. A program that needs that builds it with a `secret` and an effect.
 - The browser client is checked on Chromium, Firefox, and WebKit, on Linux, by `scripts/browser.ts` on the stock example, `scripts/field.ts` on `examples/signup.sky`, and `projects/booking/browser.ts`, which does two guests, a booking, a refusal, a cancellation, and a `forget`. A phone or a tablet is not checked.

@@ -16,7 +16,7 @@ These come before any second machine. They are what the first people who run a p
 
 **The first measurement.** At 300 sessions the commit of a scalar such as `stock` is about 0.3 ms. That figure is not a collection. A row write records that row, not the rest of the collection: one row update encodes to 473 bytes without `fsync`, in a collection of one row or of 160. When the patch does not depend on who is looking, it is built once: about 0.8 ms for 500 rows, where it used to be about 23 ms. Sessions that share the screen, the mode, and the scroll share one encoding of that patch. A `where` that reads `caller` or a local still runs per session. The account token stays in the cookie. It is not written into the patch.
 
-**What a first user needs.** `skelpy copy` writes the log to another file. `forget` does not rewrite that copy. Release 0.2.0 runs a program without cloning this repository. An account that survives a new device stays outside these releases.
+**What a first user needs.** `skelpy copy` writes the log to another file. `forget` does not rewrite that copy. Release 0.2.0 runs a program without cloning this repository. A person on a second device is linked at `/account` with a code.
 
 ## Milestone: many domains
 
