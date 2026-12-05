@@ -777,3 +777,22 @@ describe("declassify publishes what many people made, and not one of them", () =
     expect(w.call("one", "operator", [anna], w.operatorId).failure).toBe("too_few");
   });
 });
+
+describe("a window is told only what a committed effect said, and is forgotten when it closes", () => {
+  test("a refused effect moves no window, and a closed window leaves nothing behind", () => {
+    const w = new World(load(`shared n = 0\neffect e() {\n allow anyone\n tell go Other\n n <- n + 1\n reject "no"\n}\neffect ok() {\n allow anyone\n tell go Other\n n <- n + 1\n}\nscreen Page { text "x" }\nscreen Other { text "y" }`));
+    w.session("a");
+    expect(w.call("e", "a", []).reject).toBe("no");
+    expect(w.tells).toHaveLength(0);
+    expect(w.sessions.get("a")?.screen).toBe("Page");
+    expect(w.call("ok", "a", []).ok).toBe(true);
+    expect(w.sessions.get("a")?.screen).toBe("Other");
+    for (let i = 0; i < 50; i++) {
+      w.session(`window-${i}`);
+      w.close(`window-${i}`);
+    }
+    expect([...w.sessions.keys()].filter((name) => name.startsWith("window-"))).toHaveLength(0);
+    for (let i = 0; i < 1500; i++) w.serverLog(`line ${i}`);
+    expect(w.logs.length).toBeLessThanOrEqual(1000);
+  });
+});

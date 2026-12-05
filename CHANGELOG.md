@@ -41,6 +41,7 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 
 ### Fixed
 
+- A window could make the server grow: every closed window left its session, its live calls, and its flow windows behind, and every line of the server log was kept in memory. A closed window's state goes, and the server keeps its last thousand lines. A refused effect still moved its window with `tell go` and sent its tells; a window is now told what an effect said only when it commits.
 - `secret db = connect("postgres://...")` connected nowhere and kept rows in memory without a word, lost at the next start. A connection's address is `memory://` or the program does not compile, and the known limits say there is no database driver yet.
 - A pure could call itself, bounded only in depth, so `fan(x)` that calls itself twice made two billion calls on one thread from one window's call. Recursion among pures does not compile; `fold`, `map`, `sum`, and `count` are the loops.
 - `Money` could be declared without a currency, so `total <- 5 usd` into a total in euros compiled and failed when it ran, and a window could send any currency; `Money[euro]` was accepted; and a division was refused because another record had a money field of the same name. `Money` names its currency, three letters, everywhere it is declared, and a division of money is found by its type.
