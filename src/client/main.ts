@@ -304,7 +304,8 @@ function fill(el: HTMLElement, node: Value, inTable: boolean, capture: boolean) 
     return;
   }
   if (kind === "button") {
-    el.textContent = textField(node, "label");
+    const next = field(node, "parts")?.t === "list" ? textOf(node) : textField(node, "label");
+    if (el.textContent !== next) el.textContent = next;
     if (rowBinding) captured.set(el, rowBinding);
     else captured.delete(el);
     return;

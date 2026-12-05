@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { load, World } from "../src/runtime/world.ts";
-import { vid, vint, vtext, show, type Value } from "../src/value/value.ts";
+import { field, vid, vint, vtext, show, type Value } from "../src/value/value.ts";
 
 const refused = (source: string, message: RegExp) => expect(() => load(source)).toThrow(message);
 const page = `screen Page { text "x" }`;
@@ -244,5 +244,48 @@ describe("a line carries something out", () => {
     const w = new World(load(`record A {\n id: Id\n owner: Text\n bal: Int\n}\nshared accts: List[A] = []\neffect set() {\n allow anyone\n accts[caller].bal <- 5\n}\nscreen Page { text "x" }`));
     expect(w.call("set", "anna", []).failure).toBe("unavailable");
     expect((w.read("accts") as { xs: Value[] }).xs).toHaveLength(0);
+  });
+});
+
+describe("a component is what it is given", () => {
+  test("its own loop does not take an argument's name, and it reads nothing of the screen it is not given", () => {
+    const source = `
+      record R {
+        id: Id
+        n: Int
+      }
+      view V(R) {
+        allow anyone
+        id
+        n
+      }
+      shared rs: List[R] = []
+      flow all(rs) as V limit 5
+      component Listing(title: Text) {
+        for o in all key o.id { text "{title}" }
+      }
+      screen Page sees V {
+        local o = "the title"
+        Listing(title: o)
+      }
+      effect add(n: Int) {
+        allow anyone
+        let id = Id.new()
+        rs[id] <- R { id: id, n: n }
+      }
+    `;
+    const w = new World(load(source));
+    w.session("anna");
+    w.call("add", "anna", [vint(1)]);
+    const ui = JSON.stringify(field(w.snapshot("anna", true), "ui"), (_, v) => (typeof v === "bigint" ? String(v) : v));
+    expect(ui).toContain("o'");
+    expect(() => load(`shared n = 0\ncomponent Show() {\n text "{secret_local}"\n}\nscreen Page {\n local secret_local = 1\n Show()\n}`)).toThrow(/component Show reads secret_local, which it is not given/);
+  });
+
+  test("a button says a text like any other", () => {
+    const w = new World(load(`shared total = 7\neffect pay() {\n allow anyone\n total <- 0\n}\nscreen Page {\n button "Pay {total}" -> pay()\n}`));
+    w.session("anna");
+    const ui = JSON.stringify(field(w.snapshot("anna", true), "ui"), (_, v) => (typeof v === "bigint" ? String(v) : v));
+    expect(ui).toContain('"total"');
   });
 });

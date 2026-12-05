@@ -27,7 +27,7 @@ export type Ui = {
   | { k: "column" | "row"; gap: number; children: Ui[] }
   | { k: "scroll" | "table" | "cell" | "layer"; children: Ui[] }
   | { k: "text"; parts: Array<{ k: "lit"; s: string } | { k: "expr"; e: SExpr }> }
-  | { k: "button"; label: string; action: Action }
+  | { k: "button"; label: string; parts: Array<{ k: "lit"; s: string } | { k: "expr"; e: SExpr }>; action: Action }
   | { k: "if"; cond: SExpr; then: Ui[]; else: Ui[] }
   | { k: "for"; item: string; flow: string; source: SExpr | null; args: SExpr[]; key: SExpr | null; children: Ui[] }
   | { k: "component"; name: string; args: { name: string; expr?: SExpr; action?: Action }[] }
