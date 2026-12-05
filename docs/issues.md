@@ -14,16 +14,10 @@ Many entries below share a cause. Fixing the cause may be better than fixing eac
 
 | Cause | Entries | What it points to |
 | --- | --- | --- |
-| Input from outside the repository is used as a path | I-04, I-13 | A package name and a file name are validated where they are read |
 | The deployment is assumed to be a laptop | I-15, I-21, I-22 | `wss` when the page is `https`, the cost of a commit measured with the disk, and a release that is signed and run on each platform |
-| The docs say more than the code does | I-14, I-21 | A claim in a doc names the test or the benchmark that holds it |
+| The docs say more than the code does | I-21 | A claim in a doc names the test or the benchmark that holds it |
 
 ## High
-
-**I-04. A package can write outside the program's folder.**
-`addPackageUrl` joins `manifest.name` and every name in `manifest.files` onto `packages/` without checking them, so `"files": ["../../../x.sky"]` writes beside the program, with the text the server sent. The local `addPackage` and `resolveProgram` use the same names.
-See: a server whose `sky.json` lists `../../../escaped.sky`, and `skelpy add` of it. The file appears two folders above `packages/evil`.
-Fix: a package name is `[a-z0-9_-]+`, a file name is its own `basename` and ends in `.sky` or `.css`, and the manifest is refused otherwise. Check the same names when a lock file is read.
 
 **I-15. The client always opens `ws://`.**
 `src/client/socket.ts` builds `ws://${location.host}/live`. A page served over `https` is not allowed to open it, so the window never connects. The server marks the cookie `Secure` on every host that is not a loopback name, which means a program that is not on `localhost` has to be on `https`, and there it does not work.
@@ -52,11 +46,3 @@ Fix: look the element up by comparing `dataset.name`.
 **I-22. The release is not signed, and what it builds is not all run.**
 The release job builds four platforms and runs the Linux one. The Windows and macOS binaries are published without being started. No checksums are published. `softprops/action-gh-release` is pinned by a tag, not a commit, in a job with `contents: write`. `scripts/release.sh` serves on port 4173 and fails if it is taken.
 Fix: run each binary on its own platform in the matrix, publish a `SHA256SUMS` file, pin the actions by commit, and pick a free port.
-
-**I-13. A log written by `main` is opened by 0.2.0 without a word.**
-`main` writes `account` frames and the hash of a cookie. 0.2.0 reads the file and does not cut it, and what it makes of the people in it is not checked.
-Fix: check it, and say in the changelog of the next release that a log is not taken back to an earlier one.
-
-**I-14. The roadmap says some of `main` is in 0.2.0.**
-`docs/roadmap.md` says the domain work "is in 0.2.0" and that a second device is linked at `/account`. Linking is in Unreleased.
-Fix: say what 0.2.0 has and what it does not.
