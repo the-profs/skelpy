@@ -53,7 +53,7 @@ jobs:
       - name: Build the command and the stock server for four platforms, and run the Linux ones
         run: bun scripts/release.ts ${{ startsWith(github.ref, 'refs/tags/') && format('--tag {0}', github.ref_name) || '' }}
       - name: Keep what was built
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v7
         with:
           name: release
           path: release/*
