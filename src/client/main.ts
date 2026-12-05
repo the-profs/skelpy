@@ -86,6 +86,7 @@ function schedulePaint() {
       dirty.clear();
     } else paintTouched([...dirty]);
     dirty.clear();
+    closeLayers();
     if (performance.now() - started > FRAME_MS) frameWarn = true;
     showNote();
   };
@@ -284,12 +285,13 @@ function fill(el: HTMLElement, node: Value, inTable: boolean, capture: boolean) 
     if (kind === "layer") {
       el.tabIndex = -1;
       el.setAttribute("role", "dialog");
+      el.setAttribute("aria-modal", "true");
     }
     const children = field(node, "children");
     place(el, children?.t === "list" ? children.xs : [], kind === "cell" ? false : inTable, capture);
     if (kind === "layer" && !el.dataset.focused) {
       el.dataset.focused = "1";
-      el.focus();
+      openLayer(el);
     }
     return;
   }
@@ -580,8 +582,79 @@ function bindPress(el: HTMLElement, node: Value) {
   });
 }
 
+// A layer is a dialog: what is behind it is inert, so Tab stays inside it, Escape goes back, and when it closes
+// the focus returns to what was focused when it opened. Layers open and close only by painting, so the paint that
+// removes one is the one that gives the focus back.
+const layers: { el: HTMLElement; opener: Element | null; inert: HTMLElement[] }[] = [];
+
+function openLayer(el: HTMLElement) {
+  // Taken before what is behind goes inert, which takes the focus away from it.
+  const opener = document.activeElement;
+  const inert: HTMLElement[] = [];
+  for (let node: HTMLElement | null = el; node && node !== document.body; node = node.parentElement) {
+    for (const sibling of node.parentElement?.children ?? []) {
+      if (sibling !== node && sibling instanceof HTMLElement && !sibling.inert) {
+        sibling.inert = true;
+        inert.push(sibling);
+      }
+    }
+  }
+  layers.push({ el, opener, inert });
+  el.addEventListener("keydown", (ev) => {
+    if (!(ev instanceof KeyboardEvent)) return;
+    if (ev.key === "Escape") {
+      ev.preventDefault();
+      sendRaw(rec({ k: vtext("back") }));
+      return;
+    }
+    // Tab past the last control comes back to the first, and Shift+Tab before the first goes to the last.
+    if (ev.key !== "Tab") return;
+    const controls = [...el.querySelectorAll<HTMLElement>("button, input, [tabindex]")].filter((item) => item.tabIndex >= 0 && !item.inert);
+    if (controls.length === 0) {
+      ev.preventDefault();
+      return;
+    }
+    const first = controls[0]!;
+    const last = controls.at(-1)!;
+    const here = document.activeElement;
+    if (ev.shiftKey && (here === first || here === el)) {
+      ev.preventDefault();
+      last.focus();
+    } else if (!ev.shiftKey && here === last) {
+      ev.preventDefault();
+      first.focus();
+    }
+  });
+  el.focus();
+}
+
+function closeLayers() {
+  while (layers.length && !layers.at(-1)!.el.isConnected) {
+    const closed = layers.pop()!;
+    for (const node of closed.inert) node.inert = false;
+    if (closed.opener instanceof HTMLElement && closed.opener.isConnected) closed.opener.focus();
+  }
+}
+
+// A windowed list moves by the wheel, by dragging, and by the keyboard, all through `moveWindow`: it is focusable,
+// and the arrows move a row, Page Up and Page Down a window, Home to the first row and End to the last.
 function bindDrag(el: HTMLElement, node: Value) {
   const flow = flowName(node);
+  if (flow) {
+    el.tabIndex = 0;
+    el.setAttribute("role", "region");
+    el.setAttribute("aria-label", `${flow}, use the arrow keys to move through the rows`);
+  }
+  el.addEventListener("keydown", (ev) => {
+    if (!flow || !(ev instanceof KeyboardEvent) || ev.target !== el) return;
+    const page = Math.max(1, el.querySelectorAll("tr, [data-key]").length - 1);
+    const at = windowSlot(flow).offset;
+    const to: Record<string, number> = { ArrowDown: at + 1, ArrowUp: at - 1, PageDown: at + page, PageUp: at - page, Home: 0, End: Number.MAX_SAFE_INTEGER };
+    if (!(ev.key in to)) return;
+    ev.preventDefault();
+    // The server keeps the window inside the rows and says where it is, so End lands on the last window.
+    moveWindow(flow, to[ev.key]!);
+  });
   let dragging = false;
   let y = 0;
   let pending = 0;
@@ -658,6 +731,7 @@ function paintNow(name?: string) {
     place(app, ui, false, true);
     structural = false;
   }
+  closeLayers();
   if (performance.now() - started > FRAME_MS) frameWarn = true;
   showNote();
 }

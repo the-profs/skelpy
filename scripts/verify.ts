@@ -43,7 +43,7 @@ try {
 }
 if (playwright) {
   step("browser");
-  for (const check of ["scripts/browser.ts", "scripts/field.ts", "scripts/tls.ts", "projects/booking/browser.ts"]) run(check);
+  for (const check of ["scripts/browser.ts", "scripts/field.ts", "scripts/tls.ts", "projects/booking/browser.ts", "scripts/keys.ts"]) run(check);
 } else {
   step("browser: skipped, Playwright is not installed (npm install --no-save playwright)");
 }
