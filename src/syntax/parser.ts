@@ -16,7 +16,8 @@ export type Stmt =
   | { k: "expectFailure"; name: string; span: Span }
   | { k: "expectReject"; text: string; span: Span }
   | { k: "local"; name: string; expr: SExpr; span: Span }
-  | { k: "presence"; name: string; expr: SExpr; span: Span }
+  // `across` shares it with the windows on the screen whatever its arguments, and not only those at the same place.
+  | { k: "presence"; name: string; expr: SExpr; span: Span; across?: boolean }
   | { k: "tell"; op: string; arg: string; args: SExpr[]; span: Span }
   | { k: "reject"; text: string; span: Span }
   | { k: "forget"; subject: SExpr; span: Span }
@@ -317,7 +318,11 @@ class Parser {
         const s = this.eatKw("presence").span;
         const n = this.eatId();
         this.eatSym("=");
-        presence.push({ k: "presence", name: n, expr: this.expr(), span: s });
+        const expr = this.expr();
+        // `across` is a word only here, after the start value of a presence.
+        const across = this.isId("across");
+        if (across) this.i++;
+        presence.push({ k: "presence", name: n, expr, span: s, ...(across ? { across: true } : {}) });
       }
     }
     let allow: SExpr | null = null;

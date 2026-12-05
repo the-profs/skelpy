@@ -55,7 +55,6 @@ export function projectSnapshot(host: SurfaceHost, session: string, full = true)
     seq: shell.seq,
     bytes: shell.bytes,
     slow: shell.slow,
-    presence: shell.presence,
     mode: vtext(state.mode),
     fields: shell.fields,
     flows: shell.flows,
@@ -191,7 +190,6 @@ function patchEnvelope(
     seq: shell.seq,
     bytes: shell.bytes,
     slow: shell.slow,
-    presence: shell.presence,
     mode: vtext(state.mode),
     fields: shell.fields,
     flows: shell.flows,
@@ -214,7 +212,6 @@ function patchShell(host: SurfaceHost) {
     host.lastEffect,
     host.slow,
     host.lastPatchBytes,
-    host.present.size,
   );
 }
 
@@ -251,7 +248,7 @@ function visibleEnv(host: SurfaceHost, session: string, screen: ScreenItem, with
       continue;
     }
     const fallback = evalExpr(p.expr, env);
-    env.set(p.name, shownPresence(host.sessions, host.present, session, screen, p.name, own, fallback, (who, item, args) => host.screenAllowed(who, item, args)));
+    env.set(p.name, shownPresence(host.sessions, host.present, session, screen, p, own, fallback, (who, item, args) => host.screenAllowed(who, item, args)));
   }
   const args = state?.args ?? host.screenArgs;
   screen.params.forEach((param, index) => {
