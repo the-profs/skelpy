@@ -34,10 +34,10 @@ The keyword at the declaration is the place. It does not change later.
 | --- | --- | --- |
 | `shared` | The server. Every session reads the latest commit | `<-` inside an `effect` |
 | `local` | This window only | `=` |
-| `presence` | This window, visible to the others on the same screen while it is awake | `=` |
+| `presence` | This window, visible to the others on the same screen with the same arguments while it is awake | `=` |
 | `secret` | The server. It never crosses to the device | Not from the screen |
 
-`presence` lasts as long as the connection. It is not written into `shared`, and it is not stored in the log.
+`presence` lasts as long as the connection. It is not written into `shared`, and it is not stored in the log. A window in `Chat("dev")` is with the other windows in `Chat("dev")` and not with those in `Chat("xy")`, and `presence.count` counts the windows there, this one with them. `presence online = false across` is shared with every window on the screen, whatever its arguments.
 
 `=` updates `local` and `presence`. `<-` is the only write of `shared` state. On a row it replaces the row. On a field, `orders[id].total <- held.total + 120 eur` changes that field, where `held` is the row, named by `if orders[id] is some(held)`. A `pure` cannot use `<-`.
 

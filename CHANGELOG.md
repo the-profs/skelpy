@@ -41,6 +41,7 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 
 ### Fixed
 
+- `presence` ignored the arguments of a screen: in `screen Chat(room: Id)` every room saw the typing of every other, and `presence.count` was the number of windows of the whole program, which every window was also sent. Presence is kept by the screen and its arguments, `presence.count` counts the windows there, `across` shares one presence on the whole screen, and the windows a window leaves and joins are told when it arrives or moves.
 - `personal` was found by the name of a field, so a field of the same name in another record was taken as personal and a program was refused for nothing. A field is personal as its record declares it: the compiler knows the record of every field it reads. A value of a record that holds a personal field carries it, so comparing two of them whole is a personal condition.
 - A window could make the server grow: every closed window left its session, its live calls, and its flow windows behind, and every line of the server log was kept in memory. A closed window's state goes, and the server keeps its last thousand lines. A refused effect still moved its window with `tell go` and sent its tells; a window is now told what an effect said only when it commits.
 - `secret db = connect("postgres://...")` connected nowhere and kept rows in memory without a word, lost at the next start. A connection's address is `memory://` or the program does not compile, and the known limits say there is no database driver yet.

@@ -2,7 +2,7 @@ import type { SExpr } from "../../syntax/expr.ts";
 import { evalExpr, type Env } from "../../eval/eval.ts";
 import type { Item } from "../../syntax/parser.ts";
 import type { Ui } from "../../syntax/ui.ts";
-import { isTruthy, NONE, rec, vint, type Value } from "../../value/value.ts";
+import { equal, isTruthy, NONE, rec, vint, type Value } from "../../value/value.ts";
 
 export type SessionState = {
   id: Value;
@@ -87,6 +87,32 @@ export function resetSurface(state: SessionState, screen: ScreenItem, base: Env)
   }
 }
 
+// Where a window is: its screen and the arguments it was opened with, so `screen Chat(room: Id)` in one room is
+// not with the windows in another. A presence marked `across` is shared on the whole screen, whatever its arguments.
+function samePlace(state: SessionState, screen: ScreenItem, args: Value[], across: boolean): boolean {
+  if (state.screen !== screen.name) return false;
+  if (across) return true;
+  return state.args.length === args.length && state.args.every((value, i) => equal(value, args[i]!));
+}
+
+// The other windows that a window sees in a presence: awake, at its place, and allowed on the screen they are on.
+function othersHere(
+  sessions: Map<string, SessionState>,
+  present: Set<string>,
+  session: string,
+  screen: ScreenItem,
+  across: boolean,
+  allowed: (session: string, screen: ScreenItem, args: Value[]) => boolean,
+): SessionState[] {
+  const args = sessions.get(session)?.args ?? [];
+  const out: SessionState[] = [];
+  for (const [other, state] of sessions) {
+    if (other === session || !present.has(other) || !samePlace(state, screen, args, across)) continue;
+    if (allowed(other, screen, state.args)) out.push(state);
+  }
+  return out;
+}
+
 export function presenceList(
   sessions: Map<string, SessionState>,
   present: Set<string>,
@@ -94,16 +120,17 @@ export function presenceList(
   screen: ScreenItem,
   allowed: (session: string, screen: ScreenItem, args: Value[]) => boolean,
 ): Value {
-  const fields: Record<string, Value> = { count: vint(present.size) };
   const viewer = sessions.get(session);
   const viewerAllowed = !viewer || allowed(session, screen, viewer.args);
+  const self = present.has(session) ? 1 : 0;
+  // `presence.count` is the windows at this place, this one with them.
+  const count = viewerAllowed ? self + othersHere(sessions, present, session, screen, false, allowed).length : self;
+  const fields: Record<string, Value> = { count: vint(count) };
   for (const item of screen.presence) {
     if (item.k !== "presence") continue;
     const xs: Value[] = [];
     if (viewerAllowed) {
-      for (const [other, state] of sessions) {
-        if (other === session || !present.has(other) || state.screen !== screen.name) continue;
-        if (!allowed(other, screen, state.args)) continue;
+      for (const state of othersHere(sessions, present, session, screen, !!item.across, allowed)) {
         const value = state.presence.get(item.name);
         if (value) xs.push(value);
       }
@@ -118,7 +145,7 @@ export function shownPresence(
   present: Set<string>,
   session: string,
   screen: ScreenItem,
-  name: string,
+  item: { name: string; across?: boolean },
   own: Value | undefined,
   fallback: Value,
   allowed: (session: string, screen: ScreenItem, args: Value[]) => boolean,
@@ -126,13 +153,9 @@ export function shownPresence(
   const mine = own ?? fallback;
   const viewer = sessions.get(session);
   if (viewer && !allowed(session, screen, viewer.args)) return mine;
-  const others = [...sessions.entries()].filter(([other, state]) => {
-    if (other === session || !present.has(other) || state.screen !== screen.name) return false;
-    return allowed(other, screen, state.args);
-  });
   if (mine.t !== "bool") return mine;
-  const on = mine.v || others.some(([, state]) => {
-    const value = state.presence.get(name);
+  const on = mine.v || othersHere(sessions, present, session, screen, !!item.across, allowed).some((state) => {
+    const value = state.presence.get(item.name);
     return value?.t === "bool" && value.v;
   });
   return { t: "bool", v: on };

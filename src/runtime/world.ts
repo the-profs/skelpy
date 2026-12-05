@@ -285,14 +285,27 @@ export class World {
     if (!state) return;
     state.mode = "suspended";
     this.present.delete(name);
-    const screen = this.prog.screens.get(state.screen);
+    this.presenceMoved(name, state.screen);
+  }
+
+  // Who is on these screens changed, so what the windows on them show of `presence` is sent again. The values
+  // here only name what changed: each window is sent its own, seen from where it is.
+  presenceMoved(session: string, ...screens: string[]) {
     const changed: Record<string, Value> = {};
-    if (screen) {
+    for (const name of screens) {
+      const screen = this.prog.screens.get(name);
+      if (!screen) continue;
       for (const item of screen.presence) if (item.k === "presence") changed[item.name] = { t: "bool", v: false };
-      changed.presence = rec({ count: vint(this.present.size) });
+      changed.presence = rec({ count: vint(0) });
     }
     this.lastChanged = changed;
-    noteSession(this.surface(), name, "");
+    noteSession(this.surface(), session, "");
+  }
+
+  // Where a window is, its screen and its arguments, as one key.
+  placeOf(session: string): string {
+    const state = this.sessions.get(session);
+    return state ? `${state.screen}\0${Buffer.from(encode({ t: "list", xs: state.args })).toString("hex")}` : "";
   }
 
   resume(name: string): Value {
@@ -1022,7 +1035,7 @@ export class World {
     this.lastChanged = { [name]: value };
     publishSession(this.surface(), session);
     this.lastChanged = { ...this.lastChanged, [name]: value };
-    if (state.presence.has(name)) this.lastChanged.presence = rec({ count: vint(this.present.size) });
+    if (state.presence.has(name)) this.lastChanged.presence = rec({ count: vint(0) });
     noteSession(this.surface(), session, "");
   }
 

@@ -398,6 +398,7 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
           send(ws, base && cursor > 0n ? world.reconnect(name, cursor) : world.snapshot(name, true));
           world.markCaughtUp(name);
           flushTells(ws);
+          arrived(name);
           return;
         }
         if (kind === "suspend") {
@@ -412,13 +413,19 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
         }
         if (kind === "go") {
           const args = list(msg, "args");
+          const from = world.screenName(name);
+          const place = world.placeOf(name);
           const moved = world.go(name, text(msg, "name"), args);
           send(ws, world.snapshot(name, moved));
+          movedFrom(name, from, place);
           return;
         }
         if (kind === "back") {
+          const from = world.screenName(name);
+          const place = world.placeOf(name);
           world.back(name);
           send(ws, world.snapshot(name, true));
+          movedFrom(name, from, place);
           return;
         }
         if (kind === "scroll") {
@@ -433,7 +440,8 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
           const fieldName = text(msg, "field");
           const gen = int(msg, "gen");
           const live = fieldName ? { field: fieldName, gen } : undefined;
-          const screenBefore = world.sessions.get(name)?.screen;
+          const screenBefore = world.screenName(name);
+          const placeBefore = world.placeOf(name);
           void (async () => {
             if (live) world.noteLive(name, fieldName, gen);
             const before = world.log.length;
@@ -441,7 +449,10 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
             if (world.afterCommit) await world.afterCommit();
             const finish = (done: typeof outcome) => {
               if (world.log.length !== before) broadcast(false);
-              if (world.sessions.get(name)?.screen !== screenBefore) send(ws, world.snapshot(name, true));
+              if (world.placeOf(name) !== placeBefore) {
+                send(ws, world.snapshot(name, true));
+                movedFrom(name, screenBefore, placeBefore);
+              }
               const failure = done.ok ? "" : (done.failure ?? done.reject ?? "");
               send(ws, rec({
                 k: vtext(done.ok ? "ok" : "fail"),
@@ -547,6 +558,21 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
       else arm();
     }, Math.min(Math.max(wait, 0), 2 ** 31 - 1));
     (timer as { unref?: () => void }).unref?.();
+  }
+
+  // A window arrived: the others on its screen see it in their `presence`.
+  function arrived(name: string) {
+    world.presenceMoved(name, world.screenName(name));
+    broadcast(false, world.screenName(name));
+  }
+
+  // A window went from one place to another: the windows it left and the ones it joined see it go and come.
+  function movedFrom(name: string, from: string, place: string) {
+    if (world.placeOf(name) === place) return;
+    const to = world.screenName(name);
+    world.presenceMoved(name, from, to);
+    broadcast(false, from);
+    if (to !== from) broadcast(false, to);
   }
 
   function broadcast(full: boolean, onlyScreen?: string) {

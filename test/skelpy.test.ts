@@ -391,7 +391,8 @@ describe("patches and presence", () => {
     world.session("anna");
     world.session("luigi");
     const snap = world.snapshot("anna");
-    expect(field(snap, "presence")).toEqual(vint(2));
+    // A window is not told how many windows the program has; a screen that reads presence.count is told its own.
+    expect(field(snap, "presence")).toBeUndefined();
     const env = field(snap, "env");
     expect(env?.t === "rec" && field(env, "open")).toEqual({ t: "bool", v: false });
     expect(env?.t === "rec" && field(env, "typing")).toEqual({ t: "bool", v: false });
@@ -1866,23 +1867,52 @@ describe("presence and session", () => {
     const source = `
       screen Page {
         presence typing = false
-        text "x"
+        text "{presence.count} here"
       }
     `;
     const world = new World(load(source));
     world.session("anna");
     world.session("luigi");
+    expect(field(field(field(world.snapshot("luigi"), "env"), "presence"), "count")).toEqual(vint(2));
     world.setLocal("anna", "typing", { t: "bool", v: true });
     const anna = field(world.snapshot("anna"), "env");
     const luigi = field(world.snapshot("luigi"), "env");
     expect(field(anna, "typing")).toEqual({ t: "bool", v: true });
     expect(field(luigi, "typing")).toEqual({ t: "bool", v: true });
     world.suspend("anna");
-    expect(field(world.snapshot("luigi"), "presence")).toEqual(vint(1));
+    expect(field(field(field(world.snapshot("luigi"), "env"), "presence"), "count")).toEqual(vint(1));
     expect(field(field(world.snapshot("luigi"), "env"), "typing")).toEqual({ t: "bool", v: false });
     const back = world.resume("anna");
     expect(field(back, "mode")).toEqual(vtext("caught_up"));
     expect(world.isAwake("anna")).toBe(true);
+  });
+
+  test("presence is shared at the same place, and across the screen when it says so", () => {
+    const world = new World(load(`
+      screen Home { text "home" }
+      screen Chat(room: Text) {
+        presence typing = false
+        presence online = false across
+        text "{presence.count} here"
+        for on in presence.online { text "{on}" }
+      }
+    `));
+    for (const [who, room] of [["anna", "dev"], ["luigi", "xy"], ["mario", "dev"]] as const) {
+      world.session(who);
+      expect(world.go(who, "Chat", [vtext(room)])).toBe(true);
+    }
+    const env = (who: string) => field(world.snapshot(who), "env");
+    expect(field(field(env("anna"), "presence"), "count")).toEqual(vint(2));
+    expect(field(field(env("luigi"), "presence"), "count")).toEqual(vint(1));
+    world.setLocal("anna", "typing", { t: "bool", v: true });
+    expect(field(env("mario"), "typing")).toEqual({ t: "bool", v: true });
+    expect(field(env("luigi"), "typing")).toEqual({ t: "bool", v: false });
+    world.setLocal("luigi", "online", { t: "bool", v: true });
+    // Luigi in another room and mario in this one: an `across` presence is the whole screen's.
+    expect(field(field(env("anna"), "presence"), "online")).toEqual({ t: "list", xs: [{ t: "bool", v: true }, { t: "bool", v: false }] });
+    expect(world.go("mario", "Chat", [vtext("xy")])).toBe(true);
+    expect(field(field(env("anna"), "presence"), "count")).toEqual(vint(1));
+    expect(field(field(env("luigi"), "presence"), "count")).toEqual(vint(2));
   });
 
   test("a cursor stays yours and the other windows see it", () => {

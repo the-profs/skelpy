@@ -8,7 +8,6 @@ export type FrameShell = {
   effects: Value;
   slow: Value;
   bytes: Value;
-  presence: Value;
   seq: Value;
 };
 
@@ -63,7 +62,6 @@ export function cachedShell(
   effect: string,
   slow: boolean,
   bytes: number,
-  present: number,
 ): FrameShell {
   if (fresh && cache.frameShell && cache.frameSeq === seq) return cache.frameShell;
   cache.frameSeq = seq;
@@ -73,7 +71,6 @@ export function cachedShell(
     effects: { t: "list", xs: effect ? [vtext(effect)] : [] },
     slow: { t: "bool", v: slow },
     bytes: vint(bytes),
-    presence: vint(present),
     seq: vint(seq),
   };
   return cache.frameShell;
