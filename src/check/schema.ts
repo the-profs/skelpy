@@ -22,13 +22,21 @@ export function checkMigrates(prog: Program) {
   }
 }
 
-export type SchemaHeader = { records: { name: string; version: number; hash: string }[] };
+// What the log says of each record: its version, the migrations that made it, and the fields it has at that
+// version. A record whose fields change without a migration would load rows that lack the new fields, which
+// every effect that reads one would fail on; so that is refused when the log is opened, with what changed.
+export type SchemaHeader = { records: { name: string; version: number; hash: string; fields?: string[] }[] };
+
+function typeText(type: { name: string; arg?: { name: string; arg?: unknown } }): string {
+  return type.arg ? `${type.name}[${typeText(type.arg as { name: string })}]` : type.name;
+}
 
 export function schemaHeader(prog: Program): SchemaHeader {
   const records = [...prog.records.keys()].sort().map((name) => ({
     name,
     version: prog.version.get(name) ?? 1,
     hash: migrateHash(prog, name),
+    fields: prog.records.get(name)!.fields.map((field) => `${field.personal ? "personal " : ""}${field.name}: ${typeText(field.type)}`),
   }));
   return { records };
 }
@@ -39,6 +47,12 @@ export function assertSchema(prog: Program, prior: SchemaHeader) {
     const current = header.records.find((item) => item.name === record.name);
     if (!current || current.version < record.version) throw new Error(`schema header does not match: missing ${record.name} version ${record.version}`);
     if (current.version === record.version && current.hash !== record.hash) throw new Error(`schema header does not match: ${record.name}`);
+    if (current.version === record.version && record.fields && record.fields.join("\n") !== current.fields!.join("\n")) {
+      const added = current.fields!.filter((field) => !record.fields!.includes(field));
+      const removed = record.fields.filter((field) => !current.fields!.includes(field));
+      const said = [added.length ? `adds ${added.join(", ")}` : "", removed.length ? `removes ${removed.join(", ")}` : ""].filter(Boolean).join(" and ");
+      throw new Error(`record ${record.name} ${said || "changes its fields"} without a migration, and the log holds rows of it as they were: write migrate ${record.name} ${record.version} -> ${record.version + 1} { ${record.name} { ... } }`);
+    }
   }
 }
 

@@ -12,10 +12,6 @@ The order is by what a wrong result costs. Inside a level, the entries that othe
 
 ## High
 
-**I-47. A snapshot of a compaction is not migrated, and a record that changed is not noticed.**
-`foldShared` copies `compacted.state` as it is (`journal.ts:295`), and only logged writes pass through `migrateValue`. After `Order {id, cents}` becomes `Order {id, total}` with a `migrate`, the plain log has `total` and the compacted log keeps `cents`. Separately, a record that changes with no `migrate` loads, `skelpy test` is ok, and the old rows fail every effect that reads the new field as `unavailable` ("missing field tier"), because the hash in the log header may be empty and is then accepted.
-Fix: the snapshot carries the schema versions it was written with and goes through `migrateValue` when read, and is written again at the next save. The root frame always writes the hash of each record's shape, and a shape that differs from the log's with no chain of `migrate` is a compile error that names the record, the fields added and removed, and a `migrate` to paste.
-
 **I-48. Text typed by a person can make a log unreadable after a crash.**
 After a torn frame, `scanFrames` looks for any valid frame at any later byte and throws "unreadable log record" if it finds one (`log.ts:137`). A Text argument can hold the bytes of a whole frame whose CRC bytes are ASCII (about 1 in 16 tries), and it is found inside the torn record. The same crash at the same place restarts for plain text and fails for crafted text.
 Fix: a frame is valid in its place only. Each CRC covers the CRC of the frame before it, or each frame carries `seq` and the hash of the previous one, so a frame inside a payload is not taken for a frame that follows. The count in the header is a second check before throwing.

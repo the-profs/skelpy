@@ -40,6 +40,7 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 
 ### Fixed
 
+- A compaction's snapshot was not migrated, so after a `migrate` the rows it held kept their old fields; and a record whose fields changed with no `migrate` loaded, and every effect that read a new field failed on the old rows. A snapshot is migrated as the events are, and the log keeps the fields of each record, so such a program is refused when it opens the log, with the fields it adds and removes and the `migrate` to write.
 - After the server restarted, a window that was on another screen stayed on it and was fed the values of the home screen. The server says which screen a window is on, and a window that is told of another one asks for its snapshot.
 - An `input` with an effect sent the call at every keystroke, so `examples/signup.sky` joined five times for one address. It sends it once, on Enter, and empties the input when the call commits; `live 300.ms` still sends as it is typed. The field browser check types one key at a time.
 - A message whose effect could not run yet, because a window's call still held its row, was taken as refused and sent to its `else`, so a guest was declined with seats free. Only a refusal sends a message to its `else`; one that could not run is tried again, and the clock does not queue behind a window.

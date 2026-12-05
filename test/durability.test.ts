@@ -632,3 +632,28 @@ describe("a message that cannot run yet is not one that failed", () => {
     expect(field(row, "undone")).toEqual(vint(0));
   });
 });
+
+describe("what a log holds follows the records of the program", () => {
+  const v1 = `record Order {\n id: Id\n cents: Int\n}\nshared orders: List[Order] = []\neffect add(n: Int) {\n allow anyone\n orders[caller] <- Order { id: caller, cents: n }\n}\nscreen Page { text "x" }\n`;
+
+  test("a record that changes its fields without a migration is refused when the log is opened", () => {
+    const w = new World(load(v1));
+    w.call("add", "anna", [vint(5)]);
+    const bytes = w.exportLog();
+    const changed = v1.replace("cents: Int", "cents: Int\n tier: Int").replace("cents: n }", "cents: n, tier: 0 }");
+    expect(() => new World(load(changed)).loadLog(bytes)).toThrow(/record Order adds tier: Int without a migration/);
+  });
+
+  test("a snapshot is migrated as the events are", () => {
+    const w = new World(load(v1));
+    w.call("add", "anna", [vint(5)]);
+    w.compact(w.seq);
+    const bytes = w.exportLog();
+    const v2 = `record Order {\n id: Id\n total: Int\n}\nmigrate Order 1 -> 2 { Order { id: id, total: cents } }\nshared orders: List[Order] = []\nscreen Page { text "x" }\n`;
+    const again = new World(load(v2));
+    again.loadLog(bytes);
+    const row = (again.read("orders") as { xs: Value[] }).xs[0]!;
+    expect(field(row, "total")).toEqual(vint(5));
+    expect(field(row, "cents")).toBeUndefined();
+  });
+});
