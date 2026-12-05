@@ -1,7 +1,7 @@
 import { readSource } from "./source.ts";
 import { CompileError, fail, type Span } from "../errors/errors.ts";
 import type { Param, Path, Pattern, SExpr, SType } from "./expr.ts";
-import { lex, type Tok } from "./lexer.ts";
+import { lex, UI_WORDS, type Tok } from "./lexer.ts";
 import type { Action, Look, Ui } from "./ui.ts";
 
 export type Stmt =
@@ -321,8 +321,8 @@ class Parser {
       ret = this.type();
     }
     const locks: string[] = [];
-    while (this.isKw("locks")) {
-      this.eatKw("locks");
+    while (this.isId("locks")) {
+      this.i++;
       locks.push(this.eatId());
     }
     const body = this.stmts();
@@ -394,16 +394,16 @@ class Parser {
     if (!this.isKw("as")) fail(this.peek().span, `flow ${name} names the view it sends`, `flow ${name}(${collection}) as View limit 10`);
     this.eatKw("as");
     const view = this.eatId();
-    this.eatKw("limit");
+    this.eatWord("limit");
     const limit = Number(this.eatNum());
     let where: SExpr | null = null;
-    if (this.isKw("where")) {
-      this.eatKw("where");
+    if (this.isId("where")) {
+      this.i++;
       where = this.expr();
     }
     let sort: string | null = null;
-    if (this.isKw("sort")) {
-      this.eatKw("sort");
+    if (this.isId("sort")) {
+      this.i++;
       sort = this.eatId();
     }
     return { k: "flow", name, collection, params, view, limit, where, sort, span };
@@ -447,7 +447,7 @@ class Parser {
       const ms = this.duration();
       const name = this.eatId();
       const args = this.args();
-      const key = this.isKw("key") ? (this.eatKw("key"), this.expr()) : undefined;
+      const key = this.isId("key") ? (this.i++, this.expr()) : undefined;
       const compensate = this.isKw("else")
         ? (this.eatKw("else"), { name: this.eatId(), args: this.args() })
         : undefined;
@@ -462,20 +462,23 @@ class Parser {
       const span = this.eatKw("drop").span;
       return { k: "drop", path: this.path(), span };
     }
-    if (t.k === "kw" && t.s === "at") {
-      const span = this.eatKw("at").span;
+    // `at 5.min { }` is a step at a time; `at` followed by anything else is a name.
+    if (t.k === "id" && t.s === "at" && this.peekAt(1).k === "num") {
+      const span = t.span;
+      this.i++;
       const ms = this.duration();
       return { k: "at", ms, body: this.stmts(), span };
     }
     if (t.k === "kw" && t.s === "gate") {
       const span = this.eatKw("gate").span;
       const name = this.eatId();
-      this.eatKw("key");
+      this.eatWord("key");
       const key = this.eatStr();
       return { k: "gateCall", name, key, body: this.stmts(), span };
     }
-    if (t.k === "kw" && t.s === "queue") {
-      const span = this.eatKw("queue").span;
+    if (t.k === "id" && t.s === "queue" && this.peekAt(1).k === "id" && this.peekAt(2).k === "id" && (this.peekAt(2) as { s: string }).s === "full") {
+      const span = t.span;
+      this.i++;
       const name = this.eatId();
       if (this.eatId() !== "full") fail(span, "expected full");
       return { k: "queueFull", name, body: this.stmts(), span };
@@ -515,7 +518,8 @@ class Parser {
         const args = this.isSym("(") ? this.args() : [];
         return { k: "tell", op: "go", arg: name, args, span };
       }
-      const op = this.eatBinder();
+      // The gestures are words: `back` is one of the language, and `focus`, `scroll`, and `download` are names.
+      const op = this.isKw("back") ? (this.i++, "back") : this.eatId();
       const arg = this.peek().k === "str" ? this.eatStr() : "";
       const args = this.isSym("(") ? this.args() : [];
       return { k: "tell", op, arg, args, span };
@@ -559,10 +563,19 @@ class Parser {
     return { k: "result", expr: this.expr(), span: t.span };
   }
 
+  // A node of a screen starts with its word, which is a name anywhere else; followed by `(`, it is a component.
+  private uiWord(): string | null {
+    const t = this.peek();
+    const next = this.peekAt(1);
+    return t.k === "id" && UI_WORDS.has(t.s) && !(next.k === "sym" && next.s === "(") ? t.s : null;
+  }
+
   private ui(): Ui {
     const t = this.peek();
-    if (t.k === "kw" && (t.s === "column" || t.s === "row")) {
-      const span = this.eatKw(t.s).span;
+    const word = this.uiWord();
+    if (word) this.i++;
+    if (word === "column" || word === "row") {
+      const span = t.span;
       let gap = 0;
       const look: Look = {};
       let faced = false;
@@ -576,29 +589,29 @@ class Parser {
         faced = true;
         this.readFace(look);
       }
-      return { k: t.s, gap, children: this.uiBlock(), ...(faced ? { look } : {}), span };
+      return { k: word, gap, children: this.uiBlock(), ...(faced ? { look } : {}), span };
     }
-    if (t.k === "kw" && (t.s === "scroll" || t.s === "table" || t.s === "cell" || t.s === "layer")) {
-      const span = this.eatKw(t.s).span;
+    if (word === "scroll" || word === "table" || word === "cell" || word === "layer") {
+      const span = t.span;
       const look = this.face();
-      return { k: t.s, children: this.uiBlock(), ...(look ? { look } : {}), span };
+      return { k: word, children: this.uiBlock(), ...(look ? { look } : {}), span };
     }
-    if (t.k === "kw" && t.s === "text") {
-      const span = this.eatKw("text").span;
+    if (word === "text") {
+      const span = t.span;
       const parts = this.eatText().parts;
       const look = this.face();
       return { k: "text", parts, ...(look ? { look } : {}), span };
     }
-    if (t.k === "kw" && t.s === "button") {
-      const span = this.eatKw("button").span;
+    if (word === "button") {
+      const span = t.span;
       // A label is a text like any other, so `button "Pay {total}"` says the total.
       const { label, parts } = this.eatText();
       const look = this.face();
       this.eatSym("->");
       return { k: "button", label, parts, action: this.action(), ...(look ? { look } : {}), span };
     }
-    if (t.k === "kw" && t.s === "input") {
-      const span = this.eatKw("input").span;
+    if (word === "input") {
+      const span = t.span;
       const name = this.eatId();
       let check: string | null = null;
       let hint: string | null = null;
@@ -611,14 +624,14 @@ class Parser {
         if (t0().k === "id" && t0().s === "label" && label === null) {
           this.i++;
           label = this.eatStr();
-        } else if (this.isKw("check") && check === null) {
-          this.eatKw("check");
+        } else if (this.isId("check") && check === null) {
+          this.i++;
           check = this.eatId();
-        } else if (this.isKw("hint") && hint === null) {
-          this.eatKw("hint");
+        } else if (this.isId("hint") && hint === null) {
+          this.i++;
           hint = this.eatStr();
-        } else if (this.isKw("placeholder") && placeholder === null) {
-          this.eatKw("placeholder");
+        } else if (this.isId("placeholder") && placeholder === null) {
+          this.i++;
           placeholder = this.eatStr();
         } else break;
       }
@@ -682,8 +695,8 @@ class Parser {
       }
       const args = !source && this.isSym("(") ? this.args() : [];
       let key: SExpr | null = null;
-      if (this.isKw("key")) {
-        this.eatKw("key");
+      if (this.isId("key")) {
+        this.i++;
         key = this.expr();
       }
       this.eatSym("{");
@@ -931,8 +944,10 @@ class Parser {
       const args = this.isSym("(") ? this.args() : [];
       return { k: "preview", name, args, span };
     }
-    if (this.isKw("pending")) {
-      const span = this.eatKw("pending").span;
+    // `pending name` asks whether a call of an effect is on its way; `pending` alone is a name.
+    if (this.isId("pending") && this.peekAt(1).k === "id") {
+      const span = this.peek().span;
+      this.i++;
       return { k: "pending", name: this.eatId(), span };
     }
     if (this.isKw("forgotten")) {
@@ -1117,7 +1132,7 @@ class Parser {
     const name = this.eatId();
     this.eatKw("secret");
     const secret = this.eatId();
-    this.eatKw("key");
+    this.eatWord("key");
     const key = this.eatId();
     this.eatSym(":");
     this.type();
@@ -1206,11 +1221,17 @@ class Parser {
     return t.n;
   }
 
+  // A name that something is bound to is read back as a name, so a keyword, which is not, cannot be one.
   private eatBinder(): string {
     const t = this.peek();
-    if (t.k !== "id" && t.k !== "kw") fail(t.span, `expected a name, found ${this.desc(t)}`);
+    if (t.k === "kw") fail(t.span, `${t.s} is a word of the language, and a name is needed here`, `choose another name than ${t.s}`);
+    return this.eatId();
+  }
+
+  // A word of a form that is a name elsewhere, where the form needs it.
+  private eatWord(word: string) {
+    if (!this.isId(word)) fail(this.peek().span, `expected ${word}, found ${this.desc(this.peek())}`);
     this.i++;
-    return t.s;
   }
 
   private eatId(): string {
