@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync } from "fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { attachLog } from "../src/log/disk.ts";
@@ -530,6 +530,29 @@ describe("forget reaches what was made from a person's value", () => {
     const after = readFileSync(path).toString("latin1");
     expect(after.includes("555-0142")).toBe(false);
     for (const hex of made) expect(after.includes(hex)).toBe(false);
+    rmSync(dir, { recursive: true, force: true });
+  });
+});
+
+describe("skelpy forget", () => {
+  test("forgets a person in the log on disk, and refuses what is not an Id", () => {
+    const dir = mkdtempSync(join(tmpdir(), "skelpy-forget-"));
+    const sky = join(dir, "app.sky");
+    const source = `record Guest {\n id: Id\n personal name of id: Text\n}\nshared guests: List[Guest] = []\neffect join(personal name of caller: Text) {\n allow anyone\n guests[caller] <- Guest { id: caller, name: name }\n}\nscreen Page { text "x" }\n`;
+    writeFileSync(sky, source);
+    const w = new World(load(source));
+    attachLog(w, `${sky}.log`);
+    const anna = w.bind("anna", "t-anna");
+    w.call("join", "anna", [vtext("Anna Private")]);
+    w.flush?.();
+    w.closeLog?.();
+    expect(readFileSync(`${sky}.log`).toString("latin1")).toContain("Anna Private");
+    const cli = (...args: string[]) => Bun.spawnSync([process.execPath, join(import.meta.dir, "../src/serve/cli.ts"), ...args], { stdout: "pipe", stderr: "pipe" });
+    const hex = Buffer.from((anna as { b: Uint8Array }).b).toString("hex");
+    expect(cli("forget", "ab", sky).exitCode).toBe(1);
+    const done = cli("forget", hex, sky);
+    expect(done.stdout.toString()).toContain("forgotten");
+    expect(readFileSync(`${sky}.log`).toString("latin1")).not.toContain("Anna Private");
     rmSync(dir, { recursive: true, force: true });
   });
 });
