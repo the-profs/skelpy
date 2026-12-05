@@ -40,6 +40,7 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 
 ### Fixed
 
+- A call was run by where it was written and not by what it named: `let x = pure()` failed `unavailable`, and an effect inside an expression, `n <- two()`, failed at run time every time. `let` gives a pure's value and an effect's result, and an effect anywhere but a line of its own or the whole of a `let` does not compile.
 - A window could send a value that only the server makes, `forgotten`, which poisoned a shared value, or another person's `personal` mark, and a record with fields left out, which was stored as a row without them. These are refused from every caller but the clock, which delivers what this server made, and a record has all its fields and names its own record.
 - Two effects that wrote one row could run at once, and `locks` of a collection did not keep its row writers out, so a deposit could be lost. A row is held alone and its collection with an intent: two calls on one row take turns, calls on different rows still run together, and `locks` waits for both.
 - Two calls from windows in the same tick could leave a lock held for good, and its name answered `busy` from then on: the server kept one set of held locks and the second call replaced the first. Each call that keeps what it holds gives back its own.

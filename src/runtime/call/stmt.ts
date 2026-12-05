@@ -76,7 +76,8 @@ export function runStmts(host: StmtHost, body: Stmt[], env: Env, writes: [string
     }
     if (stmt.k === "let") {
       host.pendingFold = null;
-      const value = stmt.expr.k === "call" ? host.invoke(stmt.expr, env, session).result : host.ev(stmt.expr, env);
+      // The checker has allowed an effect here only as the whole of the line; anything else is a value.
+      const value = stmt.expr.k === "call" && host.prog.effects.has(stmt.expr.name) ? host.invoke(stmt.expr, env, session).result : host.ev(stmt.expr, env);
       env.set(stmt.name, value);
       if (host.pendingFold) host.foldStats.set(stmt.name, host.pendingFold);
       continue;

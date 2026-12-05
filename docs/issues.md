@@ -12,10 +12,6 @@ The order is by what a wrong result costs. Inside a level, the entries that othe
 
 ## High
 
-**I-42. A call is resolved by where it is written and not by what it names.**
-`let x = twice(2)` always goes through `invoke`, which calls an effect, so a pure gives `unavailable` (`stmt.ts:76`). An effect call anywhere else in an expression throws "two is not a value expression" every time (`eval.ts:134`). A cycle hidden in an argument, `x(a())`, or in a pure that calls an effect, is not refused by `checkCycles` and fails at run time. The checker accepts an effect call in any expression (`types.ts:858`).
-Fix: the checker resolves every call to a pure call or an effect call, two nodes. An effect call is allowed as a statement or as the whole right side of a `let`, and not in a pure. `stmt.ts` goes by the resolved node, and `checkCycles` and the lock analysis walk what runs.
-
 **I-43. Names that are never resolved compile and fail when run.**
 Each reproduced: `button "x" -> nope()`, `go Nowhere()`, `input q -> nope(q)`, `button "x" -> y = 5` (the window makes a local and the server never sees it), `button "x" -> stock = 99` (the window shows 99 while the server holds 5), a button that calls a pure, `after 5.ms nope()`, `stop alsonope()`, `every 1.ms { nope }`, `every 0.ms { tick }` (never runs), an unknown method (`a.length()` fails "length is not a value expression"), a flow name read in an effect, an effect name used as a value, `tell focus "search"` of an input that does not exist.
 Fix: one resolver for every place that names a callee, a screen, an input, a local, or a method. It raises "unknown X, did you mean Y" as `callStmt` already does. An action `=` is checked by the rules of an effect `=` (a local or presence of that screen). Methods are a closed list per type. Effect names are bound in tests, flows in screens. `every` needs a positive duration.

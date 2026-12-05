@@ -136,6 +136,7 @@ Every line has a form that the program can carry out, and the compiler refuses t
 
 - A write is `name <- value`, `record.field <- value` for a shared record, `rows[id] <- row`, or `rows[id].field <- value`. A path is written only on `shared` state, and it goes one field deep.
 - The record that a collection holds says `id: Id`, and the row written at `rows[key]` has that key as its id. A row written at another key is refused at compile time when both are names, and `unavailable` at run time otherwise.
+- An effect is called on a line of its own, `buy(id)`, or as `let x = effect(...)`, which gives its result. Inside an expression, and in a `pure`, it does not compile. `let x = pure(...)` is a value like any other.
 - `=` changes a `local` or a `presence` of a screen, and in an effect it changes the one of the caller's window. `<-` is the only write of shared state, so `n = 5` on a shared `n` does not compile. A name that an effect made, a parameter or a `let`, is not changed, and a name that no screen has is an error with the nearest one offered.
 - `drop rows[id]` drops a row of a collection.
 - `allow` reads. It may call a `pure` and may not call an effect.
