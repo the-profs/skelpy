@@ -490,6 +490,8 @@ export class World {
     let restoreTurn: (() => void) | null = null;
     try {
       const slot = acquireSlots(this.slots, needs, { cap: this.queueCap, depth: this.depth, time: this.time, forced: this.forcedFull });
+      // The clock does not queue behind a window: what it runs is tried again by the clock, as it was scheduled.
+      if (slot === "wait" && equal(caller, this.clockId)) return { ok: false, failure: "busy" };
       if (slot === "wait") {
         // It is called again later as the caller sent it, so without the secrets the server gives.
         this.waiters.push({ effect, as, args: args.filter((_, i) => !fn.params[i]?.secret), callerId, callId, stamp, live, at: this.time, wall: Date.now() });
@@ -1358,8 +1360,10 @@ export class World {
     const result = this.guard(() => {
       this.lastCrossing = job;
       const gate = `${CROSS}${job.key}\0${intent}\0${job.ord}`;
-      if (this.runCrossing(job.name, job.args, gate)) return "done";
-      if (job.elseName && this.runCrossing(job.elseName, job.elseArgs, gate)) return "done";
+      const ran = this.runCrossing(job.name, job.args, gate);
+      if (ran !== "refused") return ran === "done" ? "done" : "held";
+      const undone = job.elseName ? this.runCrossing(job.elseName, job.elseArgs, gate) : "refused";
+      if (undone !== "refused") return undone === "done" ? "done" : "held";
       return "retry";
     });
     if (result === "done") this.nextOrd.set(intent, job.ord + 1);
@@ -1393,7 +1397,8 @@ export class World {
     if (job.ord !== (this.nextOrd.get(intent) ?? 0)) return "held";
     const result = this.guard(() => {
       this.lastCrossing = job;
-      if (job.elseName && this.runCrossing(job.elseName, job.elseArgs, CROSS + mark)) return "done";
+      const undone = job.elseName ? this.runCrossing(job.elseName, job.elseArgs, CROSS + mark) : "refused";
+      if (undone !== "refused") return undone === "done" ? "done" : "held";
       return "retry";
     });
     if (result === "done") this.nextOrd.set(intent, job.ord + 1);
@@ -1496,8 +1501,12 @@ export class World {
       if (listed.ord !== head) return "held";
       this.outbox = this.outbox.filter((item) => item !== listed);
       this.lastCrossing = listed;
-      const undone = listed.elseName ? this.runCrossing(listed.elseName, listed.elseArgs, CROSS + mark) : false;
-      if (undone) return "done";
+      const undone = listed.elseName ? this.runCrossing(listed.elseName, listed.elseArgs, CROSS + mark) : "refused";
+      if (undone === "done") return "done";
+      if (undone === "later") {
+        this.outbox.push(listed);
+        return "held";
+      }
       return this.retryLater(listed);
     }
     if (this.doneCross.has(job.key)) return "duplicate";
@@ -1509,9 +1518,17 @@ export class World {
     this.outbox = this.outbox.filter((item) => item !== listed);
     this.lastCrossing = listed;
     const ran = this.runCrossing(listed.name, listed.args);
-    if (ran) return "done";
-    const undone = listed.elseName ? this.runCrossing(listed.elseName, listed.elseArgs) : false;
-    if (undone) return "done";
+    if (ran === "done") return "done";
+    if (ran === "later") {
+      this.outbox.push(listed);
+      return "held";
+    }
+    const undone = listed.elseName ? this.runCrossing(listed.elseName, listed.elseArgs) : "refused";
+    if (undone === "done") return "done";
+    if (undone === "later") {
+      this.outbox.push(listed);
+      return "held";
+    }
     return this.retryLater(listed);
   }
 
@@ -1525,12 +1542,15 @@ export class World {
     return "retry";
   }
 
-  private runCrossing(name: string, args: Value[], gate?: string): boolean {
+  // Whether the effect of a message took it, refused it, or could not run now because what it needs is held. Only
+  // a refusal sends it to its `else`: a message that could not run yet is not one that failed.
+  private runCrossing(name: string, args: Value[], gate?: string): "done" | "refused" | "later" {
     const before = this.seq;
     this.forcedGateKey = gate ?? CROSS + (this.lastCrossing?.key ?? "");
     const outcome = this.call(name, "clock", args, this.clockId);
     this.forcedGateKey = "";
-    return outcome.ok && this.seq > before;
+    if (outcome.ok && this.seq > before) return "done";
+    return !outcome.ok && (outcome.failure === "busy" || outcome.failure === "quota" || outcome.waiting) ? "later" : "refused";
   }
 
   private noteEvent(event: Event, rewritten?: { name: string; before: Value; after: Value; rows: Value | null }[]) {
