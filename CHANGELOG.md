@@ -6,6 +6,7 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 
 ### Added
 
+- `sum(rows, start) { r in value }` and `count(rows) { r in condition }`.
 - The window opens `wss` on a page served over `https`, and waits longer with each failure to reach the server, from 200 ms to 5 s with a random part, where it opened `ws` always and tried every 200 ms. `scripts/tls.ts` serves the stock example behind a proxy that speaks `https` and checks it in a browser; CI and `bun run verify` run it.
 - `tell download "report.csv"(text)` saves the text, and the compiler asks for the name and one `Text`. It saved the name as the content. The gestures are a closed list, `go`, `back`, `scroll "top"` or `"bottom"`, `focus`, and `download`, each with the arguments it needs, and another does not compile.
 - `bench/disk.ts` measures a commit with a log on a real file: one that waits for its own `fsync`, and one that shares it. It fails when sharing is slower, or when the log does not give back every commit.
@@ -40,6 +41,7 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 
 ### Fixed
 
+- `declassify` could publish one person's value: a fold that kept the last or the largest value passed the check, and two releases a row apart said that row by their difference. `declassify` now takes `sum` or `count`, new aggregates that the language adds up itself, needs five rows that are not zero, and a new release must differ by five rows from every earlier one of that line, which its event keeps. Too few is its own outcome, `too_few`, and no longer looks like a refused `allow`.
 - Text typed by a person could hold the bytes of a whole frame, and when the record that held it was cut by a crash the log would not open again. The frames after the root are summed with a salt that the root holds (log format 3), so such a frame never sums right; a log of format 2 is still read.
 - A compaction's snapshot was not migrated, so after a `migrate` the rows it held kept their old fields; and a record whose fields changed with no `migrate` loaded, and every effect that read a new field failed on the old rows. A snapshot is migrated as the events are, and the log keeps the fields of each record, so such a program is refused when it opens the log, with the fields it adds and removes and the `migrate` to write.
 - After the server restarted, a window that was on another screen stayed on it and was fed the values of the home screen. The server says which screen a window is on, and a window that is told of another one asks for its snapshot.

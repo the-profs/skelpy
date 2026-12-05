@@ -66,11 +66,14 @@ function operatorOnly(effect: Item & { k: "effect" }): boolean {
   });
 }
 
+// What `declassify` publishes is a `sum` or a `count` over a collection the effect locks: the language adds
+// it up, so each row adds to it alone and no body can pick one row's value out of the rest. How many rows went
+// into it, and how it differs from what was published before, the runtime holds (world.ts).
 function checkDeclassify(effect: Item & { k: "effect" }, prog: Program) {
-  const folds = new Map<string, SExpr & { k: "fold" }>();
+  const sums = new Map<string, SExpr & { k: "map" }>();
   const remember = (stmts: Stmt[]) => {
     for (const stmt of stmts) {
-      if (stmt.k === "let" && stmt.expr.k === "fold") folds.set(stmt.name, stmt.expr);
+      if (stmt.k === "let" && stmt.expr.k === "map" && stmt.expr.agg) sums.set(stmt.name, stmt.expr);
       if (stmt.k === "if") {
         remember(stmt.then);
         remember(stmt.else);
@@ -81,24 +84,19 @@ function checkDeclassify(effect: Item & { k: "effect" }, prog: Program) {
   remember(effect.body);
   const visit = (expr: SExpr) => {
     if (expr.k !== "declassify") return;
-    const fold = expr.expr.k === "fold" ? expr.expr : expr.expr.k === "name" ? folds.get(expr.expr.n) : undefined;
-    if (!fold) fail(expr.span, "declassify needs a fold");
-    if (fold.list.k !== "name" || !effect.locks.includes(fold.list.n)) fail(expr.span, "declassify fold must lock its collection");
-    if (!mentionsPersonalField(fold.body, prog)) fail(expr.span, "declassify needs a personal aggregate");
-    if (leaksRow(fold.body)) fail(expr.span, "declassify cannot publish a single row");
+    const inner = expr.expr;
+    const total = inner.k === "map" && inner.agg ? inner : inner.k === "name" ? sums.get(inner.n) : undefined;
+    if (!total) fail(expr.span, "declassify publishes a sum or a count", "declassify(sum(customers, 0 eur) { c in c.spent })");
+    if (total.list.k !== "name" || !effect.locks.includes(total.list.n)) fail(expr.span, "declassify adds up a collection that the effect locks", `effect ${effect.name}() locks ${total.list.k === "name" ? total.list.n : "rows"}`);
+    if (!mentionsPersonalField(total.body, prog)) fail(expr.span, "declassify needs a personal aggregate");
+    // The runtime is given the aggregate itself, so what it counts is what this line publishes.
+    (expr as { expr: SExpr }).expr = total;
   };
   walkStmts(effect.body, visit);
 }
 
 function mentionsPersonalField(expr: SExpr, prog: Program): boolean {
   return mentionsField(expr, (name) => personalField(prog, name));
-}
-
-function leaksRow(expr: SExpr): boolean {
-  if (expr.k === "field") return true;
-  if (expr.k === "binop" && (expr.op === "==" || expr.op === "!=")) return true;
-  if (expr.k === "if") return leaksRow(expr.then) || leaksRow(expr.else);
-  return false;
 }
 
 function checkPersonalWrite(stmt: Stmt & { k: "write" }, tainted: Set<string>, prog: Program) {

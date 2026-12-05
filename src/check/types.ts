@@ -716,7 +716,18 @@ class Checker {
         const list = this.expr(e.list, scope);
         const inner = new Map(scope);
         inner.set(e.item, this.itemOf(list, e.list.span));
-        return { k: "list", of: this.expr(e.body, inner) };
+        const body = this.expr(e.body, inner);
+        if (e.agg === "count") {
+          if (!fits(body, BOOL)) this.err(e.body.span, `count counts the rows for which its body is true, and it is ${show(body)}`);
+          return INT;
+        }
+        if (e.agg === "sum") {
+          const start = e.init ? this.expr(e.init, scope) : INT;
+          if (body.k !== "any" && body.k !== "int" && body.k !== "money") this.err(e.body.span, `sum adds Int or Money, and this is ${show(body)}`);
+          if (!fits(body, start)) this.err(e.body.span, `a sum starts from ${show(start)} and adds ${show(body)}`, body.k === "money" ? "give it a start: sum(rows, 0 eur) { r in r.total }" : undefined);
+          return start;
+        }
+        return { k: "list", of: body };
       }
       case "record":
         return this.record(e, scope);

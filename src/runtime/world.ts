@@ -859,6 +859,14 @@ export class World {
         this.pendingFold = stat;
       },
       declassify: (expr, value) => this.declassify(expr, value),
+      onAggregate: (expr, rows, each) => {
+        // The rows that went into a sum or a count, each known by a hash in which a person's values are sealed.
+        const counted = rows.filter((_, i) => {
+          const value = each[i]!;
+          return value.t === "bool" ? value.v : value.t === "int" ? value.n !== 0n : value.t === "money" ? value.cents !== 0n : true;
+        });
+        this.aggregates.set(expr, { collection: expr.k === "map" && expr.list.k === "name" ? expr.list.n : "", rows: counted.map((row) => this.hashArgs([row])) });
+      },
       query: (recv, sql, params) => this.query(recv, sql, params),
       verify: (recv, text) => this.verifySecret(recv, text),
       isMessage: (name) => this.prog.messages.has(name),
@@ -911,14 +919,36 @@ export class World {
     return { ...rec(fields), type: message.of, ...(row.ver ? { ver: row.ver } : {}) };
   }
 
+  // A total is published when at least `declassifyMin` rows went into it, and when the rows that went into it differ
+  // from those of every earlier release of the same line by as many: two totals that differ by one row would say
+  // that row. The rows of each release are kept in its event, so this holds after a restart. Too few is `too_few`.
+  private aggregates = new Map<SExpr, { collection: string; rows: string[] }>();
+
   private declassify(expr: SExpr, value: Value): Value {
-    if (expr.k !== "name") throw new Halt("forbidden");
-    const stat = this.foldStats.get(expr.n);
-    if (!stat?.personal || stat.rows < this.declassifyMin) throw new Halt("forbidden");
+    const stat = this.aggregates.get(expr);
+    if (!stat) throw new Halt("forbidden");
+    const key = `${stat.collection}@${expr.span.line}:${expr.span.col}`;
+    const rows = new Set(stat.rows);
+    if (rows.size < this.declassifyMin) throw new Halt("too_few");
+    for (const event of this.log) {
+      const earlier = event.declassify;
+      if (earlier?.t !== "rec" || field(earlier, "key")?.t !== "text" || (field(earlier, "key") as { s: string }).s !== key) continue;
+      const before = new Set(((field(earlier, "contributors") as { xs?: Value[] })?.xs ?? []).flatMap((item) => (item.t === "text" ? [item.s] : [])));
+      let differ = 0;
+      for (const row of rows) if (!before.has(row)) differ++;
+      for (const row of before) if (!rows.has(row)) differ++;
+      if (differ < this.declassifyMin) throw new Halt("too_few");
+    }
     const last = this.declassifyAt.get(stat.collection);
     if (this.declassifyEvery > 0 && last !== undefined && this.time - last < BigInt(this.declassifyEvery)) throw new Halt("quota");
     this.declassifyAt.set(stat.collection, this.time);
-    this.turnDeclassify = rec({ collection: vtext(stat.collection), rows: vint(stat.rows), result: value });
+    this.turnDeclassify = rec({
+      collection: vtext(stat.collection),
+      rows: vint(BigInt(rows.size)),
+      result: value,
+      key: vtext(key),
+      contributors: { t: "list", xs: [...rows].map((row) => vtext(row)) },
+    });
     return value;
   }
 

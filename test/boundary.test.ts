@@ -749,3 +749,31 @@ describe("two writers of one row take turns", () => {
     w.unlock(first.ok ? first.kept : undefined);
   });
 });
+
+describe("declassify publishes what many people made, and not one of them", () => {
+  test("a fold does not compile, and a sum that one row makes is too few", () => {
+    const source = `
+      record Customer {
+        id: Id
+        personal spent of id: Int
+      }
+      shared customers: List[Customer] = []
+      shared published = 0
+      effect add(personal spent of caller: Int) {
+        allow anyone
+        customers[caller] <- Customer { id: caller, spent: spent }
+      }
+      effect one(who: Id) locks customers {
+        allow caller == operator
+        published <- declassify(sum(customers) { c in if c.id == who { c.spent } else { 0 } })
+      }
+      screen Page { text "x" }
+    `;
+    expect(() => load(source.replace("sum(customers) { c in if c.id == who { c.spent } else { 0 } }", "fold(customers, 0) { acc, c in acc * 0 + c.spent }"))).toThrow(/declassify publishes a sum or a count/);
+    const w = new World(load(source));
+    w.declassifyEvery = 0;
+    for (const who of ["a", "b", "c", "d", "e", "f"]) w.call("add", who, [vint(100)]);
+    const anna = w.session("a");
+    expect(w.call("one", "operator", [anna], w.operatorId).failure).toBe("too_few");
+  });
+});

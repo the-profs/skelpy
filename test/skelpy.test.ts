@@ -279,7 +279,7 @@ describe("nested expressions", () => {
         at 0.ms { published <- declassify(1) }
       }
       screen Page { text "x" }
-    `)).toThrow(/declassify needs a fold/);
+    `)).toThrow(/declassify publishes a sum or a count/);
   });
 
   test("a personal value cannot be passed to another effect", () => {
@@ -1273,21 +1273,18 @@ describe("declassify", () => {
     }
     effect publish_total() locks customers {
       allow caller == operator
-      let n = fold(customers, 0 eur) { sum, customer in
-        sum + customer.spent
-      }
+      let n = sum(customers, 0 eur) { customer in customer.spent }
       published <- declassify(n)
     }
     effect publish_city() locks customers {
       allow caller == operator
-      let n = fold(customers, 0 eur) { sum, customer in
+      published <- declassify(sum(customers, 0 eur) { customer in
         if customer.city == "rome" {
-          sum + customer.spent
+          customer.spent
         } else {
-          sum
+          0 eur
         }
-      }
-      published <- declassify(n)
+      })
     }
     screen Page { text "{published}" }
   `;
@@ -1296,7 +1293,7 @@ describe("declassify", () => {
     const plain = `
       effect publish_plain() locks customers {
         allow caller == operator
-        let n = fold(customers, 0) { sum, customer in sum + 1 }
+        let n = count(customers) { customer in customer.city == "rome" }
         published <- declassify(n)
       }
       screen Page { text "x" }
@@ -1308,13 +1305,18 @@ describe("declassify", () => {
     expect(world.call("publish_total", "anna").failure).toBe("forbidden");
     world.call("add", "anna", [vtext("rome"), { t: "money", cents: 100n, cur: "EUR" }]);
     const early = world.call("publish_total", "operator", [], world.operatorId);
-    expect(early).toEqual({ ok: false, failure: "forbidden" });
+    expect(early).toEqual({ ok: false, failure: "too_few" });
     expect(world.log.some((event) => event.name === "publish_total")).toBe(false);
     world.call("add", "anna", [vtext("milan"), { t: "money", cents: 250n, cur: "EUR" }]);
     const published = world.call("publish_total", "operator", [], world.operatorId);
     expect(published.ok).toBe(true);
     expect(equal(world.read("published")!, { t: "money", cents: 350n, cur: "EUR" })).toBe(true);
     expect(field(world.log.at(-1)!.declassify, "rows")).toEqual(vint(2));
+    // The same rows again would say nothing new, and a total that differs by fewer rows than the least would say them.
+    expect(world.call("publish_total", "operator", [], world.operatorId)).toEqual({ ok: false, failure: "too_few" });
+    world.call("add", "anna", [vtext("rome"), { t: "money", cents: 40n, cur: "EUR" }]);
+    expect(world.call("publish_total", "operator", [], world.operatorId)).toEqual({ ok: false, failure: "too_few" });
+    world.call("add", "anna", [vtext("rome"), { t: "money", cents: 10n, cur: "EUR" }]);
     world.declassifyEvery = 100_000;
     expect(world.call("publish_total", "operator", [], world.operatorId)).toEqual({ ok: false, failure: "quota" });
     expect(equal(world.read("published")!, { t: "money", cents: 350n, cur: "EUR" })).toBe(true);
@@ -1326,7 +1328,7 @@ describe("declassify", () => {
     world.declassifyEvery = 0;
     world.call("add", "anna", [vtext("rome"), { t: "money", cents: 100n, cur: "EUR" }]);
     world.call("add", "anna", [vtext("milan"), { t: "money", cents: 900n, cur: "EUR" }]);
-    expect(world.call("publish_city", "operator", [], world.operatorId).failure).toBe("forbidden");
+    expect(world.call("publish_city", "operator", [], world.operatorId).failure).toBe("too_few");
     world.declassifyMin = 1;
     expect(world.call("publish_city", "operator", [], world.operatorId).ok).toBe(true);
     expect(equal(world.read("published")!, { t: "money", cents: 100n, cur: "EUR" })).toBe(true);
