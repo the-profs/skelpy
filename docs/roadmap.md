@@ -69,3 +69,37 @@ A `personal` value that is copied keeps its mark. It enters the index of every p
 0.2.0 is held in place by tests. The domain behavior in this repository is held the same way: a deterministic network delays, duplicates, drops, and reorders a message, and a crash sits between the two commits. `skelpy dev` still opens one process. A name is not placed on one machine yet. `forget` of a copy already committed on another log stays unfinished until that log confirms the deletion. If the other node never answers, `forgotten` stays false.
 
 This is not absolute consistency at an unbounded scale. The absolute consistency stays inside the domain. The scale grows by adding domains, not by making one log pretend to be many.
+
+## Ideas from the audit
+
+These came from the problems in [issues](issues.md) and from six programs written as a user would write them. They are not promised. Each says which problem it comes from and which [design rule](design-limits.md) it must keep. An idea that is built is moved up, and one that is turned down is written in design limits with the reason.
+
+**A clock the server owns, and `now`.** One clock stamps every event with the wall time, made monotonic, and wakes for the earliest `after`, `every`, or delivery. `now` is the stamp of the event, `Time` has arithmetic with durations, and `every 1.day at "03:00" in "Europe/Rome"` fires once after downtime. From I-31, I-34, I-52. Keeps rules 3, 4, and 18.
+
+**One writer per log, and an operator channel.** A lock on the log and a signed loopback route on the server that `call`, `forget`, `copy`, and a browser linked as the operator use. From I-37, I-52, I-59. A person can be the operator in a window by a one-time code that `skelpy operator link` prints, as devices are linked. Keeps rules 3 and 9.
+
+**A key per subject (crypto-shredding).** Each personal value and everything derived from it is sealed under the key of its subject, and `forget` deletes the key, so every copy, tail, hash, and backup is unreadable at once. From I-35. It closes the `skelpy copy` limit. Keeps rule 14.
+
+**`Personal[T]`, `Secret`, and `Replica[T]` as types.** The three rules that work by names and shapes today (`personalField`, `leaks()`, `rejectCompare`) become type constructors that `fits` and `binop` enforce everywhere, and the syntactic passes are deleted. From I-28, I-29, I-44. Keeps rules 6, 7, and 13.
+
+**Window names as a namespace.** A screen declares what its window may hold, with kinds, as a view declares what it may see, and the server checks every frame against it. From I-25. Keeps rules 9 and 12.
+
+**Forms.** `form NewRoom -> open_room(title) { input title label "Room" ... button "create" }` submits once per gesture with one call id, clears its locals when the effect commits and keeps them when it refuses. A typed input (`input seats: Int`) parses on the device as a preview and on the server as the argument check. `if refused open_room { text "{refusal open_room}" }` shows the outcome in place, kept per window and not in the log. From I-45. Keeps rules 9, 12, and 13.
+
+**`reads`: a read of a second row that may be stale.** `effect add_to_cart(product: Id, qty: Int) reads catalog[product]` reads a row of a replica, takes no lock, and records the version that it read. A role check is `reads roles[caller]`, and a price is read on the server and not sent by the client, which is what the one-row rule forces a program to do today. A view field may be a lookup into a replica (`author_name = names[author].name`). From I-44. Keeps rules 1 and 2, since the read is declared as one that may be old.
+
+**Aggregates: `count`, `sum`, `mean`, with `where`.** Closed forms over a collection. `declassify` takes only these, lock analysis reads them as a read of the whole collection, and a screen can show a total without receiving rows. From I-28.
+
+**Owner-only fields in a view.** `note to author` sends the bytes only to the window whose caller is the subject, and an empty slot to everyone else. From I-28. Keeps rules 5 and 7.
+
+**A bounded `for` in an effect, over a list value.** `for l in c.lines limit 20 { after 0.ms take_stock(l.product, l.qty) key l.id else release(caller) }` iterates a list the effect already holds, with a limit that is required, and may only send crossings or touch the same row. From the shop program, where the checkout of N lines became a recursive chain of `after`. Keeps rules 1, 2, and 18.
+
+**An `Int` and `Text` library.** `<=`, `>=`, `%`, `else if`, `min`, `max`, `Int.parse` that gives an `Option`, and a closed list of methods: `Text.length`, `trim`, `lower`, `upper`, `starts_with`, `List.length`, `first`, `last`. A method that is not in the list is a compile error. Money gets `amount.percent(22, round half_even)` and `amount.split(3)`, whose parts sum back, with the rounding written and never implied (rule 15: no float).
+
+**Order and window of a flow.** `sort field desc` and `limit 50 from end`, so a chat shows its last messages. Both are bounded and the row index already keeps the order. Keeps rule 18.
+
+**A URL for each screen.** `go Chat(id)` pushes `/Chat/<id>` with typed arguments, the server checks the screen's `allow` when it is opened by URL, and `back` is the browser's history. A reload stays on the screen.
+
+**`skelpy install`.** It rebuilds `packages/` from `sky.lock.json`, compares each hash, and refuses a change, so a checkout is reproducible and `packages/` need not be committed. From I-58.
+
+**Hand-written ids that are not sequential.** `Id.new()` today gives `...01000000`, `...02000000`, which are guessable and unreadable on a screen. An Id is random in 128 bits and the log keeps it, so a replay gives the same one. A short form is for people to read.
