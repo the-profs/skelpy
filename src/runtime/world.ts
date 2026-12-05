@@ -1,3 +1,4 @@
+import { createHash, timingSafeEqual } from "crypto";
 import { compile } from "../check/compile.ts";
 import { personalField } from "../check/personal.ts";
 import { FLOW_CAP, type Program, type QueueNeed } from "../check/program.ts";
@@ -447,6 +448,7 @@ export class World {
       this.serverLog(wrong);
       return { ok: false, failure: "unavailable" };
     }
+    args = this.withSecrets(fn.params, args);
     if (live && this.liveStale(as, live)) return { ok: true, result: NONE };
     if (live) this.noteLive(as, live.field, live.gen);
     const env = this.env(caller);
@@ -659,6 +661,7 @@ export class World {
   private nestedCall(effect: string, as: string, args: Value[], callerId?: Value): Outcome {
     const fn = this.prog.effects.get(effect);
     if (!fn) throw new Halt("unavailable");
+    args = this.withSecrets(fn.params, args);
     const caller = callerId ?? this.session(as);
     const env = this.env(caller);
     fn.params.forEach((p, i) => env.set(p.name, args[i] ?? NONE));
@@ -782,6 +785,7 @@ export class World {
       },
       declassify: (expr, value) => this.declassify(expr, value),
       query: (recv, sql, params) => this.query(recv, sql, params),
+      verify: (recv, text) => this.verifySecret(recv, text),
       isMessage: (name) => this.prog.messages.has(name),
       message: (name, args, env) => this.projectMessage(name, args, env),
       forgotten: (id) => this.forgotten(id),
@@ -1031,6 +1035,17 @@ export class World {
     return runQuery(db, sql, params);
   }
 
+  // A text against a secret, in a time that does not depend on how much of it matches. Both sides are hashed
+  // first, so the length of the secret is not told either. An empty secret matches nothing.
+  private verifySecret(recv: Value, text: string): boolean {
+    if (recv.t !== "tag" || !recv.name.startsWith("secret:")) throw new Error("verify needs a secret");
+    const material = this.secretMaterial.get(recv.name.slice("secret:".length)) ?? "";
+    if (material === "") return false;
+    const a = createHash("sha256").update(material).digest();
+    const b = createHash("sha256").update(text).digest();
+    return timingSafeEqual(a, b);
+  }
+
   serverLog(detail: string) {
     this.logs.push(detail);
     console.error(detail);
@@ -1039,6 +1054,12 @@ export class World {
   private sync(env: Env) {
     for (const [name, value] of this.shared) env.set(name, value);
     if (this.draft) for (const [name, value] of this.draft) env.set(name, value);
+  }
+
+  // The arguments a caller sent, with each secret parameter given the secret it names, in its place.
+  private withSecrets(params: { name: string; secret?: boolean }[], args: Value[]): Value[] {
+    let next = 0;
+    return params.map((param) => (param.secret ? (this.secrets.get(param.name) ?? NONE) : (args[next++] ?? NONE)));
   }
 
   private markArgs(params: { personal?: string; name: string }[], args: Value[], caller: Value): Value[] {

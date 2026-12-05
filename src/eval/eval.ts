@@ -19,6 +19,7 @@ export type EvalHooks = {
   forgotten?: (id: Value) => boolean;
   textMax?: number;
   query?: (recv: Value, sql: string, params: Value[]) => Value;
+  verify?: (recv: Value, text: string) => boolean;
   pure?: (name: string, args: Value[], env: Env) => Value | undefined;
   isMessage?: (name: string) => boolean;
   message?: (name: string, args: Value[], env: Env) => Value;
@@ -161,6 +162,13 @@ export function evalExpr(e: SExpr, env: Env, hooks?: EvalHooks): Value {
         const params = e.args.slice(1).map((arg) => evalExpr(arg, env, hooks));
         if (!hooks?.query) throw new Error("query is only available on the server");
         return hooks.query(recv, sql.s, params);
+      }
+      if (e.name === "verify" && e.args.length === 1) {
+        const recv = evalExpr(e.recv, env, hooks);
+        const text = evalExpr(e.args[0]!, env, hooks);
+        if (text.t !== "text") throw new Error("verify takes a Text");
+        if (!hooks?.verify) throw new Error("verify is only available on the server");
+        return vbool(hooks.verify(recv, text.s));
       }
       if (e.recv.k === "name" && e.recv.n === "Id" && e.name === "new" && e.args.length === 0) {
         if (!hooks?.idNew) throw new Error("Id.new is only available inside an effect");

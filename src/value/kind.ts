@@ -101,11 +101,12 @@ function mismatch(type: SType, value: Value): string {
 }
 
 // The arguments of a call against the parameters of the effect: how many, and each one's kind.
-export function argumentError(prog: Program, effect: string, params: { name: string; type: SType; secret?: boolean }[], args: Value[]): string | null {
+// A secret parameter is not among them: the server gives the secret, and a caller never sends it.
+export function argumentError(prog: Program, effect: string, all: { name: string; type: SType; secret?: boolean }[], args: Value[]): string | null {
+  const params = all.filter((param) => !param.secret);
   if (args.length !== params.length) return `${effect} takes ${params.length} arguments, ${args.length} given`;
   for (let i = 0; i < params.length; i++) {
     const param = params[i]!;
-    if (param.secret) continue;
     const wrong = kindError(prog, args[i]!, param.type);
     if (wrong) return `${param.name} of ${effect} is ${wrong}`;
   }

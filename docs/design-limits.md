@@ -40,7 +40,7 @@ Each rule says what it forbids, why, and what would break if it were lifted. If 
 *If lifted:* every program would need to filter its own output, and one forgotten line would leak.
 
 **6. A `secret` is never stored, shown, or sent.**
-*Forbids:* writing a secret parameter, or anything made from it, into the state or the log.
+*Forbids:* writing a secret, or anything made from it, into the state or the log; comparing or combining it with anything but by `verify`; a screen that reads it; a caller that chooses which secret an effect gets; and an effect that queries a secret and writes shared state.
 
 **7. A `personal` value always belongs to someone, and it is fenced.**
 *Forbids:* a `personal` value without a subject, one that carries another person's subject, one that leaves through a view that does not list it, one that a caller files as someone else's, and an `allow` that reads one. A window receives a person's value only when it is that person's; every other window receives it sealed, in a flow, a shared value, or a record inside one.

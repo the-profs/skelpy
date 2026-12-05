@@ -1,4 +1,4 @@
-import { fail } from "../errors/errors.ts";
+import { fail, type Span } from "../errors/errors.ts";
 import type { Item, Stmt } from "../syntax/parser.ts";
 import { analyzeEffect, showIdentity } from "./effect/effects.ts";
 import { checkCrossings, checkPayload } from "./effect/payload.ts";
@@ -98,17 +98,33 @@ function checkRecords(prog: Program) {
   }
 }
 
+// A secret parameter asks for a declared secret, which the server gives; it is not an argument. A secret's
+// type keeps it from being stored or shown (types.ts). And a query waits on something outside, so an effect
+// that queries does not also hold a transaction on shared state.
 function checkSecrets(prog: Program) {
   for (const effect of prog.effects.values()) {
     for (const param of effect.params) {
-      if (!param.secret) continue;
-      const leaks = (stmts: Stmt[]): boolean => stmts.some((stmt) =>
-        (stmt.k === "write" && stmt.expr.k === "name" && stmt.expr.n === param.name)
-        || (stmt.k === "if" && (leaks(stmt.then) || leaks(stmt.else)))
-        || ((stmt.k === "at" || stmt.k === "gateCall" || stmt.k === "queueFull") && leaks(stmt.body)),
-      );
-      if (leaks(effect.body)) fail(param.span, "a secret cannot be stored");
+      if (param.secret && !prog.secrets.some((secret) => secret.name === param.name)) {
+        fail(param.span, `${param.name} is not a declared secret`, `declare it: secret ${param.name} = env("NAME") or connect("memory://${param.name}")`);
+      }
     }
+    let queries: Span | null = null;
+    let writes: Span | null = null;
+    walkStmts(effect.body, (e) => {
+      if (e.k === "method" && e.name === "query") queries ??= e.span;
+    });
+    const visit = (stmts: Stmt[]) => {
+      for (const stmt of stmts) {
+        if (stmt.k === "write" || stmt.k === "drop") writes ??= stmt.span;
+        if (stmt.k === "if") {
+          visit(stmt.then);
+          visit(stmt.else);
+        }
+        if (stmt.k === "at" || stmt.k === "gateCall" || stmt.k === "queueFull") visit(stmt.body);
+      }
+    };
+    visit(effect.body);
+    if (queries && writes) fail(writes, `effect ${effect.name} queries a secret and writes shared state`, "a call that waits does not hold a transaction: write in another effect, run with after");
   }
 }
 
