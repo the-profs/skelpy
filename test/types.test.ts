@@ -293,3 +293,24 @@ describe("what a program says about what it holds", () => {
     refuses(`${base} test "t" { expect history.empty == 1 }`, /./);
   });
 });
+
+describe("a migration is read as far as the program says", () => {
+  const order = `record Order { id: Id, owner: Id, total: Money[eur] }\nshared orders: List[Order] = []\nscreen Page { text "x" }\n`;
+  const first = `migrate Order 1 -> 2 { Order { id: id, owner: owner, cents: total_cents, n: 1 } }\n`;
+
+  test("a step reads what the step before it wrote", () => {
+    expect(() => load(`${order}${first}migrate Order 2 -> 3 { Order { id: id, owner: owner, total: cents eur } }`)).not.toThrow();
+    refuses(`${order}${first}migrate Order 2 -> 3 { Order { id: id, owner: owner, total: cnts eur } }`, /unknown name cnts/);
+    refuses(`${order}${first}migrate Order 2 -> 3 { Order { id: id, owner: owner, total: (n + "a") eur } }`, /./);
+  });
+
+  test("the first step has nothing before it, so what it reads is open", () => {
+    expect(() => load(`${order}migrate Order 1 -> 2 { Order { id: id, owner: owner, total: anything eur } }`)).not.toThrow();
+  });
+
+  test("a step that is not the last is not held to the record, and its own expressions are checked", () => {
+    expect(() => load(`${order}${first}migrate Order 2 -> 3 { Order { id: id, owner: owner, total: cents eur } }`)).not.toThrow();
+    refuses(`${order}migrate Order 1 -> 2 { Order { id: id, owner: owner, n: 1 + "a" } }\nmigrate Order 2 -> 3 { Order { id: id, owner: owner, total: 1 eur } }`, /\+/);
+    refuses(`${order}migrate Order 1 -> 2 { Order { id: id, owner: owner, n: 1 } }\nmigrate Order 2 -> 3 { Order { id: id, owner: owner, total: n } }`, /total of Order is Money\[eur\], found Int/);
+  });
+});
