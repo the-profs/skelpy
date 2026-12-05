@@ -1400,7 +1400,7 @@ describe("the remaining v1 edges", () => {
 
   test("quota, secrets, tells and indexes", () => {
     const source = `
-      secret db = connect("postgres://app")
+      secret db = connect("memory://app")
       shared stock = 5
       shared published = 0
       shared orders = []
@@ -1669,8 +1669,9 @@ describe("the rest of v1", () => {
   });
 
   test("a gate verifies the body before the effect, and a hot queue waits one second", () => {
+    process.env.SKELPY_TEST_STRIPE = "sek";
     const source = `
-      secret stripe_secret = connect("sek")
+      secret stripe_secret = env("SKELPY_TEST_STRIPE")
       gate stripe secret stripe_secret key event: Text { settled(id: Text) }
       shared paid = 0
       shared stock = 5
