@@ -59,10 +59,10 @@ Each rule says what it forbids, why, and what would break if it were lifted. If 
 **10. `allow` comes first, and nothing is allowed by default.**
 *Forbids:* an effect that does not begin with `allow`. A call that fails `allow` changes nothing.
 
-**11. `caller` and `operator` cannot be made by the program.**
-*Forbids:* a parameter, a `let`, or a `local` that takes either name, and an identity built from client input.
-*Why:* `allow caller == operator` is only a guard if `caller` is what the server knows.
-*Note:* the compiler does not yet enforce this, and it is tracked as an open problem in [issues.md](issues.md) (I-01 to I-03 hold the rest of what keeps rules 1 and 11 from being true in every case).
+**11. A name means one thing.**
+*Forbids:* a program that makes `caller`, `operator`, or `clock`, a name declared twice, and a name made inside an effect, a pure, a screen, or a test that hides another name that can be seen from there. The one exception is `effect charge(db: secret)`, which asks for the secret `db` on purpose.
+*Why:* `allow caller == operator` is only a guard if `caller` is what the server knows, and a rule such as "one effect, one row" is read from names. If a name could change its meaning in the middle of an effect, no rule read from names could be trusted.
+*If lifted:* a parameter named `caller` lets a client choose its own identity, and `let caller = other` walks an effect into a second row.
 
 ## Forgetting
 

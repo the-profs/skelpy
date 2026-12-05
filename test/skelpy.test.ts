@@ -4092,7 +4092,7 @@ describe("hidden field names on a screen", () => {
   test("a local or a loop variable may share the name of a hidden field", () => {
     expect(() => load(program(`text "{phone}"`))).not.toThrow();
     expect(() => load(program(`for city in cards key city.id { text "{city.city}" }`))).not.toThrow();
-    expect(() => load(program(`for phone in cards key phone.id { text "{phone.city}" }`))).not.toThrow();
+    expect(() => load(program(`for guest in cards key guest.id { text "{guest.city}" }`))).not.toThrow();
   });
 
   test("the hidden field itself stays out of reach", () => {

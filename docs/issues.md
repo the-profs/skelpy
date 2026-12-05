@@ -15,7 +15,6 @@ Many entries below share a cause. Fixing the cause may be better than fixing eac
 | Cause | Entries | What it points to |
 | --- | --- | --- |
 | The server trusts what the client sends, and has no one place that checks it | I-01, I-05, I-10, I-11, I-16, I-17 | One boundary that reads a client message against the program: arity and kind of every argument, the real address of the socket, and a bounded, caught decode |
-| The checker has no discipline of names | I-02, I-03, I-07 | One pass that declares each name once, reserves the names the runtime binds, and forbids shadowing, so an identity cannot be renamed |
 | A statement the runtime does not handle is skipped, not refused | I-06, I-08, I-09 | `runStmts` and the checker agree on a closed list of shapes, and what is outside it is an error at compile time and a throw at run time |
 | Input from outside the repository is used as a path | I-04, I-13 | A package name and a file name are validated where they are read |
 | The deployment is assumed to be a laptop | I-15, I-21, I-22 | `wss` when the page is `https`, the cost of a commit measured with the disk, and a release that is signed and run on each platform |
@@ -27,15 +26,6 @@ Many entries below share a cause. Fixing the cause may be better than fixing eac
 `World.call` binds `args[i] ?? NONE` and goes on. The window and the HTTP path pass what the client sent. `effect say(t: Text)` called with an `Int` or a `List` stores it in a `Text` shared, and `request(slot: Id, ...)` in `projects/booking` called with the text `"notanid"` writes `slot: notanid` into a booking. A missing argument is `none`, and an extra one is ignored. A `personal` argument is safe: the server puts the caller back as its subject.
 See: `world.call("say", "anna", [vint(5)])` returns `ok` and `note` holds `5`.
 Fix: before the `allow` runs, check the count and the kind of every argument against `fn.params`, with the same rule `fits` uses at compile time, and refuse with `unavailable`. A `Money[eur]` must be `eur`.
-
-**I-02. A parameter, or a `let`, named `caller` or `operator` replaces the identity.**
-`effect e(caller: Id) { allow caller == operator ... }` compiles. The parameter is bound after `caller`, so a client that sends the operator's `Id` passes `allow`.
-See: `world.call("e", "anna", [world.operatorId])` returns `ok`.
-Fix: refuse `caller`, `operator`, and the other names the runtime binds as a parameter name, a `let`, a `for` variable, a `local`, and a pattern name, with an error at the name.
-
-**I-03. `let caller = other` walks around the rule that an effect touches one row.**
-The checker names a row by the word it is indexed with. After `let caller = other`, `rs[caller]` is the row of `other` and is still counted as the caller's row, so an effect that writes `rs[caller]` and then `rs[caller]` again writes two rows and compiles. It follows from I-02 and goes away with it, but it needs its own test: the rule is the transaction.
-See: `rs[caller] <- ...`, `let caller = other`, `rs[caller] <- ...` compiles and commits both rows.
 
 **I-04. A package can write outside the program's folder.**
 `addPackageUrl` joins `manifest.name` and every name in `manifest.files` onto `packages/` without checking them, so `"files": ["../../../x.sky"]` writes beside the program, with the text the server sent. The local `addPackage` and `resolveProgram` use the same names.
@@ -60,10 +50,6 @@ Fix: use the address of the socket, `server.requestIP(req)`, and read the header
 **I-06. A write to a field of a shared record is dropped without an error.**
 `shared p: P = P { ... }` and `p.name <- "b"` returns `ok` and `p` is unchanged. `runStmts` handles `path <- x` for a name and for `rows[id]` and `rows[id].field`, and has no case for `name.field`.
 Fix: write the field and keep the record's kind, or refuse the line at compile time. Writing it is the better one, since `rows[id].field <- x` already does.
-
-**I-07. A name can be declared twice.**
-Two `shared n`, two `effect e`, two `screen S`, a parameter given twice, a field given twice in a `record`, and an `effect` and a `pure` of one name all compile. The second shared wins, the last argument wins, and a call finds the effect before the pure. `enum` already refuses a tag twice.
-Fix: one error at the second one, naming the line of the first.
 
 **I-08. A record kept in a collection does not have to have an `id`.**
 `record P { name: Text, age: Int }` in `shared ps: List[P]` compiles, and `ps[i] <- P { ... }` writes a row that no key finds. `drop ps[i]` then drops nothing and says `ok`.
