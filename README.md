@@ -100,7 +100,7 @@ screen Page sees Register {
 - Presence (a cursor, "someone is typing") stored next to the real data
 - A live channel that resends a whole list to a phone
 
-Read the [guide](docs/guide.md) for the model, and the [reference](docs/reference.md) for the commands and the forms. The [roadmap](docs/roadmap.md) says what the releases hold, and what many domains still leave open. The [known limits](docs/limits.md) are listed in one place. The [changelog](CHANGELOG.md) is the list of versions.
+Read the [guide](docs/guide.md) for the model, and the [reference](docs/reference.md) for the commands and the forms. The [roadmap](docs/roadmap.md) says what the releases hold, and what many domains still leave open. The [design limits](docs/design-limits.md) are the rules the language keeps on purpose. The [known limits](docs/limits.md) are what is not built yet. The [open problems](docs/issues.md) are the known mistakes. The [changelog](CHANGELOG.md) is the list of versions.
 
 ## Development
 
