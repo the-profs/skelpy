@@ -630,7 +630,7 @@ describe("flows", () => {
     shared orders = []
     flow rows(orders) as Register limit 2 where owner == caller sort total
     flow found(orders, q: Text) as Register limit 10 where customer == q
-    flow costly(orders) as Register limit 5 where internal_cost == 1 eur
+    flow costly(orders) as Register limit 5 where total < 200 eur
     screen Page sees Register {
       local q = "a"
       for item in found(q) key item.id { text "{item.customer}" }
@@ -664,6 +664,9 @@ describe("flows", () => {
     expect(found?.t === "list" && found.xs.map((r) => field(r, "id"))).toEqual([vint(1), vint(3)]);
     const costly = env?.t === "rec" ? field(env, "costly") : undefined;
     expect(costly?.t === "list" && costly.xs.length).toBe(2);
+    // A filter on what the view hides would tell the window which rows have it.
+    expect(() => load(source.replace("where total < 200 eur", "where internal_cost == 1 eur"))).toThrow(/internal_cost is not in view Register/);
+    expect(() => load(source.replace("sort total", "sort internal_cost"))).toThrow(/a flow sorts by what its view shows/);
     world.setLocal("anna", "q", vtext(""));
     const again = field(world.snapshot("anna"), "env");
     const empty = again?.t === "rec" ? field(again, "found") : undefined;

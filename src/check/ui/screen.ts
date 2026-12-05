@@ -62,11 +62,25 @@ export function checkFlow(flow: Item & { k: "flow" }, prog: Program) {
   if (!view) fail(flow.span, `unknown view ${flow.view}`);
   const record = prog.records.get(view.of);
   const fields = new Set(record?.fields.map((f) => f.name) ?? []);
+  // A window learns which rows it is sent and in what order, so \`where\` and \`sort\` read what the view shows and
+  // nothing it hides. A filter on hidden data is an effect's, behind its \`allow\`.
+  const shown = new Set(view.fields);
   if (flow.sort && record && !fields.has(flow.sort)) fail(flow.span, `${flow.sort} is not a field of ${record.name}`);
+  if (flow.sort && !shown.has(flow.sort)) fail(flow.span, `${flow.sort} is not in view ${view.name}, and a flow sorts by what its view shows`);
   if (!flow.where || !record) return;
   const known = new Set<string>([...fields, ...flow.params.map((p) => p.name), "caller", "anyone", ...prog.shared.keys(), ...prog.tags.keys()]);
+  // \`owner == caller\` is the one thing a hidden field may say: which rows are the caller's own, which it knows.
+  const own = new WeakSet<SExpr>();
+  walkExpr(flow.where, (e) => {
+    if (e.k !== "binop" || e.op !== "==") return;
+    if (e.b.k === "name" && e.b.n === "caller") own.add(e.a);
+    if (e.a.k === "name" && e.a.n === "caller") own.add(e.b);
+  });
   walkExpr(flow.where, (e) => {
     if (e.k === "name" && !known.has(e.n)) fail(e.span, `${e.n} is not in scope for this flow`);
+    if (e.k === "name" && fields.has(e.n) && !shown.has(e.n) && !own.has(e) && !flow.params.some((p) => p.name === e.n)) {
+      fail(e.span, `${e.n} is not in view ${view.name}, and a flow filters by what its view shows`, "a filter on what the view hides belongs to an effect, behind its allow");
+    }
   });
 }
 

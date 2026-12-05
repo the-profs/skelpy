@@ -82,7 +82,7 @@ screen Page sees Register {
 
 A field that `Register` does not list cannot be named on that screen, and it is not in what the window receives. The full record stays on the server.
 
-`flow` is a window over a `shared` collection: a view, a `where`, a `sort`, and a `limit`. The device receives that window, not the collection. Every flow names its view, a row reaches a window only when the view's `allow` holds for it (`allow owner == caller` sends each person their own rows), and a screen reads a flow only when its view is in the screen's `sees`.
+`flow` is a window over a `shared` collection: a view, a `where`, a `sort`, and a `limit`. The device receives that window, not the collection. Every flow names its view, a row reaches a window only when the view's `allow` holds for it (`allow owner == caller` sends each person their own rows), and a screen reads a flow only when its view is in the screen's `sees`. A `where` and a `sort` read the fields the view shows, since a window learns which rows it is sent and in what order; the one exception is `owner == caller`, which only says which rows are the caller's own.
 
 ## Records, money, identity
 
