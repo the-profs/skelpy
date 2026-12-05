@@ -230,7 +230,7 @@ function listen(world: World, source: string, opts: ServeOptions) {
   const lanes = new Map<object, { chunks: Uint8Array[]; readyAt: number }>();
 
   const server = Bun.serve({
-    port: opts.port ?? 4173,
+    port: opts.port ?? (Number(process.env.PORT) || 4173),
     async fetch(req, srv) {
       const url = new URL(req.url);
       if (url.pathname === "/live") {

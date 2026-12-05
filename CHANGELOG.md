@@ -6,6 +6,10 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 
 ### Added
 
+- The window opens `wss` on a page served over `https`, and waits longer with each failure to reach the server, from 200 ms to 5 s with a random part, where it opened `ws` always and tried every 200 ms. `scripts/tls.ts` serves the stock example behind a proxy that speaks `https` and checks it in a browser; CI and `bun run verify` run it.
+- `tell download "report.csv"(text)` saves the text, and the compiler asks for the name and one `Text`. It saved the name as the content. The gestures are a closed list, `go`, `back`, `scroll "top"` or `"bottom"`, `focus`, and `download`, each with the arguments it needs, and another does not compile.
+- `bench/disk.ts` measures a commit with a log on a real file: one that waits for its own `fsync`, and one that shares it. It fails when sharing is slower, or when the log does not give back every commit.
+- The server reads `PORT`. The release build checks the programs it made on a free port, signs nothing but publishes `SHA256SUMS`, and publishes only after the Windows and macOS binaries have started on Windows and macOS.
 - A log says its `format`, and a version that is given a newer log stops and says which version to open it with, where it read it as a damaged one. A log of 0.2.0 has no format and is read as 1. The `main` logs are format 2, so one is not taken back to 0.2.0.
 - A line that the program cannot carry out is refused where it is written, and none is skipped. A write to a field of a shared record, `p.name <- x`, was dropped and answered `ok`: it is written now. A write or a `drop` of any other shape, a record kept in a collection that has no `id: Id`, a row written at another key than its id, an effect called from `allow`, `session` or `close` in an effect, and effects that call each other in a loop do not compile. See What a line may do in the reference.
 - The server checks the arguments of a call against the parameters of the effect before anything reads them: how many, and the kind of each, down to the currency of a `Money`, the tags of an enum, the elements of a list, and the fields of a record. A `Text` could be written into an `Int` or an `Id` field by a window that sent one. See What a window sends in the reference.
@@ -36,6 +40,7 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 
 ### Fixed
 
+- `tell focus` with a name that holds a quote threw in the window. The input is found by comparing its name.
 - A package could write outside the folder of the program: a name of a file or of a package with a path in it, in a manifest that was fetched, was joined onto `packages/` as it came. A manifest is checked whole now, and a file that is too large is refused.
 - Installing a package again kept the files of the version before it, so the hash in `sky.lock.json` no longer matched and the program did not start. The folder is replaced.
 - A quota or the limit on wrong link codes could be reset by sending an `x-forwarded-for` header. The address of the socket is used, and the header only when `SKELPY_TRUST_PROXY=1`.

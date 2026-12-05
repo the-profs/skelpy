@@ -6,8 +6,9 @@ on:
   # A run by hand builds and runs everything but publishes nothing, so the release can be tried before a tag.
   workflow_dispatch:
 
+# A job gets what it needs and no more. Only the one that publishes may write.
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   test:
@@ -26,8 +27,8 @@ jobs:
       - run: bun test
       - run: bun src/serve/cli.ts test examples/stock.sky
 
-  release:
-    name: build and publish
+  build:
+    name: build
     needs: test
     runs-on: ubuntu-latest
     steps:
@@ -39,14 +40,69 @@ jobs:
       - name: Build the command and the stock server for four platforms, and run the Linux ones
         run: bash scripts/release.sh
       - name: Keep what was built
-        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
         uses: actions/upload-artifact@v5
         with:
           name: release
           path: release/*
           retention-days: 3
+
+  # What was built for Windows and macOS is started on Windows and macOS before anything is published.
+  run:
+    name: run what was built (${{ matrix.os }})
+    needs: build
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            command: skelpy-windows-x64.exe
+            stock: stock-windows-x64.exe
+          - os: macos-latest
+            command: skelpy-darwin-arm64
+            stock: stock-darwin-arm64
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v5
+        with:
+          name: release
+          path: release
+      - name: The command runs the program tests
+        run: |
+          chmod +x "release/${{ matrix.command }}" "release/${{ matrix.stock }}" || true
+          "release/${{ matrix.command }}" test examples/stock.sky
+      - name: The stock server serves its page and its client
+        run: |
+          port=4391
+          PORT=$port "release/${{ matrix.stock }}" &
+          pid=$!
+          ok=0
+          for _ in $(seq 1 50); do
+            if curl -fs -o /dev/null "http://localhost:$port/"; then ok=1; break; fi
+            sleep 0.3
+          done
+          size=$(curl -fs "http://localhost:$port/runtime.js" | wc -c)
+          kill "$pid" || true
+          [ "$ok" = 1 ] && [ "$size" -gt 1000 ]
+
+  publish:
+    name: publish
+    if: ${{ startsWith(github.ref, 'refs/tags/') }}
+    needs: run
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          name: release
+          path: release
+      - name: The files are the ones that were built
+        run: cd release && sha256sum --check SHA256SUMS
       - name: Publish
-        if: ${{ startsWith(github.ref, 'refs/tags/') }}
         uses: softprops/action-gh-release@v2
         with:
           generate_release_notes: true
@@ -54,5 +110,6 @@ jobs:
           body: |
             `skelpy-*` is the command. It runs a `.sky` program.
             `stock-*` is the stock example as a server, not the toolchain.
+            `SHA256SUMS` lists the checksum of each file: `sha256sum --check SHA256SUMS`.
             To change the language, clone the repository and use Bun.
             See the README.

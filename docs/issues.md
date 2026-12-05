@@ -8,41 +8,18 @@ Each entry has a number that is not reused, how bad it is, how to see it, and wh
 
 Found by reading and running the code on 5 December 2026, at `02a3e9e`. The pass covered the compiler, the runtime and its log, the HTTP server and the account routes, the packages, the browser client, the benchmarks, and the release workflow. It did not read every line: `src/client/main.ts` was read for output sinks and for what it sends, not for every layout rule, and the benchmarks were read, not rerun on other machines.
 
-## Causes
-
-Many entries below share a cause. Fixing the cause may be better than fixing each entry, and may change a rule, so decide on the cause first.
-
-| Cause | Entries | What it points to |
-| --- | --- | --- |
-| The deployment is assumed to be a laptop | I-15, I-21, I-22 | `wss` when the page is `https`, the cost of a commit measured with the disk, and a release that is signed and run on each platform |
-| The docs say more than the code does | I-21 | A claim in a doc names the test or the benchmark that holds it |
-
-## High
-
-**I-15. The client always opens `ws://`.**
-`src/client/socket.ts` builds `ws://${location.host}/live`. A page served over `https` is not allowed to open it, so the window never connects. The server marks the cookie `Secure` on every host that is not a loopback name, which means a program that is not on `localhost` has to be on `https`, and there it does not work.
-Fix: `wss` when `location.protocol` is `https:`, and a browser check that serves the page behind a TLS proxy.
-
 ## Medium
 
-**I-21. No benchmark runs with a disk.**
-`bench/commit.ts`, `personal.ts`, `fanout.ts`, and `mine.ts` use a `World` that has no log, so none of the costs in [limits.md](limits.md) includes a write or an `fsync`, and the sentence that commits share one `fsync` is not measured at all. CI holds a ratio, not a time.
-Fix: run each benchmark once with `attachLog` on a real file, and put both numbers in `limits.md`.
+**I-22. The release workflow that checks Windows and macOS has not run yet.**
+`release.yml` now builds once, starts the Windows and macOS binaries on those systems, and publishes only after both start. It was written without a runner to try it on, and the non-host build of `scripts/release.sh`, which cross-compiles four targets, needs a network that the machine it was written on does not have. The first run of it by hand (`workflow_dispatch`) is the check.
+Fix: run it once by hand before the next tag, and correct what it says.
 
 ## Low
 
-**I-18. `tell download` writes its argument as the name and as the content.**
-`socket.ts` sets `link.download = arg` and `new Blob([arg])`. A file named `report.csv` holds the text `report.csv`.
-Fix: decide what `download` takes, a name and a text, and say it in the reference.
+**I-23. The actions of the workflows are pinned by a tag and not by a commit.**
+`actions/checkout`, `oven-sh/setup-bun`, `actions/upload-artifact`, `actions/download-artifact`, and `softprops/action-gh-release` are named by a major version. A tag can be moved. The job that publishes is the only one that can write, and it uses the last of them.
+Fix: pin each by the commit that its tag points to, with the tag in a comment, and let Dependabot move them.
 
-**I-19. The window reconnects after a fixed 200 ms, with no limit.**
-After a restart, every window comes back in the same instant and again every 200 ms until it connects.
-Fix: back off with a random delay, up to a few seconds.
-
-**I-20. `tell focus` builds a selector from the program's text.**
-`querySelector(`[data-name="${arg}"]`)` throws on a name that holds a quote. The text is the program's and not the caller's, so this is a crash of one handler.
-Fix: look the element up by comparing `dataset.name`.
-
-**I-22. The release is not signed, and what it builds is not all run.**
-The release job builds four platforms and runs the Linux one. The Windows and macOS binaries are published without being started. No checksums are published. `softprops/action-gh-release` is pinned by a tag, not a commit, in a job with `contents: write`. `scripts/release.sh` serves on port 4173 and fails if it is taken.
-Fix: run each binary on its own platform in the matrix, publish a `SHA256SUMS` file, pin the actions by commit, and pick a free port.
+**I-24. An effect that assigns to a name that is not shared writes a screen `local` of the caller.**
+In `runStmts`, `name <- value` on a name that is not a `shared` calls `setLocal(session, name, value)`. For a `let` variable this makes a `local` of the same name appear on the caller's screen state as well as in the effect. Whether anything reads it was not checked.
+Fix: find out. An effect should not write a screen's state under a name it made itself.

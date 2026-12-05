@@ -48,7 +48,9 @@ else
 fi
 
 # A server is started and asked for its page and its client, the way a person who downloaded it would.
-port=4173
+# It listens on a port that is free, which the server reads from PORT.
+port=$(bun -e 'const s = Bun.serve({ port: 0, fetch: () => new Response("") }); console.log(s.port); s.stop(true);')
+export PORT="$port"
 serves() {
   local what="$1"
   shift
@@ -80,5 +82,9 @@ trap 'restore; rm -rf "$tmp"' EXIT
 cp "$stock_bin" "$tmp/stock"
 serves "the stock server" "$tmp/stock"
 serves "the command" "$command_bin" dev examples/stock.sky
+if [ "$host" = 0 ]; then
+  # What a person downloads is checked against what was built here.
+  (cd release && sha256sum skelpy-* stock-* > SHA256SUMS)
+fi
 ls -la release
 printf '\nrelease build ok\n'

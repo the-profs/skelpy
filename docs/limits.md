@@ -13,11 +13,11 @@
 ## One machine, one log
 
 - All commits of a program go through one log, one after the other. A second machine is not part of a release. `skelpy copy` makes a file, not a replica.
-- Commits that are ready at the same time share one `fsync`.
+- Commits that are ready at the same time share one `fsync`. `bench/disk.ts` measures it with a log on a real file: on a Linux machine with an ordinary disk, a commit that waits for its own `fsync` took about 1.8 ms, and one that shared an `fsync` with 49 others took about 0.13 ms. The figures depend on the disk. CI holds only that sharing is not slower, and that the log gives back every commit.
 
 ## Cost of a commit
 
-Measured by `bench/commit.ts`, `bench/personal.ts`, `bench/fanout.ts`, and `bench/mine.ts`, which CI runs. The second one measures a commit, a drop, and a `forget`. The third measures a row update that reaches 300 windows. The fourth measures a commit that reaches 300 windows that each show another person's rows.
+Measured by `bench/commit.ts`, `bench/personal.ts`, `bench/fanout.ts`, and `bench/mine.ts`, which CI runs, without a log on disk, so their figures hold no write and no `fsync`. `bench/disk.ts` is the one that does. The second one measures a commit, a drop, and a `forget`. The third measures a row update that reaches 300 windows. The fourth measures a commit that reaches 300 windows that each show another person's rows.
 
 - A row update reaches 300 windows in about 1 ms, with 500 rows or with 8000. The patch is built once for the windows that see the same thing.
 
@@ -50,4 +50,4 @@ Measured by `bench/commit.ts`, `bench/personal.ts`, `bench/fanout.ts`, and `benc
 ## Where it runs
 
 - Bun 1.4.5 or later. CI pins 1.4.5 on Linux, Windows, and macOS.
-- The browser client is checked on Chromium, Firefox, and WebKit, on Linux, by `scripts/browser.ts` on the stock example, `scripts/field.ts` on `examples/signup.sky`, and `projects/booking/browser.ts`, which does two guests, a booking, a refusal, a cancellation, and a `forget`. A phone or a tablet is not checked.
+- The browser client is checked on Chromium, Firefox, and WebKit, on Linux, by `scripts/browser.ts` on the stock example, `scripts/field.ts` on `examples/signup.sky`, `scripts/tls.ts` on the stock example behind a proxy that speaks `https`, and `projects/booking/browser.ts`, which does two guests, a booking, a refusal, a cancellation, and a `forget`. A phone or a tablet is not checked.

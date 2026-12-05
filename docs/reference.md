@@ -28,7 +28,7 @@ skelpy publish
 
 `shared` `local` `presence` `secret` `pure` `effect` `view` `message` `screen` `sees` `flow` `limit` `key` `if` `else` `for` `in` `preview` `tell` `live` `test` `expect` `history` `session` `close` `as` `not` `and` `or` `true` `false` `allow` `anyone` `reject` `record` `let` `drop` `export` `use` `component` `pending` `forgotten` `failure` `enum` `migrate` `personal` `none` `some` `is` `where` `sort` `after` `stop` `every` `gate` `locks` `at` `queue` `forget` `declassify` `replica` `placeholder`
 
-After `tell`, the gestures are `focus`, `scroll`, `go`, `back`, and `download`. `go` takes a screen: `tell go Detail(id)`.
+After `tell`, the gestures are `focus`, `scroll`, `go`, `back`, and `download`, and no others. `go` takes a screen: `tell go Detail(id)`. `scroll` takes `"top"` or `"bottom"`, `focus` the name of an input, `back` nothing, and `download` the name of the file and the text that it holds: `tell download "report.csv"(text)`.
 
 ## Names
 

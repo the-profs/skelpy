@@ -44,6 +44,8 @@ jobs:
         run: bun bench/fanout.ts
       - name: Commit cost with a window for each person
         run: bun bench/mine.ts
+      - name: Commit cost with the disk
+        run: bun bench/disk.ts
 
   release:
     name: release build
@@ -78,5 +80,7 @@ jobs:
         run: bun scripts/browser.ts
       - name: Signup example, a label and a hint
         run: bun scripts/field.ts
+      - name: Stock example behind an https proxy
+        run: bun scripts/tls.ts
       - name: Booking project, two guests
         run: bun projects/booking/browser.ts

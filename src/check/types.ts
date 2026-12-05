@@ -480,7 +480,10 @@ class Checker {
       case "tell": {
         const screen = stmt.op === "go" ? this.prog.screens.get(stmt.arg) : undefined;
         if (screen) this.callArgs(stmt.arg, screen.params, stmt.args, scope, stmt.span);
-        else for (const arg of stmt.args) this.expr(arg, scope);
+        else for (const arg of stmt.args) {
+          const got = this.expr(arg, scope);
+          if (stmt.op === "download" && !fits(got, TEXT)) this.err(arg.span, `a download is Text, found ${show(got)}`);
+        }
         return;
       }
       default:
