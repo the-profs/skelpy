@@ -4,7 +4,7 @@ import { FLOW_CAP, type Program, type QueueNeed } from "../check/program.ts";
 import { assertSchema, schemaHeader, type SchemaHeader } from "../check/schema.ts";
 import { runQuery, type Database } from "./query.ts";
 import { encode } from "../value/codec.ts";
-import { evalExpr, type Env } from "../eval/eval.ts";
+import { evalBound, evalExpr, type Env, type EvalHooks } from "../eval/eval.ts";
 import { fail } from "../errors/errors.ts";
 import type { SExpr } from "../syntax/expr.ts";
 import { parse, type Item, type Stmt } from "../syntax/parser.ts";
@@ -656,8 +656,16 @@ export class World {
     this.flow.names.clear();
   }
 
+  private evBound(e: SExpr, env: Env): { value: Value; binds: [string, Value][] } {
+    return evalBound(e, env, this.hooks());
+  }
+
   private ev(e: SExpr, env: Env): Value {
-    return evalExpr(e, env, {
+    return evalExpr(e, env, this.hooks());
+  }
+
+  private hooks(): EvalHooks {
+    return {
       idNew: () => vid(this.nextId++),
       versions: this.prog.version,
       textMax: this.textMax,
@@ -675,7 +683,7 @@ export class World {
       message: (name, args, env) => this.projectMessage(name, args, env),
       forgotten: (id) => this.forgotten(id),
       pure: (name, args, scope) => this.runPure(name, args, scope),
-    });
+    };
   }
 
   private pureDepth = 0;
@@ -1359,6 +1367,7 @@ export class World {
       session: (name, id) => w.session(name, id),
       close: (name) => w.close(name),
       ev: (expr, env) => w.ev(expr, env),
+      evBound: (expr, env) => w.evBound(expr, env),
       invoke: (stmt, env, session) => w.invoke(stmt, env, session),
       setLocal: (session, name, value) => w.setLocal(session, name, value),
       advance: (ms) => w.advance(ms),

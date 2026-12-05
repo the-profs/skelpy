@@ -27,6 +27,7 @@ export type StmtHost = {
   readonly gateKeyTtl: number;
   readonly clockId: Value;
   readonly prog: Program;
+  evBound(expr: SExpr, env: Env): { value: Value; binds: [string, Value][] };
   readonly shared: Map<string, Value>;
   readonly sessions: Map<string, SessionState>;
   readonly forcedFull: Set<string>;
@@ -260,22 +261,22 @@ export function runStmts(host: StmtHost, body: Stmt[], env: Env, writes: [string
       continue;
     }
     if (stmt.k === "if") {
-      if (stmt.cond.k === "is" && stmt.cond.pattern.k === "some") {
-        const subject = host.ev(stmt.cond.a, env);
-        if (subject.t === "some") {
-          const name = stmt.cond.pattern.name;
-          const prev = name ? env.get(name) : undefined;
-          const had = name ? env.has(name) : false;
-          if (name) env.set(name, subject.v);
-          runStmts(host, stmt.then, env, writes, session);
-          if (!name) continue;
-          if (had && prev) env.set(name, prev);
-          else env.delete(name);
-        } else runStmts(host, stmt.else, env, writes, session);
+      const cond = host.evBound(stmt.cond, env);
+      if (!isTruthy(cond.value)) {
+        runStmts(host, stmt.else, env, writes, session);
         continue;
       }
-      const branch = isTruthy(host.ev(stmt.cond, env)) ? stmt.then : stmt.else;
-      runStmts(host, branch, env, writes, session);
+      // The names the condition binds are there for the block, and what they shadowed is put back after.
+      const shadowed = cond.binds.map(([name]) => [name, env.get(name)] as const);
+      for (const [name, value] of cond.binds) env.set(name, value);
+      try {
+        runStmts(host, stmt.then, env, writes, session);
+      } finally {
+        for (const [name, before] of shadowed) {
+          if (before) env.set(name, before);
+          else env.delete(name);
+        }
+      }
     }
   }
 }

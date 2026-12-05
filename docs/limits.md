@@ -45,7 +45,8 @@ Measured by `bench/commit.ts`, `bench/personal.ts`, `bench/fanout.ts`, and `benc
 
 - An effect calls a `pure` only when the pure depends on its arguments alone, and the pures it calls do too. A pure that reads shared state would read what the effect has not locked, so the effect reads it and passes it in. A test calls any pure.
 - An `input` has no label of its own. `placeholder` says what to type while it is empty, and a `text` above it names it once it holds text. `hint` is the message that `check` shows.
-- A field of a row that may be missing does not compare: `none == 2` fails with a message that says to test `is some` or `is none` first. Whether a program may compare an Option is decided when it runs, not when it is compiled.
+- The kinds of a program are checked when it loads, as far as the program fixes them. What it does not fix stays open: a collection that nothing writes a record into and no `flow` shows, a `query` result, `history`, `presence`, a `migrate` body, a `message` argument, the type after `->` on an effect. The reference lists them.
+- A field of a row that may be missing, `orders[id].total`, is read as the field. When the row is not there, `orders[id].total == 2` fails with a message that says to test `is some` first, and `orders[id].total + 1` fails with `unavailable`. The compiler does not see that, because a row that is there is the usual case and the guide writes it so. `orders[id] is some(held) and ...` is the form that cannot fail.
 
 ## Where it runs
 

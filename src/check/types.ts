@@ -1,0 +1,843 @@
+// Types, checked before a program runs.
+//
+// A value has a kind (Int, Text, Money[eur], a record, a list of something, an Option of something),
+// and most mistakes with kinds used to show up only when the line ran: a Text written into an Int
+// shared, a record with a field missing, an `if` on a number, an argument of the wrong kind. The checker
+// reads every expression and statement and says so before the program starts.
+//
+// It says so only when it knows. A name whose kind the program does not fix (a collection that nothing
+// writes to or shows, a value from a secret or a query) is `any`, and `any` fits wherever it is put. So a
+// program that is right is never refused for what the checker could not tell, and a program that is
+// wrong in a way it can see is refused with the place and the two kinds.
+import { CompileError, type Span } from "../errors/errors.ts";
+import type { Pattern, SExpr, SType } from "../syntax/expr.ts";
+import type { Item, Stmt } from "../syntax/parser.ts";
+import type { Action, Ui } from "../syntax/ui.ts";
+import type { Program } from "./program.ts";
+
+export type Ty =
+  | { k: "any" }
+  | { k: "int" }
+  | { k: "text" }
+  | { k: "bool" }
+  | { k: "id" }
+  | { k: "time" }
+  | { k: "money"; cur: string | null }
+  | { k: "tag"; of: string | null }
+  | { k: "rec"; name: string }
+  | { k: "list"; of: Ty }
+  | { k: "opt"; of: Ty };
+
+const ANY: Ty = { k: "any" };
+const INT: Ty = { k: "int" };
+const TEXT: Ty = { k: "text" };
+const BOOL: Ty = { k: "bool" };
+const ID: Ty = { k: "id" };
+
+export function show(t: Ty): string {
+  switch (t.k) {
+    case "any":
+      return "a value";
+    case "int":
+      return "Int";
+    case "text":
+      return "Text";
+    case "bool":
+      return "Bool";
+    case "id":
+      return "Id";
+    case "time":
+      return "Time";
+    case "money":
+      return t.cur ? `Money[${t.cur.toLowerCase()}]` : "Money";
+    case "tag":
+      return t.of ?? "a tag";
+    case "rec":
+      return t.name;
+    case "list":
+      return t.of.k === "any" ? "List" : `List[${show(t.of)}]`;
+    case "opt":
+      return t.of.k === "any" ? "an Option" : `Option[${show(t.of)}]`;
+  }
+}
+
+// Whether a value of kind `got` may be put where `want` is asked for.
+export function fits(got: Ty, want: Ty): boolean {
+  if (got.k === "any" || want.k === "any") return true;
+  if (got.k === "opt") return want.k === "opt" && fits(got.of, want.of);
+  if (want.k === "opt") return fits(got, want.of);
+  switch (got.k) {
+    case "money":
+      return want.k === "money" && (got.cur === null || want.cur === null || got.cur === want.cur);
+    case "tag":
+      return want.k === "tag" && (got.of === null || want.of === null || got.of === want.of);
+    case "rec":
+      return want.k === "rec" && got.name === want.name;
+    case "list":
+      return want.k === "list" && fits(got.of, want.of);
+    default:
+      return got.k === want.k;
+  }
+}
+
+// The one kind that two values share, or null when they cannot.
+function join(a: Ty, b: Ty): Ty | null {
+  if (a.k === "any") return b;
+  if (b.k === "any") return a;
+  if (a.k === "opt" && b.k === "opt") {
+    const of = join(a.of, b.of);
+    return of ? { k: "opt", of } : null;
+  }
+  if (fits(a, b)) return b.k === "money" && b.cur === null ? a : b.k === "tag" && b.of === null ? a : b;
+  if (fits(b, a)) return a;
+  return null;
+}
+
+export type TypeError = { span: Span; message: string; in?: string };
+
+type Scope = Map<string, Ty>;
+
+// Where a statement runs: an effect, a test, or a screen's actions.
+type Context = { effect: Item & { k: "effect" } | null; result: Ty | null; out: { result: Ty | null } };
+
+export function typeErrors(prog: Program): TypeError[] {
+  return new Checker(prog).run();
+}
+
+export function checkTypes(prog: Program, source = "") {
+  const found = typeErrors(prog);
+  if (found.length === 0) return;
+  if (process.env.SKELPY_TYPES === "report") {
+    for (const item of found) console.error(`types ${item.span.line}:${item.span.col}: ${item.message} [${item.in}] | ${(source.split("\n")[item.span.line - 1] ?? "").trim()}`);
+    return;
+  }
+  throw new CompileError(found[0]!.message, found[0]!.span);
+}
+
+class Checker {
+  private errors: TypeError[] = [];
+  private at = "";
+  private shared = new Map<string, Ty>();
+  private rows = new Map<string, Ty>();
+  private results = new Map<string, Ty>();
+  private gateCalls = new Map<string, { name: string; params: { name: string; type: SType; span: Span }[] }>();
+
+  constructor(private readonly prog: Program) {}
+
+  run(): TypeError[] {
+    for (const gate of this.prog.gates) for (const call of gate.calls) this.gateCalls.set(call.name, call);
+    this.records();
+    this.collections();
+    for (const item of this.prog.items) if (item.k === "shared") this.declareShared(item);
+    for (const flow of this.prog.flows.values()) this.flow(flow);
+    for (const pure of this.prog.pures.values()) (this.at = `pure ${pure.name}`), this.pure(pure);
+    for (const effect of this.prog.effects.values()) (this.at = `effect ${effect.name}`), this.effect(effect);
+    for (const item of this.prog.items) {
+      this.at = `${item.k} ${"name" in item ? item.name : ""}`;
+      if (item.k === "test") this.test(item);
+      if (item.k === "screen") this.screen(item);
+      if ((item.k === "view" || item.k === "message") && item.allow) this.need(item.allow, this.rowScope(item.of), BOOL);
+      if (item.k === "every") this.every(item);
+    }
+    return this.errors;
+  }
+
+  private err(span: Span, message: string) {
+    this.errors.push({ span, message, in: this.at });
+  }
+
+  // ---- what the program declares
+
+  private records() {
+    for (const record of this.prog.records.values()) {
+      for (const field of record.fields) this.declared(field.type);
+    }
+  }
+
+  // The kind that a written type stands for.
+  declared(type: SType): Ty {
+    switch (type.name) {
+      case "Int":
+        return INT;
+      case "Text":
+        return TEXT;
+      case "Bool":
+        return BOOL;
+      case "Id":
+        return ID;
+      case "Time":
+        return { k: "time" };
+      case "Money":
+        return { k: "money", cur: type.arg ? type.arg.name.toUpperCase() : null };
+      case "List":
+        return { k: "list", of: type.arg ? this.declared(type.arg) : ANY };
+      case "Option":
+        return { k: "opt", of: type.arg ? this.declared(type.arg) : ANY };
+      case "secret":
+        return ANY;
+    }
+    if (this.prog.enums.has(type.name)) return { k: "tag", of: type.name };
+    if (this.prog.records.has(type.name)) return { k: "rec", name: type.name };
+    this.err(type.span, `unknown type ${type.name}`);
+    return ANY;
+  }
+
+  private fieldType(record: string, name: string): Ty | undefined {
+    const found = this.prog.records.get(record)?.fields.find((field) => field.name === name);
+    return found ? this.declared(found.type) : undefined;
+  }
+
+  // The rows a collection holds are what the program shows of it and writes into it. A collection whose
+  // rows nothing says stays `any`, and two kinds of row written into one collection are a mistake.
+  private collections() {
+    const learn = (name: string, row: Ty, span: Span) => {
+      const known = this.rows.get(name);
+      if (!known) {
+        this.rows.set(name, row);
+        return;
+      }
+      if (!join(known, row)) this.err(span, `${name} holds ${show(known)} and ${show(row)}`);
+    };
+    for (const flow of this.prog.flows.values()) {
+      const view = flow.view ? this.prog.views.get(flow.view) : undefined;
+      if (view && this.prog.records.has(view.of)) learn(flow.collection, { k: "rec", name: view.of }, flow.span);
+    }
+    const walk = (stmts: Stmt[]) => {
+      for (const stmt of stmts) {
+        if (stmt.k === "write" && stmt.path.steps.length === 1 && stmt.path.steps[0]!.k === "index" && stmt.expr.k === "record" && this.prog.records.has(stmt.expr.name)) {
+          learn(stmt.path.root, { k: "rec", name: stmt.expr.name }, stmt.span);
+        }
+        if (stmt.k === "if") {
+          walk(stmt.then);
+          walk(stmt.else);
+        }
+        if (stmt.k === "at" || stmt.k === "gateCall" || stmt.k === "queueFull") walk(stmt.body);
+      }
+    };
+    for (const effect of this.prog.effects.values()) walk(effect.body);
+    for (const test of this.prog.tests) walk(test.body);
+    for (const shared of this.prog.shared.values()) {
+      if (!shared.replicaOf) continue;
+      const row = this.rows.get(shared.replicaOf);
+      if (row && !this.rows.has(shared.name)) this.rows.set(shared.name, row);
+    }
+  }
+
+  private declareShared(item: Item & { k: "shared" }) {
+    let t = this.expr(item.init, new Map());
+    if (item.replicaOf) t = this.shared.get(item.replicaOf) ?? t;
+    if (t.k === "list" && t.of.k === "any") t = { k: "list", of: this.rows.get(item.name) ?? ANY };
+    this.shared.set(item.name, t);
+  }
+
+  // What every body may read: the shared state, and the names the server gives.
+  private globals(): Scope {
+    const scope: Scope = new Map(this.shared);
+    scope.set("caller", ID);
+    scope.set("operator", ID);
+    scope.set("clock", ID);
+    scope.set("anyone", BOOL);
+    scope.set("presence", ANY);
+    scope.set("history", ANY);
+    // A gate is a caller with an identity, and an effect's name is a value a test can compare to the history.
+    for (const gate of this.prog.gates) scope.set(gate.name, ID);
+    for (const name of this.prog.effects.keys()) if (!scope.has(name)) scope.set(name, ANY);
+    return scope;
+  }
+
+  // A row's own fields, which a view's or a message's `allow` names.
+  private rowScope(record: string): Scope {
+    const scope = this.globals();
+    for (const field of this.prog.records.get(record)?.fields ?? []) scope.set(field.name, this.declared(field.type));
+    return scope;
+  }
+
+  private paramScope(params: { name: string; type: SType }[], scope: Scope): Scope {
+    const next = new Map(scope);
+    for (const param of params) next.set(param.name, this.declared(param.type));
+    return next;
+  }
+
+  // ---- the items
+
+  private flow(flow: Item & { k: "flow" }) {
+    const view = flow.view ? this.prog.views.get(flow.view) : undefined;
+    const record = view?.of ?? "";
+    const rec = this.prog.records.get(record);
+    if (!flow.where) return;
+    const scope = this.paramScope(flow.params, this.globals());
+    if (rec) {
+      // A row's own fields are what the condition names. The caller and the parameters stay what they are.
+      for (const field of rec.fields) if (field.name !== "caller" && !flow.params.some((p) => p.name === field.name)) scope.set(field.name, this.declared(field.type));
+    }
+    this.need(flow.where, scope, BOOL);
+  }
+
+  private pure(pure: Item & { k: "pure" }) {
+    const scope = this.paramScope(pure.params, this.globals());
+    const want = this.declared(pure.ret);
+    const got = this.expr(pure.body, scope);
+    if (!fits(got, want)) this.err(pure.body.span, `${pure.name} returns ${show(want)}, found ${show(got)}`);
+  }
+
+  private effect(effect: Item & { k: "effect" }) {
+    const scope = this.paramScope(effect.params, this.globals());
+    const ctx: Context = { effect, result: null, out: { result: null } };
+    this.stmts(effect.body, scope, ctx);
+    this.results.set(effect.name, ctx.out.result ?? ANY);
+  }
+
+  private test(test: Item & { k: "test" }) {
+    this.stmts(test.body, this.globals(), { effect: null, result: null, out: { result: null } });
+  }
+
+  private every(item: Item & { k: "every" }) {
+    const target = this.prog.effects.get(item.name);
+    if (target) this.callArgs(item.name, target.params, item.args, this.globals(), item.span);
+  }
+
+  // ---- statements
+
+  private stmts(body: Stmt[], scope: Scope, ctx: Context) {
+    for (const stmt of body) this.stmt(stmt, scope, ctx);
+  }
+
+  private stmt(stmt: Stmt, scope: Scope, ctx: Context) {
+    switch (stmt.k) {
+      case "allow":
+        this.need(stmt.expr, scope, BOOL);
+        return;
+      case "let":
+        scope.set(stmt.name, this.expr(stmt.expr, scope));
+        return;
+      case "local":
+      case "presence":
+        scope.set(stmt.name, this.expr(stmt.expr, scope));
+        return;
+      case "assign": {
+        const got = this.expr(stmt.expr, scope);
+        const want = scope.get(stmt.name);
+        if (want && !fits(got, want)) this.err(stmt.expr.span, `${stmt.name} is ${show(want)}, found ${show(got)}`);
+        return;
+      }
+      case "write":
+        this.write(stmt, scope);
+        return;
+      case "drop":
+        this.path(stmt.path, scope, stmt.span);
+        return;
+      case "if": {
+        this.condition(stmt.cond, scope);
+        const inner = new Map(scope);
+        this.bindPattern(stmt.cond, inner);
+        this.stmts(stmt.then, inner, ctx);
+        this.stmts(stmt.else, new Map(scope), ctx);
+        return;
+      }
+      case "call":
+        this.callStmt(stmt, scope);
+        return;
+      case "after":
+        this.after(stmt, scope);
+        return;
+      case "stop":
+        for (const arg of stmt.args) this.expr(arg, scope);
+        return;
+      case "forget":
+        this.expr(stmt.subject, scope);
+        return;
+      case "at":
+      case "queueFull":
+        this.stmts(stmt.body, new Map(scope), ctx);
+        return;
+      case "gateCall":
+        this.stmts(stmt.body, new Map(scope), ctx);
+        return;
+      case "result": {
+        const got = this.expr(stmt.expr, scope);
+        if (ctx.out.result === null) ctx.out.result = got;
+        return;
+      }
+      case "expect":
+        this.need(stmt.expr, scope, BOOL);
+        return;
+      case "session":
+        scope.set(stmt.name, ID);
+        return;
+      case "tell":
+        for (const arg of stmt.args) this.expr(arg, scope);
+        return;
+      default:
+        return;
+    }
+  }
+
+  // `x is some(found)` names what x holds, for the rest of an `and` and for the block the condition guards.
+  private bindPattern(cond: SExpr, scope: Scope) {
+    if (cond.k === "is" && cond.pattern.k === "some" && cond.pattern.name) {
+      const subject = this.expr(cond.a, scope);
+      scope.set(cond.pattern.name, subject.k === "opt" ? subject.of : ANY);
+    } else if (cond.k === "binop" && cond.op === "and") {
+      this.bindPattern(cond.a, scope);
+      this.bindPattern(cond.b, scope);
+    }
+  }
+
+  private condition(cond: SExpr, scope: Scope) {
+    const got = this.expr(cond, scope);
+    if (got.k === "opt" || got.k === "any" || got.k === "bool") return;
+    this.err(cond.span, `a condition is a Bool, found ${show(got)}`);
+  }
+
+  private need(expr: SExpr, scope: Scope, want: Ty) {
+    const got = this.expr(expr, scope);
+    // An Option tested as it stands is a test of whether it holds anything.
+    if (want.k === "bool" && got.k === "opt") return;
+    if (!fits(got, want)) this.err(expr.span, `expected ${show(want)}, found ${show(got)}`);
+  }
+
+  private path(path: { root: string; steps: Array<{ k: "field"; name: string } | { k: "index"; i: SExpr }>; span: Span }, scope: Scope, span: Span): Ty {
+    let t = scope.get(path.root) ?? this.shared.get(path.root);
+    if (!t) {
+      this.err(path.span, `unknown name ${path.root}`);
+      return ANY;
+    }
+    for (const step of path.steps) {
+      if (step.k === "index") {
+        const key = this.expr(step.i, scope);
+        t = this.indexed(t, key, step.i.span);
+      } else {
+        t = this.fieldOf(t, step.name, span);
+      }
+    }
+    return t;
+  }
+
+  private write(stmt: Stmt & { k: "write" }, scope: Scope) {
+    const got = this.expr(stmt.expr, scope);
+    const steps = stmt.path.steps;
+    let want: Ty;
+    if (steps.length === 0) {
+      want = scope.get(stmt.path.root) ?? this.shared.get(stmt.path.root) ?? ANY;
+      if (!scope.has(stmt.path.root) && !this.shared.has(stmt.path.root)) this.err(stmt.path.span, `unknown name ${stmt.path.root}`);
+    } else {
+      // A write names a row that is there or is made by it, so what is written is the row and not an Option.
+      const t = this.path(stmt.path, scope, stmt.span);
+      want = t.k === "opt" && steps[steps.length - 1]!.k === "index" ? t.of : t.k === "opt" ? t.of : t;
+    }
+    if (!fits(got, want)) this.err(stmt.expr.span, `${this.describe(stmt.path)} is ${show(want)}, found ${show(got)}`);
+  }
+
+  private describe(path: { root: string; steps: Array<{ k: "field"; name: string } | { k: "index"; i: SExpr }> }): string {
+    return path.root + path.steps.map((step) => (step.k === "field" ? `.${step.name}` : "[...]")).join("");
+  }
+
+  private callStmt(stmt: Stmt & { k: "call" }, scope: Scope) {
+    const effect = this.prog.effects.get(stmt.name);
+    if (effect) {
+      this.callArgs(stmt.name, effect.params, stmt.args, scope, stmt.span);
+      return;
+    }
+    const gate = this.gateCalls.get(stmt.name);
+    if (gate) {
+      this.callArgs(stmt.name, gate.params, stmt.args, scope, stmt.span);
+      return;
+    }
+    for (const arg of stmt.args) this.expr(arg, scope);
+    this.err(stmt.span, `unknown effect ${stmt.name}`);
+  }
+
+  private after(stmt: Stmt & { k: "after" }, scope: Scope) {
+    const effect = this.prog.effects.get(stmt.name);
+    if (effect) this.callArgs(stmt.name, effect.params, stmt.args, scope, stmt.span);
+    else for (const arg of stmt.args) this.expr(arg, scope);
+    if (stmt.key) this.expr(stmt.key, scope);
+    if (stmt.compensate) {
+      const undo = this.prog.effects.get(stmt.compensate.name);
+      if (undo) this.callArgs(stmt.compensate.name, undo.params, stmt.compensate.args, scope, stmt.span);
+      else for (const arg of stmt.compensate.args) this.expr(arg, scope);
+    }
+  }
+
+  private callArgs(name: string, params: { name: string; type: SType }[], args: SExpr[], scope: Scope, span: Span) {
+    if (args.length !== params.length) {
+      for (const arg of args) this.expr(arg, scope);
+      this.err(span, `${name} takes ${params.length} ${params.length === 1 ? "argument" : "arguments"}, found ${args.length}`);
+      return;
+    }
+    params.forEach((param, i) => {
+      const got = this.expr(args[i]!, scope);
+      const want = this.declared(param.type);
+      if (!fits(got, want)) this.err(args[i]!.span, `${param.name} of ${name} is ${show(want)}, found ${show(got)}`);
+    });
+  }
+
+  // ---- expressions
+
+  expr(e: SExpr, scope: Scope): Ty {
+    switch (e.k) {
+      case "int":
+        return INT;
+      case "text":
+        return TEXT;
+      case "bool":
+        return BOOL;
+      case "money":
+        return { k: "money", cur: e.cur };
+      case "currency": {
+        const a = this.expr(e.a, scope);
+        if (!fits(a, INT)) this.err(e.a.span, `a money suffix follows an Int, found ${show(a)}`);
+        return { k: "money", cur: e.cur };
+      }
+      case "none":
+        return { k: "opt", of: ANY };
+      case "some":
+        return { k: "opt", of: this.expr(e.value, scope) };
+      case "pending":
+        return BOOL;
+      case "forgotten":
+        this.expr(e.subject, scope);
+        return BOOL;
+      case "declassify":
+        return this.expr(e.expr, scope);
+      case "name":
+        return this.name(e, scope);
+      case "unop": {
+        const a = this.expr(e.a, scope);
+        if (e.op === "not") {
+          if (!(a.k === "any" || a.k === "bool" || a.k === "opt")) this.err(e.a.span, `not wants a Bool, found ${show(a)}`);
+          return BOOL;
+        }
+        if (!fits(a, INT)) this.err(e.a.span, `a minus wants an Int, found ${show(a)}`);
+        return INT;
+      }
+      case "binop":
+        return this.binop(e, scope);
+      case "field":
+        return this.fieldOf(this.expr(e.a, scope), e.name, e.span);
+      case "index":
+        return this.indexed(this.expr(e.a, scope), this.expr(e.i, scope), e.i.span);
+      case "list": {
+        let of: Ty = ANY;
+        for (const x of e.xs) {
+          const t = this.expr(x, scope);
+          const joined = join(of, t);
+          if (!joined) this.err(x.span, `a list holds ${show(of)}, found ${show(t)}`);
+          else of = joined;
+        }
+        return { k: "list", of };
+      }
+      case "is":
+        return this.isTest(e, scope);
+      case "if": {
+        this.condition(e.cond, scope);
+        const inner = new Map(scope);
+        this.bindPattern(e.cond, inner);
+        const a = this.expr(e.then, inner);
+        const b = this.expr(e.else, scope);
+        const joined = join(a, b);
+        if (!joined) this.err(e.else.span, `the branches of an if are ${show(a)} and ${show(b)}`);
+        return joined ?? ANY;
+      }
+      case "fold": {
+        const list = this.expr(e.list, scope);
+        const init = this.expr(e.init, scope);
+        const item = this.itemOf(list, e.list.span);
+        const inner = new Map(scope);
+        inner.set(e.acc, init);
+        inner.set(e.item, item);
+        const body = this.expr(e.body, inner);
+        if (!fits(body, init) && !fits(init, body)) this.err(e.body.span, `a fold starts from ${show(init)} and goes on with ${show(body)}`);
+        return init.k === "any" ? body : init;
+      }
+      case "map": {
+        const list = this.expr(e.list, scope);
+        const inner = new Map(scope);
+        inner.set(e.item, this.itemOf(list, e.list.span));
+        return { k: "list", of: this.expr(e.body, inner) };
+      }
+      case "record":
+        return this.record(e, scope);
+      case "call":
+        return this.call(e, scope);
+      case "preview":
+        return this.pureCall(e.name, e.args, scope, e.span);
+      case "method":
+        return this.method(e, scope);
+    }
+  }
+
+  private name(e: SExpr & { k: "name" }, scope: Scope): Ty {
+    const found = scope.get(e.n);
+    if (found) return found;
+    const tag = this.prog.tags.get(e.n);
+    if (tag) return { k: "tag", of: tag };
+    if (e.n === "Id") return ANY;
+    if (this.prog.secrets.some((secret) => secret.name === e.n)) return ANY;
+    if (this.prog.flows.has(e.n)) return { k: "list", of: ANY };
+    this.err(e.span, `unknown name ${e.n}`);
+    return ANY;
+  }
+
+  private itemOf(list: Ty, span: Span): Ty {
+    if (list.k === "list") return list.of;
+    if (list.k !== "any") this.err(span, `expected a List, found ${show(list)}`);
+    return ANY;
+  }
+
+  private fieldOf(t: Ty, name: string, span: Span): Ty {
+    if (t.k === "any") return ANY;
+    // The field of a row that may be missing is read as the field of a row that is there. When the row
+    // is not there the run fails or the test is false, as the guide says, and `is some` is how a program
+    // asks first.
+    if (t.k === "opt") return this.fieldOf(t.of, name, span);
+    if (t.k === "rec") {
+      const found = this.fieldType(t.name, name);
+      if (!found) {
+        this.err(span, `${t.name} has no field ${name}`);
+        return ANY;
+      }
+      return found;
+    }
+    this.err(span, `${show(t)} has no field ${name}`);
+    return ANY;
+  }
+
+  private indexed(t: Ty, key: Ty, span: Span): Ty {
+    if (t.k === "any") return { k: "opt", of: ANY };
+    if (t.k !== "list") {
+      this.err(span, `${show(t)} is not indexed`);
+      return ANY;
+    }
+    if (!(key.k === "any" || key.k === "id" || key.k === "int" || key.k === "text")) this.err(span, `a row is found by an Id, found ${show(key)}`);
+    return { k: "opt", of: t.of };
+  }
+
+  private binop(e: SExpr & { k: "binop" }, scope: Scope): Ty {
+    const a = this.expr(e.a, scope);
+    let right = scope;
+    if (e.op === "and") {
+      right = new Map(scope);
+      this.bindPattern(e.a, right);
+    }
+    const b = this.expr(e.b, right);
+    const op = e.op;
+    if (op === "and" || op === "or") {
+      for (const [side, t] of [[e.a, a], [e.b, b]] as const) {
+        if (!(t.k === "any" || t.k === "bool" || t.k === "opt")) this.err(side.span, `${op} wants a Bool, found ${show(t)}`);
+      }
+      return BOOL;
+    }
+    if (op === "==" || op === "!=") {
+      if (a.k === "opt" || b.k === "opt") {
+        this.err(e.span, "an Option is tested with `is some` or `is none`, or named with `is some(found)`");
+        return BOOL;
+      }
+      if (!fits(a, b) && !fits(b, a)) this.err(e.span, `cannot compare ${show(a)} with ${show(b)}`);
+      return BOOL;
+    }
+    if (a.k === "any" || b.k === "any") {
+      // The other side says what the result is, as far as it can.
+      const known = a.k === "any" ? b : a;
+      if (op === "<" || op === ">") return BOOL;
+      if (known.k === "int" || known.k === "text" || known.k === "money") return known;
+      return ANY;
+    }
+    if (a.k === "opt" || b.k === "opt") {
+      this.err(e.span, `${show(a.k === "opt" ? a : b)} may be missing: test it with \`is some\` first`);
+      return op === "<" || op === ">" ? BOOL : ANY;
+    }
+    if (op === "<" || op === ">") {
+      if (a.k === "int" && b.k === "int") return BOOL;
+      if (a.k === "money" && b.k === "money" && fits(a, b)) return BOOL;
+      this.err(e.span, `cannot order ${show(a)} and ${show(b)}`);
+      return BOOL;
+    }
+    if (a.k === "int" && b.k === "int" && (op === "+" || op === "-" || op === "*" || op === "/")) return INT;
+    if (a.k === "money" && b.k === "money" && (op === "+" || op === "-")) {
+      if (!fits(a, b)) this.err(e.span, `cannot ${op === "+" ? "add" : "subtract"} ${show(a)} and ${show(b)}`);
+      return a.cur ? a : b;
+    }
+    if (a.k === "money" && b.k === "int" && op === "*") return a;
+    if (a.k === "text" && b.k === "text" && op === "+") return TEXT;
+    if ((a.k === "money" || b.k === "money") && op === "/") {
+      this.err(e.span, "money cannot be divided");
+      return a;
+    }
+    this.err(e.span, `cannot ${op} ${show(a)} and ${show(b)}`);
+    return ANY;
+  }
+
+  private isTest(e: SExpr & { k: "is" }, scope: Scope): Ty {
+    const subject = this.expr(e.a, scope);
+    const pattern: Pattern = e.pattern;
+    if (pattern.k === "tag") {
+      const enumName = this.prog.tags.get(pattern.name);
+      const inner = subject.k === "opt" ? subject.of : subject;
+      if (inner.k === "tag" && inner.of && enumName && inner.of !== enumName) this.err(e.span, `${pattern.name} is a tag of ${enumName}, and this is ${inner.of}`);
+      else if (inner.k !== "any" && inner.k !== "tag") this.err(e.span, `${show(subject)} is not a tag`);
+      return BOOL;
+    }
+    if (subject.k !== "any" && subject.k !== "opt") this.err(e.span, `\`is ${pattern.k}\` asks of an Option, found ${show(subject)}`);
+    return BOOL;
+  }
+
+  private record(e: SExpr & { k: "record" }, scope: Scope): Ty {
+    const record = this.prog.records.get(e.name);
+    if (!record) {
+      for (const field of e.fields) this.expr(field.value, scope);
+      this.err(e.span, `unknown record ${e.name}`);
+      return ANY;
+    }
+    const seen = new Set<string>();
+    for (const field of e.fields) {
+      const got = this.expr(field.value, scope);
+      const declared = record.fields.find((item) => item.name === field.name);
+      if (!declared) {
+        this.err(field.value.span, `${e.name} has no field ${field.name}`);
+        continue;
+      }
+      if (seen.has(field.name)) this.err(field.value.span, `${field.name} is given twice`);
+      seen.add(field.name);
+      const want = this.declared(declared.type);
+      if (!fits(got, want)) this.err(field.value.span, `${field.name} of ${e.name} is ${show(want)}, found ${show(got)}`);
+    }
+    const missing = record.fields.filter((field) => !seen.has(field.name)).map((field) => field.name);
+    if (missing.length) this.err(e.span, `${e.name} needs ${missing.join(", ")}`);
+    return { k: "rec", name: e.name };
+  }
+
+  private call(e: SExpr & { k: "call" }, scope: Scope): Ty {
+    if (this.prog.messages.has(e.name)) {
+      for (const arg of e.args) this.expr(arg, scope);
+      return ANY;
+    }
+    if (e.name === "append") {
+      if (e.args.length !== 2) {
+        this.err(e.span, `append takes a list and a value, found ${e.args.length} ${e.args.length === 1 ? "argument" : "arguments"}`);
+        return ANY;
+      }
+      const list = this.expr(e.args[0]!, scope);
+      const item = this.expr(e.args[1]!, scope);
+      const of = this.itemOf(list, e.args[0]!.span);
+      if (!fits(item, of)) this.err(e.args[1]!.span, `a list of ${show(of)} cannot take ${show(item)}`);
+      return list.k === "list" ? list : { k: "list", of: item };
+    }
+    const effect = this.prog.effects.get(e.name);
+    if (effect) {
+      this.callArgs(e.name, effect.params, e.args, scope, e.span);
+      return this.results.get(e.name) ?? ANY;
+    }
+    return this.pureCall(e.name, e.args, scope, e.span);
+  }
+
+  private pureCall(name: string, args: SExpr[], scope: Scope, span: Span): Ty {
+    const pure = this.prog.pures.get(name);
+    if (!pure) {
+      for (const arg of args) this.expr(arg, scope);
+      this.err(span, `unknown pure ${name}`);
+      return ANY;
+    }
+    this.callArgs(name, pure.params, args, scope, span);
+    return this.declared(pure.ret);
+  }
+
+  private method(e: SExpr & { k: "method" }, scope: Scope): Ty {
+    if (e.recv.k === "name" && e.recv.n === "Id" && e.name === "new") {
+      for (const arg of e.args) this.expr(arg, scope);
+      return ID;
+    }
+    const recv = this.expr(e.recv, scope);
+    for (const arg of e.args) this.expr(arg, scope);
+    if (e.name === "contains") {
+      if (!fits(recv, TEXT)) this.err(e.recv.span, `contains is asked of a Text, found ${show(recv)}`);
+      return BOOL;
+    }
+    if (e.name === "of") return INT;
+    return ANY;
+  }
+
+  // ---- screens
+
+  private screen(screen: Item & { k: "screen" }) {
+    const scope = this.paramScope(screen.params, this.globals());
+    for (const flow of this.prog.flows.values()) {
+      const view = flow.view ? this.prog.views.get(flow.view) : undefined;
+      scope.set(flow.name, { k: "list", of: view && this.prog.records.has(view.of) ? { k: "rec", name: view.of } : ANY });
+    }
+    for (const local of [...screen.locals, ...screen.presence]) this.stmt(local, scope, { effect: null, result: null, out: { result: null } });
+    if (screen.allow) this.need(screen.allow, scope, BOOL);
+    this.ui(screen.ui, scope);
+  }
+
+  private ui(nodes: Ui[], scope: Scope) {
+    for (const node of nodes) {
+      switch (node.k) {
+        case "column":
+        case "row":
+        case "scroll":
+        case "table":
+        case "cell":
+        case "layer":
+          this.ui(node.children, scope);
+          break;
+        case "text":
+          for (const part of node.parts) if (part.k === "expr") this.expr(part.e, scope);
+          break;
+        case "button":
+          this.action(node.action, scope);
+          break;
+        case "if":
+          this.condition(node.cond, scope);
+          this.ui(node.then, scope);
+          this.ui(node.else, scope);
+          break;
+        case "for": {
+          let item: Ty = ANY;
+          if (node.source) item = this.itemOf(this.expr(node.source, scope), node.source.span);
+          else if (node.flow) {
+            const flow = this.prog.flows.get(node.flow);
+            if (flow) this.callArgs(node.flow, flow.params, node.args, scope, node.span);
+            else for (const arg of node.args) this.expr(arg, scope);
+            const listed = scope.get(node.flow);
+            item = listed?.k === "list" ? listed.of : ANY;
+          }
+          const inner = new Map(scope);
+          inner.set(node.item, item);
+          if (node.key) this.expr(node.key, inner);
+          this.ui(node.children, inner);
+          break;
+        }
+        case "input": {
+          const bound = scope.get(node.name);
+          if (bound && !fits(bound, TEXT)) this.err(node.span, `${node.name} is ${show(bound)}, and an input holds Text`);
+          for (const call of [node.call, node.else]) {
+            if (!call) continue;
+            const effect = this.prog.effects.get(call.name);
+            if (effect) this.callArgs(call.name, effect.params, call.args, scope, node.span);
+            else for (const arg of call.args) this.expr(arg, scope);
+          }
+          break;
+        }
+        case "component":
+          break;
+      }
+    }
+  }
+
+  private action(action: Action, scope: Scope) {
+    if (action.k === "call") {
+      const effect = this.prog.effects.get(action.name);
+      if (effect) this.callArgs(action.name, effect.params, action.args, scope, action.span);
+      else for (const arg of action.args) this.expr(arg, scope);
+    } else if (action.k === "assign") {
+      const got = this.expr(action.expr, scope);
+      const want = scope.get(action.name);
+      if (want && !fits(got, want)) this.err(action.expr.span, `${action.name} is ${show(want)}, found ${show(got)}`);
+    } else if (action.k === "go") {
+      const screen = this.prog.screens.get(action.name);
+      if (screen) this.callArgs(action.name, screen.params, action.args, scope, action.span);
+      else for (const arg of action.args) this.expr(arg, scope);
+    }
+  }
+}
