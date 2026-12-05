@@ -69,36 +69,41 @@ Each rule says what it forbids, why, and what would break if it were lifted. If 
 *Why:* a window is held by whoever opens it. A kind that is held at compile time in the program is held at run time on what comes in from outside, and the window decides nothing.
 *If lifted:* a `Text` goes into an `Int` shared, a booking is made twice, and a limit on a caller is advice.
 
+**13. A line is carried out or it is refused, and it is never skipped.**
+*Forbids:* a statement that compiles and does nothing, such as a write that is dropped, a `drop` of what is not a row, or an effect that calls itself without end.
+*Why:* a program that says one thing and does another is worse than one that does not start. The runtime does a closed list of things, and the compiler refuses what is outside it.
+*If lifted:* `p.name <- x` answers `ok` and changes nothing.
+
 ## Forgetting
 
-**13. `forget` is a promise about every copy.**
+**14. `forget` is a promise about every copy.**
 *Forbids:* a design in which a person is forgotten on the log and kept somewhere else the program put them. A copy on another log is deleted when that log confirms, and `forgotten` stays false until it has.
 *Why:* a right to be forgotten that stops at one file is not one.
 *Note:* today `skelpy copy` makes files that `forget` does not rewrite. That gap is a temporary limit in [limits.md](limits.md), and it is to be closed, not kept.
 
 ## Values
 
-**14. Money is an integer in minor units with its currency, and never a float.**
+**15. Money is an integer in minor units with its currency, and never a float.**
 *Forbids:* adding, comparing, or assigning `Money[eur]` and `Money[usd]`, or a `Money` and an `Int`. `<` and `>` order two `Money` of one currency.
 
-**15. A row that may be missing is an Option.**
+**16. A row that may be missing is an Option.**
 *Forbids:* `orders[id].total + 1` and `allow orders[id].owner == caller`. A program says `is some(held)` first. In an `expect`, a missing row fails the line.
 *Why:* a missing row is a case, not an error that appears later.
 
-**16. A name whose kind a program does not fix is open, never wrong.**
+**17. A name whose kind a program does not fix is open, never wrong.**
 *Forbids:* refusing a program for what it did not say. The checker is gradual: it refuses what it can show is wrong and does not guess the rest.
 
 ## Bounded work
 
-**17. Every commit, window, and wait has a bound.**
+**18. Every commit, window, and wait has a bound.**
 *Forbids:* an unbounded one. A commit that writes more than 64 KiB is refused with `unavailable`. A `flow` shows at most 100 rows and `limit 101` does not compile. An effect that waits more than one second for what it needs fails with `busy`. A caller over its limit gets `quota`.
 *Why:* one caller cannot take the machine from the others, and a window cannot be made to hold a whole table.
 *Note:* the numbers may be tuned. The fact that each is bounded may not.
 
-**18. An effect that `locks` a collection holds it alone while it runs.**
+**19. An effect that `locks` a collection holds it alone while it runs.**
 *Why:* that is what lets a fold read every row. It is for a total or a `declassify`, not for a write to one row.
 
 ## One program
 
-**19. The screen and the server are one program.**
+**20. The screen and the server are one program.**
 *Forbids:* a second language, a second schema, or a hand-written API between the window and the server. A name has one meaning on both sides.

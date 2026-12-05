@@ -125,6 +125,9 @@ export function runStmts(host: StmtHost, body: Stmt[], env: Env, writes: [string
       }
       if (index?.k === "index" && stmt.path.steps.length === 1) {
         const key = host.ev(index.i, env);
+        // A row is found by its id, so the row written at a key has that key. Anything else is a row that no key finds.
+        const own = value.t === "rec" ? field(value, "id") : undefined;
+        if (own && !sameRow(value, key)) throw new Halt("unavailable");
         const cur = env.get(stmt.path.root);
         const prev = cur?.t === "list" ? cur.xs : [];
         const xs = prev.slice();
@@ -142,8 +145,20 @@ export function runStmts(host: StmtHost, body: Stmt[], env: Env, writes: [string
         writes.push([stmt.path.root, value]);
         host.noteWrite(stmt.path.root, value);
         env.set(stmt.path.root, value);
+        continue;
       }
-      continue;
+      if (named?.k === "field" && stmt.path.steps.length === 1) {
+        // A field of a record that is a shared name of its own.
+        const cur = env.get(stmt.path.root);
+        if (cur?.t !== "rec") throw new Halt("unavailable");
+        const next = keepType(cur, setField(cur, named.name, value));
+        writes.push([stmt.path.root, next]);
+        host.noteWrite(stmt.path.root, next);
+        env.set(stmt.path.root, next);
+        continue;
+      }
+      // The checker refuses every other shape, so a line that comes here is a mistake in Skelpy and not to be skipped.
+      throw new Error(`cannot write ${stmt.path.root}${stmt.path.steps.map((step) => (step.k === "field" ? `.${step.name}` : "[...]")).join("")}`);
     }
     if (stmt.k === "reject") throw new Reject(stmt.text);
     if (stmt.k === "call") {

@@ -13,12 +13,14 @@ import { checkPure, propagateServerPures, pureIsClosed } from "./pure.ts";
 import { checkFlow, checkPresenceStore, checkScreen } from "./ui/screen.ts";
 import { checkTypes } from "./types.ts";
 import { checkNames } from "./names.ts";
+import { checkShapes } from "./shapes.ts";
 
 export function compile(source: string, items: Item[]): Program {
   checkNames(items);
   const prog = indexItems(items);
   for (const screen of prog.screens.values()) screen.ui = expandUi(screen.ui, prog.components, 0);
   checkRecords(prog);
+  checkShapes(prog);
   checkSecrets(prog);
   // What a pure reads is known before an effect that calls one is checked.
   for (const pure of prog.pures.values()) checkPure(prog, pure);
