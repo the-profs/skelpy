@@ -192,7 +192,13 @@ class Checker {
       case "Time":
         return { k: "time" };
       case "Money":
-        return { k: "money", cur: type.arg ? type.arg.name.toUpperCase() : null };
+        // A sum of money is always in one currency, named where it is declared, so two currencies never meet.
+        if (!type.arg) {
+          this.err(type.span, "Money names its currency", "Money[eur]");
+          return { k: "money", cur: null };
+        }
+        if (!/^[A-Za-z]{3}$/.test(type.arg.name)) this.err(type.span, `${type.arg.name} is not a currency, which is three letters`, "Money[eur]");
+        return { k: "money", cur: type.arg.name.toUpperCase() };
       case "List":
         return { k: "list", of: type.arg ? this.declared(type.arg) : ANY };
       case "Option":

@@ -18,10 +18,6 @@ The order is by what a wrong result costs. Inside a level, the entries that othe
 The checker finds a personal value by the name of a field (`personalField` is true for a name that any record declares personal), so a field of the same name in another record is treated as personal, and a value of a record type that holds a personal field is not treated as one when it is not read by its field. A window no longer receives such a value (I-28 seals it on the way out), so what is left is precision: programs refused for nothing, and a rule that rests on names.
 Fix: `personal` is carried by the types. The checker records the record of each field access, a field access is personal when the field of that record is, and a record type that holds a personal field carries it; `personalField` and the name matching go.
 
-**I-53. `Money` without a currency lets currencies mix.**
-`shared total: Money = 0 eur` and `total <- 5 usd` compile and fail at run time ("cannot + money and money"). `effect pay(m: Money)` accepts any currency from a window, and `Money[euro]` is accepted (`types.ts:184`, `:79`). `half <- s.total / 2` is refused because another record has a `Money` field named `total` (`moneyish`, `expr.ts:47`).
-Fix: `Money` always has a currency, from a closed list or one the program declares once. `moneyish` and the `/` rule in `checkValueExpr` are deleted, since `types.ts:789` does it with real types.
-
 **I-54. A pure can recurse without a bound on work.**
 Only the depth is bounded, 32 (`world.ts:795`). `pure fan(x) { if x > 30 { 1 } else { fan(x + 1) + fan(x + 1) } }` takes 2.5 s for 2^21 calls, and `fan(0)` is 2^31 calls on one thread, about 45 minutes. A window can ask for it with one call.
 Fix: recursion among pures does not compile, with the same cycle check as `checkCycles`. `fold` and `map` are the only loops and are bounded by data. A step budget per commit that fails with `busy` is the backstop.

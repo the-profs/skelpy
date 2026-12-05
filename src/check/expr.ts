@@ -5,7 +5,6 @@ import type { Program } from "./program.ts";
 
 export function checkValueExpr(e: SExpr, prog: Program) {
   if (e.k === "text" && Buffer.byteLength(e.s) > 4096) fail(e.span, "text is over the byte ceiling");
-  if (e.k === "binop" && e.op === "/" && (moneyish(e.a, prog) || moneyish(e.b, prog))) fail(e.span, "money cannot be divided");
   if (e.k === "index" && e.i.k === "int" && e.a.k === "name" && prog.shared.get(e.a.n)?.init.k === "list") {
     fail(e.span, `${e.a.n} is indexed by Id`);
   }
@@ -41,16 +40,4 @@ export function rejectIdNew(e: SExpr) {
 
 function isOptionExpr(e: SExpr): boolean {
   return e.k === "none" || e.k === "some" || e.k === "index";
-}
-
-function moneyish(expr: SExpr, prog: Program): boolean {
-  if (expr.k === "money" || expr.k === "currency") return true;
-  if (expr.k === "name" && prog.shared.get(expr.n)?.init.k === "money") return true;
-  if (expr.k === "field") {
-    for (const record of prog.records.values()) {
-      const field = record.fields.find((item) => item.name === expr.name);
-      if (field?.type.name === "Money") return true;
-    }
-  }
-  return false;
 }
