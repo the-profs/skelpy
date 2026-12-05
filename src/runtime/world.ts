@@ -449,7 +449,7 @@ export class World {
       if (saved) return saved;
     }
     // What a window sends is checked against what the effect asks for before anything reads it.
-    const wrong = argumentError(this.prog, effect, fn.params, args);
+    const wrong = argumentError(this.prog, effect, fn.params, args, !equal(caller, this.clockId));
     if (wrong) {
       this.serverLog(wrong);
       return { ok: false, failure: "unavailable" };
