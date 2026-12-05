@@ -19,6 +19,8 @@ bun bench/personal.ts
 step "a row update reaching 300 windows"
 bun bench/fanout.ts
 bun bench/mine.ts
+step "commit cost with the disk"
+bun bench/disk.ts
 step "release build"
 # The release script replaces dist/ and release/, so what was there is put away first and put back after.
 kept=$(mktemp -d)
@@ -29,5 +31,6 @@ test -s dist/runtime.js
 step "browser"
 bun scripts/browser.ts
 bun scripts/field.ts
+bun scripts/tls.ts
 bun projects/booking/browser.ts
 printf '\nall checks passed\n'

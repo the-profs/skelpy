@@ -59,6 +59,29 @@ export function checkShapes(prog: Program) {
 function statement(prog: Program, stmt: Stmt) {
   if (stmt.k === "write") writePath(prog, stmt);
   if (stmt.k === "drop") dropPath(prog, stmt);
+  if (stmt.k === "tell") gesture(prog, stmt);
+}
+
+// What an effect can ask of the window is a closed list, and each has the arguments it needs.
+function gesture(prog: Program, stmt: Stmt & { k: "tell" }) {
+  const known = "the gestures are go, back, scroll, focus, and download";
+  if (stmt.op === "go") {
+    if (!prog.screens.has(stmt.arg)) fail(stmt.span, `tell go names a screen, and ${stmt.arg} is not one`, "tell go Detail(id)");
+    return;
+  }
+  if (stmt.args.length > (stmt.op === "download" ? 1 : 0)) fail(stmt.span, `tell ${stmt.op} takes ${stmt.op === "download" ? "one text" : "no arguments"}`, stmt.op === "download" ? 'tell download "report.csv"(text)' : undefined);
+  if (stmt.op === "back") {
+    if (stmt.arg !== "") fail(stmt.span, "tell back takes nothing", "tell back");
+  } else if (stmt.op === "scroll") {
+    if (stmt.arg !== "top" && stmt.arg !== "bottom") fail(stmt.span, `tell scroll goes to "top" or "bottom"`, 'tell scroll "bottom"');
+  } else if (stmt.op === "focus") {
+    if (stmt.arg === "") fail(stmt.span, "tell focus names an input", 'tell focus "name"');
+  } else if (stmt.op === "download") {
+    if (stmt.arg === "") fail(stmt.span, "tell download names the file", 'tell download "report.csv"(text)');
+    if (stmt.args.length !== 1) fail(stmt.span, "tell download gives the text of the file", `tell download "${stmt.arg}"(text)`);
+  } else {
+    fail(stmt.span, `${stmt.op} is not something to tell a window`, known);
+  }
 }
 
 function writePath(prog: Program, stmt: Stmt & { k: "write" }) {

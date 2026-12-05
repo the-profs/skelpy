@@ -4,6 +4,7 @@ import type { Env, PureRef } from "../eval/eval.ts";
 import { field, rec, vint, vtext, type Value } from "../value/value.ts";
 import { valueToExpr } from "../wire/wire.ts";
 import { textField } from "./fields.ts";
+import { reconnectDelay, socketUrl } from "./net.ts";
 
 export type Pending = { id: string; name: string; args: Value; field: string; gen: bigint };
 
@@ -42,16 +43,19 @@ export function attachSocket(host: LiveHost) {
   };
   host.useSend(send);
 
+  // How many times in a row the server was not there, for the wait before the next try.
+  let failures = 0;
   const connect = () => {
-    ws = new WebSocket(`ws://${location.host}/live`);
+    ws = new WebSocket(socketUrl(location));
     ws.binaryType = "arraybuffer";
     ws.onopen = () => {
+      failures = 0;
       const page = host.page();
       send(rec({ k: vtext("hello"), seq: vint(page.seq), base: { t: "bool", v: page.hasView } }));
       for (const call of page.pending) host.dispatch(call);
     };
     ws.onmessage = (ev) => onMessage(host, decode(new Uint8Array(ev.data as ArrayBuffer)));
-    ws.onclose = () => setTimeout(connect, host.page().slowMode ? 600 : 200);
+    ws.onclose = () => setTimeout(connect, reconnectDelay(failures++, host.page().slowMode));
   };
   connect();
   document.addEventListener("visibilitychange", () => {
@@ -104,18 +108,26 @@ function onMessage(host: LiveHost, msg: Value) {
     const op = textField(msg, "op");
     const arg = textField(msg, "arg");
     if (op === "focus") {
-      const el = document.querySelector(`[data-name="${arg}"]`);
-      if (el instanceof HTMLElement) el.focus();
+      // Looked up by comparing, so a name with a quote in it is a name and not a selector.
+      const el = [...document.querySelectorAll<HTMLElement>("[data-name]")].find((item) => item.dataset.name === arg);
+      el?.focus();
     }
     if (op === "scroll") {
       const el = document.querySelector(".scroll");
       if (el instanceof HTMLElement) el.scrollTop = arg === "bottom" ? el.scrollHeight : 0;
     }
     if (op === "download") {
+      // The name is `arg` and the text of the file is the one argument.
+      const args = field(msg, "args");
+      const body = args?.t === "list" && args.xs[0]?.t === "text" ? args.xs[0].s : "";
       const link = document.createElement("a");
+      const url = URL.createObjectURL(new Blob([body], { type: "text/plain;charset=utf-8" }));
       link.download = arg || "download";
-      link.href = URL.createObjectURL(new Blob([arg]));
+      link.href = url;
+      document.body.append(link);
       link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
     }
   }
   if (kind === "ok" || kind === "fail") {

@@ -1409,7 +1409,7 @@ describe("the remaining v1 edges", () => {
         tell go Detail(id)
         tell scroll "top"
         tell back
-        tell download "report"
+        tell download "report.txt"("the text")
         after 1.min expire()
         id
       }
