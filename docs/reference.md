@@ -11,6 +11,7 @@ skelpy build <file.sky> [--host]
 skelpy call <effect> <file.sky> [arguments] [--remote]
 skelpy forget <id-hex> <file.sky>
 skelpy copy <file.sky> <dest>
+skelpy restore <copy> <file.sky>
 skelpy package <name>
 skelpy add <path>
 skelpy publish
@@ -23,6 +24,8 @@ skelpy publish
 `call` runs an effect as the operator. The words after the file are its arguments, one word for each parameter: `Text` as it is, `Int` and `Money` as whole numbers (`Money` in minor units), `Id` as 32 hex digits. `skelpy call open_slot projects/booking/booking.sky 19:00 4` opens a slot. A trimmed log prints a line on standard error and leaves `ok` on standard output.
 
 `forget` forgets the person with that Id, given as 32 hex digits, as the `forget` statement does, and rewrites the log without their values. It runs the effect `forget` that every program has and that only the operator may run.
+
+A log has one writer, which holds `<file.sky>.log.lock`. While `dev` or a built server holds it, `call`, `forget`, and `copy` ask that server, on loopback, with the token the lock holds; a second server on the same log stops and says which process has it. `restore` puts a copy back in place of the log when nothing holds it and the copy is a log of that program.
 
 `copy` writes the log to another file and `fsync`s that file. `forget` rewrites the live log and does not touch this copy. Removing the copy is the operator's job.
 

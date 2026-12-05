@@ -1,4 +1,4 @@
-import { closeSync, existsSync, fsyncSync, ftruncateSync, openSync, readFileSync, renameSync, statSync, writeSync } from "fs";
+import { closeSync, existsSync, fsyncSync, ftruncateSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync, writeSync } from "fs";
 import { dirname } from "path";
 import type { World } from "../runtime/world.ts";
 
@@ -110,6 +110,7 @@ export function openLog(path: string): LogWriter {
 }
 
 export function attachLog(world: World, logPath: string): { bytes: number; events: number } | null {
+  const release = lockLog(logPath);
   let cut: { bytes: number; events: number } | null = null;
   if (existsSync(logPath)) {
     const bytes = new Uint8Array(readFileSync(logPath));
@@ -128,7 +129,10 @@ export function attachLog(world: World, logPath: string): { bytes: number; event
   world.append = (bytes) => log.write(bytes);
   world.count = (events) => log.setCount(events);
   world.flush = () => log.flush();
-  world.closeLog = () => log.close();
+  world.closeLog = () => {
+    log.close();
+    release();
+  };
   world.afterCommit = () => log.synced();
   return cut;
 }
@@ -148,4 +152,75 @@ export function trimFile(path: string, end: number) {
   } finally {
     closeSync(fd);
   }
+}
+
+// A log has one writer. The writer holds `<log>.lock`, made only if it is not there, which says its process and,
+// for a server, the loopback port and the token of its operator route. Another process that wants the log finds the
+// server there and asks it, and a lock whose process is gone is taken over.
+export type LogHolder = { pid: number; port?: number; token?: string };
+
+const held = new Set<string>();
+process.on("exit", () => {
+  for (const lock of held) {
+    try {
+      unlinkSync(lock);
+    } catch {
+      // It is gone already.
+    }
+  }
+});
+
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return (err as { code?: string }).code === "EPERM";
+  }
+}
+
+export function logHolder(logPath: string): LogHolder | null {
+  const lock = `${logPath}.lock`;
+  if (!existsSync(lock)) return null;
+  try {
+    const holder = JSON.parse(readFileSync(lock, "utf8")) as LogHolder;
+    return typeof holder.pid === "number" && alive(holder.pid) && !(holder.pid === process.pid && !held.has(lock)) ? holder : null;
+  } catch {
+    return null;
+  }
+}
+
+export function lockLog(logPath: string): () => void {
+  const lock = `${logPath}.lock`;
+  for (let tries = 0; tries < 2; tries++) {
+    try {
+      const fd = openSync(lock, "wx", 0o600);
+      try {
+        writeSync(fd, JSON.stringify({ pid: process.pid }));
+      } finally {
+        closeSync(fd);
+      }
+      held.add(lock);
+      return () => {
+        if (!held.delete(lock)) return;
+        try {
+          unlinkSync(lock);
+        } catch {
+          // It is gone already.
+        }
+      };
+    } catch (err) {
+      if ((err as { code?: string }).code !== "EEXIST") throw err;
+      const holder = logHolder(logPath);
+      if (holder) throw new Error(`${logPath} is open in process ${holder.pid}${held.has(lock) ? " (this one)" : ""}`);
+      // The process that held it is gone, so the lock says nothing.
+      unlinkSync(lock);
+    }
+  }
+  throw new Error(`could not lock ${logPath}`);
+}
+
+// A server says where its operator route is, for the commands that run while it does.
+export function announceLog(logPath: string, port: number, token: string) {
+  writeFileSync(`${logPath}.lock`, JSON.stringify({ pid: process.pid, port, token }), { mode: 0o600 });
 }

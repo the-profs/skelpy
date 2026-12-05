@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, watch, writeFileSync } from "fs";
 import { basename, dirname, join, resolve } from "path";
-import { attachLog, logCutLine } from "../log/disk.ts";
+import { announceLog, attachLog, copyLog, logCutLine } from "../log/disk.ts";
 import { resolveProgram } from "../package/package.ts";
 import { World } from "../runtime/world.ts";
 import { encode, decode } from "../value/codec.ts";
@@ -208,14 +208,23 @@ export function serveProgram(source: string, opts: ServeOptions = {}) {
   const world = new World(resolveProgram(source, file ? dirname(resolve(file)) : process.cwd()));
   world.slow = opts.slow ?? false;
   world.at = opts.at ?? null;
+  let logPath: string | undefined;
   if (file && !opts.embedded) {
-    const cut = attachLog(world, `${file}.log`);
+    logPath = `${file}.log`;
+    const cut = attachLog(world, logPath);
     if (cut) console.warn(logCutLine(cut));
   }
   if (world.at !== null) world.folded(world.at);
   // A world that is looked at as it was at an instant is not running, so its clock does not start.
   else world.startClock(() => BigInt(Date.now()));
-  return listen(world, source, opts);
+  const server = listen(world, source, opts, logPath);
+  // A server that stops lets go of its log, so the next one may open it.
+  const stop = server.stop.bind(server);
+  server.stop = ((closeActive?: boolean) => {
+    world.closeLog?.();
+    return stop(closeActive);
+  }) as typeof server.stop;
+  return server;
 }
 
 function embeddedRuntime(): string {
@@ -224,7 +233,10 @@ function embeddedRuntime(): string {
   return readFileSync(path, "utf8");
 }
 
-function listen(world: World, source: string, opts: ServeOptions) {
+function listen(world: World, source: string, opts: ServeOptions, logPath?: string) {
+  // The route by which `skelpy call`, `forget`, and `copy` act while this server holds the log. It answers on
+  // loopback only, to a request that carries the token written in the log's lock, which only its user can read.
+  const operatorToken = newToken();
   const trustProxy = opts.trustProxy ?? process.env.SKELPY_TRUST_PROXY === "1";
   const sessions = new Map<object, string>();
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -244,6 +256,39 @@ function listen(world: World, source: string, opts: ServeOptions) {
         if (srv.upgrade(req, { data: { token: token.value, address } })) return undefined;
         world.leave(address, token.value);
         return new Response("upgrade failed", { status: 400 });
+      }
+      if (url.pathname === "/operator" && req.method === "POST") {
+        const peer = srv.requestIP(req)?.address ?? "";
+        const loopback = peer === "127.0.0.1" || peer === "::1" || peer === "::ffff:127.0.0.1";
+        if (!logPath || !loopback || req.headers.get("x-skelpy-operator") !== operatorToken) return new Response("forbidden", { status: 403 });
+        let asked: Value;
+        try {
+          asked = decode(new Uint8Array(await req.arrayBuffer()));
+        } catch {
+          return new Response("bad request", { status: 400 });
+        }
+        const op = asked.t === "rec" ? field(asked, "op") : undefined;
+        if (op?.t === "text" && op.s === "copy") {
+          const dest = field(asked, "dest");
+          if (dest?.t !== "text") return new Response("bad request", { status: 400 });
+          world.flush?.();
+          await world.afterCommit?.();
+          try {
+            return Response.json({ ok: true, bytes: copyLog(logPath, dest.s) });
+          } catch (err) {
+            return Response.json({ ok: false, failure: err instanceof Error ? err.message : String(err) });
+          }
+        }
+        const effect = field(asked, "effect");
+        const args = field(asked, "args");
+        if (effect?.t !== "text" || args?.t !== "list") return new Response("bad request", { status: 400 });
+        const before = world.log.length;
+        const outcome = world.call(effect.s, "operator", args.xs, world.operatorId);
+        if (world.log.length !== before) {
+          await world.afterCommit?.();
+          broadcast(false);
+        }
+        return Response.json({ ok: outcome.ok, failure: outcome.failure, reject: outcome.reject });
       }
       if (url.pathname === "/account" && req.method === "GET") {
         const token = cookieToken(req);
@@ -431,6 +476,7 @@ function listen(world: World, source: string, opts: ServeOptions) {
   console.log(`skelpy dev${opts.file ? ` ${opts.file}` : ""}${world.slow ? " --slow" : ""}${world.at !== null ? " --at" : ""} on http://localhost:${server.port}`);
 
   arm();
+  if (logPath) announceLog(logPath, server.port, operatorToken);
 
   if (world.slow) {
     setInterval(() => {
