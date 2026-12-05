@@ -4,6 +4,7 @@ import { encode } from "../../value/codec.ts";
 import { evalExpr, type Env } from "../../eval/eval.ts";
 import { exprValue, uiValue } from "../../wire/wire.ts";
 import { rec, vint, vtext, NONE, type Value } from "../../value/value.ts";
+import { forViewer, holdsPersonal } from "../../value/personal.ts";
 import { cachedWindow, flowNames, flowPatch, rowFields, screenCalls, type FlowCache } from "./flow.ts";
 import { cachedEnvelope, cachedShell, scrollKey, type PatchCache } from "./patch.ts";
 import { presenceList, shownPresence, type ScreenItem, type SessionState } from "./presence.ts";
@@ -40,8 +41,10 @@ export function projectSnapshot(host: SurfaceHost, session: string, full = true)
   const state = host.sessions.get(session)!;
   if (!full && host.flow.on && canSharePatch(host, screen)) {
     const shared = sharedPatch(host, session, screen, state);
-    state.cursor = host.seq;
-    return patchEnvelope(host, session, screen, state, shared.changed);
+    if (shared) {
+      state.cursor = host.seq;
+      return patchEnvelope(host, session, screen, state, shared.changed);
+    }
   }
   const env = visibleEnv(host, session, screen, full || patchNeedsPresence(host, screen));
   applyFlows(host, env, screen, session);
@@ -63,7 +66,7 @@ export function projectSnapshot(host: SurfaceHost, session: string, full = true)
   };
   if (full) {
     body.env = rec(Object.fromEntries([...env].flatMap(([key, value]) => {
-      const shown = shownValue(host.prog, screen, key, value);
+      const shown = shownValue(host.prog, screen, key, value, state.id);
       return shown ? [[key, shown]] : [];
     })));
     body.ui = uiValue(screen.ui);
@@ -143,9 +146,11 @@ function sharedPatch(
   session: string,
   screen: ScreenItem,
   state: { scroll: Map<string, number> },
-): { changed: Value; windows: [string, Value][] } {
+): { changed: Value; windows: [string, Value][] } | null {
   const key = `${screen.name}\0${scrollKey(state.scroll)}`;
   const hit = host.patches.shared.get(key);
+  // A patch that holds a person's value is what one window receives, so it is built for each window.
+  if (hit?.personal) return null;
   if (hit) {
     for (const [name, value] of hit.windows) host.flow.seen.set(`${session}\0${name}`, value);
     return hit;
@@ -158,7 +163,7 @@ function sharedPatch(
     const value = env.get(flow.name);
     if (value) windows.push([flow.name, value]);
   }
-  const built = { changed, windows };
+  const built = { changed, windows, personal: holdsPersonal(changed) || windows.some(([, value]) => holdsPersonal(value)) };
   host.patches.shared.set(key, built);
   return built;
 }
@@ -268,7 +273,7 @@ function clientChanges(host: SurfaceHost, session: string, env: Env): Record<str
       : host.hasPresence(session, name) && env.has(name)
         ? env.get(name)!
         : value;
-    const shown = shownValue(host.prog, screen, name, next);
+    const shown = shownValue(host.prog, screen, name, next, host.sessions.get(session)?.id);
     if (shown) changed[name] = shown;
   }
   for (const flow of host.prog.flows.values()) {
@@ -291,7 +296,8 @@ function applyFlows(host: SurfaceHost, env: Env, screen: ScreenItem, session: st
       const arg = args?.[i];
       if (arg) scope.set(param.name, evalExpr(arg, env));
     });
-    env.set(flow.name, cachedWindow(host.prog, host.flow, host.seq, flow, scope, host.sessions.get(session)?.scroll.get(flow.name) ?? 0, host.flowCap));
+    const window = cachedWindow(host.prog, host.flow, host.seq, flow, scope, host.sessions.get(session)?.scroll.get(flow.name) ?? 0, host.flowCap);
+    env.set(flow.name, forViewer(window, host.sessions.get(session)?.id));
   }
 }
 
@@ -318,13 +324,14 @@ function collectionName(prog: Program, name: string): boolean {
 // What a window receives of one name. What the window keeps and the names the screen binds go as they are.
 // Of the server's state, a flow or a shared name goes only when the screen reads it, a collection never goes
 // (its flows do), and of a shared record only the fields the screen reads.
-function shownValue(prog: Program, screen: ScreenItem, name: string, value: Value): Value | null {
+// Wherever it is, a person's value reaches only that person's window, and anyone else's receives it sealed.
+function shownValue(prog: Program, screen: ScreenItem, name: string, value: Value, viewer: Value | undefined): Value | null {
   const isFlow = prog.flows.has(name);
-  if (!prog.shared.has(name) && !isFlow) return value;
+  if (!prog.shared.has(name) && !isFlow) return forViewer(value, viewer);
   if (collectionName(prog, name)) return null;
   const reads = prog.reads.get(screen.name);
   if (!reads?.has(name)) return null;
   const fields = reads.get(name);
-  if (!fields || value.t !== "rec") return value;
-  return { ...value, f: value.f.filter(([key]) => fields.has(key)) };
+  if (!fields || value.t !== "rec") return forViewer(value, viewer);
+  return forViewer({ ...value, f: value.f.filter(([key]) => fields.has(key)) }, viewer);
 }

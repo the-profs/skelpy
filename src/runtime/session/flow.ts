@@ -244,7 +244,8 @@ function project(prog: Program, viewName: string, row: Value): Value {
   const view = prog.views.get(viewName);
   if (!view || row.t !== "rec") return rec({});
   const allowed = new Set(view.fields);
-  return rec(Object.fromEntries(row.f.filter(([key]) => allowed.has(key)).map(([key, value]) => [key, reveal(value) ?? NONE])));
+  // A personal field keeps its mark here, and the surface seals it for every window but its subject's.
+  return rec(Object.fromEntries(row.f.filter(([key]) => allowed.has(key))));
 }
 
 function compareValues(a: Value | undefined, b: Value | undefined): number {

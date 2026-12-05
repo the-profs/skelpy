@@ -2,11 +2,11 @@ import { fail } from "../errors/errors.ts";
 import type { Item, Stmt } from "../syntax/parser.ts";
 import { analyzeEffect, showIdentity } from "./effect/effects.ts";
 import { checkCrossings, checkPayload } from "./effect/payload.ts";
-import { checkPersonal } from "./personal.ts";
+import { checkPersonal, personalField } from "./personal.ts";
 import type { Program } from "./program.ts";
 import { checkReplica } from "./effect/replica.ts";
 import { checkMigrates } from "./schema.ts";
-import { walkItem, walkStmts } from "./walk.ts";
+import { walkExpr, walkItem, walkStmts } from "./walk.ts";
 import { expandUi } from "./ui/expand.ts";
 import { checkValueExpr } from "./expr.ts";
 import { checkPure, propagateServerPures, pureIsClosed } from "./pure.ts";
@@ -149,5 +149,13 @@ function checkMessages(prog: Program) {
     for (const name of item.fields) {
       if (!record.fields.some((field) => field.name === name)) fail(item.span, `${name} is not a field of ${item.of}`);
     }
+    // Who may see a row is not decided by what is personal in it, since the answer is seen by whoever asks.
+    const personal = new Set(record.fields.filter((field) => field.personal).map((field) => field.name));
+    walkExpr(item.allow, (e) => {
+      const name = e.k === "name" ? e.n : e.k === "field" ? e.name : "";
+      if (personal.has(name) || (e.k === "field" && personalField(prog, e.name))) {
+        fail(e.span, `the allow of ${item.name} reads ${name}, which is personal`, "decide who may see a row by its owner, such as owner == caller");
+      }
+    });
   }
 }

@@ -91,3 +91,19 @@ export function sealAgainst(before: Value | undefined, value: Value, prog: Progr
   carryRows(before.xs, xs, head, xs.length - tail);
   return { t: "list", xs };
 }
+
+// What a window receives of a value: a `personal` value whose subject is the window's caller stays as it is, and
+// anyone else's is sealed, wherever it travels, in a row of a flow, a shared value, or a record inside one.
+export function forViewer(value: Value, viewer: Value | undefined): Value {
+  if (value.t === "personal") return viewer && equal(value.subject, viewer) ? value : { t: "sealed" };
+  return mapContainers(value, (child) => forViewer(child, viewer)) ?? value;
+}
+
+// Whether a value holds a mark of a person, so that what a window receives of it depends on who is looking.
+export function holdsPersonal(value: Value): boolean {
+  if (value.t === "personal" || value.t === "sealed") return true;
+  if (value.t === "list") return value.xs.some(holdsPersonal);
+  if (value.t === "some") return holdsPersonal(value.v);
+  if (value.t === "rec") return value.f.some(([, child]) => holdsPersonal(child));
+  return false;
+}

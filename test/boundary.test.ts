@@ -437,3 +437,66 @@ describe("a window receives only what its screen reads", () => {
     expect(field(field(changed, "config")!, "fee")).toEqual(vint(4));
   });
 });
+
+describe("a person's value reaches only that person's window", () => {
+  const program = `
+    record Card {
+      id: Id
+      title: Text
+      personal note of id: Text
+    }
+    view CardView(Card) {
+      allow anyone
+      id
+      title
+      note
+    }
+    shared cards: List[Card] = []
+    shared last: Option[Card] = none
+    flow board(cards) as CardView limit 10
+    effect add(title: Text, personal note of caller: Text) {
+      allow anyone
+      cards[caller] <- Card { id: caller, title: title, note: note }
+    }
+    effect peek(g: Id) {
+      allow anyone
+      if cards[g] is some(held) {
+        last <- some(held)
+      }
+    }
+    screen Page sees CardView {
+      for c in board key c.id { text "{c.title} {c.note}" }
+      text "{last}"
+    }
+  `;
+  const wire = (w: World, who: string) => new TextDecoder().decode(encode(w.snapshot(who, true)));
+
+  test("in a flow and in a shared value, someone else's personal value is sealed, and one's own is not", () => {
+    const w = new World(load(program));
+    const anna = w.session("anna");
+    w.session("bob");
+    w.call("add", "anna", [vtext("report"), vtext("SECRET-ANNA-NOTE")]);
+    w.call("peek", "bob", [anna]);
+    expect(wire(w, "anna")).toContain("SECRET-ANNA-NOTE");
+    expect(wire(w, "bob")).not.toContain("SECRET-ANNA-NOTE");
+    expect(wire(w, "bob")).toContain("report");
+    w.call("add", "anna", [vtext("report"), vtext("SECOND-NOTE")]);
+    expect(new TextDecoder().decode(encode(w.snapshot("bob", false)))).not.toContain("SECOND-NOTE");
+  });
+
+  test("a caller sends only its own personal values, and no allow reads one", () => {
+    const wrong = (src: string) => {
+      try {
+        load(src);
+        return "";
+      } catch (err) {
+        return String(err);
+      }
+    };
+    const base = `record G {\n id: Id\n personal email of id: Text\n}\nshared gs: List[G] = []\nshared hits = 0\nscreen Page { text "x" }\n`;
+    expect(wrong(`${base}effect post(who: Id, personal b of who: Text) {\n allow anyone\n gs[who] <- G { id: who, email: b }\n}`)).toContain("what a caller sends is the caller's");
+    expect(wrong(`${base}effect post(who: Id, personal b of who: Text) {\n allow caller == operator\n gs[who] <- G { id: who, email: b }\n}`)).toBe("");
+    expect(wrong(`${base}effect probe(g: Id) {\n allow gs[g] is some(held) and held.email.contains("@gmail")\n hits <- hits + 1\n}`)).toContain("an allow cannot read a personal value");
+    expect(wrong(`${base}view V(G) {\n allow email == "x"\n id\n}`)).toContain("which is personal");
+  });
+});

@@ -10,6 +10,8 @@ export type Value =
   | { t: "some"; v: Value }
   | { t: "personal"; subject: Value; v: Value }
   | { t: "forgotten" }
+  // Someone else's `personal` value, as a window that is not theirs receives it. Only the surface makes it.
+  | { t: "sealed" }
   | { t: "tag"; name: string };
 
 export const NONE: Value = { t: "none" };
@@ -70,7 +72,8 @@ export function equal(a: Value, b: Value): boolean {
     case "personal":
       return b.t === "personal" && equal(a.subject, b.subject) && equal(a.v, b.v);
     case "forgotten":
-      return true;
+    case "sealed":
+      return b.t === a.t;
     case "tag":
       return b.t === "tag" && a.name === b.name;
     case "list":
@@ -131,6 +134,8 @@ export function show(v: Value): string {
       return show(v.v);
     case "forgotten":
       return "forgotten";
+    case "sealed":
+      return "";
     case "tag":
       return v.name;
     case "list":

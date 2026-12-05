@@ -15,7 +15,7 @@ export type FrameShell = {
 export type PatchCache = {
   frameSeq: bigint;
   frameShell: FrameShell | null;
-  shared: Map<string, { changed: Value; windows: [string, Value][] }>;
+  shared: Map<string, { changed: Value; windows: [string, Value][]; personal: boolean }>;
   envelopes: Map<string, Value>;
   extra: Record<string, Value>;
 };

@@ -43,7 +43,7 @@ Each rule says what it forbids, why, and what would break if it were lifted. If 
 *Forbids:* writing a secret parameter, or anything made from it, into the state or the log.
 
 **7. A `personal` value always belongs to someone, and it is fenced.**
-*Forbids:* a `personal` value without a subject, one that carries another person's subject, or one that leaves through a view that does not list it. A sealed value in a window is the window's own.
+*Forbids:* a `personal` value without a subject, one that carries another person's subject, one that leaves through a view that does not list it, one that a caller files as someone else's, and an `allow` that reads one. A window receives a person's value only when it is that person's; every other window receives it sealed, in a flow, a shared value, or a record inside one.
 *Why:* `forget` needs to know whose each value is.
 
 **8. `declassify` needs a fold over at least five rows.**
