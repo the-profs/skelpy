@@ -35,6 +35,13 @@ const TEXT: Ty = { k: "text" };
 const BOOL: Ty = { k: "bool" };
 const ID: Ty = { k: "id" };
 
+// The two records that a test is given, which no program declares.
+const BUILT_IN: Record<string, Record<string, Ty> | undefined> = {
+  Presence: { count: INT },
+  History: { empty: BOOL, last: { k: "rec", name: "HistoryLast" }, names: { k: "list", of: TEXT } },
+  HistoryLast: { name: TEXT, who: ID },
+};
+
 export function show(t: Ty): string {
   switch (t.k) {
     case "any":
@@ -191,6 +198,7 @@ class Checker {
   }
 
   private fieldsOf(record: string): string[] {
+    if (BUILT_IN[record]) return Object.keys(BUILT_IN[record]!);
     const message = this.prog.messages.get(record);
     return message ? message.fields : (this.prog.records.get(record)?.fields.map((field) => field.name) ?? []);
   }
@@ -200,6 +208,8 @@ class Checker {
   }
 
   private fieldType(record: string, name: string): Ty | undefined {
+    const built = BUILT_IN[record];
+    if (built) return built[name];
     const message = this.prog.messages.get(record);
     if (message && !message.fields.includes(name)) return undefined;
     const found = this.prog.records.get(message ? message.of : record)?.fields.find((field) => field.name === name);
@@ -217,6 +227,12 @@ class Checker {
       }
       if (!join(known, row)) this.err(span, `${name} holds ${show(known)} and ${show(row)}`);
     };
+    // A collection that says what it holds is held to it, by the writes and by the flows.
+    for (const shared of this.prog.shared.values()) {
+      if (!shared.type) continue;
+      const want = this.declared(shared.type);
+      if (want.k === "list" && want.of.k !== "any") learn(shared.name, want.of, shared.span);
+    }
     for (const flow of this.prog.flows.values()) {
       const view = flow.view ? this.prog.views.get(flow.view) : undefined;
       if (view && this.prog.records.has(view.of)) learn(flow.collection, { k: "rec", name: view.of }, flow.span);
@@ -244,6 +260,11 @@ class Checker {
 
   private declareShared(item: Item & { k: "shared" }) {
     let t = this.expr(item.init, new Map());
+    if (item.type) {
+      const want = this.declared(item.type);
+      if (!fits(t, want)) this.err(item.init.span, `${item.name} is ${show(want)}, found ${show(t)}`);
+      t = want;
+    }
     if (item.replicaOf) t = this.shared.get(item.replicaOf) ?? t;
     if (t.k === "list" && t.of.k === "any") t = { k: "list", of: this.rows.get(item.name) ?? ANY };
     this.shared.set(item.name, t);
@@ -256,6 +277,7 @@ class Checker {
     scope.set("operator", ID);
     scope.set("clock", ID);
     scope.set("anyone", BOOL);
+    // In a screen `presence.name` is what the windows put there, which the program does not fix. A test gets its own.
     scope.set("presence", ANY);
     scope.set("history", ANY);
     // A gate is a caller with an identity, and an effect's name is a value a test can compare to the history.
@@ -311,7 +333,11 @@ class Checker {
   }
 
   private test(test: Item & { k: "test" }) {
-    this.stmts(test.body, this.globals(), { effect: null, result: null, out: { result: null } });
+    // What a test can ask of the run so far, which the runtime puts in scope for it and nowhere else.
+    const scope = this.globals();
+    scope.set("presence", { k: "rec", name: "Presence" });
+    scope.set("history", { k: "rec", name: "History" });
+    this.stmts(test.body, scope, { effect: null, result: null, out: { result: null } });
   }
 
   // A step of a migration reads the fields the record had, which the program no longer says, so a name it

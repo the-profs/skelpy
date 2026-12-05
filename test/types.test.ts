@@ -261,3 +261,35 @@ describe("a name bound by `is some` is there where the row is", () => {
     expect(world.read("flag")).toEqual(vint(1));
   });
 });
+
+describe("what a program says about what it holds", () => {
+  const typed = `
+    record Item { id: Id, label: Text, n: Int }
+    shared items: List[Item] = []
+    shared count: Int = 0
+    screen Page { text "{count}" }
+  `;
+
+  test("a collection that says its rows is held to them, though nothing writes into it", () => {
+    refuses(`${typed}\n effect f() {\n allow anyone\n if items[caller] is some(held) { count <- held.lable }\n }`, /Item has no field lable/);
+    refuses(`${typed}\n effect f() {\n allow anyone\n if items[caller] is some(held) { count <- held.label }\n }`, /count is Int, found Text/);
+    expect(() => load(`${typed}\n effect f() {\n allow anyone\n if items[caller] is some(held) { count <- held.n }\n }`)).not.toThrow();
+  });
+
+  test("a write of another kind of row is refused against what the collection says", () => {
+    refuses(`record Other { id: Id }\n${typed}\n effect f() {\n allow anyone\n items[caller] <- Other { id: caller }\n }`, /items holds Item and Other/);
+  });
+
+  test("the first value is of the kind that was said", () => {
+    refuses(`shared name: Text = 0\n screen Page { text "x" }`, /name is Text, found Int/);
+    refuses(`record Item { id: Id }\n shared items: List[Missing] = []\n screen Page { text "x" }`, /unknown type Missing/);
+  });
+
+  test("a test is given the history and the presence it asks of", () => {
+    const base = `shared count = 0\n effect bump() {\n allow anyone\n count <- count + 1\n }\n screen Page { text "{count}" }\n`;
+    expect(() => load(`${base} test "ok" {\n session anna\n bump() as anna\n expect history.last.name == bump\n expect history.last.who == anna\n expect not history.empty\n expect presence.count == 1\n }`)).not.toThrow();
+    refuses(`${base} test "t" { expect history.last.nam == bump }`, /HistoryLast has no field nam/);
+    refuses(`${base} test "t" { expect presence.cnt == 1 }`, /Presence has no field cnt/);
+    refuses(`${base} test "t" { expect history.empty == 1 }`, /./);
+  });
+});
