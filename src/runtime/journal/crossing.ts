@@ -12,21 +12,24 @@ export function headCrossing(outbox: Crossing[], time: bigint, allow?: (job: Cro
   return best;
 }
 
+// Order is kept within an intent, not across the program. A message that cannot be delivered now holds back the
+// later ones of its own intent and no other: the pass goes on with the other intents.
 export function deliverReady(
   busy: boolean,
   mark: (busy: boolean) => void,
-  next: () => Crossing | undefined,
+  next: (skip: Set<bigint>) => Crossing | undefined,
   receive: (job: Crossing) => string,
 ): number {
   if (busy) return 0;
   mark(true);
   let count = 0;
+  const skip = new Set<bigint>();
   try {
     for (;;) {
-      const job = next();
+      const job = next(skip);
       if (!job) break;
-      if (receive(job) !== "done") break;
-      count++;
+      if (receive(job) === "done") count++;
+      else skip.add(job.intent);
     }
   } finally {
     mark(false);

@@ -1004,10 +1004,31 @@ export class World {
     return outcome.ok ? outcome : { ...outcome, result: NONE };
   }
 
+  // A job of `after` is done when an event says so, in memory as in the log. One that commits is done. One
+  // that is refused for good (a `reject`, a refused `allow`, a line that cannot be carried out) is written as
+  // an event of the clock that changes nothing, so a restart does not run it again. One that could not run now
+  // (`busy`, `quota`) waits, longer each time, and the server log says so.
   private fireDue() {
     const due = this.pending.filter((job) => job.at <= this.time);
-    this.pending = this.pending.filter((job) => job.at > this.time);
-    for (const job of due) this.call(job.name, "clock", job.args, this.clockId);
+    for (const job of due) {
+      const before = this.seq;
+      const outcome = this.call(job.name, "clock", job.args, this.clockId);
+      if (this.seq > before) {
+        this.pending = this.pending.filter((item) => item !== job);
+        this.retries.delete(job);
+        continue;
+      }
+      if (outcome.failure === "busy" || outcome.failure === "quota") {
+        const tries = (this.retries.get(job) ?? 0) + 1;
+        this.retries.set(job, tries);
+        job.at = this.time + BigInt(Math.min(1000 * 2 ** tries, 3_600_000));
+        this.serverLog(`${job.name} could not run (${outcome.failure}), and runs again in ${Number(job.at - this.time) / 1000} s`);
+        continue;
+      }
+      this.pending = this.pending.filter((item) => item !== job);
+      this.retries.delete(job);
+      this.settle(job, outcome);
+    }
     for (const job of this.everyNext) {
       if (job.ms <= 0) continue;
       while (job.at <= this.time) {
@@ -1167,6 +1188,42 @@ export class World {
     }
   }
 
+  private retries = new WeakMap<PendingJob | Crossing, number>();
+
+  // The event of a job that the clock ran and that was refused: it writes nothing and says why, and the replay of
+  // the log reads it as the job being done, as it reads an event that committed.
+  private settle(job: PendingJob, outcome: Outcome) {
+    const before = this.time;
+    this.seq++;
+    this.time = this.nextStamp();
+    const event: Event = {
+      seq: this.seq,
+      time: this.time,
+      caller: this.clockId,
+      name: job.name,
+      args: { t: "list", xs: job.args },
+      result: rec({ refused: vtext(outcome.reject ?? outcome.failure ?? "refused") }),
+      reads: { t: "list", xs: [] },
+      writes: rec({}),
+      schema: Object.fromEntries(this.prog.version),
+      schedule: { t: "list", xs: [] },
+      gateKey: "",
+      declassify: NONE,
+      next: this.nextId,
+      call: "",
+    };
+    this.log.push(event);
+    try {
+      this.saved(event);
+    } catch (err) {
+      this.log.pop();
+      this.seq--;
+      this.time = before;
+      this.pending.push(job);
+      throw err;
+    }
+  }
+
   // The earliest time something is due: a job of `after`, one of `every`, or a crossing to deliver.
   nextDue(): bigint | null {
     let due: bigint | null = null;
@@ -1219,7 +1276,7 @@ export class World {
         (busy) => {
           this.delivering = busy;
         },
-        () => headCrossing(this.outbox, this.time, (job) => job.kind !== "forget"),
+        (skip) => headCrossing(this.outbox, this.time, (job) => job.kind !== "forget" && !skip.has(job.intent)),
         (job) => this.receive(job),
       );
     } finally {
@@ -1402,8 +1459,7 @@ export class World {
       this.lastCrossing = listed;
       const undone = listed.elseName ? this.runCrossing(listed.elseName, listed.elseArgs, CROSS + mark) : false;
       if (undone) return "done";
-      this.outbox.push(listed);
-      return "retry";
+      return this.retryLater(listed);
     }
     if (this.doneCross.has(job.key)) return "duplicate";
     if (job.at > this.time) return "later";
@@ -1417,7 +1473,16 @@ export class World {
     if (ran) return "done";
     const undone = listed.elseName ? this.runCrossing(listed.elseName, listed.elseArgs) : false;
     if (undone) return "done";
-    this.outbox.push(listed);
+    return this.retryLater(listed);
+  }
+
+  // A message that neither its effect nor its `else` took waits, longer each time, and the server log says so.
+  private retryLater(job: Crossing): string {
+    const tries = (this.retries.get(job) ?? 0) + 1;
+    this.retries.set(job, tries);
+    job.at = this.time + BigInt(Math.min(1000 * 2 ** tries, 3_600_000));
+    this.outbox.push(job);
+    this.serverLog(`${job.name} was not delivered, and is tried again in ${Number(job.at - this.time) / 1000} s`);
     return "retry";
   }
 

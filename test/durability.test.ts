@@ -410,3 +410,71 @@ describe("a running server keeps time", () => {
     rmSync(dir, { recursive: true, force: true });
   });
 });
+
+describe("a job that cannot be done holds back only itself", () => {
+  test("a message that keeps failing does not hold back the messages of others", () => {
+    const w = new World(load(`
+      shared credits = 0
+      effect send(n: Int) {
+        allow anyone
+        after 0.ms apply(n) key n else undo(n)
+      }
+      effect apply(n: Int) {
+        allow caller == clock
+        if n == 13 {
+          reject "unlucky"
+        }
+        credits <- credits + n
+      }
+      effect undo(n: Int) {
+        allow caller == clock
+        if n == 13 {
+          reject "still unlucky"
+        }
+        credits <- credits - 0
+      }
+      screen Page { text "{credits}" }
+    `));
+    w.session("mallory");
+    w.session("anna");
+    w.call("send", "mallory", [vint(13)]);
+    w.call("send", "anna", [vint(5)]);
+    w.advance(10_000);
+    expect(w.read("credits")).toEqual(vint(5));
+    expect(w.outbox.map((job) => job.key)).toEqual(["apply|i:13"]);
+    expect(w.logs.some((line) => line.includes("tried again"))).toBe(true);
+  });
+
+  test("a job the clock ran and that was refused is done after a restart too", () => {
+    const source = `
+      shared n = 0
+      shared open = true
+      effect hold() {
+        allow anyone
+        after 1.min expire()
+      }
+      effect shut() {
+        allow anyone
+        open <- false
+      }
+      effect expire() {
+        allow caller == clock
+        if not open {
+          reject "closed"
+        }
+        n <- n + 1
+      }
+      screen Page { text "{n}" }
+    `;
+    const w = new World(load(source));
+    w.session("anna");
+    w.call("hold", "anna", []);
+    w.call("shut", "anna", []);
+    w.advance(120_000);
+    expect(w.pending).toHaveLength(0);
+    expect(w.log.at(-1)!.name).toBe("expire");
+    const again = new World(load(source));
+    again.loadLog(w.exportLog());
+    expect(again.pending).toHaveLength(0);
+  });
+});
