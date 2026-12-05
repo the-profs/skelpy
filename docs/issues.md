@@ -12,10 +12,6 @@ The order is by what a wrong result costs. Inside a level, the entries that othe
 
 ## High
 
-**I-44. Replicas can be walked around, and cannot be used for what the roadmap says.**
-`listed < price`, `listed - price == 0`, `not (listed < price) and not (listed > price)`, a pure `listed == price`, an effect result, a screen condition, and `pure p() -> Int { listed }` followed by `price <- p()` all compile (`replica.ts:63` looks at `==` and `!=` in statements of effects). In the other direction, a replica value cannot be written anywhere or passed to `after`, so the roadmap's deposit that is quoted and then charged cannot be written ("quoted is a replica of deposit"), and a replica of a collection cannot be read in an effect that writes another row ("touches carts[caller] and catalog[product]").
-Fix: a replica is a type, `Replica[T]`, and `fits` and `binop` do not mix it with `T` for any operator, in pures, results, and arguments, so the separate syntactic pass is deleted. A replica is reference data that may be stale: reading it is not a second row and takes no lock, and the event records the version that was read. What stays refused is to compare or assign it against its live source. This is `reads` in the roadmap's ideas.
-
 **I-45. An `input` with an effect commits on every keystroke.**
 `bindInput` sends the call on every `input` event and `live` only debounces it (`main.ts`). `examples/signup.sky` joined five times for `ann@x.it`, and a room made from `input title -> open_room(title)` made `x`, `xy`, and `xyz`. The input keeps its text after the commit. The guide says an input that is refused sends nothing, which suggests that one that is accepted sends once.
 Fix: a binding and a submission are two things. `input name` binds a `local`. A form submits on Enter or on a button inside it, once per gesture with one call id, and clears the local when the effect commits and keeps it when the effect refuses. The per-keystroke call stays only as an explicit `live 300.ms`, and the compiler requires that its effect writes the caller's own row or a presence. See "Forms" in the roadmap.

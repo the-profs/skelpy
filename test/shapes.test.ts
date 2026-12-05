@@ -176,3 +176,48 @@ describe("every name a program runs is one it has", () => {
     expect(wrong(`${base}effect e() {\n allow anyone\n tell focus "serch"\n}\nscreen Page {\n local search = ""\n input search\n}`)).toContain("no screen has an input named serch");
   });
 });
+
+describe("a replica may be old, and is never mixed with what it copies", () => {
+  const wrong = (src: string) => {
+    try {
+      load(src);
+      return "";
+    } catch (err) {
+      return String(err);
+    }
+  };
+  const base = `shared price = 5\nreplica listed of price = 5\n`;
+
+  test("every operator, in a pure, a screen, and an effect, and a write back through a pure", () => {
+    expect(wrong(`${base}effect e() {\n allow listed - price == 0\n price <- 1\n}\nscreen Page { text "x" }`)).toContain("not combined with it");
+    expect(wrong(`${base}effect e() {\n allow listed < price\n price <- 1\n}\nscreen Page { text "x" }`)).toContain("not compared with it");
+    expect(wrong(`${base}pure same() -> Bool { listed == price }\nscreen Page { text "x" }`)).toContain("not compared with it");
+    expect(wrong(`${base}screen Page {\n if listed == price { text "same" }\n}`)).toContain("not compared with it");
+    expect(wrong(`${base}pure p() -> Int { listed }\neffect e() {\n allow anyone\n price <- p()\n}\nscreen Page { text "x" }`)).toContain("not written into price");
+  });
+
+  test("a row of a replica is read beside the row an effect writes, with no lock", () => {
+    const w = new World(load(`
+      record Product {
+        id: Id
+        price: Int
+      }
+      record Cart {
+        id: Id
+        total: Int
+      }
+      shared products: List[Product] = []
+      replica catalog of products = []
+      shared carts: List[Cart] = []
+      effect add(product: Id) {
+        allow anyone
+        if catalog[product] is some(p) {
+          carts[caller] <- Cart { id: caller, total: p.price }
+        }
+      }
+      screen Page { text "x" }
+    `));
+    w.session("anna");
+    expect(w.call("add", "anna", [vid(1)]).ok).toBe(true);
+  });
+});

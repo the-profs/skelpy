@@ -211,7 +211,7 @@ message Credit(Order) {
 after 0.ms apply(Credit(orders[id])) key id else undo(id)
 ```
 
-`replica listed of price = 5` is a copy of `price`. The copy can move on its own. It cannot be written where the current `price` is required, and it cannot be compared with `price`.
+`replica listed of price = 5` is a copy of `price` that may be old. The copy can move on its own. It is read, shown, written into a row, and passed to an effect like any value, and reading it, or a row of a replica of a collection, is not a second row and takes no lock. It is never mixed with what it copies: no operator takes the copy on one side and `price` on the other, in an effect, a pure, or a screen, and the copy is not written back into `price`, also through a `let`, a pure, or the parameter of an effect it is passed to.
 
 `forget` clears a `personal` value on this log, including a message that has not been delivered. A copy already committed on another log is cleared by a deletion sent to that log. `forgotten caller` is true only when the local index is empty and every delivered copy has been confirmed deleted. Until that acknowledgement, `forgotten` is false, even when the text on this log is already gone. A dropped deletion stays pending and is delivered again. A duplicate does not append a second event. A node that never answers leaves `forgotten` false. A file written by `skelpy copy` is still not rewritten.
 

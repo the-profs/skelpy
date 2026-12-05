@@ -4,7 +4,7 @@ import { analyzeEffect, showIdentity } from "./effect/effects.ts";
 import { checkCrossings, checkPayload } from "./effect/payload.ts";
 import { checkPersonal, personalField } from "./personal.ts";
 import type { Program } from "./program.ts";
-import { checkReplica } from "./effect/replica.ts";
+import { checkReplicas as checkReplicaFlows } from "./effect/replica.ts";
 import { checkMigrates } from "./schema.ts";
 import { walkExpr, walkItem, walkStmts } from "./walk.ts";
 import { expandUi } from "./ui/expand.ts";
@@ -36,6 +36,7 @@ export function compile(source: string, items: Item[]): Program {
   propagateServerPures(prog);
   checkEffects(prog);
   checkReplicas(prog);
+  checkReplicaFlows(prog);
   checkMessages(prog);
   for (const screen of prog.screens.values()) checkScreen(prog, screen);
   checkPresenceStore(prog);
@@ -151,7 +152,6 @@ function checkEffects(prog: Program) {
     }
     checkCrossings(effect, prog);
     checkPayload(effect, prog);
-    checkReplica(effect, prog);
   }
 }
 
