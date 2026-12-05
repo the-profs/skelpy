@@ -1428,7 +1428,9 @@ describe("the remaining v1 edges", () => {
     world.callQuota = 1;
     expect(world.call("buy", "anna").ok).toBe(true);
     expect(world.call("buy", "anna").failure).toBe("quota");
+    // A quota is a rate: an hour later the caller may call again.
     world.callQuota = 10;
+    world.advance(3_600_000);
     // The server gives the secret; a caller sends only the other arguments, and one that sends a secret is refused.
     const secret = world.secrets.get("db")!;
     expect(world.call("charge", "anna", [vint(4)]).ok).toBe(true);

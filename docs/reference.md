@@ -143,7 +143,7 @@ Every line has a form that the program can carry out, and the compiler refuses t
 | `reject "..."` | The effect refused. The draft is dropped |
 | `failure forbidden` | `allow` is false |
 | `failure busy` | The effect waited more than one second for the values it needs |
-| `failure quota` | The caller exceeded a limit |
+| `failure quota` | The caller is over a limit, which fills again with time: 10000 calls and 1 MB of arguments an hour, 100 jobs of `after` waiting at once. The clock and the gates are not charged |
 | `failure unavailable` | The effect does not exist, or an argument is not what the effect asks for, or it is a repeat the server cannot answer |
 
 A `reject`, a `failure`, and a `live` call overtaken by a newer one append nothing.
@@ -157,7 +157,7 @@ A window sends whatever it likes, so the server checks it before the program rea
 - **Whose a value is.** A `personal` value reaches only the window of its subject. Any other window receives it sealed, shown as nothing, in a flow, a shared value, or a record inside one.
 - **What a window keeps.** A window sets only a `local` or a `presence` of the screen it is on, of the kind the compiler found for it, at most 64 KiB, and never a `personal` or `forgotten` value, which only the server makes. Anything else closes its socket and the server log says what was wrong. An effect does not read what a window keeps, and a screen binds `caller` after it, so a window cannot be the operator, someone else, or a shared value. An effect's `=` changes the name on the caller's window when the screen it is on keeps it, and the value fits the kind that name has on every screen that keeps it.
 - **Call ids.** A window gives each call an id of at most 64 characters, and sends the same id again when it does not hear the answer. A call that committed is answered again with what it gave and is not run again, also after the server restarted, because the id is in the event. The answer belongs to the person who made the call. The last 10000 answers are kept in memory; an older one is read from its event, since the log keeps the ids. A call whose event a compaction replaced is answered `unavailable`, and is not run again either.
-- **Who is asking.** A quota and the limit on wrong codes are kept for the address of the socket. Behind a proxy that you run, set `SKELPY_TRUST_PROXY=1` and the last address that the proxy wrote in `x-forwarded-for` is used instead. Without it that header is ignored, since anyone can send it.
+- **Who is asking.** An address holds at most 200 sockets open and a person 16, and an address brings in at most 100 new people an hour; a socket over that is answered 429. These, a quota, and the limit on wrong codes are kept for the address of the socket. Behind a proxy that you run, set `SKELPY_TRUST_PROXY=1` and the last address that the proxy wrote in `x-forwarded-for` is used instead. Without it that header is ignored, since anyone can send it.
 - **Frames and paths.** A frame that is not a value closes its socket. A path or a cookie that is not text, and an `Origin` that is not a URL, are refused and do not stop the server. A screen that the program does not have is 404.
 
 ## Files
