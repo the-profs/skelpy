@@ -5,7 +5,8 @@
 #   bash scripts/release.sh --host   the same for this machine only (CI, on every push)
 #
 # It replaces dist/ and release/. The command is compiled with the browser client inside it, so the script rewrites
-# src/serve/browser-runtime.ts for the build and puts it back when it ends.
+# src/serve/browser-runtime.ts for the build and puts it back when it ends. A server is the command of its system
+# with the program after it, so the stock server is built by the command it just compiled.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -22,30 +23,39 @@ trap restore EXIT
 rm -rf dist release
 mkdir release
 
-step "build the stock example"
-if [ "$host" = 1 ]; then bun src/serve/cli.ts build examples/stock.sky --host; else bun src/serve/cli.ts build examples/stock.sky; fi
-
-step "embed the browser client in the command"
-bun -e 'import { readFileSync, writeFileSync } from "fs"; const js = readFileSync("dist/runtime.js", "utf8"); writeFileSync("src/serve/browser-runtime.ts", "export const browserRuntime: string | null = " + JSON.stringify(js) + ";\n");'
-
-step "compile"
 if [ "$host" = 1 ]; then
-  bun build src/serve/cli.ts --compile --outfile=release/skelpy
-  cp dist/skelpy-bun-* release/stock
-  command_bin=release/skelpy
-  stock_bin=release/stock
+  case "$(uname -s)-$(uname -m)" in
+    Darwin-arm64) targets=darwin-arm64 ;;
+    Darwin-*) targets=darwin-x64 ;;
+    MINGW*|MSYS*|CYGWIN*) targets=windows-x64 ;;
+    *-aarch64|*-arm64) targets=linux-arm64 ;;
+    *) targets=linux-x64 ;;
+  esac
 else
-  for target in linux-x64 windows-x64 darwin-x64 darwin-arm64; do
-    ext=""
-    [ "$target" = windows-x64 ] && ext=".exe"
-    bun build src/serve/cli.ts --compile --target="bun-$target" --outfile="release/skelpy-$target$ext"
-    cp "dist/skelpy-bun-$target$ext" "release/stock-$target$ext"
-  done
-  chmod +x release/skelpy-linux-x64 release/skelpy-darwin-x64 release/skelpy-darwin-arm64
-  chmod +x release/stock-linux-x64 release/stock-darwin-x64 release/stock-darwin-arm64
-  command_bin=release/skelpy-linux-x64
-  stock_bin=release/stock-linux-x64
+  targets="linux-x64 windows-x64 darwin-x64 darwin-arm64"
 fi
+exe() { [ "$1" = windows-x64 ] && echo ".exe" || echo ""; }
+host_target=${targets%% *}
+[ "$host" = 1 ] || host_target=linux-x64
+
+step "bundle the browser client and put it in the command"
+bun -e 'import { bundleRuntime } from "./src/serve/http.ts"; import { mkdirSync, writeFileSync } from "fs"; const js = await bundleRuntime(); mkdirSync("dist", { recursive: true }); writeFileSync("dist/runtime.js", js); writeFileSync("src/serve/browser-runtime.ts", "export const browserRuntime: string | null = " + JSON.stringify(js) + ";\n");'
+
+step "compile the command"
+for target in $targets; do
+  bun build src/serve/cli.ts --compile --target="bun-$target" --outfile="release/skelpy-$target$(exe "$target")"
+done
+
+# The stock server is built by the command that was just compiled, as a person who downloaded it would build one,
+# from the commands of every system that this release has.
+step "build the stock server with the command"
+command_bin="release/skelpy-$host_target$(exe "$host_target")"
+chmod +x release/skelpy-* 2>/dev/null || true
+"$command_bin" build examples/stock.sky --runtime release
+for target in $targets; do
+  cp "dist/stock-$target$(exe "$target")" "release/stock-$target$(exe "$target")"
+done
+stock_bin="release/stock-$host_target$(exe "$host_target")"
 
 # A server is started and asked for its page and its client, the way a person who downloaded it would.
 # It listens on a port that is free, which the server reads from PORT.
@@ -81,6 +91,7 @@ trap 'restore; rm -rf "$tmp"' EXIT
 # The stock server goes alone into a folder, because that is how it is downloaded.
 cp "$stock_bin" "$tmp/stock"
 serves "the stock server" "$tmp/stock"
+bun scripts/keeps.ts "$stock_bin"
 serves "the command" "$command_bin" dev examples/stock.sky
 if [ "$host" = 0 ]; then
   # What a person downloads is checked against what was built here.

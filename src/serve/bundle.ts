@@ -1,0 +1,92 @@
+import { createHash } from "crypto";
+import { closeSync, fstatSync, openSync, readSync } from "fs";
+import { dirname, resolve } from "path";
+import { diskTree, mapTree, resolveProgram } from "../package/package.ts";
+import { parse } from "../syntax/parser.ts";
+import { decode, encode } from "../value/codec.ts";
+import { field, rec, vtext } from "../value/value.ts";
+
+// A built server is the `skelpy` command of its system with the program it serves after it. It needs no source
+// tree, no bundler, and nothing beside it but its log: what it serves was checked when it was built.
+//
+// After the command come the program's files, then a trailer: the length of the files, the hash of them, and a
+// word that says a program is there. The command reads its own end when it starts, and serves what it finds.
+
+const MAGIC = new TextEncoder().encode("skelpy program 1");
+const TRAILER = 8 + 32 + MAGIC.length;
+
+export type Carried = { name: string; version: string; runtime: string; files: Map<string, string> };
+
+// What a program is made of, from its folder: its source, its `app.css` and `sky.lock.json` when it has them, and
+// the files of each package it uses. It is resolved from these alone before it is carried, so a package that does
+// not match its lock is found by `build` and not by the server.
+export function collectProgram(file: string, source: string): Map<string, string> {
+  const tree = diskTree(dirname(resolve(file)));
+  const files = new Map<string, string>([["app.sky", source]]);
+  for (const extra of ["app.css", "sky.lock.json"]) {
+    const text = tree.read(extra);
+    if (text !== null) files.set(extra, text);
+  }
+  for (const item of parse(source)) {
+    if (item.k !== "use") continue;
+    const dir = `packages/${item.package}`;
+    for (const name of tree.list(dir)) {
+      const text = tree.read(`${dir}/${name}`);
+      if (text !== null) files.set(`${dir}/${name}`, text);
+    }
+  }
+  resolveProgram(source, mapTree(files));
+  return files;
+}
+
+export function payload(carried: Carried): Uint8Array {
+  const body = encode(
+    rec({
+      name: vtext(carried.name),
+      version: vtext(carried.version),
+      runtime: vtext(carried.runtime),
+      files: rec(Object.fromEntries([...carried.files].map(([path, text]) => [path, vtext(text)]))),
+    }),
+  );
+  const out = new Uint8Array(body.length + TRAILER);
+  out.set(body, 0);
+  new DataView(out.buffer).setBigUint64(body.length, BigInt(body.length), true);
+  out.set(createHash("sha256").update(body).digest(), body.length + 8);
+  out.set(MAGIC, body.length + 8 + 32);
+  return out;
+}
+
+// The program a binary carries, or null for one that carries none, as the `skelpy` command itself.
+export function carriedBy(path: string): Carried | null {
+  let fd: number;
+  try {
+    fd = openSync(path, "r");
+  } catch {
+    return null;
+  }
+  try {
+    const size = fstatSync(fd).size;
+    if (size < TRAILER) return null;
+    const tail = new Uint8Array(TRAILER);
+    readSync(fd, tail, 0, TRAILER, size - TRAILER);
+    const magic = tail.subarray(8 + 32);
+    if (!magic.every((byte, i) => byte === MAGIC[i])) return null;
+    const length = Number(new DataView(tail.buffer).getBigUint64(0, true));
+    if (length > size - TRAILER) throw new Error(`${path} says it carries a program, and is too short for it`);
+    const body = new Uint8Array(length);
+    readSync(fd, body, 0, length, size - TRAILER - length);
+    const hash = createHash("sha256").update(body).digest();
+    if (!hash.equals(Buffer.from(tail.subarray(8, 8 + 32)))) throw new Error(`the program that ${path} carries is damaged`);
+    const value = decode(body);
+    const text = (name: string) => {
+      const found = field(value, name);
+      return found?.t === "text" ? found.s : "";
+    };
+    const files = new Map<string, string>();
+    const listed = field(value, "files");
+    if (listed?.t === "rec") for (const [p, t] of listed.f) if (t.t === "text") files.set(p, t.s);
+    return { name: text("name"), version: text("version"), runtime: text("runtime"), files };
+  } finally {
+    closeSync(fd);
+  }
+}

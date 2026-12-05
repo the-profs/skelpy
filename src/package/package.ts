@@ -1,5 +1,5 @@
 import { createHash } from "crypto";
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "fs";
 import { basename, join, resolve } from "path";
 import { compile } from "../check/compile.ts";
 import type { Program } from "../check/program.ts";
@@ -171,20 +171,61 @@ export function publishPackage(dir: string) {
   return next;
 }
 
-export function resolveProgram(source: string, dir: string): Program {
+// The files a program is made of, read from a folder or from what a built server carries. A path is relative to
+// the folder of the program and uses `/`.
+export type Tree = { read(path: string): string | null; list(dir: string): string[] };
+
+export function diskTree(root: string): Tree {
+  return {
+    read: (path) => {
+      const full = join(root, ...path.split("/"));
+      return existsSync(full) && statSync(full).isFile() ? readFileSync(full, "utf8") : null;
+    },
+    list: (dir) => {
+      const full = join(root, ...dir.split("/"));
+      return existsSync(full) && statSync(full).isDirectory() ? readdirSync(full) : [];
+    },
+  };
+}
+
+export function mapTree(files: Map<string, string>): Tree {
+  return {
+    read: (path) => files.get(path) ?? null,
+    list: (dir) => [...files.keys()].filter((path) => path.startsWith(`${dir}/`) && !path.slice(dir.length + 1).includes("/")).map((path) => path.slice(dir.length + 1)),
+  };
+}
+
+// The files of a package that its hash covers: its `.sky` files, and its style when its manifest names one.
+export function treePackageFiles(tree: Tree, dir: string): { name: string; text: string }[] {
+  const files = tree.list(dir).filter((name) => name.endsWith(".sky")).map((name) => ({ name, text: tree.read(`${dir}/${name}`)! }));
+  const manifest = tree.read(`${dir}/sky.json`);
+  if (manifest === null) return files;
+  const style = checkManifest(JSON.parse(manifest)).style;
+  if (!style) return files;
+  if (style !== basename(style) || !style.endsWith(".css")) throw new Error("a package style is a css file in the package");
+  const text = tree.read(`${dir}/${style}`);
+  if (text === null) throw new Error(`${dir}/${style} is missing`);
+  return [...files, { name: style, text }];
+}
+
+export function resolveProgram(source: string, dir: string | Tree): Program {
+  const tree = typeof dir === "string" ? diskTree(dir) : dir;
   const items = parse(source);
   const uses = items.filter((item): item is Item & { k: "use" } => item.k === "use");
   if (uses.length === 0) return compile(source, items);
-  const lock = readLock(dir);
+  const lockText = tree.read("sky.lock.json");
+  if (lockText === null) throw new Error("the program uses a package and has no sky.lock.json");
+  const lock = JSON.parse(lockText) as Lock;
   const linked: Item[] = [];
   for (const use of uses) {
     const wrong = packageNameError(use.package);
     if (wrong) throw new Error(wrong);
-    const pinned = Object.hasOwn(lock.packages, use.package) ? lock.packages[use.package] : undefined;
+    const pinned = Object.hasOwn(lock.packages ?? {}, use.package) ? lock.packages[use.package] : undefined;
     if (!pinned) throw new Error(`${use.package} is not in sky.lock.json`);
-    const pkgDir = join(dir, "packages", use.package);
-    const files = skyFiles(pkgDir);
-    const hash = hashSources(packageFiles(pkgDir));
+    const pkgDir = `packages/${use.package}`;
+    const all = treePackageFiles(tree, pkgDir);
+    const files = all.filter((file) => file.name.endsWith(".sky"));
+    const hash = hashSources(all);
     if (hash !== pinned.hash) throw new Error(`${use.package} does not match the hash in sky.lock.json`);
     const parsed = files.flatMap((file) => parse(file.text));
     assertPackage(parsed);

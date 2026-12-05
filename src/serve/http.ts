@@ -1,7 +1,8 @@
 import { existsSync, mkdirSync, readFileSync, watch, writeFileSync } from "fs";
 import { basename, dirname, join, resolve } from "path";
 import { announceLog, attachLog, copyLog, logCutLine } from "../log/disk.ts";
-import { resolveProgram } from "../package/package.ts";
+import { diskTree, packageNameError, resolveProgram, treePackageFiles, type Tree } from "../package/package.ts";
+import { parse } from "../syntax/parser.ts";
 import { World } from "../runtime/world.ts";
 import { encode, decode } from "../value/codec.ts";
 import { field, NONE, rec, vtext, type Value } from "../value/value.ts";
@@ -51,25 +52,18 @@ export async function bundleRuntime(): Promise<string> {
   return embeddedRuntime();
 }
 
-export type StyleSheet = { href: string; file: string };
+export type StyleSheet = { href: string; text: string };
 
-export function styleSheets(dir: string): StyleSheet[] {
+// The program's `app.css`, and the style of each package it `use`s, from the files that its hash was checked on.
+export function styleSheets(tree: Tree, source: string): StyleSheet[] {
   const out: StyleSheet[] = [];
-  const app = join(dir, "app.css");
-  if (existsSync(app)) out.push({ href: "/app.css", file: app });
-  const lockPath = join(dir, "sky.lock.json");
-  if (!existsSync(lockPath)) return out;
-  const lock = JSON.parse(readFileSync(lockPath, "utf8")) as { packages?: Record<string, unknown> };
-  for (const name of Object.keys(lock.packages ?? {})) {
-    if (!/^[a-z0-9][a-z0-9.-]*$/.test(name)) continue;
-    const manifestPath = join(dir, "packages", name, "sky.json");
-    if (!existsSync(manifestPath)) continue;
-    const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as { style?: unknown };
-    const style = manifest.style;
-    if (typeof style !== "string" || style !== basename(style) || !style.endsWith(".css")) continue;
-    const file = join(dir, "packages", name, style);
-    if (!existsSync(file)) continue;
-    out.push({ href: `/styles/${encodeURIComponent(name)}`, file });
+  const app = tree.read("app.css");
+  if (app !== null) out.push({ href: "/app.css", text: app });
+  const used = new Set(parse(source).flatMap((item) => (item.k === "use" ? [item.package] : [])));
+  for (const name of used) {
+    if (packageNameError(name)) continue;
+    const style = treePackageFiles(tree, `packages/${name}`).find((file) => file.name.endsWith(".css"));
+    if (style) out.push({ href: `/styles/${encodeURIComponent(name)}`, text: style.text });
   }
   return out;
 }
@@ -163,6 +157,10 @@ document.getElementById("others").onclick = async () => {
 
 export type ServeOptions = {
   file?: string;
+  // The files of the program, when they are not the folder of `file`: what a built server carries.
+  tree?: Tree;
+  // Where the log is. `dev` keeps it beside the file; a built server says where.
+  log?: string;
   slow?: boolean;
   at?: bigint | null;
   port?: number;
@@ -205,19 +203,19 @@ function decoded(text: string): string | null {
 
 export function serveProgram(source: string, opts: ServeOptions = {}) {
   const file = opts.file;
-  const world = new World(resolveProgram(source, file ? dirname(resolve(file)) : process.cwd()));
+  const tree = opts.tree ?? diskTree(file ? dirname(resolve(file)) : process.cwd());
+  const world = new World(resolveProgram(source, tree));
   world.slow = opts.slow ?? false;
   world.at = opts.at ?? null;
-  let logPath: string | undefined;
-  if (file && !opts.embedded) {
-    logPath = `${file}.log`;
+  const logPath = opts.log ?? (file && !opts.embedded ? `${file}.log` : undefined);
+  if (logPath) {
     const cut = attachLog(world, logPath);
     if (cut) console.warn(logCutLine(cut));
   }
   if (world.at !== null) world.folded(world.at);
   // A world that is looked at as it was at an instant is not running, so its clock does not start.
   else world.startClock(() => BigInt(Date.now()));
-  const server = listen(world, source, opts, logPath);
+  const server = listen(world, source, { ...opts, tree }, logPath);
   // A server that stops lets go of its log, so the next one may open it.
   const stop = server.stop.bind(server);
   server.stop = ((closeActive?: boolean) => {
@@ -237,6 +235,8 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
   // The route by which `skelpy call`, `forget`, and `copy` act while this server holds the log. It answers on
   // loopback only, to a request that carries the token written in the log's lock, which only its user can read.
   const operatorToken = newToken();
+  // Read when asked, so that `dev` serves a style as it is edited.
+  const sheets = () => (opts.tree ? styleSheets(opts.tree, source) : []);
   const trustProxy = opts.trustProxy ?? process.env.SKELPY_TRUST_PROXY === "1";
   const sessions = new Map<object, string>();
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -327,10 +327,9 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
         const js = opts.embedded ? runtime : await bundleRuntime();
         return new Response(js, { headers: { "content-type": "text/javascript", "cache-control": "no-store" } });
       }
-      const sheets = opts.file ? styleSheets(dirname(resolve(opts.file))) : [];
-      const sheet = sheets.find((item) => item.href === url.pathname);
+      const sheet = sheets().find((item) => item.href === url.pathname);
       if (sheet) {
-        return new Response(readFileSync(sheet.file), { headers: { "content-type": "text/css", "cache-control": "no-store" } });
+        return new Response(sheet.text, { headers: { "content-type": "text/css", "cache-control": "no-store" } });
       }
       if (url.pathname.startsWith("/screens/")) {
         const name = decoded(url.pathname.slice("/screens/".length).replace(/\.bin$/, ""));
@@ -341,7 +340,7 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
       const token = cookieToken(req);
       const headers: Record<string, string> = { "content-type": "text/html", "cache-control": "no-store" };
       if (token.fresh) headers["set-cookie"] = token.header;
-      return new Response(pageHtml(sheets), { headers });
+      return new Response(pageHtml(sheets()), { headers });
     },
     websocket: {
       open(ws) {
