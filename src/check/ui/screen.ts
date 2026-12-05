@@ -5,6 +5,8 @@ import type { Ui } from "../../syntax/ui.ts";
 import { FLOW_CAP, type Program } from "../program.ts";
 import { walkExpr, walkUi } from "../walk.ts";
 import { rejectIdNew } from "../expr.ts";
+import { reachablePures } from "../effect/effects.ts";
+import { pureReads } from "../pure.ts";
 
 export function checkScreen(prog: Program, screen: Item & { k: "screen" }) {
   const hidden = hiddenFields(screen, prog);
@@ -16,6 +18,7 @@ export function checkScreen(prog: Program, screen: Item & { k: "screen" }) {
   }
   if (screen.allow) walkExpr(screen.allow, (e) => rejectIdNew(e));
   checkFors(screen.ui, prog, screen);
+  prog.reads.set(screen.name, screenReads(prog, screen));
   checkInputs(screen.ui, prog);
   walkUi(screen.ui, (e) => {
     rejectIdNew(e);
@@ -152,4 +155,41 @@ function hiddenFields(screen: Item & { k: "screen" }, prog: Program): Set<string
   }
   for (const name of allowed) hidden.delete(name);
   return hidden;
+}
+
+// What a screen reads of the server's state: the flows it names, the shared names in what it shows and in the
+// actions it sends, and the shared names that the pures it runs read. Of a shared record that it reads only
+// as `config.fee`, it reads those fields. The surface sends a window this, so a value that no screen reads,
+// such as a code that an \`allow\` compares with, never reaches one.
+export function screenReads(prog: Program, screen: Item & { k: "screen" }): Map<string, Set<string> | null> {
+  const reads = new Map<string, Set<string> | null>();
+  const whole = (name: string) => reads.set(name, null);
+  const part = (name: string, field: string) => {
+    const known = reads.get(name);
+    if (known === null) return;
+    reads.set(name, new Set([...(known ?? []), field]));
+  };
+  const covered = new WeakSet<SExpr>();
+  const names: (SExpr & { k: "name" })[] = [];
+  walkUi(screen.ui, (e) => {
+    if (e.k === "field" && e.a.k === "name" && prog.shared.has(e.a.n)) {
+      covered.add(e.a);
+      part(e.a.n, e.name);
+    }
+    if (e.k === "name") names.push(e);
+  });
+  for (const e of names) if (!covered.has(e) && (prog.shared.has(e.n) || prog.flows.has(e.n))) whole(e.n);
+  const flows = (ui: Ui[]) => {
+    for (const node of ui) {
+      if (node.k === "for" && !node.source) whole(node.flow);
+      if (node.k === "column" || node.k === "row" || node.k === "scroll" || node.k === "table" || node.k === "cell" || node.k === "layer" || node.k === "for") flows(node.children);
+      if (node.k === "if") {
+        flows(node.then);
+        flows(node.else);
+      }
+    }
+  };
+  flows(screen.ui);
+  for (const pure of reachablePures(prog, screen)) for (const name of pureReads(prog, pure)) whole(name);
+  return reads;
 }
