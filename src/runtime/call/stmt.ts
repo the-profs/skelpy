@@ -7,6 +7,7 @@ import type { Program } from "../../check/program.ts";
 import { carryRows, hasTwins, rowAt, sameRow } from "../../value/rows.ts";
 import { equal, field, isTruthy, rec, reveal, setField, vint, vtext, NONE, type Value } from "../../value/value.ts";
 import type { Outcome } from "./outcome.ts";
+import { childExprs } from "../../check/walk.ts";
 
 // An effect that stops with an outcome. `detail` says why in the server log, for what the caller is not told.
 export class Halt extends Error {
@@ -246,9 +247,16 @@ export function runStmts(host: StmtHost, body: Stmt[], env: Env, writes: [string
       continue;
     }
     if (stmt.k === "expect") {
-      if (!isTruthy(evalTest(host, stmt.expr, env))) {
-        throw new Error(`expected ${showExpr(stmt.expr)} at seq ${host.seq}`);
+      let held: Value;
+      try {
+        held = evalTest(host, stmt.expr, env);
+      } catch (err) {
+        // A field of a row that is not there fails the line, and the line says which row.
+        const missing = missingRow(host, stmt.expr, env);
+        if (missing) throw new Error(`expected ${showExpr(stmt.expr)}, and ${showExpr(missing)} is not there`);
+        throw err;
       }
+      if (!isTruthy(held)) throw new Error(`expected ${showExpr(stmt.expr)} at seq ${host.seq}`);
       continue;
     }
     if (stmt.k === "expectFailure") {
@@ -322,6 +330,25 @@ function historyValue(log: Event[]): Value {
 function keepType(row: Value, next: Value): Value {
   if (row.t === "rec" && next.t === "rec") return { ...next, type: row.type, ver: row.ver };
   return next;
+}
+
+// The first row that an expectation reads a field of and that is not there.
+function missingRow(host: StmtHost, expr: SExpr, env: Env): SExpr | null {
+  const look = (e: SExpr): SExpr | null => {
+    if (e.k === "field" && e.a.k === "index") {
+      try {
+        if (evalTest(host, e.a, env).t === "none") return e.a;
+      } catch {
+        return null;
+      }
+    }
+    for (const child of childExprs(e)) {
+      const found = look(child);
+      if (found) return found;
+    }
+    return null;
+  };
+  return look(expr);
 }
 
 function showExpr(expr: SExpr): string {

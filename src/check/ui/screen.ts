@@ -40,20 +40,6 @@ export function checkScreen(prog: Program, screen: Item & { k: "screen" }) {
   }
 }
 
-export function checkPresenceStore(prog: Program) {
-  for (const effect of prog.effects.values()) {
-    for (const stmt of effect.body) {
-      if (stmt.k === "write" && stmt.path.root !== "") {
-        const presenceNames = new Set<string>();
-        for (const s of prog.screens.values()) {
-          for (const p of s.presence) if (p.k === "presence") presenceNames.add(p.name);
-        }
-        if (presenceNames.has(stmt.path.root)) fail(stmt.span, "presence cannot be written into shared state");
-      }
-    }
-  }
-}
-
 export function checkFlow(flow: Item & { k: "flow" }, prog: Program) {
   if (flow.limit > FLOW_CAP) fail(flow.span, `limit ${flow.limit} is above the server ceiling ${FLOW_CAP}`);
   if (!prog.shared.has(flow.collection)) fail(flow.span, `unknown collection ${flow.collection}`);

@@ -210,3 +210,25 @@ describe("the reference says the words of the language", () => {
     expect(listed).toEqual([...KEYWORDS]);
   });
 });
+
+describe("small gaps that were closed", () => {
+  test("a row is found by its Id, a list by its position, and a shared list never by position", () => {
+    const rows = `record R {\n  id: Id\n  n: Int\n}\nshared rs: List[R] = []\nshared ns: List[Int] = []\n`;
+    expect(failure(`${rows}pure f(k: Int) -> Bool { rs[k] is some }\nscreen Page { text "x" }`).reason).toContain("read by the id of a row");
+    expect(failure(`${rows}pure f(k: Int) -> Bool { ns[k] is some }\nscreen Page { text "x" }`).reason).toContain("is shared, and a position in it moves");
+    expect(() => load(`${rows}pure f(xs: List[Int]) -> Bool { xs[0] is some }\nscreen Page { text "x" }`)).not.toThrow();
+  });
+
+  test("a screen names the row it found, a record cannot hold itself through another, and a tag before a block is a tag", () => {
+    expect(() => load(`record R {\n  id: Id\n  n: Int\n}\nshared rs: List[R] = []\nscreen Page {\n  if rs[caller] is some(r) { text "{r.n}" } else { text "none" }\n}\n`)).not.toThrow();
+    expect(failure(`record A {\n  id: Id\n  b: B\n}\nrecord B {\n  id: Id\n  a: A\n}\nscreen Page { text "x" }`).reason).toContain("A contains itself: A -> B -> A");
+    expect(() => load(`record A {\n  id: Id\n  b: Option[B]\n}\nrecord B {\n  id: Id\n  a: A\n}\nscreen Page { text "x" }`)).not.toThrow();
+    expect(() => load(`enum S { Paid Open }\nshared s = Paid\neffect e() {\n  allow anyone\n  if s == Paid {\n  }\n}\nscreen Page { text "x" }`)).not.toThrow();
+  });
+
+  test("a program with tests and no screen runs them, and a missing row says so", () => {
+    expect(new World(load(`shared n = 0\neffect e() {\n  allow anyone\n  n <- 1\n}\ntest "t" {\n  session anna\n  e() as anna\n  expect n == 1\n}\n`)).runTests()).toEqual([]);
+    const failed = new World(load(`record R {\n  id: Id\n  n: Int\n}\nshared rs: List[R] = []\ntest "t" {\n  expect rs[caller].n == 1\n}\n`)).runTests();
+    expect(failed).toEqual(["t: expected rs[caller].n == 1, and rs[caller] is not there"]);
+  });
+});
