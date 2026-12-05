@@ -1,7 +1,7 @@
 import type { Program } from "../check/program.ts";
 import type { Ty } from "../check/types.ts";
 import type { SType } from "../syntax/expr.ts";
-import type { Value } from "./value.ts";
+import { fitsInt, type Value } from "./value.ts";
 
 // What a value is, said the way a program says it: `Int`, `Money[eur]`, `List[Id]`, `Slot`. It is the
 // runtime side of what the checker holds at compile time, for what comes from outside the program.
@@ -46,6 +46,7 @@ export function kindError(prog: Program, value: Value, type: SType): string | nu
   switch (type.name) {
     case "Int":
     case "Time":
+      if (value.t === "int" && !fitsInt(value.n)) return `${value.n}, which is outside 64 bits`;
       return value.t === "int" ? null : mismatch(type, value);
     case "Text":
       return value.t === "text" ? null : mismatch(type, value);
@@ -55,6 +56,7 @@ export function kindError(prog: Program, value: Value, type: SType): string | nu
       return value.t === "id" && value.b.length === 16 ? null : mismatch(type, value);
     case "Money": {
       if (value.t !== "money") return mismatch(type, value);
+      if (!fitsInt(value.cents)) return `${value.cents} cents, which is outside 64 bits`;
       // A currency is written in capitals, as `1000 eur` is read, so another spelling is not one of ours.
       const want = type.arg?.name.toUpperCase();
       return !want || want === value.cur ? null : mismatch(type, value);

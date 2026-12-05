@@ -1,4 +1,4 @@
-import { vint, vtext, vbool, NONE, type Value } from "./value.ts";
+import { fitsInt, vint, vtext, vbool, NONE, type Value } from "./value.ts";
 
 const T_NONE = 0;
 const T_BOOL = 1;
@@ -250,7 +250,9 @@ function u32(n: number): Uint8Array {
   return b;
 }
 
+// Every path that makes a number checks its range, so this never wraps one: it would rather stop.
 function i64(n: bigint): Uint8Array {
+  if (!fitsInt(n)) throw new Error(`${n} is outside 64 bits and is not written`);
   const b = new Uint8Array(8);
   new DataView(b.buffer).setBigInt64(0, n, true);
   return b;

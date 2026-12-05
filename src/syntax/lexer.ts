@@ -1,4 +1,5 @@
 import { CompileError, type Span } from "../errors/errors.ts";
+import { INT_MAX } from "../value/value.ts";
 
 export type Tok =
   | { k: "id"; s: string; span: Span }
@@ -76,6 +77,7 @@ export function lex(source: string): Tok[] {
         bump(source[i]!);
         i++;
       }
+      if (n > INT_MAX) throw new CompileError(`${n} is larger than an Int holds, ${INT_MAX}`, start);
       out.push({ k: "num", n, span: start });
       continue;
     }
