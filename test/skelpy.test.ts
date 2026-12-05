@@ -304,7 +304,7 @@ describe("nested expressions", () => {
   test("a component argument is substituted inside fold and map", () => {
     const source = `
       component Line(label: Text) {
-        text "{fold([label], 0) { acc, item in item }}"
+        text "{fold([label], 0) { acc, item in acc + 1 }}"
         text "{map([label]) { item in item }}"
       }
       screen Page {
@@ -1264,7 +1264,7 @@ describe("declassify", () => {
     effect add(city: Text, spent: Money[eur]) {
       allow anyone
       let id = Id.new()
-      customers[id] <- Customer { id: id, name: "a", city: city, spent: spent }
+      customers[id] <- Customer { id: id, city: city, spent: spent }
     }
     effect publish_total() locks customers {
       allow caller == operator
@@ -1456,7 +1456,8 @@ describe("the remaining v1 edges", () => {
         paid <- paid + 1
       }
       test "deliver" {
-        gate stripe key "evt" { settled(1) }
+        session anna
+        gate stripe key "evt" { settled(anna) }
       }
       screen Page { text "x" }
     `;
@@ -4264,9 +4265,7 @@ describe("a pure inside an effect or a test", () => {
   });
 
   test("a pure does not see the names of the effect that calls it", () => {
-    const world = new World(load(source("let y = 5\n      n <- leak(1)", "pure leak(x: Int) -> Int { x + y }")));
-    expect(world.call("e", "anna").ok).toBe(false);
-    expect(world.read("n")).toEqual(vint(1));
+    expect(() => load(source("let y = 5\n      n <- leak(1)", "pure leak(x: Int) -> Int { x + y }"))).toThrow(/unknown name y/);
   });
 
   test("a pure that calls itself stops, and the effect fails", () => {

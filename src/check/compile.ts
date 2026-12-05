@@ -11,6 +11,7 @@ import { expandUi } from "./ui/expand.ts";
 import { checkValueExpr } from "./expr.ts";
 import { checkPure, propagateServerPures, pureIsClosed } from "./pure.ts";
 import { checkFlow, checkPresenceStore, checkScreen } from "./ui/screen.ts";
+import { checkTypes } from "./types.ts";
 
 export function compile(source: string, items: Item[]): Program {
   const prog = indexItems(items);
@@ -29,6 +30,7 @@ export function compile(source: string, items: Item[]): Program {
   checkPersonal(prog);
   for (const flow of prog.flows.values()) checkFlow(flow, prog);
   for (const item of items) walkItem(item, (e) => checkValueExpr(e, prog));
+  checkTypes(prog, source);
   void source;
   return prog;
 }

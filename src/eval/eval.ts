@@ -59,8 +59,11 @@ export function evalExpr(e: SExpr, env: Env, hooks?: EvalHooks): Value {
       if (e.pattern.k === "some") return vbool(subject.t === "some");
       return vbool(subject.t === "tag" && subject.name === e.pattern.name);
     }
-    case "if":
-      return isTruthy(evalExpr(e.cond, env, hooks)) ? evalExpr(e.then, env, hooks) : evalExpr(e.else, env, hooks);
+    case "if": {
+      const cond = evalBound(e.cond, env, hooks);
+      if (!isTruthy(cond.value)) return evalExpr(e.else, env, hooks);
+      return evalExpr(e.then, cond.binds.length ? new Map([...env, ...cond.binds]) : env, hooks);
+    }
     case "declassify":
       if (!hooks?.declassify) throw new Error("declassify is only available inside an effect");
       return hooks.declassify(e.expr, evalExpr(e.expr, env, hooks));
@@ -98,6 +101,9 @@ export function evalExpr(e: SExpr, env: Env, hooks?: EvalHooks): Value {
       return vint(-a.n);
     }
     case "binop":
+      if (e.op === "and") return evalBound(e, env, hooks).value;
+      // `or` stops at the first side that holds, so the other side is not read.
+      if (e.op === "or") return vbool(isTruthy(evalExpr(e.a, env, hooks)) || isTruthy(evalExpr(e.b, env, hooks)));
       return bin(e.op, evalExpr(e.a, env, hooks), evalExpr(e.b, env, hooks));
     case "field": {
       let a = evalExpr(e.a, env, hooks);
@@ -179,6 +185,24 @@ export function evalExpr(e: SExpr, env: Env, hooks?: EvalHooks): Value {
   }
 }
 
+// A condition and the names it binds. `row is some(found)` binds `found` to what `row` holds, and the
+// names are there for the rest of an `and` and for the block that the condition guards, so
+// `orders[id] is some(held) and held.owner == caller` reads `held` only when there is a row. The right
+// side of an `and` is not read when the left side does not hold.
+export function evalBound(e: SExpr, env: Env, hooks?: EvalHooks): { value: Value; binds: [string, Value][] } {
+  if (e.k === "is" && e.pattern.k === "some" && e.pattern.name) {
+    const subject = evalExpr(e.a, env, hooks);
+    return { value: vbool(subject.t === "some"), binds: subject.t === "some" ? [[e.pattern.name, subject.v]] : [] };
+  }
+  if (e.k === "binop" && e.op === "and") {
+    const left = evalBound(e.a, env, hooks);
+    if (!isTruthy(left.value)) return { value: vbool(false), binds: [] };
+    const right = evalBound(e.b, left.binds.length ? new Map([...env, ...left.binds]) : env, hooks);
+    return { value: vbool(isTruthy(right.value)), binds: isTruthy(right.value) ? [...left.binds, ...right.binds] : [] };
+  }
+  return { value: evalExpr(e, env, hooks), binds: [] };
+}
+
 export function interpolate(parts: Array<{ k: "lit"; s: string } | { k: "expr"; e: SExpr }>, env: Env, pures: Map<string, PureRef>): string {
   let out = "";
   for (const p of parts) {
@@ -236,6 +260,10 @@ function bin(op: string, a: Value, b: Value): Value {
     if (op === "/") return vint(a.n / b.n);
     if (op === "<") return vbool(a.n < b.n);
     if (op === ">") return vbool(a.n > b.n);
+  }
+  if (a.t === "money" && b.t === "money" && a.cur === b.cur) {
+    if (op === "<") return vbool(a.cents < b.cents);
+    if (op === ">") return vbool(a.cents > b.cents);
   }
   if (a.t === "money" && b.t === "money" && a.cur === b.cur) {
     if (op === "+") return { t: "money", cents: a.cents + b.cents, cur: a.cur };

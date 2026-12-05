@@ -4,6 +4,16 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 
 ## [Unreleased]
 
+### Added
+
+- The kinds of a program are checked when it loads. A `Text` written into an `Int`, a record with a field missing or one it does not have, a `Money[usd]` where a `Money[eur]` is asked for, a condition that is not a `Bool`, an operator on kinds it does not work on, a call with the wrong number or kind of arguments, a tag of another enum, a name or a type that is not declared, and two kinds of row in one collection no longer start. The message names the line and the two kinds. A name whose kind the program does not fix is open and is not refused. The reference says what is checked and what is not.
+- `x is some(found)` names what `x` holds for the rest of an `and` and for the block of an `if` it guards, so `allow orders[id] is some(held) and held.owner == caller` is false when there is no row, where `allow orders[id].owner == caller` failed with `unavailable`. `and` and `or` stop at the side that decides.
+- `<` and `>` order two `Money` of one currency.
+
+### Changed
+
+- A `pure` that names something its caller has, such as a `let` of the effect, no longer compiles. It used to fail when it ran.
+
 ## [0.2.0] - 2026-12-04
 
 ### Added
