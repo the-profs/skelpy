@@ -3,9 +3,9 @@
 // Run it with `bun projects/booking/browser.ts`. It needs Playwright with Chromium.
 import { spawnSync } from "child_process";
 import type { Page } from "playwright";
-import { loadChromium, reporter, startDev } from "../../scripts/lib/dev.ts";
+import { loadBrowser, reporter, startDev } from "../../scripts/lib/dev.ts";
 
-const chromium = await loadChromium();
+const engine = await loadBrowser();
 const report = reporter();
 const problems: string[] = [];
 const cli = new URL("../../src/serve/cli.ts", import.meta.url).pathname;
@@ -20,7 +20,7 @@ const shows = (page: Page, text: string, ms = 3000) => page.getByText(text).firs
 const gone = (page: Page, text: string, ms = 3000) => page.getByText(text).first().waitFor({ state: "detached", timeout: ms }).then(() => true, () => false);
 
 try {
-  const browser = await chromium.launch();
+  const browser = await engine.launch();
   const open = async (who: string) => {
     const page = await (await browser.newContext()).newPage();
     page.on("pageerror", (err) => problems.push(`${who}: ${err.message}`));

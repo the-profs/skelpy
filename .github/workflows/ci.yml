@@ -57,17 +57,23 @@ jobs:
         run: bash scripts/release.sh --host
 
   browser:
-    name: browser
+    name: browser (${{ matrix.engine }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [chromium, firefox, webkit]
+    env:
+      BROWSER: ${{ matrix.engine }}
     steps:
       - uses: actions/checkout@v5
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.5
-      - name: Install Playwright and Chromium
+      - name: Install Playwright and the browser
         run: |
           npm install --no-save playwright@1.63.0
-          npx playwright install --with-deps chromium
+          npx playwright install --with-deps ${{ matrix.engine }}
       - name: Stock example, two windows
         run: bun scripts/browser.ts
       - name: Signup example, a label and a hint

@@ -1,15 +1,15 @@
 // Opens examples/signup.sky in a real browser and checks what an input is: a label that names it, a hint
 // that appears when what was typed is refused and goes when it is not, and nothing sent while it is refused.
-// It needs Playwright with Chromium, which is not a dependency of this repository.
-import { loadChromium, reporter, startDev } from "./lib/dev.ts";
+// It needs Playwright with a browser (BROWSER=chromium, firefox, or webkit), which is not a dependency of this repository.
+import { loadBrowser, reporter, startDev } from "./lib/dev.ts";
 
-const chromium = await loadChromium();
+const engine = await loadBrowser();
 const report = reporter();
 const problems: string[] = [];
 const dev = await startDev("examples/signup.sky");
 
 try {
-  const browser = await chromium.launch();
+  const browser = await engine.launch();
   const page = await (await browser.newContext()).newPage();
   page.on("pageerror", (err) => problems.push(err.message));
   page.on("console", (msg) => msg.type() === "error" && problems.push(msg.text()));

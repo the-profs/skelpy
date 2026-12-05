@@ -6,9 +6,15 @@ import { basename, join } from "path";
 
 const root = join(import.meta.dir, "../..");
 
-export async function loadChromium() {
+// The browser the check runs in: BROWSER=chromium (the default), firefox, or webkit.
+export async function loadBrowser() {
+  const name = process.env.BROWSER ?? "chromium";
+  if (name !== "chromium" && name !== "firefox" && name !== "webkit") {
+    console.log(`FAIL BROWSER is ${name}, and it is chromium, firefox, or webkit`);
+    process.exit(1);
+  }
   try {
-    return (await import("playwright")).chromium;
+    return (await import("playwright"))[name];
   } catch {
     // On a machine without Playwright the check is skipped. In CI a missing install is a failure.
     if (process.env.CI) {
