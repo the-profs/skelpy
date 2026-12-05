@@ -314,3 +314,17 @@ describe("a migration is read as far as the program says", () => {
     refuses(`${order}migrate Order 1 -> 2 { Order { id: id, owner: owner, n: 1 } }\nmigrate Order 2 -> 3 { Order { id: id, owner: owner, total: n } }`, /total of Order is Money\[eur\], found Int/);
   });
 });
+
+describe("what the windows put in presence", () => {
+  const screen = (body: string) => `screen Page {\n presence cursor = 0\n local mine = 0\n ${body}\n}`;
+
+  test("presence has the count, and for each thing a window puts there, a list of what the others put", () => {
+    expect(() => load(screen(`for item in presence.cursor { text "{item + 1}" }\n text "{presence.count}"`))).not.toThrow();
+  });
+
+  test("a name that is not there, and a kind that does not fit, are refused", () => {
+    refuses(screen(`for item in presence.cursr { text "x" }`), /presence of Page has no field cursr/);
+    refuses(screen(`for item in presence.cursor { text "{item + \\"a\\"}" }`), /\+/);
+    refuses(screen(`text "{presence.cursor + 1}"`), /\+|List/);
+  });
+});
