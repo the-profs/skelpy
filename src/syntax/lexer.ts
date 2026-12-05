@@ -20,12 +20,13 @@ const KEYWORDS = new Set([
   "check", "hint", "placeholder", "back",
 ]);
 
-export function lex(source: string): Tok[] {
+// `file` is the file the text is from when it is not the program's own, so an error in a package names it.
+export function lex(source: string, file?: string): Tok[] {
   const out: Tok[] = [];
   let i = 0;
   let line = 1;
   let col = 1;
-  const span = (): Span => ({ line, col });
+  const span = (): Span => (file === undefined ? { line, col } : { line, col, file });
   const bump = (ch: string) => {
     if (ch === "\n") {
       line++;

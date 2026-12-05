@@ -44,4 +44,6 @@ export type Program = {
   reads: Map<string, Map<string, Set<string> | null>>;
   // The kind the type checker found for each expression, which is how what is personal is known by its type.
   types: WeakMap<object, Ty>;
+  // The style of each package the program uses, as it was when the package's hash was checked.
+  styles: Map<string, string>;
 };

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { carriedBy, collectProgram, payload } from "../src/serve/bundle.ts";
@@ -32,7 +32,10 @@ describe("a built server carries its program", () => {
   test("a package that does not match its lock is found when the server is built", () => {
     const dir = mkdtempSync(join(tmpdir(), "skelpy-carry-"));
     const source = `use shop {}\nscreen Page { text "x" }\n`;
-    writeFileSync(join(dir, "sky.lock.json"), JSON.stringify({ packages: { shop: { version: "1.0.0", hash: "0", path: "." } } }));
+    mkdirSync(join(dir, "packages", "shop"), { recursive: true });
+    writeFileSync(join(dir, "packages", "shop", "sky.json"), JSON.stringify({ name: "shop", version: "1.0.0" }));
+    writeFileSync(join(dir, "packages", "shop", "lib.sky"), "export pure one() -> Int { 1 }\n");
+    writeFileSync(join(dir, "sky.lock.json"), JSON.stringify({ format: 2, packages: { shop: { version: "1.0.0", hash: "0".repeat(64), path: "." } } }));
     expect(() => collectProgram(join(dir, "app.sky"), source)).toThrow(/does not match/);
     rmSync(dir, { recursive: true, force: true });
   });

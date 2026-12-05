@@ -2,7 +2,8 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "fs";
 import { basename, dirname, join, resolve } from "path";
 import { createHmac } from "crypto";
-import { addPackage, addPackageUrl, createPackage, mapTree, publishPackage, resolveProgram } from "../package/package.ts";
+import { addPackageSpec, createPackage, majorOf, mapTree, publishPackage, resolveProgram } from "../package/package.ts";
+import { readSource } from "../syntax/source.ts";
 import { carriedBy, collectProgram, payload } from "./bundle.ts";
 import manifest from "../../package.json";
 import { attachLog, copyLog, lockLog, logCutLine, logHolder, replaceFile } from "../log/disk.ts";
@@ -42,9 +43,9 @@ const TARGETS = ["linux-x64", "windows-x64", "darwin-x64", "darwin-arm64"];
 const [cmd, file, ...rest] = process.argv.slice(2);
 
 // What a mistake in the program says, as a person reads it. Anything else is not the program's fault and keeps its own message.
-// A program that uses packages has errors whose lines are in other files, so those show the place and not the line.
+// An error in a file of a package names that file and shows its line.
 function report(err: unknown, path: string, source: string): never {
-  const shown = renderErrors(err, path, /^\s*use\s/m.test(source) ? null : source);
+  const shown = renderErrors(err, path, source);
   console.error(shown ?? (err instanceof Error ? err.message : String(err)));
   process.exit(1);
 }
@@ -105,7 +106,7 @@ if (cmd === "restore") {
   const release = lockLog(logPath);
   try {
     const bytes = new Uint8Array(readFileSync(copy));
-    const check = new World(compiled(sky, await Bun.file(sky).text()));
+    const check = new World(compiled(sky, readSource(await Bun.file(sky).text())));
     check.loadLog(bytes);
     replaceFile(logPath, bytes);
     console.log(`restored ${check.log.length} events`);
@@ -147,11 +148,14 @@ if (cmd === "package") {
   process.exit(0);
 }
 if (cmd === "add") {
-  const registry = process.env.SKELPY_REGISTRY;
-  const spec = file!;
-  const remote = spec.startsWith("http://") || spec.startsWith("https://") || registry?.startsWith("http://") || registry?.startsWith("https://");
-  const added = remote ? await addPackageUrl(process.cwd(), spec, registry) : addPackage(process.cwd(), spec, registry);
-  console.log(`${added.name} ${added.version} ${added.hash}`);
+  try {
+    const added = await addPackageSpec(process.cwd(), file!);
+    const was = added.previous && added.previous !== added.version ? ` (was ${added.previous}${majorOf(added.previous) !== majorOf(added.version) ? ", a new major: read what changed" : ""})` : "";
+    console.log(`${added.name} ${added.version}${was} ${added.hash}`);
+  } catch (err) {
+    console.error(renderErrors(err, file!, null) ?? (err instanceof Error ? err.message : String(err)));
+    process.exit(1);
+  }
   process.exit(0);
 }
 if (cmd === "forget") {
@@ -160,7 +164,7 @@ if (cmd === "forget") {
     console.error("usage: skelpy forget <id-hex> <file.sky>");
     process.exit(1);
   }
-  const text = await Bun.file(sky).text();
+  const text = readSource(await Bun.file(sky).text());
   const program = compiled(sky, text);
   const logPath = `${sky}.log`;
   // A person is named by the 32 hex digits of their Id, and nothing near it: a wrong one would forget someone else.
@@ -188,7 +192,7 @@ if (cmd === "call") {
     console.error("usage: skelpy call <effect> <file.sky> [arguments] [--remote]");
     process.exit(1);
   }
-  const text = await Bun.file(sky).text();
+  const text = readSource(await Bun.file(sky).text());
   const program = compiled(sky, text);
   const logPath = `${sky}.log`;
   const decl = program.effects.get(effect);
@@ -247,7 +251,7 @@ if (cmd === "test") {
   const files = file ? [file] : [...new Bun.Glob("examples/**/*.sky").scanSync("."), ...new Bun.Glob("projects/**/*.sky").scanSync(".")];
   let failed = 0;
   for (const path of files) {
-    const source = await Bun.file(path).text();
+    const source = readSource(await Bun.file(path).text());
     const errors = new World(compiled(path, source)).runTests();
     for (const error of errors) {
       failed++;
@@ -258,7 +262,7 @@ if (cmd === "test") {
   process.exit(failed ? 1 : 0);
 }
 
-const source = await Bun.file(file!).text();
+const source = readSource(await Bun.file(file!).text());
 const at = rest.includes("--at") ? Date.parse(rest[rest.indexOf("--at") + 1] ?? "") : null;
 const slow = rest.includes("--slow");
 

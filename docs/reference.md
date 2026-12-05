@@ -13,7 +13,7 @@ skelpy forget <id-hex> <file.sky>
 skelpy copy <file.sky> <dest>
 skelpy restore <copy> <file.sky>
 skelpy package <name>
-skelpy add <path>
+skelpy add <folder | url | name>
 skelpy publish
 ```
 
@@ -184,7 +184,15 @@ A window sends whatever it likes, so the server checks it before the program rea
 
 A package is source for both sides. `skelpy add` copies it and records the hash. Installing a package does not run it.
 
-`sky.json` is checked whole before any of it is used. `name` is a package name: letters, digits, and `_` in segments joined by dots, as in `shop.price`. `version` is `major.minor.patch`. `files` lists at most 64 names, each a `.sky` file beside the manifest, and `style` is one `.css` file beside it. A name with a path in it is refused, from a folder and from the network, so a package cannot write outside `packages/`. A fetched file may be at most 1 MiB. Installing a version again replaces the folder, so a file that the new version does not have is gone, and the lock still matches.
+`sky.json` is checked whole before any of it is used. `name` is a package name: lower-case letters, digits, and `_` in segments joined by dots, as in `shop.price`, whose first segment is not a name Windows keeps for a device (`con`, `nul`, `com1`). `version` is `major.minor.patch`. `files` lists 1 to 64 names, each a `.sky` file beside the manifest, and without it the package is every `.sky` file beside it; `style` is one `.css` file beside it. A package's manifest has no other field, and no `require` yet: a package uses only what it declares. A name with a path in it is refused, from a folder and from the network, so a package cannot write outside `packages/`. A file may be at most 1 MiB and a manifest 64 KiB, counted as they arrive.
+
+`skelpy add` takes a folder, which is a path that starts with `.`, `/`, or a drive, or a folder that is there; a URL; or the name of a package in `SKELPY_REGISTRY`, a folder or a URL. A package is fetched over `https`, and over `http` only from this machine. Before it writes anything, `add` reads the package as a program will use it, refuses one that declares state, a screen, a secret, a flow, a gate, or a schedule, and makes the new `sky.json` and `sky.lock.json`. Then it writes the folder, the manifest, and the lock, each whole; if one of them fails, what was there is put back. A version in the lock is a promise: the same version with other files is refused, and new files need a new version. A package may move to a new major, and `add` says what it was.
+
+The hash covers the manifest and every file of the package. A `.sky` file is read without a byte order mark and with `\n` line endings, so a file saved on Windows is the same package. A lock written by 0.2.0 has no `format` and is read as it was written; the next `add` rewrites it.
+
+`use shop { base as unit }` renames a pure, an effect, or a component, and every call of it among what the package gives. A record, an enum, a view, and a message keep their names. A package exports a record, an enum, a view, a message, a pure, an effect, or a component. A mistake in a package is reported in its file, `packages/shop/lib.sky:2:3`. The style of a package is served only to a program that uses it, as it was when its hash was checked.
+
+`skelpy publish` compiles the package, refuses one that does not compile, and writes the signature of each export to `sky.published.json`: a patch changes none, a minor adds, and anything else is a major. `skelpy package <name>` makes a package in a new or empty folder.
 
 ## The log
 

@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "fs";
+import { createHash } from "crypto";
 import { tmpdir } from "os";
 import { dirname, join } from "path";
-import { addPackage, addPackageUrl, checkManifest, createPackage, resolveProgram } from "../src/package/package.ts";
+import { addPackage, addPackageSpec, addPackageUrl, checkManifest, createPackage, packageNameError, publishPackage, resolveProgram } from "../src/package/package.ts";
+import { EXPORTABLE } from "../src/syntax/parser.ts";
 
 const made: string[] = [];
 const folder = () => {
@@ -100,5 +102,151 @@ describe("a package that is installed again holds its new files only", () => {
     expect(readFileSync(join(app, "packages", "shop.two", "lib.sky"), "utf8")).toContain("two");
     const program = `use shop.two { hello }\nscreen Page { text "{hello()}" }`;
     expect(() => resolveProgram(program, app)).not.toThrow();
+  });
+});
+
+// A package in a folder of its own, with the files the test gives it.
+function local(name: string, version: string, files: Record<string, string>, extra: Record<string, unknown> = {}) {
+  const dir = join(folder(), name);
+  mkdirSync(dir);
+  writeFileSync(join(dir, "sky.json"), JSON.stringify({ name, version, ...extra }));
+  for (const [file, text] of Object.entries(files)) writeFileSync(join(dir, file), text);
+  return dir;
+}
+
+describe("installing decides before it writes", () => {
+  test("the same version with other files is refused, and the program is as it was", () => {
+    const app = folder();
+    addPackage(app, local("shop", "1.0.0", { "lib.sky": lib("one") }));
+    const before = ["sky.json", "sky.lock.json", "packages/shop/lib.sky"].map((path) => readFileSync(join(app, path), "utf8"));
+    expect(() => addPackage(app, local("shop", "1.0.0", { "lib.sky": lib("changed") }))).toThrow(/a published version does not change/);
+    expect(["sky.json", "sky.lock.json", "packages/shop/lib.sky"].map((path) => readFileSync(join(app, path), "utf8"))).toEqual(before);
+    expect(readdirSync(join(app, "packages"))).toEqual(["shop"]);
+    expect(() => resolveProgram(`use shop { hello }\nscreen Page { text "{hello()}" }`, app)).not.toThrow();
+    // The same files again are the same version, and installing them again is allowed.
+    expect(() => addPackage(app, local("shop", "1.0.0", { "lib.sky": lib("one") }))).not.toThrow();
+  });
+
+  test("a package may go to a new major, and says what it was", () => {
+    const app = folder();
+    addPackage(app, local("shop", "1.4.0", { "lib.sky": lib("one") }));
+    const added = addPackage(app, local("shop", "2.0.0", { "lib.sky": lib("two") }));
+    expect(added.previous).toBe("1.4.0");
+    expect(JSON.parse(readFileSync(join(app, "sky.json"), "utf8")).require).toEqual({ shop: "2.0.0" });
+  });
+
+  test("a package that does not compile as a package is not installed", () => {
+    const app = folder();
+    expect(() => addPackage(app, local("shop", "1.0.0", { "lib.sky": "export flow f(x) as V limit 1\n" }))).toThrow();
+    expect(readdirSync(app)).toEqual([]);
+  });
+
+  test("a package requires nothing yet, and its manifest says only what a manifest says", () => {
+    expect(() => checkManifest({ name: "shop", version: "1.0.0", require: { money: "1.0.0" } })).toThrow(/cannot require another/);
+    expect(() => checkManifest({ name: "shop", version: "1.0.0", main: "x" })).toThrow(/main is not a field/);
+    expect(() => checkManifest({ name: "app", version: "1.0.0", require: { money: "1.0.0" } }, true)).not.toThrow();
+  });
+});
+
+describe("what a package is", () => {
+  test("a name is lower case and is not a device on Windows", () => {
+    for (const name of ["Shop", "shop.Price", "con", "nul.x", "com1", "_x", "x..y"]) expect(packageNameError(name)).not.toBeNull();
+    for (const name of ["shop", "shop.price", "console", "x_1.y2"]) expect(packageNameError(name)).toBeNull();
+  });
+
+  test("a file saved with CRLF or a byte order mark is the same package", () => {
+    const plain = folder();
+    const windows = folder();
+    const a = addPackage(plain, local("shop", "1.0.0", { "lib.sky": lib("one") }));
+    const b = addPackage(windows, local("shop", "1.0.0", { "lib.sky": `﻿${lib("one").replaceAll("\n", "\r\n")}` }));
+    expect(b.hash).toBe(a.hash);
+    expect(() => resolveProgram(`use shop { hello }\nscreen Page { text "{hello()}" }`, windows)).not.toThrow();
+  });
+
+  test("the manifest is in the hash", () => {
+    const app = folder();
+    addPackage(app, local("shop", "1.0.0", { "lib.sky": lib("one"), "ui.css": "p {}\n" }, { style: "ui.css" }));
+    // The style is a file the manifest names; naming another file is a change of the manifest, and of the package.
+    writeFileSync(join(app, "packages/shop/sky.json"), JSON.stringify({ name: "shop", version: "1.0.0" }));
+    expect(() => resolveProgram(`use shop { hello }\nscreen Page { text "x" }`, app)).toThrow(/does not match/);
+  });
+
+  test("a mistake in a package names the file of the package", () => {
+    const app = folder();
+    addPackage(app, local("shop", "1.0.0", { "lib.sky": "export pure hello() -> Int {\n  \"text\"\n}\n" }));
+    expect(() => resolveProgram(`use shop { hello }\nscreen Page { text "x" }`, app)).toThrow(/^packages\/shop\/lib\.sky:2:3: hello returns Int/);
+  });
+
+  test("a lock written before the hash covered the manifest is still read, and is rewritten by the next add", () => {
+    const app = folder();
+    mkdirSync(join(app, "packages", "shop"), { recursive: true });
+    writeFileSync(join(app, "packages/shop/sky.json"), JSON.stringify({ name: "shop", version: "1.0.0" }));
+    writeFileSync(join(app, "packages/shop/lib.sky"), lib("one"));
+    const old = createHash("sha256").update("lib.sky\0").update(lib("one")).update("\0").digest("hex");
+    writeFileSync(join(app, "sky.lock.json"), JSON.stringify({ packages: { shop: { version: "1.0.0", hash: old, path: "." } } }));
+    const program = `use shop { hello }\nscreen Page { text "{hello()}" }`;
+    expect(() => resolveProgram(program, app)).not.toThrow();
+    addPackage(app, local("tools", "1.0.0", { "lib.sky": "export pure two() -> Int { 2 }\n" }));
+    expect(JSON.parse(readFileSync(join(app, "sky.lock.json"), "utf8")).format).toBe(2);
+    expect(() => resolveProgram(program, app)).not.toThrow();
+  });
+});
+
+describe("where a package comes from", () => {
+  test("a folder is a folder whatever the registry, a name goes to the registry, and http is for this machine", async () => {
+    const app = folder();
+    const pkg = local("shop", "1.0.0", { "lib.sky": lib("one") });
+    expect((await addPackageSpec(app, pkg, "https://registry.invalid")).name).toBe("shop");
+    const registryDir = dirname(local("tools", "1.0.0", { "lib.sky": "export pure two() -> Int { 2 }\n" }));
+    expect((await addPackageSpec(app, "tools", registryDir)).name).toBe("tools");
+    await expect(addPackageSpec(app, "nothing")).rejects.toThrow(/no registry is set/);
+    await expect(addPackageSpec(app, "http://example.com/shop")).rejects.toThrow(/over https/);
+    await expect(addPackageSpec(app, "Not A Name", undefined)).rejects.toThrow(/not a folder, a URL, or a package name/);
+  });
+
+  test("a new package is made in an empty folder only", () => {
+    const parent = folder();
+    createPackage(parent, "shop");
+    writeFileSync(join(parent, "shop", "lib.sky"), "// mine\n");
+    expect(() => createPackage(parent, "shop")).toThrow(/already exists/);
+    expect(readFileSync(join(parent, "shop", "lib.sky"), "utf8")).toBe("// mine\n");
+  });
+});
+
+describe("what a package gives", () => {
+  test("as renames a pure and every call of it, and a type keeps its name", () => {
+    const app = folder();
+    addPackage(app, local("shop", "1.0.0", { "lib.sky": "export pure base() -> Int { 2 }\nexport pure twice() -> Int { base() * 2 }\nexport record Item { id: Id }\n" }));
+    const prog = resolveProgram(`use shop { base as unit, twice }\npure base() -> Int { 100 }\nscreen Page { text "{twice()} {unit()} {base()}" }`, app);
+    expect(prog.pures.has("unit")).toBe(true);
+    // The package's own call of base is now a call of unit, and not of the program's base.
+    expect(JSON.stringify(prog.pures.get("twice")?.body, (_, v) => (typeof v === "bigint" ? String(v) : v))).toContain('"name":"unit"');
+    expect(() => resolveProgram(`use shop { Item as Thing }\nscreen Page { text "x" }`, app)).toThrow(/keeps its name/);
+  });
+
+  test("publish signs every kind a package can export, and refuses a package that does not compile", () => {
+    const dir = local("shop", "1.0.0", {
+      "lib.sky": [
+        "export record Customer {\n  id: Id\n  personal name of id: Text\n}",
+        "export enum Size { Small, Large }",
+        "export view Card(Customer) {\n  allow anyone\n  id\n}",
+        "export message Note(Customer) {\n  allow anyone\n  id\n}",
+        "export pure one() -> Int { 1 }",
+        "export effect touch() -> Int {\n  allow anyone\n  1\n}",
+        "export component Label(t: Text) { text \"{t}\" }",
+      ].join("\n") + "\n",
+    });
+    const signed = publishPackage(dir);
+    expect(new Set(signed.map((item) => item.kind))).toEqual(new Set(EXPORTABLE));
+    expect(signed.find((item) => item.name === "touch")?.signature).toBe("effect touch() -> Int");
+    expect(signed.find((item) => item.name === "Customer")?.signature).toContain("personal name of id: Text");
+    // Removing an enum is a change of what the package gives, so it is not a patch.
+    writeFileSync(join(dir, "lib.sky"), readFileSync(join(dir, "lib.sky"), "utf8").replace("export enum Size { Small, Large }\n", ""));
+    writeFileSync(join(dir, "sky.json"), JSON.stringify({ name: "shop", version: "1.0.1" }));
+    expect(() => publishPackage(dir)).toThrow(/a patch cannot change/);
+    writeFileSync(join(dir, "lib.sky"), "export pure one() -> Int { \"one\" }\n");
+    writeFileSync(join(dir, "sky.json"), JSON.stringify({ name: "shop", version: "2.0.0" }));
+    expect(() => publishPackage(dir)).toThrow();
+    expect(JSON.parse(readFileSync(join(dir, "sky.published.json"), "utf8")).version).toBe("1.0.0");
   });
 });
