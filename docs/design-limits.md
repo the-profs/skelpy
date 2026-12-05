@@ -70,7 +70,7 @@ Each rule says what it forbids, why, and what would break if it were lifted. If 
 *If lifted:* a `Text` goes into an `Int` shared, a booking is made twice, and a limit on a caller is advice.
 
 **13. A line is carried out or it is refused, and it is never skipped.**
-*Forbids:* a statement that compiles and does nothing, such as a write that is dropped, a `drop` of what is not a row, or an effect that calls itself without end.
+*Forbids:* a statement that compiles and does nothing, such as a write that is dropped, a `drop` of what is not a row, a `=` that writes shared state or makes a local out of a misspelt name, or an effect that calls itself without end.
 *Why:* a program that says one thing and does another is worse than one that does not start. The runtime does a closed list of things, and the compiler refuses what is outside it.
 *If lifted:* `p.name <- x` answers `ok` and changes nothing.
 

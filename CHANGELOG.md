@@ -40,6 +40,7 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 
 ### Fixed
 
+- In an effect, `n = 5` wrote the shared `n` without going through `<-`, and `zzz = 2`, or `=` on a `let`, made a `local` of that name in the caller's window, so a misspelt local was never reported. `=` changes a `local` or a `presence` of a screen and nothing else, and the other forms do not compile.
 - `tell focus` with a name that holds a quote threw in the window. The input is found by comparing its name.
 - A package could write outside the folder of the program: a name of a file or of a package with a path in it, in a manifest that was fetched, was joined onto `packages/` as it came. A manifest is checked whole now, and a file that is too large is refused.
 - Installing a package again kept the files of the version before it, so the hash in `sky.lock.json` no longer matched and the program did not start. The folder is replaced.

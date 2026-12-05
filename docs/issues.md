@@ -19,7 +19,3 @@ Fix: run it once by hand before the next tag, and correct what it says.
 **I-23. The actions of the workflows are pinned by a tag and not by a commit.**
 `actions/checkout`, `oven-sh/setup-bun`, `actions/upload-artifact`, `actions/download-artifact`, and `softprops/action-gh-release` are named by a major version. A tag can be moved. The job that publishes is the only one that can write, and it uses the last of them.
 Fix: pin each by the commit that its tag points to, with the tag in a comment, and let Dependabot move them.
-
-**I-24. An effect that assigns to a name that is not shared writes a screen `local` of the caller.**
-In `runStmts`, `name <- value` on a name that is not a `shared` calls `setLocal(session, name, value)`. For a `let` variable this makes a `local` of the same name appear on the caller's screen state as well as in the effect. Whether anything reads it was not checked.
-Fix: find out. An effect should not write a screen's state under a name it made itself.
