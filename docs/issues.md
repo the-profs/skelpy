@@ -18,10 +18,6 @@ The order is by what a wrong result costs. Inside a level, the entries that othe
 The checker finds a personal value by the name of a field (`personalField` is true for a name that any record declares personal), so a field of the same name in another record is treated as personal, and a value of a record type that holds a personal field is not treated as one when it is not read by its field. A window no longer receives such a value (I-28 seals it on the way out), so what is left is precision: programs refused for nothing, and a rule that rests on names.
 Fix: `personal` is carried by the types. The checker records the record of each field access, a field access is personal when the field of that record is, and a record type that holds a personal field carries it; `personalField` and the name matching go.
 
-**I-52. `skelpy call --remote` calls nothing remote.**
-It calls the local world on the local file, not a server. It signs with an empty key when none is set. Nonces are kept in an unbounded set and lost at restart, so a stamp can be replayed within the window.
-Fix: nonces within the window are kept, or any stamp older than the last start plus the window is refused. `--remote <url>` posts the signed call to the operator route of a server that may be on another machine, which checks the stamp instead of the local token, and refuses to run without a key.
-
 **I-53. `Money` without a currency lets currencies mix.**
 `shared total: Money = 0 eur` and `total <- 5 usd` compile and fail at run time ("cannot + money and money"). `effect pay(m: Money)` accepts any currency from a window, and `Money[euro]` is accepted (`types.ts:184`, `:79`). `half <- s.total / 2` is refused because another record has a `Money` field named `total` (`moneyish`, `expr.ts:47`).
 Fix: `Money` always has a currency, from a closed list or one the program declares once. `moneyish` and the `/` rule in `checkValueExpr` are deleted, since `types.ts:789` does it with real types.

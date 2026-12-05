@@ -8,7 +8,7 @@ Forms the interpreter in this repository accepts, including changes that are not
 skelpy dev <file.sky> [--at <iso>] [--slow]
 skelpy test [file.sky]
 skelpy build <file.sky> [--host] [--runtime <folder>]
-skelpy call <effect> <file.sky> [arguments] [--remote]
+skelpy call <effect> <file.sky> [arguments] [--remote <url>]
 skelpy forget <id-hex> <file.sky>
 skelpy copy <file.sky> <dest>
 skelpy restore <copy> <file.sky>
@@ -23,7 +23,7 @@ skelpy publish
 
 A built server keeps its log beside itself, `<name>.sky.log`, or in the folder given by `--data <folder>` or `SKELPY_DATA`, and reads `PORT`. `--version` prints what it serves and on which version.
 
-`call` runs an effect as the operator. The words after the file are its arguments, one word for each parameter: `Text` as it is, `Int` and `Money` as whole numbers (`Money` in minor units), `Id` as 32 hex digits. `skelpy call open_slot projects/booking/booking.sky 19:00 4` opens a slot. A trimmed log prints a line on standard error and leaves `ok` on standard output.
+`call` runs an effect as the operator. The words after the file are its arguments, one word for each parameter: `Text` as it is, `Int` and `Money` as whole numbers (`Money` in minor units), `Id` as 32 hex digits. `skelpy call open_slot projects/booking/booking.sky 19:00 4` opens a slot. A trimmed log prints a line on standard error and leaves `ok` on standard output. `--remote <url>` sends the call to the server at that address, on another machine too, signed with `SKELPY_OPERATOR_KEY` under the id `SKELPY_OPERATOR_KEY_ID`: the signature covers the effect, its arguments, the time, and a word used once. The server takes it when its `sky.operator.json` (beside the program for `dev`, beside the log for a built server) holds that key, active, the stamp is within five minutes of its clock and not before it started, and the word is new.
 
 `forget` forgets the person with that Id, given as 32 hex digits, as the `forget` statement does, and rewrites the log without their values. It runs the effect `forget` that every program has and that only the operator may run.
 

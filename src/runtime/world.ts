@@ -115,7 +115,9 @@ export class World {
   addresses = new Map<string, Bucket>();
   secrets = new Map<string, Value>();
   operatorKeys: { id: string; secret: string; active: boolean }[] = [];
-  nonces = new Set<string>();
+  nonces = new Map<string, bigint>();
+  // When this server's clock started: an operator stamp made before it is refused, since its words are not known.
+  private startedAt = 0n;
   operatorWindow = 300_000n;
   screenArgs: Value[] = [];
   textMax = 4096;
@@ -437,7 +439,7 @@ export class World {
   ): Outcome {
     if (this.turnWrites) return this.nestedCall(effect, as, args, callerId);
     if (callId !== undefined && callId.length > CALL_ID_MAX) return { ok: false, failure: "unavailable" };
-    if (stamp && !this.verifyStamp(effect, stamp)) return { ok: false, failure: "forbidden" };
+    if (stamp && !this.verifyStamp(effect, args, stamp)) return { ok: false, failure: "forbidden" };
     const fn = this.prog.effects.get(effect);
     if (!fn) return { ok: false, failure: "unavailable" };
     if (callerId) this.session(as, callerId);
@@ -830,8 +832,8 @@ export class World {
     }
   }
 
-  verifyStamp(effect: string, stamp: { key: string; nonce: string; time: bigint; signature: string }): boolean {
-    return verifyOperator(this.operatorKeys, this.nonces, this.clock?.() ?? this.time, this.operatorWindow, effect, stamp);
+  verifyStamp(effect: string, args: Value[], stamp: { key: string; nonce: string; time: bigint; signature: string }): boolean {
+    return verifyOperator(this.operatorKeys, this.nonces, this.clock?.() ?? this.time, this.startedAt, this.operatorWindow, effect, args, stamp);
   }
 
   reload(prog: Program) {
@@ -1240,6 +1242,7 @@ export class World {
   startClock(clock: () => bigint) {
     this.clock = clock;
     const now = clock();
+    this.startedAt = now;
     // A period counts from the last event of the log, or from now for a log that has none.
     const base = this.seq > 0n && this.time < now ? this.time : now;
     for (const job of this.everyNext) {

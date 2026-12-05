@@ -1,4 +1,5 @@
-import { createHash, createHmac } from "crypto";
+import { createHash, createHmac, timingSafeEqual } from "crypto";
+import { encode } from "../../value/codec.ts";
 import { vint, vtext, type Value } from "../../value/value.ts";
 
 // What the log keeps of a token. The token is what a window holds in its cookie and proves who it is, so it is
@@ -43,22 +44,35 @@ export function take(buckets: Map<string, Bucket>, key: string, cost: number, ca
   return true;
 }
 
+// What an operator signs: the effect, its arguments, when, and a word used once. A stamp is good within
+// `window` of the server's clock and not before the server started, so the words it has seen since cover every
+// stamp it could take, and a word is not taken twice.
+export function operatorText(effect: string, args: Value[], time: bigint, nonce: string): string {
+  const digest = createHash("sha256").update(encode({ t: "list", xs: args })).digest("hex");
+  return `${effect}.${digest}.${time}.${nonce}`;
+}
+
 export function verifyOperator(
   keys: { id: string; secret: string; active: boolean }[],
-  nonces: Set<string>,
+  nonces: Map<string, bigint>,
   now: bigint,
+  since: bigint,
   window: bigint,
   effect: string,
+  args: Value[],
   stamp: { key: string; nonce: string; time: bigint; signature: string },
 ): boolean {
   const key = keys.find((item) => item.id === stamp.key);
-  if (!key?.active) return false;
+  if (!key?.active || key.secret === "") return false;
+  for (const [nonce, time] of nonces) if (now - time > window) nonces.delete(nonce);
   if (nonces.has(stamp.nonce)) return false;
+  if (stamp.time < since) return false;
   const skew = now > stamp.time ? now - stamp.time : stamp.time - now;
   if (skew > window) return false;
-  const expected = createHmac("sha256", key.secret).update(`${effect}.${stamp.time}.${stamp.nonce}`).digest("hex");
-  if (expected !== stamp.signature) return false;
-  nonces.add(stamp.nonce);
+  const expected = createHmac("sha256", key.secret).update(operatorText(effect, args, stamp.time, stamp.nonce)).digest();
+  const given = Buffer.from(stamp.signature, "hex");
+  if (given.length !== expected.length || !timingSafeEqual(given, expected)) return false;
+  nonces.set(stamp.nonce, stamp.time);
   return true;
 }
 
