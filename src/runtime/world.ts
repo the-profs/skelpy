@@ -76,7 +76,7 @@ export class World {
   lastChanged: Record<string, Value> = {};
   slow = false;
   at: bigint | null = null;
-  tells: { op: string; arg: string; args: Value[] }[] = [];
+  tells: { op: string; arg: string; args: Value[]; who?: string }[] = [];
   lastOutcome: Outcome = { ok: true, result: NONE };
   readonly clockId = vid(0);
   readonly operatorId: Value = operatorId();
@@ -268,10 +268,16 @@ export class World {
     return this.session(name, id);
   }
 
+  // A window that closes is gone: what the server kept for it goes too. A window that comes back is a new one
+  // and gets a snapshot. A window that is only hidden is suspended, and keeps its place.
   close(name: string) {
     this.present.delete(name);
-    const state = this.sessions.get(name);
-    if (state) state.mode = "suspended";
+    this.sessions.delete(name);
+    this.tokens.delete(name);
+    const prefix = `${name}\0`;
+    for (const map of [this.liveGen, this.flights, this.flow.seen] as Map<string, unknown>[]) {
+      for (const key of map.keys()) if (key.startsWith(prefix)) map.delete(key);
+    }
   }
 
   suspend(name: string) {
@@ -477,6 +483,21 @@ export class World {
   }
 
   private run(effect: string, as: string, args: Value[], caller: Value, callerId: Value | undefined, fn: Item & { k: "effect" }, memoKey: string | undefined, callId: string | undefined, stamp: Event["stamp"], live: LiveCall | undefined, mode: CallMode | undefined): Outcome {
+    // A call that does not commit tells no window anything, and one that does moves the window as it says.
+    const tellsAt = this.tells.length;
+    const outcome = this.runBody(effect, as, args, caller, callerId, fn, memoKey, callId, stamp, live, mode);
+    if (this.depth > 0) return outcome;
+    if (!outcome.ok) this.tells.length = Math.min(this.tells.length, tellsAt);
+    else for (const told of this.tells.slice(tellsAt)) {
+      if (!told.who) continue;
+      if (told.op === "go") this.go(told.who, told.arg, told.args);
+      if (told.op === "back") this.back(told.who);
+      if (told.op === "scroll") this.scrollWord(told.who, told.arg);
+    }
+    return outcome;
+  }
+
+  private runBody(effect: string, as: string, args: Value[], caller: Value, callerId: Value | undefined, fn: Item & { k: "effect" }, memoKey: string | undefined, callId: string | undefined, stamp: Event["stamp"], live: LiveCall | undefined, mode: CallMode | undefined): Outcome {
     const env = this.env(caller);
     fn.params.forEach((p, i) => env.set(p.name, args[i] ?? NONE));
     const allow = fn.body.find((s) => s.k === "allow");
@@ -1178,8 +1199,10 @@ export class World {
     return timingSafeEqual(a, b);
   }
 
+  // The lines kept for tests and \`/account\` are the last thousand; every line still goes to standard error.
   serverLog(detail: string) {
     this.logs.push(detail);
+    if (this.logs.length > 1000) this.logs.splice(0, this.logs.length - 1000);
     console.error(detail);
   }
 
@@ -1759,6 +1782,7 @@ export class World {
       scrollWord: (session, word) => w.scrollWord(session, word),
       bindRuntime: (env) => w.bindRuntime(env),
       hashArgs: (args) => w.hashArgs(args),
+      screenAllowed: (session, screen, args) => w.screenAllowed(session, screen, args),
       visibleShared: () => w.visibleShared(),
       noteWrite: (name, value) => {
         if (w.draft) w.draft.set(name, value);

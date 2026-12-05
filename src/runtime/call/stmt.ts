@@ -1,7 +1,7 @@
 import type { Env, FoldStat } from "../../eval/eval.ts";
 import type { SExpr } from "../../syntax/expr.ts";
 import { crossingText, type Event } from "../../log/log.ts";
-import type { Stmt } from "../../syntax/parser.ts";
+import type { Item, Stmt } from "../../syntax/parser.ts";
 import type { SessionState } from "../session/presence.ts";
 import type { Program } from "../../check/program.ts";
 import { carryRows, hasTwins, rowAt, sameRow } from "../../value/rows.ts";
@@ -38,7 +38,7 @@ export type StmtHost = {
   readonly gateSeen: Map<string, bigint>;
   readonly gateKeys: Set<string>;
   readonly gateIds: Map<string, Value>;
-  readonly tells: { op: string; arg: string; args: Value[] }[];
+  readonly tells: { op: string; arg: string; args: Value[]; who?: string }[];
   readonly log: Event[];
   readonly presentCount: number;
   pendingFold: FoldStat | null;
@@ -59,6 +59,7 @@ export type StmtHost = {
   scrollWord(session: string, word: string): void;
   bindRuntime(env: Env): void;
   hashArgs(args: Value[]): string;
+  screenAllowed(session: string, screen: Item & { k: "screen" }, args: Value[]): boolean;
   visibleShared(): Env;
   noteWrite(name: string, value: Value): void;
 };
@@ -267,15 +268,12 @@ export function runStmts(host: StmtHost, body: Stmt[], env: Env, writes: [string
     if (stmt.k === "tell") {
       const told = stmt.args.map((arg) => host.ev(arg, env));
       const who = session === "test" ? ([...host.sessions.keys()].at(-1) ?? "test") : session;
+      // What a window is told happens when the effect commits, and not at all when it does not (world.ts).
       if (stmt.op === "go") {
-        host.screenArgs = told;
-        if (!host.go(who, stmt.arg, told)) continue;
-      } else if (stmt.op === "back") {
-        host.back(who);
-      } else if (stmt.op === "scroll") {
-        host.scrollWord(who, stmt.arg);
+        const screen = host.prog.screens.get(stmt.arg);
+        if (!screen || !host.screenAllowed(who, screen, told)) continue;
       }
-      host.tells.push({ op: stmt.op, arg: stmt.arg, args: told });
+      host.tells.push({ op: stmt.op, arg: stmt.arg, args: told, who });
       continue;
     }
     if (stmt.k === "if") {
