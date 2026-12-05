@@ -55,7 +55,7 @@ A name means one thing, and the compiler holds a program to it.
 | `Text` | Text |
 | `Id` | A stable identity. `Id.new()` exists inside an effect |
 | `Bool` | `true` or `false` |
-| `Money[eur]` | Integer minor units. `120 eur` is 1.20 EUR |
+| `Money[eur]` | Integer minor units. `120 eur` is 1.20 EUR. A `Money` always names its currency, three letters, and two currencies never meet |
 | `Time` | An instant, in milliseconds. In an effect `now` is the time of the event it makes, from the server's clock, and a replay reads the same one. A `Time` moves by an `Int` of milliseconds (`h.made + 10.min`), two are that many apart, and they are ordered with `<` and `>`. `10.min`, `5.s`, `1.day`, and `250.ms` are milliseconds in any expression |
 | `List` | A list. Shared rows are addressed by `Id`, not by position |
 

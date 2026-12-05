@@ -289,3 +289,20 @@ describe("a component is what it is given", () => {
     expect(ui).toContain('"total"');
   });
 });
+
+describe("money is in one currency", () => {
+  const wrong = (src: string) => {
+    try {
+      load(src);
+      return "";
+    } catch (err) {
+      return String(err);
+    }
+  };
+  test("Money names its currency, two currencies do not meet, and a field named like a money field is not money", () => {
+    expect(wrong(`effect pay(m: Money) {\n allow anyone\n}\nscreen Page { text "x" }`)).toContain("Money names its currency");
+    expect(wrong(`effect pay(m: Money[euro]) {\n allow anyone\n}\nscreen Page { text "x" }`)).toContain("euro is not a currency");
+    expect(wrong(`shared total = 0 eur\neffect e() {\n allow anyone\n total <- 5 usd\n}\nscreen Page { text "x" }`)).not.toBe("");
+    expect(wrong(`record S {\n id: Id\n total: Int\n}\nrecord B {\n id: Id\n total: Money[eur]\n}\nshared half = 0\nshared ss: List[S] = []\neffect e(id: Id) {\n allow anyone\n if ss[id] is some(s) {\n half <- s.total / 2\n }\n}\nscreen Page { text "x" }`)).toBe("");
+  });
+});
