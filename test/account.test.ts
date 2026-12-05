@@ -128,17 +128,22 @@ describe("one person on two devices", () => {
 });
 
 describe("and it is still so after a restart", () => {
+  // A file that is open cannot be removed on Windows, and a server that starts again is a process that ended.
+  const held: World[] = [];
   function inDir<T>(use: (path: string) => T): T {
     const dir = mkdtempSync(join(tmpdir(), "skelpy-account-"));
     try {
       return use(join(dir, "app.sky.log"));
     } finally {
+      for (const world of held.splice(0)) world.closeLog?.();
       rmSync(dir, { recursive: true, force: true });
     }
   }
   const open = (path: string) => {
+    held.at(-1)?.closeLog?.();
     const world = new World(load(source));
     attachLog(world, path);
+    held.push(world);
     return world;
   };
 

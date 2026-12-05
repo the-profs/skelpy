@@ -3563,14 +3563,16 @@ describe("forget finds every mark", () => {
   for (const seed of [3, 4, 5, 6]) test(`restarts, compactions, and forgets leave the state as it was, and the file without the forgotten (seed ${seed})`, () => {
     const dir = mkdtempSync(join(tmpdir(), "skelpy-disk-"));
     const path = join(dir, "app.sky.log");
+    let world!: World;
     try {
       const open = () => {
+        world?.closeLog?.();
         const opened = new World(load(source));
         opened.autoDeliver = false;
         attachLog(opened, path);
         return opened;
       };
-      let world = open();
+      world = open();
       const people = Array.from({ length: 12 }, (_, n) => `user${n}`);
       const written = new Map<string, string[]>(people.map((who) => [who, []]));
       const state = (w: World) => [w.read("notes"), w.read("slips")];
@@ -3612,6 +3614,7 @@ describe("forget finds every mark", () => {
       const bytes = new TextDecoder("latin1").decode(readFileSync(path));
       expect(people.some((who) => written.get(who)!.some((word) => bytes.includes(word)))).toBe(true);
     } finally {
+      world?.closeLog?.();
       rmSync(dir, { recursive: true, force: true });
     }
   });

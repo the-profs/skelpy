@@ -24,16 +24,32 @@ const source = `
 
 function inDir<T>(use: (path: string) => T): T {
   const dir = mkdtempSync(join(tmpdir(), "skelpy-durable-"));
+  const path = join(dir, "app.sky.log");
   try {
-    return use(join(dir, "app.sky.log"));
+    return use(path);
   } finally {
+    // A file that is open cannot be removed on Windows.
+    for (const world of everyone.get(path) ?? []) world.closeLog?.();
+    everyone.delete(path);
+    opened.delete(path);
     rmSync(dir, { recursive: true, force: true });
   }
 }
 
+// Every world that was made on a file, so that the file is let go of before it is removed.
+const everyone = new Map<string, World[]>();
+function track(path: string, world: World): World {
+  everyone.set(path, [...(everyone.get(path) ?? []), world]);
+  return world;
+}
+
+// A server that is started again is a process that ended, so the file is let go of first.
+const opened = new Map<string, World>();
 function open(path: string): World {
-  const world = new World(load(source));
+  opened.get(path)?.closeLog?.();
+  const world = track(path, new World(load(source)));
   attachLog(world, path);
+  opened.set(path, world);
   return world;
 }
 
@@ -207,12 +223,13 @@ describe("a gate added to a program that has a log", () => {
 
   test("is not a person who was already here", () => {
     inDir((path) => {
-      const old = new World(load(plain));
+      const old = track(path, new World(load(plain)));
       attachLog(old, path);
       const people = ["a", "b", "c"].map((name) => old.bind(`w-${name}`, `token-${name}`));
       old.call("bump", "w-a", []);
       old.flush?.();
-      const world = new World(load(gated));
+      old.closeLog?.();
+      const world = track(path, new World(load(gated)));
       attachLog(world, path);
       const gate = world.gateIds.get("stripe")!;
       for (const person of people) expect(person).not.toEqual(gate);
@@ -223,14 +240,18 @@ describe("a gate added to a program that has a log", () => {
 
   test("is the same caller after every restart", () => {
     inDir((path) => {
-      const old = new World(load(plain));
+      const old = track(path, new World(load(plain)));
       attachLog(old, path);
       old.bind("w", "token");
       old.call("bump", "w", []);
       old.flush?.();
+      old.closeLog?.();
+      let last: World | null = null;
       const open2 = () => {
-        const world = new World(load(gated));
+        last?.closeLog?.();
+        const world = track(path, new World(load(gated)));
         attachLog(world, path);
+        last = world;
         return world;
       };
       const second = open2();
