@@ -193,9 +193,16 @@ export function analyzeEffect(
   const needs: QueueNeed[] = [];
   for (const name of scalars) needs.push({ level: 0, key: `0:${name}`, name, mode: "exclusive" });
   for (const name of effect.locks) needs.push({ level: 2, key: `2:${name}`, name, mode: "exclusive" });
+  // A row is held alone, and its collection with an intent: two calls on one row take turns, calls on other rows
+  // of it run together, and `locks` of the collection, which is exclusive there, waits for all of them.
+  const intents = new Set<string>();
   for (const [key, param] of rows) {
     const collection = key.slice(0, key.lastIndexOf(":"));
-    needs.push({ level: 3, key: `3:${collection}:${param}`, name: collection, mode: "intent", param });
+    if (!intents.has(collection) && !effect.locks.includes(collection)) {
+      intents.add(collection);
+      needs.push({ level: 2, key: `2:${collection}`, name: collection, mode: "intent" });
+    }
+    needs.push({ level: 3, key: `3:${collection}:${param}`, name: collection, mode: "exclusive", param });
   }
   return { needs, missing, identities };
 }
