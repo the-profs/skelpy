@@ -812,7 +812,7 @@ describe("time and gates", () => {
       id
     }
     effect pay(id: Id) {
-      allow orders[id].owner == caller
+      allow orders[id] is some(held) and held.owner == caller
       stop expire(id)
       orders[id].state <- Paid
     }
@@ -1497,7 +1497,7 @@ describe("the rest of v1", () => {
       shared stock = 5
       screen Page { text "{stock}" }
       screen Detail(id: Id) sees Shelf {
-        allow orders[id].owner == caller
+        allow orders[id] is some(held) and held.owner == caller
         text "detail"
       }
       effect stamp() {
@@ -2259,20 +2259,23 @@ describe("crossings", () => {
       }
       effect inner() {
         allow anyone
-        let cur = boxes[caller].n
-        boxes[caller] <- Box { id: caller, n: cur + 1 }
+        if boxes[caller] is some(held) {
+          boxes[caller] <- Box { id: caller, n: held.n + 1 }
+        }
       }
       effect then_call() {
         allow anyone
-        let cur = boxes[caller].n
-        boxes[caller] <- Box { id: caller, n: cur + 10 }
+        if boxes[caller] is some(held) {
+          boxes[caller] <- Box { id: caller, n: held.n + 10 }
+        }
         inner()
       }
       effect call_then() {
         allow anyone
         inner()
-        let cur = boxes[caller].n
-        boxes[caller] <- Box { id: caller, n: cur + 10 }
+        if boxes[caller] is some(held) {
+          boxes[caller] <- Box { id: caller, n: held.n + 10 }
+        }
       }
       screen Page { text "x" }
     `;
@@ -2307,13 +2310,15 @@ describe("crossings", () => {
       }
       effect inner() {
         allow anyone
-        let cur = boxes[caller].n
-        boxes[caller] <- Box { id: caller, n: cur + 1 }
+        if boxes[caller] is some(held) {
+          boxes[caller] <- Box { id: caller, n: held.n + 1 }
+        }
       }
       effect abort() {
         allow anyone
-        let cur = boxes[caller].n
-        boxes[caller] <- Box { id: caller, n: cur + 10 }
+        if boxes[caller] is some(held) {
+          boxes[caller] <- Box { id: caller, n: held.n + 10 }
+        }
         inner()
         reject "no"
       }
@@ -2339,7 +2344,9 @@ describe("crossings", () => {
       }
       effect touch(id: Id) {
         allow anyone
-        items[id].n <- items[id].n + 1
+        if items[id] is some(held) {
+          items[id].n <- held.n + 1
+        }
       }
       screen Page { text "x" }
     `;

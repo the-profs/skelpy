@@ -27,7 +27,9 @@ const source = `
   }
   effect bump() {
     allow anyone
-    items[caller].n <- items[caller].n + 1
+    if items[caller] is some(held) {
+      items[caller].n <- held.n + 1
+    }
   }
   screen Page sees Card {
     for c in mine key c.id {
