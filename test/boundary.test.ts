@@ -682,3 +682,27 @@ describe("a quota is a rate, and it bounds what is open at once", () => {
     expect(w.admit("10.0.0.3", "a")).toBe(true);
   });
 });
+
+describe("calls that keep what they hold each give back their own", () => {
+  test("two calls kept at once on different names both let go", () => {
+    const w = new World(load(`
+      shared x = 0
+      shared y = 0
+      effect bx() {
+        allow anyone
+        x <- x + 1
+      }
+      effect by() {
+        allow anyone
+        y <- y + 1
+      }
+      screen Page { text "{x} {y}" }
+    `));
+    const a = w.call("bx", "anna", [], undefined, "a", undefined, undefined, { keep: true });
+    const b = w.call("by", "bob", [], undefined, "b", undefined, undefined, { keep: true });
+    w.unlock(b.ok ? b.kept : undefined);
+    w.unlock(a.ok ? a.kept : undefined);
+    expect(w.call("bx", "anna", []).ok).toBe(true);
+    expect(w.call("by", "bob", []).ok).toBe(true);
+  });
+});

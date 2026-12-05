@@ -442,9 +442,10 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
             }
             finish(outcome);
             if (outcome.ok && !live) {
+              const kept = outcome.kept;
               setTimeout(() => {
                 const before = world.log.length;
-                world.unlock();
+                world.unlock(kept);
                 if (world.log.length === before) return;
                 void world.afterCommit?.().then(() => broadcast(false));
               }, 0);

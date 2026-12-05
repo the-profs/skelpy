@@ -12,10 +12,6 @@ The order is by what a wrong result costs. Inside a level, the entries that othe
 
 ## High
 
-**I-39. Calls that hold `keep` leak a lock when two arrive in one tick.**
-`call(..., { keep: true })` stores the held slots in the one field `this.kept` (`world.ts:640`), and `unlock()` releases only the last set. The first call's exclusive slot is never released and that name answers `busy` from then on. To see it: two windows each send 20 calls at once on different shared names; ten are `busy` and still `busy` 3 s later.
-Fix: each call has its own release. `call()` returns a handle or the outcome carries its held needs, the timer releases exactly that, and `kept` goes. A sweep frees every slot whose owner has finished.
-
 **I-40. Two writers of one row are not ordered, and `locks` does not keep row writers out.**
 A row access takes mode `intent` on the row's own key (`3:accts:<id>`) and two intents on one key run together (`queue.ts:91`). `locks accts` takes `2:accts`, which never meets a row key. With a `live` input that parks a commit for 40 ms, anna deposits 100, bob deposits 5 into the same row in the meantime, and the final balance is 100 and not 105.
 Fix: use the standard hierarchy. A row access takes `intent` on the collection (`2:accts`) and `exclusive` on the row key when it writes (`shared` when it only reads). `locks accts` takes `exclusive` on the collection, so it meets every row intent. The compiler knows which accesses write.
