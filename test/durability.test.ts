@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, rmSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { attachLog } from "../src/log/disk.ts";
+import { LOG_FORMAT } from "../src/log/log.ts";
 import { load, World } from "../src/runtime/world.ts";
 import { decode, encode } from "../src/value/codec.ts";
 import { field, rec, vtext, type Value } from "../src/value/value.ts";
@@ -304,4 +305,26 @@ describe("a restart is not an event", () => {
       });
     });
   }
+});
+
+describe("a log that a newer skelpy wrote", () => {
+  const rooted = (change: (pairs: [string, Value][]) => [string, Value][]): Uint8Array => {
+    const world = new World(load(source));
+    world.call("add", "anna", [vtext("kept")]);
+    const written = decode(world.exportLog()) as { f: [string, Value][] };
+    return encode(rec(Object.fromEntries(change(written.f))));
+  };
+
+  test("is not read as a damaged one, and says what to do", () => {
+    const written = decode(rooted((pairs) => pairs));
+    expect(field(written, "format")).toEqual({ t: "int", n: BigInt(LOG_FORMAT) });
+    const raised = (format: bigint) => rooted((pairs) => pairs.map(([key, value]) => [key, key === "format" ? ({ t: "int", n: format } as Value) : value]));
+    expect(() => new World(load(source)).loadLog(raised(BigInt(LOG_FORMAT)))).not.toThrow();
+    expect(() => new World(load(source)).loadLog(raised(99n))).toThrow(/newer skelpy \(log format 99, and this one reads up to 2\)/);
+  });
+
+  test("a log of 0.2.0 has no format and is read", () => {
+    const old = rooted((pairs) => pairs.filter(([key]) => key !== "format"));
+    expect(() => new World(load(source)).loadLog(old)).not.toThrow();
+  });
 });

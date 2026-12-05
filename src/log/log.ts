@@ -25,6 +25,10 @@ export type Event = {
 
 export type PendingJob = { name: string; args: Value[]; at: bigint };
 
+// What a log holds, as a number. 1 is a log of 0.2.0, which says nothing. 2 adds accounts, call ids, and hashed cookies.
+// A version that reads a log that is newer than it knows stops and says so, and does not read it as a damaged one.
+export const LOG_FORMAT = 2;
+
 export const CROSS = "cross\0";
 
 export function carriedKey(gate: string): string {

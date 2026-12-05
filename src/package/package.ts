@@ -1,5 +1,5 @@
 import { createHash } from "crypto";
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "fs";
 import { basename, join, resolve } from "path";
 import { compile } from "../check/compile.ts";
 import type { Program } from "../check/program.ts";
@@ -19,6 +19,66 @@ export type Lock = {
   packages: Record<string, { version: string; hash: string; path: string }>;
 };
 
+// What a package says about itself is read as a name of a file or a folder, so it is checked before it is used as one.
+// A package is named like a program names things, in segments joined by dots: `shop.price`.
+const PACKAGE = /^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$/;
+const VERSION = /^\d{1,6}\.\d{1,6}\.\d{1,6}$/;
+// The most a package that is fetched may hold.
+const FILES_MAX = 64;
+const FILE_BYTES = 1 << 20;
+
+export function packageNameError(name: unknown): string | null {
+  if (typeof name !== "string" || name.length > 64 || !PACKAGE.test(name)) {
+    return `${JSON.stringify(name)} is not a package name: letters, digits and _ in segments joined by dots, as in shop.price`;
+  }
+  return null;
+}
+
+// A file of a package is a `.sky` file beside its manifest, or its one `.css` file. It is not a path.
+export function packageFileError(name: unknown, ends: string): string | null {
+  if (typeof name !== "string" || name === "" || name.length > 128 || name !== basename(name) || name.includes("\\") || name.startsWith(".") || !name.endsWith(ends) || name.includes("\0")) {
+    return `${JSON.stringify(name)} is not a file of a package: a name that ends in ${ends} and is not a path`;
+  }
+  return null;
+}
+
+// A manifest, from a folder or from the network, is checked whole before any of it is used.
+export function checkManifest(value: unknown, app = false): Manifest {
+  const bad = (why: string): never => {
+    throw new Error(`sky.json: ${why}`);
+  };
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return bad("it is not an object");
+  const m = value as Record<string, unknown>;
+  // A program is named by its folder, which may be any name. A package is named so that it can be used.
+  if (app) {
+    if (typeof m.name !== "string") bad("name is not text");
+  } else {
+    const name = packageNameError(m.name);
+    if (name) bad(name);
+  }
+  if (typeof m.version !== "string" || !VERSION.test(m.version)) bad(`version ${JSON.stringify(m.version)} is not major.minor.patch`);
+  if (m.require !== undefined) {
+    if (typeof m.require !== "object" || m.require === null || Array.isArray(m.require)) bad("require is not an object");
+    for (const [dependency, version] of Object.entries(m.require as Record<string, unknown>)) {
+      const wrong = packageNameError(dependency);
+      if (wrong) bad(wrong);
+      if (typeof version !== "string" || !VERSION.test(version)) bad(`${dependency} is required at ${JSON.stringify(version)}, which is not major.minor.patch`);
+    }
+  }
+  if (m.files !== undefined) {
+    if (!Array.isArray(m.files) || m.files.length > FILES_MAX) bad(`files is not a list of at most ${FILES_MAX} names`);
+    for (const file of m.files as unknown[]) {
+      const wrong = packageFileError(file, ".sky");
+      if (wrong) bad(wrong);
+    }
+  }
+  if (m.style !== undefined) {
+    const wrong = packageFileError(m.style, ".css");
+    if (wrong) bad(wrong);
+  }
+  return m as unknown as Manifest;
+}
+
 export type ExportSig = { kind: string; name: string; signature: string };
 
 const STUB = `export pure hello() -> Text {
@@ -27,6 +87,8 @@ const STUB = `export pure hello() -> Text {
 `;
 
 export function createPackage(parent: string, name: string) {
+  const wrong = packageNameError(name);
+  if (wrong) throw new Error(wrong);
   const dir = join(parent, name);
   mkdirSync(dir, { recursive: true });
   writeJson(join(dir, "sky.json"), { name, version: "0.1.0" } satisfies Manifest);
@@ -46,19 +108,19 @@ export async function addPackageUrl(appDir: string, spec: string, registry = pro
   const root = spec.startsWith("http://") || spec.startsWith("https://") ? spec.replace(/\/$/, "") : `${(registry ?? "").replace(/\/$/, "")}/${spec}`;
   const manifestRes = await fetch(`${root}/sky.json`);
   if (!manifestRes.ok) throw new Error(`no sky.json in ${spec}`);
-  const manifest = (await manifestRes.json()) as Manifest;
+  const manifest = checkManifest(await manifestRes.json());
   const names = manifest.files?.length ? manifest.files : ["lib.sky"];
   const files: { name: string; text: string }[] = [];
-  for (const name of names) {
-    const res = await fetch(`${root}/${name}`);
+  const fetched = async (name: string) => {
+    const res = await fetch(`${root}/${encodeURIComponent(name)}`);
     if (!res.ok) throw new Error(`missing ${name} in ${spec}`);
-    files.push({ name, text: await res.text() });
-  }
+    const text = await res.text();
+    if (text.length > FILE_BYTES) throw new Error(`${name} in ${spec} is larger than ${FILE_BYTES} bytes`);
+    return text;
+  };
+  for (const name of new Set(names)) files.push({ name, text: await fetched(name) });
   if (manifest.style && !files.some((file) => file.name === manifest.style)) {
-    if (manifest.style !== basename(manifest.style) || !manifest.style.endsWith(".css")) throw new Error("a package style is a css file in the package");
-    const res = await fetch(`${root}/${manifest.style}`);
-    if (!res.ok) throw new Error(`missing ${manifest.style} in ${spec}`);
-    files.push({ name: manifest.style, text: await res.text() });
+    files.push({ name: manifest.style, text: await fetched(manifest.style) });
   }
   return installPackage(appDir, manifest, files, root);
 }
@@ -66,11 +128,16 @@ export async function addPackageUrl(appDir: string, spec: string, registry = pro
 function installPackage(appDir: string, manifest: Manifest, files: { name: string; text: string }[], spec: string) {
   const hash = hashSources(files);
   const dest = join(appDir, "packages", manifest.name);
-  mkdirSync(dest, { recursive: true });
-  for (const file of files) writeFileSync(join(dest, file.name), file.text);
-  writeJson(join(dest, "sky.json"), manifest);
+  // The folder holds this version and nothing of an earlier one: the hash that the lock keeps is of its files.
+  const fresh = `${dest}.installing`;
+  rmSync(fresh, { recursive: true, force: true });
+  mkdirSync(fresh, { recursive: true });
+  for (const file of files) writeFileSync(join(fresh, file.name), file.text);
+  writeJson(join(fresh, "sky.json"), manifest);
+  rmSync(dest, { recursive: true, force: true });
+  renameSync(fresh, dest);
   const appManifest = existsSync(join(appDir, "sky.json"))
-    ? readManifest(appDir)
+    ? readManifest(appDir, true)
     : { name: basename(appDir), version: "0.1.0", require: {} };
   const require = { ...(appManifest.require ?? {}) };
   const wanted: [string, string][] = [[manifest.name, manifest.version], ...Object.entries(manifest.require ?? {})];
@@ -111,7 +178,9 @@ export function resolveProgram(source: string, dir: string): Program {
   const lock = readLock(dir);
   const linked: Item[] = [];
   for (const use of uses) {
-    const pinned = lock.packages[use.package];
+    const wrong = packageNameError(use.package);
+    if (wrong) throw new Error(wrong);
+    const pinned = Object.hasOwn(lock.packages, use.package) ? lock.packages[use.package] : undefined;
     if (!pinned) throw new Error(`${use.package} is not in sky.lock.json`);
     const pkgDir = join(dir, "packages", use.package);
     const files = skyFiles(pkgDir);
@@ -243,8 +312,8 @@ export function packageFiles(dir: string): { name: string; text: string }[] {
   return [...files, { name: style, text: readFileSync(join(dir, style), "utf8") }];
 }
 
-function readManifest(dir: string): Manifest {
-  return JSON.parse(readFileSync(join(dir, "sky.json"), "utf8")) as Manifest;
+function readManifest(dir: string, app = false): Manifest {
+  return checkManifest(JSON.parse(readFileSync(join(dir, "sky.json"), "utf8")), app);
 }
 
 function readLock(dir: string): Lock {

@@ -167,6 +167,12 @@ A window sends whatever it likes, so the server checks it before the program rea
 
 A package is source for both sides. `skelpy add` copies it and records the hash. Installing a package does not run it.
 
+`sky.json` is checked whole before any of it is used. `name` is a package name: letters, digits, and `_` in segments joined by dots, as in `shop.price`. `version` is `major.minor.patch`. `files` lists at most 64 names, each a `.sky` file beside the manifest, and `style` is one `.css` file beside it. A name with a path in it is refused, from a folder and from the network, so a package cannot write outside `packages/`. A fetched file may be at most 1 MiB. Installing a version again replaces the folder, so a file that the new version does not have is gone, and the lock still matches.
+
+## The log
+
+`*.sky.log` begins with a root frame that says its `format`. 1, which 0.2.0 wrote and does not say, is read by every version. 2 adds accounts, call ids, and hashed cookies. A version that is given a log of a format newer than it reads stops and says which version to open it with, and does not read it as a damaged log. A log is not taken back to an earlier version of Skelpy: that one cannot tell what it does not know.
+
 ## Crossing
 
 An effect that reads or writes two rows does not compile, and neither does a call to an effect that touches a second row. One row is one transaction. Two rows are a crossing. A call that stays on the same row runs in the caller's transaction: the chain appends one event, and a `reject` anywhere in the chain appends nothing.

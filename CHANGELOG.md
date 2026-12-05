@@ -6,6 +6,7 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 
 ### Added
 
+- A log says its `format`, and a version that is given a newer log stops and says which version to open it with, where it read it as a damaged one. A log of 0.2.0 has no format and is read as 1. The `main` logs are format 2, so one is not taken back to 0.2.0.
 - A line that the program cannot carry out is refused where it is written, and none is skipped. A write to a field of a shared record, `p.name <- x`, was dropped and answered `ok`: it is written now. A write or a `drop` of any other shape, a record kept in a collection that has no `id: Id`, a row written at another key than its id, an effect called from `allow`, `session` or `close` in an effect, and effects that call each other in a loop do not compile. See What a line may do in the reference.
 - The server checks the arguments of a call against the parameters of the effect before anything reads them: how many, and the kind of each, down to the currency of a `Money`, the tags of an enum, the elements of a list, and the fields of a record. A `Text` could be written into an `Int` or an `Id` field by a window that sent one. See What a window sends in the reference.
 - A call that committed is not run again when its window sends it again after the server restarted. The id of the call is in the event, and the answer belongs to the person who made it. The answers kept in memory are the last 10000.
@@ -35,6 +36,8 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 
 ### Fixed
 
+- A package could write outside the folder of the program: a name of a file or of a package with a path in it, in a manifest that was fetched, was joined onto `packages/` as it came. A manifest is checked whole now, and a file that is too large is refused.
+- Installing a package again kept the files of the version before it, so the hash in `sky.lock.json` no longer matched and the program did not start. The folder is replaced.
 - A quota or the limit on wrong link codes could be reset by sending an `x-forwarded-for` header. The address of the socket is used, and the header only when `SKELPY_TRUST_PROXY=1`.
 - A frame that is not a value, a path or a cookie that is not text, and an `Origin` that is not a URL ended in an unhandled error. They are refused. A screen that does not exist is 404, where it was 200.
 - `skelpy call` gave a `Money` argument in small letters, which no program compares equal to `1000 eur`.

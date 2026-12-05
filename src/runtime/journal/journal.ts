@@ -17,6 +17,7 @@ import {
   isAccount,
   isRowPatch,
   legacyFrames,
+  LOG_FORMAT,
   LOG_MAGIC,
   readHeader,
   replayPending,
@@ -76,6 +77,10 @@ export function ingestLog(state: Journal, bytes: Uint8Array, hooks: { reindex():
   state.logCut = lost > 0 || end < bytes.length ? { bytes: bytes.length - end, events: lost } : null;
   const root = frames[0];
   if (!root) return end;
+  const format = field(root, "format");
+  if (format?.t === "int" && format.n > BigInt(LOG_FORMAT)) {
+    throw new Error(`this log was written by a newer skelpy (log format ${format.n}, and this one reads up to ${LOG_FORMAT}). Open it with that version or a later one.`);
+  }
   const header = readHeader(root);
   assertSchema(state.prog, header);
   const embedded = field(root, "events");
@@ -427,6 +432,7 @@ function logRoot(state: Journal, events: Value[]): Value {
   for (const [name, id] of state.gateIds) gates[name] = id;
   return rec({
     k: vtext("skelpy-log"),
+    format: vint(LOG_FORMAT),
     header: {
       t: "list",
       xs: state.header.records.map((record) => rec({ name: vtext(record.name), version: vint(record.version), hash: vtext(record.hash) })),
