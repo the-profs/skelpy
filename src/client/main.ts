@@ -473,13 +473,33 @@ function bindInput(el: HTMLElement) {
     showHint(el, "");
     const live = num(field(node, "live"));
     window.clearTimeout(timer);
-    const publish = () => {
-      sendRaw(rec({ k: vtext("assign"), name: vtext(name), value, gen: vint(gen) }));
-      sendCall(field(node, "call"), name, gen);
-    };
-    if (live > 0) timer = window.setTimeout(publish, live);
-    else publish();
+    // What is typed is the window's own. It reaches the effect when the person sends it, with Enter, once; an
+    // input that says `live` sends it as it is typed, after that pause.
+    const keep = () => sendRaw(rec({ k: vtext("assign"), name: vtext(name), value, gen: vint(gen) }));
+    if (live > 0) {
+      timer = window.setTimeout(() => {
+        keep();
+        sendCall(field(node, "call"), name, gen);
+      }, live);
+    } else keep();
     paintNow(name);
+  });
+  input.addEventListener("keydown", (ev) => {
+    const node = specOf.get(el);
+    if (!node || (ev as KeyboardEvent).key !== "Enter" || num(field(node, "live")) > 0) return;
+    if (!field(node, "call") || !passes(node)) return;
+    ev.preventDefault();
+    const name = textField(node, "name");
+    gen += 1n;
+    const sent = gen;
+    sendCall(field(node, "call"), name, gen, undefined, () => {
+      // A newer gesture keeps what was typed after this one.
+      if (gen !== sent) return;
+      input.value = "";
+      env.set(name, { t: "text", s: "" });
+      sendRaw(rec({ k: vtext("assign"), name: vtext(name), value: { t: "text", s: "" }, gen: vint(gen) }));
+      paintNow(name);
+    });
   });
 }
 
@@ -685,7 +705,7 @@ function sendAction(action: Value | undefined, el?: HTMLElement) {
   }
 }
 
-function sendCall(action: Value | undefined, fieldName: string, gen: bigint, el?: HTMLElement) {
+function sendCall(action: Value | undefined, fieldName: string, gen: bigint, el?: HTMLElement, onOk?: () => void) {
   if (!action || textField(action, "k") !== "call") return;
   const name = textField(action, "name");
   if (!name) return;
@@ -693,7 +713,7 @@ function sendCall(action: Value | undefined, fieldName: string, gen: bigint, el?
     const older = pending.findIndex((item) => item.field === fieldName);
     if (older >= 0) pending.splice(older, 1);
   }
-  const item: Pending = { id: crypto.randomUUID(), name, args: evalArgs(action, el), field: fieldName, gen };
+  const item: Pending = { id: crypto.randomUUID(), name, args: evalArgs(action, el), field: fieldName, gen, ...(onOk ? { onOk } : {}) };
   pending.push(item);
   inflight.add(name);
   dirty.add(`pending:${name}`);

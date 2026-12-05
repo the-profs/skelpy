@@ -27,10 +27,15 @@ try {
   report.check("the hint is tied to the input", (await input.getAttribute("aria-describedby")) === (await hint.getAttribute("id")));
   report.check("nothing refused was sent", await page.getByText("0 joined").isVisible());
 
-  await input.fill("anna@example.com");
+  // Typed one key at a time, as a person types it: an address is sent once, on Enter, and not at every key.
+  await input.fill("");
+  await input.pressSequentially("ann@x.it", { delay: 40 });
   report.check("the hint goes when the address is right", !(await hint.isVisible()));
   report.check("the input is no longer marked", (await input.getAttribute("aria-invalid")) === null);
-  report.check("an accepted address is sent", await page.getByText("1 joined").waitFor({ timeout: 3000 }).then(() => true, () => false));
+  report.check("nothing is sent while it is typed", await page.getByText("0 joined").isVisible());
+  await input.press("Enter");
+  report.check("an accepted address is sent once, on Enter", await page.getByText("1 joined").waitFor({ timeout: 3000 }).then(() => true, () => false));
+  report.check("the input is empty after it was sent", await page.waitForFunction(() => (document.querySelector("input") as HTMLInputElement | null)?.value === "", null, { timeout: 3000 }).then(() => true, () => false));
   report.check("the console stays clean", problems.length === 0);
   if (problems.length) console.log(problems.join("\n"));
   await browser.close();
