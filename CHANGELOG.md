@@ -41,6 +41,7 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 
 ### Fixed
 
+- A flow's `where` and `sort` could read fields its view hides, so `where salary > 100000` with a view of names listed who earns over 100k. They read what the view shows, and a hidden field only in `owner == caller`.
 - A value on a line of its own compiled anywhere and did nothing: `stock == 100` in a test passed without checking, and `n == 5` in an effect was dropped; while an effect could not end with `5`, `"x"`, or `twice(2) + 1`. A value is the last line of an effect, which gives it back, any expression at all, and does not compile anywhere else. A field written on a key with no row made a row with that field alone; the effect now stops with `unavailable`.
 - `declassify` could publish one person's value: a fold that kept the last or the largest value passed the check, and two releases a row apart said that row by their difference. `declassify` now takes `sum` or `count`, new aggregates that the language adds up itself, needs five rows that are not zero, and a new release must differ by five rows from every earlier one of that line, which its event keeps. Too few is its own outcome, `too_few`, and no longer looks like a refused `allow`.
 - Text typed by a person could hold the bytes of a whole frame, and when the record that held it was cut by a crash the log would not open again. The frames after the root are summed with a salt that the root holds (log format 3), so such a frame never sums right; a log of format 2 is still read.
