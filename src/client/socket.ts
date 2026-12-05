@@ -55,7 +55,7 @@ export function attachSocket(host: LiveHost) {
       send(rec({ k: vtext("hello"), seq: vint(page.seq), base: { t: "bool", v: page.hasView } }));
       for (const call of page.pending) host.dispatch(call);
     };
-    ws.onmessage = (ev) => onMessage(host, decode(new Uint8Array(ev.data as ArrayBuffer)));
+    ws.onmessage = (ev) => onMessage(host, decode(new Uint8Array(ev.data as ArrayBuffer)), send);
     ws.onclose = () => setTimeout(connect, reconnectDelay(failures++, host.page().slowMode));
   };
   connect();
@@ -67,9 +67,19 @@ export function attachSocket(host: LiveHost) {
   });
 }
 
-function onMessage(host: LiveHost, msg: Value) {
+// The screen the window draws, as the last snapshot said. The server is the truth about which screen a window is
+// on: a patch for another one, as after the server restarted, asks for a snapshot of that one.
+let shownScreen = "";
+
+function onMessage(host: LiveHost, msg: Value, send: (value: Value) => void) {
   const kind = textField(msg, "k");
   const page = host.page();
+  if (kind === "snap") shownScreen = textField(msg, "screen");
+  if (kind === "patch" && shownScreen && textField(msg, "screen") && textField(msg, "screen") !== shownScreen) {
+    shownScreen = "";
+    send(rec({ k: vtext("hello"), seq: vint(0), base: { t: "bool", v: false } }));
+    return;
+  }
   if (kind === "snap" || kind === "patch") {
     const next = field(msg, "seq");
     if (next?.t === "int") {

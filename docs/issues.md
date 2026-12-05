@@ -12,10 +12,6 @@ The order is by what a wrong result costs. Inside a level, the entries that othe
 
 ## High
 
-**I-46. A window is left on the old screen after the server restarts.**
-After a restart the server has no session and a returning cookie gets the home screen. `reconnectView` answers a patch that names that screen and carries no `ui` (`surface.ts:90`), and the client's patch branch never reads `screen` or refreshes `ui` (`socket.ts:72`). A window that had gone to `Detail` stays on `Detail`, fed the values of the home screen. In Chromium: `SCREEN=detail` before and after the restart.
-Fix: the server owns the current screen. The client sends the screen it shows in `hello`, and the server answers a snapshot when it is not the session's. A patch always carries `screen`, and the client asks for a snapshot when it differs from the one its `ui` was built for.
-
 **I-47. A snapshot of a compaction is not migrated, and a record that changed is not noticed.**
 `foldShared` copies `compacted.state` as it is (`journal.ts:295`), and only logged writes pass through `migrateValue`. After `Order {id, cents}` becomes `Order {id, total}` with a `migrate`, the plain log has `total` and the compacted log keeps `cents`. Separately, a record that changes with no `migrate` loads, `skelpy test` is ok, and the old rows fail every effect that reads the new field as `unavailable` ("missing field tier"), because the hash in the log header may be empty and is then accepted.
 Fix: the snapshot carries the schema versions it was written with and goes through `migrateValue` when read, and is written again at the next save. The root frame always writes the hash of each record's shape, and a shape that differs from the log's with no chain of `migrate` is a compile error that names the record, the fields added and removed, and a `migrate` to paste.
