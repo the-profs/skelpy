@@ -69,7 +69,6 @@ export class World {
   private slots = new Map<string, Slot>();
   private waiters: Waiter[] = [];
   private depth = 0;
-  private kept: QueueNeed[] | null = null;
   private flights = new Map<string, Flight>();
   private databases = new Map<string, Database>();
   private forcedFull = new Set<string>();
@@ -373,10 +372,9 @@ export class World {
     return flight.finish();
   }
 
-  unlock() {
-    const held = this.kept;
-    this.kept = null;
-    if (held) this.release(held);
+  // What one call kept, given back by that call. Two calls that keep at once each give back their own.
+  unlock(kept?: QueueNeed[]) {
+    if (kept) this.release(kept);
     if (this.autoDeliver) this.deliverCrossings();
   }
 
@@ -670,9 +668,9 @@ export class World {
       const outcome = commit();
       committed = outcome.ok;
       if (mode?.keep && outcome.ok && held) {
-        this.kept = held;
         hold = true;
         touchSlots(this.slots, held, this.time);
+        return { ...outcome, kept: held };
       }
       return outcome;
     } finally {
