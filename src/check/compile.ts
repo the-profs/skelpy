@@ -1,5 +1,5 @@
 import { fail, type Span } from "../errors/errors.ts";
-import type { Item, Stmt } from "../syntax/parser.ts";
+import { parse, type Item, type Stmt } from "../syntax/parser.ts";
 import { analyzeEffect, showIdentity } from "./effect/effects.ts";
 import { checkCrossings, checkPayload } from "./effect/payload.ts";
 import { checkPersonal, personalField } from "./personal.ts";
@@ -15,8 +15,17 @@ import { checkTypes } from "./types.ts";
 import { checkNames } from "./names.ts";
 import { checkShapes } from "./shapes.ts";
 
+// Every program has one effect it does not write: `forget`, which the operator runs to forget a person, as
+// `skelpy forget` does. It is the statement `forget` behind `allow caller == operator`, so it commits as any
+// effect does. `forget` is a keyword, so a program cannot declare an effect of that name.
+function operatorForget(): Item & { k: "effect" } {
+  const item = parse("effect operator_forget(subject: Id) {\n  allow caller == operator\n  forget subject\n}")[0] as Item & { k: "effect" };
+  return { ...item, name: "forget" };
+}
+
 export function compile(source: string, items: Item[]): Program {
   checkNames(items);
+  items = [...items, operatorForget()];
   const prog = indexItems(items);
   for (const screen of prog.screens.values()) screen.ui = expandUi(screen.ui, prog.components, 0);
   checkRecords(prog);

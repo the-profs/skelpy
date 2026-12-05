@@ -73,9 +73,13 @@ if (cmd === "forget") {
   const cut = attachLog(world, logPath);
   world.startClock(() => BigInt(Date.now()));
   if (cut) console.error(logCutLine(cut));
+  // A person is named by the 32 hex digits of their Id, and nothing near it: a wrong one would forget someone else.
+  if (!/^[0-9a-fA-F]{32}$/.test(file)) {
+    console.error(`skelpy forget: ${file} is not an Id, which is 32 hex digits`);
+    process.exit(1);
+  }
   const bytes = new Uint8Array(16);
-  const hex = file.replace(/[^0-9a-f]/gi, "");
-  for (let i = 0; i < Math.min(16, hex.length / 2); i++) bytes[i] = Number.parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  for (let i = 0; i < 16; i++) bytes[i] = Number.parseInt(file.slice(i * 2, i * 2 + 2), 16);
   const outcome = world.call("forget", "operator", [{ t: "id", b: bytes }], world.operatorId);
   world.flush?.();
   if (!outcome.ok) {

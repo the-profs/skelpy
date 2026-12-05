@@ -12,10 +12,6 @@ The order is by what a wrong result costs. Inside a level, the entries that othe
 
 ## High
 
-**I-36. `skelpy forget` never works.**
-`cli.ts:78` calls `world.call("forget", "operator", [id])`, which looks for an effect named `forget`, and `forget` is a keyword so no program can declare one. Every id gives `unavailable`. The id parser removes every character that is not hex and pads with zeros, so `forget ab` names a real but wrong person.
-Fix: `World` has one operator entry point, `forgetSubject(id)`, that runs the same code as the `forget` statement and commits it as one event. The CLI reads the id strictly, 32 hex digits or an error. A test runs the real command and then checks that the name is not in the log.
-
 **I-37. Two processes write to one log.**
 `openLog` keeps its own size and writes at that offset, and nothing locks the file (`disk.ts:52`, `:85`). `skelpy call` while `skelpy dev` runs answers `ok` and the commit is overwritten, or the log is cut at the next start ("trimmed 9 bytes, lost 2 events"), or does not load ("unreadable log record at byte 1160"). Both processes can hand out the same `Id.new()`. The reference gives `skelpy call` as the way an operator acts on a running program. `skelpy copy` and a restore have the same problem.
 Fix: a log has one writer. `attachLog` takes an exclusive lock (`flock`, or a lock file made with `O_EXCL` that holds the pid) and a second opener stops with "the log is open in process N". `skelpy call`, `forget`, and `copy` find the running server and send it a signed operator call over a loopback route, which is also what `--remote` is meant to be (I-52); they write the file only when no server holds it. `skelpy restore` takes the lock.
