@@ -30,6 +30,8 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 
 ### Fixed
 
+- The cookie was `Secure` on `http://localhost`, which WebKit does not keep, so every request there was a new person. It is `Secure` everywhere but on the machine itself.
+- **After a restart the numbering of commits and the clock went back to where the log was last written whole**, so two commits could have the same `seq` and a time before the one that came before. They go on from the last commit.
 - **A person who first came after the log was last written whole lost their identity at a restart, and the next new visitor could be given it.** Both then read and wrote the same rows. A visitor is now one frame at the end of the log, so a restart gives everyone the same `Id` and a new visitor never gets one that was given.
 - **`Id.new()` could give an identity that a row already had after a restart, and the new row replaced the old one.** Each commit now says the next identity to give, and a log from before that is read for the largest one it holds.
 - **A `gate` added to a program that already had a log was given an identity that a person might hold**, so that person could call what only the gate may. A gate the log does not know gets an identity nobody has.

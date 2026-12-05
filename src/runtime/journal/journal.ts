@@ -55,6 +55,8 @@ export type Journal = {
   forgetDone: Set<string>;
   readonly everyNext: EveryJob[];
   durable: number;
+  // The file starts with the frame that says what the log is, so what comes next can be appended to it.
+  headed: boolean;
   rewrite: boolean;
   logCut: { bytes: number; events: number } | null;
   readonly autoDeliver: boolean;
@@ -86,6 +88,11 @@ export function ingestLog(state: Journal, bytes: Uint8Array, hooks: { reindex():
   const next = field(root, "next");
   if (seq?.t === "int") state.seq = seq.n;
   if (time?.t === "int") state.time = time.n;
+  // The header says where the log stood when it was last written whole. What was appended since is later.
+  for (const event of state.log) {
+    if (event.seq > state.seq) state.seq = event.seq;
+    if (event.time > state.time) state.time = event.time;
+  }
   if (next?.t === "int") state.nextId = Number(next.n);
   state.accounts.clear();
   const accounts = field(root, "accounts");
@@ -151,6 +158,7 @@ export function ingestLog(state: Journal, bytes: Uint8Array, hooks: { reindex():
   }
   const oneFrame = embeddedEvents.length > 0 && frames.length === 1;
   state.durable = framed && !oneFrame ? state.log.length : 0;
+  state.headed = framed && !oneFrame;
   return end;
 }
 
@@ -172,8 +180,23 @@ function idFloor(state: Journal): number {
 }
 
 // A person who comes after the log was written whole is one frame at its end.
-export function persistAccount(state: Journal, key: string, id: Value, append: ((bytes: Uint8Array) => void) | null) {
-  if (append && state.durable > 0) append(accountFrame(key, id, state.nextId));
+export function persistAccount(
+  state: Journal,
+  key: string,
+  id: Value,
+  io: { append: ((bytes: Uint8Array) => void) | null; store: ((bytes: Uint8Array) => void) | null },
+) {
+  if (io.append && state.headed && !state.rewrite) {
+    io.append(accountFrame(key, id, state.nextId));
+    return;
+  }
+  // The file is not there yet, or is not one that can be appended to. It is written whole, which is little when no
+  // commit has been made, and is how a log from before this is brought up to date.
+  if (!io.store) return;
+  io.store(journalBytes(state));
+  state.rewrite = false;
+  state.durable = state.log.length;
+  state.headed = true;
 }
 
 export function compactJournal(state: Journal, untilSeq: bigint, hooks: { reindex(): void; save(): void }) {
@@ -246,7 +269,7 @@ export function persistJournal(
 ) {
   const rewrite = state.rewrite;
   state.rewrite = false;
-  if (!rewrite && event && io.append && state.durable > 0 && state.durable === state.log.length - 1) {
+  if (!rewrite && event && io.append && state.headed && state.durable === state.log.length - 1) {
     io.append(frame(encode(eventValue(event))));
     state.durable = state.log.length;
     io.count?.(state.log.length);
@@ -254,6 +277,7 @@ export function persistJournal(
   }
   io.store?.(journalBytes(state));
   state.durable = state.log.length;
+  if (io.store) state.headed = true;
 }
 
 export function foldShared(state: Journal, until: bigint | null): Map<string, Value> {

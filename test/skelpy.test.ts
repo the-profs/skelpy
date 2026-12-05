@@ -1,6 +1,6 @@
 import { createHmac } from "crypto";
 import { describe, expect, test } from "bun:test";
-import { closeSync, existsSync, fsyncSync, ftruncateSync, mkdirSync, mkdtempSync, openSync, readFileSync, statSync, writeFileSync, writeSync } from "fs";
+import { closeSync, existsSync, fsyncSync, ftruncateSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, statSync, writeFileSync, writeSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { encode, decode, sharingEncode } from "../src/value/codec.ts";
@@ -3557,6 +3557,64 @@ describe("forget finds every mark", () => {
     }
     screen Page { text "x" }
   `;
+
+  // The same, on a disk, with the server stopped and started between the calls. What was there before a restart is
+  // there after it, and what a person wrote and then asked to be forgotten is in no byte of the file.
+  for (const seed of [3, 4, 5, 6]) test(`restarts, compactions, and forgets leave the state as it was, and the file without the forgotten (seed ${seed})`, () => {
+    const dir = mkdtempSync(join(tmpdir(), "skelpy-disk-"));
+    const path = join(dir, "app.sky.log");
+    try {
+      const open = () => {
+        const opened = new World(load(source));
+        opened.autoDeliver = false;
+        attachLog(opened, path);
+        return opened;
+      };
+      let world = open();
+      const people = Array.from({ length: 12 }, (_, n) => `user${n}`);
+      const written = new Map<string, string[]>(people.map((who) => [who, []]));
+      const state = (w: World) => [w.read("notes"), w.read("slips")];
+      // A person is a cookie, so that the same one comes back after a restart.
+      const act = (who: string, effect: string, args: Value[]) => {
+        world.bind(who, `token-${who}`);
+        return world.call(effect, who, args);
+      };
+      const next = random(seed);
+      for (let step = 0; step < 300; step++) {
+        const who = people[next(people.length)]!;
+        const pick = next(14);
+        if (pick < 4) {
+          const word = `secret-${who}-${step}`;
+          written.get(who)!.push(word);
+          act(who, "keep", [vtext(word)]);
+        } else if (pick < 6) act(who, "move", [vtext(`city ${step}`)]);
+        else if (pick < 8) act(who, "send", []);
+        else if (pick < 9) world.deliverCrossings();
+        else if (pick < 10 && next(3) === 0) world.compact(world.seq);
+        else if (pick < 11) {
+          act(who, "forget_me", []);
+          world.flush?.();
+          const bytes = new TextDecoder("latin1").decode(readFileSync(path));
+          for (const word of written.get(who)!) expect(bytes.includes(word)).toBe(false);
+          written.set(who, []);
+        } else {
+          world.flush?.();
+          const before = state(world);
+          const seq = world.seq;
+          world = open();
+          const after = state(world);
+          // The same data. A row that came from a message has its version put on it when it is read back.
+          before.forEach((value, n) => expect(show(after[n] ?? NONE)).toBe(show(value ?? NONE)));
+          expect(world.seq).toBe(seq);
+        }
+      }
+      world.flush?.();
+      const bytes = new TextDecoder("latin1").decode(readFileSync(path));
+      expect(people.some((who) => written.get(who)!.some((word) => bytes.includes(word)))).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 
   // The index says where a person is, and a forget clears only there. So the search that proves it
   // does not use the index: it reads the log, the state, the messages, the pending jobs and the

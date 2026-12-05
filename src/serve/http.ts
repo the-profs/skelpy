@@ -14,8 +14,16 @@ const TICK_MS = 250;
 
 export const slowLink = { latencyMs: LATENCY_MS, bandBytes: BAND_BYTES, tickMs: TICK_MS };
 
-export function sessionCookie(value: string): string {
-  return `skelpy=${encodeURIComponent(value)}; HttpOnly; Secure; SameSite=Lax; Path=/`;
+// `Secure` keeps the cookie off a connection that is not encrypted. A browser on the same machine is the one
+// place that is allowed without it, and WebKit does not take a `Secure` cookie from `http://localhost`, so on
+// a loopback name the cookie goes without it and every request would be a stranger.
+export function sessionCookie(value: string, secure = true): string {
+  return `skelpy=${encodeURIComponent(value)}; HttpOnly;${secure ? " Secure;" : ""} SameSite=Lax; Path=/`;
+}
+
+export function loopback(host: string | null): boolean {
+  const name = (host ?? "").replace(/:\d+$/, "").replace(/^\[|\]$/g, "");
+  return name === "localhost" || name === "127.0.0.1" || name === "::1" || name.endsWith(".localhost");
 }
 
 export function writeScreens(dir: string, world: World) {
@@ -222,7 +230,7 @@ function listen(world: World, source: string, opts: ServeOptions) {
           const joined = world.join(typeof body.code === "string" ? body.code : "", address);
           if (joined === "busy") return new Response("wait", { status: 429 });
           if (!joined) return new Response("no such code", { status: 404 });
-          return new Response("joined", { headers: { "set-cookie": sessionCookie(joined.token), "cache-control": "no-store" } });
+          return new Response("joined", { headers: { "set-cookie": sessionCookie(joined.token, !loopback(host)), "cache-control": "no-store" } });
         }
         if (url.pathname === "/account/others") {
           const gone = world.signOutOthers(token.value);
@@ -453,7 +461,7 @@ function cookieToken(req: Request): { value: string; fresh: boolean; header: str
   const found = jar.split(";").map((part) => part.trim()).find((part) => part.startsWith("skelpy="));
   if (found) return { value: decodeURIComponent(found.slice("skelpy=".length)), fresh: false, header: "" };
   const value = newToken();
-  return { value, fresh: true, header: sessionCookie(value) };
+  return { value, fresh: true, header: sessionCookie(value, !loopback(req.headers.get("host"))) };
 }
 
 

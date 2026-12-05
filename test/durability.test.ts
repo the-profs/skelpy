@@ -105,6 +105,25 @@ describe("who someone is, and what was handed out, survive a restart", () => {
     });
   });
 
+  test("the numbering and the clock go on from the last commit, not from the last time the file was written whole", () => {
+    inDir((path) => {
+      let world = open(path);
+      world.bind("w", "token-a");
+      for (let round = 0; round < 3; round++) {
+        for (let i = 0; i < 4; i++) world.call("write", "w", [vtext(`${round}-${i}`)]);
+        world.flush?.();
+        world = open(path);
+        world.bind("w", "token-a");
+      }
+      world.call("write", "w", [vtext("last")]);
+      const seqs = world.log.map((event) => event.seq);
+      expect(seqs).toEqual(seqs.map((_, i) => BigInt(i + 1)));
+      const times = world.log.map((event) => event.time);
+      expect(times).toEqual([...times].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)));
+      expect(new Set(times).size).toBe(times.length);
+    });
+  });
+
   test("a token is not written down, and a log is no way in", () => {
     inDir((path) => {
       const first = open(path);
@@ -223,4 +242,45 @@ describe("a gate added to a program that has a log", () => {
       expect(third.gateIds.get("stripe")).toEqual(gate);
     });
   });
+});
+
+// Whatever a restart does, it does not change what the program is: the same calls, with the server stopped and
+// started between them at random, leave the same rows, with the same identities, as the same calls without.
+describe("a restart is not an event", () => {
+  const lcg = (seed: number) => () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 2 ** 32;
+  };
+
+  for (let seed = 1; seed <= Number(process.env.SKELPY_SEEDS ?? 25); seed++) {
+    test(`random people, calls, and restarts, seed ${seed}`, () => {
+      inDir((path) => {
+        const roll = lcg(seed);
+        const steady = new World(load(source));
+        let restarted = open(path);
+        const people: string[] = [];
+        for (let step = 0; step < 80; step++) {
+          const pick = roll();
+          if (pick < 0.2 || people.length === 0) {
+            const token = `token-${people.length}`;
+            people.push(token);
+            expect(restarted.bind(`w${step}`, token)).toEqual(steady.bind(`w${step}`, token));
+          } else if (pick < 0.85) {
+            const token = people[Math.floor(roll() * people.length)]!;
+            const name = `again-${step}`;
+            expect(restarted.bind(name, token)).toEqual(steady.bind(name, token));
+            const effect = roll() < 0.5 ? "write" : "add";
+            const a = steady.call(effect, name, [vtext(`s${step}`)]);
+            const b = restarted.call(effect, name, [vtext(`s${step}`)]);
+            expect(b.ok).toBe(a.ok);
+          } else {
+            restarted.flush?.();
+            restarted = open(path);
+          }
+        }
+        expect(restarted.read("notes")).toEqual(steady.read("notes"));
+        expect(restarted.log.map((event) => event.seq)).toEqual(steady.log.map((event) => event.seq));
+      });
+    });
+  }
 });
