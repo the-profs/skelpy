@@ -56,7 +56,7 @@ jobs:
         with:
           bun-version: 1.4.5
       - name: Build the command and the stock server for this machine, and run them
-        run: bash scripts/release.sh --host
+        run: bun scripts/release.ts --host
 
   browser:
     name: browser (${{ matrix.engine }})

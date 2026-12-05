@@ -60,7 +60,7 @@ Then open [http://localhost:4173](http://localhost:4173) in two windows.
 
 `dev` accepts `--port <port>`, `--slow` (a tight link, so you can see what a phone would wait for), and `--at <instant>` (the shared state as it was at that instant). `skelpy --help` lists every command, and the [reference](docs/reference.md#commands) says each one.
 
-[0.2.0](https://github.com/the-profs/skelpy/releases/tag/v0.2.0) is the `skelpy` command and the stock server, each for Windows, Linux, and macOS. [0.1.1](https://github.com/the-profs/skelpy/releases/tag/v0.1.1) was the command alone. [0.1.0](https://github.com/the-profs/skelpy/releases/tag/v0.1.0) published the stock example as a server. Those `stock-*` files are the example, not the command. A version tag `v*.*.*` builds the next release. The changes go in [CHANGELOG.md](CHANGELOG.md) first, under Unreleased.
+[0.2.0](https://github.com/the-profs/skelpy/releases/tag/v0.2.0) is the `skelpy` command and the stock server, each for Windows, Linux, and macOS. [0.1.1](https://github.com/the-profs/skelpy/releases/tag/v0.1.1) was the command alone. [0.1.0](https://github.com/the-profs/skelpy/releases/tag/v0.1.0) published the stock example as a server. Those `stock-*` files are the example, not the command. A version tag `v*.*.*` builds the next release, and only when it is the version in `package.json` and [CHANGELOG.md](CHANGELOG.md) has its section. The changes go in the changelog first, under Unreleased.
 
 ## A slightly larger program
 

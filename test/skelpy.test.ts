@@ -3470,12 +3470,19 @@ describe("rows by place", () => {
   // What a scan finds is what the places must find, for every kind of key and row, after any run
   // of writes that carry the places from one list to the next.
   test("the place of a row is the place a scan finds", () => {
+    // Each disagreement is kept and the test asserts once, so the count of checks, not of assertions, sets its time.
+    const wrong: string[] = [];
+    const check = (list: Value[], key: Value) => {
+      const found = rowAt(list, key);
+      const scanned = list.findIndex((item) => sameRow(item, key));
+      if (found !== scanned && wrong.length < 5) wrong.push(`${JSON.stringify(key, (_, v) => (typeof v === "bigint" ? String(v) : v))}: ${found} and ${scanned}`);
+    };
     for (let round = 0; round < 40; round++) {
       let xs: Value[] = Array.from({ length: 40 + next(40) }, (_, n) => (n % 3 === 0 ? keys[n % keys.length]! : row(vint(100 + n), n)));
       const siblings: Value[][] = [];
       for (let step = 0; step < 120; step++) {
         const key = next(3) === 0 ? vint(100 + next(120)) : next(3) === 0 ? vint(500 + next(20)) : keys[next(keys.length)]!;
-        expect(rowAt(xs, key)).toBe(xs.findIndex((item) => sameRow(item, key)));
+        check(xs, key);
         const at = rowAt(xs, key);
         if (next(5) === 0 && xs.length > 0) {
           // A row dropped: the rows after it move up, and the places say so without a pass over the list.
@@ -3503,8 +3510,10 @@ describe("rows by place", () => {
       }
       // A list that shares its places with a sibling still answers as a scan does.
       const asked = [...keys, ...Array.from({ length: 20 }, (_, n) => vint(500 + n)), ...Array.from({ length: 70 }, (_, n) => vint(900 + n))];
-      for (const old of siblings) for (const key of asked) expect(rowAt(old, key)).toBe(old.findIndex((item) => sameRow(item, key)));
+      // Each sibling is asked a sample of the keys, which the seed chooses, so the test does a bounded count of checks.
+      for (const old of siblings) for (let n = 0; n < 24; n++) check(old, asked[next(asked.length)]!);
     }
+    expect(wrong).toEqual([]);
   });
 
   // The places are checked before they are used, so a wrong place would still give the right answer, a

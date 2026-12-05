@@ -11,8 +11,21 @@ permissions:
   contents: read
 
 jobs:
+  # A tag publishes only the version that package.json and the changelog say. A run by hand has no tag to check.
+  check:
+    name: the tag is the version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - if: ${{ startsWith(github.ref, 'refs/tags/') }}
+        run: bun scripts/release.ts --tag "${{ github.ref_name }}" --check
+
   test:
     name: test (${{ matrix.os }})
+    needs: check
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -25,7 +38,7 @@ jobs:
           bun-version: 1.4.5
       - run: bun --version
       - run: bun test
-      - run: bun src/serve/cli.ts test examples/stock.sky
+      - run: bun src/serve/cli.ts test
 
   build:
     name: build
@@ -38,7 +51,7 @@ jobs:
           bun-version: 1.4.5
       - run: bun --version
       - name: Build the command and the stock server for four platforms, and run the Linux ones
-        run: bash scripts/release.sh
+        run: bun scripts/release.ts ${{ startsWith(github.ref, 'refs/tags/') && format('--tag {0}', github.ref_name) || '' }}
       - name: Keep what was built
         uses: actions/upload-artifact@v5
         with:
@@ -76,10 +89,11 @@ jobs:
         with:
           name: release
           path: release
-      - name: The command runs the program tests
+      - name: The command says its version and runs every program's tests
         run: |
           chmod +x "release/${{ matrix.command }}" "release/${{ matrix.stock }}" || true
-          "release/${{ matrix.command }}" test examples/stock.sky
+          "release/${{ matrix.command }}" --version | grep -F "$(bun -p 'require("./package.json").version')"
+          "release/${{ matrix.command }}" test
       - name: The stock server serves its page and its client
         run: |
           port=4391

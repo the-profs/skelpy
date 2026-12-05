@@ -462,7 +462,7 @@ async function build(file: string, a: Parsed) {
   await Bun.write("dist/targets.json", `${JSON.stringify(results, null, 2)}\n`);
   const built = results.filter((item) => item.ok);
   if (built.length === 0) throw new Error("built nothing");
-  console.log(`built ${built.map((item) => basename(item.outfile)).join(", ")} (${world.prog.screens.size} screens)`);
+  console.log(`built ${built.map((item) => basename(item.outfile)).join(", ")} (${world.prog.screens.size} screen${world.prog.screens.size === 1 ? "" : "s"})`);
 }
 
 // The command of the system a server is built for, which it carries its program after. This one, when it was

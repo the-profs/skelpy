@@ -1,0 +1,4 @@
+[test]
+# The longest tests are bounded by a count of steps, not by the machine: a slow runner takes longer and does not
+# fail. This is the time after which a test is taken to hang.
+timeout = 20000

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { attachLog } from "../src/log/disk.ts";
@@ -399,7 +399,11 @@ describe("a running server keeps time", () => {
     await Bun.write(file, source);
     const started = BigInt(Date.now());
     const server = serveProgram(source, { file, port: 0 });
-    await new Promise((resolve) => setTimeout(resolve, 2300));
+    // The first tick is awaited as it lands in the log, and not for a fixed time, so a slow machine only waits longer.
+    const log = `${file}.log`;
+    const size = () => (existsSync(log) ? statSync(log).size : 0);
+    const empty = size();
+    for (let i = 0; i < 200 && size() === empty; i++) await new Promise((resolve) => setTimeout(resolve, 50));
     server.stop(true);
     const again = new World(load(source));
     attachLog(again, `${file}.log`);
