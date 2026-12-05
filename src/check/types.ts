@@ -198,7 +198,8 @@ class Checker {
   }
 
   private fieldsOf(record: string): string[] {
-    if (BUILT_IN[record]) return Object.keys(BUILT_IN[record]!);
+    const built = BUILT_IN[record] ?? this.dynamic.get(record);
+    if (built) return Object.keys(built);
     const message = this.prog.messages.get(record);
     return message ? message.fields : (this.prog.records.get(record)?.fields.map((field) => field.name) ?? []);
   }
@@ -207,8 +208,10 @@ class Checker {
     return [...scope.keys(), ...this.shared.keys(), ...this.prog.flows.keys(), ...this.prog.effects.keys()];
   }
 
+  private dynamic = new Map<string, Record<string, Ty>>();
+
   private fieldType(record: string, name: string): Ty | undefined {
-    const built = BUILT_IN[record];
+    const built = BUILT_IN[record] ?? this.dynamic.get(record);
     if (built) return built[name];
     const message = this.prog.messages.get(record);
     if (message && !message.fields.includes(name)) return undefined;
@@ -892,6 +895,12 @@ class Checker {
       scope.set(flow.name, { k: "list", of: view && this.prog.records.has(view.of) ? { k: "rec", name: view.of } : ANY });
     }
     for (const local of [...screen.locals, ...screen.presence]) this.stmt(local, scope, { effect: null, result: null, out: { result: null } });
+    // `presence` is how many windows are there, and for each thing a window puts there, what the others put.
+    const name = `presence of ${screen.name}`;
+    const others: Record<string, Ty> = { count: INT };
+    for (const item of screen.presence) if (item.k === "presence") others[item.name] = { k: "list", of: scope.get(item.name) ?? ANY };
+    this.dynamic.set(name, others);
+    scope.set("presence", { k: "rec", name });
     if (screen.allow) this.need(screen.allow, scope, BOOL);
     this.ui(screen.ui, scope);
   }

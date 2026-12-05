@@ -6,6 +6,7 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 
 ### Added
 
+- `presence` in a screen is checked: `presence.count` is an `Int`, `presence.cursor` is a `List` of what the other windows put there, and a name that a screen does not put there does not compile.
 - The browser checks run in Chromium, Firefox, and WebKit in CI (`BROWSER=firefox bun scripts/browser.ts` runs one by hand).
 - A step of a `migrate` that has a step before it reads what that step wrote: a name it did not write, or a kind that does not fit, no longer starts. Every step is checked, not only the last.
 - An `input` takes `label "Name"`. The window draws it as a label tied to the input, so it stays when the input holds text and a screen reader reads it as the name. `label` is not a reserved word; a record may keep a field of that name.
