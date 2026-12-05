@@ -175,6 +175,8 @@ export type ServeOptions = {
   slow?: boolean;
   at?: bigint | null;
   port?: number;
+  // The address to listen on: `127.0.0.1` for `dev`, every address when it is not given.
+  hostname?: string;
   embedded?: boolean;
   // The browser client, for a server that has no bundler. Without it an embedded server reads `runtime.js` beside itself.
   runtime?: string;
@@ -258,7 +260,9 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
   const lanes = new Map<object, { chunks: Uint8Array[]; readyAt: number }>();
 
   const server = Bun.serve({
-    port: opts.port ?? (Number(process.env.PORT) || 4173),
+    port: opts.port ?? 4173,
+    // `dev` answers this machine only, unless it is told an address; a built server is for a network.
+    ...(opts.hostname ? { hostname: opts.hostname } : {}),
     async fetch(req, srv) {
       const url = new URL(req.url);
       if (url.pathname === "/live") {
@@ -290,7 +294,8 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
           world.flush?.();
           await world.afterCommit?.();
           try {
-            return Response.json({ ok: true, bytes: copyLog(logPath, dest.s) });
+            const copied = copyLog(logPath, dest.s);
+            return Response.json({ ok: true, bytes: copied.bytes, path: copied.path });
           } catch (err) {
             return Response.json({ ok: false, failure: err instanceof Error ? err.message : String(err) });
           }
@@ -500,7 +505,12 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
     },
   });
 
-  console.log(`skelpy dev${opts.file ? ` ${opts.file}` : ""}${world.slow ? " --slow" : ""}${world.at !== null ? " --at" : ""} on http://localhost:${server.port}`);
+  const where = !opts.hostname || opts.hostname === "0.0.0.0" || opts.hostname === "::"
+    ? `http://localhost:${server.port} and every address of this machine`
+    : opts.hostname === "127.0.0.1" || opts.hostname === "localhost"
+      ? `http://localhost:${server.port}, this machine only`
+      : `http://${opts.hostname.includes(":") ? `[${opts.hostname}]` : opts.hostname}:${server.port}`;
+  console.log(`skelpy dev${opts.file ? ` ${opts.file}` : ""}${world.slow ? " --slow" : ""}${world.at !== null ? " --at" : ""} on ${where}`);
 
   arm();
   if (logPath) announceLog(logPath, server.port, operatorToken);

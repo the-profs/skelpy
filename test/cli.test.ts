@@ -1,0 +1,109 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "fs";
+import { tmpdir } from "os";
+import { join } from "path";
+import manifest from "../package.json";
+
+const CLI = join(import.meta.dir, "../src/serve/cli.ts");
+const made: string[] = [];
+const folder = () => {
+  const dir = mkdtempSync(join(tmpdir(), "skelpy-cli-"));
+  made.push(dir);
+  return dir;
+};
+afterEach(() => {
+  for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+function run(args: string[], cwd = folder(), env: Record<string, string> = {}) {
+  const proc = Bun.spawnSync([process.execPath, CLI, ...args], { cwd, env: { ...process.env, ...env }, stdout: "pipe", stderr: "pipe" });
+  return { code: proc.exitCode, out: new TextDecoder().decode(proc.stdout), err: new TextDecoder().decode(proc.stderr) };
+}
+
+const PROGRAM = `shared n = 0\n\neffect add(k: Int) {\n  allow caller == operator\n  n <- n + k\n}\n\nscreen Page {\n  text "{n}"\n}\n\ntest "adds" {\n  add(2) as operator\n  expect n == 2\n}\n`;
+
+describe("the command line says what it does not know", () => {
+  test("an unknown command or flag is a usage error, and help and version answer", () => {
+    const typo = run(["chek", "x.sky"]);
+    expect(typo.code).toBe(2);
+    expect(typo.err).toContain("Did you mean check?");
+    const flag = run(["dev", "x.sky", "--hots", "0.0.0.0"]);
+    expect(flag.code).toBe(2);
+    expect(flag.err).toContain("did you mean --host?");
+    expect(run(["dev", "x.sky", "--at", "yesterday"]).code).toBe(2);
+    expect(run(["dev", "x.sky", "--port", "5000x"]).code).toBe(2);
+    expect(run(["dev", "x.sky"], undefined, { PORT: "abc" }).code).toBe(2);
+    const help = run(["--help"]);
+    expect(help.code).toBe(0);
+    expect(help.out).toContain("usage: skelpy <command>");
+    expect(run(["call", "--help"]).out).toContain("--remote <url>");
+    const version = run(["--version"]);
+    expect(version.code).toBe(0);
+    expect(version.out).toContain(manifest.version);
+  });
+
+  test("a failure the command knows is one line, without a stack", () => {
+    const missing = run(["check", "nope.sky"]);
+    expect(missing.code).toBe(1);
+    expect(missing.err.trim()).toBe("skelpy: no file nope.sky");
+    const add = run(["add", "./nonexistent"]);
+    expect(add.code).toBe(1);
+    expect(add.err).not.toContain("    at ");
+  });
+
+  test("test with no file runs every program under the folder, and says when there is none", () => {
+    const dir = folder();
+    writeFileSync(join(dir, "a.sky"), PROGRAM);
+    mkdirSync(join(dir, "packages", "shop"), { recursive: true });
+    writeFileSync(join(dir, "packages", "shop", "lib.sky"), "this is not a program\n");
+    const ran = run(["test"], dir);
+    expect(ran.code).toBe(0);
+    expect(ran.out).toContain("1 tests in 1 program");
+    const empty = run(["test"], folder());
+    expect(empty.code).toBe(1);
+    expect(empty.err).toContain("no tests");
+  });
+});
+
+describe("the command line acts where it is told", () => {
+  test("a copy goes into a folder, is read back, and never replaces a program", () => {
+    const dir = folder();
+    const sky = join(dir, "app.sky");
+    writeFileSync(sky, PROGRAM);
+    expect(run(["call", "add", sky, "3"], dir).out).toBe("ok\n");
+    mkdirSync(join(dir, "backups"));
+    const copied = run(["copy", sky, join(dir, "backups")], dir);
+    expect(copied.code).toBe(0);
+    expect(copied.out).toContain("to " + join(dir, "backups", "app.sky.log"));
+    const over = run(["copy", sky, sky], dir);
+    expect(over.code).toBe(1);
+    expect(over.err).toContain("is not a log");
+    expect(readdirSync(dir).filter((name) => name.endsWith(".tmp"))).toEqual([]);
+  });
+
+  test("add installs into the nearest program above", () => {
+    const app = folder();
+    writeFileSync(join(app, "sky.json"), JSON.stringify({ name: "app", version: "0.1.0" }));
+    const deep = join(app, "src", "screens");
+    mkdirSync(deep, { recursive: true });
+    const pkg = join(folder(), "shop");
+    mkdirSync(pkg);
+    writeFileSync(join(pkg, "sky.json"), JSON.stringify({ name: "shop", version: "1.0.0" }));
+    writeFileSync(join(pkg, "lib.sky"), "export pure one() -> Int { 1 }\n");
+    expect(run(["add", pkg], deep).code).toBe(0);
+    expect(existsSync(join(app, "packages", "shop", "lib.sky"))).toBe(true);
+    expect(existsSync(join(deep, "packages"))).toBe(false);
+  });
+
+  test("dev answers this machine only unless it is given an address", async () => {
+    const dir = folder();
+    const sky = join(dir, "app.sky");
+    writeFileSync(sky, PROGRAM);
+    const proc = Bun.spawn([process.execPath, CLI, "dev", sky, "--port", "0"], { cwd: dir, stdout: "pipe", stderr: "pipe" });
+    const reader = proc.stdout.getReader();
+    let text = "";
+    while (!text.includes("\n")) text += new TextDecoder().decode((await reader.read()).value);
+    proc.kill();
+    expect(text).toContain("this machine only");
+  });
+});

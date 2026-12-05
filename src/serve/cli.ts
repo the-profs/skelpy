@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "fs";
 import { basename, dirname, join, resolve } from "path";
 import { createHmac } from "crypto";
 import { addPackageSpec, createPackage, majorOf, mapTree, publishPackage, resolveProgram } from "../package/package.ts";
@@ -12,59 +12,122 @@ import { rec, vint, vtext, type Value } from "../value/value.ts";
 import { operatorText } from "../runtime/call/admit.ts";
 import { World } from "../runtime/world.ts";
 import { renderErrors } from "../errors/render.ts";
+import { nearest } from "../errors/suggest.ts";
 import { callArgs } from "./args.ts";
 import { bundleRuntime, pageHtml, serveProgram, writeScreens } from "./http.ts";
 
-// A built server is this command with a program after it. It serves that program, and is not a command.
-const carried = carriedBy(process.execPath);
-if (carried) {
-  const args = process.argv.slice(2);
-  const flag = (name: string) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
-  if (args.includes("--version")) {
-    console.log(`${carried.name} on skelpy ${carried.version}`);
-    process.exit(0);
-  }
-  // The log is beside the server unless it is told where: `--data <folder>` or `SKELPY_DATA`.
-  const data = flag("--data") ?? process.env.SKELPY_DATA ?? dirname(process.execPath);
-  mkdirSync(data, { recursive: true });
-  serveProgram(carried.files.get("app.sky") ?? "", {
-    embedded: true,
-    runtime: carried.runtime,
-    tree: mapTree(carried.files),
-    log: join(data, `${carried.name}.sky.log`),
-  });
-  // The server runs until it is stopped, and what follows is the command, which this binary is not.
-  await new Promise(() => {});
-}
+// The commit a release was built from, written into the command when it is built (`--define`).
+declare const SKELPY_COMMIT: string | undefined;
+const COMMIT = typeof SKELPY_COMMIT === "string" ? SKELPY_COMMIT : "source";
+const VERSION = `${manifest.version} (${COMMIT})`;
 
 // The systems a server is built for, besides this one.
 const TARGETS = ["linux-x64", "windows-x64", "darwin-x64", "darwin-arm64"];
 
-const [cmd, file, ...rest] = process.argv.slice(2);
+// ---- the arguments
 
-// What a mistake in the program says, as a person reads it. Anything else is not the program's fault and keeps its own message.
-// An error in a file of a package names that file and shows its line.
+// A mistake in how a command is called. It says the usage and exits 2.
+class Usage extends Error {}
+
+type Kind = "switch" | "text" | "instant" | "port" | "url";
+type Flag = { kind: Kind; value?: string; help: string };
+type Parsed = { pos: string[]; flags: Map<string, string | true> };
+type Command = { args: string; min: number; max: number; help: string; flags: Record<string, Flag>; run(a: Parsed): Promise<void> | void };
+
+function flagValue(name: string, kind: Kind, value: string): string {
+  if (kind === "instant" && (!/^\d{4}-\d{2}-\d{2}/.test(value) || Number.isNaN(Date.parse(value)))) throw new Usage(`${name} takes an instant such as 2026-12-05T10:00:00Z, and ${JSON.stringify(value)} is not one`);
+  if (kind === "port" && (!/^\d{1,5}$/.test(value) || Number(value) > 65535)) throw new Usage(`${name} takes a port from 0 to 65535, and ${JSON.stringify(value)} is not one`);
+  if (kind === "url" && !/^https?:\/\/[^/]/.test(value)) throw new Usage(`${name} takes an address such as https://example.com, and ${JSON.stringify(value)} is not one`);
+  return value;
+}
+
+// Every flag is one the command has, every value is of its kind, and the positions are as many as it takes.
+// After `--`, everything is a position, for an argument of `call` that starts with dashes.
+function parseArgs(name: string, command: Command, argv: string[]): Parsed {
+  const pos: string[] = [];
+  const flags = new Map<string, string | true>();
+  for (let i = 0; i < argv.length; i++) {
+    const token = argv[i]!;
+    if (token === "--") {
+      pos.push(...argv.slice(i + 1));
+      break;
+    }
+    if (!token.startsWith("--")) {
+      pos.push(token);
+      continue;
+    }
+    const eq = token.indexOf("=");
+    const flag = eq < 0 ? token : token.slice(0, eq);
+    const spec = command.flags[flag];
+    if (!spec) {
+      const near = nearest(flag, Object.keys(command.flags));
+      throw new Usage(`skelpy ${name} has no flag ${flag}${near ? `; did you mean ${near}?` : ""}`);
+    }
+    if (flags.has(flag)) throw new Usage(`${flag} is given twice`);
+    if (spec.kind === "switch") {
+      if (eq >= 0) throw new Usage(`${flag} takes no value`);
+      flags.set(flag, true);
+      continue;
+    }
+    const value = eq >= 0 ? token.slice(eq + 1) : argv[++i];
+    if (value === undefined) throw new Usage(`${flag} takes ${spec.value ?? "a value"}`);
+    flags.set(flag, flagValue(flag, spec.kind, value));
+  }
+  if (pos.length < command.min || pos.length > command.max) throw new Usage(`skelpy ${name} takes ${command.args || "nothing"}`);
+  return { pos, flags };
+}
+
+function usageOf(name: string, command: Command): string {
+  const flags = Object.entries(command.flags).map(([flag, spec]) => `  ${`${flag}${spec.value ? ` ${spec.value}` : ""}`.padEnd(22)} ${spec.help}`);
+  return [`usage: skelpy ${name}${command.args ? ` ${command.args}` : ""}`, "", `  ${command.help}`, ...(flags.length ? ["", ...flags] : [])].join("\n");
+}
+
+function usage(): string {
+  const width = Math.max(...Object.entries(COMMANDS).map(([name, command]) => `${name} ${command.args}`.length));
+  return [
+    `skelpy ${VERSION}`,
+    "",
+    "usage: skelpy <command> [arguments]",
+    "",
+    ...Object.entries(COMMANDS).map(([name, command]) => `  ${`${name} ${command.args}`.padEnd(width)}   ${command.help}`),
+    "",
+    "skelpy <command> --help says more of one command. skelpy --version says the version.",
+  ].join("\n");
+}
+
+// ---- what a command reads
+
+// A program, read as the compiler reads it. A file that is not there is said in one line.
+async function programText(path: string): Promise<string> {
+  if (!existsSync(path) || !statSync(path).isFile()) throw new Error(`no file ${path}`);
+  return readSource(await Bun.file(path).text());
+}
+
+// What a mistake in the program says, as a person reads it. An error in a file of a package names that file.
 function report(err: unknown, path: string, source: string): never {
   const shown = renderErrors(err, path, source);
-  console.error(shown ?? (err instanceof Error ? err.message : String(err)));
+  if (shown === null) throw err;
+  console.error(shown);
   process.exit(1);
+}
+
+function compiled(path: string, source: string): ReturnType<typeof resolveProgram> {
+  try {
+    return resolveProgram(source, dirname(resolve(path)));
+  } catch (err) {
+    return report(err, path, source);
+  }
 }
 
 // A log has one writer. When a server holds it, a command asks that server, and does not open the file behind
 // its back; when a command holds it, another one waits for it to finish.
-async function askServer(logPath: string, asked: Value): Promise<{ ok: boolean; failure?: string; reject?: string; bytes?: number } | null> {
+async function askServer(logPath: string, asked: Value): Promise<{ ok: boolean; failure?: string; reject?: string; bytes?: number; path?: string } | null> {
   const holder = logHolder(logPath);
   if (!holder) return null;
-  if (!holder.port || !holder.token) {
-    console.error(`${logPath} is open in process ${holder.pid}; try again when it is done`);
-    process.exit(1);
-  }
+  if (!holder.port || !holder.token) throw new Error(`${logPath} is open in process ${holder.pid}; try again when it is done`);
   const res = await fetch(`http://127.0.0.1:${holder.port}/operator`, { method: "POST", headers: { "x-skelpy-operator": holder.token }, body: encode(asked) });
-  if (!res.ok) {
-    console.error(`the server in process ${holder.pid} refused: ${res.status}`);
-    process.exit(1);
-  }
-  return (await res.json()) as { ok: boolean; failure?: string; reject?: string; bytes?: number };
+  if (!res.ok) throw new Error(`the server in process ${holder.pid} refused: ${res.status}`);
+  return (await res.json()) as { ok: boolean; failure?: string; reject?: string; bytes?: number; path?: string };
 }
 
 function answered(outcome: { ok: boolean; failure?: string; reject?: string }, done: string): never {
@@ -76,104 +139,250 @@ function answered(outcome: { ok: boolean; failure?: string; reject?: string }, d
   process.exit(0);
 }
 
-function compiled(path: string, source: string): ReturnType<typeof resolveProgram> {
-  try {
-    return resolveProgram(source, dirname(resolve(path)));
-  } catch (err) {
-    return report(err, path, source);
+// The port a server listens on: `--port`, or `PORT`, or 4173. A value that is not a port is an error, not a default.
+function portOf(a: Parsed): number {
+  const given = a.flags.get("--port");
+  if (typeof given === "string") return Number(given);
+  const env = process.env.PORT;
+  if (env === undefined || env === "") return 4173;
+  return Number(flagValue("PORT", "port", env));
+}
+
+// The `.sky` files under a folder that `test` runs: not those of installed packages, of a build, or of hidden folders.
+function programsUnder(dir: string): string[] {
+  const out: string[] = [];
+  for (const name of readdirSync(dir).sort()) {
+    if (name.startsWith(".") || name === "packages" || name === "node_modules" || name === "dist" || name === "release") continue;
+    const path = join(dir, name);
+    const stat = statSync(path);
+    if (stat.isDirectory()) out.push(...programsUnder(path));
+    else if (name.endsWith(".sky")) out.push(path);
+  }
+  return out;
+}
+
+// The folder of the program `add` installs into: the nearest one above that has a `sky.json` of a program, as git
+// finds `.git`, or this one.
+function programFolder(start: string): string {
+  for (let dir = resolve(start); ; dir = dirname(dir)) {
+    if (existsSync(join(dir, "sky.json")) && basename(dirname(dir)) !== "packages") return dir;
+    if (dirname(dir) === dir) return resolve(start);
   }
 }
 
-if (!cmd || ((cmd !== "test" && cmd !== "publish") && !file)) {
-  console.log("usage: skelpy dev <file.sky> [--at <iso>] [--slow]\n       skelpy test [file.sky]\n       skelpy build <file.sky> [--host]\n       skelpy package <name>\n       skelpy add <path>\n       skelpy publish\n       skelpy call <effect> <file.sky> [arguments] [--remote <url>]\n       skelpy forget <id-hex> <file.sky>\n       skelpy copy <file.sky> <dest>");
-  process.exit(cmd ? 1 : 0);
+// ---- the commands
+
+const PORT: Flag = { kind: "port", value: "<port>", help: "the port to listen on; PORT, or 4173" };
+
+const COMMANDS: Record<string, Command> = {
+  dev: {
+    args: "<file.sky>",
+    min: 1,
+    max: 1,
+    help: "serve a program while it is written, on this machine",
+    flags: {
+      "--port": PORT,
+      "--host": { kind: "text", value: "<address>", help: "the address to listen on: 0.0.0.0 for every one; this machine only when not given" },
+      "--slow": { kind: "switch", help: "send as a slow network would" },
+      "--at": { kind: "instant", value: "<instant>", help: "show the state as it was at that instant, read only" },
+    },
+    async run(a) {
+      const file = a.pos[0]!;
+      const port = portOf(a);
+      const source = await programText(file);
+      const at = a.flags.get("--at");
+      const host = a.flags.get("--host");
+      try {
+        serveProgram(source, {
+          file,
+          slow: a.flags.has("--slow"),
+          at: typeof at === "string" ? BigInt(Date.parse(at)) : null,
+          port,
+          hostname: typeof host === "string" ? host : "127.0.0.1",
+        });
+      } catch (err) {
+        report(err, file, source);
+      }
+      await new Promise(() => {});
+    },
+  },
+  check: {
+    args: "<file.sky>",
+    min: 1,
+    max: 1,
+    help: "compile a program and say every mistake, without running it",
+    flags: {},
+    async run(a) {
+      const file = a.pos[0]!;
+      const prog = compiled(file, await programText(file));
+      const count = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+      console.log(`${file}: ok (${count(prog.screens.size, "screen")}, ${count(prog.effects.size - 1, "effect")})`);
+    },
+  },
+  test: {
+    args: "[file.sky | folder]",
+    min: 0,
+    max: 1,
+    help: "run the tests of a program, or of every program under a folder",
+    flags: {},
+    async run(a) {
+      const target = a.pos[0] ?? ".";
+      if (!existsSync(target)) throw new Error(`no file or folder ${target}`);
+      const files = statSync(target).isDirectory() ? programsUnder(target) : [target];
+      let failed = 0;
+      let tests = 0;
+      let programs = 0;
+      for (const path of files) {
+        const prog = compiled(path, await programText(path));
+        if (prog.tests.length === 0) {
+          console.log(`${path}: no tests`);
+          continue;
+        }
+        programs++;
+        tests += prog.tests.length;
+        const errors = new World(prog).runTests();
+        for (const error of errors) console.error(`${path}: ${error}`);
+        failed += errors.length;
+        if (errors.length === 0) console.log(`${path}: ok`);
+      }
+      if (programs === 0) {
+        console.error(`no tests in ${target}`);
+        process.exit(1);
+      }
+      console.log(`${tests} tests in ${programs} program${programs === 1 ? "" : "s"}${failed ? `, ${failed} failed` : ""}`);
+      process.exit(failed ? 1 : 0);
+    },
+  },
+  build: {
+    args: "<file.sky>",
+    min: 1,
+    max: 1,
+    help: "write dist/: the screens, the browser runtime, and a server of the program for each system",
+    flags: {
+      "--host": { kind: "switch", help: "build the server for this system only" },
+      "--runtime": { kind: "text", value: "<folder>", help: "the folder of the skelpy commands for the other systems" },
+    },
+    async run(a) {
+      await build(a.pos[0]!, a);
+    },
+  },
+  package: {
+    args: "<name>",
+    min: 1,
+    max: 1,
+    help: "make a package in a new folder",
+    flags: {},
+    run(a) {
+      console.log(createPackage(process.cwd(), a.pos[0]!));
+    },
+  },
+  add: {
+    args: "<folder | url | name>",
+    min: 1,
+    max: 1,
+    help: "install a package into the program of this folder, or of the nearest one above with a sky.json",
+    flags: {},
+    async run(a) {
+      const spec = a.pos[0]!;
+      const added = await addPackageSpec(programFolder(process.cwd()), spec);
+      const was = added.previous && added.previous !== added.version ? ` (was ${added.previous}${majorOf(added.previous) !== majorOf(added.version) ? ", a new major: read what changed" : ""})` : "";
+      console.log(`${added.name} ${added.version}${was} ${added.hash}`);
+    },
+  },
+  publish: {
+    args: "[folder]",
+    min: 0,
+    max: 1,
+    help: "check a package and write the signatures of what it exports",
+    flags: {},
+    run(a) {
+      const signed = publishPackage(resolve(a.pos[0] ?? "."));
+      console.log(`published ${signed.length} exports`);
+    },
+  },
+  call: {
+    args: "<effect> <file.sky> [arguments...]",
+    min: 2,
+    max: Infinity,
+    help: "call an effect as the operator, on the log or through the server that holds it",
+    flags: { "--remote": { kind: "url", value: "<url>", help: "send the call to a server, signed with SKELPY_OPERATOR_KEY" } },
+    async run(a) {
+      await call(a);
+    },
+  },
+  forget: {
+    args: "<id-hex> <file.sky>",
+    min: 2,
+    max: 2,
+    help: "clear what is personal of one person, named by the 32 hex digits of their Id",
+    flags: {},
+    async run(a) {
+      await forget(a.pos[0]!, a.pos[1]!);
+    },
+  },
+  copy: {
+    args: "<file.sky> <dest>",
+    min: 2,
+    max: 2,
+    help: "write the log of a program to another file, or into a folder",
+    flags: {},
+    async run(a) {
+      await copy(a.pos[0]!, a.pos[1]!);
+    },
+  },
+  restore: {
+    args: "<copy> <file.sky>",
+    min: 2,
+    max: 2,
+    help: "put a copy back as the log of a program, while nothing holds the log",
+    flags: {},
+    async run(a) {
+      await restore(a.pos[0]!, a.pos[1]!);
+    },
+  },
+};
+
+async function call(a: Parsed) {
+  const [effect, sky, ...values] = a.pos as [string, string, ...string[]];
+  const program = compiled(sky, await programText(sky));
+  const decl = program.effects.get(effect);
+  if (!decl) {
+    const near = nearest(effect, program.effects.keys());
+    throw new Error(`${sky} has no effect ${effect}${near ? `; did you mean ${near}?` : ""}`);
+  }
+  const args = callArgs(effect, decl.params, values);
+  // `--remote <url>` sends the call, signed with the operator's key, to a server that may be on another machine.
+  const remote = a.flags.get("--remote");
+  if (typeof remote === "string") {
+    const secret = process.env.SKELPY_OPERATOR_KEY ?? "";
+    if (secret === "") throw new Usage("skelpy call --remote signs with SKELPY_OPERATOR_KEY, and it is not set");
+    const nonce = crypto.randomUUID();
+    const time = BigInt(Date.now());
+    const signature = createHmac("sha256", secret).update(operatorText(effect, args, time, nonce)).digest("hex");
+    const stamp = rec({ key: vtext(process.env.SKELPY_OPERATOR_KEY_ID ?? "operator"), nonce: vtext(nonce), time: vint(time), signature: vtext(signature) });
+    const res = await fetch(new URL("/operator", remote), { method: "POST", body: encode(rec({ effect: vtext(effect), args: { t: "list", xs: args }, stamp })) });
+    if (!res.ok) throw new Error(`the server refused: ${res.status}`);
+    answered((await res.json()) as { ok: boolean; failure?: string; reject?: string }, "ok");
+  }
+  const logPath = `${sky}.log`;
+  const served = await askServer(logPath, rec({ effect: vtext(effect), args: { t: "list", xs: args } }));
+  if (served) answered(served, "ok");
+  const world = new World(program);
+  const cut = attachLog(world, logPath);
+  world.startClock(() => BigInt(Date.now()));
+  if (cut) console.error(logCutLine(cut));
+  const outcome = world.call(effect, "operator", args, world.operatorId);
+  world.flush?.();
+  answered(outcome, "ok");
 }
 
-// A copy goes back in place of the log only while nothing holds the log, and only when it is a log of this program.
-if (cmd === "restore") {
-  const copy = file;
-  const sky = rest[0];
-  if (!copy || !sky) {
-    console.error("usage: skelpy restore <copy> <file.sky>");
-    process.exit(1);
-  }
-  const logPath = `${sky}.log`;
-  const holder = logHolder(logPath);
-  if (holder) {
-    console.error(`${logPath} is open in process ${holder.pid}; stop it first`);
-    process.exit(1);
-  }
-  const release = lockLog(logPath);
-  try {
-    const bytes = new Uint8Array(readFileSync(copy));
-    const check = new World(compiled(sky, readSource(await Bun.file(sky).text())));
-    check.loadLog(bytes);
-    replaceFile(logPath, bytes);
-    console.log(`restored ${check.log.length} events`);
-  } catch (err) {
-    console.error(err instanceof Error ? err.message : String(err));
-    process.exit(1);
-  } finally {
-    release();
-  }
-  process.exit(0);
-}
-if (cmd === "copy") {
-  const sky = file;
-  const dest = rest[0];
-  if (!sky || !dest) {
-    console.error("usage: skelpy copy <file.sky> <dest>");
-    process.exit(1);
-  }
-  const served = await askServer(`${sky}.log`, rec({ op: vtext("copy"), dest: vtext(resolve(dest)) }));
-  if (served) {
-    if (!served.ok) {
-      console.error(served.failure ?? "failed");
-      process.exit(1);
-    }
-    console.log(`copied ${served.bytes} bytes`);
-    process.exit(0);
-  }
-  try {
-    const copied = copyLog(`${sky}.log`, dest);
-    console.log(`copied ${copied} bytes`);
-  } catch (err) {
-    console.error(err instanceof Error ? err.message : String(err));
-    process.exit(1);
-  }
-  process.exit(0);
-}
-if (cmd === "package") {
-  console.log(createPackage(process.cwd(), file!));
-  process.exit(0);
-}
-if (cmd === "add") {
-  try {
-    const added = await addPackageSpec(process.cwd(), file!);
-    const was = added.previous && added.previous !== added.version ? ` (was ${added.previous}${majorOf(added.previous) !== majorOf(added.version) ? ", a new major: read what changed" : ""})` : "";
-    console.log(`${added.name} ${added.version}${was} ${added.hash}`);
-  } catch (err) {
-    console.error(renderErrors(err, file!, null) ?? (err instanceof Error ? err.message : String(err)));
-    process.exit(1);
-  }
-  process.exit(0);
-}
-if (cmd === "forget") {
-  const sky = rest[0];
-  if (!file || !sky) {
-    console.error("usage: skelpy forget <id-hex> <file.sky>");
-    process.exit(1);
-  }
-  const text = readSource(await Bun.file(sky).text());
-  const program = compiled(sky, text);
-  const logPath = `${sky}.log`;
+async function forget(hex: string, sky: string) {
   // A person is named by the 32 hex digits of their Id, and nothing near it: a wrong one would forget someone else.
-  if (!/^[0-9a-fA-F]{32}$/.test(file)) {
-    console.error(`skelpy forget: ${file} is not an Id, which is 32 hex digits`);
-    process.exit(1);
-  }
+  if (!/^[0-9a-fA-F]{32}$/.test(hex)) throw new Error(`${hex} is not an Id, which is 32 hex digits`);
+  const program = compiled(sky, await programText(sky));
+  const logPath = `${sky}.log`;
   const bytes = new Uint8Array(16);
-  for (let i = 0; i < 16; i++) bytes[i] = Number.parseInt(file.slice(i * 2, i * 2 + 2), 16);
+  for (let i = 0; i < 16; i++) bytes[i] = Number.parseInt(hex.slice(i * 2, i * 2 + 2), 16);
   const id: Value = { t: "id", b: bytes };
   const served = await askServer(logPath, rec({ effect: vtext("forget"), args: { t: "list", xs: [id] } }));
   if (served) answered(served, "forgotten");
@@ -185,111 +394,61 @@ if (cmd === "forget") {
   world.flush?.();
   answered(outcome, "forgotten");
 }
-if (cmd === "call") {
-  const effect = file!;
-  const sky = rest[0];
-  if (!sky) {
-    console.error("usage: skelpy call <effect> <file.sky> [arguments] [--remote]");
-    process.exit(1);
-  }
-  const text = readSource(await Bun.file(sky).text());
-  const program = compiled(sky, text);
+
+// A copy is read back by the program before the command says it is done, so a copy that would not load is known now.
+async function copy(sky: string, dest: string) {
+  const program = compiled(sky, await programText(sky));
+  const served = await askServer(`${sky}.log`, rec({ op: vtext("copy"), dest: vtext(resolve(dest)) }));
+  if (served && !served.ok) throw new Error(served.failure ?? "the copy failed");
+  const copied = served ? { bytes: served.bytes ?? 0, path: served.path ?? dest } : copyLog(`${sky}.log`, dest);
+  const events = new World(program).loadLog(new Uint8Array(readFileSync(copied.path)));
+  console.log(`copied ${copied.bytes} bytes, ${events} events, to ${copied.path}`);
+}
+
+// A copy goes back in place of the log only while nothing holds the log, and only when it is a log of this program.
+async function restore(copyPath: string, sky: string) {
   const logPath = `${sky}.log`;
-  const decl = program.effects.get(effect);
-  if (!decl) {
-    console.error(`unknown effect ${effect}`);
-    process.exit(1);
-  }
-  let args: ReturnType<typeof callArgs>;
+  const holder = logHolder(logPath);
+  if (holder) throw new Error(`${logPath} is open in process ${holder.pid}; stop it first`);
+  if (!existsSync(copyPath)) throw new Error(`no file ${copyPath}`);
+  const program = compiled(sky, await programText(sky));
+  const release = lockLog(logPath);
   try {
-    const at = rest.indexOf("--remote");
-    args = callArgs(effect, decl.params, rest.slice(1).filter((_, i) => at < 0 || (i + 1 !== at && i + 1 !== at + 1)));
-  } catch (err) {
-    console.error(err instanceof Error ? err.message : String(err));
-    process.exit(1);
+    const bytes = new Uint8Array(readFileSync(copyPath));
+    const check = new World(program);
+    check.loadLog(bytes);
+    replaceFile(logPath, bytes);
+    console.log(`restored ${check.log.length} events`);
+  } finally {
+    release();
   }
-  // `--remote <url>` sends the call, signed with the operator's key, to a server that may be on another machine.
-  if (rest.includes("--remote")) {
-    const url = rest[rest.indexOf("--remote") + 1];
-    const secret = process.env.SKELPY_OPERATOR_KEY ?? "";
-    if (!url || !/^https?:\/\//.test(url)) {
-      console.error("skelpy call --remote takes the address of the server, https://...");
-      process.exit(2);
-    }
-    if (secret === "") {
-      console.error("skelpy call --remote signs with SKELPY_OPERATOR_KEY, and it is not set");
-      process.exit(2);
-    }
-    const nonce = crypto.randomUUID();
-    const time = BigInt(Date.now());
-    const signature = createHmac("sha256", secret).update(operatorText(effect, args, time, nonce)).digest("hex");
-    const stamp = rec({ key: vtext(process.env.SKELPY_OPERATOR_KEY_ID ?? "operator"), nonce: vtext(nonce), time: vint(time), signature: vtext(signature) });
-    const res = await fetch(new URL("/operator", url), { method: "POST", body: encode(rec({ effect: vtext(effect), args: { t: "list", xs: args }, stamp })) });
-    if (!res.ok) {
-      console.error(`the server refused: ${res.status}`);
-      process.exit(1);
-    }
-    answered((await res.json()) as { ok: boolean; failure?: string; reject?: string }, "ok");
-  }
-  const served = await askServer(logPath, rec({ effect: vtext(effect), args: { t: "list", xs: args } }));
-  if (served) answered(served, "ok");
-  const world = new World(program);
-  const cut = attachLog(world, logPath);
-  world.startClock(() => BigInt(Date.now()));
-  if (cut) console.error(logCutLine(cut));
-  const outcome = world.call(effect, "operator", args, world.operatorId);
-  world.flush?.();
-  answered(outcome, "ok");
-}
-if (cmd === "publish") {
-  publishPackage(file ? resolve(file) : process.cwd());
-  console.log("published");
-  process.exit(0);
 }
 
-if (cmd === "test") {
-  const files = file ? [file] : [...new Bun.Glob("examples/**/*.sky").scanSync("."), ...new Bun.Glob("projects/**/*.sky").scanSync(".")];
-  let failed = 0;
-  for (const path of files) {
-    const source = readSource(await Bun.file(path).text());
-    const errors = new World(compiled(path, source)).runTests();
-    for (const error of errors) {
-      failed++;
-      console.error(`${path}: ${error}`);
-    }
-    if (errors.length === 0) console.log(`${path}: ok`);
-  }
-  process.exit(failed ? 1 : 0);
-}
-
-const source = readSource(await Bun.file(file!).text());
-const at = rest.includes("--at") ? Date.parse(rest[rest.indexOf("--at") + 1] ?? "") : null;
-const slow = rest.includes("--slow");
-
-if (cmd === "build") {
+async function build(file: string, a: Parsed) {
+  const source = await programText(file);
   let files: Map<string, string>;
   try {
-    files = collectProgram(file!, source);
+    files = collectProgram(file, source);
   } catch (err) {
-    report(err, file!, source);
+    report(err, file, source);
   }
-  const world = new World(compiled(file!, source));
+  const world = new World(compiled(file, source));
   mkdirSync("dist/screens", { recursive: true });
   writeScreens("dist/screens", world);
   const js = await bundleRuntime();
   await Bun.write("dist/runtime.js", js);
   await Bun.write("dist/index.html", pageHtml());
   await Bun.write("dist/app.sky", source);
-  const name = basename(file!).replace(/\.sky$/, "");
+  const name = basename(file).replace(/\.sky$/, "");
   const carried = payload({ name, version: manifest.version, runtime: js, files });
-  const runtimes = rest.includes("--runtime") ? rest[rest.indexOf("--runtime") + 1] : undefined;
+  const runtimes = a.flags.get("--runtime");
   const results: { target: string; ok: boolean; outfile: string; why?: string }[] = [];
-  for (const target of rest.includes("--host") ? [hostTarget()] : [...new Set([hostTarget(), ...TARGETS])]) {
+  for (const target of a.flags.has("--host") ? [hostTarget()] : [...new Set([hostTarget(), ...TARGETS])]) {
     const outfile = resolve("dist", `${name}-${target}${target.startsWith("windows") ? ".exe" : ""}`);
-    const runtime = await runtimeFor(target, runtimes);
+    const runtime = await runtimeFor(target, typeof runtimes === "string" ? runtimes : undefined);
     if (typeof runtime !== "string" || !existsSync(runtime)) {
-      results.push({ target, ok: false, outfile, why: runtime.why });
-      console.error(`${target}: ${runtime.why}`);
+      results.push({ target, ok: false, outfile, why: typeof runtime === "string" ? `no ${runtime}` : runtime.why });
+      console.error(`${target}: ${typeof runtime === "string" ? `no ${runtime}` : runtime.why}`);
       continue;
     }
     const bytes = new Uint8Array(readFileSync(runtime));
@@ -302,18 +461,8 @@ if (cmd === "build") {
   }
   await Bun.write("dist/targets.json", `${JSON.stringify(results, null, 2)}\n`);
   const built = results.filter((item) => item.ok);
-  if (built.length === 0) {
-    console.error("built nothing");
-    process.exit(1);
-  }
+  if (built.length === 0) throw new Error("built nothing");
   console.log(`built ${built.map((item) => basename(item.outfile)).join(", ")} (${world.prog.screens.size} screens)`);
-  process.exit(0);
-}
-
-try {
-  serveProgram(source, { file: file!, slow, at: at && !Number.isNaN(at) ? BigInt(at) : null });
-} catch (err) {
-  report(err, file!, source);
 }
 
 // The command of the system a server is built for, which it carries its program after. This one, when it was
@@ -337,4 +486,110 @@ function hostTarget(): string {
   if (process.platform === "win32") return "windows-x64";
   if (process.platform === "darwin") return process.arch === "arm64" ? "darwin-arm64" : "darwin-x64";
   return process.arch === "arm64" ? "linux-arm64" : "linux-x64";
+}
+
+// ---- a built server
+
+// A built server is this command with a program after it. It serves that program, and is not a command.
+const SERVER: Command = {
+  args: "",
+  min: 0,
+  max: 0,
+  help: "serve the program this server carries",
+  flags: {
+    "--data": { kind: "text", value: "<folder>", help: "where the log is; SKELPY_DATA, or beside the server" },
+    "--port": PORT,
+    "--host": { kind: "text", value: "<address>", help: "the address to listen on; every one when not given" },
+    "--version": { kind: "switch", help: "say the program and the version of skelpy" },
+    "--help": { kind: "switch", help: "say this" },
+  },
+  run() {},
+};
+
+async function serveCarried(carried: NonNullable<ReturnType<typeof carriedBy>>, argv: string[]) {
+  const a = parseArgs(carried.name, SERVER, argv);
+  if (a.flags.has("--help")) {
+    console.log(usageOf(carried.name, SERVER).replace(`skelpy ${carried.name}`, carried.name));
+    process.exit(0);
+  }
+  if (a.flags.has("--version")) {
+    console.log(`${carried.name} on skelpy ${carried.version}`);
+    process.exit(0);
+  }
+  const given = a.flags.get("--data");
+  const data = typeof given === "string" ? given : process.env.SKELPY_DATA ?? dirname(process.execPath);
+  const host = a.flags.get("--host");
+  mkdirSync(data, { recursive: true });
+  serveProgram(carried.files.get("app.sky") ?? "", {
+    embedded: true,
+    runtime: carried.runtime,
+    tree: mapTree(carried.files),
+    log: join(data, `${carried.name}.sky.log`),
+    port: portOf(a),
+    ...(typeof host === "string" ? { hostname: host } : {}),
+  });
+  // The server runs until it is stopped.
+  await new Promise(() => {});
+}
+
+// ---- the one place that decides how a command ends
+
+// A mistake in the program is shown with its line, a mistake in how the command was called with its usage, a
+// failure the command knows of in one line; anything else is a fault of skelpy, shown whole, to be reported.
+function failed(err: unknown, name?: string): never {
+  if (err instanceof Usage) {
+    console.error(`skelpy: ${err.message}`);
+    if (name && COMMANDS[name]) console.error(`\n${usageOf(name, COMMANDS[name]!)}`);
+    process.exit(2);
+  }
+  const shown = renderErrors(err, "", null);
+  if (shown !== null) {
+    console.error(shown);
+    process.exit(1);
+  }
+  const fault = err instanceof TypeError || err instanceof RangeError || err instanceof ReferenceError || !(err instanceof Error);
+  if (!fault) {
+    const code = (err as { code?: string }).code;
+    console.error(`skelpy: ${code === "ENOENT" || code === "EACCES" || code === "EISDIR" || code === "ENOTDIR" ? err.message.replace(/^\w+: /, "") : err.message}`);
+    process.exit(1);
+  }
+  console.error(err instanceof Error ? err.stack ?? err.message : String(err));
+  console.error(`\nThis is a fault of skelpy ${VERSION}, not of your program. Please report it at https://github.com/the-profs/skelpy/issues with the lines above.`);
+  process.exit(70);
+}
+
+async function main(argv: string[]) {
+  const carried = carriedBy(process.execPath);
+  if (carried) return serveCarried(carried, argv);
+  const [name, ...rest] = argv;
+  if (name === undefined) {
+    console.error(usage());
+    process.exit(2);
+  }
+  if (name === "--help" || name === "-h" || name === "help") {
+    console.log(usage());
+    process.exit(0);
+  }
+  if (name === "--version" || name === "-V" || name === "version") {
+    console.log(`skelpy ${VERSION}`);
+    process.exit(0);
+  }
+  const command = Object.hasOwn(COMMANDS, name) ? COMMANDS[name] : undefined;
+  if (!command) {
+    const near = nearest(name, Object.keys(COMMANDS));
+    throw new Usage(`${name} is not a command. ${near ? `Did you mean ${near}? ` : ""}skelpy --help lists them`);
+  }
+  if (rest.includes("--help") || rest.includes("-h")) {
+    console.log(usageOf(name, command));
+    process.exit(0);
+  }
+  await command.run(parseArgs(name, command, rest));
+  process.exit(0);
+}
+
+const argv = process.argv.slice(2);
+try {
+  await main(argv);
+} catch (err) {
+  failed(err, argv[0]);
 }

@@ -5,23 +5,29 @@ Forms the interpreter in this repository accepts, including changes that are not
 ## Commands
 
 ```
-skelpy dev <file.sky> [--at <iso>] [--slow]
-skelpy test [file.sky]
+skelpy dev <file.sky> [--port <port>] [--host <address>] [--slow] [--at <instant>]
+skelpy check <file.sky>
+skelpy test [file.sky | folder]
 skelpy build <file.sky> [--host] [--runtime <folder>]
-skelpy call <effect> <file.sky> [arguments] [--remote <url>]
+skelpy call <effect> <file.sky> [arguments...] [--remote <url>]
 skelpy forget <id-hex> <file.sky>
 skelpy copy <file.sky> <dest>
 skelpy restore <copy> <file.sky>
 skelpy package <name>
 skelpy add <folder | url | name>
-skelpy publish
+skelpy publish [folder]
+skelpy --help | --version
 ```
 
-`dev` serves the program at `http://localhost:4173`. The log is `<file.sky>.log`, next to the source.
+Each command takes only its own flags, each flag a value of its kind, and as many arguments as it says. A command or a flag it does not know, an `--at` that is not an instant, or a port that is not one is a usage error: it names what is wrong, suggests the nearest name, and exits 2. `skelpy <command> --help` says one command and exits 0, and `--version` says the version and the commit. A mistake in the program is shown with its line and exits 1, and so is a failure the command knows of, in one line. Anything else is a fault of skelpy: the command shows it whole, asks for it to be reported, and exits 70. After `--`, every word is an argument, for one of `call` that starts with dashes.
+
+`dev` serves the program at `http://localhost:4173` to this machine only; `--host 0.0.0.0` opens it to the network, and the first line says where it listens. The log is `<file.sky>.log`, next to the source. `check` compiles the program and reports every mistake without running it.
+
+`test` runs the tests of one program, or of every `.sky` file under a folder, the current one when none is given, leaving out `packages/`, `dist/`, `node_modules/`, and hidden folders. It says each program, then how many tests ran in how many programs, and exits 1 when a test fails or when there was no test to run.
 
 `build` writes `dist/`: the screens, the browser runtime, and a standalone server of that program, `dist/<name>-<system>`, for this machine and for Windows, Linux, and macOS, or for this one alone with `--host`. A server is the `skelpy` command of its system with the program after it: its source, `app.css`, `sky.lock.json`, and the packages it uses, checked against the lock when it is built. A downloaded `skelpy` builds for its own system, and for another with `--runtime <folder>`, a folder that holds `skelpy-<system>` as a release publishes them; from a checkout it compiles the command of another system, which needs the network. A system that has no command is reported and skipped; the command fails only when nothing was built.
 
-A built server keeps its log beside itself, `<name>.sky.log`, or in the folder given by `--data <folder>` or `SKELPY_DATA`, and reads `PORT`. `--version` prints what it serves and on which version.
+A built server keeps its log beside itself, `<name>.sky.log`, or in the folder given by `--data <folder>` or `SKELPY_DATA`. It listens on every address, or on `--host <address>`, at `--port <port>` or `PORT`. `--version` prints what it serves and on which version, and `--help` its flags.
 
 `call` runs an effect as the operator. The words after the file are its arguments, one word for each parameter: `Text` as it is, `Int` and `Money` as whole numbers (`Money` in minor units), `Id` as 32 hex digits. `skelpy call open_slot projects/booking/booking.sky 19:00 4` opens a slot. A trimmed log prints a line on standard error and leaves `ok` on standard output. `--remote <url>` sends the call to the server at that address, on another machine too, signed with `SKELPY_OPERATOR_KEY` under the id `SKELPY_OPERATOR_KEY_ID`: the signature covers the effect, its arguments, the time, and a word used once. The server takes it when its `sky.operator.json` (beside the program for `dev`, beside the log for a built server) holds that key, active, the stamp is within five minutes of its clock and not before it started, and the word is new.
 
@@ -29,7 +35,24 @@ A built server keeps its log beside itself, `<name>.sky.log`, or in the folder g
 
 A log has one writer, which holds `<file.sky>.log.lock`. While `dev` or a built server holds it, `call`, `forget`, and `copy` ask that server, on loopback, with the token the lock holds; a second server on the same log stops and says which process has it. `restore` puts a copy back in place of the log when nothing holds it and the copy is a log of that program.
 
-`copy` writes the log to another file and `fsync`s that file. `forget` rewrites the live log and does not touch this copy. Removing the copy is the operator's job.
+`copy` writes the log to another file and `fsync`s that file, then reads it back with the program and says how many events it holds. Into a folder it is written as `<file.sky>.log` there. It replaces a file only when that file is a log, so a program or anything else is never overwritten. `forget` rewrites the live log and does not touch this copy. Removing the copy is the operator's job.
+
+`add` installs into the program of the current folder, or of the nearest folder above it that has a `sky.json`, as git finds `.git`.
+
+### Environment and files
+
+| Name | What it is |
+| --- | --- |
+| `PORT` | The port of `dev` and of a built server, when `--port` is not given. Not a port is an error |
+| `SKELPY_DATA` | The folder of a built server's log, when `--data` is not given |
+| `SKELPY_REGISTRY` | Where `add` finds a package given by name: a folder, or an `https` address |
+| `SKELPY_OPERATOR_KEY`, `SKELPY_OPERATOR_KEY_ID` | The key that `call --remote` signs with, and its id, `operator` when not set |
+| `SKELPY_TRUST_PROXY` | `1` when the server is behind a proxy it trusts, so a caller's address is the last one in `x-forwarded-for` |
+| `sky.json` | The manifest of a program, which `add` writes, or of a package |
+| `sky.lock.json` | The version and the hash of each package the program uses |
+| `sky.operator.json` | The operator's keys, `{ "keys": [{ "id", "secret", "active" }] }`, beside the program for `dev` and beside the log for a built server; never in what a server carries |
+| `sky.published.json` | What `publish` wrote: the version and the signature of each export, which the next `publish` compares with |
+| `<file.sky>.log`, `<file.sky>.log.lock` | The log, and the lock of its one writer |
 
 ## Keywords
 
