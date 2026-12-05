@@ -219,6 +219,7 @@ class Checker {
   }
 
   private dynamic = new Map<string, Record<string, Ty>>();
+  private letCall: SExpr | null = null;
   // What an effect gives to a window name with `=`, checked when every screen has said what it keeps.
   private assigns: { name: string; got: Ty; span: Span; at: string }[] = [];
 
@@ -432,7 +433,10 @@ class Checker {
         this.need(stmt.expr, scope, BOOL);
         return;
       case "let":
+        // \`let x = effect(...)\` is a call of an effect on a line of its own, which gives its result.
+        if (stmt.expr.k === "call" && this.prog.effects.has(stmt.expr.name)) this.letCall = stmt.expr;
         scope.set(stmt.name, this.expr(stmt.expr, scope));
+        this.letCall = null;
         return;
       case "local":
       case "presence":
@@ -893,6 +897,8 @@ class Checker {
     }
     const effect = this.prog.effects.get(e.name);
     if (effect) {
+      // An effect runs as a line, which commits or not; inside an expression it would run in the middle of one.
+      if (this.letCall !== e && !this.open) this.err(e.span, `${e.name} is an effect, and it is called on a line of its own`, `let x = ${e.name}(...), and use x`);
       this.callArgs(e.name, effect.params, e.args, scope, e.span);
       return this.results.get(e.name) ?? ANY;
     }

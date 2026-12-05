@@ -113,3 +113,35 @@ describe("= changes what a window keeps, and nothing else", () => {
     }
   });
 });
+
+describe("a call is what it names", () => {
+  test("let takes a pure as a value and an effect as a line, and an effect inside an expression does not compile", () => {
+    const w = new World(load(`
+      shared n = 0
+      pure twice(x: Int) -> Int { x * 2 }
+      effect two() -> Int {
+        allow anyone
+        n <- n + 1
+        n + 1
+      }
+      effect viapure() {
+        allow anyone
+        let x = twice(2)
+        n <- x
+      }
+      effect viaeffect() {
+        allow anyone
+        let x = two()
+        n <- x * 10
+      }
+      screen Page { text "{n}" }
+    `));
+    w.session("anna");
+    expect(w.call("viapure", "anna", []).ok).toBe(true);
+    expect(w.read("n")).toEqual(vint(4));
+    expect(w.call("viaeffect", "anna", []).ok).toBe(true);
+    expect(w.read("n")).toEqual(vint(60));
+    expect(() => load(`shared n = 0\neffect two() -> Int {\n allow anyone\n n + 1\n}\neffect w() {\n allow anyone\n n <- two()\n}\nscreen Page { text "x" }`)).toThrow(/two is an effect, and it is called on a line of its own/);
+    expect(() => load(`shared n = 0\neffect two() {\n allow anyone\n n <- 1\n}\npure p() -> Int { two() }\nscreen Page { text "x" }`)).toThrow(/two is an effect/);
+  });
+});
