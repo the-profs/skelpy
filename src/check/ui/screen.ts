@@ -160,7 +160,7 @@ function hiddenFields(screen: Item & { k: "screen" }, prog: Program): Set<string
 // What a screen reads of the server's state: the flows it names, the shared names in what it shows and in the
 // actions it sends, and the shared names that the pures it runs read. Of a shared record that it reads only
 // as `config.fee`, it reads those fields. The surface sends a window this, so a value that no screen reads,
-// such as a code that an \`allow\` compares with, never reaches one.
+// such as a code that an `allow` compares with, never reaches one.
 export function screenReads(prog: Program, screen: Item & { k: "screen" }): Map<string, Set<string> | null> {
   const reads = new Map<string, Set<string> | null>();
   const whole = (name: string) => reads.set(name, null);

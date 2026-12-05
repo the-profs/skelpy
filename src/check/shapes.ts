@@ -55,8 +55,10 @@ export function checkShapes(prog: Program) {
         if (stmt.k === "allow") noEffectCall(prog, stmt.expr);
       });
     }
+    if (item.k === "effect") results(item.body, true);
     if (item.k === "test") {
       eachStmt(item.body, (stmt) => {
+        if (stmt.k === "result") fail(stmt.span, "a value on a line of its own does nothing in a test", `check it: expect ...`);
         const why = NOT_IN_TEST[stmt.k];
         if (why) fail(stmt.span, `${stmt.k} cannot be in a test`, why);
         statement(prog, stmt);
@@ -76,6 +78,20 @@ function assignment(prog: Program, stmt: Stmt & { k: "assign" }, windowNames: Se
     const near = didYouMean(stmt.name, [...windowNames]);
     fail(stmt.span, `${stmt.name} is not a local or a presence of any screen`, near ?? "`=` changes a `local` or a `presence` of the screen");
   }
+}
+
+// A value on a line of its own is what an effect gives back, so it is its last line, or the last line of the
+// branches of its last `if`. Anywhere else it would be computed and dropped.
+function results(body: Stmt[], tail: boolean) {
+  body.forEach((stmt, i) => {
+    const last = tail && i === body.length - 1;
+    if (stmt.k === "result" && !last) fail(stmt.span, "a value on a line of its own does nothing here", "write it with <-, or make it the last line of the effect, which gives it back");
+    if (stmt.k === "if") {
+      results(stmt.then, last);
+      results(stmt.else, last);
+    }
+    if (stmt.k === "at" || stmt.k === "gateCall" || stmt.k === "queueFull") results(stmt.body, false);
+  });
 }
 
 function statement(prog: Program, stmt: Stmt) {
