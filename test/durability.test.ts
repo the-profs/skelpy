@@ -585,3 +585,50 @@ describe("a log has one writer", () => {
     rmSync(dir, { recursive: true, force: true });
   });
 });
+
+describe("a message that cannot run yet is not one that failed", () => {
+  test("a message whose row is held waits, and does not go to its else", () => {
+    const w = new World(load(`
+      record Acct {
+        id: Id
+        bal: Int
+        undone: Int
+      }
+      shared accts: List[Acct] = []
+      effect open() {
+        allow anyone
+        accts[caller] <- Acct { id: caller, bal: 0, undone: 0 }
+      }
+      effect pay(n: Int) {
+        allow anyone
+        accts[caller].bal <- n
+        let k = Id.new()
+        after 0.ms credit(caller, n) key k else undo(caller)
+      }
+      effect credit(who: Id, n: Int) {
+        allow caller == clock
+        if accts[who] is some(a) {
+          accts[who].bal <- a.bal + n
+        }
+      }
+      effect undo(who: Id) {
+        allow caller == clock
+        if accts[who] is some(a) {
+          accts[who].undone <- a.undone + 1
+        }
+      }
+      screen Page { text "x" }
+    `));
+    w.session("anna");
+    w.call("open", "anna", []);
+    const kept = w.call("pay", "anna", [vint(5)], undefined, "p1", undefined, undefined, { keep: true });
+    // The row is still held by the call that sent the message, as a window's call is until its answer is sent.
+    w.deliverCrossings();
+    expect(w.log.map((event) => event.name)).toEqual(["open", "pay"]);
+    w.unlock(kept.ok ? kept.kept : undefined);
+    expect(w.log.map((event) => event.name)).toEqual(["open", "pay", "credit"]);
+    const row = (w.read("accts") as { xs: Value[] }).xs[0]!;
+    expect(field(row, "bal")).toEqual(vint(10));
+    expect(field(row, "undone")).toEqual(vint(0));
+  });
+});
