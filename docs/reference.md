@@ -189,6 +189,8 @@ A package is source for both sides. `skelpy add` copies it and records the hash.
 
 The log keeps the fields of each record at its version. A program whose record has other fields at the same version, without a `migrate`, is refused when the log is opened, with the fields it adds and removes and the `migrate` to write. A compaction's snapshot is migrated as the events are.
 
+Each frame after the root is summed with a salt that the root holds, new each time the log is written whole, so the bytes of a frame that a person typed into a text are never taken for a frame of the log. A log of format 2 has no salt and is read as it was written.
+
 A frame that a crash cut short was never acknowledged. It is trimmed when the log is read, said in one line, and its bytes are kept nowhere. A person whose values enter the hash of a crossing has a key in the log, and those values enter it sealed by that key; `forget` deletes the key with the values, so no hash in the log can be matched to what was forgotten.
 
 ## Crossing

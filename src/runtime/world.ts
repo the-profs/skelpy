@@ -143,6 +143,7 @@ export class World {
   private draft: Map<string, Value> | null = null;
   private crossHash = new Map<string, string>();
   private subjectKeys = new Map<string, string>();
+  private logSalt: Uint8Array | null = null;
   private rewrite = false;
   private pendingFold: { collection: string; rows: number; personal: boolean } | null = null;
   private foldStats = new Map<string, { collection: string; rows: number; personal: boolean }>();
@@ -1809,6 +1810,8 @@ export class World {
       set nextOrd(value) { w.nextOrd = value; },
       get crossHash() { return w.crossHash; },
       get subjectKeys() { return w.subjectKeys; },
+      get salt() { return w.logSalt; },
+      set salt(value) { w.logSalt = value; },
       set crossHash(value) { w.crossHash = value; },
     };
   }

@@ -12,14 +12,6 @@ The order is by what a wrong result costs. Inside a level, the entries that othe
 
 ## High
 
-**I-48. Text typed by a person can make a log unreadable after a crash.**
-After a torn frame, `scanFrames` looks for any valid frame at any later byte and throws "unreadable log record" if it finds one (`log.ts:137`). A Text argument can hold the bytes of a whole frame whose CRC bytes are ASCII (about 1 in 16 tries), and it is found inside the torn record. The same crash at the same place restarts for plain text and fails for crafted text.
-Fix: a frame is valid in its place only. Each CRC covers the CRC of the frame before it, or each frame carries `seq` and the hash of the previous one, so a frame inside a payload is not taken for a frame that follows. The count in the header is a second check before throwing.
-
-**I-67. `declassify` can publish one person's value, and `personal` is recognised by field names.**
-`declassify` of a fold publishes one person's value. `leaksRow` looks at the top of the fold body only, so `fold(customers, 0) { acc, c in acc * 0 + c.spent }` and a maximum `if c.spent > acc { c.spent + 0 } else { acc }` both publish the last person's number (`personal.ts`). The same call, repeated after one more row, reads that row by difference: the guard is 60 s of logical time, which is 60 commits (I-31). `declassify(fold(...))` written inline compiles and fails `forbidden` at run time, and fewer than five rows is also `forbidden`, so it cannot be told from a refused `allow`. Separately, the checker finds a personal value by the name of a field (`personalField` is true for a name that any record declares personal), so a field of the same name in another record is treated as personal, and a whole row that holds one is not.
-Fix: `declassify` takes only closed aggregates that the language defines, `count`, `sum`, and `mean` over a collection, so the runtime knows how many people contributed and that each did so linearly. A release is allowed only when the set of contributors differs from every earlier release of that expression by at least five rows, and the sets are kept in the events so a replay holds the same rule. A release that is refused has its own outcome, `too_few`. `personal` is carried by the types: a field access is personal when the field of that record is, and a record type that holds a personal field carries it, which deletes `personalField` and the name matching.
-
 ## Medium
 
 **I-49. Lines that carry out nothing compile.**

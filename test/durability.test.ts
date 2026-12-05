@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { attachLog } from "../src/log/disk.ts";
-import { argsHash, LOG_FORMAT } from "../src/log/log.ts";
+import { argsHash, frame, LOG_FORMAT } from "../src/log/log.ts";
 import { load, World } from "../src/runtime/world.ts";
 import { serveProgram } from "../src/serve/http.ts";
 import { decode, encode } from "../src/value/codec.ts";
@@ -321,7 +321,7 @@ describe("a log that a newer skelpy wrote", () => {
     expect(field(written, "format")).toEqual({ t: "int", n: BigInt(LOG_FORMAT) });
     const raised = (format: bigint) => rooted((pairs) => pairs.map(([key, value]) => [key, key === "format" ? ({ t: "int", n: format } as Value) : value]));
     expect(() => new World(load(source)).loadLog(raised(BigInt(LOG_FORMAT)))).not.toThrow();
-    expect(() => new World(load(source)).loadLog(raised(99n))).toThrow(/newer skelpy \(log format 99, and this one reads up to 2\)/);
+    expect(() => new World(load(source)).loadLog(raised(99n))).toThrow(new RegExp(`newer skelpy \\(log format 99, and this one reads up to ${LOG_FORMAT}\\)`));
   });
 
   test("a log of 0.2.0 has no format and is read", () => {
@@ -655,5 +655,36 @@ describe("what a log holds follows the records of the program", () => {
     const row = (again.read("orders") as { xs: Value[] }).xs[0]!;
     expect(field(row, "total")).toEqual(vint(5));
     expect(field(row, "cents")).toBeUndefined();
+  });
+});
+
+describe("a frame is valid in its place only", () => {
+  test("a whole frame typed into a text of a cut record is not taken for one that follows it", () => {
+    const source = `shared note = ""\neffect say(t: Text) {\n allow anyone\n note <- t\n}\nscreen Page { text "x" }\n`;
+    const dir = mkdtempSync(join(tmpdir(), "skelpy-frame-"));
+    const path = join(dir, "app.sky.log");
+    const w = new World(load(source));
+    attachLog(w, path);
+    w.call("say", "anna", [vtext("first")]);
+    w.flush?.();
+    const good = new Uint8Array(readFileSync(path));
+    // What a person can type: the bytes of a frame that sums right without the salt, which no window knows.
+    // Its bytes are all below 128, so they are the same bytes in the log as in the text.
+    let fake = new Uint8Array();
+    for (let n = 0; ; n++) {
+      fake = frame(encode(rec({ k: vtext("account"), token: vtext(`x${n}`), id: vint(1), next: vint(2) })));
+      if (fake.every((byte) => byte < 128)) break;
+    }
+    w.call("say", "anna", [vtext(`aaaa${Buffer.from(fake).toString("latin1")}bbbb`)]);
+    w.flush?.();
+    w.closeLog?.();
+    const whole = new Uint8Array(readFileSync(path));
+    rmSync(dir, { recursive: true, force: true });
+    // The last record is cut in the middle of the text, after the bytes of the fake frame.
+    const cut = whole.subarray(0, whole.length - 6);
+    const again = new World(load(source));
+    expect(() => again.loadLog(cut)).not.toThrow();
+    expect(again.read("note")).toEqual(vtext("first"));
+    expect(good.length).toBeLessThan(cut.length);
   });
 });

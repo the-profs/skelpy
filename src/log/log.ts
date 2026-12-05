@@ -28,7 +28,7 @@ export type PendingJob = { name: string; args: Value[]; at: bigint; owner?: stri
 
 // What a log holds, as a number. 1 is a log of 0.2.0, which says nothing. 2 adds accounts, call ids, and hashed cookies.
 // A version that reads a log that is newer than it knows stops and says so, and does not read it as a damaged one.
-export const LOG_FORMAT = 2;
+export const LOG_FORMAT = 3;
 
 export const CROSS = "cross\0";
 
@@ -88,8 +88,12 @@ export const CRC = (() => {
   return table;
 })();
 
-export function crc32(bytes: Uint8Array): number {
+// A frame after the root is summed with the log's salt first, a random value in the root. Text that a person typed
+// can hold the bytes of a whole frame, but not one that sums right without the salt, which is in no window: so a
+// frame found inside a cut record is never taken for one that follows it.
+export function crc32(bytes: Uint8Array, salt?: Uint8Array): number {
   let c = 0xffffffff;
+  if (salt) for (let i = 0; i < salt.length; i++) c = CRC[(c ^ salt[i]!) & 0xff]! ^ (c >>> 8);
   for (let i = 0; i < bytes.length; i++) c = CRC[(c ^ bytes[i]!) & 0xff]! ^ (c >>> 8);
   return (c ^ 0xffffffff) >>> 0;
 }
@@ -108,12 +112,12 @@ export function u32bytes(n: number): Uint8Array {
   return out;
 }
 
-export function frame(payload: Uint8Array): Uint8Array {
+export function frame(payload: Uint8Array, salt?: Uint8Array | null): Uint8Array {
   const out = new Uint8Array(8 + payload.length);
   const view = new DataView(out.buffer);
   view.setUint32(0, payload.length, true);
   out.set(payload, 4);
-  view.setUint32(4 + payload.length, crc32(out.subarray(0, 4 + payload.length)), true);
+  view.setUint32(4 + payload.length, crc32(out.subarray(0, 4 + payload.length), salt ?? undefined), true);
   return out;
 }
 
@@ -128,12 +132,12 @@ export function logValue(value: Value): boolean {
   return field(value, "seq")?.t === "int" && field(value, "name")?.t === "text";
 }
 
-export function readFrame(buf: Uint8Array, at: number): { ok: true; value: Value; next: number } | { ok: false } | null {
+export function readFrame(buf: Uint8Array, at: number, salt?: Uint8Array): { ok: true; value: Value; next: number } | { ok: false } | null {
   if (buf.length - at < 8) return null;
   const length = u32at(buf, at);
   if (buf.length - at < 8 + length) return null;
   const crc = u32at(buf, at + 4 + length);
-  if (crc32(buf.subarray(at, at + 4 + length)) !== crc) return { ok: false };
+  if (crc32(buf.subarray(at, at + 4 + length), salt) !== crc) return { ok: false };
   try {
     const value = decode(buf.subarray(at + 4, at + 4 + length));
     if (!logValue(value)) return { ok: false };
@@ -143,17 +147,22 @@ export function readFrame(buf: Uint8Array, at: number): { ok: true; value: Value
   }
 }
 
-export function laterFrame(buf: Uint8Array, from: number): boolean {
+export function saltOf(root: Value): Uint8Array | undefined {
+  const salt = field(root, "salt");
+  return salt?.t === "text" && salt.s.length > 0 ? new Uint8Array(Buffer.from(salt.s, "hex")) : undefined;
+}
+
+export function laterFrame(buf: Uint8Array, from: number, salt?: Uint8Array): boolean {
   for (let j = from; j + 8 <= buf.length; j++) {
-    const found = readFrame(buf, j);
+    const found = readFrame(buf, j, salt);
     if (found?.ok) return true;
   }
   return false;
 }
 
 // A person who came after the log was last written whole. It is one frame, so a visitor costs one append.
-export function accountFrame(key: string, id: Value, next: number): Uint8Array {
-  return frame(encode(rec({ k: vtext("account"), token: vtext(key), id, next: vint(next) })));
+export function accountFrame(key: string, id: Value, next: number, salt: Uint8Array | null): Uint8Array {
+  return frame(encode(rec({ k: vtext("account"), token: vtext(key), id, next: vint(next) })), salt);
 }
 
 export function isAccount(value: Value): boolean {
@@ -193,15 +202,17 @@ export function scanFrames(buf: Uint8Array): { values: Value[]; end: number; los
   const committed = version3 ? u32at(buf, 4) : null;
   const values: Value[] = [];
   let at = version3 ? 8 : 4;
+  let salt: Uint8Array | undefined;
   while (at < buf.length) {
-    const found = readFrame(buf, at);
+    const found = readFrame(buf, at, values.length > 0 ? salt : undefined);
     if (found?.ok) {
       if (found.next <= at) throw new Error(`unreadable log record at byte ${at}`);
+      if (values.length === 0) salt = saltOf(found.value);
       values.push(found.value);
       at = found.next;
       continue;
     }
-    if (laterFrame(buf, at + 1)) throw new Error(`unreadable log record at byte ${at}`);
+    if (laterFrame(buf, at + 1, salt)) throw new Error(`unreadable log record at byte ${at}`);
     return { values, end: at, lost: lostEvents(buf, values, at, committed) };
   }
   return { values, end: at, lost: lostEvents(buf, values, at, committed) };
@@ -375,8 +386,8 @@ export function argsHash(args: Value[], seal?: (value: Value & { t: "personal" }
 }
 
 // The key a person's values are sealed with in a hash. It is one frame, kept until that person is forgotten.
-export function keyFrame(subject: string, key: string): Uint8Array {
-  return frame(encode(rec({ k: vtext("key"), subject: vtext(subject), key: vtext(key) })));
+export function keyFrame(subject: string, key: string, salt: Uint8Array | null): Uint8Array {
+  return frame(encode(rec({ k: vtext("key"), subject: vtext(subject), key: vtext(key) })), salt);
 }
 
 export function isKeyFrame(value: Value): boolean {
