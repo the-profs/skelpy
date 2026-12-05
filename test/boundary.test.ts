@@ -632,3 +632,53 @@ describe("a call that committed is never run again", () => {
     expect(again.read("n")).toEqual(vint(2));
   });
 });
+
+describe("a quota is a rate, and it bounds what is open at once", () => {
+  test("the clock is not charged, and jobs that ran no longer count", () => {
+    const w = new World(load(`
+      shared ticks = 0
+      shared expired = 0
+      effect tick() {
+        allow caller == clock
+        ticks <- ticks + 1
+      }
+      effect hold() {
+        allow anyone
+        after 1.ms expire()
+      }
+      effect expire() {
+        allow caller == clock
+        expired <- expired + 1
+      }
+      every 1.min { tick() }
+      screen Page { text "{ticks}" }
+    `));
+    w.callQuota = 5;
+    w.advance(10 * 60_000);
+    expect(w.read("ticks")).toEqual(vint(10));
+    w.callQuota = 10_000;
+    w.afterQuota = 2;
+    w.session("anna");
+    for (let i = 0; i < 5; i++) {
+      expect(w.call("hold", "anna", []).ok).toBe(true);
+      w.advance(10);
+    }
+    expect(w.read("expired")).toEqual(vint(5));
+  });
+
+  test("an address brings in so many new people an hour, and holds so many sockets at once", () => {
+    const w = new World(load(`screen Page { text "x" }`));
+    w.addressQuota = 2;
+    w.socketsPerPerson = 2;
+    expect(w.admit("10.0.0.1", "a")).toBe(true);
+    expect(w.admit("10.0.0.1", "b")).toBe(true);
+    expect(w.admit("10.0.0.1", "c")).toBe(false);
+    w.advance(3_600_000);
+    expect(w.admit("10.0.0.1", "c")).toBe(true);
+    w.bind("window-1", "a");
+    expect(w.admit("10.0.0.2", "a")).toBe(true);
+    expect(w.admit("10.0.0.3", "a")).toBe(false);
+    w.leave("10.0.0.1", "a");
+    expect(w.admit("10.0.0.3", "a")).toBe(true);
+  });
+});

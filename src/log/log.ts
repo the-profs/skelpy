@@ -23,7 +23,8 @@ export type Event = {
   call: string;
 };
 
-export type PendingJob = { name: string; args: Value[]; at: bigint };
+// A job of `after` that is waiting, and who scheduled it, whose quota it counts in.
+export type PendingJob = { name: string; args: Value[]; at: bigint; owner?: string };
 
 // What a log holds, as a number. 1 is a log of 0.2.0, which says nothing. 2 adds accounts, call ids, and hashed cookies.
 // A version that reads a log that is newer than it knows stops and says so, and does not read it as a damaged one.
@@ -272,7 +273,7 @@ export function snapshotValue(snapshot: LogSnapshot | null): Value {
     state: rec(state),
     pending: {
       t: "list",
-      xs: snapshot.pending.map((job) => rec({ name: vtext(job.name), args: { t: "list", xs: job.args }, at: vint(job.at) })),
+      xs: snapshot.pending.map((job) => rec({ name: vtext(job.name), args: { t: "list", xs: job.args }, at: vint(job.at), owner: vtext(job.owner ?? "") })),
     },
     gates: { t: "list", xs: snapshot.gateKeys.map((key) => vtext(key)) },
     crossings: { t: "list", xs: snapshot.crossings.map(crossingValue) },
@@ -303,6 +304,7 @@ export function snapshotFrom(value: Value | undefined): LogSnapshot | null {
           name: textOf(job, "name"),
           args: field(job, "args")?.t === "list" ? field(job, "args")!.xs : [],
           at: intOf(job, "at"),
+          ...(textOf(job, "owner") ? { owner: textOf(job, "owner") } : {}),
         }))
       : [],
     gateKeys: gates?.t === "list" ? gates.xs.flatMap((item) => (item.t === "text" ? [item.s] : [])) : [],
@@ -620,13 +622,13 @@ export function touches(event: Event, name: string): boolean {
   return event.writes.f.some(([key, value]) => key === name || hasField(value, name));
 }
 
-export function applySchedule(ops: Value[], pending: PendingJob[]) {
+export function applySchedule(ops: Value[], pending: PendingJob[], owner?: string) {
   let open = pending;
   for (const op of ops) {
     const kind = textOf(op, "op");
     const name = textOf(op, "name");
     const args = field(op, "args")?.t === "list" ? field(op, "args")!.xs : [];
-    if (kind === "after" && !textOf(op, "key")) open = [...open, { name, args, at: intOf(op, "at") }];
+    if (kind === "after" && !textOf(op, "key")) open = [...open, { name, args, at: intOf(op, "at"), ...(owner ? { owner } : {}) }];
     if (kind === "stop") open = open.filter((job) => job.name !== name || !sameArgs(job.args, args));
   }
   return open;
@@ -635,7 +637,7 @@ export function applySchedule(ops: Value[], pending: PendingJob[]) {
 export function replayPending(log: Event[], open: PendingJob[] = []): PendingJob[] {
   for (const event of log) {
     const ops = event.schedule?.t === "list" ? event.schedule.xs : [];
-    open = applySchedule(ops, open);
+    open = applySchedule(ops, open, idKey(event.caller));
     const fired = event.args?.t === "list" ? event.args.xs : [];
     open = open.filter((job) => !(job.name === event.name && sameArgs(job.args, fired) && job.at <= event.time));
   }

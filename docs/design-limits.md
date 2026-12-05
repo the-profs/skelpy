@@ -96,7 +96,7 @@ Each rule says what it forbids, why, and what would break if it were lifted. If 
 ## Bounded work
 
 **18. Every commit, window, and wait has a bound.**
-*Forbids:* an unbounded one. A commit that writes more than 64 KiB is refused with `unavailable`. A `flow` shows at most 100 rows and `limit 101` does not compile. An effect that waits more than one second for what it needs fails with `busy`. A caller over its limit gets `quota`.
+*Forbids:* an unbounded one. A commit that writes more than 64 KiB is refused with `unavailable`. A `flow` shows at most 100 rows and `limit 101` does not compile. An effect that waits more than one second for what it needs fails with `busy`. A caller over its limit gets `quota`, and a limit is a rate that fills again, so no caller is shut out for good by what it did before.
 *Why:* one caller cannot take the machine from the others, and a window cannot be made to hold a whole table.
 *Note:* the numbers may be tuned. The fact that each is bounded may not.
 

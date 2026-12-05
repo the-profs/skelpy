@@ -239,8 +239,10 @@ function listen(world: World, source: string, opts: ServeOptions) {
       if (url.pathname === "/live") {
         if (!sameOrigin(req.headers.get("origin"), req.headers.get("host"))) return new Response("origin", { status: 403 });
         const token = cookieToken(req);
-        if (!world.admit(addressOf(req, srv.requestIP(req)?.address ?? null, trustProxy), token.value)) return new Response("quota", { status: 429 });
-        if (srv.upgrade(req, { data: { token: token.value } })) return undefined;
+        const address = addressOf(req, srv.requestIP(req)?.address ?? null, trustProxy);
+        if (!world.admit(address, token.value)) return new Response("quota", { status: 429 });
+        if (srv.upgrade(req, { data: { token: token.value, address } })) return undefined;
+        world.leave(address, token.value);
         return new Response("upgrade failed", { status: 400 });
       }
       if (url.pathname === "/account" && req.method === "GET") {
@@ -306,6 +308,8 @@ function listen(world: World, source: string, opts: ServeOptions) {
       close(ws) {
         const name = sessions.get(ws);
         if (name) world.close(name);
+        const held = ws.data as { token?: string; address?: string } | undefined;
+        if (held?.token !== undefined && held.address !== undefined) world.leave(held.address, held.token);
         sessions.delete(ws);
         lanes.delete(ws);
         broadcast(true);

@@ -13,7 +13,7 @@ import { parse, type Item, type Stmt } from "../syntax/parser.ts";
 import { CROSS, applySchedule, argsHash, callKey, conflictMark, foldCrossings, foreignDeliveries, rowPatch, textOf, touches, type Crossing, type Event, type LogSnapshot, type PendingJob } from "../log/log.ts";
 import { indexMarks, personalSubjects, sealAgainst, sealValue, unindexMarks } from "../value/personal.ts";
 import { equal, field, idKey, isTruthy, rec, reveal, vid, vint, vtext, NONE, type Value } from "../value/value.ts";
-import { accountId, admitAddress, CODE_LIFE_MS, CODES_PER_PERSON, codeKey, JOIN_FAILURES, JOIN_WINDOW_MS, newCode, newToken, openGate, tokenKey, verifyOperator } from "./call/admit.ts";
+import { accountId, CODE_LIFE_MS, CODES_PER_PERSON, codeKey, JOIN_FAILURES, JOIN_WINDOW_MS, newCode, newToken, hasRoom, openGate, take, tokenKey, verifyOperator, type Bucket } from "./call/admit.ts";
 import { deliverReady, headCrossing } from "./journal/crossing.ts";
 import { createFlowCache } from "./session/flow.ts";
 import { compactJournal, exportJournal, foldShared, ingestLog, patchesAfter, persistAccount, persistJournal, revertForgets, type Journal } from "./journal/journal.ts";
@@ -103,13 +103,17 @@ export class World {
   gateSeen = new Map<string, bigint>();
   gateKeyTtl = 0;
   memo = new Map<string, Outcome>();
-  usage = new Map<string, { calls: number; bytes: number }>();
-  afters = new Map<string, number>();
+  // Calls and bytes a caller may use in an hour, new people an address may bring in an hour, jobs of `after` a
+  // caller may have waiting, and sockets an address and a person may hold open at once.
+  usage = new Map<string, Bucket>();
   callQuota = 10_000;
   byteQuota = 1_000_000;
   afterQuota = 100;
   addressQuota = 100;
-  addresses = new Map<string, number>();
+  socketsPerAddress = 200;
+  socketsPerPerson = 16;
+  private sockets = new Map<string, number>();
+  addresses = new Map<string, Bucket>();
   secrets = new Map<string, Value>();
   operatorKeys: { id: string; secret: string; active: boolean }[] = [];
   nonces = new Set<string>();
@@ -544,7 +548,7 @@ export class World {
         }
         const owner = idKey(caller);
         const added = schedule.filter((op) => textOf(op, "op") === "after").length;
-        if ((this.afters.get(owner) ?? 0) + added > this.afterQuota) return { ok: false, failure: "quota" };
+        if (this.pending.filter((job) => job.owner === owner).length + added > this.afterQuota) return { ok: false, failure: "quota" };
         if (forgets.length) {
           const deliveries = foreignDeliveries(this.log, this.compacted?.deliveries ?? []);
           for (const id of forgets) for (const op of deletionOps(id, deliveries, this.worldId, this.time)) schedule.push(op);
@@ -625,10 +629,9 @@ export class World {
           this.serverLog(err instanceof Error ? err.message : String(err));
           return { ok: false, reject: "unavailable" };
         }
-        if (!forgets.length) this.pending = applySchedule(schedule, this.pending);
+        if (!forgets.length) this.pending = applySchedule(schedule, this.pending, owner);
         // A commit that forgot has put its writes in the index already, and cleared them since.
         this.noteEvent(this.log.at(-1)!, forgets.length ? [] : rewritten);
-        this.afters.set(owner, (this.afters.get(owner) ?? 0) + added);
         // The commits that a call sends on to other effects are one change to the people watching.
         this.lastChanged = this.carrying ? { ...this.lastChanged, ...changed } : changed;
         this.lastPatchBytes = bytes;
@@ -785,18 +788,41 @@ export class World {
     if (this.memo.size > MEMO_MAX) this.memo.delete(this.memo.keys().next().value!);
   }
 
+  // What the clock and the gates do is bounded by the program's own schedule, so they are not charged.
   private charge(caller: Value, bytes: number): boolean {
+    if (equal(caller, this.clockId) || [...this.gateIds.values()].some((id) => equal(id, caller))) return true;
     const key = idKey(caller);
-    const use = this.usage.get(key) ?? { calls: 0, bytes: 0 };
-    if (use.calls >= this.callQuota || use.bytes + bytes > this.byteQuota) return false;
-    use.calls += 1;
-    use.bytes += bytes;
-    this.usage.set(key, use);
+    const now = this.quotaNow();
+    if (!hasRoom(this.usage, `c:${key}`, 1, this.callQuota, now) || !hasRoom(this.usage, `b:${key}`, bytes, this.byteQuota, now)) return false;
+    take(this.usage, `c:${key}`, 1, this.callQuota, now);
+    take(this.usage, `b:${key}`, bytes, this.byteQuota, now);
     return true;
   }
 
+  // The time a quota fills by: the server's clock, or the world's own time when it has none, as in tests.
+  private quotaNow(): number {
+    return Number(this.clock?.() ?? this.time);
+  }
+
+  // A socket is let in while its address and its person hold fewer than their share open, and a person who is
+  // new to this server is one of the new people its address may bring in this hour.
   admit(address: string, token: string): boolean {
-    return admitAddress(this.accounts, this.addresses, address, token, this.addressQuota);
+    const person = `t:${tokenKey(token)}`;
+    const from = `a:${address}`;
+    if ((this.sockets.get(from) ?? 0) >= this.socketsPerAddress) return false;
+    if ((this.sockets.get(person) ?? 0) >= this.socketsPerPerson) return false;
+    if (!this.accounts.has(tokenKey(token)) && !take(this.addresses, address, 1, this.addressQuota, this.quotaNow())) return false;
+    this.sockets.set(from, (this.sockets.get(from) ?? 0) + 1);
+    this.sockets.set(person, (this.sockets.get(person) ?? 0) + 1);
+    return true;
+  }
+
+  leave(address: string, token: string) {
+    for (const key of [`a:${address}`, `t:${tokenKey(token)}`]) {
+      const left = (this.sockets.get(key) ?? 1) - 1;
+      if (left > 0) this.sockets.set(key, left);
+      else this.sockets.delete(key);
+    }
   }
 
   verifyStamp(effect: string, stamp: { key: string; nonce: string; time: bigint; signature: string }): boolean {

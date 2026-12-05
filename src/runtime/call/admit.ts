@@ -18,17 +18,28 @@ export function accountId(accounts: Map<string, Value>, token: string, alloc: ()
   return id;
 }
 
-export function admitAddress(
-  accounts: Map<string, Value>,
-  addresses: Map<string, number>,
-  address: string,
-  token: string,
-  quota: number,
-): boolean {
-  if (accounts.has(tokenKey(token))) return true;
-  const seen = addresses.get(address) ?? 0;
-  if (seen >= quota) return false;
-  addresses.set(address, seen + 1);
+// A quota is a rate: a bucket that holds `capacity` and fills again at that many an hour. A caller who used it
+// up waits for it to fill, and nobody is shut out for good by what they did a week ago.
+export type Bucket = { tokens: number; at: number };
+export const QUOTA_WINDOW_MS = 3_600_000;
+
+function filled(buckets: Map<string, Bucket>, key: string, capacity: number, now: number): number {
+  const bucket = buckets.get(key);
+  if (!bucket) return capacity;
+  return Math.min(capacity, bucket.tokens + (Math.max(0, now - bucket.at) * capacity) / QUOTA_WINDOW_MS);
+}
+
+export function hasRoom(buckets: Map<string, Bucket>, key: string, cost: number, capacity: number, now: number): boolean {
+  return filled(buckets, key, capacity, now) >= cost;
+}
+
+export function take(buckets: Map<string, Bucket>, key: string, cost: number, capacity: number, now: number): boolean {
+  const tokens = filled(buckets, key, capacity, now);
+  if (tokens < cost) return false;
+  const left = tokens - cost;
+  // A bucket that is full again says nothing, so it is not kept.
+  if (left >= capacity) buckets.delete(key);
+  else buckets.set(key, { tokens: left, at: now });
   return true;
 }
 
