@@ -113,13 +113,25 @@ export function ingestLog(state: Journal, bytes: Uint8Array, hooks: { reindex():
   state.nextId = top;
   if (legacy) state.rewrite = true;
   const gates = field(root, "gates");
-  if (gates?.t === "rec") for (const [name, id] of gates.f) state.gateIds.set(name, id);
-  for (const gate of state.prog.gates) if (!state.gateIds.has(gate.name)) state.gateIds.set(gate.name, vid(state.nextId++));
+  const given = new Set<string>();
+  if (gates?.t === "rec") {
+    for (const [name, id] of gates.f) {
+      state.gateIds.set(name, id);
+      given.add(name);
+    }
+  }
   state.compacted = snapshotFrom(field(root, "snapshot"));
   state.shared = foldShared(state, null);
   // A log from before the next identity was kept with each commit does not say what was handed out since it
   // was last written whole, so it is read for the largest one.
   if (state.log.some((event) => event.next < 0)) state.nextId = Math.max(state.nextId, idFloor(state));
+  // A gate that the log does not know is new to this program. It gets an identity that nobody has, and not the one
+  // the world made for it before it read the log, which a person may already hold.
+  for (const gate of state.prog.gates) {
+    if (given.has(gate.name)) continue;
+    state.gateIds.set(gate.name, vid(state.nextId++));
+    state.rewrite = true;
+  }
   state.pending = replayPending(state.log, state.compacted?.pending ?? []);
   const kept = state.compacted?.gateKeys ?? [];
   state.gateKeys = new Set([...kept, ...state.log.map((event) => event.gateKey).filter((key) => key.length > 0)]);

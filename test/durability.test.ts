@@ -168,3 +168,59 @@ describe("a log from before this was kept", () => {
     expect(rows(again).length).toBe(world.read("notes")!.t === "list" ? (world.read("notes") as { xs: Value[] }).xs.length + 2 : -1);
   });
 });
+
+describe("a gate added to a program that has a log", () => {
+  const plain = `
+    shared n = 0
+    effect bump() { allow anyone\n n <- n + 1 }
+    screen Page { text "{n}" }
+  `;
+  const gated = `
+    secret stripe_secret = env("STRIPE_SECRET")
+    gate stripe secret stripe_secret key event: Text {
+      settled()
+    }
+    effect settled() { allow caller == stripe\n n <- n + 10 }
+    shared n = 0
+    effect bump() { allow anyone\n n <- n + 1 }
+    screen Page { text "{n}" }
+  `;
+
+  test("is not a person who was already here", () => {
+    inDir((path) => {
+      const old = new World(load(plain));
+      attachLog(old, path);
+      const people = ["a", "b", "c"].map((name) => old.bind(`w-${name}`, `token-${name}`));
+      old.call("bump", "w-a", []);
+      old.flush?.();
+      const world = new World(load(gated));
+      attachLog(world, path);
+      const gate = world.gateIds.get("stripe")!;
+      for (const person of people) expect(person).not.toEqual(gate);
+      const fresh = world.bind("w-d", "token-d");
+      expect(fresh).not.toEqual(gate);
+    });
+  });
+
+  test("is the same caller after every restart", () => {
+    inDir((path) => {
+      const old = new World(load(plain));
+      attachLog(old, path);
+      old.bind("w", "token");
+      old.call("bump", "w", []);
+      old.flush?.();
+      const open2 = () => {
+        const world = new World(load(gated));
+        attachLog(world, path);
+        return world;
+      };
+      const second = open2();
+      const gate = second.gateIds.get("stripe");
+      second.bind("w", "token");
+      second.call("bump", "w", []);
+      second.flush?.();
+      const third = open2();
+      expect(third.gateIds.get("stripe")).toEqual(gate);
+    });
+  });
+});
