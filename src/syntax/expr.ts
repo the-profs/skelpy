@@ -24,7 +24,8 @@ export type SExpr = {
   | { k: "declassify"; expr: SExpr }
   | { k: "pending"; name: string }
   | { k: "forgotten"; subject: SExpr }
-  | { k: "map"; list: SExpr; item: string; body: SExpr }
+  // `sum` and `count` are a map that the language adds up: `sum(rows, 0 eur) { r in r.total }`, `count(rows) { r in r.open }`.
+  | { k: "map"; list: SExpr; item: string; body: SExpr; agg?: "sum" | "count"; init?: SExpr }
   | { k: "record"; name: string; fields: { name: string; value: SExpr; at?: Span }[] }
   | { k: "currency"; a: SExpr; cur: string }
 );

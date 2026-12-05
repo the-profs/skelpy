@@ -12,11 +12,11 @@ The order is by what a wrong result costs. Inside a level, the entries that othe
 
 ## High
 
-**I-67. `declassify` can publish one person's value, and `personal` is recognised by field names.**
-`declassify` of a fold publishes one person's value. `leaksRow` looks at the top of the fold body only, so `fold(customers, 0) { acc, c in acc * 0 + c.spent }` and a maximum `if c.spent > acc { c.spent + 0 } else { acc }` both publish the last person's number (`personal.ts`). The same call, repeated after one more row, reads that row by difference: the guard is 60 s of logical time, which is 60 commits (I-31). `declassify(fold(...))` written inline compiles and fails `forbidden` at run time, and fewer than five rows is also `forbidden`, so it cannot be told from a refused `allow`. Separately, the checker finds a personal value by the name of a field (`personalField` is true for a name that any record declares personal), so a field of the same name in another record is treated as personal, and a whole row that holds one is not.
-Fix: `declassify` takes only closed aggregates that the language defines, `count`, `sum`, and `mean` over a collection, so the runtime knows how many people contributed and that each did so linearly. A release is allowed only when the set of contributors differs from every earlier release of that expression by at least five rows, and the sets are kept in the events so a replay holds the same rule. A release that is refused has its own outcome, `too_few`. `personal` is carried by the types: a field access is personal when the field of that record is, and a record type that holds a personal field carries it, which deletes `personalField` and the name matching.
-
 ## Medium
+
+**I-68. `personal` is recognised by the names of fields.**
+The checker finds a personal value by the name of a field (`personalField` is true for a name that any record declares personal), so a field of the same name in another record is treated as personal, and a value of a record type that holds a personal field is not treated as one when it is not read by its field. A window no longer receives such a value (I-28 seals it on the way out), so what is left is precision: programs refused for nothing, and a rule that rests on names.
+Fix: `personal` is carried by the types. The checker records the record of each field access, a field access is personal when the field of that record is, and a record type that holds a personal field carries it; `personalField` and the name matching go.
 
 **I-49. Lines that carry out nothing compile.**
 A statement that starts with a name followed by an operator is a `result` (`parser.ts:486`), and in a test or an effect with no return type nothing reads it. A test line `stock == 100` with no `expect` passes; `n == 5` in the middle of an effect does nothing. An effect's last line cannot be a literal, an index, or a call followed by an operator (`5`, `"x"`, `items[id]`, `twice(2) + 1` give "expected a statement"), while `n + 1` works. A field write to a row that is missing makes a partial row (`accts[caller].bal <- 5`, `stmt.ts:108` makes `rec({ id: key })`), and the next read fails "missing field owner".

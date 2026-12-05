@@ -15,6 +15,7 @@ export type EvalHooks = {
   onFold?: (stat: FoldStat) => void;
   onRead?: (name: string) => void;
   declassify?: (expr: SExpr, value: Value) => Value;
+  onAggregate?: (expr: SExpr, rows: Value[], each: Value[]) => void;
   pending?: (name: string) => boolean;
   forgotten?: (id: Value) => boolean;
   textMax?: number;
@@ -93,7 +94,10 @@ export function evalExpr(e: SExpr, env: Env, hooks?: EvalHooks): Value {
         scope.set(e.item, item);
         xs.push(evalExpr(e.body, scope, hooks));
       }
-      return { t: "list", xs };
+      if (!e.agg) return { t: "list", xs };
+      hooks?.onAggregate?.(e, list.xs, xs);
+      if (e.agg === "count") return vint(BigInt(xs.filter(isTruthy).length));
+      return xs.reduce((sum, value) => bin("+", sum, value), e.init ? evalExpr(e.init, env, hooks) : vint(0));
     }
     case "unop": {
       const a = evalExpr(e.a, env, hooks);

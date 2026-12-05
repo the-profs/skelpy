@@ -46,9 +46,9 @@ Each rule says what it forbids, why, and what would break if it were lifted. If 
 *Forbids:* a `personal` value without a subject, one that carries another person's subject, one that leaves through a view that does not list it, one that a caller files as someone else's, and an `allow` that reads one. A window receives a person's value only when it is that person's; every other window receives it sealed, in a flow, a shared value, or a record inside one.
 *Why:* `forget` needs to know whose each value is.
 
-**8. `declassify` needs a fold over at least five rows.**
-*Forbids:* a "total" that is really one person's value.
-*Why:* an aggregate of fewer than five people can be read back to one of them.
+**8. `declassify` publishes a `sum` or a `count` of at least five rows, and a new one only when five rows differ.**
+*Forbids:* a "total" that is really one person's value: a fold that keeps the last or the largest value, a sum that one row makes alone, and two totals that differ by one row, which say that row by their difference.
+*Why:* an aggregate of fewer than five people, or the difference of two aggregates, can be read back to one of them. The language adds the rows up itself, so no body picks one out, and each release keeps the rows it counted.
 
 ## Who is who
 

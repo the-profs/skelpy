@@ -917,7 +917,7 @@ class Parser {
       if (this.isSym("(")) {
         if (e.k !== "name") fail(e.span, "only a name can be called");
         const args = this.args();
-        if (e.n === "fold" || e.n === "map") {
+        if ((e.n === "fold" || e.n === "map" || e.n === "sum" || e.n === "count") && this.isSym("{")) {
           e = this.collectionBlock(e.n, args, e.span);
           continue;
         }
@@ -1122,11 +1122,14 @@ class Parser {
       this.eatSym("}");
       return { k: "fold", list: args[0]!, init: args[1]!, acc, item, body, span };
     }
-    if (args.length !== 1) fail(span, "map takes a list");
+    if (name === "sum") {
+      if (args.length < 1 || args.length > 2) fail(span, "sum takes a list, and a start when it adds Money", "sum(rows, 0 eur) { r in r.total }");
+    } else if (args.length !== 1) fail(span, `${name} takes a list`);
     const item = this.eatId();
     this.eatKw("in");
     const body = this.expr();
     this.eatSym("}");
+    if (name === "sum" || name === "count") return { k: "map", list: args[0]!, item, body, span, agg: name, ...(args[1] ? { init: args[1] } : {}) };
     return { k: "map", list: args[0]!, item, body, span };
   }
 

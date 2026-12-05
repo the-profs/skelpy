@@ -24,7 +24,7 @@ export function childExprs(e: SExpr): SExpr[] {
     case "is":
       return [e.a];
     case "map":
-      return [e.list, e.body];
+      return e.init ? [e.list, e.init, e.body] : [e.list, e.body];
     case "record":
       return e.fields.map((field) => field.value);
     case "currency":
@@ -81,7 +81,7 @@ export function freeNames(expr: SExpr, bound = new Set<string>()): string[] {
   if (expr.k === "map") {
     const inner = new Set(bound);
     inner.add(expr.item);
-    return [...freeNames(expr.list, bound), ...freeNames(expr.body, inner)];
+    return [...freeNames(expr.list, bound), ...(expr.init ? freeNames(expr.init, bound) : []), ...freeNames(expr.body, inner)];
   }
   return childExprs(expr).flatMap((child) => freeNames(child, bound));
 }

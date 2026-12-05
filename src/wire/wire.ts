@@ -139,6 +139,8 @@ export function exprValue(e: SExpr): Value {
         list: exprValue(e.list),
         item: vtext(e.item),
         body: exprValue(e.body),
+        agg: vtext(e.agg ?? ""),
+        ...(e.init ? { init: exprValue(e.init) } : {}),
       });
     case "call":
       return rec({ k: vtext("call"), name: vtext(e.name), args: { t: "list", xs: e.args.map(exprValue) } });
@@ -229,6 +231,8 @@ export function valueToExpr(v: Value): SExpr {
       item: get("item")?.t === "text" ? get("item")!.s : "item",
       body: valueToExpr(get("body") ?? NONE),
       span,
+      ...(get("agg")?.t === "text" && (get("agg") as { s: string }).s ? { agg: (get("agg") as { s: string }).s as "sum" | "count" } : {}),
+      ...(get("init") ? { init: valueToExpr(get("init")!) } : {}),
     };
   }
   if (kind === "call") {
