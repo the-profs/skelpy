@@ -12,7 +12,9 @@ import {
   RowFold,
   foldCrossings,
   frame,
+  accountFrame,
   hasMagic,
+  isAccount,
   isRowPatch,
   legacyFrames,
   LOG_MAGIC,
@@ -28,6 +30,7 @@ import {
   type PendingJob,
 } from "../../log/log.ts";
 import { crossingOrders } from "./crossing.ts";
+import { tokenKey } from "../call/admit.ts";
 import { redactValue } from "../../value/personal.ts";
 import { carryRows, rowsWritten } from "../../value/rows.ts";
 import { field, idKey, mapContainers, rec, reveal, vint, vtext, vid, NONE, type Value } from "../../value/value.ts";
@@ -75,7 +78,9 @@ export function ingestLog(state: Journal, bytes: Uint8Array, hooks: { reindex():
   assertSchema(state.prog, header);
   const embedded = field(root, "events");
   const embeddedEvents = embedded?.t === "list" ? embedded.xs : [];
-  state.log = (embeddedEvents.length > 0 ? embeddedEvents : frames.slice(1)).map(eventFrom);
+  const rest = frames.slice(1);
+  const visitors = rest.filter(isAccount);
+  state.log = (embeddedEvents.length > 0 ? embeddedEvents : rest.filter((value) => !isAccount(value))).map(eventFrom);
   const seq = field(root, "seq");
   const time = field(root, "time");
   const next = field(root, "next");
@@ -84,12 +89,37 @@ export function ingestLog(state: Journal, bytes: Uint8Array, hooks: { reindex():
   if (next?.t === "int") state.nextId = Number(next.n);
   state.accounts.clear();
   const accounts = field(root, "accounts");
-  if (accounts?.t === "rec") for (const [token, id] of accounts.f) state.accounts.set(token, id);
+  // A log from before tokens were hashed has the tokens themselves, which are 32 characters and not 64.
+  let legacy = false;
+  if (accounts?.t === "rec") {
+    for (const [token, id] of accounts.f) {
+      if (token.length === 64) state.accounts.set(token, id);
+      else {
+        state.accounts.set(tokenKey(token), id);
+        legacy = true;
+      }
+    }
+  }
+  // The people who came after the log was last written whole, and the identities handed out by then.
+  let top = state.nextId;
+  for (const visitor of visitors) {
+    const token = field(visitor, "token");
+    const id = field(visitor, "id");
+    const after = field(visitor, "next");
+    if (token?.t === "text" && id) state.accounts.set(token.s, id);
+    if (after?.t === "int") top = Math.max(top, Number(after.n));
+  }
+  for (const event of state.log) top = Math.max(top, event.next);
+  state.nextId = top;
+  if (legacy) state.rewrite = true;
   const gates = field(root, "gates");
   if (gates?.t === "rec") for (const [name, id] of gates.f) state.gateIds.set(name, id);
   for (const gate of state.prog.gates) if (!state.gateIds.has(gate.name)) state.gateIds.set(gate.name, vid(state.nextId++));
   state.compacted = snapshotFrom(field(root, "snapshot"));
   state.shared = foldShared(state, null);
+  // A log from before the next identity was kept with each commit does not say what was handed out since it
+  // was last written whole, so it is read for the largest one.
+  if (state.log.some((event) => event.next < 0)) state.nextId = Math.max(state.nextId, idFloor(state));
   state.pending = replayPending(state.log, state.compacted?.pending ?? []);
   const kept = state.compacted?.gateKeys ?? [];
   state.gateKeys = new Set([...kept, ...state.log.map((event) => event.gateKey).filter((key) => key.length > 0)]);
@@ -110,6 +140,28 @@ export function ingestLog(state: Journal, bytes: Uint8Array, hooks: { reindex():
   const oneFrame = embeddedEvents.length > 0 && frames.length === 1;
   state.durable = framed && !oneFrame ? state.log.length : 0;
   return end;
+}
+
+// One more than the largest identity that was counted out, found in what the log holds. An identity that came from
+// outside, as a hex word given to `skelpy call`, is not one that was counted out.
+function idFloor(state: Journal): number {
+  let top = -1;
+  const look = (value: Value) => {
+    if (value.t === "id") {
+      if (value.b.subarray(0, 12).every((byte) => byte === 0)) top = Math.max(top, new DataView(value.b.buffer, value.b.byteOffset).getUint32(12, true));
+      return;
+    }
+    mapContainers(value, (child) => (look(child), child));
+  };
+  for (const value of state.shared.values()) look(value);
+  for (const event of state.log) for (const part of [event.caller, event.args, event.result, event.writes]) look(part);
+  for (const id of state.accounts.values()) look(id);
+  return top + 1;
+}
+
+// A person who comes after the log was written whole is one frame at its end.
+export function persistAccount(state: Journal, key: string, id: Value, append: ((bytes: Uint8Array) => void) | null) {
+  if (append && state.durable > 0) append(accountFrame(key, id, state.nextId));
 }
 
 export function compactJournal(state: Journal, untilSeq: bigint, hooks: { reindex(): void; save(): void }) {

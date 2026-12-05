@@ -29,6 +29,9 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 
 ### Fixed
 
+- **A person who first came after the log was last written whole lost their identity at a restart, and the next new visitor could be given it.** Both then read and wrote the same rows. A visitor is now one frame at the end of the log, so a restart gives everyone the same `Id` and a new visitor never gets one that was given.
+- **`Id.new()` could give an identity that a row already had after a restart, and the new row replaced the old one.** Each commit now says the next identity to give, and a log from before that is read for the largest one it holds.
+- The log kept the cookie token of every person as it was, so a copy of the log was a way into their accounts. It keeps a hash. A log from 0.2.0 opens and is written again with the hashes at its next commit.
 - The `hint` of an `input` was never drawn in the browser. It shows under the input when what is typed is refused, and the input is marked `aria-invalid` and tied to it with `aria-describedby`.
 - A `check` could not see what was typed: its pure took no parameter and a name of the screen was unknown to the compiler. It takes the typed `Text` now, and the compiler refuses a pure of another shape.
 - A pure that a window runs, a `check` or a preview, failed with `unknown name` when it held a method such as `contains`, an `if ... else` value, or an amount such as `5 eur`, because the wire did not carry them. They are carried now.

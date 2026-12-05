@@ -1,0 +1,170 @@
+import { describe, expect, test } from "bun:test";
+import { mkdtempSync, readFileSync, rmSync } from "fs";
+import { tmpdir } from "os";
+import { join } from "path";
+import { attachLog } from "../src/log/disk.ts";
+import { load, World } from "../src/runtime/world.ts";
+import { decode, encode } from "../src/value/codec.ts";
+import { field, rec, vtext, type Value } from "../src/value/value.ts";
+
+const source = `
+  record Note { id: Id, body: Text }
+  shared notes = []
+  effect write(body: Text) {
+    allow anyone
+    notes[caller] <- Note { id: caller, body: body }
+  }
+  effect add(body: Text) {
+    allow anyone
+    let n = Id.new()
+    notes[n] <- Note { id: n, body: body }
+  }
+  screen Page { text "x" }
+`;
+
+function inDir<T>(use: (path: string) => T): T {
+  const dir = mkdtempSync(join(tmpdir(), "skelpy-durable-"));
+  try {
+    return use(join(dir, "app.sky.log"));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+function open(path: string): World {
+  const world = new World(load(source));
+  attachLog(world, path);
+  return world;
+}
+
+const rows = (world: World): Value[] => {
+  const notes = world.read("notes");
+  return notes?.t === "list" ? notes.xs : [];
+};
+
+describe("who someone is, and what was handed out, survive a restart", () => {
+  test("a person who came after the first commit is the same person after a restart", () => {
+    inDir((path) => {
+      const first = open(path);
+      first.bind("w1", "token-a");
+      first.call("write", "w1", [vtext("a")]);
+      const b = first.bind("w2", "token-b");
+      first.call("write", "w2", [vtext("b")]);
+      first.flush?.();
+      const again = open(path);
+      expect(again.bind("w3", "token-b")).toEqual(b);
+      expect(rows(again).length).toBe(2);
+    });
+  });
+
+  test("a new person after a restart is not one who was here before", () => {
+    inDir((path) => {
+      const first = open(path);
+      first.bind("w1", "token-a");
+      first.call("write", "w1", [vtext("a")]);
+      const b = first.bind("w2", "token-b");
+      first.call("write", "w2", [vtext("secret of b")]);
+      first.flush?.();
+      const again = open(path);
+      const c = again.bind("w3", "token-c");
+      expect(c).not.toEqual(b);
+      again.call("write", "w3", [vtext("c")]);
+      expect(rows(again).length).toBe(3);
+    });
+  });
+
+  test("an identity made inside an effect is not made again after a restart", () => {
+    inDir((path) => {
+      const first = open(path);
+      first.bind("w1", "token-a");
+      for (const body of ["one", "two", "three"]) first.call("add", "w1", [vtext(body)]);
+      first.flush?.();
+      const again = open(path);
+      again.bind("w2", "token-a");
+      again.call("add", "w2", [vtext("four")]);
+      expect(rows(again).length).toBe(4);
+    });
+  });
+
+  test("it holds through several restarts, with people coming between them", () => {
+    inDir((path) => {
+      let world = open(path);
+      const seen = new Set<string>();
+      for (let round = 0; round < 4; round++) {
+        for (let person = 0; person < 3; person++) {
+          const id = world.bind(`w${round}-${person}`, `token-${round}-${person}`);
+          expect(seen.has(JSON.stringify(id))).toBe(false);
+          seen.add(JSON.stringify(id));
+          world.call("write", `w${round}-${person}`, [vtext(`${round}-${person}`)]);
+          world.call("add", `w${round}-${person}`, [vtext("extra")]);
+        }
+        world.flush?.();
+        world = open(path);
+      }
+      expect(rows(world).length).toBe(4 * 3 * 2);
+    });
+  });
+
+  test("a token is not written down, and a log is no way in", () => {
+    inDir((path) => {
+      const first = open(path);
+      first.bind("w1", "token-in-a-cookie");
+      first.call("write", "w1", [vtext("a")]);
+      first.bind("w2", "another-token");
+      first.call("write", "w2", [vtext("b")]);
+      first.flush?.();
+      const text = new TextDecoder("latin1").decode(readFileSync(path));
+      expect(text).not.toContain("token-in-a-cookie");
+      expect(text).not.toContain("another-token");
+    });
+  });
+
+  test("a person at the end of the log, cut short by a crash, costs nothing but their place", () => {
+    inDir((path) => {
+      const first = open(path);
+      first.bind("w1", "token-a");
+      first.call("write", "w1", [vtext("a")]);
+      first.bind("w2", "token-b");
+      first.flush?.();
+      const bytes = new Uint8Array(readFileSync(path));
+      const cut = bytes.subarray(0, bytes.length - 5);
+      const again = new World(load(source));
+      again.loadLog(cut);
+      expect(rows(again).length).toBe(1);
+      // The person whose frame was cut is a stranger again, which loses nothing: they had done nothing yet.
+      expect(again.bind("w3", "token-c")).not.toEqual(again.bind("w4", "token-a"));
+    });
+  });
+});
+
+// A log written before tokens were hashed and before each commit said what was handed out: the tokens are in
+// the header as they were, and no event has `next`.
+function oldLog(world: World, tokens: Record<string, Value>): Uint8Array {
+  const root = decode(world.exportLog()) as { t: "rec"; f: [string, Value][] };
+  const bare = (event: Value) => rec(Object.fromEntries((event as { t: "rec"; f: [string, Value][] }).f.filter(([key]) => key !== "next")));
+  const events = (field(root, "events") as { t: "list"; xs: Value[] }).xs.map(bare);
+  const fields = Object.fromEntries(root.f.map(([key, value]) => [key, key === "accounts" ? rec(tokens) : key === "events" ? { t: "list" as const, xs: events } : value]));
+  return encode(rec(fields));
+}
+
+describe("a log from before this was kept", () => {
+  test("it opens, its tokens are put away, and no identity is handed out twice", () => {
+    const world = new World(load(source));
+    const a = world.bind("w1", "token-a");
+    world.call("write", "w1", [vtext("a")]);
+    const b = world.bind("w2", "token-b");
+    world.call("write", "w2", [vtext("b")]);
+    for (const body of ["one", "two"]) world.call("add", "w1", [vtext(body)]);
+    // The header of an old log knew only the first person, and its counter was behind.
+    const old = oldLog(world, { "token-a": a });
+    const again = new World(load(source));
+    again.loadLog(old);
+    expect(again.bind("w3", "token-a")).toEqual(a);
+    const c = again.bind("w4", "token-c");
+    expect(c).not.toEqual(a);
+    expect(c).not.toEqual(b);
+    again.call("add", "w3", [vtext("three")]);
+    again.call("add", "w4", [vtext("four")]);
+    expect(rows(again).length).toBe(world.read("notes")!.t === "list" ? (world.read("notes") as { xs: Value[] }).xs.length + 2 : -1);
+  });
+});
