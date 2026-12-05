@@ -12,10 +12,6 @@ The order is by what a wrong result costs. Inside a level, the entries that othe
 
 ## High
 
-**I-27. Every shared scalar and record is sent to every window, read or not.**
-`visibleEnv` starts from `host.visibleShared()` and filters out only collections (`surface.ts:65`, `:228`). To see it: `shared door_code = "4711"` compared in an `allow`, and a record `shared config = Config { api_key: "sk-live-123", fee: 3 }` that no screen shows. The first snapshot of any window holds both. This is rule 5, and it is the same hole as I-26 for what is not a collection.
-Fix: `checkScreen` already walks the screen's UI and `reachablePures` already walks the pures it previews, so the compiler can say which shared names each screen reads. The program keeps that set per screen and the surface sends exactly those names. A shared record that a screen reads goes through a `view` of its record, so `config.api_key` is not sent because the screen shows `config.fee`.
-
 **I-28. `personal` is held by field names and by shapes, and it can be walked around.**
 Several ways to the same hole, each reproduced:
 - A whole row with a personal field, copied into a shared scalar (`last <- some(held)` where `held = guests[g]`) reaches every window marked as anna's and in plain text. `isTainted` taints only personal parameters and `.field` names (`personal.ts:111`).

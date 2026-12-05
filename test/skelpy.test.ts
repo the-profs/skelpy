@@ -635,6 +635,7 @@ describe("flows", () => {
       local q = "a"
       for item in found(q) key item.id { text "{item.customer}" }
       for item in rows key item.id { text "{item.total}" }
+      for item in costly key item.id { text "{item.id}" }
     }
   `;
 
@@ -1738,7 +1739,10 @@ describe("the rest of v1", () => {
       view Shelf(Order) { allow anyone, id, total }
       shared orders = []
       flow rows(orders) as Shelf limit 2
-      screen Page sees Shelf { text "alpha" }
+      screen Page sees Shelf {
+        text "alpha"
+        for item in rows key item.id { text "{item.total}" }
+      }
       screen Detail { text "beta" }
     `;
     const world = new World(load(source));

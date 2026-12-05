@@ -62,8 +62,10 @@ export function projectSnapshot(host: SurfaceHost, session: string, full = true)
     forgotten: { t: "bool", v: host.callerForgotten(session) },
   };
   if (full) {
-    const visible = Object.fromEntries([...env].filter(([key]) => !collectionName(host.prog, key)));
-    body.env = rec(visible);
+    body.env = rec(Object.fromEntries([...env].flatMap(([key, value]) => {
+      const shown = shownValue(host.prog, screen, key, value);
+      return shown ? [[key, shown]] : [];
+    })));
     body.ui = uiValue(screen.ui);
     body.pures = purePayload(host, screen);
     for (const flow of host.prog.flows.values()) {
@@ -259,13 +261,15 @@ function visibleEnv(host: SurfaceHost, session: string, screen: ScreenItem, with
 function clientChanges(host: SurfaceHost, session: string, env: Env): Record<string, Value> {
   const changed: Record<string, Value> = { ...host.patches.extra };
   host.patches.extra = {};
+  const screen = host.screenFor(session);
   for (const [name, value] of Object.entries(host.lastChanged)) {
-    if (collectionName(host.prog, name)) continue;
-    changed[name] = name === "presence" && env.has("presence")
+    const next = name === "presence" && env.has("presence")
       ? env.get("presence")!
       : host.hasPresence(session, name) && env.has(name)
         ? env.get(name)!
         : value;
+    const shown = shownValue(host.prog, screen, name, next);
+    if (shown) changed[name] = shown;
   }
   for (const flow of host.prog.flows.values()) {
     if (host.lastChanged[flow.collection] && env.has(flow.name)) {
@@ -277,8 +281,10 @@ function clientChanges(host: SurfaceHost, session: string, env: Env): Record<str
 
 function applyFlows(host: SurfaceHost, env: Env, screen: ScreenItem, session: string) {
   const calls = screenCalls(host.flow, screen);
+  const reads = host.prog.reads.get(screen.name);
   for (const flow of host.prog.flows.values()) {
     const args = calls.get(flow.name);
+    if (!reads?.has(flow.name)) continue;
     if (flow.params.length > 0 && !args) continue;
     const scope = new Map(env);
     flow.params.forEach((param, i) => {
@@ -307,4 +313,18 @@ function purePayload(host: SurfaceHost, screen: ScreenItem): Value {
 
 function collectionName(prog: Program, name: string): boolean {
   return prog.shared.get(name)?.init.k === "list";
+}
+
+// What a window receives of one name. What the window keeps and the names the screen binds go as they are.
+// Of the server's state, a flow or a shared name goes only when the screen reads it, a collection never goes
+// (its flows do), and of a shared record only the fields the screen reads.
+function shownValue(prog: Program, screen: ScreenItem, name: string, value: Value): Value | null {
+  const isFlow = prog.flows.has(name);
+  if (!prog.shared.has(name) && !isFlow) return value;
+  if (collectionName(prog, name)) return null;
+  const reads = prog.reads.get(screen.name);
+  if (!reads?.has(name)) return null;
+  const fields = reads.get(name);
+  if (!fields || value.t !== "rec") return value;
+  return { ...value, f: value.f.filter(([key]) => fields.has(key)) };
 }

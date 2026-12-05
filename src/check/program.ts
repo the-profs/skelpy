@@ -39,4 +39,7 @@ export type Program = {
   tests: Array<Item & { k: "test" }>;
   pureKind: Map<string, PureKind>;
   windows: Map<string, Map<string, WindowName>>;
+  // The shared names and flows a screen reads, and of a shared record the fields it reads, or null for all of
+  // it. A window receives these and nothing else of the server's state.
+  reads: Map<string, Map<string, Set<string> | null>>;
 };

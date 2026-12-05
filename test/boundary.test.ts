@@ -401,3 +401,39 @@ describe("a row reaches a window only through a view that allows it", () => {
     expect(wrong(`${base}view V(G) {\n allow anyone\n id\n}\nflow f(gs) as V limit 10\nscreen Page {\n for g in f key g.id { text "{g.id}" }\n}`)).toContain("does not see");
   });
 });
+
+describe("a window receives only what its screen reads", () => {
+  const program = `
+    record Config {
+      api_key: Text
+      fee: Int
+    }
+    shared config = Config { api_key: "sk-live-123", fee: 3 }
+    shared door_code = "4711"
+    shared stock = 5
+    shared hidden_total = 0
+    pure left() -> Int { stock }
+    effect open(code: Text) {
+      allow code == door_code
+      config.fee <- 4
+    }
+    screen Page {
+      text "fee {config.fee}, {preview left()} left"
+    }
+  `;
+
+  test("a shared name no screen reads is not sent, and of a record only the fields it reads", () => {
+    const w = new World(load(program));
+    w.session("eve");
+    const env = field(w.snapshot("eve", true), "env")!;
+    expect(field(env, "door_code")).toBeUndefined();
+    expect(field(env, "hidden_total")).toBeUndefined();
+    expect(field(env, "stock")).toEqual(vint(5));
+    expect((field(env, "config") as { f: [string, Value][] }).f.map(([key]) => key)).toEqual(["fee"]);
+    expect(new TextDecoder().decode(encode(w.snapshot("eve", true)))).not.toContain("sk-live-123");
+    w.call("open", "eve", [vtext("4711")]);
+    const changed = field(w.snapshot("eve", false), "changed")!;
+    expect(new TextDecoder().decode(encode(changed))).not.toContain("sk-live-123");
+    expect(field(field(changed, "config")!, "fee")).toEqual(vint(4));
+  });
+});

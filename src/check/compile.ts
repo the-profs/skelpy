@@ -61,6 +61,7 @@ function indexItems(items: Item[]): Program {
     tests: [],
     pureKind: new Map(),
     windows: new Map(),
+    reads: new Map(),
   };
   for (const item of items) {
     if (item.k === "shared") prog.shared.set(item.name, item);
