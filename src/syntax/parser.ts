@@ -29,7 +29,7 @@ export type Stmt =
   | { k: "queueFull"; name: string; body: Stmt[]; span: Span };
 
 export type Item =
-  | { k: "shared"; name: string; init: SExpr; replicaOf?: string; span: Span }
+  | { k: "shared"; name: string; type?: SType; init: SExpr; replicaOf?: string; span: Span }
   | { k: "record"; name: string; fields: { name: string; type: SType; personal?: string }[]; span: Span }
   | { k: "migrate"; record: string; from: number; to: number; body: SExpr; span: Span }
   | { k: "view"; name: string; of: string; fields: string[]; allow: SExpr | null; span: Span }
@@ -138,9 +138,14 @@ class Parser {
   private shared(): Item {
     const span = this.eatKw("shared").span;
     const name = this.eatId();
+    let type: SType | undefined;
+    if (this.isSym(":")) {
+      this.eatSym(":");
+      type = this.type();
+    }
     this.eatSym("=");
     const init = this.expr();
-    return { k: "shared", name, init, span };
+    return { k: "shared", name, ...(type ? { type } : {}), init, span };
   }
 
   private replica(): Item {

@@ -44,7 +44,7 @@ After `tell`, the gestures are `focus`, `scroll`, `go`, `back`, and `download`. 
 
 Every parameter declares its type: `effect buy(id: Id)`. A missing type does not compile. The call site does not repeat it: `buy(order)`.
 
-An enum, a record, or a message name is a type too: `state: State`, `owner: Customer`, `credit: Credit`. `List[Item]` and `Option[Int]` say what a list or an Option holds. A type that is none of these does not compile.
+An enum, a record, or a message name is a type too: `state: State`, `owner: Customer`, `credit: Credit`. `List[Item]` and `Option[Int]` say what a list or an Option holds. A `shared` may say its type too, `shared items: List[Item] = []`, and then the compiler holds every write and every read of it to that, even when no effect writes a row into it. Without it the kind is what the first value and the writes show. A type that is none of these does not compile.
 
 ### What the compiler checks
 
@@ -61,7 +61,7 @@ error: Item has no field lable
   = help: did you mean `label`?
 ```
 
-It says so only when it knows. A collection that nothing writes a record into and no `flow` shows has rows of no known kind, and what is read from it is not checked. The result of a `query`, `history`, and `presence` are open too. A step of a `migrate` reads the fields the record had, which the program no longer says, so the last step is held to the record and the earlier ones are not. `orders[id]` is an Option, and so is a field of it, `orders[id].total`. An Option is not added, ordered, or compared: it is tested with `is some` or `is none`, or named with `is some(held)`. An `expect` reads `orders[id].total` as the field, because a row that is not there fails the line.
+It says so only when it knows. A collection that nothing writes a record into, no `flow` shows, and that does not say its type has rows of no known kind, and what is read from it is not checked. The result of a `query`, which is whatever the SQL selects, and `presence` in a screen, which is what the windows put there, are open too. A collection is open only when it says nothing of its rows: say them with `shared items: List[Item] = []`. In a `test`, `history` and `presence` are known: `history.empty`, `history.last.name`, `history.last.who`, `history.names`, `history.of(effect)`, and `presence.count`. A step of a `migrate` reads the fields the record had, which the program no longer says, so the last step is held to the record and the earlier ones are not. `orders[id]` is an Option, and so is a field of it, `orders[id].total`. An Option is not added, ordered, or compared: it is tested with `is some` or `is none`, or named with `is some(held)`. An `expect` reads `orders[id].total` as the field, because a row that is not there fails the line.
 
 `x is some(found)` names what `x` holds for the rest of an `and` and for the block it guards, so `allow orders[id] is some(held) and held.owner == caller` is false, and not a failure, when there is no row. `and` and `or` stop at the side that decides, so the other side is not read.
 
