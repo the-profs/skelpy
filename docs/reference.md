@@ -30,6 +30,15 @@ skelpy publish
 
 After `tell`, the gestures are `focus`, `scroll`, `go`, `back`, and `download`. `go` takes a screen: `tell go Detail(id)`.
 
+## Names
+
+A name means one thing, and the compiler holds a program to it.
+
+- A top-level name is declared once, whatever it names: a `shared`, a `record`, an `enum` and its tags, a `view`, a `message`, a `pure`, an `effect`, a `screen`, a `flow`, a `component`, a `secret`, a `gate`. The error names the line of the first one. A test name is used once. A parameter, a field of a record, and a field of a view are given once.
+- `caller`, `operator`, and `clock` are made by the language. A program reads them, and a parameter, a `let`, a `local`, a loop variable, or a `shared` cannot take one of those names.
+- A name made inside an effect, a pure, a flow, a component, a screen, or a test does not take the place of another name that can be seen from there. A parameter does not hide a `shared`, and a `let` does not hide a parameter or a `let` before it. Two blocks that do not contain each other may use one name, and so may two tests of an option, `is some(x)`.
+- The one exception is a `secret` parameter: `effect charge(db: secret)` asks for the secret `db`, and it names it on purpose.
+
 ## Types
 
 | Type | Meaning |

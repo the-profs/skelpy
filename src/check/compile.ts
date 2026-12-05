@@ -12,8 +12,10 @@ import { checkValueExpr } from "./expr.ts";
 import { checkPure, propagateServerPures, pureIsClosed } from "./pure.ts";
 import { checkFlow, checkPresenceStore, checkScreen } from "./ui/screen.ts";
 import { checkTypes } from "./types.ts";
+import { checkNames } from "./names.ts";
 
 export function compile(source: string, items: Item[]): Program {
+  checkNames(items);
   const prog = indexItems(items);
   for (const screen of prog.screens.values()) screen.ui = expandUi(screen.ui, prog.components, 0);
   checkRecords(prog);
