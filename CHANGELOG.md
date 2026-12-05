@@ -6,6 +6,7 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 
 ### Added
 
+- An effect may call a `pure` that reads shared state. The pure reads what the effect has written so far, and the compiler asks the effect to lock what the pure reads, through the pures it calls, as if the effect had read it. Before, such a call did not compile.
 - A person can be the same person on another device. `/account` shows a code on one device, and the other types it. A code is 50 bits, works once, and runs out in five minutes. Ten wrong codes from one address and it is told to wait. `/account` can also sign the other devices out. `skelpy dev` and the built servers serve it, and the booking browser check does the whole of it.
 - `presence` in a screen is checked: `presence.count` is an `Int`, `presence.cursor` is a `List` of what the other windows put there, and a name that a screen does not put there does not compile.
 - The browser checks run in Chromium, Firefox, and WebKit in CI (`BROWSER=firefox bun scripts/browser.ts` runs one by hand).

@@ -45,7 +45,7 @@ The keyword at the declaration is the place. It does not change later.
 
 There is no `fn`.
 
-- `pure` computes a value. The device may run it as a preview. It does not commit. An effect or a test may call a `pure` that depends on its arguments alone, `twice(n)`. A `pure` that reads shared state is read on a screen, or in a test, and an effect reads that state itself and passes it in, because the effect has to lock what it reads.
+- `pure` computes a value. The device may run it as a preview. It does not commit. An effect, a screen or a test may call a `pure`. When an effect does, the pure reads the state the effect has written so far, and the effect has to lock whatever the pure reads, through the pures it calls in turn, as it would if it read that state itself.
 - `effect` is a transaction on `shared` state, or a call to a `secret`. Not both in the same body. It ends by appending one event, or by appending nothing.
 
 `allow` is required. Without it, the program does not compile. It is the rule for who may run the effect or see the view. `allow anyone` is the open rule. A failed `allow` is `failure forbidden`. `reject "sold out"` is a refusal the effect writes itself, and a test can expect that text.

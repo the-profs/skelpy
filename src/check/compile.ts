@@ -118,13 +118,6 @@ function checkEffects(prog: Program) {
     for (const miss of found.missing) {
       fail(miss.span, `effect ${effect.name} must lock ${miss.name}`);
     }
-    // A pure that reads shared state would read what the effect has not locked, so only a pure of its
-    // arguments alone may be called here.
-    walkStmts(effect.body, (e) => {
-      if ((e.k === "call" || e.k === "preview") && prog.pures.has(e.name) && !prog.effects.has(e.name) && !pureIsClosed(prog, e.name)) {
-        fail(e.span, `${e.name} reads shared state: read it in the effect and pass it in`);
-      }
-    });
     checkCrossings(effect, prog);
     checkPayload(effect, prog);
     checkReplica(effect, prog);
