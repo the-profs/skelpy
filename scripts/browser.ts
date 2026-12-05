@@ -1,16 +1,16 @@
 // Opens the stock example in a real browser: two windows, a click in one, the other follows,
-// a reload keeps the number, and the console stays clean. It needs Playwright with Chromium,
+// a reload keeps the number, and the console stays clean. It needs Playwright with a browser (BROWSER=chromium, firefox, or webkit),
 // which is not a dependency of this repository. Without it the script says so and exits with 0.
 import type { Page } from "playwright";
-import { loadChromium, reporter, startDev } from "./lib/dev.ts";
+import { loadBrowser, reporter, startDev } from "./lib/dev.ts";
 
-const chromium = await loadChromium();
+const engine = await loadBrowser();
 const report = reporter();
 const problems: string[] = [];
 const dev = await startDev("examples/stock.sky");
 
 try {
-  const browser = await chromium.launch();
+  const browser = await engine.launch();
   const watch = (page: Page, who: string) => {
     page.on("pageerror", (err) => problems.push(`${who}: ${err.message}`));
     page.on("console", (msg) => msg.type() === "error" && problems.push(`${who}: ${msg.text()}`));
