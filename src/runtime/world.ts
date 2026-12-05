@@ -1,6 +1,6 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "crypto";
 import { compile } from "../check/compile.ts";
-import { personalField } from "../check/personal.ts";
+import { personalAccess } from "../check/personal.ts";
 import { FLOW_CAP, type Program, type QueueNeed } from "../check/program.ts";
 import { assertSchema, schemaHeader, type SchemaHeader } from "../check/schema.ts";
 import { runQuery, type Database } from "./query.ts";
@@ -876,7 +876,7 @@ export class World {
       idNew: () => vid(this.nextId++),
       versions: this.prog.version,
       textMax: this.textMax,
-      personal: (name) => personalField(this.prog, name),
+      personal: (field) => personalAccess(this.prog, field.rec, field.name),
       onRead: (name) => {
         if (!this.readsOn || !this.prog.shared.has(name) || this.turnReads.has(name)) return;
         this.turnReads.set(name, this.seq);
@@ -1199,7 +1199,7 @@ export class World {
     return timingSafeEqual(a, b);
   }
 
-  // The lines kept for tests and \`/account\` are the last thousand; every line still goes to standard error.
+  // The lines kept for tests and `/account` are the last thousand; every line still goes to standard error.
   serverLog(detail: string) {
     this.logs.push(detail);
     if (this.logs.length > 1000) this.logs.splice(0, this.logs.length - 1000);

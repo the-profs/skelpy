@@ -283,6 +283,45 @@ describe("nested expressions", () => {
     `)).toThrow(/declassify publishes a sum or a count/);
   });
 
+  test("what is personal is a field of its record, and not every field of that name", () => {
+    // Post.body is not personal although Note.body is, so a condition on it may reject.
+    expect(() => load(`
+      record Note { id: Id personal body of id: Text }
+      record Post { id: Id, body: Text }
+      shared notes: List[Note] = []
+      shared posts: List[Post] = []
+      effect publish(post: Id) {
+        allow anyone
+        if posts[post] is some(found) {
+          if found.body == "" { reject "empty" }
+        }
+      }
+      screen Page { text "x" }
+    `)).not.toThrow();
+    // Whether a row is there is not personal, even when the row holds a personal field.
+    expect(() => load(`
+      record Note { id: Id personal body of id: Text }
+      shared notes: List[Note] = []
+      effect need() {
+        allow anyone
+        if notes[caller] is none { reject "no note" }
+      }
+      screen Page { text "x" }
+    `)).not.toThrow();
+    // Two rows compared whole are compared in their personal fields too.
+    expect(() => load(`
+      record Note { id: Id personal body of id: Text }
+      shared notes: List[Note] = []
+      effect same(other: Id) {
+        allow anyone
+        if notes[caller] is some(mine) {
+          if mine == Note { id: other, body: "guess" } { reject "same" }
+        }
+      }
+      screen Page { text "x" }
+    `)).toThrow(/a personal condition cannot reject or tell/);
+  });
+
   test("a personal value cannot be passed to another effect", () => {
     expect(() => load(`
       record Note { id: Id personal body of id: Text }
@@ -295,8 +334,10 @@ describe("nested expressions", () => {
       effect bad() {
         allow anyone
         notes[caller] <- Note { id: caller, body: "marked" }
-        let body = notes[caller].body
-        other(body)
+        if notes[caller] is some(note) {
+          let body = note.body
+          other(body)
+        }
       }
       screen Page { text "x" }
     `)).toThrow(/a personal value needs a personal field/);
@@ -3135,7 +3176,7 @@ describe("forget across copies", () => {
       shared slip = ""
       effect send() {
         allow anyone
-        after 1.min file(notes[caller].body)
+        if notes[caller] is some(note) { after 1.min file(note.body) }
       }
       effect file(copy: Text) {
         allow caller == clock

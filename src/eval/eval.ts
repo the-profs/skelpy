@@ -11,7 +11,7 @@ export type EvalHooks = {
   idNew?: () => Value;
   versions?: Map<string, number>;
   recordVersion?: (name: string) => number;
-  personal?: (name: string) => boolean;
+  personal?: (field: SExpr & { k: "field" }) => boolean;
   onFold?: (stat: FoldStat) => void;
   onRead?: (name: string) => void;
   declassify?: (expr: SExpr, value: Value) => Value;
@@ -237,7 +237,7 @@ export function evalHole(e: SExpr, env: Env, pures: Map<string, PureRef>): Value
   return evalExpr(e, env, hooks);
 }
 
-function contributes(expr: SExpr, env: Env, hooks: EvalHooks | undefined, personal: (name: string) => boolean): boolean {
+function contributes(expr: SExpr, env: Env, hooks: EvalHooks | undefined, personal: (field: SExpr & { k: "field" }) => boolean): boolean {
   if (expr.k === "if") {
     if (mentionsField(expr.cond, personal)) return true;
     const branch = isTruthy(evalExpr(expr.cond, env, hooks)) ? expr.then : expr.else;

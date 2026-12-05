@@ -11,7 +11,7 @@
 // wrong in a way it can see is refused with the place and the two kinds.
 import { CompileError, CompileErrors, type Span } from "../errors/errors.ts";
 import { didYouMean } from "../errors/suggest.ts";
-import type { Pattern, SExpr, SType } from "../syntax/expr.ts";
+import type { Path, Pattern, SExpr, SType } from "../syntax/expr.ts";
 import type { Item, Stmt } from "../syntax/parser.ts";
 import type { Action, Ui } from "../syntax/ui.ts";
 import type { Program } from "./program.ts";
@@ -565,7 +565,7 @@ class Checker {
     if (!fits(got, want)) this.err(expr.span, `expected ${show(want)}, found ${show(got)}`);
   }
 
-  private path(path: { root: string; steps: Array<{ k: "field"; name: string; at?: Span } | { k: "index"; i: SExpr }>; span: Span }, scope: Scope, span: Span): Ty {
+  private path(path: Path, scope: Scope, span: Span): Ty {
     let t = scope.get(path.root) ?? this.shared.get(path.root);
     if (!t) {
       this.err(path.span, `unknown name ${path.root}`, didYouMean(path.root, this.namesIn(scope)));
@@ -576,6 +576,7 @@ class Checker {
         const key = this.expr(step.i, scope);
         t = this.indexed(t, key, step.i.span);
       } else {
+        step.rec = this.fieldRecord(t);
         t = this.fieldOf(t, step.name, step.at ?? span);
       }
     }
@@ -643,6 +644,18 @@ class Checker {
   // ---- expressions
 
   expr(e: SExpr, scope: Scope): Ty {
+    const t = this.kindOf(e, scope);
+    this.prog.types.set(e, t);
+    return t;
+  }
+
+  // The record that a field is read from, kept on the field so that whether it is personal is a fact of that record.
+  private fieldRecord(t: Ty): string | undefined {
+    const inner = t.k === "opt" ? t.of : t;
+    return inner.k === "rec" ? inner.name : undefined;
+  }
+
+  private kindOf(e: SExpr, scope: Scope): Ty {
     switch (e.k) {
       case "int":
         return INT;
@@ -681,8 +694,11 @@ class Checker {
       }
       case "binop":
         return this.binop(e, scope);
-      case "field":
-        return this.fieldOf(this.expr(e.a, scope), e.name, e.at ?? e.span);
+      case "field": {
+        const base = this.expr(e.a, scope);
+        e.rec = this.fieldRecord(base);
+        return this.fieldOf(base, e.name, e.at ?? e.span);
+      }
       case "index":
         return this.indexed(this.expr(e.a, scope), this.expr(e.i, scope), e.i.span);
       case "list": {

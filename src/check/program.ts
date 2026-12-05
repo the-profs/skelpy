@@ -42,4 +42,6 @@ export type Program = {
   // The shared names and flows a screen reads, and of a shared record the fields it reads, or null for all of
   // it. A window receives these and nothing else of the server's state.
   reads: Map<string, Map<string, Set<string> | null>>;
+  // The kind the type checker found for each expression, which is how what is personal is known by its type.
+  types: WeakMap<object, Ty>;
 };
