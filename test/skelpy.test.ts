@@ -708,6 +708,7 @@ describe("migrate and personal", () => {
       schedule: { t: "list", xs: [] },
       gateKey: "",
       declassify: { t: "none" },
+      next: 0,
     });
     world.at = when;
     const orders = world.read("orders");

@@ -14,7 +14,7 @@ import { field, idKey, isTruthy, rec, reveal, vid, vint, vtext, NONE, type Value
 import { accountId, admitAddress, openGate, verifyOperator } from "./call/admit.ts";
 import { deliverReady, headCrossing } from "./journal/crossing.ts";
 import { createFlowCache } from "./session/flow.ts";
-import { compactJournal, exportJournal, foldShared, ingestLog, patchesAfter, persistJournal, revertForgets, type Journal } from "./journal/journal.ts";
+import { compactJournal, exportJournal, foldShared, ingestLog, patchesAfter, persistAccount, persistJournal, revertForgets, type Journal } from "./journal/journal.ts";
 import { type CallMode, type LiveCall, type Outcome } from "./call/outcome.ts";
 import { createPatchCache, fanout as runFanout } from "./session/patch.ts";
 import { layerLocal, openSession, resetSurface as fillSurface, screenAllowed as allowScreen, type SessionState } from "./session/presence.ts";
@@ -164,7 +164,7 @@ export class World {
   }
 
   account(token: string): Value {
-    return accountId(this.accounts, token, () => vid(this.nextId++));
+    return accountId(this.accounts, token, () => vid(this.nextId++), (key, id) => persistAccount(this.journal(), key, id, this.append));
   }
 
   bind(name: string, token: string): Value {
@@ -477,6 +477,7 @@ export class World {
           schedule: { t: "list", xs: schedule },
           gateKey,
           declassify,
+          next: this.nextId,
         });
         let undoForget: (() => void) | null = null;
         if (forgets.length) {
@@ -1104,6 +1105,7 @@ export class World {
       schedule: { t: "list", xs: [] },
       gateKey: CROSS + job.key,
       declassify: NONE,
+      next: this.nextId,
     };
     this.log.push(event);
     this.noteEvent(event);
@@ -1138,6 +1140,7 @@ export class World {
       schedule: { t: "list", xs: [] },
       gateKey: gate,
       declassify: NONE,
+      next: this.nextId,
     };
     this.log.push(event);
     try {

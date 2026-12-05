@@ -16,6 +16,9 @@ export type Event = {
   schedule: Value;
   gateKey: string;
   declassify: Value;
+  // The next identity to hand out after this commit, so that none is given twice after a restart. A log written
+  // before this was kept says -1.
+  next: number;
 };
 
 export type PendingJob = { name: string; args: Value[]; at: bigint };
@@ -106,7 +109,7 @@ export function u32at(buf: Uint8Array, offset: number): number {
 export function logValue(value: Value): boolean {
   if (value.t !== "rec") return false;
   const kind = field(value, "k");
-  if (kind?.t === "text" && kind.s === "skelpy-log") return true;
+  if (kind?.t === "text" && (kind.s === "skelpy-log" || kind.s === "account")) return true;
   return field(value, "seq")?.t === "int" && field(value, "name")?.t === "text";
 }
 
@@ -133,6 +136,16 @@ export function laterFrame(buf: Uint8Array, from: number): boolean {
   return false;
 }
 
+// A person who came after the log was last written whole. It is one frame, so a visitor costs one append.
+export function accountFrame(key: string, id: Value, next: number): Uint8Array {
+  return frame(encode(rec({ k: vtext("account"), token: vtext(key), id, next: vint(next) })));
+}
+
+export function isAccount(value: Value): boolean {
+  const kind = field(value, "k");
+  return kind?.t === "text" && kind.s === "account";
+}
+
 export function isHeader(value: Value): boolean {
   const kind = field(value, "k");
   return kind?.t === "text" && kind.s === "skelpy-log";
@@ -153,7 +166,7 @@ export function countTail(buf: Uint8Array, from: number): number {
 }
 
 export function lostEvents(buf: Uint8Array, values: Value[], end: number, committed: number | null): number {
-  const loaded = values.filter((value) => !isHeader(value)).length;
+  const loaded = values.filter((value) => !isHeader(value) && !isAccount(value)).length;
   const tail = end < buf.length ? countTail(buf, end) : 0;
   const missing = committed === null ? 0 : Math.max(0, committed - loaded);
   return Math.max(missing, tail);
@@ -200,6 +213,7 @@ export function eventValue(event: Event): Value {
     schedule: event.schedule?.t === "list" ? event.schedule : { t: "list", xs: [] },
     gate: vtext(event.gateKey ?? ""),
     declassify: event.declassify ?? NONE,
+    next: vint(event.next),
   });
 }
 
@@ -220,6 +234,7 @@ export function eventFrom(value: Value): Event {
     schedule: field(value, "schedule") ?? { t: "list", xs: [] },
     gateKey: textOf(value, "gate"),
     declassify: field(value, "declassify") ?? NONE,
+    next: field(value, "next")?.t === "int" ? Number(intOf(value, "next")) : -1,
   };
 }
 

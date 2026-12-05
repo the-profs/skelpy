@@ -93,6 +93,8 @@ record Order {
 
 `Id` is an identity, not a list index. `orders[id]` finds a row. `orders[0]` on shared data is an error, because positions move when someone inserts a row.
 
+`caller` is the identity of whoever is calling. A window has a cookie, and the cookie is who it is: the same cookie is the same `Id` today, tomorrow, and after the server restarts. The log keeps a hash of the cookie, not the cookie, so a copy of the log is not a way into anyone's account. A second browser, or a cleared cookie, is a new person. An `Id` is never given twice, not to two people and not to two rows made with `Id.new()`, and a restart does not change that.
+
 `Money` is an integer number of minor units. `120 eur` is 1.20 EUR. There is no float literal: money that cannot be written as cents cannot be written.
 
 `Int` is a 64-bit integer. On the device it is a `BigInt`, not a JavaScript number.

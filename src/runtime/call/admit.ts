@@ -1,11 +1,19 @@
-import { createHmac } from "crypto";
+import { createHash, createHmac } from "crypto";
 import { vint, vtext, type Value } from "../../value/value.ts";
 
-export function accountId(accounts: Map<string, Value>, token: string, alloc: () => Value): Value {
-  let id = accounts.get(token);
+// What the log keeps of a token. The token is what a window holds in its cookie and proves who it is, so it is
+// not written down: a copy of the log must not be a way in.
+export function tokenKey(token: string): string {
+  return createHash("sha256").update(`skelpy-account\0${token}`).digest("hex");
+}
+
+export function accountId(accounts: Map<string, Value>, token: string, alloc: () => Value, made?: (key: string, id: Value) => void): Value {
+  const key = tokenKey(token);
+  let id = accounts.get(key);
   if (!id) {
     id = alloc();
-    accounts.set(token, id);
+    accounts.set(key, id);
+    made?.(key, id);
   }
   return id;
 }
@@ -17,7 +25,7 @@ export function admitAddress(
   token: string,
   quota: number,
 ): boolean {
-  if (accounts.has(token)) return true;
+  if (accounts.has(tokenKey(token))) return true;
   const seen = addresses.get(address) ?? 0;
   if (seen >= quota) return false;
   addresses.set(address, seen + 1);
