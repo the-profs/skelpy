@@ -40,6 +40,7 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 
 ### Fixed
 
+- After the server restarted, a window that was on another screen stayed on it and was fed the values of the home screen. The server says which screen a window is on, and a window that is told of another one asks for its snapshot.
 - An `input` with an effect sent the call at every keystroke, so `examples/signup.sky` joined five times for one address. It sends it once, on Enter, and empties the input when the call commits; `live 300.ms` still sends as it is typed. The field browser check types one key at a time.
 - A message whose effect could not run yet, because a window's call still held its row, was taken as refused and sent to its `else`, so a guest was declined with seats free. Only a refusal sends a message to its `else`; one that could not run is tried again, and the clock does not queue behind a window.
 - The replica rule looked only at `==` and `!=` in effects, so `listed < price`, a pure, a screen, or a pure that returned the copy into `price` walked around it; and in the other direction a replica could not be written into a row or passed to `after`, and reading a replica of a collection beside a row was refused as a second row. A replica is followed to where it goes, through `let`, pures, and the parameters of the effects it is passed to, and no operator mixes it with what it copies and no write puts it back there; otherwise it is a value like any other, and reading it takes no lock.
