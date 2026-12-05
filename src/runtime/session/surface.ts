@@ -228,9 +228,10 @@ function visibleEnv(host: SurfaceHost, session: string, screen: ScreenItem, with
   const env = host.visibleShared();
   const state = host.sessions.get(session);
   if (state) {
-    env.set("caller", state.id);
     for (const [k, v] of state.locals) env.set(k, v);
     for (const [k, v] of state.presence) env.set(k, v);
+    // Bound after what the window keeps, so a window name never covers it.
+    env.set("caller", state.id);
   }
   for (const local of screen.locals) {
     if (local.k === "local" && !env.has(local.name)) env.set(local.name, evalExpr(local.expr, env));

@@ -153,6 +153,7 @@ class Checker {
       if (item.k === "every") this.every(item);
       if (item.k === "migrate") this.migrate(item);
     }
+    this.windowAssigns();
     return this.errors;
   }
 
@@ -209,6 +210,17 @@ class Checker {
   }
 
   private dynamic = new Map<string, Record<string, Ty>>();
+  // What an effect gives to a window name with `=`, checked when every screen has said what it keeps.
+  private assigns: { name: string; got: Ty; span: Span; at: string }[] = [];
+
+  private windowAssigns() {
+    for (const { name, got, span, at } of this.assigns) {
+      for (const [screen, names] of this.prog.windows) {
+        const want = names.get(name)?.ty;
+        if (want && !fits(got, want)) this.errors.push({ span, message: `${name} is ${show(want)} on screen ${screen}, found ${show(got)}`, in: at });
+      }
+    }
+  }
 
   private fieldType(record: string, name: string): Ty | undefined {
     const built = BUILT_IN[record] ?? this.dynamic.get(record);
@@ -419,6 +431,7 @@ class Checker {
         const got = this.expr(stmt.expr, scope);
         const want = scope.get(stmt.name);
         if (want && !fits(got, want)) this.err(stmt.expr.span, `${stmt.name} is ${show(want)}, found ${show(got)}`);
+        else if (!want && ctx.effect) this.assigns.push({ name: stmt.name, got, span: stmt.expr.span, at: this.at });
         return;
       }
       case "write":
@@ -898,6 +911,11 @@ class Checker {
       scope.set(flow.name, { k: "list", of: view && this.prog.records.has(view.of) ? { k: "rec", name: view.of } : ANY });
     }
     for (const local of [...screen.locals, ...screen.presence]) this.stmt(local, scope, { effect: null, result: null, out: { result: null } });
+    const keeps = new Map<string, { ty: Ty; presence: boolean }>();
+    for (const s of [...screen.locals, ...screen.presence]) {
+      if (s.k === "local" || s.k === "presence") keeps.set(s.name, { ty: scope.get(s.name) ?? ANY, presence: s.k === "presence" });
+    }
+    this.prog.windows.set(screen.name, keeps);
     // `presence` is how many windows are there, and for each thing a window puts there, what the others put.
     const name = `presence of ${screen.name}`;
     const others: Record<string, Ty> = { count: INT };
