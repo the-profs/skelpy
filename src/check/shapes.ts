@@ -1,6 +1,7 @@
 import { fail } from "../errors/errors.ts";
 import type { SExpr } from "../syntax/expr.ts";
 import type { Stmt } from "../syntax/parser.ts";
+import type { Ui } from "../syntax/ui.ts";
 import type { Program } from "./program.ts";
 import { didYouMean } from "../errors/suggest.ts";
 import { walkExpr } from "./walk.ts";
@@ -97,12 +98,30 @@ function gesture(prog: Program, stmt: Stmt & { k: "tell" }) {
     if (stmt.arg !== "top" && stmt.arg !== "bottom") fail(stmt.span, `tell scroll goes to "top" or "bottom"`, 'tell scroll "bottom"');
   } else if (stmt.op === "focus") {
     if (stmt.arg === "") fail(stmt.span, "tell focus names an input", 'tell focus "name"');
+    const inputs = inputNames(prog);
+    if (!inputs.has(stmt.arg)) fail(stmt.span, `no screen has an input named ${stmt.arg}`, didYouMean(stmt.arg, [...inputs]) ?? undefined);
   } else if (stmt.op === "download") {
     if (stmt.arg === "") fail(stmt.span, "tell download names the file", 'tell download "report.csv"(text)');
     if (stmt.args.length !== 1) fail(stmt.span, "tell download gives the text of the file", `tell download "${stmt.arg}"(text)`);
   } else {
     fail(stmt.span, `${stmt.op} is not something to tell a window`, known);
   }
+}
+
+function inputNames(prog: Program): Set<string> {
+  const names = new Set<string>();
+  const walk = (ui: Ui[]) => {
+    for (const node of ui) {
+      if (node.k === "input") names.add(node.name);
+      if ("children" in node) walk(node.children as Ui[]);
+      if (node.k === "if") {
+        walk(node.then);
+        walk(node.else);
+      }
+    }
+  };
+  for (const screen of prog.screens.values()) walk(screen.ui);
+  return names;
 }
 
 function writePath(prog: Program, stmt: Stmt & { k: "write" }) {

@@ -220,6 +220,7 @@ class Checker {
 
   private dynamic = new Map<string, Record<string, Ty>>();
   private letCall: SExpr | null = null;
+  private screenName = "";
   // What an effect gives to a window name with `=`, checked when every screen has said what it keeps.
   private assigns: { name: string; got: Ty; span: Span; at: string }[] = [];
 
@@ -307,7 +308,6 @@ class Checker {
     scope.set("history", ANY);
     // A gate is a caller with an identity, and an effect's name is a value a test can compare to the history.
     for (const gate of this.prog.gates) scope.set(gate.name, ID);
-    for (const name of this.prog.effects.keys()) if (!scope.has(name)) scope.set(name, ANY);
     return scope;
   }
 
@@ -364,6 +364,8 @@ class Checker {
     const scope = this.globals();
     scope.set("presence", { k: "rec", name: "Presence" });
     scope.set("history", { k: "rec", name: "History" });
+    // A test compares the names in the history with the names of effects.
+    for (const name of this.prog.effects.keys()) if (!scope.has(name)) scope.set(name, ANY);
     this.stmts(test.body, scope, { effect: null, result: null, out: { result: null } });
   }
 
@@ -417,8 +419,21 @@ class Checker {
   }
 
   private every(item: Item & { k: "every" }) {
-    const target = this.prog.effects.get(item.name);
-    if (target) this.callArgs(item.name, target.params, item.args, this.globals(), item.span);
+    if (item.ms <= 0) this.err(item.span, "every needs a time that is more than nothing", "every 1.min { tick() }");
+    this.callEffect(item.name, item.args, this.globals(), item.span, "every");
+  }
+
+  // Every place that names an effect to run, a button, an input, \`after\`, \`stop\`, an \`else\`, \`every\`, says
+  // one that the program has, with the arguments it takes. A name that is not one is a mistake, with the nearest.
+  private callEffect(name: string, args: SExpr[], scope: Scope, span: Span, where: string) {
+    const effect = this.prog.effects.get(name);
+    if (effect) {
+      this.callArgs(name, effect.params, args, scope, span);
+      return;
+    }
+    for (const arg of args) this.expr(arg, scope);
+    if (this.prog.pures.has(name)) this.err(span, `${name} is a pure, and ${where} runs an effect`);
+    else this.err(span, `unknown effect ${name}`, didYouMean(name, [...this.prog.effects.keys()]));
   }
 
   // ---- statements
@@ -469,12 +484,9 @@ class Checker {
       case "after":
         this.after(stmt, scope);
         return;
-      case "stop": {
-        const target = this.prog.effects.get(stmt.name);
-        if (target) this.callArgs(stmt.name, target.params, stmt.args, scope, stmt.span);
-        else for (const arg of stmt.args) this.expr(arg, scope);
+      case "stop":
+        this.callEffect(stmt.name, stmt.args, scope, stmt.span, "stop");
         return;
-      }
       case "forget": {
         const subject = this.expr(stmt.subject, scope);
         if (!fits(subject, ID)) this.err(stmt.subject.span, `forget names a person by Id, found ${show(subject)}`);
@@ -600,14 +612,10 @@ class Checker {
   }
 
   private after(stmt: Stmt & { k: "after" }, scope: Scope) {
-    const effect = this.prog.effects.get(stmt.name);
-    if (effect) this.callArgs(stmt.name, effect.params, stmt.args, scope, stmt.span);
-    else for (const arg of stmt.args) this.expr(arg, scope);
+    this.callEffect(stmt.name, stmt.args, scope, stmt.span, "after");
     if (stmt.key) this.expr(stmt.key, scope);
     if (stmt.compensate) {
-      const undo = this.prog.effects.get(stmt.compensate.name);
-      if (undo) this.callArgs(stmt.compensate.name, undo.params, stmt.compensate.args, scope, stmt.span);
-      else for (const arg of stmt.compensate.args) this.expr(arg, scope);
+      this.callEffect(stmt.compensate.name, stmt.compensate.args, scope, stmt.span, "else");
     }
   }
 
@@ -728,7 +736,10 @@ class Checker {
     if (tag) return { k: "tag", of: tag };
     if (e.n === "Id") return ANY;
     if (this.prog.secrets.some((secret) => secret.name === e.n)) return SECRET;
-    if (this.prog.flows.has(e.n)) return { k: "list", of: ANY };
+    if (this.prog.flows.has(e.n)) {
+      this.err(e.span, `${e.n} is a flow, which a screen reads`, `read the collection ${this.prog.flows.get(e.n)!.collection} here`);
+      return { k: "list", of: ANY };
+    }
     if (this.open) return ANY;
     this.err(e.span, `unknown name ${e.n}`, didYouMean(e.n, this.namesIn(scope)));
     return ANY;
@@ -937,12 +948,14 @@ class Checker {
       return BOOL;
     }
     if (e.name === "of") return INT;
+    this.err(e.span, `${show(recv)} has no method ${e.name}`, "the methods are contains, of, Id.new, and a secret's query and verify");
     return ANY;
   }
 
   // ---- screens
 
   private screen(screen: Item & { k: "screen" }) {
+    this.screenName = screen.name;
     const scope = this.paramScope(screen.params, this.globals());
     for (const flow of this.prog.flows.values()) {
       const view = this.prog.views.get(flow.view);
@@ -1009,12 +1022,7 @@ class Checker {
         case "input": {
           const bound = scope.get(node.name);
           if (bound && !fits(bound, TEXT)) this.err(node.span, `${node.name} is ${show(bound)}, and an input holds Text`);
-          for (const call of [node.call, node.else]) {
-            if (!call) continue;
-            const effect = this.prog.effects.get(call.name);
-            if (effect) this.callArgs(call.name, effect.params, call.args, scope, node.span);
-            else for (const arg of call.args) this.expr(arg, scope);
-          }
+          for (const call of [node.call, node.else]) if (call) this.callEffect(call.name, call.args, scope, node.span, "an input");
           break;
         }
         case "component":
@@ -1025,17 +1033,22 @@ class Checker {
 
   private action(action: Action, scope: Scope) {
     if (action.k === "call") {
-      const effect = this.prog.effects.get(action.name);
-      if (effect) this.callArgs(action.name, effect.params, action.args, scope, action.span);
-      else for (const arg of action.args) this.expr(arg, scope);
+      this.callEffect(action.name, action.args, scope, action.span, "a button");
     } else if (action.k === "assign") {
       const got = this.expr(action.expr, scope);
-      const want = scope.get(action.name);
-      if (want && !fits(got, want)) this.err(action.expr.span, `${action.name} is ${show(want)}, found ${show(got)}`);
+      // A button changes what its window keeps, as \`=\` does in an effect, and nothing else.
+      const kept = this.prog.windows.get(this.screenName)?.get(action.name);
+      if (!kept) {
+        const near = didYouMean(action.name, [...(this.prog.windows.get(this.screenName)?.keys() ?? [])]);
+        this.err(action.span, this.prog.shared.has(action.name) ? `${action.name} is shared, and a button does not write shared state` : `${action.name} is not a local or a presence of screen ${this.screenName}`, near ?? "call an effect to change shared state");
+      } else if (!fits(got, kept.ty)) this.err(action.expr.span, `${action.name} is ${show(kept.ty)}, found ${show(got)}`);
     } else if (action.k === "go") {
       const screen = this.prog.screens.get(action.name);
       if (screen) this.callArgs(action.name, screen.params, action.args, scope, action.span);
-      else for (const arg of action.args) this.expr(arg, scope);
+      else {
+        for (const arg of action.args) this.expr(arg, scope);
+        this.err(action.span, `unknown screen ${action.name}`, didYouMean(action.name, [...this.prog.screens.keys()]));
+      }
     }
   }
 }
