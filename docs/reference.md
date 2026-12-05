@@ -184,6 +184,8 @@ An effect that reads or writes two rows does not compile, and neither does a cal
 
 A write of a row records that row: the collection, its id, the value before, and the value after. Rows the effect did not touch are not in the event. A scalar write is still that scalar before and after. An older event that stored the whole collection still loads.
 
+A message keeps its order within its intent, not across the program. One that neither its effect nor its `else` takes waits, longer each time up to an hour, and the server log says so, while the messages of other intents go on. A job of `after` is done when it commits, or when it is refused for good (a `reject`, a refused `allow`): the clock then writes an event of that job that changes nothing, so a restart does not run it again. One that is `busy` or over its quota waits and runs again.
+
 `locks orders` reads every row of that collection and may write the whole collection. It stays on this log. It is not a per-row operation, and it does not cross to another log.
 
 A `message` is not a `view`. A screen cannot `sees` it, and a `flow` cannot use it as its row shape. `allow` reads the whole record. The value that crosses keeps only the listed fields. A `personal` field keeps its mark. A row, a record literal, or a `view` in that position does not compile.
