@@ -5,8 +5,9 @@ import { join } from "path";
 import { attachLog } from "../src/log/disk.ts";
 import { LOG_FORMAT } from "../src/log/log.ts";
 import { load, World } from "../src/runtime/world.ts";
+import { serveProgram } from "../src/serve/http.ts";
 import { decode, encode } from "../src/value/codec.ts";
-import { field, rec, vtext, type Value } from "../src/value/value.ts";
+import { field, rec, vint, vtext, type Value } from "../src/value/value.ts";
 
 const source = `
   record Note { id: Id, body: Text }
@@ -326,5 +327,86 @@ describe("a log that a newer skelpy wrote", () => {
   test("a log of 0.2.0 has no format and is read", () => {
     const old = rooted((pairs) => pairs.filter(([key]) => key !== "format"));
     expect(() => new World(load(source)).loadLog(old)).not.toThrow();
+  });
+});
+
+describe("time is the server's clock", () => {
+  const program = `
+    record Hold {
+      id: Id
+      made: Time
+    }
+    shared holds: List[Hold] = []
+    shared ticks = 0
+    shared expired = 0
+    effect hold() {
+      allow anyone
+      holds[caller] <- Hold { id: caller, made: now }
+      after 10.min expire()
+    }
+    effect expire() {
+      allow caller == clock
+      expired <- expired + 1
+    }
+    effect tick() {
+      allow caller == clock
+      ticks <- ticks + 1
+    }
+    pure old(h: Hold, t: Time) -> Bool { h.made + 10.min < t }
+    every 1.min { tick() }
+    screen Page { text "{ticks}" }
+  `;
+
+  test("an event has the clock's time, and now is that time", () => {
+    let clock = 1_800_000_000_000n;
+    const w = new World(load(program));
+    w.startClock(() => clock);
+    w.session("anna");
+    w.call("hold", "anna", []);
+    expect(w.log.at(-1)!.time).toBe(clock);
+    const held = w.read("holds") as { xs: Value[] };
+    expect(held.xs[0]!.t === "rec" && held.xs[0]!.f.find(([key]) => key === "made")![1]).toEqual(vint(clock));
+    // The clock may stand still or go back; an event is still later than the one before it.
+    w.call("hold", "anna", []);
+    expect(w.log.at(-1)!.time).toBe(clock + 1n);
+    clock += 60_000n;
+    expect(w.nextDue()).toBe(1_800_000_060_000n);
+  });
+
+  test("what falls due runs when the clock reaches it, and missed periods run once", () => {
+    let clock = 1_800_000_000_000n;
+    const w = new World(load(program));
+    w.startClock(() => clock);
+    w.session("anna");
+    w.call("hold", "anna", []);
+    clock += 10n * 60_000n + 1n;
+    w.tick(clock);
+    expect(w.read("expired")).toEqual(vint(1));
+    expect(w.read("ticks")).toEqual(vint(10));
+    // A server that was down for a day runs the tick it missed once, not 1440 times.
+    const day = clock + 86_400_000n;
+    w.startClock(() => day);
+    w.tick(day);
+    expect(w.read("ticks")).toEqual(vint(11));
+  });
+});
+
+describe("a running server keeps time", () => {
+  test("every fires on its own, and the event has the wall time", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "skelpy-clock-"));
+    const file = join(dir, "app.sky");
+    const source = `shared ticks = 0\neffect tick() {\n allow caller == clock\n ticks <- ticks + 1\n}\nevery 1.s { tick() }\nscreen Page { text "{ticks}" }\n`;
+    await Bun.write(file, source);
+    const started = BigInt(Date.now());
+    const server = serveProgram(source, { file, port: 0 });
+    await new Promise((resolve) => setTimeout(resolve, 2300));
+    server.stop(true);
+    const again = new World(load(source));
+    attachLog(again, `${file}.log`);
+    const ticks = again.read("ticks");
+    expect(ticks?.t === "int" && ticks.n >= 1n).toBe(true);
+    expect(again.log[0]!.time >= started).toBe(true);
+    expect(again.log[0]!.time <= BigInt(Date.now())).toBe(true);
+    rmSync(dir, { recursive: true, force: true });
   });
 });

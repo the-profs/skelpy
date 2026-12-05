@@ -71,6 +71,7 @@ if (cmd === "forget") {
   const world = new World(program);
   const logPath = `${sky}.log`;
   const cut = attachLog(world, logPath);
+  world.startClock(() => BigInt(Date.now()));
   if (cut) console.error(logCutLine(cut));
   const bytes = new Uint8Array(16);
   const hex = file.replace(/[^0-9a-f]/gi, "");
@@ -96,6 +97,7 @@ if (cmd === "call") {
   const world = new World(program);
   const logPath = `${sky}.log`;
   const cut = attachLog(world, logPath);
+  world.startClock(() => BigInt(Date.now()));
   if (cut) console.error(logCutLine(cut));
   const remote = rest.includes("--remote");
   let stamp: { key: string; nonce: string; time: bigint; signature: string } | undefined;

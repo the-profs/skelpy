@@ -213,6 +213,8 @@ export function serveProgram(source: string, opts: ServeOptions = {}) {
     if (cut) console.warn(logCutLine(cut));
   }
   if (world.at !== null) world.folded(world.at);
+  // A world that is looked at as it was at an instant is not running, so its clock does not start.
+  else world.startClock(() => BigInt(Date.now()));
   return listen(world, source, opts);
 }
 
@@ -225,6 +227,7 @@ function embeddedRuntime(): string {
 function listen(world: World, source: string, opts: ServeOptions) {
   const trustProxy = opts.trustProxy ?? process.env.SKELPY_TRUST_PROXY === "1";
   const sessions = new Map<object, string>();
+  let timer: ReturnType<typeof setTimeout> | undefined;
   let n = 0;
   const runtime = opts.embedded ? (opts.runtime ?? embeddedRuntime()) : "";
   const lanes = new Map<object, { chunks: Uint8Array[]; readyAt: number }>();
@@ -423,6 +426,8 @@ function listen(world: World, source: string, opts: ServeOptions) {
 
   console.log(`skelpy dev${opts.file ? ` ${opts.file}` : ""}${world.slow ? " --slow" : ""}${world.at !== null ? " --at" : ""} on http://localhost:${server.port}`);
 
+  arm();
+
   if (world.slow) {
     setInterval(() => {
       const now = Date.now();
@@ -458,7 +463,25 @@ function listen(world: World, source: string, opts: ServeOptions) {
   void source;
   return server;
 
+  // One timer, set to the earliest thing that is due. It is set again after every change, since a commit may have
+  // scheduled something sooner, and when it fires the clock catches up and the windows are told what changed.
+  function arm() {
+    clearTimeout(timer);
+    if (!world.clock) return;
+    const due = world.nextDue();
+    if (due === null) return;
+    const wait = Number(due - BigInt(Date.now()));
+    timer = setTimeout(() => {
+      const before = world.log.length;
+      world.tick(BigInt(Date.now()));
+      if (world.log.length !== before) void (world.afterCommit?.() ?? Promise.resolve()).then(() => broadcast(false));
+      else arm();
+    }, Math.min(Math.max(wait, 0), 2 ** 31 - 1));
+    (timer as { unref?: () => void }).unref?.();
+  }
+
   function broadcast(full: boolean, onlyScreen?: string) {
+    arm();
     world.fanout(() => {
       for (const [client, who] of sessions) {
         if (!world.isAwake(who)) continue;
