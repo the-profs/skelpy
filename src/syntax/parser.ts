@@ -553,9 +553,15 @@ class Parser {
       let check: string | null = null;
       let hint: string | null = null;
       let placeholder: string | null = null;
-      // `check`, `hint`, and `placeholder` come in any order, and each once.
+      let label: string | null = null;
+      // `label`, `check`, `hint`, and `placeholder` come in any order, and each once. `label` is not reserved:
+      // a record may have a field of that name.
+      const t0 = () => this.peek();
       for (;;) {
-        if (this.isKw("check") && check === null) {
+        if (t0().k === "id" && t0().s === "label" && label === null) {
+          this.i++;
+          label = this.eatStr();
+        } else if (this.isKw("check") && check === null) {
           this.eatKw("check");
           check = this.eatId();
         } else if (this.isKw("hint") && hint === null) {
@@ -586,7 +592,7 @@ class Parser {
         els = { name: c.name, args: c.args };
       }
       const look = this.face();
-      return { k: "input", name, liveMs, check, hint, placeholder, call, else: els, ...(look ? { look } : {}), span };
+      return { k: "input", name, liveMs, check, hint, placeholder, label, call, else: els, ...(look ? { look } : {}), span };
     }
     if (t.k === "kw" && t.s === "if") {
       const span = this.eatKw("if").span;

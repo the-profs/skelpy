@@ -237,8 +237,8 @@ screen Page sees SlotCard, Mine {
       text "{party} guests"
       button "more" -> party = party + 1
     }
-    input name placeholder "Your name"
-    input phone placeholder "Your phone"
+    input name label "Name" placeholder "Your name"
+    input phone label "Phone" placeholder "Your phone"
     for booking in mine key booking.id {
       column gap 8 {
         text "{booking.name}: {booking.party} guests, {booking.state}"

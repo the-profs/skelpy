@@ -6,6 +6,8 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 
 ### Added
 
+- An `input` takes `label "Name"`. The window draws it as a label tied to the input, so it stays when the input holds text and a screen reader reads it as the name. `label` is not a reserved word; a record may keep a field of that name.
+- `examples/signup.sky` and `scripts/field.ts`, which opens it in Chromium and checks the label, the hint, and that a refused address sends nothing. CI and `bun run verify` run it.
 - A `shared` may say its type: `shared items: List[Item] = []`. The compiler holds the first value, every write, and every read to it, so a collection that nothing writes a record into is checked too.
 - In a `test`, `history` (`empty`, `last.name`, `last.who`, `names`, `of`) and `presence` (`count`) are checked: a field they do not have does not compile.
 - A mistake in a program is shown where it is. `skelpy dev`, `test`, `build`, `call` and `forget` print every mistake the compiler found in one pass, each with the file, line and column, the line itself, a mark under the word that is wrong, and, for a name, a field, a type, an effect or a pure that is close to one the program has, `did you mean ...?`. They no longer print a stack trace. A program that uses packages shows the place without the line, because the line may be in another file.
@@ -21,6 +23,12 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 
 - A row that may be missing, `orders[id]`, and its fields are Options, and an Option is not added, ordered, or compared. `orders[id].total + 1`, `orders[id].total <- orders[id].total + 1`, and `allow orders[id].owner == caller` do not compile. The row is named with `if orders[id] is some(held)`, and `allow orders[id] is some(held) and held.owner == caller` is the check of an owner. An `expect` still reads `orders[id].total` as the field. These ran before and failed with `unavailable` when the row was not there.
 - A `pure` that names something its caller has, such as a `let` of the effect, no longer compiles. It used to fail when it ran.
+
+### Fixed
+
+- The `hint` of an `input` was never drawn in the browser. It shows under the input when what is typed is refused, and the input is marked `aria-invalid` and tied to it with `aria-describedby`.
+- A `check` could not see what was typed: its pure took no parameter and a name of the screen was unknown to the compiler. It takes the typed `Text` now, and the compiler refuses a pure of another shape.
+- A pure that a window runs, a `check` or a preview, failed with `unknown name` when it held a method such as `contains`, an `if ... else` value, or an amount such as `5 eur`, because the wire did not carry them. They are carried now.
 
 ## [0.2.0] - 2026-12-04
 

@@ -69,6 +69,7 @@ export function nodeBody(node: Ui): Record<string, Value> {
     check: vtext(node.check ?? ""),
     hint: vtext(node.hint ?? ""),
     placeholder: vtext(node.placeholder ?? ""),
+    label: vtext(node.label ?? ""),
     call: callOf(node.call),
     else: callOf(node.else),
   };
@@ -141,6 +142,12 @@ export function exprValue(e: SExpr): Value {
       });
     case "call":
       return rec({ k: vtext("call"), name: vtext(e.name), args: { t: "list", xs: e.args.map(exprValue) } });
+    case "method":
+      return rec({ k: vtext("method"), recv: exprValue(e.recv), name: vtext(e.name), args: { t: "list", xs: e.args.map(exprValue) } });
+    case "if":
+      return rec({ k: vtext("if"), cond: exprValue(e.cond), then: exprValue(e.then), else: exprValue(e.else) });
+    case "currency":
+      return rec({ k: vtext("currency"), a: exprValue(e.a), cur: vtext(e.cur) });
     default:
       return rec({ k: vtext(e.k) });
   }
@@ -228,6 +235,17 @@ export function valueToExpr(v: Value): SExpr {
     const args = get("args");
     return { k: "call", name: get("name")?.t === "text" ? get("name")!.s : "", args: args?.t === "list" ? args.xs.map(valueToExpr) : [], span };
   }
+  if (kind === "method") {
+    const args = get("args");
+    return {
+      k: "method",
+      recv: valueToExpr(get("recv") ?? NONE),
+      name: get("name")?.t === "text" ? get("name")!.s : "",
+      args: args?.t === "list" ? args.xs.map(valueToExpr) : [],
+      span,
+    };
+  }
+  if (kind === "if") return { k: "if", cond: valueToExpr(get("cond") ?? NONE), then: valueToExpr(get("then") ?? NONE), else: valueToExpr(get("else") ?? NONE), span };
   if (kind === "list") {
     const xs = get("xs");
     return { k: "list", xs: xs?.t === "list" ? xs.xs.map(valueToExpr) : [], span };

@@ -246,7 +246,7 @@ function slotFor(node: Value, index: number): string {
 function create(node: Value, inTable: boolean, capture: boolean): HTMLElement {
   const kind = textField(node, "k");
   const el = document.createElement(elementKind(kind, inTable));
-  if (kind === "input") bindInput(el as HTMLInputElement);
+  if (kind === "input") bindInput(el);
   if (kind === "button") bindPress(el, node);
   if (kind === "scroll") bindDrag(el, node);
   fill(el, node, inTable, capture);
@@ -259,7 +259,7 @@ function elementKind(kind: string, inTable: boolean): string {
   if (kind === "cell") return inTable ? "td" : "div";
   if (kind === "for" && inTable) return "tbody";
   if (kind === "button") return "button";
-  if (kind === "input") return "input";
+  if (kind === "input") return "div";
   if (kind === "text") return "p";
   return "div";
 }
@@ -267,8 +267,9 @@ function elementKind(kind: string, inTable: boolean): string {
 function fill(el: HTMLElement, node: Value, inTable: boolean, capture: boolean) {
   specOf.set(el, node);
   bindEl(el, depsOf(node));
-  paintLook(el, node);
   const kind = textField(node, "k");
+  // An input is a field: its label, the input itself, and the hint under it. The look is the input's.
+  paintLook(kind === "input" ? inputOf(el) : el, node);
   if (kind === "column" || kind === "row") {
     el.className = kind;
     const gap = num(field(node, "gap"));
@@ -313,7 +314,7 @@ function fill(el: HTMLElement, node: Value, inTable: boolean, capture: boolean) 
     return;
   }
   if (kind === "for") fillFor(el, node, inTable);
-  if (kind === "input") fillInput(el as HTMLInputElement, node);
+  if (kind === "input") fillInput(el, node);
 }
 
 const painted = new WeakMap<HTMLElement, Value>();
@@ -395,42 +396,81 @@ function branch(node: Value): Value[] {
   return nodes;
 }
 
-function fillInput(el: HTMLInputElement, node: Value) {
-  const name = textField(node, "name");
-  el.dataset.name = name;
-  el.placeholder = textField(node, "placeholder");
-  if (document.activeElement !== el) el.value = show(env.get(name) ?? { t: "text", s: "" });
-  const hint = el.parentElement?.querySelector(`[data-hint="${name}"]`);
-  const text = textField(node, "hint");
-  if (hint && text) hint.textContent = passes(node) ? "" : text;
+let fields = 0;
+
+function inputOf(el: HTMLElement): HTMLInputElement {
+  return el.querySelector("input")!;
 }
 
-function bindInput(el: HTMLInputElement) {
+// A field is what an `input` draws: the label that names it, the input, and under it the hint that says
+// why what is typed is refused. The label is tied to the input, so a screen reader reads it as the name.
+function buildField(el: HTMLElement) {
+  fields += 1;
+  const label = document.createElement("label");
+  label.className = "label";
+  label.hidden = true;
+  const input = document.createElement("input");
+  input.id = label.htmlFor = `field-${fields}`;
+  const hint = document.createElement("p");
+  hint.className = "hint";
+  hint.hidden = true;
+  hint.id = `hint-${fields}`;
+  el.className = "field";
+  el.append(label, input, hint);
+}
+
+function showHint(el: HTMLElement, text: string) {
+  const hint = el.querySelector<HTMLElement>(".hint")!;
+  const input = inputOf(el);
+  hint.textContent = text;
+  hint.hidden = text === "";
+  if (text) {
+    input.setAttribute("aria-invalid", "true");
+    input.setAttribute("aria-describedby", hint.id);
+  } else {
+    input.removeAttribute("aria-invalid");
+    input.removeAttribute("aria-describedby");
+  }
+}
+
+function fillInput(el: HTMLElement, node: Value) {
+  const input = inputOf(el);
+  const name = textField(node, "name");
+  input.dataset.name = name;
+  input.placeholder = textField(node, "placeholder");
+  const label = el.querySelector<HTMLLabelElement>(".label")!;
+  const named = textField(node, "label");
+  label.textContent = named;
+  label.hidden = named === "";
+  if (document.activeElement !== input) input.value = show(env.get(name) ?? { t: "text", s: "" });
+  // What is shown is what the value in hand says, so a window that opens on a refused value shows why.
+  showHint(el, input.value !== "" && !passes(node) ? textField(node, "hint") : "");
+}
+
+function bindInput(el: HTMLElement) {
+  buildField(el);
+  const input = inputOf(el);
   let timer = 0;
   let gen = 0n;
   let valid = true;
-  const hint = document.createElement("p");
-  hint.className = "hint";
-  el.insertAdjacentElement("afterend", hint);
-  el.addEventListener("input", () => {
+  input.addEventListener("input", () => {
     const node = specOf.get(el);
     if (!node) return;
     const name = textField(node, "name");
-    hint.dataset.hint = name;
     gen += 1n;
-    const value = { t: "text" as const, s: el.value };
+    const value = { t: "text" as const, s: input.value };
     env.set(name, value);
     const ok = passes(node);
     if (!ok) {
       window.clearTimeout(timer);
-      hint.textContent = textField(node, "hint");
+      showHint(el, textField(node, "hint"));
       if (valid) sendCall(field(node, "else"), name, gen);
       valid = false;
       paintNow(name);
       return;
     }
     valid = true;
-    hint.textContent = "";
+    showHint(el, "");
     const live = num(field(node, "live"));
     window.clearTimeout(timer);
     const publish = () => {
@@ -504,7 +544,11 @@ function passes(node: Value): boolean {
   if (!name) return true;
   const pure = pures.get(name);
   if (!pure) return true;
-  return isTruthy(evalHole(pure.body, env, pures));
+  // A pure that takes a parameter is asked about what has been typed.
+  const typed = env.get(textField(node, "name")) ?? { t: "text" as const, s: "" };
+  const scope = new Map(env);
+  if (pure.params[0]) scope.set(pure.params[0], typed);
+  return isTruthy(evalHole(pure.body, scope, pures));
 }
 
 function bindPress(el: HTMLElement, node: Value) {
