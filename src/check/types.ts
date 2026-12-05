@@ -340,18 +340,53 @@ class Checker {
     this.stmts(test.body, scope, { effect: null, result: null, out: { result: null } });
   }
 
-  // A step of a migration reads the fields the record had, which the program no longer says, so a name it
-  // does not know is open. The last step makes the record as it is now, and that is checked.
+  // A step of a migration reads the fields the record had, and the program says them only as the step before
+  // made them. The first step has nothing before it, so a name it does not know is open. A later step reads
+  // what the step before it wrote, and a name that was not written is a mistake. The last step makes the
+  // record as it is now, and that is held to the record.
   private migrate(item: Item & { k: "migrate" }) {
-    if (item.to !== this.prog.version.get(item.record)) return;
+    if (item.to === this.prog.version.get(item.record)) {
+      const input = this.stepBefore(item);
+      const was = this.open;
+      this.open = input === null;
+      try {
+        const got = this.expr(item.body, new Map(input ?? []));
+        if (!fits(got, { k: "rec", name: item.record })) this.err(item.body.span, `a migration of ${item.record} makes ${item.record}, found ${show(got)}`);
+      } finally {
+        this.open = was;
+      }
+      return;
+    }
+    this.made(item);
+  }
+
+  // What the migration into this step's version made, as the fields it has: null where the step does not say
+  // (it is the first, or the one before it is not a single record, or the ones before it are not one).
+  private stepBefore(item: Item & { k: "migrate" }): Map<string, Ty> | null {
+    const before = this.prog.items.filter((other): other is Item & { k: "migrate" } => other.k === "migrate" && other.record === item.record && other.to === item.from);
+    return before.length === 1 ? this.made(before[0]!) : null;
+  }
+
+  private shapes = new Map<Item, Map<string, Ty> | null>();
+
+  // A step that is not the last makes the record as it was, which the program does not declare, so its
+  // literal is read field by field and not held to the record. It is read once.
+  private made(item: Item & { k: "migrate" }): Map<string, Ty> | null {
+    if (this.shapes.has(item)) return this.shapes.get(item)!;
+    this.shapes.set(item, null);
+    if (item.body.k !== "record") return null;
+    const input = this.stepBefore(item);
     const was = this.open;
-    this.open = true;
+    this.open = input === null;
+    const out = new Map<string, Ty>();
     try {
-      const got = this.expr(item.body, new Map());
-      if (!fits(got, { k: "rec", name: item.record })) this.err(item.body.span, `a migration of ${item.record} makes ${item.record}, found ${show(got)}`);
+      const scope: Scope = new Map(input ?? []);
+      for (const field of item.body.fields) out.set(field.name, this.expr(field.value, scope));
     } finally {
       this.open = was;
     }
+    this.shapes.set(item, out);
+    return out;
   }
 
   private every(item: Item & { k: "every" }) {

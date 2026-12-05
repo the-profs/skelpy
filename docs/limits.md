@@ -44,11 +44,11 @@ Measured by `bench/commit.ts`, `bench/personal.ts`, `bench/fanout.ts`, and `benc
 ## The language
 
 - An effect calls a `pure` only when the pure depends on its arguments alone, and the pures it calls do too. A pure that reads shared state would read what the effect has not locked, so the effect reads it and passes it in. A test calls any pure.
-- The kinds of a program are checked when it loads, as far as the program fixes them. What it does not fix stays open: a collection that does not say its rows with `shared items: List[Item]` and that nothing writes a record into or shows, a `query` result, `presence` in a screen, the earlier steps of a `migrate`. The reference lists them.
+- The kinds of a program are checked when it loads, as far as the program fixes them. What it does not fix stays open: a collection that does not say its rows with `shared items: List[Item]` and that nothing writes a record into or shows, a `query` result, `presence` in a screen, the first step of a `migrate`, which reads fields the program no longer says. The reference lists them.
 - A row that may be missing is an Option, and so is its field. `orders[id].total + 1` and `allow orders[id].owner == caller` do not compile, and `if orders[id] is some(held) { ... held.total ... }` and `allow orders[id] is some(held) and held.owner == caller` do. In an `expect` the field is read as there, since a missing row fails the line.
 
 ## Where it runs
 
 - Bun 1.4.5 or later. CI pins 1.4.5 on Linux, Windows, and macOS.
 - A person's account that survives a new device is not part of a release.
-- The browser client is checked on Chromium only, by `scripts/browser.ts` on the stock example. `projects/booking/browser.ts` does the same for the booking project: two guests, a booking, a refusal, a cancellation, and a `forget`.
+- The browser client is checked on Chromium, Firefox, and WebKit, on Linux, by `scripts/browser.ts` on the stock example, `scripts/field.ts` on `examples/signup.sky`, and `projects/booking/browser.ts`, which does two guests, a booking, a refusal, a cancellation, and a `forget`. A phone or a tablet is not checked.

@@ -6,6 +6,8 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 
 ### Added
 
+- The browser checks run in Chromium, Firefox, and WebKit in CI (`BROWSER=firefox bun scripts/browser.ts` runs one by hand).
+- A step of a `migrate` that has a step before it reads what that step wrote: a name it did not write, or a kind that does not fit, no longer starts. Every step is checked, not only the last.
 - An `input` takes `label "Name"`. The window draws it as a label tied to the input, so it stays when the input holds text and a screen reader reads it as the name. `label` is not a reserved word; a record may keep a field of that name.
 - `examples/signup.sky` and `scripts/field.ts`, which opens it in Chromium and checks the label, the hint, and that a refused address sends nothing. CI and `bun run verify` run it.
 - A `shared` may say its type: `shared items: List[Item] = []`. The compiler holds the first value, every write, and every read to it, so a collection that nothing writes a record into is checked too.
