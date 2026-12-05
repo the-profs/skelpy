@@ -49,7 +49,8 @@ export async function bundleRuntime(): Promise<string> {
       // A compiled skelpy has no bundler. The release embeds the client instead.
     }
   }
-  if (browserRuntime) return browserRuntime;
+  const carried = browserRuntime();
+  if (carried) return carried;
   return embeddedRuntime();
 }
 

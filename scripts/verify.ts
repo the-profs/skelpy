@@ -1,0 +1,50 @@
+// Runs everything that can be run on one machine: the suite, the program tests, the benchmarks, the build the
+// release uses, and a real browser when Playwright is installed. It stops at the first failure, and runs on Linux,
+// macOS, and Windows: `bun run verify`.
+import { existsSync, mkdtempSync, renameSync, rmSync } from "fs";
+import { tmpdir } from "os";
+import { join, resolve } from "path";
+
+const root = resolve(import.meta.dir, "..");
+const step = (what: string) => console.log(`\n== ${what}`);
+function run(...cmd: string[]) {
+  const proc = Bun.spawnSync([process.execPath, ...cmd], { cwd: root, stdout: "inherit", stderr: "inherit" });
+  if (proc.exitCode !== 0) {
+    console.error(`\nverify: bun ${cmd.join(" ")} failed`);
+    process.exit(1);
+  }
+}
+
+step(`bun ${Bun.version}`);
+step("interpreter suite");
+run("test");
+step("program tests");
+run("src/serve/cli.ts", "test");
+step("benchmarks");
+for (const bench of ["commit", "personal", "fanout", "mine", "disk"]) run(`bench/${bench}.ts`);
+step("release build");
+// The release script replaces dist/ and release/, so what was there is put away first and put back after.
+const kept = mkdtempSync(join(tmpdir(), "skelpy-verify-"));
+const away = ["dist", "release"].filter((dir) => existsSync(join(root, dir)));
+for (const dir of away) renameSync(join(root, dir), join(kept, dir));
+try {
+  run("scripts/release.ts", "--host");
+} finally {
+  for (const dir of ["dist", "release"]) rmSync(join(root, dir), { recursive: true, force: true });
+  for (const dir of away) renameSync(join(kept, dir), join(root, dir));
+  rmSync(kept, { recursive: true, force: true });
+}
+
+let playwright = true;
+try {
+  await import("playwright");
+} catch {
+  playwright = false;
+}
+if (playwright) {
+  step("browser");
+  for (const check of ["scripts/browser.ts", "scripts/field.ts", "scripts/tls.ts", "projects/booking/browser.ts"]) run(check);
+} else {
+  step("browser: skipped, Playwright is not installed (npm install --no-save playwright)");
+}
+console.log("\nall checks passed");
