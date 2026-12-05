@@ -28,5 +28,6 @@ bash scripts/release.sh --host
 test -s dist/runtime.js
 step "browser"
 bun scripts/browser.ts
+bun scripts/field.ts
 bun projects/booking/browser.ts
 printf '\nall checks passed\n'

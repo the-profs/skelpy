@@ -122,6 +122,9 @@ function checkInputs(ui: Ui[], prog: Program) {
     if (node.k === "input" && node.check) {
       if (!prog.pures.has(node.check)) fail(node.span, `unknown pure ${node.check}`);
       if (prog.pureKind.get(node.check) === "server") fail(node.span, `check ${node.check} reads data the screen does not have`);
+      // The pure is asked about what has been typed, so it takes that text, or nothing.
+      const pure = prog.pures.get(node.check)!;
+      if (pure.params.length > 1 || (pure.params[0] && pure.params[0].type.name !== "Text")) fail(node.span, `check ${node.check} takes the Text that was typed, or nothing`);
     }
   }
 }
