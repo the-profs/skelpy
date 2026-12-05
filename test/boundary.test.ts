@@ -600,3 +600,35 @@ describe("an Int and a Money are 64-bit, in memory, in the log, and on the wire"
     expect(() => encode(vint(1n << 70n))).toThrow(/outside 64 bits/);
   });
 });
+
+describe("a call that committed is never run again", () => {
+  const program = `
+    shared n = 0
+    effect bump() -> Int {
+      allow anyone
+      n <- n + 1
+      n + 1
+    }
+    screen Page { text "{n}" }
+  `;
+
+  test("an answer that left the memory is read from its event, and one a compaction removed is unavailable", () => {
+    const w = new World(load(program));
+    const anna = w.session("anna");
+    const first = w.call("bump", "anna", [], undefined, "first");
+    expect(first.ok).toBe(true);
+    w.memo.clear();
+    expect(w.call("bump", "anna", [], undefined, "first")).toEqual(first);
+    expect(w.log).toHaveLength(1);
+    w.call("bump", "anna", [], undefined, "second");
+    w.compact(w.seq);
+    w.memo.clear();
+    expect(w.call("bump", "anna", [], undefined, "first").failure).toBe("unavailable");
+    expect(w.read("n")).toEqual(vint(2));
+    const again = new World(load(program));
+    again.loadLog(w.exportLog());
+    // The same person, after a restart: their cookie gives the same Id.
+    expect(again.call("bump", "anna", [], anna, "second").failure).toBe("unavailable");
+    expect(again.read("n")).toEqual(vint(2));
+  });
+});
