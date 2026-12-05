@@ -37,19 +37,20 @@ After `tell`, the gestures are `focus`, `scroll`, `go`, `back`, and `download`. 
 | `Int` | Signed 64-bit integer |
 | `Text` | Text |
 | `Id` | A stable identity. `Id.new()` exists inside an effect |
+| `Bool` | `true` or `false` |
 | `Money[eur]` | Integer minor units. `120 eur` is 1.20 EUR |
 | `Time` | An instant |
 | `List` | A list. Shared rows are addressed by `Id`, not by position |
 
 Every parameter declares its type: `effect buy(id: Id)`. A missing type does not compile. The call site does not repeat it: `buy(order)`.
 
-An enum or a record name is a type too: `state: State`, `owner: Customer`. `List[Item]` and `Option[Int]` say what a list or an Option holds. A type that is none of these does not compile.
+An enum, a record, or a message name is a type too: `state: State`, `owner: Customer`, `credit: Credit`. `List[Item]` and `Option[Int]` say what a list or an Option holds. A type that is none of these does not compile.
 
 ### What the compiler checks
 
-The program is checked before it starts. A value is written where its kind is asked for: a `Text` into an `Int` shared, a `Money[usd]` into a `Money[eur]` field, a record with a field missing or one it does not have. An operator gets the kinds it works on: `+` on two `Int`s, two `Text`s, or two `Money` of one currency; `<` and `>` on two `Int`s or two `Money` of one currency; `==` on two values of one kind. A condition is a `Bool`. A call has the arguments its effect or pure declares, in number and in kind. A tag belongs to the enum of what it is compared with. A `pure` returns what it says. A name is declared.
+The program is checked before it starts. A value is written where its kind is asked for: a `Text` into an `Int` shared, a `Money[usd]` into a `Money[eur]` field, a record with a field missing or one it does not have. An operator gets the kinds it works on: `+` on two `Int`s, two `Text`s, or two `Money` of one currency; `<` and `>` on two `Int`s or two `Money` of one currency; `==` on two values of one kind. A condition is a `Bool`. A call has the arguments its effect or pure declares, in number and in kind. A tag belongs to the enum of what it is compared with. A message is made of one row of its record, and has only the fields it lists. A `pure` returns what it says. A name is declared.
 
-It says so only when it knows. A collection that nothing writes a record into and no `flow` shows has rows of no known kind, and what is read from it is not checked. The result of a `query`, `history`, and `presence` are open too. The bodies of a `migrate` and the arguments of a `message` are not checked, and the type after `->` on an effect is not read. `orders[id]` is an Option, and so is a field of it, `orders[id].total`. An Option is not added, ordered, or compared: it is tested with `is some` or `is none`, or named with `is some(held)`. An `expect` reads `orders[id].total` as the field, because a row that is not there fails the line.
+It says so only when it knows. A collection that nothing writes a record into and no `flow` shows has rows of no known kind, and what is read from it is not checked. The result of a `query`, `history`, and `presence` are open too. A step of a `migrate` reads the fields the record had, which the program no longer says, so the last step is held to the record and the earlier ones are not. `orders[id]` is an Option, and so is a field of it, `orders[id].total`. An Option is not added, ordered, or compared: it is tested with `is some` or `is none`, or named with `is some(held)`. An `expect` reads `orders[id].total` as the field, because a row that is not there fails the line.
 
 `x is some(found)` names what `x` holds for the rest of an `and` and for the block it guards, so `allow orders[id] is some(held) and held.owner == caller` is false, and not a failure, when there is no row. `and` and `or` stop at the side that decides, so the other side is not read.
 
@@ -65,6 +66,13 @@ pure after_buy() -> Int { stock - 1 }
 effect buy() {
   allow anyone
   stock <- stock - 1
+}
+
+effect place(total: Money[eur]) -> Id {
+  allow anyone
+  let id = Id.new()
+  orders[id] <- Order { id: id, total: total }
+  id
 }
 
 record Order {

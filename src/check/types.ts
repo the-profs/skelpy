@@ -119,6 +119,8 @@ class Checker {
   private at = "";
   // Inside an `expect`, where a missing row fails the line and is not an error of the program.
   private asserting = false;
+  // Where a name the program does not declare is a field of an older record, and is not an error.
+  private open = false;
   private shared = new Map<string, Ty>();
   private rows = new Map<string, Ty>();
   private results = new Map<string, Ty>();
@@ -140,6 +142,7 @@ class Checker {
       if (item.k === "screen") this.screen(item);
       if ((item.k === "view" || item.k === "message") && item.allow) this.need(item.allow, this.rowScope(item.of), BOOL);
       if (item.k === "every") this.every(item);
+      if (item.k === "migrate") this.migrate(item);
     }
     return this.errors;
   }
@@ -179,13 +182,16 @@ class Checker {
         return ANY;
     }
     if (this.prog.enums.has(type.name)) return { k: "tag", of: type.name };
-    if (this.prog.records.has(type.name)) return { k: "rec", name: type.name };
+    // A message is the row it was made from, with the fields it lists.
+    if (this.prog.records.has(type.name) || this.prog.messages.has(type.name)) return { k: "rec", name: type.name };
     this.err(type.span, `unknown type ${type.name}`);
     return ANY;
   }
 
   private fieldType(record: string, name: string): Ty | undefined {
-    const found = this.prog.records.get(record)?.fields.find((field) => field.name === name);
+    const message = this.prog.messages.get(record);
+    if (message && !message.fields.includes(name)) return undefined;
+    const found = this.prog.records.get(message ? message.of : record)?.fields.find((field) => field.name === name);
     return found ? this.declared(found.type) : undefined;
   }
 
@@ -285,12 +291,30 @@ class Checker {
   private effect(effect: Item & { k: "effect" }) {
     const scope = this.paramScope(effect.params, this.globals());
     const ctx: Context = { effect, result: null, out: { result: null } };
+    const want = effect.ret ? this.declared(effect.ret) : null;
+    this.results.set(effect.name, want ?? ANY);
     this.stmts(effect.body, scope, ctx);
-    this.results.set(effect.name, ctx.out.result ?? ANY);
+    if (want) {
+      if (ctx.out.result === null && !this.hasResult(effect.body)) this.err(effect.span, `${effect.name} returns ${show(want)} and gives no result`);
+    } else this.results.set(effect.name, ctx.out.result ?? ANY);
   }
 
   private test(test: Item & { k: "test" }) {
     this.stmts(test.body, this.globals(), { effect: null, result: null, out: { result: null } });
+  }
+
+  // A step of a migration reads the fields the record had, which the program no longer says, so a name it
+  // does not know is open. The last step makes the record as it is now, and that is checked.
+  private migrate(item: Item & { k: "migrate" }) {
+    if (item.to !== this.prog.version.get(item.record)) return;
+    const was = this.open;
+    this.open = true;
+    try {
+      const got = this.expr(item.body, new Map());
+      if (!fits(got, { k: "rec", name: item.record })) this.err(item.body.span, `a migration of ${item.record} makes ${item.record}, found ${show(got)}`);
+    } finally {
+      this.open = was;
+    }
   }
 
   private every(item: Item & { k: "every" }) {
@@ -342,12 +366,17 @@ class Checker {
       case "after":
         this.after(stmt, scope);
         return;
-      case "stop":
-        for (const arg of stmt.args) this.expr(arg, scope);
+      case "stop": {
+        const target = this.prog.effects.get(stmt.name);
+        if (target) this.callArgs(stmt.name, target.params, stmt.args, scope, stmt.span);
+        else for (const arg of stmt.args) this.expr(arg, scope);
         return;
-      case "forget":
-        this.expr(stmt.subject, scope);
+      }
+      case "forget": {
+        const subject = this.expr(stmt.subject, scope);
+        if (!fits(subject, ID)) this.err(stmt.subject.span, `forget names a person by Id, found ${show(subject)}`);
         return;
+      }
       case "at":
       case "queueFull":
         this.stmts(stmt.body, new Map(scope), ctx);
@@ -357,6 +386,8 @@ class Checker {
         return;
       case "result": {
         const got = this.expr(stmt.expr, scope);
+        const want = ctx.effect?.ret ? this.declared(ctx.effect.ret) : null;
+        if (want && !fits(got, want)) this.err(stmt.expr.span, `${ctx.effect!.name} returns ${show(want)}, found ${show(got)}`);
         if (ctx.out.result === null) ctx.out.result = got;
         return;
       }
@@ -371,12 +402,19 @@ class Checker {
       case "session":
         scope.set(stmt.name, ID);
         return;
-      case "tell":
-        for (const arg of stmt.args) this.expr(arg, scope);
+      case "tell": {
+        const screen = stmt.op === "go" ? this.prog.screens.get(stmt.arg) : undefined;
+        if (screen) this.callArgs(stmt.arg, screen.params, stmt.args, scope, stmt.span);
+        else for (const arg of stmt.args) this.expr(arg, scope);
         return;
+      }
       default:
         return;
     }
+  }
+
+  private hasResult(body: Stmt[]): boolean {
+    return body.some((stmt) => stmt.k === "result" || ((stmt.k === "at" || stmt.k === "gateCall" || stmt.k === "queueFull") && this.hasResult(stmt.body)) || (stmt.k === "if" && (this.hasResult(stmt.then) || this.hasResult(stmt.else))));
   }
 
   // `x is some(found)` names what x holds, for the rest of an `and` and for the block the condition guards.
@@ -582,6 +620,7 @@ class Checker {
     if (e.n === "Id") return ANY;
     if (this.prog.secrets.some((secret) => secret.name === e.n)) return ANY;
     if (this.prog.flows.has(e.n)) return { k: "list", of: ANY };
+    if (this.open) return ANY;
     this.err(e.span, `unknown name ${e.n}`);
     return ANY;
   }
@@ -717,9 +756,15 @@ class Checker {
   }
 
   private call(e: SExpr & { k: "call" }, scope: Scope): Ty {
-    if (this.prog.messages.has(e.name)) {
-      for (const arg of e.args) this.expr(arg, scope);
-      return ANY;
+    const message = this.prog.messages.get(e.name);
+    if (message) {
+      const given = e.args.map((arg) => this.expr(arg, scope));
+      if (e.args.length === 1) {
+        // A row that may be missing is what an index gives, and the message is made of it when it is there.
+        const row = given[0]!.k === "opt" ? given[0]!.of : given[0]!;
+        if (!fits(row, { k: "rec", name: message.of })) this.err(e.args[0]!.span, `message ${e.name} is made from ${message.of}, found ${show(given[0]!)}`);
+      }
+      return { k: "rec", name: e.name };
     }
     if (e.name === "append") {
       if (e.args.length !== 2) {

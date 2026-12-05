@@ -152,6 +152,48 @@ describe("kinds are checked before a program runs", () => {
   });
 });
 
+describe("what an effect gives, what a message is, and what a migration makes", () => {
+  test("an effect says what it gives, and a call has that kind", () => {
+    const made = (decl: string, body: string, use = "") => `${head}\n effect make() ${decl} {\n allow anyone\n ${body}\n }\n effect f() {\n allow anyone\n ${use}\n }`;
+    refuses(made("-> Id", `let word = "text"\n word`), /make returns Id, found Text/);
+    refuses(made("-> Id", `count <- 1`), /make returns Id and gives no result/);
+    refuses(made("-> Id", `let id = Id.new()\n id`, `let got = make()\n count <- got`), /count is Int, found Id/);
+    refuses(made("-> Strng", `count <- 1`), /unknown type Strng/);
+    expect(() => load(made("-> Id", `let id = Id.new()\n id`, `let got = make()\n let again = got`))).not.toThrow();
+    expect(() => load(made("", `let id = Id.new()\n id`))).not.toThrow();
+    // A result in one branch is a result.
+    expect(() => load(made("-> Int", `if count > 1 {\n count\n }`))).not.toThrow();
+  });
+
+  test("a message is a row with the fields it lists", () => {
+    const sending = (take: string, send: string, extra = "") => `${head}\n message Credit(Item) { allow anyone\n id\n label }\n effect take(c: ${take}) { allow caller == clock\n count <- 1 }\n effect f() {\n allow anyone\n ${extra}\n ${send}\n }`;
+    const good = `after 0.ms take(Credit(items[caller])) key "k" else take(Credit(items[caller]))`;
+    expect(() => load(sending("Credit", good, `items[caller] <- ${item}`))).not.toThrow();
+    refuses(sending("Text", good, `items[caller] <- ${item}`), /c of take is Text, found Credit/);
+    refuses(sending("Credit", `after 0.ms take(Credit(count)) key "k" else take(Credit(count))`), /message Credit is made from Item, found Int/);
+    refuses(sending("Credit", `let m = Credit(items[caller])\n let x = m.n`), /Credit has no field n/);
+    expect(() => load(sending("Credit", `let m = Credit(items[caller])\n let x = m.label`, `items[caller] <- ${item}`))).not.toThrow();
+  });
+
+  test("stop, forget, and go are checked like a call", () => {
+    const line = (stmt: string, extra = "") => `${head}\n effect g(a: Int) { allow anyone\n count <- a }\n ${extra}\n effect f() { allow anyone\n ${stmt} }`;
+    refuses(line(`stop g("x")`), /a of g is Int, found Text/);
+    refuses(line(`forget count`), /forget names a person by Id, found Int/);
+    refuses(line(`tell go Detail("x")`, `screen Detail(n: Int) { text "{n}" }`), /n of Detail is Int, found Text/);
+    expect(() => load(line(`stop g(1)\n forget caller\n tell go Detail(1)`, `screen Detail(n: Int) { text "{n}" }`))).not.toThrow();
+  });
+
+  test("the last step of a migration makes the record as it is", () => {
+    const box = (body: string) => `record Box { id: Id, n: Int }\n migrate Box 1 -> 2 { ${body} }\n shared boxes = []\n screen Page { text "x" }`;
+    expect(() => load(box(`Box { id: id, n: old + 1 }`))).not.toThrow();
+    refuses(box(`Box { id: id, n: "x" }`), /n of Box is Int, found Text/);
+    refuses(box(`Box { id: id }`), /Box needs n/);
+    refuses(box(`5`), /a migration of Box makes Box, found Int/);
+    // A step that is not the last makes a shape the program no longer has, so it is not held to the record.
+    expect(() => load(`record Box { id: Id, n: Int }\n migrate Box 1 -> 2 { Box { id: id } }\n migrate Box 2 -> 3 { Box { id: id, n: 0 } }\n screen Page { text "x" }`)).not.toThrow();
+  });
+});
+
 describe("a name bound by `is some` is there where the row is", () => {
   const source = `
     record Order { id: Id, owner: Id, total: Money[eur] }

@@ -56,7 +56,7 @@ An effect body runs on a snapshot of the committed state. Other sessions do not 
 
 `screen` is what one window draws. The built-in pieces are `column`, `row`, `text`, `button`, and `input`. They are a library, not keywords. `gap`, `pad`, and `face` are arguments. An `input` takes `placeholder "Your name"`, the text it shows while it is empty, and `check` with `hint`, the pure that decides whether the text is right and the message to show when it is not. The three come in any order.
 
-`button "buy" -> buy()` is an action. On a function, `->` is the result type: `pure after_buy() -> Int`.
+`button "buy" -> buy()` is an action. On a function, `->` is the result type: `pure after_buy() -> Int`. An effect says what it gives the same way, `effect place(total: Money[eur]) -> Id`, and what it gives is its last line, `id`. The compiler checks that the line is that kind, and `let id = place(5 eur)` in a test has it.
 
 `"{stock} left"` is text with an expression in braces. Braces inside quotes do not open a block.
 
