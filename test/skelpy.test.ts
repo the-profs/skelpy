@@ -3860,21 +3860,36 @@ describe("reading a log by id", () => {
       }
       screen Page { text "x" }
     `;
-    const next = random(9);
-    const world = new World(load(source));
-    for (let step = 0; step < 6000; step++) {
-      const who = `user${next(4) === 0 ? next(step + 1) : step}`;
-      if (next(8) === 0) world.call("leave", who, []);
-      else world.call("add", who, [vtext(`label ${step}`)]);
-    }
+    const grow = (events: number) => {
+      const next = random(9);
+      const made = new World(load(source));
+      for (let step = 0; step < events; step++) {
+        const who = `user${next(4) === 0 ? next(step + 1) : step}`;
+        if (next(8) === 0) made.call("leave", who, []);
+        else made.call("add", who, [vtext(`label ${step}`)]);
+      }
+      return made;
+    };
+    // The best of a few reads, so that a machine that was busy once does not decide it.
+    const read = (made: World) => {
+      let best = Infinity;
+      for (let i = 0; i < 4; i++) {
+        const start = performance.now();
+        made.folded(null);
+        best = Math.min(best, performance.now() - start);
+      }
+      return best;
+    };
+    const world = grow(6000);
     expect(world.folded(null).get("items")).toEqual(world.read("items"));
     const again = new World(load(source));
     again.loadLog(world.exportLog());
     expect(again.read("items")).toEqual(world.read("items"));
-    const start = performance.now();
-    world.folded(null);
-    // Read one patch at a time, 6000 events took seconds. Here it is some milliseconds, and a slow machine has room.
-    expect(performance.now() - start).toBeLessThan(400);
+    // Read one patch at a time, 6000 events took seconds and four times the events took sixteen times as long.
+    // A read that follows the log takes about four times as long. The bound is on how it grows, not on the machine.
+    const small = read(grow(1500));
+    const large = read(world);
+    expect(large).toBeLessThan(small * 12 + 25);
   });
 });
 
