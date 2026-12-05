@@ -47,8 +47,12 @@ Measured by `bench/commit.ts`, `bench/personal.ts`, `bench/fanout.ts`, and `benc
 - The kinds of a program are checked when it loads, as far as the program fixes them. What it does not fix stays open: a collection that does not say its rows with `shared items: List[Item]` and that nothing writes a record into or shows, a `query` result, the first step of a `migrate`, which reads fields the program no longer says. The reference lists them.
 - A row that may be missing is an Option, and so is its field. `orders[id].total + 1` and `allow orders[id].owner == caller` do not compile, and `if orders[id] is some(held) { ... held.total ... }` and `allow orders[id] is some(held) and held.owner == caller` do. In an `expect` the field is read as there, since a missing row fails the line.
 
+## People
+
+- A person is a cookie, and a second device is linked to it at `/account` with a code. A person who loses every device they were signed in on is a new person: there is no email or password, and no way back in. A program that needs that builds it with a `secret` and an effect.
+- A device that was linked stays linked until the person signs the other devices out. There is no list of them: the count is all `/account` says.
+
 ## Where it runs
 
 - Bun 1.4.5 or later. CI pins 1.4.5 on Linux, Windows, and macOS.
-- A person who loses every device they were signed in on is a new person: there is no email or password, and no way back in. A program that needs that builds it with a `secret` and an effect.
 - The browser client is checked on Chromium, Firefox, and WebKit, on Linux, by `scripts/browser.ts` on the stock example, `scripts/field.ts` on `examples/signup.sky`, and `projects/booking/browser.ts`, which does two guests, a booking, a refusal, a cancellation, and a `forget`. A phone or a tablet is not checked.
