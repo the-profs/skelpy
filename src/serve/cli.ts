@@ -5,10 +5,27 @@ import { createHmac } from "crypto";
 import { addPackage, addPackageUrl, createPackage, publishPackage, resolveProgram } from "../package/package.ts";
 import { attachLog, copyLog, logCutLine } from "../log/disk.ts";
 import { World } from "../runtime/world.ts";
+import { renderErrors } from "../errors/render.ts";
 import { callArgs } from "./args.ts";
 import { bundleRuntime, pageHtml, serveProgram, writeScreens } from "./http.ts";
 
 const [cmd, file, ...rest] = process.argv.slice(2);
+
+// What a mistake in the program says, as a person reads it. Anything else is not the program's fault and keeps its own message.
+// A program that uses packages has errors whose lines are in other files, so those show the place and not the line.
+function report(err: unknown, path: string, source: string): never {
+  const shown = renderErrors(err, path, /^\s*use\s/m.test(source) ? null : source);
+  console.error(shown ?? (err instanceof Error ? err.message : String(err)));
+  process.exit(1);
+}
+
+function compiled(path: string, source: string): ReturnType<typeof resolveProgram> {
+  try {
+    return resolveProgram(source, dirname(resolve(path)));
+  } catch (err) {
+    return report(err, path, source);
+  }
+}
 
 if (!cmd || ((cmd !== "test" && cmd !== "publish") && !file)) {
   console.log("usage: skelpy dev <file.sky> [--at <iso>] [--slow]\n       skelpy test [file.sky]\n       skelpy build <file.sky> [--host]\n       skelpy package <name>\n       skelpy add <path>\n       skelpy publish\n       skelpy call <effect> <file.sky> [arguments] [--remote]\n       skelpy forget <id-hex> <file.sky>\n       skelpy copy <file.sky> <dest>");
@@ -49,7 +66,8 @@ if (cmd === "forget") {
     console.error("usage: skelpy forget <id-hex> <file.sky>");
     process.exit(1);
   }
-  const program = resolveProgram(await Bun.file(sky).text(), dirname(resolve(sky)));
+  const text = await Bun.file(sky).text();
+  const program = compiled(sky, text);
   const world = new World(program);
   const logPath = `${sky}.log`;
   const cut = attachLog(world, logPath);
@@ -73,7 +91,8 @@ if (cmd === "call") {
     console.error("usage: skelpy call <effect> <file.sky> [arguments] [--remote]");
     process.exit(1);
   }
-  const program = resolveProgram(await Bun.file(sky).text(), dirname(resolve(sky)));
+  const text = await Bun.file(sky).text();
+  const program = compiled(sky, text);
   const world = new World(program);
   const logPath = `${sky}.log`;
   const cut = attachLog(world, logPath);
@@ -122,7 +141,7 @@ if (cmd === "test") {
   let failed = 0;
   for (const path of files) {
     const source = await Bun.file(path).text();
-    const errors = new World(resolveProgram(source, dirname(resolve(path)))).runTests();
+    const errors = new World(compiled(path, source)).runTests();
     for (const error of errors) {
       failed++;
       console.error(`${path}: ${error}`);
@@ -137,7 +156,7 @@ const at = rest.includes("--at") ? Date.parse(rest[rest.indexOf("--at") + 1] ?? 
 const slow = rest.includes("--slow");
 
 if (cmd === "build") {
-  const world = new World(resolveProgram(source, dirname(resolve(file!))));
+  const world = new World(compiled(file!, source));
   mkdirSync("dist/screens", { recursive: true });
   writeScreens("dist/screens", world);
   const js = await bundleRuntime();
@@ -157,8 +176,7 @@ if (cmd === "build") {
 try {
   serveProgram(source, { file: file!, slow, at: at && !Number.isNaN(at) ? BigInt(at) : null });
 } catch (err) {
-  console.error(err instanceof Error ? err.message : String(err));
-  process.exit(1);
+  report(err, file!, source);
 }
 
 async function compileTargets(hostOnly: boolean): Promise<{ target: string; ok: boolean; outfile: string }[]> {

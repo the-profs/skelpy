@@ -11,7 +11,7 @@ export type SExpr = {
   | { k: "unop"; op: "not" | "neg"; a: SExpr }
   | { k: "binop"; op: string; a: SExpr; b: SExpr }
   | { k: "call"; name: string; args: SExpr[]; as?: string }
-  | { k: "field"; a: SExpr; name: string }
+  | { k: "field"; a: SExpr; name: string; at?: Span }
   | { k: "index"; a: SExpr; i: SExpr }
   | { k: "preview"; name: string; args: SExpr[] }
   | { k: "method"; recv: SExpr; name: string; args: SExpr[] }
@@ -25,7 +25,7 @@ export type SExpr = {
   | { k: "pending"; name: string }
   | { k: "forgotten"; subject: SExpr }
   | { k: "map"; list: SExpr; item: string; body: SExpr }
-  | { k: "record"; name: string; fields: { name: string; value: SExpr }[] }
+  | { k: "record"; name: string; fields: { name: string; value: SExpr; at?: Span }[] }
   | { k: "currency"; a: SExpr; cur: string }
 );
 
@@ -35,4 +35,4 @@ export type SType = { name: string; arg?: SType; span: Span };
 
 export type Param = { name: string; type: SType; span: Span; personal?: string; secret?: boolean };
 
-export type Path = { root: string; steps: Array<{ k: "field"; name: string } | { k: "index"; i: SExpr }>; span: Span };
+export type Path = { root: string; steps: Array<{ k: "field"; name: string; at?: Span } | { k: "index"; i: SExpr }>; span: Span };

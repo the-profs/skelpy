@@ -9,7 +9,8 @@
 // writes to or shows, a value from a secret or a query) is `any`, and `any` fits wherever it is put. So a
 // program that is right is never refused for what the checker could not tell, and a program that is
 // wrong in a way it can see is refused with the place and the two kinds.
-import { CompileError, type Span } from "../errors/errors.ts";
+import { CompileError, CompileErrors, type Span } from "../errors/errors.ts";
+import { didYouMean } from "../errors/suggest.ts";
 import type { Pattern, SExpr, SType } from "../syntax/expr.ts";
 import type { Item, Stmt } from "../syntax/parser.ts";
 import type { Action, Ui } from "../syntax/ui.ts";
@@ -93,7 +94,7 @@ function join(a: Ty, b: Ty): Ty | null {
   return null;
 }
 
-export type TypeError = { span: Span; message: string; in?: string };
+export type TypeError = { span: Span; message: string; help?: string; in?: string };
 
 type Scope = Map<string, Ty>;
 
@@ -111,7 +112,8 @@ export function checkTypes(prog: Program, source = "") {
     for (const item of found) console.error(`types ${item.span.line}:${item.span.col}: ${item.message} [${item.in}] | ${(source.split("\n")[item.span.line - 1] ?? "").trim()}`);
     return;
   }
-  throw new CompileError(found[0]!.message, found[0]!.span);
+  const errors = found.map((item) => new CompileError(item.message, item.span, item.help));
+  throw errors.length === 1 ? errors[0]! : new CompileErrors(errors);
 }
 
 class Checker {
@@ -147,8 +149,8 @@ class Checker {
     return this.errors;
   }
 
-  private err(span: Span, message: string) {
-    this.errors.push({ span, message, in: this.at });
+  private err(span: Span, message: string, help?: string) {
+    this.errors.push({ span, message, ...(help ? { help } : {}), in: this.at });
   }
 
   // ---- what the program declares
@@ -184,8 +186,17 @@ class Checker {
     if (this.prog.enums.has(type.name)) return { k: "tag", of: type.name };
     // A message is the row it was made from, with the fields it lists.
     if (this.prog.records.has(type.name) || this.prog.messages.has(type.name)) return { k: "rec", name: type.name };
-    this.err(type.span, `unknown type ${type.name}`);
+    this.err(type.span, `unknown type ${type.name}`, didYouMean(type.name, [...this.prog.records.keys(), ...this.prog.enums.keys(), ...this.prog.messages.keys(), "Int", "Text", "Bool", "Id", "Time", "Money", "List", "Option"]));
     return ANY;
+  }
+
+  private fieldsOf(record: string): string[] {
+    const message = this.prog.messages.get(record);
+    return message ? message.fields : (this.prog.records.get(record)?.fields.map((field) => field.name) ?? []);
+  }
+
+  private namesIn(scope: Scope): string[] {
+    return [...scope.keys(), ...this.shared.keys(), ...this.prog.flows.keys(), ...this.prog.effects.keys()];
   }
 
   private fieldType(record: string, name: string): Ty | undefined {
@@ -441,10 +452,10 @@ class Checker {
     if (!fits(got, want)) this.err(expr.span, `expected ${show(want)}, found ${show(got)}`);
   }
 
-  private path(path: { root: string; steps: Array<{ k: "field"; name: string } | { k: "index"; i: SExpr }>; span: Span }, scope: Scope, span: Span): Ty {
+  private path(path: { root: string; steps: Array<{ k: "field"; name: string; at?: Span } | { k: "index"; i: SExpr }>; span: Span }, scope: Scope, span: Span): Ty {
     let t = scope.get(path.root) ?? this.shared.get(path.root);
     if (!t) {
-      this.err(path.span, `unknown name ${path.root}`);
+      this.err(path.span, `unknown name ${path.root}`, didYouMean(path.root, this.namesIn(scope)));
       return ANY;
     }
     for (const step of path.steps) {
@@ -452,7 +463,7 @@ class Checker {
         const key = this.expr(step.i, scope);
         t = this.indexed(t, key, step.i.span);
       } else {
-        t = this.fieldOf(t, step.name, span);
+        t = this.fieldOf(t, step.name, step.at ?? span);
       }
     }
     return t;
@@ -473,7 +484,7 @@ class Checker {
     if (!fits(got, want)) this.err(stmt.expr.span, `${this.describe(stmt.path)} is ${show(want)}, found ${show(got)}`);
   }
 
-  private describe(path: { root: string; steps: Array<{ k: "field"; name: string } | { k: "index"; i: SExpr }> }): string {
+  private describe(path: { root: string; steps: Array<{ k: "field"; name: string; at?: Span } | { k: "index"; i: SExpr }> }): string {
     return path.root + path.steps.map((step) => (step.k === "field" ? `.${step.name}` : "[...]")).join("");
   }
 
@@ -489,7 +500,7 @@ class Checker {
       return;
     }
     for (const arg of stmt.args) this.expr(arg, scope);
-    this.err(stmt.span, `unknown effect ${stmt.name}`);
+    this.err(stmt.span, `unknown effect ${stmt.name}`, didYouMean(stmt.name, this.prog.effects.keys()));
   }
 
   private after(stmt: Stmt & { k: "after" }, scope: Scope) {
@@ -559,7 +570,7 @@ class Checker {
       case "binop":
         return this.binop(e, scope);
       case "field":
-        return this.fieldOf(this.expr(e.a, scope), e.name, e.span);
+        return this.fieldOf(this.expr(e.a, scope), e.name, e.at ?? e.span);
       case "index":
         return this.indexed(this.expr(e.a, scope), this.expr(e.i, scope), e.i.span);
       case "list": {
@@ -621,7 +632,7 @@ class Checker {
     if (this.prog.secrets.some((secret) => secret.name === e.n)) return ANY;
     if (this.prog.flows.has(e.n)) return { k: "list", of: ANY };
     if (this.open) return ANY;
-    this.err(e.span, `unknown name ${e.n}`);
+    this.err(e.span, `unknown name ${e.n}`, didYouMean(e.n, this.namesIn(scope)));
     return ANY;
   }
 
@@ -642,7 +653,7 @@ class Checker {
     if (t.k === "rec") {
       const found = this.fieldType(t.name, name);
       if (!found) {
-        this.err(span, `${t.name} has no field ${name}`);
+        this.err(span, `${t.name} has no field ${name}`, didYouMean(name, this.fieldsOf(t.name)));
         return ANY;
       }
       return found;
@@ -734,7 +745,7 @@ class Checker {
     const record = this.prog.records.get(e.name);
     if (!record) {
       for (const field of e.fields) this.expr(field.value, scope);
-      this.err(e.span, `unknown record ${e.name}`);
+      this.err(e.span, `unknown record ${e.name}`, didYouMean(e.name, this.prog.records.keys()));
       return ANY;
     }
     const seen = new Set<string>();
@@ -742,7 +753,7 @@ class Checker {
       const got = this.expr(field.value, scope);
       const declared = record.fields.find((item) => item.name === field.name);
       if (!declared) {
-        this.err(field.value.span, `${e.name} has no field ${field.name}`);
+        this.err(field.at ?? field.value.span, `${e.name} has no field ${field.name}`, didYouMean(field.name, record.fields.map((item) => item.name)));
         continue;
       }
       if (seen.has(field.name)) this.err(field.value.span, `${field.name} is given twice`);
@@ -789,7 +800,7 @@ class Checker {
     const pure = this.prog.pures.get(name);
     if (!pure) {
       for (const arg of args) this.expr(arg, scope);
-      this.err(span, `unknown pure ${name}`);
+      this.err(span, `unknown pure ${name}`, didYouMean(name, this.prog.pures.keys()));
       return ANY;
     }
     this.callArgs(name, pure.params, args, scope, span);
