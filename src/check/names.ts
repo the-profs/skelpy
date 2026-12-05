@@ -9,6 +9,7 @@ const RESERVED: Record<string, string> = {
   caller: "the identity of whoever is calling",
   operator: "the identity of the operator",
   clock: "the identity of the clock",
+  now: "the time of the event an effect makes",
 };
 
 type Declared = { kind: string; span: Span };

@@ -58,6 +58,11 @@ export class World {
   compacted: LogSnapshot | null = null;
   seq = 0n;
   time = 1_700_000_000_000n;
+  // Where the time of an event comes from. A server reads the wall clock; a world with none, as in tests, moves
+  // its time by each commit and by `at`. Either way an event's time is later than the one before it.
+  clock: (() => bigint) | null = null;
+  // The time of the event being made, fixed when its call starts, so `now`, an `after`, and the event agree.
+  private turnTime: bigint | null = null;
   present = new Set<string>();
   screen = "Page";
   queueCap = 64;
@@ -451,6 +456,23 @@ export class World {
     args = this.withSecrets(fn.params, args);
     if (live && this.liveStale(as, live)) return { ok: true, result: NONE };
     if (live) this.noteLive(as, live.field, live.gen);
+    const outer = this.turnTime === null;
+    if (outer) this.turnTime = this.nextStamp();
+    try {
+      return this.run(effect, as, args, caller, callerId, fn, memoKey, callId, stamp, live, mode);
+    } finally {
+      if (outer) this.turnTime = null;
+    }
+  }
+
+  // The time the next event gets: the clock's, or just after the last event when the clock is behind it.
+  private nextStamp(): bigint {
+    const now = this.clock?.();
+    if (now !== undefined) return now > this.time ? now : this.time + 1n;
+    return this.time + (this.slow ? 250n : 1000n);
+  }
+
+  private run(effect: string, as: string, args: Value[], caller: Value, callerId: Value | undefined, fn: Item & { k: "effect" }, memoKey: string | undefined, callId: string | undefined, stamp: Event["stamp"], live: LiveCall | undefined, mode: CallMode | undefined): Outcome {
     const env = this.env(caller);
     fn.params.forEach((p, i) => env.set(p.name, args[i] ?? NONE));
     const allow = fn.body.find((s) => s.k === "allow");
@@ -468,7 +490,8 @@ export class World {
     try {
       const slot = acquireSlots(this.slots, needs, { cap: this.queueCap, depth: this.depth, time: this.time, forced: this.forcedFull });
       if (slot === "wait") {
-        this.waiters.push({ effect, as, args, callerId, callId, stamp, live, at: this.time, wall: Date.now() });
+        // It is called again later as the caller sent it, so without the secrets the server gives.
+        this.waiters.push({ effect, as, args: args.filter((_, i) => !fn.params[i]?.secret), callerId, callId, stamp, live, at: this.time, wall: Date.now() });
         return { ok: false, waiting: true };
       }
       if (!slot) return { ok: false, failure: "busy" };
@@ -558,8 +581,8 @@ export class World {
         for (const item of planned) this.shared.set(item.name, item.sealed);
         const seen = this.seq;
         this.seq++;
-        const step = this.slow ? 250n : 1000n;
-        this.time += step;
+        const before = this.time;
+        this.time = this.turnTime !== null && this.turnTime > this.time ? this.turnTime : this.nextStamp();
         this.log.push({
           seq: this.seq,
           time: this.time,
@@ -592,7 +615,7 @@ export class World {
           undoForget?.();
           this.log.pop();
           this.seq = seen;
-          this.time -= step;
+          this.time = before;
           for (const item of planned) {
             if (item.existed) this.shared.set(item.name, item.before);
             else this.shared.delete(item.name);
@@ -753,7 +776,7 @@ export class World {
   }
 
   verifyStamp(effect: string, stamp: { key: string; nonce: string; time: bigint; signature: string }): boolean {
-    return verifyOperator(this.operatorKeys, this.nonces, this.time, this.operatorWindow, effect, stamp);
+    return verifyOperator(this.operatorKeys, this.nonces, this.clock?.() ?? this.time, this.operatorWindow, effect, stamp);
   }
 
   reload(prog: Program) {
@@ -938,6 +961,7 @@ export class World {
   }
 
   private bindRuntime(env: Env) {
+    env.set("now", vint(this.turnTime ?? this.time));
     env.set("clock", this.clockId);
     env.set("operator", this.operatorId);
     for (const [name, id] of this.gateIds) env.set(name, id);
@@ -1105,6 +1129,37 @@ export class World {
       if (event.call) this.keep(memoKeyFor(event.caller, event.call), { ok: true, result: event.result });
     }
     return end;
+  }
+
+  // A server starts its clock once the log is read. A job of `every` that fell due while the server was down
+  // runs once now, and not once for each period it missed.
+  startClock(clock: () => bigint) {
+    this.clock = clock;
+    const now = clock();
+    // A period counts from the last event of the log, or from now for a log that has none.
+    const base = this.seq > 0n && this.time < now ? this.time : now;
+    for (const job of this.everyNext) {
+      if (job.ms <= 0) continue;
+      const at = base + BigInt(job.ms);
+      job.at = at < now ? now : at;
+    }
+  }
+
+  // The earliest time something is due: a job of `after`, one of `every`, or a crossing to deliver.
+  nextDue(): bigint | null {
+    let due: bigint | null = null;
+    const consider = (at: bigint) => {
+      if (due === null || at < due) due = at;
+    };
+    for (const job of this.pending) consider(job.at);
+    for (const job of this.everyNext) if (job.ms > 0) consider(job.at);
+    for (const job of this.outbox) consider(job.at);
+    return due;
+  }
+
+  // The clock has reached `now`: what fell due runs, each as one event of the clock.
+  tick(now: bigint) {
+    this.advance(now > this.time ? Number(now - this.time) : 0);
   }
 
   advance(ms: number) {
@@ -1478,7 +1533,7 @@ export class World {
     const w = this;
     return {
       get seq() { return w.seq; },
-      get time() { return w.time; },
+      get time() { return w.turnTime ?? w.time; },
       get worldId() { return w.worldId; },
       get gateKeyTtl() { return w.gateKeyTtl; },
       get clockId() { return w.clockId; },

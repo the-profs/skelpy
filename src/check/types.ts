@@ -38,6 +38,7 @@ const TEXT: Ty = { k: "text" };
 const BOOL: Ty = { k: "bool" };
 const ID: Ty = { k: "id" };
 const SECRET: Ty = { k: "secret" };
+const TIME: Ty = { k: "time" };
 
 // The two records that a test is given, which no program declares.
 const BUILT_IN: Record<string, Record<string, Ty> | undefined> = {
@@ -346,6 +347,8 @@ class Checker {
 
   private effect(effect: Item & { k: "effect" }) {
     const scope = this.paramScope(effect.params, this.globals());
+    // `now` is the time of the event the effect makes, so a replay reads the same one.
+    scope.set("now", TIME);
     const ctx: Context = { effect, result: null, out: { result: null } };
     const want = effect.ret ? this.declared(effect.ret) : null;
     this.results.set(effect.name, want ?? ANY);
@@ -803,11 +806,16 @@ class Checker {
     }
     if (op === "<" || op === ">") {
       if (a.k === "int" && b.k === "int") return BOOL;
+      if (a.k === "time" && b.k === "time") return BOOL;
       if (a.k === "money" && b.k === "money" && fits(a, b)) return BOOL;
       this.err(e.span, `cannot order ${show(a)} and ${show(b)}`);
       return BOOL;
     }
     if (a.k === "int" && b.k === "int" && (op === "+" || op === "-" || op === "*" || op === "/")) return INT;
+    // A Time moves by an Int of milliseconds, and two Times are that many milliseconds apart.
+    if (a.k === "time" && b.k === "int" && (op === "+" || op === "-")) return TIME;
+    if (a.k === "int" && b.k === "time" && op === "+") return TIME;
+    if (a.k === "time" && b.k === "time" && op === "-") return INT;
     if (a.k === "money" && b.k === "money" && (op === "+" || op === "-")) {
       if (!fits(a, b)) this.err(e.span, `cannot ${op === "+" ? "add" : "subtract"} ${show(a)} and ${show(b)}`);
       return a.cur ? a : b;

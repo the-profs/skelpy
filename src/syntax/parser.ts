@@ -968,6 +968,11 @@ class Parser {
         this.i++;
         return { k: "money", cents: t.n, cur: word.s.toUpperCase(), span: t.span };
       }
+      // `10.min` in an expression is that many milliseconds, an Int, which a Time is moved by.
+      if (word.k === "sym" && word.s === "." && after.k === "id" && UNITS.has(after.s)) {
+        this.i -= 1;
+        return { k: "int", n: BigInt(this.duration()), span: t.span };
+      }
       return { k: "int", n: t.n, span: t.span };
     }
     if (t.k === "str") {
