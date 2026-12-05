@@ -67,6 +67,36 @@ export function checkShapes(prog: Program) {
     if ((item.k === "view" || item.k === "message" || item.k === "screen") && item.allow) noEffectCall(prog, item.allow);
   }
   checkCycles(prog);
+  pureCycles(prog);
+}
+
+// A pure that calls itself, through others or not, may never end, and a window could ask for one that takes
+// hours. `fold`, `map`, `sum`, and `count` are the loops, and they end with the list they walk.
+function pureCycles(prog: Program) {
+  const calls = new Map<string, { name: string; span: { line: number; col: number } }[]>();
+  for (const pure of prog.pures.values()) {
+    const found: { name: string; span: { line: number; col: number } }[] = [];
+    walkExpr(pure.body, (e) => {
+      if ((e.k === "call" || e.k === "preview") && prog.pures.has(e.name)) found.push({ name: e.name, span: e.span });
+    });
+    calls.set(pure.name, found);
+  }
+  const state = new Map<string, "open" | "done">();
+  const path: string[] = [];
+  const visit = (name: string) => {
+    state.set(name, "open");
+    path.push(name);
+    for (const call of calls.get(name) ?? []) {
+      if (state.get(call.name) === "open") {
+        const loop = [...path.slice(path.indexOf(call.name)), call.name];
+        fail(call.span, `pure ${name} calls ${call.name}, which calls back: ${loop.join(" -> ")}`, "a pure does not call itself; walk a list with fold, map, sum, or count");
+      }
+      if (!state.has(call.name)) visit(call.name);
+    }
+    path.pop();
+    state.set(name, "done");
+  };
+  for (const name of calls.keys()) if (!state.has(name)) visit(name);
 }
 
 // `=` changes what a screen keeps for its window, a `local` or a `presence`. `<-` is the only write of shared state, and

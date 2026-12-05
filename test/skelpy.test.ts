@@ -4404,10 +4404,9 @@ describe("a pure inside an effect or a test", () => {
     expect(() => load(source("let y = 5\n      n <- leak(1)", "pure leak(x: Int) -> Int { x + y }"))).toThrow(/unknown name y/);
   });
 
-  test("a pure that calls itself stops, and the effect fails", () => {
-    const world = new World(load(source("n <- forever(1)", "pure forever(x: Int) -> Int { forever(x) }")));
-    expect(world.call("e", "anna").ok).toBe(false);
-    expect(world.read("n")).toEqual(vint(1));
+  test("a pure that calls itself does not compile", () => {
+    expect(() => load(source("n <- forever(1)", "pure forever(x: Int) -> Int { forever(x) }"))).toThrow(/pure forever calls forever, which calls back/);
+    expect(() => load(source("n <- ping(1)", "pure ping(x: Int) -> Int { pong(x) }\npure pong(x: Int) -> Int { ping(x) }"))).toThrow(/which calls back: ping -> pong -> ping/);
   });
 
   test("a test calls any pure, and the state it reads is the state at that line", () => {
