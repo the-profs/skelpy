@@ -1,11 +1,14 @@
-import { createHash } from "crypto";
+import { createHash, randomBytes } from "crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "fs";
-import { basename, join, resolve } from "path";
+import { basename, isAbsolute, join, resolve } from "path";
 import { compile } from "../check/compile.ts";
 import type { Program } from "../check/program.ts";
-import { fail } from "../errors/errors.ts";
-import { parse, type Item, type Param } from "../syntax/parser.ts";
+import { fail, type Span } from "../errors/errors.ts";
+import { rememberSource } from "../errors/render.ts";
+import { replaceFile } from "../log/disk.ts";
 import type { SType } from "../syntax/expr.ts";
+import { EXPORTABLE, parse, type Item, type Param } from "../syntax/parser.ts";
+import { readSource } from "../syntax/source.ts";
 
 export type Manifest = {
   name: string;
@@ -15,22 +18,31 @@ export type Manifest = {
   style?: string;
 };
 
+// The lock says, for each package a program uses, the version it was installed at and the hash of what was
+// installed. A version that is in the lock is a promise: the same version with other files is refused.
 export type Lock = {
+  format: 2;
   packages: Record<string, { version: string; hash: string; path: string }>;
 };
 
 // What a package says about itself is read as a name of a file or a folder, so it is checked before it is used as one.
-// A package is named like a program names things, in segments joined by dots: `shop.price`.
-const PACKAGE = /^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$/;
+// A package is named in lower case, in segments joined by dots: `shop.price`. Lower case, because `Shop` and
+// `shop` are one folder on macOS and Windows; and the first segment is not a name that Windows keeps for a device.
+const PACKAGE = /^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$/;
+const DEVICE = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])$/;
 const VERSION = /^\d{1,6}\.\d{1,6}\.\d{1,6}$/;
-// The most a package that is fetched may hold.
+const HASH = /^[0-9a-f]{64}$/;
+// The most a package may hold, from a folder or from the network.
 const FILES_MAX = 64;
 const FILE_BYTES = 1 << 20;
+const MANIFEST_BYTES = 64 << 10;
+const MANIFEST_KEYS = new Set(["name", "version", "require", "files", "style"]);
 
 export function packageNameError(name: unknown): string | null {
   if (typeof name !== "string" || name.length > 64 || !PACKAGE.test(name)) {
-    return `${JSON.stringify(name)} is not a package name: letters, digits and _ in segments joined by dots, as in shop.price`;
+    return `${JSON.stringify(name)} is not a package name: lower-case letters, digits and _ in segments joined by dots, as in shop.price`;
   }
+  if (DEVICE.test(name.split(".")[0]!)) return `${name} is not a package name: ${name.split(".")[0]} is a device on Windows`;
   return null;
 }
 
@@ -42,7 +54,9 @@ export function packageFileError(name: unknown, ends: string): string | null {
   return null;
 }
 
-// A manifest, from a folder or from the network, is checked whole before any of it is used.
+// A manifest, from a folder or from the network, is checked whole before any of it is used. A program's
+// manifest lists the packages it requires, which `skelpy add` writes; a package's manifest requires nothing,
+// because a package that uses another is not supported yet (see the roadmap).
 export function checkManifest(value: unknown, app = false): Manifest {
   const bad = (why: string): never => {
     throw new Error(`sky.json: ${why}`);
@@ -55,6 +69,7 @@ export function checkManifest(value: unknown, app = false): Manifest {
   } else {
     const name = packageNameError(m.name);
     if (name) bad(name);
+    for (const key of Object.keys(m)) if (!MANIFEST_KEYS.has(key)) bad(`${key} is not a field of a package manifest`);
   }
   if (typeof m.version !== "string" || !VERSION.test(m.version)) bad(`version ${JSON.stringify(m.version)} is not major.minor.patch`);
   if (m.require !== undefined) {
@@ -64,9 +79,10 @@ export function checkManifest(value: unknown, app = false): Manifest {
       if (wrong) bad(wrong);
       if (typeof version !== "string" || !VERSION.test(version)) bad(`${dependency} is required at ${JSON.stringify(version)}, which is not major.minor.patch`);
     }
+    if (!app && Object.keys(m.require as object).length > 0) bad("a package cannot require another yet: a package uses only what it declares");
   }
   if (m.files !== undefined) {
-    if (!Array.isArray(m.files) || m.files.length > FILES_MAX) bad(`files is not a list of at most ${FILES_MAX} names`);
+    if (!Array.isArray(m.files) || m.files.length === 0 || m.files.length > FILES_MAX) bad(`files is not a list of 1 to ${FILES_MAX} names`);
     for (const file of m.files as unknown[]) {
       const wrong = packageFileError(file, ".sky");
       if (wrong) bad(wrong);
@@ -77,6 +93,27 @@ export function checkManifest(value: unknown, app = false): Manifest {
     if (wrong) bad(wrong);
   }
   return m as unknown as Manifest;
+}
+
+// A lock is read as strictly as a manifest. One written before the hash covered the manifest has no `format`.
+export function checkLock(value: unknown): Lock | (Omit<Lock, "format"> & { format: 1 }) {
+  const bad = (why: string): never => {
+    throw new Error(`sky.lock.json: ${why}`);
+  };
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return bad("it is not an object");
+  const l = value as Record<string, unknown>;
+  if (l.format !== undefined && l.format !== 2) bad(`format ${JSON.stringify(l.format)} is not one this version reads`);
+  if (typeof l.packages !== "object" || l.packages === null || Array.isArray(l.packages)) bad("packages is not an object");
+  for (const [name, entry] of Object.entries(l.packages as Record<string, unknown>)) {
+    const wrong = packageNameError(name);
+    if (wrong) bad(wrong);
+    const e = entry as Record<string, unknown> | null;
+    if (typeof e !== "object" || e === null) bad(`${name} is not an object`);
+    if (typeof e!.version !== "string" || !VERSION.test(e!.version)) bad(`${name} has no major.minor.patch version`);
+    if (typeof e!.hash !== "string" || !HASH.test(e!.hash)) bad(`${name} has no hash`);
+    if (typeof e!.path !== "string" || e!.path.length > 2048) bad(`${name} has no path`);
+  }
+  return { format: l.format === 2 ? 2 : 1, packages: l.packages as Lock["packages"] };
 }
 
 export type ExportSig = { kind: string; name: string; signature: string };
@@ -90,85 +127,11 @@ export function createPackage(parent: string, name: string) {
   const wrong = packageNameError(name);
   if (wrong) throw new Error(wrong);
   const dir = join(parent, name);
+  if (existsSync(dir) && (!statSync(dir).isDirectory() || readdirSync(dir).length > 0)) throw new Error(`${name} already exists here, and a new package is made in an empty folder`);
   mkdirSync(dir, { recursive: true });
   writeJson(join(dir, "sky.json"), { name, version: "0.1.0" } satisfies Manifest);
   writeFileSync(join(dir, "lib.sky"), STUB);
   return dir;
-}
-
-export function addPackage(appDir: string, spec: string, registry = process.env.SKELPY_REGISTRY) {
-  let sourceDir = resolve(appDir, spec);
-  if (!existsSync(join(sourceDir, "sky.json")) && registry && !registry.startsWith("http")) sourceDir = resolve(registry, spec);
-  if (!existsSync(join(sourceDir, "sky.json"))) throw new Error(`no sky.json in ${spec}`);
-  const manifest = readManifest(sourceDir);
-  return installPackage(appDir, manifest, packageFiles(sourceDir), spec);
-}
-
-export async function addPackageUrl(appDir: string, spec: string, registry = process.env.SKELPY_REGISTRY) {
-  const root = spec.startsWith("http://") || spec.startsWith("https://") ? spec.replace(/\/$/, "") : `${(registry ?? "").replace(/\/$/, "")}/${spec}`;
-  const manifestRes = await fetch(`${root}/sky.json`);
-  if (!manifestRes.ok) throw new Error(`no sky.json in ${spec}`);
-  const manifest = checkManifest(await manifestRes.json());
-  const names = manifest.files?.length ? manifest.files : ["lib.sky"];
-  const files: { name: string; text: string }[] = [];
-  const fetched = async (name: string) => {
-    const res = await fetch(`${root}/${encodeURIComponent(name)}`);
-    if (!res.ok) throw new Error(`missing ${name} in ${spec}`);
-    const text = await res.text();
-    if (text.length > FILE_BYTES) throw new Error(`${name} in ${spec} is larger than ${FILE_BYTES} bytes`);
-    return text;
-  };
-  for (const name of new Set(names)) files.push({ name, text: await fetched(name) });
-  if (manifest.style && !files.some((file) => file.name === manifest.style)) {
-    files.push({ name: manifest.style, text: await fetched(manifest.style) });
-  }
-  return installPackage(appDir, manifest, files, root);
-}
-
-function installPackage(appDir: string, manifest: Manifest, files: { name: string; text: string }[], spec: string) {
-  const hash = hashSources(files);
-  const dest = join(appDir, "packages", manifest.name);
-  // The folder holds this version and nothing of an earlier one: the hash that the lock keeps is of its files.
-  const fresh = `${dest}.installing`;
-  rmSync(fresh, { recursive: true, force: true });
-  mkdirSync(fresh, { recursive: true });
-  for (const file of files) writeFileSync(join(fresh, file.name), file.text);
-  writeJson(join(fresh, "sky.json"), manifest);
-  rmSync(dest, { recursive: true, force: true });
-  renameSync(fresh, dest);
-  const appManifest = existsSync(join(appDir, "sky.json"))
-    ? readManifest(appDir, true)
-    : { name: basename(appDir), version: "0.1.0", require: {} };
-  const require = { ...(appManifest.require ?? {}) };
-  const wanted: [string, string][] = [[manifest.name, manifest.version], ...Object.entries(manifest.require ?? {})];
-  for (const [name, version] of wanted) {
-    const previous = require[name];
-    if (previous && major(previous) !== major(version)) {
-      throw new Error(`${name} is already required at ${previous}, which is a different major than ${version}`);
-    }
-    if (!previous || compare(version, previous) >= 0) require[name] = version;
-  }
-  writeJson(join(appDir, "sky.json"), { ...appManifest, require });
-  const lock = existsSync(join(appDir, "sky.lock.json")) ? readLock(appDir) : { packages: {} };
-  lock.packages[manifest.name] = { version: manifest.version, hash, path: spec.replaceAll("\\", "/") };
-  writeJson(join(appDir, "sky.lock.json"), lock);
-  return { name: manifest.name, version: manifest.version, hash };
-}
-
-export function publishPackage(dir: string) {
-  const manifest = readManifest(dir);
-  const next = signaturesOf(skyFiles(dir).map((file) => file.text).join("\n"));
-  const publishedPath = join(dir, "sky.published.json");
-  if (existsSync(publishedPath)) {
-    const previous = JSON.parse(readFileSync(publishedPath, "utf8")) as { version: string; exports: ExportSig[] };
-    const step = versionStep(previous.version, manifest.version);
-    const diff = signatureDiff(previous.exports, next);
-    if (step === "down" || step === "same") throw new Error(`version ${manifest.version} does not increase ${previous.version}`);
-    if (step === "patch" && diff !== "same") throw new Error("a patch cannot change exported signatures");
-    if (step === "minor" && diff === "break") throw new Error("a minor version can only add exports");
-  }
-  writeJson(publishedPath, { version: manifest.version, exports: next });
-  return next;
 }
 
 // The files a program is made of, read from a folder or from what a built server carries. A path is relative to
@@ -179,7 +142,9 @@ export function diskTree(root: string): Tree {
   return {
     read: (path) => {
       const full = join(root, ...path.split("/"));
-      return existsSync(full) && statSync(full).isFile() ? readFileSync(full, "utf8") : null;
+      if (!existsSync(full) || !statSync(full).isFile()) return null;
+      if (statSync(full).size > FILE_BYTES) throw new Error(`${path} is larger than ${FILE_BYTES} bytes`);
+      return readFileSync(full, "utf8");
     },
     list: (dir) => {
       const full = join(root, ...dir.split("/"));
@@ -195,47 +160,35 @@ export function mapTree(files: Map<string, string>): Tree {
   };
 }
 
-// The files of a package that its hash covers: its `.sky` files, and its style when its manifest names one.
-export function treePackageFiles(tree: Tree, dir: string): { name: string; text: string }[] {
-  const files = tree.list(dir).filter((name) => name.endsWith(".sky")).map((name) => ({ name, text: tree.read(`${dir}/${name}`)! }));
-  const manifest = tree.read(`${dir}/sky.json`);
-  if (manifest === null) return files;
-  const style = checkManifest(JSON.parse(manifest)).style;
-  if (!style) return files;
-  if (style !== basename(style) || !style.endsWith(".css")) throw new Error("a package style is a css file in the package");
-  const text = tree.read(`${dir}/${style}`);
-  if (text === null) throw new Error(`${dir}/${style} is missing`);
-  return [...files, { name: style, text }];
-}
+type File = { name: string; text: string };
+type Contents = { manifest: Manifest; files: File[] };
 
-export function resolveProgram(source: string, dir: string | Tree): Program {
-  const tree = typeof dir === "string" ? diskTree(dir) : dir;
-  const items = parse(source);
-  const uses = items.filter((item): item is Item & { k: "use" } => item.k === "use");
-  if (uses.length === 0) return compile(source, items);
-  const lockText = tree.read("sky.lock.json");
-  if (lockText === null) throw new Error("the program uses a package and has no sky.lock.json");
-  const lock = JSON.parse(lockText) as Lock;
-  const linked: Item[] = [];
-  for (const use of uses) {
-    const wrong = packageNameError(use.package);
-    if (wrong) throw new Error(wrong);
-    const pinned = Object.hasOwn(lock.packages ?? {}, use.package) ? lock.packages[use.package] : undefined;
-    if (!pinned) throw new Error(`${use.package} is not in sky.lock.json`);
-    const pkgDir = `packages/${use.package}`;
-    const all = treePackageFiles(tree, pkgDir);
-    const files = all.filter((file) => file.name.endsWith(".sky"));
-    const hash = hashSources(all);
-    if (hash !== pinned.hash) throw new Error(`${use.package} does not match the hash in sky.lock.json`);
-    const parsed = files.flatMap((file) => parse(file.text));
-    assertPackage(parsed);
-    linked.push(...pickExports(parsed, use.names));
+// A package as its folder holds it: the manifest, the `.sky` files it lists or every one beside it, and its
+// style. The `.sky` files are read as the compiler reads them, so the hash is the same on every system.
+function packageContents(tree: Tree, dir: string, label: string): Contents {
+  const at = (name: string) => (dir ? `${dir}/${name}` : name);
+  const text = tree.read(at("sky.json"));
+  if (text === null) throw new Error(`${label} has no sky.json`);
+  if (text.length > MANIFEST_BYTES) throw new Error(`${label}/sky.json is larger than ${MANIFEST_BYTES} bytes`);
+  const manifest = checkManifest(parseJson(text, `${label}/sky.json`));
+  const names = manifest.files ?? tree.list(dir).filter((name) => name.endsWith(".sky") && !packageFileError(name, ".sky")).sort();
+  if (names.length === 0) throw new Error(`${label} has no .sky file`);
+  if (names.length > FILES_MAX) throw new Error(`${label} has more than ${FILES_MAX} files`);
+  const files: File[] = [];
+  for (const name of [...names, ...(manifest.style ? [manifest.style] : [])]) {
+    const body = tree.read(at(name));
+    if (body === null) throw new Error(`${label}/${name} is missing`);
+    files.push({ name, text: name.endsWith(".sky") ? readSource(body) : body });
   }
-  return compile(source, [...linked, ...items.filter((item) => item.k !== "use")]);
+  return { manifest, files };
 }
 
-export function hashSources(files: { name: string; text: string }[]): string {
+// The hash of a package covers its manifest, in one form whatever the order of its keys, and its files.
+export function packageHash(manifest: Manifest, files: File[]): string {
   const hash = createHash("sha256");
+  hash.update("skelpy package 2\0");
+  hash.update(canonicalManifest(manifest));
+  hash.update("\0");
   for (const file of [...files].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
     hash.update(file.name);
     hash.update("\0");
@@ -245,37 +198,351 @@ export function hashSources(files: { name: string; text: string }[]): string {
   return hash.digest("hex");
 }
 
-export function signaturesOf(source: string): ExportSig[] {
-  return parse(source).flatMap((item) => {
-    if (!isExported(item)) return [];
-    const signature = signatureOf(item);
-    return signature ? [{ kind: item.k, name: itemName(item), signature }] : [];
+function canonicalManifest(manifest: Manifest): string {
+  return JSON.stringify({
+    name: manifest.name,
+    version: manifest.version,
+    ...(manifest.files ? { files: manifest.files } : {}),
+    ...(manifest.style ? { style: manifest.style } : {}),
   });
 }
 
-function pickExports(items: Item[], names: { name: string; as: string }[]): Item[] {
-  const out: Item[] = [];
-  for (const wanted of names) {
-    const item = items.find((candidate) => isExported(candidate) && itemName(candidate) === wanted.name);
-    if (!item) fail({ line: 1, col: 1 }, `${wanted.name} is not exported`);
-    out.push(renameItem(item, wanted.as));
+// The hash a lock without a `format` holds: every `.sky` file of the folder and the style, as they are on disk.
+function firstHash(tree: Tree, dir: string): string | null {
+  const manifestText = tree.read(`${dir}/sky.json`);
+  if (manifestText === null) return null;
+  const files: File[] = tree.list(dir).filter((name) => name.endsWith(".sky")).map((name) => ({ name, text: tree.read(`${dir}/${name}`) ?? "" }));
+  const style = checkManifest(parseJson(manifestText, `${dir}/sky.json`)).style;
+  if (style) files.push({ name: style, text: tree.read(`${dir}/${style}`) ?? "" });
+  const hash = createHash("sha256");
+  for (const file of files.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
+    hash.update(file.name);
+    hash.update("\0");
+    hash.update(file.text);
+    hash.update("\0");
   }
+  return hash.digest("hex");
+}
+
+// The package a program uses, read from its folder and held to its lock.
+function lockedPackage(tree: Tree, lock: ReturnType<typeof checkLock>, name: string, span: Span): Contents {
+  const wrong = packageNameError(name);
+  if (wrong) fail(span, wrong);
+  const pinned = Object.hasOwn(lock.packages, name) ? lock.packages[name] : undefined;
+  if (!pinned) fail(span, `${name} is not in sky.lock.json`, `run skelpy add ${name}`);
+  const dir = `packages/${name}`;
+  if (tree.read(`${dir}/sky.json`) === null) fail(span, `${dir} is missing`, `run skelpy add ${name}`);
+  const contents = packageContents(tree, dir, dir);
+  if (contents.manifest.name !== name) fail(span, `${dir} holds ${contents.manifest.name}`, `run skelpy add ${name}`);
+  if (contents.manifest.version !== pinned.version) fail(span, `${dir} is ${contents.manifest.version} and sky.lock.json says ${pinned.version}`, `run skelpy add ${name}`);
+  const hash = lock.format === 2 ? packageHash(contents.manifest, contents.files) : firstHash(tree, dir);
+  if (hash !== pinned.hash) fail(span, `${name} does not match the hash in sky.lock.json`, `a file of ${dir} was changed; run skelpy add ${name} to install it again`);
+  return contents;
+}
+
+// The items of a package, each with the file it is from in its spans.
+function packageItems(name: string, files: File[]): Item[] {
+  const items: Item[] = [];
+  for (const file of files) {
+    if (!file.name.endsWith(".sky")) continue;
+    const label = `packages/${name}/${file.name}`;
+    rememberSource(label, file.text);
+    items.push(...parse(file.text, label));
+  }
+  assertPackage(items);
+  return items;
+}
+
+export function resolveProgram(source: string, dir: string | Tree): Program {
+  const tree = typeof dir === "string" ? diskTree(dir) : dir;
+  const items = parse(source);
+  const uses = items.filter((item): item is Item & { k: "use" } => item.k === "use");
+  const styles = new Map<string, string>();
+  const linked: Item[] = [];
+  if (uses.length > 0) {
+    const lockText = tree.read("sky.lock.json");
+    if (lockText === null) fail(uses[0]!.span, "the program uses a package and has no sky.lock.json", `run skelpy add ${uses[0]!.package}`);
+    const lock = checkLock(parseJson(lockText, "sky.lock.json"));
+    for (const use of uses) {
+      const contents = lockedPackage(tree, lock, use.package, use.span);
+      linked.push(...pickExports(packageItems(use.package, contents.files), use));
+      const style = contents.manifest.style ? contents.files.find((file) => file.name === contents.manifest.style) : undefined;
+      if (style) styles.set(use.package, style.text);
+    }
+  }
+  const prog = compile(source, [...linked, ...items.filter((item) => item.k !== "use")]);
+  // The styles of the packages the program uses, as they were when their hash was checked.
+  prog.styles = styles;
+  return prog;
+}
+
+// ---- installing
+
+export type Added = { name: string; version: string; hash: string; previous: string | null };
+
+// `skelpy add` takes a folder, a URL, or the name of a package in the registry. A folder is a path that starts
+// with `.`, `/`, or a drive, or one that is there; a URL starts with its scheme; anything else is a name.
+export async function addPackageSpec(appDir: string, spec: string, registry = process.env.SKELPY_REGISTRY): Promise<Added> {
+  if (/^https?:\/\//i.test(spec)) return addPackageUrl(appDir, spec);
+  const local = spec.startsWith(".") || isAbsolute(spec) || /^[A-Za-z]:[\\/]/.test(spec) || (existsSync(resolve(appDir, spec)) && statSync(resolve(appDir, spec)).isDirectory());
+  if (local) return addPackage(appDir, spec);
+  if (packageNameError(spec)) throw new Error(`${spec} is not a folder, a URL, or a package name`);
+  if (!registry) throw new Error(`${spec} is not a folder here, and no registry is set: set SKELPY_REGISTRY, or give a folder or a URL`);
+  if (/^https?:\/\//i.test(registry)) return addPackageUrl(appDir, `${registry.replace(/\/+$/, "")}/${spec}`);
+  return addPackage(appDir, resolve(registry, spec));
+}
+
+export function addPackage(appDir: string, path: string): Added {
+  const sourceDir = resolve(appDir, path);
+  if (!existsSync(join(sourceDir, "sky.json"))) throw new Error(`no sky.json in ${path}`);
+  return installPackage(appDir, packageContents(diskTree(sourceDir), "", path), sourceDir.replaceAll("\\", "/"));
+}
+
+export async function addPackageUrl(appDir: string, url: string): Promise<Added> {
+  const root = url.replace(/\/+$/, "");
+  fetchable(root);
+  const manifest = checkManifest(parseJson(await fetchText(`${root}/sky.json`, MANIFEST_BYTES), `${root}/sky.json`));
+  const names = manifest.files ?? ["lib.sky"];
+  const files: File[] = [];
+  for (const name of new Set([...names, ...(manifest.style ? [manifest.style] : [])])) {
+    const text = await fetchText(`${root}/${encodeURIComponent(name)}`, FILE_BYTES);
+    files.push({ name, text: name.endsWith(".sky") ? readSource(text) : text });
+  }
+  return installPackage(appDir, { manifest, files }, root);
+}
+
+// A package is fetched over https. Plain http is for a registry on this machine, where nobody can change it on the way.
+function fetchable(url: string) {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    throw new Error(`${url} is not a URL`);
+  }
+  const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(parsed.hostname);
+  if (parsed.protocol !== "https:" && !(parsed.protocol === "http:" && loopback)) throw new Error(`${url}: a package is fetched over https, and http only from this machine`);
+}
+
+// A file from the network, counted in bytes as it arrives and refused past the limit, and read as UTF-8.
+async function fetchText(url: string, max: number): Promise<string> {
+  const res = await fetch(url);
+  fetchable(res.url || url);
+  if (!res.ok) throw new Error(`${url}: ${res.status}`);
+  if (Number(res.headers.get("content-length") ?? 0) > max) throw new Error(`${url} is larger than ${max} bytes`);
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  const reader = res.body?.getReader();
+  while (reader) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.length;
+    if (size > max) {
+      await reader.cancel();
+      throw new Error(`${url} is larger than ${max} bytes`);
+    }
+    chunks.push(value);
+  }
+  const bytes = new Uint8Array(size);
+  let at = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, at);
+    at += chunk.length;
+  }
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    throw new Error(`${url} is not UTF-8 text`);
+  }
+}
+
+// Everything is decided before anything is written: the package is read as a program will use it, the lock and the
+// manifest are made in memory, and only then the folder, the manifest, and the lock are written, each whole.
+function installPackage(appDir: string, incoming: Contents, source: string): Added {
+  const { manifest, files } = incoming;
+  packageItems(manifest.name, files);
+  const hash = packageHash(manifest, files);
+  const appManifestPath = join(appDir, "sky.json");
+  const lockPath = join(appDir, "sky.lock.json");
+  const appManifest = existsSync(appManifestPath) ? checkManifest(parseJson(readFileSync(appManifestPath, "utf8"), "sky.json"), true) : { name: basename(appDir), version: "0.1.0" };
+  const lock = existsSync(lockPath) ? currentLock(appDir, checkLock(parseJson(readFileSync(lockPath, "utf8"), "sky.lock.json")), manifest.name) : { format: 2 as const, packages: {} };
+  const before = Object.hasOwn(lock.packages, manifest.name) ? lock.packages[manifest.name] : undefined;
+  if (before && before.version === manifest.version && before.hash !== hash) {
+    throw new Error(`${manifest.name} ${manifest.version} is in sky.lock.json with other files, and a published version does not change: give the new files a new version`);
+  }
+  const nextManifest = { ...appManifest, require: { ...(appManifest.require ?? {}), [manifest.name]: manifest.version } };
+  const nextLock: Lock = { format: 2, packages: { ...lock.packages, [manifest.name]: { version: manifest.version, hash, path: source } } };
+
+  const packagesDir = join(appDir, "packages");
+  mkdirSync(packagesDir, { recursive: true });
+  // A name that starts with `.` is not a package name, so these folders are never a package.
+  const staging = join(packagesDir, `.staging-${randomBytes(6).toString("hex")}`);
+  const old = join(packagesDir, `.old-${randomBytes(6).toString("hex")}`);
+  const dest = join(packagesDir, manifest.name);
+  const kept = [appManifestPath, lockPath].map((path) => (existsSync(path) ? readFileSync(path) : null));
+  let moved = false;
+  try {
+    mkdirSync(staging);
+    for (const file of files) writeFileSync(join(staging, file.name), file.text);
+    writeJson(join(staging, "sky.json"), JSON.parse(canonicalManifest(manifest)));
+    if (existsSync(dest)) {
+      renameSync(dest, old);
+      moved = true;
+    }
+    renameSync(staging, dest);
+    replaceFile(appManifestPath, json(nextManifest));
+    replaceFile(lockPath, json(nextLock));
+  } catch (err) {
+    // Put back what was there: the folder of the earlier version, the manifest, and the lock.
+    if (moved) {
+      rmSync(dest, { recursive: true, force: true });
+      renameSync(old, dest);
+    }
+    [appManifestPath, lockPath].forEach((path, i) => {
+      const bytes = kept[i];
+      if (bytes) replaceFile(path, new Uint8Array(bytes));
+      else rmSync(path, { force: true });
+    });
+    throw err;
+  } finally {
+    rmSync(staging, { recursive: true, force: true });
+  }
+  rmSync(old, { recursive: true, force: true });
+  return { name: manifest.name, version: manifest.version, hash, previous: before?.version ?? appManifest.require?.[manifest.name] ?? null };
+}
+
+// A lock written before the hash covered the manifest is checked against the folders it describes, then written
+// with the new hashes. The package being installed is not checked, since its folder is being replaced.
+function currentLock(appDir: string, lock: ReturnType<typeof checkLock>, installing: string): Lock {
+  if (lock.format === 2) return lock as Lock;
+  const tree = diskTree(appDir);
+  const packages: Lock["packages"] = {};
+  for (const [name, entry] of Object.entries(lock.packages)) {
+    if (name === installing) {
+      packages[name] = entry;
+      continue;
+    }
+    if (firstHash(tree, `packages/${name}`) !== entry.hash) throw new Error(`${name} does not match sky.lock.json: run skelpy add ${name} again first`);
+    const contents = packageContents(tree, `packages/${name}`, `packages/${name}`);
+    packages[name] = { ...entry, hash: packageHash(contents.manifest, contents.files) };
+  }
+  return { format: 2, packages };
+}
+
+// ---- publishing
+
+// What a package exports, checked as a program would compile it, with the signature of each export.
+export function publishPackage(dir: string) {
+  const { manifest, files } = packageContents(diskTree(dir), "", basename(dir));
+  const items = packageItems(manifest.name, files);
+  compile("", items);
+  const next = signaturesOf(items);
+  const publishedPath = join(dir, "sky.published.json");
+  if (existsSync(publishedPath)) {
+    const previous = parseJson(readFileSync(publishedPath, "utf8"), "sky.published.json") as { version: string; exports: ExportSig[] };
+    const step = versionStep(previous.version, manifest.version);
+    const diff = signatureDiff(previous.exports, next);
+    if (step === "down" || step === "same") throw new Error(`version ${manifest.version} does not increase ${previous.version}`);
+    if (step === "patch" && diff !== "same") throw new Error("a patch cannot change exported signatures");
+    if (step === "minor" && diff === "break") throw new Error("a minor version can only add exports");
+  }
+  writeJson(publishedPath, { version: manifest.version, exports: next });
+  return next;
+}
+
+export function signaturesOf(items: Item[]): ExportSig[] {
+  return items.flatMap((item) => (isExported(item) ? [{ kind: item.k, name: itemName(item), signature: signatureOf(item) }] : []));
+}
+
+// The signature of every kind a package can export: what a program that uses it relies on.
+export function signatureOf(item: Item): string {
+  switch (item.k) {
+    case "pure":
+      return `pure ${item.name}(${item.params.map(paramSig).join(", ")}) -> ${typeSig(item.ret)}`;
+    case "effect":
+      return `effect ${item.name}(${item.params.map(paramSig).join(", ")})${item.ret ? ` -> ${typeSig(item.ret)}` : ""}`;
+    case "component":
+      return `component ${item.name}(${item.params.map(paramSig).join(", ")})`;
+    case "record":
+      return `record ${item.name} { ${item.fields.map((field) => `${field.personal ? `personal ${field.name} of ${field.personal}` : field.name}: ${typeSig(field.type)}`).join(", ")} }`;
+    case "enum":
+      return `enum ${item.name} { ${item.tags.join(", ")} }`;
+    case "view":
+    case "message":
+      return `${item.k} ${item.name}(${item.of}) { ${item.fields.join(", ")} }`;
+    default:
+      throw new Error(`${item.k} cannot be exported`);
+  }
+}
+
+function paramSig(param: Param): string {
+  const name = param.personal ? `personal ${param.name} of ${param.personal}` : param.name;
+  return `${param.secret ? "secret " : ""}${name}: ${typeSig(param.type)}`;
+}
+
+function typeSig(type: SType): string {
+  return type.arg ? `${type.name}[${typeSig(type.arg)}]` : type.name;
+}
+
+// ---- linking
+
+// A pure, an effect, and a component are called by their names, so `as` renames each, and every call of it among
+// what the package gives. A type keeps the name its package gave it.
+const RENAMED = new Set<Item["k"]>(["pure", "effect", "component"]);
+
+function pickExports(items: Item[], use: Item & { k: "use" }): Item[] {
+  const out: Item[] = [];
+  const renames = new Map<string, string>();
+  for (const wanted of use.names) {
+    const item = items.find((candidate) => isExported(candidate) && itemName(candidate) === wanted.name);
+    if (!item) fail(use.span, `${wanted.name} is not exported by ${use.package}`);
+    if (wanted.as !== wanted.name) {
+      if (!RENAMED.has(item.k)) fail(use.span, `${wanted.name} is ${item.k === "enum" ? "an" : "a"} ${item.k}, which keeps its name`, "as renames a pure, an effect, or a component");
+      renames.set(wanted.name, wanted.as);
+    }
+    out.push(item);
+  }
+  if (renames.size > 0) for (const item of out) renameCalls(item, renames);
   return out;
 }
 
-function assertPackage(items: Item[]) {
-  for (const item of items) {
-    if (item.k === "shared" || item.k === "screen" || item.k === "secret") {
-      fail(item.span, `a package cannot declare ${item.k}`);
+// Each place that names a pure, an effect, or a component: a call, an `after`, a `stop`, a `pending`, a button, an
+// input's call and check, a component in a screen, and the item itself.
+const CALLS = new Set(["call", "preview", "pending", "after", "stop", "component", "pure", "effect"]);
+
+function renameCalls(node: unknown, renames: Map<string, string>) {
+  if (Array.isArray(node)) {
+    for (const child of node) renameCalls(child, renames);
+    return;
+  }
+  if (typeof node !== "object" || node === null) return;
+  const o = node as Record<string, unknown>;
+  const rename = (key: string) => {
+    const to = typeof o[key] === "string" ? renames.get(o[key] as string) : undefined;
+    if (to) o[key] = to;
+  };
+  if (typeof o.k === "string" && CALLS.has(o.k)) rename("name");
+  if (o.k === "input") {
+    rename("check");
+    for (const key of ["call", "else"]) {
+      const ref = o[key] as Record<string, unknown> | null;
+      if (ref && typeof ref.name === "string" && renames.has(ref.name)) ref.name = renames.get(ref.name);
     }
   }
+  if (o.k === "after" && o.compensate) {
+    const ref = o.compensate as Record<string, unknown>;
+    if (typeof ref.name === "string" && renames.has(ref.name)) ref.name = renames.get(ref.name);
+  }
+  for (const [key, value] of Object.entries(o)) if (key !== "span" && typeof value === "object") renameCalls(value, renames);
 }
 
-function renameItem(item: Item, name: string): Item {
-  if (item.k === "pure" || item.k === "effect" || item.k === "record" || item.k === "view" || item.k === "component") {
-    return { ...item, name };
+// A package declares what it gives a program. State, screens, secrets, flows, gates, and schedules are the program's.
+function assertPackage(items: Item[]) {
+  for (const item of items) {
+    if (item.k === "shared" || item.k === "screen" || item.k === "secret" || item.k === "flow" || item.k === "gate" || item.k === "every" || item.k === "use") {
+      fail(item.span, `a package cannot declare ${item.k}`);
+    }
+    if (isExported(item) && !EXPORTABLE.has(item.k)) fail(item.span, `${item.k} cannot be exported`);
   }
-  return item;
 }
 
 function isExported(item: Item): boolean {
@@ -286,31 +553,14 @@ function itemName(item: Item): string {
   return "name" in item ? item.name : "";
 }
 
-function signatureOf(item: Item): string | null {
-  if (item.k === "pure") return `pure ${item.name}(${item.params.map(paramSig).join(", ")}) -> ${typeSig(item.ret)}`;
-  if (item.k === "effect") return `effect ${item.name}(${item.params.map(paramSig).join(", ")})`;
-  if (item.k === "component") return `component ${item.name}(${item.params.map(paramSig).join(", ")})`;
-  if (item.k === "record") return `record ${item.name} { ${item.fields.map((field) => `${field.name}: ${typeSig(field.type)}`).join(", ")} }`;
-  if (item.k === "view") return `view ${item.name}(${item.of}) { ${item.fields.join(", ")} }`;
-  return null;
-}
-
-function paramSig(param: Param): string {
-  return `${param.name}: ${typeSig(param.type)}`;
-}
-
-function typeSig(type: SType): string {
-  return type.arg ? `${type.name}[${typeSig(type.arg)}]` : type.name;
-}
-
 function signatureDiff(previous: ExportSig[], next: ExportSig[]): "same" | "add" | "break" {
-  const prior = new Map(previous.map((item) => [item.name, item.signature]));
-  const current = new Map(next.map((item) => [item.name, item.signature]));
+  const prior = new Map(previous.map((item) => [`${item.kind} ${item.name}`, item.signature]));
+  const current = new Map(next.map((item) => [`${item.kind} ${item.name}`, item.signature]));
   for (const [name, signature] of prior) {
     if (current.get(name) !== signature) return "break";
   }
   for (const name of current.keys()) if (!prior.has(name)) return "add";
-  return previous.length === next.length ? "same" : "add";
+  return "same";
 }
 
 function versionStep(previous: string, next: string): "down" | "same" | "patch" | "minor" | "major" {
@@ -329,7 +579,7 @@ function compare(a: string, b: string): number {
   return 0;
 }
 
-function major(version: string): number {
+export function majorOf(version: string): number {
   return parts(version)[0] ?? 0;
 }
 
@@ -337,31 +587,18 @@ function parts(version: string): number[] {
   return version.split(".").map((part) => Number(part));
 }
 
-function skyFiles(dir: string): { name: string; text: string }[] {
-  if (!existsSync(dir)) return [];
-  return readdirSync(dir)
-    .filter((name) => name.endsWith(".sky"))
-    .map((name) => ({ name, text: readFileSync(join(dir, name), "utf8") }));
+function parseJson(text: string, what: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new Error(`${what} is not JSON`);
+  }
 }
 
-export function packageFiles(dir: string): { name: string; text: string }[] {
-  const files = skyFiles(dir);
-  if (!existsSync(join(dir, "sky.json"))) return files;
-  const style = readManifest(dir).style;
-  if (!style) return files;
-  if (style !== basename(style) || !style.endsWith(".css")) throw new Error("a package style is a css file in the package");
-  return [...files, { name: style, text: readFileSync(join(dir, style), "utf8") }];
-}
-
-function readManifest(dir: string, app = false): Manifest {
-  return checkManifest(JSON.parse(readFileSync(join(dir, "sky.json"), "utf8")), app);
-}
-
-function readLock(dir: string): Lock {
-  return JSON.parse(readFileSync(join(dir, "sky.lock.json"), "utf8")) as Lock;
+function json(value: unknown): Uint8Array {
+  return new TextEncoder().encode(`${JSON.stringify(value, null, 2)}\n`);
 }
 
 function writeJson(path: string, value: unknown) {
   writeFileSync(path, `${JSON.stringify(value, null, 2)}\n`);
 }
-

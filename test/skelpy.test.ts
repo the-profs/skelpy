@@ -1298,8 +1298,9 @@ describe("packages", () => {
     writeFileSync(join(created, "lib.sky"), "export pure ok() -> Int { 1 }\nshared stock = 1\n");
     const app = join(root, "app");
     mkdirSync(app);
-    addPackage(app, created);
-    expect(() => resolveProgram(`use shop.bad { ok }\nscreen Page { text "x" }\n`, app)).toThrow();
+    expect(() => addPackage(app, created)).toThrow(/a package cannot declare shared/);
+    expect(existsSync(join(app, "packages"))).toBe(false);
+    expect(existsSync(join(app, "sky.lock.json"))).toBe(false);
   });
 });
 
@@ -2098,13 +2099,18 @@ describe("face", () => {
     expect(() => load(`screen Page { text "hi" face "red;" }`)).toThrow(/face is a name/);
     const dir = mkdtempSync(join(tmpdir(), "skelpy-style-"));
     writeFileSync(join(dir, "app.css"), `[data-face="ticket"] { color: #112233; }\n`);
-    mkdirSync(join(dir, "packages", "shop.ui"), { recursive: true });
-    writeFileSync(join(dir, "packages", "shop.ui", "sky.json"), JSON.stringify({ name: "shop.ui", version: "0.1.0", style: "ui.css" }));
-    writeFileSync(join(dir, "packages", "shop.ui", "ui.css"), `[data-face="card"] { }\n`);
-    writeFileSync(join(dir, "sky.lock.json"), JSON.stringify({ packages: { "shop.ui": { version: "0.1.0", hash: "x", path: "." } } }));
-    const sheets = styleSheets(diskTree(dir), `use shop.ui {}\nscreen Page { text "x" }`);
+    const source = mkdtempSync(join(tmpdir(), "skelpy-style-pkg-"));
+    writeFileSync(join(source, "sky.json"), JSON.stringify({ name: "shop.ui", version: "0.1.0", style: "ui.css" }));
+    writeFileSync(join(source, "lib.sky"), "export pure tag() -> Text { \"card\" }\n");
+    writeFileSync(join(source, "ui.css"), `[data-face="card"] { }\n`);
+    addPackage(dir, source);
+    const used = resolveProgram(`use shop.ui {}\nscreen Page { text "x" }`, dir);
+    const sheets = styleSheets(diskTree(dir), used);
     expect(sheets.map((sheet) => sheet.href)).toEqual(["/app.css", "/styles/shop.ui"]);
-    expect(styleSheets(diskTree(dir), `screen Page { text "x" }`).map((sheet) => sheet.href)).toEqual(["/app.css"]);
+    // What is served is what was checked: a change to the file after the program was read is not served.
+    writeFileSync(join(dir, "packages", "shop.ui", "ui.css"), "body { display: none }\n");
+    expect(styleSheets(diskTree(dir), used).find((sheet) => sheet.href === "/styles/shop.ui")?.text).toBe(`[data-face="card"] { }\n`);
+    expect(styleSheets(diskTree(dir), load(`screen Page { text "x" }`)).map((sheet) => sheet.href)).toEqual(["/app.css"]);
   });
 });
 

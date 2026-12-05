@@ -74,6 +74,7 @@ function indexItems(items: Item[]): Program {
     windows: new Map(),
     reads: new Map(),
     types: new WeakMap(),
+    styles: new Map(),
   };
   for (const item of items) {
     if (item.k === "shared") prog.shared.set(item.name, item);

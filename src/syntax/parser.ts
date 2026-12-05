@@ -1,3 +1,4 @@
+import { readSource } from "./source.ts";
 import { CompileError, fail, type Span } from "../errors/errors.ts";
 import type { Param, Path, Pattern, SExpr, SType } from "./expr.ts";
 import { lex, type Tok } from "./lexer.ts";
@@ -49,8 +50,12 @@ export type Item =
 
 const UNITS = new Set(["ms", "min", "day", "s"]);
 
-export function parse(source: string): Item[] {
-  return new Parser(lex(source)).program();
+// What a package gives a program: kinds that are named and stand on their own. State, screens, secrets, and what
+// runs on a schedule belong to the program, and a flow reads a collection that only a program has.
+export const EXPORTABLE: ReadonlySet<Item["k"]> = new Set(["record", "enum", "view", "message", "pure", "effect", "component"]);
+
+export function parse(source: string, file?: string): Item[] {
+  return new Parser(lex(readSource(source), file)).program();
 }
 
 class Parser {
@@ -67,9 +72,7 @@ class Parser {
     if (this.isKw("export")) {
       const span = this.eatKw("export").span;
       const item = this.one();
-      if (item.k === "shared" || item.k === "screen" || item.k === "secret" || item.k === "test") {
-        fail(span, `${item.k} cannot be exported`);
-      }
+      if (!EXPORTABLE.has(item.k)) fail(span, `${item.k} cannot be exported`, `a package exports ${[...EXPORTABLE].join(", ")}`);
       return { ...item, exported: true } as Item;
     }
     return this.one();

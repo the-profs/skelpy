@@ -80,7 +80,7 @@ These came from the problems in [issues](issues.md) and from six programs writte
 
 **A key per subject (crypto-shredding).** The hashes of crossings are sealed this way already (I-35). The rest of the idea: every personal value in the log is sealed under the key of its subject, and `forget` deletes the key, so every copy and backup is unreadable at once. It closes the `skelpy copy` limit. Keeps rule 14.
 
-**`Personal[T]`, `Secret`, and `Replica[T]` as types.** The three rules that work by names and shapes today (`personalField`, `leaks()`, `rejectCompare`) become type constructors that `fits` and `binop` enforce everywhere, and the syntactic passes are deleted. From I-28, I-29, I-44. Keeps rules 6, 7, and 13.
+**`Personal[T]`, `Secret`, and `Replica[T]` as types.** The rules that work by shapes today (`leaks()`, `rejectCompare`), and `personal`, which the checker now finds by the record of each field (I-68), become type constructors that `fits` and `binop` enforce everywhere, and the syntactic passes are deleted. From I-28, I-29, I-44. Keeps rules 6, 7, and 13.
 
 **Window names as a namespace.** A screen declares what its window may hold, with kinds, as a view declares what it may see, and the server checks every frame against it. From I-25. Keeps rules 9 and 12.
 
@@ -99,6 +99,8 @@ These came from the problems in [issues](issues.md) and from six programs writte
 **Order and window of a flow.** `sort field desc` and `limit 50 from end`, so a chat shows its last messages. Both are bounded and the row index already keeps the order. Keeps rule 18.
 
 **A URL for each screen.** `go Chat(id)` pushes `/Chat/<id>` with typed arguments, the server checks the screen's `allow` when it is opened by URL, and `back` is the browser's history. A reload stays on the screen.
+
+**A package that uses another.** `require` in a package's manifest, installed and locked with it, and a file of the package that `use`s what it requires through the same lock. With it, what a package does not export is linked under a name of its own, so an exported pure may call a helper. From I-58.
 
 **`skelpy install`.** It rebuilds `packages/` from `sky.lock.json`, compares each hash, and refuses a change, so a checkout is reproducible and `packages/` need not be committed. From I-58.
 

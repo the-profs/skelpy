@@ -1,8 +1,9 @@
 import { existsSync, mkdirSync, readFileSync, watch, writeFileSync } from "fs";
 import { basename, dirname, join, resolve } from "path";
 import { announceLog, attachLog, copyLog, logCutLine } from "../log/disk.ts";
-import { diskTree, packageNameError, resolveProgram, treePackageFiles, type Tree } from "../package/package.ts";
-import { parse } from "../syntax/parser.ts";
+import { diskTree, resolveProgram, type Tree } from "../package/package.ts";
+import type { Program } from "../check/program.ts";
+import { readSource } from "../syntax/source.ts";
 import { World } from "../runtime/world.ts";
 import { encode, decode } from "../value/codec.ts";
 import { field, NONE, rec, vtext, type Value } from "../value/value.ts";
@@ -66,16 +67,12 @@ function stampOf(value: Value | undefined): { key: string; nonce: string; time: 
 export type StyleSheet = { href: string; text: string };
 
 // The program's `app.css`, and the style of each package it `use`s, from the files that its hash was checked on.
-export function styleSheets(tree: Tree, source: string): StyleSheet[] {
+// The program's own stylesheet, and the style of each package it uses, from what was checked against the lock.
+export function styleSheets(tree: Tree, prog: Program): StyleSheet[] {
   const out: StyleSheet[] = [];
   const app = tree.read("app.css");
   if (app !== null) out.push({ href: "/app.css", text: app });
-  const used = new Set(parse(source).flatMap((item) => (item.k === "use" ? [item.package] : [])));
-  for (const name of used) {
-    if (packageNameError(name)) continue;
-    const style = treePackageFiles(tree, `packages/${name}`).find((file) => file.name.endsWith(".css"));
-    if (style) out.push({ href: `/styles/${encodeURIComponent(name)}`, text: style.text });
-  }
+  for (const [name, text] of prog.styles) out.push({ href: `/styles/${encodeURIComponent(name)}`, text });
   return out;
 }
 
@@ -252,7 +249,7 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
   // loopback only, to a request that carries the token written in the log's lock, which only its user can read.
   const operatorToken = newToken();
   // Read when asked, so that `dev` serves a style as it is edited.
-  const sheets = () => (opts.tree ? styleSheets(opts.tree, source) : []);
+  const sheets = () => (opts.tree ? styleSheets(opts.tree, world.prog) : []);
   const trustProxy = opts.trustProxy ?? process.env.SKELPY_TRUST_PROXY === "1";
   const sessions = new Map<object, string>();
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -531,7 +528,7 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
       clearTimeout(reloadTimer);
       reloadTimer = setTimeout(() => {
         try {
-          world.reload(resolveProgram(readFileSync(opts.file!, "utf8"), dirname(resolve(opts.file!))));
+          world.reload(resolveProgram(readSource(readFileSync(opts.file!, "utf8")), dirname(resolve(opts.file!))));
           broadcast(true);
           console.log(`reloaded ${opts.file}`);
         } catch (err) {

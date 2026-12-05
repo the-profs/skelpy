@@ -8,7 +8,17 @@ import { CompileError, CompileErrors } from "./errors.ts";
 //    6 |   items[caller] <- Item { id: caller, lable: label }
 //      |                                       ^^^^^
 //      = help: did you mean `label`?
-function one(error: CompileError, file: string, lines: string[] | null): string {
+// The text of each file of a package that was read, by the name its spans carry, so that an error in one is shown
+// with its own line.
+const packageSources = new Map<string, string[]>();
+
+export function rememberSource(file: string, text: string) {
+  packageSources.set(file, text.split("\n"));
+}
+
+function one(error: CompileError, programFile: string, programLines: string[] | null): string {
+  const file = error.span.file ?? programFile;
+  const lines = error.span.file ? packageSources.get(error.span.file) ?? null : programLines;
   const pad = " ".repeat(String(error.span.line).length);
   const out = [`error: ${error.reason}`, `${pad}--> ${file}:${error.span.line}:${error.span.col}`];
   const text = lines?.[error.span.line - 1];
