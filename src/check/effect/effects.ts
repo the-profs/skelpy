@@ -114,10 +114,19 @@ export function analyzeEffect(
     missing.push({ name, span });
   };
 
+  // A replica is a copy that may be old. Reading it is not a second row and takes no lock: that it may be old
+  // is what it says. What is refused is mixing it with the value it copies (replica.ts).
+  const replica = (name: string) => !!prog.shared.get(name)?.replicaOf;
   const walkExpr = (e: SExpr, origin: Map<string, Origin>, asIndexBase: boolean) => {
     if (e.k === "call") absorb(e.name, e.args, origin);
+    if (e.k === "name" && replica(e.n)) return;
+    if (e.k === "index" && e.a.k === "name" && replica(e.a.n)) {
+      walkExpr(e.i, origin, false);
+      return;
+    }
     if ((e.k === "call" || e.k === "preview") && prog.pures.has(e.name) && !prog.effects.has(e.name)) {
       for (const read of pureReads(prog, e.name)) {
+        if (replica(read)) continue;
         if (isCollection(prog, read)) demand(read, e.span);
         else scalars.add(read);
       }

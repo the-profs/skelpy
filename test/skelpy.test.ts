@@ -2784,7 +2784,8 @@ describe("replicas", () => {
         price <- listed
       }
       screen Page { text "x" }
-    `)).toThrow(/listed is a replica of price/);
+    `)).toThrow(/a replica of price is not written into price/);
+    // A copy may be old, and it is written into a row like any value: a quote is charged as it was quoted.
     expect(() => load(`
       shared price = 5
       replica listed of price = 5
@@ -2794,7 +2795,7 @@ describe("replicas", () => {
         orders[id] <- listed
       }
       screen Page { text "x" }
-    `)).toThrow(/listed is a replica of price/);
+    `)).not.toThrow();
     expect(() => load(`
       shared price = 5
       replica listed of price = 5
@@ -2813,7 +2814,7 @@ describe("replicas", () => {
         price <- current
       }
       screen Page { text "x" }
-    `)).toThrow(/current is a replica of price/);
+    `)).toThrow(/a replica of price is not written into price/);
     expect(() => load(`
       shared price = 5
       replica listed of price = 5
@@ -2826,7 +2827,7 @@ describe("replicas", () => {
         price <- n
       }
       screen Page { text "x" }
-    `)).toThrow(/listed is a replica of price/);
+    `)).toThrow(/a replica of price is not written into price/);
     const world = new World(load(source));
     expect(world.call("nudge", "anna").ok).toBe(true);
     expect(world.read("listed")).toEqual(vint(6));
@@ -2849,7 +2850,7 @@ describe("replicas", () => {
         price <- current
       }
       screen Page { text "x" }
-    `)).toThrow(/current is a replica of price/);
+    `)).toThrow(/a replica of price is not written into price/);
     expect(() => load(`
       shared price = 5
       replica listed of price = 5
@@ -2859,7 +2860,7 @@ describe("replicas", () => {
         price <- current
       }
       screen Page { text "x" }
-    `)).toThrow(/current is a replica of price/);
+    `)).toThrow(/a replica of price is not written into price/);
     expect(() => load(`
       shared price = 5
       replica listed of price = 5
