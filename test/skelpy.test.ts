@@ -1429,8 +1429,10 @@ describe("the remaining v1 edges", () => {
     expect(world.call("buy", "anna").ok).toBe(true);
     expect(world.call("buy", "anna").failure).toBe("quota");
     world.callQuota = 10;
+    // The server gives the secret; a caller sends only the other arguments, and one that sends a secret is refused.
     const secret = world.secrets.get("db")!;
-    expect(world.call("charge", "anna", [secret, vint(4)]).ok).toBe(true);
+    expect(world.call("charge", "anna", [vint(4)]).ok).toBe(true);
+    expect(world.call("charge", "anna", [secret, vint(4)]).failure).toBe("unavailable");
     const buy = world.log[0]!;
     expect(buy.reads.t === "list" && buy.reads.xs.map((item) => field(item, "name"))).toEqual([vtext("stock")]);
     const logged = world.log.at(-1)!;
@@ -1590,13 +1592,15 @@ describe("the rest of v1", () => {
         allow anyone
         stock <- stock - 1
       }
-      effect lookup(id: Id) locks found {
+      effect lookup(id: Id) -> List {
         allow anyone
-        found <- db.query("insert into item (id) values ($1)", id)
+        let rows = db.query("insert into item (id) values ($1)", id)
+        rows
       }
-      effect load(id: Id) locks found {
+      effect load(id: Id) -> List {
         allow anyone
-        found <- db.query("select id from item where id = $1", id)
+        let rows = db.query("select id from item where id = $1", id)
+        rows
       }
       screen Page {
         input q check shown hint "required" live 300.ms -> search() else search()
@@ -1629,14 +1633,14 @@ describe("the rest of v1", () => {
     world.patchMax = 65_536;
     world.flowCap = 1;
     const id = world.session("anna");
-    expect(world.call("lookup", "anna", [id]).ok).toBe(true);
-    const inserted = world.read("found");
+    // A query waits on something outside, so the effect that makes it gives its rows and writes nothing.
+    const inserted = world.call("lookup", "anna", [id]).result;
     expect(inserted?.t === "list" && inserted.xs).toHaveLength(1);
     expect(inserted?.t === "list" && equal(field(inserted.xs[0]!, "id")!, id)).toBe(true);
-    expect(world.call("load", "anna", [id]).ok).toBe(true);
-    expect(world.read("found")?.t === "list" && world.read("found")!.t === "list" && world.read("found")!.xs).toHaveLength(1);
-    expect(world.call("load", "anna", [world.session("other")]).ok).toBe(true);
-    expect(world.read("found")?.t === "list" && world.read("found")!.t === "list" && world.read("found")!.xs).toHaveLength(0);
+    const one = world.call("load", "anna", [id]).result;
+    expect(one?.t === "list" && one.xs).toHaveLength(1);
+    const none = world.call("load", "anna", [world.session("other")]).result;
+    expect(none?.t === "list" && none.xs).toHaveLength(0);
     const logged = JSON.stringify(world.log.at(-1), (_key, value) => (typeof value === "bigint" ? value.toString() : value));
     expect(logged).not.toContain("select");
     expect(logged).not.toContain("insert");

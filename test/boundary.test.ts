@@ -500,3 +500,58 @@ describe("a person's value reaches only that person's window", () => {
     expect(wrong(`${base}view V(G) {\n allow email == "x"\n id\n}`)).toContain("which is personal");
   });
 });
+
+describe("a secret is used on the server and never sent, stored, or shown", () => {
+  const wrong = (src: string) => {
+    try {
+      load(src);
+      return "";
+    } catch (err) {
+      return String(err);
+    }
+  };
+
+  test("a secret parameter names a declared secret, and a window cannot choose it", () => {
+    const program = `
+      secret shop = connect("memory://shop")
+      secret admin = connect("memory://admin")
+      effect count(shop: secret) -> List {
+        allow anyone
+        let rows = shop.query("select k from keys")
+        rows
+      }
+      screen Page { text "x" }
+    `;
+    const w = new World(load(program));
+    w.session("eve");
+    expect(w.call("count", "eve", []).ok).toBe(true);
+    expect(w.call("count", "eve", [w.secrets.get("admin")!]).failure).toBe("unavailable");
+    expect(wrong(`effect e(nope: secret) {\n allow anyone\n}\nscreen Page { text "x" }`)).toContain("nope is not a declared secret");
+  });
+
+  test("a secret is not stored, compared, combined, or read by a screen", () => {
+    const base = `secret api = env("SKELPY_TEST_API")\nshared note = ""\n`;
+    expect(wrong(`${base}effect e() {\n allow anyone\n let k = api\n note <- k\n}\nscreen Page { text "x" }`)).toContain("a secret cannot be stored");
+    expect(wrong(`${base}effect e(pin: Text) {\n allow pin == api\n note <- "x"\n}\nscreen Page { text "x" }`)).toContain("a secret is not compared");
+    expect(wrong(`${base}effect e() {\n allow anyone\n note <- api + ""\n}\nscreen Page { text "x" }`)).toContain("a secret is not combined");
+    expect(wrong(`${base}screen Page { text "{api}" }`)).toContain("a screen cannot read it");
+    expect(wrong(`secret db = connect("memory://x")\nshared n = 0\neffect e() {\n allow anyone\n let r = db.query("select 1")\n n <- 1\n}\nscreen Page { text "x" }`)).toContain("queries a secret and writes shared state");
+  });
+
+  test("verify compares a text with a secret", () => {
+    process.env.SKELPY_TEST_PIN = "1234";
+    const w = new World(load(`
+      secret pin = env("SKELPY_TEST_PIN")
+      shared admins = 0
+      effect become(code: Text) {
+        allow pin.verify(code)
+        admins <- admins + 1
+      }
+      screen Page { text "x" }
+    `));
+    w.session("anna");
+    expect(w.call("become", "anna", [vtext("0000")]).failure).toBe("forbidden");
+    expect(w.call("become", "anna", [vtext("1234")]).ok).toBe(true);
+    delete process.env.SKELPY_TEST_PIN;
+  });
+});

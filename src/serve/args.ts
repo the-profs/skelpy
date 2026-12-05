@@ -2,7 +2,8 @@ import type { Param } from "../syntax/expr.ts";
 import { vint, vtext, type Value } from "../value/value.ts";
 
 // The words after the file name in `skelpy call`, read as the effect's arguments, one word each.
-export function callArgs(effect: string, params: Param[], words: string[]): Value[] {
+export function callArgs(effect: string, all: Param[], words: string[]): Value[] {
+  const params = all.filter((param) => !param.secret);
   const usage = `usage: skelpy call ${effect} <file.sky>${params.map((p) => ` <${p.name}: ${p.type.name}>`).join("")}`;
   if (words.length !== params.length) throw new Error(`${effect} takes ${params.length} arguments, ${words.length} given. ${usage}`);
   return params.map((param, i) => {

@@ -15,6 +15,7 @@ import type { Pattern, SExpr, SType } from "../syntax/expr.ts";
 import type { Item, Stmt } from "../syntax/parser.ts";
 import type { Action, Ui } from "../syntax/ui.ts";
 import type { Program } from "./program.ts";
+import { walkUi } from "./walk.ts";
 
 export type Ty =
   | { k: "any" }
@@ -27,13 +28,16 @@ export type Ty =
   | { k: "tag"; of: string | null }
   | { k: "rec"; name: string }
   | { k: "list"; of: Ty }
-  | { k: "opt"; of: Ty };
+  | { k: "opt"; of: Ty }
+  // A secret is used and never seen: it is queried, or a text is verified against it, and nothing else.
+  | { k: "secret" };
 
 const ANY: Ty = { k: "any" };
 const INT: Ty = { k: "int" };
 const TEXT: Ty = { k: "text" };
 const BOOL: Ty = { k: "bool" };
 const ID: Ty = { k: "id" };
+const SECRET: Ty = { k: "secret" };
 
 // The two records that a test is given, which no program declares.
 const BUILT_IN: Record<string, Record<string, Ty> | undefined> = {
@@ -66,11 +70,15 @@ export function show(t: Ty): string {
       return t.of.k === "any" ? "List" : `List[${show(t.of)}]`;
     case "opt":
       return t.of.k === "any" ? "an Option" : `Option[${show(t.of)}]`;
+    case "secret":
+      return "a secret";
   }
 }
 
 // Whether a value of kind `got` may be put where `want` is asked for.
 export function fits(got: Ty, want: Ty): boolean {
+  // A secret goes only where a secret is asked for, which no value written, shown, or sent is.
+  if (got.k === "secret" || want.k === "secret") return got.k === want.k;
   if (got.k === "any" || want.k === "any") return true;
   if (got.k === "opt") return want.k === "opt" && fits(got.of, want.of);
   if (want.k === "opt") return fits(got, want.of);
@@ -189,7 +197,7 @@ class Checker {
       case "Option":
         return { k: "opt", of: type.arg ? this.declared(type.arg) : ANY };
       case "secret":
-        return ANY;
+        return SECRET;
     }
     if (this.prog.enums.has(type.name)) return { k: "tag", of: type.name };
     // A message is the row it was made from, with the fields it lists.
@@ -561,7 +569,8 @@ class Checker {
       const t = this.path(stmt.path, scope, stmt.span);
       want = t.k === "opt" && steps[steps.length - 1]!.k === "index" ? t.of : t.k === "opt" ? t.of : t;
     }
-    if (!fits(got, want)) this.err(stmt.expr.span, `${this.describe(stmt.path)} is ${show(want)}, found ${show(got)}`);
+    if (got.k === "secret") this.err(stmt.expr.span, "a secret cannot be stored");
+    else if (!fits(got, want)) this.err(stmt.expr.span, `${this.describe(stmt.path)} is ${show(want)}, found ${show(got)}`);
   }
 
   private describe(path: { root: string; steps: Array<{ k: "field"; name: string; at?: Span } | { k: "index"; i: SExpr }> }): string {
@@ -595,7 +604,9 @@ class Checker {
     }
   }
 
-  private callArgs(name: string, params: { name: string; type: SType }[], args: SExpr[], scope: Scope, span: Span) {
+  private callArgs(name: string, all: { name: string; type: SType; secret?: boolean }[], args: SExpr[], scope: Scope, span: Span) {
+    // A secret parameter is given by the server, so a call does not pass it.
+    const params = all.filter((param) => !param.secret);
     if (args.length !== params.length) {
       for (const arg of args) this.expr(arg, scope);
       this.err(span, `${name} takes ${params.length} ${params.length === 1 ? "argument" : "arguments"}, found ${args.length}`);
@@ -709,7 +720,7 @@ class Checker {
     const tag = this.prog.tags.get(e.n);
     if (tag) return { k: "tag", of: tag };
     if (e.n === "Id") return ANY;
-    if (this.prog.secrets.some((secret) => secret.name === e.n)) return ANY;
+    if (this.prog.secrets.some((secret) => secret.name === e.n)) return SECRET;
     if (this.prog.flows.has(e.n)) return { k: "list", of: ANY };
     if (this.open) return ANY;
     this.err(e.span, `unknown name ${e.n}`, didYouMean(e.n, this.namesIn(scope)));
@@ -761,6 +772,10 @@ class Checker {
     }
     const b = this.expr(e.b, right);
     const op = e.op;
+    if (a.k === "secret" || b.k === "secret") {
+      this.err(e.span, `a secret is not ${op === "==" || op === "!=" ? "compared" : "combined"}`, "compare a text with a secret by secret.verify(text)");
+      return op === "==" || op === "!=" || op === "<" || op === ">" ? BOOL : ANY;
+    }
     if (op === "and" || op === "or") {
       for (const [side, t] of [[e.a, a], [e.b, b]] as const) {
         if (!(t.k === "any" || t.k === "bool" || t.k === "opt")) this.err(side.span, `${op} wants a Bool, found ${show(t)}`);
@@ -893,7 +908,16 @@ class Checker {
       return ID;
     }
     const recv = this.expr(e.recv, scope);
-    for (const arg of e.args) this.expr(arg, scope);
+    const args = e.args.map((arg) => this.expr(arg, scope));
+    if (recv.k === "secret") {
+      if (e.name === "query") return ANY;
+      if (e.name === "verify") {
+        if (args.length !== 1 || !fits(args[0]!, TEXT)) this.err(e.span, "verify takes the Text to compare with the secret", "allow pin.verify(code)");
+        return BOOL;
+      }
+      this.err(e.span, `a secret is queried or verified, and ${e.name} is neither`, "db.query(\"select ...\") or pin.verify(text)");
+      return ANY;
+    }
     if (e.name === "contains") {
       if (!fits(recv, TEXT)) this.err(e.recv.span, `contains is asked of a Text, found ${show(recv)}`);
       return BOOL;
@@ -923,6 +947,10 @@ class Checker {
     this.dynamic.set(name, others);
     scope.set("presence", { k: "rec", name });
     if (screen.allow) this.need(screen.allow, scope, BOOL);
+    // A screen runs where the window is, and a secret never leaves the server.
+    walkUi(screen.ui, (e) => {
+      if (e.k === "name" && this.prog.secrets.some((secret) => secret.name === e.n)) this.err(e.span, `${e.n} is a secret, and a screen cannot read it`);
+    });
     this.ui(screen.ui, scope);
   }
 
