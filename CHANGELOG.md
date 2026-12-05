@@ -40,6 +40,7 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 
 ### Fixed
 
+- Text typed by a person could hold the bytes of a whole frame, and when the record that held it was cut by a crash the log would not open again. The frames after the root are summed with a salt that the root holds (log format 3), so such a frame never sums right; a log of format 2 is still read.
 - A compaction's snapshot was not migrated, so after a `migrate` the rows it held kept their old fields; and a record whose fields changed with no `migrate` loaded, and every effect that read a new field failed on the old rows. A snapshot is migrated as the events are, and the log keeps the fields of each record, so such a program is refused when it opens the log, with the fields it adds and removes and the `migrate` to write.
 - After the server restarted, a window that was on another screen stayed on it and was fed the values of the home screen. The server says which screen a window is on, and a window that is told of another one asks for its snapshot.
 - An `input` with an effect sent the call at every keystroke, so `examples/signup.sky` joined five times for one address. It sends it once, on Enter, and empties the input when the call commits; `live 300.ms` still sends as it is typed. The field browser check types one key at a time.

@@ -1,3 +1,4 @@
+import { randomBytes } from "crypto";
 import type { Program } from "../../check/program.ts";
 import { assertSchema, type SchemaHeader } from "../../check/schema.ts";
 import { encode } from "../../value/codec.ts";
@@ -14,6 +15,7 @@ import {
   frame,
   accountFrame,
   isKeyFrame,
+  saltOf,
   keyFrame,
   hasMagic,
   isAccount,
@@ -70,6 +72,8 @@ export type Journal = {
   crossHash: Map<string, string>;
   // The key of each person whose values have entered a hash, by the person's id. `forget` deletes it.
   readonly subjectKeys: Map<string, string>;
+  // The salt of the frames after the root, or null for a log written before there was one.
+  salt: Uint8Array | null;
 };
 
 export function exportJournal(state: Journal): Uint8Array {
@@ -89,6 +93,7 @@ export function ingestLog(state: Journal, bytes: Uint8Array, hooks: { reindex():
   }
   const header = readHeader(root);
   assertSchema(state.prog, header);
+  state.salt = saltOf(root) ?? null;
   const embedded = field(root, "events");
   const embeddedEvents = embedded?.t === "list" ? embedded.xs : [];
   const rest = frames.slice(1);
@@ -202,7 +207,7 @@ export function persistAccount(
   io: { append: ((bytes: Uint8Array) => void) | null; store: ((bytes: Uint8Array) => void) | null },
 ) {
   if (io.append && state.headed && !state.rewrite) {
-    io.append(accountFrame(key, id, state.nextId));
+    io.append(accountFrame(key, id, state.nextId, state.salt));
     return;
   }
   // The file is not there yet, or is not one that can be appended to. It is written whole, which is little when no
@@ -221,7 +226,7 @@ export function persistKey(
   io: { append: ((bytes: Uint8Array) => void) | null; store: ((bytes: Uint8Array) => void) | null },
 ) {
   if (io.append && state.headed && !state.rewrite) {
-    io.append(keyFrame(subject, key));
+    io.append(keyFrame(subject, key, state.salt));
     return;
   }
   if (!io.store) return;
@@ -308,7 +313,7 @@ export function persistJournal(
   const rewrite = state.rewrite;
   state.rewrite = false;
   if (!rewrite && event && io.append && state.headed && state.durable === state.log.length - 1) {
-    io.append(frame(encode(eventValue(event))));
+    io.append(frame(encode(eventValue(event)), state.salt));
     state.durable = state.log.length;
     io.count?.(state.log.length);
     return;
@@ -448,7 +453,9 @@ function redactId(state: Journal, id: Value, hooks: ForgetHooks, copied: Set<Eve
 }
 
 function journalBytes(state: Journal): Uint8Array {
-  const parts = [LOG_MAGIC, u32bytes(state.log.length), frame(encode(logRoot(state, []))), ...state.log.map((event) => frame(encode(eventValue(event))))];
+  // A log written whole has a salt, a new one each time, so frames copied from an older file never sum right.
+  state.salt = new Uint8Array(randomBytes(16));
+  const parts = [LOG_MAGIC, u32bytes(state.log.length), frame(encode(logRoot(state, []))), ...state.log.map((event) => frame(encode(eventValue(event)), state.salt))];
   const len = parts.reduce((sum, part) => sum + part.length, 0);
   const out = new Uint8Array(len);
   let at = 0;
@@ -466,6 +473,7 @@ function logRoot(state: Journal, events: Value[]): Value {
   for (const [name, id] of state.gateIds) gates[name] = id;
   return rec({
     k: vtext("skelpy-log"),
+    salt: vtext(state.salt ? Buffer.from(state.salt).toString("hex") : ""),
     format: vint(LOG_FORMAT),
     header: {
       t: "list",
