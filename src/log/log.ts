@@ -65,7 +65,15 @@ export type LogSnapshot = {
   crossings: Crossing[];
   hashes: { key: string; hash: string }[];
   deliveries: Delivery[];
+  // The calls answered by the events that the snapshot replaced. They are not run again, and a window that
+  // sends one of them again is told `unavailable`, since the answer went with the events.
+  calls: string[];
 };
+
+// A call is known by who made it and the id its window gave it.
+export function callKey(caller: Value, callId: string): string {
+  return `${idKey(caller)}\0${callId}`;
+}
 
 export const LOG_MAGIC = new Uint8Array([0x53, 0x4b, 0x4c, 0x33]);
 export const LOG_MAGIC_V2 = new Uint8Array([0x53, 0x4b, 0x4c, 0x32]);
@@ -273,6 +281,7 @@ export function snapshotValue(snapshot: LogSnapshot | null): Value {
       t: "list",
       xs: snapshot.deliveries.map((item) => rec({ key: vtext(item.key), subjects: { t: "list", xs: item.subjects.map((subject) => vtext(subject)) } })),
     },
+    calls: { t: "list", xs: snapshot.calls.map((key) => vtext(key)) },
   });
 }
 
@@ -300,6 +309,10 @@ export function snapshotFrom(value: Value | undefined): LogSnapshot | null {
     crossings: crossingList(field(value, "crossings")),
     hashes: pairList(field(value, "hashes"), "hash"),
     deliveries: deliveryList(field(value, "deliveries")),
+    calls: (() => {
+      const calls = field(value, "calls");
+      return calls?.t === "list" ? calls.xs.flatMap((item) => (item.t === "text" ? [item.s] : [])) : [];
+    })(),
   };
 }
 

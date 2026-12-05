@@ -17,6 +17,7 @@ import {
   isAccount,
   isRowPatch,
   legacyFrames,
+  callKey,
   LOG_FORMAT,
   LOG_MAGIC,
   readHeader,
@@ -223,6 +224,7 @@ export function compactJournal(state: Journal, untilSeq: bigint, hooks: { reinde
     crossings,
     hashes: [...state.crossHash].map(([key, hash]) => ({ key, hash })),
     deliveries,
+    calls: [...(state.compacted?.calls ?? []), ...dropped.filter((event) => event.call).map((event) => callKey(event.caller, event.call))],
   };
   state.log = state.log.filter((event) => event.seq > untilSeq);
   state.pending = replayPending(state.log, pending);

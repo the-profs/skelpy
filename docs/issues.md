@@ -12,10 +12,6 @@ The order is by what a wrong result costs. Inside a level, the entries that othe
 
 ## High
 
-**I-32. A call that was committed runs again when its id is no longer in memory.**
-The memo holds 10,000 ids and drops the oldest (`world.ts:26`). `call()` looks only there. `loadLog` fills it again with the same bound, and `compact` removes the events that carry the ids. To see it: anna commits call `first`, 10,000 other people make one call each, anna's window sends `first` again, and it commits a second time (two events with `call=first`). Design limit 12 says this does not happen, and the reference says the log keeps the ids.
-Fix: the memo is a cache in front of a durable index. Keep `(caller, callId) -> seq` for every event that has a call id, carry the index into the snapshot of a compaction, and answer from the event's `result` on a miss. If the index is bounded, an id older than its documented lifetime is answered `unavailable`, and the call is not run again.
-
 **I-33. A crossing that keeps failing blocks every crossing, and a job that failed comes back after a restart.**
 `headCrossing` always takes the lowest intent that is due and `deliverReady` stops at the first one that is not `done` (`crossing.ts:3`, `:28`). If `apply` and `undo` both reject for one value, no other message of the program is ever delivered, and each commit runs the doomed effect again. Also, `fireDue` removes a due job and ignores the result, but a reload puts it back because `replayPending` removes a job only when an event of that name exists (`log.ts:622`): in memory 0 pending, after a restart 1 pending, and it runs.
 Fix: order is promised per intent and not across the program. A pass skips an intent that answered `retry` or `held` and goes on with the others. A retried job waits with exponential back-off in the clock of I-31 and is visible as stuck. Memory and the log follow one rule: a job is done only when an event says so, or when a `stop` that is written in the log says it gave up.

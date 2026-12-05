@@ -10,7 +10,7 @@ import { evalBound, evalExpr, type Env, type EvalHooks } from "../eval/eval.ts";
 import { fail } from "../errors/errors.ts";
 import type { SExpr } from "../syntax/expr.ts";
 import { parse, type Item, type Stmt } from "../syntax/parser.ts";
-import { CROSS, applySchedule, argsHash, conflictMark, foldCrossings, foreignDeliveries, rowPatch, textOf, touches, type Crossing, type Event, type LogSnapshot, type PendingJob } from "../log/log.ts";
+import { CROSS, applySchedule, argsHash, callKey, conflictMark, foldCrossings, foreignDeliveries, rowPatch, textOf, touches, type Crossing, type Event, type LogSnapshot, type PendingJob } from "../log/log.ts";
 import { indexMarks, personalSubjects, sealAgainst, sealValue, unindexMarks } from "../value/personal.ts";
 import { equal, field, idKey, isTruthy, rec, reveal, vid, vint, vtext, NONE, type Value } from "../value/value.ts";
 import { accountId, admitAddress, CODE_LIFE_MS, CODES_PER_PERSON, codeKey, JOIN_FAILURES, JOIN_WINDOW_MS, newCode, newToken, openGate, tokenKey, verifyOperator } from "./call/admit.ts";
@@ -30,9 +30,7 @@ const MEMO_MAX = 10_000;
 // The most a window may keep in one `local` or `presence`, encoded. A draft of a long text fits.
 const WINDOW_VALUE_MAX = 64 * 1024;
 
-function memoKeyFor(caller: Value, callId: string): string {
-  return `${idKey(caller)}\0${callId}`;
-}
+const memoKeyFor = callKey;
 
 type Waiter = {
   effect: string;
@@ -444,7 +442,7 @@ export class World {
     // kept for the person who made the call, so another person cannot ask for it with the same id.
     const memoKey = callId ? memoKeyFor(caller, callId) : undefined;
     if (memoKey) {
-      const saved = this.memo.get(memoKey);
+      const saved = this.memo.get(memoKey) ?? this.answeredBefore(memoKey);
       if (saved) return saved;
     }
     // What a window sends is checked against what the effect asks for before anything reads it.
@@ -599,6 +597,7 @@ export class World {
           next: this.nextId,
           call: callId ?? "",
         });
+        if (memoKey) this.answered.set(memoKey, this.seq);
         let undoForget: (() => void) | null = null;
         if (forgets.length) {
           // What this commit wrote is in the index before the marks of the people are looked up in it.
@@ -614,6 +613,7 @@ export class World {
         } catch (err) {
           undoForget?.();
           this.log.pop();
+          if (memoKey) this.answered.delete(memoKey);
           this.seq = seen;
           this.time = before;
           for (const item of planned) {
@@ -752,6 +752,30 @@ export class World {
     const memo = outcome.ok || (outcome.reject !== undefined && outcome.reject !== "unavailable") || outcome.failure === "forbidden";
     if (key && memo) this.keep(key, outcome);
     return outcome;
+  }
+
+  // Every call that committed, by its key, to the event that answered it. The memory of answers is a cache in front
+  // of this: an answer that left it is read from the event, and a call is never run a second time.
+  private answered = new Map<string, bigint>();
+
+  private reindexCalls() {
+    this.answered.clear();
+    for (const key of this.compacted?.calls ?? []) this.answered.set(key, 0n);
+    for (const event of this.log) if (event.call) this.answered.set(memoKeyFor(event.caller, event.call), event.seq);
+  }
+
+  private answeredBefore(key: string): Outcome | undefined {
+    const seq = this.answered.get(key);
+    if (seq === undefined) return undefined;
+    const event = seq > 0n ? this.eventAt(seq) : undefined;
+    // The events of a call that a compaction replaced are gone, and so is its answer; it is still not run again.
+    return event ? { ok: true, result: event.result } : { ok: false, failure: "unavailable" };
+  }
+
+  private eventAt(seq: bigint): Event | undefined {
+    const first = this.log[0]?.seq ?? 0n;
+    const at = this.log[Number(seq - first)];
+    return at?.seq === seq ? at : this.log.find((event) => event.seq === seq);
   }
 
   // The most recent answers are kept, and the oldest go first, so the memory of a long run stays bounded.
@@ -1125,9 +1149,7 @@ export class World {
       deliver: () => this.deliverCrossings(),
     });
     // A call that committed before a restart is answered, and not run again, when its window sends it again.
-    for (const event of this.log) {
-      if (event.call) this.keep(memoKeyFor(event.caller, event.call), { ok: true, result: event.result });
-    }
+    this.reindexCalls();
     return end;
   }
 
