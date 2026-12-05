@@ -610,7 +610,8 @@ class Parser {
         let expr: SExpr = { k: "name", n: head, span };
         while (this.isSym(".")) {
           this.eatSym(".");
-          expr = { k: "field", a: expr, name: this.eatId(), span };
+          const at = this.peek().span;
+          expr = { k: "field", a: expr, name: this.eatId(), at, span };
         }
         source = expr;
         flow = "";
@@ -765,7 +766,8 @@ class Parser {
     while (this.isSym(".") || this.isSym("[")) {
       if (this.isSym(".")) {
         this.eatSym(".");
-        steps.push({ k: "field", name: this.eatId() });
+        const at = this.peek().span;
+        steps.push({ k: "field", name: this.eatId(), at });
       } else {
         this.eatSym("[");
         const i = this.expr();
@@ -919,11 +921,12 @@ class Parser {
       }
       if (this.isSym(".")) {
         this.eatSym(".");
+        const at = this.peek().span;
         const name = this.eatId();
         if (this.isSym("(")) {
           const args = this.args();
           e = { k: "method", recv: e, name, args, span: e.span };
-        } else e = { k: "field", a: e, name, span: e.span };
+        } else e = { k: "field", a: e, name, at, span: e.span };
         continue;
       }
       if (this.isSym("[")) {
@@ -984,15 +987,16 @@ class Parser {
       const span = t.span;
       const name = this.eatId();
       this.eatSym("{");
-      const fields: { name: string; value: SExpr }[] = [];
+      const fields: { name: string; value: SExpr; at?: Span }[] = [];
       while (!this.isSym("}")) {
         if (this.isSym(",")) {
           this.i++;
           continue;
         }
+        const at = this.peek().span;
         const fname = this.eatId();
         this.eatSym(":");
-        fields.push({ name: fname, value: this.expr() });
+        fields.push({ name: fname, value: this.expr(), at });
       }
       this.eatSym("}");
       return { k: "record", name, fields, span };
