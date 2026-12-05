@@ -403,6 +403,7 @@ describe("a running server keeps time", () => {
     server.stop(true);
     const again = new World(load(source));
     attachLog(again, `${file}.log`);
+    again.closeLog?.();
     const ticks = again.read("ticks");
     expect(ticks?.t === "int" && ticks.n >= 1n).toBe(true);
     expect(again.log[0]!.time >= started).toBe(true);
@@ -553,6 +554,34 @@ describe("skelpy forget", () => {
     const done = cli("forget", hex, sky);
     expect(done.stdout.toString()).toContain("forgotten");
     expect(readFileSync(`${sky}.log`).toString("latin1")).not.toContain("Anna Private");
+    rmSync(dir, { recursive: true, force: true });
+  });
+});
+
+describe("a log has one writer", () => {
+  test("a second writer is refused, and a command asks the server that holds the log", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "skelpy-writer-"));
+    const sky = join(dir, "app.sky");
+    const source = `shared n = 0\neffect add(k: Int) {\n allow anyone\n n <- n + k\n}\nscreen Page { text "{n}" }\n`;
+    writeFileSync(sky, source);
+    const server = serveProgram(source, { file: sky, port: 0 });
+    try {
+      expect(() => attachLog(new World(load(source)), `${sky}.log`)).toThrow(/is open in process/);
+      const cli = (...args: string[]) => Bun.spawn([process.execPath, join(import.meta.dir, "../src/serve/cli.ts"), ...args], { stdout: "pipe", stderr: "pipe" });
+      const call = cli("call", "add", sky, "100");
+      expect(await call.exited).toBe(0);
+      expect(await new Response(call.stdout).text()).toContain("ok");
+      const copy = cli("copy", sky, join(dir, "backup.log"));
+      expect(await copy.exited).toBe(0);
+    } finally {
+      server.stop(true);
+    }
+    const again = new World(load(source));
+    again.loadLog(new Uint8Array(readFileSync(`${sky}.log`)));
+    expect(again.read("n")).toEqual(vint(100));
+    const backup = new World(load(source));
+    backup.loadLog(new Uint8Array(readFileSync(join(dir, "backup.log"))));
+    expect(backup.read("n")).toEqual(vint(100));
     rmSync(dir, { recursive: true, force: true });
   });
 });

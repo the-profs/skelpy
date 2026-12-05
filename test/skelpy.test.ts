@@ -1135,6 +1135,8 @@ describe("disk log", () => {
     } finally {
       closeSync(fd);
     }
+    // The server stops, as a crash would stop it, and the next one opens the log.
+    world.closeLog?.();
     const again = new World(load(source));
     const cut = attachLog(again, `${sky}.log`);
     expect(cut).toEqual({ bytes: 0, events: 2 });

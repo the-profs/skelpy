@@ -3,7 +3,9 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "fs";
 import { dirname, resolve } from "path";
 import { createHmac } from "crypto";
 import { addPackage, addPackageUrl, createPackage, publishPackage, resolveProgram } from "../package/package.ts";
-import { attachLog, copyLog, logCutLine } from "../log/disk.ts";
+import { attachLog, copyLog, lockLog, logCutLine, logHolder, replaceFile } from "../log/disk.ts";
+import { encode } from "../value/codec.ts";
+import { rec, vtext, type Value } from "../value/value.ts";
 import { World } from "../runtime/world.ts";
 import { renderErrors } from "../errors/render.ts";
 import { callArgs } from "./args.ts";
@@ -19,6 +21,32 @@ function report(err: unknown, path: string, source: string): never {
   process.exit(1);
 }
 
+// A log has one writer. When a server holds it, a command asks that server, and does not open the file behind
+// its back; when a command holds it, another one waits for it to finish.
+async function askServer(logPath: string, asked: Value): Promise<{ ok: boolean; failure?: string; reject?: string; bytes?: number } | null> {
+  const holder = logHolder(logPath);
+  if (!holder) return null;
+  if (!holder.port || !holder.token) {
+    console.error(`${logPath} is open in process ${holder.pid}; try again when it is done`);
+    process.exit(1);
+  }
+  const res = await fetch(`http://127.0.0.1:${holder.port}/operator`, { method: "POST", headers: { "x-skelpy-operator": holder.token }, body: encode(asked) });
+  if (!res.ok) {
+    console.error(`the server in process ${holder.pid} refused: ${res.status}`);
+    process.exit(1);
+  }
+  return (await res.json()) as { ok: boolean; failure?: string; reject?: string; bytes?: number };
+}
+
+function answered(outcome: { ok: boolean; failure?: string; reject?: string }, done: string): never {
+  if (!outcome.ok) {
+    console.error(outcome.failure ?? outcome.reject ?? "failed");
+    process.exit(1);
+  }
+  console.log(done);
+  process.exit(0);
+}
+
 function compiled(path: string, source: string): ReturnType<typeof resolveProgram> {
   try {
     return resolveProgram(source, dirname(resolve(path)));
@@ -32,12 +60,50 @@ if (!cmd || ((cmd !== "test" && cmd !== "publish") && !file)) {
   process.exit(cmd ? 1 : 0);
 }
 
+// A copy goes back in place of the log only while nothing holds the log, and only when it is a log of this program.
+if (cmd === "restore") {
+  const copy = file;
+  const sky = rest[0];
+  if (!copy || !sky) {
+    console.error("usage: skelpy restore <copy> <file.sky>");
+    process.exit(1);
+  }
+  const logPath = `${sky}.log`;
+  const holder = logHolder(logPath);
+  if (holder) {
+    console.error(`${logPath} is open in process ${holder.pid}; stop it first`);
+    process.exit(1);
+  }
+  const release = lockLog(logPath);
+  try {
+    const bytes = new Uint8Array(readFileSync(copy));
+    const check = new World(compiled(sky, await Bun.file(sky).text()));
+    check.loadLog(bytes);
+    replaceFile(logPath, bytes);
+    console.log(`restored ${check.log.length} events`);
+  } catch (err) {
+    console.error(err instanceof Error ? err.message : String(err));
+    process.exit(1);
+  } finally {
+    release();
+  }
+  process.exit(0);
+}
 if (cmd === "copy") {
   const sky = file;
   const dest = rest[0];
   if (!sky || !dest) {
     console.error("usage: skelpy copy <file.sky> <dest>");
     process.exit(1);
+  }
+  const served = await askServer(`${sky}.log`, rec({ op: vtext("copy"), dest: vtext(resolve(dest)) }));
+  if (served) {
+    if (!served.ok) {
+      console.error(served.failure ?? "failed");
+      process.exit(1);
+    }
+    console.log(`copied ${served.bytes} bytes`);
+    process.exit(0);
   }
   try {
     const copied = copyLog(`${sky}.log`, dest);
@@ -68,11 +134,7 @@ if (cmd === "forget") {
   }
   const text = await Bun.file(sky).text();
   const program = compiled(sky, text);
-  const world = new World(program);
   const logPath = `${sky}.log`;
-  const cut = attachLog(world, logPath);
-  world.startClock(() => BigInt(Date.now()));
-  if (cut) console.error(logCutLine(cut));
   // A person is named by the 32 hex digits of their Id, and nothing near it: a wrong one would forget someone else.
   if (!/^[0-9a-fA-F]{32}$/.test(file)) {
     console.error(`skelpy forget: ${file} is not an Id, which is 32 hex digits`);
@@ -80,14 +142,16 @@ if (cmd === "forget") {
   }
   const bytes = new Uint8Array(16);
   for (let i = 0; i < 16; i++) bytes[i] = Number.parseInt(file.slice(i * 2, i * 2 + 2), 16);
-  const outcome = world.call("forget", "operator", [{ t: "id", b: bytes }], world.operatorId);
+  const id: Value = { t: "id", b: bytes };
+  const served = await askServer(logPath, rec({ effect: vtext("forget"), args: { t: "list", xs: [id] } }));
+  if (served) answered(served, "forgotten");
+  const world = new World(program);
+  const cut = attachLog(world, logPath);
+  world.startClock(() => BigInt(Date.now()));
+  if (cut) console.error(logCutLine(cut));
+  const outcome = world.call("forget", "operator", [id], world.operatorId);
   world.flush?.();
-  if (!outcome.ok) {
-    console.error(outcome.failure ?? outcome.reject ?? "failed");
-    process.exit(1);
-  }
-  console.log("forgotten");
-  process.exit(0);
+  answered(outcome, "forgotten");
 }
 if (cmd === "call") {
   const effect = file!;
@@ -98,8 +162,22 @@ if (cmd === "call") {
   }
   const text = await Bun.file(sky).text();
   const program = compiled(sky, text);
-  const world = new World(program);
   const logPath = `${sky}.log`;
+  const decl = program.effects.get(effect);
+  if (!decl) {
+    console.error(`unknown effect ${effect}`);
+    process.exit(1);
+  }
+  let args: ReturnType<typeof callArgs>;
+  try {
+    args = callArgs(effect, decl.params, rest.slice(1).filter((word) => word !== "--remote"));
+  } catch (err) {
+    console.error(err instanceof Error ? err.message : String(err));
+    process.exit(1);
+  }
+  const served = await askServer(logPath, rec({ effect: vtext(effect), args: { t: "list", xs: args } }));
+  if (served) answered(served, "ok");
+  const world = new World(program);
   const cut = attachLog(world, logPath);
   world.startClock(() => BigInt(Date.now()));
   if (cut) console.error(logCutLine(cut));
@@ -115,26 +193,9 @@ if (cmd === "call") {
     const keysPath = `${dirname(resolve(sky))}/sky.operator.json`;
     if (existsSync(keysPath)) world.operatorKeys = JSON.parse(readFileSync(keysPath, "utf8")).keys ?? [];
   }
-  const decl = program.effects.get(effect);
-  if (!decl) {
-    console.error(`unknown effect ${effect}`);
-    process.exit(1);
-  }
-  let args: ReturnType<typeof callArgs>;
-  try {
-    args = callArgs(effect, decl.params, rest.slice(1).filter((word) => word !== "--remote"));
-  } catch (err) {
-    console.error(err instanceof Error ? err.message : String(err));
-    process.exit(1);
-  }
   const outcome = world.call(effect, "operator", args, world.operatorId, undefined, stamp);
   world.flush?.();
-  if (!outcome.ok) {
-    console.error(outcome.failure ?? outcome.reject ?? "failed");
-    process.exit(1);
-  }
-  console.log("ok");
-  process.exit(0);
+  answered(outcome, "ok");
 }
 if (cmd === "publish") {
   publishPackage(file ? resolve(file) : process.cwd());

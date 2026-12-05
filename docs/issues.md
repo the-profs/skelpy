@@ -12,10 +12,6 @@ The order is by what a wrong result costs. Inside a level, the entries that othe
 
 ## High
 
-**I-37. Two processes write to one log.**
-`openLog` keeps its own size and writes at that offset, and nothing locks the file (`disk.ts:52`, `:85`). `skelpy call` while `skelpy dev` runs answers `ok` and the commit is overwritten, or the log is cut at the next start ("trimmed 9 bytes, lost 2 events"), or does not load ("unreadable log record at byte 1160"). Both processes can hand out the same `Id.new()`. The reference gives `skelpy call` as the way an operator acts on a running program. `skelpy copy` and a restore have the same problem.
-Fix: a log has one writer. `attachLog` takes an exclusive lock (`flock`, or a lock file made with `O_EXCL` that holds the pid) and a second opener stops with "the log is open in process N". `skelpy call`, `forget`, and `copy` find the running server and send it a signed operator call over a loopback route, which is also what `--remote` is meant to be (I-52); they write the file only when no server holds it. `skelpy restore` takes the lock.
-
 **I-38. A server made by `skelpy build` keeps nothing, cannot be built from the released command, and drops packages and styles.**
 `serveProgram(source, { embedded: true })` passes no file, and a log is attached only when there is a file and `embedded` is not set (`http.ts:211`). After a restart every commit and every person is gone, and Ids start again from 1. `dist/entry.ts` imports `../src/serve/http.ts` relative to the current folder, so `build` fails outside a checkout, and in the released `skelpy`, `process.execPath` is `skelpy` itself and reads `entry.ts` as a program ("unexpected import"); it also prints `built dist/` when every target failed. A built server resolves `use` against the current folder at start, so a program with packages stops with `ENOENT sky.lock.json`, and `app.css` and package styles are not served (`GET /app.css` returns the page).
 Fix: a built server is the runtime of `skelpy` plus a payload. `build` copies the runtime of each target and appends the linked program, its packages (checked against the lock when built), `app.css`, the package styles, and the version, as a trailer with length and hash, which is what `deno compile` does. It needs no source tree and no bundler, any host builds every target, and the built server reads nothing from the current folder. It opens `<name>.sky.log` beside the binary or at `--data`, and a built server with no log does not start. `embedded` means no bundler and no watcher, and never no log. The release builds and starts a program from a temporary folder, buys, restarts, and reads the state back.
@@ -80,7 +76,7 @@ Fix: the expansion is hygienic: the binders of a component are renamed to fresh 
 
 **I-52. `skelpy call --remote` calls nothing remote.**
 It calls the local world on the local file, not a server. It signs with an empty key when none is set. Nonces are kept in an unbounded set and lost at restart, so a stamp can be replayed within the window.
-Fix: nonces within the window are kept, or any stamp older than the last start plus the window is refused. `--remote` posts the signed call to the running server (I-37) and refuses to run without a key.
+Fix: nonces within the window are kept, or any stamp older than the last start plus the window is refused. `--remote <url>` posts the signed call to the operator route of a server that may be on another machine, which checks the stamp instead of the local token, and refuses to run without a key.
 
 **I-53. `Money` without a currency lets currencies mix.**
 `shared total: Money = 0 eur` and `total <- 5 usd` compile and fail at run time ("cannot + money and money"). `effect pay(m: Money)` accepts any currency from a window, and `Money[euro]` is accepted (`types.ts:184`, `:79`). `half <- s.total / 2` is refused because another record has a `Money` field named `total` (`moneyish`, `expr.ts:47`).
