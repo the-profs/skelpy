@@ -44,7 +44,14 @@ export function nodeBody(node: Ui): Record<string, Value> {
       },
     };
   }
-  if (node.k === "button") return { k: vtext("button"), label: vtext(node.label), action: actionValue(node.action) };
+  if (node.k === "button") {
+    return {
+      k: vtext("button"),
+      label: vtext(node.label),
+      parts: { t: "list", xs: node.parts.map((p) => (p.k === "lit" ? rec({ k: vtext("lit"), s: vtext(p.s) }) : rec({ k: vtext("expr"), e: exprValue(p.e) }))) },
+      action: actionValue(node.action),
+    };
+  }
   if (node.k === "if") {
     return { k: vtext("if"), cond: exprValue(node.cond), then: uiValue(node.then), else: uiValue(node.else) };
   }

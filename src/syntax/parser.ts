@@ -542,9 +542,11 @@ class Parser {
     if (t.k === "kw" && t.s === "button") {
       const span = this.eatKw("button").span;
       const label = this.eatStr();
+      // A label is a text like any other, so `button "Pay {total}"` says the total.
+      const parts = this.textParts(label);
       const look = this.face();
       this.eatSym("->");
-      return { k: "button", label, action: this.action(), ...(look ? { look } : {}), span };
+      return { k: "button", label, parts, action: this.action(), ...(look ? { look } : {}), span };
     }
     if (t.k === "kw" && t.s === "input") {
       const span = this.eatKw("input").span;

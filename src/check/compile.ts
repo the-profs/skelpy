@@ -7,7 +7,7 @@ import type { Program } from "./program.ts";
 import { checkReplicas as checkReplicaFlows } from "./effect/replica.ts";
 import { checkMigrates } from "./schema.ts";
 import { walkExpr, walkItem, walkStmts } from "./walk.ts";
-import { expandUi } from "./ui/expand.ts";
+import { checkComponents, expandUi } from "./ui/expand.ts";
 import { checkValueExpr } from "./expr.ts";
 import { checkPure, propagateServerPures, pureIsClosed } from "./pure.ts";
 import { checkFlow, checkPresenceStore, checkScreen } from "./ui/screen.ts";
@@ -27,6 +27,7 @@ export function compile(source: string, items: Item[]): Program {
   checkNames(items);
   items = [...items, operatorForget()];
   const prog = indexItems(items);
+  checkComponents(prog);
   for (const screen of prog.screens.values()) screen.ui = expandUi(screen.ui, prog.components, 0);
   checkRecords(prog);
   checkShapes(prog);

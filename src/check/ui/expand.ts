@@ -1,9 +1,13 @@
 import { fail, type Span } from "../../errors/errors.ts";
 import type { SExpr } from "../../syntax/expr.ts";
 import type { Item } from "../../syntax/parser.ts";
+import type { Program } from "../program.ts";
+import { childExprs } from "../walk.ts";
 import type { Action, Ui } from "../../syntax/ui.ts";
 
 type Subst = { exprs: Map<string, SExpr>; actions: Map<string, Action> };
+
+let renamed = 0;
 
 export function expandUi(ui: Ui[], components: Map<string, Item & { k: "component" }>, depth: number): Ui[] {
   const out: Ui[] = [];
@@ -58,17 +62,22 @@ function substUi(node: Ui, subst: Subst): Ui {
     return { ...node, children: node.children.map((child) => substUi(child, subst)) };
   }
   if (node.k === "text") return { ...node, parts: node.parts.map((part) => (part.k === "expr" ? { ...part, e: substExpr(part.e, subst) } : part)) };
-  if (node.k === "button") return { ...node, action: substAction(node.action, subst) };
+  if (node.k === "button") return { ...node, parts: node.parts.map((part) => (part.k === "expr" ? { ...part, e: substExpr(part.e, subst) } : part)), action: substAction(node.action, subst) };
   if (node.k === "if") {
     return { ...node, cond: substExpr(node.cond, subst), then: node.then.map((child) => substUi(child, subst)), else: node.else.map((child) => substUi(child, subst)) };
   }
   if (node.k === "for") {
+    // The loop name of a component is its own: it is renamed, so an argument that names the same thing as the
+    // screen is not taken for the component's row. A name with a quote in it cannot be written in a program.
+    const fresh = `${node.item}'${++renamed}`;
+    const inner = { ...subst, exprs: new Map(subst.exprs).set(node.item, { k: "name", n: fresh, span: node.span } as SExpr) };
     return {
       ...node,
+      item: fresh,
       args: node.args.map((arg) => substExpr(arg, subst)),
-      key: node.key ? substExpr(node.key, subst) : null,
+      key: node.key ? substExpr(node.key, inner) : null,
       source: node.source ? substExpr(node.source, subst) : null,
-      children: node.children.map((child) => substUi(child, subst)),
+      children: node.children.map((child) => substUi(child, inner)),
     };
   }
   if (node.k === "component") {
@@ -114,16 +123,81 @@ export function substExpr(expr: SExpr, subst: { exprs: Map<string, SExpr> }, bou
   if (expr.k === "forgotten") return { ...expr, subject: substExpr(expr.subject, subst, bound) };
   if (expr.k === "method") return { ...expr, recv: substExpr(expr.recv, subst, bound), args: expr.args.map((arg) => substExpr(arg, subst, bound)) };
   if (expr.k === "record") return { ...expr, fields: expr.fields.map((field) => ({ ...field, value: substExpr(field.value, subst, bound) })) };
+  // A fold or a map inside a component names its own row and sum, renamed in the same way.
   if (expr.k === "fold") {
-    const inner = new Set(bound);
-    inner.add(expr.acc);
-    inner.add(expr.item);
-    return { ...expr, list: substExpr(expr.list, subst, bound), init: substExpr(expr.init, subst, bound), body: substExpr(expr.body, subst, inner) };
+    const acc = `${expr.acc}'${++renamed}`;
+    const item = `${expr.item}'${++renamed}`;
+    const inner = { exprs: new Map(subst.exprs).set(expr.acc, { k: "name", n: acc, span: expr.span } as SExpr).set(expr.item, { k: "name", n: item, span: expr.span } as SExpr) };
+    return { ...expr, acc, item, list: substExpr(expr.list, subst, bound), init: substExpr(expr.init, subst, bound), body: substExpr(expr.body, inner, bound) };
   }
   if (expr.k === "map") {
-    const inner = new Set(bound);
-    inner.add(expr.item);
-    return { ...expr, list: substExpr(expr.list, subst, bound), body: substExpr(expr.body, subst, inner) };
+    const item = `${expr.item}'${++renamed}`;
+    const inner = { exprs: new Map(subst.exprs).set(expr.item, { k: "name", n: item, span: expr.span } as SExpr) };
+    return { ...expr, item, list: substExpr(expr.list, subst, bound), ...(expr.init ? { init: substExpr(expr.init, subst, bound) } : {}), body: substExpr(expr.body, inner, bound) };
   }
   return expr;
+}
+
+// A component reads what it is given and what the whole program declares, and nothing of the screen it is put
+// in: a name it is not given would be whatever that screen calls by it.
+export function checkComponents(prog: Program) {
+  const declared = new Set<string>([
+    ...prog.shared.keys(), ...prog.pures.keys(), ...prog.effects.keys(), ...prog.flows.keys(), ...prog.tags.keys(),
+    ...prog.enums.keys(), ...prog.records.keys(), ...prog.screens.keys(), ...prog.components.keys(),
+    "caller", "operator", "clock", "presence", "anyone", "Id",
+  ]);
+  for (const component of prog.components.values()) {
+    const given = new Set(component.params.map((param) => param.name));
+    const visit = (ui: Ui[], bound: Set<string>) => {
+      for (const node of ui) {
+        const check = (e: SExpr, inner: Set<string>) => {
+          if (e.k === "name" && !inner.has(e.n) && !given.has(e.n) && !declared.has(e.n)) {
+            fail(e.span, `component ${component.name} reads ${e.n}, which it is not given`, `give it: component ${component.name}(${[...given, e.n].join(", ")}: ...)`);
+          }
+          if (e.k === "fold") {
+            check(e.list, inner);
+            check(e.init, inner);
+            check(e.body, new Set([...inner, e.acc, e.item]));
+            return;
+          }
+          if (e.k === "map") {
+            check(e.list, inner);
+            if (e.init) check(e.init, inner);
+            check(e.body, new Set([...inner, e.item]));
+            return;
+          }
+          if (e.k === "is" && e.pattern.k === "some") inner.add(e.pattern.name);
+          for (const child of childExprs(e)) check(child, inner);
+        };
+        if (node.k === "text" || node.k === "button") for (const part of node.parts) if (part.k === "expr") check(part.e, bound);
+        if (node.k === "button") actionExprs(node.action).forEach((e) => check(e, bound));
+        if (node.k === "if") {
+          const inner = new Set(bound);
+          check(node.cond, inner);
+          visit(node.then, inner);
+          visit(node.else, bound);
+        }
+        if (node.k === "for") {
+          if (node.source) check(node.source, bound);
+          node.args.forEach((arg) => check(arg, bound));
+          const inner = new Set([...bound, node.item]);
+          if (node.key) check(node.key, inner);
+          visit(node.children, inner);
+        }
+        if (node.k === "column" || node.k === "row" || node.k === "scroll" || node.k === "table" || node.k === "cell" || node.k === "layer") visit(node.children, bound);
+        if (node.k === "component") for (const arg of node.args) {
+          if (arg.expr) check(arg.expr, bound);
+          if (arg.action) actionExprs(arg.action).forEach((e) => check(e, bound));
+        }
+        if (node.k === "input") for (const call of [node.call, node.else]) call?.args.forEach((e) => check(e, bound));
+      }
+    };
+    visit(component.ui, new Set());
+  }
+}
+
+function actionExprs(action: Action): SExpr[] {
+  if (action.k === "call" || action.k === "go") return action.args;
+  if (action.k === "assign") return [action.expr];
+  return [];
 }
