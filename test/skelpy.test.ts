@@ -1046,7 +1046,7 @@ describe("disk log", () => {
     expect(Buffer.from(readFileSync(path)).equals(Buffer.from(flipped))).toBe(true);
   });
 
-  test("a torn tail is saved beside the log", async () => {
+  test("a torn tail is cut, and kept nowhere", async () => {
     const source = await Bun.file("examples/stock.sky").text();
     const path = join(tmpdir(), `skelpy-tail-${Date.now()}`);
     const world = new World(load(source));
@@ -1066,10 +1066,11 @@ describe("disk log", () => {
     writeFileSync(path, damaged);
     const loaded = new World(load(source));
     attachLog(loaded, path);
+    // A frame that a crash cut was never acknowledged, and a copy of its bytes would be out of the reach of forget.
     const kept = new Uint8Array(readFileSync(path));
-    const tail = new Uint8Array(readFileSync(`${path}.tail`));
-    expect(Buffer.concat([kept, tail]).equals(Buffer.from(damaged))).toBe(true);
-    expect(tail.length).toBeGreaterThan(0);
+    expect(kept.length).toBeLessThan(damaged.length);
+    expect(Buffer.from(damaged.subarray(0, kept.length)).equals(Buffer.from(kept))).toBe(true);
+    expect(existsSync(`${path}.tail`)).toBe(false);
     expect(equal(loaded.read("stock")!, vint(4))).toBe(true);
   });
 
@@ -1104,7 +1105,7 @@ describe("disk log", () => {
     console.warn = previous;
     server.stop(true);
     const line = warnings.find((item) => item.startsWith("log:"));
-    expect(line).toBe(logCutLine({ bytes: new Uint8Array(readFileSync(`${path}.tail`)).length, events: 1 }));
+    expect(line).toBe(logCutLine({ bytes: flipped.length - new Uint8Array(readFileSync(path)).length, events: 1 }));
     expect(line).toContain("lost 1 event");
     writeFileSync(path, flipped);
     const proc = Bun.spawnSync([process.execPath, join(import.meta.dir, "../src/serve/cli.ts"), "call", "buy", sky], {

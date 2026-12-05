@@ -1,4 +1,4 @@
-import { createHash, timingSafeEqual } from "crypto";
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "crypto";
 import { compile } from "../check/compile.ts";
 import { personalField } from "../check/personal.ts";
 import { FLOW_CAP, type Program, type QueueNeed } from "../check/program.ts";
@@ -16,7 +16,7 @@ import { equal, field, idKey, isTruthy, rec, reveal, vid, vint, vtext, NONE, typ
 import { accountId, CODE_LIFE_MS, CODES_PER_PERSON, codeKey, JOIN_FAILURES, JOIN_WINDOW_MS, newCode, newToken, hasRoom, openGate, take, tokenKey, verifyOperator, type Bucket } from "./call/admit.ts";
 import { deliverReady, headCrossing } from "./journal/crossing.ts";
 import { createFlowCache } from "./session/flow.ts";
-import { compactJournal, exportJournal, foldShared, ingestLog, patchesAfter, persistAccount, persistJournal, revertForgets, type Journal } from "./journal/journal.ts";
+import { compactJournal, exportJournal, foldShared, ingestLog, patchesAfter, persistAccount, persistJournal, persistKey, revertForgets, type Journal } from "./journal/journal.ts";
 import { type CallMode, type LiveCall, type Outcome } from "./call/outcome.ts";
 import { createPatchCache, fanout as runFanout } from "./session/patch.ts";
 import { layerLocal, openSession, resetSurface as fillSurface, screenAllowed as allowScreen, type SessionState } from "./session/presence.ts";
@@ -143,6 +143,7 @@ export class World {
   private turnWrites: [string, Value][] | null = null;
   private draft: Map<string, Value> | null = null;
   private crossHash = new Map<string, string>();
+  private subjectKeys = new Map<string, string>();
   private rewrite = false;
   private pendingFold: { collection: string; rows: number; personal: boolean } | null = null;
   private foldStats = new Map<string, { collection: string; rows: number; personal: boolean }>();
@@ -534,7 +535,7 @@ export class World {
           const key = textOf(op, "key");
           if (!key) return [];
           const args = field(op, "args")?.t === "list" ? field(op, "args")!.xs : [];
-          const hash = textOf(op, "hash") || argsHash(args);
+          const hash = textOf(op, "hash") || this.hashArgs(args);
           const known = this.crossHash.get(key);
           return [{ op, duplicate: known !== undefined && known === hash }];
         });
@@ -1216,6 +1217,20 @@ export class World {
 
   private retries = new WeakMap<PendingJob | Crossing, number>();
 
+  // The hash of a crossing's arguments, with each person's value sealed by that person's key.
+  hashArgs(args: Value[]): string {
+    return argsHash(args, (value) => {
+      const subject = idKey(value.subject);
+      let key = this.subjectKeys.get(subject);
+      if (!key) {
+        key = randomBytes(32).toString("hex");
+        this.subjectKeys.set(subject, key);
+        persistKey(this.journal(), subject, key, { append: this.append, store: this.store });
+      }
+      return vtext(createHmac("sha256", key).update(encode(value.v)).digest("hex"));
+    });
+  }
+
   // The event of a job that the clock ran and that was refused: it writes nothing and says why, and the replay of
   // the log reads it as the job being done, as it reads an event that committed.
   private settle(job: PendingJob, outcome: Outcome) {
@@ -1368,12 +1383,12 @@ export class World {
   private mismatch(job: Crossing): boolean {
     if (job.kind === "forget") return false;
     const known = this.crossHash.get(job.key);
-    const hash = job.hash || argsHash(job.args);
+    const hash = job.hash || this.hashArgs(job.args);
     return !!known && !!hash && known !== hash;
   }
 
   private compensate(job: Crossing, group?: string): string {
-    const hash = job.hash || argsHash(job.args);
+    const hash = job.hash || this.hashArgs(job.args);
     const mark = conflictMark(job.key, hash);
     if (this.doneCross.has(mark)) return "duplicate";
     const intent = group ?? `${job.callerKey}:${job.intent}`;
@@ -1474,10 +1489,10 @@ export class World {
   private receive(job: Crossing): string {
     if (job.kind === "forget") return "later";
     if (this.mismatch(job)) {
-      const mark = conflictMark(job.key, job.hash || argsHash(job.args));
+      const mark = conflictMark(job.key, job.hash || this.hashArgs(job.args));
       if (this.doneCross.has(mark)) return "duplicate";
       if (job.at > this.time) return "later";
-      const listed = this.outbox.find((item) => item.intent === job.intent && item.key === job.key && item.hash === (job.hash || argsHash(job.args)));
+      const listed = this.outbox.find((item) => item.intent === job.intent && item.key === job.key && item.hash === (job.hash || this.hashArgs(job.args)));
       if (!listed) return "duplicate";
       const head = this.outbox.reduce((min, item) => (item.intent === job.intent ? Math.min(min, item.ord) : min), listed.ord);
       if (listed.ord !== head) return "held";
@@ -1688,6 +1703,7 @@ export class World {
       back: (session) => w.back(session),
       scrollWord: (session, word) => w.scrollWord(session, word),
       bindRuntime: (env) => w.bindRuntime(env),
+      hashArgs: (args) => w.hashArgs(args),
       visibleShared: () => w.visibleShared(),
       noteWrite: (name, value) => {
         if (w.draft) w.draft.set(name, value);
@@ -1774,6 +1790,7 @@ export class World {
       get nextOrd() { return w.nextOrd; },
       set nextOrd(value) { w.nextOrd = value; },
       get crossHash() { return w.crossHash; },
+      get subjectKeys() { return w.subjectKeys; },
       set crossHash(value) { w.crossHash = value; },
     };
   }

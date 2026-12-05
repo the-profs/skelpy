@@ -22,16 +22,6 @@ export function replaceFile(path: string, bytes: Uint8Array) {
   }
 }
 
-function keepTail(path: string, cut: Uint8Array) {
-  if (cut.length === 0) return;
-  const tail = `${path}.tail`;
-  const prev = existsSync(tail) ? new Uint8Array(readFileSync(tail)) : new Uint8Array();
-  const out = new Uint8Array(prev.length + cut.length);
-  out.set(prev, 0);
-  out.set(cut, prev.length);
-  replaceFile(tail, out);
-}
-
 export function logCutLine(cut: { bytes: number; events: number }): string {
   const events = cut.events === 1 ? "lost 1 event" : `lost ${cut.events} events`;
   return `log: trimmed ${cut.bytes} bytes, ${events}`;
@@ -124,10 +114,9 @@ export function attachLog(world: World, logPath: string): { bytes: number; event
   if (existsSync(logPath)) {
     const bytes = new Uint8Array(readFileSync(logPath));
     const end = world.loadLog(bytes);
-    if (end < bytes.length) {
-      keepTail(logPath, bytes.subarray(end));
-      trimFile(logPath, end);
-    }
+    // A frame cut by a crash was never acknowledged, so it is not a commit, and its bytes are not kept anywhere:
+    // a copy of them would hold what `forget` cannot reach.
+    if (end < bytes.length) trimFile(logPath, end);
     cut = world.logCut;
   }
   const log = openLog(logPath);

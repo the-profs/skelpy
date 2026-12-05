@@ -13,6 +13,8 @@ import {
   foldCrossings,
   frame,
   accountFrame,
+  isKeyFrame,
+  keyFrame,
   hasMagic,
   isAccount,
   isRowPatch,
@@ -25,6 +27,7 @@ import {
   scanFrames,
   snapshotFrom,
   snapshotValue,
+  textOf,
   u32bytes,
   type Crossing,
   type Event,
@@ -65,6 +68,8 @@ export type Journal = {
   lastCrossing: Crossing | null;
   nextOrd: Map<string, number>;
   crossHash: Map<string, string>;
+  // The key of each person whose values have entered a hash, by the person's id. `forget` deletes it.
+  readonly subjectKeys: Map<string, string>;
 };
 
 export function exportJournal(state: Journal): Uint8Array {
@@ -88,7 +93,11 @@ export function ingestLog(state: Journal, bytes: Uint8Array, hooks: { reindex():
   const embeddedEvents = embedded?.t === "list" ? embedded.xs : [];
   const rest = frames.slice(1);
   const visitors = rest.filter(isAccount);
-  state.log = (embeddedEvents.length > 0 ? embeddedEvents : rest.filter((value) => !isAccount(value))).map(eventFrom);
+  state.log = (embeddedEvents.length > 0 ? embeddedEvents : rest.filter((value) => !isAccount(value) && !isKeyFrame(value))).map(eventFrom);
+  state.subjectKeys.clear();
+  const keys = field(root, "keys");
+  if (keys?.t === "rec") for (const [subject, key] of keys.f) if (key.t === "text") state.subjectKeys.set(subject, key.s);
+  for (const item of rest.filter(isKeyFrame)) state.subjectKeys.set(textOf(item, "subject"), textOf(item, "key"));
   const seq = field(root, "seq");
   const time = field(root, "time");
   const next = field(root, "next");
@@ -205,6 +214,23 @@ export function persistAccount(
   state.headed = true;
 }
 
+export function persistKey(
+  state: Journal,
+  subject: string,
+  key: string,
+  io: { append: ((bytes: Uint8Array) => void) | null; store: ((bytes: Uint8Array) => void) | null },
+) {
+  if (io.append && state.headed && !state.rewrite) {
+    io.append(keyFrame(subject, key));
+    return;
+  }
+  if (!io.store) return;
+  io.store(journalBytes(state));
+  state.rewrite = false;
+  state.durable = state.log.length;
+  state.headed = true;
+}
+
 export function compactJournal(state: Journal, untilSeq: bigint, hooks: { reindex(): void; save(): void }) {
   const dropped = state.log.filter((event) => event.seq <= untilSeq);
   if (dropped.length === 0) return;
@@ -248,12 +274,17 @@ export function revertForgets(state: Journal, ids: Value[], hooks: ForgetHooks):
   const compacted = state.compacted;
   const lastCrossing = state.lastCrossing;
   const forgetDone = new Set(state.forgetDone);
+  const keys = new Map(state.subjectKeys);
   // The events that hold a mark are copied before they are cleared, and every other event is the
   // same object as before.
   state.log = log.slice();
   const copied = new Set<Event>();
   for (const id of ids) redactId(state, id, hooks, copied);
+  // Without its key, a hash that held one of the person's values cannot be matched to it any more.
+  for (const id of ids) state.subjectKeys.delete(idKey(id));
   return () => {
+    state.subjectKeys.clear();
+    for (const [subject, key] of keys) state.subjectKeys.set(subject, key);
     state.log = log;
     state.shared = shared;
     state.outbox = outbox;
@@ -443,6 +474,7 @@ function logRoot(state: Journal, events: Value[]): Value {
     seq: vint(state.seq),
     time: vint(state.time),
     accounts: rec(accounts),
+    keys: rec(Object.fromEntries([...state.subjectKeys].map(([subject, key]) => [subject, vtext(key)]))),
     gates: rec(gates),
     events: { t: "list", xs: events },
     snapshot: snapshotValue(state.compacted),
