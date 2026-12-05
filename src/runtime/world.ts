@@ -10,8 +10,8 @@ import type { SExpr } from "../syntax/expr.ts";
 import { parse, type Item, type Stmt } from "../syntax/parser.ts";
 import { CROSS, applySchedule, argsHash, conflictMark, foldCrossings, foreignDeliveries, rowPatch, textOf, touches, type Crossing, type Event, type LogSnapshot, type PendingJob } from "../log/log.ts";
 import { indexMarks, personalSubjects, sealAgainst, sealValue, unindexMarks } from "../value/personal.ts";
-import { field, idKey, isTruthy, rec, reveal, vid, vint, vtext, NONE, type Value } from "../value/value.ts";
-import { accountId, admitAddress, openGate, verifyOperator } from "./call/admit.ts";
+import { equal, field, idKey, isTruthy, rec, reveal, vid, vint, vtext, NONE, type Value } from "../value/value.ts";
+import { accountId, admitAddress, CODE_LIFE_MS, CODES_PER_PERSON, codeKey, JOIN_FAILURES, JOIN_WINDOW_MS, newCode, newToken, openGate, tokenKey, verifyOperator } from "./call/admit.ts";
 import { deliverReady, headCrossing } from "./journal/crossing.ts";
 import { createFlowCache } from "./session/flow.ts";
 import { compactJournal, exportJournal, foldShared, ingestLog, patchesAfter, persistAccount, persistJournal, revertForgets, type Journal } from "./journal/journal.ts";
@@ -165,6 +165,75 @@ export class World {
 
   account(token: string): Value {
     return accountId(this.accounts, token, () => vid(this.nextId++), (key, id) => persistAccount(this.journal(), key, id, this.append));
+  }
+
+  // ---- one person on more than one device
+
+  private links = new Map<string, { id: Value; expires: number }>();
+  private joinFailures = new Map<string, { count: number; since: number }>();
+  // The wall clock, which a test sets. The world's own time is the log's, and a code lives in real minutes.
+  now = () => Date.now();
+
+  // A code that a second device gives to `join` to be the same person as the one who holds `token`. Null when
+  // that token is not a person yet: a window that has not been opened has nobody to link.
+  linkCode(token: string): string | null {
+    const id = this.accounts.get(tokenKey(token));
+    if (!id) return null;
+    const now = this.now();
+    for (const [key, link] of this.links) if (link.expires <= now) this.links.delete(key);
+    const mine = [...this.links].filter(([, link]) => equal(link.id, id));
+    while (mine.length >= CODES_PER_PERSON) this.links.delete(mine.shift()![0]);
+    const code = newCode();
+    this.links.set(codeKey(code), { id, expires: now + CODE_LIFE_MS });
+    return code;
+  }
+
+  // The token of a new device that is the person the code was made for. A code is used once. An address that
+  // keeps giving codes that are not there is told to wait: the code is 50 bits and lives five minutes, and this
+  // keeps a guess from being worth the time.
+  join(code: string, address: string): { token: string } | "busy" | null {
+    const now = this.now();
+    const failed = this.joinFailures.get(address);
+    if (failed && now - failed.since >= JOIN_WINDOW_MS) this.joinFailures.delete(address);
+    const seen = this.joinFailures.get(address);
+    if (seen && seen.count >= JOIN_FAILURES) return "busy";
+    const key = codeKey(code);
+    const link = this.links.get(key);
+    if (!link || link.expires <= now) {
+      this.joinFailures.set(address, { count: (seen?.count ?? 0) + 1, since: seen?.since ?? now });
+      return null;
+    }
+    this.links.delete(key);
+    const token = newToken();
+    const hashed = tokenKey(token);
+    this.accounts.set(hashed, link.id);
+    persistAccount(this.journal(), hashed, link.id, this.append);
+    return { token };
+  }
+
+  // The token of a window that was a person and is not now.
+  signedOut(token: string): boolean {
+    return !this.accounts.has(tokenKey(token));
+  }
+
+  // Every other device of the person who holds `token` stops being them. The count is how many were.
+  signOutOthers(token: string): number {
+    const mine = tokenKey(token);
+    const id = this.accounts.get(mine);
+    if (!id) return 0;
+    let gone = 0;
+    for (const [key, other] of [...this.accounts]) {
+      if (key === mine || !equal(other, id)) continue;
+      this.accounts.delete(key);
+      gone++;
+    }
+    for (const [key, link] of [...this.links]) if (equal(link.id, id)) this.links.delete(key);
+    if (gone > 0) {
+      // A person who left is not something that an appended frame can say, so the log is written whole.
+      this.rewrite = true;
+      this.saved();
+    }
+    return gone;
   }
 
   bind(name: string, token: string): Value {

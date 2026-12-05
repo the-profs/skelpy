@@ -48,6 +48,29 @@ try {
   report.check("three guests do not fit in two seats, so Luigi is declined", await shows(luigi, "Luigi: 3 guests, Declined"));
   report.check("the declined request left the seats alone", await shows(anna, "19:00: 2 seats"));
 
+  // Anna's phone: the same person, by a code made on the laptop and typed on the phone.
+  const laptop = await anna.context().newPage();
+  await laptop.goto(`${dev.url}/account`);
+  await laptop.getByRole("button", { name: "Show a code" }).click();
+  const code = await laptop.locator("#code").filter({ hasText: /[0-9A-Z]{5}-[0-9A-Z]{5}/ }).textContent({ timeout: 3000 }).catch(() => "");
+  report.check("the laptop shows a code", /^[0-9A-Z]{5}-[0-9A-Z]{5}$/.test(code ?? ""));
+  const phone = await (await browser.newContext()).newPage();
+  phone.on("pageerror", (err) => problems.push(`phone: ${err.message}`));
+  await phone.goto(`${dev.url}/account`);
+  await phone.getByLabel("Code from the other device").fill((code ?? "").toLowerCase());
+  await phone.getByRole("button", { name: "Use it" }).click();
+  report.check("the phone, with the code, is Anna and sees her booking", await shows(phone, "Anna: 2 guests, Confirmed", 5000));
+  const stranger = await (await browser.newContext()).newPage();
+  await stranger.goto(`${dev.url}/account`);
+  await stranger.getByLabel("Code from the other device").fill(code ?? "");
+  await stranger.getByRole("button", { name: "Use it" }).click();
+  report.check("the same code does not work twice", await stranger.getByText("That code is not valid").waitFor({ timeout: 3000 }).then(() => true, () => false));
+  await laptop.getByRole("button", { name: "Sign out the other devices" }).click();
+  report.check("the laptop says it signed the phone out", await laptop.getByText("One other device was signed out.").waitFor({ timeout: 3000 }).then(() => true, () => false));
+  await phone.goto(dev.url);
+  report.check("the phone is a stranger again, and Anna's booking is not there", (await shows(phone, "19:00: 2 seats")) && (await phone.getByText("Anna:").count()) === 0);
+  await laptop.close();
+
   await anna.getByRole("button", { name: "cancel" }).click();
   report.check("the cancelled seats come back in the other window", await shows(luigi, "19:00: 4 seats"));
 

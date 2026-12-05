@@ -6,6 +6,7 @@ import { World } from "../runtime/world.ts";
 import { encode, decode } from "../value/codec.ts";
 import { field, rec, vtext, type Value } from "../value/value.ts";
 import { browserRuntime } from "./browser-runtime.ts";
+import { newToken } from "../runtime/call/admit.ts";
 
 const LATENCY_MS = 300;
 const BAND_BYTES = 256;
@@ -105,6 +106,53 @@ ${links}
 <script src="/runtime.js"></script>`;
 }
 
+// What `/account` shows, for the person who is on this device: a code that makes another device the same person,
+// a place to type such a code, and a way to cut the other devices off. It is the server's, not the program's.
+export function accountPage(): string {
+  return `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>This device</title>
+<style>
+  body { font: 16px/1.5 system-ui, sans-serif; margin: 2rem auto; max-width: 32rem; padding: 0 1rem; color: CanvasText; background: Canvas; }
+  h1 { font-size: 1.3rem; } h2 { font-size: 1rem; margin-top: 2rem; }
+  button, input { font: inherit; padding: 0.4rem 0.7rem; }
+  input { text-transform: uppercase; letter-spacing: 0.1em; width: 14ch; }
+  #code { font: 1.6rem/1.2 ui-monospace, monospace; letter-spacing: 0.15em; margin: 0.6rem 0; }
+  [role="status"] { min-height: 1.5em; }
+</style>
+<h1>This device</h1>
+<p>You are the same person on every device that has the same code. A code works once, for five minutes.</p>
+<h2>Use this person on another device</h2>
+<button id="link">Show a code</button>
+<p id="code" aria-live="polite"></p>
+<h2>Be a person you already are</h2>
+<form id="join"><label for="typed">Code from the other device</label><br><input id="typed" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="14"> <button>Use it</button></form>
+<h2>Cut the other devices off</h2>
+<button id="others">Sign out the other devices</button>
+<p role="status" id="note"></p>
+<p><a href="/">Back</a></p>
+<script>
+const note = (text) => (document.getElementById("note").textContent = text);
+const post = (path, body) => fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body ?? {}) });
+document.getElementById("link").onclick = async () => {
+  const res = await post("/account/link");
+  if (res.status === 409) return note("Open the app on this device first, then come back.");
+  const { code, minutes } = await res.json();
+  document.getElementById("code").textContent = code;
+  note("Type it on the other device within " + minutes + " minutes.");
+};
+document.getElementById("join").onsubmit = async (ev) => {
+  ev.preventDefault();
+  const res = await post("/account/join", { code: document.getElementById("typed").value });
+  if (res.status === 429) return note("Too many tries. Wait a few minutes.");
+  if (!res.ok) return note("That code is not valid. It may have been used, or it ran out.");
+  location.href = "/";
+};
+document.getElementById("others").onclick = async () => {
+  const { gone } = await (await post("/account/others")).json();
+  note(gone === 0 ? "There were no other devices." : gone === 1 ? "One other device was signed out." : gone + " other devices were signed out.");
+};
+</script>`;
+}
+
 export type ServeOptions = {
   file?: string;
   slow?: boolean;
@@ -152,6 +200,40 @@ function listen(world: World, source: string, opts: ServeOptions) {
         if (!world.admit(req.headers.get("x-forwarded-for") ?? "local", token.value)) return new Response("quota", { status: 429 });
         if (srv.upgrade(req, { data: { token: token.value } })) return undefined;
         return new Response("upgrade failed", { status: 400 });
+      }
+      if (url.pathname === "/account" && req.method === "GET") {
+        const token = cookieToken(req);
+        const headers: Record<string, string> = { "content-type": "text/html", "cache-control": "no-store" };
+        if (token.fresh) headers["set-cookie"] = token.header;
+        return new Response(accountPage(), { headers });
+      }
+      if (url.pathname.startsWith("/account/") && req.method === "POST") {
+        const origin = req.headers.get("origin");
+        const host = req.headers.get("host");
+        if (!origin || !host || new URL(origin).host !== host) return new Response("origin", { status: 403 });
+        const token = cookieToken(req);
+        const address = req.headers.get("x-forwarded-for") ?? "local";
+        if (url.pathname === "/account/link") {
+          const code = world.linkCode(token.value);
+          return code ? Response.json({ code, minutes: 5 }) : new Response("open the app first", { status: 409 });
+        }
+        if (url.pathname === "/account/join") {
+          const body = (await req.json().catch(() => ({}))) as { code?: unknown };
+          const joined = world.join(typeof body.code === "string" ? body.code : "", address);
+          if (joined === "busy") return new Response("wait", { status: 429 });
+          if (!joined) return new Response("no such code", { status: 404 });
+          return new Response("joined", { headers: { "set-cookie": sessionCookie(joined.token), "cache-control": "no-store" } });
+        }
+        if (url.pathname === "/account/others") {
+          const gone = world.signOutOthers(token.value);
+          // A window of a device that was signed out is closed now, and comes back as a stranger.
+          for (const [client, who] of sessions) {
+            const held = world.tokens.get(who);
+            if (held && world.signedOut(held)) (client as { close(): void }).close();
+          }
+          return Response.json({ gone });
+        }
+        return new Response("not found", { status: 404 });
       }
       if (url.pathname === "/runtime.js") {
         const js = opts.embedded ? runtime : await bundleRuntime();
@@ -374,11 +456,6 @@ function cookieToken(req: Request): { value: string; fresh: boolean; header: str
   return { value, fresh: true, header: sessionCookie(value) };
 }
 
-function newToken(): string {
-  const bytes = new Uint8Array(16);
-  crypto.getRandomValues(bytes);
-  return [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
-}
 
 function text(v: Value, name: string): string {
   const found = field(v, name);

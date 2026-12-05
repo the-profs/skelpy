@@ -90,3 +90,35 @@ function decodeGate(params: { type: { name: string } }[], body: string): Value[]
   }
   return null;
 }
+
+// A token is 128 random bits, and what a window holds in its cookie.
+export function newToken(): string {
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  return [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+// A code that links a second device is typed by a person, so it has no letter that looks like another: 10 of
+// 32 characters, which is 50 bits, shown as `ABCDE-FGHJK`. It lives five minutes and is used once.
+const CODE_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+export const CODE_LIFE_MS = 5 * 60_000;
+export const CODES_PER_PERSON = 5;
+export const JOIN_FAILURES = 10;
+export const JOIN_WINDOW_MS = 10 * 60_000;
+
+export function newCode(): string {
+  const bytes = new Uint8Array(10);
+  crypto.getRandomValues(bytes);
+  const letters = [...bytes].map((b) => CODE_ALPHABET[b & 31]!).join("");
+  return `${letters.slice(0, 5)}-${letters.slice(5)}`;
+}
+
+// What a person typed, as the code it means: upper case, no dash or space, and the letters that a code never
+// has read as the digits they look like.
+export function typedCode(text: string): string {
+  return text.toUpperCase().replace(/[^0-9A-Z]/g, "").replace(/O/g, "0").replace(/[IL]/g, "1");
+}
+
+export function codeKey(code: string): string {
+  return createHash("sha256").update(`skelpy-link\0${typedCode(code)}`).digest("hex");
+}

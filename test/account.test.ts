@@ -1,0 +1,237 @@
+import { describe, expect, test } from "bun:test";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { tmpdir } from "os";
+import { join } from "path";
+import { attachLog } from "../src/log/disk.ts";
+import { typedCode } from "../src/runtime/call/admit.ts";
+import { load, World } from "../src/runtime/world.ts";
+import { serveProgram } from "../src/serve/http.ts";
+import { vtext, type Value } from "../src/value/value.ts";
+
+const source = `
+  record Note { id: Id, body: Text }
+  shared notes = []
+  effect write(body: Text) {
+    allow anyone
+    notes[caller] <- Note { id: caller, body: body }
+  }
+  screen Page { text "x" }
+`;
+
+const rows = (world: World): Value[] => {
+  const notes = world.read("notes");
+  return notes?.t === "list" ? notes.xs : [];
+};
+
+function worldWithClock() {
+  const world = new World(load(source));
+  let now = 1_000_000;
+  world.now = () => now;
+  return { world, tick: (ms: number) => void (now += ms) };
+}
+
+describe("one person on two devices", () => {
+  test("a code makes a second device the same person", () => {
+    const { world } = worldWithClock();
+    const first = world.bind("w1", "laptop");
+    world.call("write", "w1", [vtext("from the laptop")]);
+    const code = world.linkCode("laptop")!;
+    const joined = world.join(code, "1.2.3.4");
+    expect(joined).not.toBeNull();
+    expect(joined).not.toBe("busy");
+    const token = (joined as { token: string }).token;
+    expect(token).not.toBe("laptop");
+    const second = world.bind("w2", token);
+    expect(second).toEqual(first);
+    world.call("write", "w2", [vtext("from the phone")]);
+    expect(rows(world).length).toBe(1);
+  });
+
+  test("a code is typed by a person, so how it is typed does not matter", () => {
+    const { world } = worldWithClock();
+    world.bind("w1", "laptop");
+    const code = world.linkCode("laptop")!;
+    expect(code).toMatch(/^[0-9A-Z]{5}-[0-9A-Z]{5}$/);
+    const loose = ` ${code.toLowerCase().replace("-", " ")} `;
+    expect(typedCode(loose)).toBe(typedCode(code));
+    expect(world.join(loose, "a")).not.toBeNull();
+  });
+
+  test("a code is used once", () => {
+    const { world } = worldWithClock();
+    world.bind("w1", "laptop");
+    const code = world.linkCode("laptop")!;
+    expect(world.join(code, "a")).toHaveProperty("token");
+    expect(world.join(code, "b")).toBeNull();
+  });
+
+  test("a code runs out after five minutes", () => {
+    const { world, tick } = worldWithClock();
+    world.bind("w1", "laptop");
+    const code = world.linkCode("laptop")!;
+    tick(5 * 60_000 - 1);
+    const fresh = world.linkCode("laptop")!;
+    tick(2);
+    expect(world.join(code, "a")).toBeNull();
+    expect(world.join(fresh, "a")).toHaveProperty("token");
+  });
+
+  test("a window that was never opened is nobody to link", () => {
+    const { world } = worldWithClock();
+    expect(world.linkCode("never-seen")).toBeNull();
+  });
+
+  test("a person has a few live codes, and the oldest goes", () => {
+    const { world } = worldWithClock();
+    world.bind("w1", "laptop");
+    const codes = Array.from({ length: 6 }, () => world.linkCode("laptop")!);
+    expect(world.join(codes[0]!, "a")).toBeNull();
+    expect(world.join(codes[5]!, "a")).toHaveProperty("token");
+  });
+
+  test("guessing is slowed: ten wrong codes from one address, and it is told to wait", () => {
+    const { world, tick } = worldWithClock();
+    world.bind("w1", "laptop");
+    const code = world.linkCode("laptop")!;
+    for (let i = 0; i < 10; i++) expect(world.join("ABCDE-FGHJ" + i, "9.9.9.9")).toBeNull();
+    expect(world.join(code, "9.9.9.9")).toBe("busy");
+    // Another address is not held back, and the first is let in again later.
+    expect(world.join("ZZZZZ-ZZZZZ", "8.8.8.8")).toBeNull();
+    tick(10 * 60_000);
+    // The code itself ran out too, so a new one is made.
+    expect(world.join(code, "9.9.9.9")).toBeNull();
+    expect(world.join(world.linkCode("laptop")!, "9.9.9.9")).toHaveProperty("token");
+  });
+
+  test("the other devices can be signed out, and the one that asked stays", () => {
+    const { world } = worldWithClock();
+    const person = world.bind("w1", "laptop");
+    const phone = (world.join(world.linkCode("laptop")!, "a") as { token: string }).token;
+    const tablet = (world.join(world.linkCode("laptop")!, "a") as { token: string }).token;
+    expect(world.signedOut(phone)).toBe(false);
+    expect(world.signOutOthers("laptop")).toBe(2);
+    expect(world.signedOut(phone)).toBe(true);
+    expect(world.signedOut(tablet)).toBe(true);
+    expect(world.signedOut("laptop")).toBe(false);
+    expect(world.bind("w2", "laptop")).toEqual(person);
+    expect(world.bind("w3", phone)).not.toEqual(person);
+  });
+
+  test("a code made before the others were signed out does not bring one back", () => {
+    const { world } = worldWithClock();
+    world.bind("w1", "laptop");
+    const code = world.linkCode("laptop")!;
+    (world.join(world.linkCode("laptop")!, "a") as { token: string }).token;
+    world.signOutOthers("laptop");
+    expect(world.join(code, "a")).toBeNull();
+  });
+});
+
+describe("and it is still so after a restart", () => {
+  function inDir<T>(use: (path: string) => T): T {
+    const dir = mkdtempSync(join(tmpdir(), "skelpy-account-"));
+    try {
+      return use(join(dir, "app.sky.log"));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+  const open = (path: string) => {
+    const world = new World(load(source));
+    attachLog(world, path);
+    return world;
+  };
+
+  test("the second device is the same person, and the log has no token in it", () => {
+    inDir((path) => {
+      const first = open(path);
+      const person = first.bind("w1", "laptop");
+      first.call("write", "w1", [vtext("a")]);
+      const phone = (first.join(first.linkCode("laptop")!, "a") as { token: string }).token;
+      first.flush?.();
+      const text = new TextDecoder("latin1").decode(readFileSync(path));
+      expect(text).not.toContain(phone);
+      const again = open(path);
+      expect(again.bind("w2", phone)).toEqual(person);
+    });
+  });
+
+  test("a device that was signed out stays signed out", () => {
+    inDir((path) => {
+      const first = open(path);
+      const person = first.bind("w1", "laptop");
+      first.call("write", "w1", [vtext("a")]);
+      const phone = (first.join(first.linkCode("laptop")!, "a") as { token: string }).token;
+      first.signOutOthers("laptop");
+      first.flush?.();
+      const again = open(path);
+      expect(again.bind("w2", "laptop")).toEqual(person);
+      expect(again.bind("w3", phone)).not.toEqual(person);
+    });
+  });
+});
+
+describe("the page and its routes", () => {
+  async function serve<T>(use: (base: string) => Promise<T>): Promise<T> {
+    const dir = mkdtempSync(join(tmpdir(), "skelpy-http-"));
+    const sky = join(dir, "app.sky");
+    writeFileSync(sky, source);
+    const server = serveProgram(source, { file: sky, port: 0 });
+    try {
+      return await use(`http://localhost:${server.port}`);
+    } finally {
+      server.stop(true);
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+  const same = (base: string) => ({ origin: base, "content-type": "application/json" });
+  const cookieOf = (res: Response) => /skelpy=([^;]+)/.exec(res.headers.get("set-cookie") ?? "")?.[1] ?? "";
+
+  test("/account is a page, and it gives a cookie to a device that has none", async () => {
+    await serve(async (base) => {
+      const res = await fetch(`${base}/account`);
+      expect(res.status).toBe(200);
+      expect(await res.text()).toContain("Sign out the other devices");
+      expect(cookieOf(res)).not.toBe("");
+    });
+  });
+
+  test("a post from another origin, or from none, is refused", async () => {
+    await serve(async (base) => {
+      for (const path of ["/account/link", "/account/join", "/account/others"]) {
+        expect((await fetch(`${base}${path}`, { method: "POST" })).status).toBe(403);
+        expect((await fetch(`${base}${path}`, { method: "POST", headers: { origin: "https://elsewhere.example" } })).status).toBe(403);
+      }
+    });
+  });
+
+  test("a device that was never opened has nobody to link", async () => {
+    await serve(async (base) => {
+      const res = await fetch(`${base}/account/link`, { method: "POST", headers: { ...same(base), cookie: "skelpy=nothing-yet" } });
+      expect(res.status).toBe(409);
+    });
+  });
+
+  test("a wrong code is 404 and a right one gives the new device its cookie", async () => {
+    await serve(async (base) => {
+      // A window that opens the app is a person: it connects, and then it can link.
+      const socket = new WebSocket(`${base.replace("http", "ws")}/live`, { headers: { origin: base, cookie: "skelpy=laptop-token" } } as never);
+      await new Promise((resolve, reject) => {
+        socket.onopen = resolve;
+        socket.onerror = reject;
+      });
+      const link = await fetch(`${base}/account/link`, { method: "POST", headers: { ...same(base), cookie: "skelpy=laptop-token" } });
+      expect(link.status).toBe(200);
+      const { code } = (await link.json()) as { code: string };
+      const wrong = await fetch(`${base}/account/join`, { method: "POST", headers: same(base), body: JSON.stringify({ code: "AAAAA-AAAAA" }) });
+      expect(wrong.status).toBe(404);
+      const joined = await fetch(`${base}/account/join`, { method: "POST", headers: same(base), body: JSON.stringify({ code }) });
+      expect(joined.status).toBe(200);
+      expect(cookieOf(joined)).not.toBe("");
+      expect(cookieOf(joined)).not.toBe("laptop-token");
+      const reused = await fetch(`${base}/account/join`, { method: "POST", headers: same(base), body: JSON.stringify({ code }) });
+      expect(reused.status).toBe(404);
+      socket.close();
+    });
+  });
+});
