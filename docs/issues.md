@@ -12,10 +12,6 @@ The order is by what a wrong result costs. Inside a level, the entries that othe
 
 ## High
 
-**I-40. Two writers of one row are not ordered, and `locks` does not keep row writers out.**
-A row access takes mode `intent` on the row's own key (`3:accts:<id>`) and two intents on one key run together (`queue.ts:91`). `locks accts` takes `2:accts`, which never meets a row key. With a `live` input that parks a commit for 40 ms, anna deposits 100, bob deposits 5 into the same row in the meantime, and the final balance is 100 and not 105.
-Fix: use the standard hierarchy. A row access takes `intent` on the collection (`2:accts`) and `exclusive` on the row key when it writes (`shared` when it only reads). `locks accts` takes `exclusive` on the collection, so it meets every row intent. The compiler knows which accesses write.
-
 **I-41. What a window sends as a call argument can still be a value that the server makes.**
 `kindError` accepts `t:"forgotten"`, and for `t:"personal"` it checks the inner value only (`kind.ts:40`). A record is checked for extra fields and not for missing ones, and `value.type` is never compared. A window sends `say(forgotten)` and the shared Text is poisoned, so every effect that reads it answers `unavailable`; it sends `say(personal of anna)` and the text is kept as anna's; it sends `save({id, label})` and a row with no `owner` is stored.
 Fix: `personal` and `forgotten` are never accepted from outside, at any depth. A record argument has exactly the declared fields and names its record, and a message argument has the listed fields. Better, each argument is decoded against its parameter type by a decoder that is made from the program, and not decoded as a generic `Value` and checked after.

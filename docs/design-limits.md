@@ -101,6 +101,7 @@ Each rule says what it forbids, why, and what would break if it were lifted. If 
 *Note:* the numbers may be tuned. The fact that each is bounded may not.
 
 **19. An effect that `locks` a collection holds it alone while it runs.**
+*Forbids:* a write of a row of that collection while it runs, and two writes of one row at once. A row is held alone, and its collection with an intent that `locks` waits for.
 *Why:* that is what lets a fold read every row. It is for a total or a `declassify`, not for a write to one row.
 
 ## One program

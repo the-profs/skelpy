@@ -706,3 +706,41 @@ describe("calls that keep what they hold each give back their own", () => {
     expect(w.call("by", "bob", []).ok).toBe(true);
   });
 });
+
+describe("two writers of one row take turns", () => {
+  const program = `
+    record Acct {
+      id: Id
+      bal: Int
+    }
+    shared accts: List[Acct] = []
+    shared total = 0
+    effect open() {
+      allow anyone
+      accts[caller] <- Acct { id: caller, bal: 0 }
+    }
+    effect deposit(who: Id, n: Int) {
+      allow anyone
+      accts[who].bal <- n
+    }
+    effect sum() locks accts {
+      allow anyone
+      total <- fold(accts, 0) { acc, a in acc + a.bal }
+    }
+    screen Page { text "{total}" }
+  `;
+
+  test("a second write of a held row waits, a write of another row does not, and locks waits for both", () => {
+    const w = new World(load(program));
+    const anna = w.session("anna");
+    const bob = w.session("bob");
+    w.call("open", "anna", []);
+    w.call("open", "bob", []);
+    const first = w.call("deposit", "anna", [anna, vint(100)], undefined, "d1", undefined, undefined, { keep: true });
+    expect(first.ok).toBe(true);
+    expect(w.call("deposit", "bob", [anna, vint(5)]).waiting).toBe(true);
+    expect(w.call("deposit", "bob", [bob, vint(7)]).ok).toBe(true);
+    expect(w.call("sum", "luigi", []).waiting).toBe(true);
+    w.unlock(first.ok ? first.kept : undefined);
+  });
+});
