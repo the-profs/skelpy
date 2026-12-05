@@ -27,6 +27,8 @@ import { noteSession, projectSnapshot, publishSession, reconnectView, screenDocu
 // A call id is a few characters that a window makes up. The answers kept for them are bounded.
 const CALL_ID_MAX = 64;
 const MEMO_MAX = 10_000;
+const NO_SCREEN: Item & { k: "screen" } = { k: "screen", name: "", params: [], sees: [], allow: null, locals: [], presence: [], ui: [], span: { line: 1, col: 1 } };
+
 // The most a window may keep in one `local` or `presence`, encoded. A draft of a long text fits.
 const WINDOW_VALUE_MAX = 64 * 1024;
 
@@ -1064,10 +1066,10 @@ export class World {
     return reconnectView(this.surface(), session, cursor);
   }
 
+  // The first screen, or for a program that has none, as a library with tests, a screen that shows nothing, so
+  // its tests open sessions and call effects as any program's do.
   private homeScreen(): Item & { k: "screen" } {
-    const screen = [...this.prog.screens.values()][0];
-    if (!screen) fail({ line: 1, col: 1 }, "no screen");
-    return screen;
+    return [...this.prog.screens.values()][0] ?? NO_SCREEN;
   }
 
   private screenFor(session: string): Item & { k: "screen" } {

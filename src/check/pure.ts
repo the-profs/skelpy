@@ -6,7 +6,6 @@ import type { Program, PureKind } from "./program.ts";
 import { rejectIdNew } from "./expr.ts";
 
 export function checkPure(prog: Program, pure: Item & { k: "pure" }) {
-  if (writesShared(pure.body)) fail(pure.span, "a pure cannot write shared state");
   walkExpr(pure.body, (e) => rejectIdNew(e));
   const names = idents(pure.body);
   if ([...prog.screens.values()].some((s) => s.presence.some((p) => p.k === "presence" && names.has(p.name)))) {
@@ -21,10 +20,6 @@ export function propagateServerPures(prog: Program) {
       if (callsServerPure(pure.body, prog)) prog.pureKind.set(pure.name, "server");
     }
   }
-}
-
-function writesShared(_expr: SExpr): boolean {
-  return false;
 }
 
 function callsServerPure(expr: SExpr, prog: Program): boolean {

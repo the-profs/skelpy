@@ -315,7 +315,7 @@ describe("nested expressions", () => {
       effect same(other: Id) {
         allow anyone
         if notes[caller] is some(mine) {
-          if mine == Note { id: other, body: "guess" } { reject "same" }
+          if mine == (Note { id: other, body: "guess" }) { reject "same" }
         }
       }
       screen Page { text "x" }
@@ -4139,7 +4139,7 @@ describe("is some without a name", () => {
     const missing = source.replace("expect orders[anna].total == 5", "expect orders[Id.new()].total == 5");
     const errors = new World(load(missing)).runTests();
     expect(errors).toHaveLength(1);
-    expect(errors[0]).toContain("is tested with `is some` or `is none`");
+    expect(errors[0]).toContain("orders[Id.new()] is not there");
   });
 });
 
@@ -4485,16 +4485,16 @@ describe("a pure inside an effect or a test", () => {
     const list = (lock: string, body: string) => `
       shared items = []
       shared total = 0
-      pure has(k: Int) -> Bool { items[k] is some }
-      pure wrapped() -> Bool { has(1) }
+      pure has(k: Id) -> Bool { items[k] is some }
+      pure wrapped(k: Id) -> Bool { has(k) }
       effect add(x: Int) ${lock} {
         allow anyone
         ${body}
       }
       screen Page { text "{total}" }
     `;
-    expect(() => load(list("", "if wrapped() {\n          total <- 1\n        }"))).toThrow(/effect add must lock items/);
-    expect(() => load(list("locks items", "if wrapped() {\n          total <- 1\n        }"))).not.toThrow();
+    expect(() => load(list("", "if wrapped(caller) {\n          total <- 1\n        }"))).toThrow(/effect add must lock items/);
+    expect(() => load(list("locks items", "if wrapped(caller) {\n          total <- 1\n        }"))).not.toThrow();
   });
 
   test("a pure does not see the names of the effect that calls it", () => {

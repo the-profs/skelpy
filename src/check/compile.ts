@@ -9,8 +9,8 @@ import { checkMigrates } from "./schema.ts";
 import { walkItem, walkStmts } from "./walk.ts";
 import { checkComponents, expandUi } from "./ui/expand.ts";
 import { checkValueExpr } from "./expr.ts";
-import { checkPure, propagateServerPures, pureIsClosed } from "./pure.ts";
-import { checkFlow, checkPresenceStore, checkScreen } from "./ui/screen.ts";
+import { checkPure, propagateServerPures } from "./pure.ts";
+import { checkFlow, checkScreen } from "./ui/screen.ts";
 import { checkTypes } from "./types.ts";
 import { checkNames } from "./names.ts";
 import { checkShapes } from "./shapes.ts";
@@ -68,7 +68,6 @@ export function compile(source: string, items: Item[]): Program {
   attempt(() => checkReplicaFlows(prog));
   attempt(() => checkMessages(prog));
   for (const screen of prog.screens.values()) attempt(() => checkScreen(prog, screen));
-  attempt(() => checkPresenceStore(prog));
   attempt(() => checkMigrates(prog));
   for (const flow of prog.flows.values()) attempt(() => checkFlow(flow, prog));
   for (const item of items) attempt(() => walkItem(item, (e) => checkValueExpr(e, prog)));
@@ -132,11 +131,29 @@ function indexItems(items: Item[]): Program {
   return prog;
 }
 
+// A record holds each record its fields name directly, and a value of it has to hold one of each. So a record
+// that holds itself, by itself or through others, can never be made. A `List` or an `Option` may be empty, and
+// ends the chain.
 function checkRecords(prog: Program) {
+  const holds = (name: string) => (prog.records.get(name)?.fields ?? []).filter((field) => prog.records.has(field.type.name));
   for (const record of prog.records.values()) {
-    for (const field of record.fields) {
-      if (field.type.name === record.name) fail(field.type.span, `${record.name} cannot contain itself`);
-    }
+    const path: string[] = [record.name];
+    const seen = new Set<string>();
+    const walk = (name: string, at: Span): void => {
+      for (const field of holds(name)) {
+        const next = field.type.name;
+        if (next === record.name) {
+          const chain = [...path, next].join(" -> ");
+          fail(path.length === 1 ? field.type.span : at, path.length === 1 ? `${record.name} cannot contain itself` : `${record.name} contains itself: ${chain}`, "make one of the fields an Option or a List, or keep the Id of the other row");
+        }
+        if (seen.has(next)) continue;
+        seen.add(next);
+        path.push(next);
+        walk(next, path.length === 2 ? field.type.span : at);
+        path.pop();
+      }
+    };
+    walk(record.name, record.span);
   }
 }
 

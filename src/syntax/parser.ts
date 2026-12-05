@@ -76,6 +76,8 @@ class Parser {
   private i = 0;
   // How many expressions and blocks are being parsed inside one another.
   private nest = 0;
+  // Whether a `Name {` here is the block that follows a condition, and not a record.
+  private noRecord = false;
   constructor(private readonly toks: Tok[]) {}
 
   private enter<T>(parse: () => T): T {
@@ -491,7 +493,7 @@ class Parser {
     }
     if (t.k === "kw" && t.s === "if") {
       const span = this.eatKw("if").span;
-      const cond = this.expr();
+      const cond = this.condition();
       const then = this.stmts();
       let els: Stmt[] = [];
       if (this.isKw("else")) {
@@ -659,7 +661,7 @@ class Parser {
     }
     if (t.k === "kw" && t.s === "if") {
       const span = this.eatKw("if").span;
-      const cond = this.expr();
+      const cond = this.condition();
       this.eatSym("{");
       const then: Ui[] = [];
       while (!this.isSym("}")) then.push(this.ui());
@@ -829,7 +831,7 @@ class Parser {
         steps.push({ k: "field", name: this.eatId(), at });
       } else {
         this.eatSym("[");
-        const i = this.expr();
+        const i = this.bracketed(() => this.expr());
         this.eatSym("]");
         steps.push({ k: "index", i });
       }
@@ -855,7 +857,34 @@ class Parser {
     return params;
   }
 
+  // The condition of an `if` is followed by its block, so `if state == Paid {` opens the block and is not a record
+  // `Paid { }`. A record in a condition is written in parentheses, `if found == (Point { x: 1 }) {`.
+  private condition(): SExpr {
+    const was = this.noRecord;
+    this.noRecord = true;
+    try {
+      return this.expr();
+    } finally {
+      this.noRecord = was;
+    }
+  }
+
+  // Inside brackets a record is a record again.
+  private bracketed<T>(parse: () => T): T {
+    const was = this.noRecord;
+    this.noRecord = false;
+    try {
+      return parse();
+    } finally {
+      this.noRecord = was;
+    }
+  }
+
   private args(): SExpr[] {
+    return this.bracketed(() => this.argsIn());
+  }
+
+  private argsIn(): SExpr[] {
     this.eatSym("(");
     const args: SExpr[] = [];
     if (!this.isSym(")")) {
@@ -871,7 +900,7 @@ class Parser {
 
   private type(): SType {
     const span = this.peek().span;
-    const name = this.isKw("Id") ? (this.eatKw("Id").s) : this.eatIdOrKwType();
+    const name = this.isKw("Id") ? (this.eatKw("Id").s) : this.eatId();
     let arg: SType | undefined;
     if (this.isSym("[")) {
       this.eatSym("[");
@@ -881,18 +910,11 @@ class Parser {
     return { name, arg, span };
   }
 
-  private eatIdOrKwType(): string {
-    const t = this.peek();
-    if ((t.k === "id" || t.k === "kw") && /^[A-Z]/.test(t.s)) {
-      this.i++;
-      return t.s;
-    }
-    return this.eatId();
-  }
+
 
   private ifExpr(): SExpr {
     const span = this.eatKw("if").span;
-    const cond = this.expr();
+    const cond = this.condition();
     this.eatSym("{");
     const then = this.isKw("if") ? this.ifExpr() : this.expr();
     this.eatSym("}");
@@ -1053,7 +1075,7 @@ class Parser {
       this.eatSym(")");
       return { k: "some", value, span };
     }
-    if (t.k === "id" && /^[A-Z]/.test(t.s) && this.peekAt(1).k === "sym" && this.peekAt(1).s === "{" && this.startsRecord()) {
+    if (t.k === "id" && /^[A-Z]/.test(t.s) && this.peekAt(1).k === "sym" && this.peekAt(1).s === "{" && !this.noRecord && this.startsRecord()) {
       const span = t.span;
       const name = this.eatId();
       this.eatSym("{");
@@ -1071,27 +1093,29 @@ class Parser {
       this.eatSym("}");
       return { k: "record", name, fields, span };
     }
-    if (t.k === "id" || (t.k === "kw" && (t.s === "history" || t.s === "presence" || t.s === "caller"))) {
+    if (t.k === "id" || (t.k === "kw" && (t.s === "history" || t.s === "presence"))) {
       const name = t.s;
       this.i++;
       return { k: "name", n: name, span: t.span };
     }
     if (t.k === "sym" && t.s === "[") {
-      this.eatSym("[");
-      const xs: SExpr[] = [];
-      if (!this.isSym("]")) {
-        xs.push(this.expr());
-        while (this.isSym(",")) {
-          this.eatSym(",");
+      return this.bracketed(() => {
+        this.eatSym("[");
+        const xs: SExpr[] = [];
+        if (!this.isSym("]")) {
           xs.push(this.expr());
+          while (this.isSym(",")) {
+            this.eatSym(",");
+            xs.push(this.expr());
+          }
         }
-      }
-      this.eatSym("]");
-      return { k: "list", xs, span: t.span };
+        this.eatSym("]");
+        return { k: "list" as const, xs, span: t.span };
+      });
     }
     if (t.k === "sym" && t.s === "(") {
       this.eatSym("(");
-      const e = this.expr();
+      const e = this.bracketed(() => this.expr());
       this.eatSym(")");
       return e;
     }

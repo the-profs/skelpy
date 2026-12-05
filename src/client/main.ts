@@ -24,8 +24,26 @@ const bound = new Map<string, Set<HTMLElement>>();
 const bindOf = new WeakMap<HTMLElement, string[]>();
 const inflight = new Set<string>();
 const specOf = new WeakMap<HTMLElement, Value>();
-const captured = new WeakMap<HTMLElement, { name: string; value: Value }>();
-let rowBinding: { name: string; value: Value } | null = null;
+// The names a node is inside: the item of each `for`, and what each `if ... is some(name)` found. A button keeps
+// the ones it was made inside, so its arguments read them when it is pressed.
+type Binding = { name: string; value: Value };
+const captured = new WeakMap<HTMLElement, Binding[]>();
+const bindings: Binding[] = [];
+
+// Runs `paint` with a name bound, as the children of a `for` row or of an `if` that found a row see it.
+function within<T>(binding: Binding, paint: () => T): T {
+  const previous = env.get(binding.name);
+  const had = env.has(binding.name);
+  env.set(binding.name, binding.value);
+  bindings.push(binding);
+  try {
+    return paint();
+  } finally {
+    bindings.pop();
+    if (had && previous) env.set(binding.name, previous);
+    else env.delete(binding.name);
+  }
+}
 const cost = { bytes: 0n, fields: "", flows: "", effects: "" };
 const pending: Pending[] = [];
 let openEffects = new Set<string>();
@@ -308,12 +326,14 @@ function fill(el: HTMLElement, node: Value, inTable: boolean, capture: boolean) 
   if (kind === "button") {
     const next = field(node, "parts")?.t === "list" ? textOf(node) : textField(node, "label");
     if (el.textContent !== next) el.textContent = next;
-    if (rowBinding) captured.set(el, rowBinding);
+    if (bindings.length) captured.set(el, [...bindings]);
     else captured.delete(el);
     return;
   }
   if (kind === "if") {
-    place(el, branch(node), false, capture);
+    const chosen = branch(node);
+    if (chosen.binding) within(chosen.binding, () => place(el, chosen.nodes, false, capture));
+    else place(el, chosen.nodes, false, capture);
     return;
   }
   if (kind === "for") fillFor(el, node, inTable);
@@ -353,13 +373,9 @@ function fillFor(el: HTMLElement, node: Value, inTable: boolean) {
       el.append(row);
       continue;
     }
-    env.set(item, rowValue);
-    rowBinding = { name: item, value: rowValue };
     const inner = inTable ? cellsOf(group.nodes) : group.nodes;
-    place(row, inner, inTable, false);
+    within({ name: item, value: rowValue }, () => place(row, inner, inTable, false));
     painted.set(row, rowValue);
-    rowBinding = null;
-    env.delete(item);
     el.append(row);
   }
   for (const row of stale.values()) row.remove();
@@ -378,13 +394,13 @@ function valueOfKey(flow: Value | undefined, key: string): Value | undefined {
   return flow.xs.find((row, index) => show(field(row, "id") ?? { t: "text", s: String(index) }) === key || String(index) === key);
 }
 
-function branch(node: Value): Value[] {
+// The branch of an `if` to show, and what `is some(name)` found, which its children see by that name.
+function branch(node: Value): { nodes: Value[]; binding: Binding | null } {
   const cond = valueToExpr(field(node, "cond") ?? { t: "none" });
-  const binding = cond.k === "is" && cond.pattern.k === "some" ? cond.pattern.name : "";
-  const previous = binding ? env.get(binding) : undefined;
-  const had = binding ? env.has(binding) : false;
-  const matched = binding
-    ? matchSome(cond.k === "is" ? cond.a : cond, binding)
+  const name = cond.k === "is" && cond.pattern.k === "some" ? cond.pattern.name : "";
+  const found = name && cond.k === "is" ? evalHole(cond.a, env, pures) : null;
+  const matched = name
+    ? found?.t === "some"
       : cond.k === "pending"
       ? inflight.has(cond.name) || openEffects.has(cond.name)
       : cond.k === "forgotten"
@@ -392,11 +408,7 @@ function branch(node: Value): Value[] {
       : isTruthy(evalHole(cond, env, pures));
   const chosen = matched ? field(node, "then") : field(node, "else");
   const nodes = chosen?.t === "list" ? chosen.xs : [];
-  if (binding) {
-    if (had && previous) env.set(binding, previous);
-    else env.delete(binding);
-  }
-  return nodes;
+  return { nodes, binding: matched && found?.t === "some" ? { name, value: found.v } : null };
 }
 
 let fields = 0;
@@ -747,12 +759,6 @@ function textOf(node: Value): string {
   return out;
 }
 
-function matchSome(subject: SExpr, name: string): boolean {
-  const value = evalHole(subject, env, pures);
-  if (value.t !== "some") return false;
-  env.set(name, value.v);
-  return true;
-}
 
 function evalEncoded(v: Value | undefined): Value {
   if (!v) return { t: "text", s: "" };
@@ -814,17 +820,9 @@ function evalArgs(action: Value, el?: HTMLElement): Value {
 }
 
 function evalAt(v: Value | undefined, el?: HTMLElement): Value {
-  const binding = el ? captured.get(el) : undefined;
-  if (!binding) return evalEncoded(v);
-  const previous = env.get(binding.name);
-  const had = env.has(binding.name);
-  env.set(binding.name, binding.value);
-  try {
-    return evalEncoded(v);
-  } finally {
-    if (had && previous) env.set(binding.name, previous);
-    else env.delete(binding.name);
-  }
+  const kept = (el ? captured.get(el) : undefined) ?? [];
+  const run = (i: number): Value => (i === kept.length ? evalEncoded(v) : within(kept[i]!, () => run(i + 1)));
+  return run(0);
 }
 
 function sendRaw(value: Value) {

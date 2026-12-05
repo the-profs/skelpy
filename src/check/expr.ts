@@ -5,9 +5,6 @@ import type { Program } from "./program.ts";
 
 export function checkValueExpr(e: SExpr, prog: Program) {
   if (e.k === "text" && Buffer.byteLength(e.s) > 4096) fail(e.span, "text is over the byte ceiling");
-  if (e.k === "index" && e.i.k === "int" && e.a.k === "name" && prog.shared.get(e.a.n)?.init.k === "list") {
-    fail(e.span, `${e.a.n} is indexed by Id`);
-  }
   if (e.k === "binop" && (e.op === "==" || e.op === "!=") && (isOptionExpr(e.a) || isOptionExpr(e.b))) {
     fail(e.span, "== is not defined on Option");
   }

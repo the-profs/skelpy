@@ -576,7 +576,7 @@ class Checker {
     for (const step of path.steps) {
       if (step.k === "index") {
         const key = this.expr(step.i, scope);
-        t = this.indexed(t, key, step.i.span);
+        t = this.indexed(t, key, step.i.span, step === path.steps[0] && this.isShared(path.root, scope) ? path.root : null);
       } else {
         step.rec = this.fieldRecord(t);
         t = this.fieldOf(t, step.name, step.at ?? span);
@@ -702,7 +702,7 @@ class Checker {
         return this.fieldOf(base, e.name, e.at ?? e.span);
       }
       case "index":
-        return this.indexed(this.expr(e.a, scope), this.expr(e.i, scope), e.i.span);
+        return this.indexed(this.expr(e.a, scope), this.expr(e.i, scope), e.i.span, e.a.k === "name" && this.isShared(e.a.n, scope) ? e.a.n : null);
       case "list": {
         let of: Ty = ANY;
         for (const x of e.xs) {
@@ -806,14 +806,28 @@ class Checker {
     return ANY;
   }
 
-  private indexed(t: Ty, key: Ty, span: Span): Ty {
+  // A list of records is read by the id of a row, which is an Id. A list of anything else is read by position, and
+  // only when it is not shared: the positions of a shared list move when someone else writes it.
+  private indexed(t: Ty, key: Ty, span: Span, shared: string | null): Ty {
     if (t.k === "any") return { k: "opt", of: ANY };
     if (t.k !== "list") {
       this.err(span, `${show(t)} is not indexed`);
       return ANY;
     }
-    if (!(key.k === "any" || key.k === "id" || key.k === "int" || key.k === "text")) this.err(span, `a row is found by an Id, found ${show(key)}`);
+    if (t.of.k === "rec" || (t.of.k === "any" && shared)) {
+      if (!(key.k === "any" || key.k === "id")) this.err(span, `${shared ?? "a list of rows"} is read by the id of a row, an Id, and this is ${show(key)}`, "positions move when a row is added or dropped; find the row by its id");
+    } else if (shared) {
+      this.err(span, `${shared} is shared, and a position in it moves when someone else writes it`, "keep the values as rows with an id, and find one by its id");
+    } else if (t.of.k !== "any" && !(key.k === "any" || key.k === "int")) {
+      this.err(span, `a list is read by a position, an Int, and this is ${show(key)}`);
+    }
     return { k: "opt", of: t.of };
+  }
+
+  // Whether a name is the shared state, and not a local of the same name.
+  private isShared(name: string, scope: Scope): boolean {
+    const declared = this.shared.get(name);
+    return declared !== undefined && scope.get(name) === declared;
   }
 
   private binop(e: SExpr & { k: "binop" }, scope: Scope): Ty {
@@ -1034,11 +1048,15 @@ class Checker {
         case "button":
           this.action(node.action, scope);
           break;
-        case "if":
+        case "if": {
           this.condition(node.cond, scope);
-          this.ui(node.then, scope);
+          // `if rows[id] is some(row)` names the row for what the branch shows, as it does in an effect.
+          const inner = new Map(scope);
+          this.bindPattern(node.cond, inner);
+          this.ui(node.then, inner);
           this.ui(node.else, scope);
           break;
+        }
         case "for": {
           let item: Ty = ANY;
           if (node.source) item = this.itemOf(this.expr(node.source, scope), node.source.span);
