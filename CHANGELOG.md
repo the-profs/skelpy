@@ -6,6 +6,8 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 
 ### Added
 
+- The server checks the arguments of a call against the parameters of the effect before anything reads them: how many, and the kind of each, down to the currency of a `Money`, the tags of an enum, the elements of a list, and the fields of a record. A `Text` could be written into an `Int` or an `Id` field by a window that sent one. See What a window sends in the reference.
+- A call that committed is not run again when its window sends it again after the server restarted. The id of the call is in the event, and the answer belongs to the person who made it. The answers kept in memory are the last 10000.
 - A name means one thing. `caller`, `operator`, and `clock` cannot be made by a program, a name is declared once, and a parameter, a `let`, a loop variable, or a fold variable no longer hides another name that can be seen from there. See Names in the reference. A parameter named `caller` let a client choose its own identity, and `let caller = other` let an effect write two rows, so these programs do not compile now.
 - An effect may call a `pure` that reads shared state. The pure reads what the effect has written so far, and the compiler asks the effect to lock what the pure reads, through the pures it calls, as if the effect had read it. Before, such a call did not compile.
 - A person can be the same person on another device. `/account` shows a code on one device, and the other types it. A code is 50 bits, works once, and runs out in five minutes. Ten wrong codes from one address and it is told to wait. `/account` can also sign the other devices out. `skelpy dev` and the built servers serve it, and the booking browser check does the whole of it.
@@ -32,6 +34,9 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 
 ### Fixed
 
+- A quota or the limit on wrong link codes could be reset by sending an `x-forwarded-for` header. The address of the socket is used, and the header only when `SKELPY_TRUST_PROXY=1`.
+- A frame that is not a value, a path or a cookie that is not text, and an `Origin` that is not a URL ended in an unhandled error. They are refused. A screen that does not exist is 404, where it was 200.
+- `skelpy call` gave a `Money` argument in small letters, which no program compares equal to `1000 eur`.
 - The cookie was `Secure` on `http://localhost`, which WebKit does not keep, so every request there was a new person. It is `Secure` everywhere but on the machine itself.
 - **After a restart the numbering of commits and the clock went back to where the log was last written whole**, so two commits could have the same `seq` and a time before the one that came before. They go on from the last commit.
 - **A person who first came after the log was last written whole lost their identity at a restart, and the next new visitor could be given it.** Both then read and wrote the same rows. A visitor is now one frame at the end of the log, so a restart gives everyone the same `Id` and a new visitor never gets one that was given.

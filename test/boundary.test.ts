@@ -1,0 +1,253 @@
+import { describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "fs";
+import { tmpdir } from "os";
+import { join } from "path";
+import { attachLog } from "../src/log/disk.ts";
+import { load, World } from "../src/runtime/world.ts";
+import { addressOf, sameOrigin, serveProgram } from "../src/serve/http.ts";
+import { encode } from "../src/value/codec.ts";
+import { kindError } from "../src/value/kind.ts";
+import { rec, vid, vint, vtext, type Value } from "../src/value/value.ts";
+
+const source = `
+  enum Mood { Happy Sad }
+  record Note { id: Id
+    personal body of id: Text }
+  message Brief(Note) { allow anyone
+    body }
+  shared count = 0
+  shared note: Text = ""
+  shared total: Money[eur] = 0 eur
+  shared mood = Happy
+  shared ids: List[Id] = []
+  shared notes = []
+  effect bump() {
+    allow anyone
+    count <- count + 1
+  }
+  effect say(t: Text) {
+    allow anyone
+    note <- t
+  }
+  effect add(n: Int) {
+    allow anyone
+    count <- count + n
+  }
+  effect pay(m: Money[eur]) {
+    allow anyone
+    total <- total + m
+  }
+  effect feel(m: Mood) {
+    allow anyone
+    mood <- m
+  }
+  effect keep(xs: List[Id]) locks ids {
+    allow anyone
+    ids <- xs
+  }
+  effect maybe(o: Option[Int]) {
+    allow anyone
+    count <- 7
+  }
+  effect write(personal body of caller: Text) {
+    allow anyone
+    notes[caller] <- Note { id: caller, body: body }
+  }
+  screen Page { text "{count}" }
+`;
+
+const world = () => new World(load(source));
+const refused = (w: World, effect: string, args: Value[]) => {
+  const before = w.log.length;
+  const outcome = w.call(effect, "anna", args);
+  expect(outcome.ok).toBe(false);
+  expect(w.log.length).toBe(before);
+};
+
+describe("what a window sends is checked against what the effect asks for", () => {
+  test("a value of another kind never reaches the program", () => {
+    const w = world();
+    refused(w, "say", [vint(5)]);
+    refused(w, "say", [{ t: "list", xs: [] }]);
+    refused(w, "add", [vtext("3")]);
+    refused(w, "add", [{ t: "none" }]);
+    expect(w.read("note")).toEqual(vtext(""));
+    expect(w.read("count")).toEqual(vint(0));
+  });
+
+  test("the number of arguments is the number of parameters", () => {
+    const w = world();
+    refused(w, "add", []);
+    refused(w, "add", [vint(1), vint(2)]);
+    refused(w, "bump", [vint(1)]);
+    expect(w.call("bump", "anna", []).ok).toBe(true);
+  });
+
+  test("a Money has the currency that was asked for", () => {
+    const w = world();
+    refused(w, "pay", [{ t: "money", cents: 100n, cur: "USD" }]);
+    refused(w, "pay", [{ t: "money", cents: 100n, cur: "eur" }]);
+    refused(w, "pay", [vint(100)]);
+    expect(w.call("pay", "anna", [{ t: "money", cents: 100n, cur: "EUR" }]).ok).toBe(true);
+    expect(w.read("total")).toEqual({ t: "money", cents: 100n, cur: "EUR" });
+  });
+
+  test("a tag is one of the enum, an Id is sixteen bytes, and a list is a list of what it says", () => {
+    const w = world();
+    refused(w, "feel", [{ t: "tag", name: "Angry" }]);
+    refused(w, "feel", [vtext("Happy")]);
+    expect(w.call("feel", "anna", [{ t: "tag", name: "Sad" }]).ok).toBe(true);
+    refused(w, "keep", [{ t: "list", xs: [vid(1), vtext("x")] }]);
+    refused(w, "keep", [{ t: "list", xs: [{ t: "id", b: new Uint8Array(3) }] }]);
+    expect(w.call("keep", "anna", [{ t: "list", xs: [vid(1), vid(2)] }]).ok).toBe(true);
+  });
+
+  test("an Option takes none, some, or the value", () => {
+    const w = world();
+    for (const arg of [{ t: "none" } as Value, { t: "some", v: vint(1) } as Value, vint(1)]) expect(w.call("maybe", "anna", [arg]).ok).toBe(true);
+    refused(w, "maybe", [vtext("x")]);
+  });
+
+  test("a personal value is checked for what it holds, and is still the caller's", () => {
+    const w = world();
+    refused(w, "write", [vint(1)]);
+    const forged: Value = { t: "personal", subject: vid(77), v: vtext("EVIL") };
+    expect(w.call("write", "anna", [forged]).ok).toBe(true);
+    const rows = w.read("notes");
+    const stored = rows?.t === "list" ? rows.xs[0] : undefined;
+    const body = stored?.t === "rec" ? stored.f.find(([key]) => key === "body")?.[1] : undefined;
+    expect(body?.t === "personal" && body.subject).not.toEqual(vid(77));
+  });
+
+  test("a record has the fields of its record and no others", () => {
+    const w = world();
+    const prog = w.prog;
+    const type = { name: "Note", span: { line: 1, col: 1 } };
+    expect(kindError(prog, rec({ id: vid(1), body: vtext("x") }), type)).toBeNull();
+    expect(kindError(prog, rec({ id: vid(1), body: vint(1) }), type)).toMatch(/body of Note/);
+    expect(kindError(prog, rec({ id: vid(1), secret: vtext("x") }), type)).toMatch(/secret is not a field of Note/);
+    expect(kindError(prog, rec({ body: vtext("x"), id: vid(1) }), { name: "Brief", span: type.span })).toMatch(/id is not a field of Brief/);
+  });
+});
+
+describe("a call that was answered is not run again", () => {
+  function inDir<T>(use: (path: string) => T): T {
+    const dir = mkdtempSync(join(tmpdir(), "skelpy-boundary-"));
+    const worlds: World[] = [];
+    try {
+      return use(join(dir, "app.sky.log"));
+    } finally {
+      for (const w of opened.splice(0)) w.closeLog?.();
+      void worlds;
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+  const opened: World[] = [];
+  const reopen = (path: string): World => {
+    const w = world();
+    attachLog(w, path);
+    opened.push(w);
+    return w;
+  };
+
+  test("the same id after a restart gives the same answer and writes nothing", () => {
+    inDir((path) => {
+      const first = reopen(path);
+      first.bind("w1", "a".repeat(32));
+      expect(first.call("add", "w1", [vint(5)], undefined, "call-1").ok).toBe(true);
+      first.closeLog?.();
+      const second = reopen(path);
+      second.bind("w1", "a".repeat(32));
+      expect(second.read("count")).toEqual(vint(5));
+      const again = second.call("add", "w1", [vint(5)], undefined, "call-1");
+      expect(again.ok).toBe(true);
+      expect(second.read("count")).toEqual(vint(5));
+      expect(second.call("add", "w1", [vint(5)], undefined, "call-2").ok).toBe(true);
+      expect(second.read("count")).toEqual(vint(10));
+    });
+  });
+
+  test("the answer belongs to the person who made the call", () => {
+    const w = world();
+    w.bind("w1", "a".repeat(32));
+    w.bind("w2", "b".repeat(32));
+    w.call("add", "w1", [vint(1)], undefined, "shared-id");
+    w.call("add", "w2", [vint(1)], undefined, "shared-id");
+    expect(w.read("count")).toEqual(vint(2));
+  });
+
+  test("an id is a few characters, and the answers kept are bounded", () => {
+    const w = world();
+    expect(w.call("bump", "anna", [], undefined, "x".repeat(65)).ok).toBe(false);
+    expect(w.call("bump", "anna", [], undefined, "x".repeat(64)).ok).toBe(true);
+    w.callQuota = Number.MAX_SAFE_INTEGER;
+    for (let i = 0; i < 10_050; i++) w.call("bump", "anna", [], undefined, `id-${i}`);
+    expect(w.memo.size).toBe(10_000);
+  });
+});
+
+describe("the server reads who is asking from the socket", () => {
+  const req = (headers: Record<string, string>) => new Request("http://localhost/", { headers });
+
+  test("x-forwarded-for is read only behind a proxy that is trusted", () => {
+    expect(addressOf(req({ "x-forwarded-for": "6.6.6.6" }), "10.0.0.1", false)).toBe("10.0.0.1");
+    expect(addressOf(req({ "x-forwarded-for": "6.6.6.6, 9.9.9.9" }), "10.0.0.1", true)).toBe("9.9.9.9");
+    expect(addressOf(req({}), "10.0.0.1", true)).toBe("10.0.0.1");
+    expect(addressOf(req({}), null, false)).toBe("local");
+  });
+
+  test("an origin that is not a URL is another origin", () => {
+    expect(sameOrigin("http://localhost:1", "localhost:1")).toBe(true);
+    expect(sameOrigin("null", "localhost:1")).toBe(false);
+    expect(sameOrigin("not a url", "localhost:1")).toBe(false);
+    expect(sameOrigin(null, "localhost:1")).toBe(false);
+    expect(sameOrigin("http://evil.example", "localhost:1")).toBe(false);
+  });
+});
+
+describe("the routes and the socket answer a bad request with a refusal", () => {
+  async function serve<T>(use: (base: string, port: number) => Promise<T>): Promise<T> {
+    const server = serveProgram(source, { embedded: true, runtime: "/* the client */", port: 0 });
+    try {
+      return await use(`http://localhost:${server.port}`, server.port);
+    } finally {
+      server.stop(true);
+    }
+  }
+
+  test("a screen that does not exist is 404, and a path that is not text is 400", async () => {
+    await serve(async (base) => {
+      expect((await fetch(`${base}/screens/Page.bin`)).status).toBe(200);
+      expect((await fetch(`${base}/screens/Nope.bin`)).status).toBe(404);
+      expect((await fetch(`${base}/screens/%E0%A4%A.bin`)).status).toBe(400);
+    });
+  });
+
+  test("an origin of null is 403, and a cookie that is not text is a new person", async () => {
+    await serve(async (base) => {
+      expect((await fetch(`${base}/account/link`, { method: "POST", headers: { origin: "null" } })).status).toBe(403);
+      expect((await fetch(`${base}/`, { headers: { cookie: "skelpy=%E0%A4%A" } })).status).toBe(200);
+    });
+  });
+
+  test("a frame that is not a value closes the socket, and the next window is served", async () => {
+    await serve(async (base, port) => {
+      const open = () =>
+        new Promise<WebSocket>((resolve, reject) => {
+          const socket = new WebSocket(`ws://localhost:${port}/live`, { headers: { origin: base } } as never);
+          socket.binaryType = "arraybuffer";
+          socket.onopen = () => resolve(socket);
+          socket.onerror = reject;
+        });
+      const bad = await open();
+      const closed = new Promise<number>((resolve) => (bad.onclose = (ev) => resolve(ev.code)));
+      bad.send(new Uint8Array([255, 255, 255, 255, 1, 2, 3]));
+      expect(await closed).toBe(1003);
+      const good = await open();
+      const heard = new Promise<string>((resolve) => (good.onmessage = () => resolve("snapshot")));
+      good.send(encode(rec({ k: vtext("hello"), seq: vint(0), base: { t: "bool", v: false } })));
+      expect(await heard).toBe("snapshot");
+      good.close();
+    });
+  });
+});

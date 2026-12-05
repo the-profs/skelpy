@@ -19,6 +19,8 @@ export type Event = {
   // The next identity to hand out after this commit, so that none is given twice after a restart. A log written
   // before this was kept says -1.
   next: number;
+  // The id the window gave this call, so that a call sent again after a restart is answered and not run again.
+  call: string;
 };
 
 export type PendingJob = { name: string; args: Value[]; at: bigint };
@@ -214,6 +216,7 @@ export function eventValue(event: Event): Value {
     gate: vtext(event.gateKey ?? ""),
     declassify: event.declassify ?? NONE,
     next: vint(event.next),
+    ...(event.call ? { call: vtext(event.call) } : {}),
   });
 }
 
@@ -235,6 +238,7 @@ export function eventFrom(value: Value): Event {
     gateKey: textOf(value, "gate"),
     declassify: field(value, "declassify") ?? NONE,
     next: field(value, "next")?.t === "int" ? Number(intOf(value, "next")) : -1,
+    call: textOf(value, "call"),
   };
 }
 

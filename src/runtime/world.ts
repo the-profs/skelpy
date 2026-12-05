@@ -3,6 +3,7 @@ import { personalField } from "../check/personal.ts";
 import { FLOW_CAP, type Program, type QueueNeed } from "../check/program.ts";
 import { assertSchema, schemaHeader, type SchemaHeader } from "../check/schema.ts";
 import { runQuery, type Database } from "./query.ts";
+import { argumentError } from "../value/kind.ts";
 import { encode } from "../value/codec.ts";
 import { evalBound, evalExpr, type Env, type EvalHooks } from "../eval/eval.ts";
 import { fail } from "../errors/errors.ts";
@@ -21,6 +22,14 @@ import { layerLocal, openSession, resetSurface as fillSurface, screenAllowed as 
 import { acquireSlots, pinSlot, releaseSlots, resolveQueueNeeds, touchSlots, unpinSlot, waitExpired, type Slot } from "./call/queue.ts";
 import { Halt, Reject, runStmts, type StmtHost } from "./call/stmt.ts";
 import { noteSession, projectSnapshot, publishSession, reconnectView, screenDocument, type SurfaceHost } from "./session/surface.ts";
+
+// A call id is a few characters that a window makes up. The answers kept for them are bounded.
+const CALL_ID_MAX = 64;
+const MEMO_MAX = 10_000;
+
+function memoKeyFor(caller: Value, callId: string): string {
+  return `${idKey(caller)}\0${callId}`;
+}
 
 type Waiter = {
   effect: string;
@@ -416,22 +425,32 @@ export class World {
     mode?: CallMode,
   ): Outcome {
     if (this.turnWrites) return this.nestedCall(effect, as, args, callerId);
-    if (callId) {
-      const saved = this.memo.get(callId);
-      if (saved) return saved;
-    }
+    if (callId !== undefined && callId.length > CALL_ID_MAX) return { ok: false, failure: "unavailable" };
     if (stamp && !this.verifyStamp(effect, stamp)) return { ok: false, failure: "forbidden" };
     const fn = this.prog.effects.get(effect);
     if (!fn) return { ok: false, failure: "unavailable" };
-    if (live && this.liveStale(as, live)) return { ok: true, result: NONE };
-    if (live) this.noteLive(as, live.field, live.gen);
     if (callerId) this.session(as, callerId);
     const caller = callerId ?? this.session(as);
+    // A call that was answered is answered again with what it gave, and never run again. The answer is
+    // kept for the person who made the call, so another person cannot ask for it with the same id.
+    const memoKey = callId ? memoKeyFor(caller, callId) : undefined;
+    if (memoKey) {
+      const saved = this.memo.get(memoKey);
+      if (saved) return saved;
+    }
+    // What a window sends is checked against what the effect asks for before anything reads it.
+    const wrong = argumentError(this.prog, effect, fn.params, args);
+    if (wrong) {
+      this.serverLog(wrong);
+      return { ok: false, failure: "unavailable" };
+    }
+    if (live && this.liveStale(as, live)) return { ok: true, result: NONE };
+    if (live) this.noteLive(as, live.field, live.gen);
     const env = this.env(caller, as);
     fn.params.forEach((p, i) => env.set(p.name, args[i] ?? NONE));
     const allow = fn.body.find((s) => s.k === "allow");
     if (!allow || allow.k !== "allow" || !isTruthy(this.ev(allow.expr, env))) {
-      return this.remember(callId, { ok: false, failure: "forbidden" });
+      return this.remember(memoKey, { ok: false, failure: "forbidden" });
     }
     const needs = resolveQueueNeeds(this.prog, effect, fn.params.map((p) => p.name), args, caller);
     const argBytes = encode({ t: "list", xs: args.filter((_, i) => !fn.params[i]?.secret) }).length;
@@ -453,7 +472,7 @@ export class World {
       const turn = this.pushTurn();
       restoreTurn = turn.restore;
       const tellsBefore = this.tells.length;
-      if (!isTruthy(this.ev(allow.expr, env))) return this.remember(callId, { ok: false, failure: "forbidden" });
+      if (!isTruthy(this.ev(allow.expr, env))) return this.remember(memoKey, { ok: false, failure: "forbidden" });
       const writes: [string, Value][] = [];
       this.turnWrites = writes;
       this.draft = new Map();
@@ -462,7 +481,7 @@ export class World {
         runStmts(this.stmtHost(), fn.body.filter((s) => s.k !== "allow"), env, writes, as);
         result = this.effectResult;
       } catch (err) {
-        if (err instanceof Reject) return this.remember(callId, { ok: false, reject: err.text });
+        if (err instanceof Reject) return this.remember(memoKey, { ok: false, reject: err.text });
         if (err instanceof Halt) return { ok: false, failure: err.failure };
         this.serverLog(err instanceof Error ? err.message : String(err));
         return { ok: false, reject: "unavailable" };
@@ -491,7 +510,7 @@ export class World {
         });
         if (keyed.length > 0 && keyed.every((item) => item.duplicate)) {
           this.tells.length = tellsBefore;
-          return this.remember(callId, { ok: true, result });
+          return this.remember(memoKey, { ok: true, result });
         }
         if (keyed.some((item) => item.duplicate)) {
           const drop = new Set(keyed.filter((item) => item.duplicate).map((item) => item.op));
@@ -550,6 +569,7 @@ export class World {
           gateKey,
           declassify,
           next: this.nextId,
+          call: callId ?? "",
         });
         let undoForget: (() => void) | null = null;
         if (forgets.length) {
@@ -588,7 +608,7 @@ export class World {
         noteSession(this.surface(), as, effect);
         const state = this.sessions.get(as);
         if (state) state.cursor = this.seq;
-        return this.remember(callId, { ok: true, result });
+        return this.remember(memoKey, { ok: true, result });
       };
       if (mode?.park && live) {
         const key = `${as}\0${live.field}`;
@@ -699,10 +719,17 @@ export class World {
     };
   }
 
-  private remember(callId: string | undefined, outcome: Outcome): Outcome {
+  private remember(key: string | undefined, outcome: Outcome): Outcome {
     const memo = outcome.ok || (outcome.reject !== undefined && outcome.reject !== "unavailable") || outcome.failure === "forbidden";
-    if (callId && memo) this.memo.set(callId, outcome);
+    if (key && memo) this.keep(key, outcome);
     return outcome;
+  }
+
+  // The most recent answers are kept, and the oldest go first, so the memory of a long run stays bounded.
+  private keep(key: string, outcome: Outcome) {
+    this.memo.delete(key);
+    this.memo.set(key, outcome);
+    if (this.memo.size > MEMO_MAX) this.memo.delete(this.memo.keys().next().value!);
   }
 
   private charge(caller: Value, bytes: number): boolean {
@@ -1033,10 +1060,15 @@ export class World {
   logCut: { bytes: number; events: number } | null = null;
 
   loadLog(bytes: Uint8Array): number {
-    return ingestLog(this.journal(), bytes, {
+    const end = ingestLog(this.journal(), bytes, {
       reindex: () => this.reindex(),
       deliver: () => this.deliverCrossings(),
     });
+    // A call that committed before a restart is answered, and not run again, when its window sends it again.
+    for (const event of this.log) {
+      if (event.call) this.keep(memoKeyFor(event.caller, event.call), { ok: true, result: event.result });
+    }
+    return end;
   }
 
   advance(ms: number) {
@@ -1178,6 +1210,7 @@ export class World {
       gateKey: CROSS + job.key,
       declassify: NONE,
       next: this.nextId,
+      call: "",
     };
     this.log.push(event);
     this.noteEvent(event);
@@ -1213,6 +1246,7 @@ export class World {
       gateKey: gate,
       declassify: NONE,
       next: this.nextId,
+      call: "",
     };
     this.log.push(event);
     try {

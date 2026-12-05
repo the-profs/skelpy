@@ -131,8 +131,18 @@ A record in the files here is one field per line, and its closing `}` is alone o
 | `failure forbidden` | `allow` is false |
 | `failure busy` | The effect waited more than one second for the values it needs |
 | `failure quota` | The caller exceeded a limit |
+| `failure unavailable` | The effect does not exist, or an argument is not what the effect asks for, or it is a repeat the server cannot answer |
 
 A `reject`, a `failure`, and a `live` call overtaken by a newer one append nothing.
+
+## What a window sends
+
+A window sends whatever it likes, so the server checks it before the program reads it.
+
+- **Arguments.** A call carries as many arguments as the effect has parameters, and each one is of the kind of its parameter: `Int`, `Text`, `Bool`, an `Id` of sixteen bytes, `Money[eur]` with the currency in capitals as `1000 eur` is read, a tag of the enum, a `List[T]` of `T`, an `Option[T]` as `none`, `some`, or the value, and a record or a message with fields that it has and of the kinds it says. A `personal` argument is checked for what it holds, and the server decides whose it is. One that is not as asked is `failure unavailable`, nothing is written, and the server log says which argument was wrong.
+- **Call ids.** A window gives each call an id of at most 64 characters, and sends the same id again when it does not hear the answer. A call that committed is answered again with what it gave and is not run again, also after the server restarted, because the id is in the event. The answer belongs to the person who made the call. The last 10000 answers are kept in memory, and the log keeps the ids.
+- **Who is asking.** A quota and the limit on wrong codes are kept for the address of the socket. Behind a proxy that you run, set `SKELPY_TRUST_PROXY=1` and the last address that the proxy wrote in `x-forwarded-for` is used instead. Without it that header is ignored, since anyone can send it.
+- **Frames and paths.** A frame that is not a value closes its socket. A path or a cookie that is not text, and an `Origin` that is not a URL, are refused and do not stop the server. A screen that the program does not have is 404.
 
 ## Files
 

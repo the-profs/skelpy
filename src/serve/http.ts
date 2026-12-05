@@ -169,7 +169,39 @@ export type ServeOptions = {
   embedded?: boolean;
   // The browser client, for a server that has no bundler. Without it an embedded server reads `runtime.js` beside itself.
   runtime?: string;
+  // The address of a caller is the address of its socket. Behind a proxy that this server trusts, it is the last
+  // address the proxy wrote into `x-forwarded-for`. Also set by `SKELPY_TRUST_PROXY=1`.
+  trustProxy?: boolean;
 };
+
+// A page may ask only for what its own site serves, so a request that names another origin, or none, is refused.
+// An origin that is not a URL is another origin.
+export function sameOrigin(origin: string | null, host: string | null): boolean {
+  if (!origin || !host) return false;
+  try {
+    return new URL(origin).host === host;
+  } catch {
+    return false;
+  }
+}
+
+// The address that quotas and the limit on wrong codes are kept for. A header that anyone can send says
+// nothing about who sent it, so it is read only when a proxy that the operator trusts has written it.
+export function addressOf(req: Request, peer: string | null, trustProxy: boolean): string {
+  if (trustProxy) {
+    const forwarded = req.headers.get("x-forwarded-for")?.split(",").at(-1)?.trim();
+    if (forwarded) return forwarded;
+  }
+  return peer ?? "local";
+}
+
+function decoded(text: string): string | null {
+  try {
+    return decodeURIComponent(text);
+  } catch {
+    return null;
+  }
+}
 
 export function serveProgram(source: string, opts: ServeOptions = {}) {
   const file = opts.file;
@@ -191,6 +223,7 @@ function embeddedRuntime(): string {
 }
 
 function listen(world: World, source: string, opts: ServeOptions) {
+  const trustProxy = opts.trustProxy ?? process.env.SKELPY_TRUST_PROXY === "1";
   const sessions = new Map<object, string>();
   let n = 0;
   const runtime = opts.embedded ? (opts.runtime ?? embeddedRuntime()) : "";
@@ -201,11 +234,9 @@ function listen(world: World, source: string, opts: ServeOptions) {
     async fetch(req, srv) {
       const url = new URL(req.url);
       if (url.pathname === "/live") {
-        const origin = req.headers.get("origin");
-        const host = req.headers.get("host");
-        if (!origin || !host || new URL(origin).host !== host) return new Response("origin", { status: 403 });
+        if (!sameOrigin(req.headers.get("origin"), req.headers.get("host"))) return new Response("origin", { status: 403 });
         const token = cookieToken(req);
-        if (!world.admit(req.headers.get("x-forwarded-for") ?? "local", token.value)) return new Response("quota", { status: 429 });
+        if (!world.admit(addressOf(req, srv.requestIP(req)?.address ?? null, trustProxy), token.value)) return new Response("quota", { status: 429 });
         if (srv.upgrade(req, { data: { token: token.value } })) return undefined;
         return new Response("upgrade failed", { status: 400 });
       }
@@ -216,11 +247,10 @@ function listen(world: World, source: string, opts: ServeOptions) {
         return new Response(accountPage(), { headers });
       }
       if (url.pathname.startsWith("/account/") && req.method === "POST") {
-        const origin = req.headers.get("origin");
         const host = req.headers.get("host");
-        if (!origin || !host || new URL(origin).host !== host) return new Response("origin", { status: 403 });
+        if (!sameOrigin(req.headers.get("origin"), host)) return new Response("origin", { status: 403 });
         const token = cookieToken(req);
-        const address = req.headers.get("x-forwarded-for") ?? "local";
+        const address = addressOf(req, srv.requestIP(req)?.address ?? null, trustProxy);
         if (url.pathname === "/account/link") {
           const code = world.linkCode(token.value);
           return code ? Response.json({ code, minutes: 5 }) : new Response("open the app first", { status: 409 });
@@ -253,7 +283,9 @@ function listen(world: World, source: string, opts: ServeOptions) {
         return new Response(readFileSync(sheet.file), { headers: { "content-type": "text/css", "cache-control": "no-store" } });
       }
       if (url.pathname.startsWith("/screens/")) {
-        const name = decodeURIComponent(url.pathname.slice("/screens/".length).replace(/\.bin$/, ""));
+        const name = decoded(url.pathname.slice("/screens/".length).replace(/\.bin$/, ""));
+        if (name === null) return new Response("bad request", { status: 400 });
+        if (!world.prog.screens.has(name)) return new Response("no such screen", { status: 404 });
         return new Response(encode(world.screenPayload(name)), { headers: { "content-type": "application/octet-stream" } });
       }
       const token = cookieToken(req);
@@ -278,7 +310,14 @@ function listen(world: World, source: string, opts: ServeOptions) {
       message(ws, data) {
         const name = sessions.get(ws);
         if (!name || typeof data === "string") return;
-        const msg = decode(new Uint8Array(data));
+        let msg: Value;
+        try {
+          msg = decode(new Uint8Array(data));
+        } catch {
+          // A frame that is not a value is not from a window of this program.
+          (ws as { close(code?: number): void }).close(1003);
+          return;
+        }
         if (msg.t !== "rec") return;
         const kind = text(msg, "k");
         if (!world.tokens.has(name)) world.bind(name, newToken());
@@ -459,7 +498,8 @@ export function thin(world: World, value: Value): Value {
 function cookieToken(req: Request): { value: string; fresh: boolean; header: string } {
   const jar = req.headers.get("cookie") ?? "";
   const found = jar.split(";").map((part) => part.trim()).find((part) => part.startsWith("skelpy="));
-  if (found) return { value: decodeURIComponent(found.slice("skelpy=".length)), fresh: false, header: "" };
+  const value0 = found ? decoded(found.slice("skelpy=".length)) : null;
+  if (found && value0) return { value: value0, fresh: false, header: "" };
   const value = newToken();
   return { value, fresh: true, header: sessionCookie(value, !loopback(req.headers.get("host"))) };
 }

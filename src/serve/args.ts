@@ -15,7 +15,7 @@ export function callArgs(effect: string, params: Param[], words: string[]): Valu
     }
     if (param.type.name === "Money") {
       if (!/^-?\d+$/.test(word)) throw bad(`"${word}" is not a whole number of minor units`);
-      return { t: "money", cents: BigInt(word), cur: param.type.arg?.name ?? "eur" };
+      return { t: "money", cents: BigInt(word), cur: (param.type.arg?.name ?? "eur").toUpperCase() };
     }
     if (param.type.name === "Id") {
       if (!/^[0-9a-f]{32}$/i.test(word)) throw bad(`"${word}" is not 32 hex digits`);

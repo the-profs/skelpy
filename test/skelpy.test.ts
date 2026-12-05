@@ -4116,7 +4116,7 @@ describe("skelpy call arguments", () => {
     const args = callArgs("add", params(), ["19:00", "4", "1000", id]);
     expect(args[0]).toEqual(vtext("19:00"));
     expect(args[1]).toEqual(vint(4));
-    expect(args[2]).toEqual({ t: "money", cents: 1000n, cur: "eur" });
+    expect(args[2]).toEqual({ t: "money", cents: 1000n, cur: "EUR" });
     const world = new World(load(source));
     expect(world.call("add", "operator", args, world.operatorId).ok).toBe(true);
     expect(world.read("total")).toEqual(vint(4));
