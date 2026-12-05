@@ -555,3 +555,48 @@ describe("a secret is used on the server and never sent, stored, or shown", () =
     delete process.env.SKELPY_TEST_PIN;
   });
 });
+
+describe("an Int and a Money are 64-bit, in memory, in the log, and on the wire", () => {
+  const program = `
+    shared n = 9223372036854775807
+    shared total: Money[eur] = 0 eur
+    effect up() {
+      allow anyone
+      n <- n + 1
+    }
+    effect times(x: Int) {
+      allow anyone
+      n <- x * 4611686018427387904
+    }
+    effect half(x: Int) {
+      allow anyone
+      n <- 10 / x
+    }
+    effect pay(m: Money[eur]) {
+      allow anyone
+      total <- total + m
+    }
+    screen Page { text "{n}" }
+  `;
+
+  test("a result outside 64 bits ends the effect with nothing written", () => {
+    const w = new World(load(program));
+    w.session("anna");
+    expect(w.call("up", "anna", []).reject).toBe("unavailable");
+    expect(w.call("times", "anna", [vint(2)]).reject).toBe("unavailable");
+    expect(w.call("half", "anna", [vint(0)]).reject).toBe("unavailable");
+    expect(w.log).toHaveLength(0);
+    expect(w.read("n")).toEqual(vint(9223372036854775807n));
+    expect(w.logs.some((line) => line.includes("outside 64 bits"))).toBe(true);
+    expect(w.logs.some((line) => line.includes("division by zero"))).toBe(true);
+  });
+
+  test("a literal or an argument outside 64 bits is refused", () => {
+    expect(() => load(`shared n = 99999999999999999999999\nscreen Page { text "x" }`)).toThrow(/larger than an Int holds/);
+    const w = new World(load(program));
+    w.session("anna");
+    expect(w.call("times", "anna", [vint(1n << 70n)]).failure).toBe("unavailable");
+    expect(w.call("pay", "anna", [{ t: "money", cents: 1n << 70n, cur: "EUR" }]).failure).toBe("unavailable");
+    expect(() => encode(vint(1n << 70n))).toThrow(/outside 64 bits/);
+  });
+});

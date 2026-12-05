@@ -44,7 +44,7 @@ A name means one thing, and the compiler holds a program to it.
 
 | Type | Meaning |
 | --- | --- |
-| `Int` | Signed 64-bit integer |
+| `Int` | Signed 64-bit integer. A result outside the range ends the effect with nothing written, as a division by zero does |
 | `Text` | Text |
 | `Id` | A stable identity. `Id.new()` exists inside an effect |
 | `Bool` | `true` or `false` |

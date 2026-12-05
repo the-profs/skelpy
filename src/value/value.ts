@@ -16,6 +16,15 @@ export type Value =
 
 export const NONE: Value = { t: "none" };
 
+// An `Int` and the cents of a `Money` are signed 64-bit. A result outside is refused where it is made, so the
+// value in memory, the one in the log, and the one a window decodes are always the same number.
+export const INT_MIN = -(1n << 63n);
+export const INT_MAX = (1n << 63n) - 1n;
+
+export function fitsInt(n: bigint): boolean {
+  return n >= INT_MIN && n <= INT_MAX;
+}
+
 export function vint(n: bigint | number): Value {
   return { t: "int", n: typeof n === "bigint" ? n : BigInt(n) };
 }

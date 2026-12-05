@@ -1,7 +1,7 @@
 import { mentionsField } from "../check/walk.ts";
 import type { SExpr } from "../syntax/expr.ts";
 import { rowAt } from "../value/rows.ts";
-import { equal, field, isTruthy, rec, reveal, show, vint, vbool, vtext, NONE, type Value } from "../value/value.ts";
+import { equal, field, fitsInt, isTruthy, rec, reveal, show, vint, vbool, vtext, NONE, type Value } from "../value/value.ts";
 
 export type Env = Map<string, Value>;
 
@@ -99,7 +99,7 @@ export function evalExpr(e: SExpr, env: Env, hooks?: EvalHooks): Value {
       const a = evalExpr(e.a, env, hooks);
       if (e.op === "not") return vbool(!isTruthy(a));
       if (a.t !== "int") throw new Error("neg expects int");
-      return vint(-a.n);
+      return vint(checked(-a.n, "-"));
     }
     case "binop":
       if (e.op === "and") return evalBound(e, env, hooks).value;
@@ -252,6 +252,12 @@ function indexValue(a: Value, i: Value): Value {
   return at >= 0 ? { t: "some", v: a.xs[at]! } : NONE;
 }
 
+// A result that a 64-bit integer cannot hold ends the effect with nothing written, and the server log says why.
+function checked(n: bigint, op: string): bigint {
+  if (!fitsInt(n)) throw new Error(`${op} gives a number outside 64 bits`);
+  return n;
+}
+
 function bin(op: string, a: Value, b: Value): Value {
   if (op === "==" || op === "!=") {
     if (a.t === "none" || a.t === "some" || b.t === "none" || b.t === "some") throw new Error("cannot compare an Option: a row that may be missing is tested with `is some` or `is none`, or named with `is some(found)`");
@@ -262,10 +268,13 @@ function bin(op: string, a: Value, b: Value): Value {
   if (op === "and") return vbool(isTruthy(a) && isTruthy(b));
   if (op === "or") return vbool(isTruthy(a) || isTruthy(b));
   if (a.t === "int" && b.t === "int") {
-    if (op === "+") return vint(a.n + b.n);
-    if (op === "-") return vint(a.n - b.n);
-    if (op === "*") return vint(a.n * b.n);
-    if (op === "/") return vint(a.n / b.n);
+    if (op === "+") return vint(checked(a.n + b.n, op));
+    if (op === "-") return vint(checked(a.n - b.n, op));
+    if (op === "*") return vint(checked(a.n * b.n, op));
+    if (op === "/") {
+      if (b.n === 0n) throw new Error("division by zero");
+      return vint(checked(a.n / b.n, op));
+    }
     if (op === "<") return vbool(a.n < b.n);
     if (op === ">") return vbool(a.n > b.n);
   }
@@ -274,10 +283,10 @@ function bin(op: string, a: Value, b: Value): Value {
     if (op === ">") return vbool(a.cents > b.cents);
   }
   if (a.t === "money" && b.t === "money" && a.cur === b.cur) {
-    if (op === "+") return { t: "money", cents: a.cents + b.cents, cur: a.cur };
-    if (op === "-") return { t: "money", cents: a.cents - b.cents, cur: a.cur };
+    if (op === "+") return { t: "money", cents: checked(a.cents + b.cents, op), cur: a.cur };
+    if (op === "-") return { t: "money", cents: checked(a.cents - b.cents, op), cur: a.cur };
   }
-  if (a.t === "money" && b.t === "int" && op === "*") return { t: "money", cents: a.cents * b.n, cur: a.cur };
+  if (a.t === "money" && b.t === "int" && op === "*") return { t: "money", cents: checked(a.cents * b.n, op), cur: a.cur };
   if ((a.t === "money" || b.t === "money") && op === "/") throw new Error("money cannot be divided");
   if (a.t === "text" && b.t === "text" && op === "+") return vtext(a.s + b.s);
   throw new Error(`cannot ${op} ${a.t} and ${b.t}`);
