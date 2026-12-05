@@ -68,3 +68,19 @@ export function pureIsClosed(prog: Program, name: string, seen = new Set<string>
   });
   return closed;
 }
+
+// Every shared name a pure reads, through the pures it calls. An effect that calls the pure reads them
+// too, so it has to lock them like any other read.
+export function pureReads(prog: Program, name: string, seen = new Set<string>()): Set<string> {
+  const reads = new Set<string>();
+  const pure = prog.pures.get(name);
+  if (!pure || seen.has(name)) return reads;
+  seen.add(name);
+  for (const ident of idents(pure.body)) if (prog.shared.has(ident)) reads.add(ident);
+  walkExpr(pure.body, (e) => {
+    if ((e.k === "call" || e.k === "preview") && prog.pures.has(e.name)) {
+      for (const inner of pureReads(prog, e.name, seen)) reads.add(inner);
+    }
+  });
+  return reads;
+}

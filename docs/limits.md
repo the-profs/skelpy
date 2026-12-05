@@ -43,7 +43,6 @@ Measured by `bench/commit.ts`, `bench/personal.ts`, `bench/fanout.ts`, and `benc
 
 ## The language
 
-- An effect calls a `pure` only when the pure depends on its arguments alone, and the pures it calls do too. A pure that reads shared state would read what the effect has not locked, so the effect reads it and passes it in. A test calls any pure.
 - The kinds of a program are checked when it loads, as far as the program fixes them. What it does not fix stays open: a collection that does not say its rows with `shared items: List[Item]` and that nothing writes a record into or shows, a `query` result, the first step of a `migrate`, which reads fields the program no longer says. The reference lists them.
 - A row that may be missing is an Option, and so is its field. `orders[id].total + 1` and `allow orders[id].owner == caller` do not compile, and `if orders[id] is some(held) { ... held.total ... }` and `allow orders[id] is some(held) and held.owner == caller` do. In an `expect` the field is read as there, since a missing row fails the line.
 

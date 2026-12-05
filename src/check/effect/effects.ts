@@ -4,6 +4,7 @@ import type { Item, Stmt } from "../../syntax/parser.ts";
 import type { Ui } from "../../syntax/ui.ts";
 import { personalLocks } from "../personal.ts";
 import type { Program, QueueNeed } from "../program.ts";
+import { pureReads } from "../pure.ts";
 import { childExprs, walkExpr, walkUi } from "../walk.ts";
 
 type Origin = "param" | "fresh" | "other";
@@ -115,6 +116,12 @@ export function analyzeEffect(
 
   const walkExpr = (e: SExpr, origin: Map<string, Origin>, asIndexBase: boolean) => {
     if (e.k === "call") absorb(e.name, e.args, origin);
+    if ((e.k === "call" || e.k === "preview") && prog.pures.has(e.name) && !prog.effects.has(e.name)) {
+      for (const read of pureReads(prog, e.name)) {
+        if (isCollection(prog, read)) demand(read, e.span);
+        else scalars.add(read);
+      }
+    }
     if (e.k === "name" && !asIndexBase && isCollection(prog, e.n)) demand(e.n, e.span);
     if (e.k === "name" && !asIndexBase && prog.shared.has(e.n) && !isCollection(prog, e.n)) scalars.add(e.n);
     if (e.k === "index" && e.a.k === "name" && prog.shared.has(e.a.n)) {

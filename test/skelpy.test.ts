@@ -4343,9 +4343,27 @@ describe("a pure inside an effect or a test", () => {
     expect(() => load(source("n <- preview twice(n)"))).not.toThrow();
   });
 
-  test("a pure that reads shared state does not compile in an effect, with the pure that calls one", () => {
-    expect(() => load(source("n <- seen()"))).toThrow(/seen reads shared state: read it in the effect and pass it in/);
-    expect(() => load(source("n <- mixed(1)"))).toThrow(/mixed reads shared state/);
+  test("a pure that reads shared state runs in an effect, on what the effect has written so far", () => {
+    const world = new World(load(source("n <- seen() + 1\n      n <- mixed(1) + seen()")));
+    expect(world.call("e", "anna").ok).toBe(true);
+    // seen() is 1, n becomes 2, then mixed(1) = 2 + 2 = 4, plus seen() = 2
+    expect(world.read("n")).toEqual(vint(6));
+  });
+
+  test("an effect that calls a pure reading a list has to lock it, through the pures that pure calls", () => {
+    const list = (lock: string, body: string) => `
+      shared items = []
+      shared total = 0
+      pure has(k: Int) -> Bool { items[k] is some }
+      pure wrapped() -> Bool { has(1) }
+      effect add(x: Int) ${lock} {
+        allow anyone
+        ${body}
+      }
+      screen Page { text "{total}" }
+    `;
+    expect(() => load(list("", "if wrapped() {\n          total <- 1\n        }"))).toThrow(/effect add must lock items/);
+    expect(() => load(list("locks items", "if wrapped() {\n          total <- 1\n        }"))).not.toThrow();
   });
 
   test("a pure does not see the names of the effect that calls it", () => {
