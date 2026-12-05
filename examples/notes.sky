@@ -1,0 +1,48 @@
+// A long list read a window at a time, and a dialog. The list shows five notes, and the wheel, a drag, or the
+// keyboard moves the window: the arrows a note, Page Up and Page Down a window, Home and End to either end.
+record Note {
+  id: Id
+  n: Int
+  body: Text
+}
+
+view Line(Note) {
+  allow anyone
+  id
+  n
+  body
+}
+
+shared notes: List[Note] = []
+
+flow lines(notes) as Line limit 5 sort n
+
+effect write(n: Int, body: Text) {
+  allow caller == operator
+  let id = Id.new()
+  notes[id] <- Note { id: id, n: n, body: body }
+}
+
+screen Page sees Line {
+  local about = false
+
+  column gap 12 {
+    button "about" -> about = true
+    scroll {
+      for line in lines key line.id {
+        text "note {line.n}: {line.body}"
+      }
+    }
+    if about {
+      layer {
+        text "Notes are kept in the log, one event each."
+        button "close" -> about = false
+      }
+    }
+  }
+}
+
+test "a note is kept" {
+  write(1, "first") as operator
+  expect history.last.name == write
+}
