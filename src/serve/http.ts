@@ -52,6 +52,17 @@ export async function bundleRuntime(): Promise<string> {
   return embeddedRuntime();
 }
 
+function stampOf(value: Value | undefined): { key: string; nonce: string; time: bigint; signature: string } | null {
+  if (value?.t !== "rec") return null;
+  const text = (name: string) => {
+    const found = field(value, name);
+    return found?.t === "text" ? found.s : "";
+  };
+  const time = field(value, "time");
+  if (time?.t !== "int" || !text("key") || !text("nonce") || !text("signature")) return null;
+  return { key: text("key"), nonce: text("nonce"), time: time.n, signature: text("signature") };
+}
+
 export type StyleSheet = { href: string; text: string };
 
 // The program's `app.css`, and the style of each package it `use`s, from the files that its hash was checked on.
@@ -161,6 +172,9 @@ export type ServeOptions = {
   tree?: Tree;
   // Where the log is. `dev` keeps it beside the file; a built server says where.
   log?: string;
+  // The operator's keys, `{ "keys": [{ "id", "secret", "active" }] }`, for `skelpy call --remote`. Beside the
+  // program for `dev`, beside the log for a built server. They are never in the program a server carries.
+  operatorKeys?: string;
   slow?: boolean;
   at?: bigint | null;
   port?: number;
@@ -208,6 +222,8 @@ export function serveProgram(source: string, opts: ServeOptions = {}) {
   world.slow = opts.slow ?? false;
   world.at = opts.at ?? null;
   const logPath = opts.log ?? (file && !opts.embedded ? `${file}.log` : undefined);
+  const keysPath = opts.operatorKeys ?? (file ? join(dirname(resolve(file)), "sky.operator.json") : logPath ? join(dirname(logPath), "sky.operator.json") : undefined);
+  if (keysPath && existsSync(keysPath)) world.operatorKeys = (JSON.parse(readFileSync(keysPath, "utf8")) as { keys?: typeof world.operatorKeys }).keys ?? [];
   if (logPath) {
     const cut = attachLog(world, logPath);
     if (cut) console.warn(logCutLine(cut));
@@ -258,15 +274,18 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
         return new Response("upgrade failed", { status: 400 });
       }
       if (url.pathname === "/operator" && req.method === "POST") {
-        const peer = srv.requestIP(req)?.address ?? "";
-        const loopback = peer === "127.0.0.1" || peer === "::1" || peer === "::ffff:127.0.0.1";
-        if (!logPath || !loopback || req.headers.get("x-skelpy-operator") !== operatorToken) return new Response("forbidden", { status: 403 });
         let asked: Value;
         try {
           asked = decode(new Uint8Array(await req.arrayBuffer()));
         } catch {
           return new Response("bad request", { status: 400 });
         }
+        // A call signed with an operator key may come from anywhere; it is checked as it is run. Anything else
+        // comes from this machine, with the token in the log's lock.
+        const signed = stampOf(field(asked, "stamp"));
+        const peer = srv.requestIP(req)?.address ?? "";
+        const loopback = peer === "127.0.0.1" || peer === "::1" || peer === "::ffff:127.0.0.1";
+        if (!signed && (!logPath || !loopback || req.headers.get("x-skelpy-operator") !== operatorToken)) return new Response("forbidden", { status: 403 });
         const op = asked.t === "rec" ? field(asked, "op") : undefined;
         if (op?.t === "text" && op.s === "copy") {
           const dest = field(asked, "dest");
@@ -283,7 +302,7 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
         const args = field(asked, "args");
         if (effect?.t !== "text" || args?.t !== "list") return new Response("bad request", { status: 400 });
         const before = world.log.length;
-        const outcome = world.call(effect.s, "operator", args.xs, world.operatorId);
+        const outcome = world.call(effect.s, "operator", args.xs, world.operatorId, undefined, signed ?? undefined);
         if (world.log.length !== before) {
           await world.afterCommit?.();
           broadcast(false);

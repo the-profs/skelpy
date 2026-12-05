@@ -7,7 +7,8 @@ import { carriedBy, collectProgram, payload } from "./bundle.ts";
 import manifest from "../../package.json";
 import { attachLog, copyLog, lockLog, logCutLine, logHolder, replaceFile } from "../log/disk.ts";
 import { encode } from "../value/codec.ts";
-import { rec, vtext, type Value } from "../value/value.ts";
+import { rec, vint, vtext, type Value } from "../value/value.ts";
+import { operatorText } from "../runtime/call/admit.ts";
 import { World } from "../runtime/world.ts";
 import { renderErrors } from "../errors/render.ts";
 import { callArgs } from "./args.ts";
@@ -83,7 +84,7 @@ function compiled(path: string, source: string): ReturnType<typeof resolveProgra
 }
 
 if (!cmd || ((cmd !== "test" && cmd !== "publish") && !file)) {
-  console.log("usage: skelpy dev <file.sky> [--at <iso>] [--slow]\n       skelpy test [file.sky]\n       skelpy build <file.sky> [--host]\n       skelpy package <name>\n       skelpy add <path>\n       skelpy publish\n       skelpy call <effect> <file.sky> [arguments] [--remote]\n       skelpy forget <id-hex> <file.sky>\n       skelpy copy <file.sky> <dest>");
+  console.log("usage: skelpy dev <file.sky> [--at <iso>] [--slow]\n       skelpy test [file.sky]\n       skelpy build <file.sky> [--host]\n       skelpy package <name>\n       skelpy add <path>\n       skelpy publish\n       skelpy call <effect> <file.sky> [arguments] [--remote <url>]\n       skelpy forget <id-hex> <file.sky>\n       skelpy copy <file.sky> <dest>");
   process.exit(cmd ? 1 : 0);
 }
 
@@ -197,10 +198,34 @@ if (cmd === "call") {
   }
   let args: ReturnType<typeof callArgs>;
   try {
-    args = callArgs(effect, decl.params, rest.slice(1).filter((word) => word !== "--remote"));
+    const at = rest.indexOf("--remote");
+    args = callArgs(effect, decl.params, rest.slice(1).filter((_, i) => at < 0 || (i + 1 !== at && i + 1 !== at + 1)));
   } catch (err) {
     console.error(err instanceof Error ? err.message : String(err));
     process.exit(1);
+  }
+  // `--remote <url>` sends the call, signed with the operator's key, to a server that may be on another machine.
+  if (rest.includes("--remote")) {
+    const url = rest[rest.indexOf("--remote") + 1];
+    const secret = process.env.SKELPY_OPERATOR_KEY ?? "";
+    if (!url || !/^https?:\/\//.test(url)) {
+      console.error("skelpy call --remote takes the address of the server, https://...");
+      process.exit(2);
+    }
+    if (secret === "") {
+      console.error("skelpy call --remote signs with SKELPY_OPERATOR_KEY, and it is not set");
+      process.exit(2);
+    }
+    const nonce = crypto.randomUUID();
+    const time = BigInt(Date.now());
+    const signature = createHmac("sha256", secret).update(operatorText(effect, args, time, nonce)).digest("hex");
+    const stamp = rec({ key: vtext(process.env.SKELPY_OPERATOR_KEY_ID ?? "operator"), nonce: vtext(nonce), time: vint(time), signature: vtext(signature) });
+    const res = await fetch(new URL("/operator", url), { method: "POST", body: encode(rec({ effect: vtext(effect), args: { t: "list", xs: args }, stamp })) });
+    if (!res.ok) {
+      console.error(`the server refused: ${res.status}`);
+      process.exit(1);
+    }
+    answered((await res.json()) as { ok: boolean; failure?: string; reject?: string }, "ok");
   }
   const served = await askServer(logPath, rec({ effect: vtext(effect), args: { t: "list", xs: args } }));
   if (served) answered(served, "ok");
@@ -208,19 +233,7 @@ if (cmd === "call") {
   const cut = attachLog(world, logPath);
   world.startClock(() => BigInt(Date.now()));
   if (cut) console.error(logCutLine(cut));
-  const remote = rest.includes("--remote");
-  let stamp: { key: string; nonce: string; time: bigint; signature: string } | undefined;
-  if (remote) {
-    const secret = process.env.SKELPY_OPERATOR_KEY ?? "";
-    const key = process.env.SKELPY_OPERATOR_KEY_ID ?? "operator";
-    const nonce = crypto.randomUUID();
-    const time = BigInt(Date.now());
-    const signature = createHmac("sha256", secret).update(`${effect}.${time}.${nonce}`).digest("hex");
-    stamp = { key, nonce, time, signature };
-    const keysPath = `${dirname(resolve(sky))}/sky.operator.json`;
-    if (existsSync(keysPath)) world.operatorKeys = JSON.parse(readFileSync(keysPath, "utf8")).keys ?? [];
-  }
-  const outcome = world.call(effect, "operator", args, world.operatorId, undefined, stamp);
+  const outcome = world.call(effect, "operator", args, world.operatorId);
   world.flush?.();
   answered(outcome, "ok");
 }

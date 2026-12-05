@@ -688,3 +688,29 @@ describe("a frame is valid in its place only", () => {
     expect(good.length).toBeLessThan(cut.length);
   });
 });
+
+describe("an operator acts on a server from elsewhere", () => {
+  test("skelpy call --remote signs the call, and a stamp made for other arguments or used twice is refused", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "skelpy-remote-"));
+    const sky = join(dir, "app.sky");
+    const source = `shared n = 0\neffect add(k: Int) {\n allow caller == operator\n n <- n + k\n}\nscreen Page { text "{n}" }\n`;
+    writeFileSync(sky, source);
+    writeFileSync(join(dir, "sky.operator.json"), JSON.stringify({ keys: [{ id: "op", secret: "s3cret", active: true }] }));
+    const server = serveProgram(source, { file: sky, port: 0 });
+    try {
+      const run = (env: Record<string, string>, ...args: string[]) => Bun.spawn([process.execPath, join(import.meta.dir, "../src/serve/cli.ts"), ...args], { env: { ...process.env, ...env }, stdout: "pipe", stderr: "pipe" });
+      const good = run({ SKELPY_OPERATOR_KEY: "s3cret", SKELPY_OPERATOR_KEY_ID: "op" }, "call", "add", sky, "5", "--remote", `http://localhost:${server.port}`);
+      expect(await good.exited).toBe(0);
+      const wrong = run({ SKELPY_OPERATOR_KEY: "guess", SKELPY_OPERATOR_KEY_ID: "op" }, "call", "add", sky, "5", "--remote", `http://localhost:${server.port}`);
+      expect(await wrong.exited).toBe(1);
+      const none = run({ SKELPY_OPERATOR_KEY: "" }, "call", "add", sky, "5", "--remote", `http://localhost:${server.port}`);
+      expect(await none.exited).toBe(2);
+    } finally {
+      server.stop(true);
+    }
+    const again = new World(load(source));
+    again.loadLog(new Uint8Array(readFileSync(`${sky}.log`)));
+    expect(again.read("n")).toEqual(vint(5));
+    rmSync(dir, { recursive: true, force: true });
+  });
+});

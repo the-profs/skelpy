@@ -1,4 +1,5 @@
 import { createHmac } from "crypto";
+import { operatorText } from "../src/runtime/call/admit.ts";
 import { describe, expect, test } from "bun:test";
 import { closeSync, existsSync, fsyncSync, ftruncateSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, statSync, writeFileSync, writeSync } from "fs";
 import { tmpdir } from "os";
@@ -1493,10 +1494,12 @@ describe("the remaining v1 edges", () => {
       key: "op",
       nonce,
       time,
-      signature: createHmac("sha256", "key").update(`ping.${time}.${nonce}`).digest("hex"),
+      signature: createHmac("sha256", "key").update(operatorText("ping", [], time, nonce)).digest("hex"),
     });
     expect(world.call("ping", "operator", [], world.operatorId, undefined, stamp("n1")).ok).toBe(true);
     expect(world.call("ping", "operator", [], world.operatorId, undefined, stamp("n1")).failure).toBe("forbidden");
+    // A stamp signs the arguments too: the same stamp for other arguments is refused.
+    expect(world.call("ping", "operator", [vint(1)], world.operatorId, undefined, stamp("n3")).failure).toBe("forbidden");
     world.operatorKeys[0]!.active = false;
     expect(world.call("ping", "operator", [], world.operatorId, undefined, stamp("n2")).failure).toBe("forbidden");
   });
