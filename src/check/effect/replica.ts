@@ -95,7 +95,7 @@ function mixed(ctx: Ctx, e: SExpr, alias: Map<string, From>) {
     for (const source of one.replicas) {
       if (other.sources.has(source)) {
         const copy = [...ctx.prog.shared.values()].find((item) => item.replicaOf === source)?.name ?? "a replica";
-        fail(e.span, `${copy} is a replica of ${source}, and it is not ${e.op === "==" || e.op === "!=" || e.op === "<" || e.op === ">" ? "compared" : "combined"} with it`, "a replica may be old; read the current value, or keep to the copy");
+        fail(e.span, `${copy} is a replica of ${source}, and it is not ${["==", "!=", "<", ">", "<=", ">="].includes(e.op) ? "compared" : "combined"} with it`, "a replica may be old; read the current value, or keep to the copy");
       }
     }
   }

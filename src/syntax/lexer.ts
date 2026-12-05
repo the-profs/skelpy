@@ -5,9 +5,15 @@ export type Tok =
   | { k: "id"; s: string; span: Span }
   | { k: "kw"; s: string; span: Span }
   | { k: "num"; n: bigint; span: Span }
-  | { k: "str"; s: string; span: Span }
+  // `parts` is the text and its holes: `"{n} left"` is a hole `n`, at its own place in the file, then ` left`.
+  | { k: "str"; s: string; parts: StrPart[]; span: Span }
   | { k: "sym"; s: string; span: Span }
   | { k: "eof"; span: Span };
+
+export type StrPart = { k: "lit"; s: string } | { k: "hole"; src: string; span: Span };
+
+// What a backslash may stand for in a text. Anything else after it is a mistake, not a letter dropped.
+const ESCAPES: Record<string, string> = { n: "\n", t: "\t", "\\": "\\", '"': '"', "{": "{", "}": "}" };
 
 const KEYWORDS = new Set([
   "shared", "local", "presence", "secret", "pure", "effect", "view", "message", "screen", "sees",
@@ -20,12 +26,13 @@ const KEYWORDS = new Set([
   "check", "hint", "placeholder", "back",
 ]);
 
-// `file` is the file the text is from when it is not the program's own, so an error in a package names it.
-export function lex(source: string, file?: string): Tok[] {
+// `file` is the file the text is from when it is not the program's own, so an error in a package names it. `at` is
+// where the text starts in that file, for a hole of a string, which is lexed at its own place.
+export function lex(source: string, file?: string, at?: Span): Tok[] {
   const out: Tok[] = [];
   let i = 0;
-  let line = 1;
-  let col = 1;
+  let line = at?.line ?? 1;
+  let col = at?.col ?? 1;
   const span = (): Span => (file === undefined ? { line, col } : { line, col, file });
   const bump = (ch: string) => {
     if (ch === "\n") {
@@ -52,23 +59,65 @@ export function lex(source: string, file?: string): Tok[] {
       i++;
       col++;
       let s = "";
+      let lit = "";
+      const parts: StrPart[] = [];
       while (i < source.length && source[i] !== '"') {
-        if (source[i] === "\\") {
+        const c = source[i]!;
+        if (c === "\\") {
           const n = source[i + 1] ?? "";
-          s += n === "n" ? "\n" : n;
+          const meant = ESCAPES[n];
+          if (meant === undefined) throw new CompileError(`\\${n} is not an escape: a text knows \\n, \\t, \\\\, \\", \\{, and \\}`, span());
+          s += meant;
+          lit += meant;
           bump("\\");
           bump(n);
           i += 2;
           continue;
         }
-        s += source[i];
-        bump(source[i]!);
+        if (c === "{") {
+          // A hole runs to its closing brace, and is lexed again later at this place.
+          const open = span();
+          bump(c);
+          i++;
+          const from = span();
+          let depth = 1;
+          let src = "";
+          while (i < source.length && source[i] !== '"') {
+            const d = source[i]!;
+            // A text inside a hole has its quotes escaped, as in `"{name + \"!\"}"`.
+            if (d === "\\" && source[i + 1] === '"') {
+              src += '"';
+              bump(d);
+              bump('"');
+              i += 2;
+              continue;
+            }
+            if (d === "{") depth++;
+            if (d === "}" && --depth === 0) break;
+            src += d;
+            bump(d);
+            i++;
+          }
+          if (depth > 0) throw new CompileError("a { in a text is not closed", open, "close it with }, or write \\{ for a brace");
+          bump("}");
+          i++;
+          if (lit) parts.push({ k: "lit", s: lit });
+          lit = "";
+          parts.push({ k: "hole", src, span: from });
+          s += `{${src}}`;
+          continue;
+        }
+        if (c === "}") throw new CompileError("a } in a text closes nothing", span(), "write \\} for a brace");
+        s += c;
+        lit += c;
+        bump(c);
         i++;
       }
       if (source[i] !== '"') throw new CompileError("unterminated string", start);
       i++;
       col++;
-      out.push({ k: "str", s, span: start });
+      if (lit) parts.push({ k: "lit", s: lit });
+      out.push({ k: "str", s, parts, span: start });
       continue;
     }
     if (ch >= "0" && ch <= "9") {
@@ -93,7 +142,7 @@ export function lex(source: string, file?: string): Tok[] {
       continue;
     }
     const two = source.slice(i, i + 2);
-    if (two === "<-" || two === "->" || two === "==" || two === "!=") {
+    if (two === "<-" || two === "->" || two === "==" || two === "!=" || two === "<=" || two === ">=") {
       out.push({ k: "sym", s: two, span: start });
       bump(two[0]!);
       bump(two[1]!);

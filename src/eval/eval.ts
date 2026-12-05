@@ -262,6 +262,14 @@ function checked(n: bigint, op: string): bigint {
   return n;
 }
 
+function compareOp(op: string, a: bigint, b: bigint): boolean | null {
+  if (op === "<") return a < b;
+  if (op === ">") return a > b;
+  if (op === "<=") return a <= b;
+  if (op === ">=") return a >= b;
+  return null;
+}
+
 function bin(op: string, a: Value, b: Value): Value {
   if (op === "==" || op === "!=") {
     if (a.t === "none" || a.t === "some" || b.t === "none" || b.t === "some") throw new Error("cannot compare an Option: a row that may be missing is tested with `is some` or `is none`, or named with `is some(found)`");
@@ -279,19 +287,23 @@ function bin(op: string, a: Value, b: Value): Value {
       if (b.n === 0n) throw new Error("division by zero");
       return vint(checked(a.n / b.n, op));
     }
-    if (op === "<") return vbool(a.n < b.n);
-    if (op === ">") return vbool(a.n > b.n);
+    if (op === "%") {
+      if (b.n === 0n) throw new Error("division by zero");
+      return vint(a.n % b.n);
+    }
+    const order = compareOp(op, a.n, b.n);
+    if (order !== null) return vbool(order);
   }
   if (a.t === "money" && b.t === "money" && a.cur === b.cur) {
-    if (op === "<") return vbool(a.cents < b.cents);
-    if (op === ">") return vbool(a.cents > b.cents);
+    const order = compareOp(op, a.cents, b.cents);
+    if (order !== null) return vbool(order);
   }
   if (a.t === "money" && b.t === "money" && a.cur === b.cur) {
     if (op === "+") return { t: "money", cents: checked(a.cents + b.cents, op), cur: a.cur };
     if (op === "-") return { t: "money", cents: checked(a.cents - b.cents, op), cur: a.cur };
   }
   if (a.t === "money" && b.t === "int" && op === "*") return { t: "money", cents: checked(a.cents * b.n, op), cur: a.cur };
-  if ((a.t === "money" || b.t === "money") && op === "/") throw new Error("money cannot be divided");
+  if ((a.t === "money" || b.t === "money") && (op === "/" || op === "%")) throw new Error("money cannot be divided");
   if (a.t === "text" && b.t === "text" && op === "+") return vtext(a.s + b.s);
   throw new Error(`cannot ${op} ${a.t} and ${b.t}`);
 }

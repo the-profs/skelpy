@@ -1,4 +1,4 @@
-import { fail, type Span } from "../errors/errors.ts";
+import { CompileError, CompileErrors, fail, type Span } from "../errors/errors.ts";
 import { parse, type Item, type Stmt } from "../syntax/parser.ts";
 import { analyzeEffect, showIdentity } from "./effect/effects.ts";
 import { checkCrossings, checkPayload } from "./effect/payload.ts";
@@ -23,27 +23,56 @@ function operatorForget(): Item & { k: "effect" } {
   return { ...item, name: "forget" };
 }
 
+// The passes run in phases. Inside a phase, a mistake in one item or one pass does not stop the others, so
+// every mistake the phase finds is reported together; a phase runs only on what the phases before it accepted,
+// so a later pass never reads a program that an earlier one refused.
 export function compile(source: string, items: Item[]): Program {
+  const found: CompileError[] = [];
+  const attempt = (check: () => void) => {
+    try {
+      check();
+    } catch (err) {
+      if (err instanceof CompileErrors) found.push(...err.all);
+      else if (err instanceof CompileError) found.push(err);
+      else throw err;
+    }
+  };
+  const settle = () => {
+    if (found.length === 0) return;
+    const seen = new Set<string>();
+    const all = found.filter((err) => {
+      const key = `${err.span.file ?? ""}:${err.span.line}:${err.span.col}:${err.reason}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+    throw all.length === 1 ? all[0]! : new CompileErrors(all);
+  };
+
   checkNames(items);
   items = [...items, operatorForget()];
   const prog = indexItems(items);
-  checkComponents(prog);
-  for (const screen of prog.screens.values()) screen.ui = expandUi(screen.ui, prog.components, 0);
-  checkRecords(prog);
-  checkShapes(prog);
-  checkSecrets(prog);
+  attempt(() => checkComponents(prog));
+  settle();
+  for (const screen of prog.screens.values()) attempt(() => (screen.ui = expandUi(screen.ui, prog.components, 0)));
+  attempt(() => checkRecords(prog));
+  attempt(() => checkShapes(prog));
+  attempt(() => checkSecrets(prog));
+  settle();
   // What a pure reads is known before an effect that calls one is checked.
-  for (const pure of prog.pures.values()) checkPure(prog, pure);
+  for (const pure of prog.pures.values()) attempt(() => checkPure(prog, pure));
+  settle();
   propagateServerPures(prog);
-  checkEffects(prog);
-  checkReplicas(prog);
-  checkReplicaFlows(prog);
-  checkMessages(prog);
-  for (const screen of prog.screens.values()) checkScreen(prog, screen);
-  checkPresenceStore(prog);
-  checkMigrates(prog);
-  for (const flow of prog.flows.values()) checkFlow(flow, prog);
-  for (const item of items) walkItem(item, (e) => checkValueExpr(e, prog));
+  attempt(() => checkEffects(prog));
+  attempt(() => checkReplicas(prog));
+  attempt(() => checkReplicaFlows(prog));
+  attempt(() => checkMessages(prog));
+  for (const screen of prog.screens.values()) attempt(() => checkScreen(prog, screen));
+  attempt(() => checkPresenceStore(prog));
+  attempt(() => checkMigrates(prog));
+  for (const flow of prog.flows.values()) attempt(() => checkFlow(flow, prog));
+  for (const item of items) attempt(() => walkItem(item, (e) => checkValueExpr(e, prog)));
+  settle();
   checkTypes(prog, source);
   // What is personal is known by the kinds, so it is checked once the kinds are known.
   checkPersonal(prog);

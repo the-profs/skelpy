@@ -58,9 +58,34 @@ export function parse(source: string, file?: string): Item[] {
   return new Parser(lex(readSource(source), file)).program();
 }
 
+// How deep a program may nest: an expression in another, a block in another. Past it the compiler says where,
+// instead of running out of stack.
+const MAX_DEPTH = 200;
+// The depth of each expression, counted as it is built, so a long chain such as `a + a + a ...` is bounded as
+// a nest of parentheses is.
+const levels = new WeakMap<SExpr, number>();
+
+function deeper<E extends SExpr>(e: E, ...kids: SExpr[]): E {
+  const level = 1 + Math.max(0, ...kids.map((kid) => levels.get(kid) ?? 1));
+  if (level > MAX_DEPTH) fail(e.span, `this expression is nested deeper than ${MAX_DEPTH} levels`, "name a part of it with let, or split it into pures");
+  levels.set(e, level);
+  return e;
+}
+
 class Parser {
   private i = 0;
+  // How many expressions and blocks are being parsed inside one another.
+  private nest = 0;
   constructor(private readonly toks: Tok[]) {}
+
+  private enter<T>(parse: () => T): T {
+    if (++this.nest > MAX_DEPTH) fail(this.peek().span, `this is nested deeper than ${MAX_DEPTH} levels`, "name a part of it with let, or split it into pures");
+    try {
+      return parse();
+    } finally {
+      this.nest--;
+    }
+  }
 
   program(): Item[] {
     const items: Item[] = [];
@@ -101,7 +126,9 @@ class Parser {
   }
 
   private component(): Item {
-    const span = this.eatKw("component").span;
+    this.eatKw("component");
+    // An item is placed at its name, so a mistake in it marks the word and not the keyword.
+    const span = this.peek().span;
     const name = this.eatId();
     const params = this.params();
     this.eatSym("{");
@@ -140,7 +167,8 @@ class Parser {
   }
 
   private shared(): Item {
-    const span = this.eatKw("shared").span;
+    this.eatKw("shared");
+    const span = this.peek().span;
     const name = this.eatId();
     let type: SType | undefined;
     if (this.isSym(":")) {
@@ -153,7 +181,8 @@ class Parser {
   }
 
   private replica(): Item {
-    const span = this.eatKw("replica").span;
+    this.eatKw("replica");
+    const span = this.peek().span;
     const name = this.eatId();
     if (this.eatId() !== "of") fail(this.peek().span, "expected of");
     const replicaOf = this.eatId();
@@ -183,7 +212,8 @@ class Parser {
   }
 
   private enumItem(): Item {
-    const span = this.eatKw("enum").span;
+    this.eatKw("enum");
+    const span = this.peek().span;
     const name = this.eatId();
     this.eatSym("{");
     const tags: string[] = [];
@@ -199,7 +229,8 @@ class Parser {
   }
 
   private record(): Item {
-    const span = this.eatKw("record").span;
+    this.eatKw("record");
+    const span = this.peek().span;
     const name = this.eatId();
     this.eatSym("{");
     const fields: { name: string; type: SType }[] = [];
@@ -217,7 +248,8 @@ class Parser {
   }
 
   private message(): Item {
-    const span = this.eatKw("message").span;
+    this.eatKw("message");
+    const span = this.peek().span;
     const name = this.eatId();
     this.eatSym("(");
     const of = this.eatId();
@@ -241,7 +273,8 @@ class Parser {
   }
 
   private view(): Item {
-    const span = this.eatKw("view").span;
+    this.eatKw("view");
+    const span = this.peek().span;
     const name = this.eatId();
     this.eatSym("(");
     const of = this.eatId();
@@ -265,7 +298,8 @@ class Parser {
   }
 
   private pure(): Item {
-    const span = this.eatKw("pure").span;
+    this.eatKw("pure");
+    const span = this.peek().span;
     const name = this.eatId();
     const params = this.params();
     this.eatSym("->");
@@ -277,7 +311,8 @@ class Parser {
   }
 
   private effect(): Item {
-    const span = this.eatKw("effect").span;
+    this.eatKw("effect");
+    const span = this.peek().span;
     const name = this.eatId();
     const params = this.params();
     let ret: SType | undefined;
@@ -295,7 +330,8 @@ class Parser {
   }
 
   private screen(): Item {
-    const span = this.eatKw("screen").span;
+    this.eatKw("screen");
+    const span = this.peek().span;
     const name = this.eatId();
     let params: Param[] = [];
     if (this.isSym("(")) params = this.params();
@@ -340,7 +376,8 @@ class Parser {
   }
 
   private flow(): Item {
-    const span = this.eatKw("flow").span;
+    this.eatKw("flow");
+    const span = this.peek().span;
     const name = this.eatId();
     this.eatSym("(");
     const collection = this.eatId();
@@ -380,6 +417,10 @@ class Parser {
   }
 
   private stmts(): Stmt[] {
+    return this.enter(() => this.stmtsIn());
+  }
+
+  private stmtsIn(): Stmt[] {
     this.eatSym("{");
     const body: Stmt[] = [];
     while (!this.isSym("}")) body.push(this.stmt());
@@ -452,7 +493,8 @@ class Parser {
       let els: Stmt[] = [];
       if (this.isKw("else")) {
         this.eatKw("else");
-        els = this.stmts();
+        // `else if` is an `else` that holds one `if`.
+        els = this.isKw("if") ? [this.enter(() => this.stmt())] : this.stmts();
       }
       return { k: "if", cond, then, else: els, span };
     }
@@ -543,15 +585,14 @@ class Parser {
     }
     if (t.k === "kw" && t.s === "text") {
       const span = this.eatKw("text").span;
-      const parts = this.textParts(this.eatStr());
+      const parts = this.eatText().parts;
       const look = this.face();
       return { k: "text", parts, ...(look ? { look } : {}), span };
     }
     if (t.k === "kw" && t.s === "button") {
       const span = this.eatKw("button").span;
-      const label = this.eatStr();
       // A label is a text like any other, so `button "Pay {total}"` says the total.
-      const parts = this.textParts(label);
+      const { label, parts } = this.eatText();
       const look = this.face();
       this.eatSym("->");
       return { k: "button", label, parts, action: this.action(), ...(look ? { look } : {}), span };
@@ -613,9 +654,12 @@ class Parser {
       let els: Ui[] = [];
       if (this.isKw("else")) {
         this.eatKw("else");
-        this.eatSym("{");
-        while (!this.isSym("}")) els.push(this.ui());
-        this.eatSym("}");
+        if (this.isKw("if")) els = [this.enter(() => this.ui())];
+        else {
+          this.eatSym("{");
+          while (!this.isSym("}")) els.push(this.ui());
+          this.eatSym("}");
+        }
       }
       return { k: "if", cond, then, else: els, span };
     }
@@ -717,6 +761,10 @@ class Parser {
   }
 
   private uiBlock(): Ui[] {
+    return this.enter(() => this.uiBlockIn());
+  }
+
+  private uiBlockIn(): Ui[] {
     this.eatSym("{");
     const children: Ui[] = [];
     while (!this.isSym("}")) children.push(this.ui());
@@ -748,35 +796,13 @@ class Parser {
     fail(path.span, "expected an action");
   }
 
-  private textParts(raw: string): Ui extends never ? never : Array<{ k: "lit"; s: string } | { k: "expr"; e: SExpr }> {
-    const parts: Array<{ k: "lit"; s: string } | { k: "expr"; e: SExpr }> = [];
-    let i = 0;
-    let lit = "";
-    const flush = () => {
-      if (lit) parts.push({ k: "lit", s: lit });
-      lit = "";
-    };
-    while (i < raw.length) {
-      if (raw[i] === "{") {
-        flush();
-        let depth = 1;
-        const start = i + 1;
-        i++;
-        while (i < raw.length && depth > 0) {
-          if (raw[i] === "{") depth++;
-          else if (raw[i] === "}") depth--;
-          if (depth > 0) i++;
-        }
-        const inner = raw.slice(start, i);
-        parts.push({ k: "expr", e: parseExprOnly(inner) });
-        i++;
-        continue;
-      }
-      lit += raw[i];
-      i++;
-    }
-    flush();
-    return parts;
+  // A text that a screen shows: what is written, and each hole parsed where it stands in the file.
+  private eatText(): { label: string; parts: Array<{ k: "lit"; s: string } | { k: "expr"; e: SExpr }> } {
+    const t = this.peek();
+    if (t.k !== "str") fail(t.span, "expected a string");
+    this.i++;
+    const parts = t.parts.map((part) => (part.k === "lit" ? part : { k: "expr" as const, e: parseExprOnly(part.src, part.span) }));
+    return { label: t.s, parts };
   }
 
   private path(): Path {
@@ -859,6 +885,7 @@ class Parser {
     this.eatSym("}");
     if (!this.isKw("else")) fail(span, "if expression needs else");
     this.eatKw("else");
+    if (this.isKw("if")) return { k: "if", cond, then, else: this.enter(() => this.ifExpr()), span };
     this.eatSym("{");
     const els = this.isKw("if") ? this.ifExpr() : this.expr();
     this.eatSym("}");
@@ -866,7 +893,7 @@ class Parser {
   }
 
   private expr(): SExpr {
-    return this.bin(0);
+    return this.enter(() => this.bin(0));
   }
 
   private bin(min: number): SExpr {
@@ -875,14 +902,14 @@ class Parser {
       const op = this.peek();
       if (op.k === "kw" && op.s === "is" && 3 >= min) {
         this.i++;
-        left = { k: "is", a: left, pattern: this.isPattern(), span: op.span };
+        left = deeper({ k: "is", a: left, pattern: this.isPattern(), span: op.span }, left);
         continue;
       }
       const prec = op.k === "sym" || op.k === "kw" ? PREC[op.s] ?? -1 : -1;
       if (prec < min) break;
       this.i++;
       const right = this.bin(prec + 1);
-      left = { k: "binop", op: op.s, a: left, b: right, span: op.span };
+      left = deeper({ k: "binop", op: op.s, a: left, b: right, span: op.span }, left, right);
     }
     return left;
   }
@@ -890,11 +917,13 @@ class Parser {
   private unary(): SExpr {
     if (this.isKw("not")) {
       const span = this.eatKw("not").span;
-      return { k: "unop", op: "not", a: this.unary(), span };
+      const a = this.enter(() => this.unary());
+      return deeper({ k: "unop", op: "not", a, span }, a);
     }
     if (this.isSym("-")) {
       const span = this.eatSym("-").span;
-      return { k: "unop", op: "neg", a: this.unary(), span };
+      const a = this.enter(() => this.unary());
+      return deeper({ k: "unop", op: "neg", a, span }, a);
     }
     if (this.isKw("preview")) {
       const span = this.eatKw("preview").span;
@@ -936,7 +965,7 @@ class Parser {
           this.eatKw("as");
           as = this.eatId();
         }
-        e = { k: "call", name: e.n, args, as, span: e.span };
+        e = deeper({ k: "call", name: e.n, args, as, span: e.span }, ...args);
         continue;
       }
       if (this.isSym(".")) {
@@ -945,15 +974,15 @@ class Parser {
         const name = this.eatId();
         if (this.isSym("(")) {
           const args = this.args();
-          e = { k: "method", recv: e, name, args, span: e.span };
-        } else e = { k: "field", a: e, name, at, span: e.span };
+          e = deeper({ k: "method", recv: e, name, args, span: e.span }, e, ...args);
+        } else e = deeper({ k: "field", a: e, name, at, span: e.span }, e);
         continue;
       }
       if (this.isSym("[")) {
         this.eatSym("[");
         const i = this.expr();
         this.eatSym("]");
-        e = { k: "index", a: e, i, span: e.span };
+        e = deeper({ k: "index", a: e, i, span: e.span }, e, i);
         continue;
       }
       const word = this.peek();
@@ -987,6 +1016,7 @@ class Parser {
     }
     if (t.k === "str") {
       this.i++;
+      noHoles(t);
       return { k: "text", s: t.s, span: t.span };
     }
     if (t.k === "kw" && (t.s === "true" || t.s === "false")) {
@@ -1064,7 +1094,8 @@ class Parser {
   }
 
   private secretItem(): Item {
-    const span = this.eatKw("secret").span;
+    this.eatKw("secret");
+    const span = this.peek().span;
     const name = this.eatId();
     this.eatSym("=");
     const source = this.eatId();
@@ -1081,7 +1112,8 @@ class Parser {
   }
 
   private gateItem(): Item {
-    const span = this.eatKw("gate").span;
+    this.eatKw("gate");
+    const span = this.peek().span;
     const name = this.eatId();
     this.eatKw("secret");
     const secret = this.eatId();
@@ -1102,7 +1134,7 @@ class Parser {
   // Whether what was just read goes on as an expression: an operator, a field, an index, or a method follows.
   private continuesExpr(): boolean {
     const t = this.peek();
-    if (t.k === "sym") return ["+", "-", "*", "/", "==", "!=", "<", ">", ".", "["].includes(t.s);
+    if (t.k === "sym") return ["+", "-", "*", "/", "%", "==", "!=", "<", ">", "<=", ">=", ".", "["].includes(t.s);
     return t.k === "kw" && (t.s === "and" || t.s === "or" || t.s === "is");
   }
 
@@ -1192,6 +1224,7 @@ class Parser {
     const t = this.peek();
     if (t.k !== "str") fail(t.span, "expected a string");
     this.i++;
+    noHoles(t);
     return t.s;
   }
 
@@ -1261,14 +1294,24 @@ const PREC: Record<string, number> = {
   "!=": 3,
   "<": 3,
   ">": 3,
+  "<=": 3,
+  ">=": 3,
   "+": 4,
   "-": 4,
   "*": 5,
   "/": 5,
+  "%": 5,
 };
 
-function parseExprOnly(source: string): SExpr {
-  const p = new Parser(lex(source));
+// A hole is shown by a screen. Anywhere else its braces would be kept as they are, which is never what was meant.
+function noHoles(t: Tok & { k: "str" }) {
+  const hole = t.parts.find((part) => part.k === "hole");
+  if (hole?.k === "hole") fail(hole.span, `{${hole.src}} is a hole, and a hole is shown only by a text or a button of a screen`, "write \\{ and \\} for braces");
+}
+
+// A hole of a text, lexed where it stands, so a mistake in it is placed in the file.
+function parseExprOnly(source: string, at: Span): SExpr {
+  const p = new Parser(lex(source, at.file, at));
   const e = p["expr"]();
   if (!p["eof"]()) {
     const t = p["peek"]();
