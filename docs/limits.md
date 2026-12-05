@@ -1,6 +1,6 @@
 # Known limits
 
-What Skelpy does not do yet, as of `main`. Each line was checked against the code or measured. The [roadmap](roadmap.md) says what is planned. The [changelog](../CHANGELOG.md) says what changed.
+What Skelpy does not do yet, as of `main`. Each line was checked against the code or measured. The [roadmap](roadmap.md) says what is planned. The [changelog](../CHANGELOG.md) says what changed. [Open problems](issues.md) lists the mistakes that are known and not fixed.
 
 ## One machine, one log
 
