@@ -2,6 +2,7 @@ import { fail } from "../errors/errors.ts";
 import type { SExpr } from "../syntax/expr.ts";
 import type { Stmt } from "../syntax/parser.ts";
 import type { Program } from "./program.ts";
+import { didYouMean } from "../errors/suggest.ts";
 import { walkExpr } from "./walk.ts";
 
 // A statement the program cannot carry out is refused where it is written. The runtime has a closed list of
@@ -35,9 +36,18 @@ const NOT_IN_TEST: Record<string, string> = {
 };
 
 export function checkShapes(prog: Program) {
+  // The names a screen keeps for its own window: what an effect may change with `=`.
+  const windowNames = new Set<string>();
+  for (const item of prog.items) {
+    if (item.k !== "screen") continue;
+    for (const stmt of [...item.locals, ...item.presence]) if (stmt.k === "local" || stmt.k === "presence") windowNames.add(stmt.name);
+  }
   for (const item of prog.items) {
     if (item.k === "effect") {
+      const made = new Set(item.params.map((p) => p.name));
       eachStmt(item.body, (stmt) => {
+        if (stmt.k === "let") made.add(stmt.name);
+        if (stmt.k === "assign") assignment(prog, stmt, windowNames, made);
         const why = NOT_IN_EFFECT[stmt.k];
         if (why) fail(stmt.span, `${stmt.k === "expectFailure" ? "expect failure" : stmt.k === "expectReject" ? "expect reject" : stmt.k} cannot be in an effect`, why);
         statement(prog, stmt);
@@ -54,6 +64,17 @@ export function checkShapes(prog: Program) {
     if ((item.k === "view" || item.k === "message" || item.k === "screen") && item.allow) noEffectCall(prog, item.allow);
   }
   checkCycles(prog);
+}
+
+// `=` changes what a screen keeps for its window, a `local` or a `presence`. `<-` is the only write of shared state, and
+// a name that the effect made is not changed. A name that is nothing at all is a mistake and was kept as a local.
+function assignment(prog: Program, stmt: Stmt & { k: "assign" }, windowNames: Set<string>, made: Set<string>) {
+  if (prog.shared.has(stmt.name)) fail(stmt.span, `${stmt.name} is shared, and \`=\` does not write shared state`, `write it with \`${stmt.name} <- value\``);
+  if (made.has(stmt.name)) fail(stmt.span, `${stmt.name} is made in this effect, and a name that is made is not changed`, `make another with \`let\``);
+  if (!windowNames.has(stmt.name)) {
+    const near = didYouMean(stmt.name, [...windowNames]);
+    fail(stmt.span, `${stmt.name} is not a local or a presence of any screen`, near ?? "`=` changes a `local` or a `presence` of the screen");
+  }
 }
 
 function statement(prog: Program, stmt: Stmt) {

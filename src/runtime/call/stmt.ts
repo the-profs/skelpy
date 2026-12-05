@@ -91,10 +91,8 @@ export function runStmts(host: StmtHost, body: Stmt[], env: Env, writes: [string
     }
     if (stmt.k === "assign") {
       const value = host.ev(stmt.expr, env);
-      if (host.prog.shared.has(stmt.name)) {
-        host.noteWrite(stmt.name, value);
-        writes.push([stmt.name, value]);
-      } else if (session !== "test") host.setLocal(session, stmt.name, value);
+      // `=` changes what the window of the caller keeps. Shared state is written with `<-`, and the checker sees to it.
+      if (session !== "test") host.setLocal(session, stmt.name, value);
       env.set(stmt.name, value);
       continue;
     }

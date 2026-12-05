@@ -74,3 +74,42 @@ describe("a line that cannot be carried out is refused where it is written", () 
     expect(() => load(loop("b()", "n <- 1"))).not.toThrow();
   });
 });
+
+describe("= changes what a window keeps, and nothing else", () => {
+  const base = (body: string) => `
+    shared n = 1
+    effect e() {
+      allow anyone
+      ${body}
+    }
+    screen Page {
+      local open = false
+      presence here = false
+      text "{n}"
+    }`;
+
+  test("an effect changes a local or a presence of the caller's window", () => {
+    const w = new World(load(base("open = true\n here = true")));
+    w.go("anna", "Page", []);
+    expect(w.call("e", "anna", []).ok).toBe(true);
+    expect(w.read("n")).toEqual(vint(1));
+  });
+
+  test("= does not write shared state", () => {
+    refused(base("n = 5"), /n is shared, and `=` does not write shared state/);
+  });
+
+  test("a name that the effect made is not changed", () => {
+    refused(base("let a = 1\n a = 2"), /a is made in this effect, and a name that is made is not changed/);
+    refused(`shared n = 1\neffect e(a: Int) {\n allow anyone\n a = 2\n }\nscreen Page { local open = false\n text "x" }`, /a is made in this effect/);
+  });
+
+  test("a name that is nothing is an error, and the nearest local is offered", () => {
+    refused(base("opne = true"), /opne is not a local or a presence of any screen/);
+    try {
+      load(base("opne = true"));
+    } catch (error) {
+      expect((error as { help?: string }).help).toBe("did you mean `open`?");
+    }
+  });
+});
