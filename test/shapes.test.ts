@@ -1,0 +1,76 @@
+import { describe, expect, test } from "bun:test";
+import { load, World } from "../src/runtime/world.ts";
+import { vid, vint, vtext, show, type Value } from "../src/value/value.ts";
+
+const refused = (source: string, message: RegExp) => expect(() => load(source)).toThrow(message);
+const page = `screen Page { text "x" }`;
+
+describe("a line that cannot be carried out is refused where it is written", () => {
+  test("a field of a shared record is written, and the rest of the record is kept", () => {
+    const w = new World(load(`
+      record P { name: Text
+        age: Int }
+      shared p: P = P { name: "a"
+        age: 1 }
+      effect rename(to: Text) {
+        allow anyone
+        p.name <- to
+        p.age <- p.age + 1
+      }
+      ${page}`));
+    expect(w.call("rename", "anna", [vtext("b")]).ok).toBe(true);
+    expect(show(w.read("p") as Value)).toBe("{ age: 2, name: b }");
+  });
+
+  test("a path is written only on shared state, one row or one field deep", () => {
+    refused(`shared rows = []\neffect e() {\n allow anyone\n let r = 1\n r.x <- 2\n }\n${page}`, /r is not shared state/);
+    refused(`shared rows = []\neffect e() {\n allow anyone\n rows.x <- 2\n }\n${page}`, /rows is a collection and has no fields of its own/);
+    refused(`shared n = 1\neffect e(i: Id) {\n allow anyone\n n[i] <- 2\n }\n${page}`, /n is not a collection and has no rows/);
+    refused(`record P { a: Int }\nshared p: P = P { a: 1 }\neffect e() {\n allow anyone\n p.a.b <- 2\n }\n${page}`, /a write goes one field deep/);
+    refused(`shared rows = []\neffect e(i: Id) {\n allow anyone\n rows[i].a.b <- 2\n }\n${page}`, /a write names a row, or one field of a row/);
+  });
+
+  test("a drop names a row of a collection", () => {
+    refused(`shared n = 1\neffect e() {\n allow anyone\n drop n\n }\n${page}`, /a drop names a row of a collection/);
+    refused(`shared rows = []\neffect e(i: Id) {\n allow anyone\n drop rows[i].x\n }\n${page}`, /a drop names a row of a collection/);
+  });
+
+  test("the record that a collection holds has an id, and the row has the key it is written at", () => {
+    refused(`record P { name: Text }\nshared ps = []\neffect e(i: Id) {\n allow anyone\n ps[i] <- P { name: "x" }\n }\n${page}`, /P is kept in ps and has no id/);
+    refused(`record P { id: Text }\nshared ps = []\neffect e(i: Id) {\n allow anyone\n ps[i] <- P { id: "x" }\n }\n${page}`, /the id of P is Text/);
+    refused(`record P { id: Id }\nshared ps = []\neffect e(i: Id, j: Id) {\n allow anyone\n ps[i] <- P { id: j }\n }\n${page}`, /the row written at ps\[i\] has the id j/);
+  });
+
+  test("a row written at another key than its id is not written", () => {
+    const w = new World(load(`
+      record P { id: Id }
+      shared ps = []
+      effect e(i: Id, j: Id) {
+        allow anyone
+        let made = P { id: j }
+        ps[i] <- made
+      }
+      ${page}`));
+    const outcome = w.call("e", "anna", [vid(1), vid(2)]);
+    expect(outcome.ok).toBe(false);
+    expect(w.read("ps")).toEqual({ t: "list", xs: [] });
+  });
+
+  test("an allow reads and does not call an effect", () => {
+    refused(`shared n = 1\neffect f() {\n allow anyone\n n <- 2\n }\neffect e() {\n allow f()\n n <- 1\n }\n${page}`, /f is an effect, and an allow reads and does not call one/);
+  });
+
+  test("a line of a test or a screen does not stand in an effect, and the reverse", () => {
+    refused(`shared n = 1\neffect e() {\n allow anyone\n session anna\n n <- 1\n }\n${page}`, /session cannot be in an effect/);
+    refused(`shared n = 1\neffect e() {\n allow anyone\n close session anna\n }\n${page}`, /close cannot be in an effect/);
+  });
+
+  test("effects that call each other in a loop do not compile, and a later call is not a loop", () => {
+    const loop = (a: string, b: string) => `shared n = 0\neffect a() {\n allow anyone\n ${a}\n }\neffect b() {\n allow anyone\n ${b}\n }\n${page}`;
+    refused(loop("b()", "a()"), /effect b calls a, which calls back: a -> b -> a/);
+    refused(`shared n = 0\neffect a() {\n allow anyone\n a()\n }\n${page}`, /effect a calls a, which calls back: a -> a/);
+    refused(loop("let x = b()", "a()"), /calls back/);
+    expect(() => load(loop("after 5.ms b()", "after 5.ms a()"))).not.toThrow();
+    expect(() => load(loop("b()", "n <- 1"))).not.toThrow();
+  });
+});

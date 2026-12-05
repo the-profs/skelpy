@@ -14,7 +14,6 @@ Many entries below share a cause. Fixing the cause may be better than fixing eac
 
 | Cause | Entries | What it points to |
 | --- | --- | --- |
-| A statement the runtime does not handle is skipped, not refused | I-06, I-08, I-09 | `runStmts` and the checker agree on a closed list of shapes, and what is outside it is an error at compile time and a throw at run time |
 | Input from outside the repository is used as a path | I-04, I-13 | A package name and a file name are validated where they are read |
 | The deployment is assumed to be a laptop | I-15, I-21, I-22 | `wss` when the page is `https`, the cost of a commit measured with the disk, and a release that is signed and run on each platform |
 | The docs say more than the code does | I-14, I-21 | A claim in a doc names the test or the benchmark that holds it |
@@ -31,14 +30,6 @@ Fix: a package name is `[a-z0-9_-]+`, a file name is its own `basename` and ends
 Fix: `wss` when `location.protocol` is `https:`, and a browser check that serves the page behind a TLS proxy.
 
 ## Medium
-
-**I-06. A write to a field of a shared record is dropped without an error.**
-`shared p: P = P { ... }` and `p.name <- "b"` returns `ok` and `p` is unchanged. `runStmts` handles `path <- x` for a name and for `rows[id]` and `rows[id].field`, and has no case for `name.field`.
-Fix: write the field and keep the record's kind, or refuse the line at compile time. Writing it is the better one, since `rows[id].field <- x` already does.
-
-**I-08. A record kept in a collection does not have to have an `id`.**
-`record P { name: Text, age: Int }` in `shared ps: List[P]` compiles, and `ps[i] <- P { ... }` writes a row that no key finds. `drop ps[i]` then drops nothing and says `ok`.
-Fix: a record that a collection holds says `id: Id`, and the write of a record literal to `rows[k]` checks that `id` is `k`.
 
 **I-21. No benchmark runs with a disk.**
 `bench/commit.ts`, `personal.ts`, `fanout.ts`, and `mine.ts` use a `World` that has no log, so none of the costs in [limits.md](limits.md) includes a write or an `fsync`, and the sentence that commits share one `fsync` is not measured at all. CI holds a ratio, not a time.
@@ -61,14 +52,6 @@ Fix: look the element up by comparing `dataset.name`.
 **I-22. The release is not signed, and what it builds is not all run.**
 The release job builds four platforms and runs the Linux one. The Windows and macOS binaries are published without being started. No checksums are published. `softprops/action-gh-release` is pinned by a tag, not a commit, in a job with `contents: write`. `scripts/release.sh` serves on port 4173 and fails if it is taken.
 Fix: run each binary on its own platform in the matrix, publish a `SHA256SUMS` file, pin the actions by commit, and pick a free port.
-
-**I-09. `allow` may call an effect.**
-`effect e() { allow f() ... }` where `f` is an effect compiles. What it does when `f` writes is not checked here.
-Fix: find out. `allow` should read and not call an effect.
-
-**I-12. An effect that calls itself overflows the stack of the interpreter.**
-`effect e() { allow anyone ... e() }` fails with `unavailable` after a `RangeError`, and the state is kept. It works, and it is slow and noisy. The checker already knows the call graph.
-Fix: refuse a cycle of effect calls at compile time.
 
 **I-13. A log written by `main` is opened by 0.2.0 without a word.**
 `main` writes `account` frames and the hash of a cookie. 0.2.0 reads the file and does not cut it, and what it makes of the people in it is not checked.

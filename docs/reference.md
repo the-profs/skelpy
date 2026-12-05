@@ -122,6 +122,17 @@ test "name" {
 
 A record in the files here is one field per line, and its closing `}` is alone on the following line. The compiler follows the braces, so the same record on a single line is the same program.
 
+## What a line may do
+
+Every line has a form that the program can carry out, and the compiler refuses the others where they are written. Nothing is skipped.
+
+- A write is `name <- value`, `record.field <- value` for a shared record, `rows[id] <- row`, or `rows[id].field <- value`. A path is written only on `shared` state, and it goes one field deep.
+- The record that a collection holds says `id: Id`, and the row written at `rows[key]` has that key as its id. A row written at another key is refused at compile time when both are names, and `unavailable` at run time otherwise.
+- `drop rows[id]` drops a row of a collection.
+- `allow` reads. It may call a `pure` and may not call an effect.
+- An effect that calls an effect runs it in the same commit, so the calls cannot make a loop: `a` calling `b` calling `a` does not compile. `after 5.ms a()` runs it later and is not a call.
+- `session`, `close`, `expect failure`, and `expect reject` are for tests, and `local` and `presence` for screens.
+
 ## Outcomes
 
 | Result | When |

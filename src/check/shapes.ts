@@ -1,0 +1,146 @@
+import { fail } from "../errors/errors.ts";
+import type { SExpr } from "../syntax/expr.ts";
+import type { Stmt } from "../syntax/parser.ts";
+import type { Program } from "./program.ts";
+import { walkExpr } from "./walk.ts";
+
+// A statement the program cannot carry out is refused where it is written. The runtime has a closed list of
+// things that it does, and a line outside it used to be skipped without a word: a write to a field of a
+// shared record, a `drop` of something that is not a row, a `local` inside an effect. This is that list.
+
+function eachStmt(body: Stmt[], fn: (s: Stmt) => void) {
+  for (const stmt of body) {
+    fn(stmt);
+    if (stmt.k === "if") {
+      eachStmt(stmt.then, fn);
+      eachStmt(stmt.else, fn);
+    }
+    if (stmt.k === "at" || stmt.k === "gateCall" || stmt.k === "queueFull") eachStmt(stmt.body, fn);
+  }
+}
+
+const NOT_IN_EFFECT: Record<string, string> = {
+  session: "a session is made in a test",
+  close: "a session is closed in a test",
+  expectFailure: "`expect failure` follows a call in a test",
+  expectReject: "`expect reject` follows a call in a test",
+  local: "a `local` belongs to a screen",
+  presence: "`presence` belongs to a screen",
+};
+
+const NOT_IN_TEST: Record<string, string> = {
+  local: "a `local` belongs to a screen",
+  presence: "`presence` belongs to a screen",
+  allow: "`allow` begins an effect, a view, a message, or a screen",
+};
+
+export function checkShapes(prog: Program) {
+  for (const item of prog.items) {
+    if (item.k === "effect") {
+      eachStmt(item.body, (stmt) => {
+        const why = NOT_IN_EFFECT[stmt.k];
+        if (why) fail(stmt.span, `${stmt.k === "expectFailure" ? "expect failure" : stmt.k === "expectReject" ? "expect reject" : stmt.k} cannot be in an effect`, why);
+        statement(prog, stmt);
+        if (stmt.k === "allow") noEffectCall(prog, stmt.expr);
+      });
+    }
+    if (item.k === "test") {
+      eachStmt(item.body, (stmt) => {
+        const why = NOT_IN_TEST[stmt.k];
+        if (why) fail(stmt.span, `${stmt.k} cannot be in a test`, why);
+        statement(prog, stmt);
+      });
+    }
+    if ((item.k === "view" || item.k === "message" || item.k === "screen") && item.allow) noEffectCall(prog, item.allow);
+  }
+  checkCycles(prog);
+}
+
+function statement(prog: Program, stmt: Stmt) {
+  if (stmt.k === "write") writePath(prog, stmt);
+  if (stmt.k === "drop") dropPath(prog, stmt);
+}
+
+function writePath(prog: Program, stmt: Stmt & { k: "write" }) {
+  const { root, steps } = stmt.path;
+  const shared = prog.shared.get(root);
+  if (steps.length === 0) return;
+  if (!shared) fail(stmt.path.span, `${root} is not shared state`, "a path is written only on a `shared` name: a row `rows[id]`, a field of a row `rows[id].field`, or a field of a shared record `record.field`");
+  const collection = shared.init.k === "list";
+  const first = steps[0]!;
+  if (first.k === "field") {
+    if (collection) fail(stmt.path.span, `${root} is a collection and has no fields of its own`, `write a row, ${root}[id].${first.name}`);
+    if (steps.length > 1) fail(stmt.path.span, "a write goes one field deep", `write ${root}.${first.name} as a whole, or its own field one line at a time`);
+    return;
+  }
+  if (!collection) fail(stmt.path.span, `${root} is not a collection and has no rows`, `write ${root} or a field of it, ${root}.field`);
+  if (steps.length > 2 || (steps[1] && steps[1].k !== "field")) {
+    fail(stmt.path.span, "a write names a row, or one field of a row", `${root}[id] <- row or ${root}[id].field <- value`);
+  }
+  if (steps.length === 1 && stmt.expr.k === "record") keyedRow(prog, root, first.i, stmt.expr);
+}
+
+// A row is found by its `id`, so the record that a collection holds says one, and the row written at a key has that key.
+function keyedRow(prog: Program, root: string, key: SExpr, row: SExpr & { k: "record" }) {
+  const record = prog.records.get(row.name);
+  if (!record) return;
+  const declared = record.fields.find((f) => f.name === "id");
+  if (!declared) {
+    fail(row.span, `${row.name} is kept in ${root} and has no id`, `a row is found by its id: add \`id: Id\` to record ${row.name}`);
+  }
+  if (declared.type.name !== "Id") fail(row.span, `the id of ${row.name} is ${declared.type.name}, and a row's id is an Id`, "write `id: Id`");
+  const given = row.fields.find((f) => f.name === "id");
+  if (given && key.k === "name" && given.value.k === "name" && key.n !== given.value.n) {
+    fail((given.at ?? row.span), `the row written at ${root}[${key.n}] has the id ${given.value.n}`, `a row's id is the key it is written at: use \`id: ${key.n}\``);
+  }
+}
+
+function dropPath(prog: Program, stmt: Stmt & { k: "drop" }) {
+  const { root, steps } = stmt.path;
+  const shared = prog.shared.get(root);
+  if (!shared || shared.init.k !== "list" || steps.length !== 1 || steps[0]!.k !== "index") {
+    fail(stmt.path.span, "a drop names a row of a collection", "drop rows[id]");
+  }
+}
+
+// `allow` says who may, and it reads. An effect that is called from it would run in the middle of the question.
+function noEffectCall(prog: Program, expr: SExpr) {
+  walkExpr(expr, (e) => {
+    if (e.k === "call" && prog.effects.has(e.name)) fail(e.span, `${e.name} is an effect, and an allow reads and does not call one`, "call it in the body, after allow");
+  });
+}
+
+// An effect that calls an effect runs it in the same commit. A loop of such calls has no end, so it is refused.
+// Running one later with `after` is not a call and is not a loop.
+function checkCycles(prog: Program) {
+  const calls = new Map<string, { name: string; span: { line: number; col: number } }[]>();
+  for (const effect of prog.effects.values()) {
+    const made: { name: string; span: { line: number; col: number } }[] = [];
+    eachStmt(effect.body, (stmt) => {
+      if (stmt.k === "call" && prog.effects.has(stmt.name)) made.push({ name: stmt.name, span: stmt.span });
+      const inExpr = (e: SExpr) => walkExpr(e, (node) => {
+        if (node.k === "call" && prog.effects.has(node.name)) made.push({ name: node.name, span: node.span });
+      });
+      if (stmt.k === "let" || stmt.k === "assign" || stmt.k === "result" || stmt.k === "write") inExpr(stmt.expr);
+      if (stmt.k === "if") inExpr(stmt.cond);
+    });
+    calls.set(effect.name, made);
+  }
+  const state = new Map<string, "open" | "done">();
+  const path: string[] = [];
+  const visit = (name: string) => {
+    state.set(name, "open");
+    path.push(name);
+    for (const call of calls.get(name) ?? []) {
+      const seen = state.get(call.name);
+      if (seen === "open") {
+        const loop = [...path.slice(path.indexOf(call.name)), call.name];
+        fail(call.span, `effect ${name} calls ${call.name}, which calls back: ${loop.join(" -> ")}`, "an effect that calls itself never finishes; run the later one with `after`");
+      }
+      if (!seen) visit(call.name);
+    }
+    path.pop();
+    state.set(name, "done");
+  };
+  for (const name of calls.keys()) if (!state.has(name)) visit(name);
+}
