@@ -16,10 +16,6 @@ The order is by what a wrong result costs. Inside a level, the entries that othe
 
 ## Low
 
-**I-63. Errors point at the wrong place, and only some are collected.**
-An error inside `{...}` in a text points at 1:1 (`parser.ts:762`, `parseExprOnly` lexes the hole as a new file), and `presence.nothing` and `preview hal()` too. `"{n"` with no closing brace is accepted and there is no way to write `{` (`\{` opens a hole). Only `checkTypes` collects errors; every earlier pass throws at its first, while the reference says every mistake is reported. Item errors mark the keyword and not the word (`flow`, `effect`). Expressions tens of thousands of levels deep end with "Maximum call stack size exceeded." and no place. An unknown escape (`"a\tb"`) is dropped and `<=` and `>=` give "found =".
-Fix: the holes are lexed by the main lexer with real positions, or offset by the string's position. An unterminated `{` is refused and `\{` is a brace. Every pass collects errors, or the reference says "every type error". Spans of items mark the word. Depth is bounded with an error that has a place. Unknown escapes are errors, and `<=`, `>=`, `%`, and `else if` exist (see the roadmap).
-
 **I-64. Common words are keywords.**
 `column row text button input scroll table cell go layer check hint back` are reserved (`lexer.ts:18`), and `at`, `key`, `limit`, `sort`, `history`, `pending`, `queue` too. `record R { text: Text }` and `pure f(check: Int)` do not compile. `is some(row)` is accepted and `row.id` then fails. The guide says they are a library and not keywords, and the reference's list omits them.
 Fix: the UI words are contextual, recognised at the start of a UI node, as `label` already is (`parser.ts:561`). `eatBinder` refuses what `primary` cannot read back.

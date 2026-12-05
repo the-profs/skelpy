@@ -6,6 +6,9 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 
 ### Added
 
+- `<=`, `>=`, `%` (the remainder), and `else if`, in an effect, a screen, and an expression.
+- `skelpy check <file.sky>` compiles a program and reports its mistakes without running it.
+- `presence online = false across` shares a presence on the whole screen, whatever its arguments.
 - `sum(rows, start) { r in value }` and `count(rows) { r in condition }`.
 - The window opens `wss` on a page served over `https`, and waits longer with each failure to reach the server, from 200 ms to 5 s with a random part, where it opened `ws` always and tried every 200 ms. `scripts/tls.ts` serves the stock example behind a proxy that speaks `https` and checks it in a browser; CI and `bun run verify` run it.
 - `tell download "report.csv"(text)` saves the text, and the compiler asks for the name and one `Text`. It saved the name as the content. The gestures are a closed list, `go`, `back`, `scroll "top"` or `"bottom"`, `focus`, and `download`, each with the arguments it needs, and another does not compile.
@@ -41,6 +44,7 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 
 ### Fixed
 
+- A mistake in a hole of a text was placed at 1:1, a mistake in an item marked its keyword, only the type checker reported more than one mistake, and an expression tens of thousands of levels deep ended with "Maximum call stack size exceeded". A hole is lexed at its place in the file, an item is marked at its name, every phase of the compiler reports every mistake it finds, and nesting deeper than 200 is a mistake at its place. A `{` that is not closed, a `}` that closes nothing, an unknown escape such as `\q`, and a hole outside a screen's text are mistakes; `\{`, `\}`, and `\t` are written as they read.
 - A window whose first request was the socket never kept its identity, because the upgrade carried no cookie; and the cookie was `Secure` whenever the host was not this machine, so a server on a real name over plain http set a cookie that the browser never sent back. The upgrade sets the cookie, `Secure` follows the scheme of the request (`x-forwarded-proto` behind a trusted proxy), and a server reached by a name over plain http says so once.
 - A window of rows moved only by the wheel and the pointer, so a keyboard could not get past the first rows, and a `layer` was a dialog in name only. A `scroll` that shows a flow is focusable, and the arrows, Page Up, Page Down, Home, and End move it; a `layer` is modal, makes what is behind it inert, keeps Tab inside it, closes with Escape, and gives the focus back to what opened it. `examples/notes.sky` shows both, and `scripts/keys.ts` checks them in a browser.
 - The release checked nothing of what it published: any `v*.*.*` tag published, the binaries carried no version, the release ran one program's tests, and its script rewrote a file under `src/` and was for Linux alone. A tag now publishes only when it is the version in `package.json` and the changelog has its section; `--version` says the version and the commit; every system's command runs every program's tests; and `scripts/release.ts` and `scripts/verify.ts` run with Bun on Linux, macOS, and Windows and write nothing under `src/`. The slowest tests are bounded by a count of steps, not by the machine.

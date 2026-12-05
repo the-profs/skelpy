@@ -2,7 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { CompileError, CompileErrors } from "../src/errors/errors.ts";
 import { renderErrors } from "../src/errors/render.ts";
 import { nearest } from "../src/errors/suggest.ts";
-import { load } from "../src/runtime/world.ts";
+import { load, World } from "../src/runtime/world.ts";
+import { field, vint, vtext } from "../src/value/value.ts";
 
 const program = `record Item { id: Id, label: Text, n: Int }
 shared items = []
@@ -79,5 +80,81 @@ describe("the name that was meant", () => {
     expect(nearest("balance", ["label", "count"])).toBeUndefined();
     expect(nearest("label", ["label"])).toBeUndefined();
     expect(nearest("x", ["y"])).toBe("y");
+  });
+});
+
+describe("a mistake is placed where it is written", () => {
+  const all = (source: string) => {
+    const error = failure(source);
+    return error instanceof CompileErrors ? error.all : [error];
+  };
+
+  test("a mistake in a hole of a text is at its place in the file", () => {
+    const error = failure(`screen Page {\n  text "here: {presence.nothing}"\n}\n`);
+    expect([error.span.line, error.span.col]).toEqual([2, 25]);
+    const preview = failure(`screen Page {\n  column {\n    text "then {preview hal()}"\n  }\n}\n`);
+    expect(preview.span.line).toBe(3);
+  });
+
+  test("a brace is written \\{, a hole is closed, and a hole is only in a screen", () => {
+    expect(failure(`screen Page { text "{n" }`).reason).toContain("is not closed");
+    expect(failure(`screen Page { text "n}" }`).reason).toContain("closes nothing");
+    const world = new World(load(`screen Page { text "a \\{b\\} c" }`));
+    const ui = field(world.snapshot("anna"), "ui");
+    expect(JSON.stringify(ui)).toContain("a {b} c");
+    expect(failure(`shared n = 0\neffect e() {\n  allow anyone\n  reject "n {zzz}"\n}\nscreen Page { text "x" }`).reason).toContain("a hole is shown only by a text or a button");
+  });
+
+  test("an escape is one the text knows", () => {
+    expect(failure(`screen Page { text "a\\qb" }`).reason).toContain("\\q is not an escape");
+    expect(() => load(`screen Page { text "a\\tb" }`)).not.toThrow();
+  });
+
+  test("a deep expression is refused at its place, without running out of stack", () => {
+    const error = failure(`pure f() -> Int { ${Array(5000).fill("1").join(" + ")} }\nscreen Page { text "x" }`);
+    expect(error.reason).toContain("nested deeper than 200");
+    expect(error.span.line).toBe(1);
+    expect(failure(`pure f() -> Int { ${"(".repeat(5000)}1${")".repeat(5000)} }`).reason).toContain("nested deeper than 200");
+  });
+
+  test("mistakes in different items are reported together, and an item is marked at its name", () => {
+    const errors = all(`pure p() -> Int { q() }\npure r() -> Int { z() }\nscreen Page { text "x" }\n`);
+    expect(errors.map((error) => error.message)).toEqual(["1:19: unknown pure q", "2:19: unknown pure z"]);
+    const view = failure(`record G { id: Id }\nview V(G) {\n  id\n}\nscreen Page { text "x" }\n`);
+    expect([view.span.line, view.span.col]).toEqual([2, 6]);
+  });
+});
+
+describe("what was missing to write a comparison", () => {
+  test("<=, >=, %, and else if", () => {
+    const world = new World(load(`
+      shared out = ""
+      pure grade(n: Int) -> Text {
+        if n >= 90 { "a" } else if n >= 70 { "b" } else { "c" }
+      }
+      effect mark(n: Int) {
+        allow anyone
+        if n % 2 == 0 and n <= 100 {
+          out <- grade(n)
+        } else if n > 100 {
+          out <- "too high"
+        } else {
+          out <- "odd"
+        }
+      }
+      screen Page {
+        if out == "a" { text "top" } else if out == "b" { text "good" } else { text "{out}" }
+      }
+    `));
+    const read = () => world.read("out");
+    world.call("mark", "anna", [vint(92)]);
+    expect(read()).toEqual(vtext("a"));
+    world.call("mark", "anna", [vint(70)]);
+    expect(read()).toEqual(vtext("b"));
+    world.call("mark", "anna", [vint(71)]);
+    expect(read()).toEqual(vtext("odd"));
+    world.call("mark", "anna", [vint(102)]);
+    expect(read()).toEqual(vtext("too high"));
+    expect(failure(`shared m = 1 eur\npure f() -> Money[eur] { m % 2 }\nscreen Page { text "x" }`).reason).toContain("money cannot be divided");
   });
 });

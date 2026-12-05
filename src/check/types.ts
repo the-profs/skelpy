@@ -33,6 +33,8 @@ export type Ty =
   | { k: "secret" };
 
 const ANY: Ty = { k: "any" };
+// The operators that order two values.
+const ORDER = new Set(["<", ">", "<=", ">="]);
 const INT: Ty = { k: "int" };
 const TEXT: Ty = { k: "text" };
 const BOOL: Ty = { k: "bool" };
@@ -825,7 +827,7 @@ class Checker {
     const op = e.op;
     if (a.k === "secret" || b.k === "secret") {
       this.err(e.span, `a secret is not ${op === "==" || op === "!=" ? "compared" : "combined"}`, "compare a text with a secret by secret.verify(text)");
-      return op === "==" || op === "!=" || op === "<" || op === ">" ? BOOL : ANY;
+      return op === "==" || op === "!=" || ORDER.has(op) ? BOOL : ANY;
     }
     if (op === "and" || op === "or") {
       for (const [side, t] of [[e.a, a], [e.b, b]] as const) {
@@ -844,22 +846,23 @@ class Checker {
     if (a.k === "any" || b.k === "any") {
       // The other side says what the result is, as far as it can.
       const known = a.k === "any" ? b : a;
-      if (op === "<" || op === ">") return BOOL;
+      if (ORDER.has(op)) return BOOL;
+      if (op === "%") return INT;
       if (known.k === "int" || known.k === "text" || known.k === "money") return known;
       return ANY;
     }
     if (a.k === "opt" || b.k === "opt") {
       this.err(e.span, `${show(a.k === "opt" ? a : b)} may be missing: test it with \`is some\` first`);
-      return op === "<" || op === ">" ? BOOL : ANY;
+      return ORDER.has(op) ? BOOL : ANY;
     }
-    if (op === "<" || op === ">") {
+    if (ORDER.has(op)) {
       if (a.k === "int" && b.k === "int") return BOOL;
       if (a.k === "time" && b.k === "time") return BOOL;
       if (a.k === "money" && b.k === "money" && fits(a, b)) return BOOL;
       this.err(e.span, `cannot order ${show(a)} and ${show(b)}`);
       return BOOL;
     }
-    if (a.k === "int" && b.k === "int" && (op === "+" || op === "-" || op === "*" || op === "/")) return INT;
+    if (a.k === "int" && b.k === "int" && (op === "+" || op === "-" || op === "*" || op === "/" || op === "%")) return INT;
     // A Time moves by an Int of milliseconds, and two Times are that many milliseconds apart.
     if (a.k === "time" && b.k === "int" && (op === "+" || op === "-")) return TIME;
     if (a.k === "int" && b.k === "time" && op === "+") return TIME;
@@ -870,7 +873,7 @@ class Checker {
     }
     if (a.k === "money" && b.k === "int" && op === "*") return a;
     if (a.k === "text" && b.k === "text" && op === "+") return TEXT;
-    if ((a.k === "money" || b.k === "money") && op === "/") {
+    if ((a.k === "money" || b.k === "money") && (op === "/" || op === "%")) {
       this.err(e.span, "money cannot be divided");
       return a;
     }
