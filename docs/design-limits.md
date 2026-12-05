@@ -65,9 +65,9 @@ Each rule says what it forbids, why, and what would break if it were lifted. If 
 *If lifted:* a parameter named `caller` lets a client choose its own identity, and `let caller = other` walks an effect into a second row.
 
 **12. The server checks everything a window sends.**
-*Forbids:* an effect that runs on an argument that is not of the kind its parameter says, a call that is run twice because its answer was lost, and a quota that a caller can reset by naming itself.
+*Forbids:* an effect that runs on an argument that is not of the kind its parameter says, a window that sets a name its screen does not keep or a value of another kind, a name a window keeps that an effect reads, a call that is run twice because its answer was lost, and a quota that a caller can reset by naming itself.
 *Why:* a window is held by whoever opens it. A kind that is held at compile time in the program is held at run time on what comes in from outside, and the window decides nothing.
-*If lifted:* a `Text` goes into an `Int` shared, a booking is made twice, and a limit on a caller is advice.
+*If lifted:* a `Text` goes into an `Int` shared, a window that names `caller` is the operator, a booking is made twice, and a limit on a caller is advice.
 
 **13. A line is carried out or it is refused, and it is never skipped.**
 *Forbids:* a statement that compiles and does nothing, such as a write that is dropped, a `drop` of what is not a row, a `=` that writes shared state or makes a local out of a misspelt name, or an effect that calls itself without end.

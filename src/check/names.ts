@@ -40,7 +40,7 @@ export function checkNames(items: Item[]) {
     if (item.k === "screen") {
       bindParams(item.params, here, "parameter");
       stmts(item.locals, here);
-      stmts(item.presence, new Scope(globals));
+      stmts(item.presence, here);
       if (item.allow) expr(item.allow, here);
       ui(item.ui, here);
     }
@@ -137,6 +137,7 @@ function stmt1(s: Stmt, scope: Scope) {
       return;
     case "presence":
       expr(s.expr, scope);
+      scope.make(s.name, s.span, "presence");
       return;
     case "session":
       scope.make(s.name, s.span, "session");

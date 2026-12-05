@@ -4,7 +4,7 @@ import { attachLog, logCutLine } from "../log/disk.ts";
 import { resolveProgram } from "../package/package.ts";
 import { World } from "../runtime/world.ts";
 import { encode, decode } from "../value/codec.ts";
-import { field, rec, vtext, type Value } from "../value/value.ts";
+import { field, NONE, rec, vtext, type Value } from "../value/value.ts";
 import { browserRuntime } from "./browser-runtime.ts";
 import { newToken } from "../runtime/call/admit.ts";
 
@@ -403,9 +403,17 @@ function listen(world: World, source: string, opts: ServeOptions) {
         }
         if (kind === "assign") {
           const fieldName = text(msg, "name");
+          const value = field(msg, "value") ?? NONE;
+          const wrong = world.windowValueError(name, fieldName, value);
+          if (wrong) {
+            // A window of this program sets only what its screen keeps, so this one is not one of them.
+            world.serverLog(`refused a window: ${wrong}`);
+            (ws as { close(code?: number): void }).close(1003);
+            return;
+          }
           const gen = int(msg, "gen");
           if (gen > 0n) world.noteLive(name, fieldName, gen);
-          world.setLocal(name, fieldName, field(msg, "value") ?? { t: "bool", v: false });
+          world.setLocal(name, fieldName, value);
           if (world.hasPresence(name, fieldName)) broadcast(false, world.screenName(name));
           else send(ws, world.snapshot(name, false));
         }

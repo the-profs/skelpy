@@ -1,6 +1,11 @@
 import type { Item } from "../syntax/parser.ts";
+import type { Ty } from "./types.ts";
 
 export type PureKind = "closed" | "view" | "server";
+
+// A name that a screen keeps for its window, a `local` or a `presence`, and the kind the checker found for it.
+// It is all a window may set, and all an effect may change with `=`.
+export type WindowName = { ty: Ty; presence: boolean };
 
 /** Server ceiling above any flow limit the program may declare. */
 export const FLOW_CAP = 100;
@@ -33,4 +38,5 @@ export type Program = {
   version: Map<string, number>;
   tests: Array<Item & { k: "test" }>;
   pureKind: Map<string, PureKind>;
+  windows: Map<string, Map<string, WindowName>>;
 };

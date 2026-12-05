@@ -40,6 +40,7 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 
 ### Fixed
 
+- A window could be the operator, someone else, or a shared value with one `assign` frame: the server kept any name with any value and put the window's names over `caller`, `operator`, and shared state in an effect. A window sets only a `local` or a `presence` of its screen, of its kind, at most 64 KiB, and anything else closes the socket. An effect does not read what a window keeps. `presence caller = 0`, a presence with a shared name or the name of a local, and an effect `=` of another kind than the screen's do not compile.
 - The release workflow has run by hand once and passed: tests on Linux, Windows, and macOS, the build of all four binaries, and the Windows and macOS binaries started on their own systems. Dependabot now watches the actions of the workflows.
 - In an effect, `n = 5` wrote the shared `n` without going through `<-`, and `zzz = 2`, or `=` on a `let`, made a `local` of that name in the caller's window, so a misspelt local was never reported. `=` changes a `local` or a `presence` of a screen and nothing else, and the other forms do not compile.
 - `tell focus` with a name that holds a quote threw in the window. The input is found by comparing its name.

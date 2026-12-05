@@ -3,7 +3,7 @@ import { personalField } from "../check/personal.ts";
 import { FLOW_CAP, type Program, type QueueNeed } from "../check/program.ts";
 import { assertSchema, schemaHeader, type SchemaHeader } from "../check/schema.ts";
 import { runQuery, type Database } from "./query.ts";
-import { argumentError } from "../value/kind.ts";
+import { argumentError, windowValueError } from "../value/kind.ts";
 import { encode } from "../value/codec.ts";
 import { evalBound, evalExpr, type Env, type EvalHooks } from "../eval/eval.ts";
 import { fail } from "../errors/errors.ts";
@@ -26,6 +26,8 @@ import { noteSession, projectSnapshot, publishSession, reconnectView, screenDocu
 // A call id is a few characters that a window makes up. The answers kept for them are bounded.
 const CALL_ID_MAX = 64;
 const MEMO_MAX = 10_000;
+// The most a window may keep in one `local` or `presence`, encoded. A draft of a long text fits.
+const WINDOW_VALUE_MAX = 64 * 1024;
 
 function memoKeyFor(caller: Value, callId: string): string {
   return `${idKey(caller)}\0${callId}`;
@@ -446,7 +448,7 @@ export class World {
     }
     if (live && this.liveStale(as, live)) return { ok: true, result: NONE };
     if (live) this.noteLive(as, live.field, live.gen);
-    const env = this.env(caller, as);
+    const env = this.env(caller);
     fn.params.forEach((p, i) => env.set(p.name, args[i] ?? NONE));
     const allow = fn.body.find((s) => s.k === "allow");
     if (!allow || allow.k !== "allow" || !isTruthy(this.ev(allow.expr, env))) {
@@ -657,7 +659,7 @@ export class World {
     const fn = this.prog.effects.get(effect);
     if (!fn) throw new Halt("unavailable");
     const caller = callerId ?? this.session(as);
-    const env = this.env(caller, as);
+    const env = this.env(caller);
     fn.params.forEach((p, i) => env.set(p.name, args[i] ?? NONE));
     const allow = fn.body.find((s) => s.k === "allow");
     if (!allow || allow.k !== "allow" || !isTruthy(this.ev(allow.expr, env))) throw new Halt("forbidden");
@@ -860,8 +862,25 @@ export class World {
     }
   }
 
+  // What a window sets: a `local` or a `presence` of the screen it is on, of the kind the checker found for it,
+  // and of bounded size. Anything else is not from a window of this program, and the answer says what is wrong.
+  windowValueError(session: string, name: string, value: Value): string | null {
+    const state = this.sessions.get(session);
+    if (!state) return "no session";
+    const kept = this.prog.windows.get(state.screen)?.get(name);
+    if (!kept) return `${name} is not a local or a presence of screen ${state.screen}`;
+    const wrong = windowValueError(this.prog, value, kept.ty);
+    if (wrong) return `${name} is ${wrong}`;
+    const size = encode(value).length;
+    if (size > WINDOW_VALUE_MAX) return `${name} is ${size} bytes, and a window keeps at most ${WINDOW_VALUE_MAX}`;
+    return null;
+  }
+
+  // `=` in an effect changes the name on the caller's window when the screen it is on keeps that name.
+  // The compiler has checked that some screen keeps it and that the kind fits each one that does.
   setLocal(session: string, name: string, value: Value) {
     const state = this.sessions.get(session) ?? (this.session(session), this.sessions.get(session)!);
+    if (!this.prog.windows.get(state.screen)?.has(name)) return;
     if (state.presence.has(name)) state.presence.set(name, value);
     else state.locals.set(name, value);
     this.lastChanged = { [name]: value };
@@ -939,24 +958,19 @@ export class World {
     for (const job of this.everyNext) {
       if (job.ms <= 0) continue;
       while (job.at <= this.time) {
-        const env = this.env(this.clockId, "clock");
+        const env = this.env(this.clockId);
         this.call(job.name, "clock", job.args.map((arg) => this.ev(arg, env)), this.clockId);
         job.at += BigInt(job.ms);
       }
     }
   }
 
-  private env(caller: Value, session?: string): Env {
+  // The names an effect reads: shared state, then the names the language binds, so nothing covers them.
+  // What a window keeps is not among them: an effect does not read a `local` or a `presence`.
+  private env(caller: Value): Env {
     const env = this.visibleShared();
     env.set("caller", caller);
     this.bindRuntime(env);
-    if (session) {
-      const state = this.sessions.get(session);
-      if (state) {
-        for (const [k, v] of state.locals) env.set(k, v);
-        for (const [k, v] of state.presence) env.set(k, v);
-      }
-    }
     return env;
   }
 
@@ -1016,7 +1030,7 @@ export class World {
     return runQuery(db, sql, params);
   }
 
-  private serverLog(detail: string) {
+  serverLog(detail: string) {
     this.logs.push(detail);
     console.error(detail);
   }

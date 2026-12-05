@@ -1,4 +1,5 @@
 import type { Program } from "../check/program.ts";
+import type { Ty } from "../check/types.ts";
 import type { SType } from "../syntax/expr.ts";
 import type { Value } from "./value.ts";
 
@@ -107,4 +108,60 @@ export function argumentError(prog: Program, effect: string, params: { name: str
     if (wrong) return `${param.name} of ${effect} is ${wrong}`;
   }
   return null;
+}
+
+// A `personal` mark and `forgotten` are made by the server, so a value from outside never holds one.
+export function madeByServer(value: Value): boolean {
+  switch (value.t) {
+    case "personal":
+    case "forgotten":
+      return true;
+    case "list":
+      return value.xs.some(madeByServer);
+    case "some":
+      return madeByServer(value.v);
+    case "rec":
+      return value.f.some(([, item]) => madeByServer(item));
+    default:
+      return false;
+  }
+}
+
+// The kind the checker found for a name, said the way a program says a type, so one check serves both.
+function typeOf(ty: Ty): SType | null {
+  const at = { line: 0, col: 0 };
+  switch (ty.k) {
+    case "any":
+      return null;
+    case "int":
+      return { name: "Int", span: at };
+    case "text":
+      return { name: "Text", span: at };
+    case "bool":
+      return { name: "Bool", span: at };
+    case "id":
+      return { name: "Id", span: at };
+    case "time":
+      return { name: "Time", span: at };
+    case "money":
+      return { name: "Money", ...(ty.cur ? { arg: { name: ty.cur, span: at } } : {}), span: at };
+    case "tag":
+      return ty.of ? { name: ty.of, span: at } : { name: "a tag", span: at };
+    case "rec":
+      return { name: ty.name, span: at };
+    case "list":
+    case "opt": {
+      const of = typeOf(ty.of);
+      return { name: ty.k === "list" ? "List" : "Option", ...(of ? { arg: of } : {}), span: at };
+    }
+  }
+}
+
+// What a window sets, against the kind of the name on its screen.
+export function windowValueError(prog: Program, value: Value, ty: Ty): string | null {
+  if (madeByServer(value)) return "a value that only the server makes";
+  const type = typeOf(ty);
+  if (!type) return null;
+  if (type.name === "a tag") return value.t === "tag" ? null : `${kindName(value)} where a tag is asked for`;
+  return kindError(prog, value, type);
 }

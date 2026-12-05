@@ -251,3 +251,82 @@ describe("the routes and the socket answer a bad request with a refusal", () => 
     });
   });
 });
+
+describe("a window sets only what its screen keeps", () => {
+  const program = `
+    shared stock = 0
+    shared price = 5
+    effect set_price(p: Int) {
+      allow caller == operator
+      price <- p
+    }
+    effect buy() {
+      allow stock > 0
+      stock <- stock - 1
+      q = "bought"
+    }
+    screen Page {
+      local q = ""
+      presence cursor = 0
+      text "{stock} {q}"
+    }
+  `;
+
+  test("a name the screen does not keep, or a value of another kind, is refused", () => {
+    const w = new World(load(program));
+    w.session("anna");
+    expect(w.windowValueError("anna", "caller", vint(1))).toContain("not a local or a presence");
+    expect(w.windowValueError("anna", "operator", vint(1))).toContain("not a local or a presence");
+    expect(w.windowValueError("anna", "stock", vint(1000000))).toContain("not a local or a presence");
+    expect(w.windowValueError("anna", "q", vint(5))).toContain("Text is asked for");
+    expect(w.windowValueError("anna", "cursor", vtext("x"))).toContain("Int is asked for");
+    expect(w.windowValueError("anna", "q", { t: "personal", subject: vid(new Uint8Array(16)), v: vtext("x") } as Value)).toContain("only the server makes");
+    expect(w.windowValueError("anna", "q", { t: "forgotten" } as Value)).toContain("only the server makes");
+    expect(w.windowValueError("anna", "q", vtext("x".repeat(70_000)))).toContain("at most");
+    expect(w.windowValueError("anna", "q", vtext("a draft"))).toBeNull();
+    expect(w.windowValueError("anna", "cursor", vint(3))).toBeNull();
+  });
+
+  test("what a window keeps is not among the names an effect reads", () => {
+    const w = new World(load(program));
+    w.session("mallory");
+    // Even set past the check, a window name does not reach the effect: the language's names and shared state do.
+    w.setLocal("mallory", "q", vtext("operator"));
+    expect(w.call("set_price", "mallory", [vint(1)]).failure).toBe("forbidden");
+    expect(w.call("buy", "mallory", []).failure).toBe("forbidden");
+  });
+
+  test("the socket closes on an assign of a name the screen does not keep", async () => {
+    const server = serveProgram(program, { embedded: true, runtime: "/* the client */", port: 0 });
+    try {
+      const base = `http://localhost:${server.port}`;
+      const socket = await new Promise<WebSocket>((resolve, reject) => {
+        const s = new WebSocket(`ws://localhost:${server.port}/live`, { headers: { origin: base } } as never);
+        s.binaryType = "arraybuffer";
+        s.onopen = () => resolve(s);
+        s.onerror = reject;
+      });
+      const closed = new Promise<number>((resolve) => (socket.onclose = (ev) => resolve(ev.code)));
+      socket.send(encode(rec({ k: vtext("hello"), seq: vint(0), base: { t: "bool", v: false } })));
+      socket.send(encode(rec({ k: vtext("assign"), name: vtext("caller"), value: vid(new Uint8Array(16)), gen: vint(0) })));
+      expect(await closed).toBe(1003);
+    } finally {
+      server.stop(true);
+    }
+  });
+
+  test("the compiler holds the names a screen keeps", () => {
+    const wrong = (src: string) => {
+      try {
+        load(src);
+        return "";
+      } catch (err) {
+        return String(err);
+      }
+    };
+    expect(wrong(`screen Page {\n presence caller = 0\n text "x"\n}`)).toContain("caller is the identity");
+    expect(wrong(`shared n = 0\nscreen Page {\n presence n = 0\n text "x"\n}`)).toContain("already a shared");
+    expect(wrong(`screen Page {\n local x = 0\n presence x = 0\n text "x"\n}`)).toContain("already made here");
+    expect(wrong(`effect e() {\n allow anyone\n x = 5\n}\nscreen Page {\n local x = "a"\n text "{x}"\n}`)).toContain("x is Text on screen Page, found Int");
+  });
+});
