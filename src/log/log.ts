@@ -1,7 +1,7 @@
 import { createHash } from "crypto";
 import { decode, decodeFrames, encode } from "../value/codec.ts";
 import type { SchemaHeader } from "../check/schema.ts";
-import { equal, field, hasField, idKey, rec, reveal, vint, vtext, NONE, type Value } from "../value/value.ts";
+import { equal, field, hasField, idKey, mapContainers, rec, reveal, vint, vtext, NONE, type Value } from "../value/value.ts";
 
 export type Event = {
   seq: bigint;
@@ -124,7 +124,7 @@ export function u32at(buf: Uint8Array, offset: number): number {
 export function logValue(value: Value): boolean {
   if (value.t !== "rec") return false;
   const kind = field(value, "k");
-  if (kind?.t === "text" && (kind.s === "skelpy-log" || kind.s === "account")) return true;
+  if (kind?.t === "text" && (kind.s === "skelpy-log" || kind.s === "account" || kind.s === "key")) return true;
   return field(value, "seq")?.t === "int" && field(value, "name")?.t === "text";
 }
 
@@ -355,8 +355,25 @@ export function crossingList(value: Value | undefined): Crossing[] {
   }));
 }
 
-export function argsHash(args: Value[]): string {
-  return createHash("sha256").update(encode({ t: "list", xs: args })).digest("hex");
+// The hash of the arguments of a crossing, which tells two messages with one key apart. A `personal` value
+// enters it as `seal` gives it, which the world makes with the key of its subject, so the hash cannot be read
+// back to the value, and after `forget` deletes that key it cannot be matched to it either.
+export function argsHash(args: Value[], seal?: (value: Value & { t: "personal" }) => Value): string {
+  const canonical = (value: Value): Value => {
+    if (value.t === "personal" && seal) return seal(value);
+    return mapContainers(value, canonical) ?? value;
+  };
+  return createHash("sha256").update(encode({ t: "list", xs: args.map(canonical) })).digest("hex");
+}
+
+// The key a person's values are sealed with in a hash. It is one frame, kept until that person is forgotten.
+export function keyFrame(subject: string, key: string): Uint8Array {
+  return frame(encode(rec({ k: vtext("key"), subject: vtext(subject), key: vtext(key) })));
+}
+
+export function isKeyFrame(value: Value): boolean {
+  const kind = field(value, "k");
+  return kind?.t === "text" && kind.s === "key";
 }
 
 export function conflictMark(key: string, hash: string): string {

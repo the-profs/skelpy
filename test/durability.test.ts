@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { attachLog } from "../src/log/disk.ts";
-import { LOG_FORMAT } from "../src/log/log.ts";
+import { argsHash, LOG_FORMAT } from "../src/log/log.ts";
 import { load, World } from "../src/runtime/world.ts";
 import { serveProgram } from "../src/serve/http.ts";
 import { decode, encode } from "../src/value/codec.ts";
@@ -476,5 +476,60 @@ describe("a job that cannot be done holds back only itself", () => {
     const again = new World(load(source));
     again.loadLog(w.exportLog());
     expect(again.pending).toHaveLength(0);
+  });
+});
+
+describe("forget reaches what was made from a person's value", () => {
+  test("the hash of a crossing holds a person's value only under their key, and forget deletes the key", () => {
+    const dir = mkdtempSync(join(tmpdir(), "skelpy-hash-"));
+    const path = join(dir, "app.sky.log");
+    const w = new World(load(`
+      record Note {
+        id: Id
+        personal body of id: Text
+      }
+      message Copy(Note) {
+        allow anyone
+        id
+        body
+      }
+      shared notes: List[Note] = []
+      shared slips = []
+      effect keep(personal body of caller: Text) {
+        allow anyone
+        notes[caller] <- Note { id: caller, body: body }
+        after 0.ms file(caller, Copy(notes[caller])) key caller else file(caller, Copy(notes[caller]))
+      }
+      effect file(id: Id, copy: Copy) {
+        allow caller == clock
+        slips[id] <- copy
+      }
+      effect forget_me() {
+        allow anyone
+        forget caller
+      }
+      screen Page { text "x" }
+    `));
+    attachLog(w, path);
+    w.autoDeliver = false;
+    w.bind("anna", "t-anna");
+    const hexes = () => new Set([...readFileSync(path).toString("latin1").matchAll(/[0-9a-f]{64}/g)].map((m) => m[0]));
+    w.flush?.();
+    const before = hexes();
+    w.call("keep", "anna", [vtext("555-0142")]);
+    w.flush?.();
+    const op = (w.log.at(-1)!.schedule as { xs: Value[] }).xs[0]!;
+    const args = (field(op, "args") as { xs: Value[] }).xs;
+    const stored = (field(op, "hash") as { s: string }).s;
+    // A hash of the value itself could be found again by guessing it; the stored one is sealed with anna's key.
+    expect(stored).not.toBe(argsHash(args));
+    const made = [...hexes()].filter((hex) => !before.has(hex) && hex !== stored);
+    expect(made.length).toBeGreaterThan(0);
+    w.call("forget_me", "anna");
+    w.flush?.();
+    const after = readFileSync(path).toString("latin1");
+    expect(after.includes("555-0142")).toBe(false);
+    for (const hex of made) expect(after.includes(hex)).toBe(false);
+    rmSync(dir, { recursive: true, force: true });
   });
 });

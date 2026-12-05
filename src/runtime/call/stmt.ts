@@ -1,6 +1,6 @@
 import type { Env, FoldStat } from "../../eval/eval.ts";
 import type { SExpr } from "../../syntax/expr.ts";
-import { argsHash, crossingText, type Event } from "../../log/log.ts";
+import { crossingText, type Event } from "../../log/log.ts";
 import type { Stmt } from "../../syntax/parser.ts";
 import type { SessionState } from "../session/presence.ts";
 import type { Program } from "../../check/program.ts";
@@ -57,6 +57,7 @@ export type StmtHost = {
   back(session: string): boolean;
   scrollWord(session: string, word: string): void;
   bindRuntime(env: Env): void;
+  hashArgs(args: Value[]): string;
   visibleShared(): Env;
   noteWrite(name: string, value: Value): void;
 };
@@ -176,7 +177,7 @@ export function runStmts(host: StmtHost, body: Stmt[], env: Env, writes: [string
         if (!key || !stmt.compensate) throw new Halt("unavailable");
         // The key is scoped to the effect it calls, so one value may name two intentions.
         op.key = vtext(`${stmt.name}|${key}`);
-        op.hash = vtext(argsHash(args));
+        op.hash = vtext(host.hashArgs(args));
         op.from = vtext(host.worldId);
         op.undo = vtext(stmt.compensate.name);
         op.undoArgs = { t: "list", xs: stmt.compensate.args.map((arg) => host.ev(arg, env)) };

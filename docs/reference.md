@@ -178,6 +178,8 @@ A package is source for both sides. `skelpy add` copies it and records the hash.
 
 `*.sky.log` begins with a root frame that says its `format`. 1, which 0.2.0 wrote and does not say, is read by every version. 2 adds accounts, call ids, and hashed cookies. A version that is given a log of a format newer than it reads stops and says which version to open it with, and does not read it as a damaged log. A log is not taken back to an earlier version of Skelpy: that one cannot tell what it does not know.
 
+A frame that a crash cut short was never acknowledged. It is trimmed when the log is read, said in one line, and its bytes are kept nowhere. A person whose values enter the hash of a crossing has a key in the log, and those values enter it sealed by that key; `forget` deletes the key with the values, so no hash in the log can be matched to what was forgotten.
+
 ## Crossing
 
 An effect that reads or writes two rows does not compile, and neither does a call to an effect that touches a second row. One row is one transaction. Two rows are a crossing. A call that stays on the same row runs in the caller's transaction: the chain appends one event, and a `reject` anywhere in the chain appends nothing.

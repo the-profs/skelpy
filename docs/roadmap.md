@@ -78,7 +78,7 @@ These came from the problems in [issues](issues.md) and from six programs writte
 
 **One writer per log, and an operator channel.** A lock on the log and a signed loopback route on the server that `call`, `forget`, `copy`, and a browser linked as the operator use. From I-37, I-52, I-59. A person can be the operator in a window by a one-time code that `skelpy operator link` prints, as devices are linked. Keeps rules 3 and 9.
 
-**A key per subject (crypto-shredding).** Each personal value and everything derived from it is sealed under the key of its subject, and `forget` deletes the key, so every copy, tail, hash, and backup is unreadable at once. From I-35. It closes the `skelpy copy` limit. Keeps rule 14.
+**A key per subject (crypto-shredding).** The hashes of crossings are sealed this way already (I-35). The rest of the idea: every personal value in the log is sealed under the key of its subject, and `forget` deletes the key, so every copy and backup is unreadable at once. It closes the `skelpy copy` limit. Keeps rule 14.
 
 **`Personal[T]`, `Secret`, and `Replica[T]` as types.** The three rules that work by names and shapes today (`personalField`, `leaks()`, `rejectCompare`) become type constructors that `fits` and `binop` enforce everywhere, and the syntactic passes are deleted. From I-28, I-29, I-44. Keeps rules 6, 7, and 13.
 

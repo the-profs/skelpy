@@ -12,10 +12,6 @@ The order is by what a wrong result costs. Inside a level, the entries that othe
 
 ## High
 
-**I-35. `forget` leaves a hash of the value, and a file that holds the plain text.**
-A keyed `after` stores `argsHash(args)` over the raw arguments, personal values included (`stmt.ts:179`). `redactId` clears `args` and `writes` and leaves the `hash` of the schedule op, `crossHash`, and the snapshot's `hashes` (`journal.ts:376`, `:224`). For a phone number the value is recovered from the hash with 10,000 guesses in under a second. When a log is cut by a crash, `attachLog` appends the trimmed bytes to `<log>.tail` in plain text (`disk.ts:127`), and nothing reads or rewrites that file, so `forgotten` answers true while it holds the name. `skelpy copy` is already in limits.md.
-Fix: a hash is never made of personal plaintext. A subject has a random key in the log root, every personal value that enters a hash or a stored form is sealed under `HMAC(k_subject, value)`, and `forget` deletes the key, so every hash, tail, copy, and backup is noise at once. The torn bytes are not kept at all: a frame that was never acknowledged is not a commit. With the key per subject, the limit in limits.md about copies can be closed too.
-
 **I-36. `skelpy forget` never works.**
 `cli.ts:78` calls `world.call("forget", "operator", [id])`, which looks for an effect named `forget`, and `forget` is a keyword so no program can declare one. Every id gives `unavailable`. The id parser removes every character that is not hex and pads with zeros, so `forget ab` names a real but wrong person.
 Fix: `World` has one operator entry point, `forgetSubject(id)`, that runs the same code as the `forget` statement and commits it as one event. The CLI reads the id strictly, 32 hex digits or an error. A test runs the real command and then checks that the name is not in the log.
