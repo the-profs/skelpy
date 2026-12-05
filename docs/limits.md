@@ -45,7 +45,7 @@ Measured by `bench/commit.ts`, `bench/personal.ts`, `bench/fanout.ts`, and `benc
 
 - An effect calls a `pure` only when the pure depends on its arguments alone, and the pures it calls do too. A pure that reads shared state would read what the effect has not locked, so the effect reads it and passes it in. A test calls any pure.
 - An `input` has no label of its own. `placeholder` says what to type while it is empty, and a `text` above it names it once it holds text. `hint` is the message that `check` shows.
-- The kinds of a program are checked when it loads, as far as the program fixes them. What it does not fix stays open: a collection that nothing writes a record into and no `flow` shows, a `query` result, `history`, `presence`, a `migrate` body, a `message` argument, the type after `->` on an effect. The reference lists them.
+- The kinds of a program are checked when it loads, as far as the program fixes them. What it does not fix stays open: a collection that nothing writes a record into and no `flow` shows, a `query` result, `history`, `presence`, the earlier steps of a `migrate`. The reference lists them.
 - A row that may be missing is an Option, and so is its field. `orders[id].total + 1` and `allow orders[id].owner == caller` do not compile, and `if orders[id] is some(held) { ... held.total ... }` and `allow orders[id] is some(held) and held.owner == caller` do. In an `expect` the field is read as there, since a missing row fails the line.
 
 ## Where it runs

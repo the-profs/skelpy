@@ -2070,7 +2070,7 @@ describe("crossings", () => {
         orders[id] <- Order { id: id, label: "kept", note: "marked", hidden: "left-out" }
         after 0.ms take(Credit(orders[id])) key "a" else take(Credit(orders[id]))
       }
-      effect take(label: Text) {
+      effect take(label: Credit) {
         allow caller == clock
       }
       screen Page { text "x" }
@@ -2171,7 +2171,7 @@ describe("crossings", () => {
         orders[id] <- Order { id: id, label: "shut", note: "marked", hidden: "left-out" }
         after 0.ms take(Credit(orders[id])) key "a" else take(Credit(orders[id]))
       }
-      effect take(label: Text) { allow caller == clock }
+      effect take(label: Credit) { allow caller == clock }
       screen Page { text "x" }
     `));
     expect(closed.call("send", "anna").failure).toBe("forbidden");
@@ -2872,7 +2872,7 @@ describe("forget across copies", () => {
         allow anyone
         after 0.ms file(caller, Copy(notes[caller])) key caller else file(caller, Copy(notes[caller]))
       }
-      effect file(id: Id, copy: Text) {
+      effect file(id: Id, copy: Copy) {
         allow caller == clock
         slips[id] <- copy
       }
@@ -2938,7 +2938,7 @@ describe("forget across copies", () => {
         allow anyone
         after 1.min file(caller, Copy(notes[caller]))
       }
-      effect file(id: Id, copy: Text) {
+      effect file(id: Id, copy: Copy) {
         allow caller == clock
         slips[id] <- copy
       }
@@ -3051,7 +3051,7 @@ describe("forget across copies", () => {
         allow anyone
         after 0.ms file(caller, Copy(notes[caller])) key caller else file(caller, Copy(notes[caller]))
       }
-      effect file(id: Id, copy: Text) {
+      effect file(id: Id, copy: Copy) {
         allow caller == clock
         slips[id] <- copy
       }
@@ -3546,7 +3546,7 @@ describe("forget finds every mark", () => {
       allow anyone
       after 0.ms file(caller, Copy(notes[caller])) key caller else file(caller, Copy(notes[caller]))
     }
-    effect file(id: Id, copy: Text) {
+    effect file(id: Id, copy: Copy) {
       allow caller == clock
       slips[id] <- copy
     }
@@ -4193,7 +4193,7 @@ describe("forget and the people watching", () => {
         notes[caller] <- Note { id: caller, body: "marked" }
         after 0.ms file(caller, Copy(notes[caller])) key caller else file(caller, Copy(notes[caller]))
       }
-      effect file(id: Id, copy: Text) {
+      effect file(id: Id, copy: Copy) {
         allow caller == clock
         slips[id] <- copy
       }

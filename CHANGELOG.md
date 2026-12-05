@@ -8,6 +8,10 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 
 - The kinds of a program are checked when it loads. A `Text` written into an `Int`, a record with a field missing or one it does not have, a `Money[usd]` where a `Money[eur]` is asked for, a condition that is not a `Bool`, an operator on kinds it does not work on, a call with the wrong number or kind of arguments, a tag of another enum, a name or a type that is not declared, and two kinds of row in one collection no longer start. The message names the line and the two kinds. A name whose kind the program does not fix is open and is not refused. The reference says what is checked and what is not.
 - `x is some(found)` names what `x` holds for the rest of an `and` and for the block of an `if` it guards, so `allow orders[id] is some(held) and held.owner == caller` is false when there is no row, where `allow orders[id].owner == caller` failed with `unavailable`. `and` and `or` stop at the side that decides.
+- `effect place(total: Money[eur]) -> Id` says what the effect gives, and the compiler checks the line that gives it. Before, the type after `->` on an effect was read and dropped. A call of an effect that does not say has the kind of its result line, and one with no result line is open.
+- A message name is a type: `effect take(credit: Credit)` takes what `Credit(order)` makes, which is a row with the fields the message lists. `Credit(orders[id])` is checked to be made from an `Order`, and `credit.hidden` is refused when `hidden` is not listed. A message passed as `Text` no longer compiles.
+- The last step of a `migrate` is checked to make the record as it is now. `stop`, `tell go`, and `forget` are checked like a call: `forget` names a person by `Id`.
+- `Bool` is in the table of types.
 - `<` and `>` order two `Money` of one currency.
 
 ### Changed

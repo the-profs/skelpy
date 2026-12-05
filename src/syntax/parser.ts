@@ -35,7 +35,7 @@ export type Item =
   | { k: "view"; name: string; of: string; fields: string[]; allow: SExpr | null; span: Span }
   | { k: "message"; name: string; of: string; fields: string[]; allow: SExpr | null; span: Span }
   | { k: "pure"; name: string; params: Param[]; ret: SType; body: SExpr; span: Span }
-  | { k: "effect"; name: string; params: Param[]; locks: string[]; body: Stmt[]; span: Span }
+  | { k: "effect"; name: string; params: Param[]; ret?: SType; locks: string[]; body: Stmt[]; span: Span }
   | { k: "screen"; name: string; params: Param[]; sees: string[]; allow: SExpr | null; locals: Stmt[]; presence: Stmt[]; ui: Ui[]; span: Span }
   | { k: "flow"; name: string; collection: string; params: Param[]; view: string | null; limit: number; where: SExpr | null; sort: string | null; span: Span }
   | { k: "enum"; name: string; tags: string[]; span: Span }
@@ -271,9 +271,10 @@ class Parser {
     const span = this.eatKw("effect").span;
     const name = this.eatId();
     const params = this.params();
+    let ret: SType | undefined;
     if (this.isSym("->")) {
       this.eatSym("->");
-      this.type();
+      ret = this.type();
     }
     const locks: string[] = [];
     while (this.isKw("locks")) {
@@ -281,7 +282,7 @@ class Parser {
       locks.push(this.eatId());
     }
     const body = this.stmts();
-    return { k: "effect", name, params, locks, body, span };
+    return { k: "effect", name, params, ...(ret ? { ret } : {}), locks, body, span };
   }
 
   private screen(): Item {
