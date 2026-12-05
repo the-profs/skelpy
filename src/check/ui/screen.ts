@@ -1,4 +1,4 @@
-import { fail } from "../../errors/errors.ts";
+import { fail, type Span } from "../../errors/errors.ts";
 import type { SExpr } from "../../syntax/expr.ts";
 import type { Item } from "../../syntax/parser.ts";
 import type { Ui } from "../../syntax/ui.ts";
@@ -15,7 +15,7 @@ export function checkScreen(prog: Program, screen: Item & { k: "screen" }) {
     if (local.k === "local" || local.k === "presence") walkExpr(local.expr, (e) => rejectIdNew(e));
   }
   if (screen.allow) walkExpr(screen.allow, (e) => rejectIdNew(e));
-  checkFors(screen.ui, prog);
+  checkFors(screen.ui, prog, screen);
   checkInputs(screen.ui, prog);
   walkUi(screen.ui, (e) => {
     rejectIdNew(e);
@@ -23,6 +23,7 @@ export function checkScreen(prog: Program, screen: Item & { k: "screen" }) {
       const shown = e.k === "field" ? e.name : e.n;
       fail(e.span, `${shown} is not in the views this screen sees`);
     }
+    if (e.k === "name" && !own.has(e.n) && prog.flows.has(e.n)) seen(screen, prog.flows.get(e.n)!, e.span);
     if (e.k === "preview") {
       const kind = prog.pureKind.get(e.name);
       if (!prog.pures.has(e.name)) fail(e.span, `unknown pure ${e.name}`);
@@ -53,11 +54,10 @@ export function checkPresenceStore(prog: Program) {
 export function checkFlow(flow: Item & { k: "flow" }, prog: Program) {
   if (flow.limit > FLOW_CAP) fail(flow.span, `limit ${flow.limit} is above the server ceiling ${FLOW_CAP}`);
   if (!prog.shared.has(flow.collection)) fail(flow.span, `unknown collection ${flow.collection}`);
-  const view = flow.view ? prog.views.get(flow.view) : undefined;
-  if (flow.view && !view && prog.messages.has(flow.view)) fail(flow.span, `${flow.view} is a message, not a view`);
-  if (flow.view && !view) fail(flow.span, `unknown view ${flow.view}`);
-  const record = view ? prog.records.get(view.of) : undefined;
-  if (view && !record) fail(flow.span, `unknown record ${view.of}`);
+  const view = prog.views.get(flow.view);
+  if (!view && prog.messages.has(flow.view)) fail(flow.span, `${flow.view} is a message, not a view`);
+  if (!view) fail(flow.span, `unknown view ${flow.view}`);
+  const record = prog.records.get(view.of);
   const fields = new Set(record?.fields.map((f) => f.name) ?? []);
   if (flow.sort && record && !fields.has(flow.sort)) fail(flow.span, `${flow.sort} is not a field of ${record.name}`);
   if (!flow.where || !record) return;
@@ -81,17 +81,17 @@ function loopNames(ui: Ui[], into: Set<string>) {
   }
 }
 
-function checkFors(ui: Ui[], prog: Program) {
+function checkFors(ui: Ui[], prog: Program, screen: Item & { k: "screen" }) {
   for (const node of ui) {
-    if (node.k === "column" || node.k === "row" || node.k === "scroll" || node.k === "table" || node.k === "cell" || node.k === "layer") checkFors(node.children, prog);
+    if (node.k === "column" || node.k === "row" || node.k === "scroll" || node.k === "table" || node.k === "cell" || node.k === "layer") checkFors(node.children, prog, screen);
     if (node.k === "if") {
-      checkFors(node.then, prog);
-      checkFors(node.else, prog);
+      checkFors(node.then, prog, screen);
+      checkFors(node.else, prog, screen);
     }
     if (node.k === "for") {
       if (node.source) {
         if (!presenceRoot(node.source)) fail(node.span, "a for over presence reads presence.name");
-        checkFors(node.children, prog);
+        checkFors(node.children, prog, screen);
         continue;
       }
       const flow = prog.flows.get(node.flow);
@@ -100,8 +100,16 @@ function checkFors(ui: Ui[], prog: Program) {
         fail(node.span, `unknown flow ${node.flow}`);
       }
       if (node.args.length !== flow.params.length) fail(node.span, `flow ${flow.name} takes ${flow.params.length} arguments`);
-      checkFors(node.children, prog);
+      seen(screen, flow, node.span);
+      checkFors(node.children, prog, screen);
     }
+  }
+}
+
+// A screen sees a flow's rows only through a view that it names in `sees`.
+function seen(screen: Item & { k: "screen" }, flow: Item & { k: "flow" }, span: Span) {
+  if (!screen.sees.includes(flow.view)) {
+    fail(span, `screen ${screen.name} reads flow ${flow.name}, whose view ${flow.view} it does not see`, `screen ${screen.name} sees ${[...screen.sees, flow.view].join(", ")}`);
   }
 }
 

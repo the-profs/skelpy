@@ -16,6 +16,9 @@ export type FlowCache = {
   names: Map<string, string[]>;
   calls: Map<string, Map<string, SExpr[]>>;
   seen: Map<string, Value>;
+  // The identities a row condition may compare with, `operator`, `clock`, and the gates. They are read on the
+  // server only and are not put in what a window receives.
+  identities: Env;
 };
 
 export function createFlowCache(): FlowCache {
@@ -27,6 +30,7 @@ export function createFlowCache(): FlowCache {
     names: new Map(),
     calls: new Map(),
     seen: new Map(),
+    identities: new Map(),
   };
 }
 
@@ -57,16 +61,29 @@ export function screenCalls(cache: FlowCache, screen: Item & { k: "screen" }): M
   return calls;
 }
 
-export function flowNames(cache: FlowCache, flow: Item & { k: "flow" }): string[] {
+// What a row must meet to be in a window: the flow's `where`, and the `allow` of its view, which says who may
+// see the row. They are one condition, so the plan, the cache, and the window all read the same thing.
+const conditions = new WeakMap<object, SExpr | null>();
+
+export function rowCondition(prog: Program, flow: Item & { k: "flow" }): SExpr | null {
+  if (conditions.has(flow)) return conditions.get(flow)!;
+  const allow = prog.views.get(flow.view)?.allow ?? null;
+  const open = !allow || (allow.k === "name" && allow.n === "anyone");
+  const found = open ? flow.where : flow.where ? { k: "binop" as const, op: "and", a: flow.where, b: allow, span: flow.span } : allow;
+  conditions.set(flow, found);
+  return found;
+}
+
+export function flowNames(prog: Program, cache: FlowCache, flow: Item & { k: "flow" }): string[] {
   const found = cache.names.get(flow.name);
   if (found) return found;
-  const names = flow.where ? [...new Set(freeNames(flow.where))] : [];
+  const condition = rowCondition(prog, flow);
+  const names = condition ? [...new Set(freeNames(condition))] : [];
   cache.names.set(flow.name, names);
   return names;
 }
 
 export function rowFields(prog: Program, flow: Item & { k: "flow" }): Set<string> | null {
-  if (!flow.view) return null;
   const view = prog.views.get(flow.view);
   const record = view ? prog.records.get(view.of) : undefined;
   if (!record) return null;
@@ -82,6 +99,7 @@ export function cachedWindow(
   offset: number,
   cap: number,
 ): Value {
+  env = new Map([...env, ...cache.identities]);
   const cacheKey = cache.on ? windowKey(prog, cache, flow, env, offset) : null;
   if (cacheKey) {
     if (cache.seq !== logSeq) {
@@ -115,7 +133,7 @@ function windowKey(prog: Program, cache: FlowCache, flow: Item & { k: "flow" }, 
     if (printed === null) return null;
     parts.push(param.name, printed);
   }
-  for (const name of flowNames(cache, flow)) {
+  for (const name of flowNames(prog, cache, flow)) {
     if (flow.params.some((param) => param.name === name)) continue;
     if (name !== "caller" && fields?.has(name)) continue;
     if (!fields && name !== "caller") return null;
@@ -152,10 +170,11 @@ function planFor(prog: Program, flow: Item & { k: "flow" }): Plan | null {
 
 function makePlan(prog: Program, flow: Item & { k: "flow" }): Plan | null {
   const fields = rowFields(prog, flow);
-  if (!flow.where || !fields) return null;
+  const condition = rowCondition(prog, flow);
+  if (!condition || !fields) return null;
   const free = (name: string) => name !== "caller" && !flow.params.some((p) => p.name === name);
   const ofRow = (name: string) => free(name) && fields.has(name);
-  const parts = conjuncts(flow.where);
+  const parts = conjuncts(condition);
   for (const part of parts) {
     if (part.k !== "binop" || part.op !== "==") continue;
     for (const [left, right] of [[part.a, part.b], [part.b, part.a]] as const) {
@@ -184,7 +203,7 @@ function candidates(prog: Program, flow: Item & { k: "flow" }, rows: readonly Va
 function computeWindow(prog: Program, cache: FlowCache, flow: Item & { k: "flow" }, env: Env, offset: number, cap: number): Value {
   const coll = env.get(flow.collection);
   const rows = coll?.t === "list" ? coll.xs : [];
-  const where = flow.where;
+  const where = rowCondition(prog, flow);
   // One scope serves every row: a row sets its fields, and puts back what they shadowed after.
   const scope = new Map(env);
   const passes = (row: Value): boolean => {
@@ -220,10 +239,10 @@ function computeWindow(prog: Program, cache: FlowCache, flow: Item & { k: "flow"
   return { t: "list", xs };
 }
 
-function project(prog: Program, viewName: string | null, row: Value): Value {
-  if (!viewName || row.t !== "rec") return row;
+// A row reaches a window as its view: the fields that the view lists, and no other.
+function project(prog: Program, viewName: string, row: Value): Value {
   const view = prog.views.get(viewName);
-  if (!view) return row;
+  if (!view || row.t !== "rec") return rec({});
   const allowed = new Set(view.fields);
   return rec(Object.fromEntries(row.f.filter(([key]) => allowed.has(key)).map(([key, value]) => [key, reveal(value) ?? NONE])));
 }

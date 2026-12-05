@@ -139,14 +139,14 @@ function checkReplicas(prog: Program) {
   }
 }
 
+// A view and a message are the two ways a row leaves the server, and each says who may have it and what of it.
 function checkMessages(prog: Program) {
-  for (const message of prog.messages.values()) {
-    if (prog.views.has(message.name)) fail(message.span, `${message.name} is already a view`);
-    if (!message.allow) fail(message.span, `message ${message.name} must allow`);
-    const record = prog.records.get(message.of);
-    if (!record) fail(message.span, `unknown record ${message.of}`);
-    for (const name of message.fields) {
-      if (!record?.fields.some((field) => field.name === name)) fail(message.span, `${name} is not a field of ${message.of}`);
+  for (const item of [...prog.views.values(), ...prog.messages.values()]) {
+    if (!item.allow) fail(item.span, `${item.k} ${item.name} must allow`, `say who may ${item.k === "view" ? "see" : "have"} it: allow anyone, or allow owner == caller`);
+    const record = prog.records.get(item.of);
+    if (!record) fail(item.span, `unknown record ${item.of}`);
+    for (const name of item.fields) {
+      if (!record.fields.some((field) => field.name === name)) fail(item.span, `${name} is not a field of ${item.of}`);
     }
   }
 }

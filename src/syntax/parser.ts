@@ -37,7 +37,7 @@ export type Item =
   | { k: "pure"; name: string; params: Param[]; ret: SType; body: SExpr; span: Span }
   | { k: "effect"; name: string; params: Param[]; ret?: SType; locks: string[]; body: Stmt[]; span: Span }
   | { k: "screen"; name: string; params: Param[]; sees: string[]; allow: SExpr | null; locals: Stmt[]; presence: Stmt[]; ui: Ui[]; span: Span }
-  | { k: "flow"; name: string; collection: string; params: Param[]; view: string | null; limit: number; where: SExpr | null; sort: string | null; span: Span }
+  | { k: "flow"; name: string; collection: string; params: Param[]; view: string; limit: number; where: SExpr | null; sort: string | null; span: Span }
   | { k: "enum"; name: string; tags: string[]; span: Span }
   | { k: "test"; name: string; body: Stmt[]; span: Span }
   | { k: "component"; name: string; params: Param[]; ui: Ui[]; span: Span }
@@ -345,11 +345,10 @@ class Parser {
       params.push({ name: pname, type: this.type(), span: pspan });
     }
     this.eatSym(")");
-    let view: string | null = null;
-    if (this.isKw("as")) {
-      this.eatKw("as");
-      view = this.eatId();
-    }
+    // A flow says the view it sends, so a row never reaches a window as it is kept.
+    if (!this.isKw("as")) fail(this.peek().span, `flow ${name} names the view it sends`, `flow ${name}(${collection}) as View limit 10`);
+    this.eatKw("as");
+    const view = this.eatId();
     this.eatKw("limit");
     const limit = Number(this.eatNum());
     let where: SExpr | null = null;

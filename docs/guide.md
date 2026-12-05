@@ -71,14 +71,18 @@ view Register(Order) {
   total
 }
 
+flow rows(orders) as Register limit 20
+
 screen Page sees Register {
-  text "{item.total}"
+  for item in rows key item.id {
+    text "{item.total}"
+  }
 }
 ```
 
-A field that `Register` does not list cannot be named on that screen. The full record stays on the server.
+A field that `Register` does not list cannot be named on that screen, and it is not in what the window receives. The full record stays on the server.
 
-`flow` is a window over a `shared` collection: a view, a `where`, a `sort`, and a `limit`. The device receives that window, not the collection.
+`flow` is a window over a `shared` collection: a view, a `where`, a `sort`, and a `limit`. The device receives that window, not the collection. Every flow names its view, a row reaches a window only when the view's `allow` holds for it (`allow owner == caller` sends each person their own rows), and a screen reads a flow only when its view is in the screen's `sees`.
 
 ## Records, money, identity
 

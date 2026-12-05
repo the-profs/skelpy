@@ -127,7 +127,7 @@ function canSharePatch(host: SurfaceHost, screen: ScreenItem): boolean {
   for (const flow of host.prog.flows.values()) {
     if (!calls.has(flow.name) || !host.lastChanged[flow.collection]) continue;
     if (flow.params.length > 0) return false;
-    for (const name of flowNames(host.flow, flow)) {
+    for (const name of flowNames(host.prog, host.flow, flow)) {
       if (name === "caller") return false;
       const fields = rowFields(host.prog, flow);
       if (!fields?.has(name)) return false;
@@ -219,7 +219,7 @@ function patchNeedsPresence(host: SurfaceHost, screen: ScreenItem): boolean {
   const calls = screenCalls(host.flow, screen);
   for (const flow of host.prog.flows.values()) {
     if (!calls.has(flow.name) || !host.lastChanged[flow.collection]) continue;
-    for (const name of flowNames(host.flow, flow)) if (presence.has(name)) return true;
+    for (const name of flowNames(host.prog, host.flow, flow)) if (presence.has(name)) return true;
   }
   return false;
 }

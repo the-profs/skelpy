@@ -160,6 +160,7 @@ export class World {
     if (prior) assertSchema(prog, prior);
     this.header = schemaHeader(prog);
     for (const gate of prog.gates) this.gateIds.set(gate.name, vid(this.nextId++));
+    this.flow.identities = new Map([["clock", this.clockId], ["operator", this.operatorId], ...this.gateIds]);
     for (const secret of prog.secrets) {
       this.secrets.set(secret.name, { t: "tag", name: `secret:${secret.name}` });
       const material = secret.source === "env" ? (process.env[secret.env] ?? "") : secret.env;
