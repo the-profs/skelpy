@@ -493,6 +493,18 @@ const COMMANDS: Record<string, Command> = {
       await call(a);
     },
   },
+  operator: {
+    args: "<link | unlink> <file.sky | folder>",
+    min: 2,
+    max: 2,
+    help: "link prints a code that makes a window the operator, given at /account; unlink makes every window that is the operator a stranger again",
+    flags: {},
+    async run(a) {
+      const what = a.pos[0]!;
+      if (what !== "link" && what !== "unlink") throw new Usage(`operator takes link or unlink, and ${JSON.stringify(what)} is neither`);
+      await operator(what, entryOf(a.pos[1]!));
+    },
+  },
   forget: {
     args: "<id-hex> <file.sky | folder>",
     min: 2,
@@ -582,6 +594,28 @@ async function forget(hex: string, sky: string) {
   const outcome = world.call("forget", "operator", [id], world.operatorId);
   world.flush?.();
   answered(outcome, "forgotten");
+}
+
+// The operator in a window. A code lives in the server that runs, so `link` asks it; `unlink` asks it too, or, when
+// no server runs, signs the operator's windows out of the log itself.
+async function operator(what: "link" | "unlink", sky: string) {
+  const program = compiled(sky, await programText(sky));
+  const logPath = `${sky}.log`;
+  const served = (await askServer(logPath, rec({ op: vtext(`operator-${what}`) }))) as unknown as { ok: boolean; code?: string; minutes?: number; gone?: number } | null;
+  if (what === "link") {
+    if (!served) throw new Error(`no server runs ${sky}: the code is held by the server, so start it first`);
+    console.log(`${served.code}\nGive it at /account in the window that is to be the operator, within ${served.minutes} minutes. It works once.`);
+    return;
+  }
+  let gone = served?.gone;
+  if (!served) {
+    const world = new World(program);
+    attachLog(world, logPath);
+    gone = world.unlinkOperator();
+    world.flush?.();
+    world.closeLog?.();
+  }
+  console.log(gone ? `${gone} window${gone === 1 ? " is" : "s are"} no longer the operator` : "no window was the operator");
 }
 
 // A copy is read back by the program before the command says it is done, so a copy that would not load is known now.

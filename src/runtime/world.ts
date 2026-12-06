@@ -265,6 +265,41 @@ export class World {
     return code;
   }
 
+  // A code that makes a window the operator, for `skelpy operator link`. It is a code of the same kind as the one that
+  // links a device, given once, for five minutes; the window that gives it at /account is the operator from then on,
+  // until `skelpy operator unlink`.
+  operatorCode(): string {
+    const now = this.now();
+    for (const [key, link] of this.links) if (link.expires <= now) this.links.delete(key);
+    const mine = [...this.links].filter(([, link]) => equal(link.id, this.operatorId));
+    while (mine.length >= CODES_PER_PERSON) this.links.delete(mine.shift()![0]);
+    const code = newCode();
+    this.links.set(codeKey(code), { id: this.operatorId, expires: now + CODE_LIFE_MS });
+    return code;
+  }
+
+  // Every window that is the operator stops being it, and the codes not yet given are void. The count is how many were.
+  unlinkOperator(): number {
+    let gone = 0;
+    for (const [key, id] of [...this.accounts]) {
+      if (!equal(id, this.operatorId)) continue;
+      this.accounts.delete(key);
+      gone++;
+    }
+    for (const [key, link] of [...this.links]) if (equal(link.id, this.operatorId)) this.links.delete(key);
+    if (gone > 0) {
+      this.rewrite = true;
+      this.saved();
+    }
+    return gone;
+  }
+
+  // Whether the window that holds `token` is the operator.
+  isOperator(token: string): boolean {
+    const id = this.accounts.get(tokenKey(token));
+    return !!id && equal(id, this.operatorId);
+  }
+
   // The token of a new device that is the person the code was made for. A code is used once. An address that
   // keeps giving codes that are not there is told to wait: the code is 50 bits and lives five minutes, and this
   // keeps a guess from being worth the time.

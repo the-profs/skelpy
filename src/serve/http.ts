@@ -320,13 +320,27 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
         const signed = stampOf(field(asked, "stamp"));
         const peer = srv.requestIP(req)?.address ?? "";
         const loopback = peer === "127.0.0.1" || peer === "::1" || peer === "::ffff:127.0.0.1";
-        if (!signed && (!logPath || !loopback || req.headers.get("x-skelpy-operator") !== operatorToken)) return new Response("forbidden", { status: 403 });
+        const local = !!logPath && loopback && req.headers.get("x-skelpy-operator") === operatorToken;
+        if (!signed && !local) return new Response("forbidden", { status: 403 });
         const op = asked.t === "rec" ? field(asked, "op") : undefined;
-        if (op?.t === "text" && op.s === "copy") {
+        // What is not a call of an effect, a copy of the log or a code for the operator's window, is asked only from
+        // this machine, with the token in the log's lock. A stamp signs an effect and its arguments, and is checked
+        // when the effect runs; it signs nothing else, so it opens nothing else.
+        if (op !== undefined && !local) return new Response("forbidden", { status: 403 });
+        if (op?.t === "text" && op.s === "operator-link") return Response.json({ ok: true, code: world.operatorCode(), minutes: 5 });
+        if (op?.t === "text" && op.s === "operator-unlink") {
+          const gone = world.unlinkOperator();
+          // A window that was the operator is closed now, and comes back as a stranger.
+          for (const [client, who] of sessions) {
+            const held = world.tokens.get(who);
+            if (held && world.signedOut(held)) (client as { close(): void }).close();
+          }
+          await world.afterCommit?.();
+          return Response.json({ ok: true, gone });
+        }
+        if (op?.t === "text" && op.s === "copy" && logPath) {
           const dest = field(asked, "dest");
           if (dest?.t !== "text") return new Response("bad request", { status: 400 });
-          // An operator who signs may ask a server that keeps no log.
-          if (!logPath) return Response.json({ ok: false, failure: "this server keeps no log" });
           world.flush?.();
           await world.afterCommit?.();
           try {

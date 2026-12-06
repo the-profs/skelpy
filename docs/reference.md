@@ -15,6 +15,7 @@ skelpy graph <file.sky | folder>
 skelpy build <file.sky> [--host] [--runtime <folder>]
 skelpy call <effect> <file.sky> [arguments...] [--remote <url>]
 skelpy forget <id-hex> <file.sky>
+skelpy operator <link | unlink> <file.sky>
 skelpy copy <file.sky> <dest>
 skelpy restore <copy> <file.sky>
 skelpy package <name>
@@ -52,6 +53,8 @@ effect forget(subject: Id) {
 ```
 
 A log has one writer, which holds `<file.sky>.log.lock`. While `dev` or a built server holds it, `call`, `forget`, and `copy` ask that server, on loopback, with the token the lock holds; a second server on the same log stops and says which process has it. A server that stops removes the lock. One stopped from outside without a signal, as Windows stops a process, leaves it behind, and the next start sees that its process is gone and takes it. `restore` puts a copy back in place of the log when nothing holds it and the copy is a log of that program.
+
+`operator link` asks the server that runs the program for a code, which it prints; given at `/account` in a window, where a code from another device is given, it makes that window the operator, as `allow caller == operator` and `skelpy call` know it, from then on and after the server starts again. A code is given once and lives five minutes, and an address that gives codes that are not there is told to wait, as for a device. `operator unlink` makes every window that is the operator a stranger again, and closes it; it asks the server that runs, or, when none does, writes the log itself. A window that is the operator holds the operator's power in its cookie, so it is a device the operator keeps as they keep the operator's key.
 
 `copy` writes the log to another file, in SQLite whatever form the log is in, through SQLite when a server writes it so the copy is the log at one commit, and `fsync`s that file, then reads it back with the program and says how many events it holds. Into a folder it is written as `<file.sky>.log` there. It replaces a file only when that file is a log, so a program or anything else is never overwritten. `forget` rewrites the live log and does not touch this copy. Removing the copy is the operator's job.
 
