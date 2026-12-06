@@ -1,6 +1,6 @@
 {
   "name": "skelpy",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "A language where the screen and the server are one program.",
   "license": "MIT",
   "type": "module",

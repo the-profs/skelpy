@@ -1,12 +1,12 @@
 # Roadmap
 
-Release 0.2.0 is one process and one log. An effect runs on a snapshot of that log and appends one event, or nothing. That is the guarantee the release holds. The [changelog](../CHANGELOG.md) separates that release from the work on `main`.
+Release 0.3.0 is one process and one log. An effect runs on a snapshot of that log and appends one event, or nothing. That is the guarantee the release holds. The [changelog](../CHANGELOG.md) separates that release from the work on `main`.
 
-The domain work below is in this repository. It is in 0.2.0. None of it weakens `allow`, views, secrets, or personal data.
+The domain work below is in this repository. It is in 0.3.0. None of it weakens `allow`, views, secrets, or personal data.
 
 ## Now
 
-One machine. Hundreds of people on a shared screen, not tens of thousands of sockets and not thousands of commits a second. On `main`, beyond 0.2.0:
+One machine. Hundreds of people on a shared screen, not tens of thousands of sockets and not thousands of commits a second. In 0.3.0, beyond 0.2.0:
 
 - Commits that are ready in the same turn share one `fsync`, and the answer is sent after it. A crash loses only the group that was not acknowledged. At 300 sessions the commit of a scalar is about 0.3 ms; a row write records that row, about 473 bytes; a patch that does not depend on who is looking is built once, about 0.8 ms for 500 rows.
 - `skelpy copy` writes the log to another file, and a released command runs a program without this repository. A second device is linked at `/account` with a code.
