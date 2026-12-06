@@ -1,7 +1,10 @@
 import { closeSync, existsSync, fsyncSync, ftruncateSync, openSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync, writeSync } from "fs";
 import { basename, dirname, join, resolve } from "path";
 import type { World } from "../runtime/world.ts";
-import { hasMagic } from "./log.ts";
+import { checkpointOf, type CheckpointData } from "../runtime/journal/checkpoint.ts";
+import { decode, encode } from "../value/codec.ts";
+import type { Value } from "../value/value.ts";
+import { crc32, eventFrom, frame, hasMagic, readFrame, saltOf, type Event } from "./log.ts";
 import { copySqliteLog, isSqliteFile, openSqliteLog, readSqliteLog, writeSqliteLog, type SqliteLog } from "./sqlite.ts";
 
 export function replaceFile(path: string, bytes: Uint8Array) {
@@ -208,9 +211,11 @@ function attachSqlite(world: World, logPath: string): { bytes: number; events: n
   const release = lockLog(logPath);
   let log: SqliteLog | null = null;
   try {
-    log = openSqliteLog(logPath);
-    const bytes = log.bytes();
-    if (bytes) world.loadLog(bytes);
+    log = openSqliteLog(logPath, () => world.maybeCheckpoint());
+    if (!fromCheckpoint(world, log)) {
+      const bytes = log.bytes();
+      if (bytes) world.loadLog(bytes);
+    }
   } catch (err) {
     // A log that cannot be read is not held: its database and its lock go with the failure.
     log?.close();
@@ -219,7 +224,15 @@ function attachSqlite(world: World, logPath: string): { bytes: number; events: n
   }
   const opened = log;
   world.store = (bytes) => opened.store(bytes);
-  world.append = (bytes) => opened.write(bytes);
+  // A checkpoint is written when the log has grown by as much as the last one, so a large state is not written again
+  // for each thousand small events: opening reads at most about twice the state.
+  let grown = 0;
+  let lastCheckpoint = 0;
+  world.append = (bytes, seq) => {
+    grown += bytes.length;
+    opened.write(bytes, seq ?? null);
+  };
+  world.checkpointReady = () => grown >= lastCheckpoint;
   world.count = (events) => opened.setCount(events);
   world.flush = () => opened.flush();
   world.closeLog = () => {
@@ -227,7 +240,48 @@ function attachSqlite(world: World, logPath: string): { bytes: number; events: n
     release();
   };
   world.afterCommit = () => opened.synced();
+  world.checkpoint = (seq, value) => {
+    const bytes = frame(encode(value));
+    opened.writeCheckpoint(Number(seq), bytes);
+    lastCheckpoint = bytes.length;
+    grown = 0;
+  };
   return world.logCut;
+}
+
+// A log opened from its last checkpoint and the frames after it. A checkpoint that cannot be read, or that does not
+// fit what the log holds, is passed over, and the log is read whole: a checkpoint is never needed to be right.
+function fromCheckpoint(world: World, log: SqliteLog): boolean {
+  const checkpoint = log.checkpoint();
+  if (!checkpoint) return false;
+  let start: CheckpointData;
+  try {
+    start = checkpointOf(unframe(checkpoint.frame));
+  } catch {
+    return false;
+  }
+  const tail = log.bytesAfter(checkpoint.n);
+  if (!tail) return false;
+  const salt = saltOf(unframe(tail.subarray(8, 8 + 8 + new DataView(tail.buffer, tail.byteOffset + 8, 4).getUint32(0, true))));
+  const read = (bytes: Uint8Array | null): Event | undefined => {
+    if (!bytes) return undefined;
+    const found = readFrame(bytes, 0, salt);
+    if (!found || !found.ok) throw new Error("an event before the checkpoint is damaged");
+    return eventFrom(found.value);
+  };
+  world.loadCheckpoint(tail, start, {
+    read: (seq) => read(log.eventFrame(Number(seq))),
+    all: () => log.eventsUpTo(checkpoint.n).map((bytes) => read(bytes)!),
+  });
+  return true;
+}
+
+// The value of a frame whose sum is right, without a salt: the root, and a checkpoint.
+function unframe(bytes: Uint8Array): Value {
+  const length = new DataView(bytes.buffer, bytes.byteOffset, 4).getUint32(0, true);
+  const sum = new DataView(bytes.buffer, bytes.byteOffset + 4 + length, 4).getUint32(0, true);
+  if (crc32(bytes.subarray(0, 4 + length)) !== sum) throw new Error("a damaged frame");
+  return decode(bytes.subarray(4, 4 + length));
 }
 
 // A copy is written as a log beside nothing it could replace: into a folder it takes the log's name, and over a
