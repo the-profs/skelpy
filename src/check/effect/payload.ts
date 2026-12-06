@@ -53,7 +53,7 @@ export function checkCrossings(effect: Item & { k: "effect" }, prog: Program) {
   const seen = new Set<string>();
   const walk = (stmts: Stmt[]) => {
     for (const stmt of stmts) {
-      if (stmt.k === "after" && stmt.then && !stmt.exec) fail(stmt.span, "then follows a write to a database; a message to an effect is that effect, and the effect records what it did", "write what follows in the effect the message runs");
+      if (stmt.k === "after" && stmt.then && !stmt.exec && !stmt.key) fail(stmt.span, "then follows a message that is taken once, so the message names a key", `after 0.ms ${stmt.name}(...) key k then ${stmt.then.name}(...) else ${stmt.then.name}_refused(...)`);
       if (stmt.k === "after" && stmt.exec && !stmt.key) fail(stmt.span, `a write to ${stmt.exec.conn} names a key, so it is done once`, `after 0.ms ${stmt.name}("...", x) key x else failed(x)`);
       if (stmt.k === "after" && (stmt.key || stmt.compensate)) {
         if (!stmt.key) fail(stmt.span, "a crossing names a key");

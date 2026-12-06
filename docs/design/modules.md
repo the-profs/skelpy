@@ -149,6 +149,8 @@ export effect place(total: Money[eur]) was shop.buy { ... }
 A module may hold any declaration a program may. Some rules keep the program one program:
 
 - **No cycles.** If `orders` imports `accounts`, `accounts` cannot import `orders`, directly or through others. The error names the cycle. A cycle says that two files are one part; the fix is a third module that both import, or one file. A cycle also makes it unclear which file owns a record that the other uses.
+
+  Two modules can still answer each other. An enrolment asks the seats of a course for one, and must hear whether it got it; the seats need not know who asks. The message says both answers where it is sent: `after 0.ms seats.take(course, 1) key attempt then admitted(attempt) else waiting(attempt)`. `seats` imports nothing of the enrolments, and stays a module that any part of the program, or a package, can ask. Written first as `take` sending `confirm` back, as one file does it, the two modules imported each other; `projects/courses` met this, and `then` is the answer.
 - **Nothing runs on import.** A file declares; it does not execute. The start value of a `shared` is a value, not code that runs. Importing a module twice is importing it once, and the order of imports changes nothing.
 - **One entry.** Screens can be in any module. The first screen of the entry file is the one a window opens on, as today; `go orders.Detail(id)` opens another. A screen's URL is its module path and name, `/orders/Detail/<id>` (roadmap, step 3.5).
 - **Schedules and gates** may be in any module, and they call effects that the module can see.

@@ -816,6 +816,13 @@ class Parser {
       const head = this.isKw("presence") ? this.eatKw("presence").s : this.eatId();
       let flow = head;
       let source: SExpr | null = null;
+      // A flow of a module is named with its module, `catalog.all`; only `presence.name` is a value read in place.
+      if (head !== "presence") {
+        while (this.isSym(".")) {
+          this.eatSym(".");
+          flow = `${flow}.${this.eatId()}`;
+        }
+      }
       if (this.isSym(".")) {
         let expr: SExpr = { k: "name", n: head, span };
         while (this.isSym(".")) {
@@ -1459,6 +1466,8 @@ class Parser {
 
   private eatId(): string {
     const t = this.peek();
+    // A word of the language is not a name, and the help says where they are listed.
+    if (t.k === "kw") fail(t.span, `${t.s} is a word of the language, and not a name`, "choose another name: the words of the language are listed in the reference, under Keywords");
     if (t.k !== "id") fail(t.span, `expected a name, found ${this.desc(t)}`);
     this.i++;
     return t.s;

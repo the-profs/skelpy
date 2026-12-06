@@ -40,7 +40,7 @@ import { equal, field, idKey, isTruthy, rec, reveal, vid, vint, vtext, NONE, lis
 import { accountId, CODE_LIFE_MS, CODES_PER_PERSON, codeKey, JOIN_FAILURES, JOIN_WINDOW_MS, newCode, newToken, hasRoom, openGate, take, tokenKey, verifyOperator, type Bucket } from "./call/admit.ts";
 import { deliverReady, headCrossing, readyHeads } from "./journal/crossing.ts";
 import { createFlowCache } from "./session/flow.ts";
-import { renameAnswered, renameEvent, renameGateKey, renameHeader, renameValue } from "../log/rename.ts";
+import { renameAnswered, renameCrossKey, renameEvent, renameGateKey, renameHeader, renameValue } from "../log/rename.ts";
 import { checkpointValue, type CheckpointData } from "./journal/checkpoint.ts";
 import { exportJournal, foldShared, type RowChange, everyMark, lastEveryRun, nextEvery, ingestLog, patchesAfter, persistAccount, persistJournal, persistKey, revertForgets, type EveryJob, type Journal } from "./journal/journal.ts";
 import { type CallMode, type LiveCall, type Outcome, type Stamp } from "./call/outcome.ts";
@@ -123,6 +123,9 @@ export class World {
   dropped = 0;
   private delivering = false;
   private forcedGateKey = "";
+  // The `then` of the message being run: the event that takes the message sends it, so it is sent once, and only
+  // when the message was taken.
+  private forcedThen: Value | null = null;
   private lastCrossing: Crossing | null = null;
   everyNext: EveryJob[] = [];
   // The job of `every` at a time of day that the clock is running now, so its event says which job it is.
@@ -667,6 +670,8 @@ export class World {
         return { ok: false, reject: "unavailable" };
       }
       const schedule = [...this.turnSchedule];
+      // The `then` of the message this call takes goes first in its intention.
+      if (turn.then) schedule.unshift(turn.then);
       if (this.runningEvery !== null && idKey(caller) === idKey(this.clockId)) schedule.push(everyMark(this.runningEvery));
       const forgets = [...this.turnForgets];
       const readList: Value = {
@@ -879,7 +884,7 @@ export class World {
     }
   }
 
-  private pushTurn(): { gateKey: string; restore: () => void } {
+  private pushTurn(): { gateKey: string; then: Value | null; restore: () => void } {
     const readsOn = this.readsOn;
     const turnReads = this.turnReads;
     const turnSchedule = this.turnSchedule;
@@ -887,6 +892,7 @@ export class World {
     const foldStats = this.foldStats;
     const turnGateKey = this.turnGateKey;
     const forcedGateKey = this.forcedGateKey;
+    const forcedThen = this.forcedThen;
     const turnForgets = this.turnForgets;
     const effectResult = this.effectResult;
     const pendingFold = this.pendingFold;
@@ -900,8 +906,10 @@ export class World {
     this.pendingFold = null;
     this.turnGateKey = "";
     this.forcedGateKey = "";
+    this.forcedThen = null;
     return {
       gateKey: turnGateKey || forcedGateKey,
+      then: forcedThen,
       restore: () => {
         this.readsOn = readsOn;
         this.turnReads = turnReads;
@@ -910,6 +918,7 @@ export class World {
         this.foldStats = foldStats;
         this.turnGateKey = turnGateKey;
         this.forcedGateKey = forcedGateKey;
+        this.forcedThen = forcedThen;
         this.turnForgets = turnForgets;
         this.effectResult = effectResult;
         this.pendingFold = pendingFold;
@@ -1017,11 +1026,15 @@ export class World {
         this.gateIds.set(now, id);
       }
       this.gateKeys = new Set([...this.gateKeys].map((key) => renameGateKey(prog.renames, key)));
+      // A message is known by the effect it calls: what was done, what was sent, and the hash it was sent with.
+      this.doneCross = new Set([...this.doneCross].map((key) => renameCrossKey(prog.renames, key)));
+      this.crossHash = new Map([...this.crossHash].map(([key, hash]) => [renameCrossKey(prog.renames, key), hash]));
       for (const job of this.outbox) {
+        job.key = renameCrossKey(prog.renames, job.key);
         job.elseName = rename(job.elseName);
+        job.thenName = rename(job.thenName);
         if (job.exec) {
           job.exec.db = rename(job.exec.db);
-          job.exec.thenName = rename(job.exec.thenName);
           job.name = `${job.exec.db}.exec`;
         } else job.name = rename(job.name);
       }
@@ -1885,8 +1898,12 @@ export class World {
     const result = this.guard(() => {
       this.lastCrossing = job;
       const gate = `${CROSS}${job.key}\0${intent}\0${job.ord}`;
-      const ran = this.runCrossing(job.name, job.args, gate);
+      const ran = this.runCrossing(job.name, job.args, gate, job.thenName ? job : undefined);
       if (ran !== "refused") return ran === "done" ? "done" : "held";
+      if (job.kind === "then") {
+        this.serverLog(`${job.name} refused what followed ${job.source}, and is not sent again`);
+        return "done";
+      }
       const undone = job.elseName ? this.runCrossing(job.elseName, job.elseArgs, gate) : "refused";
       if (undone !== "refused") return undone === "done" ? "done" : "held";
       return "retry";
@@ -1934,7 +1951,7 @@ export class World {
   private acknowledge(job: Crossing): boolean {
     if (this.doneCross.has(job.key)) return true;
     const subjects: Value[] = [];
-    if (job.kind !== "forget") for (const arg of [...job.args, ...job.elseArgs, ...(job.exec?.thenArgs ?? [])]) personalSubjects(arg, subjects);
+    if (job.kind !== "forget") for (const arg of [...job.args, ...job.elseArgs, ...job.thenArgs]) personalSubjects(arg, subjects);
     this.seq += 1n;
     const event: Event = {
       seq: this.seq,
@@ -2052,11 +2069,17 @@ export class World {
     this.outbox = this.outbox.filter((item) => item !== listed);
     this.lastCrossing = listed;
     if (listed.exec) return this.receiveWrite(listed, listed.exec);
-    const ran = this.runCrossing(listed.name, listed.args);
+    const ran = this.runCrossing(listed.name, listed.args, undefined, listed.thenName ? listed : undefined);
     if (ran === "done") return "done";
     if (ran === "later") {
       this.outbox.push(listed);
       return "held";
+    }
+    // A `then` follows a message that was taken. What took it is done, so one that refuses is not sent again: the
+    // server log says so, and the message is done.
+    if (listed.kind === "then") {
+      this.serverLog(`${listed.name} refused what followed ${listed.source}, and is not sent again`);
+      return this.acknowledge(listed) ? "done" : this.retryLater(listed);
     }
     const undone = listed.elseName ? this.runCrossing(listed.elseName, listed.elseArgs) : "refused";
     if (undone === "done") return "done";
@@ -2108,13 +2131,13 @@ export class World {
       return this.retryLater(job);
     }
     if (state.answer === "done") {
-      if (!exec.thenName) return this.acknowledge(job) ? "done" : keep();
-      const ran = this.runCrossing(exec.thenName, exec.thenArgs);
+      if (!job.thenName) return this.acknowledge(job) ? "done" : keep();
+      const ran = this.runCrossing(job.thenName, job.thenArgs);
       if (ran === "done") return "done";
       if (ran === "later") return keep();
       // The write is in the database, so it is not sent again: the message is done, and the server log says that
       // what records it refused.
-      this.serverLog(`${exec.db}: the write of ${job.key.slice(job.key.indexOf("|") + 1)} was done, and ${exec.thenName} refused to record it`);
+      this.serverLog(`${exec.db}: the write of ${job.key.slice(job.key.indexOf("|") + 1)} was done, and ${job.thenName} refused to record it`);
       return this.acknowledge(job) ? "done" : keep();
     }
     this.serverLog(state.answer === "conflict"
@@ -2220,13 +2243,29 @@ export class World {
 
   // Whether the effect of a message took it, refused it, or could not run now because what it needs is held. Only
   // a refusal sends it to its `else`: a message that could not run yet is not one that failed.
-  private runCrossing(name: string, args: Value[], gate?: string): "done" | "refused" | "later" {
+  private runCrossing(name: string, args: Value[], gate?: string, then?: Crossing): "done" | "refused" | "later" {
     const before = this.seq;
     this.forcedGateKey = gate ?? CROSS + (this.lastCrossing?.key ?? "");
+    this.forcedThen = then ? this.thenOp(then) : null;
     const outcome = this.call(name, "clock", args, this.clockId);
     this.forcedGateKey = "";
+    this.forcedThen = null;
     if (outcome.ok && this.seq > before) return "done";
     return !outcome.ok && (outcome.failure === "busy" || outcome.failure === "quota" || outcome.waiting) ? "later" : "refused";
+  }
+
+  // The `then` of a message to an effect, as the event that takes the message schedules it. Its key is the effect it
+  // calls and the message's own key, so it is one for each message, and is sent again with that key, not twice.
+  private thenOp(job: Crossing): Value {
+    return rec({
+      op: vtext("then"),
+      name: vtext(job.thenName),
+      args: { t: "list", xs: job.thenArgs },
+      at: vint(this.time),
+      key: vtext(`${job.thenName}|${job.key}`),
+      hash: vtext(this.hashArgs(job.thenArgs)),
+      from: vtext(this.worldId),
+    });
   }
 
   // Where a checkpoint goes, and how many events apart: set by a store that keeps them.
@@ -2301,7 +2340,7 @@ export class World {
   private markJob(job: Crossing, mark: (value: Value, domain: string) => void) {
     for (const arg of job.args) mark(arg, `msg:${job.key}`);
     for (const arg of job.elseArgs) mark(arg, `msg:${job.key}`);
-    for (const arg of job.exec?.thenArgs ?? []) mark(arg, `msg:${job.key}`);
+    for (const arg of job.thenArgs) mark(arg, `msg:${job.key}`);
   }
 
   // Only the jobs that entered or left the outbox since the last commit are marked or unmarked.

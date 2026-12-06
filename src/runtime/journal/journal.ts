@@ -34,7 +34,7 @@ import {
   type PendingJob,
 } from "../../log/log.ts";
 import { crossingOrders } from "./crossing.ts";
-import { renameEvent, renameGateKey, renameHeader, renameValue } from "../../log/rename.ts";
+import { renameCrossKey, renameEvent, renameGateKey, renameHeader, renameValue } from "../../log/rename.ts";
 import type { CheckpointData } from "./checkpoint.ts";
 import { tokenKey } from "../call/admit.ts";
 import { redactValue } from "../../value/personal.ts";
@@ -214,15 +214,19 @@ export function ingestLog(state: Journal, bytes: Uint8Array, hooks: { reindex():
   state.pending = replayPending(state.log, start ? start.pending.map((job) => ({ ...job, name: rename(job.name), args: job.args.map((arg) => renameValue(renames, arg)) })) : []);
   state.gateKeys = new Set([...(start?.gateKeys ?? []).map((key) => renameGateKey(renames, key)), ...state.log.map((event) => event.gateKey).filter((key) => key.length > 0)]);
   state.doneCross = new Set([...state.gateKeys].filter((key) => key.startsWith(CROSS)).map(carriedKey));
-  state.crossHash = new Map(start?.crossHash ?? []);
+  state.crossHash = new Map([...(start?.crossHash ?? [])].map(([key, hash]) => [renameCrossKey(renames, key), hash]));
   const outbox = (start?.outbox ?? []).map((job) => ({
     ...job,
     name: job.exec ? `${rename(job.exec.db)}.exec` : rename(job.name),
+    // A message is known by the effect it calls, which may have been renamed. A write keeps its key, which the
+    // database holds; its connection may have been renamed.
+    key: renameCrossKey(renames, job.key),
     elseName: rename(job.elseName),
+    thenName: rename(job.thenName),
     args: job.args.map((arg) => renameValue(renames, arg)),
     elseArgs: job.elseArgs.map((arg) => renameValue(renames, arg)),
-    // A write keeps its key, which the database holds; its connection and its `then` may have been renamed.
-    ...(job.exec ? { exec: { ...job.exec, db: rename(job.exec.db), thenName: rename(job.exec.thenName), thenArgs: job.exec.thenArgs.map((arg) => renameValue(renames, arg)) } } : {}),
+    thenArgs: job.thenArgs.map((arg) => renameValue(renames, arg)),
+    ...(job.exec ? { exec: { ...job.exec, db: rename(job.exec.db) } } : {}),
   }));
   state.outbox = foldCrossings(state.log, outbox, state.doneCross, state.crossHash);
   const forgotten = field(root, "forgotten");
@@ -489,7 +493,7 @@ function redactId(state: Journal, id: Value, hooks: ForgetHooks, copied: Set<Eve
     ...job,
     args: job.args.map(walk),
     elseArgs: job.elseArgs.map(walk),
-    ...(job.exec ? { exec: { ...job.exec, thenArgs: job.exec.thenArgs.map(walk) } } : {}),
+    thenArgs: job.thenArgs.map(walk),
   });
   // A key may hold colons itself, so a message is matched by its whole place, with or without a row after it.
   const sent = named("msg:");

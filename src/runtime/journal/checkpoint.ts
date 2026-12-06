@@ -74,7 +74,9 @@ function crossing(c: Crossing): Value {
     at: vint(c.at),
     hash: vtext(c.hash),
     kind: vtext(c.kind),
-    ...(c.exec ? { db: vtext(c.exec.db), sql: vtext(c.exec.sql), thenName: vtext(c.exec.thenName), thenArgs: { t: "list" as const, xs: c.exec.thenArgs } } : {}),
+    thenName: vtext(c.thenName),
+    thenArgs: { t: "list", xs: c.thenArgs },
+    ...(c.exec ? { db: vtext(c.exec.db), sql: vtext(c.exec.sql) } : {}),
   });
 }
 
@@ -93,10 +95,10 @@ function crossingOf(v: Value): Crossing {
     elseArgs: valuesOf(field(v, "elseArgs")),
     at: intOf(field(v, "at")),
     hash: textOf(field(v, "hash")),
-    kind: kind === "forget" ? "forget" : kind === "exec" ? "exec" : "",
-    ...(kind === "exec"
-      ? { exec: { db: textOf(field(v, "db")), sql: textOf(field(v, "sql")), thenName: textOf(field(v, "thenName")), thenArgs: valuesOf(field(v, "thenArgs")) } }
-      : {}),
+    kind: kind === "forget" || kind === "exec" || kind === "then" ? kind : "",
+    thenName: textOf(field(v, "thenName")),
+    thenArgs: valuesOf(field(v, "thenArgs")),
+    ...(kind === "exec" ? { exec: { db: textOf(field(v, "db")), sql: textOf(field(v, "sql")) } } : {}),
   };
 }
 
