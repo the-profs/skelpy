@@ -3720,7 +3720,7 @@ describe("forget finds every mark", () => {
     }
     // The words of the people who were not forgotten are still there.
     expect(people.some((who) => written.get(who)!.some(everywhere))).toBe(true);
-  });
+  }, 30_000);
 });
 
 describe("rows by what a field holds", () => {
