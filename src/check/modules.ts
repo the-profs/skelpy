@@ -22,7 +22,7 @@ type Decl = { module: string; name: string; kind: string; exported: boolean; tag
 
 type ImportItem = Item & { k: "import" };
 
-const STORED_FREE = new Set(["test", "migrate", "every", "use", "import"]);
+const STORED_FREE = new Set(["test", "migrate", "every", "use", "import", "invariant"]);
 
 export function canonical(module: string, name: string): string {
   return module ? `${module}.${name}` : name;
@@ -322,6 +322,9 @@ class Resolver {
         item.name = canonical(this.module, item.name);
         this.params(item.params);
         item.ui = this.uis(item.ui);
+        return item;
+      case "invariant":
+        item.expr = this.expr(item.expr);
         return item;
       case "every":
         item.name = this.ref(item.name, item.span);

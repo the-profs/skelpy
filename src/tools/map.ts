@@ -43,6 +43,8 @@ export type ProgramMap = {
   clock: string[];
   gates: string[];
   connections: string[];
+  // The rules of the state, as they are written: what the tests and a simulation check after each step.
+  invariants: string[];
 };
 
 function typeText(type: SType | undefined): string {
@@ -196,7 +198,8 @@ export function programMap(prog: Program): ProgramMap {
   const connections = prog.secrets.filter((secret) => secret.source !== "env").map((secret) => `${secret.name}: ${secret.source}${secret.file ? ` ${secret.file}` : secret.env && secret.source !== "connect" ? `, address in ${secret.env}` : ""}`);
   for (const effect of effects) effect.from.sort();
   const views: ViewMap[] = [...prog.views.values()].map((view) => ({ name: view.name, of: view.of, fields: [...view.fields], allow: view.allow ? showExpr(view.allow) : "anyone" }));
-  return { effects, state, records, screens, flows, views, clock, gates, connections };
+  const invariants = prog.invariants.map((rule) => rule.text);
+  return { effects, state, records, screens, flows, views, clock, gates, connections, invariants };
 }
 
 function list(label: string, items: string[]): string[] {
@@ -247,6 +250,7 @@ export function mapText(map: ProgramMap): string {
   if (map.clock.length) out.push("", "The clock", ...map.clock.map((line) => `- ${line}`));
   if (map.gates.length) out.push("", "Gates", ...map.gates.map((line) => `- ${line}`));
   if (map.connections.length) out.push("", "Databases", ...map.connections.map((line) => `- ${line}`));
+  if (map.invariants.length) out.push("", "Invariants", ...map.invariants.map((line) => `- ${line}`));
   return out.join("\n");
 }
 
@@ -289,5 +293,6 @@ export function diffMaps(before: ProgramMap, after: ProgramMap): string[] {
   lists("clock", before.clock, after.clock);
   lists("gate", before.gates, after.gates);
   lists("database", before.connections, after.connections);
+  lists("invariant", before.invariants ?? [], after.invariants ?? []);
   return out;
 }

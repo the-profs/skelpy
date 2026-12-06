@@ -165,6 +165,7 @@ class Checker {
       if ((item.k === "view" || item.k === "message") && item.allow) this.need(item.allow, this.rowScope(item.of), BOOL);
       if (item.k === "every") this.every(item);
       if (item.k === "migrate") this.migrate(item);
+      if (item.k === "invariant") this.invariant(item);
     }
     this.windowAssigns();
     return this.errors;
@@ -432,6 +433,12 @@ class Checker {
     }
     this.shapes.set(item, out);
     return out;
+  }
+
+  // A rule of the state reads the state and nothing else: not who calls, nor when, so it holds or not of the state.
+  private invariant(item: Item & { k: "invariant" }) {
+    const got = this.expr(item.expr, new Map(this.shared));
+    if (!fits(got, BOOL)) this.err(item.span, `an invariant is a Bool, found ${show(got)}`, "invariant stock >= 0");
   }
 
   private every(item: Item & { k: "every" }) {

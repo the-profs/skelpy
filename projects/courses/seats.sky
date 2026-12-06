@@ -15,6 +15,9 @@ export shared seats: List[Seats] = []
 
 export flow seat_counts(seats) as SeatCount limit 50
 
+// No course gives a seat it does not have.
+invariant count(seats) { s in s.left < 0 } == 0
+
 export effect add_seats(course: Id, n: Int) {
   allow caller == operator
   if n < 1 {

@@ -12,7 +12,7 @@ skelpy map <file.sky> [--json] [--diff <file.sky>]
 skelpy move <from> <to> <file.sky | folder>
 skelpy mcp [folder]
 skelpy agents [folder] [--check]
-skelpy test [file.sky | folder]
+skelpy test [file.sky | folder] [--simulate [--runs <n>] [--seed <seed>]]
 skelpy graph <file.sky | folder>
 skelpy build <file.sky> [--host] [--runtime <folder>]
 skelpy call <effect> <file.sky> [arguments...] [--remote <url>]
@@ -35,13 +35,15 @@ Where a command takes `<file.sky>`, it also takes the program's folder when the 
 
 `explain` prints the page of a kind of mistake: what it means, why the language refuses it, and a program with the mistake and mended. With no name it lists them.
 
-`map` prints the rules of a program in its own words, computed from it: for each effect, who may call it, who runs it, what it changes, schedules, reads from a database, and writes to one; for each piece of state, the effects that change it and the screens that show it; the flows, the views, the personal fields, the clock, the gates, and the databases. `--diff old.sky` says only what changed from that version, one line for each, for a person who reviews a change by its logic. `--json` prints either as data.
+`map` prints the rules of a program in its own words, computed from it: for each effect, who may call it, who runs it, what it changes, schedules, reads from a database, and writes to one; for each piece of state, the effects that change it and the screens that show it; the flows, the views, the personal fields, the clock, the gates, the databases, and the invariants. `--diff old.sky` says only what changed from that version, one line for each, for a person who reviews a change by its logic. `--json` prints either as data.
 
 `mcp` serves the language to an AI agent over the Model Context Protocol, on standard input and output (docs/design/ai.md). It gives the reference, the guide, and the pages of the mistakes of this version by section, and checks, tests, and maps the programs under the folder, and nothing outside it; a mistake comes with its kind and, when the compiler is sure, its edits. It speaks the revision of 2026-07-28 and answers `initialize` from a client of 2025. An agent is told to start it with `{ "mcpServers": { "skelpy": { "command": "skelpy", "args": ["mcp"] } } }`.
 
 `agents` writes into a folder, the current one when none is given, what an AI agent opened there needs: the server `skelpy` in `.mcp.json`, kept beside the servers already there; a section of `AGENTS.md` between `<!-- skelpy:begin -->` and `<!-- skelpy:end -->`, with the rules an agent must follow in Skelpy, the rest of the file kept; and an Agent Skill, `skelpy`, in `.agents/skills/skelpy/SKILL.md` and `.claude/skills/skelpy/SKILL.md`, where the agents that read skills look for them. Each says the version of skelpy that wrote it, and running the command again after an update rewrites them; a skill of that name that skelpy did not write, and a `.mcp.json` that is not JSON, are kept and said. `--check` writes nothing, and exits 1 when a file is not as this version would write it.
 
 `test` runs the tests of one program, or of every `.sky` file under a folder, the current one when none is given, leaving out `packages/`, `dist/`, `release/`, `node_modules/`, and hidden folders. It says each program, then how many tests ran in how many programs, and exits 1 when a test fails or when there was no test to run.
+
+`test --simulate` runs each test a thousand times, or `--runs` times, each time with what a server meets between the lines of the test, chosen by a seed: the messages of `after` with a key delayed and delivered in another order, a message delivered a second time by its key, the clock moving on by up to a second, and the server stopping and starting again from its log between two commits. After each step every `invariant` must hold, and a message delivered again must change nothing. Before each `expect` the messages that can be delivered are, in an order the seed chooses, so an `expect` checks what the program ends in; `expect reject` and `expect failure` check the answer of the call before them, as always. A test that breaks is said with its seed, the rule it broke, its last steps, and the command that replays it: `--seed <seed>` runs that seed alone and says each step. Two people who act at once have no order between them, as messages of two intents have none, so a test that needs Anna's booking to be confirmed before Luigi asks says so with an `expect` before Luigi's line; a simulation finds a test that leans on an order the server does not promise. A test that holds a time to the millisecond says it with `at`.
 
 `build` writes `dist/`: the screens, the browser runtime, and a standalone server of that program, `dist/<name>-<system>`, for this machine and for Windows, Linux, and macOS, or for this one alone with `--host`. A server is the `skelpy` command of its system with the program after it: its source, `app.css`, `sky.lock.json`, and the packages it uses, checked against the lock when it is built. A downloaded `skelpy` builds for its own system, and for another with `--runtime <folder>`, a folder that holds `skelpy-<system>` as a release publishes them; from a checkout it compiles the command of another system, which needs the network. A system that has no command is reported and skipped; the command fails only when nothing was built.
 
@@ -204,6 +206,8 @@ test "name" {
 ```
 
 `let` binds a name that is not reassigned, inside `pure` and `effect`.
+
+`invariant count(slots) { s in s.seats_left < 0 } == 0` is a rule of the state: a `Bool` that reads the shared state and the pures, and not `caller`, `now`, or an effect. Every test checks each invariant after each of its lines, and says which one broke after which line; `skelpy test --simulate` checks them after each step. A server does not check them. `invariant` is a word only where an item starts.
 
 A `flow` names a collection, the view it sends, and how many rows at most; then `where`, the rows it keeps, and `sort`, a field of the view, in either order and each once: `flow class(enrolments) as ClassRow limit 100 where teacher == caller sort turn`. `locks rows` is written in an effect's header, `effect promote(id: Id) locks rows {`.
 

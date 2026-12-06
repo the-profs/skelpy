@@ -1,4 +1,7 @@
+import { showExpr } from "./show.ts";
+import { PREC } from "./prec.ts";
 import { readSource } from "./source.ts";
+export { PREC } from "./prec.ts";
 import { CompileError, fail, type Span } from "../errors/errors.ts";
 import type { Param, Path, Pattern, SExpr, SType } from "./expr.ts";
 import { lex, UI_WORDS, type Tok } from "./lexer.ts";
@@ -63,7 +66,10 @@ export type Item =
   // `env` is the variable that holds the secret, or the address of `connect`. `file` is the path of an SQLite
   // database written in the program, which holds no password.
   | { k: "secret"; name: string; env: string; source: "env" | "connect" | "postgres" | "mysql" | "sqlite"; file?: string; was?: Was; span: Span }
-  | { k: "gate"; name: string; secret: string; key: string; calls: { name: string; params: Param[] }[]; was?: Was; span: Span };
+  | { k: "gate"; name: string; secret: string; key: string; calls: { name: string; params: Param[] }[]; was?: Was; span: Span }
+  // `invariant stock >= 0`: a rule of the state that holds after every commit, checked by the tests and by
+  // `skelpy test --simulate`. `text` is how it is written, to say which one broke.
+  | { k: "invariant"; expr: SExpr; text: string; span: Span };
 
 const UNITS = new Set(["ms", "min", "day", "s"]);
 
@@ -152,8 +158,13 @@ class Parser {
     if (t.k === "kw" && t.s === "component") return this.component();
     if (t.k === "kw" && t.s === "use") return this.useItem();
     if (t.k === "kw" && t.s === "test") return this.test();
-    // `import` is a word only where an item starts, so a field or a parameter may still be named import.
+    // `import` and `invariant` are words only where an item starts, so a field or a parameter may still take the name.
     if (t.k === "id" && t.s === "import") return this.importItem();
+    if (t.k === "id" && t.s === "invariant" && this.peekAt(1).span.line === t.span.line) {
+      this.i++;
+      const expr = this.expr();
+      return { k: "invariant", expr, text: showExpr(expr), span: t.span };
+    }
     fail(t.span, `unexpected ${this.desc(t)}`);
   }
 
@@ -1574,21 +1585,6 @@ class Parser {
   }
 }
 
-export const PREC: Record<string, number> = {
-  or: 1,
-  and: 2,
-  "==": 3,
-  "!=": 3,
-  "<": 3,
-  ">": 3,
-  "<=": 3,
-  ">=": 3,
-  "+": 4,
-  "-": 4,
-  "*": 5,
-  "/": 5,
-  "%": 5,
-};
 
 // A text that is a name, such as a test's, a hint, or a file, is not a value, so a hole in it would not be filled.
 function noHoles(t: Tok & { k: "str" }) {

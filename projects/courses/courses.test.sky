@@ -19,8 +19,9 @@ test "a student enrols and takes a seat; the next one waits" {
   let course = catalog.open_course("Spanish A1", carla) as operator
   seats.add_seats(course, 1) as operator
   catalog.enrol(course, "Anna") as anna
-  catalog.enrol(course, "Bruno") as bruno
+  // Anna holds the seat before Bruno asks: two people who ask at once have no order between them.
   expect admitted() == 1
+  catalog.enrol(course, "Bruno") as bruno
   expect waiting() == 1
   expect seats.seats[course].left == 0
   let listed = enrolments.registrations(course) as operator
@@ -51,8 +52,11 @@ test "a student who withdraws passes the seat to the first who waits" {
   let course = catalog.open_course("Spanish A1", carla) as operator
   seats.add_seats(course, 1) as operator
   catalog.enrol(course, "Anna") as anna
+  expect admitted() == 1
   catalog.enrol(course, "Bruno") as bruno
+  expect waiting() == 1
   catalog.enrol(course, "Dario") as dario
+  expect waiting() == 2
   let mine = fold(enrolments.enrolments, anna) { found, e in if e.student == anna { e.id } else { found } }
   enrolments.withdraw(mine) as anna
   expect enrolments.enrolments[mine].state is enrolments.Withdrawn
@@ -72,6 +76,7 @@ test "the last to withdraw gives the seat back to the course" {
   let course = catalog.open_course("Spanish A1", carla) as operator
   seats.add_seats(course, 1) as operator
   catalog.enrol(course, "Anna") as anna
+  expect admitted() == 1
   let mine = fold(enrolments.enrolments, anna) { found, e in if e.student == anna { e.id } else { found } }
   enrolments.withdraw(mine) as anna
   // The seat goes back by a job of the clock, which runs when the clock moves.
@@ -91,7 +96,9 @@ test "only the teacher of the course marks, and only a student admitted" {
   let course = catalog.open_course("Spanish A1", carla) as operator
   seats.add_seats(course, 1) as operator
   catalog.enrol(course, "Anna") as anna
+  expect admitted() == 1
   catalog.enrol(course, "Bruno") as bruno
+  expect waiting() == 1
   let first = fold(enrolments.enrolments, anna) { found, e in if e.student == anna { e.id } else { found } }
   let second = fold(enrolments.enrolments, bruno) { found, e in if e.student == bruno { e.id } else { found } }
   enrolments.mark(first, 8) as elena
@@ -117,6 +124,7 @@ test "a student forgotten keeps the place, and loses the name and the mark" {
   let course = catalog.open_course("Spanish A1", carla) as operator
   seats.add_seats(course, 1) as operator
   catalog.enrol(course, "Anna") as anna
+  expect admitted() == 1
   let mine = fold(enrolments.enrolments, anna) { found, e in if e.student == anna { e.id } else { found } }
   enrolments.mark(mine, 9) as carla
   forget_me() as anna

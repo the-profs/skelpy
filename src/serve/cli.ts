@@ -24,6 +24,7 @@ import { renderErrors } from "../errors/render.ts";
 import { nearest } from "../errors/suggest.ts";
 import { callArgs, resultText } from "./args.ts";
 import { fixProgram } from "../tools/fix.ts";
+import { simulate, simulateTest } from "../runtime/simulate.ts";
 import { writeAgents } from "../tools/agents.ts";
 import { errorPages, errorsIntro } from "../tools/pages.ts";
 import { bundleRuntime, pageHtml, serveProgram, writeScreens } from "./http.ts";
@@ -41,7 +42,7 @@ const TARGETS = ["linux-x64", "windows-x64", "darwin-x64", "darwin-arm64"];
 // A mistake in how a command is called. It says the usage and exits 2.
 class Usage extends Error {}
 
-type Kind = "switch" | "text" | "instant" | "port" | "url";
+type Kind = "switch" | "text" | "instant" | "port" | "url" | "count";
 type Flag = { kind: Kind; value?: string; help: string };
 type Parsed = { pos: string[]; flags: Map<string, string | true> };
 type Command = { args: string; min: number; max: number; help: string; flags: Record<string, Flag>; run(a: Parsed): Promise<void> | void };
@@ -50,6 +51,7 @@ function flagValue(name: string, kind: Kind, value: string): string {
   if (kind === "instant" && (!/^\d{4}-\d{2}-\d{2}/.test(value) || Number.isNaN(Date.parse(value)))) throw new Usage(`${name} takes an instant such as 2026-12-05T10:00:00Z, and ${JSON.stringify(value)} is not one`);
   if (kind === "port" && (!/^\d{1,5}$/.test(value) || Number(value) > 65535)) throw new Usage(`${name} takes a port from 0 to 65535, and ${JSON.stringify(value)} is not one`);
   if (kind === "url" && !/^https?:\/\/[^/]/.test(value)) throw new Usage(`${name} takes an address such as https://example.com, and ${JSON.stringify(value)} is not one`);
+  if (kind === "count" && (!/^\d{1,9}$/.test(value) || Number(value) < 1)) throw new Usage(`${name} takes a whole number from 1, and ${JSON.stringify(value)} is not one`);
   return value;
 }
 
@@ -444,9 +446,15 @@ const COMMANDS: Record<string, Command> = {
     min: 0,
     max: 1,
     help: "run the tests of a program, or of every program under a folder",
-    flags: {},
+    flags: {
+      "--simulate": { kind: "switch", help: "run each test many times, with messages delayed, reordered, and delivered twice, the clock moving, and the server stopping between commits; say the seed that breaks a rule" },
+      "--runs": { kind: "count", value: "<n>", help: "how many times each test runs under --simulate; 1000" },
+      "--seed": { kind: "count", value: "<seed>", help: "under --simulate, run this seed alone and say each of its steps" },
+    },
     async run(a) {
       const target = a.pos[0] ?? ".";
+      const simulating = a.flags.has("--simulate");
+      if (!simulating && (a.flags.has("--runs") || a.flags.has("--seed"))) throw new Usage("--runs and --seed are for --simulate");
       if (!existsSync(target)) throw new Error(`no file or folder ${target}`);
       // A folder with a sky.json that names its main is one program; any other folder holds programs.
       const one = statSync(target).isDirectory() && existsSync(join(target, "sky.json")) && entryOf(target);
@@ -462,6 +470,10 @@ const COMMANDS: Record<string, Command> = {
         }
         programs++;
         tests += prog.tests.length;
+        if (simulating) {
+          failed += simulated(path, prog, a);
+          continue;
+        }
         const errors = new World(prog).runTests();
         for (const error of errors) console.error(`${path}: ${error}`);
         failed += errors.length;
@@ -587,6 +599,36 @@ const COMMANDS: Record<string, Command> = {
     },
   },
 };
+
+// The tests of one program under --simulate: each test so many times, or one seed with its steps. A seed that breaks
+// a rule is said with the steps that led there, and the command that replays it.
+function simulated(path: string, prog: ReturnType<typeof resolveProgram>, a: Parsed): number {
+  const seed = a.flags.get("--seed");
+  let broken = 0;
+  if (typeof seed === "string") {
+    for (const test of prog.tests) {
+      const found = simulateTest(prog, test, Number(seed));
+      if (!found) {
+        console.log(`${path}: "${test.name}" holds with seed ${seed}`);
+        continue;
+      }
+      broken++;
+      console.error(`${path}: "${test.name}" breaks with seed ${seed}: ${found.reason}\n${found.trace.map((step) => `  ${step}`).join("\n")}`);
+    }
+    return broken;
+  }
+  const runs = Number(a.flags.get("--runs") ?? "1000");
+  for (const result of simulate(prog, runs)) {
+    if (!result.broken) {
+      console.log(`${path}: "${result.test}" holds in ${result.runs} runs`);
+      continue;
+    }
+    broken++;
+    const steps = result.broken.trace.slice(-12);
+    console.error(`${path}: "${result.test}" breaks with seed ${result.broken.seed}: ${result.broken.reason}\n  the last steps:\n${steps.map((step) => `    ${step}`).join("\n")}\n  replay it: skelpy test ${path} --simulate --seed ${result.broken.seed}`);
+  }
+  return broken;
+}
 
 async function call(a: Parsed) {
   const [effect, given, ...values] = a.pos as [string, string, ...string[]];

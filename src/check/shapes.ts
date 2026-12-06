@@ -66,6 +66,7 @@ export function checkShapes(prog: Program) {
       });
     }
     if ((item.k === "view" || item.k === "message" || item.k === "screen") && item.allow) noEffectCall(prog, item.allow);
+    if (item.k === "invariant") noEffectCall(prog, item.expr, "an invariant reads the state and does not change it");
   }
   checkCycles(prog);
   pureCycles(prog);
@@ -214,9 +215,9 @@ function dropPath(prog: Program, stmt: Stmt & { k: "drop" }) {
 }
 
 // `allow` says who may, and it reads. An effect that is called from it would run in the middle of the question.
-function noEffectCall(prog: Program, expr: SExpr) {
+function noEffectCall(prog: Program, expr: SExpr, why?: string) {
   walkExpr(expr, (e) => {
-    if (e.k === "call" && prog.effects.has(e.name)) fail(e.span, `${e.name} is an effect, and an allow reads and does not call one`, "call it in the body, after allow");
+    if (e.k === "call" && prog.effects.has(e.name)) fail(e.span, why ? `${e.name} is an effect, and ${why}` : `${e.name} is an effect, and an allow reads and does not call one`, why ? undefined : "call it in the body, after allow");
   });
 }
 

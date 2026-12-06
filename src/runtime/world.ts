@@ -1282,9 +1282,59 @@ export class World {
     return screen;
   }
 
+  // A test runs line by line, and after each line every invariant of the program holds.
   execTest(body: Stmt[]) {
-    const env = this.env(NONE);
-    runStmts(this.stmtHost(), body, env, [], "test");
+    const env = this.testEnv();
+    for (const stmt of body) {
+      this.testLine(stmt, env);
+      const broken = this.brokenInvariant();
+      if (broken) throw new Error(`${broken}, after line ${stmt.span.line}`);
+    }
+  }
+
+  // What a test's lines are run in, and one line of it: `skelpy test --simulate` runs them one by one, with what
+  // a server meets between them.
+  testEnv(): Env {
+    return this.env(NONE);
+  }
+
+  // A line reads the state as it is now: what the clock ran and the messages delivered since the last call too.
+  testLine(stmt: Stmt, env: Env) {
+    this.sync(env);
+    runStmts(this.stmtHost(), [stmt], env, [], "test");
+  }
+
+  // The first invariant that does not hold of the state now, said as it is written; null when they all hold.
+  brokenInvariant(): string | null {
+    for (const rule of this.prog.invariants) {
+      let held: Value;
+      try {
+        held = this.ev(rule.expr, this.env(NONE));
+      } catch (err) {
+        return `invariant ${rule.text} could not be read: ${err instanceof Error ? err.message : String(err)}`;
+      }
+      if (!isTruthy(held)) return `invariant ${rule.text} does not hold`;
+    }
+    return null;
+  }
+
+  // The same program, started again from this one's log, as a server that stopped and started: what was in memory
+  // and not in the log is gone, and the outbox and the jobs are read back from the log. What is outside the
+  // program stays: its databases, and the windows of a test, which are its people.
+  restarted(): World {
+    const next = new World(this.prog);
+    next.autoDeliver = this.autoDeliver;
+    next.loadLog(this.exportLog());
+    next.databases = this.databases;
+    next.memoryDone = this.memoryDone;
+    next.drivers = this.drivers;
+    next.testDatabases = this.testDatabases;
+    next.dataDir = this.dataDir;
+    for (const [name, state] of this.sessions) next.session(name, state.id);
+    // The people of a test were given their identities in memory, and keep them: no identity is handed out twice.
+    next.nextId = Math.max(next.nextId, this.nextId);
+    next.lastOutcome = this.lastOutcome;
+    return next;
   }
 
   private bindRuntime(env: Env) {
