@@ -6,7 +6,9 @@ Forms the interpreter in this repository accepts, including changes that are not
 
 ```
 skelpy dev <file.sky> [--port <port>] [--host <address>] [--slow] [--at <instant>]
-skelpy check <file.sky> [--db]
+skelpy check <file.sky> [--db] [--json]
+skelpy map <file.sky> [--json] [--diff <file.sky>]
+skelpy mcp [folder]
 skelpy test [file.sky | folder]
 skelpy graph <file.sky | folder>
 skelpy build <file.sky> [--host] [--runtime <folder>]
@@ -24,7 +26,11 @@ Each command takes only its own flags, each flag a value of its kind, and as man
 
 Where a command takes `<file.sky>`, it also takes the program's folder when the folder's `sky.json` names the program's file with `main`; `test` given such a folder runs that one program. A `sky.json` may say `"skelpy": ">=0.4.0"`, the oldest skelpy that runs the program, and an older one stops and says so before it reads anything.
 
-`dev` serves the program at `http://localhost:4173` to this machine only; `--host 0.0.0.0` opens it to the network, and the first line says where it listens. The log is `<file.sky>.log`, next to the source. `check` compiles the program and reports every mistake without running it. With `--db` it also asks each database the program connects to about each of its statements (see Databases).
+`dev` serves the program at `http://localhost:4173` to this machine only; `--host 0.0.0.0` opens it to the network, and the first line says where it listens. The log is `<file.sky>.log`, next to the source. `check` compiles the program and reports every mistake without running it. With `--db` it also asks each database the program connects to about each of its statements (see Databases). With `--json` it prints the mistakes as data, `{ "ok": false, "errors": [{ "file", "line", "col", "reason", "help" }] }`, and exits 1 when there are any.
+
+`map` prints the rules of a program in its own words, computed from it: for each effect, who may call it, who runs it, what it changes, schedules, reads from a database, and writes to one; for each piece of state, the effects that change it and the screens that show it; the flows, the views, the personal fields, the clock, the gates, and the databases. `--diff old.sky` says only what changed from that version, one line for each, for a person who reviews a change by its logic. `--json` prints either as data.
+
+`mcp` serves the language to an AI agent over the Model Context Protocol, on standard input and output (docs/design/ai.md). It gives the reference and the guide of this version by section, and checks, tests, and maps the programs under the folder, and nothing outside it. It speaks the revision of 2026-07-28 and answers `initialize` from a client of 2025. An agent is told to start it with `{ "mcpServers": { "skelpy": { "command": "skelpy", "args": ["mcp"] } } }`.
 
 `test` runs the tests of one program, or of every `.sky` file under a folder, the current one when none is given, leaving out `packages/`, `dist/`, `release/`, `node_modules/`, and hidden folders. It says each program, then how many tests ran in how many programs, and exits 1 when a test fails or when there was no test to run.
 

@@ -7,6 +7,7 @@ import type { Program } from "../../check/program.ts";
 import { carryRows, hasTwins, rowAt, sameRow } from "../../value/rows.ts";
 import { equal, field, isTruthy, rec, reveal, setField, vint, vtext, NONE, type Value } from "../../value/value.ts";
 import type { Outcome } from "./outcome.ts";
+import { showExpr } from "../../syntax/show.ts";
 import { childExprs } from "../../check/walk.ts";
 
 // An effect that stops with an outcome. `detail` says why in the server log, for what the caller is not told.
@@ -378,36 +379,3 @@ function missingRow(host: StmtHost, expr: SExpr, env: Env): SExpr | null {
   return look(expr);
 }
 
-function showExpr(expr: SExpr): string {
-  switch (expr.k) {
-    case "name":
-      return expr.n;
-    case "int":
-      return String(expr.n);
-    case "text":
-      return JSON.stringify(expr.s);
-    case "bool":
-      return String(expr.v);
-    case "money":
-      return `${expr.cents} ${expr.cur}`;
-    case "unop":
-      return `${expr.op === "not" ? "not " : "-"}${showExpr(expr.a)}`;
-    case "binop":
-      return `${showExpr(expr.a)} ${expr.op} ${showExpr(expr.b)}`;
-    case "field":
-      return `${showExpr(expr.a)}.${expr.name}`;
-    case "index":
-      return `${showExpr(expr.a)}[${showExpr(expr.i)}]`;
-    case "call":
-    case "preview":
-      return `${expr.k === "preview" ? "preview " : ""}${expr.name}(${expr.args.map(showExpr).join(", ")})`;
-    case "method":
-      return `${showExpr(expr.recv)}.${expr.name}(${expr.args.map(showExpr).join(", ")})`;
-    case "is":
-      return `${showExpr(expr.a)} is ${expr.pattern.k === "some" ? (expr.pattern.name ? `some(${expr.pattern.name})` : "some") : expr.pattern.k === "tag" ? expr.pattern.name : "none"}`;
-    case "forgotten":
-      return `forgotten ${showExpr(expr.subject)}`;
-    default:
-      return expr.k;
-  }
-}

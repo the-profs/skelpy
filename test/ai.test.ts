@@ -1,0 +1,174 @@
+// What an AI agent works with (docs/design/ai.md): `skelpy mcp`, `skelpy map`, and `skelpy check --json`.
+import { afterAll, describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "fs";
+import { tmpdir } from "os";
+import { join } from "path";
+import { McpServer, MODERN, sectionsOf, TOOLS } from "../src/tools/mcp.ts";
+import { diffMaps, mapText, programMap } from "../src/tools/map.ts";
+import { load } from "../src/runtime/world.ts";
+
+const dirs: string[] = [];
+afterAll(() => {
+  for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
+});
+const folder = (files: Record<string, string>) => {
+  const dir = mkdtempSync(join(tmpdir(), "skelpy-ai-"));
+  dirs.push(dir);
+  for (const [name, text] of Object.entries(files)) writeFileSync(join(dir, name), text);
+  return dir;
+};
+
+const shop = `record Order {
+  id: Id
+  personal note of id: Text
+  total: Money[eur]
+}
+shared orders: List[Order] = []
+shared stock = 5
+view Mine(Order) {
+  allow anyone
+  id
+  note
+  total
+}
+flow mine(orders) as Mine limit 10 where id == caller
+effect buy(personal note of caller: Text, total: Money[eur]) {
+  allow stock > 0
+  stock <- stock - 1
+  orders[caller] <- Order { id: caller, note: note, total: total }
+}
+effect restock(n: Int) {
+  allow caller == operator
+  stock <- stock + n
+}
+screen Page sees Mine {
+  text "{stock} left"
+  button "Buy" -> buy("", 10 eur)
+  for order in mine key order.id {
+    text "{order.total}"
+  }
+}
+test "a sale" {
+  session anna
+  buy("hi", 10 eur) as anna
+  expect stock == 4
+}
+`;
+
+const meta = { _meta: { "io.modelcontextprotocol/protocolVersion": MODERN } };
+const rpc = (server: McpServer, method: string, params: Record<string, unknown> = {}, id: number = 1) => server.answer({ jsonrpc: "2.0", id, method, params: { ...meta, ...params } });
+const call = async (server: McpServer, name: string, args: Record<string, unknown>) => {
+  const reply = await rpc(server, "tools/call", { name, arguments: args });
+  return reply!.result as { content: { text: string }[]; structuredContent?: Record<string, unknown>; isError: boolean };
+};
+
+describe("skelpy mcp", () => {
+  test("says what it is to a client of 2026-07-28, and serves one of 2025 that sends initialize", async () => {
+    const server = new McpServer(folder({}), "0.4.0");
+    const discovered = (await rpc(server, "server/discover"))!.result as Record<string, unknown>;
+    expect(discovered.supportedVersions).toContain("2026-07-28");
+    expect(discovered.resultType).toBe("complete");
+    expect(String(discovered.instructions)).toContain("call check");
+    expect(discovered.ttlMs).toBeGreaterThan(0);
+    const old = new McpServer(folder({}), "0.4.0");
+    // Before initialize, a request without a version is not taken.
+    expect((await old.answer({ jsonrpc: "2.0", id: 1, method: "tools/list" }))!.error!.code).toBe(-32600);
+    const init = (await old.answer({ jsonrpc: "2.0", id: 2, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {} } }))!.result as Record<string, unknown>;
+    expect(init.protocolVersion).toBe("2025-06-18");
+    expect(await old.answer({ jsonrpc: "2.0", method: "notifications/initialized" })).toBeNull();
+    const tools = (await old.answer({ jsonrpc: "2.0", id: 3, method: "tools/list" }))!.result as { tools: { name: string }[] };
+    expect(tools.tools.map((tool) => tool.name)).toEqual(["list_sections", "get_documentation", "check", "test", "map"]);
+    const wrong = await rpc(server, "tools/list", { _meta: { "io.modelcontextprotocol/protocolVersion": "1999-01-01" } });
+    expect(wrong!.error).toMatchObject({ code: -32022, data: { requested: "1999-01-01" } });
+    expect((await rpc(server, "nothing/here"))!.error!.code).toBe(-32601);
+  });
+
+  test("teaches the language from the documentation of this version", async () => {
+    const server = new McpServer(folder({}), "0.4.0");
+    const listed = await call(server, "list_sections", {});
+    expect(listed.content[0]!.text).toContain("reference/databases:");
+    const ids = (listed.structuredContent!.sections as { id: string }[]).map((section) => section.id);
+    expect(ids).toContain("guide/tests");
+    expect(new Set(ids).size).toBe(ids.length);
+    const doc = await call(server, "get_documentation", { sections: ["reference/databases"] });
+    expect(doc.content[0]!.text).toStartWith("## Databases");
+    expect(doc.content[0]!.text).toContain("exec");
+    const unknown = await call(server, "get_documentation", { sections: ["reference/nothing"] });
+    expect(unknown.isError).toBe(true);
+    const resource = (await rpc(server, "resources/read", { uri: "skelpy://docs/reference/databases" }))!.result as { contents: { text: string }[] };
+    expect(resource.contents[0]!.text).toStartWith("## Databases");
+    expect((await rpc(server, "resources/read", { uri: "skelpy://docs/none" }))!.error!.code).toBe(-32602);
+    expect(sectionsOf().length).toBeGreaterThan(20);
+  });
+
+  test("checks a program, from disk or from the text it is given, and says each mistake with its place", async () => {
+    const dir = folder({ "shop.sky": shop });
+    const server = new McpServer(dir, "0.4.0");
+    const ok = await call(server, "check", { path: "shop.sky" });
+    expect(ok.structuredContent).toEqual({ ok: true, errors: [] });
+    const bad = await call(server, "check", { path: "shop.sky", source: shop.replace("stock <- stock - 1", "stok <- stock - 1") });
+    expect(bad.isError).toBe(false);
+    expect(bad.structuredContent!.ok).toBe(false);
+    expect((bad.structuredContent!.errors as { line: number; reason: string }[])[0]).toMatchObject({ line: 17, reason: "unknown name stok" });
+    expect(bad.content[0]!.text).toContain("--> shop.sky:17");
+    // A leak is an error, and says so: a refusal that depends on a person's note tells whoever called something of it.
+    const leak = await call(server, "check", { path: "shop.sky", source: shop.replace("  stock <- stock - 1\n", "  if note == \"\" {\n    reject \"no note: {note}\"\n  }\n  stock <- stock - 1\n") });
+    expect(leak.structuredContent!.ok).toBe(false);
+    expect(leak.content[0]!.text).toContain("a personal condition cannot reject or tell");
+    const outside = await call(server, "check", { path: "../../etc/passwd" });
+    expect(outside.isError).toBe(true);
+    expect(outside.content[0]!.text).toContain("outside");
+  });
+
+  test("runs the tests, and maps the rules and what changed in them", async () => {
+    const dir = folder({ "shop.sky": shop, "before.sky": shop.replace("allow caller == operator", "allow anyone") });
+    const server = new McpServer(dir, "0.4.0");
+    const tested = await call(server, "test", { path: "shop.sky" });
+    expect(tested.structuredContent).toEqual({ ok: true, tests: 1, failures: [] });
+    const mapped = await call(server, "map", { path: "shop.sky" });
+    expect(mapped.content[0]!.text).toContain("- restock(n: Int)\n  allowed when: caller == operator");
+    const changed = await call(server, "map", { path: "shop.sky", diff_from: "before.sky" });
+    expect(changed.content[0]!.text).toBe("~ effect restock: allow was anyone, is caller == operator");
+    const broken = folder({ "x.sky": "shared n = \n" });
+    expect((await call(new McpServer(broken, "0.4.0"), "test", { path: "x.sky" })).isError).toBe(true);
+  });
+
+  test("every tool says its input as a JSON Schema, and the names are as the protocol asks", () => {
+    for (const tool of TOOLS) {
+      expect(tool.name).toMatch(/^[A-Za-z0-9_.-]{1,128}$/);
+      expect((tool.inputSchema as { type: string }).type).toBe("object");
+    }
+  });
+});
+
+describe("skelpy map", () => {
+  const map = programMap(load(shop));
+
+  test("says who may call each effect, what it changes, who runs it, and what is personal", () => {
+    const text = mapText(map);
+    expect(text).toContain("- buy(personal note of caller: Text, total: Money[eur])\n  allowed when: stock > 0\n  run by: screen Page\n  changes: orders (a row); stock");
+    expect(text).toContain("- orders: List[Order]\n  changed by: buy\n  shown on: Page, through mine");
+    expect(text).toContain("- mine: rows of orders through the view Mine, where id == caller");
+    expect(text).toContain("- Order: note of id");
+    expect(text).not.toContain("- forget(");
+  });
+
+  test("a change to the rules is one line for each thing that changed", () => {
+    const after = programMap(load(shop.replace("allow stock > 0", "allow anyone").replace(" where id == caller", "")));
+    expect(diffMaps(map, after)).toEqual(["~ effect buy: allow was stock > 0, is anyone", "~ flow mine: where was id == caller, is every row"]);
+    expect(diffMaps(map, map)).toEqual([]);
+  });
+});
+
+describe("skelpy check --json", () => {
+  test("gives every mistake as data, and exits 1", () => {
+    const dir = folder({ "bad.sky": "shared n = 0\neffect b() {\n  allow anyone\n  m <- 1\n  k <- 2\n}\nscreen Page { text \"x\" }\n" });
+    const run = Bun.spawnSync(["bun", "src/serve/cli.ts", "check", join(dir, "bad.sky"), "--json"]);
+    const out = JSON.parse(run.stdout.toString());
+    expect(out.ok).toBe(false);
+    expect(out.errors.map((e: { line: number }) => e.line)).toEqual([4, 5]);
+    expect(run.exitCode).toBe(1);
+    const good = Bun.spawnSync(["bun", "src/serve/cli.ts", "check", "examples/stock.sky", "--json"]);
+    expect(JSON.parse(good.stdout.toString())).toEqual({ ok: true, errors: [] });
+  });
+});

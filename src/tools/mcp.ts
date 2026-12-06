@@ -1,0 +1,347 @@
+// `skelpy mcp`: the language, served to an AI agent over the Model Context Protocol, on standard input and output.
+// It teaches the language from the documentation that ships with this version of skelpy, so the two never disagree,
+// and it checks, tests, and maps a program, so the agent learns from the compiler, which is the best teacher a model
+// has of a language it has seldom seen (docs/research.md, part two).
+//
+// It speaks the revision of 2026-07-28, which is stateless: each request says its version in `_meta`, and
+// `server/discover` says what the server is. It answers `initialize` too, so a client of an earlier revision is
+// served as that revision asks (docs/design/ai.md).
+import { existsSync, readFileSync, statSync } from "fs";
+import { basename, dirname, isAbsolute, relative, resolve } from "path";
+import reference from "../../docs/reference.md" with { type: "text" };
+import guide from "../../docs/guide.md" with { type: "text" };
+import { entryOf, resolveProgram } from "../package/package.ts";
+import { readSource } from "../syntax/source.ts";
+import { renderErrors } from "../errors/render.ts";
+import { World } from "../runtime/world.ts";
+import { diagnosticsOf } from "./diagnostics.ts";
+import { diffMaps, mapText, programMap } from "./map.ts";
+
+export const MODERN = "2026-07-28";
+const LEGACY = ["2025-11-25", "2025-06-18", "2025-03-26"];
+export const SUPPORTED = [MODERN, ...LEGACY];
+
+type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
+type Request = { jsonrpc: "2.0"; id?: string | number | null; method: string; params?: { [key: string]: Json } };
+type Reply = { jsonrpc: "2.0"; id: string | number | null; result?: Json; error?: { code: number; message: string; data?: Json } };
+
+// The errors of JSON-RPC, and the one of MCP for a version the server does not speak.
+const PARSE = -32700;
+const INVALID = -32600;
+const NO_METHOD = -32601;
+const PARAMS = -32602;
+const VERSION = -32022;
+
+class RpcError extends Error {
+  constructor(readonly code: number, message: string, readonly data?: Json) {
+    super(message);
+  }
+}
+
+// What the server tells the model, once, about how to work with it.
+export const INSTRUCTIONS = `Skelpy is a language for multi-user applications: the screens and the server are one program, and the compiler checks who may see and change each value. You have likely seen little Skelpy, so do not write it from memory of other languages.
+
+Work this way:
+1. Call list_sections, then get_documentation for the sections the task needs, before writing code. The reference is exact; the guide explains.
+2. After every change to a program, call check. Fix every error it gives; each has its place, its reason, and often what to try. Never work around an error by weakening a rule (an allow, a view, a personal mark): the error is the language telling you the program would leak or break.
+3. Write tests in the program (test blocks), and call test.
+4. Call map, and show the person the rules that changed: who may call each effect, what it changes, what it sends outside. The person reviews the logic there, not the code.`;
+
+function serverInfo(version: string): Json {
+  return { name: "skelpy", version };
+}
+
+// The documentation, cut at each heading of the second level, with the guide's sections after the reference's.
+export type Section = { id: string; title: string; text: string };
+export function sectionsOf(): Section[] {
+  const out: Section[] = [];
+  const cut = (doc: string, prefix: string) => {
+    const parts = doc.split(/^(?=## )/m);
+    for (const part of parts) {
+      const title = /^## (.+)$/m.exec(part)?.[1]?.trim();
+      if (!title) continue;
+      const id = `${prefix}/${title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}`;
+      out.push({ id, title: `${prefix === "reference" ? "Reference" : "Guide"}: ${title}`, text: part.trim() });
+    }
+  };
+  cut(reference, "reference");
+  cut(guide, "guide");
+  return out;
+}
+
+type Tool = { name: string; title: string; description: string; inputSchema: Json; outputSchema?: Json; annotations?: Json };
+
+const PATH = { type: "string", description: "The program's .sky file, or its folder with a sky.json that names it; relative to the folder the server runs in, and inside it." };
+
+export const TOOLS: Tool[] = [
+  {
+    name: "list_sections",
+    title: "List the documentation",
+    description: "The sections of Skelpy's reference and guide, for this version of skelpy, each with its id and its first line. Call it first, then get_documentation for what the task needs.",
+    inputSchema: { type: "object", additionalProperties: false },
+    annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
+  },
+  {
+    name: "get_documentation",
+    title: "Read the documentation",
+    description: "The text of the sections named, by the ids list_sections gives, such as reference/databases or guide/tests.",
+    inputSchema: { type: "object", properties: { sections: { type: "array", items: { type: "string" }, minItems: 1 } }, required: ["sections"], additionalProperties: false },
+    annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
+  },
+  {
+    name: "check",
+    title: "Check a program",
+    description: "Compile a program and give every mistake, each with its file, line, column, reason, and what to try. Give the path of the program; give source too to check that text as the program's file without writing it. Call it after every change.",
+    inputSchema: { type: "object", properties: { path: PATH, source: { type: "string", description: "The text of the program's file, checked in place of what is on disk." } }, required: ["path"], additionalProperties: false },
+    outputSchema: {
+      type: "object",
+      properties: {
+        ok: { type: "boolean" },
+        errors: { type: "array", items: { type: "object", properties: { file: { type: "string" }, line: { type: "integer" }, col: { type: "integer" }, reason: { type: "string" }, help: { type: "string" } }, required: ["file", "line", "col", "reason"] } },
+      },
+      required: ["ok", "errors"],
+    },
+    annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
+  },
+  {
+    name: "test",
+    title: "Run a program's tests",
+    description: "Run the test blocks of a program, in memory: no log is written and no server is started. Gives each failure.",
+    inputSchema: { type: "object", properties: { path: PATH }, required: ["path"], additionalProperties: false },
+    outputSchema: { type: "object", properties: { ok: { type: "boolean" }, tests: { type: "integer" }, failures: { type: "array", items: { type: "string" } } }, required: ["ok", "tests", "failures"] },
+    annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
+  },
+  {
+    name: "map",
+    title: "Map a program's rules",
+    description: "The rules of a program in its own words: who may call each effect, what it changes, what it schedules, what it reads from and writes to a database; which effects change each piece of state and which screens show it; whose personal data each field is. With diff_from, only what changed from that version: show it to the person, who reviews the logic there.",
+    inputSchema: { type: "object", properties: { path: PATH, diff_from: { ...PATH, description: "Another version of the program, to say what changed from it." } }, required: ["path"], additionalProperties: false },
+    annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
+  },
+];
+
+const PROMPTS = [
+  {
+    name: "write_program",
+    title: "Write a Skelpy program",
+    description: "Write or change a Skelpy program from what a person asks, checking and testing it, and showing them its rules.",
+    arguments: [{ name: "task", description: "What the program should do, in the person's words.", required: true }],
+  },
+];
+
+// A server of the protocol, for one folder. `answer` takes one message and gives the reply, or null for a
+// notification; the stream around it is in `serveMcp`.
+export class McpServer {
+  private legacy: string | null = null;
+
+  constructor(readonly root: string, readonly version: string) {}
+
+  async answer(message: unknown): Promise<Reply | null> {
+    if (typeof message !== "object" || message === null || Array.isArray(message)) return this.fail(null, new RpcError(INVALID, "a request is a JSON object"));
+    const request = message as Request;
+    const id = request.id ?? null;
+    if (request.jsonrpc !== "2.0" || typeof request.method !== "string") return this.fail(id, new RpcError(INVALID, "a request has jsonrpc 2.0 and a method"));
+    // A notification has no id, and no answer.
+    if (request.id === undefined) return null;
+    try {
+      const result = await this.dispatch(request);
+      return { jsonrpc: "2.0", id, result };
+    } catch (err) {
+      return this.fail(id, err instanceof RpcError ? err : new RpcError(-32603, err instanceof Error ? err.message : String(err)));
+    }
+  }
+
+  private fail(id: string | number | null, err: RpcError): Reply {
+    return { jsonrpc: "2.0", id, error: { code: err.code, message: err.message, ...(err.data !== undefined ? { data: err.data } : {}) } };
+  }
+
+  private async dispatch(request: Request): Promise<Json> {
+    const params = request.params ?? {};
+    const meta = params._meta;
+    const asked = meta && typeof meta === "object" && !Array.isArray(meta) ? meta["io.modelcontextprotocol/protocolVersion"] : undefined;
+    if (request.method === "initialize") {
+      // A client of an earlier revision: it is served as that revision asks, for as long as this process lives.
+      const wanted = typeof params.protocolVersion === "string" ? params.protocolVersion : LEGACY[0]!;
+      this.legacy = LEGACY.includes(wanted) ? wanted : LEGACY[0]!;
+      return { protocolVersion: this.legacy, capabilities: this.capabilities(), serverInfo: serverInfo(this.version), instructions: INSTRUCTIONS };
+    }
+    if (request.method === "ping") return {};
+    const modern = asked !== undefined;
+    if (modern && (typeof asked !== "string" || !SUPPORTED.includes(asked))) {
+      throw new RpcError(VERSION, "Unsupported protocol version", { supported: SUPPORTED, requested: typeof asked === "string" ? asked : null });
+    }
+    if (!modern && this.legacy === null && request.method !== "server/discover") {
+      throw new RpcError(INVALID, `a request says its protocol version in _meta, or the client first sends initialize; this server speaks ${SUPPORTED.join(", ")}`);
+    }
+    const done = (result: { [key: string]: Json }, cacheable = false): Json => ({
+      ...result,
+      ...(modern || request.method === "server/discover" ? { resultType: "complete", _meta: { "io.modelcontextprotocol/serverInfo": serverInfo(this.version) } } : {}),
+      // What a list says changes only with the version of skelpy.
+      ...(cacheable ? { ttlMs: 3_600_000, cacheScope: "public" } : {}),
+    });
+    switch (request.method) {
+      case "server/discover":
+        return done({ supportedVersions: SUPPORTED, capabilities: this.capabilities(), instructions: INSTRUCTIONS }, true);
+      case "tools/list":
+        return done({ tools: TOOLS as unknown as Json[] }, true);
+      case "tools/call":
+        return done(await this.call(params));
+      case "resources/list":
+        return done({ resources: sectionsOf().map((section) => ({ uri: `skelpy://docs/${section.id}`, name: section.id, title: section.title, mimeType: "text/markdown" })) }, true);
+      case "resources/templates/list":
+        return done({ resourceTemplates: [] }, true);
+      case "resources/read": {
+        const uri = typeof params.uri === "string" ? params.uri : "";
+        const section = sectionsOf().find((item) => `skelpy://docs/${item.id}` === uri);
+        if (!section) throw new RpcError(PARAMS, `no resource ${uri}`, { uri });
+        return done({ contents: [{ uri, mimeType: "text/markdown", text: section.text }] }, true);
+      }
+      case "prompts/list":
+        return done({ prompts: PROMPTS as unknown as Json[] }, true);
+      case "prompts/get": {
+        if (params.name !== "write_program") throw new RpcError(PARAMS, `no prompt ${String(params.name)}`);
+        const args = params.arguments && typeof params.arguments === "object" && !Array.isArray(params.arguments) ? params.arguments : {};
+        const task = typeof args.task === "string" ? args.task : "";
+        return done({
+          description: PROMPTS[0]!.description,
+          messages: [{ role: "user", content: { type: "text", text: `${INSTRUCTIONS}\n\nThe task:\n${task}` } }],
+        });
+      }
+      default:
+        throw new RpcError(NO_METHOD, `no method ${request.method}`);
+    }
+  }
+
+  private capabilities(): Json {
+    return { tools: {}, resources: {}, prompts: {} };
+  }
+
+  // A path the agent gave, inside the folder the server runs in, and never outside it.
+  private inside(given: Json | undefined): string {
+    if (typeof given !== "string" || given === "") throw new ToolError("path is the program's .sky file or its folder");
+    const path = resolve(this.root, given);
+    const rel = relative(this.root, path);
+    if (rel.startsWith("..") || isAbsolute(rel)) throw new ToolError(`${given} is outside ${this.root}, the folder this server reads`);
+    if (!existsSync(path)) throw new ToolError(`no file or folder ${given}`);
+    if (!statSync(path).isDirectory()) return path;
+    try {
+      return entryOf(path);
+    } catch (err) {
+      throw new ToolError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  private async call(params: { [key: string]: Json }): Promise<{ [key: string]: Json }> {
+    const name = params.name;
+    const args = params.arguments && typeof params.arguments === "object" && !Array.isArray(params.arguments) ? params.arguments : {};
+    const tool = TOOLS.find((item) => item.name === name);
+    if (!tool) throw new RpcError(PARAMS, `Unknown tool: ${String(name)}`);
+    try {
+      const [text, structured] = await this.run(tool.name, args);
+      return { content: [{ type: "text", text }], ...(structured !== undefined ? { structuredContent: structured } : {}), isError: false };
+    } catch (err) {
+      // A mistake the model can mend is said to it as the tool's answer, so it reads it and tries again.
+      if (err instanceof ToolError) return { content: [{ type: "text", text: err.message }], isError: true };
+      throw err;
+    }
+  }
+
+  private async run(name: string, args: { [key: string]: Json }): Promise<[string, Json | undefined]> {
+    switch (name) {
+      case "list_sections": {
+        const list = sectionsOf().map((section) => ({ id: section.id, title: section.title, first: firstLine(section.text) }));
+        return [list.map((item) => `${item.id}: ${item.first}`).join("\n"), { sections: list }];
+      }
+      case "get_documentation": {
+        const wanted = Array.isArray(args.sections) ? args.sections.filter((item): item is string => typeof item === "string") : [];
+        if (wanted.length === 0) throw new ToolError("sections names at least one id from list_sections");
+        const all = sectionsOf();
+        const unknown = wanted.filter((id) => !all.some((section) => section.id === id));
+        if (unknown.length) throw new ToolError(`no section ${unknown.join(", ")}; list_sections gives the ids`);
+        return [all.filter((section) => wanted.includes(section.id)).map((section) => section.text).join("\n\n"), undefined];
+      }
+      case "check": {
+        const file = this.inside(args.path);
+        const source = typeof args.source === "string" ? args.source : readSource(readFileSync(file, "utf8"));
+        try {
+          const prog = resolveProgram(source, dirname(file), basename(file));
+          return [`${relative(this.root, file)}: ok, ${prog.screens.size} screen${prog.screens.size === 1 ? "" : "s"}, ${prog.effects.size - 1} effect${prog.effects.size === 2 ? "" : "s"}`, { ok: true, errors: [] }];
+        } catch (err) {
+          const errors = diagnosticsOf(err, relative(this.root, file));
+          if (!errors) throw err;
+          return [renderErrors(err, relative(this.root, file), source) ?? errors.map((e) => `${e.file}:${e.line}:${e.col}: ${e.reason}`).join("\n"), { ok: false, errors: errors as unknown as Json }];
+        }
+      }
+      case "test": {
+        const file = this.inside(args.path);
+        const prog = this.compiled(file, true);
+        const failures = new World(prog).runTests();
+        const tests = prog.tests.length;
+        const text = tests === 0 ? "no tests: write test blocks in the program" : failures.length ? failures.join("\n") : `${tests} test${tests === 1 ? "" : "s"}, all passed`;
+        return [text, { ok: tests > 0 && failures.length === 0, tests, failures }];
+      }
+      case "map": {
+        const file = this.inside(args.path);
+        const map = programMap(this.compiled(file));
+        if (args.diff_from !== undefined) {
+          const before = programMap(this.compiled(this.inside(args.diff_from)));
+          const changes = diffMaps(before, map);
+          return [changes.length ? changes.join("\n") : "no change to the rules", { changes }];
+        }
+        return [mapText(map), map as unknown as Json];
+      }
+      default:
+        throw new RpcError(PARAMS, `Unknown tool: ${name}`);
+    }
+  }
+
+  // A program that must compile for the tool to run: a mistake is said as check says it.
+  private compiled(file: string, tests = false) {
+    const source = readSource(readFileSync(file, "utf8"));
+    try {
+      return resolveProgram(source, dirname(file), basename(file), tests);
+    } catch (err) {
+      const shown = renderErrors(err, relative(this.root, file), source);
+      if (shown === null) throw err;
+      throw new ToolError(`the program does not compile; call check and fix it first.\n\n${shown}`);
+    }
+  }
+}
+
+class ToolError extends Error {}
+
+function firstLine(text: string): string {
+  const body = text.split("\n").slice(1).find((line) => line.trim() !== "" && !line.startsWith("```")) ?? "";
+  return body.length > 160 ? `${body.slice(0, 157)}...` : body;
+}
+
+// The protocol on standard input and output: one JSON message on each line. What is not a reply goes to standard
+// error, so standard output holds only the protocol.
+export async function serveMcp(root: string, version: string, input: AsyncIterable<Uint8Array>, write: (line: string) => void): Promise<void> {
+  const server = new McpServer(root, version);
+  const decoder = new TextDecoder();
+  let buffered = "";
+  const handle = async (line: string) => {
+    if (line.trim() === "") return;
+    let message: unknown;
+    try {
+      message = JSON.parse(line);
+    } catch {
+      write(JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: PARSE, message: "a message is one line of JSON" } }));
+      return;
+    }
+    // A batch is not part of the protocol since 2025-06-18; each message is answered on its own.
+    const reply = await server.answer(message);
+    if (reply) write(JSON.stringify(reply));
+  };
+  for await (const chunk of input) {
+    buffered += decoder.decode(chunk, { stream: true });
+    let at: number;
+    while ((at = buffered.indexOf("\n")) >= 0) {
+      const line = buffered.slice(0, at);
+      buffered = buffered.slice(at + 1);
+      await handle(line);
+    }
+  }
+  if (buffered.trim()) await handle(buffered);
+}

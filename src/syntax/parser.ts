@@ -1529,7 +1529,7 @@ class Parser {
   }
 }
 
-const PREC: Record<string, number> = {
+export const PREC: Record<string, number> = {
   or: 1,
   and: 2,
   "==": 3,

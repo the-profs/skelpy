@@ -1,0 +1,66 @@
+// An expression written back as a program writes it: for a failed `expect`, and for `skelpy map`, which shows a
+// person the rules of a program in its own words. Parentheses are put where an operand is itself an operation, so
+// what is shown reads as it is evaluated.
+import type { SExpr } from "./expr.ts";
+import { PREC } from "./parser.ts";
+
+// An operand of an operator, in parentheses when it binds less tightly: on the right, when it binds as tightly too,
+// since the operators group to the left. An operand of a field, an index, or a method is an operation in parentheses.
+function operand(expr: SExpr, around = Infinity, right = false): string {
+  const shown = showExpr(expr);
+  if (expr.k !== "binop") return shown;
+  const mine = PREC[expr.op] ?? 0;
+  return mine < around || (right && mine === around) ? `(${shown})` : shown;
+}
+
+export function showExpr(expr: SExpr): string {
+  switch (expr.k) {
+    case "name":
+      return expr.n;
+    case "int":
+      return String(expr.n);
+    case "text":
+      return JSON.stringify(expr.s);
+    case "interp":
+      return `"${expr.parts.map((part) => (part.k === "lit" ? part.s.replace(/["\\{}]/g, (c) => `\\${c}`) : `{${showExpr(part.e)}}`)).join("")}"`;
+    case "bool":
+      return String(expr.v);
+    case "money":
+      return `${expr.cents} ${expr.cur}`;
+    case "unop":
+      return `${expr.op === "not" ? "not " : "-"}${operand(expr.a)}`;
+    case "binop": {
+      const mine = PREC[expr.op] ?? 0;
+      return `${operand(expr.a, mine)} ${expr.op} ${operand(expr.b, mine, true)}`;
+    }
+    case "field":
+      return `${operand(expr.a)}.${expr.name}`;
+    case "index":
+      return `${operand(expr.a)}[${showExpr(expr.i)}]`;
+    case "call":
+    case "preview":
+      return `${expr.k === "preview" ? "preview " : ""}${expr.name}(${expr.args.map(showExpr).join(", ")})`;
+    case "method":
+      return `${operand(expr.recv)}.${expr.name}${expr.kind ? `[${expr.kind.name}]` : ""}(${expr.args.map(showExpr).join(", ")})`;
+    case "is":
+      return `${operand(expr.a)} is ${expr.pattern.k === "some" ? (expr.pattern.name ? `some(${expr.pattern.name})` : "some") : expr.pattern.k === "tag" ? expr.pattern.name : "none"}`;
+    case "list":
+      return `[${expr.xs.map(showExpr).join(", ")}]`;
+    case "none":
+      return "none";
+    case "some":
+      return `some(${showExpr(expr.value)})`;
+    case "record":
+      return `${expr.name} { ${expr.fields.map((field) => `${field.name}: ${showExpr(field.value)}`).join(", ")} }`;
+    case "if":
+      return `if ${showExpr(expr.cond)} { ${showExpr(expr.then)} } else { ${showExpr(expr.else)} }`;
+    case "declassify":
+      return `declassify ${operand(expr.expr)}`;
+    case "forgotten":
+      return `forgotten ${showExpr(expr.subject)}`;
+    case "currency":
+      return `${operand(expr.a)} ${expr.cur}`;
+    default:
+      return expr.k;
+  }
+}
