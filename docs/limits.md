@@ -61,7 +61,7 @@ Measured by `bench/commit.ts`, `bench/personal.ts`, `bench/fanout.ts`, and `benc
 
 ## Packages
 
-- A package cannot use another package: its manifest has no `require` yet.
+- A program's lock holds one version of each package, so two packages that need different majors of a third cannot be used together.
 
 ## Moving a declaration
 
