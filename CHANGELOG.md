@@ -16,6 +16,7 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 
 ### Changed
 
+- A package is made of modules: its files import each other, and a program takes its front or one of its files with `use shop`, `use shop as s`, `use shop { base as unit }`, or `use shop.rounding`. What a package declares is named by the package, `shop.base`, so a private pure of the package serves its exports. A log written by 0.3, which named what a program took from a package by the name it took it under, is read under the new name. A `use` or a name in it that a file does not use does not compile, and a mistake in a package names its own declaration as `shop.base`.
 - A log opens faster: 32000 events with a personal field open in about 0.9 s, where they took 1.35 s. A frame is told apart from the others once, a short text is read in one call, an event's fields in one pass, and the place of a personal value is written out only when there is one. `bench/open.ts` measures it, and CI runs it.
 - A hole of a screen's text shows a value: an Option is tested with `is some(name)` first, and a list or a record is shown by its fields, as in any other text.
 

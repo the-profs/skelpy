@@ -31,7 +31,8 @@ export type Stmt =
   | { k: "queueFull"; name: string; body: Stmt[]; span: Span };
 
 // The names the log knew for a declaration, each where it is written.
-export type Was = { name: string; span: Span }[];
+// `implied` is one the compiler adds itself, for what a package gave a program under the name it used before 0.4.
+export type Was = { name: string; span: Span; implied?: boolean }[];
 
 export type Item =
   | { k: "shared"; name: string; type?: SType; init: SExpr; replicaOf?: string; was?: Was; span: Span }
@@ -46,10 +47,11 @@ export type Item =
   | { k: "enum"; name: string; tags: string[]; span: Span }
   | { k: "test"; name: string; body: Stmt[]; span: Span }
   | { k: "component"; name: string; params: Param[]; ui: Ui[]; span: Span }
-  | { k: "use"; package: string; names: { name: string; as: string }[]; span: Span }
+  // `use shop { base as unit }`, `use shop`, `use shop as s`, `use shop.rounding`: a package, or a module of one.
+  | { k: "use"; package: string; names?: { name: string; as: string }[]; as?: string; span: Span }
   // `import orders` reads `orders.sky` of the program, `import admin.reports` reads `admin/reports.sky`.
   // `import orders as o` names it; `import orders { Order, place as order }` brings names; `export import` gives them again.
-  | { k: "import"; module: string; as?: string; names?: { name: string; as: string }[]; exported?: boolean; span: Span }
+  | { k: "import"; module: string; as?: string; names?: { name: string; as: string }[]; exported?: boolean; use?: boolean; span: Span }
   // `daily` is a time of day: the minute after midnight, in a time zone, for `every 1.day at "03:00" in "Europe/Rome"`.
   | { k: "every"; ms: number; name: string; args: SExpr[]; span: Span; daily?: { minute: number; zone: string; span: Span } }
   | { k: "secret"; name: string; env: string; source: "env" | "connect"; span: Span }
@@ -161,6 +163,11 @@ class Parser {
   private useItem(): Item {
     const span = this.eatKw("use").span;
     const pkg = this.packageName();
+    if (this.isKw("as")) {
+      this.eatKw("as");
+      return { k: "use", package: pkg, as: this.eatId(), span };
+    }
+    if (!this.isSym("{")) return { k: "use", package: pkg, span };
     this.eatSym("{");
     const names: { name: string; as: string }[] = [];
     while (!this.isSym("}")) {

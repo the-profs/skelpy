@@ -5,6 +5,7 @@ import { tmpdir } from "os";
 import { dirname, join } from "path";
 import { addPackage, addPackageSpec, addPackageUrl, checkManifest, createPackage, packageNameError, publishPackage, resolveProgram } from "../src/package/package.ts";
 import { EXPORTABLE } from "../src/syntax/parser.ts";
+import { load, World } from "../src/runtime/world.ts";
 
 const made: string[] = [];
 const folder = () => {
@@ -174,7 +175,7 @@ describe("what a package is", () => {
   test("a mistake in a package names the file of the package", () => {
     const app = folder();
     addPackage(app, local("shop", "1.0.0", { "lib.sky": "export pure hello() -> Int {\n  \"text\"\n}\n" }));
-    expect(() => resolveProgram(`use shop { hello }\nscreen Page { text "x" }`, app)).toThrow(/^packages\/shop\/lib\.sky:2:3: hello returns Int/);
+    expect(() => resolveProgram(`use shop { hello }\nscreen Page { text "{hello()}" }`, app)).toThrow(/^packages\/shop\/lib\.sky:2:3: shop.hello returns Int/);
   });
 
   test("a lock written before the hash covered the manifest is still read, and is rewritten by the next add", () => {
@@ -214,14 +215,18 @@ describe("where a package comes from", () => {
 });
 
 describe("what a package gives", () => {
-  test("as renames a pure and every call of it, and a type keeps its name", () => {
+  test("as names what a package gives in one file, and the package keeps its own names", () => {
     const app = folder();
-    addPackage(app, local("shop", "1.0.0", { "lib.sky": "export pure base() -> Int { 2 }\nexport pure twice() -> Int { base() * 2 }\nexport record Item { id: Id }\n" }));
-    const prog = resolveProgram(`use shop { base as unit, twice }\npure base() -> Int { 100 }\nscreen Page { text "{twice()} {unit()} {base()}" }`, app);
-    expect(prog.pures.has("unit")).toBe(true);
-    // The package's own call of base is now a call of unit, and not of the program's base.
-    expect(JSON.stringify(prog.pures.get("twice")?.body, (_, v) => (typeof v === "bigint" ? String(v) : v))).toContain('"name":"unit"');
-    expect(() => resolveProgram(`use shop { Item as Thing }\nscreen Page { text "x" }`, app)).toThrow(/keeps its name/);
+    addPackage(app, local("shop", "1.0.0", { "lib.sky": "export pure base() -> Int { 2 }\nexport pure twice() -> Int { base() * 2 }\nexport record Item { id: Id }\npure helper() -> Int { 3 }\nexport pure three() -> Int { helper() }\n" }));
+    const prog = resolveProgram(`use shop { base as unit, twice, three }\npure base() -> Int { 100 }\nscreen Page { text "{twice()} {unit()} {base()} {three()}" }`, app);
+    // What a package declares is named by the package, so the program's base and the package's are two.
+    expect([...prog.pures.keys()].sort()).toEqual(["base", "shop.base", "shop.helper", "shop.three", "shop.twice"]);
+    expect(JSON.stringify(prog.pures.get("shop.twice")?.body, (_, v) => (typeof v === "bigint" ? String(v) : v))).toContain('"name":"shop.base"');
+    // A record is named in one file as the file likes; a private pure of the package serves its exports.
+    expect(() => resolveProgram(`use shop { Item as Thing }\npure blank(t: Thing) -> Int { 1 }\nscreen Page { text "x" }`, app)).not.toThrow();
+    // The whole package, through its name.
+    expect(() => resolveProgram(`use shop as s\nscreen Page { text "{s.twice()}" }`, app)).not.toThrow();
+    expect(() => resolveProgram(`use shop\nscreen Page { text "{shop.helper()}" }`, app)).toThrow(/helper is private to packages\/shop\/lib\.sky/);
   });
 
   test("publish signs every kind a package can export, and refuses a package that does not compile", () => {
@@ -248,5 +253,38 @@ describe("what a package gives", () => {
     writeFileSync(join(dir, "sky.json"), JSON.stringify({ name: "shop", version: "2.0.0" }));
     expect(() => publishPackage(dir)).toThrow();
     expect(JSON.parse(readFileSync(join(dir, "sky.published.json"), "utf8")).version).toBe("1.0.0");
+  });
+});
+
+describe("a package made of files", () => {
+  test("its files import each other, a program uses its front or one of its files, and its private pures serve its exports", () => {
+    const app = folder();
+    addPackage(app, local("money", "1.0.0", {
+      "lib.sky": "import rounding { round }\n\nexport pure euros(cents: Int) -> Int { round(cents) / 100 }\n",
+      "rounding.sky": "export pure round(cents: Int) -> Int { cents - cents % 100 + half() }\n\npure half() -> Int { 0 }\n",
+    }));
+    const prog = resolveProgram(`use money { euros }\nuse money.rounding as r\n\nscreen Page {\n  text "{euros(250)} {r.round(250)}"\n}\n`, app);
+    expect([...prog.pures.keys()].sort()).toEqual(["money.euros", "money.rounding.half", "money.rounding.round"]);
+    expect(() => resolveProgram(`use money.nowhere as n\nscreen Page { text "{n.x()}" }`, app)).toThrow(/money has no file nowhere\.sky/);
+  });
+
+  test("a package's files do not import its front, each other in a cycle, or a file it does not have", () => {
+    const cases: [Record<string, string>, RegExp][] = [
+      [{ "lib.sky": "export pure a() -> Int { 1 }\n", "b.sky": "import lib\n\nexport pure b() -> Int { lib.a() }\n" }, /lib\.sky is the front of loop, and its other files do not import it/],
+      [{ "lib.sky": "export pure a() -> Int { 1 }\n", "b.sky": "import c\n\nexport pure b() -> Int { c.c() }\n", "c.sky": "import b\n\nexport pure c() -> Int { b.b() }\n" }, /the files of loop import each other/],
+      [{ "lib.sky": "import gone\n\nexport pure a() -> Int { gone.x() }\n" }, /gone\.sky is not a file of loop/],
+    ];
+    for (const [files, wrong] of cases) expect(() => addPackage(folder(), local("loop", "1.0.0", files))).toThrow(wrong);
+  });
+
+  test("a log written when the program took an effect of a package by its name is read under the package's name", () => {
+    const app = folder();
+    addPackage(app, local("counter", "1.0.0", { "lib.sky": "export effect touch() -> Int {\n  allow anyone\n  1\n}\n" }));
+    // In 0.3 the package's effect was linked into the program under the name the program took it by.
+    const before = new World(load(`shared n = 0\neffect touch() -> Int {\n  allow anyone\n  1\n}\nscreen Page { text "x" }\n`));
+    before.call("touch", "anna", []);
+    const after = new World(resolveProgram(`use counter { touch }\nshared n = 0\nscreen Page {\n  button "t" -> touch()\n}\n`, app));
+    after.loadLog(before.exportLog());
+    expect(after.log[0]!.name).toBe("counter.touch");
   });
 });

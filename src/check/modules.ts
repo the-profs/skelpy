@@ -11,7 +11,8 @@ import type { Action, Ui } from "../syntax/ui.ts";
 import { checkNames } from "./names.ts";
 
 // A file of the program. `path` is its module name, `orders` or `billing.invoices`, and "" for the entry.
-export type Unit = { path: string; items: Item[] };
+// `file` is where it is read from, for what is said about it: `orders.sky`, or `packages/shop/lib.sky` for a package's.
+export type Unit = { path: string; items: Item[]; file?: string };
 
 // What a name of a file stands for: a declaration of some module.
 type Decl = { module: string; name: string; kind: string; exported: boolean; tag?: boolean };
@@ -41,8 +42,9 @@ function declared(unit: Unit): Map<string, Decl> {
   return own;
 }
 
-// `used` names what packages give each file: the name the file uses, and the name in the program.
-export function linkModules(units: Unit[], used = new Map<string, Map<string, string>>()): Item[] {
+export function linkModules(units: Unit[]): Item[] {
+  files.clear();
+  for (const unit of units) if (unit.file) files.set(unit.path, unit.file);
   const errors: CompileError[] = [];
   const err = (span: Span, reason: string, help?: string) => errors.push(new CompileError(reason, span, help));
   const owns = new Map<string, Map<string, Decl>>();
@@ -95,9 +97,6 @@ export function linkModules(units: Unit[], used = new Map<string, Map<string, st
         else aliases.set(alias, { path: from.module, span: from.span });
       }
     }
-    for (const [local, canonicalName] of used.get(unit.path) ?? []) {
-      if (!names.has(local)) names.set(local, { module: "", name: canonicalName, kind: "package", exported: false });
-    }
 
     // A name made inside a declaration does not take the place of one this file can see.
     const outside = new Map<string, string>();
@@ -138,13 +137,16 @@ export function linkModules(units: Unit[], used = new Map<string, Map<string, st
 
     // An import that nothing in the file uses says something false about the file.
     for (const from of imports) {
+      // `use shop.ui {}` takes a package for its style alone.
+      if (from.names && from.names.length === 0 && from.use) continue;
       if (from.names) {
         const unused = from.names.filter((wanted) => !usedFrom.has(wanted.as)).map((wanted) => wanted.as);
-        if (unused.length === from.names.length) err(from.span, `nothing in this file uses what it imports from ${from.module}`, "remove the import");
-        else if (unused.length > 0) err(from.span, `nothing in this file uses ${unused.join(", ")} from ${from.module}`, `remove ${unused.length === 1 ? "it" : "them"} from the import`);
+        const word = from.use ? "use" : "import";
+        if (unused.length === from.names.length) err(from.span, `nothing in this file uses what it ${from.use ? "takes" : "imports"} from ${from.module}`, `remove the ${word}`);
+        else if (unused.length > 0) err(from.span, `nothing in this file uses ${unused.join(", ")} from ${from.module}`, `remove ${unused.length === 1 ? "it" : "them"} from the ${word}`);
       } else {
         const alias = from.as ?? from.module.split(".").at(-1)!;
-        if (!usedAlias.has(alias)) err(from.span, `nothing in this file uses ${alias}`, "remove the import");
+        if (!usedAlias.has(alias)) err(from.span, `nothing in this file uses ${alias}`, `remove the ${from.use ? "use" : "import"}`);
       }
     }
   }
@@ -158,7 +160,12 @@ function enumOf(units: Unit[], decl: Decl, tag: string): boolean {
   return item?.k === "enum" && item.tags.includes(tag);
 }
 
+// The file of each module, where it is not the module's path: a package's.
+const files = new Map<string, string>();
+
 function fileOf(module: string): string {
+  const known = files.get(module);
+  if (known) return known;
   return module ? `${module.split(".").join("/")}.sky` : "the program's file";
 }
 

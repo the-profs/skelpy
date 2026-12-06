@@ -88,6 +88,7 @@ function checkWas(prog: Program) {
   for (const item of prog.items) {
     if (!(item.k === "shared" || item.k === "effect" || item.k === "record") || !item.was) continue;
     for (const old of item.was) {
+      if (old.implied && (old.name === item.name || current.has(old.name) || prog.renames.has(old.name))) continue;
       if (old.name === item.name) fail(old.span, `${item.name} is its own name, and was names one the log knew before`);
       if (current.has(old.name)) fail(old.span, `${old.name} is a name of the program now, and the log would read it as ${item.name}`, `rename the other one, or remove ${old.name} from was`);
       const claimed = prog.renames.get(old.name);

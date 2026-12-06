@@ -57,4 +57,3 @@ Measured by `bench/commit.ts`, `bench/personal.ts`, `bench/fanout.ts`, and `benc
 ## Packages
 
 - A package cannot use another package: its manifest has no `require` yet.
-- A program links only what a package exports, so an exported pure, effect, or component that calls something the package does not export does not compile. Export the helper too.

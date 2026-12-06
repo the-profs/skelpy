@@ -289,17 +289,40 @@ function lockedPackage(tree: Tree, lock: ReturnType<typeof checkLock>, name: str
   return contents;
 }
 
-// The items of a package, each with the file it is from in its spans.
-function packageItems(name: string, files: File[]): Item[] {
-  const items: Item[] = [];
-  for (const file of files) {
-    if (!file.name.endsWith(".sky")) continue;
+// The files of a package, as modules of the program that uses it. Its front is `lib.sky`, or its one file, and is the
+// module named as the package, `shop`; each other file is a module of it, `shop.rounding` for `rounding.sky`, which
+// the package's own files import as `import rounding`. They come in an order where each is after what it imports.
+export function packageUnits(name: string, files: File[], span: Span): Unit[] {
+  const sky = files.filter((file) => file.name.endsWith(".sky"));
+  const stems = new Map<string, { file: string; items: Item[] }>();
+  for (const file of sky) {
     const label = `packages/${name}/${file.name}`;
     rememberSource(label, file.text);
-    items.push(...parse(file.text, label));
+    const items = parse(file.text, label);
+    assertPackage(items);
+    stems.set(file.name.slice(0, -4), { file: label, items });
   }
-  assertPackage(items);
-  return items;
+  const front = stems.has("lib") ? "lib" : stems.size === 1 ? [...stems.keys()][0]! : null;
+  if (front === null) fail(span, `${name} has several files and no lib.sky, which is the front of a package`);
+  const pathOf = (stem: string) => (stem === front ? name : `${name}.${stem}`);
+  const order: string[] = [];
+  const state = new Map<string, "open" | "done">();
+  const visit = (stem: string, chain: string[]) => {
+    state.set(stem, "open");
+    for (const item of stems.get(stem)!.items) {
+      if (item.k !== "import") continue;
+      const target = item.module;
+      if (!stems.has(target)) fail(item.span, `${target}.sky is not a file of ${name}`, "a package imports the files beside its sky.json, by their names");
+      if (target === front) fail(item.span, `${target}.sky is the front of ${name}, and its other files do not import it`);
+      if (state.get(target) === "open") fail(item.span, `the files of ${name} import each other: ${[...chain.slice(chain.indexOf(target)), target].join(" -> ")}`);
+      item.module = pathOf(target);
+      if (state.get(target) !== "done") visit(target, [...chain, target]);
+    }
+    state.set(stem, "done");
+    order.push(stem);
+  };
+  for (const stem of [...stems.keys()].sort()) if (!state.has(stem)) visit(stem, [stem]);
+  return order.map((stem) => ({ path: pathOf(stem), items: stems.get(stem)!.items, file: stems.get(stem)!.file }));
 }
 
 // The files of a program: its entry, then each module it imports, read from the program's folder. `entry` is the
@@ -410,41 +433,40 @@ export function resolveProgram(source: string, dir: string | Tree, entry = "", t
   const tree = typeof dir === "string" ? diskTree(dir) : dir;
   checkSkelpyVersion(tree);
   const { units } = programUnits(source, tree, entry, tests);
-  // A package is linked once, with every name that any file asks of it; each file sees the names it asks for.
-  const uses = units.flatMap((unit) => unit.items.filter((item): item is Item & { k: "use" } => item.k === "use").map((use) => ({ unit, use })));
+  // Each package a file uses is read once, as modules of the program, and each `use` is an import of one of them.
+  const uses = units.flatMap((unit) => unit.items.filter((item): item is Item & { k: "use" } => item.k === "use"));
   const styles = new Map<string, string>();
-  const linked: Item[] = [];
-  const used = new Map<string, Map<string, string>>();
+  const packages: Unit[] = [];
   if (uses.length > 0) {
     const lockText = tree.read("sky.lock.json");
-    if (lockText === null) fail(uses[0]!.use.span, "the program uses a package and has no sky.lock.json", `run skelpy add ${uses[0]!.use.package}`);
+    if (lockText === null) fail(uses[0]!.span, "the program uses a package and has no sky.lock.json", `run skelpy add ${uses[0]!.package}`);
     const lock = checkLock(parseJson(lockText, "sky.lock.json"));
-    const byPackage = new Map<string, Item & { k: "use" }>();
-    for (const { unit, use } of uses) {
-      const merged = byPackage.get(use.package) ?? { ...use, names: [] };
-      for (const wanted of use.names) {
-        const other = merged.names.find((name) => name.name === wanted.name);
-        if (other && other.as !== wanted.as) fail(use.span, `${wanted.name} of ${use.package} is used as ${other.as} in another file`, "use it under one name in every file");
-        if (!other) merged.names.push(wanted);
-        const names = used.get(unit.path) ?? new Map<string, string>();
-        names.set(wanted.as, wanted.as);
-        used.set(unit.path, names);
-      }
-      byPackage.set(use.package, merged);
-    }
-    for (const use of byPackage.values()) {
-      const contents = lockedPackage(tree, lock, use.package, use.span);
-      linked.push(...pickExports(packageItems(use.package, contents.files), use));
-      const style = contents.manifest.style ? contents.files.find((file) => file.name === contents.manifest.style) : undefined;
-      if (style) styles.set(use.package, style.text);
+    const read = new Set<string>();
+    const programPaths = new Set(units.map((unit) => unit.path));
+    for (const unit of units) {
+      unit.items = unit.items.map((item) => {
+        if (item.k !== "use") return item;
+        // `use shop.rounding` is the module `rounding` of the package `shop`, unless `shop.rounding` is a package.
+        const dot = item.package.lastIndexOf(".");
+        const whole = Object.hasOwn(lock.packages, item.package) || dot < 0;
+        const pkg = whole ? item.package : item.package.slice(0, dot);
+        if (!read.has(pkg)) {
+          read.add(pkg);
+          const contents = lockedPackage(tree, lock, pkg, item.span);
+          const given = packageUnits(pkg, contents.files, item.span);
+          for (const one of given) if (programPaths.has(one.path)) fail(item.span, `${one.path} is a module of the program and of the package ${pkg}`, "rename the program's folder or file");
+          packages.push(...given);
+          const style = contents.manifest.style ? contents.files.find((file) => file.name === contents.manifest.style) : undefined;
+          if (style) styles.set(pkg, style.text);
+          // What a program took from a package before 0.4 was named in its log by the name it took it under.
+          impliedWas(given.find((one) => one.path === pkg)!, uses);
+        }
+        if (!whole && !packages.some((one) => one.path === item.package)) fail(item.span, `${pkg} has no file ${item.package.slice(dot + 1)}.sky`);
+        return { k: "import", module: item.package, ...(item.as ? { as: item.as } : {}), ...(item.names ? { names: item.names } : {}), use: true, span: item.span } as Item;
+      });
     }
   }
-  // The packages are the entry's, and the files that use them see them by name.
-  const entryUnit = units.find((unit) => unit.path === "")!;
-  entryUnit.items = [...linked, ...entryUnit.items.filter((item) => item.k !== "use")];
-  for (const unit of units) if (unit !== entryUnit) unit.items = unit.items.filter((item) => item.k !== "use");
-  used.delete("");
-  const prog = compile(source, linkModules(units, used), true);
+  const prog = compile(source, linkModules([...packages, ...units]), true);
   // The styles of the packages the program uses, as they were when their hash was checked.
   prog.styles = styles;
   return prog;
@@ -535,7 +557,8 @@ async function fetchText(url: string, max: number): Promise<string> {
 // manifest are made in memory, and only then the folder, the manifest, and the lock are written, each whole.
 function installPackage(appDir: string, incoming: Contents, source: string): Added {
   const { manifest, files } = incoming;
-  packageItems(manifest.name, files);
+  // The package is linked as a program would link it, so a mistake in it is found before it is installed.
+  linkModules(packageUnits(manifest.name, files, { line: 1, col: 1, file: `packages/${manifest.name}/sky.json` }));
   const hash = packageHash(manifest, files);
   const appManifestPath = join(appDir, "sky.json");
   const lockPath = join(appDir, "sky.lock.json");
@@ -612,9 +635,11 @@ function currentLock(appDir: string, lock: ReturnType<typeof checkLock>, install
 // What a package exports, checked as a program would compile it, with the signature of each export.
 export function publishPackage(dir: string) {
   const { manifest, files } = packageContents(diskTree(dir), "", basename(dir));
-  const items = packageItems(manifest.name, files);
-  compile("", items);
-  const next = signaturesOf(items);
+  const units = packageUnits(manifest.name, files, { line: 1, col: 1, file: "sky.json" });
+  // What a program gets is what the front exports; the signatures are of those, read before they are linked.
+  const front = units.find((unit) => unit.path === manifest.name)!;
+  const next = signaturesOf(front.items.map((item) => structuredClone(item)));
+  compile("", linkModules(units), true);
   const publishedPath = join(dir, "sky.published.json");
   if (existsSync(publishedPath)) {
     const previous = parseJson(readFileSync(publishedPath, "utf8"), "sky.published.json") as { version: string; exports: ExportSig[] };
@@ -666,52 +691,17 @@ function typeSig(type: SType): string {
 
 // A pure, an effect, and a component are called by their names, so `as` renames each, and every call of it among
 // what the package gives. A type keeps the name its package gave it.
-const RENAMED = new Set<Item["k"]>(["pure", "effect", "component"]);
-
-function pickExports(items: Item[], use: Item & { k: "use" }): Item[] {
-  const out: Item[] = [];
-  const renames = new Map<string, string>();
-  for (const wanted of use.names) {
-    const item = items.find((candidate) => isExported(candidate) && itemName(candidate) === wanted.name);
-    if (!item) fail(use.span, `${wanted.name} is not exported by ${use.package}`);
-    if (wanted.as !== wanted.name) {
-      if (!RENAMED.has(item.k)) fail(use.span, `${wanted.name} is ${item.k === "enum" ? "an" : "a"} ${item.k}, which keeps its name`, "as renames a pure, an effect, or a component");
-      renames.set(wanted.name, wanted.as);
-    }
-    out.push(item);
-  }
-  if (renames.size > 0) for (const item of out) renameCalls(item, renames);
-  return out;
-}
-
-// Each place that names a pure, an effect, or a component: a call, an `after`, a `stop`, a `pending`, a button, an
-// input's call and check, a component in a screen, and the item itself.
-const CALLS = new Set(["call", "preview", "pending", "after", "stop", "component", "pure", "effect"]);
-
-function renameCalls(node: unknown, renames: Map<string, string>) {
-  if (Array.isArray(node)) {
-    for (const child of node) renameCalls(child, renames);
-    return;
-  }
-  if (typeof node !== "object" || node === null) return;
-  const o = node as Record<string, unknown>;
-  const rename = (key: string) => {
-    const to = typeof o[key] === "string" ? renames.get(o[key] as string) : undefined;
-    if (to) o[key] = to;
-  };
-  if (typeof o.k === "string" && CALLS.has(o.k)) rename("name");
-  if (o.k === "input") {
-    rename("check");
-    for (const key of ["call", "else"]) {
-      const ref = o[key] as Record<string, unknown> | null;
-      if (ref && typeof ref.name === "string" && renames.has(ref.name)) ref.name = renames.get(ref.name);
+// A program of 0.3 took `base` from `shop` as `base`, or `as unit`, and its log names it so. A stored declaration
+// of the package's front is now `shop.base`, and reads what the log holds under the old name.
+function impliedWas(front: Unit, uses: (Item & { k: "use" })[]) {
+  for (const use of uses) {
+    if (use.package !== front.path || !use.names) continue;
+    for (const wanted of use.names) {
+      const item = front.items.find((one) => (one.k === "effect" || one.k === "record") && one.name === wanted.name);
+      if (!item || (item.k !== "effect" && item.k !== "record")) continue;
+      item.was = [...(item.was ?? []), { name: wanted.as, span: use.span, implied: true }];
     }
   }
-  if (o.k === "after" && o.compensate) {
-    const ref = o.compensate as Record<string, unknown>;
-    if (typeof ref.name === "string" && renames.has(ref.name)) ref.name = renames.get(ref.name);
-  }
-  for (const [key, value] of Object.entries(o)) if (key !== "span" && typeof value === "object") renameCalls(value, renames);
 }
 
 // A package declares what it gives a program. State, screens, secrets, flows, gates, and schedules are the program's.
