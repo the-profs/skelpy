@@ -6,6 +6,9 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 
 ### Added
 
+- A package may use another: its manifest `require`s it by version, its files `use` it, and `skelpy add` installs what it requires too, in the lock and not in the program's `sky.json`. A version of another major, a cycle, and a use the manifest does not require are refused.
+- `skelpy install` puts back every package of `sky.lock.json`, each checked against its hash, so `packages/` need not be committed.
+
 - `skelpy move orders.place billing` moves a declaration, or several of one file together, to another module: every file that names it is rewritten, `export` and `was` are written where they are needed, and nothing is written unless the program would compile with its tests.
 - `was` on a `secret`, a `gate`, and a `screen`. A renamed connection keeps the writes in its outbox under the keys the database holds; a renamed gate keeps its identity and the messages it took; a renamed screen keeps the windows on it.
 - A package's manifest may list files as `internal`: its own files import them, a program does not `use` them, and `publish` does not sign them.

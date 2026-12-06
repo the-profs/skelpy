@@ -87,8 +87,8 @@ export function packageFileError(name: unknown, ends: string): string | null {
 }
 
 // A manifest, from a folder or from the network, is checked whole before any of it is used. A program's
-// manifest lists the packages it requires, which `skelpy add` writes; a package's manifest requires nothing,
-// because a package that uses another is not supported yet (see the roadmap).
+// manifest lists the packages it requires, which `skelpy add` writes, by version or by path; a package's lists the
+// packages it uses, by version only, which the program's lock holds beside its own.
 export function checkManifest(value: unknown, app = false): Manifest {
   const bad = (why: string): never => {
     throw new Error(`sky.json: ${why}`);
@@ -119,7 +119,6 @@ export function checkManifest(value: unknown, app = false): Manifest {
       }
       if (typeof version !== "string" || !VERSION.test(version)) bad(`${dependency} is required at ${JSON.stringify(version)}, which is not major.minor.patch`);
     }
-    if (!app && Object.keys(m.require as object).length > 0) bad("a package cannot require another yet: a package uses only what it declares");
   }
   if (m.files !== undefined) {
     if (!Array.isArray(m.files) || m.files.length === 0 || m.files.length > FILES_MAX) bad(`files is not a list of 1 to ${FILES_MAX} names`);
@@ -283,6 +282,7 @@ function canonicalManifest(manifest: Manifest): string {
     version: manifest.version,
     ...(manifest.files ? { files: manifest.files } : {}),
     ...(manifest.style ? { style: manifest.style } : {}),
+    ...(manifest.require && Object.keys(manifest.require).length ? { require: manifest.require } : {}),
     // Written only when it is there, so the hash of a package that has none is what it was.
     ...(manifest.internal && manifest.internal.length ? { internal: manifest.internal } : {}),
   });
@@ -483,50 +483,90 @@ export function resolveProgram(source: string, dir: string | Tree, entry = "", t
       const entry = Object.hasOwn(required, pkg) ? required[pkg] : undefined;
       return typeof entry === "object" ? entry.path : null;
     };
-    const read = new Set<string>();
+    const requiredByAnother = (pkg: string) =>
+      Object.keys(lock.packages).some((other) => {
+        const text = other === pkg ? null : tree.read(`packages/${other}/sky.json`);
+        if (text === null) return false;
+        try {
+          return Object.hasOwn(checkManifest(JSON.parse(text)).require ?? {}, pkg);
+        } catch {
+          return false;
+        }
+      });
+    // The packages read, each once: `open` while its own uses are read, so a cycle among packages is found.
+    const read = new Map<string, "open" | "done">();
     const programPaths = new Set(units.map((unit) => unit.path));
-    for (const unit of units) {
-      unit.items = unit.items.map((item) => {
+    // Each `use` of a file becomes an import of a module of the package. `owner` is who wrote it: the program, whose
+    // sky.json says what it requires, or a package, whose manifest does.
+    const resolveUses = (items: Item[], owner: { name: string; require: Record<string, string | { path: string }> } | null): Item[] =>
+      items.map((item) => {
         if (item.k !== "use") return item;
         // `use shop.rounding` is the module `rounding` of the package `shop`, unless `shop.rounding` is a package.
         const dot = item.package.lastIndexOf(".");
-        const whole = Object.hasOwn(lock.packages, item.package) || local(item.package) !== null || dot < 0;
+        const whole = Object.hasOwn(lock.packages, item.package) || local(item.package) !== null || dot < 0 || (owner !== null && Object.hasOwn(owner.require, item.package));
         const pkg = whole ? item.package : item.package.slice(0, dot);
-        if (!read.has(pkg)) {
-          read.add(pkg);
-          // A package required by its path is read where it is, and is the program's code as much as its files are:
-          // it has no version to keep and no hash to check. A built server carries it under packages/.
-          const path = local(pkg);
-          let contents: Contents;
-          let folder = `packages/${pkg}`;
-          if (path !== null && tree.at) {
-            contents = packageContents(tree.at(path), "", path);
-            folder = path;
-          } else if (path !== null) {
-            contents = packageContents(tree, folder, folder);
-          } else {
-            if (lockText === null) fail(item.span, "the program uses a package and has no sky.lock.json", `run skelpy add ${pkg}`);
-            contents = lockedPackage(tree, lock, pkg, item.span);
-          }
-          if (contents.manifest.name !== pkg) fail(item.span, `${folder} holds ${contents.manifest.name}, and sky.json requires it as ${pkg}`);
-          const given = packageUnits(pkg, contents.files, item.span, folder, contents.manifest.internal ?? []);
-          for (const one of given) if (programPaths.has(one.path)) fail(item.span, `${one.path} is a module of the program and of the package ${pkg}`, "rename the program's folder or file");
-          packages.push(...given);
-          const style = contents.manifest.style ? contents.files.find((file) => file.name === contents.manifest.style) : undefined;
-          if (style) styles.set(pkg, style.text);
-          // What a program took from a package before 0.4 was named in its log by the name it took it under.
-          impliedWas(given.find((one) => one.path === pkg)!, uses);
+        // The program uses what its sky.json requires; what a package requires is that package's, in the lock only. A
+        // package in the lock that no other requires was added by the program, as a lock written before sky.json
+        // listed it holds it.
+        if (owner === null && !Object.hasOwn(required, pkg) && requiredByAnother(pkg)) fail(item.span, `${pkg} is not required by sky.json`, `it is there because another package requires it; run skelpy add ${pkg} to use it`);
+        if (owner !== null) {
+          // A package uses what its own manifest requires, at a version the program's lock keeps.
+          const wanted = Object.hasOwn(owner.require, pkg) ? owner.require[pkg] : undefined;
+          if (typeof wanted !== "string") fail(item.span, `${owner.name} uses ${pkg}, which its sky.json does not require`);
+          const pinned = Object.hasOwn(lock.packages, pkg) ? lock.packages[pkg] : undefined;
+          if (!pinned) fail(item.span, `${owner.name} requires ${pkg} ${wanted}, which sky.lock.json does not hold`, `run skelpy add ${owner.name} again`);
+          if (!satisfies(pinned.version, wanted)) fail(item.span, `${owner.name} requires ${pkg} ${wanted}, and the program has ${pinned.version}`, `a package of another major is another package; ask for one that agrees`);
         }
+        if (read.get(pkg) === "open") fail(item.span, `the packages use each other: ${owner?.name ?? "the program"} and ${pkg}`);
+        if (!read.has(pkg)) loadPackage(pkg, item);
         if (!whole && !packages.some((one) => one.path === item.package)) fail(item.span, `${pkg} has no file ${item.package.slice(dot + 1)}.sky`);
         if (!whole && packages.some((one) => one.path === item.package && one.internal)) fail(item.span, `${item.package} is internal to the package ${pkg}`, `use what ${pkg} gives: use ${pkg}`);
         return { k: "import", module: item.package, ...(item.as ? { as: item.as } : {}), ...(item.names ? { names: item.names } : {}), use: true, span: item.span } as Item;
       });
-    }
+    const loadPackage = (pkg: string, item: Item & { k: "use" }) => {
+      read.set(pkg, "open");
+      // A package required by its path is read where it is, and is the program's code as much as its files are:
+      // it has no version to keep and no hash to check. A built server carries it under packages/.
+      const path = local(pkg);
+      let contents: Contents;
+      let folder = `packages/${pkg}`;
+      if (path !== null && tree.at) {
+        contents = packageContents(tree.at(path), "", path);
+        folder = path;
+      } else if (path !== null) {
+        contents = packageContents(tree, folder, folder);
+      } else {
+        if (lockText === null) fail(item.span, "the program uses a package and has no sky.lock.json", `run skelpy add ${pkg}`);
+        contents = lockedPackage(tree, lock, pkg, item.span);
+      }
+      if (contents.manifest.name !== pkg) fail(item.span, `${folder} holds ${contents.manifest.name}, and sky.json requires it as ${pkg}`);
+      const given = packageUnits(pkg, contents.files, item.span, folder, contents.manifest.internal ?? []);
+      for (const one of given) if (programPaths.has(one.path)) fail(item.span, `${one.path} is a module of the program and of the package ${pkg}`, "rename the program's folder or file");
+      // What the package uses is read before it, so its modules come first, as a module comes after what it imports.
+      for (const one of given) one.items = resolveUses(one.items, { name: pkg, require: contents.manifest.require ?? {} });
+      packages.push(...given);
+      const style = contents.manifest.style ? contents.files.find((file) => file.name === contents.manifest.style) : undefined;
+      if (style) styles.set(pkg, style.text);
+      // What a program took from a package before 0.4 was named in its log by the name it took it under.
+      impliedWas(given.find((one) => one.path === pkg)!, uses);
+      read.set(pkg, "done");
+    };
+    for (const unit of units) unit.items = resolveUses(unit.items, null);
   }
   const prog = compile(source, linkModules([...packages, ...units]), true);
   // The styles of the packages the program uses, as they were when their hash was checked.
   prog.styles = styles;
   return prog;
+}
+
+// Whether a version keeps the promise of a requirement: the same major, and not older. A major of 0 promises
+// nothing between minors, so there the minor must be the same too.
+export function satisfies(version: string, wanted: string): boolean {
+  const [a, b, c] = version.split(".").map(Number) as [number, number, number];
+  const [x, y, z] = wanted.split(".").map(Number) as [number, number, number];
+  if (a !== x) return false;
+  if (a === 0 && b !== y) return false;
+  return b > y || (b === y && c >= z);
 }
 
 // ---- installing
@@ -537,23 +577,28 @@ export type Added = { name: string; version: string; hash: string; previous: str
 // with `.`, `/`, or a drive, or one that is there; a URL starts with its scheme; anything else is a name.
 // A relative folder is read from `from`, the folder the command was run in, which may be below the program's.
 export async function addPackageSpec(appDir: string, spec: string, registry = process.env.SKELPY_REGISTRY, from = appDir): Promise<Added> {
-  if (/^https?:\/\//i.test(spec)) return addPackageUrl(appDir, spec);
+  const { contents, source } = await fetchPackage(spec, registry, from);
+  return installWithRequired(appDir, contents, source, registry, true, new Set());
+}
+
+// Where a package is read from: a folder, a URL, or a name in the registry.
+async function fetchPackage(spec: string, registry: string | undefined, from: string): Promise<{ contents: Contents; source: string }> {
+  if (/^https?:\/\//i.test(spec)) return fetchUrl(spec);
   const here = resolve(from, spec);
   const local = spec.startsWith(".") || isAbsolute(spec) || /^[A-Za-z]:[\\/]/.test(spec) || (existsSync(here) && statSync(here).isDirectory());
-  if (local) return addPackage(appDir, here);
+  if (local) return fetchFolder(here);
   if (packageNameError(spec)) throw new Error(`${spec} is not a folder, a URL, or a package name`);
   if (!registry) throw new Error(`${spec} is not a folder here, and no registry is set: set SKELPY_REGISTRY, or give a folder or a URL`);
-  if (/^https?:\/\//i.test(registry)) return addPackageUrl(appDir, `${registry.replace(/\/+$/, "")}/${spec}`);
-  return addPackage(appDir, resolve(registry, spec));
+  if (/^https?:\/\//i.test(registry)) return fetchUrl(`${registry.replace(/\/+$/, "")}/${spec}`);
+  return fetchFolder(resolve(registry, spec));
 }
 
-export function addPackage(appDir: string, path: string): Added {
-  const sourceDir = resolve(appDir, path);
-  if (!existsSync(join(sourceDir, "sky.json"))) throw new Error(`no sky.json in ${path}`);
-  return installPackage(appDir, packageContents(diskTree(sourceDir), "", path), sourceDir.replaceAll("\\", "/"));
+function fetchFolder(path: string): { contents: Contents; source: string } {
+  if (!existsSync(join(path, "sky.json"))) throw new Error(`no sky.json in ${path}`);
+  return { contents: packageContents(diskTree(path), "", path), source: path.replaceAll("\\", "/") };
 }
 
-export async function addPackageUrl(appDir: string, url: string): Promise<Added> {
+async function fetchUrl(url: string): Promise<{ contents: Contents; source: string }> {
   const root = url.replace(/\/+$/, "");
   fetchable(root);
   const manifest = checkManifest(parseJson(await fetchText(`${root}/sky.json`, MANIFEST_BYTES), `${root}/sky.json`));
@@ -563,7 +608,49 @@ export async function addPackageUrl(appDir: string, url: string): Promise<Added>
     const text = await fetchText(`${root}/${encodeURIComponent(name)}`, FILE_BYTES);
     files.push({ name, text: name.endsWith(".sky") ? readSource(text) : text });
   }
-  return installPackage(appDir, { manifest, files }, root);
+  return { contents: { manifest, files }, source: root };
+}
+
+// A package and what it requires, each installed once, what it requires first. A requirement that the lock already
+// keeps at a version that agrees is not fetched again; one it does not keep is fetched from the registry by name.
+// What a package requires goes in the lock and not in the program's sky.json: the program uses what it asked for.
+async function installWithRequired(appDir: string, contents: Contents, source: string, registry: string | undefined, direct: boolean, seen: Set<string>): Promise<Added> {
+  const { manifest } = contents;
+  if (seen.has(manifest.name)) throw new Error(`the packages require each other: ${[...seen, manifest.name].join(" -> ")}`);
+  const chain = new Set([...seen, manifest.name]);
+  for (const [dep, wanted] of Object.entries(manifest.require ?? {})) {
+    if (typeof wanted !== "string") continue;
+    const pinned = lockedVersion(appDir, dep);
+    if (pinned && satisfies(pinned, wanted)) continue;
+    if (pinned) throw new Error(`${manifest.name} requires ${dep} ${wanted}, and the program has ${pinned}; a package of another major is another package`);
+    if (!registry) throw new Error(`${manifest.name} requires ${dep} ${wanted}: add ${dep} first, or set SKELPY_REGISTRY`);
+    const fetched = await fetchPackage(dep, registry, appDir);
+    if (!satisfies(fetched.contents.manifest.version, wanted)) throw new Error(`${manifest.name} requires ${dep} ${wanted}, and the registry has ${fetched.contents.manifest.version}`);
+    await installWithRequired(appDir, fetched.contents, fetched.source, registry, false, chain);
+  }
+  return installPackage(appDir, contents, source, direct);
+}
+
+function lockedVersion(appDir: string, name: string): string | null {
+  const lockPath = join(appDir, "sky.lock.json");
+  if (!existsSync(lockPath)) return null;
+  const lock = checkLock(parseJson(readFileSync(lockPath, "utf8"), "sky.lock.json"));
+  return Object.hasOwn(lock.packages, name) ? lock.packages[name]!.version : null;
+}
+
+export function addPackage(appDir: string, path: string): Added {
+  const sourceDir = resolve(appDir, path);
+  const { contents, source } = fetchFolder(sourceDir);
+  for (const [dep, wanted] of Object.entries(contents.manifest.require ?? {})) {
+    const pinned = lockedVersion(appDir, dep);
+    if (!pinned || typeof wanted !== "string" || !satisfies(pinned, wanted)) throw new Error(`${contents.manifest.name} requires ${dep} ${String(wanted)}: add it first, or use skelpy add with a registry`);
+  }
+  return installPackage(appDir, contents, source, true);
+}
+
+export async function addPackageUrl(appDir: string, url: string): Promise<Added> {
+  const { contents, source } = await fetchUrl(url);
+  return installWithRequired(appDir, contents, source, process.env.SKELPY_REGISTRY, true, new Set());
 }
 
 // A package is fetched over https. Plain http is for a registry on this machine, where nobody can change it on the way.
@@ -612,24 +699,26 @@ async function fetchText(url: string, max: number): Promise<string> {
 
 // Everything is decided before anything is written: the package is read as a program will use it, the lock and the
 // manifest are made in memory, and only then the folder, the manifest, and the lock are written, each whole.
-function installPackage(appDir: string, incoming: Contents, source: string): Added {
+function installPackage(appDir: string, incoming: Contents, source: string, direct = true): Added {
   const { manifest, files } = incoming;
-  // The package is linked as a program would link it, so a mistake in it is found before it is installed.
-  linkModules(packageUnits(manifest.name, files, { line: 1, col: 1, file: `packages/${manifest.name}/sky.json` }, `packages/${manifest.name}`, manifest.internal ?? []));
+  // The package is linked as a program would link it, with what it requires as it is installed, so a mistake in it
+  // is found before it is installed.
+  linkModules([...requiredUnits(appDir, manifest, new Set([manifest.name])), ...usesAsImports(packageUnits(manifest.name, files, { line: 1, col: 1, file: `packages/${manifest.name}/sky.json` }, `packages/${manifest.name}`, manifest.internal ?? []), manifest)]);
   const hash = packageHash(manifest, files);
   const appManifestPath = join(appDir, "sky.json");
   const lockPath = join(appDir, "sky.lock.json");
   const appManifest = existsSync(appManifestPath) ? checkManifest(parseJson(readFileSync(appManifestPath, "utf8"), "sky.json"), true) : { name: basename(appDir), version: "0.1.0" };
   // A package's own folder is not a program: its manifest is a package's, requires nothing, and its files export.
   if (existsSync(appManifestPath) && appManifest.require === undefined && isPackageManifest(appManifest) && exportsSomething(appDir)) {
-    throw new Error(`${appDir} is a package, and a package uses no other yet: run skelpy add in the folder of a program`);
+    throw new Error(`${appDir} is a package: a package says what it requires in its sky.json, and skelpy add is run in the folder of a program`);
   }
   const lock = existsSync(lockPath) ? currentLock(appDir, checkLock(parseJson(readFileSync(lockPath, "utf8"), "sky.lock.json")), manifest.name) : { format: 2 as const, packages: {} };
   const before = Object.hasOwn(lock.packages, manifest.name) ? lock.packages[manifest.name] : undefined;
   if (before && before.version === manifest.version && before.hash !== hash) {
     throw new Error(`${manifest.name} ${manifest.version} is in sky.lock.json with other files, and a published version does not change: give the new files a new version`);
   }
-  const nextManifest = { ...appManifest, require: { ...(appManifest.require ?? {}), [manifest.name]: manifest.version } };
+  // A package that another requires is in the lock, and in the program's sky.json only when the program asked for it.
+  const nextManifest = direct ? { ...appManifest, require: { ...(appManifest.require ?? {}), [manifest.name]: manifest.version } } : appManifest;
   const nextLock: Lock = { format: 2, packages: { ...lock.packages, [manifest.name]: { version: manifest.version, hash, path: source } } };
 
   const packagesDir = join(appDir, "packages");
@@ -668,6 +757,113 @@ function installPackage(appDir: string, incoming: Contents, source: string): Add
   }
   rmSync(old, { recursive: true, force: true });
   return { name: manifest.name, version: manifest.version, hash, previous: before?.version ?? versionOf(appManifest.require?.[manifest.name]) };
+}
+
+// `skelpy install`: the packages of sky.lock.json put back in packages/, each read from where the lock says it came
+// from, or from the registry by its name when that place is gone, and each refused unless its hash is the lock's. A
+// folder whose files already match is kept. Every package is read and checked before any folder is written, so
+// a checkout either gets every package the lock promises or is left as it was.
+export type Installed = { name: string; version: string; done: "kept" | "installed" };
+
+export async function installLocked(appDir: string, registry = process.env.SKELPY_REGISTRY): Promise<Installed[]> {
+  const lockPath = join(appDir, "sky.lock.json");
+  if (!existsSync(lockPath)) throw new Error(`no sky.lock.json in ${appDir}: skelpy add writes it`);
+  const lock = checkLock(parseJson(readFileSync(lockPath, "utf8"), "sky.lock.json"));
+  if (lock.format !== 2) throw new Error("sky.lock.json was written before its hashes covered the manifest: run skelpy add for each package once");
+  const tree = diskTree(appDir);
+  const out: Installed[] = [];
+  const fetched: Contents[] = [];
+  for (const [name, entry] of Object.entries(lock.packages).sort(([a], [b]) => (a < b ? -1 : 1))) {
+    const dir = `packages/${name}`;
+    if (tree.read(`${dir}/sky.json`) !== null) {
+      try {
+        const present = packageContents(tree, dir, dir);
+        if (present.manifest.version === entry.version && packageHash(present.manifest, present.files) === entry.hash) {
+          out.push({ name, version: entry.version, done: "kept" });
+          continue;
+        }
+      } catch {
+        // A folder that cannot be read is put back as the lock says.
+      }
+    }
+    const tried: string[] = [];
+    let contents: Contents | null = null;
+    for (const source of [entry.path, ...(registry ? [registry] : [])]) {
+      const spec = source === entry.path ? source : name;
+      try {
+        const got = source === entry.path ? (/^https?:\/\//i.test(source) ? await fetchUrl(source) : fetchFolder(resolve(appDir, source))) : await fetchPackage(spec, registry, appDir);
+        contents = got.contents;
+        break;
+      } catch (err) {
+        tried.push(`${source === entry.path ? source : `the registry`}: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+    if (!contents) throw new Error(`${name} ${entry.version} could not be read:\n${tried.join("\n")}`);
+    if (contents.manifest.name !== name || contents.manifest.version !== entry.version) throw new Error(`${name}: what was read is ${contents.manifest.name} ${contents.manifest.version}, and sky.lock.json holds ${entry.version}`);
+    if (packageHash(contents.manifest, contents.files) !== entry.hash) throw new Error(`${name} ${entry.version} does not match the hash in sky.lock.json: its files were changed where it is kept; nothing was installed`);
+    fetched.push(contents);
+    out.push({ name, version: entry.version, done: "installed" });
+  }
+  for (const contents of fetched) writePackageFolder(appDir, contents);
+  return out;
+}
+
+// A package's folder under packages/, written in a folder beside it and then put in place, so a reader never sees
+// half of one.
+function writePackageFolder(appDir: string, contents: Contents) {
+  const packagesDir = join(appDir, "packages");
+  mkdirSync(packagesDir, { recursive: true });
+  const staging = join(packagesDir, `.staging-${randomBytes(6).toString("hex")}`);
+  const old = join(packagesDir, `.old-${randomBytes(6).toString("hex")}`);
+  const dest = join(packagesDir, contents.manifest.name);
+  let moved = false;
+  try {
+    mkdirSync(staging);
+    for (const file of contents.files) writeFileSync(join(staging, file.name), file.text);
+    writeJson(join(staging, "sky.json"), JSON.parse(canonicalManifest(contents.manifest)));
+    if (existsSync(dest)) {
+      renameSync(dest, old);
+      moved = true;
+    }
+    renameSync(staging, dest);
+  } catch (err) {
+    // What was there is put back.
+    if (moved && !existsSync(dest)) renameSync(old, dest);
+    throw err;
+  } finally {
+    rmSync(staging, { recursive: true, force: true });
+  }
+  rmSync(old, { recursive: true, force: true });
+}
+
+// The `use` of a package's files as imports of the modules of what it requires, for a check before it is installed.
+function usesAsImports(units: Unit[], manifest: Manifest): Unit[] {
+  const required = manifest.require ?? {};
+  for (const unit of units) {
+    unit.items = unit.items.map((item) => {
+      if (item.k !== "use") return item;
+      const pkg = Object.hasOwn(required, item.package) ? item.package : item.package.split(".")[0]!;
+      if (!Object.hasOwn(required, pkg)) fail(item.span, `${manifest.name} uses ${pkg}, which its sky.json does not require`);
+      return { k: "import", module: item.package, ...(item.as ? { as: item.as } : {}), ...(item.names ? { names: item.names } : {}), use: true, span: item.span } as Item;
+    });
+  }
+  return units;
+}
+
+// What a package requires, as it is installed in the program, and what that requires, each before what uses it.
+// Two packages that require the same one read it once.
+function requiredUnits(appDir: string, manifest: Manifest, seen: Set<string>, done = new Set<string>()): Unit[] {
+  const out: Unit[] = [];
+  for (const dep of Object.keys(manifest.require ?? {})) {
+    if (seen.has(dep)) throw new Error(`the packages require each other: ${[...seen, dep].join(" -> ")}`);
+    if (done.has(dep)) continue;
+    const folder = `packages/${dep}`;
+    const contents = packageContents(diskTree(appDir), folder, folder);
+    out.push(...requiredUnits(appDir, contents.manifest, new Set([...seen, dep]), done));
+    out.push(...usesAsImports(packageUnits(dep, contents.files, { line: 1, col: 1, file: `${folder}/sky.json` }, folder, contents.manifest.internal ?? []), contents.manifest));
+    done.add(dep);
+  }
+  return out;
 }
 
 // A lock written before the hash covered the manifest is checked against the folders it describes, then written
@@ -769,7 +965,7 @@ function impliedWas(front: Unit, uses: (Item & { k: "use" })[]) {
 // A package declares what it gives a program. State, screens, secrets, flows, gates, and schedules are the program's.
 function assertPackage(items: Item[]) {
   for (const item of items) {
-    if (item.k === "shared" || item.k === "screen" || item.k === "secret" || item.k === "flow" || item.k === "gate" || item.k === "every" || item.k === "use") {
+    if (item.k === "shared" || item.k === "screen" || item.k === "secret" || item.k === "flow" || item.k === "gate" || item.k === "every") {
       fail(item.span, `a package cannot declare ${item.k}`);
     }
     if (isExported(item) && !EXPORTABLE.has(item.k)) fail(item.span, `${item.k} cannot be exported`);

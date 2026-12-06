@@ -2,7 +2,7 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "fs";
 import { basename, dirname, isAbsolute, join, resolve } from "path";
 import { createHmac } from "crypto";
-import { addPackageSpec, createPackage, diskTree, entryOf, majorOf, mapTree, programUnits, publishPackage, resolveProgram } from "../package/package.ts";
+import { addPackageSpec, createPackage, diskTree, installLocked, entryOf, majorOf, mapTree, programUnits, publishPackage, resolveProgram } from "../package/package.ts";
 import { readSource } from "../syntax/source.ts";
 import { carriedBy, collectProgram, ENTRY, payload } from "./bundle.ts";
 import manifest from "../../package.json";
@@ -445,6 +445,18 @@ const COMMANDS: Record<string, Command> = {
     flags: {},
     run(a) {
       console.log(createPackage(process.cwd(), a.pos[0]!));
+    },
+  },
+  install: {
+    args: "",
+    min: 0,
+    max: 0,
+    help: "put back in packages/ every package of sky.lock.json, each checked against its hash, so a checkout need not hold packages/",
+    flags: {},
+    async run() {
+      const done = await installLocked(programFolder(process.cwd()), process.env.SKELPY_REGISTRY);
+      for (const one of done) console.log(`${one.name} ${one.version} ${one.done}`);
+      if (done.length === 0) console.log("sky.lock.json holds no package");
     },
   },
   add: {

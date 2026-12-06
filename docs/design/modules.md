@@ -162,7 +162,7 @@ A module may hold any declaration a program may. Some rules keep the program one
 
 ## Packages with modules
 
-A package is built of modules as a program is. Its manifest names its entry file, `lib.sky` by default, and what that file exports is what a program that uses the package gets: `use money_format { euros }`. Its other modules are reached as `use money_format.rounding`, unless they are under `internal`. Inside a package, its own files `import` each other. A package imports the packages it requires through its own `sky.json`, and the lock of the program holds them all (roadmap, step 1.2). The rest of the rules of packages, the hash, the lock, no state, stay as they are.
+A package is built of modules as a program is. Its manifest names its entry file, `lib.sky` by default, and what that file exports is what a program that uses the package gets: `use money_format { euros }`. Its other modules are reached as `use money_format.rounding`, unless they are under `internal`. Inside a package, its own files `import` each other. A package uses the packages it requires through its own `sky.json`, and the lock of the program holds them all (built; see Files in the reference). The rest of the rules of packages, the hash, the lock, no state, stay as they are.
 
 ## Keywords
 

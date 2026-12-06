@@ -143,8 +143,9 @@ describe("installing decides before it writes", () => {
     expect(readdirSync(app)).toEqual([]);
   });
 
-  test("a package requires nothing yet, and its manifest says only what a manifest says", () => {
-    expect(() => checkManifest({ name: "shop", version: "1.0.0", require: { money: "1.0.0" } })).toThrow(/cannot require another/);
+  test("a package requires others by version and never by path, and its manifest says only what a manifest says", () => {
+    expect(() => checkManifest({ name: "shop", version: "1.0.0", require: { money: "1.0.0" } })).not.toThrow();
+    expect(() => checkManifest({ name: "shop", version: "1.0.0", require: { money: { path: "../money" } } })).toThrow(/is required at/);
     expect(() => checkManifest({ name: "shop", version: "1.0.0", main: "x" })).toThrow(/main is not a field/);
     expect(() => checkManifest({ name: "app", version: "1.0.0", require: { money: "1.0.0" } }, true)).not.toThrow();
   });
@@ -349,5 +350,59 @@ describe("a package required by its path", () => {
     expect(() => resolveProgram(source, mapTree(carried), "_program.sky")).not.toThrow();
     writeFileSync(join(app, "sky.json"), JSON.stringify({ name: "shop", version: "1.0.0", require: { common: { path: "/abs" } } }));
     expect(() => resolveProgram(source, app)).toThrow(/is not \{ "path": "..\/folder" \}/);
+  });
+});
+
+describe("a package that uses another", () => {
+  // A registry is a folder of packages, each in a folder of its name.
+  const registryOf = (packages: Record<string, { version: string; files: Record<string, string>; require?: Record<string, string> }>) => {
+    const dir = folder();
+    for (const [name, pkg] of Object.entries(packages)) {
+      mkdirSync(join(dir, name));
+      writeFileSync(join(dir, name, "sky.json"), JSON.stringify({ name, version: pkg.version, ...(pkg.require ? { require: pkg.require } : {}) }));
+      for (const [file, text] of Object.entries(pkg.files)) writeFileSync(join(dir, name, file), text);
+    }
+    return dir;
+  };
+  const money = { version: "1.2.0", files: { "lib.sky": "export pure euros(cents: Int) -> Int { cents / 100 }\n" } };
+  const shop = { version: "1.0.0", require: { money: "1.0.0" }, files: { "lib.sky": "use money { euros }\n\nexport pure price(cents: Int) -> Int { euros(cents) + 1 }\n" } };
+
+  test("installs what it requires in the lock, and the program uses only what it asked for", async () => {
+    const reg = registryOf({ money, shop });
+    const app = folder();
+    const added = await addPackageSpec(app, "shop", reg);
+    expect(added.name).toBe("shop");
+    const lock = JSON.parse(readFileSync(join(app, "sky.lock.json"), "utf8"));
+    expect(Object.keys(lock.packages).sort()).toEqual(["money", "shop"]);
+    expect(JSON.parse(readFileSync(join(app, "sky.json"), "utf8")).require).toEqual({ shop: "1.0.0" });
+    const prog = resolveProgram(`use shop { price }\n\nscreen Page {\n  text "{price(250)}"\n}\n`, app);
+    expect([...prog.pures.keys()].sort()).toEqual(["money.euros", "shop.price"]);
+    expect(() => resolveProgram(`use money { euros }\n\nscreen Page {\n  text "{euros(250)}"\n}\n`, app)).toThrow(/money is not required by sky\.json/);
+  });
+
+  test("refuses a version of another major, and a use its manifest does not require", async () => {
+    const reg = registryOf({ money: { ...money, version: "2.0.0" }, shop });
+    await expect(addPackageSpec(folder(), "shop", reg)).rejects.toThrow(/shop requires money 1\.0\.0, and the registry has 2\.0\.0/);
+    const loose = registryOf({ money, shop: { ...shop, require: undefined } });
+    await expect(addPackageSpec(folder(), "shop", loose)).rejects.toThrow(/shop uses money, which its sky\.json does not require/);
+  });
+
+  test("skelpy install puts back every package of the lock, and refuses one whose files changed", async () => {
+    const reg = registryOf({ money, shop });
+    const app = folder();
+    await addPackageSpec(app, "shop", reg);
+    rmSync(join(app, "packages"), { recursive: true, force: true });
+    const { installLocked } = await import("../src/package/package.ts");
+    expect(await installLocked(app, reg)).toEqual([
+      { name: "money", version: "1.2.0", done: "installed" },
+      { name: "shop", version: "1.0.0", done: "installed" },
+    ]);
+    expect(() => resolveProgram(`use shop { price }\n\nscreen Page {\n  text "{price(250)}"\n}\n`, app)).not.toThrow();
+    expect((await installLocked(app, reg)).map((one) => one.done)).toEqual(["kept", "kept"]);
+    // The registry's copy changed under the same version: nothing is installed.
+    rmSync(join(app, "packages"), { recursive: true, force: true });
+    writeFileSync(join(reg, "money", "lib.sky"), "export pure euros(cents: Int) -> Int { 0 }\n");
+    await expect(installLocked(app, reg)).rejects.toThrow(/money 1\.2\.0 does not match the hash in sky\.lock\.json/);
+    expect(existsSync(join(app, "packages", "shop"))).toBe(false);
   });
 });
