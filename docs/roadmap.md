@@ -18,7 +18,7 @@ One machine. Hundreds of people on a shared screen, not tens of thousands of soc
 
 These come before any second machine. They are what the first people who run a program will hit, and they do not change the transaction. The first three are designed in [docs/design](design/), and are built in this order.
 
-**1. A program in many files.** `import orders` reads `orders.sky`, a declaration is private to its file unless it is exported, and only a module's own effects write the state it declares. Stored names stay one per program, so splitting the code changes no log. See [modules](design/modules.md).
+**1. A program in many files.** A file is a module, a folder a namespace, and a program a folder with a `sky.json` that names its entry. `import orders`, `import billing.invoices { Invoice }`, and `import ... as`, for modules and for packages alike; `export` on any named declaration, `export import` to re-export, and `internal` folders. Only a module's own effects write the state it declares. No cycles, nothing runs on import, and an unused import does not compile. Stored names carry their module, and `was` names what the log knew when a declaration moves. See [modules](design/modules.md).
 
 **2. Where the log is kept, and checkpoints.** The log stays the model. A `Store` interface goes between the journal and the medium, and a SQLite store is measured against the file of today: SQLite becomes the default only if a grouped commit costs at most twice as much and opening and `forget` stop growing with the history. Checkpoints are built in the store that wins. See [storage](design/storage.md).
 
