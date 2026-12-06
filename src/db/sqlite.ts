@@ -51,11 +51,11 @@ export function sqliteDriver(path: string, options: { busyMs?: number } = {}): D
   };
   return {
     // A Bool of SQLite is a whole number, 0 or 1.
-    cells: { boolFromInt: true },
+    cells: { boolFromInt: true, idAsBytes: true },
     read(text: string, params: Value[], limit: number): Row[] {
       reader ??= open(true);
       const statement = prepared(reader, `select * from (${text.trim().replace(/;\s*$/, "")}) limit ${limit + 1}`);
-      return statement.all(...(params.map(paramCell) as never[])) as Row[];
+      return statement.all(...(params.map((param) => paramCell(param, true)) as never[])) as Row[];
     },
     exec(text: string, params: Value[], key: string, hash: string): Written {
       try {
@@ -84,7 +84,7 @@ export function sqliteDriver(path: string, options: { busyMs?: number } = {}): D
               const row = known.get(key) as { hash: string } | null;
               return row?.hash === hash ? "done" : "conflict";
             }
-            statement.run(...(params.map(paramCell) as never[]));
+            statement.run(...(params.map((param) => paramCell(param, true)) as never[]));
             return "done";
           })
           .immediate();

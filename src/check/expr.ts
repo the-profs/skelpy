@@ -6,7 +6,7 @@ import type { Program } from "./program.ts";
 // A secret that is a database: `connect("memory://...")` or `postgres(env("..."))`.
 // A secret that is a connection to a database: the memory stand-in, or a database a program reads and writes.
 export function isDatabase(source: string): boolean {
-  return source === "connect" || source === "postgres" || source === "sqlite";
+  return source === "connect" || source === "postgres" || source === "mysql" || source === "sqlite";
 }
 
 // Where a statement's text holds a `;` that is not inside quotes and not at its end: a second statement, which no

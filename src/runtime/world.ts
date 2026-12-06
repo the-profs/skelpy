@@ -8,6 +8,7 @@ import { runQuery, type Database } from "./query.ts";
 import { QUERY_ROWS, RowError, rowValue, Suspend, WriteError, type CellMode, type Driver, type Row, type Written } from "../db/driver.ts";
 import { postgresDriver } from "../db/postgres.ts";
 import { sqliteDriver } from "../db/sqlite.ts";
+import { mysqlDriver } from "../db/mysql.ts";
 import { isDatabase } from "../check/expr.ts";
 
 // How many queries one call may wait for, one after another, before it is refused.
@@ -1402,7 +1403,7 @@ export class World {
     if (!driver) {
       const address = this.secretMaterial.get(name) ?? "";
       if (!address) throw new Halt("unavailable", `${name}: ${secret.env} is not set, so the database is not reached`);
-      driver = secret.source === "sqlite" ? sqliteDriver(isAbsolute(address) ? address : join(this.dataDir, address)) : postgresDriver(address);
+      driver = secret.source === "sqlite" ? sqliteDriver(isAbsolute(address) ? address : join(this.dataDir, address)) : secret.source === "mysql" ? mysqlDriver(address) : postgresDriver(address);
       this.drivers.set(name, driver);
     }
     return driver;

@@ -29,8 +29,9 @@ export type Driver = {
 
 export type Written = "done" | "conflict";
 
-// `boolFromInt`: a Bool is a whole number, 0 or 1, as SQLite keeps it.
-export type CellMode = { boolFromInt?: boolean };
+// `boolFromInt`: a Bool is a whole number, 0 or 1, as SQLite and MySQL keep it. `idAsBytes`: an Id is given as its
+// 16 bytes, as a database with no uuid keeps it.
+export type CellMode = { boolFromInt?: boolean; idAsBytes?: boolean };
 
 // A write that failed. `retry` when the database could not be reached or was busy and the same write may succeed
 // later; otherwise the database refused the statement (a constraint, a type, a mistake in it) and it never will.
@@ -141,8 +142,9 @@ export function rowValue(prog: Program, kind: string, row: Row, at: string, mode
   return { ...rec(fields), type: kind, ver: prog.version.get(kind) ?? 1 };
 }
 
-// A parameter as a database takes it: a number, a text, a truth, cents, a uuid, or NULL.
-export function paramCell(value: Value): Cell {
+// A parameter as a database takes it: a number, a text, a truth, cents, a uuid, or NULL. An Id is the text of a uuid,
+// which PostgreSQL reads as its uuid, or its 16 bytes for a database that has no uuid and keeps one as binary(16).
+export function paramCell(value: Value, idAsBytes = false): Cell {
   switch (value.t) {
     case "int":
       return value.n;
@@ -153,6 +155,7 @@ export function paramCell(value: Value): Cell {
     case "money":
       return value.cents;
     case "id": {
+      if (idAsBytes) return new Uint8Array(value.b);
       const hex = Buffer.from(value.b).toString("hex");
       return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
     }
@@ -161,7 +164,7 @@ export function paramCell(value: Value): Cell {
     case "none":
       return null;
     case "some":
-      return paramCell(value.v);
+      return paramCell(value.v, idAsBytes);
     default:
       throw new RowError(`a ${value.t} is not a parameter of a query`);
   }

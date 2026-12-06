@@ -6,6 +6,8 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 
 ### Added
 
+- MySQL: `secret shop = mysql(env("SHOP_URL"))`, read and written as PostgreSQL is, and checked by `skelpy check --db`. A statement is written with `$1` and given to MySQL with `?`. Tested against a real MySQL 8.4 in CI.
+
 - SQLite: `secret local = sqlite("data/catalog.db")`, read and written as PostgreSQL is, with `query[Kind]`, `one[Kind]`, and `exec` once by its key, and checked by `skelpy check --db`. It answers at once, inside the call. A relative path is read beside the program's log.
 - A statement is one statement: a `;` that starts another does not compile, where SQLite would have run the first and left the rest.
 

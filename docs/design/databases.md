@@ -1,6 +1,6 @@
 # Design: connecting to a database
 
-Status: reads and writes of PostgreSQL and SQLite, and `skelpy check --db`, are built (see Databases in the reference). MySQL and MongoDB are to come.
+Status: reads and writes of PostgreSQL, MySQL, and SQLite, and `skelpy check --db`, are built (see Databases in the reference). MongoDB is to come.
 
 ## The problem
 
@@ -98,6 +98,12 @@ SQLite has fewer kinds than the language. A `Bool` is 0 or 1, which the driver s
 Measured by `bench/query.ts` on a file in WAL mode: a call that reads one row costs about 0.02 ms in all, less than the runtime's part of a call that waits for PostgreSQL; a write with its key, and the `then` that records it, about 0.33 ms, most of it SQLite's commit on disk, which the file's owner sets.
 
 A statement that is two was found while testing SQLite: `bun:sqlite` prepares the first statement of a text and leaves the rest unread, so a write of `insert ...; delete ...` would have run its insert only, without a word. PostgreSQL refuses such a text. The compiler now refuses a `;` that is not inside quotes and not at the end, for every database.
+
+## How MySQL was built
+
+What Bun's client says of MySQL was read first, from a MySQL 8.4 in CI: a number comes as a `bigint` when asked, a `BOOLEAN` as 0 or 1, a `binary(16)` as bytes, a `DECIMAL` as text, and each column of an answer, even an empty one, has its type and its flags, whose first bit is `NOT NULL`. An error of the server has its number and its SQLSTATE. So the driver is the PostgreSQL one with three differences. A statement is written once, with `$1`, and given to MySQL with `?` and its values in the order it uses them, `$1` twice being given twice; a `$` inside quotes is left alone. A read is kept from writing by its form, not by its session: MySQL refuses a statement that writes inside `select * from (...)`, and `MAX_EXECUTION_TIME` stops it, with no state left on the connection. And the key goes in with `on duplicate key update`, which says by the rows it touched whether the key was there, where `insert ignore` would also have turned a key too long for its column into a warning and cut it.
+
+An `Id` was the one finding of the first run in CI: it was given as the text of a uuid, and a `binary(16)` column, which is how MySQL keeps a uuid, did not match it. It is given as 16 bytes to MySQL and to SQLite, and as a `uuid` to PostgreSQL.
 
 ## How it is built
 

@@ -59,7 +59,7 @@ export type Item =
   // `postgres` is a connection whose address is in the environment variable `env`.
   // `env` is the variable that holds the secret, or the address of `connect`. `file` is the path of an SQLite
   // database written in the program, which holds no password.
-  | { k: "secret"; name: string; env: string; source: "env" | "connect" | "postgres" | "sqlite"; file?: string; span: Span }
+  | { k: "secret"; name: string; env: string; source: "env" | "connect" | "postgres" | "mysql" | "sqlite"; file?: string; span: Span }
   | { k: "gate"; name: string; secret: string; key: string; calls: { name: string; params: Param[] }[]; span: Span };
 
 const UNITS = new Set(["ms", "min", "day", "s"]);
@@ -1295,7 +1295,7 @@ class Parser {
     const name = this.eatId();
     this.eatSym("=");
     const source = this.eatId();
-    if (source !== "env" && source !== "connect" && source !== "postgres" && source !== "sqlite") fail(span, "expected env, connect, postgres, or sqlite");
+    if (source !== "env" && source !== "connect" && source !== "postgres" && source !== "mysql" && source !== "sqlite") fail(span, "expected env, connect, postgres, mysql, or sqlite");
     this.eatSym("(");
     // A file of SQLite has no password, so its path may be written in the program, beside the program, or be read
     // from the environment.
@@ -1314,8 +1314,8 @@ class Parser {
       return { k: "secret", name, env: variable, source, span };
     }
     // The address of a database holds its password, so it comes from the environment and never from the program.
-    if (source === "postgres") {
-      if (!this.isId("env")) fail(this.peek().span, "a database's address is read from the environment", `secret ${name} = postgres(env("DATABASE_URL"))`);
+    if (source === "postgres" || source === "mysql") {
+      if (!this.isId("env")) fail(this.peek().span, "a database's address is read from the environment", `secret ${name} = ${source}(env("DATABASE_URL"))`);
       this.i++;
       this.eatSym("(");
       const variable = this.eatStr();
