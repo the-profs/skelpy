@@ -1,3 +1,4 @@
+import { nextAt } from "../calendar.ts";
 import { randomBytes } from "crypto";
 import type { Program } from "../../check/program.ts";
 import { assertSchema, type SchemaHeader } from "../../check/schema.ts";
@@ -39,7 +40,12 @@ import { redactValue } from "../../value/personal.ts";
 import { carryRows, rowsWritten } from "../../value/rows.ts";
 import { field, idKey, mapContainers, rec, reveal, vint, vtext, vid, NONE, type Value } from "../../value/value.ts";
 
-export type EveryJob = { name: string; args: SExpr[]; ms: number; at: bigint };
+// When a job of `every` is next due after a time: a period later, or the next time of day in its zone.
+export function nextEvery(job: EveryJob, after: bigint): bigint {
+  return job.daily ? BigInt(nextAt(Number(after), job.daily.minute, 1, job.daily.zone)) : after + BigInt(job.ms);
+}
+
+export type EveryJob = { name: string; args: SExpr[]; ms: number; at: bigint; daily?: { minute: number; zone: string } };
 
 export type Journal = {
   readonly prog: Program;
@@ -172,7 +178,7 @@ export function ingestLog(state: Journal, bytes: Uint8Array, hooks: { reindex():
   if (state.autoDeliver) hooks.deliver();
   for (const job of state.everyNext) {
     const last = [...state.log].reverse().find((event) => event.name === job.name);
-    job.at = (last?.time ?? state.time) + BigInt(job.ms);
+    job.at = nextEvery(job, last?.time ?? state.time);
   }
   const oneFrame = embeddedEvents.length > 0 && frames.length === 1;
   state.durable = framed && !oneFrame ? state.log.length : 0;

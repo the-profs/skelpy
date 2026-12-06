@@ -265,3 +265,51 @@ describe("holes in every text that is a value", () => {
     expect(() => load(`record N {\n  id: Id\n  personal body of id: Text\n}\nshared ns: List[N] = []\neffect e(o: Id) {\n  allow anyone\n  if ns[o] is some(x) { reject "it says {x.body}" }\n}\nscreen Page { text "x" }\n`)).toThrow(/a refusal cannot show a personal value|personal condition/);
   });
 });
+
+describe("every at a time of day", () => {
+  const source = `shared runs = 0\nevery 1.day at "03:00" in "Europe/Rome" { nightly() }\neffect nightly() {\n  allow caller == clock\n  runs <- runs + 1\n}\nscreen Page { text "{runs}" }\n`;
+  const utc = (iso: string) => BigInt(Date.parse(iso));
+
+  test("it runs at that time in that zone, in winter and in summer, and a missed one runs once", () => {
+    const w = new World(load(source));
+    let now = utc("2026-12-05T20:00:00Z");
+    w.startClock(() => now);
+    now = utc("2026-12-06T01:59:00Z");
+    w.tick(now);
+    expect(w.read("runs")).toEqual(vint(0));
+    now = utc("2026-12-06T02:00:00Z");
+    w.tick(now);
+    expect(w.read("runs")).toEqual(vint(1));
+    now = utc("2026-12-08T03:00:00Z");
+    w.tick(now);
+    expect(w.read("runs")).toEqual(vint(2));
+    // In summer 03:00 in Rome is 01:00 UTC.
+    const s = new World(load(source));
+    let then = utc("2026-07-01T12:00:00Z");
+    s.startClock(() => then);
+    then = utc("2026-07-02T01:00:00Z");
+    s.tick(then);
+    expect(s.read("runs")).toEqual(vint(1));
+  });
+
+  test("one that came while the server was down runs once when it starts", () => {
+    const w = new World(load(source));
+    let now = utc("2026-12-05T20:00:00Z");
+    w.startClock(() => now);
+    now = utc("2026-12-06T02:00:00Z");
+    w.tick(now);
+    const again = new World(load(source));
+    again.loadLog(w.exportLog());
+    const later = utc("2026-12-09T10:00:00Z");
+    again.startClock(() => later);
+    again.tick(later);
+    expect(again.read("runs")).toEqual(vint(2));
+  });
+
+  test("a time of day is for every 1.day, in a zone this system knows", () => {
+    expect(() => load(source.replace("1.day", "2.day"))).toThrow(/a time of day is for every 1.day/);
+    expect(() => load(source.replace("Europe/Rome", "Europe/Nowhere"))).toThrow(/not a time zone/);
+    expect(() => load(source.replace('"03:00"', '"3 am"'))).toThrow(/not a time of day/);
+    expect(() => load(source.replace(' in "Europe/Rome"', ""))).not.toThrow();
+  });
+});
