@@ -30,7 +30,7 @@ Each rule says what it forbids, why, and what would break if it were lifted. If 
 
 **4. The log is append-only, and only `forget` removes anything from it.**
 *Forbids:* editing, reordering, or deleting history for any other reason.
-*Why:* a state can be rebuilt at any instant, and a copy can be checked against the log.
+*Why:* a state can be rebuilt at any instant, and a copy can be checked against the log. There is no compaction: nothing but `forget` shortens the log, and a log that a compaction of an earlier build shortened is refused.
 
 ## What crosses to a screen
 

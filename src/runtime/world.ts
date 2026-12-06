@@ -10,13 +10,13 @@ import { evalBound, evalExpr, type Env, type EvalHooks } from "../eval/eval.ts";
 import { fail } from "../errors/errors.ts";
 import type { SExpr } from "../syntax/expr.ts";
 import { parse, type Item, type Stmt } from "../syntax/parser.ts";
-import { CROSS, applySchedule, argsHash, callKey, conflictMark, foldCrossings, foreignDeliveries, rowPatch, textOf, touches, type Crossing, type Event, type LogSnapshot, type PendingJob } from "../log/log.ts";
+import { CROSS, applySchedule, argsHash, callKey, conflictMark, foldCrossings, foreignDeliveries, rowPatch, textOf, touches, type Crossing, type Event, type PendingJob } from "../log/log.ts";
 import { indexMarks, personalSubjects, sealAgainst, sealValue, unindexMarks } from "../value/personal.ts";
 import { equal, field, idKey, isTruthy, rec, reveal, vid, vint, vtext, NONE, type Value } from "../value/value.ts";
 import { accountId, CODE_LIFE_MS, CODES_PER_PERSON, codeKey, JOIN_FAILURES, JOIN_WINDOW_MS, newCode, newToken, hasRoom, openGate, take, tokenKey, verifyOperator, type Bucket } from "./call/admit.ts";
 import { deliverReady, headCrossing } from "./journal/crossing.ts";
 import { createFlowCache } from "./session/flow.ts";
-import { compactJournal, exportJournal, foldShared, ingestLog, patchesAfter, persistAccount, persistJournal, persistKey, revertForgets, type Journal } from "./journal/journal.ts";
+import { exportJournal, foldShared, ingestLog, patchesAfter, persistAccount, persistJournal, persistKey, revertForgets, type Journal } from "./journal/journal.ts";
 import { type CallMode, type LiveCall, type Outcome } from "./call/outcome.ts";
 import { createPatchCache, fanout as runFanout } from "./session/patch.ts";
 import { layerLocal, openSession, resetSurface as fillSurface, screenAllowed as allowScreen, type SessionState } from "./session/presence.ts";
@@ -55,7 +55,6 @@ export class World {
   shared = new Map<string, Value>();
   sessions = new Map<string, SessionState>();
   log: Event[] = [];
-  compacted: LogSnapshot | null = null;
   seq = 0n;
   time = 1_700_000_000_000n;
   // Where the time of an event comes from. A server reads the wall clock; a world with none, as in tests, moves
@@ -593,7 +592,7 @@ export class World {
         const added = schedule.filter((op) => textOf(op, "op") === "after").length;
         if (this.pending.filter((job) => job.owner === owner).length + added > this.afterQuota) return { ok: false, failure: "quota" };
         if (forgets.length) {
-          const deliveries = foreignDeliveries(this.log, this.compacted?.deliveries ?? []);
+          const deliveries = foreignDeliveries(this.log, []);
           for (const id of forgets) for (const op of deletionOps(id, deliveries, this.worldId, this.time)) schedule.push(op);
         }
         const final = new Map<string, Value>();
@@ -806,7 +805,6 @@ export class World {
 
   private reindexCalls() {
     this.answered.clear();
-    for (const key of this.compacted?.calls ?? []) this.answered.set(key, 0n);
     for (const event of this.log) if (event.call) this.answered.set(memoKeyFor(event.caller, event.call), event.seq);
   }
 
@@ -1718,13 +1716,6 @@ export class World {
     this.remarkOutbox();
   }
 
-  compact(untilSeq: bigint) {
-    compactJournal(this.journal(), untilSeq, {
-      reindex: () => this.reindex(),
-      save: () => this.saved(),
-    });
-  }
-
   private saved(event?: Event) {
     persistJournal(this.journal(), event, { append: this.append, store: this.store, count: this.count });
   }
@@ -1847,8 +1838,6 @@ export class World {
       get header() { return w.header; },
       get log() { return w.log; },
       set log(value) { w.log = value; },
-      get compacted() { return w.compacted; },
-      set compacted(value) { w.compacted = value; },
       get seq() { return w.seq; },
       set seq(value) { w.seq = value; },
       get time() { return w.time; },

@@ -617,7 +617,7 @@ describe("a call that committed is never run again", () => {
     screen Page { text "{n}" }
   `;
 
-  test("an answer that left the memory is read from its event, and one a compaction removed is unavailable", () => {
+  test("an answer that left the memory is read from its event, after a restart too", () => {
     const w = new World(load(program));
     const anna = w.session("anna");
     const first = w.call("bump", "anna", [], undefined, "first");
@@ -625,15 +625,14 @@ describe("a call that committed is never run again", () => {
     w.memo.clear();
     expect(w.call("bump", "anna", [], undefined, "first")).toEqual(first);
     expect(w.log).toHaveLength(1);
-    w.call("bump", "anna", [], undefined, "second");
-    w.compact(w.seq);
+    const second = w.call("bump", "anna", [], undefined, "second");
     w.memo.clear();
-    expect(w.call("bump", "anna", [], undefined, "first").failure).toBe("unavailable");
+    expect(w.call("bump", "anna", [], undefined, "first")).toEqual(first);
     expect(w.read("n")).toEqual(vint(2));
     const again = new World(load(program));
     again.loadLog(w.exportLog());
-    // The same person, after a restart: their cookie gives the same Id.
-    expect(again.call("bump", "anna", [], anna, "second").failure).toBe("unavailable");
+    // The same person, after a restart: their cookie gives the same Id, and the call is not run again.
+    expect(again.call("bump", "anna", [], anna, "second")).toEqual(second);
     expect(again.read("n")).toEqual(vint(2));
   });
 });
