@@ -2,7 +2,7 @@
 
 Status: decided on 2026-12-06. The choices marked **Decision** were made with the maintainer.
 
-Built so far: `import` in its three forms, `export` on every named declaration, `export import`, front files, `internal` folders, state written only by its module, no cycles, unused imports refused, stored names with their module, `was` on a shared, a record, and an effect, reloading, building, and `skelpy test` on a folder. Built too: the program's manifest says `main` and `skelpy`, test files, and `skelpy graph`. Packages are made of modules, and `use` has the forms of `import`. Still to build: `skelpy move`, `was` on the other stored kinds, `path` packages, and `internal` folders in a package. An enum's tags are named by its module.
+Built so far: `import` in its three forms, `export` on every named declaration, `export import`, front files, `internal` folders, state written only by its module, no cycles, unused imports refused, stored names with their module, `was` on a shared, a record, an enum, and an effect, reloading, building, and `skelpy test` on a folder. Built too: the program's manifest says `main` and `skelpy`, test files, and `skelpy graph`. Packages are made of modules, and `use` has the forms of `import`. Still to build: `skelpy move`, `was` on the other stored kinds, `path` packages, and `internal` folders in a package. An enum's tags are named by its module.
 
 ## Why
 

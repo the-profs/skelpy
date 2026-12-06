@@ -44,7 +44,7 @@ export type Item =
   | { k: "effect"; name: string; params: Param[]; ret?: SType; locks: string[]; body: Stmt[]; was?: Was; span: Span }
   | { k: "screen"; name: string; params: Param[]; sees: string[]; allow: SExpr | null; locals: Stmt[]; presence: Stmt[]; ui: Ui[]; span: Span }
   | { k: "flow"; name: string; collection: string; params: Param[]; view: string; limit: number; where: SExpr | null; sort: string | null; span: Span }
-  | { k: "enum"; name: string; tags: string[]; span: Span }
+  | { k: "enum"; name: string; tags: string[]; was?: Was; span: Span }
   | { k: "test"; name: string; body: Stmt[]; span: Span }
   | { k: "component"; name: string; params: Param[]; ui: Ui[]; span: Span }
   // `use shop { base as unit }`, `use shop`, `use shop as s`, `use shop.rounding`: a package, or a module of one.
@@ -299,6 +299,7 @@ class Parser {
     this.eatKw("enum");
     const span = this.peek().span;
     const name = this.eatId();
+    const was = this.was();
     this.eatSym("{");
     const tags: string[] = [];
     while (!this.isSym("}")) {
@@ -309,7 +310,7 @@ class Parser {
       tags.push(this.eatId());
     }
     this.eatSym("}");
-    return { k: "enum", name, tags, span };
+    return { k: "enum", name, tags, ...(was ? { was } : {}), span };
   }
 
   private record(): Item {

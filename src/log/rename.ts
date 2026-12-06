@@ -23,6 +23,7 @@ function renameField(renames: Renames, text: string): string {
 
 // A value as the log holds it: a record of a renamed kind is read as the new one, whatever holds it.
 export function renameValue(renames: Renames, value: Value): Value {
+  if (value.t === "tag") return renames.has(value.name) ? { t: "tag", name: renames.get(value.name)! } : value;
   if (value.t === "rec") {
     const f = value.f.map(([key, item]) => [key, renameValue(renames, item)] as [string, Value]);
     return value.type ? { ...value, type: renamed(renames, value.type), f } : { ...value, f };
