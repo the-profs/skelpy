@@ -3,7 +3,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { createHash } from "crypto";
 import { tmpdir } from "os";
 import { dirname, join } from "path";
-import { addPackage, addPackageSpec, addPackageUrl, checkManifest, createPackage, packageNameError, publishPackage, resolveProgram } from "../src/package/package.ts";
+import { addPackage, addPackageSpec, addPackageUrl, checkManifest, createPackage, mapTree, packageNameError, publishPackage, resolveProgram } from "../src/package/package.ts";
+import { collectProgram } from "../src/serve/bundle.ts";
 import { EXPORTABLE } from "../src/syntax/parser.ts";
 import { load, World } from "../src/runtime/world.ts";
 
@@ -286,5 +287,29 @@ describe("a package made of files", () => {
     const after = new World(resolveProgram(`use counter { touch }\nshared n = 0\nscreen Page {\n  button "t" -> touch()\n}\n`, app));
     after.loadLog(before.exportLog());
     expect(after.log[0]!.name).toBe("counter.touch");
+  });
+});
+
+describe("a package required by its path", () => {
+  test("is read where it is, with no lock, and a built server carries it", () => {
+    const root = folder();
+    const common = join(root, "common");
+    const app = join(root, "shop");
+    mkdirSync(common, { recursive: true });
+    mkdirSync(app, { recursive: true });
+    writeFileSync(join(common, "sky.json"), JSON.stringify({ name: "common", version: "0.1.0" }));
+    writeFileSync(join(common, "lib.sky"), "export pure greet() -> Text { \"hi\" }\n");
+    writeFileSync(join(app, "sky.json"), JSON.stringify({ name: "shop", version: "1.0.0", main: "app.sky", require: { common: { path: "../common" } } }));
+    const source = `use common { greet }\n\nscreen Page {\n  text "{greet()}"\n}\n`;
+    writeFileSync(join(app, "app.sky"), source);
+    expect([...resolveProgram(source, app).pures.keys()]).toEqual(["common.greet"]);
+    // A change in the folder is the program's next version: there is no hash to refuse it.
+    writeFileSync(join(common, "lib.sky"), "export pure greet() -> Text { \"hello\" }\n");
+    expect(() => resolveProgram(source, app)).not.toThrow();
+    const carried = collectProgram(join(app, "app.sky"), source);
+    expect(carried.get("packages/common/lib.sky")).toContain("hello");
+    expect(() => resolveProgram(source, mapTree(carried), "_program.sky")).not.toThrow();
+    writeFileSync(join(app, "sky.json"), JSON.stringify({ name: "shop", version: "1.0.0", require: { common: { path: "/abs" } } }));
+    expect(() => resolveProgram(source, app)).toThrow(/is not \{ "path": "..\/folder" \}/);
   });
 });

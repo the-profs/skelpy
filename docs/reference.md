@@ -58,7 +58,7 @@ A log has one writer, which holds `<file.sky>.log.lock`. While `dev` or a built 
 | `SKELPY_REGISTRY` | Where `add` finds a package given by name: a folder, or an `https` address |
 | `SKELPY_OPERATOR_KEY`, `SKELPY_OPERATOR_KEY_ID` | The key that `call --remote` signs with, and its id, `operator` when not set |
 | `SKELPY_TRUST_PROXY` | `1` when the server is behind a proxy it trusts, so a caller's address is the last one in `x-forwarded-for` |
-| `sky.json` | The manifest of a program, which `add` writes, or of a package. A program's may say `main`, its file, and `skelpy`, the oldest version it needs |
+| `sky.json` | The manifest of a program, which `add` writes, or of a package. A program's may say `main`, its file, `skelpy`, the oldest version it needs, and in `require` a package by its path, `"common": { "path": "../common" }` |
 | `sky.lock.json` | The version and the hash of each package the program uses |
 | `sky.operator.json` | The operator's keys, `{ "keys": [{ "id", "secret", "active" }] }`, beside the program for `dev` and beside the log for a built server; never in what a server carries |
 | `sky.published.json` | What `publish` wrote: the version and the signature of each export, which the next `publish` compares with |
@@ -269,6 +269,8 @@ export import billing.invoices { Invoice }      // in billing.sky: gives Invoice
 | `app.css` | A stylesheet next to the program. The compiler does not parse it |
 
 A package is source for both sides. `skelpy add` copies it and records the hash. Installing a package does not run it.
+
+A package required by its path, `"require": { "common": { "path": "../common" } }` in the program's `sky.json`, is read where it is, from a folder beside the program's written with `/`. It has no lock and no hash, since it is the program's own code, as its files are: two programs of one repository share it without publishing it. `skelpy dev` reloads when it changes, and `skelpy build` carries it under `packages/`.
 
 `sky.json` is checked whole before any of it is used. `name` is a package name: lower-case letters, digits, and `_` in segments joined by dots, as in `shop.price`, whose first segment is not a name Windows keeps for a device (`con`, `nul`, `com1`). `version` is `major.minor.patch`. `files` lists 1 to 64 names, each a `.sky` file beside the manifest, and without it the package is every `.sky` file beside it, or `lib.sky` alone when it is fetched by a URL, which cannot be listed; two names that differ only in case, and a name Windows keeps for a device such as `con.sky`, are refused; `style` is one `.css` file beside it. A package's manifest has no other field, and no `require` yet: a package uses only what it declares. A name with a path in it is refused, from a folder and from the network, so a package cannot write outside `packages/`. A file may be at most 1 MiB and a manifest 64 KiB, counted as they arrive.
 

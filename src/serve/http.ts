@@ -1,7 +1,7 @@
-import { existsSync, mkdirSync, readFileSync, watch, writeFileSync } from "fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, watch, writeFileSync } from "fs";
 import { basename, dirname, join, resolve } from "path";
 import { announceLog, attachLog, copyLog, logCutLine } from "../log/disk.ts";
-import { diskTree, programUnits, resolveProgram, type Tree } from "../package/package.ts";
+import { checkManifest, diskTree, programUnits, resolveProgram, type Tree } from "../package/package.ts";
 import type { Program } from "../check/program.ts";
 import { walkItem } from "../check/walk.ts";
 import { readSource } from "../syntax/source.ts";
@@ -577,7 +577,16 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
     const watchers = new Map<string, ReturnType<typeof watch>>();
     const modules = (text: string) => {
       try {
-        return [...programUnits(text, diskTree(dir), basename(opts.file!)).files.keys()].map((path) => join(dir, ...path.split("/")));
+        const own = [...programUnits(text, diskTree(dir), basename(opts.file!)).files.keys()].map((path) => join(dir, ...path.split("/")));
+        // A package required by its path is the program's code too, and is reloaded when it changes.
+        const manifest = join(dir, "sky.json");
+        const required = existsSync(manifest) ? (checkManifest(JSON.parse(readFileSync(manifest, "utf8")), true).require ?? {}) : {};
+        const local = Object.values(required).flatMap((entry) => {
+          if (typeof entry !== "object") return [];
+          const folder = resolve(dir, ...entry.path.split("/"));
+          return existsSync(folder) ? readdirSync(folder).filter((name) => name.endsWith(".sky") || name === "sky.json").map((name) => join(folder, name)) : [];
+        });
+        return [...own, ...local];
       } catch {
         return [...watchers.keys()].filter((path) => path !== resolve(opts.file!));
       }
