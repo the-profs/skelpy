@@ -34,7 +34,9 @@ export function collectProgram(file: string, source: string): Map<string, string
   }
   for (const item of units.flatMap((unit) => unit.items)) {
     if (item.k !== "use") continue;
-    const dir = `packages/${item.package}`;
+    // `use shop.rounding` is the module `rounding` of `shop`, when `shop.rounding` is no package of its own.
+    const whole = tree.read(`packages/${item.package}/sky.json`) !== null || !item.package.includes(".");
+    const dir = `packages/${whole ? item.package : item.package.slice(0, item.package.lastIndexOf("."))}`;
     for (const name of tree.list(dir)) {
       const text = tree.read(`${dir}/${name}`);
       if (text !== null) files.set(`${dir}/${name}`, text);

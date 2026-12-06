@@ -1255,9 +1255,9 @@ describe("packages", () => {
     expect(appManifest.require["shop.price"]).toBe("0.1.0");
     expect(lock.packages["shop.price"]?.hash).toBe(added.hash);
     expect(JSON.stringify(lock).includes("\\\\")).toBe(false);
-    const source = `use shop.price { format, Price }\nscreen Page { Price(1 eur) }\n`;
+    const source = `use shop.price { format, Price }\nscreen Page {\n  Price(1 eur)\n  text "{format(1 eur)}"\n}\n`;
     const program = resolveProgram(source, app);
-    expect(program.pures.has("format")).toBe(true);
+    expect(program.pures.has("shop.price.format")).toBe(true);
     const screen = [...program.screens.values()][0]!;
     expect(screen.ui[0]?.k).toBe("text");
     writeFileSync(join(app, "packages", "shop.price", "lib.sky"), "export pure format(value: Money[eur]) -> Text { \"other\" }\n");
