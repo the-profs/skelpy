@@ -22,6 +22,9 @@ export type Manifest = {
   require?: Record<string, string | { path: string }>;
   files?: string[];
   style?: string;
+  // The package's own modules, which its files import and a program does not `use`. A package's files are beside its
+  // manifest and never in a folder, so what a program keeps under `internal/` a package names here.
+  internal?: string[];
   // A program's: its entry file, and the oldest skelpy that runs it, `>=0.4.0`.
   main?: string;
   skelpy?: string;
@@ -45,7 +48,7 @@ const HASH = /^[0-9a-f]{64}$/;
 const FILES_MAX = 64;
 const FILE_BYTES = 1 << 20;
 const MANIFEST_BYTES = 64 << 10;
-const MANIFEST_KEYS = new Set(["name", "version", "require", "files", "style"]);
+const MANIFEST_KEYS = new Set(["name", "version", "require", "files", "style", "internal"]);
 
 // The version a requirement names; one required by its path has none.
 function versionOf(entry: string | { path: string } | undefined): string | null {
@@ -132,6 +135,15 @@ export function checkManifest(value: unknown, app = false): Manifest {
   if (m.style !== undefined) {
     const wrong = packageFileError(m.style, ".css");
     if (wrong) bad(wrong);
+  }
+  if (m.internal !== undefined) {
+    if (!Array.isArray(m.internal) || m.internal.length > FILES_MAX) bad(`internal is not a list of at most ${FILES_MAX} names`);
+    for (const file of m.internal as unknown[]) {
+      const wrong = packageFileError(file, ".sky");
+      if (wrong) bad(wrong);
+      if (file === "lib.sky") bad("lib.sky is the front of the package, and a program uses it, so it is not internal");
+      if (Array.isArray(m.files) && !(m.files as unknown[]).includes(file)) bad(`${file} is internal and not one of the files`);
+    }
   }
   if (app && m.main !== undefined) {
     const main = m.main;
@@ -271,6 +283,8 @@ function canonicalManifest(manifest: Manifest): string {
     version: manifest.version,
     ...(manifest.files ? { files: manifest.files } : {}),
     ...(manifest.style ? { style: manifest.style } : {}),
+    // Written only when it is there, so the hash of a package that has none is what it was.
+    ...(manifest.internal && manifest.internal.length ? { internal: manifest.internal } : {}),
   });
 }
 
@@ -310,7 +324,7 @@ function lockedPackage(tree: Tree, lock: ReturnType<typeof checkLock>, name: str
 // The files of a package, as modules of the program that uses it. Its front is `lib.sky`, or its one file, and is the
 // module named as the package, `shop`; each other file is a module of it, `shop.rounding` for `rounding.sky`, which
 // the package's own files import as `import rounding`. They come in an order where each is after what it imports.
-export function packageUnits(name: string, files: File[], span: Span, folder = `packages/${name}`): Unit[] {
+export function packageUnits(name: string, files: File[], span: Span, folder = `packages/${name}`, internal: string[] = []): Unit[] {
   const sky = files.filter((file) => file.name.endsWith(".sky"));
   const stems = new Map<string, { file: string; items: Item[] }>();
   for (const file of sky) {
@@ -323,6 +337,11 @@ export function packageUnits(name: string, files: File[], span: Span, folder = `
   const front = stems.has("lib") ? "lib" : stems.size === 1 ? [...stems.keys()][0]! : null;
   if (front === null) fail(span, `${name} has several files and no lib.sky, which is the front of a package`);
   const pathOf = (stem: string) => (stem === front ? name : `${name}.${stem}`);
+  for (const file of internal) {
+    const stem = file.slice(0, -4);
+    if (!stems.has(stem)) fail(span, `${name} says ${file} is internal, and has no such file`);
+    if (stem === front) fail(span, `${file} is the front of ${name}, and a program uses it, so it is not internal`);
+  }
   const order: string[] = [];
   const state = new Map<string, "open" | "done">();
   const visit = (stem: string, chain: string[]) => {
@@ -340,7 +359,7 @@ export function packageUnits(name: string, files: File[], span: Span, folder = `
     order.push(stem);
   };
   for (const stem of [...stems.keys()].sort()) if (!state.has(stem)) visit(stem, [stem]);
-  return order.map((stem) => ({ path: pathOf(stem), items: stems.get(stem)!.items, file: stems.get(stem)!.file }));
+  return order.map((stem) => ({ path: pathOf(stem), items: stems.get(stem)!.items, file: stems.get(stem)!.file, ...(internal.includes(`${stem}.sky`) ? { internal: true } : {}) }));
 }
 
 // The files of a program: its entry, then each module it imports, read from the program's folder. `entry` is the
@@ -490,7 +509,7 @@ export function resolveProgram(source: string, dir: string | Tree, entry = "", t
             contents = lockedPackage(tree, lock, pkg, item.span);
           }
           if (contents.manifest.name !== pkg) fail(item.span, `${folder} holds ${contents.manifest.name}, and sky.json requires it as ${pkg}`);
-          const given = packageUnits(pkg, contents.files, item.span, folder);
+          const given = packageUnits(pkg, contents.files, item.span, folder, contents.manifest.internal ?? []);
           for (const one of given) if (programPaths.has(one.path)) fail(item.span, `${one.path} is a module of the program and of the package ${pkg}`, "rename the program's folder or file");
           packages.push(...given);
           const style = contents.manifest.style ? contents.files.find((file) => file.name === contents.manifest.style) : undefined;
@@ -499,6 +518,7 @@ export function resolveProgram(source: string, dir: string | Tree, entry = "", t
           impliedWas(given.find((one) => one.path === pkg)!, uses);
         }
         if (!whole && !packages.some((one) => one.path === item.package)) fail(item.span, `${pkg} has no file ${item.package.slice(dot + 1)}.sky`);
+        if (!whole && packages.some((one) => one.path === item.package && one.internal)) fail(item.span, `${item.package} is internal to the package ${pkg}`, `use what ${pkg} gives: use ${pkg}`);
         return { k: "import", module: item.package, ...(item.as ? { as: item.as } : {}), ...(item.names ? { names: item.names } : {}), use: true, span: item.span } as Item;
       });
     }
@@ -595,7 +615,7 @@ async function fetchText(url: string, max: number): Promise<string> {
 function installPackage(appDir: string, incoming: Contents, source: string): Added {
   const { manifest, files } = incoming;
   // The package is linked as a program would link it, so a mistake in it is found before it is installed.
-  linkModules(packageUnits(manifest.name, files, { line: 1, col: 1, file: `packages/${manifest.name}/sky.json` }));
+  linkModules(packageUnits(manifest.name, files, { line: 1, col: 1, file: `packages/${manifest.name}/sky.json` }, `packages/${manifest.name}`, manifest.internal ?? []));
   const hash = packageHash(manifest, files);
   const appManifestPath = join(appDir, "sky.json");
   const lockPath = join(appDir, "sky.lock.json");
@@ -672,10 +692,15 @@ function currentLock(appDir: string, lock: ReturnType<typeof checkLock>, install
 // What a package exports, checked as a program would compile it, with the signature of each export.
 export function publishPackage(dir: string) {
   const { manifest, files } = packageContents(diskTree(dir), "", basename(dir));
-  const units = packageUnits(manifest.name, files, { line: 1, col: 1, file: "sky.json" });
-  // What a program gets is what the front exports; the signatures are of those, read before they are linked.
-  const front = units.find((unit) => unit.path === manifest.name)!;
-  const next = signaturesOf(front.items.map((item) => structuredClone(item)));
+  const units = packageUnits(manifest.name, files, { line: 1, col: 1, file: "sky.json" }, basename(dir), manifest.internal ?? []);
+  // What a program gets is what the front exports, and what each module it may `use` exports; an internal module
+  // is the package's own, and is not promised. The signatures are read before the units are linked.
+  const next: ExportSig[] = [];
+  for (const unit of units) {
+    if (unit.internal) continue;
+    const prefix = unit.path === manifest.name ? "" : `${unit.path.slice(manifest.name.length + 1)}.`;
+    for (const sig of signaturesOf(unit.items.map((item) => structuredClone(item)))) next.push({ ...sig, name: `${prefix}${sig.name}` });
+  }
   compile("", linkModules(units), true);
   const publishedPath = join(dir, "sky.published.json");
   if (existsSync(publishedPath)) {

@@ -86,7 +86,7 @@ export function compile(source: string, items: Item[], linked = false): Program 
 function checkWas(prog: Program) {
   const current = new Set(prog.items.flatMap((item) => ("name" in item && item.k !== "test" && item.k !== "every" ? [item.name] : [])));
   for (const item of prog.items) {
-    if (!(item.k === "shared" || item.k === "effect" || item.k === "record" || item.k === "enum") || !item.was) continue;
+    if (!(item.k === "shared" || item.k === "effect" || item.k === "record" || item.k === "enum" || item.k === "secret" || item.k === "gate" || item.k === "screen") || !item.was) continue;
     for (const old of item.was) {
       if (old.implied && (old.name === item.name || current.has(old.name) || prog.renames.has(old.name))) continue;
       if (old.name === item.name) fail(old.span, `${item.name} is its own name, and was names one the log knew before`);

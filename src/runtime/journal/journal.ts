@@ -34,7 +34,7 @@ import {
   type PendingJob,
 } from "../../log/log.ts";
 import { crossingOrders } from "./crossing.ts";
-import { renameEvent, renameHeader, renameValue } from "../../log/rename.ts";
+import { renameEvent, renameGateKey, renameHeader, renameValue } from "../../log/rename.ts";
 import type { CheckpointData } from "./checkpoint.ts";
 import { tokenKey } from "../call/admit.ts";
 import { redactValue } from "../../value/personal.ts";
@@ -182,15 +182,17 @@ export function ingestLog(state: Journal, bytes: Uint8Array, hooks: { reindex():
   if (legacy) state.rewrite = true;
   const gates = field(root, "gates");
   const given = new Set<string>();
+  // A gate that was renamed keeps its identity, which a person's `allow` and the gate's answered messages hold.
+  const gateName = (name: string) => renames.get(name) ?? name;
   if (start) {
     for (const [name, id] of start.gateIds) {
-      state.gateIds.set(name, id);
-      given.add(name);
+      state.gateIds.set(gateName(name), id);
+      given.add(gateName(name));
     }
   } else if (gates?.t === "rec") {
     for (const [name, id] of gates.f) {
-      state.gateIds.set(name, id);
-      given.add(name);
+      state.gateIds.set(gateName(name), id);
+      given.add(gateName(name));
     }
   }
   // Compaction wrote a snapshot in place of the events before it. No command ever reached it, and rule 4 keeps
@@ -210,10 +212,18 @@ export function ingestLog(state: Journal, bytes: Uint8Array, hooks: { reindex():
   }
   const rename = (name: string) => renames.get(name) ?? name;
   state.pending = replayPending(state.log, start ? start.pending.map((job) => ({ ...job, name: rename(job.name), args: job.args.map((arg) => renameValue(renames, arg)) })) : []);
-  state.gateKeys = new Set([...(start?.gateKeys ?? []), ...state.log.map((event) => event.gateKey).filter((key) => key.length > 0)]);
+  state.gateKeys = new Set([...(start?.gateKeys ?? []).map((key) => renameGateKey(renames, key)), ...state.log.map((event) => event.gateKey).filter((key) => key.length > 0)]);
   state.doneCross = new Set([...state.gateKeys].filter((key) => key.startsWith(CROSS)).map(carriedKey));
   state.crossHash = new Map(start?.crossHash ?? []);
-  const outbox = (start?.outbox ?? []).map((job) => ({ ...job, name: rename(job.name), elseName: rename(job.elseName), args: job.args.map((arg) => renameValue(renames, arg)), elseArgs: job.elseArgs.map((arg) => renameValue(renames, arg)) }));
+  const outbox = (start?.outbox ?? []).map((job) => ({
+    ...job,
+    name: job.exec ? `${rename(job.exec.db)}.exec` : rename(job.name),
+    elseName: rename(job.elseName),
+    args: job.args.map((arg) => renameValue(renames, arg)),
+    elseArgs: job.elseArgs.map((arg) => renameValue(renames, arg)),
+    // A write keeps its key, which the database holds; its connection and its `then` may have been renamed.
+    ...(job.exec ? { exec: { ...job.exec, db: rename(job.exec.db), thenName: rename(job.exec.thenName), thenArgs: job.exec.thenArgs.map((arg) => renameValue(renames, arg)) } } : {}),
+  }));
   state.outbox = foldCrossings(state.log, outbox, state.doneCross, state.crossHash);
   const forgotten = field(root, "forgotten");
   for (const item of start?.forgetDone ?? []) state.forgetDone.add(item);

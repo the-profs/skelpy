@@ -62,3 +62,7 @@ Measured by `bench/commit.ts`, `bench/personal.ts`, `bench/fanout.ts`, and `benc
 ## Packages
 
 - A package cannot use another package: its manifest has no `require` yet.
+
+## Moving a declaration
+
+- `skelpy move` keeps the name: a rename is written by hand with `was`. A `use` of a package that what moved needs is not copied to the new file; the command says which to write.

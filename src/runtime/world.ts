@@ -40,7 +40,7 @@ import { equal, field, idKey, isTruthy, rec, reveal, vid, vint, vtext, NONE, lis
 import { accountId, CODE_LIFE_MS, CODES_PER_PERSON, codeKey, JOIN_FAILURES, JOIN_WINDOW_MS, newCode, newToken, hasRoom, openGate, take, tokenKey, verifyOperator, type Bucket } from "./call/admit.ts";
 import { deliverReady, headCrossing, readyHeads } from "./journal/crossing.ts";
 import { createFlowCache } from "./session/flow.ts";
-import { renameEvent, renameHeader, renameValue } from "../log/rename.ts";
+import { renameAnswered, renameEvent, renameGateKey, renameHeader, renameValue } from "../log/rename.ts";
 import { checkpointValue, type CheckpointData } from "./journal/checkpoint.ts";
 import { exportJournal, foldShared, type RowChange, everyMark, lastEveryRun, nextEvery, ingestLog, patchesAfter, persistAccount, persistJournal, persistKey, revertForgets, type EveryJob, type Journal } from "./journal/journal.ts";
 import { type CallMode, type LiveCall, type Outcome, type Stamp } from "./call/outcome.ts";
@@ -973,6 +973,29 @@ export class World {
         this.shared.set(now, renameValue(prog.renames, value));
       }
       for (const job of this.pending) job.name = prog.renames.get(job.name) ?? job.name;
+      const rename = (name: string) => prog.renames.get(name) ?? name;
+      // A gate keeps its identity and the messages it took; a write in the outbox its key; a window its screen.
+      for (const [old, now] of prog.renames) {
+        const id = this.gateIds.get(old);
+        if (id === undefined) continue;
+        this.gateIds.delete(old);
+        this.gateIds.set(now, id);
+      }
+      this.gateKeys = new Set([...this.gateKeys].map((key) => renameGateKey(prog.renames, key)));
+      for (const job of this.outbox) {
+        job.elseName = rename(job.elseName);
+        if (job.exec) {
+          job.exec.db = rename(job.exec.db);
+          job.exec.thenName = rename(job.exec.thenName);
+          job.name = `${job.exec.db}.exec`;
+        } else job.name = rename(job.name);
+      }
+      this.baseAnswered = new Map([...this.baseAnswered].map(([key, seq]) => [renameAnswered(prog.renames, key), seq]));
+      this.reindexCalls();
+      for (const state of this.sessions.values()) {
+        state.screen = rename(state.screen);
+        for (const step of state.stack) step.screen = rename(step.screen);
+      }
     }
     this.flow.calls.clear();
     this.flow.names.clear();
@@ -1560,7 +1583,7 @@ export class World {
     this.baseMarks = start.marks;
     this.checkpointedAt = start.seq;
     const end = ingestLog(this.journal(), bytes, { reindex: () => this.reindex(), deliver: () => this.deliverCrossings() }, start);
-    this.baseAnswered = start.answered;
+    this.baseAnswered = this.prog.renames.size ? new Map([...start.answered].map(([key, seq]) => [renameAnswered(this.prog.renames, key), seq])) : start.answered;
     // A name after its kind, `effect:place`, is the program's name now.
     this.baseEveryLast = new Map([...start.everyLast].map(([key, at]) => {
       const colon = key.indexOf(":");

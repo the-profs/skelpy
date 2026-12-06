@@ -12,7 +12,8 @@ import { checkNames } from "./names.ts";
 
 // A file of the program. `path` is its module name, `orders` or `billing.invoices`, and "" for the entry.
 // `file` is where it is read from, for what is said about it: `orders.sky`, or `packages/shop/lib.sky` for a package's.
-export type Unit = { path: string; items: Item[]; file?: string };
+// `internal` is a module of a package that only the package's own files import.
+export type Unit = { path: string; items: Item[]; file?: string; internal?: boolean };
 
 // What a name of a file stands for: a declaration of some module.
 // A tag says the enum it is of, `of`.

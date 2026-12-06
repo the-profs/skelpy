@@ -44,7 +44,7 @@ export type Item =
   | { k: "message"; name: string; of: string; fields: string[]; allow: SExpr | null; span: Span }
   | { k: "pure"; name: string; params: Param[]; ret: SType; body: SExpr; span: Span }
   | { k: "effect"; name: string; params: Param[]; ret?: SType; locks: string[]; body: Stmt[]; was?: Was; span: Span }
-  | { k: "screen"; name: string; params: Param[]; sees: string[]; allow: SExpr | null; locals: Stmt[]; presence: Stmt[]; ui: Ui[]; span: Span }
+  | { k: "screen"; name: string; params: Param[]; sees: string[]; allow: SExpr | null; locals: Stmt[]; presence: Stmt[]; ui: Ui[]; was?: Was; span: Span }
   | { k: "flow"; name: string; collection: string; params: Param[]; view: string; limit: number; where: SExpr | null; sort: string | null; span: Span }
   | { k: "enum"; name: string; tags: string[]; was?: Was; span: Span }
   | { k: "test"; name: string; body: Stmt[]; span: Span }
@@ -59,8 +59,8 @@ export type Item =
   // `postgres` is a connection whose address is in the environment variable `env`.
   // `env` is the variable that holds the secret, or the address of `connect`. `file` is the path of an SQLite
   // database written in the program, which holds no password.
-  | { k: "secret"; name: string; env: string; source: "env" | "connect" | "postgres" | "mysql" | "sqlite"; file?: string; span: Span }
-  | { k: "gate"; name: string; secret: string; key: string; calls: { name: string; params: Param[] }[]; span: Span };
+  | { k: "secret"; name: string; env: string; source: "env" | "connect" | "postgres" | "mysql" | "sqlite"; file?: string; was?: Was; span: Span }
+  | { k: "gate"; name: string; secret: string; key: string; calls: { name: string; params: Param[] }[]; was?: Was; span: Span };
 
 const UNITS = new Set(["ms", "min", "day", "s"]);
 
@@ -233,6 +233,12 @@ class Parser {
       names.push({ name: this.qname(), span });
     } while (this.isSym(","));
     return names;
+  }
+
+  // `was` as a field of an item, when it is written.
+  private wasOf(): { was?: Was } {
+    const was = this.was();
+    return was ? { was } : {};
   }
 
   // The kind in `query[Product]`, when what follows the bracket is a kind and then the call: otherwise the bracket is an
@@ -461,6 +467,7 @@ class Parser {
         sees.push(this.qname());
       }
     }
+    const was = this.was();
     this.eatSym("{");
     const locals: Stmt[] = [];
     const presence: Stmt[] = [];
@@ -489,7 +496,7 @@ class Parser {
     const ui: Ui[] = [];
     while (!this.isSym("}")) ui.push(this.ui());
     this.eatSym("}");
-    return { k: "screen", name, params, sees, allow, locals, presence, ui, span };
+    return { k: "screen", name, params, sees, allow, locals, presence, ui, ...(was ? { was } : {}), span };
   }
 
   private flow(): Item {
@@ -1303,7 +1310,7 @@ class Parser {
       const file = this.eatStr();
       this.eatSym(")");
       if (file === "" || file.includes("\0")) fail(span, "an SQLite database is a path", `secret ${name} = sqlite("data/${name}.db")`);
-      return { k: "secret", name, env: "", source, file, span };
+      return { k: "secret", name, env: "", source, file, ...this.wasOf(), span };
     }
     if (source === "sqlite") {
       this.i++;
@@ -1311,7 +1318,7 @@ class Parser {
       const variable = this.eatStr();
       this.eatSym(")");
       this.eatSym(")");
-      return { k: "secret", name, env: variable, source, span };
+      return { k: "secret", name, env: variable, source, ...this.wasOf(), span };
     }
     // The address of a database holds its password, so it comes from the environment and never from the program.
     if (source === "postgres" || source === "mysql") {
@@ -1321,7 +1328,7 @@ class Parser {
       const variable = this.eatStr();
       this.eatSym(")");
       this.eatSym(")");
-      return { k: "secret", name, env: variable, source, span };
+      return { k: "secret", name, env: variable, source, ...this.wasOf(), span };
     }
     const env = this.eatStr();
     this.eatSym(")");
@@ -1330,7 +1337,7 @@ class Parser {
     if (source === "connect" && !env.startsWith("memory://")) {
       fail(span, `${env} is not reached: the only connection is memory://, which keeps its rows in memory until the server stops`, `secret ${name} = connect("memory://${name}")`);
     }
-    return { k: "secret", name, env, source, span };
+    return { k: "secret", name, env, source, ...this.wasOf(), span };
   }
 
   private gateItem(): Item {
@@ -1343,6 +1350,7 @@ class Parser {
     const key = this.eatId();
     this.eatSym(":");
     this.type();
+    const was = this.was();
     this.eatSym("{");
     const calls: { name: string; params: Param[] }[] = [];
     while (!this.isSym("}")) {
@@ -1350,7 +1358,7 @@ class Parser {
       calls.push({ name: call, params: this.params() });
     }
     this.eatSym("}");
-    return { k: "gate", name, secret, key, calls, span };
+    return { k: "gate", name, secret, key, calls, ...(was ? { was } : {}), span };
   }
 
   // Whether what was just read goes on as an expression: an operator, a field, an index, or a method follows.

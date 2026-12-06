@@ -2,7 +2,7 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "fs";
 import { basename, dirname, isAbsolute, join, resolve } from "path";
 import { createHmac } from "crypto";
-import { addPackageSpec, createPackage, entryOf, majorOf, mapTree, programUnits, publishPackage, resolveProgram } from "../package/package.ts";
+import { addPackageSpec, createPackage, diskTree, entryOf, majorOf, mapTree, programUnits, publishPackage, resolveProgram } from "../package/package.ts";
 import { readSource } from "../syntax/source.ts";
 import { carriedBy, collectProgram, ENTRY, payload } from "./bundle.ts";
 import manifest from "../../package.json";
@@ -12,6 +12,7 @@ import { problemsOf, statementsOf } from "../db/check.ts";
 import { diagnosticsOf } from "../tools/diagnostics.ts";
 import { diffMaps, mapText, programMap } from "../tools/map.ts";
 import { serveMcp } from "../tools/mcp.ts";
+import { moveDeclaration, MoveError } from "../tools/move.ts";
 import { postgresDriver } from "../db/postgres.ts";
 import { sqliteDriver } from "../db/sqlite.ts";
 import { mysqlDriver } from "../db/mysql.ts";
@@ -311,6 +312,32 @@ const COMMANDS: Record<string, Command> = {
       // standard error.
       console.log = (...items: unknown[]) => console.error(...items);
       await serveMcp(root, manifest.version, Bun.stdin.stream() as unknown as AsyncIterable<Uint8Array>, (line) => process.stdout.write(`${line}\n`));
+    },
+  },
+  move: {
+    args: "<from> <to> <file.sky | folder>",
+    min: 3,
+    max: 3,
+    help: "move a declaration to another module, orders.place to billing.place: every file that names it is rewritten, and a stored name gets the was that keeps the log readable",
+    flags: {},
+    async run(a) {
+      const file = entryOf(a.pos[2]!);
+      const dir = dirname(resolve(file));
+      try {
+        const done = moveDeclaration(diskTree(dir), basename(file), a.pos[0]!, a.pos[1]!);
+        for (const [path, text] of done.files) {
+          const full = join(dir, ...path.split("/"));
+          mkdirSync(dirname(full), { recursive: true });
+          writeFileSync(full, text);
+        }
+        for (const line of done.said) console.log(line);
+      } catch (err) {
+        if (err instanceof MoveError) {
+          console.error(err.message);
+          process.exit(1);
+        }
+        throw err;
+      }
     },
   },
   map: {
