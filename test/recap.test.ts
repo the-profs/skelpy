@@ -313,3 +313,23 @@ describe("every at a time of day", () => {
     expect(() => load(source.replace(' in "Europe/Rome"', ""))).not.toThrow();
   });
 });
+
+describe("a log damaged at its start", () => {
+  test("is refused at once, and is not opened as if it were empty", () => {
+    const dir = folder();
+    const path = join(dir, "app.sky.log");
+    const source = `shared n = 0\neffect bump() {\n  allow anyone\n  n <- n + 1\n}\nscreen Page { text "{n}" }\n`;
+    const world = new World(load(source));
+    attachLog(world, path);
+    for (let i = 0; i < 300; i++) world.call("bump", "anna", []);
+    world.flush?.();
+    world.closeLog?.();
+    const bytes = require("fs").readFileSync(path) as Buffer;
+    bytes[20] ^= 0xff;
+    require("fs").writeFileSync(path, bytes);
+    const started = performance.now();
+    expect(() => attachLog(new World(load(source)), path)).toThrow(/the start of the log is unreadable/);
+    expect(performance.now() - started).toBeLessThan(2000);
+    expect((require("fs").readFileSync(path) as Buffer).equals(bytes)).toBe(true);
+  });
+});

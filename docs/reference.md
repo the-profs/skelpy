@@ -386,7 +386,7 @@ The log keeps the fields of each record at its version. A program whose record h
 
 Each frame after the root is summed with a salt that the root holds, new each time the log is written whole, so the bytes of a frame that a person typed into a text are never taken for a frame of the log. A log of format 2 has no salt and is read as it was written.
 
-A frame that a crash cut short was never acknowledged. It is trimmed when the log is read, said in one line, and its bytes are kept nowhere. A person whose values enter the hash of a crossing has a key in the log, and those values enter it sealed by that key; `forget` deletes the key with the values, so no hash in the log can be matched to what was forgotten.
+A frame that a crash cut short was never acknowledged. It is trimmed when the log is read, said in one line, and its bytes are kept nowhere. A frame that does not sum with a whole frame after it is damage and not a crash, and the log is refused as it is, untouched; so is a log whose first frame does not sum, since that frame says how the others are summed. A person whose values enter the hash of a crossing has a key in the log, and those values enter it sealed by that key; `forget` deletes the key with the values, so no hash in the log can be matched to what was forgotten.
 
 ## Crossing
 
