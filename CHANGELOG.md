@@ -6,6 +6,9 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 
 ### Added
 
+- Writes to PostgreSQL: `after 0.ms shop.exec("insert ...", a, b) key k then done(k) else refused(k)` is a message sent once the event is on disk, and it runs once: its key goes into a table `skelpy_done` in the same transaction of the database, so a write sent again after a restart, or by another server, is not done twice. A statement the database refuses goes to `else`; a database that cannot be reached is tried again, longer each time. At most 8 are in flight for a connection, and the others wait in the outbox. Tested against a real PostgreSQL; `bench/query.ts` measures it.
+- The values of a query and of a write are checked when the program compiles: a list or a record is refused where it is written, and not when the call runs.
+
 - PostgreSQL: `secret shop = postgres(env("SHOP_URL"))`, and `shop.query[Product]("select ...", id)` and `shop.one[Product](...)`, whose rows are checked against the record, column by column, before the program sees them. A query gives at most 1000 rows, the connections read only and stop a statement after 5 s, and a call that queries waits for its rows and is answered when it ends. Tested against a real PostgreSQL in CI; `bench/query.ts` measures it.
 - A program in many files. `import orders` and `import billing.invoices { Invoice, issue as bill }` bring a module of the program, `export` makes a declaration reachable, `export import` gives names again, a folder may have a front file, and a module under `internal/` is reached only from its folder. Only a module's own effects write its state. Cycles, an import that nothing uses, and a name brought over another are refused where they are written. What a module stores is named by the module, `orders.place`, and a program of one file is as it was. See Modules in the reference and docs/design/modules.md.
 - `skelpy graph` prints each file of a program and what it imports.
@@ -26,6 +29,9 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 - A hole of a screen's text shows a value: an Option is tested with `is some(name)` first, and a list or a record is shown by its fields, as in any other text.
 
 ### Fixed
+
+- A job of the clock whose call waited for a database did not tell the windows what it changed, or set the server's clock for what it scheduled, until something else did.
+- The outbox found the first message of each intention by walking it once for each message, so a long queue cost the square of its length on each pass. It is found in one walk.
 
 - A call that changed nothing appended an event to the log and waited for its write to the disk, so a search that reads as a person types wrote the log at each key (I-72). It appends nothing now: a read with the end of its turn costs about 0.07 ms where it cost 2 ms. A value written as it was is no change either. A job of the clock, a call through a gate, and a call that hands out an identity still commit, since each is done once. The answer to a read's call id is kept in memory.
 - A migration written again in another layout, with other spaces or lines, refused the log it had written, since its check covered the columns where each field was written. It covers what the steps say. A log written before is still read.

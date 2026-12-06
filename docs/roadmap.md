@@ -22,7 +22,7 @@ These come before any second machine. They are what the first people who run a p
 
 **2. Where the log is kept, and checkpoints.** Built on `main`, for the next release: SQLite was measured against the file and is the store; a log opens from its last checkpoint, and a `forget` writes back only its own rows. See [storage](design/storage.md).
 
-**3. Connections to databases.** PostgreSQL first, then MySQL and SQLite, then MongoDB. A read is checked row by row against a record; a write is a message sent after the event is on disk, and runs once by its key in the same database transaction. See [databases](design/databases.md).
+**3. Connections to databases.** Reads and writes of PostgreSQL are built on `main`: a read is checked row by row against a record; a write is a message sent after the event is on disk, and runs once by its key in the same database transaction. Still to come: `skelpy check --db`, MySQL and SQLite, then MongoDB. See [databases](design/databases.md).
 
 **The operator in a window.** A person becomes the operator in a window by a one-time code that `skelpy operator link` prints, as devices are linked. From I-37. Keeps rules 3 and 9.
 

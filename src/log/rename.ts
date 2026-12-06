@@ -37,7 +37,7 @@ function renameOp(renames: Renames, op: Value): Value {
   const kind = textOf(op, "op");
   const f = op.f.map(([key, item]): [string, Value] => {
     if (item.t !== "text") return [key, renameValue(renames, item)];
-    if (key === "name" || key === "undo") return [key, vtext(renamed(renames, item.s))];
+    if (key === "undo" || key === "then" || (key === "name" && !textOf(op, "db"))) return [key, vtext(renamed(renames, item.s))];
     if (key === "key" && kind === "after") {
       const bar = item.s.indexOf("|");
       return [key, vtext(bar < 0 ? item.s : `${renamed(renames, item.s.slice(0, bar))}${item.s.slice(bar)}`)];

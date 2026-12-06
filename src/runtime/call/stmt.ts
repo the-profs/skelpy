@@ -179,14 +179,37 @@ export function runStmts(host: StmtHost, body: Stmt[], env: Env, writes: [string
     }
     if (stmt.k === "after") {
       const at = host.time + BigInt(stmt.ms);
-      const args = stmt.args.map((arg) => host.ev(arg, env));
-      const op: Record<string, Value> = { op: vtext("after"), name: vtext(stmt.name), args: { t: "list", xs: args }, at: vint(at) };
+      let args = stmt.args.map((arg) => host.ev(arg, env));
+      let name = stmt.name;
+      let hashed = args;
+      let target: { db: string; sql: Value } | null = null;
+      if (stmt.exec) {
+        // A write to a database goes by the connection's own name, and its statement is part of what the key holds:
+        // the same key with another statement is another intention, and is refused as one.
+        const conn = env.get(stmt.exec.conn);
+        if (conn?.t !== "tag" || !conn.name.startsWith("secret:")) throw new Halt("unavailable", `${stmt.exec.conn} is not a connection`);
+        const sql = args[0];
+        if (sql?.t !== "text") throw new Halt("unavailable", "a write names its statement");
+        target = { db: conn.name.slice("secret:".length), sql };
+        name = `${target.db}.exec`;
+        args = args.slice(1);
+        hashed = [sql, ...args];
+      }
+      const op: Record<string, Value> = { op: vtext("after"), name: vtext(name), args: { t: "list", xs: args }, at: vint(at) };
+      if (target) {
+        op.db = vtext(target.db);
+        op.sql = target.sql;
+      }
       if (stmt.key) {
         const key = crossingText(host.ev(stmt.key, env));
         if (!key || !stmt.compensate) throw new Halt("unavailable");
         // The key is scoped to the effect it calls, so one value may name two intentions.
-        op.key = vtext(`${stmt.name}|${key}`);
-        op.hash = vtext(host.hashArgs(args));
+        op.key = vtext(`${name}|${key}`);
+        op.hash = vtext(host.hashArgs(hashed));
+        if (stmt.then) {
+          op.then = vtext(stmt.then.name);
+          op.thenArgs = { t: "list", xs: stmt.then.args.map((arg) => host.ev(arg, env)) };
+        }
         op.from = vtext(host.worldId);
         op.undo = vtext(stmt.compensate.name);
         op.undoArgs = { t: "list", xs: stmt.compensate.args.map((arg) => host.ev(arg, env)) };

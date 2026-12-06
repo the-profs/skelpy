@@ -1,6 +1,6 @@
 # Design: connecting to a database
 
-Status: reads from PostgreSQL are built (see Databases in the reference). Writes as messages, `skelpy check --db`, and the other databases are to come.
+Status: reads and writes of PostgreSQL are built (see Databases in the reference). `skelpy check --db` and the other databases are to come.
 
 ## The problem
 
@@ -51,16 +51,16 @@ effect search(shop: secret, words: Text) -> List[Product] {
 A write to the database must not happen twice and must not happen for an effect that did not commit. So it is a message, as a crossing is:
 
 ```sky
-effect place(order: Id, total: Money[eur]) {
+effect place(shop: secret, order: Id, total: Money[eur]) {
   allow anyone
   orders[order] <- Order { id: order, total: total, synced: false }
-  after 0.ms shop.exec("insert into orders (id, total_cents) values ($1, $2)", order, total) key order else sync_failed(order)
+  after 0.ms shop.exec("insert into orders (id, total_cents) values ($1, $2)", order, total) key order then synced(order) else sync_failed(order)
 }
 ```
 
 - The `exec` is sent after the event is on disk, from the outbox, as a crossing is. It is retried after a failure of the network, with a growing wait.
 - It runs once. The key goes into a table `skelpy_done (key, hash)` in the same database transaction as the statement: a key already there is not run again, and the same key with other arguments fails and runs `else`, as a crossing does. So the write is exactly once in the database, even though delivery is at least once.
-- `then` and `else` are effects that take what the statement returned, so the program records the outcome in its state.
+- `then` and `else` are effects that the program names with their values, so the program records the outcome in its state. What the statement returned is not given to them (see the limits).
 - MongoDB has no SQL. Its reads and writes are `docs.find[Product]("products", { name: words })` and `docs.insert("orders", { ... }) key order`, with the same rules: values only as values, rows checked against a record, writes once by key in a `skelpy_done` collection.
 
 ## Personal data
@@ -70,6 +70,20 @@ A value read from a database is personal only if the record that reads it says s
 ## How reads were built
 
 A query that waits is not a promise inside the language: an effect is evaluated as it always is, and when it asks for rows that are not there yet, the call stops and is run again from its start once they are, with every row it has read so far. An effect that queries writes no shared state, so running it again changes nothing but what it reads; the rows it read are kept for the call, so each query goes to the database once. A call that does not query costs nothing more. `bench/query.ts` measures it: the runtime's part of a call that waits for one row is about 0.1 ms, beside 0.07 ms for a call that commits a write, and a call that reads one row of a local PostgreSQL about 0.4 ms, 500 of them at once 50 ms. The bench fails when the runtime's part is more than six times a call that writes.
+
+## How writes were built
+
+The statement goes in the event as a message of the outbox, as a crossing does: `after` with the connection, the statement, the values, the key, `then` and `else`. The hash that goes with the key is of the statement and the values together, so the same key for another statement is another intention. Nothing else of crossings changed: the outbox, its order within an intention, the backoff, and the checkpoint carry a write as they carry a message.
+
+What was decided, and why:
+
+- **`then` is optional, `else` is not.** Without `then`, an event of the clock marks the message done, so a restart does not send it again. Without `else` a refused write would have nowhere to go.
+- **Which errors are tried again.** The class of the SQLSTATE says it: 08 (connection), 40 (a race or a deadlock), 53 (resources), 57 (the server stopping, or a statement stopped for its time), 58 (the system), and 25006 (a replica that reads only). Every other error of the server is the statement's own and goes to `else`; an error that is not of the server, a connection that closed or never opened, is tried again. A connection that closed after the database committed is the case the key is for: the write is sent again, and the key answers that it was done.
+- **A `then` that refuses.** The write is in the database and cannot be taken back by the language, so the message is done, and the server log says so. The program's `else` is for a write that did not happen.
+- **How many at once.** A database takes so many writes at once, 8 for PostgreSQL, the size of the pool that writes. Without a bound, 500 writes queued at once waited for a connection longer than its 5 s and failed. The others wait in the outbox, and are not looked at until there is room, so each pass over the outbox is one walk and not one for each waiting write.
+- **The key's table.** `skelpy_done (key text primary key, hash text, done_at timestamptz)` is made by the first write with `create table if not exists`. A database where the program may not create it is given it by its owner. The keys stay: a write sent after a long time is still known. A program that wants them gone deletes old rows itself, as it would any table.
+
+Measured by `bench/query.ts`. The runtime's part of a call that sends a write and of the `then` that records it is about 0.07 ms, beside 0.05 ms for a call that commits. Against a local PostgreSQL, 500 writes, each in its own transaction with its key, are sent and recorded in about 0.5 s; the driver alone does one in 0.14 ms with 8 at once, and the rest is the round trips of the transaction and the commit of each. The outbox was a cost found by measuring: finding the head of each intention walked the outbox once for each message, so 2000 queued writes took 28 s to drain. The heads are now found in one walk for each round of a pass, and the writes that wait for room are not looked at: 2000 take 1.5 s.
 
 ## How it is built
 

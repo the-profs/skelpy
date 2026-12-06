@@ -52,7 +52,9 @@ export type Crossing = {
   elseArgs: Value[];
   at: bigint;
   hash: string;
-  kind: "" | "forget";
+  kind: "" | "forget" | "exec";
+  // A write to a database: the connection, the statement, and the effect that records it was done.
+  exec?: { db: string; sql: string; thenName: string; thenArgs: Value[] };
 };
 
 export type Delivery = { key: string; subjects: string[] };
@@ -557,7 +559,8 @@ export function crossingFrom(event: Event, op: Value, ord: number): Crossing {
     elseArgs: field(op, "undoArgs")?.t === "list" ? field(op, "undoArgs")!.xs : [],
     at: intOf(op, "at"),
     hash: textOf(op, "hash") || argsHash(field(op, "args")?.t === "list" ? field(op, "args")!.xs : []),
-    kind: textOf(op, "op") === "forget" ? "forget" : "",
+    kind: textOf(op, "op") === "forget" ? "forget" : textOf(op, "db") ? "exec" : "",
+    ...(textOf(op, "db") ? { exec: { db: textOf(op, "db"), sql: textOf(op, "sql"), thenName: textOf(op, "then"), thenArgs: listOf(field(op, "thenArgs")) } } : {}),
   };
 }
 
@@ -594,6 +597,10 @@ export function replayPending(log: Event[], open: PendingJob[] = []): PendingJob
     open = open.filter((job) => !(job.name === event.name && sameArgs(job.args, fired) && job.at <= event.time));
   }
   return open;
+}
+
+function listOf(value: Value | undefined): Value[] {
+  return value?.t === "list" ? value.xs : [];
 }
 
 export function textOf(value: Value | undefined, name: string): string {

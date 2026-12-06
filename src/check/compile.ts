@@ -223,8 +223,9 @@ function checkSecrets(prog: Program) {
     const visit = (stmts: Stmt[]) => {
       for (const stmt of stmts) {
         if (stmt.k === "call" && waiting.has(stmt.name)) fail(stmt.span, `${stmt.name} waits for a database, and an effect does not call it`, `run it with after, or call it from a window`);
-        if (stmt.k === "after" && stmt.key && (waiting.has(stmt.name) || waiting.has(stmt.compensate?.name ?? ""))) {
-          fail(stmt.span, `${waiting.has(stmt.name) ? stmt.name : stmt.compensate!.name} waits for a database, and a message with a key does not run it`, "send the message to an effect that does not query, and query from a window or with after without a key");
+        const waits = stmt.k === "after" && stmt.key ? [stmt.exec ? "" : stmt.name, stmt.then?.name ?? "", stmt.compensate?.name ?? ""].find((name) => waiting.has(name)) : undefined;
+        if (waits) {
+          fail(stmt.span, `${waits} waits for a database, and a message with a key does not run it`, "send the message to an effect that does not query, and query from a window or with after without a key");
         }
         if (stmt.k === "if") {
           visit(stmt.then);

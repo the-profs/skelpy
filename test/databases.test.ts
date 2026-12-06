@@ -3,6 +3,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { load, World } from "../src/runtime/world.ts";
 import { show, vint, vtext, type Value } from "../src/value/value.ts";
+import { WriteError } from "../src/db/driver.ts";
 
 const program = (body: string) => `record Product {\n  id: Int\n  name: Text\n  price: Money[eur]\n  note: Option[Text]\n}\n${body}\nscreen Page { text "shop" }\n`;
 
@@ -176,5 +177,242 @@ describe.skipIf(!url)("PostgreSQL", () => {
     expect(outcomes.every((outcome) => outcome.ok)).toBe(true);
     expect(performance.now() - started).toBeLessThan(5000);
     await w.closeDatabases();
+  });
+});
+
+// A write to a database is a message: sent once the event is on disk, done once by its key, and recorded by `then`
+// or refused to `else`.
+describe("a write to a database", () => {
+  const source = program(`secret shop = connect("memory://shop")
+record Order {
+  id: Id
+  total: Money[eur]
+  state: Text
+}
+shared orders: List[Order] = []
+effect place(shop: secret, total: Money[eur]) -> Id {
+  allow anyone
+  let order = Id.new()
+  orders[order] <- Order { id: order, total: total, state: "placed" }
+  after 0.ms shop.exec("insert into sales (id, total) values ($1, $2)", order, total) key order then synced(order) else failed(order)
+  order
+}
+effect bad(shop: secret, n: Int) {
+  allow anyone
+  after 0.ms shop.exec("insert into sales (id, total) values ($1)", n, n) key n else failed_n(n)
+}
+effect plain(shop: secret, n: Int) {
+  allow anyone
+  after 0.ms shop.exec("insert into sales (id, total) values ($1, $2)", n, n) key n else failed_n(n)
+}
+effect synced(order: Id) {
+  allow caller == clock
+  orders[order].state <- "synced"
+}
+effect failed(order: Id) {
+  allow caller == clock
+  orders[order].state <- "failed"
+}
+shared refused = 0
+effect failed_n(n: Int) {
+  allow caller == clock
+  refused <- refused + 1
+}
+effect sales(shop: secret) -> List[Sale] {
+  allow anyone
+  shop.query[Sale]("select id, total from sales")
+}
+record Sale {
+  id: Id
+  total: Money[eur]
+}`);
+  const eur = (cents: bigint): Value => ({ t: "money", cents, cur: "EUR" });
+  const state = (world: World, id: Value) => {
+    const rows = world.read("orders");
+    const row = rows?.t === "list" ? rows.xs.find((item) => item.t === "rec" && JSON.stringify(item.f.find(([k]) => k === "id")?.[1]) === JSON.stringify(id)) : undefined;
+    const value = row?.t === "rec" ? row.f.find(([k]) => k === "state")?.[1] : undefined;
+    return value?.t === "text" ? value.s : "";
+  };
+
+  test("is sent after the commit, once, and then records it", () => {
+    const world = new World(load(source));
+    const placed = world.call("place", "anna", [eur(1250n)]);
+    expect(placed.ok).toBe(true);
+    const id = placed.ok ? placed.result : vint(0n);
+    expect(state(world, id)).toBe("synced");
+    const sales = world.call("sales", "anna", []);
+    expect(sales.ok && sales.result.t === "list" && sales.result.xs.length).toBe(1);
+    // The order, then what recorded the write: two events, and nothing left to send.
+    expect(world.log.map((event) => event.name)).toEqual(["place", "synced"]);
+    expect(world.outbox.length).toBe(0);
+  });
+
+  test("a statement the database refuses goes to else, and is not tried again", () => {
+    const world = new World(load(source));
+    world.call("bad", "anna", [vint(1n)]);
+    expect(world.read("refused")).toEqual(vint(1n));
+    expect(world.logs.join("\n")).toContain("shop: insert columns do not match values");
+    world.advance(3_600_000);
+    expect(world.read("refused")).toEqual(vint(1n));
+  });
+
+  test("without then, an event says it was done", () => {
+    const world = new World(load(source));
+    world.call("plain", "anna", [vint(7n)]);
+    expect(world.log.map((event) => event.name)).toEqual(["plain", "ack"]);
+    // The same key with the same statement and values is the same write, and is not sent again.
+    world.call("plain", "anna", [vint(7n)]);
+    const sales = world.call("sales", "anna", []);
+    expect(sales.ok).toBe(false);
+  });
+
+  test("a database that cannot be reached is tried again, longer each time, until it is", async () => {
+    const world = new World(load(source));
+    let down = 2;
+    const statements: string[] = [];
+    const keys = new Map<string, string>();
+    world.useDriver("shop", {
+      read: () => [],
+      exec(sql: string, _params: Value[], key: string, hash: string) {
+        return new Promise((resolve, reject) =>
+          setTimeout(() => {
+            if (down-- > 0) return reject(new WriteError("connection refused", true));
+            if (keys.has(key)) return resolve(keys.get(key) === hash ? "done" : "conflict");
+            keys.set(key, hash);
+            statements.push(sql);
+            resolve("done");
+          }, 2),
+        );
+      },
+    });
+    let woken = 0;
+    world.wake = () => void woken++;
+    const placed = world.call("place", "anna", [eur(500n)]);
+    const id = placed.ok ? placed.result : vint(0n);
+    for (let i = 0; i < 6 && state(world, id) !== "synced"; i++) {
+      await Bun.sleep(10);
+      world.advance(60_000);
+    }
+    expect(state(world, id)).toBe("synced");
+    expect(statements.length).toBe(1);
+    expect(woken).toBeGreaterThan(0);
+    expect(world.logs.filter((line) => line.includes("connection refused")).length).toBe(2);
+  });
+
+  test("after a restart, a write the database already did is not done twice, and then still records it", async () => {
+    const { mkdtempSync, rmSync } = await import("fs");
+    const { join } = await import("path");
+    const { tmpdir } = await import("os");
+    const { attachLog } = await import("../src/log/disk.ts");
+    const dir = mkdtempSync(join(tmpdir(), "skelpy-exec-"));
+    const path = join(dir, "app.sky.log");
+    const statements: string[] = [];
+    const keys = new Map<string, string>();
+    const held: { answer?: () => void } = {};
+    const driver = (hold: boolean) => ({
+      read: () => [],
+      exec(sql: string, _params: Value[], key: string, hash: string) {
+        // The database commits at once; the answer is held, as when the server stops before it hears it.
+        const known = keys.get(key);
+        if (known === undefined) {
+          keys.set(key, hash);
+          statements.push(sql);
+        }
+        const said = known === undefined || known === hash ? "done" : "conflict";
+        return new Promise<"done" | "conflict">((resolve) => (hold ? (held.answer = () => resolve(said)) : resolve(said)));
+      },
+    });
+    try {
+      const first = new World(load(source));
+      first.useDriver("shop", driver(true));
+      attachLog(first, path);
+      const placed = first.call("place", "anna", [eur(900n)]);
+      const id = placed.ok ? placed.result : vint(0n);
+      first.flush?.();
+      expect(statements.length).toBe(1);
+      first.closeLog?.();
+      const second = new World(load(source));
+      second.useDriver("shop", driver(false));
+      attachLog(second, path);
+      for (let i = 0; i < 5 && state(second, id) !== "synced"; i++) await Bun.sleep(5);
+      expect(state(second, id)).toBe("synced");
+      expect(statements.length).toBe(1);
+      second.closeLog?.();
+      held.answer?.();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("is a message with a key, a literal, and values a database takes", () => {
+    const body = (line: string, params = "shop: secret, n: Int") => program(`secret shop = postgres(env("SHOP_URL"))\nsecret pin = env("PIN")\neffect w(${params}) {\n  allow anyone\n  ${line}\n}\neffect no(n: Int) {\n  allow caller == clock\n}\neffect yes(n: Int) {\n  allow caller == clock\n}`);
+    expect(() => load(body(`after 0.ms shop.exec("insert into t (a) values ($1)", n) key n then yes(n) else no(n)`))).not.toThrow();
+    expect(() => load(body(`after 0.ms shop.exec("insert into t (a) values ($1)", n) else no(n)`))).toThrow(/names a key, so it is done once/);
+    expect(() => load(body(`after 0.ms shop.exec("select a from t", n) key n else no(n)`))).toThrow(/exec writes, and a select is a query/);
+    expect(() => load(body(`after 0.ms shop.exec("insert into t (a) values ($1)", [n]) key n else no(n)`))).toThrow(/is not a parameter of a statement/);
+    expect(() => load(body(`after 0.ms shop.exec("insert into t (a) values ({n})") key n else no(n)`))).toThrow(/a write is a literal statement/);
+    expect(() => load(body(`shop.exec("insert into t (a) values ($1)", n)`))).toThrow(/a write to a database is a message/);
+    expect(() => load(body(`after 0.ms yes(n) key n then no(n) else no(n)`))).toThrow(/then follows a write to a database/);
+    expect(() => load(body(`after 0.ms pin.exec("insert into t (a) values ($1)", n) key n else no(n)`, "pin: secret, n: Int"))).toThrow(/only a connection to a database is written/);
+    expect(() => load(body(`shop.query[Product]("select id, name, price, note from p where id = $1", [n])`))).toThrow(/is not a parameter of a statement/);
+  });
+});
+
+describe.skipIf(!url)("PostgreSQL writes", () => {
+  const { postgresDriver } = require("../src/db/postgres.ts") as typeof import("../src/db/postgres.ts");
+  const admin = url ? new Bun.SQL(url) : null;
+  const schema = `skelpy_write_${process.pid}`;
+  // The keys of the writes, which the database keeps after the test, are this run's own.
+  const base = BigInt(process.pid) * 1000n + BigInt(Date.now() % 1000);
+  afterAll(async () => {
+    await admin?.unsafe(`drop schema if exists ${schema} cascade`);
+    await admin?.unsafe(`delete from skelpy_done where key in ('shop.exec|i:${base + 1n}', 'shop.exec|i:${base + 2n}')`).catch(() => {});
+    await admin?.close();
+  });
+  const source = `secret shop = postgres(env("SKELPY_TEST_POSTGRES"))
+shared done = 0
+shared refused = 0
+effect send(shop: secret, id: Int, name: Text) {
+  allow anyone
+  after 0.ms shop.exec("insert into ${schema}.sales (id, name) values ($1, $2)", id, name) key id then recorded(id) else lost(id)
+}
+effect recorded(id: Int) {
+  allow caller == clock
+  done <- done + 1
+}
+effect lost(id: Int) {
+  allow caller == clock
+  refused <- refused + 1
+}
+screen Page { text "{done}" }
+`;
+  const settled = async (w: World, name: string, want: bigint) => {
+    for (let i = 0; i < 200 && w.read(name)?.t === "int" && (w.read(name) as { n: bigint }).n < want; i++) await Bun.sleep(5);
+    return w.read(name);
+  };
+
+  test("a write runs once in a transaction with its key, and a refused one goes to else", async () => {
+    await admin!.unsafe(`create schema if not exists ${schema}`);
+    await admin!.unsafe(`create table ${schema}.sales (id bigint primary key, name text not null check (name <> ''))`);
+    const w = new World(load(source));
+    w.useDriver("shop", postgresDriver(url!, { statementMs: 1000 }));
+    expect(w.call("send", "anna", [vint(base + 1n), vtext("tea")]).ok).toBe(true);
+    expect(await settled(w, "done", 1n)).toEqual(vint(1n));
+    // A second world with no memory of the first sends the same write: the database holds its key.
+    const again = new World(load(source));
+    again.useDriver("shop", postgresDriver(url!, { statementMs: 1000 }));
+    expect(again.call("send", "anna", [vint(base + 1n), vtext("tea")]).ok).toBe(true);
+    expect(await settled(again, "done", 1n)).toEqual(vint(1n));
+    expect((await admin!.unsafe(`select count(*)::int as n from ${schema}.sales`))[0].n).toBe(1);
+    // The same key with other values is another intention: it is not run, and goes to else.
+    expect(again.call("send", "bruno", [vint(base + 1n), vtext("coffee")]).ok).toBe(true);
+    expect(await settled(again, "refused", 1n)).toEqual(vint(1n));
+    // A statement the database refuses, here by a check, goes to else and leaves no key.
+    expect(w.call("send", "anna", [vint(base + 2n), vtext("")]).ok).toBe(true);
+    expect(await settled(w, "refused", 1n)).toEqual(vint(1n));
+    expect(w.logs.join("\n")).toContain("23514");
+    expect((await admin!.unsafe(`select count(*)::int as n from skelpy_done where key = 'shop.exec|i:${base + 2n}'`))[0].n).toBe(0);
+    await w.closeDatabases();
+    await again.closeDatabases();
   });
 });

@@ -629,10 +629,39 @@ class Checker {
   }
 
   private after(stmt: Stmt & { k: "after" }, scope: Scope) {
-    this.callEffect(stmt.name, stmt.args, scope, stmt.span, "after");
+    if (stmt.exec) this.exec(stmt, stmt.exec.conn, scope);
+    else this.callEffect(stmt.name, stmt.args, scope, stmt.span, "after");
     if (stmt.key) this.expr(stmt.key, scope);
+    if (stmt.then) this.callEffect(stmt.then.name, stmt.then.args, scope, stmt.span, "then");
     if (stmt.compensate) {
       this.callEffect(stmt.compensate.name, stmt.compensate.args, scope, stmt.span, "else");
+    }
+  }
+
+  // A write to a database: a connection, a statement that is a literal, and parameters a database takes.
+  private exec(stmt: Stmt & { k: "after" }, conn: string, scope: Scope) {
+    const secret = this.prog.secrets.find((item) => item.name === conn);
+    const [sql, ...params] = stmt.args;
+    if (!secret || (secret.source !== "connect" && secret.source !== "postgres")) {
+      this.err(stmt.span, `${conn} is a secret, and only a connection to a database is written`, `secret ${conn} = postgres(env("..."))`);
+    }
+    if (!sql || sql.k !== "text") {
+      this.err(stmt.span, "a write is a literal statement, and its parameters stay separate", `after 0.ms ${conn}.exec("insert into t (a) values ($1)", a) key a else failed(a)`);
+      for (const arg of stmt.args) this.expr(arg, scope);
+      return;
+    }
+    this.expr(sql, scope);
+    if (/^\s*(select|with)\b/i.test(sql.s)) this.err(sql.span, "exec writes, and a select is a query", `${conn}.query[Row]("${sql.s.trim().slice(0, 30)}...")`);
+    this.sqlParams(params, scope);
+  }
+
+  // What a statement of a database takes as a parameter: a number, a text, a truth, an amount, an Id, a Time, a tag,
+  // or an Option of one, which is NULL when it is none.
+  private sqlParams(params: SExpr[], scope: Scope) {
+    const takes = (t: Ty): boolean => ["any", "int", "text", "bool", "money", "id", "time", "tag"].includes(t.k) || (t.k === "opt" && takes(t.of));
+    for (const param of params) {
+      const t = this.expr(param, scope);
+      if (!takes(t)) this.err(param.span, `a ${show(t)} is not a parameter of a statement`, "a parameter is an Int, a Text, a Bool, an amount, an Id, a Time, a tag, or an Option of one");
     }
   }
 
@@ -1021,8 +1050,16 @@ class Checker {
       return ID;
     }
     const recv = this.expr(e.recv, scope);
-    const args = e.args.map((arg) => this.expr(arg, scope));
+    if (recv.k === "secret" && (e.name === "query" || e.name === "one") && e.args.length > 0) {
+      this.expr(e.args[0]!, scope);
+      this.sqlParams(e.args.slice(1), scope);
+    }
+    const args = recv.k === "secret" && (e.name === "query" || e.name === "one") ? [] : e.args.map((arg) => this.expr(arg, scope));
     if (recv.k === "secret") {
+      if (e.name === "exec") {
+        this.err(e.span, "a write to a database is a message, sent once the event is on disk, and not a value", `after 0.ms ${e.recv.k === "name" ? e.recv.n : "db"}.exec("insert ...", x) key x else failed(x)`);
+        return ANY;
+      }
       if ((e.name === "query" || e.name === "one") && e.kind) {
         const row = this.queryRow(e.kind);
         return e.name === "query" ? { k: "list", of: row } : { k: "opt", of: row };

@@ -4,7 +4,7 @@ import { personalAccess } from "../check/personal.ts";
 import { FLOW_CAP, type Program, type QueueNeed } from "../check/program.ts";
 import { assertSchema, schemaHeader, type SchemaHeader } from "../check/schema.ts";
 import { runQuery, type Database } from "./query.ts";
-import { QUERY_ROWS, RowError, rowValue, Suspend, type Driver, type Row } from "../db/driver.ts";
+import { QUERY_ROWS, RowError, rowValue, Suspend, WriteError, type Driver, type Row, type Written } from "../db/driver.ts";
 import { postgresDriver } from "../db/postgres.ts";
 
 // How many queries one call may wait for, one after another, before it is refused.
@@ -25,7 +25,7 @@ import { CROSS, applySchedule, argsHash, callKey, conflictMark, foldCrossings, f
 import { indexMarks, personalSubjects, sealAgainst, sealValue, unindexMarks } from "../value/personal.ts";
 import { equal, field, idKey, isTruthy, rec, reveal, vid, vint, vtext, NONE, type Value } from "../value/value.ts";
 import { accountId, CODE_LIFE_MS, CODES_PER_PERSON, codeKey, JOIN_FAILURES, JOIN_WINDOW_MS, newCode, newToken, hasRoom, openGate, take, tokenKey, verifyOperator, type Bucket } from "./call/admit.ts";
-import { deliverReady, headCrossing } from "./journal/crossing.ts";
+import { deliverReady, headCrossing, readyHeads } from "./journal/crossing.ts";
 import { createFlowCache } from "./session/flow.ts";
 import { renameEvent, renameHeader, renameValue } from "../log/rename.ts";
 import { checkpointValue, type CheckpointData } from "./journal/checkpoint.ts";
@@ -1224,6 +1224,8 @@ export class World {
           this.pending = this.pending.filter((item) => item !== job);
           this.retries.delete(job);
           if (!final.ok) this.settle(job, final);
+          // What it scheduled may be due sooner than the server's clock is set, and what it wrote is to be shown.
+          this.wake?.();
         });
         continue;
       }
@@ -1252,7 +1254,8 @@ export class World {
         const args = job.args.map((arg) => this.ev(arg, env));
         if (!job.daily) {
           // A call that waits for a database ends on its own, and the next period is not held for it.
-          this.call(job.name, "clock", args, this.clockId);
+          const outcome = this.call(job.name, "clock", args, this.clockId);
+          if (outcome.ok === false && outcome.until) void outcome.until.then(() => this.wake?.());
           job.at += BigInt(job.ms);
           continue;
         }
@@ -1270,6 +1273,7 @@ export class World {
         if (outcome.ok === false && outcome.until) {
           void outcome.until.then((final) => {
             if (!final.ok) this.refused(job.name, args, final, [everyMark(key)]);
+            this.wake?.();
           });
         } else if (this.seq === before) this.refused(job.name, args, outcome, [everyMark(key)]);
         job.at = nextEvery(job, job.at);
@@ -1739,7 +1743,22 @@ export class World {
         (busy) => {
           this.delivering = busy;
         },
-        (skip) => headCrossing(this.outbox, this.time, (job) => job.kind !== "forget" && !skip.has(job.intent)),
+        (skip) => {
+          // A write that is in flight is not looked at until its answer is there, and of the writes not sent yet, only
+          // as many as their database takes now: the others wait without a step, so a long queue of writes costs
+          // one walk of the outbox for each pass and not one for each write.
+          const room = new Map<string, number>();
+          return readyHeads(this.outbox, this.time, (job) => {
+            if (job.kind === "forget" || skip.has(job.intent)) return false;
+            if (!job.exec) return true;
+            const state = this.written.get(job.key);
+            if (state) return !!(state.answer || state.error);
+            const db = job.exec.db;
+            const left = room.get(db) ?? this.writersOf(db) - (this.writesOut.get(db) ?? 0);
+            room.set(db, left - 1);
+            return left > 0;
+          });
+        },
         (job) => this.receive(job),
       );
     } finally {
@@ -1765,7 +1784,8 @@ export class World {
   }
 
   hand(other: World): string {
-    const job = headCrossing(this.outbox, this.time);
+    // A write to a database goes to the database, and not to another server.
+    const job = headCrossing(this.outbox, this.time, (item) => item.kind !== "exec");
     if (!job) return "later";
     const group = job.kind === "forget" ? `${job.from || this.worldId}:forget:${job.key}` : `${job.from || this.worldId}:${job.intent}`;
     const result = other.accept(job, group);
@@ -1827,8 +1847,9 @@ export class World {
     return result;
   }
 
-  private acknowledge(job: Crossing) {
-    if (this.doneCross.has(job.key)) return;
+  // An event of the clock that marks a message done. One that cannot be written leaves the message to send again.
+  private acknowledge(job: Crossing): boolean {
+    if (this.doneCross.has(job.key)) return true;
     const subjects: Value[] = [];
     if (job.kind !== "forget") for (const arg of [...job.args, ...job.elseArgs]) personalSubjects(arg, subjects);
     this.seq += 1n;
@@ -1849,8 +1870,16 @@ export class World {
       call: "",
     };
     this.log.push(event);
+    try {
+      this.saved(event);
+    } catch (err) {
+      this.log.pop();
+      this.seq -= 1n;
+      this.serverLog(err instanceof Error ? err.message : String(err));
+      return false;
+    }
     this.noteEvent(event);
-    this.saved(event);
+    return true;
   }
 
   // The shared names that hold a mark of these people. It is read before their values are cleared.
@@ -1939,6 +1968,7 @@ export class World {
     if (listed.ord !== head) return "held";
     this.outbox = this.outbox.filter((item) => item !== listed);
     this.lastCrossing = listed;
+    if (listed.exec) return this.receiveWrite(listed, listed.exec);
     const ran = this.runCrossing(listed.name, listed.args);
     if (ran === "done") return "done";
     if (ran === "later") {
@@ -1952,6 +1982,133 @@ export class World {
       return "held";
     }
     return this.retryLater(listed);
+  }
+
+  // ---- writes to a database
+
+  // What a database answered to each write, until the event that records it commits. A write in flight is there
+  // with no answer yet. Neither is in the log: after a restart the write is sent again, and the database, which
+  // holds its key, does not run it twice.
+  private written = new Map<string, { answer?: Written; error?: WriteError }>();
+  // Called when a write to a database ended, so a server tells the windows and sets its clock again.
+  wake: (() => void) | null = null;
+
+  // A write is sent once it is first at the head of its intention, and the message waits for its answer. With it,
+  // `then` records that it was done, or `else` that it was refused: each of them is the event that marks the message
+  // done. A database that could not be reached is tried again, longer each time.
+  private receiveWrite(job: Crossing, exec: NonNullable<Crossing["exec"]>): string {
+    let state = this.written.get(job.key);
+    if (!state) {
+      // A database takes so many writes at once; the others wait their turn, and the one that ends sends the next.
+      if ((this.writesOut.get(exec.db) ?? 0) >= this.writersOf(exec.db)) {
+        this.outbox.push(job);
+        return "held";
+      }
+      state = this.sendWrite(job, exec);
+      if (!state.answer && !state.error) {
+        this.outbox.push(job);
+        return "held";
+      }
+    }
+    if (!state.answer && !state.error) {
+      this.outbox.push(job);
+      return "held";
+    }
+    this.written.delete(job.key);
+    const keep = (): string => {
+      this.written.set(job.key, state!);
+      this.outbox.push(job);
+      return "held";
+    };
+    if (state.error?.retry) {
+      this.serverLog(`${exec.db}: ${state.error.message}`);
+      return this.retryLater(job);
+    }
+    if (state.answer === "done") {
+      if (!exec.thenName) return this.acknowledge(job) ? "done" : keep();
+      const ran = this.runCrossing(exec.thenName, exec.thenArgs);
+      if (ran === "done") return "done";
+      if (ran === "later") return keep();
+      // The write is in the database, so it is not sent again: the message is done, and the server log says that
+      // what records it refused.
+      this.serverLog(`${exec.db}: the write of ${job.key.slice(job.key.indexOf("|") + 1)} was done, and ${exec.thenName} refused to record it`);
+      return this.acknowledge(job) ? "done" : keep();
+    }
+    this.serverLog(state.answer === "conflict"
+      ? `${exec.db}: the key ${job.key.slice(job.key.indexOf("|") + 1)} was written before with another statement or other values, so this one is not`
+      : `${exec.db}: ${state.error!.message}`);
+    const undone = job.elseName ? this.runCrossing(job.elseName, job.elseArgs) : "refused";
+    if (undone === "done") return "done";
+    if (undone === "later") return keep();
+    return this.retryLater(job);
+  }
+
+  // The write goes to its database: at once to the memory stand-in, and to a server with an answer that comes later.
+  private sendWrite(job: Crossing, exec: NonNullable<Crossing["exec"]>): { answer?: Written; error?: WriteError } {
+    const settle = (state: { answer?: Written; error?: WriteError }) => {
+      this.written.set(job.key, state);
+      return state;
+    };
+    const secret = this.prog.secrets.find((item) => item.name === exec.db);
+    if (!secret || (secret.source !== "connect" && secret.source !== "postgres")) return settle({ error: new WriteError(`${exec.db} is not a connection of this program`, false) });
+    if (this.down.has(exec.db) || this.secretMaterial.get(exec.db) === "down") return settle({ error: new WriteError(`connection ${exec.db} is down`, true) });
+    let asked: Written | Promise<Written>;
+    try {
+      if (secret.source === "connect" && !this.drivers.has(exec.db)) asked = this.memoryWrite(exec.db, exec.sql, job.args, job.key, job.hash);
+      else {
+        const driver = this.driver(exec.db, secret.env);
+        if (!driver.exec) return settle({ error: new WriteError(`${exec.db} reads and does not write`, false) });
+        asked = driver.exec(exec.sql, job.args, job.key, job.hash);
+      }
+    } catch (err) {
+      if (err instanceof WriteError) return settle({ error: err });
+      // An address that is not set is a server that is not ready yet, which an operator mends.
+      if (err instanceof Halt) return settle({ error: new WriteError(err.detail ?? err.message, true) });
+      return settle({ error: new WriteError(err instanceof Error ? err.message : String(err), false) });
+    }
+    if (!(asked instanceof Promise)) return settle({ answer: asked });
+    const state: { answer?: Written; error?: WriteError } = {};
+    this.written.set(job.key, state);
+    this.writesOut.set(exec.db, (this.writesOut.get(exec.db) ?? 0) + 1);
+    void asked.then(
+      (answer) => void (state.answer = answer),
+      (err: unknown) => void (state.error = err instanceof WriteError ? err : new WriteError(err instanceof Error ? err.message : String(err), true)),
+    ).then(() => {
+      this.writesOut.set(exec.db, (this.writesOut.get(exec.db) ?? 1) - 1);
+      if (this.autoDeliver) this.deliverCrossings();
+      this.wake?.();
+    });
+    return state;
+  }
+
+  // The writes each database has in flight, and how many it takes.
+  private writesOut = new Map<string, number>();
+  private writersOf(db: string): number {
+    return this.drivers.get(db)?.writers ?? 8;
+  }
+
+  // The memory stand-in writes as a database does: once by its key, with the key in the same step as the statement.
+  private memoryDone = new Map<string, Map<string, string>>();
+  private memoryWrite(db: string, sql: string, params: Value[], key: string, hash: string): Written {
+    let done = this.memoryDone.get(db);
+    if (!done) {
+      done = new Map();
+      this.memoryDone.set(db, done);
+    }
+    const known = done.get(key);
+    if (known !== undefined) return known === hash ? "done" : "conflict";
+    let rows = this.databases.get(db);
+    if (!rows) {
+      rows = new Map();
+      this.databases.set(db, rows);
+    }
+    try {
+      runQuery(rows, sql, params);
+    } catch (err) {
+      throw new WriteError(err instanceof Error ? err.message : String(err), false);
+    }
+    done.set(key, hash);
+    return "done";
   }
 
   // A message that neither its effect nor its `else` took waits, longer each time, and the server log says so.
