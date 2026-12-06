@@ -40,7 +40,7 @@ effect forget(subject: Id) {
 }
 ```
 
-A log has one writer, which holds `<file.sky>.log.lock`. While `dev` or a built server holds it, `call`, `forget`, and `copy` ask that server, on loopback, with the token the lock holds; a second server on the same log stops and says which process has it. `restore` puts a copy back in place of the log when nothing holds it and the copy is a log of that program.
+A log has one writer, which holds `<file.sky>.log.lock`. While `dev` or a built server holds it, `call`, `forget`, and `copy` ask that server, on loopback, with the token the lock holds; a second server on the same log stops and says which process has it. A server that stops removes the lock. One stopped from outside without a signal, as Windows stops a process, leaves it behind, and the next start sees that its process is gone and takes it. `restore` puts a copy back in place of the log when nothing holds it and the copy is a log of that program.
 
 `copy` writes the log to another file and `fsync`s that file, then reads it back with the program and says how many events it holds. Into a folder it is written as `<file.sky>.log` there. It replaces a file only when that file is a log, so a program or anything else is never overwritten. `forget` rewrites the live log and does not touch this copy. Removing the copy is the operator's job.
 

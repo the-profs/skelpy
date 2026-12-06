@@ -2,7 +2,7 @@
 // again, and checks that the stock is still one less: a built server keeps its log beside itself.
 //
 //   bun scripts/keeps.ts release/stock-linux-x64
-import { copyFileSync, existsSync, mkdtempSync, readdirSync, rmSync } from "fs";
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "fs";
 import { tmpdir } from "os";
 import { basename, join } from "path";
 import { decode, encode } from "../src/value/codec.ts";
@@ -77,7 +77,19 @@ try {
   const after = await run((port) => stock(port, false));
   if (after !== before) throw new Error(`the server kept ${after} after a restart, and ${before} was bought down to`);
   if (!readdirSync(dir).some((name) => name.endsWith(".sky.log"))) throw new Error("the server wrote no log beside itself");
-  if (existsSync(join(dir, "stock.sky.log.lock"))) throw new Error("a stopped server left its lock");
+  // A stopped server lets go of its lock. On Windows a process is stopped from outside without a signal it can
+  // answer, so the lock stays, and it must be one that the next start sees is stale, as the restart above did.
+  const lock = join(dir, "stock.sky.log.lock");
+  if (existsSync(lock)) {
+    const pid = (JSON.parse(readFileSync(lock, "utf8")) as { pid: number }).pid;
+    let alive = true;
+    try {
+      process.kill(pid, 0);
+    } catch {
+      alive = false;
+    }
+    if (process.platform !== "win32" || alive) throw new Error("a stopped server left its lock");
+  }
   console.log(`ok   a built server keeps its log: ${after} left after a restart`);
 } finally {
   rmSync(dir, { recursive: true, force: true });
