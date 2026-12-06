@@ -3626,6 +3626,8 @@ describe("forget finds every mark", () => {
 
   // The same, on a disk, with the server stopped and started between the calls. What was there before a restart is
   // there after it, and what a person wrote and then asked to be forgotten is in no byte of the file.
+  // Each step that flushes waits for the disk, which on Windows takes 2 to 5 s for the 300 steps: the time is the
+  // disk's, so it is given more than the 5 s a test has by default.
   for (const seed of [3, 4, 5, 6]) test(`restarts and forgets leave the state as it was, and the file without the forgotten (seed ${seed})`, () => {
     const dir = mkdtempSync(join(tmpdir(), "skelpy-disk-"));
     const path = join(dir, "app.sky.log");
@@ -3682,7 +3684,7 @@ describe("forget finds every mark", () => {
       world?.closeLog?.();
       rmSync(dir, { recursive: true, force: true });
     }
-  });
+  }, 30_000);
 
   // The index says where a person is, and a forget clears only there. So the search that proves it
   // does not use the index: it reads the log, the state, the messages, the pending jobs and the
