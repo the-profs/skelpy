@@ -1,8 +1,7 @@
 import { createHash } from "crypto";
 import { closeSync, fstatSync, openSync, readSync } from "fs";
-import { dirname, resolve } from "path";
-import { diskTree, mapTree, resolveProgram } from "../package/package.ts";
-import { parse } from "../syntax/parser.ts";
+import { basename, dirname, resolve } from "path";
+import { diskTree, mapTree, programUnits, resolveProgram } from "../package/package.ts";
 import { decode, encode } from "../value/codec.ts";
 import { field, rec, vtext } from "../value/value.ts";
 
@@ -20,14 +19,20 @@ export type Carried = { name: string; version: string; runtime: string; files: M
 // What a program is made of, from its folder: its source, its `app.css` and `sky.lock.json` when it has them, and
 // the files of each package it uses. It is resolved from these alone before it is carried, so a package that does
 // not match its lock is found by `build` and not by the server.
+// The program's own file, among the files a built server carries. A module's name starts with a letter, so no module
+// is carried under this name.
+export const ENTRY = "_program.sky";
+
 export function collectProgram(file: string, source: string): Map<string, string> {
   const tree = diskTree(dirname(resolve(file)));
-  const files = new Map<string, string>([["app.sky", source]]);
+  const files = new Map<string, string>([[ENTRY, source]]);
+  const { units, files: modules } = programUnits(source, tree, basename(file));
+  for (const [path, text] of modules) files.set(path, text);
   for (const extra of ["app.css", "sky.lock.json"]) {
     const text = tree.read(extra);
     if (text !== null) files.set(extra, text);
   }
-  for (const item of parse(source)) {
+  for (const item of units.flatMap((unit) => unit.items)) {
     if (item.k !== "use") continue;
     const dir = `packages/${item.package}`;
     for (const name of tree.list(dir)) {
@@ -35,7 +40,7 @@ export function collectProgram(file: string, source: string): Map<string, string
       if (text !== null) files.set(`${dir}/${name}`, text);
     }
   }
-  resolveProgram(source, mapTree(files));
+  resolveProgram(source, mapTree(files), ENTRY);
   return files;
 }
 

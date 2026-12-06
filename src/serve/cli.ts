@@ -2,9 +2,9 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "fs";
 import { basename, dirname, join, resolve } from "path";
 import { createHmac } from "crypto";
-import { addPackageSpec, createPackage, majorOf, mapTree, publishPackage, resolveProgram } from "../package/package.ts";
+import { addPackageSpec, createPackage, majorOf, mapTree, programUnits, publishPackage, resolveProgram } from "../package/package.ts";
 import { readSource } from "../syntax/source.ts";
-import { carriedBy, collectProgram, payload } from "./bundle.ts";
+import { carriedBy, collectProgram, ENTRY, payload } from "./bundle.ts";
 import manifest from "../../package.json";
 import { attachLog, copyLog, lockLog, logCutLine, logHolder, replaceFile } from "../log/disk.ts";
 import { encode } from "../value/codec.ts";
@@ -113,7 +113,7 @@ function report(err: unknown, path: string, source: string): never {
 
 function compiled(path: string, source: string): ReturnType<typeof resolveProgram> {
   try {
-    return resolveProgram(source, dirname(resolve(path)));
+    return resolveProgram(source, dirname(resolve(path)), basename(path));
   } catch (err) {
     return report(err, path, source);
   }
@@ -148,14 +148,29 @@ function portOf(a: Parsed): number {
   return Number(flagValue("PORT", "port", env));
 }
 
-// The `.sky` files under a folder that `test` runs: not those of installed packages, of a build, or of hidden folders.
+// The `.sky` files under a folder that `test` runs: not those of installed packages, of a build, or of hidden folders,
+// and not a file that another one imports, which is a module of that program and is tested with it.
 function programsUnder(dir: string): string[] {
+  const all = filesUnder(dir);
+  const imported = new Set<string>();
+  for (const path of all) {
+    try {
+      const { files } = programUnits(readFileSync(path, "utf8"), dirname(path), basename(path));
+      for (const module of files.keys()) imported.add(join(dirname(path), ...module.split("/")));
+    } catch {
+      // A file that does not compile is reported when it is run.
+    }
+  }
+  return all.filter((path) => !imported.has(path));
+}
+
+function filesUnder(dir: string): string[] {
   const out: string[] = [];
   for (const name of readdirSync(dir).sort()) {
     if (name.startsWith(".") || name === "packages" || name === "node_modules" || name === "dist" || name === "release") continue;
     const path = join(dir, name);
     const stat = statSync(path);
-    if (stat.isDirectory()) out.push(...programsUnder(path));
+    if (stat.isDirectory()) out.push(...filesUnder(path));
     else if (name.endsWith(".sky")) out.push(path);
   }
   return out;
@@ -521,8 +536,9 @@ async function serveCarried(carried: NonNullable<ReturnType<typeof carriedBy>>, 
   const data = typeof given === "string" ? given : process.env.SKELPY_DATA ?? dirname(process.execPath);
   const host = a.flags.get("--host");
   mkdirSync(data, { recursive: true });
-  serveProgram(carried.files.get("app.sky") ?? "", {
+  serveProgram(carried.files.get(ENTRY) ?? "", {
     embedded: true,
+    entry: ENTRY,
     runtime: carried.runtime,
     tree: mapTree(carried.files),
     log: join(data, `${carried.name}.sky.log`),

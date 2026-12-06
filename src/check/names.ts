@@ -22,8 +22,10 @@ type Declared = { kind: string; span: Span };
 // inside an effect, a pure, a screen, a flow, a component, or a test does not take the place of
 // another name that can be seen from there: not a declared one, not one made before it, and not
 // one the language binds. So `caller` is always the caller, and `n <- n + 1` is always the shared `n`.
-export function checkNames(items: Item[]) {
+// `outside` holds the names a file sees from other files, by what they are, so a name made inside cannot take one.
+export function checkNames(items: Item[], outside = new Map<string, string>()) {
   const globals = declare(items);
+  for (const [name, kind] of outside) if (!globals.has(name)) globals.set(name, { kind, span: { line: 0, col: 0 } });
   for (const item of items) {
     const here = new Scope(globals);
     if (item.k === "pure") {
@@ -70,7 +72,7 @@ function declare(items: Item[]): Map<string, Declared> {
   };
   const tests = new Map<string, Span>();
   for (const item of items) {
-    if (item.k === "use" || item.k === "migrate" || item.k === "every") continue;
+    if (item.k === "use" || item.k === "import" || item.k === "migrate" || item.k === "every") continue;
     if (item.k === "test") {
       const first = tests.get(item.name);
       if (first) fail(item.span, `a test named "${item.name}" is already on line ${first.line}`);

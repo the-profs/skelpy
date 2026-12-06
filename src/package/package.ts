@@ -2,6 +2,7 @@ import { createHash, randomBytes } from "crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "fs";
 import { basename, isAbsolute, join, resolve } from "path";
 import { compile } from "../check/compile.ts";
+import { linkModules, type Unit } from "../check/modules.ts";
 import type { Program } from "../check/program.ts";
 import { fail, type Span } from "../errors/errors.ts";
 import { rememberSource } from "../errors/render.ts";
@@ -175,7 +176,16 @@ export function diskTree(root: string): Tree {
 export function mapTree(files: Map<string, string>): Tree {
   return {
     read: (path) => files.get(path) ?? null,
-    list: (dir) => [...files.keys()].filter((path) => path.startsWith(`${dir}/`) && !path.slice(dir.length + 1).includes("/")).map((path) => path.slice(dir.length + 1)),
+    list: (dir) => {
+      const prefix = dir ? `${dir}/` : "";
+      const names = new Set<string>();
+      for (const path of files.keys()) {
+        if (!path.startsWith(prefix)) continue;
+        // A file of the folder, or the first part of the path of a folder in it.
+        names.add(path.slice(prefix.length).split("/")[0]!);
+      }
+      return [...names];
+    },
   };
 }
 
@@ -277,24 +287,104 @@ function packageItems(name: string, files: File[]): Item[] {
   return items;
 }
 
-export function resolveProgram(source: string, dir: string | Tree): Program {
+// The files of a program: its entry, then each module it imports, read from the program's folder. `entry` is the
+// name of the entry file, so that no module imports it.
+export function programUnits(source: string, dir: string | Tree, entry = ""): { units: Unit[]; files: Map<string, string> } {
   const tree = typeof dir === "string" ? diskTree(dir) : dir;
-  const items = parse(source);
-  const uses = items.filter((item): item is Item & { k: "use" } => item.k === "use");
+  const files = new Map<string, string>();
+  const parsed = new Map<string, Item[]>([["", parse(source)]]);
+  const entryModule = entry.endsWith(".sky") ? entry.slice(0, -4) : "";
+  const order: string[] = [];
+  const state = new Map<string, "open" | "done">();
+  const read = (path: string, from: Item & { k: "import" }): Item[] => {
+    const known = parsed.get(path);
+    if (known) return known;
+    const segments = path.split(".");
+    const file = `${segments.join("/")}.sky`;
+    if (path === entryModule) fail(from.span, `${file} is the program's entry, and a module does not import it`);
+    for (const segment of segments) {
+      if (DEVICE.test(segment)) fail(from.span, `${segment} is a device on Windows, and not a module name`);
+    }
+    // The name must be the file's name exactly, so a program reads the same files on every system.
+    const folder = segments.slice(0, -1).join("/");
+    const present = tree.list(folder);
+    const exact = present.includes(`${segments.at(-1)}.sky`);
+    const text = exact ? tree.read(file) : null;
+    if (text === null) {
+      const near = present.find((name) => name.toLowerCase() === `${segments.at(-1)}.sky`);
+      fail(from.span, near ? `${file} is written ${folder ? `${folder}/` : ""}${near} in the folder` : `${file} is not in the program's folder`, near ? "a module's file is named in lower case, as its import" : undefined);
+    }
+    const body = readSource(text);
+    files.set(file, body);
+    rememberSource(file, body);
+    const items = parse(body, file);
+    parsed.set(path, items);
+    return items;
+  };
+  // Depth first, so each module comes after what it imports, and a module met again while it is open is a cycle.
+  const visit = (path: string, items: Item[], chain: string[]) => {
+    state.set(path, "open");
+    for (const item of items) {
+      if (item.k !== "import") continue;
+      const internal = item.module.split(".").indexOf("internal");
+      if (internal >= 0) {
+        const owner = item.module.split(".").slice(0, internal).join(".");
+        const inside = owner === "" || path === owner || path.startsWith(`${owner}.`);
+        if (!inside) fail(item.span, `${item.module} is internal to ${owner.split(".").join("/")}`, `a module under internal/ is imported only from its folder`);
+      }
+      const seen = state.get(item.module);
+      if (seen === "open") {
+        const cycle = [...chain.slice(chain.indexOf(item.module)), item.module];
+        fail(item.span, `the modules import each other: ${cycle.map((name) => name || "the program").join(" -> ")}`, "move what they share into a module that both import, or join them");
+      }
+      if (seen === "done") continue;
+      visit(item.module, read(item.module, item), [...chain, item.module]);
+    }
+    state.set(path, "done");
+    order.push(path);
+  };
+  visit("", parsed.get("")!, [""]);
+  return { units: order.map((path) => ({ path, items: parsed.get(path)! })), files };
+}
+
+export function resolveProgram(source: string, dir: string | Tree, entry = ""): Program {
+  const tree = typeof dir === "string" ? diskTree(dir) : dir;
+  const { units } = programUnits(source, tree, entry);
+  // A package is linked once, with every name that any file asks of it; each file sees the names it asks for.
+  const uses = units.flatMap((unit) => unit.items.filter((item): item is Item & { k: "use" } => item.k === "use").map((use) => ({ unit, use })));
   const styles = new Map<string, string>();
   const linked: Item[] = [];
+  const used = new Map<string, Map<string, string>>();
   if (uses.length > 0) {
     const lockText = tree.read("sky.lock.json");
-    if (lockText === null) fail(uses[0]!.span, "the program uses a package and has no sky.lock.json", `run skelpy add ${uses[0]!.package}`);
+    if (lockText === null) fail(uses[0]!.use.span, "the program uses a package and has no sky.lock.json", `run skelpy add ${uses[0]!.use.package}`);
     const lock = checkLock(parseJson(lockText, "sky.lock.json"));
-    for (const use of uses) {
+    const byPackage = new Map<string, Item & { k: "use" }>();
+    for (const { unit, use } of uses) {
+      const merged = byPackage.get(use.package) ?? { ...use, names: [] };
+      for (const wanted of use.names) {
+        const other = merged.names.find((name) => name.name === wanted.name);
+        if (other && other.as !== wanted.as) fail(use.span, `${wanted.name} of ${use.package} is used as ${other.as} in another file`, "use it under one name in every file");
+        if (!other) merged.names.push(wanted);
+        const names = used.get(unit.path) ?? new Map<string, string>();
+        names.set(wanted.as, wanted.as);
+        used.set(unit.path, names);
+      }
+      byPackage.set(use.package, merged);
+    }
+    for (const use of byPackage.values()) {
       const contents = lockedPackage(tree, lock, use.package, use.span);
       linked.push(...pickExports(packageItems(use.package, contents.files), use));
       const style = contents.manifest.style ? contents.files.find((file) => file.name === contents.manifest.style) : undefined;
       if (style) styles.set(use.package, style.text);
     }
   }
-  const prog = compile(source, [...linked, ...items.filter((item) => item.k !== "use")]);
+  // The packages are the entry's, and the files that use them see them by name.
+  const entryUnit = units.find((unit) => unit.path === "")!;
+  entryUnit.items = [...linked, ...entryUnit.items.filter((item) => item.k !== "use")];
+  for (const unit of units) if (unit !== entryUnit) unit.items = unit.items.filter((item) => item.k !== "use");
+  used.delete("");
+  const prog = compile(source, linkModules(units, used), true);
   // The styles of the packages the program uses, as they were when their hash was checked.
   prog.styles = styles;
   return prog;

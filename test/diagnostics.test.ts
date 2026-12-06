@@ -222,7 +222,8 @@ describe("small gaps that were closed", () => {
   });
 
   test("a screen names the row it found, a record cannot hold itself through another, and a tag before a block is a tag", () => {
-    expect(() => load(`record R {\n  id: Id\n  n: Int\n}\nshared rs: List[R] = []\nscreen Page {\n  if rs[caller] is some(r) { text "{r.n}" } else { text "none" }\n}\n`)).not.toThrow();
+    // A window is never sent a collection: it reads rows through a flow.
+    expect(() => load(`record R {\n  id: Id\n  n: Int\n}\nshared rs: List[R] = []\nscreen Page {\n  if rs[caller] is some(r) { text "{r.n}" } else { text "none" }\n}\n`)).toThrow(/rs is a collection, and a screen reads its rows through a flow/);
     expect(failure(`record A {\n  id: Id\n  b: B\n}\nrecord B {\n  id: Id\n  a: A\n}\nscreen Page { text "x" }`).reason).toContain("A contains itself: A -> B -> A");
     expect(() => load(`record A {\n  id: Id\n  b: Option[B]\n}\nrecord B {\n  id: Id\n  a: A\n}\nscreen Page { text "x" }`)).not.toThrow();
     expect(() => load(`enum S { Paid Open }\nshared s = Paid\neffect e() {\n  allow anyone\n  if s == Paid {\n  }\n}\nscreen Page { text "x" }`)).not.toThrow();

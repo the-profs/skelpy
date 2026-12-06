@@ -426,7 +426,7 @@ describe("what the third review found", () => {
 
   test("the holes of a button's label are checked as a text's are", () => {
     const screen = (label: string) => `secret key = env("KEY")\nshared xs: List[Int] = []\nshared n = 0\neffect bump() {\n  allow anyone\n  n <- n + 1\n}\nscreen Page {\n  button "${label}" -> bump()\n}\n`;
-    expect(() => load(screen("{xs}"))).toThrow(/a text shows a value/);
+    expect(() => load(screen("{xs}"))).toThrow(/xs is a collection, and a screen reads its rows through a flow/);
     expect(() => load(screen("{nosuch}"))).toThrow(/unknown name nosuch/);
     expect(() => load(screen("{key}"))).toThrow(/a screen cannot read it/);
     expect(() => load(screen("{n} more"))).not.toThrow();

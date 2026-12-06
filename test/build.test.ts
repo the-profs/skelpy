@@ -11,7 +11,7 @@ describe("a built server carries its program", () => {
     writeFileSync(join(dir, "app.sky"), source);
     writeFileSync(join(dir, "app.css"), "body { color: red }\n");
     const files = collectProgram(join(dir, "app.sky"), source);
-    expect([...files.keys()].sort()).toEqual(["app.css", "app.sky"]);
+    expect([...files.keys()].sort()).toEqual(["_program.sky", "app.css"]);
     const binary = join(dir, "server");
     const runtime = new Uint8Array([0x7f, 0x45, 0x4c, 0x46, 1, 2, 3]);
     const carried = payload({ name: "app", version: "0.3.0", runtime: "/* client */", files });
