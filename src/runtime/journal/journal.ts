@@ -475,7 +475,12 @@ function redactId(state: Journal, id: Value, hooks: ForgetHooks, copied: Set<Eve
     const value = state.shared.get(name);
     if (value) state.shared.set(name, rows ? redactRows(value, rows, walk) : walk(value));
   }
-  const redactJob = (job: Crossing): Crossing => ({ ...job, args: job.args.map(walk), elseArgs: job.elseArgs.map(walk) });
+  const redactJob = (job: Crossing): Crossing => ({
+    ...job,
+    args: job.args.map(walk),
+    elseArgs: job.elseArgs.map(walk),
+    ...(job.exec ? { exec: { ...job.exec, thenArgs: job.exec.thenArgs.map(walk) } } : {}),
+  });
   // A key may hold colons itself, so a message is matched by its whole place, with or without a row after it.
   const sent = named("msg:");
   const carries = (job: Crossing) => sent.some((place) => place === job.key || place.startsWith(`${job.key}:`));

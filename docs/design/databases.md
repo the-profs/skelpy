@@ -65,7 +65,7 @@ effect place(shop: secret, order: Id, total: Money[eur]) {
 
 ## Personal data
 
-A value read from a database is personal only if the record that reads it says so. `forget` clears the log and the state, not the database: the program decides what a forget does there, with an effect on `forget` that sends the deletes as messages. The reference will say this plainly, since it is the program's duty and not the language's.
+A value read from a database is personal only if the record that reads it says so. `forget` clears the log and the state, not the database. So a `personal` value is not written to a database: the compiler refuses it, and a program writes the person's `Id` and keeps what is personal in its own state, where `forget` reaches it. A program whose database must hold a person's data, and delete it on `forget`, needs a way to say so; that is an open question, below.
 
 ## How reads were built
 
@@ -95,5 +95,6 @@ Measured by `bench/query.ts`. The runtime's part of a call that sends a write an
 
 ## Open questions
 
+- How a program writes a person's data to a database it owns and deletes it when the person is forgotten. Proposed: an effect that runs on `forget` with the person's `Id`, whose writes are messages like any other, so the delete is done once; and only then may a `personal` value be written.
 - Whether a read may happen inside a transaction when the database is the same machine and fast. Proposed: no. A read that waits holds no lock, and the rule stays one rule.
 - How a schema change in the database is noticed. Proposed: `skelpy check --db` in CI, and the row check at run time.

@@ -16,6 +16,11 @@ export type Value =
 
 export const NONE: Value = { t: "none" };
 
+// The items of a value that is a list, and none of anything else.
+export function listOf(value: Value | undefined): Value[] {
+  return value?.t === "list" ? value.xs : [];
+}
+
 // An `Int` and the cents of a `Money` are signed 64-bit. A result outside is refused where it is made, so the
 // value in memory, the one in the log, and the one a window decodes are always the same number.
 export const INT_MIN = -(1n << 63n);
@@ -44,13 +49,16 @@ export function vid(n: number): Value {
   return { t: "id", b };
 }
 
-export function rec(fields: Record<string, Value>): Value {
+export type Rec = Value & { t: "rec" };
+
+export function rec(fields: Record<string, Value>): Rec {
   const f = Object.entries(fields).sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
   return { t: "rec", f };
 }
 
-export function field(v: Value, name: string): Value | undefined {
-  if (v.t !== "rec") return undefined;
+// A field of a record, or nothing: of a value that is not a record, or of no value, so fields can be read in a chain.
+export function field(v: Value | undefined, name: string): Value | undefined {
+  if (v?.t !== "rec") return undefined;
   return v.f.find((p) => p[0] === name)?.[1];
 }
 

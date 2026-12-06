@@ -16,7 +16,8 @@ import { serveProgram, sessionCookie, slowLink, styleSheets, thin, writeScreens 
 import { applyRowPatch, eventValue, RowFold } from "../src/log/log.ts";
 import { carryRows, fingerprint, hasTwins, lookupStats, placeStats, rowAt, rowsWith, rowsWritten, sameRow } from "../src/value/rows.ts";
 import { callArgs } from "../src/serve/args.ts";
-import { equal, field, rec, reveal, show, vid, vint, vtext, type Value } from "../src/value/value.ts";
+import { equal, field, listOf, rec, reveal, show, vid, vint, vtext, NONE, type Value } from "../src/value/value.ts";
+import type { SExpr } from "../src/syntax/expr.ts";
 import { exprValue, valueToExpr } from "../src/wire/wire.ts";
 
 // A seeded generator that keeps all its bits, so a run can be repeated and no choice is missed.
@@ -360,7 +361,7 @@ describe("nested expressions", () => {
         Line(label: "Hello")
       }
     `;
-    const shown = show(field(new World(load(source)).snapshot("anna"), "ui"));
+    const shown = show(field(new World(load(source)).snapshot("anna"), "ui") ?? NONE);
     expect(shown).toContain("Hello");
     expect(shown).not.toContain("n: label");
     expect(shown).toContain("n: item");
@@ -763,6 +764,7 @@ describe("migrate and personal", () => {
       gateKey: "",
       declassify: { t: "none" },
       next: 0,
+      call: "",
     });
     world.at = when;
     const orders = world.read("orders");
@@ -1999,7 +2001,7 @@ describe("flow window", () => {
       const mine = (snap: ReturnType<typeof world.snapshot>) => field(field(snap, "env"), "mine");
       expect(equal(big(anna)!, big(luigi)!)).toBe(true);
       expect(equal(mine(anna)!, mine(luigi)!)).toBe(false);
-      const nums = big(anna)?.t === "list" ? big(anna)!.xs.map((row) => field(row, "n")) : [];
+      const nums = listOf(big(anna)).map((row) => field(row, "n"));
       expect(nums).toEqual([vint(2), vint(9)]);
     });
   });
@@ -2062,7 +2064,7 @@ describe("face", () => {
 describe("client runtime", () => {
   test("preview binds the arguments to the pure parameters", () => {
     const span = { line: 1, col: 1 };
-    const body = {
+    const body: SExpr = {
       k: "binop",
       op: "+",
       a: { k: "name", n: "totale", span },
@@ -3954,7 +3956,7 @@ describe("reading a log by id", () => {
           return rec({ id, before: { t: "none" }, after });
         }),
       );
-      let slow = start;
+      let slow: Value = start;
       const fold = new RowFold(start);
       for (const rows of patches) {
         slow = longhand(slow, rows);

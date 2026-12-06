@@ -15,7 +15,10 @@ const T_FORGOTTEN = 11;
 const T_TYPED = 12;
 const T_SEALED = 13;
 
-let reuse: Map<Value, Uint8Array> | null = null;
+// Bytes that this module allocates itself, and so never a view of a shared buffer, which a socket or a response takes.
+export type Bytes = Uint8Array<ArrayBuffer>;
+
+let reuse: Map<Value, Bytes> | null = null;
 
 export function sharingEncode<T>(body: () => T): T {
   const prev = reuse;
@@ -27,7 +30,7 @@ export function sharingEncode<T>(body: () => T): T {
   }
 }
 
-export function encode(v: Value): Uint8Array {
+export function encode(v: Value): Bytes {
   const hit = reuse?.get(v);
   if (hit) return hit;
   const parts: Uint8Array[] = [];
@@ -59,7 +62,7 @@ export function decodeFrames(buf: Uint8Array): { values: Value[]; end: number } 
   return { values, end: r.i };
 }
 
-function concat(parts: Uint8Array[]): Uint8Array {
+function concat(parts: Uint8Array[]): Bytes {
   const len = parts.reduce((n, p) => n + p.length, 0);
   const out = new Uint8Array(len);
   let o = 0;

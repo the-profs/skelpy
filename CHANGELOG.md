@@ -30,6 +30,8 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 
 ### Fixed
 
+- Nothing checked the types of the source (I-73): `tsconfig.json` named types that were not installed, so the compiler stopped at the first line. `bun run types` checks the source and the tests, and CI runs it. What it found is fixed: `skelpy add` of a package that was required by its path reported that path as the version it replaced; a signed `copy` on a server that keeps no log was not refused before it reached the log; a test read `NONE` without importing it, on a path it never took; a test made an `Id` from bytes with the function that makes one from a number; and many values were read as lists or texts after a check the compiler could not follow.
+
 - A job of the clock whose call waited for a database did not tell the windows what it changed, or set the server's clock for what it scheduled, until something else did.
 - The outbox found the first message of each intention by walking it once for each message, so a long queue cost the square of its length on each pass. It is found in one walk.
 

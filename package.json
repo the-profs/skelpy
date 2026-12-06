@@ -16,9 +16,14 @@
     "bench": "bun bench/commit.ts && bun bench/personal.ts && bun bench/fanout.ts && bun bench/mine.ts && bun bench/disk.ts && bun bench/open.ts && bun bench/store.ts && bun bench/query.ts",
     "verify": "bun scripts/verify.ts",
     "dev": "bun src/serve/cli.ts dev examples/stock.sky",
-    "check": "bun src/serve/cli.ts test examples/stock.sky"
+    "check": "bun src/serve/cli.ts test examples/stock.sky",
+    "types": "tsc --noEmit -p ."
   },
   "engines": {
     "bun": ">=1.4.5"
+  },
+  "devDependencies": {
+    "@types/bun": "1.4.5",
+    "typescript": "6.0.3"
   }
 }

@@ -285,7 +285,7 @@ describe("a window sets only what its screen keeps", () => {
     expect(w.windowValueError("anna", "stock", vint(1000000))).toContain("not a local or a presence");
     expect(w.windowValueError("anna", "q", vint(5))).toContain("Text is asked for");
     expect(w.windowValueError("anna", "cursor", vtext("x"))).toContain("Int is asked for");
-    expect(w.windowValueError("anna", "q", { t: "personal", subject: vid(new Uint8Array(16)), v: vtext("x") } as Value)).toContain("only the server makes");
+    expect(w.windowValueError("anna", "q", { t: "personal", subject: { t: "id", b: new Uint8Array(16) }, v: vtext("x") } as Value)).toContain("only the server makes");
     expect(w.windowValueError("anna", "q", { t: "forgotten" } as Value)).toContain("only the server makes");
     expect(w.windowValueError("anna", "q", vtext("x".repeat(70_000)))).toContain("at most");
     expect(w.windowValueError("anna", "q", vtext("a draft"))).toBeNull();
@@ -313,7 +313,7 @@ describe("a window sets only what its screen keeps", () => {
       });
       const closed = new Promise<number>((resolve) => (socket.onclose = (ev) => resolve(ev.code)));
       socket.send(encode(rec({ k: vtext("hello"), seq: vint(0), base: { t: "bool", v: false } })));
-      socket.send(encode(rec({ k: vtext("assign"), name: vtext("caller"), value: vid(new Uint8Array(16)), gen: vint(0) })));
+      socket.send(encode(rec({ k: vtext("assign"), name: vtext("caller"), value: { t: "id", b: new Uint8Array(16) }, gen: vint(0) })));
       expect(await closed).toBe(1003);
     } finally {
       server.stop(true);

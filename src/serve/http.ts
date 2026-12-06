@@ -321,6 +321,8 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
         if (op?.t === "text" && op.s === "copy") {
           const dest = field(asked, "dest");
           if (dest?.t !== "text") return new Response("bad request", { status: 400 });
+          // An operator who signs may ask a server that keeps no log.
+          if (!logPath) return Response.json({ ok: false, failure: "this server keeps no log" });
           world.flush?.();
           await world.afterCommit?.();
           try {

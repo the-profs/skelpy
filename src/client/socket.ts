@@ -1,7 +1,7 @@
 import { decode, encode } from "../value/codec.ts";
 import { applyDelta, isDelta } from "../value/delta.ts";
 import type { Env, PureRef } from "../eval/eval.ts";
-import { field, rec, vint, vtext, type Value } from "../value/value.ts";
+import { field, rec, vint, vtext, listOf, type Value } from "../value/value.ts";
 import { valueToExpr } from "../wire/wire.ts";
 import { textField } from "./fields.ts";
 import { reconnectDelay, socketUrl } from "./net.ts";
@@ -92,7 +92,7 @@ function onMessage(host: LiveHost, msg: Value, send: (value: Value) => void) {
     if (kind === "snap") {
       host.set({
         env: envFrom(field(msg, "env")),
-        ui: field(msg, "ui")?.t === "list" ? field(msg, "ui")!.xs : [],
+        ui: listOf(field(msg, "ui")),
         pures: puresFrom(field(msg, "pures")),
         hasView: true,
         structural: true,

@@ -1,7 +1,7 @@
 import { createHash } from "crypto";
 import { decode, decodeFrames, encode } from "../value/codec.ts";
 import type { SchemaHeader } from "../check/schema.ts";
-import { equal, field, hasField, idKey, mapContainers, rec, reveal, vint, vtext, NONE, type Value } from "../value/value.ts";
+import { equal, field, hasField, idKey, listOf, mapContainers, rec, reveal, vint, vtext, NONE, type Value } from "../value/value.ts";
 
 export type Event = {
   seq: bigint;
@@ -520,12 +520,12 @@ export function foldCrossings(events: Event[], open: Crossing[], done: Set<strin
       const kind = textOf(op, "op");
       if (kind === "stop") {
         const name = textOf(op, "name");
-        const args = field(op, "args")?.t === "list" ? field(op, "args")!.xs : [];
+        const args = listOf(field(op, "args"));
         box = box.filter((job) => job.name !== name || !sameArgs(job.args, args));
       }
       if ((kind === "after" || kind === "forget") && textOf(op, "key")) {
         const key = textOf(op, "key");
-        const args = field(op, "args")?.t === "list" ? field(op, "args")!.xs : [];
+        const args = listOf(field(op, "args"));
         const hash = textOf(op, "hash") || argsHash(args);
         const known = hashes.get(key);
         if (known === undefined) hashes.set(key, hash);
@@ -553,12 +553,12 @@ export function crossingFrom(event: Event, op: Value, ord: number): Crossing {
     callerKey: idKey(event.caller),
     from: textOf(op, "from"),
     name: textOf(op, "name"),
-    args: field(op, "args")?.t === "list" ? field(op, "args")!.xs : [],
+    args: listOf(field(op, "args")),
     key: textOf(op, "key"),
     elseName: textOf(op, "undo"),
-    elseArgs: field(op, "undoArgs")?.t === "list" ? field(op, "undoArgs")!.xs : [],
+    elseArgs: listOf(field(op, "undoArgs")),
     at: intOf(op, "at"),
-    hash: textOf(op, "hash") || argsHash(field(op, "args")?.t === "list" ? field(op, "args")!.xs : []),
+    hash: textOf(op, "hash") || argsHash(listOf(field(op, "args"))),
     kind: textOf(op, "op") === "forget" ? "forget" : textOf(op, "db") ? "exec" : "",
     ...(textOf(op, "db") ? { exec: { db: textOf(op, "db"), sql: textOf(op, "sql"), thenName: textOf(op, "then"), thenArgs: listOf(field(op, "thenArgs")) } } : {}),
   };
@@ -581,7 +581,7 @@ export function applySchedule(ops: Value[], pending: PendingJob[], owner?: strin
   for (const op of ops) {
     const kind = textOf(op, "op");
     const name = textOf(op, "name");
-    const args = field(op, "args")?.t === "list" ? field(op, "args")!.xs : [];
+    const args = listOf(field(op, "args"));
     if (kind === "after" && !textOf(op, "key")) open = [...open, { name, args, at: intOf(op, "at"), ...(owner ? { owner } : {}) }];
     if (kind === "stop") open = open.filter((job) => job.name !== name || !sameArgs(job.args, args));
   }
@@ -597,10 +597,6 @@ export function replayPending(log: Event[], open: PendingJob[] = []): PendingJob
     open = open.filter((job) => !(job.name === event.name && sameArgs(job.args, fired) && job.at <= event.time));
   }
   return open;
-}
-
-function listOf(value: Value | undefined): Value[] {
-  return value?.t === "list" ? value.xs : [];
 }
 
 export function textOf(value: Value | undefined, name: string): string {
