@@ -559,7 +559,7 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
 
   if (opts.file && !opts.embedded) {
     let reloadTimer: ReturnType<typeof setTimeout> | undefined;
-    watch(opts.file, () => {
+    const watcher = watch(opts.file, () => {
       clearTimeout(reloadTimer);
       reloadTimer = setTimeout(() => {
         try {
@@ -571,6 +571,19 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
         }
       }, 100);
     });
+    // A watch that ends, because the file or its folder was removed (Windows says EPERM), stops reloading and
+    // does not take the server down with it.
+    watcher.on("error", (err) => {
+      watcher.close();
+      console.error(`${opts.file} is no longer watched: ${err.message}`);
+    });
+    // A server that stops stops watching, so its folder can be removed.
+    const stopServing = server.stop.bind(server);
+    server.stop = ((closeActive?: boolean) => {
+      clearTimeout(reloadTimer);
+      watcher.close();
+      return stopServing(closeActive);
+    }) as typeof server.stop;
   }
   void source;
   return server;
