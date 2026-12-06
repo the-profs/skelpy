@@ -1,7 +1,7 @@
 import { createHash } from "crypto";
 import { closeSync, fstatSync, openSync, readSync } from "fs";
 import { basename, dirname, resolve } from "path";
-import { diskTree, mapTree, programUnits, resolveProgram } from "../package/package.ts";
+import { checkManifest, diskTree, mapTree, programUnits, resolveProgram } from "../package/package.ts";
 import { decode, encode } from "../value/codec.ts";
 import { field, rec, vtext } from "../value/value.ts";
 
@@ -27,18 +27,29 @@ export function collectProgram(file: string, source: string): Map<string, string
   const tree = diskTree(dirname(resolve(file)));
   const files = new Map<string, string>([[ENTRY, source]]);
   const { units, files: modules } = programUnits(source, tree, basename(file));
+  const manifestText = tree.read("sky.json");
+  const required = manifestText === null ? {} : (checkManifest(JSON.parse(manifestText), true).require ?? {});
+  const requiredPath = (pkg: string): string | null => {
+    const entry = Object.hasOwn(required, pkg) ? required[pkg] : undefined;
+    return typeof entry === "object" ? entry.path : null;
+  };
   for (const [path, text] of modules) files.set(path, text);
-  for (const extra of ["app.css", "sky.lock.json"]) {
+  for (const extra of ["app.css", "sky.lock.json", "sky.json"]) {
     const text = tree.read(extra);
     if (text !== null) files.set(extra, text);
   }
   for (const item of units.flatMap((unit) => unit.items)) {
     if (item.k !== "use") continue;
     // `use shop.rounding` is the module `rounding` of `shop`, when `shop.rounding` is no package of its own.
-    const whole = tree.read(`packages/${item.package}/sky.json`) !== null || !item.package.includes(".");
-    const dir = `packages/${whole ? item.package : item.package.slice(0, item.package.lastIndexOf("."))}`;
-    for (const name of tree.list(dir)) {
-      const text = tree.read(`${dir}/${name}`);
+    const whole = tree.read(`packages/${item.package}/sky.json`) !== null || requiredPath(item.package) !== null || !item.package.includes(".");
+    const pkg = whole ? item.package : item.package.slice(0, item.package.lastIndexOf("."));
+    const dir = `packages/${pkg}`;
+    // A package required by its path is carried under packages/, where the built server reads it.
+    const path = requiredPath(pkg);
+    const from = path !== null ? tree.at!(path) : tree;
+    const at = path !== null ? "" : dir;
+    for (const name of from.list(at)) {
+      const text = from.read(at ? `${at}/${name}` : name);
       if (text !== null) files.set(`${dir}/${name}`, text);
     }
   }

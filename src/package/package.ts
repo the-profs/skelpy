@@ -17,7 +17,8 @@ const runningVersion: string = skelpyManifest.version;
 export type Manifest = {
   name: string;
   version: string;
-  require?: Record<string, string>;
+  // A version, as `skelpy add` writes it, or `{ "path": "../common" }`: a package read in place from a folder.
+  require?: Record<string, string | { path: string }>;
   files?: string[];
   style?: string;
   // A program's: its entry file, and the oldest skelpy that runs it, `>=0.4.0`.
@@ -99,6 +100,14 @@ export function checkManifest(value: unknown, app = false): Manifest {
     for (const [dependency, version] of Object.entries(m.require as Record<string, unknown>)) {
       const wrong = packageNameError(dependency);
       if (wrong) bad(wrong);
+      if (app && typeof version === "object" && version !== null && !Array.isArray(version)) {
+        const path = (version as Record<string, unknown>).path;
+        const keys = Object.keys(version);
+        if (keys.length !== 1 || typeof path !== "string" || path === "" || isAbsolute(path) || /^[A-Za-z]:/.test(path) || path.includes("\\")) {
+          bad(`${dependency} is required as ${JSON.stringify(version)}, which is not { "path": "../folder" }, a folder from the program's, written with /`);
+        }
+        continue;
+      }
       if (typeof version !== "string" || !VERSION.test(version)) bad(`${dependency} is required at ${JSON.stringify(version)}, which is not major.minor.patch`);
     }
     if (!app && Object.keys(m.require as object).length > 0) bad("a package cannot require another yet: a package uses only what it declares");
@@ -171,10 +180,13 @@ export function createPackage(parent: string, name: string) {
 
 // The files a program is made of, read from a folder or from what a built server carries. A path is relative to
 // the folder of the program and uses `/`.
-export type Tree = { read(path: string): string | null; list(dir: string): string[] };
+// `at` gives the tree of a folder beside, `../common`, which a program's files on disk can reach and what a built
+// server carries cannot: it carries those files under `packages/` instead.
+export type Tree = { read(path: string): string | null; list(dir: string): string[]; at?(relative: string): Tree };
 
 export function diskTree(root: string): Tree {
   return {
+    at: (relative) => diskTree(resolve(root, ...relative.split("/"))),
     read: (path) => {
       const full = join(root, ...path.split("/"));
       if (!existsSync(full) || !statSync(full).isFile()) return null;
@@ -292,11 +304,11 @@ function lockedPackage(tree: Tree, lock: ReturnType<typeof checkLock>, name: str
 // The files of a package, as modules of the program that uses it. Its front is `lib.sky`, or its one file, and is the
 // module named as the package, `shop`; each other file is a module of it, `shop.rounding` for `rounding.sky`, which
 // the package's own files import as `import rounding`. They come in an order where each is after what it imports.
-export function packageUnits(name: string, files: File[], span: Span): Unit[] {
+export function packageUnits(name: string, files: File[], span: Span, folder = `packages/${name}`): Unit[] {
   const sky = files.filter((file) => file.name.endsWith(".sky"));
   const stems = new Map<string, { file: string; items: Item[] }>();
   for (const file of sky) {
-    const label = `packages/${name}/${file.name}`;
+    const label = `${folder}/${file.name}`;
     rememberSource(label, file.text);
     const items = parse(file.text, label);
     assertPackage(items);
@@ -438,9 +450,14 @@ export function resolveProgram(source: string, dir: string | Tree, entry = "", t
   const styles = new Map<string, string>();
   const packages: Unit[] = [];
   if (uses.length > 0) {
+    const manifestText = tree.read("sky.json");
+    const required = manifestText === null ? {} : (checkManifest(parseJson(manifestText, "sky.json"), true).require ?? {});
     const lockText = tree.read("sky.lock.json");
-    if (lockText === null) fail(uses[0]!.span, "the program uses a package and has no sky.lock.json", `run skelpy add ${uses[0]!.package}`);
-    const lock = checkLock(parseJson(lockText, "sky.lock.json"));
+    const lock = lockText === null ? { format: 2 as const, packages: {} } : checkLock(parseJson(lockText, "sky.lock.json"));
+    const local = (pkg: string) => {
+      const entry = Object.hasOwn(required, pkg) ? required[pkg] : undefined;
+      return typeof entry === "object" ? entry.path : null;
+    };
     const read = new Set<string>();
     const programPaths = new Set(units.map((unit) => unit.path));
     for (const unit of units) {
@@ -448,12 +465,26 @@ export function resolveProgram(source: string, dir: string | Tree, entry = "", t
         if (item.k !== "use") return item;
         // `use shop.rounding` is the module `rounding` of the package `shop`, unless `shop.rounding` is a package.
         const dot = item.package.lastIndexOf(".");
-        const whole = Object.hasOwn(lock.packages, item.package) || dot < 0;
+        const whole = Object.hasOwn(lock.packages, item.package) || local(item.package) !== null || dot < 0;
         const pkg = whole ? item.package : item.package.slice(0, dot);
         if (!read.has(pkg)) {
           read.add(pkg);
-          const contents = lockedPackage(tree, lock, pkg, item.span);
-          const given = packageUnits(pkg, contents.files, item.span);
+          // A package required by its path is read where it is, and is the program's code as much as its files are:
+          // it has no version to keep and no hash to check. A built server carries it under packages/.
+          const path = local(pkg);
+          let contents: Contents;
+          let folder = `packages/${pkg}`;
+          if (path !== null && tree.at) {
+            contents = packageContents(tree.at(path), "", path);
+            folder = path;
+          } else if (path !== null) {
+            contents = packageContents(tree, folder, folder);
+          } else {
+            if (lockText === null) fail(item.span, "the program uses a package and has no sky.lock.json", `run skelpy add ${pkg}`);
+            contents = lockedPackage(tree, lock, pkg, item.span);
+          }
+          if (contents.manifest.name !== pkg) fail(item.span, `${folder} holds ${contents.manifest.name}, and sky.json requires it as ${pkg}`);
+          const given = packageUnits(pkg, contents.files, item.span, folder);
           for (const one of given) if (programPaths.has(one.path)) fail(item.span, `${one.path} is a module of the program and of the package ${pkg}`, "rename the program's folder or file");
           packages.push(...given);
           const style = contents.manifest.style ? contents.files.find((file) => file.name === contents.manifest.style) : undefined;
