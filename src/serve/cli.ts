@@ -111,9 +111,9 @@ function report(err: unknown, path: string, source: string): never {
   process.exit(1);
 }
 
-function compiled(path: string, source: string): ReturnType<typeof resolveProgram> {
+function compiled(path: string, source: string, tests = false): ReturnType<typeof resolveProgram> {
   try {
-    return resolveProgram(source, dirname(resolve(path)), basename(path));
+    return resolveProgram(source, dirname(resolve(path)), basename(path), tests);
   } catch (err) {
     return report(err, path, source);
   }
@@ -171,7 +171,8 @@ function filesUnder(dir: string): string[] {
     const path = join(dir, name);
     const stat = statSync(path);
     if (stat.isDirectory()) out.push(...filesUnder(path));
-    else if (name.endsWith(".sky")) out.push(path);
+    // A test file is run with the module it tests, and is not a program.
+    else if (name.endsWith(".sky") && !name.endsWith(".test.sky")) out.push(path);
   }
   return out;
 }
@@ -250,7 +251,7 @@ const COMMANDS: Record<string, Command> = {
       let tests = 0;
       let programs = 0;
       for (const path of files) {
-        const prog = compiled(path, await programText(path));
+        const prog = compiled(path, await programText(path), true);
         if (prog.tests.length === 0) {
           console.log(`${path}: no tests`);
           continue;

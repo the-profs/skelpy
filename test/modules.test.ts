@@ -270,4 +270,18 @@ describe("the program's manifest", () => {
     write("sky.json", JSON.stringify({ name: "shop", version: "1.0.0" }));
     expect(run(["check", dir], dir).err).toContain("has no main");
   });
+
+  test("a test file beside a module tests it, sees its private names, and is not part of the program that runs", () => {
+    const { dir, write } = shop();
+    write("orders.sky", `export shared total = 0\n\nexport effect place(qty: Int) {\n  allow anyone\n  total <- total + step(qty)\n}\n\npure step(qty: Int) -> Int { 1 }\n`);
+    write("orders.test.sky", `test "a step is one" {\n  expect step(5) == 1\n}\n\ntest "two orders" {\n  place(1)\n  place(2)\n  expect total == 2\n}\n`);
+    const tested = run(["test", dir], dir);
+    expect(tested.out).toContain("3 tests in 1 program");
+    expect(tested.code).toBe(0);
+    // In a folder of programs, the test file is not a program of its own.
+    expect(run(["test", "."], dir).out).toContain("3 tests in 1 program");
+    write("orders.test.sky", `effect extra() {\n  allow anyone\n}\n`);
+    expect(run(["test", dir], dir).err).toContain("a test file holds tests, the pures they use, and imports, and not an effect");
+    expect(run(["check", dir], dir).code).toBe(0);
+  });
 });
