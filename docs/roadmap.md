@@ -16,11 +16,17 @@ One machine. Hundreds of people on a shared screen, not tens of thousands of soc
 
 ## Next
 
-These come before any second machine. They are what the first people who run a program will hit, and they do not change the transaction.
+These come before any second machine. They are what the first people who run a program will hit, and they do not change the transaction. The first three are designed in [docs/design](design/), and are built in this order.
+
+**1. A program in many files.** `import orders` reads `orders.sky`, a declaration is private to its file unless it is exported, and only a module's own effects write the state it declares. Stored names stay one per program, so splitting the code changes no log. See [modules](design/modules.md).
+
+**2. Where the log is kept, and checkpoints.** The log stays the model. A `Store` interface goes between the journal and the medium, and a SQLite store is measured against the file of today: SQLite becomes the default only if a grouped commit costs at most twice as much and opening and `forget` stop growing with the history. Checkpoints are built in the store that wins. See [storage](design/storage.md).
+
+**3. Connections to databases.** PostgreSQL first, then MySQL and SQLite, then MongoDB. A read is checked row by row against a record; a write is a message sent after the event is on disk, and runs once by its key in the same database transaction. See [databases](design/databases.md).
 
 **The operator in a window.** A person becomes the operator in a window by a one-time code that `skelpy operator link` prints, as devices are linked. From I-37. Keeps rules 3 and 9.
 
-**Checkpoints.** A snapshot of the state written beside the events, so a long log opens fast and keeps its history: rule 4 holds, and `--at` before the checkpoint folds the events. The compaction that replaced the events was removed for that rule (I-66). `bench/open.ts` shows why a snapshot alone is not enough: decoding the events is about half of the opening, and a snapshot saves only the fold and the index of marks. So a checkpoint comes with a history that is read when it is needed: the events before it stay in the file as bytes, and what reads them (`--at`, a `forget`, an answer to a call sent again) reads them from there. A checkpoint is written with the schema version of each record, so a migration reads it as it reads the events, and a `forget` writes the checkpoint again with the person cleared, as it writes the log.
+**Checkpoints.** Part of item 2. `bench/open.ts` shows why a snapshot alone is not enough: decoding the events is about half of the opening, and a snapshot saves only the fold and the index of marks. A checkpoint therefore comes with a history read when it is needed, which a store that reads events by `seq` gives. The compaction that replaced the events was removed for rule 4 (I-66).
 
 ## Milestone: many domains
 

@@ -31,7 +31,7 @@ Measured by `bench/commit.ts`, `bench/personal.ts`, `bench/fanout.ts`, and `benc
 ## Reading the log
 
 - A log is read in one pass, with each collection followed by id. A row patch was applied to a copy of the whole collection before, and 8000 events took 6.9 s. `skelpy dev --at` reads the state at an instant the same way: 20 ms for 8000 events, where it took 4.9 s.
-- A server reads its whole log when it starts, and the time grows with the log, at about 30 µs an event. `bench/open.ts`, which CI runs, writes rows with a `personal` field to a real file and opens it again: 8000 events (5 MB) open in about 0.24 s, and 32000 (20 MB) in about 0.9 s, where they took 1.35 s. About half of it is decoding the frames, and the rest is folding the events into the state and indexing the marks of personal values. A log of a million events would take about half a minute to open. [Checkpoints](roadmap.md) are what is to lift this.
+- A server reads its whole log when it starts, and the time grows with the log, at about 30 µs an event. `bench/open.ts`, which CI runs, writes rows with a `personal` field to a real file and opens it again: 8000 events (5 MB) open in about 0.24 s, and 32000 (20 MB) in about 0.9 s, where they took 1.35 s. About half of it is decoding the frames, and the rest is folding the events into the state and indexing the marks of personal values. A log of a million events would take about half a minute to open. Checkpoints are what is to lift this: see [storage](design/storage.md).
 
 ## Personal data
 
@@ -40,7 +40,7 @@ Measured by `bench/commit.ts`, `bench/personal.ts`, `bench/fanout.ts`, and `benc
 
 ## The language
 
-- There is no database driver. `secret db = connect("memory://name")` keeps its rows in memory, as a stand-in for tests; they are not in the log and are gone when the server stops. Any other address does not compile. A real driver, with a query that writes going out as a crossing once its event is durable, is to be built.
+- There is no database driver. `secret db = connect("memory://name")` keeps its rows in memory, as a stand-in for tests; they are not in the log and are gone when the server stops. Any other address does not compile. A real driver, with a query that writes going out as a crossing once its event is durable, is to be built: see [databases](design/databases.md).
 - The kinds of a program are checked when it loads, as far as the program fixes them. What it does not fix stays open: a collection that does not say its rows with `shared items: List[Item]` and that nothing writes a record into or shows, a `query` result, the first step of a `migrate`, which reads fields the program no longer says. The reference lists them.
 
 
