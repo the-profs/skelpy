@@ -27,13 +27,10 @@ import {
   readHeader,
   replayPending,
   scanFrames,
-  snapshotFrom,
-  snapshotValue,
   textOf,
   u32bytes,
   type Crossing,
   type Event,
-  type LogSnapshot,
   type PendingJob,
 } from "../../log/log.ts";
 import { crossingOrders } from "./crossing.ts";
@@ -48,7 +45,6 @@ export type Journal = {
   readonly prog: Program;
   readonly header: SchemaHeader;
   log: Event[];
-  compacted: LogSnapshot | null;
   seq: bigint;
   time: bigint;
   nextId: number;
@@ -147,7 +143,10 @@ export function ingestLog(state: Journal, bytes: Uint8Array, hooks: { reindex():
       given.add(name);
     }
   }
-  state.compacted = snapshotFrom(field(root, "snapshot"));
+  // Compaction wrote a snapshot in place of the events before it. No command ever reached it, and rule 4 keeps
+  // the history, so a log that holds one is not read as if the events were all there.
+  const snapshot = field(root, "snapshot");
+  if (snapshot && snapshot.t !== "none") throw new Error("this log was compacted, and this version of skelpy reads only a log that has every event");
   state.shared = foldShared(state, null);
   // A log from before the next identity was kept with each commit does not say what was handed out since it
   // was last written whole, so it is read for the largest one.
@@ -159,12 +158,11 @@ export function ingestLog(state: Journal, bytes: Uint8Array, hooks: { reindex():
     state.gateIds.set(gate.name, vid(state.nextId++));
     state.rewrite = true;
   }
-  state.pending = replayPending(state.log, state.compacted?.pending ?? []);
-  const kept = state.compacted?.gateKeys ?? [];
-  state.gateKeys = new Set([...kept, ...state.log.map((event) => event.gateKey).filter((key) => key.length > 0)]);
+  state.pending = replayPending(state.log, []);
+  state.gateKeys = new Set(state.log.map((event) => event.gateKey).filter((key) => key.length > 0));
   state.doneCross = new Set([...state.gateKeys].filter((key) => key.startsWith(CROSS)).map(carriedKey));
-  state.crossHash = new Map((state.compacted?.hashes ?? []).map((item) => [item.key, item.hash]));
-  state.outbox = foldCrossings(state.log, state.compacted?.crossings ?? [], state.doneCross, state.crossHash);
+  state.crossHash = new Map();
+  state.outbox = foldCrossings(state.log, [], state.doneCross, state.crossHash);
   const forgotten = field(root, "forgotten");
   if (forgotten?.t === "list") {
     for (const item of forgotten.xs) if (item.t === "text") state.forgetDone.add(item.s);
@@ -236,36 +234,6 @@ export function persistKey(
   state.headed = true;
 }
 
-export function compactJournal(state: Journal, untilSeq: bigint, hooks: { reindex(): void; save(): void }) {
-  const dropped = state.log.filter((event) => event.seq <= untilSeq);
-  if (dropped.length === 0) return;
-  const cutoff = dropped.at(-1)!;
-  const shared = foldShared(state, cutoff.time);
-  const pending = replayPending(dropped, state.compacted?.pending ?? []);
-  const gateKeys = [...(state.compacted?.gateKeys ?? []), ...dropped.map((event) => event.gateKey).filter((key) => key.length > 0)];
-  const folded = new Set(gateKeys.filter((key) => key.startsWith(CROSS)).map(carriedKey));
-  const crossings = foldCrossings(dropped, state.compacted?.crossings ?? [], folded, state.crossHash);
-  const deliveries = foreignDeliveries(dropped, state.compacted?.deliveries ?? []);
-  state.compacted = {
-    time: cutoff.time,
-    seq: cutoff.seq,
-    state: shared,
-    pending,
-    gateKeys,
-    crossings,
-    hashes: [...state.crossHash].map(([key, hash]) => ({ key, hash })),
-    deliveries,
-    calls: [...(state.compacted?.calls ?? []), ...dropped.filter((event) => event.call).map((event) => callKey(event.caller, event.call))],
-  };
-  state.log = state.log.filter((event) => event.seq > untilSeq);
-  state.pending = replayPending(state.log, pending);
-  state.gateKeys = new Set([...gateKeys, ...state.log.map((event) => event.gateKey).filter((key) => key.length > 0)]);
-  state.doneCross = new Set([...state.gateKeys].filter((key) => key.startsWith(CROSS)).map(carriedKey));
-  state.outbox = foldCrossings(state.log, crossings, state.doneCross, state.crossHash);
-  hooks.reindex();
-  hooks.save();
-}
-
 // Where the marks of a person are, as the index of marks knows them: `log:<seq>` is an event,
 // `name:<collection>` is the state, and `msg:<key>` is a message not yet delivered. `drop` takes the
 // person out of the index once they are cleared.
@@ -276,7 +244,6 @@ export function revertForgets(state: Journal, ids: Value[], hooks: ForgetHooks):
   const shared = new Map(state.shared);
   const outbox = state.outbox;
   const pending = state.pending;
-  const compacted = state.compacted;
   const lastCrossing = state.lastCrossing;
   const forgetDone = new Set(state.forgetDone);
   const keys = new Map(state.subjectKeys);
@@ -294,7 +261,6 @@ export function revertForgets(state: Journal, ids: Value[], hooks: ForgetHooks):
     state.shared = shared;
     state.outbox = outbox;
     state.pending = pending;
-    state.compacted = compacted;
     state.lastCrossing = lastCrossing;
     state.forgetDone = forgetDone;
     hooks.reindex();
@@ -324,18 +290,11 @@ export function persistJournal(
 }
 
 export function foldShared(state: Journal, until: bigint | null): Map<string, Value> {
-  if (state.compacted && until !== null && until < state.compacted.time) {
-    throw new Error("instant is outside the compaction window");
-  }
   const shared = new Map<string, Value>();
   const folds = new Map<string, RowFold>();
-  const fromSnapshot = state.compacted && (until === null || until >= state.compacted.time);
-  // A snapshot holds rows as they were when it was made, each with its version, so it is migrated as the log is.
-  if (fromSnapshot && state.compacted) for (const [name, value] of state.compacted.state) shared.set(name, migrateValue(state.prog, value, undefined));
-  else for (const item of state.prog.shared.values()) shared.set(item.name, evalExpr(item.init, new Map()));
+  for (const item of state.prog.shared.values()) shared.set(item.name, evalExpr(item.init, new Map()));
   for (const event of state.log) {
     if (until !== null && event.time > until) break;
-    if (state.compacted && event.seq <= state.compacted.seq) continue;
     if (event.writes.t !== "rec") continue;
     for (const [name, value] of event.writes.f) applyLogged(shared, folds, name, value, state.prog, event.schema);
   }
@@ -418,16 +377,6 @@ function redactId(state: Journal, id: Value, hooks: ForgetHooks, copied: Set<Eve
     event.declassify = walk(event.declassify);
     event.schedule = walk(event.schedule);
   }
-  if (state.compacted) {
-    const snap = new Map<string, Value>();
-    for (const [key, value] of state.compacted.state) snap.set(key, walk(value));
-    state.compacted = {
-      ...state.compacted,
-      state: snap,
-      pending: state.compacted.pending.map((job) => ({ ...job, args: job.args.map(walk) })),
-      crossings: state.compacted.crossings.map((job) => ({ ...job, args: job.args.map(walk), elseArgs: job.elseArgs.map(walk) })),
-    };
-  }
   // A place in the state is the collection, and the row after it when the marks sit in a row.
   const held = new Map<string, string[] | null>();
   for (const place of named("name:")) {
@@ -491,7 +440,6 @@ function logRoot(state: Journal, events: Value[]): Value {
     keys: rec(Object.fromEntries([...state.subjectKeys].map(([subject, key]) => [subject, vtext(key)]))),
     gates: rec(gates),
     events: { t: "list", xs: events },
-    snapshot: snapshotValue(state.compacted),
     forgotten: { t: "list", xs: [...state.forgetDone].map((key) => vtext(key)) },
   });
 }

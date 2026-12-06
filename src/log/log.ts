@@ -57,20 +57,6 @@ export type Crossing = {
 
 export type Delivery = { key: string; subjects: string[] };
 
-export type LogSnapshot = {
-  time: bigint;
-  seq: bigint;
-  state: Map<string, Value>;
-  pending: PendingJob[];
-  gateKeys: string[];
-  crossings: Crossing[];
-  hashes: { key: string; hash: string }[];
-  deliveries: Delivery[];
-  // The calls answered by the events that the snapshot replaced. They are not run again, and a window that
-  // sends one of them again is told `unavailable`, since the answer went with the events.
-  calls: string[];
-};
-
 // A call is known by who made it and the id its window gave it.
 export function callKey(caller: Value, callId: string): string {
   return `${idKey(caller)}\0${callId}`;
@@ -282,98 +268,6 @@ export function readHeader(root: Value): SchemaHeader {
   return { records };
 }
 
-export function snapshotValue(snapshot: LogSnapshot | null): Value {
-  if (!snapshot) return NONE;
-  const state: Record<string, Value> = {};
-  for (const [name, value] of snapshot.state) state[name] = value;
-  return rec({
-    time: vint(snapshot.time),
-    seq: vint(snapshot.seq),
-    state: rec(state),
-    pending: {
-      t: "list",
-      xs: snapshot.pending.map((job) => rec({ name: vtext(job.name), args: { t: "list", xs: job.args }, at: vint(job.at), owner: vtext(job.owner ?? "") })),
-    },
-    gates: { t: "list", xs: snapshot.gateKeys.map((key) => vtext(key)) },
-    crossings: { t: "list", xs: snapshot.crossings.map(crossingValue) },
-    hashes: { t: "list", xs: snapshot.hashes.map((item) => rec({ key: vtext(item.key), hash: vtext(item.hash) })) },
-    deliveries: {
-      t: "list",
-      xs: snapshot.deliveries.map((item) => rec({ key: vtext(item.key), subjects: { t: "list", xs: item.subjects.map((subject) => vtext(subject)) } })),
-    },
-    calls: { t: "list", xs: snapshot.calls.map((key) => vtext(key)) },
-  });
-}
-
-export function snapshotFrom(value: Value | undefined): LogSnapshot | null {
-  if (!value || value.t !== "rec") return null;
-  const time = field(value, "time");
-  const seq = field(value, "seq");
-  const state = new Map<string, Value>();
-  const raw = field(value, "state");
-  if (raw?.t === "rec") for (const [name, item] of raw.f) state.set(name, item);
-  const pending = field(value, "pending");
-  const gates = field(value, "gates");
-  return {
-    time: time?.t === "int" ? time.n : 0n,
-    seq: seq?.t === "int" ? seq.n : 0n,
-    state,
-    pending: pending?.t === "list"
-      ? pending.xs.map((job) => ({
-          name: textOf(job, "name"),
-          args: field(job, "args")?.t === "list" ? field(job, "args")!.xs : [],
-          at: intOf(job, "at"),
-          ...(textOf(job, "owner") ? { owner: textOf(job, "owner") } : {}),
-        }))
-      : [],
-    gateKeys: gates?.t === "list" ? gates.xs.flatMap((item) => (item.t === "text" ? [item.s] : [])) : [],
-    crossings: crossingList(field(value, "crossings")),
-    hashes: pairList(field(value, "hashes"), "hash"),
-    deliveries: deliveryList(field(value, "deliveries")),
-    calls: (() => {
-      const calls = field(value, "calls");
-      return calls?.t === "list" ? calls.xs.flatMap((item) => (item.t === "text" ? [item.s] : [])) : [];
-    })(),
-  };
-}
-
-export function crossingValue(job: Crossing): Value {
-  return rec({
-    intent: vint(job.intent),
-    ord: vint(BigInt(job.ord)),
-    source: vtext(job.source),
-    caller: vtext(job.callerKey),
-    from: vtext(job.from),
-    name: vtext(job.name),
-    args: { t: "list", xs: job.args },
-    key: vtext(job.key),
-    undo: vtext(job.elseName),
-    undoArgs: { t: "list", xs: job.elseArgs },
-    at: vint(job.at),
-    hash: vtext(job.hash),
-    kind: vtext(job.kind),
-  });
-}
-
-export function crossingList(value: Value | undefined): Crossing[] {
-  if (value?.t !== "list") return [];
-  return value.xs.map((job) => ({
-    intent: intOf(job, "intent"),
-    ord: Number(intOf(job, "ord")),
-    source: textOf(job, "source"),
-    callerKey: textOf(job, "caller"),
-    from: textOf(job, "from"),
-    name: textOf(job, "name"),
-    args: field(job, "args")?.t === "list" ? field(job, "args")!.xs : [],
-    key: textOf(job, "key"),
-    elseName: textOf(job, "undo"),
-    elseArgs: field(job, "undoArgs")?.t === "list" ? field(job, "undoArgs")!.xs : [],
-    at: intOf(job, "at"),
-    hash: textOf(job, "hash"),
-    kind: textOf(job, "kind") === "forget" ? "forget" : "",
-  }));
-}
-
 // The hash of the arguments of a crossing, which tells two messages with one key apart. A `personal` value
 // enters it as `seal` gives it, which the world makes with the key of its subject, so the hash cannot be read
 // back to the value, and after `forget` deletes that key it cannot be matched to it either.
@@ -561,25 +455,6 @@ export function applyRowPatch(current: Value, patch: Value): Value {
   const rows = field(patch, "rows");
   if (rows?.t !== "list") return current.t === "list" ? current : { t: "list", xs: [] };
   return new RowFold(current).apply(patch).finish();
-}
-
-function pairList(value: Value | undefined, fieldName: string): { key: string; hash: string }[] {
-  if (value?.t !== "list") return [];
-  return value.xs.flatMap((item) => {
-    const key = textOf(item, "key");
-    const hash = textOf(item, fieldName);
-    return key ? [{ key, hash }] : [];
-  });
-}
-
-function deliveryList(value: Value | undefined): Delivery[] {
-  if (value?.t !== "list") return [];
-  return value.xs.flatMap((item) => {
-    const key = textOf(item, "key");
-    if (!key) return [];
-    const subjects = field(item, "subjects");
-    return [{ key, subjects: subjects?.t === "list" ? subjects.xs.flatMap((subject) => (subject.t === "text" ? [subject.s] : [])) : [] }];
-  });
 }
 
 function settled(job: Crossing, done: Set<string>, hashes: Map<string, string>): boolean {

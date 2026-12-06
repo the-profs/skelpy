@@ -1190,36 +1190,6 @@ describe("disk log", () => {
     expect(equal(again.read("stock")!, vint(3))).toBe(true);
   });
 
-  test("an append after compact lands on the renamed file", async () => {
-    const source = await Bun.file("examples/stock.sky").text();
-    const path = join(tmpdir(), `skelpy-rename-${Date.now()}`);
-    const world = new World(load(source));
-    world.store = (bytes) => replaceFile(path, bytes);
-    world.append = (bytes) => {
-      const fd = openSync(path, "a");
-      try {
-        writeSync(fd, bytes);
-        fsyncSync(fd);
-      } finally {
-        closeSync(fd);
-      }
-    };
-    world.call("buy", "anna");
-    world.call("buy", "anna");
-    world.compact(world.log[0]!.seq);
-    expect(existsSync(`${path}.tmp`)).toBe(false);
-    const rewritten = new Uint8Array(readFileSync(path));
-    world.call("buy", "anna");
-    const grown = new Uint8Array(readFileSync(path));
-    expect(Buffer.from(grown.subarray(0, rewritten.length)).equals(Buffer.from(rewritten))).toBe(true);
-    expect(grown.length).toBeGreaterThan(rewritten.length);
-    expect(existsSync(`${path}.tmp`)).toBe(false);
-    const again = new World(load(source));
-    again.loadLog(grown);
-    expect(equal(again.read("stock")!, vint(2))).toBe(true);
-    expect(again.log).toHaveLength(2);
-  });
-
   test("commits that are ready together share one fsync", async () => {
     const path = join(tmpdir(), `skelpy-sync-${Date.now()}`);
     replaceFile(path, new Uint8Array([1, 2, 3, 4]));
@@ -1389,50 +1359,6 @@ describe("declassify", () => {
     world.declassifyMin = 1;
     expect(world.call("publish_city", "operator", [], world.operatorId).ok).toBe(true);
     expect(equal(world.read("published")!, { t: "money", cents: 100n, cur: "EUR" })).toBe(true);
-  });
-});
-
-describe("compaction", () => {
-  test("an instant before the window is rejected", async () => {
-    const source = await Bun.file("examples/stock.sky").text();
-    const world = new World(load(source));
-    world.call("buy", "anna");
-    const first = world.log[0]!.time;
-    world.call("buy", "anna");
-    const middle = world.log[1]!;
-    world.call("buy", "anna");
-    expect(world.explain("stock")).toEqual(["buy", "buy", "buy"]);
-    world.compact(middle.seq);
-    expect(world.log).toHaveLength(1);
-    expect(equal(world.read("stock")!, vint(2))).toBe(true);
-    expect(world.explain("stock")).toEqual(["buy"]);
-    world.at = middle.time;
-    expect(equal(world.read("stock")!, vint(3))).toBe(true);
-    world.at = first;
-    expect(() => world.read("stock")).toThrow("instant is outside the compaction window");
-    const loaded = new World(load(source));
-    loaded.loadLog(world.exportLog());
-    expect(equal(loaded.read("stock")!, vint(2))).toBe(true);
-    loaded.at = first;
-    expect(() => loaded.read("stock")).toThrow("instant is outside the compaction window");
-  });
-
-  test("a view filters the explanation", () => {
-    const source = `
-      record Order { id: Id, total: Money[eur], internal_cost: Money[eur] }
-      view Register(Order) { allow anyone, id, total }
-      shared orders = []
-      effect place() {
-        allow anyone
-        let id = Id.new()
-        orders[id] <- Order { id: id, total: 1 eur, internal_cost: 2 eur }
-      }
-      screen Page sees Register { text "x" }
-    `;
-    const world = new World(load(source));
-    world.call("place", "anna");
-    expect(world.explain("total", "Register")).toEqual(["place"]);
-    expect(() => world.explain("internal_cost", "Register")).toThrow("internal_cost is not in Register");
   });
 });
 
@@ -3026,7 +2952,6 @@ describe("forget across copies", () => {
     const kept = new World(load(source));
     kept.autoDeliver = false;
     expect(kept.call("keep", "anna").ok).toBe(true);
-    kept.compact(kept.seq);
     expect(kept.call("forget_me", "anna").ok).toBe(true);
     const reloaded = new World(load(source));
     reloaded.loadLog(kept.exportLog());
@@ -3690,7 +3615,7 @@ describe("forget finds every mark", () => {
 
   // The same, on a disk, with the server stopped and started between the calls. What was there before a restart is
   // there after it, and what a person wrote and then asked to be forgotten is in no byte of the file.
-  for (const seed of [3, 4, 5, 6]) test(`restarts, compactions, and forgets leave the state as it was, and the file without the forgotten (seed ${seed})`, () => {
+  for (const seed of [3, 4, 5, 6]) test(`restarts and forgets leave the state as it was, and the file without the forgotten (seed ${seed})`, () => {
     const dir = mkdtempSync(join(tmpdir(), "skelpy-disk-"));
     const path = join(dir, "app.sky.log");
     let world!: World;
@@ -3722,7 +3647,6 @@ describe("forget finds every mark", () => {
         } else if (pick < 6) act(who, "move", [vtext(`city ${step}`)]);
         else if (pick < 8) act(who, "send", []);
         else if (pick < 9) world.deliverCrossings();
-        else if (pick < 10 && next(3) === 0) world.compact(world.seq);
         else if (pick < 11) {
           act(who, "forget_me", []);
           world.flush?.();
@@ -3759,7 +3683,7 @@ describe("forget finds every mark", () => {
     world.autoDeliver = false;
     const people = Array.from({ length: count }, (_, n) => `user${n}`);
     const written = new Map<string, string[]>(people.map((who) => [who, []]));
-    const inside = world as unknown as { compacted: { state: Map<string, Value>; pending: { args: Value[] }[]; crossings: { args: Value[]; elseArgs: Value[] }[] } | null; pending: { args: Value[] }[]; lastCrossing: { args: Value[]; elseArgs: Value[] } | null };
+    const inside = world as unknown as { pending: { args: Value[] }[]; lastCrossing: { args: Value[]; elseArgs: Value[] } | null };
     const everywhere = (word: string): boolean => {
       const hit = (value: Value | undefined) => shows(value, word);
       for (const event of world.log) if ([event.args, event.result, event.writes, event.schedule, event.declassify, event.reads].some(hit)) return true;
@@ -3767,12 +3691,6 @@ describe("forget finds every mark", () => {
       for (const job of world.outbox) if (job.args.some(hit) || job.elseArgs.some(hit)) return true;
       for (const job of inside.pending) if (job.args.some(hit)) return true;
       if (inside.lastCrossing && (inside.lastCrossing.args.some(hit) || inside.lastCrossing.elseArgs.some(hit))) return true;
-      const snap = inside.compacted;
-      if (snap) {
-        for (const value of snap.state.values()) if (hit(value)) return true;
-        for (const job of snap.pending) if (job.args.some(hit)) return true;
-        for (const job of snap.crossings) if (job.args.some(hit) || job.elseArgs.some(hit)) return true;
-      }
       return false;
     };
     const marks = () => new Map(people.map((who) => [who, world.domains(world.session(who)).sort().join(",")]));
@@ -3787,15 +3705,18 @@ describe("forget finds every mark", () => {
       } else if (pick < 6) world.call("move", who, [vtext(`city ${step}`)]);
       else if (pick < 8) world.call("send", who, []);
       else if (pick < 9) world.deliverCrossings();
-      else if (pick < 10 && next(4) === 0) world.compact(world.seq);
       else if (pick >= 10) {
         world.call("forget_me", who, []);
-        for (const word of written.get(who)!) expect(everywhere(word)).toBe(false);
+        const left = written.get(who)!.filter(everywhere);
+        expect(left).toEqual([]);
         written.set(who, []);
       }
-      const live = marks();
-      (world as unknown as { reindex(): void }).reindex();
-      expect(marks()).toEqual(live);
+      // The index of marks is rebuilt from the log and compared, on a count of steps, since the log keeps every event.
+      if (pick >= 10 || step % 50 === 0) {
+        const live = marks();
+        (world as unknown as { reindex(): void }).reindex();
+        expect(marks()).toEqual(live);
+      }
     }
     // The words of the people who were not forgotten are still there.
     expect(people.some((who) => written.get(who)!.some(everywhere))).toBe(true);

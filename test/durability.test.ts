@@ -648,18 +648,6 @@ describe("what a log holds follows the records of the program", () => {
     expect(() => new World(load(changed)).loadLog(bytes)).toThrow(/record Order adds tier: Int without a migration/);
   });
 
-  test("a snapshot is migrated as the events are", () => {
-    const w = new World(load(v1));
-    w.call("add", "anna", [vint(5)]);
-    w.compact(w.seq);
-    const bytes = w.exportLog();
-    const v2 = `record Order {\n id: Id\n total: Int\n}\nmigrate Order 1 -> 2 { Order { id: id, total: cents } }\nshared orders: List[Order] = []\nscreen Page { text "x" }\n`;
-    const again = new World(load(v2));
-    again.loadLog(bytes);
-    const row = (again.read("orders") as { xs: Value[] }).xs[0]!;
-    expect(field(row, "total")).toEqual(vint(5));
-    expect(field(row, "cents")).toBeUndefined();
-  });
 });
 
 describe("a frame is valid in its place only", () => {
