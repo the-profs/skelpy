@@ -55,6 +55,7 @@ export function compile(source: string, items: Item[], linked = false): Program 
   items = [...items, operatorForget()];
   const prog = indexItems(items);
   attempt(() => checkComponents(prog));
+  attempt(() => checkWas(prog));
   settle();
   for (const screen of prog.screens.values()) attempt(() => (screen.ui = expandUi(screen.ui, prog.components, 0)));
   attempt(() => checkRecords(prog));
@@ -80,6 +81,22 @@ export function compile(source: string, items: Item[], linked = false): Program 
   return prog;
 }
 
+// `was` names what the log knew. A name it gives is not a name of the program now, it is given once, and a
+// declaration is not given its own name.
+function checkWas(prog: Program) {
+  const current = new Set(prog.items.flatMap((item) => ("name" in item && item.k !== "test" && item.k !== "every" ? [item.name] : [])));
+  for (const item of prog.items) {
+    if (!(item.k === "shared" || item.k === "effect" || item.k === "record") || !item.was) continue;
+    for (const old of item.was) {
+      if (old.name === item.name) fail(old.span, `${item.name} is its own name, and was names one the log knew before`);
+      if (current.has(old.name)) fail(old.span, `${old.name} is a name of the program now, and the log would read it as ${item.name}`, `rename the other one, or remove ${old.name} from was`);
+      const claimed = prog.renames.get(old.name);
+      if (claimed) fail(old.span, `${old.name} was already ${claimed}`, "a name of the log becomes one declaration");
+      prog.renames.set(old.name, item.name);
+    }
+  }
+}
+
 function indexItems(items: Item[]): Program {
   const prog: Program = {
     items,
@@ -101,6 +118,7 @@ function indexItems(items: Item[]): Program {
     version: new Map(),
     tests: [],
     pureKind: new Map(),
+    renames: new Map(),
     windows: new Map(),
     reads: new Map(),
     types: new WeakMap(),

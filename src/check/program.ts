@@ -38,6 +38,8 @@ export type Program = {
   version: Map<string, number>;
   tests: Array<Item & { k: "test" }>;
   pureKind: Map<string, PureKind>;
+  // The names the log knew, each to the name of the declaration now: `was` on a shared, an effect, or a record.
+  renames: Map<string, string>;
   windows: Map<string, Map<string, WindowName>>;
   // The shared names and flows a screen reads, and of a shared record the fields it reads, or null for all of
   // it. A window receives these and nothing else of the server's state.
