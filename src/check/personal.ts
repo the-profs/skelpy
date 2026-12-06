@@ -83,7 +83,12 @@ export function checkPersonal(prog: Program) {
         if (stmt.k === "write" && isTainted(stmt.expr, tainted, prog)) checkPersonalWrite(stmt, tainted, prog);
         if (stmt.k === "after" || stmt.k === "stop" || stmt.k === "tell" || stmt.k === "call") {
           const args = stmt.k === "after" ? [...stmt.args, ...(stmt.then?.args ?? []), ...(stmt.compensate?.args ?? []), ...(stmt.key ? [stmt.key] : [])] : stmt.args;
-          for (const arg of args) if (isTainted(arg, tainted, prog)) fail(stmt.span, "a personal value needs a personal field");
+          for (const arg of args) {
+            if (!isTainted(arg, tainted, prog)) continue;
+            // `forget` clears the log and the state, and could not reach a row of another database.
+            if (stmt.k === "after" && stmt.exec) fail(arg.span, "a personal value is not written to a database, where forget could not clear it", "write the person's Id, and keep what is personal in the program's state");
+            fail(stmt.span, "a personal value needs a personal field");
+          }
         }
         // A window keeps what it is given, so a personal value, or a record that holds one, does not reach it by
         // `=` or a `tell`: it reaches a window through a view or a message, which seal it for anyone else.

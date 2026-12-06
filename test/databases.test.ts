@@ -3,7 +3,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { load, World } from "../src/runtime/world.ts";
 import { show, vint, vtext, type Value } from "../src/value/value.ts";
-import { WriteError } from "../src/db/driver.ts";
+import { WriteError, type Row } from "../src/db/driver.ts";
 
 const program = (body: string) => `record Product {\n  id: Int\n  name: Text\n  price: Money[eur]\n  note: Option[Text]\n}\n${body}\nscreen Page { text "shop" }\n`;
 
@@ -42,14 +42,14 @@ describe("a query names the kind of its rows", () => {
 });
 
 // A driver that answers later, as a database does, and counts what it is asked.
-function laterDriver(tables: Record<string, Record<string, unknown>[]>, fail = false) {
+function laterDriver(tables: Record<string, Row[]>, fail = false) {
   const asked: string[] = [];
   return {
     asked,
     driver: {
       read(sql: string, params: Value[]) {
         asked.push(sql);
-        return new Promise<Record<string, unknown>[]>((resolve, reject) =>
+        return new Promise<Row[]>((resolve, reject) =>
           setTimeout(() => {
             if (fail) return reject(new Error("connection refused"));
             const table = /from (\w+)/.exec(sql)?.[1] ?? "";
@@ -414,5 +414,22 @@ screen Page { text "{done}" }
     expect((await admin!.unsafe(`select count(*)::int as n from skelpy_done where key = 'shop.exec|i:${base + 2n}'`))[0].n).toBe(0);
     await w.closeDatabases();
     await again.closeDatabases();
+  });
+});
+
+describe("a write and forget", () => {
+  test("a personal value is not written to a database, where forget could not clear it", () => {
+    const source = `secret crm = connect("memory://crm")
+effect sign(crm: secret, personal email of caller: Text) {
+  allow anyone
+  after 0.ms crm.exec("insert into people (id, email) values ($1, $2)", caller, email) key caller else not_sent(caller)
+}
+effect not_sent(who: Id) {
+  allow caller == clock
+}
+screen Page { text "x" }
+`;
+    expect(() => load(source)).toThrow(/a personal value is not written to a database/);
+    expect(() => load(source.replace(", email) key", ", \"x\") key"))).not.toThrow();
   });
 });

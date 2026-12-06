@@ -8,7 +8,8 @@ import { fail, type Span } from "../errors/errors.ts";
 import { rememberSource } from "../errors/render.ts";
 import { replaceFile } from "../log/disk.ts";
 import type { SType } from "../syntax/expr.ts";
-import { EXPORTABLE, parse, type Item, type Param } from "../syntax/parser.ts";
+import { EXPORTABLE, parse, type Item } from "../syntax/parser.ts";
+import type { Param } from "../syntax/expr.ts";
 import { readSource } from "../syntax/source.ts";
 import skelpyManifest from "../../package.json";
 
@@ -45,6 +46,11 @@ const FILES_MAX = 64;
 const FILE_BYTES = 1 << 20;
 const MANIFEST_BYTES = 64 << 10;
 const MANIFEST_KEYS = new Set(["name", "version", "require", "files", "style"]);
+
+// The version a requirement names; one required by its path has none.
+function versionOf(entry: string | { path: string } | undefined): string | null {
+  return typeof entry === "string" ? entry : null;
+}
 
 export function packageNameError(name: unknown): string | null {
   if (typeof name !== "string" || name.length > 64 || !PACKAGE.test(name)) {
@@ -641,7 +647,7 @@ function installPackage(appDir: string, incoming: Contents, source: string): Add
     rmSync(staging, { recursive: true, force: true });
   }
   rmSync(old, { recursive: true, force: true });
-  return { name: manifest.name, version: manifest.version, hash, previous: before?.version ?? appManifest.require?.[manifest.name] ?? null };
+  return { name: manifest.name, version: manifest.version, hash, previous: before?.version ?? versionOf(appManifest.require?.[manifest.name]) };
 }
 
 // A lock written before the hash covered the manifest is checked against the folders it describes, then written

@@ -170,8 +170,20 @@ export function valueToExpr(v: Value): SExpr {
   const k = field(v, "k");
   const kind = k?.t === "text" ? k.s : "";
   const get = (name: string) => field(v, name);
-  if (kind === "int") return { k: "int", n: (get("n")?.t === "int" ? get("n")!.n : 0n), span };
-  if (kind === "text") return { k: "text", s: get("s")?.t === "text" ? get("s")!.s : "", span };
+  const textAt = (name: string, or: string) => {
+    const got = get(name);
+    return got?.t === "text" ? got.s : or;
+  };
+  const intAt = (name: string, or: bigint) => {
+    const got = get(name);
+    return got?.t === "int" ? got.n : or;
+  };
+  const boolAt = (name: string, or: boolean) => {
+    const got = get(name);
+    return got?.t === "bool" ? got.v : or;
+  };
+  if (kind === "int") return { k: "int", n: (intAt("n", 0n)), span };
+  if (kind === "text") return { k: "text", s: textAt("s", ""), span };
   if (kind === "interp") {
     const parts = get("parts");
     return {
@@ -185,25 +197,25 @@ export function valueToExpr(v: Value): SExpr {
       span,
     };
   }
-  if (kind === "bool") return { k: "bool", v: get("v")?.t === "bool" ? get("v")!.v : false, span };
+  if (kind === "bool") return { k: "bool", v: boolAt("v", false), span };
   if (kind === "money") {
     return {
       k: "money",
-      cents: get("cents")?.t === "int" ? get("cents")!.n : 0n,
-      cur: get("cur")?.t === "text" ? get("cur")!.s : "EUR",
+      cents: intAt("cents", 0n),
+      cur: textAt("cur", "EUR"),
       span,
     };
   }
-  if (kind === "name") return { k: "name", n: get("n")?.t === "text" ? get("n")!.s : "", span };
-  if (kind === "pending") return { k: "pending", name: get("name")?.t === "text" ? get("name")!.s : "", span };
+  if (kind === "name") return { k: "name", n: textAt("n", ""), span };
+  if (kind === "pending") return { k: "pending", name: textAt("name", ""), span };
   if (kind === "forgotten") return { k: "forgotten", subject: valueToExpr(get("subject") ?? { t: "none" }), span };
   if (kind === "unop") {
-    return { k: "unop", op: get("op")?.t === "text" && get("op")!.s === "neg" ? "neg" : "not", a: valueToExpr(get("a") ?? NONE), span };
+    return { k: "unop", op: textAt("op", "") === "neg" ? "neg" : "not", a: valueToExpr(get("a") ?? NONE), span };
   }
   if (kind === "binop") {
     return {
       k: "binop",
-      op: get("op")?.t === "text" ? get("op")!.s : "+",
+      op: textAt("op", "+"),
       a: valueToExpr(get("a") ?? NONE),
       b: valueToExpr(get("b") ?? NONE),
       span,
@@ -213,25 +225,25 @@ export function valueToExpr(v: Value): SExpr {
     const args = get("args");
     return {
       k: "preview",
-      name: get("name")?.t === "text" ? get("name")!.s : "",
+      name: textAt("name", ""),
       args: args?.t === "list" ? args.xs.map(valueToExpr) : [],
       span,
     };
   }
   if (kind === "field") {
-    return { k: "field", a: valueToExpr(get("a") ?? NONE), name: get("name")?.t === "text" ? get("name")!.s : "", span };
+    return { k: "field", a: valueToExpr(get("a") ?? NONE), name: textAt("name", ""), span };
   }
   if (kind === "index") {
     return { k: "index", a: valueToExpr(get("a") ?? NONE), i: valueToExpr(get("i") ?? NONE), span };
   }
   if (kind === "currency") {
-    return { k: "currency", a: valueToExpr(get("a") ?? NONE), cur: get("cur")?.t === "text" ? get("cur")!.s : "EUR", span };
+    return { k: "currency", a: valueToExpr(get("a") ?? NONE), cur: textAt("cur", "EUR"), span };
   }
   if (kind === "none") return { k: "none", span };
   if (kind === "some") return { k: "some", value: valueToExpr(get("value") ?? NONE), span };
   if (kind === "is") {
-    const pat = get("pat")?.t === "text" ? get("pat")!.s : "none";
-    const name = get("name")?.t === "text" ? get("name")!.s : "";
+    const pat = textAt("pat", "none");
+    const name = textAt("name", "");
     const pattern = pat === "some" ? { k: "some" as const, name } : pat === "tag" ? { k: "tag" as const, name } : { k: "none" as const };
     return { k: "is", a: valueToExpr(get("a") ?? NONE), pattern, span };
   }
@@ -240,8 +252,8 @@ export function valueToExpr(v: Value): SExpr {
       k: "fold",
       list: valueToExpr(get("list") ?? NONE),
       init: valueToExpr(get("init") ?? NONE),
-      acc: get("acc")?.t === "text" ? get("acc")!.s : "acc",
-      item: get("item")?.t === "text" ? get("item")!.s : "item",
+      acc: textAt("acc", "acc"),
+      item: textAt("item", "item"),
       body: valueToExpr(get("body") ?? NONE),
       span,
     };
@@ -250,7 +262,7 @@ export function valueToExpr(v: Value): SExpr {
     return {
       k: "map",
       list: valueToExpr(get("list") ?? NONE),
-      item: get("item")?.t === "text" ? get("item")!.s : "item",
+      item: textAt("item", "item"),
       body: valueToExpr(get("body") ?? NONE),
       span,
       ...(get("agg")?.t === "text" && (get("agg") as { s: string }).s ? { agg: (get("agg") as { s: string }).s as "sum" | "count" } : {}),
@@ -259,14 +271,14 @@ export function valueToExpr(v: Value): SExpr {
   }
   if (kind === "call") {
     const args = get("args");
-    return { k: "call", name: get("name")?.t === "text" ? get("name")!.s : "", args: args?.t === "list" ? args.xs.map(valueToExpr) : [], span };
+    return { k: "call", name: textAt("name", ""), args: args?.t === "list" ? args.xs.map(valueToExpr) : [], span };
   }
   if (kind === "method") {
     const args = get("args");
     return {
       k: "method",
       recv: valueToExpr(get("recv") ?? NONE),
-      name: get("name")?.t === "text" ? get("name")!.s : "",
+      name: textAt("name", ""),
       args: args?.t === "list" ? args.xs.map(valueToExpr) : [],
       span,
     };

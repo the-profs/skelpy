@@ -167,6 +167,9 @@ function typeOf(ty: Ty): SType | null {
       const of = typeOf(ty.of);
       return { name: ty.k === "list" ? "List" : "Option", ...(of ? { arg: of } : {}), span: at };
     }
+    // A secret is never a value a window or a log holds, so it has no kind to check against.
+    case "secret":
+      return null;
   }
 }
 

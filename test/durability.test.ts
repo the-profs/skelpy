@@ -671,7 +671,7 @@ describe("a frame is valid in its place only", () => {
     const good = new Uint8Array(readFileSync(path));
     // What a person can type: the bytes of a frame that sums right without the salt, which no window knows.
     // Its bytes are all below 128, so they are the same bytes in the log as in the text.
-    let fake = new Uint8Array();
+    let fake: Uint8Array = new Uint8Array();
     for (let n = 0; ; n++) {
       fake = frame(encode(rec({ k: vtext("account"), token: vtext(`x${n}`), id: vint(1), next: vint(2) })));
       if (fake.every((byte) => byte < 128)) break;

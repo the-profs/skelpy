@@ -10,6 +10,15 @@ import { postgresDriver } from "../db/postgres.ts";
 // How many queries one call may wait for, one after another, before it is refused.
 const QUERY_WAITS = 32;
 
+// Whether a value holds what a forget cleared.
+function holdsForgotten(value: Value): boolean {
+  if (value.t === "forgotten") return true;
+  if (value.t === "some") return holdsForgotten(value.v);
+  if (value.t === "list") return value.xs.some(holdsForgotten);
+  if (value.t === "rec") return value.f.some(([, item]) => holdsForgotten(item));
+  return false;
+}
+
 // The rows of the memory stand-in, as a driver gives them.
 function memoryRows(list: Value): Row[] {
   if (list.t !== "list") return [];
@@ -23,14 +32,14 @@ import type { SExpr } from "../syntax/expr.ts";
 import { parse, type Item, type Stmt } from "../syntax/parser.ts";
 import { CROSS, applySchedule, argsHash, callKey, conflictMark, foldCrossings, foreignDeliveries, rowPatch, textOf, touches, type Crossing, type Delivery, type Event, type PendingJob } from "../log/log.ts";
 import { indexMarks, personalSubjects, sealAgainst, sealValue, unindexMarks } from "../value/personal.ts";
-import { equal, field, idKey, isTruthy, rec, reveal, vid, vint, vtext, NONE, type Value } from "../value/value.ts";
+import { equal, field, idKey, isTruthy, rec, reveal, vid, vint, vtext, NONE, listOf, type Value } from "../value/value.ts";
 import { accountId, CODE_LIFE_MS, CODES_PER_PERSON, codeKey, JOIN_FAILURES, JOIN_WINDOW_MS, newCode, newToken, hasRoom, openGate, take, tokenKey, verifyOperator, type Bucket } from "./call/admit.ts";
 import { deliverReady, headCrossing, readyHeads } from "./journal/crossing.ts";
 import { createFlowCache } from "./session/flow.ts";
 import { renameEvent, renameHeader, renameValue } from "../log/rename.ts";
 import { checkpointValue, type CheckpointData } from "./journal/checkpoint.ts";
 import { exportJournal, foldShared, type RowChange, everyMark, lastEveryRun, nextEvery, ingestLog, patchesAfter, persistAccount, persistJournal, persistKey, revertForgets, type EveryJob, type Journal } from "./journal/journal.ts";
-import { type CallMode, type LiveCall, type Outcome } from "./call/outcome.ts";
+import { type CallMode, type LiveCall, type Outcome, type Stamp } from "./call/outcome.ts";
 import { createPatchCache, fanout as runFanout } from "./session/patch.ts";
 import { layerLocal, openSession, resetSurface as fillSurface, screenAllowed as allowScreen, type SessionState } from "./session/presence.ts";
 import { acquireSlots, pinSlot, releaseSlots, resolveQueueNeeds, touchSlots, unpinSlot, waitExpired, type Slot } from "./call/queue.ts";
@@ -101,7 +110,7 @@ export class World {
   outbox: Crossing[] = [];
   private personalIndex = new Map<string, Set<string>>();
   private personalDeclared: boolean | null = null;
-  private indexedOutbox: PendingJob[] = [];
+  private indexedOutbox: Crossing[] = [];
   private forgetDone = new Set<string>();
   private nextOrd = new Map<string, number>();
   private readonly worldId = Math.random().toString(36).slice(2);
@@ -554,7 +563,7 @@ export class World {
     return this.time + (this.slow ? 250n : 1000n);
   }
 
-  private run(effect: string, as: string, args: Value[], caller: Value, callerId: Value | undefined, fn: Item & { k: "effect" }, memoKey: string | undefined, callId: string | undefined, stamp: Event["stamp"], live: LiveCall | undefined, mode: CallMode | undefined): Outcome {
+  private run(effect: string, as: string, args: Value[], caller: Value, callerId: Value | undefined, fn: Item & { k: "effect" }, memoKey: string | undefined, callId: string | undefined, stamp: Stamp | undefined, live: LiveCall | undefined, mode: CallMode | undefined): Outcome {
     // A call that does not commit tells no window anything, and one that does moves the window as it says.
     const tellsAt = this.tells.length;
     const outcome = this.runBody(effect, as, args, caller, callerId, fn, memoKey, callId, stamp, live, mode);
@@ -569,7 +578,7 @@ export class World {
     return outcome;
   }
 
-  private runBody(effect: string, as: string, args: Value[], caller: Value, callerId: Value | undefined, fn: Item & { k: "effect" }, memoKey: string | undefined, callId: string | undefined, stamp: Event["stamp"], live: LiveCall | undefined, mode: CallMode | undefined): Outcome {
+  private runBody(effect: string, as: string, args: Value[], caller: Value, callerId: Value | undefined, fn: Item & { k: "effect" }, memoKey: string | undefined, callId: string | undefined, stamp: Stamp | undefined, live: LiveCall | undefined, mode: CallMode | undefined): Outcome {
     const idsFrom = this.idsFrom;
     const env = this.env(caller);
     fn.params.forEach((p, i) => env.set(p.name, args[i] ?? NONE));
@@ -636,7 +645,7 @@ export class World {
           if (textOf(op, "op") !== "after") return [];
           const key = textOf(op, "key");
           if (!key) return [];
-          const args = field(op, "args")?.t === "list" ? field(op, "args")!.xs : [];
+          const args = listOf(field(op, "args"));
           const hash = textOf(op, "hash") || this.hashArgs(args);
           const known = this.crossHash.get(key);
           return [{ op, duplicate: known !== undefined && known === hash }];
@@ -770,7 +779,7 @@ export class World {
           this.tells.length = tellsBefore;
           this.release(held!);
         };
-        const finish = () => {
+        const finish = (): Outcome => {
           if (settled) return { ok: true, result: NONE };
           settled = true;
           try {
@@ -1191,7 +1200,7 @@ export class World {
     for (const [name, value] of this.secrets) env.set(name, value);
   }
 
-  private invoke(stmt: { name: string; args: SExpr[]; as?: string }, env: Env, session: string): Outcome & { result: Value } {
+  private invoke(stmt: { name: string; args: SExpr[]; as?: string }, env: Env, session: string): Value {
     const as = stmt.as ?? this.forcedAs ?? ([...this.sessions.keys()].at(-1) ?? session);
     if (stmt.as) this.session(stmt.as);
     const args = stmt.args.map((arg) => this.ev(arg, env));
@@ -1200,7 +1209,7 @@ export class World {
     const outcome = this.call(stmt.name, as, args, caller);
     this.lastOutcome = outcome;
     if (outcome.ok) this.sync(env);
-    return outcome.ok ? outcome : { ...outcome, result: NONE };
+    return outcome.ok ? outcome.result : NONE;
   }
 
   // A job of `after` is done when an event says so, in memory as in the log. One that commits is done. One
@@ -1455,7 +1464,7 @@ export class World {
     return params.map((param) => (param.secret ? (this.secrets.get(param.name) ?? NONE) : (args[next++] ?? NONE)));
   }
 
-  private markArgs(params: { personal?: string; name: string }[], args: Value[], caller: Value): Value[] {
+  private markArgs(params: { personal?: string; name: string; secret?: boolean }[], args: Value[], caller: Value): Value[] {
     const logged: Value[] = [];
     args.forEach((arg, i) => {
       const param = params[i];
@@ -1851,7 +1860,7 @@ export class World {
   private acknowledge(job: Crossing): boolean {
     if (this.doneCross.has(job.key)) return true;
     const subjects: Value[] = [];
-    if (job.kind !== "forget") for (const arg of [...job.args, ...job.elseArgs]) personalSubjects(arg, subjects);
+    if (job.kind !== "forget") for (const arg of [...job.args, ...job.elseArgs, ...(job.exec?.thenArgs ?? [])]) personalSubjects(arg, subjects);
     this.seq += 1n;
     const event: Event = {
       seq: this.seq,
@@ -2052,6 +2061,9 @@ export class World {
     const secret = this.prog.secrets.find((item) => item.name === exec.db);
     if (!secret || (secret.source !== "connect" && secret.source !== "postgres")) return settle({ error: new WriteError(`${exec.db} is not a connection of this program`, false) });
     if (this.down.has(exec.db) || this.secretMaterial.get(exec.db) === "down") return settle({ error: new WriteError(`connection ${exec.db} is down`, true) });
+    // A person forgotten before the write was sent is not written to the database: the write is refused, and `else`
+    // records that it was not done.
+    if (job.args.some(holdsForgotten)) return settle({ error: new WriteError("a value of the write was forgotten before it was sent, so it is not sent", false) });
     let asked: Written | Promise<Written>;
     try {
       if (secret.source === "connect" && !this.drivers.has(exec.db)) asked = this.memoryWrite(exec.db, exec.sql, job.args, job.key, job.hash);
@@ -2201,9 +2213,10 @@ export class World {
     indexMarks(this.personalIndex, this.forgetDone, event.declassify, `log:${event.seq}`);
   }
 
-  private markJob(job: PendingJob, mark: (value: Value, domain: string) => void) {
+  private markJob(job: Crossing, mark: (value: Value, domain: string) => void) {
     for (const arg of job.args) mark(arg, `msg:${job.key}`);
     for (const arg of job.elseArgs) mark(arg, `msg:${job.key}`);
+    for (const arg of job.exec?.thenArgs ?? []) mark(arg, `msg:${job.key}`);
   }
 
   // Only the jobs that entered or left the outbox since the last commit are marked or unmarked.

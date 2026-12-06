@@ -340,7 +340,7 @@ class Parser {
     const name = this.eatId();
     const was = this.was();
     this.eatSym("{");
-    const fields: { name: string; type: SType }[] = [];
+    const fields: { name: string; type: SType; personal?: string }[] = [];
     while (!this.isSym("}")) {
       if (this.isSym(",")) {
         this.i++;
@@ -830,7 +830,7 @@ class Parser {
       return { k: "for", item, flow, source, args, key, children, span };
     }
     const dotted = this.dottedAhead();
-    if (t.k === "id" && this.peekAt(dotted).k === "sym" && this.peekAt(dotted).s === "(") {
+    if (t.k === "id" && this.symAt(dotted, "(")) {
       const span = t.span;
       const name = this.qname();
       return { k: "component", name, args: this.componentArgs(), span };
@@ -844,7 +844,7 @@ class Parser {
     if (!this.isSym(")")) {
       do {
         if (args.length) this.eatSym(",");
-        const named = this.peekAt(1).k === "sym" && this.peekAt(1).s === ":";
+        const named = this.symAt(1, ":");
         const name = named ? this.eatId() : "";
         if (named) this.eatSym(":");
         if (this.isSym("{")) {
@@ -1080,11 +1080,12 @@ class Parser {
         left = deeper({ k: "is", a: left, pattern: this.isPattern(), span: op.span }, left);
         continue;
       }
-      const prec = op.k === "sym" || op.k === "kw" ? PREC[op.s] ?? -1 : -1;
+      const text = op.k === "sym" || op.k === "kw" ? op.s : "";
+      const prec = text ? PREC[text] ?? -1 : -1;
       if (prec < min) break;
       this.i++;
       const right = this.bin(prec + 1);
-      left = deeper({ k: "binop", op: op.s, a: left, b: right, span: op.span }, left, right);
+      left = deeper({ k: "binop", op: text, a: left, b: right, span: op.span }, left, right);
     }
     return left;
   }
@@ -1215,7 +1216,7 @@ class Parser {
     }
     const dots = t.k === "id" ? this.dottedAhead() : 1;
     const last = this.peekAt(dots - 1);
-    if (t.k === "id" && last.k === "id" && /^[A-Z]/.test(last.s) && this.peekAt(dots).k === "sym" && this.peekAt(dots).s === "{" && !this.noRecord && this.startsRecord(dots - 1)) {
+    if (t.k === "id" && last.k === "id" && /^[A-Z]/.test(last.s) && this.symAt(dots, "{") && !this.noRecord && this.startsRecord(dots - 1)) {
       const span = t.span;
       const name = this.qname();
       this.eatSym("{");
@@ -1342,7 +1343,7 @@ class Parser {
   }
 
   private followsCall(n: number): boolean {
-    return this.peekAt(n).k === "sym" && this.peekAt(n).s === "(";
+    return this.symAt(n, "(");
   }
 
   private isSymAt(n: number, s: string): boolean {
@@ -1445,7 +1446,13 @@ class Parser {
     return t.s;
   }
 
-  private eatKw(s: string): Tok {
+  // Whether the token n ahead is the symbol s.
+  private symAt(n: number, s: string): boolean {
+    const t = this.peekAt(n);
+    return t.k === "sym" && t.s === s;
+  }
+
+  private eatKw(s: string): Tok & { k: "kw" } {
     const t = this.peek();
     if (t.k !== "kw" || t.s !== s) fail(t.span, `expected ${s}`);
     this.i++;

@@ -1,4 +1,4 @@
-import { equal, field, show, vtext, type Value } from "./value.ts";
+import { equal, field, show, vtext, listOf, type Value } from "./value.ts";
 
 export function rowKey(row: Value): string {
   const id = field(row, "id");
@@ -34,8 +34,8 @@ export function rowDelta(prev: Value | undefined, next: Value): Value {
 
 export function applyDelta(current: Value | undefined, delta: Value): Value {
   const rows = current?.t === "list" ? [...current.xs] : [];
-  const drop = new Set((field(delta, "drop")?.t === "list" ? field(delta, "drop")!.xs : []).flatMap((item) => (item.t === "text" ? [item.s] : [])));
-  const upsert = field(delta, "upsert")?.t === "list" ? field(delta, "upsert")!.xs : [];
+  const drop = new Set((listOf(field(delta, "drop"))).flatMap((item) => (item.t === "text" ? [item.s] : [])));
+  const upsert = listOf(field(delta, "upsert"));
   const kept = rows.filter((row) => !drop.has(rowKey(row)));
   for (const row of upsert) {
     const key = rowKey(row);
