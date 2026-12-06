@@ -43,7 +43,7 @@ export function postgresDriver(url: string, options: PostgresOptions = {}): Driv
     writers: options.writers ?? 8,
     async read(text: string, params: Value[], limit: number): Promise<Row[]> {
       // One more row than the limit is asked for, so a query that would give more is known and refused.
-      const rows = (await reader.unsafe(`select * from (${text}) as skelpy_rows limit ${limit + 1}`, params.map(paramCell) as never[])) as Row[];
+      const rows = (await reader.unsafe(`select * from (${text}) as skelpy_rows limit ${limit + 1}`, params.map((param) => paramCell(param)) as never[])) as Row[];
       return Array.from(rows, (row) => ({ ...row }));
     },
     async exec(text: string, params: Value[], key: string, hash: string): Promise<Written> {
@@ -66,7 +66,7 @@ export function postgresDriver(url: string, options: PostgresOptions = {}): Driv
             const [row] = (await tx.unsafe(`select hash from ${DONE_TABLE} where key = $1`, [key])) as { hash: string }[];
             return row?.hash === hash ? "done" : "conflict";
           }
-          await tx.unsafe(text.trim().replace(/;\s*$/, ""), params.map(paramCell) as never[]);
+          await tx.unsafe(text.trim().replace(/;\s*$/, ""), params.map((param) => paramCell(param)) as never[]);
           return "done";
         })) as Written;
       } catch (err) {
