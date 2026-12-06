@@ -6,7 +6,8 @@ import { addPackageSpec, createPackage, entryOf, majorOf, mapTree, programUnits,
 import { readSource } from "../syntax/source.ts";
 import { carriedBy, collectProgram, ENTRY, payload } from "./bundle.ts";
 import manifest from "../../package.json";
-import { attachLog, copyLog, lockLog, logCutLine, logHolder, replaceFile } from "../log/disk.ts";
+import { attachLog, copyLog, lockLog, logCutLine, logHolder, readLogBytes } from "../log/disk.ts";
+import { writeSqliteLog } from "../log/sqlite.ts";
 import { encode } from "../value/codec.ts";
 import { rec, vint, vtext, type Value } from "../value/value.ts";
 import { operatorText } from "../runtime/call/admit.ts";
@@ -446,7 +447,7 @@ async function copy(sky: string, dest: string) {
   if (served && !served.ok) throw new Error(served.failure ?? "the copy failed");
   const copied = served ? { bytes: served.bytes ?? 0, path: served.path ?? dest } : copyLog(`${sky}.log`, dest);
   const check = new World(program);
-  check.loadLog(new Uint8Array(readFileSync(copied.path)));
+  check.loadLog(readLogBytes(copied.path));
   console.log(`copied ${copied.bytes} bytes, ${check.log.length} events, to ${copied.path}`);
 }
 
@@ -459,10 +460,11 @@ async function restore(copyPath: string, sky: string) {
   const program = compiled(sky, await programText(sky));
   const release = lockLog(logPath);
   try {
-    const bytes = new Uint8Array(readFileSync(copyPath));
+    const bytes = readLogBytes(copyPath);
     const check = new World(program);
     check.loadLog(bytes);
-    replaceFile(logPath, bytes);
+    // The log goes back in SQLite, whatever form the copy is in.
+    writeSqliteLog(logPath, bytes);
     console.log(`restored ${check.log.length} events`);
   } finally {
     release();

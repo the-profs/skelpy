@@ -45,7 +45,7 @@ effect forget(subject: Id) {
 
 A log has one writer, which holds `<file.sky>.log.lock`. While `dev` or a built server holds it, `call`, `forget`, and `copy` ask that server, on loopback, with the token the lock holds; a second server on the same log stops and says which process has it. A server that stops removes the lock. One stopped from outside without a signal, as Windows stops a process, leaves it behind, and the next start sees that its process is gone and takes it. `restore` puts a copy back in place of the log when nothing holds it and the copy is a log of that program.
 
-`copy` writes the log to another file and `fsync`s that file, then reads it back with the program and says how many events it holds. Into a folder it is written as `<file.sky>.log` there. It replaces a file only when that file is a log, so a program or anything else is never overwritten. `forget` rewrites the live log and does not touch this copy. Removing the copy is the operator's job.
+`copy` writes the log to another file, in SQLite whatever form the log is in, through SQLite when a server writes it so the copy is the log at one commit, and `fsync`s that file, then reads it back with the program and says how many events it holds. Into a folder it is written as `<file.sky>.log` there. It replaces a file only when that file is a log, so a program or anything else is never overwritten. `forget` rewrites the live log and does not touch this copy. Removing the copy is the operator's job.
 
 `add` installs into the program of the current folder, or of the nearest folder above it that has a `sky.json`, as git finds `.git`; a relative folder is read from where the command runs. In the folder of a package it refuses, since a package uses no other yet. `copy` does not replace a log that a server is writing.
 
@@ -62,7 +62,7 @@ A log has one writer, which holds `<file.sky>.log.lock`. While `dev` or a built 
 | `sky.lock.json` | The version and the hash of each package the program uses |
 | `sky.operator.json` | The operator's keys, `{ "keys": [{ "id", "secret", "active" }] }`, beside the program for `dev` and beside the log for a built server; never in what a server carries |
 | `sky.published.json` | What `publish` wrote: the version and the signature of each export, which the next `publish` compares with |
-| `<file.sky>.log`, `<file.sky>.log.lock` | The log, and the lock of its one writer |
+| `<file.sky>.log`, `<file.sky>.log.lock` | The log, a SQLite database (or the file of 0.3), and the lock of its one writer. SQLite keeps `-wal` and `-shm` beside it while it is open |
 
 ## Keywords
 
@@ -412,6 +412,8 @@ test "an order expires after fifteen minutes" {
 - **`use shop { base as unit }`**, `use shop`, `use shop as s`, and `use shop.rounding` bring what a package exports; see [Files](#files).
 
 ## The log
+
+A new log is a SQLite database (docs/design/storage.md): its frames are rows, each with its sum, the commits of one turn are one transaction, `synchronous = FULL` makes an answered commit durable, and `forget` overwrites what it clears and empties the write-ahead log, so it is in no file. Beside it SQLite keeps `<file.sky>.log-wal` and `-shm` while it is open. A log written by 0.3 is the file described below, and it is read and written as it is; `skelpy copy` makes a copy in SQLite, and `skelpy restore` of that copy moves the program's log there.
 
 `*.sky.log` begins with a root frame that says its `format`. 1, which 0.2.0 wrote and does not say, is read by every version. 2 adds accounts, call ids, and hashed cookies. A version that is given a log of a format newer than it reads stops and says which version to open it with, and does not read it as a damaged log. A log is not taken back to an earlier version of Skelpy: that one cannot tell what it does not know.
 

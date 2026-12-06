@@ -13,7 +13,7 @@
 ## One machine, one log
 
 - All commits of a program go through one log, one after the other. A second machine is not part of a release. `skelpy copy` makes a file, not a replica.
-- Commits that are ready at the same time share one `fsync`. `bench/disk.ts` measures it with a log on a real file: on a Linux machine with an ordinary disk, a commit that waits for its own `fsync` took about 1.8 ms, and one that shared an `fsync` with 49 others took about 0.13 ms. The figures depend on the disk. CI holds only that sharing is not slower, and that the log gives back every commit.
+- Commits that are ready at the same time share one `fsync`. `bench/disk.ts` measures it with a log on disk, in SQLite: a commit that waits for its own sync took about 1.9 ms, and one that shared a transaction with 49 others about 0.16 ms. `bench/store.ts` compares the same events in the file of 0.3 and in SQLite. The figures depend on the disk. CI holds only that sharing is not slower, and that the log gives back every commit.
 
 ## Cost of a commit
 
@@ -31,7 +31,7 @@ Measured by `bench/commit.ts`, `bench/personal.ts`, `bench/fanout.ts`, and `benc
 ## Reading the log
 
 - A log is read in one pass, with each collection followed by id. A row patch was applied to a copy of the whole collection before, and 8000 events took 6.9 s. `skelpy dev --at` reads the state at an instant the same way: 20 ms for 8000 events, where it took 4.9 s.
-- A server reads its whole log when it starts, and the time grows with the log, at about 30 µs an event. `bench/open.ts`, which CI runs, writes rows with a `personal` field to a real file and opens it again: 8000 events (5 MB) open in about 0.24 s, and 32000 (20 MB) in about 0.9 s, where they took 1.35 s. About half of it is decoding the frames, and the rest is folding the events into the state and indexing the marks of personal values. A log of a million events would take about half a minute to open. Checkpoints are what is to lift this: see [storage](design/storage.md).
+- A server reads its whole log when it starts, and the time grows with the log, at about 36 µs an event in SQLite. `bench/open.ts`, which CI runs, writes rows with a `personal` field and opens them again: 8000 events (5.5 MB) open in about 0.29 s, and 32000 (21.9 MB) in about 1.1 s. The file of 0.3 opened them in 0.9 s, since SQLite gives the rows back to be joined and read as the file is; checkpoints read only what came after the last one, and are what lifts this: see [storage](design/storage.md).
 
 ## Personal data
 

@@ -10,7 +10,7 @@ import { evalHole } from "../src/eval/eval.ts";
 import { CompileError } from "../src/errors/errors.ts";
 import { direction, pointerGestures, rowIndex } from "../src/client/gestures.ts";
 import { addPackage, addPackageUrl, createPackage, diskTree, publishPackage, resolveProgram } from "../src/package/package.ts";
-import { attachLog, copyLog, logCutLine, openLog, replaceFile, trimFile } from "../src/log/disk.ts";
+import { attachLog, copyLog, logCutLine, openLog, readLogBytes, replaceFile, trimFile } from "../src/log/disk.ts";
 import { load, World } from "../src/runtime/world.ts";
 import { serveProgram, sessionCookie, slowLink, styleSheets, thin, writeScreens } from "../src/serve/http.ts";
 import { applyRowPatch, eventValue, RowFold } from "../src/log/log.ts";
@@ -39,6 +39,13 @@ function shows(v: Value | undefined, word: string): boolean {
   if (v.t === "some") return shows(v.v, word);
   if (v.t === "personal") return shows(v.subject, word) || shows(v.v, word);
   return false;
+}
+
+// What a log holds on disk, in whichever form: a database's file and its write-ahead log, or the file.
+function rawLog(path: string): string {
+  const fs = require("fs");
+  const parts = [path, `${path}-wal`].filter((p) => fs.existsSync(p)).map((p) => fs.readFileSync(p).toString("latin1"));
+  return parts.join("");
 }
 
 describe("codec", () => {
@@ -1169,7 +1176,7 @@ describe("disk log", () => {
     const sky = join(dir, "stock.sky");
     writeFileSync(sky, source);
     const world = new World(load(source));
-    attachLog(world, `${sky}.log`);
+    attachLog(world, `${sky}.log`, { store: "file" });
     world.call("buy", "anna");
     world.call("buy", "anna");
     const kept = statSync(`${sky}.log`).size;
@@ -1218,10 +1225,12 @@ describe("disk log", () => {
     };
     world.call("buy", "anna");
     const backup = `${path}.bak`;
-    expect(copyLog(path, backup)).toEqual({ bytes: statSync(path).size, path: backup });
-    const kept = new Uint8Array(readFileSync(backup));
+    // A copy is kept in SQLite, and holds the events of the log, which is the file of 0.3 here.
+    expect(copyLog(path, backup)).toEqual({ bytes: statSync(backup).size, path: backup });
+    const kept = readLogBytes(backup);
+    expect(kept).toEqual(new Uint8Array(readFileSync(path)));
     world.call("buy", "anna");
-    expect(new Uint8Array(readFileSync(backup))).toEqual(kept);
+    expect(readLogBytes(backup)).toEqual(kept);
     expect(statSync(path).size).toBeGreaterThan(kept.length);
     // A copy goes into a folder by the log's name, replaces a log, and never anything else.
     const into = mkdtempSync(join(tmpdir(), "skelpy-copy-into-"));
@@ -1232,7 +1241,7 @@ describe("disk log", () => {
     expect(() => copyLog(path, program)).toThrow(/is not a log/);
     expect(readFileSync(program, "utf8")).toContain("screen Page");
     expect(() => copyLog(path, path)).toThrow(/the log itself/);
-    expect(readdirSync(into).filter((name) => name.endsWith(".tmp"))).toEqual([]);
+    expect(readdirSync(into).filter((name) => name.endsWith(".tmp") || name.endsWith(".copy"))).toEqual([]);
   });
 });
 
@@ -3650,7 +3659,7 @@ describe("forget finds every mark", () => {
         else if (pick < 11) {
           act(who, "forget_me", []);
           world.flush?.();
-          const bytes = new TextDecoder("latin1").decode(readFileSync(path));
+          const bytes = rawLog(path);
           for (const word of written.get(who)!) expect(bytes.includes(word)).toBe(false);
           written.set(who, []);
         } else {
@@ -3665,7 +3674,7 @@ describe("forget finds every mark", () => {
         }
       }
       world.flush?.();
-      const bytes = new TextDecoder("latin1").decode(readFileSync(path));
+      const bytes = rawLog(path);
       expect(people.some((who) => written.get(who)!.some((word) => bytes.includes(word)))).toBe(true);
     } finally {
       world?.closeLog?.();

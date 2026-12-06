@@ -30,6 +30,13 @@ function worldWithClock() {
   return { world, tick: (ms: number) => void (now += ms) };
 }
 
+// What a log holds on disk, in whichever form: a database's file and its write-ahead log, or the file.
+function rawLog(path: string): string {
+  const fs = require("fs");
+  const parts = [path, `${path}-wal`].filter((p) => fs.existsSync(p)).map((p) => fs.readFileSync(p).toString("latin1"));
+  return parts.join("");
+}
+
 describe("one person on two devices", () => {
   test("a code makes a second device the same person", () => {
     const { world } = worldWithClock();
@@ -154,7 +161,7 @@ describe("and it is still so after a restart", () => {
       first.call("write", "w1", [vtext("a")]);
       const phone = (first.join(first.linkCode("laptop")!, "a") as { token: string }).token;
       first.flush?.();
-      const text = new TextDecoder("latin1").decode(readFileSync(path));
+      const text = rawLog(path);
       expect(text).not.toContain(phone);
       const again = open(path);
       expect(again.bind("w2", phone)).toEqual(person);

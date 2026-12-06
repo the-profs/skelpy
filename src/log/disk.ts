@@ -1,7 +1,8 @@
-import { closeSync, existsSync, fsyncSync, ftruncateSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync, writeSync } from "fs";
+import { closeSync, existsSync, fsyncSync, ftruncateSync, openSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync, writeSync } from "fs";
 import { basename, dirname, join, resolve } from "path";
 import type { World } from "../runtime/world.ts";
 import { hasMagic } from "./log.ts";
+import { copySqliteLog, isSqliteFile, openSqliteLog, readSqliteLog, writeSqliteLog, type SqliteLog } from "./sqlite.ts";
 
 export function replaceFile(path: string, bytes: Uint8Array) {
   const tmp = `${path}.tmp`;
@@ -20,6 +21,26 @@ export function replaceFile(path: string, bytes: Uint8Array) {
     throw err;
   }
   // A directory fsync makes the rename durable. Windows does not allow it.
+  if (process.platform === "win32") return;
+  const dir = openSync(dirname(path), "r");
+  try {
+    fsyncSync(dir);
+  } finally {
+    closeSync(dir);
+  }
+}
+
+function syncFile(path: string) {
+  const fd = openSync(path, "r+");
+  try {
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+// A directory fsync makes a rename durable. Windows does not allow it.
+function syncDir(path: string) {
   if (process.platform === "win32") return;
   const dir = openSync(dirname(path), "r");
   try {
@@ -129,7 +150,27 @@ export function openLog(path: string): LogWriter {
   };
 }
 
-export function attachLog(world: World, logPath: string): { bytes: number; events: number } | null {
+// Where a log is kept: in SQLite, or in the file of 0.3 (docs/design/storage.md). A log that is there is read in the
+// form it is in; a new one is made in SQLite, unless `store` says otherwise.
+export type StoreKind = "sqlite" | "file";
+
+export function storeOf(logPath: string, wanted: StoreKind = "sqlite"): StoreKind {
+  if (!existsSync(logPath) || statSync(logPath).size === 0) return wanted;
+  return isSqliteFile(logPath) ? "sqlite" : "file";
+}
+
+// The bytes of the log at a path, as the journal reads them, whichever form it is kept in.
+export function readLogBytes(logPath: string): Uint8Array {
+  if (isSqliteFile(logPath)) {
+    const bytes = readSqliteLog(logPath);
+    if (!bytes) throw new Error(`${logPath} is a database that holds no log`);
+    return bytes;
+  }
+  return new Uint8Array(readFileSync(logPath));
+}
+
+export function attachLog(world: World, logPath: string, opts: { store?: StoreKind } = {}): { bytes: number; events: number } | null {
+  if (storeOf(logPath, opts.store) === "sqlite") return attachSqlite(world, logPath);
   const release = lockLog(logPath);
   let cut: { bytes: number; events: number } | null = null;
   try {
@@ -163,12 +204,37 @@ export function attachLog(world: World, logPath: string): { bytes: number; event
   return cut;
 }
 
+function attachSqlite(world: World, logPath: string): { bytes: number; events: number } | null {
+  const release = lockLog(logPath);
+  let log: SqliteLog;
+  try {
+    log = openSqliteLog(logPath);
+    const bytes = log.bytes();
+    if (bytes) world.loadLog(bytes);
+  } catch (err) {
+    release();
+    throw err;
+  }
+  world.store = (bytes) => log.store(bytes);
+  world.append = (bytes) => log.write(bytes);
+  world.count = (events) => log.setCount(events);
+  world.flush = () => log.flush();
+  world.closeLog = () => {
+    log.close();
+    release();
+  };
+  world.afterCommit = () => log.synced();
+  return world.logCut;
+}
+
 // A copy is written as a log beside nothing it could replace: into a folder it takes the log's name, and over a
 // file only when that file is a log too, so a slip of the arguments never overwrites a program.
+// A copy is kept in SQLite whatever form the log is in, so copying a log of 0.3 and restoring the copy moves it there.
 export function copyLog(from: string, to: string): { bytes: number; path: string } {
   if (!existsSync(from)) throw new Error(`no log at ${from}`);
-  const bytes = new Uint8Array(readFileSync(from));
-  if (!hasMagic(bytes)) throw new Error(`${from} is not a log`);
+  const sqlite = isSqliteFile(from);
+  const bytes = sqlite ? null : new Uint8Array(readFileSync(from));
+  if (bytes && !hasMagic(bytes)) throw new Error(`${from} is not a log`);
   const path = existsSync(to) && statSync(to).isDirectory() ? join(to, basename(from)) : to;
   if (resolve(path) === resolve(from)) throw new Error(`${path} is the log itself`);
   // A live log is not replaced behind the back of the server that writes it.
@@ -176,10 +242,22 @@ export function copyLog(from: string, to: string): { bytes: number; path: string
   if (holder) throw new Error(`${path} is the log that process ${holder.pid} is writing; a copy does not replace it`);
   if (existsSync(path)) {
     const there = new Uint8Array(readFileSync(path).subarray(0, 4));
-    if (!statSync(path).isFile() || !hasMagic(there)) throw new Error(`${path} is there and is not a log; a copy does not replace it`);
+    if (!statSync(path).isFile() || !(hasMagic(there) || isSqliteFile(path))) throw new Error(`${path} is there and is not a log; a copy does not replace it`);
   }
-  replaceFile(path, bytes);
-  return { bytes: bytes.length, path };
+  if (sqlite) {
+    // Through SQLite, so a copy taken while the server writes is the log at one commit.
+    const tmp = `${path}.copy`;
+    copySqliteLog(from, tmp);
+    syncFile(tmp);
+    for (const stale of [`${path}-wal`, `${path}-shm`]) rmSync(stale, { force: true });
+    renameSync(tmp, path);
+    syncDir(path);
+  } else {
+    writeSqliteLog(path, bytes!);
+    syncFile(path);
+    syncDir(path);
+  }
+  return { bytes: statSync(path).size, path };
 }
 
 export function trimFile(path: string, end: number) {
