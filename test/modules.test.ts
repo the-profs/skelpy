@@ -235,7 +235,7 @@ describe("was: what the log knew", () => {
 });
 
 describe("the program's manifest", () => {
-  const CLI = new URL("../src/serve/cli.ts", import.meta.url).pathname;
+  const CLI = require("path").join(import.meta.dir, "..", "src", "serve", "cli.ts");
   const run = (args: string[], cwd: string) => {
     const proc = Bun.spawnSync([process.execPath, CLI, ...args], { cwd, stdout: "pipe", stderr: "pipe" });
     return { code: proc.exitCode, out: proc.stdout.toString(), err: proc.stderr.toString() };
