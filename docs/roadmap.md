@@ -18,15 +18,14 @@ One machine. Hundreds of people on a shared screen, not tens of thousands of soc
 
 These come before any second machine. They are what the first people who run a program will hit, and they do not change the transaction. The first three are designed in [docs/design](design/), and are built in this order.
 
-**1. A program in many files.** A file is a module, a folder a namespace, and a program a folder with a `sky.json` that names its entry. `import orders`, `import billing.invoices { Invoice }`, and `import ... as` for the program's files, the same forms with `use` for packages, and a front file for a folder; `export` on any named declaration, `export import` to re-export, and `internal` folders. Only a module's own effects write the state it declares. No cycles, nothing runs on import, and an unused import does not compile. Stored names carry their module, and `was` names what the log knew when a declaration moves. See [modules](design/modules.md).
+**1. A program in many files.** Built on `main`, for the next release: modules, `import` and `export`, `internal` folders, front files, state owned by its module, `was`, test files, `skelpy graph`, packages made of modules and required by their path. Still to come: `skelpy move`. See [modules](design/modules.md).
 
-**2. Where the log is kept, and checkpoints.** The log stays the model. A `Store` interface goes between the journal and the medium, and a SQLite store is measured against the file of today: SQLite becomes the default only if a grouped commit costs at most twice as much and opening and `forget` stop growing with the history. Checkpoints are built in the store that wins. See [storage](design/storage.md).
+**2. Where the log is kept, and checkpoints.** Built on `main`, for the next release: SQLite was measured against the file and is the store; a log opens from its last checkpoint, and a `forget` writes back only its own rows. See [storage](design/storage.md).
 
 **3. Connections to databases.** PostgreSQL first, then MySQL and SQLite, then MongoDB. A read is checked row by row against a record; a write is a message sent after the event is on disk, and runs once by its key in the same database transaction. See [databases](design/databases.md).
 
 **The operator in a window.** A person becomes the operator in a window by a one-time code that `skelpy operator link` prints, as devices are linked. From I-37. Keeps rules 3 and 9.
 
-**Checkpoints.** Part of item 2. `bench/open.ts` shows why a snapshot alone is not enough: decoding the events is about half of the opening, and a snapshot saves only the fold and the index of marks. A checkpoint therefore comes with a history read when it is needed, which a store that reads events by `seq` gives. The compaction that replaced the events was removed for rule 4 (I-66).
 
 ## Milestone: many domains
 
