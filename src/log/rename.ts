@@ -3,7 +3,7 @@
 // one, and what is written after uses the new name.
 import type { SchemaHeader } from "../check/schema.ts";
 import { mapContainers, rec, vtext, type Value } from "../value/value.ts";
-import { textOf, type Event } from "./log.ts";
+import { CROSS, textOf, type Event } from "./log.ts";
 
 export type Renames = ReadonlyMap<string, string>;
 
@@ -42,10 +42,7 @@ function renameOp(renames: Renames, op: Value): Value {
     // it, and a write in flight is known there by the key it was sent with.
     if (key === "db") return [key, vtext(renamed(renames, item.s))];
     if (key === "name") return [key, vtext(`${renamed(renames, textOf(op, "db"))}.exec`)];
-    if (key === "key" && kind === "after") {
-      const bar = item.s.indexOf("|");
-      return [key, vtext(bar < 0 ? item.s : `${renamed(renames, item.s.slice(0, bar))}${item.s.slice(bar)}`)];
-    }
+    if (key === "key" && (kind === "after" || kind === "then")) return [key, vtext(renameCrossKey(renames, item.s))];
     // A run of a job at a time of day is known by `effect at minute in zone`.
     if (key === "job" && kind === "every") {
       const at = item.s.indexOf(" at ");
@@ -65,9 +62,27 @@ export function renameCallId(renames: Renames, call: string): string {
   return `gate:${renamed(renames, call.slice(5, end))}${call.slice(end)}`;
 }
 
+// The key of a message, `<effect>|<key>`, starts with the effect it calls; a mark of a message sent again with other
+// values is `~<hash>:<key>`. A write to a database is known by `<connection>.exec|<key>`, which the database holds,
+// and is not renamed: no rename names `<connection>.exec`.
+export function renameCrossKey(renames: Renames, key: string): string {
+  if (key.startsWith("~")) {
+    const colon = key.indexOf(":");
+    return colon < 0 ? key : `${key.slice(0, colon + 1)}${renameCrossKey(renames, key.slice(colon + 1))}`;
+  }
+  const bar = key.indexOf("|");
+  return bar < 0 ? key : `${renamed(renames, key.slice(0, bar))}${key.slice(bar)}`;
+}
+
 export function renameGateKey(renames: Renames, key: string): string {
+  // The event that took a message carries its key, then its intention and its place in it.
+  if (key.startsWith(CROSS)) {
+    const body = key.slice(CROSS.length);
+    const cut = body.indexOf("\0");
+    return `${CROSS}${renameCrossKey(renames, cut < 0 ? body : body.slice(0, cut))}${cut < 0 ? "" : body.slice(cut)}`;
+  }
   const cut = key.indexOf("\0");
-  if (cut <= 0 || key.startsWith("cross\0")) return key;
+  if (cut <= 0) return key;
   return `${renamed(renames, key.slice(0, cut))}${key.slice(cut)}`;
 }
 

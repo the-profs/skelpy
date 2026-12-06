@@ -71,6 +71,17 @@ describe("a program in many files", () => {
     expect(encode(world.read("orders.orders")!).length).toBeGreaterThan(0);
   });
 
+  test("a screen's for walks a flow of another module, named with its module", () => {
+    const catalog = `export record Course {\n  id: Id\n  title: Text\n}\n\nexport shared courses: List[Course] = []\n\nexport view Card(Course) {\n  allow anyone\n  id\n  title\n}\n\nexport flow all(courses) as Card limit 50 sort title\n`;
+    const app = (flow: string) => `import catalog\n\nscreen Home sees catalog.Card {\n  for course in ${flow} key course.id {\n    text "{course.title}"\n  }\n}\n`;
+    expect(mistakes({ "app.sky": app("catalog.all"), "catalog.sky": catalog })).toEqual([]);
+    expect(mistakes({ "app.sky": app("catalog.none"), "catalog.sky": catalog })[0]).toContain("app.sky:4:");
+  });
+
+  test("a word of the language is not a name, and the mistake says so", () => {
+    expect(mistakes({ "app.sky": `shared n = 0\neffect go() {\n  allow anyone\n  n <- n + 1\n}\nscreen Home {\n  text "{n}"\n}\n` })).toEqual(["app.sky:2: go is a word of the language, and not a name"]);
+  });
+
   test("a private declaration is not reached from another file", () => {
     const reached = mistakes({ "app.sky": `import orders\n\nscreen Home {\n  text "{orders.double(2)}"\n}\n`, "orders.sky": orders });
     expect(reached).toEqual(["app.sky:4: double is private to orders.sky"]);
@@ -246,6 +257,56 @@ describe("was: what the log knew", () => {
     expect(live.read("done")).toEqual(vint(1n));
   });
 
+  test("an effect renamed does not take again a message it took, and takes the one it had not", () => {
+    const { mkdtempSync, rmSync } = require("fs") as typeof import("fs");
+    const { join } = require("path") as typeof import("path");
+    const { tmpdir } = require("os") as typeof import("os");
+    const { attachLog } = require("../src/log/disk.ts") as typeof import("../src/log/disk.ts");
+    const app = (name: string, was = "") => `shared m = 0\neffect send(k: Int) {\n  allow anyone\n  after 1.min ${name}(k) key k else undo(k)\n}\neffect ${name}(k: Int)${was} {\n  allow caller == clock\n  m <- m + 1\n}\neffect undo(k: Int) {\n  allow caller == clock\n}\nscreen Home {\n  text "{m}"\n}\n`;
+    const served = () => {
+      const world = new World(program({ "app.sky": app("take") }));
+      world.call("send", "anna", [vint(1n)]);
+      world.advance(120_000);
+      world.call("send", "anna", [vint(2n)]);
+      return world;
+    };
+    // From the log.
+    const before = served();
+    expect(before.read("m")).toEqual(vint(1n));
+    const after = new World(program({ "app.sky": app("grab", " was take") }));
+    after.loadLog(before.exportLog());
+    expect(after.outbox.map((job) => job.key)).toEqual(["grab|i:2"]);
+    after.advance(120_000);
+    expect(after.read("m")).toEqual(vint(2n));
+    // Renamed while it is served.
+    const live = served();
+    live.reload(program({ "app.sky": app("grab", " was take") }));
+    live.advance(120_000);
+    expect(live.read("m")).toEqual(vint(2n));
+    // From a checkpoint.
+    const dir = mkdtempSync(join(tmpdir(), "skelpy-rename-"));
+    try {
+      const path = join(dir, "app.sky.log");
+      const first = new World(program({ "app.sky": app("take") }));
+      first.checkpointEvery = 1;
+      attachLog(first, path);
+      first.call("send", "anna", [vint(1n)]);
+      first.advance(120_000);
+      first.call("send", "anna", [vint(2n)]);
+      first.call("send", "anna", [vint(3n)]);
+      first.flush?.();
+      first.closeLog?.();
+      const second = new World(program({ "app.sky": app("grab", " was take") }));
+      attachLog(second, path);
+      expect(second.outbox.map((job) => job.key).sort()).toEqual(["grab|i:2", "grab|i:3"]);
+      second.advance(120_000);
+      expect(second.read("m")).toEqual(vint(3n));
+      second.closeLog?.();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test("a connection renamed keeps its writes when the log opens from a checkpoint", () => {
     const { mkdtempSync, rmSync } = require("fs") as typeof import("fs");
     const { join } = require("path") as typeof import("path");
@@ -266,7 +327,7 @@ describe("was: what the log knew", () => {
       attachLog(after, path);
       // It opened from a checkpoint, which holds the write.
       expect(after.log.length).toBeLessThan(5);
-      expect(after.outbox[0]).toMatchObject({ name: "store.exec", key: "shop.exec|i:9", exec: { db: "store", thenName: "sold" } });
+      expect(after.outbox[0]).toMatchObject({ name: "store.exec", key: "shop.exec|i:9", thenName: "sold", exec: { db: "store" } });
       after.advance(120_000);
       expect(after.read("done")).toEqual(vint(1n));
       after.closeLog?.();
@@ -444,5 +505,60 @@ describe("skelpy move", () => {
     expect(() => after(files, "shop.rate", "money")).toThrow(/names base, private to shop\.sky; export it, or move it too/);
     expect(() => after({ "app.sky": one }, "doubled", "nothing.doubled")).not.toThrow();
     expect(() => after({ "app.sky": one }, "Nope", "orders")).toThrow(/app\.sky has no declaration Nope/);
+  });
+});
+
+describe("then: what follows a message that was taken", () => {
+  // A module that holds seats knows nothing of who asks for them: the asker says what follows, both ways.
+  const seats = `export shared left = 1\n\nexport effect take(n: Int) {\n  allow caller == clock\n  if left < n {\n    reject "full"\n  }\n  left <- left - n\n}\n`;
+  const app = `import seats\n\nshared admitted = 0\nshared waiting = 0\n\neffect ask(who: Text) {\n  allow anyone\n  after 0.ms seats.take(1) key who then taken(who) else wait(who)\n}\n\neffect taken(who: Text) {\n  allow caller == clock\n  admitted <- admitted + 1\n}\n\neffect wait(who: Text) {\n  allow caller == clock\n  waiting <- waiting + 1\n}\n\nscreen Home {\n  text "{seats.left}"\n}\n`;
+
+  test("a message taken runs its then, and one refused its else, and neither module imports the other both ways", () => {
+    const world = new World(program({ "app.sky": app, "seats.sky": seats }));
+    world.call("ask", "anna", [{ t: "text", s: "anna" }]);
+    world.call("ask", "bruno", [{ t: "text", s: "bruno" }]);
+    world.deliverCrossings();
+    expect(world.read("admitted")).toEqual(vint(1n));
+    expect(world.read("waiting")).toEqual(vint(1n));
+    expect(world.read("seats.left")).toEqual(vint(0n));
+    // The event that took the message sends its then: they are one commit, so a restart between them loses neither.
+    const took = world.log.find((event) => event.name === "seats.take")!;
+    expect(took.schedule.t === "list" && took.schedule.xs.length).toBe(1);
+    expect(world.outbox).toEqual([]);
+  });
+
+  test("a then that was not sent when the server stopped is sent when it starts, once", () => {
+    const world = new World(program({ "app.sky": app, "seats.sky": seats }));
+    world.autoDeliver = false;
+    world.call("ask", "anna", [{ t: "text", s: "anna" }]);
+    // The seat is taken; what follows is in the outbox when the server stops.
+    const head = world.outbox[0]!;
+    expect(head.name).toBe("seats.take");
+    expect(world.step(0)).toBe("done");
+    expect(world.outbox.map((job) => [job.kind, job.name, job.key])).toEqual([["then", "taken", "taken|seats.take|t:anna"]]);
+    const again = new World(program({ "app.sky": app, "seats.sky": seats }));
+    again.loadLog(world.exportLog());
+    again.deliverCrossings();
+    again.deliverCrossings();
+    expect(again.read("admitted")).toEqual(vint(1n));
+    expect(again.read("seats.left")).toEqual(vint(0n));
+    expect(again.log.filter((event) => event.name === "seats.take").length).toBe(1);
+    expect(again.log.filter((event) => event.name === "taken").length).toBe(1);
+  });
+
+  test("a then that refuses is said in the server log and not sent again", () => {
+    const refusing = app.replace("  admitted <- admitted + 1\n", "  if who == \"anna\" {\n    reject \"no\"\n  }\n  admitted <- admitted + 1\n");
+    const world = new World(program({ "app.sky": refusing, "seats.sky": seats }));
+    world.call("ask", "anna", [{ t: "text", s: "anna" }]);
+    world.deliverCrossings();
+    world.advance(7_200_000);
+    expect(world.read("seats.left")).toEqual(vint(0n));
+    expect(world.read("admitted")).toEqual(vint(0n));
+    expect(world.outbox).toEqual([]);
+    expect(world.logs).toContain("taken refused what followed seats.take, and is not sent again");
+  });
+
+  test("then names a message that is taken once, so the message has a key", () => {
+    expect(mistakes({ "app.sky": app.replace("key who then", "then"), "seats.sky": seats })[0]).toContain("then follows a message that is taken once, so the message names a key");
   });
 });

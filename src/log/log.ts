@@ -52,9 +52,13 @@ export type Crossing = {
   elseArgs: Value[];
   at: bigint;
   hash: string;
-  kind: "" | "forget" | "exec";
-  // A write to a database: the connection, the statement, and the effect that records it was done.
-  exec?: { db: string; sql: string; thenName: string; thenArgs: Value[] };
+  // A message to an effect, a forget, a write to a database, or the `then` of a message, sent when its effect took it.
+  kind: "" | "forget" | "exec" | "then";
+  // The effect that runs when the message was taken, or the write done; empty when there is none.
+  thenName: string;
+  thenArgs: Value[];
+  // A write to a database: the connection and the statement.
+  exec?: { db: string; sql: string };
 };
 
 export type Delivery = { key: string; subjects: string[] };
@@ -523,7 +527,7 @@ export function foldCrossings(events: Event[], open: Crossing[], done: Set<strin
         const args = listOf(field(op, "args"));
         box = box.filter((job) => job.name !== name || !sameArgs(job.args, args));
       }
-      if ((kind === "after" || kind === "forget") && textOf(op, "key")) {
+      if ((kind === "after" || kind === "forget" || kind === "then") && textOf(op, "key")) {
         const key = textOf(op, "key");
         const args = listOf(field(op, "args"));
         const hash = textOf(op, "hash") || argsHash(args);
@@ -559,8 +563,10 @@ export function crossingFrom(event: Event, op: Value, ord: number): Crossing {
     elseArgs: listOf(field(op, "undoArgs")),
     at: intOf(op, "at"),
     hash: textOf(op, "hash") || argsHash(listOf(field(op, "args"))),
-    kind: textOf(op, "op") === "forget" ? "forget" : textOf(op, "db") ? "exec" : "",
-    ...(textOf(op, "db") ? { exec: { db: textOf(op, "db"), sql: textOf(op, "sql"), thenName: textOf(op, "then"), thenArgs: listOf(field(op, "thenArgs")) } } : {}),
+    kind: textOf(op, "op") === "forget" ? "forget" : textOf(op, "db") ? "exec" : textOf(op, "op") === "then" ? "then" : "",
+    thenName: textOf(op, "then"),
+    thenArgs: listOf(field(op, "thenArgs")),
+    ...(textOf(op, "db") ? { exec: { db: textOf(op, "db"), sql: textOf(op, "sql") } } : {}),
   };
 }
 

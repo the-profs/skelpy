@@ -352,7 +352,8 @@ record Sale {
     expect(() => load(body(`after 0.ms shop.exec("insert into t (a) values ($1)", [n]) key n else no(n)`))).toThrow(/is not a parameter of a statement/);
     expect(() => load(body(`after 0.ms shop.exec("insert into t (a) values ({n})") key n else no(n)`))).toThrow(/a write is a literal statement/);
     expect(() => load(body(`shop.exec("insert into t (a) values ($1)", n)`))).toThrow(/a write to a database is a message/);
-    expect(() => load(body(`after 0.ms yes(n) key n then no(n) else no(n)`))).toThrow(/then follows a write to a database/);
+    expect(() => load(body(`after 0.ms yes(n) key n then no(n) else no(n)`))).not.toThrow();
+    expect(() => load(body(`after 0.ms yes(n) then no(n)`))).toThrow(/then follows a message that is taken once, so the message names a key/);
     expect(() => load(body(`after 0.ms pin.exec("insert into t (a) values ($1)", n) key n else no(n)`, "pin: secret, n: Int"))).toThrow(/only a connection to a database is written/);
     expect(() => load(body(`shop.query[Product]("select id, name, price, note from p where id = $1", [n])`))).toThrow(/is not a parameter of a statement/);
   });

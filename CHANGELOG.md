@@ -40,6 +40,7 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 - `was` after a `shared`, a record, an enum, or an effect says the name the log knew, so a declaration can move to another file or be renamed and the program still reads its log: its state, history, rows, and scheduled jobs are read under the new name.
 - `every 1.day at "03:00" in "Europe/Rome"` runs an effect at a time of day in a time zone, through the changes of its clocks: a time they skip runs when the skip ends. Each run is in the log, refused or not, so a restart does not run the day again. A time missed while the server was down runs once; a test that moves its clock runs each day.
 - A hole in any text that is a value: `reject "only {left} left"`, `let line = "{qty} x {name}"`. Each hole is checked as an expression, and a refusal does not show a personal value.
+- `then` on a message to an effect: `after 0.ms seats.take(course, 1) key attempt then admitted(attempt) else waiting(attempt)`. The effect that is asked needs to know nothing of who asked, so two modules that answer each other no longer have to import each other, which they cannot. The event that takes the message sends the `then`, so a restart between them loses neither. Found by writing `projects/courses`.
 
 ### Changed
 
@@ -55,6 +56,9 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 
 - `skelpy publish` signed only what a package's front exports, while a program may `use` any file of it: a change to another file's exports passed as a patch. It signs every file a program may use.
 - A write to a database waiting in a checkpoint's outbox lost the rename of its `then` when the log opened from that checkpoint.
+- An effect renamed with `was` took again a message it had already taken: the log knew the message by the effect's old name and the event that took it by the new one. Both are read under the new name, from the log, from a checkpoint, and in a server that reloads.
+- A screen's `for` over a flow of another module, `for course in catalog.all_courses`, was read as a value of `presence` and refused. Found by writing `projects/courses`.
+- A word of the language written as a name, `effect go()` or `orders.go()`, was refused with "expected a name, found go". It says that `go` is a word of the language, and where the words are listed.
 
 - Nothing checked the types of the source (I-73): `tsconfig.json` named types that were not installed, so the compiler stopped at the first line. `bun run types` checks the source and the tests, and CI runs it. What it found is fixed: `skelpy add` of a package that was required by its path reported that path as the version it replaced; a signed `copy` on a server that keeps no log was not refused before it reached the log; a test read `NONE` without importing it, on a path it never took; a test made an `Id` from bytes with the function that makes one from a number; and many values were read as lists or texts after a check the compiler could not follow.
 
