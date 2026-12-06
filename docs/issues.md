@@ -16,7 +16,10 @@ None open.
 
 ## Medium
 
-None open.
+**I-73. Nothing checks the types of the source.** Found on 6 December 2026, adding a field to a statement.
+*See it:* `tsconfig.json` names the `bun` types, which are not installed, and lacks `allowImportingTsExtensions`, so `tsc` stops at the first line of every file; no job of CI runs it. Run with the types of Node and a stand-in for Bun's, it finds mistakes that Bun runs without a word: `Param` imported from a file that does not export it, `require` read from a manifest type that does not have it, and many values read as lists after a check the compiler cannot follow.
+*Why it matters:* a field added to a statement and forgotten in one of the eight checkers that walk it is found only if a test happens to reach it. Types are the cheapest check there is.
+*Fix:* `@types/bun` as a dependency of development, the options `tsc` needs, every error fixed and not silenced, and a job of CI that runs `tsc --noEmit`.
 
 ## Low
 

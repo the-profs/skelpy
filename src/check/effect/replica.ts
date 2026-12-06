@@ -118,7 +118,8 @@ function stmts(ctx: Ctx, body: Stmt[], alias: Map<string, From>) {
       }
     }
     if (stmt.k === "after") {
-      pass(ctx, stmt.name, stmt.args, alias);
+      if (!stmt.exec) pass(ctx, stmt.name, stmt.args, alias);
+      if (stmt.then) pass(ctx, stmt.then.name, stmt.then.args, alias);
       if (stmt.compensate) pass(ctx, stmt.compensate.name, stmt.compensate.args, alias);
     }
     if (stmt.k === "call" || stmt.k === "stop") pass(ctx, stmt.name, stmt.args, alias);
@@ -144,7 +145,7 @@ function exprsOf(stmt: Stmt): SExpr[] {
     case "if":
       return [stmt.cond];
     case "after":
-      return [...stmt.args, ...(stmt.key ? [stmt.key] : []), ...(stmt.compensate?.args ?? [])];
+      return [...stmt.args, ...(stmt.key ? [stmt.key] : []), ...(stmt.then?.args ?? []), ...(stmt.compensate?.args ?? [])];
     case "call":
     case "tell":
     case "stop":

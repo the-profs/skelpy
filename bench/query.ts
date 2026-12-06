@@ -23,13 +23,28 @@ const source = `
     allow anyone
     visits <- visits + 1
   }
+  effect sell(shop: secret, id: Int) {
+    allow anyone
+    visits <- visits + 1
+    after 0.ms shop.exec("insert into bench_sales (id) values ($1)", id) key id then sold(id) else unsold(id)
+  }
+  effect sold(id: Int) {
+    allow caller == clock
+    visits <- visits + 1
+  }
+  effect unsold(id: Int) {
+    allow caller == clock
+  }
   screen Page { text "{visits}" }
 `;
 const calls = 2000;
 const limit = 6;
 
 const row: Row = { id: 1n, name: "tea", price: 250n, note: null };
-const instant: Driver = { read: (_sql: string, _params: Value[]) => Promise.resolve([row]) };
+const instant: Driver = {
+  read: (_sql: string, _params: Value[]) => Promise.resolve([row]),
+  exec: () => Promise.resolve("done" as const),
+};
 
 async function timed(run: () => Promise<unknown>): Promise<number> {
   const start = performance.now();
@@ -46,7 +61,30 @@ const waiting = (await timed(async () => {
   for (let i = 0; i < calls; i++) await world.callAndWait("find", "anna", [vint(1n)]);
 })) / calls;
 const together = await timed(() => Promise.all(Array.from({ length: calls }, () => world.callAndWait("find", "anna", [vint(1n)]))));
+// A write to a database: the call that sends it, and the event of then that records it once it is answered.
+let next = 0;
+const writing = (await timed(async () => {
+  for (let i = 0; i < calls; i++) {
+    const before = world.seq;
+    world.call("sell", "anna", [vint(BigInt(++next))]);
+    while (world.seq < before + 2n) await Promise.resolve();
+  }
+})) / calls;
+// Writes that wait in the outbox, as when a database was down: each message delivered walks the outbox once, so
+// draining n of them grows as n², and not faster.
+async function drain(n: number): Promise<number> {
+  const queue = new World(load(source));
+  queue.useDriver("shop", { read: () => [], writers: 8, exec: () => new Promise((resolve) => setTimeout(() => resolve("done"), 0)) });
+  return timed(async () => {
+    for (let i = 0; i < n; i++) queue.call("sell", "anna", [vint(BigInt(i))]);
+    while (queue.seq < BigInt(2 * n)) await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+}
+const small = await drain(500);
+const large = await drain(2000);
 console.log(`a call that commits a write: ${(plain * 1000).toFixed(1)} µs`);
+console.log(`500 writes queued at once, sent and recorded: ${small.toFixed(0)} ms; 2000: ${large.toFixed(0)} ms`);
+console.log(`a call that sends a write to a database, until then records it, the runtime's part: ${(writing * 1000).toFixed(1)} µs`);
 console.log(`a call that waits for one row, the runtime's part: ${(waiting * 1000).toFixed(1)} µs`);
 console.log(`${calls} such calls at once: ${together.toFixed(0)} ms`);
 
@@ -65,11 +103,30 @@ if (url) {
   })) / 500;
   const many = await timed(() => Promise.all(Array.from({ length: 500 }, (_, i) => real.callAndWait("find", "anna", [vint(BigInt(1 + (i % 1000)))]))));
   console.log(`PostgreSQL: a call that reads one row: ${(one * 1000).toFixed(0)} µs; 500 at once: ${many.toFixed(0)} ms`);
+  await admin.unsafe("drop table if exists bench_sales");
+  await admin.unsafe("create table bench_sales (id bigint primary key)");
+  const offset = BigInt(Date.now()) * 1000n;
+  const before = real.seq;
+  const sent = await timed(async () => {
+    for (let i = 0; i < 500; i++) real.call("sell", "anna", [vint(offset + BigInt(i))]);
+    while (real.seq < before + 1000n) await Bun.sleep(1);
+  });
+  console.log(`PostgreSQL: 500 writes, each once by its key and recorded by then: ${sent.toFixed(0)} ms`);
+  await admin.unsafe("drop table bench_sales");
+  await admin.unsafe(`delete from skelpy_done where key like 'shop.exec|i:%' and done_at > now() - interval '1 hour'`);
   await real.closeDatabases();
   await admin.unsafe("drop table bench_products");
   await admin.close();
 }
 
+if (large > small * 32) {
+  console.error("a queue of writes drains slower than n²");
+  process.exit(1);
+}
+if (writing > plain * limit) {
+  console.error(`a write to a database costs the runtime more than ${limit} times a call that writes`);
+  process.exit(1);
+}
 if (waiting > plain * limit) {
   console.error(`a call that waits costs the runtime more than ${limit} times a call that writes`);
   process.exit(1);

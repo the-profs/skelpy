@@ -22,7 +22,9 @@ export type Stmt =
   | { k: "tell"; op: string; arg: string; args: SExpr[]; span: Span }
   | { k: "reject"; text: SExpr; span: Span }
   | { k: "forget"; subject: SExpr; span: Span }
-  | { k: "after"; ms: number; name: string; args: SExpr[]; key?: SExpr; compensate?: { name: string; args: SExpr[] }; span: Span }
+  // `after 0.ms shop.exec("insert ...", a) key k then done(k) else failed(k)` is a write to a database, sent after the
+  // commit: `exec` names the connection, a secret parameter of the effect, and the first argument is the statement.
+  | { k: "after"; ms: number; name: string; args: SExpr[]; key?: SExpr; exec?: { conn: string }; then?: { name: string; args: SExpr[] }; compensate?: { name: string; args: SExpr[] }; span: Span }
   | { k: "stop"; name: string; args: SExpr[]; span: Span }
   | { k: "drop"; path: Path; span: Span }
   | { k: "at"; ms: number; body: Stmt[]; span: Span }
@@ -94,6 +96,8 @@ class Parser {
   private i = 0;
   // How many expressions and blocks are being parsed inside one another.
   private nest = 0;
+  // The secret parameters of the effect being read: `shop.exec` is a write to a database only when `shop` is one.
+  private secretParams = new Set<string>();
   // Whether a `Name {` here is the block that follows a condition, and not a record.
   private noRecord = false;
   constructor(private readonly toks: Tok[]) {}
@@ -429,7 +433,14 @@ class Parser {
       locks.push(this.qname());
     }
     const was = this.was();
-    const body = this.stmts();
+    const outer = this.secretParams;
+    this.secretParams = new Set(params.filter((param) => param.secret).map((param) => param.name));
+    let body: Stmt[];
+    try {
+      body = this.stmts();
+    } finally {
+      this.secretParams = outer;
+    }
     return { k: "effect", name, params, ...(ret ? { ret } : {}), locks, body, ...(was ? { was } : {}), span };
   }
 
@@ -552,11 +563,14 @@ class Parser {
       const ms = this.duration();
       const name = this.qname();
       const args = this.args();
+      const dot = name.indexOf(".");
+      const exec = dot > 0 && name.slice(dot + 1) === "exec" && this.secretParams.has(name.slice(0, dot)) ? { conn: name.slice(0, dot) } : undefined;
       const key = this.isWord("key") ? (this.i++, this.expr()) : undefined;
+      const then = this.isWord("then") ? (this.i++, { name: this.qname(), args: this.args() }) : undefined;
       const compensate = this.isKw("else")
         ? (this.eatKw("else"), { name: this.qname(), args: this.args() })
         : undefined;
-      return { k: "after", ms, name, args, ...(key ? { key } : {}), ...(compensate ? { compensate } : {}), span };
+      return { k: "after", ms, name, args, ...(key ? { key } : {}), ...(exec ? { exec } : {}), ...(then ? { then } : {}), ...(compensate ? { compensate } : {}), span };
     }
     if (t.k === "kw" && t.s === "stop") {
       const span = this.eatKw("stop").span;

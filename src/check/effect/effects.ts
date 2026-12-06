@@ -183,6 +183,7 @@ export function analyzeEffect(
     if (stmt.k === "after") {
       for (const arg of stmt.args) walkExpr(arg, origin, false);
       if (stmt.key) walkExpr(stmt.key, origin, false);
+      if (stmt.then) for (const arg of stmt.then.args) walkExpr(arg, origin, false);
       if (stmt.compensate) for (const arg of stmt.compensate.args) walkExpr(arg, origin, false);
     }
     if (stmt.k === "call" || stmt.k === "stop" || stmt.k === "tell") {

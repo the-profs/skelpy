@@ -176,6 +176,7 @@ function stmt1(s: Stmt, scope: Scope) {
     case "after":
       for (const arg of s.args) expr(arg, scope);
       if (s.key) expr(s.key, scope);
+      if (s.then) for (const arg of s.then.args) expr(arg, scope);
       if (s.compensate) for (const arg of s.compensate.args) expr(arg, scope);
       return;
     case "forget":

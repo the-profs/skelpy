@@ -12,8 +12,27 @@ export type Row = Record<string, Cell>;
 export type Driver = {
   // A driver that answers at once runs inside the effect; one that waits suspends it until the rows are there.
   read(sql: string, params: Value[], limit: number): Row[] | Promise<Row[]>;
+  // A write, once by its key: the statement and the key go into one transaction of the database, so a key already
+  // there is not run again. `done` when it ran now or ran before with the same hash, `conflict` when the key ran
+  // with another hash. A failure throws a WriteError, which says whether trying again may help.
+  exec?(sql: string, params: Value[], key: string, hash: string): Written | Promise<Written>;
+  // How many writes it takes at once. The others wait in the outbox, in their order, and are sent as these end.
+  writers?: number;
   close?(): Promise<void> | void;
 };
+
+export type Written = "done" | "conflict";
+
+// A write that failed. `retry` when the database could not be reached or was busy and the same write may succeed
+// later; otherwise the database refused the statement (a constraint, a type, a mistake in it) and it never will.
+export class WriteError extends Error {
+  constructor(message: string, readonly retry: boolean) {
+    super(message);
+  }
+}
+
+// The table that holds the key of each write that was done, made the first time a program writes, if it is not there.
+export const DONE_TABLE = "skelpy_done";
 
 // The most rows a query gives. A query that would give more fails, so a screen cannot pull a whole table by mistake.
 export const QUERY_ROWS = 1000;

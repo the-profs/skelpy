@@ -82,7 +82,7 @@ export function checkPersonal(prog: Program) {
         if (stmt.k === "result" && isTainted(stmt.expr, tainted, prog)) fail(stmt.span, "a personal value needs a personal field");
         if (stmt.k === "write" && isTainted(stmt.expr, tainted, prog)) checkPersonalWrite(stmt, tainted, prog);
         if (stmt.k === "after" || stmt.k === "stop" || stmt.k === "tell" || stmt.k === "call") {
-          const args = stmt.k === "after" ? [...stmt.args, ...(stmt.compensate?.args ?? []), ...(stmt.key ? [stmt.key] : [])] : stmt.args;
+          const args = stmt.k === "after" ? [...stmt.args, ...(stmt.then?.args ?? []), ...(stmt.compensate?.args ?? []), ...(stmt.key ? [stmt.key] : [])] : stmt.args;
           for (const arg of args) if (isTainted(arg, tainted, prog)) fail(stmt.span, "a personal value needs a personal field");
         }
         // A window keeps what it is given, so a personal value, or a record that holds one, does not reach it by

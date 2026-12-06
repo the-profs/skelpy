@@ -131,6 +131,7 @@ export function walkStmtExprs(stmt: Stmt, fn: (e: SExpr) => void) {
     case "after":
       for (const arg of stmt.args) walkExpr(arg, fn);
       if (stmt.key) walkExpr(stmt.key, fn);
+      if (stmt.then) for (const arg of stmt.then.args) walkExpr(arg, fn);
       if (stmt.compensate) for (const arg of stmt.compensate.args) walkExpr(arg, fn);
       return;
     default:

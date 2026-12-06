@@ -552,6 +552,20 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
   console.log(`skelpy dev${opts.file ? ` ${opts.file}` : ""}${world.slow ? " --slow" : ""}${world.at !== null ? " --at" : ""} on ${where}`);
 
   arm();
+  // Work that ended on its own, a write to a database or a job of the clock that waited for one, may have committed:
+  // its events go to disk, the windows are told, and the clock is set for what it scheduled.
+  let woken = false;
+  let wokenAt = world.seq;
+  world.wake = () => {
+    if (woken) return;
+    woken = true;
+    queueMicrotask(() => {
+      woken = false;
+      if (world.seq === wokenAt) return arm();
+      wokenAt = world.seq;
+      void (world.afterCommit?.() ?? Promise.resolve()).then(() => broadcast(false));
+    });
+  };
   if (logPath) announceLog(logPath, server.port, operatorToken);
   // A server that stops stops its clock and its slow lane, so nothing it scheduled writes after it let go of the log.
   const stopListening = server.stop.bind(server);
@@ -559,6 +573,7 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
     clearTimeout(timer);
     clearInterval(slowLane);
     world.clock = null;
+    world.wake = null;
     return stopListening(closeActive);
   }) as typeof server.stop;
 

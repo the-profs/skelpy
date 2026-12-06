@@ -16,6 +16,7 @@ export function checkPayload(effect: Item & { k: "effect" }, prog: Program) {
       }
       if (stmt.k === "after" && stmt.key) {
         for (const arg of stmt.args) rejectPayload(arg, bound, prog);
+        if (stmt.then) for (const arg of stmt.then.args) rejectPayload(arg, bound, prog);
         if (stmt.compensate) for (const arg of stmt.compensate.args) rejectPayload(arg, bound, prog);
       }
       if (stmt.k === "at" || stmt.k === "gateCall" || stmt.k === "queueFull") walk(stmt.body, bound);
@@ -52,11 +53,14 @@ export function checkCrossings(effect: Item & { k: "effect" }, prog: Program) {
   const seen = new Set<string>();
   const walk = (stmts: Stmt[]) => {
     for (const stmt of stmts) {
+      if (stmt.k === "after" && stmt.then && !stmt.exec) fail(stmt.span, "then follows a write to a database; a message to an effect is that effect, and the effect records what it did", "write what follows in the effect the message runs");
+      if (stmt.k === "after" && stmt.exec && !stmt.key) fail(stmt.span, `a write to ${stmt.exec.conn} names a key, so it is done once`, `after 0.ms ${stmt.name}("...", x) key x else failed(x)`);
       if (stmt.k === "after" && (stmt.key || stmt.compensate)) {
         if (!stmt.key) fail(stmt.span, "a crossing names a key");
         if (!stmt.compensate) fail(stmt.span, "a crossing names the effect that runs if the other rejects");
         if (!crossingKey(stmt.key, effect)) fail(stmt.key.span, "a crossing key is a literal Text or Int, caller, a parameter of the kind Text, Int, or Id, or a name bound by let x = Id.new()");
-        if (!prog.effects.has(stmt.name)) fail(stmt.span, `unknown effect ${stmt.name}`);
+        if (!stmt.exec && !prog.effects.has(stmt.name)) fail(stmt.span, `unknown effect ${stmt.name}`);
+        if (stmt.then && !prog.effects.has(stmt.then.name)) fail(stmt.span, `unknown effect ${stmt.then.name}`);
         if (!prog.effects.has(stmt.compensate.name)) fail(stmt.span, `unknown effect ${stmt.compensate.name}`);
         const mark = crossingMark(stmt.key);
         // The same key to two effects is two keys. To one effect twice it is a mistake.

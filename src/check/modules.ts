@@ -386,9 +386,14 @@ class Resolver {
         s.args = s.args.map((arg) => this.expr(arg));
         return s;
       case "after":
-        s.name = this.ref(s.name, s.span);
+        // A write to a database names a parameter of the effect, and not a declaration.
+        if (!s.exec) s.name = this.ref(s.name, s.span);
         s.args = s.args.map((arg) => this.expr(arg));
         if (s.key) s.key = this.expr(s.key);
+        if (s.then) {
+          s.then.name = this.ref(s.then.name, s.span);
+          s.then.args = s.then.args.map((arg) => this.expr(arg));
+        }
         if (s.compensate) {
           s.compensate.name = this.ref(s.compensate.name, s.span);
           s.compensate.args = s.compensate.args.map((arg) => this.expr(arg));

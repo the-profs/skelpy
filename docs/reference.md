@@ -256,7 +256,30 @@ effect find(shop: secret, id: Int) -> Option[Product] {
 - A query of PostgreSQL is a `select` (or `with`), and its kind is named. The connections read only, so the database refuses a write whatever the text says, and a statement stops after 5 s. They are a pool of 10, made when the program first asks, and closed when the server stops.
 - A call that queries PostgreSQL waits for the rows: it is run again from its start once they are there, with every row it has read, until it ends, and it is answered then. An effect that queries writes no shared state, so running it again changes nothing; what it read reaches the state through an effect it runs with `after`. A window, `skelpy call`, `after` without a key, and `every` run such an effect; another effect's `call`, a message with a key, and a gate do not, since they could not wait for it.
 - `connect("memory://name")` keeps its rows in memory until the server stops. Its queries answer at once, and one that names no kind gives the rows as they are, and may insert, update, or delete, as in tests.
-- A write to a database is to come: a message sent once the event is on disk, run once by its key (docs/design/databases.md).
+
+A write to a database is a message, as a crossing is: it is sent once the event that schedules it is on disk, and it runs once.
+
+```sky fragment
+effect place(shop: secret, total: Money[eur]) -> Id {
+  allow anyone
+  let order = Id.new()
+  orders[order] <- Order { id: order, total: total, state: "placed" }
+  after 0.ms shop.exec("insert into orders (id, total_cents) values ($1, $2)", order, total) key order then synced(order) else refused(order)
+  order
+}
+effect synced(order: Id) {
+  allow caller == clock
+  orders[order].state <- "synced"
+}
+```
+
+- `after 0.ms shop.exec("...", a, b) key k else refused(k)` names a connection the effect takes as a `secret`, a statement that is a literal, its values, a key, and the effect that runs if the database refuses it. `then` names the effect that records it was done, and may be left out. A key is what a crossing's key is: a literal, `caller`, a parameter, or a fresh `Id`. The statement does not write shared state and does not wait: the call commits, and the write is sent after.
+- A value of a statement is an `Int`, a `Text`, a `Bool`, an amount (its cents), an `Id` (a `uuid`), a `Time`, a tag (its name), or an `Option` of one (NULL when none). Anything else does not compile, in a write as in a query.
+- It runs once. The key and the statement go into one transaction of the database, with the key in a table `skelpy_done (key, hash, done_at)` that the first write makes if it is not there. A key that is there already was done, by this server before it stopped or by another, and is not run again: `then` runs. The same key with another statement or other values is not run, and goes to `else`. The key the database keeps is the connection's name, `shop.exec|`, and the program's key. Two programs that write one database with keys that may meet, such as numbers, give their connections different names; an `Id` from `Id.new()` meets no other.
+- A statement the database refuses, for a constraint, a type, or a mistake in it, goes to `else` and is not tried again; the server log says why, with the code of PostgreSQL. A database that cannot be reached, a transaction that lost a race, a server that is stopping, a statement stopped after 5 s, or a server that reads only, is tried again, after 2 s, then 4 s, up to an hour, and the server log says each time. A `then` that refuses is written in the server log, and the message is done, since the write is in the database.
+- `then` and `else` are effects of the clock, `allow caller == clock`, each the event that marks the message done. Without `then`, an event of the clock says it was done. A message whose write was answered and not recorded when the server stopped is sent again when it starts, and the database's key answers it.
+- A connection to PostgreSQL writes through a pool of its own, of 8, which is opened by the first write; the pool that reads stays read-only. The writes beyond 8 wait in the outbox in their order. A write is not an expression: `shop.exec(...)` alone does not compile, since what it returns would come before the database answered.
+- `connect("memory://name")` takes a write as a database does, once by its key, and answers at once.
 
 ## Modules
 
