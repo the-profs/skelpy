@@ -40,7 +40,8 @@ Measured by `bench/commit.ts`, `bench/personal.ts`, `bench/fanout.ts`, and `benc
 
 ## The language
 
-- A program reads and writes PostgreSQL and SQLite, and `skelpy check --db` checks their statements. MySQL and MongoDB are to come: see [databases](design/databases.md).
+- A program reads and writes PostgreSQL, MySQL, and SQLite, and `skelpy check --db` checks their statements. MongoDB is to come: see [databases](design/databases.md).
+- A `DATETIME` of MySQL has no zone and is not read as a `Time`; a `TIMESTAMP` is. A key of a write to MySQL is at most 760 characters.
 - A `Time` in SQLite is kept as milliseconds; a column of text dates is not read as a `Time`.
 - `skelpy check --db` knows whether a column may be NULL only when the query reads it straight from a table; a column the query computes is left to the row check when the program runs. A `Time` goes to a database as milliseconds, so a `timestamptz` value is written `to_timestamp($1 / 1000.0)`, as the check says.
 - A write's `then` is given the values the effect chose when it committed, not what the statement returned: an `insert ... returning` gives nothing back. A program makes its own `Id` with `Id.new()` and writes it.

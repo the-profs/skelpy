@@ -95,7 +95,7 @@ export function mysqlDriver(url: string, options: MysqlOptions = {}): Driver {
   const reader = open(options.max ?? 10);
   let writer: ReturnType<typeof open> | null = null;
   let table: Promise<void> | null = null;
-  const values = (order: number[], params: Value[]) => order.map((n) => paramCell(params[n] ?? { t: "none" }));
+  const values = (order: number[], params: Value[]) => order.map((n) => paramCell(params[n] ?? { t: "none" }, true));
 
   const failure = (err: unknown): WriteError => {
     const error = err as { code?: string; errno?: number; message?: string };
@@ -106,8 +106,8 @@ export function mysqlDriver(url: string, options: MysqlOptions = {}): Driver {
 
   return {
     writers: options.writers ?? 8,
-    // A BOOLEAN of MySQL is a TINYINT, 0 or 1.
-    cells: { boolFromInt: true },
+    // A BOOLEAN of MySQL is a TINYINT, 0 or 1, and an Id is kept as binary(16).
+    cells: { boolFromInt: true, idAsBytes: true },
     async read(sql: string, params: Value[], limit: number): Promise<Row[]> {
       const { text, order } = mysqlForm(sql.trim().replace(/;\s*$/, ""));
       const rows = (await reader.unsafe(`select /*+ MAX_EXECUTION_TIME(${statementMs}) */ * from (${text}) as skelpy_rows limit ${limit + 1}`, values(order, params) as never[])) as Row[];

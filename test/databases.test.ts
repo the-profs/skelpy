@@ -557,6 +557,10 @@ effect all(shop: secret) -> List[Item] {
   allow anyone
   shop.query[Item]("select id, name, price_cents as price, size, fresh, note from items order by name")
 }
+effect one_of(shop: secret, id: Id) -> Option[Item] {
+  allow anyone
+  shop.one[Item]("select id, name, price_cents as price, size, fresh, note from items where id = $1", id)
+}
 effect add(shop: secret, name: Text, cents: Money[eur]) {
   allow anyone
   let id = Id.new()
@@ -607,6 +611,9 @@ screen Page { text "{done}" }
     expect(rows[0]).toContain("coffee");
     expect(rows[0]).toContain("false");
     expect(rows[1]).toContain("true");
+    // An Id is given as its 16 bytes, as the table keeps it.
+    const one = world.call("one_of", "anna", [{ t: "id", b: new Uint8Array([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]) }]);
+    expect(one.ok && show(one.result)).toContain("tea");
     expect(world.log.length).toBe(0);
     world.closeDatabases();
   });
@@ -670,7 +677,7 @@ screen Page { text "{done}" }
     const path = join(dir, "app.sky");
     writeFileSync(path, source);
     const ok = Bun.spawnSync(["bun", "src/serve/cli.ts", "check", path, "--db"]);
-    expect(ok.stdout.toString()).toContain("shop: 3 statements, ok");
+    expect(ok.stdout.toString()).toContain("shop: 4 statements, ok");
     expect(ok.exitCode).toBe(0);
     writeFileSync(path, source.replace("price_cents as price", "price_cent as price"));
     const bad = Bun.spawnSync(["bun", "src/serve/cli.ts", "check", path, "--db"]);
