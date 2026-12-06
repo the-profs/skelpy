@@ -18,8 +18,6 @@ One machine. Hundreds of people on a shared screen, not tens of thousands of soc
 
 These come before any second machine. They are what the first people who run a program will hit, and they do not change the transaction.
 
-**A time of day.** `every 1.day at "03:00" in "Europe/Rome"` fires once after downtime. From I-31. Keeps rules 3, 4, and 18.
-
 **The operator in a window.** A person becomes the operator in a window by a one-time code that `skelpy operator link` prints, as devices are linked. From I-37. Keeps rules 3 and 9.
 
 **Checkpoints.** A snapshot of the state written beside the events, so a long log opens fast and keeps its history: rule 4 holds, and `--at` before the checkpoint folds the events. The compaction that replaced the events was removed for that rule (I-66).

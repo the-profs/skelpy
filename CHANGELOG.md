@@ -6,6 +6,7 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 
 ### Added
 
+- `every 1.day at "03:00" in "Europe/Rome"` runs an effect at a time of day in a time zone, through the changes of its clocks, and once after the server was down.
 - A hole in any text that is a value: `reject "only {left} left"`, `let line = "{qty} x {name}"`. Each hole is checked as an expression, and a refusal does not show a personal value.
 
 ### Changed

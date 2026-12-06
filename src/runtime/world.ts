@@ -16,7 +16,7 @@ import { equal, field, idKey, isTruthy, rec, reveal, vid, vint, vtext, NONE, typ
 import { accountId, CODE_LIFE_MS, CODES_PER_PERSON, codeKey, JOIN_FAILURES, JOIN_WINDOW_MS, newCode, newToken, hasRoom, openGate, take, tokenKey, verifyOperator, type Bucket } from "./call/admit.ts";
 import { deliverReady, headCrossing } from "./journal/crossing.ts";
 import { createFlowCache } from "./session/flow.ts";
-import { exportJournal, foldShared, ingestLog, patchesAfter, persistAccount, persistJournal, persistKey, revertForgets, type Journal } from "./journal/journal.ts";
+import { exportJournal, foldShared, nextEvery, ingestLog, patchesAfter, persistAccount, persistJournal, persistKey, revertForgets, type Journal } from "./journal/journal.ts";
 import { type CallMode, type LiveCall, type Outcome } from "./call/outcome.ts";
 import { createPatchCache, fanout as runFanout } from "./session/patch.ts";
 import { layerLocal, openSession, resetSurface as fillSurface, screenAllowed as allowScreen, type SessionState } from "./session/presence.ts";
@@ -178,7 +178,11 @@ export class World {
       const material = secret.source === "env" ? (process.env[secret.env] ?? "") : secret.env;
       this.secretMaterial.set(secret.name, material);
     }
-    for (const job of prog.everies) this.everyNext.push({ name: job.name, args: job.args, ms: job.ms, at: this.time + BigInt(job.ms) });
+    for (const job of prog.everies) {
+      const next = { name: job.name, args: job.args, ms: job.ms, at: 0n, ...(job.daily ? { daily: { minute: job.daily.minute, zone: job.daily.zone } } : {}) };
+      next.at = nextEvery(next, this.time);
+      this.everyNext.push(next);
+    }
     for (const shared of prog.shared.values()) {
       this.shared.set(shared.name, evalExpr(shared.init, new Map()));
     }
@@ -1129,10 +1133,11 @@ export class World {
     }
     for (const job of this.everyNext) {
       if (job.ms <= 0) continue;
+      // A time of day that was missed runs once, and the next is the one after now; a period catches up each one.
       while (job.at <= this.time) {
         const env = this.env(this.clockId);
         this.call(job.name, "clock", job.args.map((arg) => this.ev(arg, env)), this.clockId);
-        job.at += BigInt(job.ms);
+        job.at = job.daily ? nextEvery(job, this.time) : job.at + BigInt(job.ms);
       }
     }
   }
@@ -1280,10 +1285,17 @@ export class World {
     this.clock = clock;
     const now = clock();
     this.startedAt = now;
-    // A period counts from the last event of the log, or from now for a log that has none.
+    // A period counts from the last event of the log, or from now for a log that has none. A time of day counts
+    // from the last time the job ran: one that came while the server was down runs once, now.
     const base = this.seq > 0n && this.time < now ? this.time : now;
     for (const job of this.everyNext) {
       if (job.ms <= 0) continue;
+      if (job.daily) {
+        const ran = [...this.log].reverse().find((event) => event.name === job.name)?.time;
+        const at = nextEvery(job, ran ?? now);
+        job.at = at < now ? now : at;
+        continue;
+      }
       const at = base + BigInt(job.ms);
       job.at = at < now ? now : at;
     }

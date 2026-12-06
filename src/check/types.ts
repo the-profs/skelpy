@@ -9,6 +9,7 @@
 // writes to or shows, a value from a secret or a query) is `any`, and `any` fits wherever it is put. So a
 // program that is right is never refused for what the checker could not tell, and a program that is
 // wrong in a way it can see is refused with the place and the two kinds.
+import { knownZone } from "../runtime/calendar.ts";
 import { CompileError, CompileErrors, type Span } from "../errors/errors.ts";
 import { didYouMean } from "../errors/suggest.ts";
 import type { Path, Pattern, SExpr, SType } from "../syntax/expr.ts";
@@ -428,6 +429,10 @@ class Checker {
 
   private every(item: Item & { k: "every" }) {
     if (item.ms <= 0) this.err(item.span, "every needs a time that is more than nothing", "every 1.min { tick() }");
+    if (item.daily) {
+      if (item.ms !== 86_400_000) this.err(item.daily.span, "a time of day is for every 1.day", "every 1.day at \"03:00\" in \"Europe/Rome\"");
+      if (!knownZone(item.daily.zone)) this.err(item.daily.span, `${item.daily.zone} is not a time zone this system knows`, "a name such as Europe/Rome, America/New_York, or UTC");
+    }
     this.callEffect(item.name, item.args, this.globals(), item.span, "every");
   }
 

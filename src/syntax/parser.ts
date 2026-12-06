@@ -44,7 +44,8 @@ export type Item =
   | { k: "test"; name: string; body: Stmt[]; span: Span }
   | { k: "component"; name: string; params: Param[]; ui: Ui[]; span: Span }
   | { k: "use"; package: string; names: { name: string; as: string }[]; span: Span }
-  | { k: "every"; ms: number; name: string; args: SExpr[]; span: Span }
+  // `daily` is a time of day: the minute after midnight, in a time zone, for `every 1.day at "03:00" in "Europe/Rome"`.
+  | { k: "every"; ms: number; name: string; args: SExpr[]; span: Span; daily?: { minute: number; zone: string; span: Span } }
   | { k: "secret"; name: string; env: string; source: "env" | "connect"; span: Span }
   | { k: "gate"; name: string; secret: string; key: string; calls: { name: string; params: Param[] }[]; span: Span };
 
@@ -1138,11 +1139,25 @@ class Parser {
   private every(): Item {
     const span = this.eatKw("every").span;
     const ms = this.duration();
+    let daily: { minute: number; zone: string; span: Span } | undefined;
+    if (this.isId("at")) {
+      this.i++;
+      const at = this.peek().span;
+      const time = this.eatStr();
+      const parsed = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(time);
+      if (!parsed) fail(at, `${JSON.stringify(time)} is not a time of day`, "write it as HH:MM, from 00:00 to 23:59");
+      let zone = "UTC";
+      if (this.isKw("in")) {
+        this.eatKw("in");
+        zone = this.eatStr();
+      }
+      daily = { minute: Number(parsed[1]) * 60 + Number(parsed[2]), zone, span: at };
+    }
     this.eatSym("{");
     const name = this.eatId();
     const args = this.isSym("(") ? this.args() : [];
     this.eatSym("}");
-    return { k: "every", ms, name, args, span };
+    return { k: "every", ms, name, args, span, ...(daily ? { daily } : {}) };
   }
 
   private secretItem(): Item {
