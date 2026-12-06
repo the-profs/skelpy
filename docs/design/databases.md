@@ -111,7 +111,17 @@ An `Id` was the one finding of the first run in CI: it was given as the text of 
 2. PostgreSQL, through Bun's built-in `Bun.SQL`, so the binary still needs nothing installed. Tests run against a real PostgreSQL in CI (a service container) and locally when one is there.
 3. The language: `postgres(...)`, `query[Kind]`, `one[Kind]`, `exec` as a message, the row check, the limit, `skelpy check --db`.
 4. MySQL and SQLite, through the same `Bun.SQL` and `bun:sqlite`.
-5. MongoDB, through its official driver, which would be the first dependency of the runtime. That decision is made when we get there.
+5. MongoDB: a decision is open, below.
+
+## MongoDB: the decision that is open
+
+MongoDB has no SQL and no protocol that Bun speaks. There are three ways, and the choice is the owner's, since the first would be the runtime's first dependency.
+
+1. **The official driver, `mongodb`, bundled into the binary.** `skelpy build` compiles the runtime into one file, so a user still installs nothing; the repository gains a dependency of the runtime, its lockfile, and its updates. It speaks every topology (a replica set, its elections, `mongodb+srv`), every way to sign in, and TLS, and is what MongoDB tests. Its size in the binary is to be measured; it is a few megabytes of JavaScript.
+2. **A client of our own**, of the wire protocol: BSON, `OP_MSG`, SCRAM to sign in, TLS, a pool, and the discovery of a replica set. Each is written down, and the first two are small; discovery and failover are where clients spend years. A mistake there loses writes or reads from a node that is behind.
+3. **No MongoDB in the language**, and a program reaches it through a gate: its own small service that speaks HTTP. This keeps the runtime as it is and puts the work on each program.
+
+Proposed: the first, with the dependency pinned and its size measured before it lands, since a driver that is wrong about a replica set is a database that loses data, and that is the one thing a language for this work must not do. The syntax stays as it is written above: `docs.find[Product]("products", { name: words })` reads documents checked against a record, and `after 0.ms docs.insert("orders", { ... }) key order then ... else ...` writes once by key, with the key in a `skelpy_done` collection in the same transaction, which MongoDB has on a replica set.
 
 ## Open questions
 
