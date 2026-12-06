@@ -10,6 +10,7 @@ import { existsSync, readFileSync, statSync } from "fs";
 import { basename, dirname, isAbsolute, relative, resolve } from "path";
 import reference from "../../docs/reference.md" with { type: "text" };
 import guide from "../../docs/guide.md" with { type: "text" };
+import { errorPages } from "./pages.ts";
 import { entryOf, resolveProgram } from "../package/package.ts";
 import { readSource } from "../syntax/source.ts";
 import { renderErrors } from "../errors/render.ts";
@@ -43,7 +44,7 @@ export const INSTRUCTIONS = `Skelpy is a language for multi-user applications: t
 
 Work this way:
 1. Call list_sections, then get_documentation for the sections the task needs, before writing code. The reference is exact; the guide explains.
-2. After every change to a program, call check. Fix every error it gives; each has its place, its reason, and often what to try. Never work around an error by weakening a rule (an allow, a view, a personal mark): the error is the language telling you the program would leak or break.
+2. After every change to a program, call check. Fix every error it gives; each has its place, its reason, and often what to try. An error with a fix gives the edits the compiler is sure of: make them as given. An error with a kind has a page, errors/<kind>, through get_documentation: read it when the reason is not enough. Never work around an error by weakening a rule (an allow, a view, a personal mark): the error is the language telling you the program would leak or break.
 3. Write tests in the program (test blocks), and call test.
 4. Call map, and show the person the rules that changed: who may call each effect, what it changes, what it sends outside. The person reviews the logic there, not the code.`;
 
@@ -66,6 +67,7 @@ export function sectionsOf(): Section[] {
   };
   cut(reference, "reference");
   cut(guide, "guide");
+  for (const page of errorPages()) out.push({ id: `errors/${page.code}`, title: `Mistake: ${page.code}`, text: page.text });
   return out;
 }
 
@@ -91,13 +93,36 @@ export const TOOLS: Tool[] = [
   {
     name: "check",
     title: "Check a program",
-    description: "Compile a program and give every mistake, each with its file, line, column, reason, and what to try. Give the path of the program; give source too to check that text as the program's file without writing it. Call it after every change.",
+    description: "Compile a program and give every mistake, each with its file, line, column, reason, what to try, its kind, and the edits that mend it when the compiler is sure of them. Give the path of the program; give source too to check that text as the program's file without writing it. Call it after every change.",
     inputSchema: { type: "object", properties: { path: PATH, source: { type: "string", description: "The text of the program's file, checked in place of what is on disk." } }, required: ["path"], additionalProperties: false },
     outputSchema: {
       type: "object",
       properties: {
         ok: { type: "boolean" },
-        errors: { type: "array", items: { type: "object", properties: { file: { type: "string" }, line: { type: "integer" }, col: { type: "integer" }, reason: { type: "string" }, help: { type: "string" } }, required: ["file", "line", "col", "reason"] } },
+        errors: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              file: { type: "string" },
+              line: { type: "integer" },
+              col: { type: "integer" },
+              reason: { type: "string" },
+              help: { type: "string" },
+              kind: { type: "string", description: "The kind of mistake: get_documentation errors/<kind> gives its page." },
+              fix: {
+                type: "object",
+                description: "Edits the compiler is sure of, in the error's file. Lines and columns count from 1; endCol is the first character after the text replaced.",
+                properties: {
+                  title: { type: "string" },
+                  edits: { type: "array", items: { type: "object", properties: { line: { type: "integer" }, col: { type: "integer" }, endLine: { type: "integer" }, endCol: { type: "integer" }, text: { type: "string" } }, required: ["line", "col", "endLine", "endCol", "text"] } },
+                },
+                required: ["title", "edits"],
+              },
+            },
+            required: ["file", "line", "col", "reason"],
+          },
+        },
       },
       required: ["ok", "errors"],
     },
@@ -267,9 +292,9 @@ export class McpServer {
           const prog = resolveProgram(source, dirname(file), basename(file));
           return [`${relative(this.root, file)}: ok, ${prog.screens.size} screen${prog.screens.size === 1 ? "" : "s"}, ${prog.effects.size - 1} effect${prog.effects.size === 2 ? "" : "s"}`, { ok: true, errors: [] }];
         } catch (err) {
-          const errors = diagnosticsOf(err, relative(this.root, file));
+          const errors = diagnosticsOf(err, relative(this.root, file), source);
           if (!errors) throw err;
-          return [renderErrors(err, relative(this.root, file), source) ?? errors.map((e) => `${e.file}:${e.line}:${e.col}: ${e.reason}`).join("\n"), { ok: false, errors: errors as unknown as Json }];
+          return [renderErrors(err, relative(this.root, file), source, AGENT) ?? errors.map((e) => `${e.file}:${e.line}:${e.col}: ${e.reason}`).join("\n"), { ok: false, errors: errors as unknown as Json }];
         }
       }
       case "test": {
@@ -301,7 +326,7 @@ export class McpServer {
     try {
       return resolveProgram(source, dirname(file), basename(file), tests);
     } catch (err) {
-      const shown = renderErrors(err, relative(this.root, file), source);
+      const shown = renderErrors(err, relative(this.root, file), source, AGENT);
       if (shown === null) throw err;
       throw new ToolError(`the program does not compile; call check and fix it first.\n\n${shown}`);
     }
@@ -309,6 +334,9 @@ export class McpServer {
 }
 
 class ToolError extends Error {}
+
+// An agent reads a page through get_documentation, and makes a fix from the edits check gives.
+const AGENT = { see: (kind: string) => `get_documentation errors/${kind}`, fix: "check gives the edits" };
 
 function firstLine(text: string): string {
   const body = text.split("\n").slice(1).find((line) => line.trim() !== "" && !line.startsWith("```")) ?? "";

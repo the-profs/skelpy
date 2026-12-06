@@ -115,6 +115,13 @@ describe("skelpy mcp", () => {
     const leak = await call(server, "check", { path: "shop.sky", source: shop.replace("  stock <- stock - 1\n", "  if orders[caller] is some(held) {\n    if held.note == note {\n      reject \"the same note\"\n    }\n  }\n  stock <- stock - 1\n") });
     expect(leak.structuredContent!.ok).toBe(false);
     expect(leak.content[0]!.text).toContain("a personal condition cannot reject or tell");
+    // A slip of the keys has its kind, its page, and the edit that mends it.
+    const slipped = (bad.structuredContent!.errors as { kind?: string; fix?: { edits: unknown[] } }[])[0]!;
+    expect(slipped.kind).toBe("unknown-name");
+    expect(slipped.fix!.edits).toEqual([{ line: 17, col: 3, endLine: 17, endCol: 7, text: "stock" }]);
+    expect(bad.content[0]!.text).toContain("see: get_documentation errors/unknown-name");
+    const page = await call(server, "get_documentation", { sections: ["errors/unknown-name"] });
+    expect(page.content[0]!.text).toStartWith("## unknown-name");
     const outside = await call(server, "check", { path: "../../etc/passwd" });
     expect(outside.isError).toBe(true);
     expect(outside.content[0]!.text).toContain("outside");

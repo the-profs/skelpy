@@ -23,6 +23,8 @@ import { World } from "../runtime/world.ts";
 import { renderErrors } from "../errors/render.ts";
 import { nearest } from "../errors/suggest.ts";
 import { callArgs, resultText } from "./args.ts";
+import { fixProgram } from "../tools/fix.ts";
+import { errorPages, errorsIntro } from "../tools/pages.ts";
 import { bundleRuntime, pageHtml, serveProgram, writeScreens } from "./http.ts";
 
 // The commit a release was built from, written into the command when it is built (`--define`).
@@ -276,10 +278,16 @@ const COMMANDS: Record<string, Command> = {
     help: "compile a program and say every mistake, without running it",
     flags: {
       "--db": { kind: "switch", help: "ask each database the program connects to about each of its statements; the address is read from the environment, as the server reads it" },
-      "--json": { kind: "switch", help: "print the mistakes as JSON, each with its file, line, column, reason, and help" },
+      "--json": { kind: "switch", help: "print the mistakes as JSON, each with its file, line, column, reason, help, kind, and the edits that mend it when the compiler is sure of them" },
+      "--fix": { kind: "switch", help: "make the edits the compiler is sure of in the program's files, say each, and check again" },
     },
     async run(a) {
       const file = entryOf(a.pos[0]!);
+      if (a.flags.has("--fix")) {
+        const fixed = fixProgram(file);
+        for (const item of fixed.made) console.log(`${item.file}:${item.line}:${item.col}: ${item.title}`);
+        if (fixed.made.length === 0) console.log("nothing the compiler is sure how to mend");
+      }
       if (a.flags.has("--json")) {
         const source = await programText(file);
         try {
@@ -287,7 +295,7 @@ const COMMANDS: Record<string, Command> = {
           console.log(JSON.stringify({ ok: true, errors: [] }));
           process.exit(0);
         } catch (err) {
-          const errors = diagnosticsOf(err, file);
+          const errors = diagnosticsOf(err, file, source);
           if (!errors) throw err;
           console.log(JSON.stringify({ ok: false, errors }));
           process.exit(1);
@@ -340,6 +348,28 @@ const COMMANDS: Record<string, Command> = {
         }
         throw err;
       }
+    },
+  },
+  explain: {
+    args: "[name]",
+    min: 0,
+    max: 1,
+    help: "print the page of a kind of mistake, as check names it: what it means, and the program mended; with no name, the list",
+    flags: {},
+    run(a) {
+      const pages = errorPages();
+      const wanted = a.pos[0];
+      if (wanted === undefined) {
+        console.log(`${errorsIntro()}\n`);
+        for (const page of pages) console.log(`${page.code.padEnd(24)} ${page.title}`);
+        return;
+      }
+      const page = pages.find((item) => item.code === wanted);
+      if (!page) {
+        const near = nearest(wanted, pages.map((item) => item.code));
+        throw new Error(`no mistake is named ${wanted}${near ? `; did you mean ${near}?` : ""}; skelpy explain lists them`);
+      }
+      console.log(page.text);
     },
   },
   map: {

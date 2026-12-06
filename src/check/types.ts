@@ -11,8 +11,8 @@
 // wrong in a way it can see is refused with the place and the two kinds.
 import { isDatabase, secondStatement } from "./expr.ts";
 import { knownZone } from "../runtime/calendar.ts";
-import { CompileError, CompileErrors, type Span } from "../errors/errors.ts";
-import { didYouMean } from "../errors/suggest.ts";
+import { CompileError, CompileErrors, type Replace, type Span } from "../errors/errors.ts";
+import { didYouMean, slipInFile } from "../errors/suggest.ts";
 import type { Path, Pattern, SExpr, SType } from "../syntax/expr.ts";
 import type { Item, Stmt } from "../syntax/parser.ts";
 import type { Action, Ui } from "../syntax/ui.ts";
@@ -114,7 +114,7 @@ function join(a: Ty, b: Ty): Ty | null {
   return null;
 }
 
-export type TypeError = { span: Span; message: string; help?: string; in?: string };
+export type TypeError = { span: Span; message: string; help?: string; replace?: Replace[]; in?: string };
 
 type Scope = Map<string, Ty>;
 
@@ -132,7 +132,7 @@ export function checkTypes(prog: Program, source = "") {
     for (const item of found) console.error(`types ${item.span.line}:${item.span.col}: ${item.message} [${item.in}] | ${(source.split("\n")[item.span.line - 1] ?? "").trim()}`);
     return;
   }
-  const errors = found.map((item) => new CompileError(item.message, item.span, item.help));
+  const errors = found.map((item) => new CompileError(item.message, item.span, item.help, item.replace));
   throw errors.length === 1 ? errors[0]! : new CompileErrors(errors);
 }
 
@@ -170,8 +170,14 @@ class Checker {
     return this.errors;
   }
 
-  private err(span: Span, message: string, help?: string) {
-    this.errors.push({ span, message, ...(help ? { help } : {}), in: this.at });
+  private err(span: Span, message: string, help?: string, replace?: Replace[]) {
+    this.errors.push({ span, message, ...(help ? { help } : {}), ...(replace ? { replace } : {}), in: this.at });
+  }
+
+  // A name that is not there: the help says the nearest, and the edit makes it when that one is sure.
+  private errName(span: Span, message: string, word: string, names: Iterable<string>) {
+    const found = slipInFile(span, word, names);
+    this.err(span, message, found.help, found.replace);
   }
 
   // ---- what the program declares
@@ -213,7 +219,7 @@ class Checker {
     if (this.prog.enums.has(type.name)) return { k: "tag", of: type.name };
     // A message is the row it was made from, with the fields it lists.
     if (this.prog.records.has(type.name) || this.prog.messages.has(type.name)) return { k: "rec", name: type.name };
-    this.err(type.span, `unknown type ${type.name}`, didYouMean(type.name, [...this.prog.records.keys(), ...this.prog.enums.keys(), ...this.prog.messages.keys(), "Int", "Text", "Bool", "Id", "Time", "Money", "List", "Option"]));
+    this.errName(type.span, `unknown type ${type.name}`, type.name, [...this.prog.records.keys(), ...this.prog.enums.keys(), ...this.prog.messages.keys(), "Int", "Text", "Bool", "Id", "Time", "Money", "List", "Option"]);
     return ANY;
   }
 
@@ -447,7 +453,7 @@ class Checker {
     }
     for (const arg of args) this.expr(arg, scope);
     if (this.prog.pures.has(name)) this.err(span, `${name} is a pure, and ${where} runs an effect`);
-    else this.err(span, `unknown effect ${name}`, didYouMean(name, [...this.prog.effects.keys()]));
+    else this.errName(span, `unknown effect ${name}`, name, this.prog.effects.keys());
   }
 
   // ---- statements
@@ -587,7 +593,7 @@ class Checker {
   private path(path: Path, scope: Scope, span: Span, writing = false): Ty {
     let t = scope.get(path.root) ?? this.shared.get(path.root);
     if (!t) {
-      this.err(path.span, `unknown name ${path.root}`, didYouMean(path.root, this.namesIn(scope)));
+      this.errName(path.span, `unknown name ${path.root}`, path.root, this.namesIn(scope));
       return ANY;
     }
     for (const step of path.steps) {
@@ -609,12 +615,16 @@ class Checker {
     let want: Ty;
     if (steps.length === 0) {
       want = scope.get(stmt.path.root) ?? this.shared.get(stmt.path.root) ?? ANY;
-      if (!scope.has(stmt.path.root) && !this.shared.has(stmt.path.root)) this.err(stmt.path.span, `unknown name ${stmt.path.root}`);
+      if (!scope.has(stmt.path.root) && !this.shared.has(stmt.path.root)) this.errName(stmt.path.span, `unknown name ${stmt.path.root}`, stmt.path.root, this.shared.keys());
     } else {
       want = this.path(stmt.path, scope, stmt.span, true);
     }
     if (got.k === "secret") this.err(stmt.expr.span, "a secret cannot be stored");
-    else if (!fits(got, want)) this.err(stmt.expr.span, `${this.describe(stmt.path)} is ${show(want)}, found ${show(got)}`);
+    else if (!fits(got, want)) {
+      // A value that may be missing, where what is inside it would do, is tested first.
+      const help = got.k === "opt" && want.k !== "opt" && fits(got.of, want) ? "it may be missing: test it with is some(found) first, and write found" : undefined;
+      this.err(stmt.expr.span, `${this.describe(stmt.path)} is ${show(want)}, found ${show(got)}`, help);
+    }
   }
 
   private describe(path: { root: string; steps: Array<{ k: "field"; name: string; at?: Span } | { k: "index"; i: SExpr }> }): string {
@@ -633,7 +643,7 @@ class Checker {
       return;
     }
     for (const arg of stmt.args) this.expr(arg, scope);
-    this.err(stmt.span, `unknown effect ${stmt.name}`, didYouMean(stmt.name, this.prog.effects.keys()));
+    this.errName(stmt.span, `unknown effect ${stmt.name}`, stmt.name, this.prog.effects.keys());
   }
 
   private after(stmt: Stmt & { k: "after" }, scope: Scope) {
@@ -834,7 +844,7 @@ class Checker {
       return { k: "list", of: ANY };
     }
     if (this.open) return ANY;
-    this.err(e.span, `unknown name ${e.n}`, didYouMean(e.n, this.namesIn(scope)));
+    this.errName(e.span, `unknown name ${e.n}`, e.n, this.namesIn(scope));
     return ANY;
   }
 
@@ -855,7 +865,7 @@ class Checker {
     if (t.k === "rec") {
       const found = this.fieldType(t.name, name);
       if (!found) {
-        this.err(span, `${t.name} has no field ${name}`, didYouMean(name, this.fieldsOf(t.name)));
+        this.errName(span, `${t.name} has no field ${name}`, name, this.fieldsOf(t.name));
         return ANY;
       }
       return found;
@@ -971,7 +981,7 @@ class Checker {
     const record = this.prog.records.get(e.name);
     if (!record) {
       for (const field of e.fields) this.expr(field.value, scope);
-      this.err(e.span, `unknown record ${e.name}`, didYouMean(e.name, this.prog.records.keys()));
+      this.errName(e.span, `unknown record ${e.name}`, e.name, this.prog.records.keys());
       return ANY;
     }
     const seen = new Set<string>();
@@ -979,7 +989,7 @@ class Checker {
       const got = this.expr(field.value, scope);
       const declared = record.fields.find((item) => item.name === field.name);
       if (!declared) {
-        this.err(field.at ?? field.value.span, `${e.name} has no field ${field.name}`, didYouMean(field.name, record.fields.map((item) => item.name)));
+        this.errName(field.at ?? field.value.span, `${e.name} has no field ${field.name}`, field.name, record.fields.map((item) => item.name));
         continue;
       }
       if (seen.has(field.name)) this.err(field.value.span, `${field.name} is given twice`);
@@ -1028,7 +1038,7 @@ class Checker {
     const pure = this.prog.pures.get(name);
     if (!pure) {
       for (const arg of args) this.expr(arg, scope);
-      this.err(span, `unknown pure ${name}`, didYouMean(name, this.prog.pures.keys()));
+      this.errName(span, `unknown pure ${name}`, name, this.prog.pures.keys());
       return ANY;
     }
     this.callArgs(name, pure.params, args, scope, span);
@@ -1191,7 +1201,7 @@ class Checker {
       if (screen) this.callArgs(action.name, screen.params, action.args, scope, action.span);
       else {
         for (const arg of action.args) this.expr(arg, scope);
-        this.err(action.span, `unknown screen ${action.name}`, didYouMean(action.name, [...this.prog.screens.keys()]));
+        this.errName(action.span, `unknown screen ${action.name}`, action.name, this.prog.screens.keys());
       }
     }
   }

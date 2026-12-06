@@ -6,7 +6,8 @@ Forms the interpreter in this repository accepts, including changes that are not
 
 ```
 skelpy dev <file.sky> [--port <port>] [--host <address>] [--slow] [--at <instant>]
-skelpy check <file.sky> [--db] [--json]
+skelpy check <file.sky> [--db] [--json] [--fix]
+skelpy explain [name]
 skelpy map <file.sky> [--json] [--diff <file.sky>]
 skelpy move <from> <to> <file.sky | folder>
 skelpy mcp [folder]
@@ -29,11 +30,13 @@ Each command takes only its own flags, each flag a value of its kind, and as man
 
 Where a command takes `<file.sky>`, it also takes the program's folder when the folder's `sky.json` names the program's file with `main`; `test` given such a folder runs that one program. A `sky.json` may say `"skelpy": ">=0.4.0"`, the oldest skelpy that runs the program, and an older one stops and says so before it reads anything.
 
-`dev` serves the program at `http://localhost:4173` to this machine only; `--host 0.0.0.0` opens it to the network, and the first line says where it listens. The log is `<file.sky>.log`, next to the source. `check` compiles the program and reports every mistake without running it. With `--db` it also asks each database the program connects to about each of its statements (see Databases). With `--json` it prints the mistakes as data, `{ "ok": false, "errors": [{ "file", "line", "col", "reason", "help" }] }`, and exits 1 when there are any.
+`dev` serves the program at `http://localhost:4173` to this machine only; `--host 0.0.0.0` opens it to the network, and the first line says where it listens. The log is `<file.sky>.log`, next to the source. `check` compiles the program and reports every mistake without running it. With `--db` it also asks each database the program connects to about each of its statements (see Databases). With `--json` it prints the mistakes as data, `{ "ok": false, "errors": [{ "file", "line", "col", "reason", "help", "kind", "fix" }] }`, and exits 1 when there are any. `kind` names the kind of the mistake, whose page `skelpy explain <kind>` prints ([mistakes](errors.md)); `fix`, when the compiler is sure how to mend it, is `{ "title", "edits": [{ "line", "col", "endLine", "endCol", "text" }] }`, lines and columns from 1 and the end the first character after what is replaced. It is sure of a name one slip of the keys from a single declared name, written as the file writes it, and of an import or a `use` that nothing uses, on a line of its own; an edit is given only when the file holds, at its place, what the compiler expects there. With `--fix` it makes those edits in the program's files, never a package's, keeping each file's byte order mark and line endings, says each one at the place the check found it, and checks again, round after round, until the program compiles or no sure edit is left; then it says what is left as `check` does. A mistake that is a rule working, as an `allow` missing or a field a view does not show, has no sure edit: its page says how to decide it.
+
+`explain` prints the page of a kind of mistake: what it means, why the language refuses it, and a program with the mistake and mended. With no name it lists them.
 
 `map` prints the rules of a program in its own words, computed from it: for each effect, who may call it, who runs it, what it changes, schedules, reads from a database, and writes to one; for each piece of state, the effects that change it and the screens that show it; the flows, the views, the personal fields, the clock, the gates, and the databases. `--diff old.sky` says only what changed from that version, one line for each, for a person who reviews a change by its logic. `--json` prints either as data.
 
-`mcp` serves the language to an AI agent over the Model Context Protocol, on standard input and output (docs/design/ai.md). It gives the reference and the guide of this version by section, and checks, tests, and maps the programs under the folder, and nothing outside it. It speaks the revision of 2026-07-28 and answers `initialize` from a client of 2025. An agent is told to start it with `{ "mcpServers": { "skelpy": { "command": "skelpy", "args": ["mcp"] } } }`.
+`mcp` serves the language to an AI agent over the Model Context Protocol, on standard input and output (docs/design/ai.md). It gives the reference, the guide, and the pages of the mistakes of this version by section, and checks, tests, and maps the programs under the folder, and nothing outside it; a mistake comes with its kind and, when the compiler is sure, its edits. It speaks the revision of 2026-07-28 and answers `initialize` from a client of 2025. An agent is told to start it with `{ "mcpServers": { "skelpy": { "command": "skelpy", "args": ["mcp"] } } }`.
 
 `test` runs the tests of one program, or of every `.sky` file under a folder, the current one when none is given, leaving out `packages/`, `dist/`, `release/`, `node_modules/`, and hidden folders. It says each program, then how many tests ran in how many programs, and exits 1 when a test fails or when there was no test to run.
 

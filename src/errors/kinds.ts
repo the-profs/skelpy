@@ -1,0 +1,31 @@
+// The kinds of mistakes, each with a name and a page in docs/errors.md that says what it means and shows it mended.
+// A mistake is of the first kind whose pattern its reason matches; one of none has no page yet. The pages are
+// tested: each wrong program there gives a mistake of its kind, and each mended one compiles.
+export type Kind = { code: string; pattern: RegExp };
+
+export const KINDS: Kind[] = [
+  { code: "keyword", pattern: /is a word of the language, and not a name/ },
+  { code: "unused-import", pattern: /^nothing in this file uses / },
+  { code: "private", pattern: / is private to / },
+  { code: "import-cycle", pattern: /^the modules import each other/ },
+  { code: "module-state", pattern: /only its effects write it|is written only by its own effects/ },
+  { code: "personal-leak", pattern: /a personal value needs a personal field|a refusal cannot show a personal value|a personal condition cannot|an allow cannot read a personal value|a personal value cannot be given to a window|a personal value is not written to a database|, and what a caller sends is the caller's|which is personal/ },
+  { code: "no-allow", pattern: / must start with allow$| must allow$/ },
+  { code: "two-rows", pattern: /^effect \S+ touches / },
+  { code: "must-lock", pattern: /^effect \S+ must lock / },
+  { code: "crossing", pattern: /^a crossing (key|names)|^then follows a message|names a key, so it is done once/ },
+  { code: "screen-reads-collection", pattern: /a collection, and a screen reads its rows through a flow/ },
+  { code: "not-in-view", pattern: / is not in view |is not in the views this screen sees|whose view \S+ it does not see/ },
+  { code: "option-not-tested", pattern: / may be missing|^an Option is tested|^== is not defined on Option|, found Option\[/ },
+  { code: "secret", pattern: /^a secret (cannot|is never|is not)|is a secret, and a screen cannot read it/ },
+  { code: "effect-in-place", pattern: / is an effect, and | waits for a database, and | is a pure, and / },
+  { code: "statement", pattern: /^a (query|write) is (a literal|one statement)|^exec writes, and a select is a query|^a query reads: it is a select/ },
+  { code: "arguments", pattern: / takes \d+ arguments?, found |^missing \S+$| needs [a-z_, ]+$/ },
+  { code: "unknown-name", pattern: /^unknown (name|effect|pure|record|type|screen|tag|view|flow|collection|component|shared) |^no screen has an input named |^\S+ has no (?!field )\S+$/ },
+  { code: "no-field", pattern: / has no field |^\S+ is not a field of / },
+  { code: "wrong-kind", pattern: /, found |^cannot (add|subtract|compare|order|[a-z]+) .+ and | wants a Bool/ },
+];
+
+export function kindOf(reason: string): string | undefined {
+  return KINDS.find((kind) => kind.pattern.test(reason))?.code;
+}
