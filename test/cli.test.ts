@@ -12,7 +12,8 @@ const folder = () => {
   return dir;
 };
 afterEach(() => {
-  for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true });
+  // On Windows a process that was just stopped may hold its folder for a moment.
+  for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 
 function run(args: string[], cwd = folder(), env: Record<string, string> = {}) {
@@ -104,6 +105,7 @@ describe("the command line acts where it is told", () => {
     let text = "";
     while (!text.includes("\n")) text += new TextDecoder().decode((await reader.read()).value);
     proc.kill();
+    await proc.exited;
     expect(text).toContain("this machine only");
   });
 });
