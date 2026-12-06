@@ -86,11 +86,15 @@ export function lex(source: string, file?: string, at?: Span): Tok[] {
           const from = span();
           let depth = 1;
           let src = "";
+          let quoted = false;
           while (i < source.length && source[i] !== '"') {
             const d = source[i]!;
-            // A text inside a hole has its quotes escaped, as in `"{name + \"!\"}"`.
+            // A text inside a hole has its quotes escaped, as in `"{name + \"!\"}"`. Each `\"` is two characters of
+            // the file, so it stays two in the hole, a space before an opening quote and after a closing one, and a
+            // mistake in the hole is placed at its column in the file.
             if (d === "\\" && source[i + 1] === '"') {
-              src += '"';
+              src += quoted ? '" ' : ' "';
+              quoted = !quoted;
               bump(d);
               bump('"');
               i += 2;

@@ -20,14 +20,4 @@ None open.
 
 ## Low
 
-**I-69. A mistake in a hole that holds an escaped quote is placed a little to the left.**
-In `text "{\"a\" + zz}"` the unknown `zz` is reported at column 16 and not 18: each `\"` is two characters of the file and one of the hole, which is lexed again on its own (`lexer.ts`, the hole scan).
-Fix: keep, for each hole, a map from its offsets to the file's columns, or lex the hole from the file's own text.
-
-**I-70. An aggregate block as the last line of an effect does not parse.**
-`count(xs) { r in r.n > 0 }` as the result of an effect gives "expected" errors, because a call statement does not go on into the `{` that follows it (`continuesExpr`); `map` behaves the same. As a `let` it works.
-Fix: let a call of `fold`, `map`, `sum`, or `count` take the block that follows it on the same line, in a statement as in an expression.
-
-**I-71. A rewrite of the log may sum later appends with a salt the file does not hold.**
-Read in the code and not reproduced: `journalBytes` sets the new salt before `store` writes the file, so a `store` that fails leaves the journal appending with a salt that is not the one on disk.
-Fix: set the salt only after `store` returned, and test a `store` that throws.
+None open.

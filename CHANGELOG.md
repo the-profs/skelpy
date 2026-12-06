@@ -4,6 +4,12 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 
 ## [Unreleased]
 
+### Fixed
+
+- A mistake in a hole that holds an escaped quote, as in `text "{\"a\" + zz}"`, was placed to the left of where it is. It is placed at its column.
+- `count(rows) { r in ... }`, and `fold`, `map`, and `sum`, as the last line of an effect did not parse. It is the result of the effect.
+- A rewrite of the log that failed left the journal summing the next appends with a salt the file did not hold, so they were read as cut. The salt is kept only once the file holds it.
+
 ## [0.3.0] - 2026-12-06
 
 ### Added
