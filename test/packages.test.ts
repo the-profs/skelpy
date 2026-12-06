@@ -269,6 +269,44 @@ describe("a package made of files", () => {
     expect(() => resolveProgram(`use money.nowhere as n\nscreen Page { text "{n.x()}" }`, app)).toThrow(/money has no file nowhere\.sky/);
   });
 
+  test("a file the manifest says is internal is the package's own: its files import it, and a program does not use it", () => {
+    const app = folder();
+    const dir = local("money", "1.0.0", {
+      "lib.sky": "import rounding { round }\n\nexport pure euros(cents: Int) -> Int { round(cents) / 100 }\n",
+      "rounding.sky": "export pure round(cents: Int) -> Int { cents - cents % 100 }\n",
+    });
+    const manifest = JSON.parse(readFileSync(join(dir, "sky.json"), "utf8"));
+    writeFileSync(join(dir, "sky.json"), JSON.stringify({ ...manifest, internal: ["rounding.sky"] }));
+    addPackage(app, dir);
+    expect(resolveProgram(`use money { euros }\n\nscreen Page {\n  text "{euros(250)}"\n}\n`, app).pures.has("money.euros")).toBe(true);
+    expect(() => resolveProgram(`use money.rounding as r\n\nscreen Page {\n  text "{r.round(250)}"\n}\n`, app)).toThrow(/money\.rounding is internal to the package money/);
+    expect(() => checkManifest({ name: "money", version: "1.0.0", internal: ["lib.sky"] })).toThrow(/lib\.sky is the front of the package/);
+    expect(() => checkManifest({ name: "money", version: "1.0.0", files: ["lib.sky"], internal: ["other.sky"] })).toThrow(/other\.sky is internal and not one of the files/);
+    expect(() => checkManifest({ name: "money", version: "1.0.0", internal: ["../x.sky"] })).toThrow(/is not a file of a package/);
+  });
+
+  test("publish signs what a program may use: the front and each file that is not internal", () => {
+    const dir = local("money", "1.0.0", {
+      "lib.sky": "import rounding { round }\nimport tax { rate }\n\nexport pure euros(cents: Int) -> Int { round(cents) / 100 + rate() }\n",
+      "rounding.sky": "export pure round(cents: Int) -> Int { cents - cents % 100 }\n",
+      "tax.sky": "export pure rate() -> Int { 0 }\n",
+    });
+    const manifest = JSON.parse(readFileSync(join(dir, "sky.json"), "utf8"));
+    writeFileSync(join(dir, "sky.json"), JSON.stringify({ ...manifest, internal: ["tax.sky"] }));
+    expect(publishPackage(dir).map((sig) => sig.name).sort()).toEqual(["euros", "rounding.round"]);
+    // A change to what a program may use of a file is a change to the package's promise.
+    writeFileSync(join(dir, "rounding.sky"), "export pure round(cents: Int, by: Int) -> Int { cents - cents % by }\n");
+    writeFileSync(join(dir, "lib.sky"), "import rounding { round }\nimport tax { rate }\n\nexport pure euros(cents: Int) -> Int { round(cents, 100) / 100 + rate() }\n");
+    writeFileSync(join(dir, "sky.json"), JSON.stringify({ ...manifest, version: "1.1.0", internal: ["tax.sky"] }));
+    expect(() => publishPackage(dir)).toThrow(/a minor version can only add exports/);
+    // A change to an internal file is not.
+    writeFileSync(join(dir, "rounding.sky"), "export pure round(cents: Int) -> Int { cents - cents % 100 }\n");
+    writeFileSync(join(dir, "lib.sky"), "import rounding { round }\nimport tax { rate }\n\nexport pure euros(cents: Int) -> Int { round(cents) / 100 + rate(1) }\n");
+    writeFileSync(join(dir, "tax.sky"), "export pure rate(n: Int) -> Int { n - 1 }\n");
+    writeFileSync(join(dir, "sky.json"), JSON.stringify({ ...manifest, version: "1.0.1", internal: ["tax.sky"] }));
+    expect(() => publishPackage(dir)).not.toThrow();
+  });
+
   test("a package's files do not import its front, each other in a cycle, or a file it does not have", () => {
     const cases: [Record<string, string>, RegExp][] = [
       [{ "lib.sky": "export pure a() -> Int { 1 }\n", "b.sky": "import lib\n\nexport pure b() -> Int { lib.a() }\n" }, /lib\.sky is the front of loop, and its other files do not import it/],

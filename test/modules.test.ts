@@ -212,6 +212,79 @@ describe("was: what the log knew", () => {
     expect(world.read("count_placed")).toEqual(vint(2n));
   });
 
+  test("a gate renamed keeps its identity, and a message it took is not run again", () => {
+    process.env.SKELPY_TEST_GATE = "whsec";
+    const gate = (name: string, was = "") => `secret hook = env("SKELPY_TEST_GATE")\ngate ${name} secret hook key event: Text${was} {\n  paid(event: Text)\n}\nshared n = 0\neffect paid(event: Text) {\n  allow caller == ${name}\n  n <- n + 1\n}\nscreen Home {\n  text "{n}"\n}\n`;
+    const sign = (body: string) => require("crypto").createHmac("sha256", "whsec").update(body).digest("hex");
+    const before = new World(program({ "app.sky": gate("stripe") }));
+    expect(before.deliver("stripe", "evt_1", "a", sign("a")).ok).toBe(true);
+    const after = new World(program({ "app.sky": gate("payments", " was stripe") }));
+    after.loadLog(before.exportLog());
+    expect(after.gateIds.get("payments")).toEqual(before.gateIds.get("stripe"));
+    // The same message, sent again to the gate under its new name, is the one it took.
+    expect(after.deliver("payments", "evt_1", "a", sign("a")).ok).toBe(true);
+    expect(after.read("n")).toEqual(vint(1n));
+    expect(after.deliver("payments", "evt_2", "b", sign("b")).ok).toBe(true);
+    expect(after.read("n")).toEqual(vint(2n));
+  });
+
+  test("a connection renamed keeps its writes in the outbox, under the key the database holds", () => {
+    const app = (name: string, was = "") => `secret ${name} = connect("memory://shop")${was}\nshared done = 0\neffect sell(${name}: secret, id: Int) {\n  allow anyone\n  after 1.min ${name}.exec("insert into sales (id) values ($1)", id) key id then sold(id) else lost(id)\n}\neffect sold(id: Int) {\n  allow caller == clock\n  done <- done + 1\n}\neffect lost(id: Int) {\n  allow caller == clock\n}\nscreen Home {\n  text "{done}"\n}\n`;
+    const before = new World(program({ "app.sky": app("shop") }));
+    before.call("sell", "anna", [vint(7n)]);
+    expect(before.outbox[0]!.key).toBe("shop.exec|i:7");
+    const after = new World(program({ "app.sky": app("store", " was shop") }));
+    after.loadLog(before.exportLog());
+    expect(after.outbox[0]).toMatchObject({ name: "store.exec", key: "shop.exec|i:7", exec: { db: "store" } });
+    after.advance(120_000);
+    expect(after.read("done")).toEqual(vint(1n));
+    // Renamed while it is served, the same holds.
+    const live = new World(program({ "app.sky": app("shop") }));
+    live.call("sell", "anna", [vint(8n)]);
+    live.reload(program({ "app.sky": app("store", " was shop") }));
+    live.advance(120_000);
+    expect(live.read("done")).toEqual(vint(1n));
+  });
+
+  test("a connection renamed keeps its writes when the log opens from a checkpoint", () => {
+    const { mkdtempSync, rmSync } = require("fs") as typeof import("fs");
+    const { join } = require("path") as typeof import("path");
+    const { tmpdir } = require("os") as typeof import("os");
+    const { attachLog } = require("../src/log/disk.ts") as typeof import("../src/log/disk.ts");
+    const app = (name: string, was = "") => `secret ${name} = connect("memory://shop")${was}\nshared done = 0\nshared n = 0\neffect bump() {\n  allow anyone\n  n <- n + 1\n}\neffect sell(${name}: secret, id: Int) {\n  allow anyone\n  after 1.min ${name}.exec("insert into sales (id) values ($1)", id) key id then sold(id) else lost(id)\n}\neffect sold(id: Int) {\n  allow caller == clock\n  done <- done + 1\n}\neffect lost(id: Int) {\n  allow caller == clock\n}\nscreen Home {\n  text "{done}"\n}\n`;
+    const dir = mkdtempSync(join(tmpdir(), "skelpy-rename-"));
+    try {
+      const path = join(dir, "app.sky.log");
+      const before = new World(program({ "app.sky": app("shop") }));
+      before.checkpointEvery = 2;
+      attachLog(before, path);
+      before.call("sell", "anna", [vint(9n)]);
+      for (let i = 0; i < 4; i++) before.call("bump", "anna", []);
+      before.flush?.();
+      before.closeLog?.();
+      const after = new World(program({ "app.sky": app("store", " was shop") }));
+      attachLog(after, path);
+      // It opened from a checkpoint, which holds the write.
+      expect(after.log.length).toBeLessThan(5);
+      expect(after.outbox[0]).toMatchObject({ name: "store.exec", key: "shop.exec|i:9", exec: { db: "store", thenName: "sold" } });
+      after.advance(120_000);
+      expect(after.read("done")).toEqual(vint(1n));
+      after.closeLog?.();
+    } finally {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    }
+  });
+
+  test("a screen renamed while it is served keeps the windows that were on it", () => {
+    const app = (name: string, was = "") => `shared n = 0\nscreen ${name}${was} {\n  text "{n}"\n}\n`;
+    const world = new World(program({ "app.sky": app("Home") }));
+    world.session("anna");
+    expect(world.screenName("anna")).toBe("Home");
+    world.reload(program({ "app.sky": app("Start", " was Home") }));
+    expect(world.screenName("anna")).toBe("Start");
+    expect(mistakes({ "app.sky": app("Start", " was Start") })[0]).toBe("app.sky:2: Start is its own name, and was names one the log knew before");
+  });
+
   test("a renamed record keeps its migrations, which name it as the log knew it", () => {
     const v2 = `record Order {\n  id: Id\n  qty: Int\n  note: Text\n}\n\nmigrate Order 1 -> 2 { Order { id: id, qty: qty, note: "" } }\n\nshared orders: List[Order] = []\n\neffect buy(qty: Int) {\n  allow anyone\n  let id = Id.new()\n  orders[id] <- Order { id: id, qty: qty, note: "x" }\n}\n\nscreen Home {\n  text "shop"\n}\n`;
     const before = new World(program({ "app.sky": v2 }));
@@ -321,5 +394,55 @@ describe("tags of a module", () => {
     }));
     after.loadLog(before.exportLog());
     expect(after.read("orders.state")).toEqual({ t: "tag", name: "orders.Paid" });
+  });
+});
+
+describe("skelpy move", () => {
+  const { moveDeclaration } = require("../src/tools/move.ts") as typeof import("../src/tools/move.ts");
+  const one = `// The shop.\n\nrecord Order {\n  id: Id\n  qty: Int\n}\n\nshared orders: List[Order] = []\nshared placed = 0\n\n// Places an order.\neffect buy(qty: Int) {\n  allow anyone\n  let id = Id.new()\n  orders[id] <- Order { id: id, qty: qty }\n  placed <- placed + 1\n}\n\npure doubled(n: Int) -> Int { n * 2 }\n\nscreen Home {\n  text "{placed} {doubled(placed)}"\n  button "buy" -> buy(1)\n}\n\ntest "a buy" {\n  session anna\n  buy(2) as anna\n  expect placed == 1\n}\n`;
+  const after = (files: Record<string, string>, from: string, to: string) => {
+    const moved = moveDeclaration(mapTree(new Map(Object.entries(files))), "app.sky", from, to);
+    return { ...files, ...Object.fromEntries(moved.files) };
+  };
+
+  test("moves declarations to a new module, with was, and the program reads its log", () => {
+    const before = new World(program({ "app.sky": one }));
+    before.call("buy", "anna", [vint(2n)]);
+    const files = after({ "app.sky": one }, "Order,orders,placed,buy", "orders");
+    expect(files["orders.sky"]).toContain("export effect buy(qty: Int) was buy {");
+    expect(files["orders.sky"]).toContain("shared orders: List[Order] = [] was orders");
+    expect(files["orders.sky"]).toContain("// Places an order.\nexport effect buy");
+    expect(files["app.sky"]).toStartWith("import orders { placed, buy }\n");
+    expect(files["app.sky"]).toContain("// The shop.");
+    const moved = new World(program(files));
+    moved.loadLog(before.exportLog());
+    expect(moved.read("orders.placed")).toEqual(vint(1n));
+    expect(moved.call("orders.buy", "bruno", [vint(1n)]).ok).toBe(true);
+    expect(moved.runTests()).toEqual([]);
+  });
+
+  test("rewrites the files that name what moved, through its names or through its module", () => {
+    const shop = `export pure tax(n: Int) -> Int { n / 5 }\n\nexport pure fee(n: Int) -> Int { 2 }\n`;
+    const files = {
+      "app.sky": `import shop\nimport bill\n\nscreen Home {\n  text "{shop.tax(10)} {shop.fee(1)} {bill.total(10)}"\n}\n`,
+      "bill.sky": `import shop { tax }\n\nexport pure total(n: Int) -> Int { n + tax(n) }\n`,
+      "shop.sky": shop,
+    };
+    const next = after(files, "shop.tax", "money");
+    expect(next["money.sky"]).toBe("export pure tax(n: Int) -> Int { n / 5 }\n");
+    expect(next["bill.sky"]).toBe("import money { tax }\n\nexport pure total(n: Int) -> Int { n + tax(n) }\n");
+    expect(next["app.sky"]).toContain('text "{money.tax(10)} {shop.fee(1)} {bill.total(10)}"');
+    expect(next["app.sky"]).toContain("import money");
+    expect(next["shop.sky"]).toBe("export pure fee(n: Int) -> Int { 2 }\n");
+    expect(() => program(next)).not.toThrow();
+  });
+
+  test("writes nothing when the program would not compile after it, and says why", () => {
+    // `buy` writes state that would stay behind, which only the effects of its own module write.
+    expect(() => after({ "app.sky": one }, "Order,orders,buy", "orders")).toThrow(/would not compile, so nothing was written:\napp\.sky|names placed of the program's own file/);
+    const files = { "app.sky": `import shop\n\nscreen Home {\n  text "{shop.rate()}"\n}\n`, "shop.sky": `export pure rate() -> Int { base() }\n\npure base() -> Int { 1 }\n` };
+    expect(() => after(files, "shop.rate", "money")).toThrow(/names base, private to shop\.sky; export it, or move it too/);
+    expect(() => after({ "app.sky": one }, "doubled", "nothing.doubled")).not.toThrow();
+    expect(() => after({ "app.sky": one }, "Nope", "orders")).toThrow(/app\.sky has no declaration Nope/);
   });
 });

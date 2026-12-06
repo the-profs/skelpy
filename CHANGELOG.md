@@ -6,6 +6,10 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 
 ### Added
 
+- `skelpy move orders.place billing` moves a declaration, or several of one file together, to another module: every file that names it is rewritten, `export` and `was` are written where they are needed, and nothing is written unless the program would compile with its tests.
+- `was` on a `secret`, a `gate`, and a `screen`. A renamed connection keeps the writes in its outbox under the keys the database holds; a renamed gate keeps its identity and the messages it took; a renamed screen keeps the windows on it.
+- A package's manifest may list files as `internal`: its own files import them, a program does not `use` them, and `publish` does not sign them.
+
 - `skelpy mcp` serves the language to an AI agent over the Model Context Protocol: the reference and the guide of this version by section, and `check`, `test`, and `map` of the programs under a folder. It speaks the stateless revision of 2026-07-28 and answers `initialize` from a client of 2025, with no library. See docs/design/ai.md.
 - `skelpy map` prints the rules of a program in its own words: who may call each effect, who runs it, what it changes, schedules, and sends to a database; what changes each piece of state and which screens show it; the flows, views, and personal fields. `--diff` says what changed from another version, for a person who reviews by the logic.
 - `skelpy check --json` prints the mistakes as data, each with its file, line, column, reason, and help.
@@ -41,6 +45,9 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 - A hole of a screen's text shows a value: an Option is tested with `is some(name)` first, and a list or a record is shown by its fields, as in any other text.
 
 ### Fixed
+
+- `skelpy publish` signed only what a package's front exports, while a program may `use` any file of it: a change to another file's exports passed as a patch. It signs every file a program may use.
+- A write to a database waiting in a checkpoint's outbox lost the rename of its `then` when the log opened from that checkpoint.
 
 - Nothing checked the types of the source (I-73): `tsconfig.json` named types that were not installed, so the compiler stopped at the first line. `bun run types` checks the source and the tests, and CI runs it. What it found is fixed: `skelpy add` of a package that was required by its path reported that path as the version it replaced; a signed `copy` on a server that keeps no log was not refused before it reached the log; a test read `NONE` without importing it, on a path it never took; a test made an `Id` from bytes with the function that makes one from a number; and many values were read as lists or texts after a check the compiler could not follow.
 

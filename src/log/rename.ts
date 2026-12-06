@@ -38,6 +38,10 @@ function renameOp(renames: Renames, op: Value): Value {
   const f = op.f.map(([key, item]): [string, Value] => {
     if (item.t !== "text") return [key, renameValue(renames, item)];
     if (key === "undo" || key === "then" || (key === "name" && !textOf(op, "db"))) return [key, vtext(renamed(renames, item.s))];
+    // A write to a database names its connection, which may have been renamed. Its key is not: the database holds
+    // it, and a write in flight is known there by the key it was sent with.
+    if (key === "db") return [key, vtext(renamed(renames, item.s))];
+    if (key === "name") return [key, vtext(`${renamed(renames, textOf(op, "db"))}.exec`)];
     if (key === "key" && kind === "after") {
       const bar = item.s.indexOf("|");
       return [key, vtext(bar < 0 ? item.s : `${renamed(renames, item.s.slice(0, bar))}${item.s.slice(bar)}`)];
@@ -50,6 +54,27 @@ function renameOp(renames: Renames, op: Value): Value {
     return [key, item];
   });
   return { ...op, f };
+}
+
+// What a gate's message is known by: its call id `gate:<gate>:<key>`, and the key of a gate's call in an effect,
+// `<gate>\0<key>`. A gate that was renamed keeps the messages it already took, so one sent again is not run again.
+export function renameCallId(renames: Renames, call: string): string {
+  if (!call.startsWith("gate:")) return call;
+  const end = call.indexOf(":", 5);
+  if (end < 0) return call;
+  return `gate:${renamed(renames, call.slice(5, end))}${call.slice(end)}`;
+}
+
+export function renameGateKey(renames: Renames, key: string): string {
+  const cut = key.indexOf("\0");
+  if (cut <= 0 || key.startsWith("cross\0")) return key;
+  return `${renamed(renames, key.slice(0, cut))}${key.slice(cut)}`;
+}
+
+// The key of an answered call, `<caller>\0<call id>`.
+export function renameAnswered(renames: Renames, key: string): string {
+  const cut = key.indexOf("\0");
+  return cut < 0 ? key : `${key.slice(0, cut + 1)}${renameCallId(renames, key.slice(cut + 1))}`;
 }
 
 export function renameEvent(renames: Renames, event: Event): Event {
@@ -71,6 +96,8 @@ export function renameEvent(renames: Renames, event: Event): Event {
     schema,
     schedule,
     declassify: renameValue(renames, event.declassify),
+    gateKey: renameGateKey(renames, event.gateKey),
+    call: renameCallId(renames, event.call),
   };
 }
 

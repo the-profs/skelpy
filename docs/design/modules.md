@@ -140,7 +140,7 @@ export shared orders: List[Order] = [] was shop.orders
 export effect place(total: Money[eur]) was shop.buy { ... }
 ```
 
-`was` says the name that the log knows. The server reads the old name as the new one, every event written after uses the new name, and `skelpy check` says when a `was` is no longer needed because no log the program has kept names the old one. `skelpy move shop.orders orders.orders` writes the move and the `was`. The same `was` renames a declaration inside one file, which is not possible today.
+`was` says the name that the log knows. The server reads the old name as the new one, every event written after uses the new name, and `skelpy check` says when a `was` is no longer needed because no log the program has kept names the old one. `skelpy move shop.orders orders` writes the move and the `was`, and rewrites the files that name it (built; see Modules in the reference). The same `was` renames a declaration inside one file, which is not possible today.
 
 **Decision** taken: module and name. The other choice was one name per program, whatever the file, which needs no `was` but makes every file share one space of names, and a private pure `format` in two files would clash. It was not taken: a name that depends on every other file is what a module system is for removing.
 
