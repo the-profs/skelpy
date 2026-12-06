@@ -21,6 +21,17 @@ export function isSqliteFile(path: string): boolean {
   }
 }
 
+// A statement that is run once and let go of. A statement left open keeps the database's files open after `close`,
+// and Windows does not let a file that is open be removed or replaced.
+function once<T>(db: Database, sql: string, run: (statement: ReturnType<Database["prepare"]>) => T): T {
+  const statement = db.prepare(sql);
+  try {
+    return run(statement);
+  } finally {
+    statement.finalize();
+  }
+}
+
 function prepare(db: Database) {
   db.run("PRAGMA journal_mode = WAL");
   // FULL syncs the write-ahead log at each commit, so a commit that is answered is on disk.
@@ -33,9 +44,9 @@ function prepare(db: Database) {
 
 // The frames of a log in the file's form: its magic, the events it says were committed, the root, and the rest.
 function asBytes(db: Database): Uint8Array | null {
-  const root = db.query("SELECT frame, committed FROM root WHERE id = 1").get() as { frame: Uint8Array; committed: number } | null;
+  const root = once(db, "SELECT frame, committed FROM root WHERE id = 1", (s) => s.get()) as { frame: Uint8Array; committed: number } | null;
   if (!root) return null;
-  const rows = db.query("SELECT frame FROM frames ORDER BY n").values() as [Uint8Array][];
+  const rows = once(db, "SELECT frame FROM frames ORDER BY n", (s) => s.values()) as [Uint8Array][];
   let size = 8 + root.frame.length;
   for (const [frame] of rows) size += frame.length;
   const out = new Uint8Array(size);
@@ -72,8 +83,7 @@ function fill(db: Database, bytes: Uint8Array) {
   const { root, frames, committed } = cut(bytes);
   db.run("DELETE FROM frames");
   db.run("INSERT OR REPLACE INTO root (id, frame, committed) VALUES (1, ?, ?)", [root, committed]);
-  const insert = db.prepare("INSERT INTO frames (n, frame) VALUES (?, ?)");
-  frames.forEach((frame, i) => insert.run(i + 1, frame));
+  once(db, "INSERT INTO frames (n, frame) VALUES (?, ?)", (insert) => frames.forEach((frame, i) => insert.run(i + 1, frame)));
 }
 
 // The log at a path as the bytes the journal reads, whichever form it is kept in; null when there is none.
@@ -82,7 +92,7 @@ export function readSqliteLog(path: string): Uint8Array | null {
   try {
     return asBytes(db);
   } finally {
-    db.close();
+    db.close(true);
   }
 }
 
@@ -100,7 +110,7 @@ export function writeSqliteLog(path: string, bytes: Uint8Array) {
       db.run("PRAGMA wal_checkpoint(TRUNCATE)");
       db.run("PRAGMA journal_mode = DELETE");
     } finally {
-      db.close();
+      db.close(true);
     }
     for (const stale of [`${path}-wal`, `${path}-shm`]) rmSync(stale, { force: true });
     renameSync(tmp, path);
@@ -117,7 +127,7 @@ export function copySqliteLog(from: string, to: string) {
     for (const stale of [to, `${to}-wal`, `${to}-shm`]) rmSync(stale, { force: true });
     db.run("VACUUM INTO ?", [to]);
   } finally {
-    db.close();
+    db.close(true);
   }
 }
 
@@ -135,7 +145,7 @@ export type SqliteLog = {
 export function openSqliteLog(path: string): SqliteLog {
   const db = new Database(path, { create: true });
   prepare(db);
-  let next = ((db.query("SELECT max(n) AS n FROM frames").get() as { n: number | null }).n ?? 0) + 1;
+  let next = ((once(db, "SELECT max(n) AS n FROM frames", (s) => s.get()) as { n: number | null }).n ?? 0) + 1;
   const insert = db.prepare("INSERT INTO frames (n, frame) VALUES (?, ?)");
   const count = db.prepare("UPDATE root SET committed = ? WHERE id = 1");
   let open = false;
@@ -178,7 +188,7 @@ export function openSqliteLog(path: string): SqliteLog {
     store(bytes) {
       flush();
       db.transaction(() => fill(db, bytes))();
-      next = ((db.query("SELECT max(n) AS n FROM frames").get() as { n: number | null }).n ?? 0) + 1;
+      next = ((once(db, "SELECT max(n) AS n FROM frames", (s) => s.get()) as { n: number | null }).n ?? 0) + 1;
       db.run("PRAGMA wal_checkpoint(TRUNCATE)");
     },
     flush,
@@ -190,8 +200,10 @@ export function openSqliteLog(path: string): SqliteLog {
       if (closed) return;
       flush();
       closed = true;
+      insert.finalize();
+      count.finalize();
       db.run("PRAGMA wal_checkpoint(TRUNCATE)");
-      db.close();
+      db.close(true);
     },
     copy(to) {
       flush();

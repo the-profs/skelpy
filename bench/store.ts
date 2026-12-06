@@ -42,7 +42,8 @@ let failed = false;
 const logPath = join(dir, "source.sky.log");
 {
   const world = new World(load(source));
-  attachLog(world, logPath);
+  // The file of 0.3, whose frames are then stored in each medium.
+  attachLog(world, logPath, { store: "file" });
   for (let i = 1; i <= events; i++) {
     world.call("place", `p${i % 500}`, [vint(BigInt(i % 9)), vtext(`order ${i}, left at the door`)]);
     if (i % 1000 === 0) await world.afterCommit?.();
