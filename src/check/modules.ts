@@ -471,6 +471,7 @@ class Resolver {
         }
         e.recv = this.expr(e.recv);
         e.args = given.map((arg) => this.expr(arg));
+        if (e.kind) this.type(e.kind);
         return e;
       }
       case "unop":

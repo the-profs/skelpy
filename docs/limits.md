@@ -40,7 +40,7 @@ Measured by `bench/commit.ts`, `bench/personal.ts`, `bench/fanout.ts`, and `benc
 
 ## The language
 
-- There is no database driver. `secret db = connect("memory://name")` keeps its rows in memory, as a stand-in for tests; they are not in the log and are gone when the server stops. Any other address does not compile. A real driver, with a query that writes going out as a crossing once its event is durable, is to be built: see [databases](design/databases.md).
+- A program reads PostgreSQL; it does not write to it yet. A write, a message sent once the event is on disk and run once by its key, is to be built, and so are MySQL, SQLite, and MongoDB, and `skelpy check --db`: see [databases](design/databases.md). `connect("memory://name")` keeps its rows in memory, as a stand-in for tests; they are not in the log and are gone when the server stops.
 - The kinds of a program are checked when it loads, as far as the program fixes them. What it does not fix stays open: a collection that does not say its rows with `shared items: List[Item]` and that nothing writes a record into or shows, a `query` result, the first step of a `migrate`, which reads fields the program no longer says. The reference lists them.
 
 

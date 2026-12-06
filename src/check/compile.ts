@@ -8,7 +8,7 @@ import { checkReplicas as checkReplicaFlows } from "./effect/replica.ts";
 import { checkMigrates } from "./schema.ts";
 import { walkItem, walkStmts } from "./walk.ts";
 import { checkComponents, expandUi } from "./ui/expand.ts";
-import { checkValueExpr } from "./expr.ts";
+import { checkValueExpr, isConnection } from "./expr.ts";
 import { checkPure, propagateServerPures } from "./pure.ts";
 import { checkFlow, checkScreen } from "./ui/screen.ts";
 import { checkTypes } from "./types.ts";
@@ -190,6 +190,7 @@ function checkRecords(prog: Program) {
 // type keeps it from being stored or shown (types.ts). And a query waits on something outside, so an effect
 // that queries does not also hold a transaction on shared state.
 function checkSecrets(prog: Program) {
+  const waiting = new Set<string>();
   for (const effect of prog.effects.values()) {
     for (const param of effect.params) {
       if (param.secret && !prog.secrets.some((secret) => secret.name === param.name)) {
@@ -199,7 +200,7 @@ function checkSecrets(prog: Program) {
     let queries: Span | null = null;
     let writes: Span | null = null;
     walkStmts(effect.body, (e) => {
-      if (e.k === "method" && e.name === "query") queries ??= e.span;
+      if (e.k === "method" && (e.name === "query" || e.name === "one") && isConnection(prog, e.recv)) queries ??= e.span;
     });
     const visit = (stmts: Stmt[]) => {
       for (const stmt of stmts) {
@@ -213,6 +214,29 @@ function checkSecrets(prog: Program) {
     };
     visit(effect.body);
     if (queries && writes) fail(writes, `effect ${effect.name} queries a secret and writes shared state`, "a call that waits does not hold a transaction: write in another effect, run with after");
+    if (queries) waiting.add(effect.name);
+  }
+  // A call that waits for a database is run again once its rows are there. What runs it must be able to wait for it:
+  // a window, the operator, the clock. Inside another effect's transaction, in a message that is delivered once by
+  // its key, or behind a gate, it could not.
+  for (const effect of prog.effects.values()) {
+    const visit = (stmts: Stmt[]) => {
+      for (const stmt of stmts) {
+        if (stmt.k === "call" && waiting.has(stmt.name)) fail(stmt.span, `${stmt.name} waits for a database, and an effect does not call it`, `run it with after, or call it from a window`);
+        if (stmt.k === "after" && stmt.key && (waiting.has(stmt.name) || waiting.has(stmt.compensate?.name ?? ""))) {
+          fail(stmt.span, `${waiting.has(stmt.name) ? stmt.name : stmt.compensate!.name} waits for a database, and a message with a key does not run it`, "send the message to an effect that does not query, and query from a window or with after without a key");
+        }
+        if (stmt.k === "if") {
+          visit(stmt.then);
+          visit(stmt.else);
+        }
+        if (stmt.k === "at" || stmt.k === "gateCall" || stmt.k === "queueFull") visit(stmt.body);
+      }
+    };
+    visit(effect.body);
+  }
+  for (const gate of prog.gates) {
+    for (const call of gate.calls) if (waiting.has(call.name)) fail(gate.span, `${call.name} waits for a database, and a gate does not run it`, "let the gate's effect run it with after");
   }
 }
 

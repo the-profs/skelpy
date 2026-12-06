@@ -19,7 +19,8 @@ export type EvalHooks = {
   pending?: (name: string) => boolean;
   forgotten?: (id: Value) => boolean;
   textMax?: number;
-  query?: (recv: Value, sql: string, params: Value[]) => Value;
+  // `kind` is the record a query's rows are read as, and `one` says it gives one row or none.
+  query?: (recv: Value, sql: string, params: Value[], read?: { kind: string; one: boolean }) => Value;
   verify?: (recv: Value, text: string) => boolean;
   pure?: (name: string, args: Value[], env: Env) => Value | undefined;
   isMessage?: (name: string) => boolean;
@@ -166,13 +167,13 @@ export function evalExpr(e: SExpr, env: Env, hooks?: EvalHooks): Value {
       return value;
     }
     case "method":
-      if (e.name === "query") {
+      if (e.name === "query" || (e.name === "one" && e.kind)) {
         const sql = e.args[0];
         if (!sql || sql.k !== "text") throw new Error("a query is a literal and its parameters stay separate");
         const recv = evalExpr(e.recv, env, hooks);
         const params = e.args.slice(1).map((arg) => evalExpr(arg, env, hooks));
         if (!hooks?.query) throw new Error("query is only available on the server");
-        return hooks.query(recv, sql.s, params);
+        return hooks.query(recv, sql.s, params, e.kind ? { kind: e.kind.name, one: e.name === "one" } : undefined);
       }
       if (e.name === "verify" && e.args.length === 1) {
         const recv = evalExpr(e.recv, env, hooks);

@@ -28,6 +28,33 @@ jobs:
       - name: Program tests
         run: bun src/serve/cli.ts test
 
+  # The connections to PostgreSQL, against a real one. A service runs only on Linux, so this is a job of its own.
+  postgres:
+    name: postgres
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: skelpy
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+    env:
+      SKELPY_TEST_POSTGRES: postgres://postgres:skelpy@127.0.0.1:5432/postgres
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.5
+      - name: The tests of databases
+        run: bun test test/databases.test.ts
+      - name: What a call that waits costs
+        run: bun bench/query.ts
+
   bench:
     name: commit cost
     runs-on: ubuntu-latest

@@ -4,6 +4,17 @@ import { personalAccess } from "../check/personal.ts";
 import { FLOW_CAP, type Program, type QueueNeed } from "../check/program.ts";
 import { assertSchema, schemaHeader, type SchemaHeader } from "../check/schema.ts";
 import { runQuery, type Database } from "./query.ts";
+import { QUERY_ROWS, RowError, rowValue, Suspend, type Driver, type Row } from "../db/driver.ts";
+import { postgresDriver } from "../db/postgres.ts";
+
+// How many queries one call may wait for, one after another, before it is refused.
+const QUERY_WAITS = 32;
+
+// The rows of the memory stand-in, as a driver gives them.
+function memoryRows(list: Value): Row[] {
+  if (list.t !== "list") return [];
+  return list.xs.map((row) => (row.t === "rec" ? Object.fromEntries(row.f) : {}));
+}
 import { argumentError, windowValueError } from "../value/kind.ts";
 import { encode } from "../value/codec.ts";
 import { evalBound, evalExpr, type Env, type EvalHooks } from "../eval/eval.ts";
@@ -183,7 +194,7 @@ export class World {
     this.flow.identities = new Map([["clock", this.clockId], ["operator", this.operatorId], ...this.gateIds]);
     for (const secret of prog.secrets) {
       this.secrets.set(secret.name, { t: "tag", name: `secret:${secret.name}` });
-      const material = secret.source === "env" ? (process.env[secret.env] ?? "") : secret.env;
+      const material = secret.source === "connect" ? secret.env : (process.env[secret.env] ?? "");
       this.secretMaterial.set(secret.name, material);
     }
     const keys = new Map<string, number>();
@@ -503,16 +514,33 @@ export class World {
       this.serverLog(wrong);
       return { ok: false, failure: "unavailable" };
     }
+    const given = args;
     args = this.withSecrets(fn.params, args);
     if (live && this.liveStale(as, live)) return { ok: true, result: NONE };
     if (live) this.noteLive(as, live.field, live.gen);
     const outer = this.turnTime === null;
     if (outer) this.turnTime = this.nextStamp();
+    let outcome: Outcome;
     try {
-      return this.run(effect, as, args, caller, callerId, fn, memoKey, callId, stamp, live, mode);
+      outcome = this.run(effect, as, args, caller, callerId, fn, memoKey, callId, stamp, live, mode);
     } finally {
       if (outer) this.turnTime = null;
     }
+    if (outcome.suspend) {
+      // The call is run again as it was made, the run of a daily job included.
+      const every = this.runningEvery;
+      const again = () => {
+        const previous = this.runningEvery;
+        this.runningEvery = every;
+        try {
+          return this.call(effect, as, given, callerId, callId, stamp, live, mode);
+        } finally {
+          this.runningEvery = previous;
+        }
+      };
+      return this.resumeLater(outcome.suspend, again, this.queryCache ?? new Map());
+    }
+    return outcome;
   }
 
   // The time the next event gets: the clock's, or just after the last event when the clock is behind it.
@@ -576,6 +604,7 @@ export class World {
         runStmts(this.stmtHost(), fn.body.filter((s) => s.k !== "allow"), env, writes, as);
         result = this.effectResult;
       } catch (err) {
+        if (err instanceof Suspend) return { ok: false, waiting: true, suspend: err };
         if (err instanceof Reject) return this.remember(memoKey, { ok: false, reject: err.text });
         if (err instanceof Halt) {
           if (err.detail) this.serverLog(err.detail);
@@ -945,7 +974,7 @@ export class World {
         });
         this.aggregates.set(expr, { collection: expr.k === "map" && expr.list.k === "name" ? expr.list.n : "", rows: counted.map((row) => this.hashArgs([row])) });
       },
-      query: (recv, sql, params) => this.query(recv, sql, params),
+      query: (recv, sql, params, read) => this.query(recv, sql, params, read),
       verify: (recv, text) => this.verifySecret(recv, text),
       isMessage: (name) => this.prog.messages.has(name),
       message: (name, args, env) => this.projectMessage(name, args, env),
@@ -1157,11 +1186,26 @@ export class World {
   // that is refused for good (a `reject`, a refused `allow`, a line that cannot be carried out) is written as
   // an event of the clock that changes nothing, so a restart does not run it again. One that could not run now
   // (`busy`, `quota`) waits, longer each time, and the server log says so.
+  // The jobs of `after` whose call waits for a database: they stay in `pending` until the call ends, and are not run
+  // again meanwhile.
+  private inFlight = new Set<PendingJob>();
+
   private fireDue() {
-    const due = this.pending.filter((job) => job.at <= this.time);
+    const due = this.pending.filter((job) => job.at <= this.time && !this.inFlight.has(job));
     for (const job of due) {
       const before = this.seq;
       const outcome = this.call(job.name, "clock", job.args, this.clockId);
+      if (outcome.ok === false && outcome.until) {
+        this.inFlight.add(job);
+        void outcome.until.then((final) => {
+          this.inFlight.delete(job);
+          if (!this.pending.includes(job)) return;
+          this.pending = this.pending.filter((item) => item !== job);
+          this.retries.delete(job);
+          if (!final.ok) this.settle(job, final);
+        });
+        continue;
+      }
       if (this.seq > before) {
         this.pending = this.pending.filter((item) => item !== job);
         this.retries.delete(job);
@@ -1186,6 +1230,7 @@ export class World {
         const env = this.env(this.clockId);
         const args = job.args.map((arg) => this.ev(arg, env));
         if (!job.daily) {
+          // A call that waits for a database ends on its own, and the next period is not held for it.
           this.call(job.name, "clock", args, this.clockId);
           job.at += BigInt(job.ms);
           continue;
@@ -1200,7 +1245,12 @@ export class World {
         } finally {
           this.runningEvery = null;
         }
-        if (this.seq === before) this.refused(job.name, args, outcome, [everyMark(job.daily.key)]);
+        const key = job.daily.key;
+        if (outcome.ok === false && outcome.until) {
+          void outcome.until.then((final) => {
+            if (!final.ok) this.refused(job.name, args, final, [everyMark(key)]);
+          });
+        } else if (this.seq === before) this.refused(job.name, args, outcome, [everyMark(key)]);
         job.at = nextEvery(job, job.at);
       }
     }
@@ -1255,20 +1305,100 @@ export class World {
     return live.gen < cur;
   }
 
-  private query(recv: Value, sql: string, params: Value[]): Value {
+  private query(recv: Value, sql: string, params: Value[], read?: { kind: string; one: boolean }): Value {
     if (recv.t !== "tag" || !recv.name.startsWith("secret:")) throw new Error("query needs a secret");
     const name = recv.name.slice("secret:".length);
     const secret = this.prog.secrets.find((item) => item.name === name);
-    if (!secret || secret.source !== "connect") throw new Error("query needs a connection");
+    if (!secret || (secret.source !== "connect" && secret.source !== "postgres")) throw new Error("query needs a connection");
     if (this.down.has(name) || this.secretMaterial.get(name) === "down") {
       throw new Error(`connection ${name} is down`);
     }
-    let db = this.databases.get(name);
-    if (!db) {
-      db = new Map();
-      this.databases.set(name, db);
+    if (secret.source === "connect") {
+      let db = this.databases.get(name);
+      if (!db) {
+        db = new Map();
+        this.databases.set(name, db);
+      }
+      // A query that names no kind gives the rows as they are, and may write: the stand-in of tests, as before.
+      if (!read) return runQuery(db, sql, params);
+      return this.checkedRows(name, read, memoryRows(runQuery(db, sql, params)));
     }
-    return runQuery(db, sql, params);
+    // The rows of a query that waits are read once for a call, and the call is run again when they are there.
+    const key = `${name}\0${sql}\0${Buffer.from(encode({ t: "list", xs: params })).toString("hex")}`;
+    const cached = this.queryCache?.get(key);
+    if (cached instanceof Error) throw new Halt("unavailable", `${name}: ${cached.message}`);
+    if (cached) return this.checkedRows(name, read!, cached);
+    const asked = this.driver(name, secret.env).read(sql.trim().replace(/;\s*$/, ""), params, QUERY_ROWS);
+    if (asked instanceof Promise) throw new Suspend(key, asked);
+    return this.checkedRows(name, read!, asked);
+  }
+
+  // The rows a query gave, each checked against the record it names, and no more than a query gives.
+  private checkedRows(name: string, read: { kind: string; one: boolean }, rows: Row[]): Value {
+    if (rows.length > QUERY_ROWS) throw new Halt("unavailable", `${name}: a query gave more than ${QUERY_ROWS} rows; ask for fewer, with limit`);
+    let values: Value[];
+    try {
+      values = rows.map((row, i) => rowValue(this.prog, read.kind, row, `row ${i + 1} of a query of ${name}`));
+    } catch (err) {
+      if (err instanceof RowError) throw new Halt("unavailable", `${name}: ${err.message}`);
+      throw err;
+    }
+    if (!read.one) return { t: "list", xs: values };
+    if (values.length > 1) throw new Halt("unavailable", `${name}: one gave ${values.length} rows`);
+    return values.length ? { t: "some", v: values[0]! } : NONE;
+  }
+
+  private drivers = new Map<string, Driver>();
+  private queryCache: Map<string, Row[] | Error> | null = null;
+
+  // The driver of a database, made when it is first asked. The address is the secret's, from the environment.
+  private driver(name: string, env: string): Driver {
+    let driver = this.drivers.get(name);
+    if (!driver) {
+      const url = this.secretMaterial.get(name) ?? "";
+      if (!url) throw new Halt("unavailable", `${name}: ${env} is not set, so the database is not reached`);
+      driver = postgresDriver(url);
+      this.drivers.set(name, driver);
+    }
+    return driver;
+  }
+
+  // The driver a connection uses, given by a test or a tool instead of the one its address names.
+  useDriver(name: string, driver: Driver) {
+    this.drivers.set(name, driver);
+  }
+
+  // A call that may wait for a database, and its outcome once it ends.
+  async callAndWait(effect: string, as: string, args: Value[] = [], callerId?: Value): Promise<Outcome> {
+    const outcome = this.call(effect, as, args, callerId);
+    return outcome.ok === false && outcome.until ? outcome.until : outcome;
+  }
+
+  // Lets go of the connections to databases, as a server that stops does.
+  async closeDatabases() {
+    const drivers = [...this.drivers.values()];
+    this.drivers.clear();
+    await Promise.all(drivers.map((driver) => driver.close?.()));
+  }
+
+  // A call that waits for rows: it is run again from its start once they are there, with every row it has read so
+  // far, until it ends. `until` is its outcome.
+  private resumeLater(suspend: Suspend, again: () => Outcome, cache: Map<string, Row[] | Error>): Outcome {
+    if (cache.size >= QUERY_WAITS) return { ok: false, failure: "busy" };
+    const until = suspend.rows
+      .then((rows) => void cache.set(suspend.key, rows), (err: unknown) => void cache.set(suspend.key, err instanceof Error ? err : new Error(String(err))))
+      .then((): Outcome | Promise<Outcome> => {
+        const previous = this.queryCache;
+        this.queryCache = cache;
+        let outcome: Outcome;
+        try {
+          outcome = again();
+        } finally {
+          this.queryCache = previous;
+        }
+        return outcome.until ?? outcome;
+      });
+    return { ok: false, waiting: true, until };
   }
 
   // A text against a secret, in a time that does not depend on how much of it matches. Both sides are hashed

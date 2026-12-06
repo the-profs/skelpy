@@ -251,6 +251,7 @@ export function serveProgram(source: string, opts: ServeOptions = {}) {
   const stop = server.stop.bind(server);
   server.stop = ((closeActive?: boolean) => {
     world.closeLog?.();
+    void world.closeDatabases();
     return stop(closeActive);
   }) as typeof server.stop;
   return server;
@@ -333,7 +334,8 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
         const args = field(asked, "args");
         if (effect?.t !== "text" || args?.t !== "list") return new Response("bad request", { status: 400 });
         const before = world.log.length;
-        const outcome = world.call(effect.s, "operator", args.xs, world.operatorId, undefined, signed ?? undefined);
+        const first = world.call(effect.s, "operator", args.xs, world.operatorId, undefined, signed ?? undefined);
+        const outcome = first.ok === false && first.until ? await first.until : first;
         if (world.log.length !== before) {
           await world.afterCommit?.();
           broadcast(false);
@@ -496,6 +498,13 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
             if (outcome.parked && live) {
               await new Promise((resolve) => setTimeout(resolve, world.slow ? 350 : 40));
               finish(world.finishFlight(name, fieldName));
+              return;
+            }
+            // A call that waits for a database ends later, and is answered then.
+            if (outcome.ok === false && outcome.until) {
+              const final = await outcome.until;
+              if (world.afterCommit) await world.afterCommit();
+              finish(final);
               return;
             }
             if (outcome.waiting) {
