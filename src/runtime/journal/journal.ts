@@ -86,6 +86,8 @@ export type Journal = {
   // The file starts with the frame that says what the log is, so what comes next can be appended to it.
   headed: boolean;
   rewrite: boolean;
+  // The events a forget cleared, which a store that keeps events by number writes again one by one.
+  redacted: Event[] | null;
   logCut: { bytes: number; events: number } | null;
   readonly autoDeliver: boolean;
   lastCrossing: Crossing | null;
@@ -289,7 +291,8 @@ export function persistKey(
 // Where the marks of a person are, as the index of marks knows them: `log:<seq>` is an event,
 // `name:<collection>` is the state, and `msg:<key>` is a message not yet delivered. `drop` takes the
 // person out of the index once they are cleared.
-export type ForgetHooks = { where(id: Value): string[]; drop(id: Value): void; reindex(): void };
+// `base` gives an event before a checkpoint that is not in memory, so a forget clears it where it is kept.
+export type ForgetHooks = { where(id: Value): string[]; drop(id: Value): void; reindex(): void; base?(seq: bigint): Event | undefined };
 
 export function revertForgets(state: Journal, ids: Value[], hooks: ForgetHooks): () => void {
   const log = state.log;
@@ -303,7 +306,9 @@ export function revertForgets(state: Journal, ids: Value[], hooks: ForgetHooks):
   // same object as before.
   state.log = log.slice();
   const copied = new Set<Event>();
-  for (const id of ids) redactId(state, id, hooks, copied);
+  const outside = new Map<bigint, Event>();
+  for (const id of ids) redactId(state, id, hooks, copied, outside);
+  state.redacted = [...copied, ...outside.values()];
   // Without its key, a hash that held one of the person's values cannot be matched to it any more.
   for (const id of ids) state.subjectKeys.delete(idKey(id));
   return () => {
@@ -315,9 +320,14 @@ export function revertForgets(state: Journal, ids: Value[], hooks: ForgetHooks):
     state.pending = pending;
     state.lastCrossing = lastCrossing;
     state.forgetDone = forgetDone;
+    state.redacted = null;
     hooks.reindex();
   };
 }
+
+// What a forget changes in a store that keeps events by number: the events it cleared, the root, and the people it
+// forgot, whose keys go.
+export type RowChange = { events: { seq: number; frame: Uint8Array }[]; root: Uint8Array; forgotten: string[] };
 
 export function persistJournal(
   state: Journal,
@@ -326,10 +336,23 @@ export function persistJournal(
     append: ((bytes: Uint8Array, seq?: number) => void) | null;
     store: ((bytes: Uint8Array) => void) | null;
     count: ((events: number) => void) | null;
+    rows?: ((change: RowChange) => void) | null;
   },
 ) {
-  const rewrite = state.rewrite;
+  let rewrite = state.rewrite;
   state.rewrite = false;
+  // A forget in a store that keeps events by number: the events it cleared are written again where they are, with
+  // the root, and the rest of the log is not touched.
+  if (rewrite && state.redacted && io.rows && state.headed && event && state.durable === state.log.length - 1) {
+    io.rows({
+      events: state.redacted.map((item) => ({ seq: Number(item.seq), frame: frame(encode(eventValue(item)), state.salt) })),
+      root: frame(encode(logRoot(state, []))),
+      forgotten: [...state.forgetDone],
+    });
+    state.redacted = null;
+    rewrite = false;
+  }
+  state.redacted = null;
   if (!rewrite && event && io.append && state.headed && state.durable === state.log.length - 1) {
     io.append(frame(encode(eventValue(event)), state.salt), Number(event.seq));
     state.durable = state.log.length;
@@ -411,19 +434,27 @@ function redactRows(value: Value, places: string[], walk: (value: Value) => Valu
 // Clears one person where the index says their marks are, and only there: the events that name
 // them, the collections that hold them, and the messages that carry them. A snapshot is not in the
 // index, so it is read whole.
-function redactId(state: Journal, id: Value, hooks: ForgetHooks, copied: Set<Event>) {
+function redactId(state: Journal, id: Value, hooks: ForgetHooks, copied: Set<Event>, outside: Map<bigint, Event>) {
   const walk = (value: Value) => redactValue(value, id);
   const places = hooks.where(id);
   const named = (prefix: string) => places.filter((place) => place.startsWith(prefix)).map((place) => place.slice(prefix.length));
   // A collection inside a value adds `:<id>` to a place, so the seq is what stands before the first colon.
   for (const seq of new Set(named("log:").map((place) => place.split(":")[0]!))) {
     const at = eventAt(state.log, BigInt(seq));
-    if (at < 0) continue;
-    let event = state.log[at]!;
-    if (!copied.has(event)) {
-      event = { ...event };
-      copied.add(event);
-      state.log[at] = event;
+    let event: Event;
+    if (at < 0) {
+      // An event before a checkpoint, read from where it is kept, cleared, and written back there.
+      const kept = outside.get(BigInt(seq)) ?? hooks.base?.(BigInt(seq));
+      if (!kept) continue;
+      event = outside.get(BigInt(seq)) ?? { ...kept };
+      outside.set(BigInt(seq), event);
+    } else {
+      event = state.log[at]!;
+      if (!copied.has(event)) {
+        event = { ...event };
+        copied.add(event);
+        state.log[at] = event;
+      }
     }
     event.writes = walk(event.writes);
     event.args = walk(event.args);

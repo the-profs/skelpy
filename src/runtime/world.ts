@@ -18,7 +18,7 @@ import { deliverReady, headCrossing } from "./journal/crossing.ts";
 import { createFlowCache } from "./session/flow.ts";
 import { renameEvent, renameHeader, renameValue } from "../log/rename.ts";
 import { checkpointValue, type CheckpointData } from "./journal/checkpoint.ts";
-import { exportJournal, foldShared, everyMark, lastEveryRun, nextEvery, ingestLog, patchesAfter, persistAccount, persistJournal, persistKey, revertForgets, type EveryJob, type Journal } from "./journal/journal.ts";
+import { exportJournal, foldShared, type RowChange, everyMark, lastEveryRun, nextEvery, ingestLog, patchesAfter, persistAccount, persistJournal, persistKey, revertForgets, type EveryJob, type Journal } from "./journal/journal.ts";
 import { type CallMode, type LiveCall, type Outcome } from "./call/outcome.ts";
 import { createPatchCache, fanout as runFanout } from "./session/patch.ts";
 import { layerLocal, openSession, resetSurface as fillSurface, screenAllowed as allowScreen, type SessionState } from "./session/presence.ts";
@@ -158,6 +158,9 @@ export class World {
   store: ((bytes: Uint8Array) => void) | null = null;
   // `seq` is the number of the event a frame holds, for a store that finds events by it.
   append: ((bytes: Uint8Array, seq?: number) => void) | null = null;
+  // A store that keeps events by number writes again only the events a forget cleared.
+  rows: ((change: RowChange) => void) | null = null;
+  private redacted: Event[] | null = null;
   count: ((events: number) => void) | null = null;
   afterCommit: (() => Promise<void>) | null = null;
   flush: (() => void) | null = null;
@@ -1313,17 +1316,25 @@ export class World {
   }
 
   private applyForgets(ids: Value[]): () => void {
-    // A forget clears the events that hold the person, wherever they are, so the whole history is read first.
-    this.materialize();
-    return revertForgets(this.journal(), ids, {
+    // A forget clears the events that hold the person, wherever they are. A store that keeps events by number reads
+    // those events alone; the file is written whole, so its history is read whole first.
+    if (!this.rows) this.materialize();
+    const marks = this.baseMarks ? new Map(this.baseMarks) : null;
+    const undo = revertForgets(this.journal(), ids, {
       where: (id) => this.domains(id),
       // Nothing of them is left to find, and no one else's marks moved.
       drop: (id) => {
         this.personalIndex.delete(idKey(id));
+        this.baseMarks?.delete(idKey(id));
         this.indexedOutbox = this.outbox;
       },
       reindex: () => this.reindex(),
+      base: (seq) => this.base?.read(seq),
     });
+    return () => {
+      if (marks) this.baseMarks = marks;
+      undo();
+    };
   }
 
   exportLog(): Uint8Array {
@@ -1925,9 +1936,9 @@ export class World {
   }
 
   private saved(event?: Event) {
-    // A log written whole holds every event.
-    if (this.rewrite || !this.headed) this.materialize();
-    persistJournal(this.journal(), event, { append: this.append, store: this.store, count: this.count });
+    // A log written whole holds every event; a forget in a store that keeps events by number writes only its own.
+    if ((this.rewrite && !(this.rows && this.redacted)) || !this.headed) this.materialize();
+    persistJournal(this.journal(), event, { append: this.append, store: this.store, count: this.count, rows: this.rows });
   }
 
   folded(until: bigint | null): Map<string, Value> {
@@ -2076,6 +2087,8 @@ export class World {
       set headed(value) { w.headed = value; },
       get rewrite() { return w.rewrite; },
       set rewrite(value) { w.rewrite = value; },
+      get redacted() { return w.redacted; },
+      set redacted(value) { w.redacted = value; },
       get logCut() { return w.logCut; },
       set logCut(value) { w.logCut = value; },
       get autoDeliver() { return w.autoDeliver; },

@@ -182,6 +182,9 @@ export type SqliteLog = {
   eventsUpTo(n: number): Uint8Array[];
   eventFrame(seq: number): Uint8Array | null;
   writeCheckpoint(seq: number, frame: Uint8Array): void;
+  // What a forget changes: the events it cleared, the root, and the keys of the people it forgot, in the transaction
+  // of the forget's own commit. The checkpoints go, since they hold what was cleared.
+  rewriteRows(change: { events: { seq: number; frame: Uint8Array }[]; root: Uint8Array; forgotten: string[] }): void;
   lastFrame(): number;
   write(frame: Uint8Array, seq?: number | null): void;
   setCount(events: number): void;
@@ -202,6 +205,7 @@ export function openSqliteLog(path: string, committed?: () => void): SqliteLog {
   const count = db.prepare("UPDATE root SET committed = ? WHERE id = 1");
   let open = false;
   let closed = false;
+  let scrub = false;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let waiters: Array<() => void> = [];
   const begin = () => {
@@ -225,6 +229,10 @@ export function openSqliteLog(path: string, committed?: () => void): SqliteLog {
     if (open) {
       db.run("COMMIT");
       open = false;
+      if (scrub) {
+        scrub = false;
+        db.run("PRAGMA wal_checkpoint(TRUNCATE)");
+      }
     }
     const pending = waiters;
     waiters = [];
@@ -244,6 +252,34 @@ export function openSqliteLog(path: string, committed?: () => void): SqliteLog {
         once(db, "INSERT OR REPLACE INTO checkpoints (n, seq, frame) VALUES (?, ?, ?)", (s) => s.run(next - 1, seq, frame));
         once(db, "DELETE FROM checkpoints WHERE n NOT IN (SELECT n FROM checkpoints ORDER BY n DESC LIMIT 2)", (s) => s.run());
       })();
+    },
+    rewriteRows(change) {
+      begin();
+      db.run("SAVEPOINT forget");
+      try {
+        once(db, "UPDATE frames SET frame = ? WHERE seq = ?", (update) => {
+          for (const event of change.events) update.run(event.frame, event.seq);
+        });
+        // A person's key is a frame of its own, which goes with them.
+        const gone = new Set(change.forgotten);
+        const others = once(db, "SELECT n, frame FROM frames WHERE seq IS NULL", (s) => s.values()) as [number, Uint8Array][];
+        once(db, "DELETE FROM frames WHERE n = ?", (remove) => {
+          for (const [n, frame] of others) {
+            const value = frameValue(frame);
+            const subject = value ? field(value, "subject") : undefined;
+            if (value && frameKind(value) === "key" && subject?.t === "text" && gone.has(subject.s)) remove.run(n);
+          }
+        });
+        once(db, "UPDATE root SET frame = ? WHERE id = 1", (s) => s.run(change.root));
+        db.run("DELETE FROM checkpoints");
+        db.run("RELEASE forget");
+      } catch (err) {
+        db.run("ROLLBACK TO forget");
+        db.run("RELEASE forget");
+        throw err;
+      }
+      // What was cleared leaves the write-ahead log once the commit is on disk.
+      scrub = true;
     },
     write(frame, seq = null) {
       begin();

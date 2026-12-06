@@ -224,6 +224,7 @@ function attachSqlite(world: World, logPath: string): { bytes: number; events: n
   }
   const opened = log;
   world.store = (bytes) => opened.store(bytes);
+  world.rows = (change) => opened.rewriteRows(change);
   // A checkpoint is written when the log has grown by as much as the last one, so a large state is not written again
   // for each thousand small events: opening reads at most about twice the state.
   let grown = 0;
