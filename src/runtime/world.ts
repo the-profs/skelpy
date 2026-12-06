@@ -10,7 +10,7 @@ import { evalBound, evalExpr, type Env, type EvalHooks } from "../eval/eval.ts";
 import { fail } from "../errors/errors.ts";
 import type { SExpr } from "../syntax/expr.ts";
 import { parse, type Item, type Stmt } from "../syntax/parser.ts";
-import { CROSS, applySchedule, argsHash, callKey, conflictMark, foldCrossings, foreignDeliveries, rowPatch, textOf, touches, type Crossing, type Event, type PendingJob } from "../log/log.ts";
+import { CROSS, applySchedule, argsHash, callKey, conflictMark, foldCrossings, foreignDeliveries, rowPatch, textOf, touches, type Crossing, type Delivery, type Event, type PendingJob } from "../log/log.ts";
 import { indexMarks, personalSubjects, sealAgainst, sealValue, unindexMarks } from "../value/personal.ts";
 import { equal, field, idKey, isTruthy, rec, reveal, vid, vint, vtext, NONE, type Value } from "../value/value.ts";
 import { accountId, CODE_LIFE_MS, CODES_PER_PERSON, codeKey, JOIN_FAILURES, JOIN_WINDOW_MS, newCode, newToken, hasRoom, openGate, take, tokenKey, verifyOperator, type Bucket } from "./call/admit.ts";
@@ -610,8 +610,7 @@ export class World {
         const added = schedule.filter((op) => textOf(op, "op") === "after").length;
         if (this.pending.filter((job) => job.owner === owner).length + added > this.afterQuota) return { ok: false, failure: "quota" };
         if (forgets.length) {
-          const deliveries = foreignDeliveries(this.log, []);
-          for (const id of forgets) for (const op of deletionOps(id, deliveries, this.worldId, this.time)) schedule.push(op);
+          for (const id of forgets) for (const op of deletionOps(id, this.deliveries, this.worldId, this.time)) schedule.push(op);
         }
         const final = new Map<string, Value>();
         for (const [name, value] of writes) final.set(name, value);
@@ -991,6 +990,22 @@ export class World {
   // from those of every earlier release of the same line by as many: two totals that differ by one row would say
   // that row. The rows of each release are kept in its event, so this holds after a restart. Too few is `too_few`.
   private aggregates = new Map<SExpr, { collection: string; rows: string[] }>();
+  // The rows of each release, by its line, and the deliveries other logs acknowledged: kept as events come, so a
+  // commit does not read the history for them.
+  private released = new Map<string, Set<string>[]>();
+  private deliveries: Delivery[] = [];
+
+  private noteHistory(event: Event) {
+    const release = event.declassify;
+    if (release?.t === "rec") {
+      const key = field(release, "key");
+      if (key?.t === "text") {
+        const rows = new Set(((field(release, "contributors") as { xs?: Value[] })?.xs ?? []).flatMap((item) => (item.t === "text" ? [item.s] : [])));
+        this.released.set(key.s, [...(this.released.get(key.s) ?? []), rows]);
+      }
+    }
+    this.deliveries = foreignDeliveries([event], this.deliveries);
+  }
 
   private declassify(expr: SExpr, value: Value): Value {
     const stat = this.aggregates.get(expr);
@@ -998,10 +1013,7 @@ export class World {
     const key = `${stat.collection}@${expr.span.line}:${expr.span.col}`;
     const rows = new Set(stat.rows);
     if (rows.size < this.declassifyMin) throw new Halt("too_few");
-    for (const event of this.log) {
-      const earlier = event.declassify;
-      if (earlier?.t !== "rec" || field(earlier, "key")?.t !== "text" || (field(earlier, "key") as { s: string }).s !== key) continue;
-      const before = new Set(((field(earlier, "contributors") as { xs?: Value[] })?.xs ?? []).flatMap((item) => (item.t === "text" ? [item.s] : [])));
+    for (const before of this.released.get(key) ?? []) {
       let differ = 0;
       for (const row of rows) if (!before.has(row)) differ++;
       for (const row of before) if (!rows.has(row)) differ++;
@@ -1317,6 +1329,9 @@ export class World {
     });
     // A call that committed before a restart is answered, and not run again, when its window sends it again.
     this.reindexCalls();
+    this.released.clear();
+    this.deliveries = [];
+    for (const event of this.log) this.noteHistory(event);
     return end;
   }
 
@@ -1692,6 +1707,7 @@ export class World {
   }
 
   private noteEvent(event: Event, rewritten?: { name: string; before: Value; after: Value; rows: Value | null }[]) {
+    this.noteHistory(event);
     this.outbox = foldCrossings([event], this.outbox, this.doneCross, this.crossHash);
     if (event.gateKey.startsWith(CROSS)) this.gateKeys.add(event.gateKey);
     this.reindexLive(event, rewritten);
