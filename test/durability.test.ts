@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
-import { attachLog } from "../src/log/disk.ts";
+import { attachLog, readLogBytes, type StoreKind } from "../src/log/disk.ts";
 import { argsHash, frame, LOG_FORMAT } from "../src/log/log.ts";
 import { load, World } from "../src/runtime/world.ts";
 import { serveProgram } from "../src/serve/http.ts";
@@ -47,10 +47,10 @@ function track(path: string, world: World): World {
 
 // A server that is started again is a process that ended, so the file is let go of first.
 const opened = new Map<string, World>();
-function open(path: string): World {
+function open(path: string, store?: StoreKind): World {
   opened.get(path)?.closeLog?.();
   const world = track(path, new World(load(source)));
-  attachLog(world, path);
+  attachLog(world, path, { store });
   opened.set(path, world);
   return world;
 }
@@ -59,6 +59,13 @@ const rows = (world: World): Value[] => {
   const notes = world.read("notes");
   return notes?.t === "list" ? notes.xs : [];
 };
+
+// What a log holds on disk, in whichever form: a database's file and its write-ahead log, or the file.
+function rawLog(path: string): string {
+  const fs = require("fs");
+  const parts = [path, `${path}-wal`].filter((p) => fs.existsSync(p)).map((p) => fs.readFileSync(p).toString("latin1"));
+  return parts.join("");
+}
 
 describe("who someone is, and what was handed out, survive a restart", () => {
   test("a person who came after the first commit is the same person after a restart", () => {
@@ -150,7 +157,7 @@ describe("who someone is, and what was handed out, survive a restart", () => {
       first.bind("w2", "another-token");
       first.call("write", "w2", [vtext("b")]);
       first.flush?.();
-      const text = new TextDecoder("latin1").decode(readFileSync(path));
+      const text = rawLog(path);
       expect(text).not.toContain("token-in-a-cookie");
       expect(text).not.toContain("another-token");
     });
@@ -158,7 +165,8 @@ describe("who someone is, and what was handed out, survive a restart", () => {
 
   test("a person at the end of the log, cut short by a crash, costs nothing but their place", () => {
     inDir((path) => {
-      const first = open(path);
+      // The file of 0.3, whose frames a crash can cut.
+      const first = open(path, "file");
       first.bind("w1", "token-a");
       first.call("write", "w1", [vtext("a")]);
       first.bind("w2", "token-b");
@@ -518,7 +526,7 @@ describe("forget reaches what was made from a person's value", () => {
     attachLog(w, path);
     w.autoDeliver = false;
     w.bind("anna", "t-anna");
-    const hexes = () => new Set([...readFileSync(path).toString("latin1").matchAll(/[0-9a-f]{64}/g)].map((m) => m[0]));
+    const hexes = () => new Set([...rawLog(path).matchAll(/[0-9a-f]{64}/g)].map((m) => m[0]));
     w.flush?.();
     const before = hexes();
     w.call("keep", "anna", [vtext("555-0142")]);
@@ -532,7 +540,7 @@ describe("forget reaches what was made from a person's value", () => {
     expect(made.length).toBeGreaterThan(0);
     w.call("forget_me", "anna");
     w.flush?.();
-    const after = readFileSync(path).toString("latin1");
+    const after = rawLog(path);
     expect(after.includes("555-0142")).toBe(false);
     for (const hex of made) expect(after.includes(hex)).toBe(false);
     rmSync(dir, { recursive: true, force: true });
@@ -551,13 +559,13 @@ describe("skelpy forget", () => {
     w.call("join", "anna", [vtext("Anna Private")]);
     w.flush?.();
     w.closeLog?.();
-    expect(readFileSync(`${sky}.log`).toString("latin1")).toContain("Anna Private");
+    expect(rawLog(`${sky}.log`)).toContain("Anna Private");
     const cli = (...args: string[]) => Bun.spawnSync([process.execPath, join(import.meta.dir, "../src/serve/cli.ts"), ...args], { stdout: "pipe", stderr: "pipe" });
     const hex = Buffer.from((anna as { b: Uint8Array }).b).toString("hex");
     expect(cli("forget", "ab", sky).exitCode).toBe(1);
     const done = cli("forget", hex, sky);
     expect(done.stdout.toString()).toContain("forgotten");
-    expect(readFileSync(`${sky}.log`).toString("latin1")).not.toContain("Anna Private");
+    expect(rawLog(`${sky}.log`)).not.toContain("Anna Private");
     rmSync(dir, { recursive: true, force: true });
   });
 });
@@ -581,10 +589,10 @@ describe("a log has one writer", () => {
       server.stop(true);
     }
     const again = new World(load(source));
-    again.loadLog(new Uint8Array(readFileSync(`${sky}.log`)));
+    again.loadLog(readLogBytes(`${sky}.log`));
     expect(again.read("n")).toEqual(vint(100));
     const backup = new World(load(source));
-    backup.loadLog(new Uint8Array(readFileSync(join(dir, "backup.log"))));
+    backup.loadLog(readLogBytes(join(dir, "backup.log")));
     expect(backup.read("n")).toEqual(vint(100));
     rmSync(dir, { recursive: true, force: true });
   });
@@ -656,7 +664,7 @@ describe("a frame is valid in its place only", () => {
     const dir = mkdtempSync(join(tmpdir(), "skelpy-frame-"));
     const path = join(dir, "app.sky.log");
     const w = new World(load(source));
-    attachLog(w, path);
+    attachLog(w, path, { store: "file" });
     w.call("say", "anna", [vtext("first")]);
     w.flush?.();
     const good = new Uint8Array(readFileSync(path));
@@ -701,7 +709,7 @@ describe("an operator acts on a server from elsewhere", () => {
       server.stop(true);
     }
     const again = new World(load(source));
-    again.loadLog(new Uint8Array(readFileSync(`${sky}.log`)));
+    again.loadLog(readLogBytes(`${sky}.log`));
     expect(again.read("n")).toEqual(vint(5));
     rmSync(dir, { recursive: true, force: true });
   });

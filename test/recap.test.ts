@@ -321,7 +321,7 @@ describe("a log damaged at its start", () => {
     const path = join(dir, "app.sky.log");
     const source = `shared n = 0\neffect bump() {\n  allow anyone\n  n <- n + 1\n}\nscreen Page { text "{n}" }\n`;
     const world = new World(load(source));
-    attachLog(world, path);
+    attachLog(world, path, { store: "file" });
     for (let i = 0; i < 300; i++) world.call("bump", "anna", []);
     world.flush?.();
     world.closeLog?.();
