@@ -2,7 +2,7 @@
 
 Status: decided on 2026-12-06. The choices marked **Decision** were made with the maintainer.
 
-Built so far: `import` in its three forms, `export` on every named declaration, `export import`, front files, `internal` folders, state written only by its module, no cycles, unused imports refused, stored names with their module, `was` on a shared, a record, and an effect, reloading, building, and `skelpy test` on a folder. Still to build: `skelpy move`, `was` on the other stored kinds, the program's manifest (`main`, `skelpy`, `path` packages), test files, `skelpy graph`, the new forms of `use`, packages made of modules, and an enum's tags named by its module.
+Built so far: `import` in its three forms, `export` on every named declaration, `export import`, front files, `internal` folders, state written only by its module, no cycles, unused imports refused, stored names with their module, `was` on a shared, a record, and an effect, reloading, building, and `skelpy test` on a folder. Built too: the program's manifest says `main` and `skelpy`. Still to build: `skelpy move`, `was` on the other stored kinds, `path` packages, test files, `skelpy graph`, the new forms of `use`, packages made of modules, and an enum's tags named by its module.
 
 ## Why
 
@@ -38,13 +38,13 @@ A single `.sky` file with no `sky.json` beside it is still a program, as in 0.3.
   "version": "1.2.0",
   "main": "app.sky",
   "skelpy": ">=0.4.0",
-  "packages": { "money_format": "1.0.0", "common": { "path": "../common" } }
+  "require": { "money_format": "1.0.0", "common": { "path": "../common" } }
 }
 ```
 
 - `main` is the entry file. `skelpy dev` with no file, or with the folder, runs it.
 - `skelpy` is the oldest version of Skelpy that runs the program. An older one stops and says so.
-- `packages` is what `skelpy add` writes today. A `path` entry is a package from a folder of the same repository, read in place and not copied, so two programs of one repository share code without publishing it.
+- `require` is what `skelpy add` writes today. A `path` entry is a package from a folder of the same repository, read in place and not copied, so two programs of one repository share code without publishing it.
 
 ## Module names and paths
 

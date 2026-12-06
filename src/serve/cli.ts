@@ -2,7 +2,7 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "fs";
 import { basename, dirname, join, resolve } from "path";
 import { createHmac } from "crypto";
-import { addPackageSpec, createPackage, majorOf, mapTree, programUnits, publishPackage, resolveProgram } from "../package/package.ts";
+import { addPackageSpec, createPackage, entryOf, majorOf, mapTree, programUnits, publishPackage, resolveProgram } from "../package/package.ts";
 import { readSource } from "../syntax/source.ts";
 import { carriedBy, collectProgram, ENTRY, payload } from "./bundle.ts";
 import manifest from "../../package.json";
@@ -191,7 +191,7 @@ const PORT: Flag = { kind: "port", value: "<port>", help: "the port to listen on
 
 const COMMANDS: Record<string, Command> = {
   dev: {
-    args: "<file.sky>",
+    args: "<file.sky | folder>",
     min: 1,
     max: 1,
     help: "serve a program while it is written, on this machine",
@@ -202,7 +202,7 @@ const COMMANDS: Record<string, Command> = {
       "--at": { kind: "instant", value: "<instant>", help: "show the state as it was at that instant, read only" },
     },
     async run(a) {
-      const file = a.pos[0]!;
+      const file = entryOf(a.pos[0]!);
       const port = portOf(a);
       const source = await programText(file);
       const at = a.flags.get("--at");
@@ -222,13 +222,13 @@ const COMMANDS: Record<string, Command> = {
     },
   },
   check: {
-    args: "<file.sky>",
+    args: "<file.sky | folder>",
     min: 1,
     max: 1,
     help: "compile a program and say every mistake, without running it",
     flags: {},
     async run(a) {
-      const file = a.pos[0]!;
+      const file = entryOf(a.pos[0]!);
       const prog = compiled(file, await programText(file));
       const count = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
       console.log(`${file}: ok (${count(prog.screens.size, "screen")}, ${count(prog.effects.size - 1, "effect")})`);
@@ -243,7 +243,9 @@ const COMMANDS: Record<string, Command> = {
     async run(a) {
       const target = a.pos[0] ?? ".";
       if (!existsSync(target)) throw new Error(`no file or folder ${target}`);
-      const files = statSync(target).isDirectory() ? programsUnder(target) : [target];
+      // A folder with a sky.json that names its main is one program; any other folder holds programs.
+      const one = statSync(target).isDirectory() && existsSync(join(target, "sky.json")) && entryOf(target);
+      const files = one ? [one] : statSync(target).isDirectory() ? programsUnder(target) : [target];
       let failed = 0;
       let tests = 0;
       let programs = 0;
@@ -269,7 +271,7 @@ const COMMANDS: Record<string, Command> = {
     },
   },
   build: {
-    args: "<file.sky>",
+    args: "<file.sky | folder>",
     min: 1,
     max: 1,
     help: "write dist/: the screens, the browser runtime, and a server of the program for each system",
@@ -278,7 +280,7 @@ const COMMANDS: Record<string, Command> = {
       "--runtime": { kind: "text", value: "<folder>", help: "the folder of the skelpy commands for the other systems" },
     },
     async run(a) {
-      await build(a.pos[0]!, a);
+      await build(entryOf(a.pos[0]!), a);
     },
   },
   package: {
@@ -316,7 +318,7 @@ const COMMANDS: Record<string, Command> = {
     },
   },
   call: {
-    args: "<effect> <file.sky> [arguments...]",
+    args: "<effect> <file.sky | folder> [arguments...]",
     min: 2,
     max: Infinity,
     help: "call an effect as the operator, on the log or through the server that holds it",
@@ -326,39 +328,40 @@ const COMMANDS: Record<string, Command> = {
     },
   },
   forget: {
-    args: "<id-hex> <file.sky>",
+    args: "<id-hex> <file.sky | folder>",
     min: 2,
     max: 2,
     help: "clear what is personal of one person, named by the 32 hex digits of their Id",
     flags: {},
     async run(a) {
-      await forget(a.pos[0]!, a.pos[1]!);
+      await forget(a.pos[0]!, entryOf(a.pos[1]!));
     },
   },
   copy: {
-    args: "<file.sky> <dest>",
+    args: "<file.sky | folder> <dest>",
     min: 2,
     max: 2,
     help: "write the log of a program to another file, or into a folder",
     flags: {},
     async run(a) {
-      await copy(a.pos[0]!, a.pos[1]!);
+      await copy(entryOf(a.pos[0]!), a.pos[1]!);
     },
   },
   restore: {
-    args: "<copy> <file.sky>",
+    args: "<copy> <file.sky | folder>",
     min: 2,
     max: 2,
     help: "put a copy back as the log of a program, while nothing holds the log",
     flags: {},
     async run(a) {
-      await restore(a.pos[0]!, a.pos[1]!);
+      await restore(a.pos[0]!, entryOf(a.pos[1]!));
     },
   },
 };
 
 async function call(a: Parsed) {
-  const [effect, sky, ...values] = a.pos as [string, string, ...string[]];
+  const [effect, given, ...values] = a.pos as [string, string, ...string[]];
+  const sky = entryOf(given);
   const program = compiled(sky, await programText(sky));
   const decl = program.effects.get(effect);
   if (!decl) {

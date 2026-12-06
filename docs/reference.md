@@ -21,6 +21,8 @@ skelpy --help | --version
 
 Each command takes only its own flags, each flag a value of its kind, and as many arguments as it says. A command or a flag it does not know, an `--at` that is not an instant, or a port that is not one is a usage error: it names what is wrong, suggests the nearest name, and exits 2. `skelpy <command> --help` says one command and exits 0, and `--version` says the version and the commit. A mistake in the program is shown with its line and exits 1, and so is a failure the command knows of, in one line. Anything else is a fault of skelpy: the command shows it whole, asks for it to be reported, and exits 70. After `--`, every word is an argument, for one of `call` that starts with dashes.
 
+Where a command takes `<file.sky>`, it also takes the program's folder when the folder's `sky.json` names the program's file with `main`; `test` given such a folder runs that one program. A `sky.json` may say `"skelpy": ">=0.4.0"`, the oldest skelpy that runs the program, and an older one stops and says so before it reads anything.
+
 `dev` serves the program at `http://localhost:4173` to this machine only; `--host 0.0.0.0` opens it to the network, and the first line says where it listens. The log is `<file.sky>.log`, next to the source. `check` compiles the program and reports every mistake without running it.
 
 `test` runs the tests of one program, or of every `.sky` file under a folder, the current one when none is given, leaving out `packages/`, `dist/`, `release/`, `node_modules/`, and hidden folders. It says each program, then how many tests ran in how many programs, and exits 1 when a test fails or when there was no test to run.
@@ -55,7 +57,7 @@ A log has one writer, which holds `<file.sky>.log.lock`. While `dev` or a built 
 | `SKELPY_REGISTRY` | Where `add` finds a package given by name: a folder, or an `https` address |
 | `SKELPY_OPERATOR_KEY`, `SKELPY_OPERATOR_KEY_ID` | The key that `call --remote` signs with, and its id, `operator` when not set |
 | `SKELPY_TRUST_PROXY` | `1` when the server is behind a proxy it trusts, so a caller's address is the last one in `x-forwarded-for` |
-| `sky.json` | The manifest of a program, which `add` writes, or of a package |
+| `sky.json` | The manifest of a program, which `add` writes, or of a package. A program's may say `main`, its file, and `skelpy`, the oldest version it needs |
 | `sky.lock.json` | The version and the hash of each package the program uses |
 | `sky.operator.json` | The operator's keys, `{ "keys": [{ "id", "secret", "active" }] }`, beside the program for `dev` and beside the log for a built server; never in what a server carries |
 | `sky.published.json` | What `publish` wrote: the version and the signature of each export, which the next `publish` compares with |
