@@ -4108,8 +4108,8 @@ describe("crossing keys", () => {
 
   test("a fresh Id bound with let is a key, and another let is not", () => {
     expect(() => load(program("ticket", "let ticket = Id.new()"))).not.toThrow();
-    expect(() => load(program("ticket", "let ticket = n + 1"))).toThrow(/a crossing key is Text, Int, or Id/);
-    expect(() => load(program("ticket"))).toThrow(/a crossing key is Text, Int, or Id/);
+    expect(() => load(program("ticket", "let ticket = n + 1"))).toThrow(/a crossing key is a literal Text or Int/);
+    expect(() => load(program("ticket"))).toThrow(/a crossing key is a literal Text or Int/);
   });
 
   test("a fresh Id key keeps two sends with different arguments apart", () => {

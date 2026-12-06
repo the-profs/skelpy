@@ -55,7 +55,7 @@ export function checkCrossings(effect: Item & { k: "effect" }, prog: Program) {
       if (stmt.k === "after" && (stmt.key || stmt.compensate)) {
         if (!stmt.key) fail(stmt.span, "a crossing names a key");
         if (!stmt.compensate) fail(stmt.span, "a crossing names the effect that runs if the other rejects");
-        if (!crossingKey(stmt.key, effect)) fail(stmt.key.span, "a crossing key is Text, Int, or Id");
+        if (!crossingKey(stmt.key, effect)) fail(stmt.key.span, "a crossing key is a literal Text or Int, caller, a parameter of the kind Text, Int, or Id, or a name bound by let x = Id.new()");
         if (!prog.effects.has(stmt.name)) fail(stmt.span, `unknown effect ${stmt.name}`);
         if (!prog.effects.has(stmt.compensate.name)) fail(stmt.span, `unknown effect ${stmt.compensate.name}`);
         const mark = crossingMark(stmt.key);

@@ -46,7 +46,7 @@ Measured by `bench/commit.ts`, `bench/personal.ts`, `bench/fanout.ts`, and `benc
 ## People
 
 - A person is a cookie, and a second device is linked to it at `/account` with a code. A person who loses every device they were signed in on is a new person: there is no email or password, and no way back in. A program that needs that builds it with a `secret` and an effect.
-- A device that was linked stays linked until the person signs the other devices out. There is no list of them: the count is all `/account` says.
+- A device that was linked stays linked until the person signs the other devices out. There is no list of them: `/account` signs all the others out at once and says how many it signed out.
 
 ## Where it runs
 
