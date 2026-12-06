@@ -4,6 +4,14 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 
 ## [Unreleased]
 
+### Added
+
+- A hole in any text that is a value: `reject "only {left} left"`, `let line = "{qty} x {name}"`. Each hole is checked as an expression, and a refusal does not show a personal value.
+
+### Changed
+
+- A hole of a screen's text shows a value: an Option is tested with `is some(name)` first, and a list or a record is shown by its fields, as in any other text.
+
 ### Fixed
 
 - A mistake in a hole that holds an escaped quote, as in `text "{\"a\" + zz}"`, was placed to the left of where it is. It is placed at its column.

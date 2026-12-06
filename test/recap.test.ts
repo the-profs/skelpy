@@ -256,3 +256,12 @@ describe("the last three small problems", () => {
     expect(() => load(`record R {\n  id: Id\n  n: Int\n}\nshared rs: List[R] = []\neffect many() -> Int locks rs {\n  allow anyone\n  count(rs) { r in r.n > 0 }\n}\nscreen Page { text "x" }\n`)).not.toThrow();
   });
 });
+
+describe("holes in every text that is a value", () => {
+  test("a refusal and a let show values, checked as a screen's text is", () => {
+    const world = new World(load(`shared left = 2\neffect take(n: Int) {\n  allow anyone\n  if n > left { reject "only {left} left, and {n} were asked for" }\n  let said = "took {n} of {left}"\n  left <- left - n\n}\nscreen Page { text "{left}" }\n`));
+    expect(world.call("take", "anna", [vint(5)])).toMatchObject({ ok: false, reject: "only 2 left, and 5 were asked for" });
+    expect(() => load(`shared rows: List[Int] = []\neffect e() {\n  allow anyone\n  reject "rows {rows}"\n}\nscreen Page { text "x" }\n`)).toThrow(/a text shows a value/);
+    expect(() => load(`record N {\n  id: Id\n  personal body of id: Text\n}\nshared ns: List[N] = []\neffect e(o: Id) {\n  allow anyone\n  if ns[o] is some(x) { reject "it says {x.body}" }\n}\nscreen Page { text "x" }\n`)).toThrow(/a refusal cannot show a personal value|personal condition/);
+  });
+});

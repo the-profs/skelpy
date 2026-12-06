@@ -5,6 +5,8 @@ export type SExpr = {
 } & (
   | { k: "int"; n: bigint }
   | { k: "text"; s: string }
+  // A text with holes, `"only {left} left"`: each hole is shown as a screen shows it.
+  | { k: "interp"; parts: Array<{ k: "lit"; s: string } | { k: "expr"; e: SExpr }> }
   | { k: "bool"; v: boolean }
   | { k: "money"; cents: bigint; cur: string }
   | { k: "name"; n: string }

@@ -37,6 +37,8 @@ export function childExprs(e: SExpr): SExpr[] {
       return [];
     case "forgotten":
       return [e.subject];
+    case "interp":
+      return e.parts.flatMap((part) => (part.k === "expr" ? [part.e] : []));
     default:
       return [];
   }
@@ -110,6 +112,9 @@ export function walkStmtExprs(stmt: Stmt, fn: (e: SExpr) => void) {
       return;
     case "forget":
       walkExpr(stmt.subject, fn);
+      return;
+    case "reject":
+      walkExpr(stmt.text, fn);
       return;
     case "write":
       walkExpr(stmt.expr, fn);

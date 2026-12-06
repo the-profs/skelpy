@@ -35,6 +35,12 @@ export function evalExpr(e: SExpr, env: Env, hooks?: EvalHooks): Value {
     case "text":
       if (new TextEncoder().encode(e.s).length > (hooks?.textMax ?? 4096)) throw new Error("text is over the byte ceiling");
       return vtext(e.s);
+    case "interp": {
+      let out = "";
+      for (const part of e.parts) out += part.k === "lit" ? part.s : show(evalExpr(part.e, env, hooks));
+      if (new TextEncoder().encode(out).length > (hooks?.textMax ?? 4096)) throw new Error("text is over the byte ceiling");
+      return vtext(out);
+    }
     case "pending":
       return vbool(hooks?.pending?.(e.name) ?? false);
     case "forgotten":

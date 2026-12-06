@@ -87,6 +87,10 @@ export function checkPersonal(prog: Program) {
         }
         // A window keeps what it is given, so a personal value, or a record that holds one, does not reach it by
         // `=` or a `tell`: it reaches a window through a view or a message, which seal it for anyone else.
+        // What a refusal says is read by whoever called, so it does not show a personal value.
+        if (stmt.k === "reject" && isTainted(stmt.text, tainted, prog)) {
+          fail(stmt.text.span, "a refusal cannot show a personal value", "say what is wrong without the value");
+        }
         if (stmt.k === "assign" || stmt.k === "tell") {
           const given = stmt.k === "assign" ? [stmt.expr] : stmt.args;
           for (const value of given) {

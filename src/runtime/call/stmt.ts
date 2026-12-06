@@ -165,7 +165,10 @@ export function runStmts(host: StmtHost, body: Stmt[], env: Env, writes: [string
       // The checker refuses every other shape, so a line that comes here is a mistake in Skelpy and not to be skipped.
       throw new Error(`cannot write ${stmt.path.root}${stmt.path.steps.map((step) => (step.k === "field" ? `.${step.name}` : "[...]")).join("")}`);
     }
-    if (stmt.k === "reject") throw new Reject(stmt.text);
+    if (stmt.k === "reject") {
+      const said = host.ev(stmt.text, env);
+      throw new Reject(said.t === "text" ? said.s : "");
+    }
     if (stmt.k === "call") {
       host.invoke(stmt, env, session);
       continue;

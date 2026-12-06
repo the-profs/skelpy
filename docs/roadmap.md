@@ -102,8 +102,6 @@ These came from the problems in [issues](issues.md) and from six programs writte
 
 **A URL for each screen.** `go Chat(id)` pushes `/Chat/<id>` with typed arguments, the server checks the screen's `allow` when it is opened by URL, and `back` is the browser's history. A reload stays on the screen.
 
-**Holes in every text.** `reject "only {left} left"` fills its hole as a screen's text does, checked as one, so a refusal can say a number. Today a hole outside a screen is refused. From I-63.
-
 **A package that uses another.** `require` in a package's manifest, installed and locked with it, and a file of the package that `use`s what it requires through the same lock. With it, what a package does not export is linked under a name of its own, so an exported pure may call a helper. From I-58.
 
 **`skelpy install`.** It rebuilds `packages/` from `sky.lock.json`, compares each hash, and refuses a change, so a checkout is reproducible and `packages/` need not be committed. From I-58.

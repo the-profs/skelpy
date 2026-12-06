@@ -471,7 +471,7 @@ describe("a person's value reaches only that person's window", () => {
     }
     screen Page sees CardView {
       for c in board key c.id { text "{c.title} {c.note}" }
-      text "{last}"
+      if last is some(l) { text "{l.title} {l.note}" }
     }
   `;
   const wire = (w: World, who: string) => new TextDecoder().decode(encode(w.snapshot(who, true)));

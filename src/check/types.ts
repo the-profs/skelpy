@@ -495,6 +495,9 @@ class Checker {
       case "stop":
         this.callEffect(stmt.name, stmt.args, scope, stmt.span, "stop");
         return;
+      case "reject":
+        this.need(stmt.text, scope, TEXT);
+        return;
       case "forget": {
         const subject = this.expr(stmt.subject, scope);
         if (!fits(subject, ID)) this.err(stmt.subject.span, `forget names a person by Id, found ${show(subject)}`);
@@ -651,6 +654,15 @@ class Checker {
     return t;
   }
 
+  // A hole of a text shows one value as words: a number, a text, a yes or no, an amount, a time, a tag, or an Id.
+  // A value that may be missing is tested first, and a list or a record is shown field by field.
+  private shown(e: SExpr, scope: Scope) {
+    const t = this.expr(e, scope);
+    if (t.k === "opt") this.err(e.span, `${show(t)} may be missing, and a text shows a value`, "test it with is some(name), and show the name");
+    else if (t.k === "list" || t.k === "rec") this.err(e.span, `a text shows a value, and this is ${show(t)}`, "show one of its fields");
+    else if (t.k === "secret") this.err(e.span, "a secret is never shown");
+  }
+
   // The record that a field is read from, kept on the field so that whether it is personal is a fact of that record.
   private fieldRecord(t: Ty): string | undefined {
     const inner = t.k === "opt" ? t.of : t;
@@ -662,6 +674,9 @@ class Checker {
       case "int":
         return INT;
       case "text":
+        return TEXT;
+      case "interp":
+        for (const part of e.parts) if (part.k === "expr") this.shown(part.e, scope);
         return TEXT;
       case "bool":
         return BOOL;
@@ -1043,7 +1058,7 @@ class Checker {
           this.ui(node.children, scope);
           break;
         case "text":
-          for (const part of node.parts) if (part.k === "expr") this.expr(part.e, scope);
+          for (const part of node.parts) if (part.k === "expr") this.shown(part.e, scope);
           break;
         case "button":
           this.action(node.action, scope);
