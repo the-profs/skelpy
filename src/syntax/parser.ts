@@ -558,7 +558,9 @@ class Parser {
           this.eatKw("as");
           as = this.eatId();
         }
-        if (as !== undefined || !this.continuesExpr()) return { k: "call", name: path.root, args, as, span: path.span };
+        // `count(rows) { r in ... }` is a form of an expression, and the line is a result, not a call.
+        const form = ["fold", "map", "sum", "count"].includes(path.root) && this.isSym("{");
+        if (!form && (as !== undefined || !this.continuesExpr())) return { k: "call", name: path.root, args, as, span: path.span };
       }
       this.i = start;
     }

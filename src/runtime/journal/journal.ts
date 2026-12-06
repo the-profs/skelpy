@@ -211,7 +211,7 @@ export function persistAccount(
   // The file is not there yet, or is not one that can be appended to. It is written whole, which is little when no
   // commit has been made, and is how a log from before this is brought up to date.
   if (!io.store) return;
-  io.store(journalBytes(state));
+  storeWhole(state, io.store);
   state.rewrite = false;
   state.durable = state.log.length;
   state.headed = true;
@@ -228,7 +228,7 @@ export function persistKey(
     return;
   }
   if (!io.store) return;
-  io.store(journalBytes(state));
+  storeWhole(state, io.store);
   state.rewrite = false;
   state.durable = state.log.length;
   state.headed = true;
@@ -284,7 +284,7 @@ export function persistJournal(
     io.count?.(state.log.length);
     return;
   }
-  io.store?.(journalBytes(state));
+  if (io.store) storeWhole(state, io.store);
   state.durable = state.log.length;
   if (io.store) state.headed = true;
 }
@@ -399,6 +399,19 @@ function redactId(state: Journal, id: Value, hooks: ForgetHooks, copied: Set<Eve
   state.pending = state.pending.map((job) => ({ ...job, args: job.args.map(walk) }));
   state.forgetDone.add(idKey(id));
   hooks.drop(id);
+}
+
+// The log written whole, with a new salt that the journal keeps only once the file holds it: if the write fails,
+// the next append is still summed with the salt of the file that is there.
+function storeWhole(state: Journal, store: (bytes: Uint8Array) => void) {
+  const previous = state.salt;
+  const bytes = journalBytes(state);
+  try {
+    store(bytes);
+  } catch (err) {
+    state.salt = previous;
+    throw err;
+  }
 }
 
 function journalBytes(state: Journal): Uint8Array {

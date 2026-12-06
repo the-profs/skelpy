@@ -212,3 +212,47 @@ describe("the tools act where they are told", () => {
     }
   });
 });
+
+describe("a log written whole keeps its salt only once it is written", () => {
+  test("a rewrite that fails leaves the appends that follow readable", () => {
+    const dir = folder();
+    const path = join(dir, "app.sky.log");
+    const source = `record Note {\n  id: Id\n  personal body of id: Text\n}\nshared notes: List[Note] = []\nshared n = 0\neffect keep(t: Text) {\n  allow anyone\n  notes[caller] <- Note { id: caller, body: t }\n}\neffect bump() {\n  allow anyone\n  n <- n + 1\n}\neffect forget_me() {\n  allow anyone\n  forget caller\n}\nscreen Page { text "{n}" }\n`;
+    const world = new World(load(source));
+    attachLog(world, path);
+    world.call("keep", "anna", [vtext("secret")]);
+    world.call("bump", "bob", []);
+    const store = world.store!;
+    world.store = () => {
+      throw new Error("disk full");
+    };
+    // The rewrite that forget makes fails; what the call answers is not what this test is about.
+    try {
+      world.call("forget_me", "anna", []);
+    } catch {}
+    world.store = store;
+    world.call("bump", "bob", []);
+    world.call("bump", "bob", []);
+    world.flush?.();
+    world.closeLog?.();
+    const again = new World(load(source));
+    attachLog(again, path);
+    expect(again.logCut).toBeNull();
+    expect(again.read("n")).toEqual(world.read("n"));
+    again.closeLog?.();
+  });
+});
+
+describe("the last three small problems", () => {
+  test("a mistake in a hole with escaped quotes is at its column, and a form's block may end an effect", () => {
+    let error: Error | undefined;
+    try {
+      load(`screen Page { text "{\\"a\\" + zz}" }`);
+    } catch (err) {
+      error = err as Error;
+    }
+    expect(error?.message).toBe("1:30: unknown name zz");
+    expect(() => load(`screen Page {\n  local name = "x"\n  text "{name + \\"!\\"}"\n}\n`)).not.toThrow();
+    expect(() => load(`record R {\n  id: Id\n  n: Int\n}\nshared rs: List[R] = []\neffect many() -> Int locks rs {\n  allow anyone\n  count(rs) { r in r.n > 0 }\n}\nscreen Page { text "x" }\n`)).not.toThrow();
+  });
+});
