@@ -8,6 +8,8 @@ import { carriedBy, collectProgram, ENTRY, payload } from "./bundle.ts";
 import manifest from "../../package.json";
 import { attachLog, copyLog, lockLog, logCutLine, logHolder, readLogBytes } from "../log/disk.ts";
 import { writeSqliteLog } from "../log/sqlite.ts";
+import { problemsOf, statementsOf } from "../db/check.ts";
+import { postgresDriver } from "../db/postgres.ts";
 import { encode } from "../value/codec.ts";
 import { rec, vint, vtext, type Value } from "../value/value.ts";
 import { operatorText } from "../runtime/call/admit.ts";
@@ -187,6 +189,42 @@ function programFolder(start: string): string {
   }
 }
 
+// Each statement of a program asked of its database. Says each mistake where it is written, and how many there were.
+async function checkDatabases(prog: ReturnType<typeof resolveProgram>, file: string): Promise<number> {
+  const statements = statementsOf(prog);
+  let problems = 0;
+  for (const secret of prog.secrets) {
+    if (secret.source !== "postgres") continue;
+    const mine = statements.filter((statement) => statement.db === secret.name);
+    const url = process.env[secret.env];
+    if (!url) {
+      console.error(`${secret.name}: not checked, since ${secret.env} is not set`);
+      problems++;
+      continue;
+    }
+    const driver = postgresDriver(url, { max: 1 });
+    let wrong = 0;
+    try {
+      for (const statement of mine) {
+        let found: string[];
+        try {
+          found = problemsOf(prog, statement, await driver.describe!(statement.sql, statement.write));
+        } catch (err) {
+          const error = err as { errno?: string; message?: string };
+          found = [`${error.message ?? String(err)}${error.errno ? ` (${error.errno})` : ""}`];
+        }
+        for (const problem of found) console.error(`${statement.at.file ?? file}:${statement.at.line}:${statement.at.col}: ${secret.name}: ${problem}`);
+        wrong += found.length;
+      }
+    } finally {
+      await driver.close?.();
+    }
+    console.log(`${secret.name}: ${mine.length} statement${mine.length === 1 ? "" : "s"}, ${wrong ? `${wrong} mistake${wrong === 1 ? "" : "s"}` : "ok"}`);
+    problems += wrong;
+  }
+  return problems;
+}
+
 // ---- the commands
 
 const PORT: Flag = { kind: "port", value: "<port>", help: "the port to listen on; PORT, or 4173" };
@@ -228,12 +266,17 @@ const COMMANDS: Record<string, Command> = {
     min: 1,
     max: 1,
     help: "compile a program and say every mistake, without running it",
-    flags: {},
+    flags: {
+      "--db": { kind: "switch", help: "ask each database the program connects to about each of its statements; the address is read from the environment, as the server reads it" },
+    },
     async run(a) {
       const file = entryOf(a.pos[0]!);
       const prog = compiled(file, await programText(file));
       const count = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
       console.log(`${file}: ok (${count(prog.screens.size, "screen")}, ${count(prog.effects.size - 1, "effect")})`);
+      if (!a.flags.has("--db")) return;
+      const problems = await checkDatabases(prog, file);
+      process.exit(problems ? 1 : 0);
     },
   },
   graph: {

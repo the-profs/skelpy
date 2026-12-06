@@ -6,6 +6,8 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 
 ### Added
 
+- `skelpy check app.sky --db` asks each database the program connects to about each of its statements, before it runs: a column or a table that is not there, a column of another kind than its field, a column that may be NULL for a field that is not an `Option`, an enum of the database with a value that is not a tag, and a value of another kind than the statement asks for. Each is said where it is written, and the command exits 1. The address is read from the environment, as the server reads it.
+
 - Writes to PostgreSQL: `after 0.ms shop.exec("insert ...", a, b) key k then done(k) else refused(k)` is a message sent once the event is on disk, and it runs once: its key goes into a table `skelpy_done` in the same transaction of the database, so a write sent again after a restart, or by another server, is not done twice. A statement the database refuses goes to `else`; a database that cannot be reached is tried again, longer each time. At most 8 are in flight for a connection, and the others wait in the outbox. Tested against a real PostgreSQL; `bench/query.ts` measures it.
 - The values of a query and of a write are checked when the program compiles: a list or a record is refused where it is written, and not when the call runs.
 

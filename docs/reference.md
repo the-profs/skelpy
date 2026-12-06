@@ -6,7 +6,7 @@ Forms the interpreter in this repository accepts, including changes that are not
 
 ```
 skelpy dev <file.sky> [--port <port>] [--host <address>] [--slow] [--at <instant>]
-skelpy check <file.sky>
+skelpy check <file.sky> [--db]
 skelpy test [file.sky | folder]
 skelpy graph <file.sky | folder>
 skelpy build <file.sky> [--host] [--runtime <folder>]
@@ -24,7 +24,7 @@ Each command takes only its own flags, each flag a value of its kind, and as man
 
 Where a command takes `<file.sky>`, it also takes the program's folder when the folder's `sky.json` names the program's file with `main`; `test` given such a folder runs that one program. A `sky.json` may say `"skelpy": ">=0.4.0"`, the oldest skelpy that runs the program, and an older one stops and says so before it reads anything.
 
-`dev` serves the program at `http://localhost:4173` to this machine only; `--host 0.0.0.0` opens it to the network, and the first line says where it listens. The log is `<file.sky>.log`, next to the source. `check` compiles the program and reports every mistake without running it.
+`dev` serves the program at `http://localhost:4173` to this machine only; `--host 0.0.0.0` opens it to the network, and the first line says where it listens. The log is `<file.sky>.log`, next to the source. `check` compiles the program and reports every mistake without running it. With `--db` it also asks each database the program connects to about each of its statements (see Databases).
 
 `test` runs the tests of one program, or of every `.sky` file under a folder, the current one when none is given, leaving out `packages/`, `dist/`, `release/`, `node_modules/`, and hidden folders. It says each program, then how many tests ran in how many programs, and exits 1 when a test fails or when there was no test to run.
 
@@ -280,6 +280,16 @@ effect synced(order: Id) {
 - `then` and `else` are effects of the clock, `allow caller == clock`, each the event that marks the message done. Without `then`, an event of the clock says it was done. A message whose write was answered and not recorded when the server stopped is sent again when it starts, and the database's key answers it.
 - A connection to PostgreSQL writes through a pool of its own, of 8, which is opened by the first write; the pool that reads stays read-only. The writes beyond 8 wait in the outbox in their order. A write is not an expression: `shop.exec(...)` alone does not compile, since what it returns would come before the database answered.
 - `connect("memory://name")` takes a write as a database does, once by its key, and answers at once.
+
+`skelpy check app.sky --db` asks each database of the program about each of its statements before the program runs. The address is read from the environment, as the server reads it, so a CI job that has the database's address checks the program against it. PostgreSQL analyzes each statement without running it, in a transaction that reads only, and says the kind of each value and of each column, and whether a column of a table may be NULL. Each mistake is said where the statement is written, and the command exits 1:
+
+- a statement the database does not take, with its code: a column or a table that is not there, a type that does not match;
+- a column that the record asks for and the query does not give, or one the query gives and the record does not have;
+- a column of another kind: a `numeric` read as an `Int` or an amount, a `timestamp` without a zone read as a `Time`, an enum of the database that holds a value that is not a tag of the program's enum;
+- a column of a table that may be NULL, read as a field that is not an `Option`;
+- a value of another kind than the database asks for, and a statement that asks for more values than it is given.
+
+A connection whose address is not set is said, and counts as a mistake, since it was not checked.
 
 ## Modules
 
