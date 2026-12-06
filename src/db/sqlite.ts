@@ -3,6 +3,9 @@
 // when it is sent. The file is opened twice. The handle that reads is read-only, so a query that writes is refused by
 // SQLite itself; the handle that writes runs each write in a transaction with its key.
 import { Database, type Statement as Prepared } from "bun:sqlite";
+import { mkdtempSync, rmSync } from "fs";
+import { tmpdir } from "os";
+import { join } from "path";
 import { DONE_TABLE, paramCell, WriteError, type Driver, type Row, type Written } from "./driver.ts";
 import type { Column, Description } from "./check.ts";
 import type { Value } from "../value/value.ts";
@@ -111,6 +114,32 @@ export function sqliteDriver(path: string, options: { busyMs?: number } = {}): D
       writer?.close();
       reader = writer = null;
       tableMade = false;
+    },
+  };
+}
+
+// A database of SQLite for one test: a file of its own in a new folder, made by the statements the test gives, and
+// removed when the test ends. It is a file and not one in memory, since the driver opens it twice.
+export function testDatabase(sql: string): { driver: Driver; remove: () => void } {
+  const dir = mkdtempSync(join(tmpdir(), "skelpy-test-db-"));
+  const path = join(dir, "test.db");
+  try {
+    const made = new Database(path, { create: true });
+    try {
+      made.exec(sql);
+    } finally {
+      made.close();
+    }
+  } catch (err) {
+    rmSync(dir, { recursive: true, force: true });
+    throw err;
+  }
+  const driver = sqliteDriver(path);
+  return {
+    driver,
+    remove: () => {
+      void driver.close?.();
+      rmSync(dir, { recursive: true, force: true });
     },
   };
 }

@@ -7,7 +7,7 @@ import { assertSchema, schemaHeader, type SchemaHeader } from "../check/schema.t
 import { runQuery, type Database } from "./query.ts";
 import { QUERY_ROWS, RowError, rowValue, Suspend, WriteError, type CellMode, type Driver, type Row, type Written } from "../db/driver.ts";
 import { postgresDriver } from "../db/postgres.ts";
-import { sqliteDriver } from "../db/sqlite.ts";
+import { sqliteDriver, testDatabase } from "../db/sqlite.ts";
 import { mysqlDriver } from "../db/mysql.ts";
 import { isDatabase } from "../check/expr.ts";
 
@@ -1233,9 +1233,29 @@ export class World {
         world.execTest(test.body);
       } catch (err) {
         failures.push(`${test.name}: ${err instanceof Error ? err.message : String(err)}`);
+      } finally {
+        world.removeTestDatabases();
       }
     }
     return failures;
+  }
+
+  // The databases the tests gave their connections, each removed when its test ends.
+  private testDatabases: { name: string; remove: () => void }[] = [];
+
+  testDatabase(name: string, sql: string | undefined) {
+    if (sql === undefined) throw new Error(`the statements of ${name}'s database were not read: give its file to skelpy test, which reads it beside the test`);
+    const made = testDatabase(sql);
+    void this.drivers.get(name)?.close?.();
+    this.testDatabases.push({ name, remove: made.remove });
+    this.drivers.set(name, made.driver);
+  }
+
+  removeTestDatabases() {
+    for (const made of this.testDatabases.splice(0)) {
+      this.drivers.delete(made.name);
+      made.remove();
+    }
   }
 
   snapshot(session: string, full = true): Value {
@@ -2172,7 +2192,11 @@ export class World {
     } catch (err) {
       if (err instanceof WriteError) return settle({ error: err });
       // An address that is not set is a server that is not ready yet, which an operator mends.
-      if (err instanceof Halt) return settle({ error: new WriteError(err.detail ?? err.message, true) });
+      // The server log names the connection before what went wrong, so the reason does not name it again.
+      if (err instanceof Halt) {
+        const reason = err.detail ?? err.message;
+        return settle({ error: new WriteError(reason.startsWith(`${exec.db}: `) ? reason.slice(exec.db.length + 2) : reason, true) });
+      }
       return settle({ error: new WriteError(err instanceof Error ? err.message : String(err), false) });
     }
     if (!(asked instanceof Promise)) return settle({ answer: asked });
@@ -2445,6 +2469,7 @@ export class World {
       set screenArgs(value) { w.screenArgs = value; },
       session: (name, id) => w.session(name, id),
       close: (name) => w.close(name),
+      testDatabase: (name, sql) => w.testDatabase(name, sql),
       ev: (expr, env) => w.ev(expr, env),
       evBound: (expr, env) => w.evBound(expr, env),
       invoke: (stmt, env, session) => w.invoke(stmt, env, session),

@@ -144,6 +144,19 @@ record Customer {
 
 What is personal is the field of the record that marks it: `customer.name` is personal, and the `name` of another record that does not mark it is not. A value of a record that holds a personal field carries it, so two customers compared with `==` are compared in their names too, and that comparison cannot decide a `reject`, a `tell`, or an `allow`. Whether a row is there, `customers[id] is some`, is not personal. Where the compiler cannot know the record of a value, as for a collection with no declared kind that nothing writes, a field is taken as personal when any record marks a field of that name.
 
+What a person types as their own is checked like any argument: `if name == "" { reject "write your name" }` refuses, since the refusal goes to that person. A value of someone else, or one read from a row, does not decide a refusal.
+
+A personal value goes to another effect, in a call or a message, only to be filed as the same person's. In `projects/courses` a student enrols through the catalog, which knows the course's teacher, and the enrolment is kept by another module:
+
+```sky fragment
+// catalog.sky
+effect enrol(course: Id, personal name of caller: Text) { ... after 0.ms enrolments.ask(course, found.teacher, caller, name) key attempt else not_enrolled(attempt) }
+// enrolments.sky
+effect ask(course: Id, teacher: Id, student: Id, personal name of student: Text) locks enrolments { allow caller == clock ... }
+```
+
+`ask` takes `name` as `student`'s, and the message gives `caller` for `student`: the compiler checks that the person matches. The message holds the name marked as that person's, so a `forget` before it is delivered clears it there too.
+
 `forget` removes that person's marked values. It rewrites them in the log, in the live state, in a message that has not been delivered yet, and in the checkpoints this process holds. The event that records the deletion does not contain the deleted values. A copy already committed on another log receives a deletion. `forgotten caller` is true only when the local index is empty and every delivered copy has been confirmed deleted. Until the acknowledgement, `forgotten` is false, even when the text on this log is already gone. A node that never answers leaves `forgotten` false. A file written by `skelpy copy` is not rewritten.
 
 ## What gets committed

@@ -13,6 +13,9 @@ export type Stmt =
   | { k: "call"; name: string; args: SExpr[]; as?: string; span: Span }
   | { k: "session"; name: string; span: Span }
   | { k: "close"; name: string; span: Span }
+  // `database shop "create table ..."` or `database shop from "shop.sql"` in a test: the connection is a new database
+  // of SQLite for this test, made by those statements. A file is read beside the test's file when the program loads.
+  | { k: "database"; name: string; sql?: string; file?: string; span: Span }
   | { k: "expect"; expr: SExpr; span: Span }
   | { k: "expectFailure"; name: string; span: Span }
   | { k: "expectReject"; text: string; span: Span }
@@ -520,15 +523,19 @@ class Parser {
     const view = this.qname();
     this.eatWord("limit");
     const limit = Number(this.eatNum());
+    // `where` and `sort` may come in either order, each once.
     let where: SExpr | null = null;
-    if (this.isId("where")) {
-      this.i++;
-      where = this.expr();
-    }
     let sort: string | null = null;
-    if (this.isId("sort")) {
-      this.i++;
-      sort = this.eatId();
+    for (;;) {
+      if (this.isId("where")) {
+        if (where) fail(this.peek().span, `flow ${name} says where once`);
+        this.i++;
+        where = this.expr();
+      } else if (this.isId("sort")) {
+        if (sort) fail(this.peek().span, `flow ${name} says sort once`);
+        this.i++;
+        sort = this.eatId();
+      } else break;
     }
     return { k: "flow", name, collection, params, view, limit, where, sort, span };
   }
@@ -633,6 +640,16 @@ class Parser {
       const span = this.eatKw("session").span;
       return { k: "session", name: this.eatId(), span };
     }
+    const after = this.peekAt(1);
+    if (t.k === "id" && t.s === "database" && after.k === "id" && after.span.line === t.span.line) {
+      this.i++;
+      const name = this.qname();
+      if (this.isId("from")) {
+        this.i++;
+        return { k: "database", name, file: this.eatStr(), span: t.span };
+      }
+      return { k: "database", name, sql: this.eatStr(), span: t.span };
+    }
     if (t.k === "kw" && t.s === "close") {
       const span = this.eatKw("close").span;
       this.eatKw("session");
@@ -667,6 +684,11 @@ class Parser {
     // A line that does not start with a keyword is a write `path <- value`, a change `name = value`, a call on a
     // line of its own, or else a value: the result of an effect, whatever expression it is.
     const start = this.i;
+    // `locks` belongs to the effect's header, since it says what the whole effect may write.
+    const next = this.peekAt(1);
+    if (t.k === "id" && t.s === "locks" && next.k === "id" && next.span.line === t.span.line) {
+      fail(t.span, "locks is written in the effect's header, before its body", `effect name(...) locks ${next.s} {`);
+    }
     if (t.k === "id") {
       const path = this.path();
       if (this.isSym("<-")) {
@@ -1169,7 +1191,12 @@ class Parser {
         const kind = (name === "query" || name === "one") && this.isSym("[") ? this.queryKind() : undefined;
         if (this.isSym("(")) {
           const args = this.args();
-          e = deeper({ k: "method", recv: e, name, args, ...(kind ? { kind } : {}), span: e.span }, e, ...args);
+          let as: string | undefined;
+          if (this.isKw("as")) {
+            this.eatKw("as");
+            as = this.eatId();
+          }
+          e = deeper({ k: "method", recv: e, name, args, ...(kind ? { kind } : {}), ...(as !== undefined ? { as } : {}), span: e.span }, e, ...args);
         } else if (kind) fail(at, `${name}[${kind.name}] is a query, and is called with its SQL`, `${name}[${kind.name}]("select ...")`);
         else e = deeper({ k: "field", a: e, name, at, span: e.span }, e);
         continue;
@@ -1398,7 +1425,8 @@ class Parser {
       this.eatSym(")");
       return { k: "some", name };
     }
-    return { k: "tag", name: this.eatId() };
+    // A tag of another module is named with it: `is orders.Paid`.
+    return { k: "tag", name: this.qname() };
   }
 
   private collectionBlock(name: string, args: SExpr[], span: Span): SExpr {

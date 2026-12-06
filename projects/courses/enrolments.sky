@@ -1,0 +1,143 @@
+// A student's place in a course. An enrolment asks the seats for one: it is admitted when a seat was taken,
+// and waits when none was left. A student who withdraws passes the seat to the first who waits.
+// The teacher of the course marks the students admitted; a mark, like a name, is the student's own.
+import seats
+
+export secret registry = sqlite(env("COURSES_DB"))
+
+export enum State { Asked Admitted Waiting Withdrawn }
+
+export record Enrolment {
+  id: Id
+  course: Id
+  teacher: Id
+  student: Id
+  state: State
+  turn: Int
+  personal name of student: Text
+  personal mark of student: Option[Int]
+  registered: Bool
+}
+
+export view MyCourse(Enrolment) {
+  allow anyone
+  id
+  course
+  state
+  name
+  mark
+}
+
+export view ClassRow(Enrolment) {
+  allow anyone
+  id
+  course
+  turn
+  state
+  name
+  mark
+}
+
+export shared enrolments: List[Enrolment] = []
+
+export flow mine(enrolments) as MyCourse limit 20 where student == caller
+export flow my_class(enrolments) as ClassRow limit 100 sort turn where teacher == caller
+
+// The catalog sends this with the course's teacher, which it read from the course.
+export effect ask(course: Id, teacher: Id, student: Id, personal name of student: Text) locks enrolments {
+  allow caller == clock
+  let held = count(enrolments) { e in e.course == course and e.student == student and e.state != Withdrawn }
+  if held > 0 {
+    reject "already enrolled"
+  }
+  let turn = count(enrolments) { e in true } + 1
+  let id = Id.new()
+  enrolments[id] <- Enrolment { id: id, course: course, teacher: teacher, student: student, state: Asked, turn: turn, name: name, mark: none, registered: false }
+  after 0.ms seats.take(course) key id then admitted(id) else waiting(id)
+}
+
+// A seat was taken. An enrolment withdrawn while it waited for the seat gives it back.
+effect admitted(registry: secret, id: Id) {
+  allow caller == clock
+  if enrolments[id] is some(held) {
+    if held.state == Withdrawn {
+      after 0.ms seats.give_back(held.course)
+    } else {
+      enrolments[id].state <- Admitted
+      after 0.ms registry.exec("insert into registrations (enrolment, course, student) values ($1, $2, $3)", id, held.course, held.student) key id then registered(id) else not_registered(id)
+    }
+  }
+}
+
+effect waiting(id: Id) {
+  allow caller == clock
+  if enrolments[id] is some(held) {
+    if held.state == Asked {
+      enrolments[id].state <- Waiting
+    }
+  }
+}
+
+// The school's registry, a database the office keeps, holds who is admitted to which course: never a name.
+effect registered(id: Id) {
+  allow caller == clock
+  if enrolments[id] is some(held) {
+    enrolments[id].registered <- true
+  }
+}
+
+effect not_registered(id: Id) {
+  allow caller == clock
+}
+
+// A student withdraws. A seat held passes to the first who waits for the course, or back to the course.
+export effect withdraw(registry: secret, id: Id) locks enrolments {
+  allow enrolments[id] is some(held) and held.student == caller
+  if enrolments[id] is some(held) {
+    if held.state == Withdrawn {
+      reject "already withdrawn"
+    }
+    enrolments[id].state <- Withdrawn
+    if held.state == Admitted {
+      let gone = Id.new()
+      after 0.ms registry.exec("delete from registrations where enrolment = $1", id) key gone else not_registered(id)
+      let next = fold(enrolments, 0) { low, e in if e.course == held.course and e.state == Waiting and (low == 0 or e.turn < low) { e.turn } else { low } }
+      if next == 0 {
+        after 0.ms seats.give_back(held.course)
+      } else {
+        let first = fold(enrolments, id) { found, e in if e.course == held.course and e.turn == next { e.id } else { found } }
+        if enrolments[first] is some(promoted) {
+          enrolments[first].state <- Admitted
+          let entry = Id.new()
+          after 0.ms registry.exec("insert into registrations (enrolment, course, student) values ($1, $2, $3)", first, promoted.course, promoted.student) key entry then registered(first) else not_registered(first)
+        }
+      }
+    }
+  }
+}
+
+// The teacher of the course marks a student admitted to it, from 1 to 10.
+export effect mark(id: Id, grade: Int) {
+  allow enrolments[id] is some(held) and held.teacher == caller
+  if grade < 1 or grade > 10 {
+    reject "a mark is from 1 to 10"
+  }
+  if enrolments[id] is some(held) {
+    if held.state != Admitted {
+      reject "only a student admitted is marked"
+    }
+    enrolments[id].mark <- some(grade)
+  }
+}
+
+export record Registration {
+  enrolment: Id
+  course: Id
+  student: Id
+}
+
+// What the registry holds for a course, for the office.
+export effect registrations(registry: secret, course: Id) -> List[Registration] {
+  allow caller == operator
+  registry.query[Registration]("select enrolment, course, student from registrations where course = $1 order by enrolment", course)
+}

@@ -1,5 +1,7 @@
 // A program in many files: docs/design/modules.md.
 import { describe, expect, test } from "bun:test";
+import { readdirSync } from "fs";
+import { tmpdir } from "os";
 import { CompileErrors, type CompileError } from "../src/errors/errors.ts";
 import { mapTree, programUnits, resolveProgram } from "../src/package/package.ts";
 import { World } from "../src/runtime/world.ts";
@@ -560,5 +562,35 @@ describe("then: what follows a message that was taken", () => {
 
   test("then names a message that is taken once, so the message has a key", () => {
     expect(mistakes({ "app.sky": app.replace("key who then", "then"), "seats.sky": seats })[0]).toContain("then follows a message that is taken once, so the message names a key");
+  });
+});
+
+describe("tests of a program in modules", () => {
+  const tested = (files: Record<string, string>) => new World(resolveProgram(files["app.sky"]!, mapTree(new Map(Object.entries(files))), "app.sky", true)).runTests();
+  const shop = `export enum State { Open Paid }\n\nexport record Order {\n  id: Id\n  state: State\n}\n\nexport shared orders: List[Order] = []\n\nexport effect place() -> Id {\n  allow caller == operator\n  let id = Id.new()\n  orders[id] <- Order { id: id, state: Open }\n  id\n}\n`;
+
+  test("a test calls another module's effect with as, names its tags, and its file repeats the imports it needs", () => {
+    const app = `import shop\n\nscreen Home {\n  text "x"\n}\n`;
+    const tests = `import shop\n\ntest "an order is open" {\n  let id = shop.place() as operator\n  expect shop.orders[id].state is shop.Open\n}\n`;
+    expect(tested({ "app.sky": app, "app.test.sky": tests, "shop.sky": shop })).toEqual([]);
+    const wrong = tests.replace("is shop.Open", "is shop.Paid");
+    expect(tested({ "app.sky": app, "app.test.sky": wrong, "shop.sky": shop })[0]).toContain("expected shop.orders[id].state is shop.Paid");
+  });
+
+  test("a test gives a connection a database of SQLite, made by the statements beside it, and removes it after", () => {
+    const store = `export secret db = sqlite(env("STORE_DB"))\n\nexport record Sale {\n  id: Int\n}\n\nexport effect sell(db: secret, id: Int) {\n  allow anyone\n  after 0.ms db.exec("insert into sales (id) values ($1)", id) key id else lost(id)\n}\n\neffect lost(id: Int) {\n  allow caller == clock\n}\n\nexport effect sales(db: secret) -> List[Sale] {\n  allow caller == operator\n  db.query[Sale]("select id from sales order by id")\n}\n`;
+    const app = `import store\n\nscreen Home {\n  text "x"\n}\n\ntest "two sales" {\n  database store.db from "db/schema.sql"\n  session anna\n  store.sell(1) as anna\n  store.sell(2) as anna\n  let listed = store.sales() as operator\n  expect count(listed) { s in true } == 2\n}\n\ntest "a database of its own for each test" {\n  database store.db "create table sales (id integer primary key)"\n  let listed = store.sales() as operator\n  expect count(listed) { s in true } == 0\n}\n`;
+    const files = { "app.sky": app, "store.sky": store, "db/schema.sql": "create table sales (id integer primary key);\n" };
+    const before = readdirSync(tmpdir()).filter((name) => name.startsWith("skelpy-test-db-")).length;
+    expect(tested(files)).toEqual([]);
+    expect(readdirSync(tmpdir()).filter((name) => name.startsWith("skelpy-test-db-")).length).toBe(before);
+    expect(() => tested({ ...files, "db/schema.sql": undefined as unknown as string })).toThrow(/db\/schema.sql is not there/);
+    const pg = { ...files, "store.sky": store.replace('sqlite(env("STORE_DB"))', 'postgres(env("STORE_DB"))') };
+    expect(() => tested(pg)).toThrow(/store.db is a database of postgres, and a test gives a database of SQLite/);
+    // Without one, the write waits for an address, and the server log says so once.
+    const bare = new World(resolveProgram(files["app.sky"], mapTree(new Map(Object.entries(files))), "app.sky"));
+    bare.call("store.sell", "anna", [vint(1n)]);
+    expect(bare.logs).toContain("store.db: STORE_DB is not set, so the database is not reached");
+    expect(mistakes({ "app.sky": `shared n = 0\neffect e() {\n  allow anyone\n  database n "x"\n}\nscreen Home {\n  text "{n}"\n}\n` })[0]).toContain("database cannot be in an effect");
   });
 });

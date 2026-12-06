@@ -534,6 +534,12 @@ class Checker {
       case "session":
         scope.set(stmt.name, ID);
         return;
+      case "database": {
+        const secret = this.prog.secrets.find((item) => item.name === stmt.name);
+        if (!secret) this.err(stmt.span, `${stmt.name} is not a connection of this program`);
+        else if (secret.source !== "sqlite") this.err(stmt.span, `${stmt.name} is a database of ${secret.source}, and a test gives a database of SQLite`, "test with a connection of SQLite, or with connect(\"memory://...\")");
+        return;
+      }
       case "tell": {
         const screen = stmt.op === "go" ? this.prog.screens.get(stmt.arg) : undefined;
         if (screen) this.callArgs(stmt.arg, screen.params, stmt.args, scope, stmt.span);
@@ -576,7 +582,9 @@ class Checker {
     if (!fits(got, want)) this.err(expr.span, `expected ${show(want)}, found ${show(got)}`);
   }
 
-  private path(path: Path, scope: Scope, span: Span): Ty {
+  // A path that is written names a row that is there or is made by it: each row it reads by index is the row, and
+  // not an Option, so a field that is an Option itself is written as one.
+  private path(path: Path, scope: Scope, span: Span, writing = false): Ty {
     let t = scope.get(path.root) ?? this.shared.get(path.root);
     if (!t) {
       this.err(path.span, `unknown name ${path.root}`, didYouMean(path.root, this.namesIn(scope)));
@@ -586,6 +594,7 @@ class Checker {
       if (step.k === "index") {
         const key = this.expr(step.i, scope);
         t = this.indexed(t, key, step.i.span, step === path.steps[0] && this.isShared(path.root, scope) ? path.root : null);
+        if (writing && t.k === "opt") t = t.of;
       } else {
         step.rec = this.fieldRecord(t);
         t = this.fieldOf(t, step.name, step.at ?? span);
@@ -602,9 +611,7 @@ class Checker {
       want = scope.get(stmt.path.root) ?? this.shared.get(stmt.path.root) ?? ANY;
       if (!scope.has(stmt.path.root) && !this.shared.has(stmt.path.root)) this.err(stmt.path.span, `unknown name ${stmt.path.root}`);
     } else {
-      // A write names a row that is there or is made by it, so what is written is the row and not an Option.
-      const t = this.path(stmt.path, scope, stmt.span);
-      want = t.k === "opt" && steps[steps.length - 1]!.k === "index" ? t.of : t.k === "opt" ? t.of : t;
+      want = this.path(stmt.path, scope, stmt.span, true);
     }
     if (got.k === "secret") this.err(stmt.expr.span, "a secret cannot be stored");
     else if (!fits(got, want)) this.err(stmt.expr.span, `${this.describe(stmt.path)} is ${show(want)}, found ${show(got)}`);

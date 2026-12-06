@@ -24,6 +24,7 @@ function eachStmt(body: Stmt[], fn: (s: Stmt) => void) {
 const NOT_IN_EFFECT: Record<string, string> = {
   session: "a session is made in a test",
   close: "a session is closed in a test",
+  database: "a test gives a connection a database of its own",
   expectFailure: "`expect failure` follows a call in a test",
   expectReject: "`expect reject` follows a call in a test",
   local: "a `local` belongs to a screen",

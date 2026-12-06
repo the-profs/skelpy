@@ -111,8 +111,8 @@ describe("skelpy mcp", () => {
     expect(bad.structuredContent!.ok).toBe(false);
     expect((bad.structuredContent!.errors as { line: number; reason: string }[])[0]).toMatchObject({ line: 17, reason: "unknown name stok" });
     expect(bad.content[0]!.text).toContain("--> shop.sky:17");
-    // A leak is an error, and says so: a refusal that depends on a person's note tells whoever called something of it.
-    const leak = await call(server, "check", { path: "shop.sky", source: shop.replace("  stock <- stock - 1\n", "  if note == \"\" {\n    reject \"no note: {note}\"\n  }\n  stock <- stock - 1\n") });
+    // A leak is an error, and says so: a refusal that depends on a stored note tells whoever called something of it.
+    const leak = await call(server, "check", { path: "shop.sky", source: shop.replace("  stock <- stock - 1\n", "  if orders[caller] is some(held) {\n    if held.note == note {\n      reject \"the same note\"\n    }\n  }\n  stock <- stock - 1\n") });
     expect(leak.structuredContent!.ok).toBe(false);
     expect(leak.content[0]!.text).toContain("a personal condition cannot reject or tell");
     const outside = await call(server, "check", { path: "../../etc/passwd" });

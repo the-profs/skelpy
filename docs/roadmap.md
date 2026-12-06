@@ -41,7 +41,7 @@ What is built is not yet whole. These close it, and then 0.4.0 is released, when
 
 **1.3 The operator in a window.** Built on `main`. A person becomes the operator in a window by a one-time code that `skelpy operator link` prints, as devices are linked. *Why:* I-37; today the operator acts only from the command line. Keeps rules 3 and 9.
 
-**1.4 A third program, as a user would write it.** A program for a real kind of work, in modules, reading and writing a database, with personal data and tests, written in the open as a user would, and shown with its `skelpy map`. *Why:* the [research](research.md) ends on it: the proof is a real application. It is also where the steps after this are tested before they are believed. *Done when:* it runs, its tests pass, and every friction found is either fixed or written as an open problem.
+**1.4 A third program, as a user would write it.** Built on `main`: [`projects/courses`](../projects/courses), evening courses of a language school, in four modules with a registry in SQLite, a waiting list, marks, and a check in a real browser. What it turned up is in its README: sixteen things fixed, among them `then` on a message, which lets two modules answer each other, a personal value carried by a message, and a test's own database; and eight written as limits, which the steps below take up. A program for a real kind of work, in modules, reading and writing a database, with personal data and tests, written in the open as a user would, and shown with its `skelpy map`. *Why:* the [research](research.md) ends on it: the proof is a real application. It is also where the steps after this are tested before they are believed. *Done when:* it runs, its tests pass, and every friction found is either fixed or written as an open problem.
 
 **1.5 Release 0.4.0.** Through the release workflow, with the changelog's section, when the owner says yes ([releasing](releasing.md)).
 
@@ -63,7 +63,7 @@ What every program meets, from the problems of the audit and from programs writt
 
 **3.1 Ids that cannot be guessed.** `Id.new()` today gives `...01000000`, `...02000000`, which can be guessed and are unreadable on a screen. An Id is random in 128 bits and the log keeps it, so a replay gives the same one; a short form is for people to read. *Why:* a guessable id is the first step of the access-control attacks the research cites (OWASP A01). Keeps rule 4.
 
-**3.2 A closed library of Int, Text, and Money.** `min`, `max`, `Int.parse` that gives an `Option`, and `Text.length`, `trim`, `lower`, `upper`, `starts_with`, `List.length`, `first`, `last`; a method not on the list does not compile. Money gets `amount.percent(22, round half_even)` and `amount.split(3)`, whose parts sum back, with the rounding written. Keeps rule 15.
+**3.2 A closed library of Int, Text, and Money.** `min`, `max`, `Int.parse` that gives an `Option`, and `Text.length`, `trim`, `lower`, `upper`, `starts_with`, `List.length`, `first`, `last`; a method not on the list does not compile. One row found by a condition, `first(rows) where e.state == Waiting sort turn`, where `projects/courses` takes two folds today. Money gets `amount.percent(22, round half_even)` and `amount.split(3)`, whose parts sum back, with the rounding written. Keeps rule 15.
 
 **3.3 Order and window of a flow.** `sort field desc` and `limit 50 from end`, so a chat shows its last messages. Keeps rule 18.
 
@@ -73,7 +73,7 @@ What every program meets, from the problems of the audit and from programs writt
 
 **3.6 A bounded `for` in an effect.** `for l in c.lines limit 20 { after 0.ms take_stock(l.product, l.qty) key l.id else release(caller) }` iterates a list the effect holds, with a required limit, and may only send messages or touch the same row. From the shop program, where a checkout of N lines became a chain of `after`. Keeps rules 1, 2, and 18.
 
-**3.7 A read of another row that may be old.** `effect add_to_cart(product: Id, qty: Int) reads catalog[product]` reads a row of a replica, takes no lock, and records the version it read; a role check is `reads roles[caller]`, and a price is read on the server and not sent by the window. A view field may be a lookup into a replica. From I-44. Keeps rules 1 and 2, since the read says it may be old.
+**3.7 A read of another row that may be old.** `effect add_to_cart(product: Id, qty: Int) reads catalog[product]` reads a row of a replica, takes no lock, and records the version it read; a role check is `reads roles[caller]`, and a price is read on the server and not sent by the window. A view field may be a lookup into a replica. From I-44, and from `projects/courses`, where the teacher is copied into each enrolment and a course's seats cannot be shown beside its title. Keeps rules 1 and 2, since the read says it may be old.
 
 **3.8 More aggregates, and fields only their owner sees.** `mean`, and a `where` in an aggregate; a screen that shows a total without receiving rows. `note to author` in a view sends the bytes only to the window of the subject. From I-28. Keeps rules 5, 7, and 8.
 
@@ -95,7 +95,7 @@ What no framework can give, because only a compiler that knows who may see each 
 
 **5.1 Organisations kept apart (A3).** `tenant Company` declares the boundary: every row belongs to one, an effect and a view run inside one, and a read across two does not compile. *Why:* one missing filter shows one company's data to another (the Asana case in the research).
 
-**5.2 Permissions as relationships (A4).** `allow caller in project.members` and `view Doc to project.members`, with roles as data, checked where `allow` and views are checked today.
+**5.2 Permissions as relationships (A4).** `allow caller in project.members` and `view Doc to project.members`, with roles as data, checked where `allow` and views are checked today. A personal field shown to a relation of its row for a reason, as the names and marks of a class to its teacher, which `projects/courses` cannot show today.
 
 **5.3 Many domains.** The design below, which is in this repository and in 0.3.0 for one process: what remains is a domain placed on another machine.
 

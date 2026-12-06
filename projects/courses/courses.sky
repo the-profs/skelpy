@@ -1,0 +1,49 @@
+// Evening courses of a language school. The office opens courses and adds seats. A student enrols; a seat is
+// taken, or the student waits. The teacher of a course marks its students. A name and a mark are the student's.
+import catalog
+import seats
+import enrolments
+
+// A student asks to be forgotten: the name and the marks go, and the place in the course stays.
+effect forget_me() {
+  allow anyone
+  forget caller
+}
+
+screen Home sees catalog.CourseCard, seats.SeatCount, enrolments.MyCourse, enrolments.ClassRow {
+  local name = ""
+
+  column gap 12 {
+    text "Courses"
+    // A teacher gives this number to the office, which opens the course with it.
+    text "Your number: {caller}"
+    input name label "Your name" placeholder "Name"
+    for course in catalog.all_courses key course.id {
+      row gap 8 {
+        text "{course.title}"
+        button "enrol" -> catalog.enrol(course.id, name)
+      }
+    }
+    for count in seats.seat_counts key count.id {
+      text "{count.left} seats left"
+    }
+    text "Mine"
+    for mine in enrolments.mine key mine.id {
+      row gap 8 {
+        text "{mine.name}: {mine.state}"
+        if mine.mark is some(given) {
+          text "mark {given}"
+        }
+        button "withdraw" -> enrolments.withdraw(mine.id)
+      }
+    }
+    button "forget me" -> forget_me()
+    text "My class"
+    for row in enrolments.my_class key row.id {
+      row gap 8 {
+        text "{row.turn}. {row.state}"
+        button "give 8" -> enrolments.mark(row.id, 8)
+      }
+    }
+  }
+}

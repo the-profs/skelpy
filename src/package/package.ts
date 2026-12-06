@@ -8,7 +8,7 @@ import { fail, type Span } from "../errors/errors.ts";
 import { rememberSource } from "../errors/render.ts";
 import { replaceFile } from "../log/disk.ts";
 import type { SType } from "../syntax/expr.ts";
-import { EXPORTABLE, parse, type Item } from "../syntax/parser.ts";
+import { EXPORTABLE, parse, type Item, type Stmt } from "../syntax/parser.ts";
 import type { Param } from "../syntax/expr.ts";
 import { readSource } from "../syntax/source.ts";
 import skelpyManifest from "../../package.json";
@@ -384,7 +384,10 @@ export function programUnits(source: string, dir: string | Tree, entry = "", tes
     for (const item of added) {
       if (item.k !== "test" && item.k !== "pure" && item.k !== "import") fail(item.span, `a test file holds tests, the pures they use, and imports, and not ${/^[aeiou]/.test(item.k) ? "an" : "a"} ${item.k}`, `declare it in ${base}.sky`);
     }
-    return [...items, ...added];
+    // A test file reads on its own, so it may import what its module imports: the same import is one import.
+    const same = (a: Item & { k: "import" }, b: Item & { k: "import" }) => a.module === b.module && a.as === b.as && JSON.stringify(a.names ?? null) === JSON.stringify(b.names ?? null);
+    const imported = items.filter((item): item is Item & { k: "import" } => item.k === "import");
+    return [...items, ...added.filter((item) => item.k !== "import" || !imported.some((known) => same(known, item)))];
   };
   const parsed = new Map<string, Item[]>([["", withTests("", parse(source))]]);
   const order: string[] = [];
@@ -466,10 +469,34 @@ export function entryOf(path: string): string {
   return join(path, ...manifest.main.split("/"));
 }
 
+// A test's `database shop from "shop.sql"` reads its file beside the test's own file, once, when the program loads,
+// so the statements a test runs are those of the files the program was checked with.
+function readTestDatabases(units: Unit[], tree: Tree, entry: string) {
+  const visit = (stmts: Stmt[], file: string) => {
+    for (const stmt of stmts) {
+      if (stmt.k === "if") {
+        visit(stmt.then, file);
+        visit(stmt.else, file);
+      }
+      if (stmt.k !== "database" || stmt.file === undefined) continue;
+      const cut = file.lastIndexOf("/");
+      const path = cut < 0 ? stmt.file : `${file.slice(0, cut)}/${stmt.file}`;
+      if (stmt.file.startsWith("/") || stmt.file.split("/").includes("..")) fail(stmt.span, `${stmt.file} is a path of the program's folder, beside the test's file`);
+      const text = tree.read(path);
+      if (text === null) fail(stmt.span, `${path} is not there`, `write the statements that make the database in ${path}`);
+      stmt.sql = text;
+    }
+  };
+  for (const unit of units) {
+    for (const item of unit.items) if (item.k === "test") visit(item.body, item.span.file ?? unit.file ?? entry);
+  }
+}
+
 export function resolveProgram(source: string, dir: string | Tree, entry = "", tests = false): Program {
   const tree = typeof dir === "string" ? diskTree(dir) : dir;
   checkSkelpyVersion(tree);
   const { units } = programUnits(source, tree, entry, tests);
+  readTestDatabases(units, tree, entry);
   // Each package a file uses is read once, as modules of the program, and each `use` is an import of one of them.
   const uses = units.flatMap((unit) => unit.items.filter((item): item is Item & { k: "use" } => item.k === "use"));
   const styles = new Map<string, string>();

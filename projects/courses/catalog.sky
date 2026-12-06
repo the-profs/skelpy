@@ -1,0 +1,47 @@
+// The courses the school offers. The office opens a course with its teacher. A student enrols through the
+// course, which knows its teacher, so the enrolment is told who may mark it.
+import enrolments
+
+export record Course {
+  id: Id
+  title: Text
+  teacher: Id
+}
+
+export view CourseCard(Course) {
+  allow anyone
+  id
+  title
+}
+
+export shared courses: List[Course] = []
+
+export flow all_courses(courses) as CourseCard limit 50 sort title
+
+export effect open_course(title: Text, teacher: Id) -> Id {
+  allow caller == operator
+  if title == "" {
+    reject "a course needs a title"
+  }
+  let id = Id.new()
+  courses[id] <- Course { id: id, title: title, teacher: teacher }
+  id
+}
+
+export effect enrol(course: Id, personal name of caller: Text) {
+  allow anyone
+  if name == "" {
+    reject "write your name"
+  }
+  if courses[course] is some(found) {
+    let attempt = Id.new()
+    after 0.ms enrolments.ask(course, found.teacher, caller, name) key attempt else not_enrolled(attempt)
+  } else {
+    reject "no such course"
+  }
+}
+
+// An enrolment refused, because the student holds one in the course already, leaves nothing to undo.
+effect not_enrolled(attempt: Id) {
+  allow caller == clock
+}
