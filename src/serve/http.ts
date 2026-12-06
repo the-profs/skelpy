@@ -279,6 +279,7 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
   };
   const sessions = new Map<object, string>();
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let slowLane: ReturnType<typeof setInterval> | undefined;
   let n = 0;
   const runtime = opts.embedded ? (opts.runtime ?? embeddedRuntime()) : "";
   const lanes = new Map<object, { chunks: Uint8Array[]; readyAt: number }>();
@@ -424,7 +425,7 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
           world.arrive(name, cursor);
           send(ws, base && cursor > 0n ? world.reconnect(name, cursor) : world.snapshot(name, true));
           world.markCaughtUp(name);
-          flushTells(ws);
+          flushTells();
           arrived(name);
           return;
         }
@@ -435,7 +436,8 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
         }
         if (kind === "resume") {
           send(ws, world.resume(name));
-          broadcast(false, world.screenName(name));
+          // A window that wakes is there again for the others on its screen.
+          arrived(name);
           return;
         }
         if (kind === "go") {
@@ -486,7 +488,7 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
                 id: vtext(id ?? ""),
                 failure: vtext(failure),
               }));
-              flushTells(ws);
+              flushTells();
             };
             if (outcome.parked && live) {
               await new Promise((resolve) => setTimeout(resolve, world.slow ? 350 : 40));
@@ -539,9 +541,17 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
 
   arm();
   if (logPath) announceLog(logPath, server.port, operatorToken);
+  // A server that stops stops its clock and its slow lane, so nothing it scheduled writes after it let go of the log.
+  const stopListening = server.stop.bind(server);
+  server.stop = ((closeActive?: boolean) => {
+    clearTimeout(timer);
+    clearInterval(slowLane);
+    world.clock = null;
+    return stopListening(closeActive);
+  }) as typeof server.stop;
 
   if (world.slow) {
-    setInterval(() => {
+    slowLane = setInterval(() => {
       const now = Date.now();
       for (const [ws, lane] of lanes) {
         if (now < lane.readyAt) continue;
@@ -647,10 +657,13 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
     });
   }
 
-  function flushTells(ws: { send(data: Uint8Array): void }) {
+  // A tell goes to the window of the session it was said to, and to no other: a download, a focus, or a move meant
+  // for one person never reaches the next window that happens to be flushed. One whose window is gone is dropped.
+  function flushTells() {
     while (world.tells.length) {
       const tell = world.tells.shift()!;
-      send(ws, rec({ k: vtext("tell"), op: vtext(tell.op), arg: vtext(tell.arg), args: { t: "list", xs: tell.args } }));
+      const told = rec({ k: vtext("tell"), op: vtext(tell.op), arg: vtext(tell.arg), args: { t: "list", xs: tell.args } });
+      for (const [client, who] of sessions) if (who === tell.who) send(client as { send(data: Uint8Array): void }, told);
     }
   }
 

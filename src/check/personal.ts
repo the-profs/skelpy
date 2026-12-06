@@ -85,6 +85,16 @@ export function checkPersonal(prog: Program) {
           const args = stmt.k === "after" ? [...stmt.args, ...(stmt.compensate?.args ?? []), ...(stmt.key ? [stmt.key] : [])] : stmt.args;
           for (const arg of args) if (isTainted(arg, tainted, prog)) fail(stmt.span, "a personal value needs a personal field");
         }
+        // A window keeps what it is given, so a personal value, or a record that holds one, does not reach it by
+        // `=` or a `tell`: it reaches a window through a view or a message, which seal it for anyone else.
+        if (stmt.k === "assign" || stmt.k === "tell") {
+          const given = stmt.k === "assign" ? [stmt.expr] : stmt.args;
+          for (const value of given) {
+            if (isTainted(value, tainted, prog) || carriesPersonal(prog, prog.types.get(value))) {
+              fail(value.span, `a personal value cannot be given to a window by ${stmt.k === "assign" ? "=" : "tell"}`, "show it through a view, which only its subject sees whole");
+            }
+          }
+        }
         if (stmt.k === "if") {
           if (isTainted(stmt.cond, tainted, prog) && stmtsHave(stmt.then.concat(stmt.else), (s) => s.k === "reject" || s.k === "tell")) {
             fail(stmt.span, "a personal condition cannot reject or tell");

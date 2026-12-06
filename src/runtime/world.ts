@@ -357,7 +357,8 @@ export class World {
     if (flag && isTruthy(state.locals.get(flag) ?? { t: "bool", v: false })) {
       const closed = { t: "bool" as const, v: false };
       state.locals.set(flag, closed);
-      this.patches.extra[flag] = closed;
+      // Only this window is told its layer closed.
+      (this.patches.extra[session] ??= {})[flag] = closed;
       return true;
     }
     const prev = state.stack.at(-1);

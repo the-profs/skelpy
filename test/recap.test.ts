@@ -1,0 +1,214 @@
+// What the second audit found in the work after it, each as it was reproduced.
+import { afterEach, describe, expect, test } from "bun:test";
+import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from "fs";
+import { tmpdir } from "os";
+import { join } from "path";
+import { attachLog } from "../src/log/disk.ts";
+import { load, World } from "../src/runtime/world.ts";
+import { serveProgram } from "../src/serve/http.ts";
+import { decode, encode } from "../src/value/codec.ts";
+import { field, rec, show, vint, vtext, type Value } from "../src/value/value.ts";
+
+const made: string[] = [];
+const folder = () => {
+  const dir = mkdtempSync(join(tmpdir(), "skelpy-recap-"));
+  made.push(dir);
+  return dir;
+};
+afterEach(() => {
+  for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+});
+
+describe("a window is told only what is its own", () => {
+  test("a tell goes to the window of the person who called, and not to the next window that says hello", async () => {
+    const dir = folder();
+    const file = join(dir, "app.sky");
+    writeFileSync(file, `effect dump() {\n  allow anyone\n  tell download "mine.txt"("anna's diary")\n}\nscreen Page { text "x" }\n`);
+    const server = serveProgram(`effect dump() {\n  allow anyone\n  tell download "mine.txt"("anna's diary")\n}\nscreen Page { text "x" }\n`, { file, port: 0, hostname: "127.0.0.1" });
+    const got: Record<string, string[]> = { anna: [], bob: [] };
+    const open = (who: string) =>
+      new Promise<WebSocket>((resolve) => {
+        const ws = new WebSocket(`ws://127.0.0.1:${server.port}/live`, { headers: { origin: `http://127.0.0.1:${server.port}`, cookie: `skelpy=${who}-token` } } as never);
+        ws.binaryType = "arraybuffer";
+        ws.onmessage = (ev) => {
+          const message = decode(new Uint8Array(ev.data as ArrayBuffer));
+          if (show(field(message, "k")!) === "tell") got[who]!.push(show(message));
+        };
+        ws.onopen = () => resolve(ws);
+      });
+    try {
+      const hello = encode(rec({ k: vtext("hello"), seq: vint(0n), base: { t: "bool", v: false } }));
+      const anna = await open("anna");
+      anna.send(hello);
+      const bob = await open("bob");
+      await Bun.sleep(150);
+      anna.send(encode(rec({ k: vtext("call"), name: vtext("dump"), args: { t: "list", xs: [] }, id: vtext("c1"), field: vtext(""), gen: vint(0n) })));
+      bob.send(hello);
+      for (let i = 0; i < 40 && got.anna!.length === 0; i++) await Bun.sleep(25);
+      expect(got.anna!.join()).toContain("anna's diary");
+      expect(got.bob).toEqual([]);
+      anna.close();
+      bob.close();
+    } finally {
+      server.stop(true);
+    }
+  });
+
+  test("a layer that back closed in one window is not closed in another", () => {
+    const world = new World(load(`screen Page {\n  local open = false\n  local name = ""\n  if open { layer { text "box" } }\n  text "{name}"\n}\n`));
+    world.session("A");
+    world.session("B");
+    world.setLocal("A", "open", { t: "bool", v: true });
+    world.setLocal("B", "open", { t: "bool", v: true });
+    expect(world.back("A")).toBe(true);
+    world.snapshot("A", true);
+    world.setLocal("B", "name", { t: "text", s: "x" });
+    const changed = field(world.snapshot("B", false), "changed");
+    expect(show(changed!)).not.toContain("open");
+  });
+});
+
+describe("a stopped server and a refused log let go of the log", () => {
+  test("nothing a server scheduled writes after it stopped", async () => {
+    const dir = folder();
+    const file = join(dir, "app.sky");
+    const source = `shared n = 0\nevery 1.s { tick() }\neffect tick() {\n  allow caller == clock\n  n <- n + 1\n}\nscreen Page { text "{n}" }\n`;
+    writeFileSync(file, source);
+    const server = serveProgram(source, { file, port: 0, hostname: "127.0.0.1" });
+    await Bun.sleep(1200);
+    server.stop(true);
+    const size = existsSync(`${file}.log`) ? statSync(`${file}.log`).size : 0;
+    await Bun.sleep(1500);
+    expect(existsSync(`${file}.log`) ? statSync(`${file}.log`).size : 0).toBe(size);
+  });
+
+  test("a log the program cannot read is not left locked", () => {
+    const dir = folder();
+    const path = join(dir, "app.sky.log");
+    const first = `record Foo {\n  id: Id\n  a: Int\n}\nshared foos: List[Foo] = []\neffect add() {\n  allow anyone\n  let id = Id.new()\n  foos[id] <- Foo { id: id, a: 1 }\n}\nscreen P { text "x" }\n`;
+    const world = new World(load(first));
+    attachLog(world, path);
+    world.call("add", "s", []);
+    world.flush?.();
+    world.closeLog?.();
+    const changed = first.replace("a: Int", "a: Text").replace("a: 1", `a: "1"`);
+    expect(() => attachLog(new World(load(changed)), path)).toThrow();
+    expect(existsSync(`${path}.lock`)).toBe(false);
+    const again = new World(load(first));
+    expect(() => attachLog(again, path)).not.toThrow();
+    again.closeLog?.();
+  });
+});
+
+describe("a window that wakes is there again", () => {
+  test("the others are told its presence when it resumes", () => {
+    const world = new World(load(`shared n = 0\neffect bump() {\n  allow anyone\n  n <- n + 1\n}\nscreen Page {\n  presence typing = false\n  text "{presence.count} here, {n}"\n}\n`));
+    world.session("A");
+    world.session("B");
+    world.suspend("B");
+    world.resume("B");
+    world.presenceMoved("B", "Page");
+    const count = field(field(field(world.snapshot("A", false), "changed") as Value, "presence") as Value, "count");
+    expect(count).toEqual(vint(2));
+  });
+});
+
+describe("what the compiler lets through", () => {
+  const notes = `record Note {\n  id: Id\n  personal body of id: Text\n}\nshared notes: List[Note] = []\n`;
+
+  test("a personal value is not given to a window by = or by tell", () => {
+    expect(() => load(`${notes}effect peek(other: Id) {\n  allow anyone\n  if notes[other] is some(n) { shown = n.body }\n}\nscreen Page {\n  local shown = ""\n  text "{shown}"\n}\n`)).toThrow(/a personal value cannot be given to a window by =/);
+    expect(() => load(`${notes}effect peek(other: Id) {\n  allow anyone\n  if notes[other] is some(n) { tell download "n.txt"(n.body) }\n}\nscreen Page { text "x" }\n`)).toThrow(/personal/);
+  });
+
+  test("a screen's condition binds through and, on the window as in the checker", async () => {
+    const { evalHoleBound } = await import("../src/eval/eval.ts");
+    const { parse } = await import("../src/syntax/parser.ts");
+    const screen = parse(`screen Page {\n  if rows[0] is some(n) and n >= 3 { text "{n}" }\n}\n`)[0] as { ui: { cond: unknown }[] };
+    const cond = screen.ui[0]!.cond as Parameters<typeof evalHoleBound>[0];
+    const held = evalHoleBound(cond, new Map([["rows", { t: "list", xs: [vint(4)] } as Value]]), new Map());
+    expect(held.value).toEqual({ t: "bool", v: true });
+    expect(held.binds).toEqual([["n", vint(4)]]);
+  });
+
+  test("the words of a form give way to a statement and a node of their own", () => {
+    expect(() => load(`shared key = 0\neffect later() {\n  allow caller == clock\n}\neffect go_on() {\n  allow anyone\n  after 5.min later()\n  key <- 2\n}\ncomponent hint(t: Text) { text "{t}" }\nscreen Page {\n  local name = ""\n  input name\n  hint("x")\n}\n`)).not.toThrow();
+    expect(() => load(`pure count(xs: List[Int]) -> Bool { true }\nscreen Page { text "x" }\n`)).toThrow(/count is a form of the language/);
+    expect(() => load(`shared count = 0\nscreen Page { text "{count}" }\n`)).not.toThrow();
+    expect(() => load(`effect e(pending: Int) {\n  allow anyone\n}\nscreen Page { text "x" }\n`)).toThrow();
+  });
+
+  test("a type nested past the limit is a mistake, not a crash", () => {
+    const deep = `${"List[".repeat(5000)}Int${"]".repeat(5000)}`;
+    expect(() => load(`shared xs: ${deep} = []\nscreen Page { text "x" }\n`)).toThrow(/nested deeper than 200/);
+  });
+});
+
+describe("the tools act where they are told", () => {
+  const CLI = join(import.meta.dir, "../src/serve/cli.ts");
+  const run = (args: string[], cwd: string) => {
+    const proc = Bun.spawnSync([process.execPath, CLI, ...args], { cwd, stdout: "pipe", stderr: "pipe" });
+    return { code: proc.exitCode, out: new TextDecoder().decode(proc.stdout), err: new TextDecoder().decode(proc.stderr) };
+  };
+  const pkg = (parent: string, name: string) => {
+    const dir = join(parent, name);
+    require("fs").mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "sky.json"), JSON.stringify({ name, version: "1.0.0" }));
+    writeFileSync(join(dir, "lib.sky"), "export pure one() -> Int { 1 }\n");
+    return dir;
+  };
+
+  test("a lock of 0.2.0 takes the same version again, and add reads a relative folder from where it runs", async () => {
+    const { addPackage } = await import("../src/package/package.ts");
+    const { createHash } = await import("crypto");
+    const root = folder();
+    const app = join(root, "app");
+    require("fs").mkdirSync(join(app, "src"), { recursive: true });
+    writeFileSync(join(app, "sky.json"), JSON.stringify({ name: "app", version: "0.1.0", require: {} }));
+    const shop = pkg(root, "shop");
+    addPackage(app, shop);
+    const old = createHash("sha256").update("lib.sky\0").update("export pure one() -> Int { 1 }\n").update("\0").digest("hex");
+    writeFileSync(join(app, "sky.lock.json"), JSON.stringify({ packages: { shop: { version: "1.0.0", hash: old, path: "." } } }));
+    expect(run(["add", "../../shop"], join(app, "src")).code).toBe(0);
+  });
+
+  test("add refuses the folder of a package", () => {
+    const root = folder();
+    const shop = pkg(root, "shop");
+    pkg(root, "other");
+    const added = run(["add", "../other"], shop);
+    expect(added.code).toBe(1);
+    expect(added.err).toContain("is a package");
+  });
+
+  test("copy counts events, and help after -- is an argument", () => {
+    const dir = folder();
+    const sky = join(dir, "app.sky");
+    writeFileSync(sky, `shared n = 0\neffect add(k: Int) {\n  allow caller == operator\n  n <- n + k\n}\nscreen Page { text "{n}" }\n`);
+    run(["call", "add", sky, "1"], dir);
+    run(["call", "add", sky, "2"], dir);
+    expect(run(["copy", sky, join(dir, "copy.log")], dir).out).toContain(", 2 events,");
+    const help = run(["call", "add", sky, "--", "-h"], dir);
+    expect(help.out).not.toContain("usage:");
+  });
+
+  test("copy does not replace a log that a server is writing", async () => {
+    const dir = folder();
+    const a = join(dir, "a.sky");
+    const source = `shared n = 0\neffect bump() {\n  allow anyone\n  n <- n + 1\n}\nscreen Page { text "{n}" }\n`;
+    writeFileSync(a, source);
+    writeFileSync(join(dir, "b.sky"), source);
+    const { copyLog } = await import("../src/log/disk.ts");
+    const bWorld = new World(load(source));
+    attachLog(bWorld, join(dir, "b.sky.log"));
+    bWorld.call("bump", "anna", []);
+    bWorld.flush?.();
+    bWorld.closeLog?.();
+    const server = serveProgram(source, { file: a, port: 0, hostname: "127.0.0.1" });
+    try {
+      expect(() => copyLog(join(dir, "b.sky.log"), `${a}.log`)).toThrow(/is the log that process/);
+    } finally {
+      server.stop(true);
+    }
+  });
+});

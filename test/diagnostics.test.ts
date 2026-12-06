@@ -177,10 +177,10 @@ describe("the common words are names", () => {
           lines[caller] <- Line { id: caller, text: text, key: "k", limit: limit, row: at }
         }
       }
-      effect show_row(pending: Int) {
+      effect show_row(extra: Int) {
         allow anyone
         if lines[caller] is some(row) {
-          lines[caller].row <- row.row + pending
+          lines[caller].row <- row.row + extra
         }
       }
       screen Page {

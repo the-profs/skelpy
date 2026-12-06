@@ -12,6 +12,10 @@ const RESERVED: Record<string, string> = {
   now: "the time of the event an effect makes",
 };
 
+// `fold(xs, 0) { ... }` and its kin are forms of an expression, so a pure of one of these names would be read as the
+// form. An effect, a component, or a value may still be named `count`.
+const FORMS = new Set(["fold", "map", "sum", "count"]);
+
 type Declared = { kind: string; span: Span };
 
 // Each name means one thing. A top-level name is declared once, whatever it names, and a name made
@@ -59,6 +63,7 @@ function declare(items: Item[]): Map<string, Declared> {
   const globals = new Map<string, Declared>();
   const add = (name: string, kind: string, span: Span) => {
     if (name in RESERVED) fail(span, `${name} is ${RESERVED[name]}, and a ${kind} cannot take its name`);
+    if (FORMS.has(name) && kind === "pure") fail(span, `${name} is a form of the language, and a pure cannot take its name`, "choose another name");
     const first = globals.get(name);
     if (first) fail(span, `${name} is already declared as a ${first.kind}`, `the first one is on line ${first.span.line}`);
     globals.set(name, { kind, span });

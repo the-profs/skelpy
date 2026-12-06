@@ -20,10 +20,10 @@ export const KEYWORDS: ReadonlySet<string> = new Set([
   "if", "else", "for", "in", "preview", "tell", "live", "test", "expect", "history", "session", "close",
   "as", "not", "and", "or", "true", "false", "allow", "anyone", "reject", "record", "let", "drop", "export",
   "use", "component", "forgotten", "failure", "enum", "migrate", "personal", "none", "some", "is", "after",
-  "stop", "every", "gate", "forget", "declassify", "replica", "go", "back",
+  "stop", "every", "gate", "forget", "declassify", "replica", "go", "back", "pending",
 ]);
 
-// `key`, `limit`, `sort`, `where`, `locks`, `at`, `queue`, and `pending` are words only where they stand in a
+// `key`, `limit`, `sort`, `where`, `locks`, `at`, and `queue` are words only where they stand in a
 // form, and names everywhere else, so a record may have a field `key` or `limit`.
 // The words of a screen are names everywhere else: `text`, `row`, and `check` are fields and parameters as often
 // as they are nodes, so they are read as words only where a node of a screen, or an option of an input, starts.

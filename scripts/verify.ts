@@ -9,10 +9,8 @@ const root = resolve(import.meta.dir, "..");
 const step = (what: string) => console.log(`\n== ${what}`);
 function run(...cmd: string[]) {
   const proc = Bun.spawnSync([process.execPath, ...cmd], { cwd: root, stdout: "inherit", stderr: "inherit" });
-  if (proc.exitCode !== 0) {
-    console.error(`\nverify: bun ${cmd.join(" ")} failed`);
-    process.exit(1);
-  }
+  // A failure is thrown, not an exit, so what was put away is put back before verify ends.
+  if (proc.exitCode !== 0) throw new Error(`bun ${cmd.join(" ")} failed`);
 }
 
 step(`bun ${Bun.version}`);

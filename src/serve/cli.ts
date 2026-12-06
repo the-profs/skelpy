@@ -284,7 +284,7 @@ const COMMANDS: Record<string, Command> = {
     flags: {},
     async run(a) {
       const spec = a.pos[0]!;
-      const added = await addPackageSpec(programFolder(process.cwd()), spec);
+      const added = await addPackageSpec(programFolder(process.cwd()), spec, process.env.SKELPY_REGISTRY, process.cwd());
       const was = added.previous && added.previous !== added.version ? ` (was ${added.previous}${majorOf(added.previous) !== majorOf(added.version) ? ", a new major: read what changed" : ""})` : "";
       console.log(`${added.name} ${added.version}${was} ${added.hash}`);
     },
@@ -401,8 +401,9 @@ async function copy(sky: string, dest: string) {
   const served = await askServer(`${sky}.log`, rec({ op: vtext("copy"), dest: vtext(resolve(dest)) }));
   if (served && !served.ok) throw new Error(served.failure ?? "the copy failed");
   const copied = served ? { bytes: served.bytes ?? 0, path: served.path ?? dest } : copyLog(`${sky}.log`, dest);
-  const events = new World(program).loadLog(new Uint8Array(readFileSync(copied.path)));
-  console.log(`copied ${copied.bytes} bytes, ${events} events, to ${copied.path}`);
+  const check = new World(program);
+  check.loadLog(new Uint8Array(readFileSync(copied.path)));
+  console.log(`copied ${copied.bytes} bytes, ${check.log.length} events, to ${copied.path}`);
 }
 
 // A copy goes back in place of the log only while nothing holds the log, and only when it is a log of this program.
@@ -579,7 +580,9 @@ async function main(argv: string[]) {
     const near = nearest(name, Object.keys(COMMANDS));
     throw new Usage(`${name} is not a command. ${near ? `Did you mean ${near}? ` : ""}skelpy --help lists them`);
   }
-  if (rest.includes("--help") || rest.includes("-h")) {
+  // Help is asked for before `--`; after it every word is an argument.
+  const before = rest.includes("--") ? rest.slice(0, rest.indexOf("--")) : rest;
+  if (before.includes("--help") || before.includes("-h")) {
     console.log(usageOf(name, command));
     process.exit(0);
   }
