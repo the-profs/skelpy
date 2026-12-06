@@ -24,6 +24,7 @@ import { renderErrors } from "../errors/render.ts";
 import { nearest } from "../errors/suggest.ts";
 import { callArgs, resultText } from "./args.ts";
 import { fixProgram } from "../tools/fix.ts";
+import { writeAgents } from "../tools/agents.ts";
 import { errorPages, errorsIntro } from "../tools/pages.ts";
 import { bundleRuntime, pageHtml, serveProgram, writeScreens } from "./http.ts";
 
@@ -307,6 +308,24 @@ const COMMANDS: Record<string, Command> = {
       if (!a.flags.has("--db")) return;
       const problems = await checkDatabases(prog, file);
       process.exit(problems ? 1 : 0);
+    },
+  },
+  agents: {
+    args: "[folder]",
+    min: 0,
+    max: 1,
+    help: "write into a program's folder what an AI agent needs to write Skelpy: .mcp.json, a section of AGENTS.md, and an Agent Skill, matched to this version",
+    flags: { "--check": { kind: "switch", help: "write nothing, and exit 1 if a file is not as this version would write it" } },
+    run(a) {
+      const folder = resolve(a.pos[0] ?? ".");
+      if (!existsSync(folder) || !statSync(folder).isDirectory()) throw new Error(`no folder ${folder}`);
+      const check = a.flags.has("--check");
+      const done = writeAgents(folder, manifest.version, check);
+      for (const one of done) console.log(one.done === "kept" ? `kept: ${one.file}` : `${one.file}: ${one.done}`);
+      if (check && done.some((one) => one.done === "stale")) {
+        console.error("skelpy agents writes them for this version");
+        process.exit(1);
+      }
     },
   },
   mcp: {
