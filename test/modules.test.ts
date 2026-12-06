@@ -310,4 +310,16 @@ describe("tags of a module", () => {
     const found = mistakes({ "app.sky": `import orders { Status }\nimport tickets { State }\n\nshared a = Open\n\npure k(s: State) -> Int { 1 }\n\nscreen Home {\n  text "{a}"\n}\n`, "orders.sky": `export enum Status { Open, Paid }\n`, "tickets.sky": `export enum State { Open, Closed }\n` });
     expect(found).toContain("app.sky:2: the tag Open of State is already a name of this file");
   });
+
+  test("an enum moved to a module with was keeps the tags the log holds", () => {
+    const one = `enum Status { Open, Paid }\n\nshared state = Open\n\neffect pay() {\n  allow anyone\n  state <- Paid\n}\n\nscreen Home {\n  text "{state}"\n}\n`;
+    const before = new World(program({ "app.sky": one }));
+    before.call("pay", "anna", []);
+    const after = new World(program({
+      "app.sky": `import orders\n\nscreen Home {\n  text "{orders.state}"\n}\n`,
+      "orders.sky": `export enum Status was Status { Open, Paid }\n\nexport shared state = Open was state\n\nexport effect pay() was pay {\n  allow anyone\n  state <- Paid\n}\n`,
+    }));
+    after.loadLog(before.exportLog());
+    expect(after.read("orders.state")).toEqual({ t: "tag", name: "orders.Paid" });
+  });
 });

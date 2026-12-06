@@ -86,7 +86,7 @@ export function compile(source: string, items: Item[], linked = false): Program 
 function checkWas(prog: Program) {
   const current = new Set(prog.items.flatMap((item) => ("name" in item && item.k !== "test" && item.k !== "every" ? [item.name] : [])));
   for (const item of prog.items) {
-    if (!(item.k === "shared" || item.k === "effect" || item.k === "record") || !item.was) continue;
+    if (!(item.k === "shared" || item.k === "effect" || item.k === "record" || item.k === "enum") || !item.was) continue;
     for (const old of item.was) {
       if (old.implied && (old.name === item.name || current.has(old.name) || prog.renames.has(old.name))) continue;
       if (old.name === item.name) fail(old.span, `${item.name} is its own name, and was names one the log knew before`);
@@ -94,6 +94,14 @@ function checkWas(prog: Program) {
       const claimed = prog.renames.get(old.name);
       if (claimed) fail(old.span, `${old.name} was already ${claimed}`, "a name of the log becomes one declaration");
       prog.renames.set(old.name, item.name);
+      // An enum's tags were named by the module the enum was in: `Status was shop.Status` read `shop.Open` as its `Open`.
+      if (item.k === "enum") {
+        const before = old.name.includes(".") ? old.name.slice(0, old.name.lastIndexOf(".") + 1) : "";
+        for (const tag of item.tags) {
+          const own = tag.slice(tag.lastIndexOf(".") + 1);
+          if (before + own !== tag && !current.has(before + own) && !prog.renames.has(before + own)) prog.renames.set(before + own, tag);
+        }
+      }
     }
   }
 }
