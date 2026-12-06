@@ -15,6 +15,7 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 
 ### Fixed
 
+- A log whose first frame was damaged was opened as if it were empty, after a search that took minutes for a few megabytes, and the next write would have gone on from nothing. It is refused at once, as damage at the start. Looking for a frame after damage no longer works out a sum at every byte of the rest of the file.
 - A mistake in a hole that holds an escaped quote, as in `text "{\"a\" + zz}"`, was placed to the left of where it is. It is placed at its column.
 - `count(rows) { r in ... }`, and `fold`, `map`, and `sum`, as the last line of an effect did not parse. It is the result of the effect.
 - A rewrite of the log that failed left the journal summing the next appends with a salt the file did not hold, so they were read as cut. The salt is kept only once the file holds it.

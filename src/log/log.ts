@@ -118,10 +118,16 @@ export function logValue(value: Value): boolean {
   return field(value, "seq")?.t === "int" && field(value, "name")?.t === "text";
 }
 
+// The first byte of an encoded record (codec.ts).
+const T_REC_BYTE = 7;
+
 export function readFrame(buf: Uint8Array, at: number, salt?: Uint8Array): { ok: true; value: Value; next: number } | { ok: false } | null {
   if (buf.length - at < 8) return null;
   const length = u32at(buf, at);
   if (buf.length - at < 8 + length) return null;
+  // Every frame holds a record, so a place whose first byte is not one is not a frame, and its sum is not worked out:
+  // looking for the next frame after damage tries every byte, and must not sum the rest of the file at each.
+  if (length === 0 || buf[at + 4] !== T_REC_BYTE) return { ok: false };
   const crc = u32at(buf, at + 4 + length);
   if (crc32(buf.subarray(at, at + 4 + length), salt) !== crc) return { ok: false };
   try {
@@ -198,6 +204,9 @@ export function scanFrames(buf: Uint8Array): { values: Value[]; end: number; los
       at = found.next;
       continue;
     }
+    // The first frame says the salt of all the others, so a whole first frame that does not sum is damage at the
+    // start, and none of the others can be read. One that is cut short is the first write, cut by a crash.
+    if (values.length === 0 && found) throw new Error(`the start of the log is unreadable, at byte ${at}`);
     if (laterFrame(buf, at + 1, salt)) throw new Error(`unreadable log record at byte ${at}`);
     return { values, end: at, lost: lostEvents(buf, values, at, committed) };
   }
