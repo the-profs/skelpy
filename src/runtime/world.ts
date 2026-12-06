@@ -1,11 +1,14 @@
+import { isAbsolute, join } from "path";
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "crypto";
 import { compile } from "../check/compile.ts";
 import { personalAccess } from "../check/personal.ts";
 import { FLOW_CAP, type Program, type QueueNeed } from "../check/program.ts";
 import { assertSchema, schemaHeader, type SchemaHeader } from "../check/schema.ts";
 import { runQuery, type Database } from "./query.ts";
-import { QUERY_ROWS, RowError, rowValue, Suspend, WriteError, type Driver, type Row, type Written } from "../db/driver.ts";
+import { QUERY_ROWS, RowError, rowValue, Suspend, WriteError, type CellMode, type Driver, type Row, type Written } from "../db/driver.ts";
 import { postgresDriver } from "../db/postgres.ts";
+import { sqliteDriver } from "../db/sqlite.ts";
+import { isDatabase } from "../check/expr.ts";
 
 // How many queries one call may wait for, one after another, before it is refused.
 const QUERY_WAITS = 32;
@@ -205,7 +208,7 @@ export class World {
     this.flow.identities = new Map([["clock", this.clockId], ["operator", this.operatorId], ...this.gateIds]);
     for (const secret of prog.secrets) {
       this.secrets.set(secret.name, { t: "tag", name: `secret:${secret.name}` });
-      const material = secret.source === "connect" ? secret.env : (process.env[secret.env] ?? "");
+      const material = secret.source === "connect" ? secret.env : secret.file !== undefined ? secret.file : (process.env[secret.env] ?? "");
       this.secretMaterial.set(secret.name, material);
     }
     const keys = new Map<string, number>();
@@ -1343,7 +1346,7 @@ export class World {
     if (recv.t !== "tag" || !recv.name.startsWith("secret:")) throw new Error("query needs a secret");
     const name = recv.name.slice("secret:".length);
     const secret = this.prog.secrets.find((item) => item.name === name);
-    if (!secret || (secret.source !== "connect" && secret.source !== "postgres")) throw new Error("query needs a connection");
+    if (!secret || !isDatabase(secret.source)) throw new Error("query needs a connection");
     if (this.down.has(name) || this.secretMaterial.get(name) === "down") {
       throw new Error(`connection ${name} is down`);
     }
@@ -1361,18 +1364,25 @@ export class World {
     const key = `${name}\0${sql}\0${Buffer.from(encode({ t: "list", xs: params })).toString("hex")}`;
     const cached = this.queryCache?.get(key);
     if (cached instanceof Error) throw new Halt("unavailable", `${name}: ${cached.message}`);
-    if (cached) return this.checkedRows(name, read!, cached);
-    const asked = this.driver(name, secret.env).read(sql.trim().replace(/;\s*$/, ""), params, QUERY_ROWS);
+    if (cached) return this.checkedRows(name, read!, cached, this.drivers.get(name)?.cells);
+    const driver = this.driver(name, secret);
+    let asked: Row[] | Promise<Row[]>;
+    try {
+      asked = driver.read(sql.trim().replace(/;\s*$/, ""), params, QUERY_ROWS);
+    } catch (err) {
+      // A database that answers at once fails at once: the call fails, and the server log says why.
+      throw new Halt("unavailable", `${name}: ${err instanceof Error ? err.message : String(err)}`);
+    }
     if (asked instanceof Promise) throw new Suspend(key, asked);
-    return this.checkedRows(name, read!, asked);
+    return this.checkedRows(name, read!, asked, driver.cells);
   }
 
   // The rows a query gave, each checked against the record it names, and no more than a query gives.
-  private checkedRows(name: string, read: { kind: string; one: boolean }, rows: Row[]): Value {
+  private checkedRows(name: string, read: { kind: string; one: boolean }, rows: Row[], cells: CellMode = {}): Value {
     if (rows.length > QUERY_ROWS) throw new Halt("unavailable", `${name}: a query gave more than ${QUERY_ROWS} rows; ask for fewer, with limit`);
     let values: Value[];
     try {
-      values = rows.map((row, i) => rowValue(this.prog, read.kind, row, `row ${i + 1} of a query of ${name}`));
+      values = rows.map((row, i) => rowValue(this.prog, read.kind, row, `row ${i + 1} of a query of ${name}`, cells));
     } catch (err) {
       if (err instanceof RowError) throw new Halt("unavailable", `${name}: ${err.message}`);
       throw err;
@@ -1385,17 +1395,22 @@ export class World {
   private drivers = new Map<string, Driver>();
   private queryCache: Map<string, Row[] | Error> | null = null;
 
-  // The driver of a database, made when it is first asked. The address is the secret's, from the environment.
-  private driver(name: string, env: string): Driver {
+  // The driver of a database, made when it is first asked. The address is the secret's, from the environment, or
+  // the path of an SQLite file, beside the program's data.
+  private driver(name: string, secret: { env: string; source: string; file?: string }): Driver {
     let driver = this.drivers.get(name);
     if (!driver) {
-      const url = this.secretMaterial.get(name) ?? "";
-      if (!url) throw new Halt("unavailable", `${name}: ${env} is not set, so the database is not reached`);
-      driver = postgresDriver(url);
+      const address = this.secretMaterial.get(name) ?? "";
+      if (!address) throw new Halt("unavailable", `${name}: ${secret.env} is not set, so the database is not reached`);
+      driver = secret.source === "sqlite" ? sqliteDriver(isAbsolute(address) ? address : join(this.dataDir, address)) : postgresDriver(address);
       this.drivers.set(name, driver);
     }
     return driver;
   }
+
+  // The folder a relative path of the program's data is read from: the folder of its log, which `dev` keeps beside
+  // the program and a built server beside itself.
+  dataDir = process.cwd();
 
   // The driver a connection uses, given by a test or a tool instead of the one its address names.
   useDriver(name: string, driver: Driver) {
@@ -2059,7 +2074,7 @@ export class World {
       return state;
     };
     const secret = this.prog.secrets.find((item) => item.name === exec.db);
-    if (!secret || (secret.source !== "connect" && secret.source !== "postgres")) return settle({ error: new WriteError(`${exec.db} is not a connection of this program`, false) });
+    if (!secret || !isDatabase(secret.source)) return settle({ error: new WriteError(`${exec.db} is not a connection of this program`, false) });
     if (this.down.has(exec.db) || this.secretMaterial.get(exec.db) === "down") return settle({ error: new WriteError(`connection ${exec.db} is down`, true) });
     // A person forgotten before the write was sent is not written to the database: the write is refused, and `else`
     // records that it was not done.
@@ -2068,7 +2083,7 @@ export class World {
     try {
       if (secret.source === "connect" && !this.drivers.has(exec.db)) asked = this.memoryWrite(exec.db, exec.sql, job.args, job.key, job.hash);
       else {
-        const driver = this.driver(exec.db, secret.env);
+        const driver = this.driver(exec.db, secret);
         if (!driver.exec) return settle({ error: new WriteError(`${exec.db} reads and does not write`, false) });
         asked = driver.exec(exec.sql, job.args, job.key, job.hash);
       }
@@ -2091,6 +2106,17 @@ export class World {
       this.wake?.();
     });
     return state;
+  }
+
+  // Whether the writes sent are answered and recorded, within a time; for a command that ends after one call.
+  async writesSettled(ms: number): Promise<boolean> {
+    const until = Date.now() + ms;
+    while (Date.now() < until) {
+      const flying = [...this.writesOut.values()].some((n) => n > 0) || [...this.written.values()].some((state) => state.answer || state.error);
+      if (!flying) return true;
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    return false;
   }
 
   // The writes each database has in flight, and how many it takes.

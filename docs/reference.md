@@ -255,6 +255,8 @@ effect find(shop: secret, id: Int) -> Option[Product] {
 - A query gives at most 1000 rows; one that would give more fails, and is written with `limit`.
 - A query of PostgreSQL is a `select` (or `with`), and its kind is named. The connections read only, so the database refuses a write whatever the text says, and a statement stops after 5 s. They are a pool of 10, made when the program first asks, and closed when the server stops.
 - A call that queries PostgreSQL waits for the rows: it is run again from its start once they are there, with every row it has read, until it ends, and it is answered then. An effect that queries writes no shared state, so running it again changes nothing; what it read reaches the state through an effect it runs with `after`. A window, `skelpy call`, `after` without a key, and `every` run such an effect; another effect's `call`, a message with a key, and a gate do not, since they could not wait for it.
+- A statement is one statement: a `;` that is not inside quotes and not at its end starts another, and does not compile.
+- `secret local = sqlite("data/catalog.db")` is a database of SQLite, a file on the server's machine, and `sqlite(env("CATALOG_DB"))` reads its path from the environment. A relative path is read beside the program's log: beside the program in `dev`, beside a built server. The file is not made: its tables are its owner's. A query and a write of SQLite answer at once, inside the call, with no wait; the rules of an effect that queries are the same as for PostgreSQL, so a program can move from one to the other. A `Bool` is kept as 0 or 1, a `Time` as milliseconds, and an `Id` as its 16 bytes or its text. The file is opened twice: read-only for queries, so SQLite refuses a query that writes, and for writes, each in a transaction that takes the file's lock when it begins, with its key in `skelpy_done`. A file that another writer holds is waited for 5 s, then tried again as a database that cannot be reached is; so is one that cannot be opened, is full, or fails to write.
 - `connect("memory://name")` keeps its rows in memory until the server stops. Its queries answer at once, and one that names no kind gives the rows as they are, and may insert, update, or delete, as in tests.
 
 A write to a database is a message, as a crossing is: it is sent once the event that schedules it is on disk, and it runs once.
@@ -281,7 +283,7 @@ effect synced(order: Id) {
 - A connection to PostgreSQL writes through a pool of its own, of 8, which is opened by the first write; the pool that reads stays read-only. The writes beyond 8 wait in the outbox in their order. A write is not an expression: `shop.exec(...)` alone does not compile, since what it returns would come before the database answered.
 - `connect("memory://name")` takes a write as a database does, once by its key, and answers at once.
 
-`skelpy check app.sky --db` asks each database of the program about each of its statements before the program runs. The address is read from the environment, as the server reads it, so a CI job that has the database's address checks the program against it. PostgreSQL analyzes each statement without running it, in a transaction that reads only, and says the kind of each value and of each column, and whether a column of a table may be NULL. Each mistake is said where the statement is written, and the command exits 1:
+`skelpy check app.sky --db` asks each database of the program about each of its statements before the program runs, PostgreSQL or SQLite. The address is read from the environment, as the server reads it, so a CI job that has the database's address checks the program against it. PostgreSQL analyzes each statement without running it, in a transaction that reads only, and says the kind of each value and of each column, and whether a column of a table may be NULL. Each mistake is said where the statement is written, and the command exits 1:
 
 - a statement the database does not take, with its code: a column or a table that is not there, a type that does not match;
 - a column that the record asks for and the query does not give, or one the query gives and the record does not have;
@@ -289,7 +291,7 @@ effect synced(order: Id) {
 - a column of a table that may be NULL, read as a field that is not an `Option`;
 - a value of another kind than the database asks for, and a statement that asks for more values than it is given.
 
-A connection whose address is not set is said, and counts as a mistake, since it was not checked.
+A connection whose address is not set is said, and counts as a mistake, since it was not checked. SQLite says less than PostgreSQL: the names of the columns, the kinds their table declares, and how many values a statement asks for; not the kind of each value, and not whether a column may be NULL.
 
 ## Modules
 

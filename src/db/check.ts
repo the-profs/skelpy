@@ -16,7 +16,8 @@ export type Statement = { db: string; sql: string; kind?: string; write: boolean
 // `nullable` is null when the database cannot tell, as for a column it computes. `labels` are the values of an enum.
 export type Column = { name: string; type: string; nullable: boolean | null; labels?: string[] };
 // `enums` are the types among the values that are enums of the database, which take a text.
-export type Description = { params: string[]; columns: Column[]; enums?: string[] };
+// `boolFromInt` is a database that keeps a Bool as 0 or 1. A type that is "" is one the database does not say.
+export type Description = { params: string[]; columns: Column[]; enums?: string[]; boolFromInt?: boolean };
 
 export function statementsOf(prog: Program): Statement[] {
   const out: Statement[] = [];
@@ -53,9 +54,10 @@ const INTEGER = ["smallint", "integer", "bigint"];
 const isText = (type: string) => type === "text" || type === "name" || type === "citext" || type.startsWith("character");
 
 // The kinds of the database that a field of a record is read from, and what to write instead when it is not one.
-function readsAs(prog: Program, type: SType, column: Column): string | null {
+function readsAs(prog: Program, type: SType, column: Column, boolFromInt: boolean): string | null {
   const name = type.name === "Option" ? type.arg!.name : type.name;
   const t = column.type;
+  if (t === "") return null;
   switch (name) {
     case "Int":
       if (INTEGER.includes(t)) return null;
@@ -66,9 +68,10 @@ function readsAs(prog: Program, type: SType, column: Column): string | null {
     case "Text":
       return isText(t) || column.labels ? null : `a Text is read from text, and ${column.name} is ${t}; read it as ${column.name}::text`;
     case "Bool":
-      return t === "boolean" ? null : `a Bool is read from a boolean, and ${column.name} is ${t}`;
+      return t === "boolean" || (boolFromInt && INTEGER.includes(t)) ? null : `a Bool is read from a boolean, and ${column.name} is ${t}`;
     case "Id":
-      return t === "uuid" ? null : `an Id is read from a uuid, and ${column.name} is ${t}`;
+      // A uuid, or its text, or its 16 bytes, as SQLite keeps it.
+      return t === "uuid" || t === "bytea" || isText(t) ? null : `an Id is read from a uuid, and ${column.name} is ${t}`;
     case "Time":
       if (t === "timestamp with time zone" || t === "bigint") return null;
       if (t === "timestamp without time zone") return `${column.name} is a time without a zone, which is no instant; read it as ${column.name} at time zone 'UTC', or keep a timestamptz`;
@@ -118,7 +121,7 @@ export function problemsOf(prog: Program, statement: Statement, description: Des
   const enums = new Set(description.enums ?? []);
   statement.params.forEach((ty, i) => {
     const type = description.params[i];
-    if (type === undefined) return;
+    if (type === undefined || type === "") return;
     const wrong = givenAs(ty, type, enums.has(type), i + 1);
     if (wrong) problems.push(`$${i + 1}: ${wrong}`);
   });
@@ -135,7 +138,7 @@ export function problemsOf(prog: Program, statement: Statement, description: Des
       if (field.type.name !== "Option") problems.push(`no column ${field.name}, which ${record.name} asks for`);
       continue;
     }
-    const wrong = readsAs(prog, field.type, column);
+    const wrong = readsAs(prog, field.type, column, description.boolFromInt ?? false);
     if (wrong) problems.push(wrong);
     if (field.type.name !== "Option" && column.nullable === true) problems.push(`${field.name} may be NULL, and is not an Option of ${record.name}; make the field an Option, or the column not null`);
   }

@@ -530,3 +530,151 @@ describe.skipIf(!url)("skelpy check --db", () => {
     }
   });
 });
+
+// SQLite: a file on this machine, read and written at once, inside the call.
+describe("SQLite", () => {
+  const { Database } = require("bun:sqlite") as typeof import("bun:sqlite");
+  const { mkdtempSync, rmSync } = require("fs") as typeof import("fs");
+  const { join } = require("path") as typeof import("path");
+  const { tmpdir } = require("os") as typeof import("os");
+  const made: string[] = [];
+  afterAll(() => {
+    for (const dir of made) rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  });
+  const source = `enum Size { Small, Large }
+record Item {
+  id: Id
+  name: Text
+  price: Money[eur]
+  size: Size
+  fresh: Bool
+  note: Option[Text]
+}
+secret shop = sqlite("shop.db")
+shared done = 0
+shared refused = 0
+effect all(shop: secret) -> List[Item] {
+  allow anyone
+  shop.query[Item]("select id, name, price_cents as price, size, fresh, note from items order by name")
+}
+effect add(shop: secret, name: Text, cents: Money[eur]) {
+  allow anyone
+  let id = Id.new()
+  after 0.ms shop.exec("insert into items (id, name, price_cents, size, fresh) values ($1, $2, $3, 'Small', 1)", id, name, cents) key id then added(id) else lost(id)
+}
+effect again(shop: secret, n: Int) {
+  allow anyone
+  after 0.ms shop.exec("insert into counts (n) values ($1)", n) key n then added_n(n) else lost_n(n)
+}
+effect added(id: Id) {
+  allow caller == clock
+  done <- done + 1
+}
+effect lost(id: Id) {
+  allow caller == clock
+  refused <- refused + 1
+}
+effect added_n(n: Int) {
+  allow caller == clock
+  done <- done + 1
+}
+effect lost_n(n: Int) {
+  allow caller == clock
+  refused <- refused + 1
+}
+screen Page { text "{done}" }
+`;
+  const setup = () => {
+    const dir = mkdtempSync(join(tmpdir(), "skelpy-sqlite-"));
+    made.push(dir);
+    const db = new Database(join(dir, "shop.db"));
+    db.run("create table items (id blob primary key, name text not null unique, price_cents integer not null, size text not null, fresh integer not null, note text)");
+    db.run("create table counts (n integer primary key)");
+    db.run("insert into items values (x'00000000000000000000000000000001', 'tea', 250, 'Small', 1, null), (x'00000000000000000000000000000002', 'coffee', 300, 'Large', 0, 'hot')");
+    db.close();
+    const world = new World(load(source));
+    world.dataDir = dir;
+    return { dir, world };
+  };
+
+  test("a read answers inside the call, and its rows are read as the record", () => {
+    const { world } = setup();
+    // Anna is someone already, so her read hands out no identity and leaves nothing in the log.
+    world.session("anna");
+    const all = world.call("all", "anna", []);
+    expect(all.ok).toBe(true);
+    const rows = all.ok && all.result.t === "list" ? all.result.xs.map((row) => show(row)) : [];
+    expect(rows[0]).toContain("coffee");
+    expect(rows[0]).toContain("false");
+    expect(rows[1]).toContain("true");
+    expect(world.log.length).toBe(0);
+    world.closeDatabases();
+  });
+
+  test("a statement is one statement, and a read cannot write", () => {
+    expect(() => load(source.replace("order by name\")", "order by name; delete from items\")"))).toThrow(/a query is one statement, and a ; starts another/);
+    expect(() => load(source.replace("values ($1)\", n)", "values ($1); delete from items\", n)"))).toThrow(/a write is one statement/);
+    expect(() => load(source.replace("order by name\")", "where name <> ';' order by name\")"))).not.toThrow();
+    const { world } = setup();
+    const driver = (require("../src/db/sqlite.ts") as typeof import("../src/db/sqlite.ts")).sqliteDriver(join(made.at(-1)!, "shop.db"));
+    expect(() => driver.read("delete from items returning id", [], 10)).toThrow();
+    driver.close?.();
+    world.closeDatabases();
+  });
+
+  test("a write runs once by its key, and a refused one goes to else", () => {
+    const { dir, world } = setup();
+    expect(world.call("add", "anna", [vtext("cocoa"), { t: "money", cents: 400n, cur: "EUR" }]).ok).toBe(true);
+    expect(world.read("done")).toEqual(vint(1n));
+    // A name that is there already breaks the table's unique: the database refuses it, for good.
+    expect(world.call("add", "anna", [vtext("tea"), { t: "money", cents: 1n, cur: "EUR" }]).ok).toBe(true);
+    expect(world.read("refused")).toEqual(vint(1n));
+    expect(world.logs.join("\n")).toContain("SQLITE_CONSTRAINT_UNIQUE");
+    // Another world, as a server that started again without its memory, sends the same write: it is known by its key.
+    world.call("again", "anna", [vint(7n)]);
+    const other = new World(load(source));
+    other.dataDir = dir;
+    other.call("again", "anna", [vint(7n)]);
+    expect(other.read("done")).toEqual(vint(1n));
+    const db = new Database(join(dir, "shop.db"));
+    expect((db.query("select count(*) as n from counts").get() as { n: number }).n).toBe(1);
+    expect((db.query("select count(*) as n from items").get() as { n: number }).n).toBe(3);
+    db.close();
+    world.closeDatabases();
+    other.closeDatabases();
+  });
+
+  test("a file held by another writer is tried again, and a missing one fails the read", () => {
+    const { dir, world } = setup();
+    const holder = new Database(join(dir, "shop.db"));
+    holder.run("pragma busy_timeout = 0");
+    holder.run("begin immediate");
+    world.useDriver("shop", (require("../src/db/sqlite.ts") as typeof import("../src/db/sqlite.ts")).sqliteDriver(join(dir, "shop.db"), { busyMs: 10 }));
+    world.call("again", "anna", [vint(1n)]);
+    expect(world.read("done")).toEqual(vint(0n));
+    expect(world.logs.join("\n")).toContain("SQLITE_BUSY");
+    holder.run("commit");
+    holder.close();
+    world.advance(5_000);
+    expect(world.read("done")).toEqual(vint(1n));
+    world.closeDatabases();
+    const lost = new World(load(source));
+    lost.dataDir = join(dir, "nowhere");
+    expect(lost.call("all", "anna", [])).toEqual({ ok: false, failure: "unavailable" });
+    expect(lost.logs.join("\n")).toContain("shop:");
+  });
+
+  test("skelpy check --db asks SQLite about each statement", async () => {
+    const { dir } = setup();
+    const { writeFileSync } = await import("fs");
+    const path = join(dir, "app.sky");
+    writeFileSync(path, source);
+    const ok = Bun.spawnSync(["bun", "src/serve/cli.ts", "check", path, "--db"]);
+    expect(ok.stdout.toString()).toContain("shop: 3 statements, ok");
+    expect(ok.exitCode).toBe(0);
+    writeFileSync(path, source.replace("price_cents as price", "price_cent as price"));
+    const bad = Bun.spawnSync(["bun", "src/serve/cli.ts", "check", path, "--db"]);
+    expect(bad.stderr.toString()).toContain("no such column: price_cent");
+    expect(bad.exitCode).toBe(1);
+  });
+});

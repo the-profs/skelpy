@@ -88,6 +88,37 @@ console.log(`a call that sends a write to a database, until then records it, the
 console.log(`a call that waits for one row, the runtime's part: ${(waiting * 1000).toFixed(1)} µs`);
 console.log(`${calls} such calls at once: ${together.toFixed(0)} ms`);
 
+// SQLite, a file on this machine: a read and a write each answer inside the call.
+{
+  const { Database } = await import("bun:sqlite");
+  const { mkdtempSync, rmSync } = await import("fs");
+  const { join } = await import("path");
+  const { tmpdir } = await import("os");
+  const dir = mkdtempSync(join(tmpdir(), "skelpy-bench-sqlite-"));
+  const db = new Database(join(dir, "shop.db"));
+  db.run("pragma journal_mode = wal");
+  db.run("create table bench_products (id integer primary key, name text not null, price_cents integer not null, note text)");
+  db.run("create table bench_sales (id integer primary key)");
+  const insert = db.prepare("insert into bench_products values (?1, ?2, ?3, null)");
+  db.transaction(() => {
+    for (let n = 1; n <= 1000; n++) insert.run(n, `item ${n}`, n * 10);
+  })();
+  db.close();
+  const local = new World(load(source.replace('postgres(env("SKELPY_TEST_POSTGRES"))', 'sqlite("shop.db")')));
+  local.dataDir = dir;
+  local.session("anna");
+  local.call("find", "anna", [vint(1n)]);
+  const read = (await timed(async () => {
+    for (let i = 0; i < calls; i++) local.call("find", "anna", [vint(BigInt(1 + (i % 1000)))]);
+  })) / calls;
+  const wrote = (await timed(async () => {
+    for (let i = 0; i < 500; i++) local.call("sell", "anna", [vint(BigInt(i + 1))]);
+  })) / 500;
+  console.log(`SQLite: a call that reads one row: ${(read * 1000).toFixed(1)} µs; a call that writes once by its key, recorded by then: ${(wrote * 1000).toFixed(0)} µs`);
+  await local.closeDatabases();
+  rmSync(dir, { recursive: true, force: true });
+}
+
 const url = process.env.SKELPY_TEST_POSTGRES;
 if (url) {
   const { postgresDriver } = await import("../src/db/postgres.ts");

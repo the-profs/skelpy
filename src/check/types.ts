@@ -9,6 +9,7 @@
 // writes to or shows, a value from a secret or a query) is `any`, and `any` fits wherever it is put. So a
 // program that is right is never refused for what the checker could not tell, and a program that is
 // wrong in a way it can see is refused with the place and the two kinds.
+import { isDatabase, secondStatement } from "./expr.ts";
 import { knownZone } from "../runtime/calendar.ts";
 import { CompileError, CompileErrors, type Span } from "../errors/errors.ts";
 import { didYouMean } from "../errors/suggest.ts";
@@ -642,7 +643,7 @@ class Checker {
   private exec(stmt: Stmt & { k: "after" }, conn: string, scope: Scope) {
     const secret = this.prog.secrets.find((item) => item.name === conn);
     const [sql, ...params] = stmt.args;
-    if (!secret || (secret.source !== "connect" && secret.source !== "postgres")) {
+    if (!secret || !isDatabase(secret.source)) {
       this.err(stmt.span, `${conn} is a secret, and only a connection to a database is written`, `secret ${conn} = postgres(env("..."))`);
     }
     if (!sql || sql.k !== "text") {
@@ -651,6 +652,7 @@ class Checker {
       return;
     }
     this.expr(sql, scope);
+    if (secondStatement(sql.s) >= 0) this.err(sql.span, "a write is one statement, and a ; starts another", "send each statement as a write of its own, each with its key");
     if (/^\s*(select|with)\b/i.test(sql.s)) this.err(sql.span, "exec writes, and a select is a query", `${conn}.query[Row]("${sql.s.trim().slice(0, 30)}...")`);
     this.sqlParams(params, scope);
   }

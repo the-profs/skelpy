@@ -4,10 +4,30 @@ import { childExprs } from "./walk.ts";
 import type { Program } from "./program.ts";
 
 // A secret that is a database: `connect("memory://...")` or `postgres(env("..."))`.
+// A secret that is a connection to a database: the memory stand-in, or a database a program reads and writes.
+export function isDatabase(source: string): boolean {
+  return source === "connect" || source === "postgres" || source === "sqlite";
+}
+
+// Where a statement's text holds a `;` that is not inside quotes and not at its end: a second statement, which no
+// database runs as part of the first.
+export function secondStatement(sql: string): number {
+  const text = sql.replace(/;\s*$/, "");
+  let quote = "";
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i]!;
+    if (quote) {
+      if (c === quote) quote = "";
+    } else if (c === "'" || c === '"') quote = c;
+    else if (c === ";") return i;
+  }
+  return -1;
+}
+
 export function isConnection(prog: Program, recv: SExpr): boolean {
   if (recv.k !== "name") return false;
   const secret = prog.secrets.find((item) => item.name === recv.n);
-  return !!secret && (secret.source === "connect" || secret.source === "postgres");
+  return !!secret && isDatabase(secret.source);
 }
 
 export function checkValueExpr(e: SExpr, prog: Program) {
@@ -25,10 +45,11 @@ export function checkValueExpr(e: SExpr, prog: Program) {
   }
   if (e.k === "method" && (e.name === "query" || e.name === "one") && isConnection(prog, e.recv)) {
     if (e.args[0]?.k !== "text") fail(e.span, "a query is a literal and its parameters stay separate");
+    if (secondStatement(e.args[0].s) >= 0) fail(e.args[0].span, "a query is one statement, and a ; starts another", "run each statement on its own");
     const secret = prog.secrets.find((item) => e.recv.k === "name" && item.name === e.recv.n)!;
-    if (secret.source === "postgres" && !e.kind) fail(e.span, `a query of ${secret.name} names the kind of its rows, which are checked against it`, `${secret.name}.${e.name}[Row]("select ...")`);
+    if (secret.source !== "connect" && !e.kind) fail(e.span, `a query of ${secret.name} names the kind of its rows, which are checked against it`, `${secret.name}.${e.name}[Row]("select ...")`);
     if (e.name === "one" && !e.kind) fail(e.span, "one names the kind of the row it gives", `${secret.name}.one[Row]("select ...")`);
-    if (secret.source === "postgres" && !/^\s*(select|with)\b/i.test(e.args[0].s)) fail(e.args[0].span, "a query reads: it is a select", "a write to a database is a message, sent when the event is on disk");
+    if (secret.source !== "connect" && !/^\s*(select|with)\b/i.test(e.args[0].s)) fail(e.args[0].span, "a query reads: it is a select", "a write to a database is a message, sent when the event is on disk");
   }
   if (e.k === "method" && e.recv.k === "name" && e.recv.n === "Id") {
     for (const arg of e.args) checkValueExpr(arg, prog);
