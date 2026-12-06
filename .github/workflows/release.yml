@@ -3,15 +3,26 @@ name: Release
 on:
   push:
     tags: ["v*.*.*"]
-  # A run by hand builds and runs everything but publishes nothing, so the release can be tried before a tag.
+  # A run by hand builds and runs everything. Without a version it publishes nothing, so the release can be tried;
+  # with one, from main, it makes the tag of that version on the commit it tested, and publishes it.
   workflow_dispatch:
+    inputs:
+      version:
+        description: "The version to release, as in package.json (0.3.0). Empty only tries the release."
+        required: false
+        default: ""
 
 # A job gets what it needs and no more. Only the one that publishes may write.
 permissions:
   contents: read
 
+# The tag this run publishes: the one pushed, or the one asked for by hand, or none.
+env:
+  TAG: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || (inputs.version != '' && format('v{0}', inputs.version)) || '' }}
+
 jobs:
-  # A tag publishes only the version that package.json and the changelog say. A run by hand has no tag to check.
+  # A tag publishes only the version that package.json and the changelog say. A version asked for by hand is
+  # released from main only, and only once.
   check:
     name: the tag is the version
     runs-on: ubuntu-latest
@@ -20,8 +31,13 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: 1.4.5
-      - if: ${{ startsWith(github.ref, 'refs/tags/') }}
-        run: bun scripts/release.ts --tag "${{ github.ref_name }}" --check
+      - if: ${{ env.TAG != '' }}
+        run: bun scripts/release.ts --tag "$TAG" --check
+      - if: ${{ github.event_name == 'workflow_dispatch' && env.TAG != '' }}
+        name: A version by hand is from main, and not released already
+        run: |
+          [ "$GITHUB_REF" = "refs/heads/main" ] || { echo "a release is made from main, and this is $GITHUB_REF"; exit 1; }
+          if [ -n "$(git ls-remote --tags origin "refs/tags/$TAG")" ]; then echo "$TAG is released already"; exit 1; fi
 
   test:
     name: test (${{ matrix.os }})
@@ -51,7 +67,7 @@ jobs:
           bun-version: 1.4.5
       - run: bun --version
       - name: Build the command and the stock server for four platforms, and run the Linux ones
-        run: bun scripts/release.ts ${{ startsWith(github.ref, 'refs/tags/') && format('--tag {0}', github.ref_name) || '' }}
+        run: bun scripts/release.ts ${{ env.TAG != '' && format('--tag {0}', env.TAG) || '' }}
       - name: Keep what was built
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -112,7 +128,7 @@ jobs:
 
   publish:
     name: publish
-    if: ${{ startsWith(github.ref, 'refs/tags/') }}
+    if: ${{ startsWith(github.ref, 'refs/tags/') || inputs.version != '' }}
     needs: run
     runs-on: ubuntu-latest
     permissions:
@@ -130,7 +146,7 @@ jobs:
       # The notes are the changelog's section for this version, and what the files are.
       - name: Notes from the changelog
         run: |
-          version="${GITHUB_REF_NAME#v}"
+          version="${TAG#v}"
           awk -v v="$version" '$0 ~ "^## \\[" v "\\]" {on=1; next} on && /^## \[/ {exit} on' source/CHANGELOG.md > notes.md
           test -s notes.md
           cat >> notes.md <<'TEXT'
@@ -144,5 +160,9 @@ jobs:
       - name: Publish
         uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         with:
+          # A tag asked for by hand does not exist yet: the release makes it, on the commit this run tested.
+          tag_name: ${{ env.TAG }}
+          target_commitish: ${{ github.sha }}
+          name: Skelpy ${{ env.TAG }}
           files: release/*
           body_path: notes.md
