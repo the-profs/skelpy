@@ -2,7 +2,7 @@
 // against it, and a call that waits for a database is run again once the rows are there.
 import { afterAll, describe, expect, test } from "bun:test";
 import { load, World } from "../src/runtime/world.ts";
-import { show, vint, vtext, type Value } from "../src/value/value.ts";
+import { field, show, vint, vtext, type Value } from "../src/value/value.ts";
 import { WriteError, type Row } from "../src/db/driver.ts";
 
 const program = (body: string) => `record Product {\n  id: Int\n  name: Text\n  price: Money[eur]\n  note: Option[Text]\n}\n${body}\nscreen Page { text "shop" }\n`;
@@ -676,5 +676,128 @@ screen Page { text "{done}" }
     const bad = Bun.spawnSync(["bun", "src/serve/cli.ts", "check", path, "--db"]);
     expect(bad.stderr.toString()).toContain("no such column: price_cent");
     expect(bad.exitCode).toBe(1);
+  });
+});
+
+describe("MySQL's form of a statement", () => {
+  const { mysqlForm } = require("../src/db/mysql.ts") as typeof import("../src/db/mysql.ts");
+  test("each $n outside quotes is a ?, with its value in the order used", () => {
+    expect(mysqlForm("select a from t where a = $2 and b = $1 or c = $2")).toEqual({ text: "select a from t where a = ? and b = ? or c = ?", order: [1, 0, 1] });
+    expect(mysqlForm("select '$1', \"$2\", `$3`, 'it\\'s $1' from t where a = $1")).toEqual({ text: "select '$1', \"$2\", `$3`, 'it\\'s $1' from t where a = ?", order: [0] });
+  });
+});
+
+// Against a real MySQL, when SKELPY_TEST_MYSQL names one: CI starts one.
+const mysqlUrl = process.env.SKELPY_TEST_MYSQL;
+describe.skipIf(!mysqlUrl)("MySQL", () => {
+  const { mysqlDriver } = require("../src/db/mysql.ts") as typeof import("../src/db/mysql.ts");
+  const admin = mysqlUrl ? new Bun.SQL(mysqlUrl) : null;
+  const suffix = `${process.pid}`;
+  const base = BigInt(process.pid) * 1000n + BigInt(Date.now() % 1000);
+  afterAll(async () => {
+    await admin?.unsafe(`drop table if exists items_${suffix}`);
+    await admin?.unsafe(`drop table if exists sales_${suffix}`);
+    await admin?.unsafe(`delete from skelpy_done where \`key\` in ('shop.exec|i:${base + 1n}', 'shop.exec|i:${base + 2n}')`).catch(() => {});
+    await admin?.close();
+  });
+  const source = `enum Size { Small, Large }
+record Item {
+  id: Id
+  name: Text
+  price: Money[eur]
+  size: Size
+  fresh: Bool
+  added: Time
+  note: Option[Text]
+  stock: Int
+}
+secret shop = mysql(env("SKELPY_TEST_MYSQL"))
+shared done = 0
+shared refused = 0
+effect all(shop: secret) -> List[Item] {
+  allow anyone
+  shop.query[Item]("select id, name, price_cents as price, size, fresh, added, note, stock from items_${suffix} order by name")
+}
+effect one_of(shop: secret, id: Id) -> Option[Item] {
+  allow anyone
+  shop.one[Item]("select id, name, price_cents as price, size, fresh, added, note, stock from items_${suffix} where id = $1", id)
+}
+effect send(shop: secret, id: Int, name: Text) {
+  allow anyone
+  after 0.ms shop.exec("insert into sales_${suffix} (id, name) values ($1, $2)", id, name) key id then recorded(id) else lost(id)
+}
+effect recorded(id: Int) {
+  allow caller == clock
+  done <- done + 1
+}
+effect lost(id: Int) {
+  allow caller == clock
+  refused <- refused + 1
+}
+screen Page { text "{done}" }
+`;
+  const world = () => {
+    const made = new World(load(source));
+    made.useDriver("shop", mysqlDriver(mysqlUrl!, { statementMs: 1000 }));
+    return made;
+  };
+  const settled = async (w: World, name: string, want: bigint) => {
+    for (let i = 0; i < 200 && (w.read(name) as { n: bigint }).n < want; i++) await Bun.sleep(5);
+    return w.read(name);
+  };
+
+  test("rows of every column kind come back as the record, and one finds by an Id", async () => {
+    await admin!.unsafe(`create table items_${suffix} (id binary(16) primary key, name varchar(50) not null, price_cents bigint not null, size enum('Small', 'Large') not null, fresh boolean not null, added timestamp(3) not null, note text, stock bigint not null)`);
+    await admin!.unsafe(`insert into items_${suffix} values (unhex('00000000000000000000000000000001'), 'tea', 250, 'Small', true, '2026-12-06 10:00:00.000', null, 7), (unhex('00000000000000000000000000000002'), 'coffee', 9223372036854775807, 'Large', false, '2026-12-06 11:00:00.000', 'hot', 0)`);
+    const w = world();
+    const all = await w.callAndWait("all", "anna");
+    expect(all.ok).toBe(true);
+    const rows = all.ok && all.result.t === "list" ? all.result.xs : [];
+    expect(rows.map((row) => show(row))).toEqual([expect.stringContaining("coffee"), expect.stringContaining("tea")]);
+    const coffee = rows[0]!;
+    expect(field(coffee, "price")).toEqual({ t: "money", cents: 9223372036854775807n, cur: "EUR" });
+    expect(field(coffee, "fresh")).toEqual({ t: "bool", v: false });
+    expect(field(coffee, "size")).toEqual({ t: "tag", name: "Large" });
+    const id: Value = { t: "id", b: new Uint8Array([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]) };
+    const one = await w.callAndWait("one_of", "anna", [id]);
+    expect(one.ok && show(one.result)).toContain("tea");
+    await w.closeDatabases();
+  });
+
+  test("a write runs once in a transaction with its key, and a refused one goes to else", async () => {
+    await admin!.unsafe(`create table sales_${suffix} (id bigint primary key, name varchar(10) not null)`);
+    const w = world();
+    expect(w.call("send", "anna", [vint(base + 1n), vtext("tea")]).ok).toBe(true);
+    expect(await settled(w, "done", 1n)).toEqual(vint(1n));
+    const again = world();
+    expect(again.call("send", "anna", [vint(base + 1n), vtext("tea")]).ok).toBe(true);
+    expect(await settled(again, "done", 1n)).toEqual(vint(1n));
+    expect(Number((await admin!.unsafe(`select count(*) as n from sales_${suffix}`))[0].n)).toBe(1);
+    // A name too long for its column is refused by the database, for good, and leaves no key.
+    expect(w.call("send", "anna", [vint(base + 2n), vtext("a name far too long")]).ok).toBe(true);
+    expect(await settled(w, "refused", 1n)).toEqual(vint(1n));
+    expect(w.logs.join("\n")).toContain("1406");
+    await w.closeDatabases();
+    await again.closeDatabases();
+  });
+
+  test("skelpy check --db asks MySQL about each statement", async () => {
+    const { mkdtempSync, rmSync, writeFileSync } = await import("fs");
+    const { join } = await import("path");
+    const { tmpdir } = await import("os");
+    const dir = mkdtempSync(join(tmpdir(), "skelpy-mysql-"));
+    const path = join(dir, "app.sky");
+    try {
+      writeFileSync(path, source);
+      const good = Bun.spawnSync(["bun", "src/serve/cli.ts", "check", path, "--db"], { env: { ...process.env } });
+      expect(good.stderr.toString()).toBe("");
+      expect(good.stdout.toString()).toContain("shop: 3 statements, ok");
+      writeFileSync(path, source.replace("price_cents as price, size, fresh, added, note, stock from items_" + suffix + " order", "price_cents as price, size, fresh, added, note as stock, nope from items_" + suffix + " order"));
+      const bad = Bun.spawnSync(["bun", "src/serve/cli.ts", "check", path, "--db"], { env: { ...process.env } });
+      expect(bad.stderr.toString()).toContain("Unknown column 'nope'");
+      expect(bad.exitCode).toBe(1);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

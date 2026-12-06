@@ -11,6 +11,7 @@ import { writeSqliteLog } from "../log/sqlite.ts";
 import { problemsOf, statementsOf } from "../db/check.ts";
 import { postgresDriver } from "../db/postgres.ts";
 import { sqliteDriver } from "../db/sqlite.ts";
+import { mysqlDriver } from "../db/mysql.ts";
 import { encode } from "../value/codec.ts";
 import { rec, vint, vtext, type Value } from "../value/value.ts";
 import { operatorText } from "../runtime/call/admit.ts";
@@ -195,7 +196,7 @@ async function checkDatabases(prog: ReturnType<typeof resolveProgram>, file: str
   const statements = statementsOf(prog);
   let problems = 0;
   for (const secret of prog.secrets) {
-    if (secret.source !== "postgres" && secret.source !== "sqlite") continue;
+    if (secret.source !== "postgres" && secret.source !== "mysql" && secret.source !== "sqlite") continue;
     const mine = statements.filter((statement) => statement.db === secret.name);
     const address = secret.file ?? process.env[secret.env];
     if (!address) {
@@ -203,7 +204,7 @@ async function checkDatabases(prog: ReturnType<typeof resolveProgram>, file: str
       problems++;
       continue;
     }
-    const driver = secret.source === "sqlite" ? sqliteDriver(isAbsolute(address) ? address : join(dirname(resolve(file)), address)) : postgresDriver(address, { max: 1 });
+    const driver = secret.source === "sqlite" ? sqliteDriver(isAbsolute(address) ? address : join(dirname(resolve(file)), address)) : secret.source === "mysql" ? mysqlDriver(address, { max: 1 }) : postgresDriver(address, { max: 1 });
     let wrong = 0;
     try {
       for (const statement of mine) {
