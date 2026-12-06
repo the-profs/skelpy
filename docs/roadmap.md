@@ -20,7 +20,7 @@ These come before any second machine. They are what the first people who run a p
 
 **The operator in a window.** A person becomes the operator in a window by a one-time code that `skelpy operator link` prints, as devices are linked. From I-37. Keeps rules 3 and 9.
 
-**Checkpoints.** A snapshot of the state written beside the events, so a long log opens fast and keeps its history: rule 4 holds, and `--at` before the checkpoint folds the events. The compaction that replaced the events was removed for that rule (I-66).
+**Checkpoints.** A snapshot of the state written beside the events, so a long log opens fast and keeps its history: rule 4 holds, and `--at` before the checkpoint folds the events. The compaction that replaced the events was removed for that rule (I-66). `bench/open.ts` shows why a snapshot alone is not enough: decoding the events is about half of the opening, and a snapshot saves only the fold and the index of marks. So a checkpoint comes with a history that is read when it is needed: the events before it stay in the file as bytes, and what reads them (`--at`, a `forget`, an answer to a call sent again) reads them from there. A checkpoint is written with the schema version of each record, so a migration reads it as it reads the events, and a `forget` writes the checkpoint again with the person cleared, as it writes the log.
 
 ## Milestone: many domains
 

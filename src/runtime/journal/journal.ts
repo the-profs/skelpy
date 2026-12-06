@@ -15,11 +15,10 @@ import {
   foldCrossings,
   frame,
   accountFrame,
-  isKeyFrame,
+  frameKind,
   saltOf,
   keyFrame,
   hasMagic,
-  isAccount,
   isRowPatch,
   legacyFrames,
   callKey,
@@ -99,12 +98,21 @@ export function ingestLog(state: Journal, bytes: Uint8Array, hooks: { reindex():
   const embedded = field(root, "events");
   const embeddedEvents = embedded?.t === "list" ? embedded.xs : [];
   const rest = frames.slice(1);
-  const visitors = rest.filter(isAccount);
-  state.log = (embeddedEvents.length > 0 ? embeddedEvents : rest.filter((value) => !isAccount(value) && !isKeyFrame(value))).map(eventFrom);
+  // Each frame after the root is a visitor, a person's key, or an event, told apart once.
+  const visitors: Value[] = [];
+  const keyFrames: Value[] = [];
+  const appended: Value[] = [];
+  for (const value of rest) {
+    const kind = frameKind(value);
+    if (kind === "account") visitors.push(value);
+    else if (kind === "key") keyFrames.push(value);
+    else appended.push(value);
+  }
+  state.log = (embeddedEvents.length > 0 ? embeddedEvents : appended).map(eventFrom);
   state.subjectKeys.clear();
   const keys = field(root, "keys");
   if (keys?.t === "rec") for (const [subject, key] of keys.f) if (key.t === "text") state.subjectKeys.set(subject, key.s);
-  for (const item of rest.filter(isKeyFrame)) state.subjectKeys.set(textOf(item, "subject"), textOf(item, "key"));
+  for (const item of keyFrames) state.subjectKeys.set(textOf(item, "subject"), textOf(item, "key"));
   const seq = field(root, "seq");
   const time = field(root, "time");
   const next = field(root, "next");

@@ -333,3 +333,36 @@ describe("a log damaged at its start", () => {
     expect((require("fs").readFileSync(path) as Buffer).equals(bytes)).toBe(true);
   });
 });
+
+describe("a log that opens faster reads the same", () => {
+  test("a text of any length and any letters comes back as it was written", () => {
+    const texts = ["", "a", "città", "x".repeat(64), "y".repeat(65), "é".repeat(40), "plain then ü", "\u0000\u007f", "日本語", "😀".repeat(20)];
+    for (const s of texts) expect(decode(encode(vtext(s)))).toEqual(vtext(s));
+  });
+
+  test("the places of personal values, down to the row, are the same after the log is read again", () => {
+    const source = `
+      record Order {
+        id: Id
+        owner: Id
+        personal note of owner: Text
+      }
+      shared orders: List[Order] = []
+      effect place(personal note of caller: Text) {
+        allow anyone
+        let id = Id.new()
+        orders[id] <- Order { id: id, owner: caller, note: note }
+      }
+      screen Page { text "orders" }
+    `;
+    const world = new World(load(source));
+    for (const who of ["anna", "bruno", "anna"]) world.call("place", who, [vtext(`for ${who}`)]);
+    const again = new World(load(source));
+    again.loadLog(world.exportLog());
+    for (const who of ["anna", "bruno"]) {
+      const before = world.domains(world.session(who)).sort();
+      expect(before.some((domain) => domain.startsWith("name:orders:"))).toBe(true);
+      expect(again.domains(world.session(who)).sort()).toEqual(before);
+    }
+  });
+});
