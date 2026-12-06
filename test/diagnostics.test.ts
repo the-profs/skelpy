@@ -96,13 +96,15 @@ describe("a mistake is placed where it is written", () => {
     expect(preview.span.line).toBe(3);
   });
 
-  test("a brace is written \\{, a hole is closed, and a hole is only in a screen", () => {
+  test("a brace is written \\{, a hole is closed, and a hole is only in a text that is a value", () => {
     expect(failure(`screen Page { text "{n" }`).reason).toContain("is not closed");
     expect(failure(`screen Page { text "n}" }`).reason).toContain("closes nothing");
     const world = new World(load(`screen Page { text "a \\{b\\} c" }`));
     const ui = field(world.snapshot("anna"), "ui");
     expect(JSON.stringify(ui)).toContain("a {b} c");
-    expect(failure(`shared n = 0\neffect e() {\n  allow anyone\n  reject "n {zzz}"\n}\nscreen Page { text "x" }`).reason).toContain("a hole is shown only by a text or a button");
+    // A hole in any text that is a value is filled, and checked as any expression.
+    expect(failure(`shared n = 0\neffect e() {\n  allow anyone\n  reject "n {zzz}"\n}\nscreen Page { text "x" }`).reason).toContain("unknown name zzz");
+    expect(failure(`test "a {b}" {\n  expect true\n}\nscreen Page { text "x" }`).reason).toContain("nothing would fill it");
   });
 
   test("an escape is one the text knows", () => {

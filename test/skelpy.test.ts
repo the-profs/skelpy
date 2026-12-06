@@ -347,7 +347,7 @@ describe("nested expressions", () => {
     const source = `
       component Line(label: Text) {
         text "{fold([label], 0) { acc, item in acc + 1 }}"
-        text "{map([label]) { item in item }}"
+        text "{fold(map([label]) { item in item }, \\"\\") { acc, item in acc + item }}"
       }
       screen Page {
         Line(label: "Hello")

@@ -98,6 +98,8 @@ export function exprValue(e: SExpr): Value {
       return rec({ k: vtext("int"), n: vint(e.n) });
     case "text":
       return rec({ k: vtext("text"), s: vtext(e.s) });
+    case "interp":
+      return rec({ k: vtext("interp"), parts: { t: "list", xs: e.parts.map((part) => (part.k === "lit" ? rec({ k: vtext("lit"), s: vtext(part.s) }) : rec({ k: vtext("expr"), e: exprValue(part.e) }))) } });
     case "bool":
       return rec({ k: vtext("bool"), v: { t: "bool", v: e.v } });
     case "money":
@@ -170,6 +172,19 @@ export function valueToExpr(v: Value): SExpr {
   const get = (name: string) => field(v, name);
   if (kind === "int") return { k: "int", n: (get("n")?.t === "int" ? get("n")!.n : 0n), span };
   if (kind === "text") return { k: "text", s: get("s")?.t === "text" ? get("s")!.s : "", span };
+  if (kind === "interp") {
+    const parts = get("parts");
+    return {
+      k: "interp",
+      parts: parts?.t === "list"
+        ? parts.xs.map((part) => {
+            const s = field(part, "s");
+            return field(part, "k")?.t === "text" && (field(part, "k") as { s: string }).s === "lit" ? { k: "lit" as const, s: s?.t === "text" ? s.s : "" } : { k: "expr" as const, e: valueToExpr(field(part, "e") ?? NONE) };
+          })
+        : [],
+      span,
+    };
+  }
   if (kind === "bool") return { k: "bool", v: get("v")?.t === "bool" ? get("v")!.v : false, span };
   if (kind === "money") {
     return {

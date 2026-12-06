@@ -20,7 +20,7 @@ export type Stmt =
   // `across` shares it with the windows on the screen whatever its arguments, and not only those at the same place.
   | { k: "presence"; name: string; expr: SExpr; span: Span; across?: boolean }
   | { k: "tell"; op: string; arg: string; args: SExpr[]; span: Span }
-  | { k: "reject"; text: string; span: Span }
+  | { k: "reject"; text: SExpr; span: Span }
   | { k: "forget"; subject: SExpr; span: Span }
   | { k: "after"; ms: number; name: string; args: SExpr[]; key?: SExpr; compensate?: { name: string; args: SExpr[] }; span: Span }
   | { k: "stop"; name: string; args: SExpr[]; span: Span }
@@ -438,7 +438,8 @@ class Parser {
     }
     if (t.k === "kw" && t.s === "reject") {
       const span = this.eatKw("reject").span;
-      return { k: "reject", text: this.eatStr(), span };
+      // What a refusal says is a text, and may show values: `reject "only {left} left"`.
+      return { k: "reject", text: this.textExpr(), span };
     }
     if (t.k === "kw" && t.s === "forget") {
       const span = this.eatKw("forget").span;
@@ -812,6 +813,18 @@ class Parser {
     fail(path.span, "expected an action");
   }
 
+  // A text in an expression: plain, or with holes that are shown when it is made.
+  private textExpr(): SExpr {
+    const t = this.peek();
+    if (t.k !== "str") fail(t.span, "expected a string");
+    if (!t.parts.some((part) => part.k === "hole")) {
+      this.i++;
+      return { k: "text", s: t.s, span: t.span };
+    }
+    const { parts } = this.eatText();
+    return deeper({ k: "interp", parts, span: t.span }, ...parts.flatMap((part) => (part.k === "expr" ? [part.e] : [])));
+  }
+
   // A text that a screen shows: what is written, and each hole parsed where it stands in the file.
   private eatText(): { label: string; parts: Array<{ k: "lit"; s: string } | { k: "expr"; e: SExpr }> } {
     const t = this.peek();
@@ -1055,11 +1068,7 @@ class Parser {
       }
       return { k: "int", n: t.n, span: t.span };
     }
-    if (t.k === "str") {
-      this.i++;
-      noHoles(t);
-      return { k: "text", s: t.s, span: t.span };
-    }
+    if (t.k === "str") return this.textExpr();
     if (t.k === "kw" && (t.s === "true" || t.s === "false")) {
       this.i++;
       return { k: "bool", v: t.s === "true", span: t.span };
@@ -1360,10 +1369,10 @@ const PREC: Record<string, number> = {
   "%": 5,
 };
 
-// A hole is shown by a screen. Anywhere else its braces would be kept as they are, which is never what was meant.
+// A text that is a name, such as a test's, a hint, or a file, is not a value, so a hole in it would not be filled.
 function noHoles(t: Tok & { k: "str" }) {
   const hole = t.parts.find((part) => part.k === "hole");
-  if (hole?.k === "hole") fail(hole.span, `{${hole.src}} is a hole, and a hole is shown only by a text or a button of a screen`, "write \\{ and \\} for braces");
+  if (hole?.k === "hole") fail(hole.span, `{${hole.src}} is a hole, and this text is a name and not a value, so nothing would fill it`, "write \\{ and \\} for braces");
 }
 
 // A hole of a text, lexed where it stands, so a mistake in it is placed in the file.
