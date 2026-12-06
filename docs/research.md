@@ -1,6 +1,6 @@
 # Research: what would make Skelpy worth choosing
 
-Status: research for a decision, 2026-12-06. Nothing here is in the roadmap until the maintainer picks it. Sources are at the end.
+Status: research for a decision, 2026-12-06; part two, on AI writing the program, the same day. Nothing here is in the roadmap until the maintainer picks it. Sources are at the end.
 
 ## In one paragraph
 
@@ -72,6 +72,7 @@ Each one: the problem today, what Skelpy would do, an example, and why only a la
 *Today:* an agent writes code that works, and nothing refuses code that leaks.
 *Skelpy:* a short specification and an `llms.txt`; every error with its place, reason, and fix, also as JSON (`skelpy check --json`); an MCP server so an agent can compile, test, and read the access map. The language stays small, explicit, and greppable, as Armin Ronacher's list of what agents need asks.
 *Only Skelpy:* an agent cannot write a Skelpy program that shows a hidden field, skips an `allow`, or puts a key in the browser, because it does not compile.
+*In depth:* Part two, below.
 
 **B2. Tests that try every failure.**
 *Today:* rare bugs, a message delivered twice or a crash between two writes, are found in production.
@@ -87,6 +88,47 @@ Each one: the problem today, what Skelpy would do, an example, and why only a la
 **C3. Updates without downtime.** A new version is checked against the log before it starts: every record that changes has a `migrate`, every stored name that moves has a `was`, and open windows are told what changed.
 
 **C4. A security report from the program.** The surface is known: the effects a window can call, the gates, the secrets, what crosses to other systems. `skelpy surface` prints it, which is the start of the documentation the Cyber Resilience Act asks for.
+
+## Part two: when an AI writes the program
+
+Added on 6 December 2026, at the owner's request: development will more and more be done by AI, and the person will work on the logic, not on the code. This part asks what that means for Skelpy, from what exists today.
+
+### What exists
+
+- **The protocol.** MCP is how an agent reaches a tool. Its revision of 28 July 2026 made it stateless: no `initialize` handshake, each request carries its version in `_meta`, and every server must answer `server/discover`, with its versions, capabilities, and `instructions`, natural-language guidance for the model. A server may serve the older revisions too, by answering `initialize`; on stdio a client probes with `server/discover` and falls back. Sampling, roots, and logging are deprecated: a server that needs the model calls its provider itself. A tool returns text and, if it says an `outputSchema`, `structuredContent`; a mistake the model can fix is a result with `isError: true`, not a protocol error, so the model reads it and tries again.
+- **The conventions around it.** `AGENTS.md` (December 2025) and MCP were given to the Linux Foundation's Agentic AI Foundation; Agent Skills, a folder with a `SKILL.md` that an agent loads when the task needs it, followed in October 2026 and is read by more than 70 agent platforms. `llms.txt` is a Markdown index of a project's documentation for a model to read.
+- **Frameworks that teach their own use.** Svelte's official MCP server has four tools: `list-sections` and `get-documentation`, which give the model the current documentation by section, `svelte-autofixer`, a static analysis of the code the model wrote that it calls in a loop until nothing is left, and a link to a playground. Laravel Boost gives an agent the documentation (a search over 17,000 entries), guidelines and skills matched to the installed versions, which it writes into `AGENTS.md` and `CLAUDE.md`, and tools that look inside the running application: its models, its schema, a query, the last error, the log.
+- **What the evidence says about a new language.** A model writes a language it has seldom seen badly at first, and a compiler is the best teacher it can have. GPT-5 solved 39% of 56 exercises in Idris with no help, against 90% in Python. With the reference manual retrieved, 61%. With the compiler's errors and the tests' failures given back, up to 20 times, 96%: most failures were names, syntax, and elaboration, and once the code compiled few were left. Type-constrained decoding, where the type checker steers the model while it writes, halved the compilation errors of TypeScript and raised correctness across models. MoonBit built its toolchain for this: a sampler checks each token against the parser and the analyzer as the model writes.
+- **What agents need of a language**, by Armin Ronacher: one command that says whether the code is right and fixes what it can; explicit effects, such as a function that says it needs the time or a database; names that can be found with a search, qualified by their package; no macros, no re-exports that hide where a name comes from, no aliasing at import; local reasoning; deterministic tests.
+- **Spec-driven development.** The specification becomes the main artifact and the code follows it (GitHub's Spec Kit, Kiro). Its known failures: the spec drifts from the code unless a check holds them together, and a test that passes proves only that the code does what a possibly wrong spec says.
+
+### What this means for Skelpy
+
+Skelpy is new, so no model has read much of it. That is the first problem, and the evidence says how to solve it: not with more documentation in the model's context, but with a compiler whose every error says the place, the reason, and the fix, given back to the model until the program compiles, and tests that it runs on its own. Skelpy's compiler is unusually strict: it refuses a leak, a write without an `allow`, a personal value sent where it should not go. For an agent that is not a burden but the teacher, because the mistakes it would make in another language are errors here, with a fix.
+
+The second problem is the person. If the person reads the logic and not the code, the logic must be something they can read. In another stack the rules of who may do what are spread over the code, so the person would have to read all of it. In Skelpy the compiler knows them: it can print, in plain words, who may call each effect, what it changes, what it sends outside, whose personal data a field is. That printout is the specification that cannot drift, because it is computed from the program each time.
+
+Much of Ronacher's list is already Skelpy's design: `skelpy check` is one command; an effect names its database as a `secret` parameter, and the compiler knows what it writes and what it sends; names are qualified by their module, `orders.place`; there are no macros; a re-export is written `export import` and only that; tests are deterministic, with a clock the test moves.
+
+### The proposals
+
+**AI1. `skelpy mcp`: the language teaches itself.** An MCP server in the `skelpy` command, so an agent needs nothing else installed. Its `instructions` tell the model how to work: read the sections it needs, check after every change, write tests, never work around an error. Its tools: the documentation by section, as Svelte does, from the reference and the guide that ship with that version of `skelpy`, so they never disagree with the compiler; `check`, which returns every error with its place, reason, and fix, as text and as structured content; `test`; and `map`, the program's logic in plain words (AI3). It speaks the revision of July 2026 and answers `initialize` for older clients.
+
+**AI2. Errors as the curriculum.** `skelpy check --json` gives every error as data. Each error that has a fix the compiler can be sure of says it as an edit, so an agent applies it without guessing. Over time each kind of error gets a name and a page that explains it with an example, which the MCP server gives on request.
+
+**AI3. The logic, for the person: `skelpy map`.** The program's rules, computed from the program: for each effect, who may call it, what it reads and changes, what it schedules, what it writes to a database or sends to another system; for each piece of state, which effects change it and which screens show it; which fields are personal and whose. `skelpy map --diff` compares two versions, so a person reviewing an agent's change reads "anyone may now call `refund`", not 40 lines of code. This is A1, the access map, seen from the person who no longer writes the code.
+
+**AI4. An agent set up in one command.** `skelpy agents` writes, into a program's folder, the `.mcp.json` that starts `skelpy mcp`, a section of `AGENTS.md` with the rules of the language, and an Agent Skill for writing Skelpy, each matched to the installed version and rewritten by the same command after an update, as Laravel Boost does.
+
+**AI5. An agent on a running system, with a person in the loop.** Tools that read a running server (the state, the log, why a value is what it is, C2) are useful to an agent that debugs. Tools that change it, an operator's call or a `forget`, are signed by the operator's key as `skelpy call --remote` is, and ask the person to confirm through MCP's input requests, never on the model's word alone.
+
+**AI6. Constrained writing.** The grammar published in a form that constrained decoding reads (GBNF, Lark), so a model that writes through such a decoder cannot write Skelpy that does not parse. Later: the types too, as the research on type-constrained decoding did for TypeScript.
+
+**AI7. A measure of the claim.** A set of tasks written as a person would ask them ("a booking system where a guest sees only their own bookings"), given to an agent through `skelpy mcp`, scored on whether the program compiles, whether its tests pass, how many errors it took, and how many leaks the compiler refused on the way. The same tasks in TypeScript give the comparison. Without this number, "safe for AI to write" is a slogan.
+
+### The order proposed
+
+AI1 and AI2 first, since everything else is reached through them; AI3 with them, since it is what the person reads; then AI4, then AI7 to know whether it works; AI5 and AI6 after.
 
 ## What not to do
 
@@ -121,4 +163,9 @@ The proof of all of it is one real application for a real organisation, shown it
 - [Employees pasting data into generative AI (The Register, October 2025)](https://theregister.com/2025/10/07/gen_ai_shadow_it_secrets)
 - [The WebAIM Million 2026](https://webaim.org/projects/million/); [European Accessibility Act guide (iubenda)](https://www.iubenda.com/en/help/181586-european-accessibility-act-compliance/)
 - [Cyber Resilience Act reporting from 11 September 2026 (European Commission)](https://commission.europa.eu/news-and-media/news/safer-and-more-secure-digital-products-2026-09-11_en)
+- [MCP 2026-07-28: key changes](https://modelcontextprotocol.io/specification/2026-07-28/changelog); [Versioning and compatibility](https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning.md); [server/discover](https://modelcontextprotocol.io/specification/2026-07-28/server/discover.md); [Tools](https://modelcontextprotocol.io/specification/2026-07-28/server/tools.md)
+- [Agentic AI Foundation (Linux Foundation, December 2025)](https://linuxfoundation.org/press/linux-foundation-announces-the-formation-of-the-agentic-ai-foundation); [Agent Skills given to the foundation (October 2026)](https://www.anthropic.com/news/donating-agent-skills-to-the-agentic-ai-foundation); [llms.txt](https://llmstxt.org/)
+- [Svelte's MCP tools](https://svelte.dev/docs/ai/tools); [Laravel Boost](https://laravel.com/docs/13.x/boost)
+- [Compiler-guided inference-time adaptation: GPT-5 in Idris (2026)](https://arxiv.org/html/2602.11481); [Type-constrained code generation (2025)](https://arxiv.org/abs/2504.09246); [MoonBit: languages in the era of LLMs](https://www.moonbitlang.com/blog/ai-coding)
+- [Spec-driven development, a practitioner guide (2026)](https://arxiv.org/html/2602.00180v1); [GitHub Spec Kit](https://github.github.com/spec-kit/)
 - [TigerBeetle VOPR](https://docs.tigerbeetle.com/about/vopr); [Antithesis on deterministic simulation testing](https://antithesis.com/resources/deterministic_simulation_testing/)

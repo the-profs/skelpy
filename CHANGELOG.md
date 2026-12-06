@@ -6,6 +6,11 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 
 ### Added
 
+- `skelpy mcp` serves the language to an AI agent over the Model Context Protocol: the reference and the guide of this version by section, and `check`, `test`, and `map` of the programs under a folder. It speaks the stateless revision of 2026-07-28 and answers `initialize` from a client of 2025, with no library. See docs/design/ai.md.
+- `skelpy map` prints the rules of a program in its own words: who may call each effect, who runs it, what it changes, schedules, and sends to a database; what changes each piece of state and which screens show it; the flows, views, and personal fields. `--diff` says what changed from another version, for a person who reviews by the logic.
+- `skelpy check --json` prints the mistakes as data, each with its file, line, column, reason, and help.
+- docs/research.md has a second part, on development done by AI: the protocol, the conventions, what the evidence says about teaching a model a new language, and seven proposals.
+
 - MySQL: `secret shop = mysql(env("SHOP_URL"))`, read and written as PostgreSQL is, and checked by `skelpy check --db`. A statement is written with `$1` and given to MySQL with `?`. Tested against a real MySQL 8.4 in CI.
 
 - SQLite: `secret local = sqlite("data/catalog.db")`, read and written as PostgreSQL is, with `query[Kind]`, `one[Kind]`, and `exec` once by its key, and checked by `skelpy check --db`. It answers at once, inside the call. A relative path is read beside the program's log.

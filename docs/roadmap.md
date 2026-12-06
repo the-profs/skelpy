@@ -24,6 +24,8 @@ These come before any second machine. They are what the first people who run a p
 
 **3. Connections to databases.** Reads and writes of PostgreSQL are built on `main`: a read is checked row by row against a record; a write is a message sent after the event is on disk, and runs once by its key in the same database transaction. MySQL and SQLite are read and written too, and `skelpy check --db` asks the database about each statement. Still to come: MongoDB. See [databases](design/databases.md).
 
+**4. A language an AI writes and a person reads.** Built on `main`: `skelpy mcp`, `skelpy map` with `--diff`, and `skelpy check --json`. Next, from the research: sure fixes as edits, `skelpy agents` to set up an agent in a program's folder, and a measure of the claim against TypeScript. See [ai](design/ai.md) and [research, part two](research.md#part-two-when-an-ai-writes-the-program).
+
 **The operator in a window.** A person becomes the operator in a window by a one-time code that `skelpy operator link` prints, as devices are linked. From I-37. Keeps rules 3 and 9.
 
 

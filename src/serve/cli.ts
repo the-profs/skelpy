@@ -9,6 +9,9 @@ import manifest from "../../package.json";
 import { attachLog, copyLog, lockLog, logCutLine, logHolder, readLogBytes } from "../log/disk.ts";
 import { writeSqliteLog } from "../log/sqlite.ts";
 import { problemsOf, statementsOf } from "../db/check.ts";
+import { diagnosticsOf } from "../tools/diagnostics.ts";
+import { diffMaps, mapText, programMap } from "../tools/map.ts";
+import { serveMcp } from "../tools/mcp.ts";
 import { postgresDriver } from "../db/postgres.ts";
 import { sqliteDriver } from "../db/sqlite.ts";
 import { mysqlDriver } from "../db/mysql.ts";
@@ -270,15 +273,67 @@ const COMMANDS: Record<string, Command> = {
     help: "compile a program and say every mistake, without running it",
     flags: {
       "--db": { kind: "switch", help: "ask each database the program connects to about each of its statements; the address is read from the environment, as the server reads it" },
+      "--json": { kind: "switch", help: "print the mistakes as JSON, each with its file, line, column, reason, and help" },
     },
     async run(a) {
       const file = entryOf(a.pos[0]!);
+      if (a.flags.has("--json")) {
+        const source = await programText(file);
+        try {
+          resolveProgram(source, dirname(resolve(file)), basename(file));
+          console.log(JSON.stringify({ ok: true, errors: [] }));
+          process.exit(0);
+        } catch (err) {
+          const errors = diagnosticsOf(err, file);
+          if (!errors) throw err;
+          console.log(JSON.stringify({ ok: false, errors }));
+          process.exit(1);
+        }
+      }
       const prog = compiled(file, await programText(file));
       const count = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
       console.log(`${file}: ok (${count(prog.screens.size, "screen")}, ${count(prog.effects.size - 1, "effect")})`);
       if (!a.flags.has("--db")) return;
       const problems = await checkDatabases(prog, file);
       process.exit(problems ? 1 : 0);
+    },
+  },
+  mcp: {
+    args: "[folder]",
+    min: 0,
+    max: 1,
+    help: "serve the language to an AI agent over MCP, on standard input and output: its documentation, and check, test, and map of the programs under the folder",
+    flags: {},
+    async run(a) {
+      const root = resolve(a.pos[0] ?? ".");
+      if (!existsSync(root) || !statSync(root).isDirectory()) throw new Error(`no folder ${root}`);
+      // Standard output carries the protocol and nothing else: anything a program or skelpy would print goes to
+      // standard error.
+      console.log = (...items: unknown[]) => console.error(...items);
+      await serveMcp(root, manifest.version, Bun.stdin.stream() as unknown as AsyncIterable<Uint8Array>, (line) => process.stdout.write(`${line}\n`));
+    },
+  },
+  map: {
+    args: "<file.sky | folder>",
+    min: 1,
+    max: 1,
+    help: "print the rules of a program in its own words: who may call each effect, what it changes and sends, what each screen shows",
+    flags: {
+      "--json": { kind: "switch", help: "print the map as JSON" },
+      "--diff": { kind: "text", value: "<file.sky | folder>", help: "say what changed from that version of the program to this one" },
+    },
+    async run(a) {
+      const file = entryOf(a.pos[0]!);
+      const map = programMap(compiled(file, await programText(file)));
+      const other = a.flags.get("--diff");
+      if (typeof other === "string") {
+        const before = entryOf(other);
+        const changes = diffMaps(programMap(compiled(before, await programText(before))), map);
+        if (a.flags.has("--json")) console.log(JSON.stringify(changes));
+        else console.log(changes.length ? changes.join("\n") : "no change to the rules");
+        return;
+      }
+      console.log(a.flags.has("--json") ? JSON.stringify(map, null, 2) : mapText(map));
     },
   },
   graph: {
