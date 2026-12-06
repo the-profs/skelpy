@@ -206,24 +206,27 @@ export function attachLog(world: World, logPath: string, opts: { store?: StoreKi
 
 function attachSqlite(world: World, logPath: string): { bytes: number; events: number } | null {
   const release = lockLog(logPath);
-  let log: SqliteLog;
+  let log: SqliteLog | null = null;
   try {
     log = openSqliteLog(logPath);
     const bytes = log.bytes();
     if (bytes) world.loadLog(bytes);
   } catch (err) {
+    // A log that cannot be read is not held: its database and its lock go with the failure.
+    log?.close();
     release();
     throw err;
   }
-  world.store = (bytes) => log.store(bytes);
-  world.append = (bytes) => log.write(bytes);
-  world.count = (events) => log.setCount(events);
-  world.flush = () => log.flush();
+  const opened = log;
+  world.store = (bytes) => opened.store(bytes);
+  world.append = (bytes) => opened.write(bytes);
+  world.count = (events) => opened.setCount(events);
+  world.flush = () => opened.flush();
   world.closeLog = () => {
-    log.close();
+    opened.close();
     release();
   };
-  world.afterCommit = () => log.synced();
+  world.afterCommit = () => opened.synced();
   return world.logCut;
 }
 

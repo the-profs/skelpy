@@ -543,6 +543,7 @@ describe("forget reaches what was made from a person's value", () => {
     const after = rawLog(path);
     expect(after.includes("555-0142")).toBe(false);
     for (const hex of made) expect(after.includes(hex)).toBe(false);
+    w.closeLog?.();
     rmSync(dir, { recursive: true, force: true });
   });
 });
