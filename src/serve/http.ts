@@ -10,6 +10,7 @@ import { encode, decode } from "../value/codec.ts";
 import { field, NONE, rec, vtext, type Value } from "../value/value.ts";
 import { browserRuntime } from "./browser-runtime.ts";
 import { newToken } from "../runtime/call/admit.ts";
+import { resultText } from "./args.ts";
 
 const LATENCY_MS = 300;
 const BAND_BYTES = 256;
@@ -360,7 +361,7 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
           await world.afterCommit?.();
           broadcast(false);
         }
-        return Response.json({ ok: outcome.ok, failure: outcome.failure, reject: outcome.reject });
+        return Response.json({ ok: outcome.ok, failure: outcome.failure, reject: outcome.reject, ...(outcome.ok ? { result: resultText(outcome.result) } : {}) });
       }
       if (url.pathname === "/account" && req.method === "GET") {
         const token = cookieToken(req, secureOf(req));

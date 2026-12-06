@@ -351,6 +351,154 @@ describe("nested expressions", () => {
     `)).toThrow(/a personal value needs a personal field/);
   });
 
+  // From projects/courses: an enrolment is asked for in one module and kept in another, with the student's name.
+  test("a personal value goes to an effect that files it under the same person, marked in the message", () => {
+    const app = (send: string, param = "personal name of student: Text") => `
+      record Entry { id: Id student: Id personal name of student: Text }
+      shared entries: List[Entry] = []
+      effect ask(${param}) {
+        allow anyone
+        ${send}
+      }
+      effect keep(student: Id, ${param.includes("personal") ? "personal name of student: Text" : "name: Text"}) {
+        allow caller == clock
+        entries[student] <- Entry { id: student, student: student, name: name }
+      }
+      effect lost() {
+        allow caller == clock
+      }
+      effect forget_me() {
+        allow anyone
+        forget caller
+      }
+      screen Page { text "x" }
+    `;
+    const ok = app("after 1.min keep(caller, name) key caller else lost()", "personal name of caller: Text");
+    const world = new World(load(ok));
+    expect(world.call("ask", "anna", [vtext("Anna")]).ok).toBe(true);
+    // The message holds the name marked as Anna's, so forget finds it before it is delivered.
+    const held = world.outbox[0]!.args[1]!;
+    expect(held.t).toBe("personal");
+    expect(world.call("forget_me", "anna", []).ok).toBe(true);
+    expect(JSON.stringify(world.outbox[0]?.args ?? [], (_, v) => (typeof v === "bigint" ? String(v) : v))).not.toContain("Anna");
+    // Delivered, it is filed as hers.
+    const other = new World(load(ok));
+    other.call("ask", "anna", [vtext("Anna")]);
+    other.advance(120_000);
+    const row = listOf(other.read("entries")!)[0]!;
+    expect(field(row, "name")?.t).toBe("personal");
+    // Filed under someone else, or as a plain value, it does not compile.
+    expect(() => load(app("after 1.min keep(operator, name) key caller else lost()", "personal name of caller: Text"))).toThrow(/a personal value needs a personal field/);
+    expect(() => load(app("after 1.min keep(caller, name) key caller else lost()", "personal name of caller: Text").replace("effect keep(student: Id, personal name of student: Text)", "effect keep(student: Id, name: Text)"))).toThrow(/a personal value needs a personal field/);
+    // A message runs as the clock, so "of caller" there would be the clock's.
+    expect(() => load(ok.replace("effect keep(student: Id, personal name of student: Text) {\n        allow caller == clock", "effect keep(student: Id, personal name of caller: Text) {\n        allow caller == clock"))).toThrow(/a personal value needs a personal field/);
+    // Only the clock, or the operator, takes a value as another person's.
+    expect(() => load(ok.replace("allow caller == clock\n        entries", "allow anyone\n        entries"))).toThrow(/name would be student's/);
+  });
+
+  test("a condition on what the caller sent as their own may refuse, and one on a stored personal value may not", () => {
+    const base = (body: string) => `
+      record Note { id: Id personal body of id: Text }
+      shared notes: List[Note] = []
+      effect save(personal text of caller: Text) {
+        allow anyone
+        ${body}
+        notes[caller] <- Note { id: caller, body: text }
+      }
+      screen Page { text "x" }
+    `;
+    const world = new World(load(base(`if text == "" {
+          reject "write something"
+        }`)));
+    expect(world.call("save", "anna", [vtext("")])).toMatchObject({ ok: false, reject: "write something" });
+    expect(world.call("save", "anna", [vtext("hi")]).ok).toBe(true);
+    // The refusal still does not show the value, and a stored one decides nothing a caller is told.
+    expect(() => load(base(`if text == "" {
+          reject "no {text}"
+        }`))).toThrow(/a refusal cannot show a personal value/);
+    expect(() => load(base(`if notes[caller] is some(held) {
+          if held.body == text {
+            reject "the same"
+          }
+        }`))).toThrow(/a personal condition cannot reject or tell/);
+    expect(() => load(base(`if text == "" {
+          tell back
+        }`))).toThrow(/a personal condition cannot tell/);
+  });
+
+  test("a flow says where and sort in either order, each once", () => {
+    const base = (tail: string) => `
+      record Row { id: Id owner: Id n: Int }
+      shared rows: List[Row] = []
+      view Card(Row) { allow anyone id n }
+      flow mine(rows) as Card limit 10 ${tail}
+      screen Page sees Card { for row in mine key row.id { text "{row.n}" } }
+    `;
+    expect(() => load(base("where owner == caller sort n"))).not.toThrow();
+    expect(() => load(base("sort n where owner == caller"))).not.toThrow();
+    expect(() => load(base("sort n sort n"))).toThrow(/flow mine says sort once/);
+  });
+
+  test("locks written in an effect's body says where it goes", () => {
+    expect(() => load(`
+      shared rows = []
+      effect e() {
+        allow anyone
+        locks rows
+      }
+      screen Page { text "x" }
+    `)).toThrow(/locks is written in the effect's header, before its body/);
+  });
+
+  test("a field that is an Option is written as one, through a row read by its id", () => {
+    const world = new World(load(`
+      record Row { id: Id mark: Option[Int] }
+      shared rows: List[Row] = []
+      effect make() {
+        allow anyone
+        rows[caller] <- Row { id: caller, mark: none }
+      }
+      effect give(n: Int) {
+        allow anyone
+        rows[caller].mark <- some(n)
+      }
+      screen Page { text "x" }
+    `));
+    world.call("make", "anna", []);
+    expect(world.call("give", "anna", [vint(7n)]).ok).toBe(true);
+    expect(show(field(listOf(world.read("rows")!)[0]!, "mark")!)).toBe("some(7)");
+    expect(() => load(`
+      record Row { id: Id mark: Option[Int] }
+      shared rows: List[Row] = []
+      effect give(n: Int) {
+        allow anyone
+        rows[caller].mark <- "seven"
+      }
+      screen Page { text "x" }
+    `)).toThrow(/rows\[...\]\.mark is Option\[Int\], found Text/);
+  });
+
+  test("a failed expect shows the collection forms as they are written", () => {
+    const failures = new World(load(`
+      shared xs = [1, 2]
+      screen Page { text "x" }
+      test "forms" {
+        expect count(xs) { x in x > 0 } == 3
+      }
+      test "fold" {
+        expect fold(xs, 0) { acc, x in acc + x } == 4
+      }
+      test "sum" {
+        expect sum(xs, 0) { x in x } == 4
+      }
+    `)).runTests();
+    expect(failures).toEqual([
+      "forms: expected count(xs) { x in x > 0 } == 3 at seq 0",
+      "fold: expected fold(xs, 0) { acc, x in acc + x } == 4 at seq 0",
+      "sum: expected sum(xs, 0) { x in x } == 4 at seq 0",
+    ]);
+  });
+
   test("a component argument is substituted inside fold and map", () => {
     const source = `
       component Line(label: Text) {

@@ -40,6 +40,10 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 - `was` after a `shared`, a record, an enum, or an effect says the name the log knew, so a declaration can move to another file or be renamed and the program still reads its log: its state, history, rows, and scheduled jobs are read under the new name.
 - `every 1.day at "03:00" in "Europe/Rome"` runs an effect at a time of day in a time zone, through the changes of its clocks: a time they skip runs when the skip ends. Each run is in the log, refused or not, so a restart does not run the day again. A time missed while the server was down runs once; a test that moves its clock runs each day.
 - A hole in any text that is a value: `reject "only {left} left"`, `let line = "{qty} x {name}"`. Each hole is checked as an expression, and a refusal does not show a personal value.
+- `projects/courses`, the third program of the roadmap: evening courses of a language school in four modules, with a registry in SQLite, a waiting list, marks, tests that give the registry a database of their own, and a check in a real browser. Its README lists what writing it turned up; each fix is below.
+- `database shop from "shop.sql"` in a test gives a connection of SQLite a new database for that test, made by the statements of a file beside the test's file, or given in place; it is removed when the test ends.
+- A personal value goes to another effect, in a call or a message, to be filed as the same person's: `ask(course, teacher, caller, name)` to `effect ask(..., student: Id, personal name of student: Text)`, of the clock. The compiler checks that the person matches, and the message holds the value marked with that person, so `forget` clears it before it is delivered. Any personal value in a message was refused before.
+- `skelpy call` prints what the effect gave back, on a line after `ok`, as the next call takes it: an `Id` as 32 hex digits.
 - `then` on a message to an effect: `after 0.ms seats.take(course, 1) key attempt then admitted(attempt) else waiting(attempt)`. The effect that is asked needs to know nothing of who asked, so two modules that answer each other no longer have to import each other, which they cannot. The event that takes the message sends the `then`, so a restart between them loses neither. Found by writing `projects/courses`.
 
 ### Changed
@@ -57,6 +61,15 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 - `skelpy publish` signed only what a package's front exports, while a program may `use` any file of it: a change to another file's exports passed as a patch. It signs every file a program may use.
 - A write to a database waiting in a checkpoint's outbox lost the rename of its `then` when the log opened from that checkpoint.
 - An effect renamed with `was` took again a message it had already taken: the log knew the message by the effect's old name and the event that took it by the new one. Both are read under the new name, from the log, from a checkpoint, and in a server that reloads.
+- A condition on what the caller typed as their own, `if name == "" { reject "write your name" }`, was refused as a leak; the refusal goes to that person. A condition on a stored personal value, or on another person's, is still refused, and none may `tell`.
+- A write to a field that is an `Option`, through a row read by its id, `rows[id].mark <- some(7)`, was refused: the check took one `Option` off too many.
+- A write to a database from an effect of a module named the connection by its short name, and did not compile.
+- In a test, `as` after a call of another module's effect, `let id = shop.place() as operator`, did not parse, and a tag of another module in `is`, `is shop.Open`, did not either.
+- A test file could not import what its module imports: the same import is one now.
+- A flow's `where` had to come before its `sort`; they come in either order, each once.
+- `locks rows` written in an effect's body said "a value on a line of its own does nothing here". It says that `locks` goes in the header.
+- A failed `expect` showed `count(...) { ... }`, `sum`, and `fold` as `map` or `fold`. It shows them as written.
+- A write to a connection with no address named the connection twice in the server log.
 - A screen's `for` over a flow of another module, `for course in catalog.all_courses`, was read as a value of `presence` and refused. Found by writing `projects/courses`.
 - A word of the language written as a name, `effect go()` or `orders.go()`, was refused with "expected a name, found go". It says that `go` is a word of the language, and where the words are listed.
 

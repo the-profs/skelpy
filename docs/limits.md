@@ -37,6 +37,8 @@ Measured by `bench/commit.ts`, `bench/personal.ts`, `bench/fanout.ts`, and `benc
 
 - `forget` clears this log. A copy made by `skelpy copy` is not rewritten. [Design limits](design-limits.md) says `forget` is meant to reach every copy, so this one is to be lifted.
 - A copy on another log is deleted only after that log confirms. A node that never answers leaves `forgotten` false.
+- A personal value reaches only the window of its subject. A program cannot say yet that a field is shown to someone else for a reason, as the names and marks of a class to its teacher: in `projects/courses` the teacher's window receives them sealed. To be lifted by [roadmap](roadmap.md) 5.2, a view shown to a relation of the row.
+- A personal value goes to another effect only as itself, a parameter or a field of a row: through a `let`, the compiler no longer knows whose it is, and refuses it.
 
 ## The language
 
@@ -46,18 +48,24 @@ Measured by `bench/commit.ts`, `bench/personal.ts`, `bench/fanout.ts`, and `benc
 - `skelpy check --db` knows whether a column may be NULL only when the query reads it straight from a table; a column the query computes is left to the row check when the program runs. A `Time` goes to a database as milliseconds, so a `timestamptz` value is written `to_timestamp($1 / 1000.0)`, as the check says.
 - A write's `then` is given the values the effect chose when it committed, not what the statement returned: an `insert ... returning` gives nothing back. A program makes its own `Id` with `Id.new()` and writes it.
 - Each message delivered walks the outbox once, so a queue drains in a time that grows as the square of its length: 500 writes queued at once are sent and recorded in about 0.15 s, 2000 in 1.5 s (`bench/query.ts`). A queue that long is a database that was down for a while. `connect("memory://name")` keeps its rows in memory, as a stand-in for tests; they are not in the log and are gone when the server stops.
+- An effect reads one row, so a rule that depends on another row, as "the teacher of this course may mark", is written with a copy of that row's value where the effect reads it: `projects/courses` copies the teacher into each enrolment, and the copy does not follow a change of teacher. [Roadmap](roadmap.md) 3.7, a read of another row that may be old.
+- One row found by a condition, as the first who waits for a course, takes a `fold` for the smallest place in the line and a second for that row's `Id`, started from any `Id`. [Roadmap](roadmap.md) 3.2.
+- A screen shows flows one after the other and does not join them: the seats left of a course are listed apart from its title. [Roadmap](roadmap.md) 3.7, a view field that looks up another row.
+- `then` runs with the values the sender chose; it is not given what the effect it follows gave back.
+- A test gives a database only to a connection of SQLite; one of PostgreSQL or MySQL is tested with `connect("memory://...")`.
 - The kinds of a program are checked when it loads, as far as the program fixes them. What it does not fix stays open: a collection that does not say its rows with `shared items: List[Item]` and that nothing writes a record into or shows, a `query` result, the first step of a `migrate`, which reads fields the program no longer says. The reference lists them.
 
 
 ## People
 
 - A person is a cookie, and a second device is linked to it at `/account` with a code. A person who loses every device they were signed in on is a new person: there is no email or password, and no way back in. A program that needs that builds it with a `secret` and an effect.
+- A person has no name that the operator can give: a teacher in `projects/courses` reads their number on the screen, `{caller}`, and the office opens the course with it. Roles as data are [roadmap](roadmap.md) 5.2, and a short form of an `Id` 3.1.
 - A device that was linked stays linked until the person signs the other devices out. There is no list of them: `/account` signs all the others out at once and says how many it signed out.
 
 ## Where it runs
 
 - Bun 1.4.5 or later. CI pins 1.4.5 on Linux, Windows, and macOS.
-- The browser client is checked on Chromium, Firefox, and WebKit, on Linux, by `scripts/browser.ts` on the stock example, `scripts/field.ts` on `examples/signup.sky`, `scripts/tls.ts` on the stock example behind a proxy that speaks `https`, and `projects/booking/browser.ts`, which does two guests, a booking, a refusal, a cancellation, and a `forget`. A phone or a tablet is not checked.
+- The browser client is checked on Chromium, Firefox, and WebKit, on Linux, by `scripts/browser.ts` on the stock example, `scripts/field.ts` on `examples/signup.sky`, `scripts/tls.ts` on the stock example behind a proxy that speaks `https`, `projects/booking/browser.ts`, which does two guests, a booking, a refusal, a cancellation, and a `forget`, and `projects/courses/browser.ts`, a program in modules with a database of SQLite, which does a teacher and two students, a waiting list, a withdrawal, and a mark. A phone or a tablet is not checked.
 
 ## Packages
 

@@ -157,5 +157,7 @@ jobs:
         run: bun scripts/tls.ts
       - name: Booking project, two guests
         run: bun projects/booking/browser.ts
+      - name: Courses project, a teacher and two students
+        run: bun projects/courses/browser.ts
       - name: Notes example, the keyboard and a dialog
         run: bun scripts/keys.ts

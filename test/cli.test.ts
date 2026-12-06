@@ -82,6 +82,16 @@ describe("the command line acts where it is told", () => {
     expect(readdirSync(dir).filter((name) => name.endsWith(".tmp"))).toEqual([]);
   });
 
+  test("call prints what the effect gave back, as the next call takes it", () => {
+    const dir = folder();
+    const sky = join(dir, "app.sky");
+    writeFileSync(sky, `record Room {\n  id: Id\n  seats: Int\n}\nshared rooms: List[Room] = []\neffect open(seats: Int) -> Id {\n  allow caller == operator\n  let id = Id.new()\n  rooms[id] <- Room { id: id, seats: seats }\n  id\n}\neffect grow(id: Id, n: Int) -> Int {\n  allow caller == operator\n  if rooms[id] is some(found) {\n    rooms[id].seats <- found.seats + n\n  }\n  n\n}\nscreen Home {\n  text "x"\n}\n`);
+    const opened = run(["call", "open", sky, "4"], dir).out.split("\n");
+    expect(opened[0]).toBe("ok");
+    expect(opened[1]).toMatch(/^[0-9a-f]{32}$/);
+    expect(run(["call", "grow", sky, opened[1]!, "2"], dir).out).toBe("ok\n2\n");
+  });
+
   test("add installs into the nearest program above", () => {
     const app = folder();
     writeFileSync(join(app, "sky.json"), JSON.stringify({ name: "app", version: "0.1.0" }));

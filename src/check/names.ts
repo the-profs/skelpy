@@ -150,6 +150,8 @@ function stmt1(s: Stmt, scope: Scope) {
     case "session":
       scope.make(s.name, s.span, "session");
       return;
+    case "database":
+      return;
     case "if":
       expr(s.cond, scope);
       stmts(s.then, scope.child());

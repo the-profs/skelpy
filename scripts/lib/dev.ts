@@ -2,7 +2,7 @@
 // program, so the log of the repository copy is never written.
 import { cpSync, mkdtempSync, rmSync } from "fs";
 import { tmpdir } from "os";
-import { basename, join } from "path";
+import { basename, dirname, join } from "path";
 
 const root = join(import.meta.dir, "../..");
 
@@ -28,12 +28,14 @@ export async function loadBrowser() {
 
 export type Dev = { url: string; dir: string; stop: () => void };
 
-export async function startDev(program: string, before: (copy: string) => void = () => {}): Promise<Dev> {
+// A program of many files is copied with its folder; `env` is given to the server on top of this process's.
+export async function startDev(program: string, before: (copy: string) => void = () => {}, options: { folder?: boolean; env?: Record<string, string> } = {}): Promise<Dev> {
   const dir = mkdtempSync(join(tmpdir(), "skelpy-browser-"));
   const copy = join(dir, basename(program));
-  cpSync(join(root, program), copy);
+  if (options.folder) cpSync(dirname(join(root, program)), dir, { recursive: true });
+  else cpSync(join(root, program), copy);
   before(copy);
-  const server = Bun.spawn(["bun", join(root, "src/serve/cli.ts"), "dev", copy], { stdout: "pipe", stderr: "pipe" });
+  const server = Bun.spawn(["bun", join(root, "src/serve/cli.ts"), "dev", copy], { stdout: "pipe", stderr: "pipe", env: { ...process.env, ...options.env } });
   const reader = server.stdout.getReader();
   let seen = "";
   const stop = Date.now() + 15_000;

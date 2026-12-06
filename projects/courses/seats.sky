@@ -1,0 +1,47 @@
+// The seats of each course. The office adds seats; an enrolment takes one, and a withdrawal gives one back.
+// This module knows nothing of who asks for a seat: the asker says what follows, with `then` and `else`.
+export record Seats {
+  id: Id
+  left: Int
+}
+
+export view SeatCount(Seats) {
+  allow anyone
+  id
+  left
+}
+
+export shared seats: List[Seats] = []
+
+export flow seat_counts(seats) as SeatCount limit 50
+
+export effect add_seats(course: Id, n: Int) {
+  allow caller == operator
+  if n < 1 {
+    reject "add at least one seat"
+  }
+  if seats[course] is some(found) {
+    seats[course].left <- found.left + n
+  } else {
+    seats[course] <- Seats { id: course, left: n }
+  }
+}
+
+export effect take(course: Id) {
+  allow caller == clock
+  if seats[course] is some(found) {
+    if found.left < 1 {
+      reject "no seat left"
+    }
+    seats[course].left <- found.left - 1
+  } else {
+    reject "the course has no seats"
+  }
+}
+
+export effect give_back(course: Id) {
+  allow caller == clock
+  if seats[course] is some(found) {
+    seats[course].left <- found.left + 1
+  }
+}

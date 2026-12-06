@@ -2,7 +2,11 @@ node_modules/
 dist/
 .bun-cache/
 *.log
+*.log-wal
+*.log-shm
 *.tmp
+# A database a program reads, made beside it to try it, as projects/courses/registry.db.
+*.db
 
 SKELPY.md
 .cursor/

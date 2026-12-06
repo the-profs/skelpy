@@ -387,8 +387,11 @@ class Resolver {
         s.args = s.args.map((arg) => this.expr(arg));
         return s;
       case "after":
-        // A write to a database names a parameter of the effect, and not a declaration.
-        if (!s.exec) s.name = this.ref(s.name, s.span);
+        // A write to a database names a parameter of the effect, which is named as the secret it asks for.
+        if (s.exec) {
+          s.exec.conn = this.plain(s.exec.conn);
+          s.name = `${s.exec.conn}.exec`;
+        } else s.name = this.ref(s.name, s.span);
         s.args = s.args.map((arg) => this.expr(arg));
         if (s.key) s.key = this.expr(s.key);
         if (s.then) {
@@ -405,6 +408,9 @@ class Resolver {
         return s;
       case "forget":
         s.subject = this.expr(s.subject);
+        return s;
+      case "database":
+        s.name = this.ref(s.name, s.span);
         return s;
       case "at":
         s.body = this.stmts(s.body);
@@ -473,7 +479,7 @@ class Resolver {
         const given = e.args;
         if (e.recv.k === "name" && this.isModule(e.recv.n)) {
           const name = this.through(e.recv.n, e.name, e.span) ?? e.name;
-          return { k: "call", name, args: given.map((arg) => this.expr(arg)), span: e.span };
+          return { k: "call", name, args: given.map((arg) => this.expr(arg)), ...(e.as !== undefined ? { as: e.as } : {}), span: e.span };
         }
         e.recv = this.expr(e.recv);
         e.args = given.map((arg) => this.expr(arg));
@@ -499,7 +505,7 @@ class Resolver {
         return e;
       case "is":
         e.a = this.expr(e.a);
-        if (e.pattern.k === "tag") e.pattern.name = this.plain(e.pattern.name);
+        if (e.pattern.k === "tag") e.pattern.name = this.ref(e.pattern.name, e.span);
         return e;
       case "fold":
         e.list = this.expr(e.list);

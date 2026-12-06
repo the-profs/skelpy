@@ -52,6 +52,7 @@ export type StmtHost = {
   screenArgs: Value[];
   session(name: string, id?: Value): Value;
   close(name: string): void;
+  testDatabase(name: string, sql: string | undefined): void;
   ev(expr: SExpr, env: Env): Value;
   // What a `let x = effect(...)` binds: the result, or none for a call that failed.
   invoke(stmt: { name: string; args: SExpr[]; as?: string }, env: Env, session: string): Value;
@@ -73,6 +74,10 @@ export function runStmts(host: StmtHost, body: Stmt[], env: Env, writes: [string
     if (stmt.k === "session") {
       host.session(stmt.name);
       env.set(stmt.name, host.sessions.get(stmt.name)!.id);
+      continue;
+    }
+    if (stmt.k === "database") {
+      host.testDatabase(stmt.name, stmt.sql);
       continue;
     }
     if (stmt.k === "close") {
@@ -181,7 +186,7 @@ export function runStmts(host: StmtHost, body: Stmt[], env: Env, writes: [string
     }
     if (stmt.k === "after") {
       const at = host.time + BigInt(stmt.ms);
-      let args = stmt.args.map((arg) => host.ev(arg, env));
+      let args = filed(host.prog, stmt.name, stmt.args.map((arg) => host.ev(arg, env)));
       let name = stmt.name;
       let hashed = args;
       let target: { db: string; sql: Value } | null = null;
@@ -210,11 +215,11 @@ export function runStmts(host: StmtHost, body: Stmt[], env: Env, writes: [string
         op.hash = vtext(host.hashArgs(hashed));
         if (stmt.then) {
           op.then = vtext(stmt.then.name);
-          op.thenArgs = { t: "list", xs: stmt.then.args.map((arg) => host.ev(arg, env)) };
+          op.thenArgs = { t: "list", xs: filed(host.prog, stmt.then.name, stmt.then.args.map((arg) => host.ev(arg, env))) };
         }
         op.from = vtext(host.worldId);
         op.undo = vtext(stmt.compensate.name);
-        op.undoArgs = { t: "list", xs: stmt.compensate.args.map((arg) => host.ev(arg, env)) };
+        op.undoArgs = { t: "list", xs: filed(host.prog, stmt.compensate.name, stmt.compensate.args.map((arg) => host.ev(arg, env))) };
       }
       host.turnSchedule.push(rec(op));
       continue;
@@ -379,3 +384,16 @@ function missingRow(host: StmtHost, expr: SExpr, env: Env): SExpr | null {
   return look(expr);
 }
 
+
+// A message holds its arguments until it runs, in the log and in the outbox. One that the effect it calls files as
+// personal is marked with its person there, so `forget` finds it before it is delivered, and a hash of it is sealed.
+function filed(prog: Program, name: string, args: Value[]): Value[] {
+  const params = prog.effects.get(name)?.params.filter((param) => !param.secret);
+  if (!params?.some((param) => param.personal && param.personal !== "caller")) return args;
+  return args.map((arg, i) => {
+    const param = params[i];
+    if (!param?.personal || param.personal === "caller") return arg;
+    const subject = reveal(args[params.findIndex((other) => other.name === param.personal)] ?? NONE);
+    return { t: "personal", subject, v: reveal(arg) };
+  });
+}

@@ -4,6 +4,7 @@ import type { Item, Stmt } from "../syntax/parser.ts";
 import type { Program, QueueNeed } from "./program.ts";
 import type { Ty } from "./types.ts";
 import { childExprs, mentionsField, walkExpr, walkStmts } from "./walk.ts";
+import { showExpr } from "../syntax/show.ts";
 
 // What is personal is a field of a record, and a value of a record that holds one carries it. The type checker
 // writes on each field it reads the record it is read from, so this pass runs after it and asks the record.
@@ -63,8 +64,9 @@ export function checkPersonal(prog: Program) {
       if (!param.personal) continue;
       const known = param.personal === "caller" || effect.params.some((other) => other.name === param.personal);
       if (!known) fail(param.span, `personal of ${param.personal} is not known before the queues`);
-      // What a person types is theirs. Only the operator files a value as someone else's.
-      if (param.personal !== "caller" && !operatorOnly(effect)) {
+      // What a person types is theirs. Only the operator files a value as someone else's, and the clock one that a
+      // message brings, which the effect that sent it filed under the same person (below).
+      if (param.personal !== "caller" && !operatorOnly(effect) && !clockOnly(effect)) {
         fail(param.span, `${param.name} would be ${param.personal}'s, and what a caller sends is the caller's`, `write personal ${param.name} of caller, or allow caller == operator to enter someone's data`);
       }
     }
@@ -76,18 +78,28 @@ export function checkPersonal(prog: Program) {
       }
     }
     const tainted = new Set(effect.params.filter((p) => p.personal).map((p) => p.name));
+    // What is personal and not the caller's own: another person's parameter, a personal field of a row, and what is
+    // made from them. A refusal goes to the caller, so a condition on what the caller sent as their own may refuse.
+    const foreign = new Set(effect.params.filter((p) => p.personal && p.personal !== "caller").map((p) => p.name));
     const walk = (stmts: Stmt[]) => {
       for (const stmt of stmts) {
         if (stmt.k === "let" && isTainted(stmt.expr, tainted, prog)) tainted.add(stmt.name);
+        if (stmt.k === "let" && isTainted(stmt.expr, foreign, prog)) foreign.add(stmt.name);
         if (stmt.k === "result" && isTainted(stmt.expr, tainted, prog)) fail(stmt.span, "a personal value needs a personal field");
         if (stmt.k === "write" && isTainted(stmt.expr, tainted, prog)) checkPersonalWrite(stmt, tainted, prog);
         if (stmt.k === "after" || stmt.k === "stop" || stmt.k === "tell" || stmt.k === "call") {
           const args = stmt.k === "after" ? [...stmt.args, ...(stmt.then?.args ?? []), ...(stmt.compensate?.args ?? []), ...(stmt.key ? [stmt.key] : [])] : stmt.args;
+          const sends: [string, SExpr[]][] = stmt.k === "after"
+            ? [[stmt.exec ? "" : stmt.name, stmt.args], ...(stmt.then ? [[stmt.then.name, stmt.then.args] as [string, SExpr[]]] : []), ...(stmt.compensate ? [[stmt.compensate.name, stmt.compensate.args] as [string, SExpr[]]] : [])]
+            : stmt.k === "call" ? [[stmt.name, stmt.args]] : [];
           for (const arg of args) {
             if (!isTainted(arg, tainted, prog)) continue;
             // `forget` clears the log and the state, and could not reach a row of another database.
             if (stmt.k === "after" && stmt.exec) fail(arg.span, "a personal value is not written to a database, where forget could not clear it", "write the person's Id, and keep what is personal in the program's state");
-            fail(stmt.span, "a personal value needs a personal field");
+            // A message or a call may carry it to an effect that files it under the same person.
+            const sent = sends.find(([, given]) => given.includes(arg));
+            if (sent && filedAsSame(prog, effect, sent[0], sent[1], arg, stmt.k === "after")) continue;
+            fail(stmt.span, "a personal value needs a personal field", sent ? `the effect it goes to takes it as personal ... of a parameter, given ${subjectOf(prog, effect, arg) ? showExpr(subjectOf(prog, effect, arg)!) : "the person it belongs to"} here` : undefined);
           }
         }
         // A window keeps what it is given, so a personal value, or a record that holds one, does not reach it by
@@ -105,8 +117,12 @@ export function checkPersonal(prog: Program) {
           }
         }
         if (stmt.k === "if") {
-          if (isTainted(stmt.cond, tainted, prog) && stmtsHave(stmt.then.concat(stmt.else), (s) => s.k === "reject" || s.k === "tell")) {
+          const branches = stmt.then.concat(stmt.else);
+          if (isTainted(stmt.cond, foreign, prog) && stmtsHave(branches, (s) => s.k === "reject" || s.k === "tell")) {
             fail(stmt.span, "a personal condition cannot reject or tell");
+          }
+          if (isTainted(stmt.cond, tainted, prog) && stmtsHave(branches, (s) => s.k === "tell")) {
+            fail(stmt.span, "a personal condition cannot tell");
           }
           walk(stmt.then);
           walk(stmt.else);
@@ -117,6 +133,51 @@ export function checkPersonal(prog: Program) {
     walk(effect.body);
     checkDeclassify(effect, prog);
   }
+}
+
+// Whose a personal value is, as an expression of the effect that holds it: a parameter `personal note of who`
+// is `who`'s (`caller` for `of caller`), and a personal field of a row, `held.name`, is the row's subject,
+// `held.student`. Null when it cannot be said.
+function subjectOf(prog: Program, effect: Item & { k: "effect" }, arg: SExpr): SExpr | null {
+  if (arg.k === "name") {
+    const param = effect.params.find((p) => p.name === arg.n && p.personal);
+    if (!param?.personal) return null;
+    return { k: "name", n: param.personal, span: arg.span };
+  }
+  if (arg.k === "field" && arg.rec) {
+    const field = prog.records.get(arg.rec)?.fields.find((f) => f.name === arg.name);
+    if (!field?.personal) return null;
+    return { ...arg, name: field.personal };
+  }
+  return null;
+}
+
+// Whether the effect called files the value under the person it belongs to: its parameter in that place is
+// `personal x of p`, and the argument given for `p` is the value's subject. A message runs as the clock, so
+// `of caller` there would be the clock's.
+function filedAsSame(prog: Program, effect: Item & { k: "effect" }, name: string, given: SExpr[], arg: SExpr, message: boolean): boolean {
+  const callee = prog.effects.get(name);
+  const subject = subjectOf(prog, effect, arg);
+  if (!callee || !subject) return false;
+  const params = callee.params.filter((p) => !p.secret);
+  const param = params[given.indexOf(arg)];
+  if (!param?.personal) return false;
+  if (param.personal === "caller") return !message && showExpr(subject) === "caller";
+  const at = params.findIndex((p) => p.name === param.personal);
+  const of = given[at];
+  return !!of && showExpr(of) === showExpr(subject);
+}
+
+// Whether the effect's `allow` holds only for the clock: one of its conjuncts is `caller == clock`.
+function clockOnly(effect: Item & { k: "effect" }): boolean {
+  const allow = effect.body.find((stmt) => stmt.k === "allow");
+  if (allow?.k !== "allow") return false;
+  const parts = (e: SExpr): SExpr[] => (e.k === "binop" && e.op === "and" ? [...parts(e.a), ...parts(e.b)] : [e]);
+  return parts(allow.expr).some((e) => {
+    if (e.k !== "binop" || e.op !== "==") return false;
+    const names = [e.a, e.b].map((side) => (side.k === "name" ? side.n : ""));
+    return names.includes("caller") && names.includes("clock");
+  });
 }
 
 // Whether the effect's `allow` holds only for the operator: one of its conjuncts is `caller == operator`.

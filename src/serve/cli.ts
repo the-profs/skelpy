@@ -22,7 +22,7 @@ import { operatorText } from "../runtime/call/admit.ts";
 import { World } from "../runtime/world.ts";
 import { renderErrors } from "../errors/render.ts";
 import { nearest } from "../errors/suggest.ts";
-import { callArgs } from "./args.ts";
+import { callArgs, resultText } from "./args.ts";
 import { bundleRuntime, pageHtml, serveProgram, writeScreens } from "./http.ts";
 
 // The commit a release was built from, written into the command when it is built (`--define`).
@@ -130,21 +130,23 @@ function compiled(path: string, source: string, tests = false): ReturnType<typeo
 
 // A log has one writer. When a server holds it, a command asks that server, and does not open the file behind
 // its back; when a command holds it, another one waits for it to finish.
-async function askServer(logPath: string, asked: Value): Promise<{ ok: boolean; failure?: string; reject?: string; bytes?: number; path?: string } | null> {
+async function askServer(logPath: string, asked: Value): Promise<{ ok: boolean; failure?: string; reject?: string; result?: string; bytes?: number; path?: string } | null> {
   const holder = logHolder(logPath);
   if (!holder) return null;
   if (!holder.port || !holder.token) throw new Error(`${logPath} is open in process ${holder.pid}; try again when it is done`);
   const res = await fetch(`http://127.0.0.1:${holder.port}/operator`, { method: "POST", headers: { "x-skelpy-operator": holder.token }, body: encode(asked) });
   if (!res.ok) throw new Error(`the server in process ${holder.pid} refused: ${res.status}`);
-  return (await res.json()) as { ok: boolean; failure?: string; reject?: string; bytes?: number; path?: string };
+  return (await res.json()) as { ok: boolean; failure?: string; reject?: string; result?: string; bytes?: number; path?: string };
 }
 
-function answered(outcome: { ok: boolean; failure?: string; reject?: string }, done: string): never {
+function answered(outcome: { ok: boolean; failure?: string; reject?: string; result?: string }, done: string): never {
   if (!outcome.ok) {
     console.error(outcome.failure ?? outcome.reject ?? "failed");
     process.exit(1);
   }
   console.log(done);
+  // What the effect gave back, on a line of its own, as the next call takes it.
+  if (outcome.result) console.log(outcome.result);
   process.exit(0);
 }
 
@@ -558,7 +560,7 @@ async function call(a: Parsed) {
     const stamp = rec({ key: vtext(process.env.SKELPY_OPERATOR_KEY_ID ?? "operator"), nonce: vtext(nonce), time: vint(time), signature: vtext(signature) });
     const res = await fetch(new URL("/operator", remote), { method: "POST", body: encode(rec({ effect: vtext(effect), args: { t: "list", xs: args }, stamp })) });
     if (!res.ok) throw new Error(`the server refused: ${res.status}`);
-    answered((await res.json()) as { ok: boolean; failure?: string; reject?: string }, "ok");
+    answered((await res.json()) as { ok: boolean; failure?: string; reject?: string; result?: string }, "ok");
   }
   const logPath = `${sky}.log`;
   const served = await askServer(logPath, rec({ effect: vtext(effect), args: { t: "list", xs: args } }));
@@ -574,7 +576,7 @@ async function call(a: Parsed) {
   await world.writesSettled(10_000);
   await world.closeDatabases();
   world.flush?.();
-  answered(outcome, "ok");
+  answered(outcome.ok ? { ok: true, result: resultText(outcome.result) } : { ok: false, failure: outcome.failure, reject: outcome.reject }, "ok");
 }
 
 async function forget(hex: string, sky: string) {
@@ -593,7 +595,7 @@ async function forget(hex: string, sky: string) {
   if (cut) console.error(logCutLine(cut));
   const outcome = world.call("forget", "operator", [id], world.operatorId);
   world.flush?.();
-  answered(outcome, "forgotten");
+  answered({ ok: outcome.ok, failure: outcome.failure, reject: outcome.reject }, "forgotten");
 }
 
 // The operator in a window. A code lives in the server that runs, so `link` asks it; `unlink` asks it too, or, when

@@ -60,7 +60,18 @@ export function showExpr(expr: SExpr): string {
       return `forgotten ${showExpr(expr.subject)}`;
     case "currency":
       return `${operand(expr.a)} ${expr.cur}`;
-    default:
-      return expr.k;
+    case "fold":
+      return `fold(${showExpr(expr.list)}, ${showExpr(expr.init)}) { ${expr.acc}, ${expr.item} in ${showExpr(expr.body)} }`;
+    case "map": {
+      const args = [showExpr(expr.list), ...(expr.init ? [showExpr(expr.init)] : [])].join(", ");
+      return `${expr.agg ?? "map"}(${args}) { ${expr.item} in ${showExpr(expr.body)} }`;
+    }
+    case "pending":
+      return `pending ${expr.name}`;
+    default: {
+      // Every form is shown above; a new one is a mistake the type checker finds here.
+      const unknown: never = expr;
+      return String((unknown as { k: string }).k);
+    }
   }
 }
