@@ -1,6 +1,6 @@
 # Design: a language an AI writes and a person reads
 
-Status: `skelpy mcp`, `skelpy map`, `skelpy check --json`, and fixes and pages of the mistakes (`check --fix`, `skelpy explain`) are built. The rest of the proposals of [research, part two](../research.md#part-two-when-an-ai-writes-the-program) are not yet.
+Status: `skelpy mcp`, `skelpy map`, `skelpy check --json`, fixes and pages of the mistakes (`check --fix`, `skelpy explain`), and `skelpy agents` are built. The rest of the proposals of [research, part two](../research.md#part-two-when-an-ai-writes-the-program) are not yet.
 
 ## The problem
 
@@ -73,6 +73,16 @@ What is not sure is on purpose: an `allow` missing, a field a view does not list
 
 A round is one check and one write of each file it changes. On `projects/courses`, which checks in about 8 ms, two slips in one module, a tag and a field, are mended in about 16 ms, in two rounds and a last check.
 
+## `skelpy agents`
+
+An agent opened in a folder reads what is there before it is told anything: `AGENTS.md`, the skills of the folder, and the MCP servers of `.mcp.json`. `skelpy agents` writes the three, so an agent finds the language without being told where it is. The conventions are shared now: `AGENTS.md` and MCP are kept by the Agentic AI Foundation, and so is the format of Agent Skills, which more than 70 platforms read; Laravel Boost does the same for Laravel.
+
+- `.mcp.json` gets the server `skelpy`, and keeps the others. A client that keeps its servers elsewhere takes the same lines.
+- `AGENTS.md` gets a section between markers: the rules an agent must follow in Skelpy, which are not those of other languages (check after every change and make each fix, never weaken a rule to quiet a mistake, one row for each effect, a personal value only to its person, tests, and the map for the person). The rest of the file is the person's, and is kept.
+- The skill `skelpy` says when to use it in its description, and how: the loop of reading, writing, checking, testing, and showing the map. It is in `.agents/skills`, which Codex and Cursor read, and in `.claude/skills`, which Claude Code reads; it is short, as the specification asks, since the documentation comes from the server.
+
+Each says the version that wrote it, and the same command rewrites them after an update, so what the agent reads is never older than the compiler that checks it. `--check` lets CI say when they are stale.
+
 ## What is next
 
-From the research, in this order: `skelpy agents` writes the `.mcp.json`, a section of `AGENTS.md`, and an Agent Skill into a program's folder, matched to the version; a measure of the claim, the same tasks given to an agent in Skelpy and in TypeScript; tools on a running server, read-only, or signed and confirmed by a person; the grammar for constrained decoding.
+From the research, in this order: a measure of the claim, the same tasks given to an agent in Skelpy and in TypeScript; tools on a running server, read-only, or signed and confirmed by a person; the grammar for constrained decoding.

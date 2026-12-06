@@ -11,6 +11,7 @@ skelpy explain [name]
 skelpy map <file.sky> [--json] [--diff <file.sky>]
 skelpy move <from> <to> <file.sky | folder>
 skelpy mcp [folder]
+skelpy agents [folder] [--check]
 skelpy test [file.sky | folder]
 skelpy graph <file.sky | folder>
 skelpy build <file.sky> [--host] [--runtime <folder>]
@@ -37,6 +38,8 @@ Where a command takes `<file.sky>`, it also takes the program's folder when the 
 `map` prints the rules of a program in its own words, computed from it: for each effect, who may call it, who runs it, what it changes, schedules, reads from a database, and writes to one; for each piece of state, the effects that change it and the screens that show it; the flows, the views, the personal fields, the clock, the gates, and the databases. `--diff old.sky` says only what changed from that version, one line for each, for a person who reviews a change by its logic. `--json` prints either as data.
 
 `mcp` serves the language to an AI agent over the Model Context Protocol, on standard input and output (docs/design/ai.md). It gives the reference, the guide, and the pages of the mistakes of this version by section, and checks, tests, and maps the programs under the folder, and nothing outside it; a mistake comes with its kind and, when the compiler is sure, its edits. It speaks the revision of 2026-07-28 and answers `initialize` from a client of 2025. An agent is told to start it with `{ "mcpServers": { "skelpy": { "command": "skelpy", "args": ["mcp"] } } }`.
+
+`agents` writes into a folder, the current one when none is given, what an AI agent opened there needs: the server `skelpy` in `.mcp.json`, kept beside the servers already there; a section of `AGENTS.md` between `<!-- skelpy:begin -->` and `<!-- skelpy:end -->`, with the rules an agent must follow in Skelpy, the rest of the file kept; and an Agent Skill, `skelpy`, in `.agents/skills/skelpy/SKILL.md` and `.claude/skills/skelpy/SKILL.md`, where the agents that read skills look for them. Each says the version of skelpy that wrote it, and running the command again after an update rewrites them; a skill of that name that skelpy did not write, and a `.mcp.json` that is not JSON, are kept and said. `--check` writes nothing, and exits 1 when a file is not as this version would write it.
 
 `test` runs the tests of one program, or of every `.sky` file under a folder, the current one when none is given, leaving out `packages/`, `dist/`, `release/`, `node_modules/`, and hidden folders. It says each program, then how many tests ran in how many programs, and exits 1 when a test fails or when there was no test to run.
 

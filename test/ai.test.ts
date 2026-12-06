@@ -179,3 +179,50 @@ describe("skelpy check --json", () => {
     expect(JSON.parse(good.stdout.toString())).toEqual({ ok: true, errors: [] });
   });
 });
+
+describe("skelpy agents", () => {
+  const { writeAgents } = require("../src/tools/agents.ts") as typeof import("../src/tools/agents.ts");
+  const { readFileSync, mkdirSync, existsSync } = require("fs") as typeof import("fs");
+  const { sectionsOf } = require("../src/tools/mcp.ts") as typeof import("../src/tools/mcp.ts");
+
+  test("writes the server, a section of AGENTS.md, and a skill, and keeps what is the person's", () => {
+    const dir = folder({ "AGENTS.md": "# Notes\n\nMine.\n", ".mcp.json": JSON.stringify({ mcpServers: { other: { command: "x" } } }) });
+    expect(writeAgents(dir, "0.4.0").map((one) => one.done)).toEqual(["written", "written", "written", "written"]);
+    const config = JSON.parse(readFileSync(join(dir, ".mcp.json"), "utf8"));
+    expect(config.mcpServers).toEqual({ other: { command: "x" }, skelpy: { command: "skelpy", args: ["mcp"] } });
+    const agents = readFileSync(join(dir, "AGENTS.md"), "utf8");
+    expect(agents).toStartWith("# Notes\n\nMine.\n\n<!-- skelpy:begin -->");
+    expect(agents).toContain("skelpy 0.4.0");
+    const skill = readFileSync(join(dir, ".agents/skills/skelpy/SKILL.md"), "utf8");
+    expect(skill).toBe(readFileSync(join(dir, ".claude/skills/skelpy/SKILL.md"), "utf8"));
+    // The skill is as the specification of Agent Skills asks: a name that is its folder's, a description of at most
+    // 1024 characters, and metadata of strings.
+    const front = /^---\nname: (\S+)\ndescription: (.+)\nmetadata:\n  skelpy: "0.4.0"\n  generated-by: "skelpy agents"\n---\n/.exec(skill);
+    expect(front?.[1]).toBe("skelpy");
+    expect(front![2]!.length).toBeLessThanOrEqual(1024);
+    // The sections it names are sections of this version's documentation.
+    const ids = new Set(sectionsOf().map((section) => section.id));
+    for (const id of skill.match(/`((?:reference|guide)\/[a-z-]+)`/g) ?? []) expect(ids.has(id.slice(1, -1))).toBe(true);
+
+    // Run again, nothing changes; after an update, --check says what is stale and writes nothing.
+    expect(writeAgents(dir, "0.4.0").map((one) => one.done)).toEqual(["current", "current", "current", "current"]);
+    expect(writeAgents(dir, "0.5.0", true).map((one) => one.done)).toEqual(["current", "stale", "stale", "stale"]);
+    expect(readFileSync(join(dir, "AGENTS.md"), "utf8")).toContain("skelpy 0.4.0");
+    writeAgents(dir, "0.5.0");
+    const updated = readFileSync(join(dir, "AGENTS.md"), "utf8");
+    expect(updated).toContain("skelpy 0.5.0");
+    expect(updated.match(/skelpy:begin/g)!.length).toBe(1);
+    expect(updated).toStartWith("# Notes\n\nMine.\n");
+  });
+
+  test("a skill or a file it cannot read as its own is kept", () => {
+    const dir = folder({ ".mcp.json": "{ not json" });
+    mkdirSync(join(dir, ".claude/skills/skelpy"), { recursive: true });
+    require("fs").writeFileSync(join(dir, ".claude/skills/skelpy/SKILL.md"), "---\nname: skelpy\ndescription: someone's own\n---\n");
+    const done = writeAgents(dir, "0.4.0");
+    expect(done[0]).toEqual({ file: ".mcp.json is not JSON, so skelpy does not write into it; add the server skelpy by hand", done: "kept" });
+    expect(done[3]!.done).toBe("kept");
+    expect(readFileSync(join(dir, ".claude/skills/skelpy/SKILL.md"), "utf8")).toContain("someone's own");
+    expect(existsSync(join(dir, ".agents/skills/skelpy/SKILL.md"))).toBe(true);
+  });
+});

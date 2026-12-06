@@ -54,9 +54,11 @@ Then open [http://localhost:4173](http://localhost:4173) in two windows.
 | Command | What it does |
 | --- | --- |
 | `skelpy dev <file.sky>` | Run the program and serve the screens to this machine; `--host 0.0.0.0` opens it to the network |
-| `skelpy check <file.sky> [--db]` | Compile the program and say every mistake; `--db` also asks each database about each statement |
+| `skelpy check <file.sky> [--db] [--fix]` | Compile the program and say every mistake; `--db` also asks each database about each statement, `--fix` makes the edits the compiler is sure of |
+| `skelpy explain <kind>` | The page of a kind of mistake: what it means, and the program mended |
 | `skelpy map <file.sky>` | The rules of the program in plain words; `--diff old.sky` says what changed |
 | `skelpy mcp` | Serve the language to an AI agent over MCP: its documentation, and check, test, and map |
+| `skelpy agents [folder]` | Write what an AI agent opened in the folder needs: `.mcp.json`, a section of `AGENTS.md`, and an Agent Skill |
 | `skelpy test [file.sky \| folder]` | Run the `test` blocks of a program, or of every program under a folder |
 | `skelpy build <file.sky> [--host] [--runtime <folder>]` | Write a standalone server for that program under `dist/`: the `skelpy` command of each system with the program after it. It keeps its log beside itself |
 
