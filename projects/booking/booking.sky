@@ -38,6 +38,9 @@ shared deposit = 1000 eur
 replica quoted of deposit = 1000 eur
 
 flow open_slots(slots) as SlotCard limit 12 sort label
+
+// No slot gives more seats than it has: the tests check it after each line, and skelpy test --simulate after each step.
+invariant count(slots) { s in s.seats_left < 0 } == 0
 flow mine(bookings) as Mine limit 1 where id == caller
 
 // The host opens a slot with a number of seats.
@@ -155,8 +158,9 @@ test "a full slot declines and leaves the seats alone" {
   session luigi
   let evening = open_slot("19:00", 3) as operator
   request(evening, 2, "Anna", "555 0101") as anna
-  request(evening, 2, "Luigi", "555 0102") as luigi
+  // Anna is confirmed before Luigi asks: requests of two people at once have no order between them.
   expect bookings[anna].state is Confirmed
+  request(evening, 2, "Luigi", "555 0102") as luigi
   expect bookings[luigi].state is Declined
   expect slots[evening] is some(found)
   if slots[evening] is some(found) {
@@ -182,6 +186,8 @@ test "a cancelled booking gives the seats back and frees the guest" {
   session anna
   let evening = open_slot("19:00", 4) as operator
   request(evening, 3, "Anna", "555 0101") as anna
+  // A booking is cancelled once it is confirmed; while it waits for its seats there is nothing to cancel.
+  expect bookings[anna].state is Confirmed
   cancel() as anna
   expect bookings[anna].state is Cancelled
   expect slots[evening] is some(found)

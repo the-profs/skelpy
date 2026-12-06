@@ -52,6 +52,7 @@ export function checkNames(items: Item[], outside = new Map<string, string>()) {
       ui(item.ui, here);
     }
     if (item.k === "test") stmts(item.body, here);
+    if (item.k === "invariant") expr(item.expr, here);
     if (item.k === "view" || item.k === "message") {
       if (item.allow) expr(item.allow, here);
     }
@@ -72,7 +73,7 @@ function declare(items: Item[]): Map<string, Declared> {
   };
   const tests = new Map<string, Span>();
   for (const item of items) {
-    if (item.k === "use" || item.k === "import" || item.k === "migrate" || item.k === "every") continue;
+    if (item.k === "use" || item.k === "import" || item.k === "migrate" || item.k === "every" || item.k === "invariant") continue;
     if (item.k === "test") {
       const first = tests.get(item.name);
       if (first) fail(item.span, `a test named "${item.name}" is already on line ${first.line}`);

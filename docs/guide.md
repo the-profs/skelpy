@@ -131,6 +131,14 @@ Inside a test, `stock = 5` sets the starting state. It is not an event. `buy() a
 
 `skelpy test file.sky` runs these blocks. In a test, `open_slot("19:00", 4) as operator` calls an effect as the operator, and `expect failure forbidden` and `expect reject "text"` follow the call they check. A row that may be missing is `none` or `some`. `orders[id] is some` asks whether it is there, `orders[id] is none` asks whether it is not, and `if orders[id] is some(found) { ... }` names what is in it. In an `expect`, a field of the row compares directly, `expect orders[id].total == 2`, and `expect orders[id].state is Paid` is the same for a tag. If the row is not there the line fails, which is what it says. Anywhere else a field of a row that may be missing is an Option, and the compiler asks for `is some` first. In an `allow` or an `if`, `orders[id] is some(held) and held.owner == caller` names the row and reads `held` only when the row is there. A test may call any `pure`, and the pure reads the state at that line. `bun test` runs the interpreter suite in this repository.
 
+A rule that must always hold is written once, as an `invariant`, and every test checks it after each line:
+
+```sky fragment
+invariant count(slots) { s in s.seats_left < 0 } == 0
+```
+
+A test runs one line after another, with each message delivered at once. A server does not: a message waits while the server is busy or stopped, two people act at the same time, a message comes twice. `skelpy test app.sky --simulate` runs each test a thousand times with those things happening between its lines, chosen by a seed, and checks the invariants after each step. When a seed breaks a rule, it says which, with the steps, and `--seed` replays it. A test that needs one thing done before the next says so with an `expect`, which waits for the messages that can be delivered: "Anna's booking is confirmed" before "Anna cancels".
+
 ## Personal data
 
 A field or an argument can be marked `personal`, with the person it belongs to:

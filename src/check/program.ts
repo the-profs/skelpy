@@ -37,6 +37,8 @@ export type Program = {
   components: Map<string, Item & { k: "component" }>;
   version: Map<string, number>;
   tests: Array<Item & { k: "test" }>;
+  // The rules of the state, checked by the tests after each line and by a simulation after each step.
+  invariants: Array<Item & { k: "invariant" }>;
   pureKind: Map<string, PureKind>;
   // The names the log knew, each to the name of the declaration now: `was` on a shared, an effect, or a record.
   renames: Map<string, string>;

@@ -126,6 +126,7 @@ function indexItems(items: Item[]): Program {
     components: new Map(),
     version: new Map(),
     tests: [],
+    invariants: [],
     pureKind: new Map(),
     renames: new Map(),
     windows: new Map(),
@@ -156,6 +157,7 @@ function indexItems(items: Item[]): Program {
     if (item.k === "secret") prog.secrets.push(item);
     if (item.k === "component") prog.components.set(item.name, item);
     if (item.k === "test") prog.tests.push(item);
+    if (item.k === "invariant") prog.invariants.push(item);
   }
   return prog;
 }
