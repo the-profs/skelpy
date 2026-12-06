@@ -65,6 +65,13 @@ An effect body runs on a snapshot of the committed state. Other sessions do not 
 A `view` is the shape of a record a screen is allowed to receive.
 
 ```sky
+record Order {
+  id: Id
+  total: Money[eur]
+}
+
+shared orders: List[Order] = []
+
 view Register(Order) {
   allow anyone
   id
@@ -109,7 +116,7 @@ The kinds are checked when the program loads. `count <- "a"` where `count` is an
 
 Tests live in the same file as the program.
 
-```sky
+```sky fragment
 test "two buys drop the stock" {
   session anna
   session luigi

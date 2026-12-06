@@ -6,17 +6,23 @@ The domain work below is in this repository. It is in 0.2.0. None of it weakens 
 
 ## Now
 
-One machine. Hundreds of people on a shared screen, not tens of thousands of sockets and not thousands of commits a second. Commits already waiting share one `fsync`, and the acknowledgement is sent after it.
+One machine. Hundreds of people on a shared screen, not tens of thousands of sockets and not thousands of commits a second. On `main`, beyond 0.2.0:
+
+- Commits that are ready in the same turn share one `fsync`, and the answer is sent after it. A crash loses only the group that was not acknowledged. At 300 sessions the commit of a scalar is about 0.3 ms; a row write records that row, about 473 bytes; a patch that does not depend on who is looking is built once, about 0.8 ms for 500 rows.
+- `skelpy copy` writes the log to another file, and a released command runs a program without this repository. A second device is linked at `/account` with a code.
+- One clock owned by the server stamps every event and wakes for the earliest `after`, `every`, or delivery; `now` is the stamp of the event, and `Time` has arithmetic with durations.
+- One writer per log: a lock on the log, and a signed route on the server that `call`, `forget`, and `copy` use while it runs.
+- `sum` and `count` over a collection, which `declassify` publishes.
 
 ## Next
 
 These come before any second machine. They are what the first people who run a program will hit, and they do not change the transaction.
 
-**The same thread.** Commits that are ready in the same turn share one `fsync`, and the answer is sent after that `fsync`. A crash loses only the group that was not acknowledged. The meaning of `effect` is unchanged: one event, or nothing. Building the patch for each session is still the larger cost, and it happens after the append.
+**A time of day.** `every 1.day at "03:00" in "Europe/Rome"` fires once after downtime. From I-31. Keeps rules 3, 4, and 18.
 
-**The first measurement.** At 300 sessions the commit of a scalar such as `stock` is about 0.3 ms. That figure is not a collection. A row write records that row, not the rest of the collection: one row update encodes to 473 bytes without `fsync`, in a collection of one row or of 160. When the patch does not depend on who is looking, it is built once: about 0.8 ms for 500 rows, where it used to be about 23 ms. Sessions that share the screen, the mode, and the scroll share one encoding of that patch. A `where` that reads `caller` or a local still runs per session. The account token stays in the cookie. It is not written into the patch.
+**The operator in a window.** A person becomes the operator in a window by a one-time code that `skelpy operator link` prints, as devices are linked. From I-37. Keeps rules 3 and 9.
 
-**What a first user needs.** `skelpy copy` writes the log to another file. `forget` does not rewrite that copy. Release 0.2.0 runs a program without cloning this repository. On `main`, and not in 0.2.0, a person on a second device is linked at `/account` with a code.
+**Checkpoints.** A snapshot of the state written beside the events, so a long log opens fast and keeps its history: rule 4 holds, and `--at` before the checkpoint folds the events. The compaction that replaced the events was removed for that rule (I-66).
 
 ## Milestone: many domains
 
@@ -42,7 +48,7 @@ Crossing is a later effect. The first effect commits its own writes and the mess
 after 0.ms apply(intent) key intent else undo(intent)
 ```
 
-The key is `Text`, `Int`, or `Id`, kept with a hash of the canonical argument bytes. Delivery is at least once. The same key and the same arguments do not append a second event. The same key with different arguments fails and runs `else` once. The hash is stored, so a reload does not forget the mismatch. Messages from one effect run in source order, and a later one waits until the earlier one has an outcome. `else` also runs when the later effect rejects, and that event carries the same key, so a duplicate does not compensate twice. `pending` on the first effect stays until the later effect commits, or the `else` effect commits. `stop` removes a message that has not run. A crash after the first commit reloads the message and delivers it again.
+The key is a literal `Text` or `Int`, `caller`, a parameter of the kind `Text`, `Int`, or `Id`, or a name bound by `let x = Id.new()`, kept with a hash of the canonical argument bytes. Delivery is at least once. The same key and the same arguments do not append a second event. The same key with different arguments fails and runs `else` once. The hash is stored, so a reload does not forget the mismatch. Messages from one effect run in source order, and a later one waits until the earlier one has an outcome. `else` also runs when the later effect rejects, and that event carries the same key, so a duplicate does not compensate twice. `pending` on the first effect stays until the later effect commits, or the `else` effect commits. `stop` removes a message that has not run. A crash after the first commit reloads the message and delivers it again.
 
 This is the delivery. One process can still run both commits in one turn when nothing holds them apart. The same message can also leave one log and commit on another. The sender keeps it until the other log has the key. A duplicate there does not append again. The sender's own values stay as they were. If the node that holds a domain stops, that domain does not answer. Replication and failover are not this milestone.
 
@@ -74,10 +80,6 @@ This is not absolute consistency at an unbounded scale. The absolute consistency
 
 These came from the problems in [issues](issues.md) and from six programs written as a user would write them. They are not promised. Each says which problem it comes from and which [design rule](design-limits.md) it must keep. An idea that is built is moved up, and one that is turned down is written in design limits with the reason.
 
-**A clock the server owns, and `now`.** One clock stamps every event with the wall time, made monotonic, and wakes for the earliest `after`, `every`, or delivery. `now` is the stamp of the event, `Time` has arithmetic with durations, and `every 1.day at "03:00" in "Europe/Rome"` fires once after downtime. From I-31, I-34, I-52. Keeps rules 3, 4, and 18.
-
-**One writer per log, and an operator channel.** A lock on the log and a signed loopback route on the server that `call`, `forget`, `copy`, and a browser linked as the operator use. From I-37, I-52, I-59. A person can be the operator in a window by a one-time code that `skelpy operator link` prints, as devices are linked. Keeps rules 3 and 9.
-
 **A key per subject (crypto-shredding).** The hashes of crossings are sealed this way already (I-35). The rest of the idea: every personal value in the log is sealed under the key of its subject, and `forget` deletes the key, so every copy and backup is unreadable at once. It closes the `skelpy copy` limit. Keeps rule 14.
 
 **`Personal[T]`, `Secret`, and `Replica[T]` as types.** The rules that work by shapes today (`leaks()`, `rejectCompare`), and `personal`, which the checker now finds by the record of each field (I-68), become type constructors that `fits` and `binop` enforce everywhere, and the syntactic passes are deleted. From I-28, I-29, I-44. Keeps rules 6, 7, and 13.
@@ -88,7 +90,7 @@ These came from the problems in [issues](issues.md) and from six programs writte
 
 **`reads`: a read of a second row that may be stale.** `effect add_to_cart(product: Id, qty: Int) reads catalog[product]` reads a row of a replica, takes no lock, and records the version that it read. A role check is `reads roles[caller]`, and a price is read on the server and not sent by the client, which is what the one-row rule forces a program to do today. A view field may be a lookup into a replica (`author_name = names[author].name`). From I-44. Keeps rules 1 and 2, since the read is declared as one that may be old.
 
-**Aggregates: `count`, `sum`, `mean`, with `where`.** Closed forms over a collection. `declassify` takes only these, lock analysis reads them as a read of the whole collection, and a screen can show a total without receiving rows. From I-28.
+**More aggregates.** `mean`, and a `where` in an aggregate, beside the `sum` and `count` that `declassify` takes; and a screen that shows a total without receiving rows. From I-28.
 
 **Owner-only fields in a view.** `note to author` sends the bytes only to the window whose caller is the subject, and an empty slot to everyone else. From I-28. Keeps rules 5 and 7.
 
@@ -99,8 +101,6 @@ These came from the problems in [issues](issues.md) and from six programs writte
 **Order and window of a flow.** `sort field desc` and `limit 50 from end`, so a chat shows its last messages. Both are bounded and the row index already keeps the order. Keeps rule 18.
 
 **A URL for each screen.** `go Chat(id)` pushes `/Chat/<id>` with typed arguments, the server checks the screen's `allow` when it is opened by URL, and `back` is the browser's history. A reload stays on the screen.
-
-**Checkpoints.** A snapshot of the state written beside the events, so a long log opens fast and keeps its history: rule 4 holds, and `--at` before the checkpoint folds the events. The compaction that replaced the events was removed for that rule (I-66).
 
 **Holes in every text.** `reject "only {left} left"` fills its hole as a screen's text does, checked as one, so a refusal can say a number. Today a hole outside a screen is refused. From I-63.
 

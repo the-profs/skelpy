@@ -33,7 +33,7 @@ A built server keeps its log beside itself, `<name>.sky.log`, or in the folder g
 
 `forget` forgets the person with that Id, given as 32 hex digits, as the `forget` statement does, and rewrites the log without their values. It runs the effect `forget` that every program has and that only the operator may run, which is, as if the program said it:
 
-```
+```sky fragment
 effect forget(subject: Id) {
   allow caller == operator
   forget subject
@@ -114,14 +114,35 @@ A text is written between `"`. `\n` is a new line, `\t` a tab, and `\\`, `\"`, `
 
 It says so only when it knows. A collection that nothing writes a record into, no `flow` shows, and that does not say its type has rows of no known kind, and what is read from it is not checked. The result of a `query`, which is whatever the SQL selects, is open too. A collection is open only when it says nothing of its rows: say them with `shared items: List[Item] = []`. In a screen, `presence.count` is an `Int`, the windows on the same screen with the same arguments, and `presence.cursor` is a `List` of what the other windows there put in `presence cursor`; a presence declared with `across` after its start value, `presence online = false across`, is shared on the whole screen whatever its arguments. In a `test`, `history` and `presence` are known: `history.empty`, `history.last.name`, `history.last.who`, `history.names`, `history.of(effect)`, and `presence.count`, which there counts the windows the test has open. A collection of records is read by the `Id` of a row, `orders[id]`; a list of anything else by a position, `xs[0]`, and a shared one never by a position, which moves when someone else writes it. A record cannot hold itself, directly or through other records, except through an `Option` or a `List`. In the condition of an `if`, `Name {` opens the block, so a record there is written in parentheses: `if found == (Point { x: 1 }) {`. In a screen, as in an effect, `if rows[id] is some(row)` names the row for what the branch shows. A program with tests and no screen runs its tests. A step of a `migrate` reads the fields the record had. The first step has nothing before it, so what it reads is open. A later step reads what the step before it wrote, `cents` and `n` below, and a name that step did not write does not compile. The last step is held to the record, and the earlier ones are held to their own expressions and not to the record, because the record they make is not the one the program declares. `orders[id]` is an Option, and so is a field of it, `orders[id].total`. An Option is not added, ordered, or compared: it is tested with `is some` or `is none`, or named with `is some(held)`. An `expect` reads `orders[id].total` as the field, because a row that is not there fails the line.
 
+Here version 1 of `Order` kept a whole `price`, version 2 kept `cents` and a count `n`, and version 3 is the record the program declares:
+
+```sky
+record Order {
+  id: Id
+  total: Money[eur]
+  lines: Int
+}
+
+migrate Order 1 -> 2 {
+  Order { id: id, cents: price * 100, n: 1 }
+}
+
+migrate Order 2 -> 3 {
+  Order { id: id, total: cents eur, lines: n }
+}
+
+shared orders: List[Order] = []
+
+screen Page { text "x" }
+```
+
 `x is some(found)` names what `x` holds for the rest of an `and` and for the block it guards, so `allow orders[id] is some(held) and held.owner == caller` is false, and not a failure, when there is no row. `and` and `or` stop at the side that decides, so the other side is not read.
 
 ## Declarations
 
 ```sky
 shared stock = 5
-local open = false
-presence typing = false
+shared orders: List[Order] = []
 
 pure after_buy() -> Int { stock - 1 }
 
@@ -151,6 +172,8 @@ view Register(Order) {
 flow rows(orders) as Register limit 8 sort total
 
 screen Page sees Register {
+  local open = false
+  presence typing = false
   for item in rows key item.id { text "{item.total}" }
 }
 
@@ -228,6 +251,133 @@ The hash covers the manifest and every file of the package. A `.sky` file is rea
 
 `skelpy publish` compiles the package, refuses one that does not compile, and writes the signature of each export to `sky.published.json`: a patch changes none, a minor adds, and anything else is a major. `skelpy package <name>` makes a package in a new or empty folder.
 
+## Forms
+
+Each form below is in this program, which compiles and passes its test.
+
+```sky
+record Order {
+  id: Id
+  owner: Id
+  total: Money[eur]
+  paid: Bool
+}
+
+shared orders: List[Order] = []
+shared ticks = 0
+shared settled = 0
+shared expired = 0
+
+secret stripe_key = env("STRIPE_KEY")
+secret db = connect("memory://shop")
+
+gate stripe secret stripe_key key event: Text {
+  paid(id: Id)
+}
+
+every 1.day { tick() }
+
+pure total_of(xs: List[Order]) -> Money[eur] {
+  fold(xs, 0 eur) { sum, o in sum + o.total }
+}
+
+pure totals(xs: List[Order]) -> List[Money[eur]] {
+  map(xs) { o in o.total }
+}
+
+pure size(n: Int) -> Text {
+  if n >= 100 { "large" } else if n > 10 { "medium" } else { "small" }
+}
+
+effect tick() {
+  allow caller == clock
+  ticks <- ticks + 1
+}
+
+effect order(total: Money[eur]) -> Id {
+  allow anyone
+  let id = Id.new()
+  orders[id] <- Order { id: id, owner: caller, total: total, paid: false }
+  after 15.min expire(id)
+  id
+}
+
+effect expire(id: Id) {
+  allow caller == clock
+  if orders[id] is some(held) and not held.paid {
+    expired <- expired + 1
+  }
+}
+
+effect paid(id: Id) {
+  allow caller == stripe
+  settled <- settled + 1
+}
+
+effect lookup(id: Id) -> List {
+  allow anyone
+  db.query("select id from item where id = $1", id)
+}
+
+effect search() {
+  allow anyone
+}
+
+component Price(label: Text, amount: Money[eur]) {
+  row gap 8 {
+    text "{label}" ink "#6B5D52" size 14
+    text "{amount}" size 18
+  }
+}
+
+screen Page {
+  local q = ""
+  local open = false
+  column gap 12 {
+    input q label "Search" hint "a word" placeholder "shoes" live 300.ms -> search() else search()
+    Price("total", total_of(orders))
+    button "about" paper "#241C15" ink "#F7F1E6" radius 12 -> open = true
+    scroll {
+      table {
+        row {
+          cell { text "count" }
+          cell { text "{ticks}" }
+        }
+      }
+    }
+    if open {
+      layer {
+        text "{size(ticks)} {settled - 1 * 2}"
+        button "close" -> open = false
+      }
+    }
+  }
+}
+
+test "an order expires after fifteen minutes" {
+  session anna
+  order(5 eur) as anna
+  at 16.min {
+    expect ticks == 0
+  }
+  gate stripe key "evt_1" { paid(anna) }
+  expect settled == 1
+}
+```
+
+- **Durations** are an `Int` and a unit: `300.ms`, `5.s`, `15.min`, `1.day`. They are written where a time is waited for, and in an expression, where they are milliseconds.
+- **Operators.** `+`, `-`, `*`, `/`, `%`; `==`, `!=`, `<`, `>`, `<=`, `>=`; `and`, `or`, `not`. `if a { x } else if b { y } else { z }` is an expression too.
+- **`every 1.day { tick() }`** calls an effect on a schedule, as `clock`. The effect allows `caller == clock`.
+- **`after 15.min expire(id)`** in an effect calls another later, as `clock`; with `key` and `else`, it is a message (below).
+- **`secret stripe_key = env("STRIPE_KEY")`** reads a secret from the environment when the server starts; it is never sent to a window. A parameter of the kind `secret` is checked with `verify`. **`secret db = connect("memory://shop")`** is a database; this build has the in-memory one only (see [limits](limits.md)). `db.query("select ... where id = $1", id)` takes its arguments as parameters, never pasted into the text, and returns a `List` that is not checked. An effect that queries does not write shared state, since a call that waits holds no transaction: it writes in another effect, run with `after`.
+- **`gate stripe secret stripe_key key event: Text { paid(id: Id) }`** is a door for another system: a request signed with the secret calls one of the effects it lists, as `stripe`, once per `key`. In a test, `gate stripe key "evt_1" { paid(anna) }` delivers one.
+- **`fold(xs, start) { acc, x in ... }`**, **`map(xs) { x in ... }`**, **`sum(xs, start) { x in ... }`**, and **`count(xs) { x in ... }`** go over a list in a pure, an effect, or a screen.
+- **`component Price(label: Text, amount: Money[eur]) { ... }`** is a piece of a screen with parameters; a screen uses it as `Price("total", amount)`. A component reads only its parameters.
+- **Screens.** `column` and `row` take `gap`; `scroll` shows a window of a flow, moved by the wheel, a drag, or the keyboard; `table`, `row`, and `cell` make a table; `layer` is a dialog over the screen. Each node may take `ink` and `paper` (a color `#RRGGBB`), `radius`, `size`, `pad`, `cap` (the widest it grows), `grow`, and `face` (a name a package's style gives a look).
+- **`input q label "Search" hint "a word" placeholder "shoes" live 300.ms -> search() else search()`** binds a `local`, calls its effect as the person types once they stop for the `live` time, and calls the `else` effect when the first is refused; `check name` names a pure that says whether what is typed is accepted.
+- **In a test**, `session anna` opens a window, `effect() as anna` calls, `expect` checks, `expect failure busy` checks a refusal, `at 16.min { ... }` moves the clock and runs what is due, and `queue stock full { ... }` runs its block as if the queue of `stock` were full.
+- **`use shop { base as unit }`** links what a package exports; see [Files](#files).
+
 ## The log
 
 `*.sky.log` begins with a root frame that says its `format`. 1, which 0.2.0 wrote and does not say, is read by every version. 2 adds accounts, call ids, and hashed cookies. A version that is given a log of a format newer than it reads stops and says which version to open it with, and does not read it as a damaged log. A log is not taken back to an earlier version of Skelpy: that one cannot tell what it does not know.
@@ -250,7 +400,7 @@ A message keeps its order within its intent, not across the program. One that ne
 
 A `message` is not a `view`. A screen cannot `sees` it, and a `flow` cannot use it as its row shape. `allow` reads the whole record. The value that crosses keeps only the listed fields. A `personal` field keeps its mark. A row, a record literal, or a `view` in that position does not compile.
 
-```sky
+```sky fragment
 message Credit(Order) {
   allow anyone
   id
@@ -268,8 +418,8 @@ after 0.ms apply(Credit(orders[id])) key id else undo(id)
 
 A crossing can commit its first effect on one log and the later effect on another. The first log keeps the message until the second log has recorded the key.
 
-`after` with a `key` is a message to a later effect. The key is `Text`, `Int`, `caller`, a parameter, or a name bound by `let x = Id.new()`, kept with a hash of the canonical argument bytes. A key names one intention to one effect. It is scoped to the effect it calls: `take` with the key `anna` and `confirm` with the key `anna` are two keys. To the same effect, the same key with other arguments fails and runs `else`, so a guest's `Id` is the wrong key for a request that the same guest can make again. A fresh `Id` is a new intention. A log written before the keys were scoped keeps its keys as they were, and still loads. The same key and the same arguments do not append a second event. The same key with different arguments fails and runs `else` once. The hash is stored, so a reload does not forget the mismatch. `else` also runs when the later effect rejects. Messages from one effect run in source order. `pending` on the first effect stays until the later effect commits, or the `else` effect commits. `stop` removes a message that has not run.
+`after` with a `key` is a message to a later effect. The key is a literal `Text` or `Int`, `caller`, a parameter of the kind `Text`, `Int`, or `Id`, or a name bound by `let x = Id.new()`, kept with a hash of the canonical argument bytes. A key names one intention to one effect. It is scoped to the effect it calls: `take` with the key `anna` and `confirm` with the key `anna` are two keys. To the same effect, the same key with other arguments fails and runs `else`, so a guest's `Id` is the wrong key for a request that the same guest can make again. A fresh `Id` is a new intention. A log written before the keys were scoped keeps its keys as they were, and still loads. The same key and the same arguments do not append a second event. The same key with different arguments fails and runs `else` once. The hash is stored, so a reload does not forget the mismatch. `else` also runs when the later effect rejects. Messages from one effect run in source order. `pending` on the first effect stays until the later effect commits, or the `else` effect commits. `stop` removes a message that has not run.
 
-```sky
+```sky fragment
 after 0.ms apply(intent) key intent else undo(intent)
 ```

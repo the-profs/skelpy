@@ -232,3 +232,17 @@ describe("small gaps that were closed", () => {
     expect(failed).toEqual(["t: expected rs[caller].n == 1, and rs[caller] is not there"]);
   });
 });
+
+describe("rule 10: allow comes first, and nothing is allowed by default", () => {
+  test("an effect that does not begin with allow does not compile, and one refused by allow changes nothing", () => {
+    expect(failure(`shared n = 0\neffect bump() {\n  n <- n + 1\n  allow anyone\n}\nscreen Page { text "x" }`).reason).toContain("must start with allow");
+    expect(failure(`shared n = 0\neffect bump() {\n  n <- n + 1\n}\nscreen Page { text "x" }`).reason).toContain("must start with allow");
+    const world = new World(load(`shared n = 0\neffect bump() {\n  allow caller == operator\n  n <- n + 1\n}\nscreen Page { text "x" }`));
+    world.session("anna");
+    const before = world.log.length;
+    const refused = world.call("bump", "anna");
+    expect(refused.ok).toBe(false);
+    expect(world.read("n")).toEqual(vint(0));
+    expect(world.log.length).toBe(before);
+  });
+});
