@@ -10,6 +10,9 @@ import { replaceFile } from "../log/disk.ts";
 import type { SType } from "../syntax/expr.ts";
 import { EXPORTABLE, parse, type Item, type Param } from "../syntax/parser.ts";
 import { readSource } from "../syntax/source.ts";
+import skelpyManifest from "../../package.json";
+
+const runningVersion: string = skelpyManifest.version;
 
 export type Manifest = {
   name: string;
@@ -17,6 +20,9 @@ export type Manifest = {
   require?: Record<string, string>;
   files?: string[];
   style?: string;
+  // A program's: its entry file, and the oldest skelpy that runs it, `>=0.4.0`.
+  main?: string;
+  skelpy?: string;
 };
 
 // The lock says, for each package a program uses, the version it was installed at and the hash of what was
@@ -111,6 +117,15 @@ export function checkManifest(value: unknown, app = false): Manifest {
   if (m.style !== undefined) {
     const wrong = packageFileError(m.style, ".css");
     if (wrong) bad(wrong);
+  }
+  if (app && m.main !== undefined) {
+    const main = m.main;
+    if (typeof main !== "string" || !main.endsWith(".sky") || main.includes("\\") || main.split("/").some((part) => part === "" || part === "." || part === "..") || isAbsolute(main)) {
+      bad(`main ${JSON.stringify(main)} is not the path of a .sky file inside the program's folder`);
+    }
+  }
+  if (app && m.skelpy !== undefined && (typeof m.skelpy !== "string" || !/^(>=)?\d{1,6}\.\d{1,6}\.\d{1,6}$/.test(m.skelpy))) {
+    bad(`skelpy ${JSON.stringify(m.skelpy)} is not a version, as >=0.4.0`);
   }
   return m as unknown as Manifest;
 }
@@ -347,8 +362,35 @@ export function programUnits(source: string, dir: string | Tree, entry = ""): { 
   return { units: order.map((path) => ({ path, items: parsed.get(path)! })), files };
 }
 
+// The oldest skelpy a program says it needs, against this one. A program that needs a newer one stops here, before
+// anything of it is read as this version would read it.
+export function checkSkelpyVersion(tree: Tree, running = runningVersion) {
+  const text = tree.read("sky.json");
+  if (text === null) return;
+  const manifest = checkManifest(parseJson(text, "sky.json"), true);
+  if (!manifest.skelpy) return;
+  const needed = manifest.skelpy.replace(/^>=/, "");
+  const [a, b] = [needed, running].map((version) => version.split(".").map(Number));
+  for (let i = 0; i < 3; i++) {
+    if (a![i]! > b![i]!) throw new Error(`this program needs skelpy ${needed} or later (sky.json), and this is ${running}`);
+    if (a![i]! < b![i]!) return;
+  }
+}
+
+// The `.sky` file of a program given by its folder: the `main` of its sky.json.
+export function entryOf(path: string): string {
+  if (!existsSync(path) || !statSync(path).isDirectory()) return path;
+  const manifestPath = join(path, "sky.json");
+  if (!existsSync(manifestPath)) throw new Error(`${path} is a folder without sky.json: give the program's .sky file, or write "main" in its sky.json`);
+  const manifest = checkManifest(parseJson(readFileSync(manifestPath, "utf8"), "sky.json"), true);
+  if (!manifest.main) throw new Error(`${manifestPath} has no main: write "main": "app.sky", the program's file`);
+  checkSkelpyVersion(diskTree(path));
+  return join(path, ...manifest.main.split("/"));
+}
+
 export function resolveProgram(source: string, dir: string | Tree, entry = ""): Program {
   const tree = typeof dir === "string" ? diskTree(dir) : dir;
+  checkSkelpyVersion(tree);
   const { units } = programUnits(source, tree, entry);
   // A package is linked once, with every name that any file asks of it; each file sees the names it asks for.
   const uses = units.flatMap((unit) => unit.items.filter((item): item is Item & { k: "use" } => item.k === "use").map((use) => ({ unit, use })));

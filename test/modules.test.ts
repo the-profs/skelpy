@@ -233,3 +233,41 @@ describe("was: what the log knew", () => {
     expect(() => other.loadLog(before.exportLog())).toThrow(/schema header does not match: Order/);
   });
 });
+
+describe("the program's manifest", () => {
+  const CLI = new URL("../src/serve/cli.ts", import.meta.url).pathname;
+  const run = (args: string[], cwd: string) => {
+    const proc = Bun.spawnSync([process.execPath, CLI, ...args], { cwd, stdout: "pipe", stderr: "pipe" });
+    return { code: proc.exitCode, out: proc.stdout.toString(), err: proc.stderr.toString() };
+  };
+  const shop = () => {
+    const dir = require("fs").mkdtempSync(require("path").join(require("os").tmpdir(), "skelpy-main-"));
+    const write = (name: string, text: string) => {
+      require("fs").mkdirSync(require("path").dirname(require("path").join(dir, name)), { recursive: true });
+      require("fs").writeFileSync(require("path").join(dir, name), text);
+    };
+    write("sky.json", JSON.stringify({ name: "shop", version: "1.0.0", main: "shop.sky" }));
+    write("shop.sky", `import orders\n\nscreen Home {\n  button "buy" -> orders.place(1)\n}\n\ntest "one order" {\n  orders.place(2)\n  expect orders.total == 1\n}\n`);
+    write("orders.sky", `export shared total = 0\n\nexport effect place(qty: Int) {\n  allow anyone\n  total <- total + 1\n}\n`);
+    return { dir, write };
+  };
+
+  test("a command given the program's folder runs the file that main names", () => {
+    const { dir } = shop();
+    expect(run(["check", dir], dir).out).toContain("shop.sky: ok");
+    const tested = run(["test", dir], dir);
+    expect(tested.out).toContain("1 tests in 1 program");
+    expect(tested.code).toBe(0);
+  });
+
+  test("a program that needs a newer skelpy says so, and a manifest that names no file is refused", () => {
+    const { dir, write } = shop();
+    write("sky.json", JSON.stringify({ name: "shop", version: "1.0.0", main: "shop.sky", skelpy: ">=99.0.0" }));
+    expect(run(["check", dir], dir).err).toContain("this program needs skelpy 99.0.0 or later");
+    expect(run(["check", `${dir}/shop.sky`], dir).err).toContain("this program needs skelpy 99.0.0 or later");
+    write("sky.json", JSON.stringify({ name: "shop", version: "1.0.0", main: "../shop.sky" }));
+    expect(run(["check", dir], dir).err).toContain("is not the path of a .sky file inside the program's folder");
+    write("sky.json", JSON.stringify({ name: "shop", version: "1.0.0" }));
+    expect(run(["check", dir], dir).err).toContain("has no main");
+  });
+});
