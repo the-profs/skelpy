@@ -1,6 +1,6 @@
 # Design: programs in many files, folders, and packages
 
-Status: proposed. The choices marked **Decision** are to be confirmed before the work starts.
+Status: decided on 2026-12-06. The choices marked **Decision** were made with the maintainer.
 
 ## Why
 
@@ -12,7 +12,7 @@ What it has to give:
 2. Names that say where they come from, and no name that changes meaning because of another file.
 3. A public face for each part, and internals that the rest cannot reach.
 4. State owned by one part, so every way it changes is in one place.
-5. One way to bring in code, whether it is from this program or from a package.
+5. A way to bring in code that says whether it is part of this program or a package installed into it.
 6. Code moved between files without breaking a running log.
 7. Nothing that runs when a file is imported.
 8. Fast, exact errors that name the file, and tools that see the whole graph.
@@ -66,15 +66,16 @@ shop/
 
 ## Importing
 
-**Decision: one word, `import`, for modules and for packages.** `use` stays as a word that means the same, for one version, and then it is removed.
+**Decision: two words. `import` brings a module of this program, and `use` brings a package.** The difference is visible in every file: what is imported is code of the program, which the team changes and which may own state; what is used was installed, is checked by its hash, and holds no state. The two take the same forms.
 
 ```sky
 import orders                          // orders.place(...), orders.Order
 import orders as o                     // o.place(...)
 import billing.invoices { Invoice, issue }       // Invoice, issue
 import billing.invoices { issue as issue_invoice }
-import money_format { euros }          // a package, by the name in sky.json
-import money_format.rounding           // a module of a package
+use money_format { euros }             // a package, by the name in sky.json, as today
+use money_format.rounding              // a module of a package
+use money_format as mf                 // mf.euros(...)
 ```
 
 - `import m` gives a name, `m` (the last segment of the path), and the module's exports are reached through it: `orders.place(id)`, `orders.Order { ... }`, a type `orders.Order`, a screen `go orders.Detail(id)`.
@@ -83,8 +84,9 @@ import money_format.rounding           // a module of a package
 - There is no `import m { * }`. A file says what it takes, so a reader knows where every name comes from.
 - A name from an import that is the same as a name of the file, or as a name brought in by another import, does not compile. `as` resolves it.
 - Imports come first in a file, before any declaration.
-- An import that the file does not use does not compile. A list of imports is then always the true list of what the file depends on.
+- **Decision:** an import or a `use` that the file does not use does not compile. A list of imports is then always the true list of what the file depends on. A test file may import what only its tests use.
 - A module and a package with the same name do not compile: the program renames its folder, or installs the package under another name.
+- `use shop { base as unit }` keeps meaning what it means in 0.3.0. It is the form with a list; the forms without one are new.
 
 ## Exporting
 
@@ -113,11 +115,21 @@ A module owns the `shared` it declares. Another module may read an exported `sha
 
 The same holds for what is not state but belongs to a part: a secret is passed to an effect only in the module that declares it or that it is exported to, and a gate calls only effects that it can see.
 
+**Decision: a folder may have a front file.** `billing.sky` beside the folder `billing/` is the module `billing`. It is where the folder says what it gives the rest of the program, by `export import`, and `import billing { Invoice }` then reaches the front and not the file behind it:
+
+```sky
+// billing.sky
+export import billing.invoices { Invoice, issue }
+export import billing.payments { refund }
+```
+
+The files of the folder still have their own names, and a file outside may import `billing.invoices` directly unless it is under `internal`.
+
 ## Names in the log
 
 A `shared`, an effect, a record, an enum, a secret, a gate, and a screen are part of what is stored or sent: the log names the effect of each event and the state each write changes, the schema header names the records, and a window names its screen.
 
-**Decision: what is stored is named by module and name.** The effect `place` of `orders.sky` is `orders.place` in the log; the state `orders` of the same file is `orders.orders`. A program in one file is its own module with an empty name, so its names are as they are today, and a log of 0.3.0 is read without change.
+**What is stored is named by module and name.** The effect `place` of `orders.sky` is `orders.place` in the log; the state `orders` of the same file is `orders.orders`. A program in one file is its own module with an empty name, so its names are as they are today, and a log of 0.3.0 is read without change.
 
 Moving a stored declaration to another file, or renaming it, then changes its name in the log, so it is written in the program:
 
@@ -128,7 +140,7 @@ export effect place(total: Money[eur]) was shop.buy { ... }
 
 `was` says the name that the log knows. The server reads the old name as the new one, every event written after uses the new name, and `skelpy check` says when a `was` is no longer needed because no log the program has kept names the old one. `skelpy move shop.orders orders.orders` writes the move and the `was`. The same `was` renames a declaration inside one file, which is not possible today.
 
-The other choice was one name per program, whatever the file, which needs no `was` but makes every file share one space of names, and a private pure `format` in two files would clash. It was not taken: a name that depends on every other file is what a module system is for removing.
+**Decision** taken: module and name. The other choice was one name per program, whatever the file, which needs no `was` but makes every file share one space of names, and a private pure `format` in two files would clash. It was not taken: a name that depends on every other file is what a module system is for removing.
 
 ## What a file may hold
 
@@ -148,17 +160,17 @@ A module may hold any declaration a program may. Some rules keep the program one
 
 ## Packages with modules
 
-A package is built of modules as a program is. Its manifest names its entry file, `lib.sky` by default, and what that file exports is what a program that imports the package gets: `import money_format { euros }`. Its other modules are reached as `import money_format.rounding`, unless they are under `internal`. A package imports the packages it requires through its own `sky.json`, and the lock of the program holds them all ("A package that uses another" in the roadmap). The rest of the rules of packages, the hash, the lock, no state, stay as they are.
+A package is built of modules as a program is. Its manifest names its entry file, `lib.sky` by default, and what that file exports is what a program that uses the package gets: `use money_format { euros }`. Its other modules are reached as `use money_format.rounding`, unless they are under `internal`. Inside a package, its own files `import` each other. A package imports the packages it requires through its own `sky.json`, and the lock of the program holds them all ("A package that uses another" in the roadmap). The rest of the rules of packages, the hash, the lock, no state, stay as they are.
 
 ## Keywords
 
 | Word | Where | What it does | New? |
 | --- | --- | --- | --- |
-| `import` | where an item starts | brings a module or a package | new, a word only there |
+| `import` | where an item starts | brings a module of this program | new, a word only there |
 | `as` | in an import | names a module or a name | is a keyword already |
 | `export` | before a declaration, or an import | makes it reachable | is a keyword; now on every named declaration |
 | `was` | after a stored declaration | the name the log knows | new, a word only there |
-| `use` | where an item starts | the old form of `import` for packages | kept one version |
+| `use` | where an item starts | brings a package, with the same forms as `import` | is a keyword; gains `as` and the form without a list |
 
 `internal` and `.test.sky` are names of folders and files, not words of the language.
 
@@ -186,11 +198,10 @@ A package is built of modules as a program is. Its manifest names its entry file
 4. Resolution per module: each name of a file is resolved once, to its module and name, and the passes after see only resolved names. Visibility, ownership of state, and unused imports are checked there.
 5. Stored names with their module, and `was` read by the journal, the schema header, and the wire. A log of 0.3.0 is read as a program of one module.
 6. Tests, test files, `skelpy graph`, `skelpy move`, reloading, building, and the stock example split into modules. The reference and the guide get a chapter.
-7. `use` becomes `import` for packages, and packages are made of modules.
+7. `use` gains `as` and the form without a list, and packages are made of modules.
 
 Steps 1 to 4 give programs in many files. Steps 5 to 7 complete it, and are in the same release, since what step 5 changes is stored.
 
 ## Open questions
 
-- Whether a folder may have a front file of its own, as `billing.sky` beside `billing/`, so that `import billing` reaches it. Proposed: yes, since it is the place for `export import` of the folder's public names.
 - Whether `was` should be removed by `skelpy check --fix` once every log that the program keeps has been opened by the new version.
