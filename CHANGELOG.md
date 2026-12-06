@@ -39,6 +39,15 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 
 ### Changed
 
+What a program written for 0.2.0 may need to change:
+
+- A `{` or a `}` in a text that is not a hole is written `\{` or `\}`, and a hole outside a screen's `text` or `button`, as in `reject "n {left}"`, does not compile. An unknown escape such as `\q` does not compile.
+- In the condition of an `if`, `Name {` opens the block: a record there is written in parentheses.
+- A collection of records is read by an `Id`; a shared list is never read by a position.
+- A package name is lower case, a package's manifest has no `require`, `as` renames only a pure, an effect, or a component, and a package exports a record, an enum, a view, a message, a pure, an effect, or a component.
+- `dev` listens on this machine only; `--host 0.0.0.0` opens it to the network. A command or a flag it does not know is an error.
+- A log that a compaction shortened is refused.
+
 - A row that may be missing, `orders[id]`, and its fields are Options, and an Option is not added, ordered, or compared. `orders[id].total + 1`, `orders[id].total <- orders[id].total + 1`, and `allow orders[id].owner == caller` do not compile. The row is named with `if orders[id] is some(held)`, and `allow orders[id] is some(held) and held.owner == caller` is the check of an owner. An `expect` still reads `orders[id].total` as the field. These ran before and failed with `unavailable` when the row was not there.
 - A `pure` that names something its caller has, such as a `let` of the effect, no longer compiles. It used to fail when it ran.
 
