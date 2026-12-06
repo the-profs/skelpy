@@ -4,6 +4,7 @@ import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { attachLog } from "../src/log/disk.ts";
+import { instantOf, nextAt } from "../src/runtime/calendar.ts";
 import { load, World } from "../src/runtime/world.ts";
 import { serveProgram } from "../src/serve/http.ts";
 import { decode, encode } from "../src/value/codec.ts";
@@ -364,5 +365,74 @@ describe("a log that opens faster reads the same", () => {
       expect(before.some((domain) => domain.startsWith("name:orders:"))).toBe(true);
       expect(again.domains(world.session(who)).sort()).toEqual(before);
     }
+  });
+});
+
+describe("what the third review found", () => {
+  const utc = (iso: string) => BigInt(Date.parse(iso));
+
+  test("a pure that reads a personal field gives a personal value, to a refusal and to a plain field", () => {
+    const base = `record Note {\n  id: Id\n  label: Text\n  personal body of id: Text\n}\nshared notes: List[Note] = []\npure reveal_it(n: Note) -> Text { n.body }\npure title(n: Note) -> Text { n.label }\n`;
+    const peek = (line: string) => `${base}effect peek(other: Id) {\n  allow anyone\n  if notes[other] is some(n) { ${line} }\n}\nscreen Page { text "x" }\n`;
+    expect(() => load(peek(`reject "seen: {reveal_it(n)}"`))).toThrow(/a refusal cannot show a personal value/);
+    expect(() => load(peek(`notes[other].label <- reveal_it(n)`))).toThrow(/a personal value needs a personal field/);
+    expect(() => load(peek(`reject "seen: {title(n)}"`))).not.toThrow();
+  });
+
+  const daily = (body: string) => `shared runs = 0\nshared tries = 0\nevery 1.day at "03:00" in "Europe/Rome" { nightly() }\neffect nightly() {\n  allow caller == clock\n  ${body}\n}\neffect poke() {\n  allow anyone\n  tries <- tries + 1\n}\nscreen Page { text "{runs}" }\n`;
+
+  test("a daily run that was refused is in the log, and a restart that day does not run it again", () => {
+    const source = daily(`tries <- tries\n  if runs >= 1 { reject "done already" }\n  runs <- runs + 1`);
+    const w = new World(load(source));
+    let now = utc("2026-12-05T20:00:00Z");
+    w.startClock(() => now);
+    now = utc("2026-12-06T02:00:00Z");
+    w.tick(now);
+    now = utc("2026-12-07T02:01:00Z");
+    w.tick(now);
+    const seq = w.seq;
+    expect(seq).toBe(2n);
+    const again = new World(load(source));
+    again.loadLog(w.exportLog());
+    const later = utc("2026-12-07T08:01:00Z");
+    again.startClock(() => later);
+    again.tick(later);
+    expect(again.seq).toBe(seq);
+    expect(again.nextDue()).toBe(utc("2026-12-08T02:00:00Z"));
+  });
+
+  test("a clock moved by a test runs each day, and a clock that jumped runs once", () => {
+    const source = daily("runs <- runs + 1");
+    const moved = new World(load(source));
+    moved.advance(3 * 86_400_000);
+    expect(moved.read("runs")).toEqual(vint(3));
+    const jumped = new World(load(source));
+    let now = utc("2026-12-05T20:00:00Z");
+    jumped.startClock(() => now);
+    now = utc("2026-12-09T10:00:00Z");
+    jumped.tick(now);
+    expect(jumped.read("runs")).toEqual(vint(1));
+  });
+
+  test("a time the clocks skip runs when the skip ends", () => {
+    const at = (iso: string, zone: string) => new Date(instantOf(Date.parse(iso), zone)).toISOString();
+    expect(at("2026-03-29T02:30:00Z", "Europe/Rome")).toBe("2026-03-29T01:00:00.000Z");
+    expect(at("2026-10-04T02:15:00Z", "Australia/Lord_Howe")).toBe("2026-10-03T15:30:00.000Z");
+    expect(at("2026-10-25T02:30:00Z", "Europe/Rome")).toBe("2026-10-25T00:30:00.000Z");
+    const year50 = new Date(Date.UTC(2000, 5, 1));
+    year50.setUTCFullYear(50);
+    expect(nextAt(year50.getTime(), 180, 1, "UTC")).toBe(year50.getTime() + 3 * 3_600_000);
+  });
+
+  test("the holes of a button's label are checked as a text's are", () => {
+    const screen = (label: string) => `secret key = env("KEY")\nshared xs: List[Int] = []\nshared n = 0\neffect bump() {\n  allow anyone\n  n <- n + 1\n}\nscreen Page {\n  button "${label}" -> bump()\n}\n`;
+    expect(() => load(screen("{xs}"))).toThrow(/a text shows a value/);
+    expect(() => load(screen("{nosuch}"))).toThrow(/unknown name nosuch/);
+    expect(() => load(screen("{key}"))).toThrow(/a screen cannot read it/);
+    expect(() => load(screen("{n} more"))).not.toThrow();
+  });
+
+  test("a text that starts with a byte order mark keeps it", () => {
+    expect(decode(encode(vtext("﻿hello")))).toEqual(vtext("﻿hello"));
   });
 });

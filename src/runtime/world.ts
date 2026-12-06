@@ -16,7 +16,7 @@ import { equal, field, idKey, isTruthy, rec, reveal, vid, vint, vtext, NONE, typ
 import { accountId, CODE_LIFE_MS, CODES_PER_PERSON, codeKey, JOIN_FAILURES, JOIN_WINDOW_MS, newCode, newToken, hasRoom, openGate, take, tokenKey, verifyOperator, type Bucket } from "./call/admit.ts";
 import { deliverReady, headCrossing } from "./journal/crossing.ts";
 import { createFlowCache } from "./session/flow.ts";
-import { exportJournal, foldShared, nextEvery, ingestLog, patchesAfter, persistAccount, persistJournal, persistKey, revertForgets, type Journal } from "./journal/journal.ts";
+import { exportJournal, foldShared, everyMark, lastEveryRun, nextEvery, ingestLog, patchesAfter, persistAccount, persistJournal, persistKey, revertForgets, type EveryJob, type Journal } from "./journal/journal.ts";
 import { type CallMode, type LiveCall, type Outcome } from "./call/outcome.ts";
 import { createPatchCache, fanout as runFanout } from "./session/patch.ts";
 import { layerLocal, openSession, resetSurface as fillSurface, screenAllowed as allowScreen, type SessionState } from "./session/presence.ts";
@@ -98,7 +98,9 @@ export class World {
   private delivering = false;
   private forcedGateKey = "";
   private lastCrossing: Crossing | null = null;
-  everyNext: { name: string; args: SExpr[]; ms: number; at: bigint }[] = [];
+  everyNext: EveryJob[] = [];
+  // The job of `every` at a time of day that the clock is running now, so its event says which job it is.
+  private runningEvery: string | null = null;
   gateKeys = new Set<string>();
   gateSeen = new Map<string, bigint>();
   gateKeyTtl = 0;
@@ -178,8 +180,17 @@ export class World {
       const material = secret.source === "env" ? (process.env[secret.env] ?? "") : secret.env;
       this.secretMaterial.set(secret.name, material);
     }
+    const keys = new Map<string, number>();
     for (const job of prog.everies) {
-      const next = { name: job.name, args: job.args, ms: job.ms, at: 0n, ...(job.daily ? { daily: { minute: job.daily.minute, zone: job.daily.zone } } : {}) };
+      const next: EveryJob = { name: job.name, args: job.args, ms: job.ms, at: 0n };
+      if (job.daily) {
+        // A job at a time of day is known by its effect, its time, and its zone, and by its place among the jobs
+        // that share all three.
+        const base = `${job.name} at ${job.daily.minute} in ${job.daily.zone}`;
+        const count = keys.get(base) ?? 0;
+        keys.set(base, count + 1);
+        next.daily = { minute: job.daily.minute, zone: job.daily.zone, key: count === 0 ? base : `${base} #${count + 1}` };
+      }
       next.at = nextEvery(next, this.time);
       this.everyNext.push(next);
     }
@@ -564,6 +575,7 @@ export class World {
         return { ok: false, reject: "unavailable" };
       }
       const schedule = [...this.turnSchedule];
+      if (this.runningEvery !== null && idKey(caller) === idKey(this.clockId)) schedule.push(everyMark(this.runningEvery));
       const forgets = [...this.turnForgets];
       const readList: Value = {
         t: "list",
@@ -1133,11 +1145,28 @@ export class World {
     }
     for (const job of this.everyNext) {
       if (job.ms <= 0) continue;
-      // A time of day that was missed runs once, and the next is the one after now; a period catches up each one.
+      // Each time that came while the clock moved runs once. A time of day that came while the server was down was
+      // set to now by startClock, so it runs once and not once for each day.
       while (job.at <= this.time) {
         const env = this.env(this.clockId);
-        this.call(job.name, "clock", job.args.map((arg) => this.ev(arg, env)), this.clockId);
-        job.at = job.daily ? nextEvery(job, this.time) : job.at + BigInt(job.ms);
+        const args = job.args.map((arg) => this.ev(arg, env));
+        if (!job.daily) {
+          this.call(job.name, "clock", args, this.clockId);
+          job.at += BigInt(job.ms);
+          continue;
+        }
+        // A run at a time of day is written to the log whether it commits or not, with the job it was, so that a
+        // restart knows the day's run happened and does not run it again.
+        const before = this.seq;
+        this.runningEvery = job.daily.key;
+        let outcome: Outcome;
+        try {
+          outcome = this.call(job.name, "clock", args, this.clockId);
+        } finally {
+          this.runningEvery = null;
+        }
+        if (this.seq === before) this.refused(job.name, args, outcome, [everyMark(job.daily.key)]);
+        job.at = nextEvery(job, job.at);
       }
     }
   }
@@ -1291,7 +1320,7 @@ export class World {
     for (const job of this.everyNext) {
       if (job.ms <= 0) continue;
       if (job.daily) {
-        const ran = [...this.log].reverse().find((event) => event.name === job.name)?.time;
+        const ran = lastEveryRun(this.log, job, this.clockId);
         const at = nextEvery(job, ran ?? now);
         job.at = at < now ? now : at;
         continue;
@@ -1320,6 +1349,15 @@ export class World {
   // The event of a job that the clock ran and that was refused: it writes nothing and says why, and the replay of
   // the log reads it as the job being done, as it reads an event that committed.
   private settle(job: PendingJob, outcome: Outcome) {
+    try {
+      this.refused(job.name, job.args, outcome, []);
+    } catch (err) {
+      this.pending.push(job);
+      throw err;
+    }
+  }
+
+  private refused(name: string, args: Value[], outcome: Outcome, schedule: Value[]) {
     const before = this.time;
     this.seq++;
     this.time = this.nextStamp();
@@ -1327,13 +1365,13 @@ export class World {
       seq: this.seq,
       time: this.time,
       caller: this.clockId,
-      name: job.name,
-      args: { t: "list", xs: job.args },
+      name,
+      args: { t: "list", xs: args },
       result: rec({ refused: vtext(outcome.reject ?? outcome.failure ?? "refused") }),
       reads: { t: "list", xs: [] },
       writes: rec({}),
       schema: Object.fromEntries(this.prog.version),
-      schedule: { t: "list", xs: [] },
+      schedule: { t: "list", xs: schedule },
       gateKey: "",
       declassify: NONE,
       next: this.nextId,
@@ -1346,7 +1384,6 @@ export class World {
       this.log.pop();
       this.seq--;
       this.time = before;
-      this.pending.push(job);
       throw err;
     }
   }
@@ -1365,6 +1402,9 @@ export class World {
 
   // The clock has reached `now`: what fell due runs, each as one event of the clock.
   tick(now: bigint) {
+    // A clock that jumped over two times of day of a job is a server that did not run meanwhile, as when the machine
+    // slept. As after a restart, the job runs once, now. A test that moves its clock runs each one, by advance.
+    for (const job of this.everyNext) if (job.daily && job.at <= now && nextEvery(job, job.at) <= now) job.at = now;
     this.advance(now > this.time ? Number(now - this.time) : 0);
   }
 

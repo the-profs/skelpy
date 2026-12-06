@@ -212,12 +212,26 @@ function checkShape(e: SExpr, tainted: Set<string>, prog: Program) {
   }
 }
 
-function isTainted(e: SExpr, names: Set<string>, prog: Program): boolean {
+// Whether an expression may give a personal value. A call to a pure gives one when an argument is one, and when the
+// pure reads a personal field itself, from a row it is given or from shared state, through the pures it calls.
+function isTainted(e: SExpr, names: Set<string>, prog: Program, calling = new Set<string>()): boolean {
   if (e.k === "declassify") return false;
   if (e.k === "name") return names.has(e.n);
-  if (e.k === "field") return personalRead(prog, e) || isTainted(e.a, names, prog);
+  if (e.k === "field") return personalRead(prog, e) || isTainted(e.a, names, prog, calling);
   if (e.k === "binop" && comparesPersonal(prog, e)) return true;
-  return childExprs(e).some((child) => isTainted(child, names, prog));
+  if ((e.k === "call" || e.k === "preview") && pureGivesPersonal(prog, e.name, calling)) return true;
+  return childExprs(e).some((child) => isTainted(child, names, prog, calling));
+}
+
+function pureGivesPersonal(prog: Program, name: string, calling: Set<string>): boolean {
+  const pure = prog.pures.get(name);
+  if (!pure || calling.has(name)) return false;
+  calling.add(name);
+  try {
+    return isTainted(pure.body, new Set(), prog, calling);
+  } finally {
+    calling.delete(name);
+  }
 }
 
 function stmtsHave(stmts: Stmt[], pred: (stmt: Stmt) => boolean): boolean {
