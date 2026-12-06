@@ -304,11 +304,29 @@ function packageItems(name: string, files: File[]): Item[] {
 
 // The files of a program: its entry, then each module it imports, read from the program's folder. `entry` is the
 // name of the entry file, so that no module imports it.
-export function programUnits(source: string, dir: string | Tree, entry = ""): { units: Unit[]; files: Map<string, string> } {
+// With `tests`, the test file beside each module, `orders.test.sky` beside `orders.sky`, is read as part of that module,
+// so its tests see the module's private names. It holds tests, the pures they use, and imports, and only
+// `skelpy test` reads it.
+export function programUnits(source: string, dir: string | Tree, entry = "", tests = false): { units: Unit[]; files: Map<string, string> } {
   const tree = typeof dir === "string" ? diskTree(dir) : dir;
   const files = new Map<string, string>();
-  const parsed = new Map<string, Item[]>([["", parse(source)]]);
   const entryModule = entry.endsWith(".sky") ? entry.slice(0, -4) : "";
+  const withTests = (path: string, items: Item[]): Item[] => {
+    const base = path === "" ? entryModule : path.split(".").join("/");
+    if (!tests || base === "") return items;
+    const file = `${base}.test.sky`;
+    const text = tree.read(file);
+    if (text === null) return items;
+    const body = readSource(text);
+    files.set(file, body);
+    rememberSource(file, body);
+    const added = parse(body, file);
+    for (const item of added) {
+      if (item.k !== "test" && item.k !== "pure" && item.k !== "import") fail(item.span, `a test file holds tests, the pures they use, and imports, and not ${/^[aeiou]/.test(item.k) ? "an" : "a"} ${item.k}`, `declare it in ${base}.sky`);
+    }
+    return [...items, ...added];
+  };
+  const parsed = new Map<string, Item[]>([["", withTests("", parse(source))]]);
   const order: string[] = [];
   const state = new Map<string, "open" | "done">();
   const read = (path: string, from: Item & { k: "import" }): Item[] => {
@@ -332,7 +350,7 @@ export function programUnits(source: string, dir: string | Tree, entry = ""): { 
     const body = readSource(text);
     files.set(file, body);
     rememberSource(file, body);
-    const items = parse(body, file);
+    const items = withTests(path, parse(body, file));
     parsed.set(path, items);
     return items;
   };
@@ -388,10 +406,10 @@ export function entryOf(path: string): string {
   return join(path, ...manifest.main.split("/"));
 }
 
-export function resolveProgram(source: string, dir: string | Tree, entry = ""): Program {
+export function resolveProgram(source: string, dir: string | Tree, entry = "", tests = false): Program {
   const tree = typeof dir === "string" ? diskTree(dir) : dir;
   checkSkelpyVersion(tree);
-  const { units } = programUnits(source, tree, entry);
+  const { units } = programUnits(source, tree, entry, tests);
   // A package is linked once, with every name that any file asks of it; each file sees the names it asks for.
   const uses = units.flatMap((unit) => unit.items.filter((item): item is Item & { k: "use" } => item.k === "use").map((use) => ({ unit, use })));
   const styles = new Map<string, string>();
