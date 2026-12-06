@@ -47,6 +47,19 @@ jobs:
       - name: The measure, with the type checker
         run: bun test test/measure.test.ts
 
+  # Every program's tests, again and again, with messages delayed and reordered, delivered twice, the clock moving,
+  # and the server stopping between commits (skelpy test --simulate).
+  simulate:
+    name: simulate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.5
+      - name: Each test of each program, 500 seeds
+        run: bun src/serve/cli.ts test . --simulate --runs 500
+
   # The connections to PostgreSQL, against a real one. A service runs only on Linux, so this is a job of its own.
   postgres:
     name: postgres

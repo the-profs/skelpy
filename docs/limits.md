@@ -65,6 +65,7 @@ Measured by `bench/commit.ts`, `bench/personal.ts`, `bench/fanout.ts`, and `benc
 ## Where it runs
 
 - Bun 1.4.5 or later. CI pins 1.4.5 on Linux, Windows, and macOS.
+- `skelpy test --simulate` runs one server: a message is delayed, reordered, delivered twice, or held across a stop of the server, and never lost by a network, since a sender keeps it until it is taken. Many machines (roadmap 5.3) will add a network that loses messages and a domain that does not answer. A simulation of a test that gives a database of SQLite makes the database again for each run, so it costs about 7 ms a run, where one without costs about 1 ms. CI runs each test of each program 500 times.
 - The browser client is checked on Chromium, Firefox, and WebKit, on Linux, by `scripts/browser.ts` on the stock example, `scripts/field.ts` on `examples/signup.sky`, `scripts/tls.ts` on the stock example behind a proxy that speaks `https`, `projects/booking/browser.ts`, which does two guests, a booking, a refusal, a cancellation, and a `forget`, and `projects/courses/browser.ts`, a program in modules with a database of SQLite, which does a teacher and two students, a waiting list, a withdrawal, and a mark. A phone or a tablet is not checked.
 
 ## Packages
