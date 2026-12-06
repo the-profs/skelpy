@@ -36,6 +36,34 @@ What is open is the medium: the file Skelpy writes today, or a database engine t
 4. `skelpy copy` converts: a `.sky.log` into the new store, and back, for as long as the file format is supported. A log of 0.3.0 is opened by the next release.
 5. PostgreSQL as a second store, after the connections of [databases](databases.md) bring a PostgreSQL driver into the codebase. Then the store of a deployment is chosen by the address: `skelpy serve app.sky --store postgres://...`.
 
+## Checkpoints: the plan
+
+Opening reads the whole history because the server keeps it in memory and derives from it what it needs. A checkpoint saves what is derived, so opening reads the last checkpoint and the events after it, and the events before stay in SQLite until something asks for one.
+
+What the server derives from the history today, and where each goes:
+
+| Derived from every event | In the checkpoint | Asked of the history later |
+| --- | --- | --- |
+| the state, `foldShared` | the state, with the schema version of each record | `--at` before the checkpoint folds from the start |
+| the last `seq`, time, and identity handed out | yes | |
+| jobs waiting, `replayPending` | yes | |
+| messages to deliver, their hashes, and their order (`foldCrossings`, `crossingOrders`) | yes | |
+| gate keys already used, and crossings done | yes | |
+| the index of marks of personal values | the marks of the events before it | `forget` reads the events it names, by `seq` |
+| the last run of each daily job | yes | |
+| what each `declassify` published, by key | yes, instead of reading every event at each one | |
+| deliveries to other logs, for `forget` | yes | |
+| answers to calls, by call id | no | a call sent again is looked up by its id in an index of SQLite |
+
+The steps, each with its tests:
+
+1. Each row above is kept as the server runs, so no commit reads the whole history: `declassify` and `forget` read what they keep, not every event.
+2. The checkpoint: written every 1000 events, in SQLite beside the frame it follows, as one value in the codec, with its sum. Opening takes the last one, applies the renames of `was` and the migrations to it as to an event, and replays the events after it. A checkpoint that cannot be read is skipped, and the history is read whole: it is never needed for correctness. A test opens every log both ways and compares the two worlds.
+3. The history read when it is asked for: the events before the checkpoint are not decoded at opening. An event is read by its `seq`; a call id by an index.
+4. `forget` in SQLite rewrites the rows of the events it clears, and the checkpoints, and not the whole log.
+
+The file of 0.3 has no checkpoints; it is read whole, as it is today.
+
 ## The measurement
 
 `bench/store.ts` writes 32000 events with a personal field through the server (17.2 MB), then stores the same frames in the file and in SQLite (WAL, `synchronous = FULL`, so a commit answered is on disk in both) on the same disk, and measures each. Two runs on a Linux machine of the cloud:
