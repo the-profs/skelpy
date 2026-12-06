@@ -1,90 +1,196 @@
-# Design: a program in many files
+# Design: programs in many files, folders, and packages
 
-Status: proposed. To be built first (see the [roadmap](../roadmap.md)).
+Status: proposed. The choices marked **Decision** are to be confirmed before the work starts.
 
-## The problem
+## Why
 
-A program is one `.sky` file today. A package can have many files, but a package cannot hold state, a screen, a secret, a flow, a gate, or a schedule, so it cannot carry a part of an application. A real application has parts: orders, billing, accounts, an admin area. In one file they become one long list of declarations, read from top to bottom, where nothing says which part owns what. That is the first thing a team hits, and it decides whether Skelpy reads as a serious language.
+A program is one `.sky` file today. A package can have many files, but it cannot hold state, a screen, a secret, a flow, a gate, or a schedule, so it cannot hold a part of an application. A real application has parts: orders, billing, accounts, an admin area. A team needs to find each part in one place, change it without reading the others, hide what is internal, and share code between programs. That is the module system. It decides whether Skelpy reads as a serious language, and it is hard to change once programs depend on it, so it is designed whole here even where it is built in steps.
 
-## What a module is
+What it has to give:
 
-A module is a `.sky` file of the program. The program is the file given to `skelpy dev`, `test`, `build`, or `check`, and every module it imports, directly or through others.
+1. Each part of a program in its own files and folders, with a clear owner.
+2. Names that say where they come from, and no name that changes meaning because of another file.
+3. A public face for each part, and internals that the rest cannot reach.
+4. State owned by one part, so every way it changes is in one place.
+5. One way to bring in code, whether it is from this program or from a package.
+6. Code moved between files without breaking a running log.
+7. Nothing that runs when a file is imported.
+8. Fast, exact errors that name the file, and tools that see the whole graph.
 
-```sky
-// app.sky
-import orders
-import admin.reports
+## The units
 
-screen Home {
-  text "Skelpy shop"
+| Unit | What it is |
+| --- | --- |
+| **File** | A `.sky` file. It is a **module**: the unit of privacy and of import. |
+| **Folder** | A namespace that groups modules. It has no code of its own. |
+| **Program** | A folder with a `sky.json` that names its entry file. It is what `skelpy dev`, `test`, `check`, and `build` run. Everything it imports, directly or not, is part of it. |
+| **Package** | A folder with a `sky.json` and a version, installed into a program and checked by its hash. It cannot hold state, screens, or schedules, as today. Its modules work as a program's do. |
+
+A single `.sky` file with no `sky.json` beside it is still a program, as in 0.3.0. Nothing that runs today has to change.
+
+## The program's manifest
+
+```json
+{
+  "name": "shop",
+  "version": "1.2.0",
+  "main": "app.sky",
+  "skelpy": ">=0.4.0",
+  "packages": { "money_format": "1.0.0", "common": { "path": "../common" } }
 }
 ```
 
+- `main` is the entry file. `skelpy dev` with no file, or with the folder, runs it.
+- `skelpy` is the oldest version of Skelpy that runs the program. An older one stops and says so.
+- `packages` is what `skelpy add` writes today. A `path` entry is a package from a folder of the same repository, read in place and not copied, so two programs of one repository share code without publishing it.
+
+## Module names and paths
+
+```
+shop/
+  sky.json
+  app.sky                 -> the entry
+  orders.sky              -> module orders
+  orders.test.sky         -> tests of orders
+  billing/
+    invoices.sky          -> module billing.invoices
+    internal/
+      tax.sky             -> module billing.internal.tax
+  admin/
+    reports.sky           -> module admin.reports
+```
+
+- A module's name is its path from the program's folder, with `.` for `/` and without `.sky`: `billing/invoices.sky` is `billing.invoices`. So a module has one name, wherever it is imported from.
+- The segments are lower case, a letter then letters, digits, and `_`. Two files whose names differ only in case, and a name Windows keeps for a device (`con`, `nul`), are refused, as for packages.
+- There are no relative imports (`../x`). A path from the root is the same in every file, and a file moved to another folder keeps meaning the same thing.
+
+## Importing
+
+**Decision: one word, `import`, for modules and for packages.** `use` stays as a word that means the same, for one version, and then it is removed.
+
 ```sky
-// orders.sky
-import accounts { Customer }
+import orders                          // orders.place(...), orders.Order
+import orders as o                     // o.place(...)
+import billing.invoices { Invoice, issue }       // Invoice, issue
+import billing.invoices { issue as issue_invoice }
+import money_format { euros }          // a package, by the name in sky.json
+import money_format.rounding           // a module of a package
+```
 
-export record Order {
-  id: Id
-  customer: Id
-  total: Money[eur]
-}
+- `import m` gives a name, `m` (the last segment of the path), and the module's exports are reached through it: `orders.place(id)`, `orders.Order { ... }`, a type `orders.Order`, a screen `go orders.Detail(id)`.
+- `import m as x` names it `x`. Two imports whose last segment is the same need `as`.
+- `import m { a, b as c }` brings those names into the file. They are used without the prefix.
+- There is no `import m { * }`. A file says what it takes, so a reader knows where every name comes from.
+- A name from an import that is the same as a name of the file, or as a name brought in by another import, does not compile. `as` resolves it.
+- Imports come first in a file, before any declaration.
+- An import that the file does not use does not compile. A list of imports is then always the true list of what the file depends on.
+- A module and a package with the same name do not compile: the program renames its folder, or installs the package under another name.
 
+## Exporting
+
+A declaration is private to its file. `export` makes it reachable by the files that import the module.
+
+```sky
+export record Order { ... }
+export effect place(...) { ... }
 export shared orders: List[Order] = []
-
-export effect place(total: Money[eur]) {
-  allow anyone
-  let id = Id.new()
-  orders[id] <- Order { id: id, customer: caller, total: total }
-}
-
-pure taxed(o: Order) -> Money[eur] { o.total }   // not exported: only this file sees it
+export screen Detail(id: Id) { ... }
+pure taxed(o: Order) -> Money[eur] { ... }      // private
 ```
 
-- `import orders` reads `orders.sky` beside the program's file. `import admin.reports` reads `admin/reports.sky`. A module's name is its path from the program's folder, with `.` for `/`, so the same module has one name everywhere.
-- `import orders` makes the exported names reachable as `orders.place`, `orders.Order`. `import orders { Order, place }` brings those names in without the prefix, and `import orders { place as order }` renames one. A name brought in that clashes with another in the file does not compile.
-- A declaration is private to its file unless it is written with `export`. Any kind can be exported: a record, an enum, a view, a message, a pure, an effect, a component, a screen, a flow, and a `shared`.
+- Any declaration with a name can be exported: a record, an enum, a view, a message, a pure, an effect, a component, a screen, a flow, a `shared`, a secret, a gate.
+- A record's fields, an enum's tags, and a view's fields go with it. There is no private field.
+- **Re-export.** `export import billing.invoices { Invoice }` gives `Invoice` to the files that import this one, as its own. That is how a folder or a package shows one front file and keeps the rest behind it.
+- **Internal folders.** A module under a folder named `internal` can be imported only by modules of the folder that holds `internal`, and of the folders below it. `billing.internal.tax` is reached from `billing/invoices.sky` and not from `admin/reports.sky`. A package's `internal` modules are never reached from outside the package. No keyword is needed: the folder says it, and a reader sees it in the path.
 
-## Who may write what
+So there are four levels, from the narrowest: private to the file, exported to the folder through `internal`, exported to the program, and, in a package, exported to the programs that install it.
 
-A module owns the state it declares. An exported `shared` can be read by other modules, in a pure, a screen, a flow, or an effect that locks it, but only an effect of its own module writes it. Another module changes it by calling an exported effect.
+## Who owns the state
 
-*Why:* this is what makes the files a structure and not a way to split a long text. The rows of `orders` are written in `orders.sky` and nowhere else, so a reader looks in one place for every way they change, as with a table that one service owns. It also fits the one-row transaction: an effect of another module that wants to change an order calls `orders.place`, which is a call on the same row or a crossing, as today.
+A module owns the `shared` it declares. Another module may read an exported `shared`, in a pure, a screen, a flow, or an effect that locks it, but only an effect of the owning module writes or drops its rows. Another module changes them by calling one of its exported effects.
 
-## What the log sees
+*Why:* this is what makes files a structure and not a way to cut a long text. Every way the rows of `orders` change is in `orders.sky`, as every write to a table goes through the service that owns it. It also fits rule 1: an effect of another module that changes an order calls `orders.place`, which is a call on the same row or a crossing.
 
-Modules change where a name can be seen, not what it is. A `shared`, an effect, a record, an enum, a gate, and a screen keep one name in the whole program, without the module, and two modules that declare the same one do not compile. So:
+The same holds for what is not state but belongs to a part: a secret is passed to an effect only in the module that declares it or that it is exported to, and a gate calls only effects that it can see.
 
-- the log, the schema header, a migration, and a URL of a screen do not depend on how the code is split. Moving a declaration from one file to another changes no log, and needs no migration;
-- `forget`, `skelpy copy`, `--at`, and every rule about the log stay as they are.
+## Names in the log
 
-A pure, a component, a view, and a flow are not in the log, and two modules may each have a private one with the same name.
+A `shared`, an effect, a record, an enum, a secret, a gate, and a screen are part of what is stored or sent: the log names the effect of each event and the state each write changes, the schema header names the records, and a window names its screen.
 
-## Rules
+**Decision: what is stored is named by module and name.** The effect `place` of `orders.sky` is `orders.place` in the log; the state `orders` of the same file is `orders.orders`. A program in one file is its own module with an empty name, so its names are as they are today, and a log of 0.3.0 is read without change.
 
-- No cycles. `orders` imports `accounts`, and `accounts` cannot import `orders`, directly or through others. The error names the cycle. A cycle means that two files are one part; the fix is a third module that both import, or one file.
-- A module is read once, however many files import it.
-- A module has the same declarations as a program. `secret`, `gate`, `every`, and `test` may be in any module; a secret and a gate keep one name in the program, as state does.
-- A mistake is reported in its own file, `orders.sky:12:3`, and every mistake of every file is reported together, as now.
-- A package is still a package: `use shop` for code that was installed and checked by its hash, which holds no state. `import` is for files of this program. The two words keep that difference visible.
-- `skelpy test` runs the tests of every module of the program. A module's tests see its private names.
-- The client bundle is one program, as now. Nothing about the wire changes.
+Moving a stored declaration to another file, or renaming it, then changes its name in the log, so it is written in the program:
 
-## What it does not do
+```sky
+export shared orders: List[Order] = [] was shop.orders
+export effect place(total: Money[eur]) was shop.buy { ... }
+```
 
-- No import by URL or from outside the program's folder. That is what packages are for.
-- No `export *`, and no re-export in the first version. A module says what it gives.
-- No module that changes how another compiles. There are no macros.
+`was` says the name that the log knows. The server reads the old name as the new one, every event written after uses the new name, and `skelpy check` says when a `was` is no longer needed because no log the program has kept names the old one. `skelpy move shop.orders orders.orders` writes the move and the `was`. The same `was` renames a declaration inside one file, which is not possible today.
+
+The other choice was one name per program, whatever the file, which needs no `was` but makes every file share one space of names, and a private pure `format` in two files would clash. It was not taken: a name that depends on every other file is what a module system is for removing.
+
+## What a file may hold
+
+A module may hold any declaration a program may. Some rules keep the program one program:
+
+- **No cycles.** If `orders` imports `accounts`, `accounts` cannot import `orders`, directly or through others. The error names the cycle. A cycle says that two files are one part; the fix is a third module that both import, or one file. A cycle also makes it unclear which file owns a record that the other uses.
+- **Nothing runs on import.** A file declares; it does not execute. The start value of a `shared` is a value, not code that runs. Importing a module twice is importing it once, and the order of imports changes nothing.
+- **One entry.** Screens can be in any module. The first screen of the entry file is the one a window opens on, as today; `go orders.Detail(id)` opens another. A screen's URL is its module path and name, `/orders/Detail/<id>` (see "A URL for each screen" in the roadmap).
+- **Schedules and gates** may be in any module, and they call effects that the module can see.
+- **Migrations** are beside the record they migrate.
+
+## Tests
+
+- A module's tests are in the module, or in a file beside it whose name ends in `.test.sky`: `orders.test.sky` tests `orders.sky`. A test file sees the private names of the module it tests, and is not part of the program that runs.
+- `skelpy test` runs the tests of every module of the program, and of the test files. `skelpy test orders` runs those of one module.
+- A test file may import other modules as any file does.
+
+## Packages with modules
+
+A package is built of modules as a program is. Its manifest names its entry file, `lib.sky` by default, and what that file exports is what a program that imports the package gets: `import money_format { euros }`. Its other modules are reached as `import money_format.rounding`, unless they are under `internal`. A package imports the packages it requires through its own `sky.json`, and the lock of the program holds them all ("A package that uses another" in the roadmap). The rest of the rules of packages, the hash, the lock, no state, stay as they are.
+
+## Keywords
+
+| Word | Where | What it does | New? |
+| --- | --- | --- | --- |
+| `import` | where an item starts | brings a module or a package | new, a word only there |
+| `as` | in an import | names a module or a name | is a keyword already |
+| `export` | before a declaration, or an import | makes it reachable | is a keyword; now on every named declaration |
+| `was` | after a stored declaration | the name the log knows | new, a word only there |
+| `use` | where an item starts | the old form of `import` for packages | kept one version |
+
+`internal` and `.test.sky` are names of folders and files, not words of the language.
+
+## Errors and tools
+
+- A mistake names its file and place, `billing/invoices.sky:12:3`, and every mistake of every file is reported together, as now.
+- A name that is not reached says why, and how to reach it: `taxed is private to orders.sky`, `Invoice is in billing.invoices, which this file does not import (import billing.invoices { Invoice })`, `billing.internal.tax is internal to billing`.
+- `skelpy check` takes a folder and checks the program in it.
+- `skelpy graph` prints the modules and who imports whom.
+- `skelpy dev` reloads when any file of the program changes, and a built server carries every file of the program, as it carries packages today.
+- The editor support goes to the definition across files and lists a module's exports.
+
+## What is not proposed
+
+- Imports by URL, or of files outside the program's folder. Packages, including `path` packages, are how code from elsewhere comes in.
+- Code that runs on import, macros, or conditional imports.
+- `import *`, and a module that changes how another compiles.
+- Private fields of a record. A record is data that a view already filters for a window.
 
 ## How it is built
 
-1. The parser keeps the `import` items. The loader reads files from the program's folder and builds the graph, refuses cycles and paths that leave the folder, and keeps the file of each declaration, so every span has its file.
-2. Names are resolved per module: its own, what it imports, and what is built in. The stored names (state, effects, records, enums, secrets, gates, screens) are checked for one owner in the whole program.
-3. The checker passes run on the merged program, with one new pass: a write to a `shared` from an effect of another module does not compile.
-4. Packages that `use` stay on their path. A package may later import its own files the same way (roadmap: "a package that uses another").
-5. Tests: the rules above, each with a program that breaks it; an example program split into modules; the reference, the guide, and the editor's go-to-definition across files.
+1. The manifest's `main`, `skelpy`, and `path` packages. Commands take a folder.
+2. The parser: `import`, `import ... as`, `import ... { ... }`, `export import`, `was`, and qualified names `m.name` in expressions, types, calls, screens, and `go`.
+3. The loader: reads the graph from the program's folder through the same file tree that packages use, refuses cycles, paths that leave the folder, names that differ only in case, and `internal` reached from outside.
+4. Resolution per module: each name of a file is resolved once, to its module and name, and the passes after see only resolved names. Visibility, ownership of state, and unused imports are checked there.
+5. Stored names with their module, and `was` read by the journal, the schema header, and the wire. A log of 0.3.0 is read as a program of one module.
+6. Tests, test files, `skelpy graph`, `skelpy move`, reloading, building, and the stock example split into modules. The reference and the guide get a chapter.
+7. `use` becomes `import` for packages, and packages are made of modules.
+
+Steps 1 to 4 give programs in many files. Steps 5 to 7 complete it, and are in the same release, since what step 5 changes is stored.
 
 ## Open questions
 
-- Whether `import` of a folder reads an `index.sky` in it. Proposed: no, the module name says the file.
-- Whether an exported `shared` can be exported read-only by default and writable never. Proposed: yes, as above; a module that wants another to write calls its effect.
+- Whether a folder may have a front file of its own, as `billing.sky` beside `billing/`, so that `import billing` reaches it. Proposed: yes, since it is the place for `export import` of the folder's public names.
+- Whether `was` should be removed by `skelpy check --fix` once every log that the program keeps has been opened by the new version.
