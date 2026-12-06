@@ -4,6 +4,8 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-06
+
 ### Added
 
 - `<=`, `>=`, `%` (the remainder), and `else if`, in an effect, a screen, and an expression.
