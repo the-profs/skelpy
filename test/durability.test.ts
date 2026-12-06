@@ -312,7 +312,10 @@ describe("a restart is not an event", () => {
         expect(restarted.read("notes")).toEqual(steady.read("notes"));
         expect(restarted.log.map((event) => event.seq)).toEqual(steady.log.map((event) => event.seq));
       });
-    });
+      // Each call waits for its write to reach the disk, and each restart opens the log: about 60 writes and a dozen
+      // opens, which take 20 ms here and up to 8 s on the Windows machines of CI. The test is of what is read back,
+      // not of the disk's speed.
+    }, 30_000);
   }
 });
 
