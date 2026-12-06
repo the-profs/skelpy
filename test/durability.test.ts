@@ -7,7 +7,7 @@ import { argsHash, frame, LOG_FORMAT } from "../src/log/log.ts";
 import { load, World } from "../src/runtime/world.ts";
 import { serveProgram } from "../src/serve/http.ts";
 import { decode, encode } from "../src/value/codec.ts";
-import { field, rec, vint, vtext, type Value } from "../src/value/value.ts";
+import { field, NONE, rec, vint, vtext, type Value } from "../src/value/value.ts";
 
 const source = `
   record Note { id: Id, body: Text }
@@ -713,5 +713,78 @@ describe("an operator acts on a server from elsewhere", () => {
     again.loadLog(readLogBytes(`${sky}.log`));
     expect(again.read("n")).toEqual(vint(5));
     rmSync(dir, { recursive: true, force: true });
+  });
+});
+
+describe("a call that changes nothing", () => {
+  const reads = `
+    record Note { id: Id, body: Text }
+    shared n = 0
+    shared ticks = 0
+    shared notes = []
+    effect look() -> Int { allow anyone\n n }
+    effect same() { allow anyone\n n <- n }
+    effect bump() { allow anyone\n n <- n + 1 }
+    effect fresh() -> Id { allow anyone\n Id.new() }
+    effect me() -> Id { allow anyone\n caller }
+    effect peek() { allow caller == clock\n ticks }
+    every 1.min { peek() }
+    screen Page { text "{n}" }
+  `;
+
+  test("appends no event, and writes nothing to the disk", () => {
+    inDir((path) => {
+      const world = track(path, new World(load(reads)));
+      attachLog(world, path);
+      world.bind("w", "token");
+      expect(world.call("bump", "w", []).ok).toBe(true);
+      world.flush?.();
+      const size = readLogBytes(path).length;
+      for (let i = 0; i < 50; i++) expect(world.call("look", "w", [])).toEqual({ ok: true, result: vint(1n) });
+      // A value written as it was is no change either.
+      expect(world.call("same", "w", []).ok).toBe(true);
+      world.flush?.();
+      expect(world.log.length).toBe(1);
+      expect(readLogBytes(path).length).toBe(size);
+    });
+  });
+
+  test("is answered again by its call id, from memory", () => {
+    const world = new World(load(reads));
+    const anna = world.session("anna");
+    expect(world.call("look", "anna", [], anna, "c-1")).toEqual({ ok: true, result: vint(0n) });
+    world.call("bump", "anna", []);
+    // The same call id gives the same answer, as a call that committed does.
+    expect(world.call("look", "anna", [], anna, "c-1")).toEqual({ ok: true, result: vint(0n) });
+    expect(world.call("look", "anna", [], anna, "c-2")).toEqual({ ok: true, result: vint(1n) });
+    expect(world.log.length).toBe(1);
+  });
+
+  test("still commits when it hands out an identity, so it is never handed out twice", () => {
+    inDir((path) => {
+      const world = track(path, new World(load(reads)));
+      attachLog(world, path);
+      const first = world.call("fresh", "anna", []);
+      const caller = world.call("me", "bruno", []);
+      expect(first.ok && caller.ok).toBe(true);
+      // Bruno's identity was handed out by his first call, which commits to keep it.
+      expect(world.log.length).toBe(2);
+      expect(world.call("me", "bruno", []).ok).toBe(true);
+      expect(world.log.length).toBe(2);
+      world.flush?.();
+      world.closeLog?.();
+      const again = track(path, new World(load(reads)));
+      attachLog(again, path);
+      const given = [first, caller].map((outcome) => (outcome.ok ? outcome.result : NONE));
+      const next = again.call("fresh", "carla", []);
+      expect(next.ok).toBe(true);
+      if (next.ok) for (const id of given) expect(next.result).not.toEqual(id);
+    });
+  });
+
+  test("still commits as a job of the clock, which says it ran", () => {
+    const world = new World(load(reads));
+    world.advance(3 * 60_000);
+    expect(world.log.filter((event) => event.name === "peek").length).toBe(3);
   });
 });

@@ -184,6 +184,8 @@ export class World {
     runFanout(this.flow, this.patches, body);
   }
   private nextId = 1;
+  // Where the identities stood when the call now running began.
+  private idsFrom = 1;
 
   readonly header: SchemaHeader;
 
@@ -495,6 +497,8 @@ export class World {
     mode?: CallMode,
   ): Outcome {
     if (this.turnWrites) return this.nestedCall(effect, as, args, callerId);
+    // The identities handed out from here on, the caller's own included, are kept by the event of this call.
+    this.idsFrom = this.nextId;
     if (callId !== undefined && callId.length > CALL_ID_MAX) return { ok: false, failure: "unavailable" };
     if (stamp && !this.verifyStamp(effect, args, stamp)) return { ok: false, failure: "forbidden" };
     const fn = this.prog.effects.get(effect);
@@ -566,6 +570,7 @@ export class World {
   }
 
   private runBody(effect: string, as: string, args: Value[], caller: Value, callerId: Value | undefined, fn: Item & { k: "effect" }, memoKey: string | undefined, callId: string | undefined, stamp: Event["stamp"], live: LiveCall | undefined, mode: CallMode | undefined): Outcome {
+    const idsFrom = this.idsFrom;
     const env = this.env(caller);
     fn.params.forEach((p, i) => env.set(p.name, args[i] ?? NONE));
     const allow = fn.body.find((s) => s.k === "allow");
@@ -666,6 +671,8 @@ export class World {
           const patch = collection ? rowPatch(item.before, item.sealed) : null;
           const rows = patch ? field(patch, "rows") : undefined;
           if (patch && rows?.t === "list" && rows.xs.length === 0) continue;
+          // A value written as it was is no change, and the log holds changes.
+          if (!patch && item.existed && equal(item.before, item.sealed)) continue;
           logged[item.name] = patch ?? rec({ before: item.before, after: item.sealed });
           written[item.name] = patch ?? item.sealed;
           rewritten.push({ name: item.name, before: item.before, after: item.sealed, rows: patch });
@@ -678,6 +685,20 @@ export class World {
           return { ok: false, reject: "unavailable" };
         }
         for (const item of planned) this.shared.set(item.name, item.sealed);
+        // A call that changed nothing has no event (I-72): the log holds what changed, and a read run again
+        // changes nothing, so its answer is kept in memory only. What still needs an event is anything done once:
+        // a job of the clock, which must not run again after a restart, a call through a gate, and a call that
+        // handed out an identity, which must not be handed out twice.
+        if (
+          rewritten.length === 0 && schedule.length === 0 && !forgets.length && declassify.t === "none" && !gateKey &&
+          this.nextId === idsFrom && !equal(caller, this.clockId)
+        ) {
+          this.lastChanged = this.carrying ? this.lastChanged : {};
+          this.lastPatchBytes = 0;
+          this.lastEffect = effect;
+          noteSession(this.surface(), as, effect);
+          return this.remember(memoKey, { ok: true, result });
+        }
         const seen = this.seq;
         this.seq++;
         const before = this.time;

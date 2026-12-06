@@ -27,6 +27,7 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 
 ### Fixed
 
+- A call that changed nothing appended an event to the log and waited for its write to the disk, so a search that reads as a person types wrote the log at each key (I-72). It appends nothing now: a read with the end of its turn costs about 0.07 ms where it cost 2 ms. A value written as it was is no change either. A job of the clock, a call through a gate, and a call that hands out an identity still commit, since each is done once. The answer to a read's call id is kept in memory.
 - A migration written again in another layout, with other spaces or lines, refused the log it had written, since its check covered the columns where each field was written. It covers what the steps say. A log written before is still read.
 - A screen that read a collection, by `rows[id]`, `count(rows)`, or a pure that reads it, compiled, and then showed nothing and an error in the window, since a window is never sent a collection. It does not compile; rows reach a screen through a flow.
 - A `pure` that reads a personal field gave a value that the checker did not count as personal, so `reject "{reveal(n)}"` showed another person's value to the caller, and `notes[id].label <- reveal(n)` wrote it to a plain field. A call to such a pure gives a personal value now, through the pures it calls.
