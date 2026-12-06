@@ -1,6 +1,6 @@
 # Design: a language an AI writes and a person reads
 
-Status: `skelpy mcp`, `skelpy map`, and `skelpy check --json` are built. The rest of the proposals of [research, part two](../research.md#part-two-when-an-ai-writes-the-program) are not yet.
+Status: `skelpy mcp`, `skelpy map`, `skelpy check --json`, and fixes and pages of the mistakes (`check --fix`, `skelpy explain`) are built. The rest of the proposals of [research, part two](../research.md#part-two-when-an-ai-writes-the-program) are not yet.
 
 ## The problem
 
@@ -59,6 +59,20 @@ What it does not do: it says the condition of an `allow` as the program writes i
 
 The mistakes as data, `{ "ok": false, "errors": [{ "file", "line", "col", "reason", "help" }] }`, exit 1 when there are any. The same list `check` gives through MCP.
 
+## Fixes and pages of the mistakes
+
+The research found that a model mends what the compiler tells it, and mends it faster when the compiler says the edit. So a mistake has two more things than its reason.
+
+**A kind and a page.** Each kind of mistake has a name, `unknown-name`, `two-rows`, `personal-leak`, and a page in [mistakes](../errors.md): what it means, why the language refuses it, and a program with the mistake beside the same program mended. The kind is found from the reason, by a list of patterns in `src/errors/kinds.ts`, in one place rather than at each of the three hundred places a mistake is made; the tests hold the list and the pages together, since each wrong program on a page must give a mistake of that kind, each mended one must compile, and each kind must have a page. `skelpy explain`, `check --json`, and `skelpy mcp`, where a page is `errors/<kind>`, give them.
+
+**An edit, when the compiler is sure.** Sure means that the edit cannot change what the program is allowed to do or show. A name one slip of the keys from a single declared name is sure: two names as near are not, and the help says the nearest without an edit. An import that nothing uses is sure: it says something false about the file. The place where the compiler says the mistake is checked against the file before the edit is given, so a mistake whose place holds something else gives none.
+
+What is not sure is on purpose: an `allow` missing, a field a view does not list, a personal value that goes where it should not. Each is the rule working, and mending it decides who may do or see something. An agent that is given an edit makes it; an agent that is given a page reads it and decides, and the person sees the decision in `skelpy map --diff`.
+
+`skelpy check --fix` makes the edits in the program's own files, never a package's, and checks again until nothing sure is left: one round can uncover a mistake that another hid, as a misspelled member of a module hides the type errors after it.
+
+A round is one check and one write of each file it changes. On `projects/courses`, which checks in about 8 ms, two slips in one module, a tag and a field, are mended in about 16 ms, in two rounds and a last check.
+
 ## What is next
 
-From the research, in this order: an error that has a sure fix says it as an edit; `skelpy agents` writes the `.mcp.json`, a section of `AGENTS.md`, and an Agent Skill into a program's folder, matched to the version; a measure of the claim, the same tasks given to an agent in Skelpy and in TypeScript; tools on a running server, read-only, or signed and confirmed by a person; the grammar for constrained decoding.
+From the research, in this order: `skelpy agents` writes the `.mcp.json`, a section of `AGENTS.md`, and an Agent Skill into a program's folder, matched to the version; a measure of the claim, the same tasks given to an agent in Skelpy and in TypeScript; tools on a running server, read-only, or signed and confirmed by a person; the grammar for constrained decoding.

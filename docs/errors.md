@@ -1,0 +1,664 @@
+# Mistakes
+
+Each mistake the compiler names has a page here: what it means, why the language refuses it, and the program mended. `skelpy explain <name>` prints a page, `skelpy check --json` and `skelpy mcp` give the name of each mistake with it, and `get_documentation` gives the page as `errors/<name>`.
+
+Some mistakes have a fix the compiler is sure of: a name one slip away from only one declared name, and an import that nothing uses. `skelpy check --fix` makes those edits and checks again, and `check --json` and `skelpy mcp` give them as edits. A mistake that is a rule working, as an `allow` missing or a field a view does not show, has no sure fix: mending it decides who may do or see something, which is the person's to decide, and the page says how.
+
+Each page shows a program with the mistake and the same program mended; both are checked by the tests of this repository.
+
+## unknown-name
+
+A name that the program does not declare: a value, an effect, a pure, a record, a type, a screen, a tag, a view, a flow, or an input. Most often it is a slip of the keys, and when one declared name is nearest, and no other as near, the compiler gives the edit.
+
+```sky wrong
+shared stock = 5
+
+effect buy() {
+  allow anyone
+  stok <- stock - 1
+}
+
+screen Page {
+  text "{stock} left"
+}
+```
+
+```sky
+shared stock = 5
+
+effect buy() {
+  allow anyone
+  stock <- stock - 1
+}
+
+screen Page {
+  text "{stock} left"
+}
+```
+
+A name of another module is reached through it, `orders.place`, and must be exported there: see `private`.
+
+## no-field
+
+A field that the record does not have, read or written. A slip of the keys gets the edit, as for a name.
+
+```sky wrong
+record Item {
+  id: Id
+  label: Text
+}
+
+shared items: List[Item] = []
+
+effect add(text: Text) {
+  allow anyone
+  items[caller] <- Item { id: caller, lable: text }
+}
+
+screen Page {
+  text "items"
+}
+```
+
+```sky
+record Item {
+  id: Id
+  label: Text
+}
+
+shared items: List[Item] = []
+
+effect add(text: Text) {
+  allow anyone
+  items[caller] <- Item { id: caller, label: text }
+}
+
+screen Page {
+  text "items"
+}
+```
+
+## wrong-kind
+
+A value of one kind where another is asked for: a `Text` into an `Int`, an amount of one currency into another, a condition that is not a `Bool`. The message says what was asked and what was found. Mend the value, not the declaration, unless the declaration is what is wrong.
+
+```sky wrong
+shared stock = 5
+
+effect restock(n: Text) {
+  allow caller == operator
+  stock <- n
+}
+
+screen Page {
+  text "{stock}"
+}
+```
+
+```sky
+shared stock = 5
+
+effect restock(n: Int) {
+  allow caller == operator
+  stock <- n
+}
+
+screen Page {
+  text "{stock}"
+}
+```
+
+## option-not-tested
+
+A row read by its id may not be there, `orders[id]`, and so may a field of it: the value is an `Option`. It is tested with `is some` before it is used, and `is some(found)` names what is there.
+
+```sky wrong
+record Order {
+  id: Id
+  total: Int
+}
+
+shared orders: List[Order] = []
+shared biggest = 0
+
+effect note(id: Id) {
+  allow anyone
+  biggest <- orders[id].total
+}
+
+screen Page {
+  text "{biggest}"
+}
+```
+
+```sky
+record Order {
+  id: Id
+  total: Int
+}
+
+shared orders: List[Order] = []
+shared biggest = 0
+
+effect note(id: Id) {
+  allow anyone
+  if orders[id] is some(found) {
+    biggest <- found.total
+  }
+}
+
+screen Page {
+  text "{biggest}"
+}
+```
+
+## no-allow
+
+Every effect starts with `allow`, and every view and message says who may have it: the compiler does not guess who may change or see something. There is no sure fix, since the answer is a rule of the program. `allow anyone` is a rule too, and the map shows it.
+
+```sky wrong
+shared stock = 5
+
+effect restock(n: Int) {
+  stock <- stock + n
+}
+
+screen Page {
+  text "{stock}"
+}
+```
+
+```sky
+shared stock = 5
+
+effect restock(n: Int) {
+  allow caller == operator
+  stock <- stock + n
+}
+
+screen Page {
+  text "{stock}"
+}
+```
+
+## screen-reads-collection
+
+A window is never sent a collection: what it shows of the rows comes through a flow, which says the view each row is sent through and how many rows at most. A screen that reads `rows[id]`, `count(rows)`, or a pure that reads the collection does not compile.
+
+```sky wrong
+record Note {
+  id: Id
+  body: Text
+}
+
+shared notes: List[Note] = []
+
+screen Page {
+  text "{count(notes) { n in true }} notes"
+}
+```
+
+```sky
+record Note {
+  id: Id
+  body: Text
+}
+
+shared notes: List[Note] = []
+shared written = 0
+
+effect write(body: Text) {
+  allow anyone
+  notes[caller] <- Note { id: caller, body: body }
+  written <- written + 1
+}
+
+screen Page {
+  text "{written} notes"
+}
+```
+
+## not-in-view
+
+A screen reads only the fields of the views it `sees`, and a flow filters and sorts only by what its view shows. A field that is not there was not sent to the window. The fix may be to add the field to the view, which sends it to everyone the view allows: that is a decision about who sees it, so the compiler does not make it.
+
+```sky wrong
+record Order {
+  id: Id
+  owner: Id
+  total: Int
+}
+
+view Card(Order) {
+  allow anyone
+  id
+  total
+}
+
+shared orders: List[Order] = []
+
+flow recent(orders) as Card limit 10 sort owner
+
+screen Page sees Card {
+  for order in recent key order.id {
+    text "{order.total}"
+  }
+}
+```
+
+```sky
+record Order {
+  id: Id
+  owner: Id
+  total: Int
+}
+
+view Card(Order) {
+  allow anyone
+  id
+  total
+}
+
+shared orders: List[Order] = []
+
+flow recent(orders) as Card limit 10 sort total
+
+screen Page sees Card {
+  for order in recent key order.id {
+    text "{order.total}"
+  }
+}
+```
+
+## two-rows
+
+An effect is one transaction on one row. One that writes two rows, or reads one and writes another, is two transactions, and does not compile. The second becomes a message with `after`, a key, and an `else` that undoes the first if the second is refused; `then` says what follows when it is taken.
+
+```sky wrong
+record Slot {
+  id: Id
+  left: Int
+}
+
+record Booking {
+  id: Id
+  slot: Id
+}
+
+shared slots: List[Slot] = []
+shared bookings: List[Booking] = []
+
+effect book(slot: Id) {
+  allow anyone
+  bookings[caller] <- Booking { id: caller, slot: slot }
+  if slots[slot] is some(found) {
+    slots[slot].left <- found.left - 1
+  }
+}
+
+screen Page {
+  text "slots"
+}
+```
+
+```sky
+record Slot {
+  id: Id
+  left: Int
+}
+
+record Booking {
+  id: Id
+  slot: Id
+}
+
+shared slots: List[Slot] = []
+shared bookings: List[Booking] = []
+
+effect book(slot: Id) {
+  allow anyone
+  bookings[caller] <- Booking { id: caller, slot: slot }
+  after 0.ms take(slot) key caller else undo(caller)
+}
+
+effect take(slot: Id) {
+  allow caller == clock
+  if slots[slot] is some(found) {
+    if found.left < 1 {
+      reject "full"
+    }
+    slots[slot].left <- found.left - 1
+  }
+}
+
+effect undo(who: Id) {
+  allow caller == clock
+  drop bookings[who]
+}
+
+screen Page {
+  text "slots"
+}
+```
+
+## must-lock
+
+An effect that walks every row of a collection, with `count`, `sum`, `fold`, or `map`, or writes the collection whole, says so with `locks` in its header: it then holds the whole collection, and no other call changes it meanwhile.
+
+```sky wrong
+record Seat {
+  id: Id
+  taken: Bool
+}
+
+shared seats: List[Seat] = []
+shared free = 0
+
+effect recount() {
+  allow caller == operator
+  free <- count(seats) { s in not s.taken }
+}
+
+screen Page {
+  text "{free} free"
+}
+```
+
+```sky
+record Seat {
+  id: Id
+  taken: Bool
+}
+
+shared seats: List[Seat] = []
+shared free = 0
+
+effect recount() locks seats {
+  allow caller == operator
+  free <- count(seats) { s in not s.taken }
+}
+
+screen Page {
+  text "{free} free"
+}
+```
+
+## crossing
+
+A message to another effect, `after ... key k else undo(k)`, is sent once, by its key, and says what runs if it is refused. The key is a literal, `caller`, a parameter, or a fresh `Id` from `let k = Id.new()`. `then` follows a message that is taken, so it needs the key too.
+
+```sky wrong
+shared n = 0
+
+effect ask() {
+  allow anyone
+  after 0.ms take() key caller
+}
+
+effect take() {
+  allow caller == clock
+  n <- n + 1
+}
+
+screen Page {
+  text "{n}"
+}
+```
+
+```sky
+shared n = 0
+
+effect ask() {
+  allow anyone
+  after 0.ms take() key caller else refused()
+}
+
+effect take() {
+  allow caller == clock
+  n <- n + 1
+}
+
+effect refused() {
+  allow caller == clock
+}
+
+screen Page {
+  text "{n}"
+}
+```
+
+## personal-leak
+
+A personal value goes only where its person is known: into a field marked `personal` of that person, to the window of that person through a view, or to an effect that takes it as that person's. It does not decide what another person is told, is not shown in a refusal, and is not written to a database, where `forget` could not clear it. The rule is the point of the language; mend where the value goes, and never take the `personal` mark away to make the mistake go.
+
+```sky wrong
+record Profile {
+  id: Id
+  personal phone of id: Text
+}
+
+shared profiles: List[Profile] = []
+shared last = ""
+
+effect save(personal phone of caller: Text) {
+  allow anyone
+  profiles[caller] <- Profile { id: caller, phone: phone }
+  last <- phone
+}
+
+screen Page {
+  text "{last}"
+}
+```
+
+```sky
+record Profile {
+  id: Id
+  personal phone of id: Text
+}
+
+shared profiles: List[Profile] = []
+shared saved = 0
+
+effect save(personal phone of caller: Text) {
+  allow anyone
+  profiles[caller] <- Profile { id: caller, phone: phone }
+  saved <- saved + 1
+}
+
+screen Page {
+  text "{saved} saved"
+}
+```
+
+## secret
+
+A secret, a key or a connection, is never stored, shown, compared, or combined: it is used by the effect that takes it as a parameter, `db: secret`, to query, write, or verify.
+
+```sky wrong
+secret pin = env("PIN")
+
+shared copy = ""
+
+effect keep(pin: secret) {
+  allow caller == operator
+  copy <- pin
+}
+
+screen Page {
+  text "x"
+}
+```
+
+```sky
+secret pin = env("PIN")
+
+shared opened = false
+
+effect open(pin: secret, typed: Text) {
+  allow anyone
+  if pin.verify(typed) {
+    opened <- true
+  }
+}
+
+screen Page {
+  text "x"
+}
+```
+
+## effect-in-place
+
+An effect changes the state, so it is not called where a value is read: in an `allow`, a pure, or the middle of an expression. It is called on a line of its own, from a button, or by a message. An effect that waits for a database is run by a window, `skelpy call`, `after` without a key, or `every`, which can wait for it.
+
+```sky wrong
+shared n = 0
+
+effect bump() -> Int {
+  allow anyone
+  n <- n + 1
+  n
+}
+
+effect twice() {
+  allow anyone
+  n <- bump() + 1
+}
+
+screen Page {
+  text "{n}"
+}
+```
+
+```sky
+shared n = 0
+
+effect bump() {
+  allow anyone
+  n <- n + 1
+}
+
+effect twice() {
+  allow anyone
+  bump()
+  bump()
+}
+
+screen Page {
+  text "{n}"
+}
+```
+
+## statement
+
+A statement of SQL is a text literal, one statement, with its values as `$1`, `$2` and never inside the text, so no command is built from a value. A query reads, with `query` or `one`; a write is a message, `after 0.ms db.exec(...) key k else failed(k)`.
+
+```sky fragment
+effect find(shop: secret, name: Text) -> List[Product] {
+  allow anyone
+  shop.query[Product]("select id, name from products where name = '{name}'")
+}
+```
+
+```sky fragment
+effect find(shop: secret, name: Text) -> List[Product] {
+  allow anyone
+  shop.query[Product]("select id, name from products where name = $1", name)
+}
+```
+
+## arguments
+
+A call gives as many values as the effect, the pure, or the screen takes, in the order of its parameters; a record names every field it has.
+
+```sky wrong
+shared total = 0
+
+effect add(a: Int, b: Int) {
+  allow anyone
+  total <- a + b
+}
+
+screen Page {
+  button "add" -> add(1)
+}
+```
+
+```sky
+shared total = 0
+
+effect add(a: Int, b: Int) {
+  allow anyone
+  total <- a + b
+}
+
+screen Page {
+  button "add" -> add(1, 2)
+}
+```
+
+## keyword
+
+A word of the language is not a name. The words are listed in the reference, under Keywords.
+
+```sky wrong
+shared n = 0
+
+effect go() {
+  allow anyone
+  n <- n + 1
+}
+
+screen Page {
+  button "go" -> go()
+}
+```
+
+```sky
+shared n = 0
+
+effect start() {
+  allow anyone
+  n <- n + 1
+}
+
+screen Page {
+  button "go" -> start()
+}
+```
+
+## unused-import
+
+An import that nothing in the file uses says something false about the file, so it does not compile. The compiler takes it away when it is a line of its own: `skelpy check --fix`. A program of many files is shown in the [modules](reference.md#modules) section of the reference; these pages are one file each, so this one shows the form only.
+
+```sky fragment
+import billing          // nothing in the file says billing.
+```
+
+## private
+
+A declaration is private to its file unless it is written with `export`. Export it from its file, or reach what the file exports instead.
+
+```sky fragment
+// orders.sky
+pure double(n: Int) -> Int { n * 2 }          // private
+export pure doubled(n: Int) -> Int { n * 2 }  // reached as orders.doubled(2)
+```
+
+## import-cycle
+
+Modules do not import each other, directly or through others. What they share goes in a third module that both import; two modules that answer each other do it with `then` on a message, so the one asked imports nothing of the one asking.
+
+```sky fragment
+// enrolments.sky imports seats, and seats does not import enrolments:
+after 0.ms seats.take(course) key id then admitted(id) else waiting(id)
+```
+
+## module-state
+
+Only the effects of a module write the state it declares. Another file reads it, if it is exported, and changes it by calling an effect the module exports.
+
+```sky fragment
+// app.sky
+button "add" -> orders.place(3)       // and not orders.orders[id] <- ...
+```

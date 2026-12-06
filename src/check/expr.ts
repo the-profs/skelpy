@@ -1,4 +1,5 @@
 import { fail } from "../errors/errors.ts";
+import { slipInFile } from "../errors/suggest.ts";
 import type { SExpr } from "../syntax/expr.ts";
 import { childExprs } from "./walk.ts";
 import type { Program } from "./program.ts";
@@ -38,10 +39,12 @@ export function checkValueExpr(e: SExpr, prog: Program) {
   if (e.k === "call" && prog.views.has(e.name)) fail(e.span, `${e.name} is a view, not a message`);
   if (e.k === "call" && prog.messages.has(e.name) && e.args.length !== 1) fail(e.span, `message ${e.name} takes the record`);
   if (e.k === "name" && /^[A-Z]/.test(e.n) && e.n !== "Id" && !prog.tags.has(e.n)) {
-    fail(e.span, `unknown tag ${e.n}`);
+    const near = slipInFile(e.span, e.n, prog.tags.keys());
+    fail(e.span, `unknown tag ${e.n}`, near.help, near.replace);
   }
   if (e.k === "is" && e.pattern.k === "tag" && !prog.tags.has(e.pattern.name)) {
-    fail(e.span, `unknown tag ${e.pattern.name}`);
+    const near = slipInFile(e.span, e.pattern.name, prog.tags.keys());
+    fail(e.span, `unknown tag ${e.pattern.name}`, near.help, near.replace);
   }
   if (e.k === "method" && (e.name === "query" || e.name === "one") && isConnection(prog, e.recv)) {
     if (e.args[0]?.k !== "text") fail(e.span, "a query is a literal and its parameters stay separate");

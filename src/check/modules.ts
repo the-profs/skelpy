@@ -4,7 +4,8 @@
 // the name alone for the program's entry file. The passes after this one see only those names.
 //
 // See docs/design/modules.md.
-import { CompileError, CompileErrors, type Span } from "../errors/errors.ts";
+import { CompileError, CompileErrors, type Replace, type Span } from "../errors/errors.ts";
+import { slip } from "../errors/suggest.ts";
 import type { Param, SExpr, SType } from "../syntax/expr.ts";
 import type { Item, Stmt } from "../syntax/parser.ts";
 import type { Action, Ui } from "../syntax/ui.ts";
@@ -48,7 +49,7 @@ export function linkModules(units: Unit[]): Item[] {
   files.clear();
   for (const unit of units) if (unit.file) files.set(unit.path, unit.file);
   const errors: CompileError[] = [];
-  const err = (span: Span, reason: string, help?: string) => errors.push(new CompileError(reason, span, help));
+  const err = (span: Span, reason: string, help?: string, replace?: Replace[]) => errors.push(new CompileError(reason, span, help, replace));
   const owns = new Map<string, Map<string, Decl>>();
   const exports = new Map<string, Map<string, Decl>>();
   for (const unit of units) owns.set(unit.path, declared(unit));
@@ -100,7 +101,8 @@ export function linkModules(units: Unit[]): Item[] {
           const decl = theirs.get(wanted.name);
           if (!decl) {
             const hidden = owns.get(from.module)?.has(wanted.name);
-            err(from.span, hidden ? `${wanted.name} is private to ${fileOf(from.module)}` : `${from.module} has no ${wanted.name}`, hidden ? `export it from ${fileOf(from.module)}` : undefined);
+            const near = hidden ? {} : slip(from.span, wanted.name, theirs.keys());
+            err(from.span, hidden ? `${wanted.name} is private to ${fileOf(from.module)}` : `${from.module} has no ${wanted.name}`, hidden ? `export it from ${fileOf(from.module)}` : near.help, near.replace);
             continue;
           }
           bring(wanted.as, decl, from);
@@ -156,11 +158,11 @@ export function linkModules(units: Unit[]): Item[] {
       if (from.names) {
         const unused = from.names.filter((wanted) => !usedFrom.has(wanted.as)).map((wanted) => wanted.as);
         const word = from.use ? "use" : "import";
-        if (unused.length === from.names.length) err(from.span, `nothing in this file uses what it ${from.use ? "takes" : "imports"} from ${from.module}`, `remove the ${word}`);
+        if (unused.length === from.names.length) err(from.span, `nothing in this file uses what it ${from.use ? "takes" : "imports"} from ${from.module}`, `remove the ${word}`, from.exported ? undefined : [{ span: from.span, line: true }]);
         else if (unused.length > 0) err(from.span, `nothing in this file uses ${unused.join(", ")} from ${from.module}`, `remove ${unused.length === 1 ? "it" : "them"} from the ${word}`);
       } else {
         const alias = from.as ?? from.module.split(".").at(-1)!;
-        if (!usedAlias.has(alias)) err(from.span, `nothing in this file uses ${alias}`, `remove the ${from.use ? "use" : "import"}`);
+        if (!usedAlias.has(alias)) err(from.span, `nothing in this file uses ${alias}`, `remove the ${from.use ? "use" : "import"}`, from.exported ? undefined : [{ span: from.span, line: true }]);
       }
     }
   }
@@ -188,7 +190,7 @@ class Resolver {
     private readonly origin: Map<string, ImportItem | null>,
     private readonly usedFrom: Set<string>,
     private readonly usedAlias: Set<string>,
-    private readonly err: (span: Span, reason: string, help?: string) => void,
+    private readonly err: (span: Span, reason: string, help?: string, replace?: Replace[]) => void,
     private readonly tagOf = new Map<string, string>(),
   ) {}
 
@@ -217,7 +219,12 @@ class Resolver {
     const decl = this.exports.get(target.path)?.get(member);
     if (!decl) {
       const hidden = this.owns.get(target.path)?.has(member);
-      this.err(span, hidden ? `${member} is private to ${fileOf(target.path)}` : `${target.path} has no ${member}`, hidden ? `export it from ${fileOf(target.path)}` : undefined);
+      if (hidden) this.err(span, `${member} is private to ${fileOf(target.path)}`, `export it from ${fileOf(target.path)}`);
+      else {
+        // A slip of the keys in the member: `orders.plce` for `orders.place`.
+        const near = slip(span, member, this.exports.get(target.path)?.keys() ?? []);
+        this.err(span, `${target.path} has no ${member}`, near.help, near.replace);
+      }
       return member;
     }
     return full(decl);
