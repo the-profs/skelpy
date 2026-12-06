@@ -1,4 +1,4 @@
-import { evalHole, type Env, type PureRef } from "../eval/eval.ts";
+import { evalHole, evalHoleBound, type Env, type PureRef } from "../eval/eval.ts";
 import type { SExpr } from "../syntax/expr.ts";
 import { FRAME_MS, pointerGestures } from "./gestures.ts";
 import { equal, field, isTruthy, rec, show, vint, vtext, type Value } from "../value/value.ts";
@@ -332,8 +332,8 @@ function fill(el: HTMLElement, node: Value, inTable: boolean, capture: boolean) 
   }
   if (kind === "if") {
     const chosen = branch(node);
-    if (chosen.binding) within(chosen.binding, () => place(el, chosen.nodes, false, capture));
-    else place(el, chosen.nodes, false, capture);
+    const paint = (i: number): void => (i === chosen.bindings.length ? place(el, chosen.nodes, false, capture) : within(chosen.bindings[i]!, () => paint(i + 1)));
+    paint(0);
     return;
   }
   if (kind === "for") fillFor(el, node, inTable);
@@ -395,20 +395,19 @@ function valueOfKey(flow: Value | undefined, key: string): Value | undefined {
 }
 
 // The branch of an `if` to show, and what `is some(name)` found, which its children see by that name.
-function branch(node: Value): { nodes: Value[]; binding: Binding | null } {
+function branch(node: Value): { nodes: Value[]; bindings: Binding[] } {
   const cond = valueToExpr(field(node, "cond") ?? { t: "none" });
-  const name = cond.k === "is" && cond.pattern.k === "some" ? cond.pattern.name : "";
-  const found = name && cond.k === "is" ? evalHole(cond.a, env, pures) : null;
-  const matched = name
-    ? found?.t === "some"
-      : cond.k === "pending"
-      ? inflight.has(cond.name) || openEffects.has(cond.name)
-      : cond.k === "forgotten"
-        ? cond.subject.k === "name" && cond.subject.n === "caller" && callerForgotten
-      : isTruthy(evalHole(cond, env, pures));
+  let bindings: Binding[] = [];
+  let matched: boolean;
+  if (cond.k === "pending") matched = inflight.has(cond.name) || openEffects.has(cond.name);
+  else if (cond.k === "forgotten") matched = cond.subject.k === "name" && cond.subject.n === "caller" && callerForgotten;
+  else {
+    const held = evalHoleBound(cond, env, pures);
+    matched = isTruthy(held.value);
+    bindings = held.binds.map(([name, value]) => ({ name, value }));
+  }
   const chosen = matched ? field(node, "then") : field(node, "else");
-  const nodes = chosen?.t === "list" ? chosen.xs : [];
-  return { nodes, binding: matched && found?.t === "some" ? { name, value: found.v } : null };
+  return { nodes: chosen?.t === "list" ? chosen.xs : [], bindings: matched ? bindings : [] };
 }
 
 let fields = 0;

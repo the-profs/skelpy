@@ -16,7 +16,8 @@ export type PatchCache = {
   frameShell: FrameShell | null;
   shared: Map<string, { changed: Value; windows: [string, Value][]; personal: boolean }>;
   envelopes: Map<string, Value>;
-  extra: Record<string, Value>;
+  // What a session's own window is told besides what changed, such as a layer that `back` closed, by session.
+  extra: Record<string, Record<string, Value>>;
 };
 
 export function createPatchCache(): PatchCache {

@@ -46,11 +46,26 @@ export function packageNameError(name: unknown): string | null {
   return null;
 }
 
-// A file of a package is a `.sky` file beside its manifest, or its one `.css` file. It is not a path.
+function exportsSomething(dir: string): boolean {
+  return readdirSync(dir).some((name) => name.endsWith(".sky") && /^export\s/m.test(readFileSync(join(dir, name), "utf8")));
+}
+
+function isPackageManifest(manifest: Manifest): boolean {
+  try {
+    checkManifest(manifest, false);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// A file of a package is a `.sky` file beside its manifest, or its one `.css` file. It is not a path, and not a name
+// that Windows keeps for a device, such as `con.sky`.
 export function packageFileError(name: unknown, ends: string): string | null {
   if (typeof name !== "string" || name === "" || name.length > 128 || name !== basename(name) || name.includes("\\") || name.startsWith(".") || !name.endsWith(ends) || name.includes("\0")) {
     return `${JSON.stringify(name)} is not a file of a package: a name that ends in ${ends} and is not a path`;
   }
+  if (DEVICE.test(name.split(".")[0]!.toLowerCase())) return `${name} is not a file of a package: ${name.split(".")[0]} is a device on Windows`;
   return null;
 }
 
@@ -83,9 +98,13 @@ export function checkManifest(value: unknown, app = false): Manifest {
   }
   if (m.files !== undefined) {
     if (!Array.isArray(m.files) || m.files.length === 0 || m.files.length > FILES_MAX) bad(`files is not a list of 1 to ${FILES_MAX} names`);
+    const seen = new Set<string>();
     for (const file of m.files as unknown[]) {
       const wrong = packageFileError(file, ".sky");
       if (wrong) bad(wrong);
+      // Two names that differ only in case are one file on macOS and Windows.
+      if (seen.has((file as string).toLowerCase())) bad(`${file} is listed twice, in some case`);
+      seen.add((file as string).toLowerCase());
     }
   }
   if (m.style !== undefined) {
@@ -174,6 +193,11 @@ function packageContents(tree: Tree, dir: string, label: string): Contents {
   const names = manifest.files ?? tree.list(dir).filter((name) => name.endsWith(".sky") && !packageFileError(name, ".sky")).sort();
   if (names.length === 0) throw new Error(`${label} has no .sky file`);
   if (names.length > FILES_MAX) throw new Error(`${label} has more than ${FILES_MAX} files`);
+  const lower = new Set<string>();
+  for (const name of names) {
+    if (lower.has(name.toLowerCase())) throw new Error(`${label} has two files named ${name} in different case, which are one file on macOS and Windows`);
+    lower.add(name.toLowerCase());
+  }
   const files: File[] = [];
   for (const name of [...names, ...(manifest.style ? [manifest.style] : [])]) {
     const body = tree.read(at(name));
@@ -282,10 +306,12 @@ export type Added = { name: string; version: string; hash: string; previous: str
 
 // `skelpy add` takes a folder, a URL, or the name of a package in the registry. A folder is a path that starts
 // with `.`, `/`, or a drive, or one that is there; a URL starts with its scheme; anything else is a name.
-export async function addPackageSpec(appDir: string, spec: string, registry = process.env.SKELPY_REGISTRY): Promise<Added> {
+// A relative folder is read from `from`, the folder the command was run in, which may be below the program's.
+export async function addPackageSpec(appDir: string, spec: string, registry = process.env.SKELPY_REGISTRY, from = appDir): Promise<Added> {
   if (/^https?:\/\//i.test(spec)) return addPackageUrl(appDir, spec);
-  const local = spec.startsWith(".") || isAbsolute(spec) || /^[A-Za-z]:[\\/]/.test(spec) || (existsSync(resolve(appDir, spec)) && statSync(resolve(appDir, spec)).isDirectory());
-  if (local) return addPackage(appDir, spec);
+  const here = resolve(from, spec);
+  const local = spec.startsWith(".") || isAbsolute(spec) || /^[A-Za-z]:[\\/]/.test(spec) || (existsSync(here) && statSync(here).isDirectory());
+  if (local) return addPackage(appDir, here);
   if (packageNameError(spec)) throw new Error(`${spec} is not a folder, a URL, or a package name`);
   if (!registry) throw new Error(`${spec} is not a folder here, and no registry is set: set SKELPY_REGISTRY, or give a folder or a URL`);
   if (/^https?:\/\//i.test(registry)) return addPackageUrl(appDir, `${registry.replace(/\/+$/, "")}/${spec}`);
@@ -364,6 +390,10 @@ function installPackage(appDir: string, incoming: Contents, source: string): Add
   const appManifestPath = join(appDir, "sky.json");
   const lockPath = join(appDir, "sky.lock.json");
   const appManifest = existsSync(appManifestPath) ? checkManifest(parseJson(readFileSync(appManifestPath, "utf8"), "sky.json"), true) : { name: basename(appDir), version: "0.1.0" };
+  // A package's own folder is not a program: its manifest is a package's, requires nothing, and its files export.
+  if (existsSync(appManifestPath) && appManifest.require === undefined && isPackageManifest(appManifest) && exportsSomething(appDir)) {
+    throw new Error(`${appDir} is a package, and a package uses no other yet: run skelpy add in the folder of a program`);
+  }
   const lock = existsSync(lockPath) ? currentLock(appDir, checkLock(parseJson(readFileSync(lockPath, "utf8"), "sky.lock.json")), manifest.name) : { format: 2 as const, packages: {} };
   const before = Object.hasOwn(lock.packages, manifest.name) ? lock.packages[manifest.name] : undefined;
   if (before && before.version === manifest.version && before.hash !== hash) {
@@ -411,17 +441,16 @@ function installPackage(appDir: string, incoming: Contents, source: string): Add
 }
 
 // A lock written before the hash covered the manifest is checked against the folders it describes, then written
-// with the new hashes. The package being installed is not checked, since its folder is being replaced.
+// with the new hashes. The package being installed keeps its promise when its folder still matches, and is
+// installed as new when it does not, since a folder that does not match was never what the lock promised.
 function currentLock(appDir: string, lock: ReturnType<typeof checkLock>, installing: string): Lock {
   if (lock.format === 2) return lock as Lock;
   const tree = diskTree(appDir);
   const packages: Lock["packages"] = {};
   for (const [name, entry] of Object.entries(lock.packages)) {
-    if (name === installing) {
-      packages[name] = entry;
-      continue;
-    }
-    if (firstHash(tree, `packages/${name}`) !== entry.hash) throw new Error(`${name} does not match sky.lock.json: run skelpy add ${name} again first`);
+    const matches = firstHash(tree, `packages/${name}`) === entry.hash;
+    if (name === installing && !matches) continue;
+    if (!matches) throw new Error(`${name} does not match sky.lock.json: run skelpy add ${name} again first`);
     const contents = packageContents(tree, `packages/${name}`, `packages/${name}`);
     packages[name] = { ...entry, hash: packageHash(contents.manifest, contents.files) };
   }

@@ -449,7 +449,7 @@ class Parser {
       const ms = this.duration();
       const name = this.eatId();
       const args = this.args();
-      const key = this.isId("key") ? (this.i++, this.expr()) : undefined;
+      const key = this.isWord("key") ? (this.i++, this.expr()) : undefined;
       const compensate = this.isKw("else")
         ? (this.eatKw("else"), { name: this.eatId(), args: this.args() })
         : undefined;
@@ -621,18 +621,17 @@ class Parser {
       let label: string | null = null;
       // `label`, `check`, `hint`, and `placeholder` come in any order, and each once. `label` is not reserved:
       // a record may have a field of that name.
-      const t0 = () => this.peek();
       for (;;) {
-        if (t0().k === "id" && t0().s === "label" && label === null) {
+        if (this.isWord("label") && label === null) {
           this.i++;
           label = this.eatStr();
-        } else if (this.isId("check") && check === null) {
+        } else if (this.isWord("check") && check === null) {
           this.i++;
           check = this.eatId();
-        } else if (this.isId("hint") && hint === null) {
+        } else if (this.isWord("hint") && hint === null) {
           this.i++;
           hint = this.eatStr();
-        } else if (this.isId("placeholder") && placeholder === null) {
+        } else if (this.isWord("placeholder") && placeholder === null) {
           this.i++;
           placeholder = this.eatStr();
         } else break;
@@ -697,7 +696,7 @@ class Parser {
       }
       const args = !source && this.isSym("(") ? this.args() : [];
       let key: SExpr | null = null;
-      if (this.isId("key")) {
+      if (this.isWord("key")) {
         this.i++;
         key = this.expr();
       }
@@ -899,8 +898,12 @@ class Parser {
   }
 
   private type(): SType {
+    return this.enter(() => this.typeIn());
+  }
+
+  private typeIn(): SType {
     const span = this.peek().span;
-    const name = this.isKw("Id") ? (this.eatKw("Id").s) : this.eatId();
+    const name = this.eatId();
     let arg: SType | undefined;
     if (this.isSym("[")) {
       this.eatSym("[");
@@ -966,10 +969,9 @@ class Parser {
       const args = this.isSym("(") ? this.args() : [];
       return { k: "preview", name, args, span };
     }
-    // `pending name` asks whether a call of an effect is on its way; `pending` alone is a name.
-    if (this.isId("pending") && this.peekAt(1).k === "id") {
-      const span = this.peek().span;
-      this.i++;
+    // `pending name` asks whether a call of an effect is on its way.
+    if (this.isKw("pending")) {
+      const span = this.eatKw("pending").span;
       return { k: "pending", name: this.eatId(), span };
     }
     if (this.isKw("forgotten")) {
@@ -1250,6 +1252,14 @@ class Parser {
     const t = this.peek();
     if (t.k === "kw") fail(t.span, `${t.s} is a word of the language, and a name is needed here`, `choose another name than ${t.s}`);
     return this.eatId();
+  }
+
+  // A word of a form, where the form may take it: not when it starts a write, an assignment, a call, or a field read,
+  // as `key <- 2` on the next line, or a component `hint(...)`, which are a statement and a node of their own.
+  private isWord(word: string): boolean {
+    if (!this.isId(word)) return false;
+    const next = this.peekAt(1);
+    return !(next.k === "sym" && ["<-", "=", "(", "."].includes(next.s));
   }
 
   // A word of a form that is a name elsewhere, where the form needs it.

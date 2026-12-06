@@ -38,6 +38,7 @@ export type LogWriter = {
   write(bytes: Uint8Array): void;
   setCount(events: number): void;
   adopt(bytes: number): void;
+  detach(): void;
   close(): void;
   flush(): void;
   synced(): Promise<void>;
@@ -51,7 +52,10 @@ export function openLog(path: string): LogWriter {
   let timer: ReturnType<typeof setTimeout> | null = null;
   let waiters: Array<() => void> = [];
   let syncs = 0;
+  // A log that was closed is not opened again by a write: its lock may already be another writer's.
+  let closed = false;
   const handle = () => {
+    if (closed) throw new Error(`${path} was closed, and is not written again`);
     if (fd === null) fd = openSync(path, existsSync(path) ? "r+" : "w+");
     return fd;
   };
@@ -98,8 +102,17 @@ export function openLog(path: string): LogWriter {
       dirty = false;
       flush();
     },
+    // Lets go of the file while it is replaced whole; the next write opens the new one.
+    detach() {
+      flush();
+      if (fd !== null) {
+        closeSync(fd);
+        fd = null;
+      }
+    },
     close() {
       flush();
+      closed = true;
       if (fd !== null) {
         closeSync(fd);
         fd = null;
@@ -119,17 +132,23 @@ export function openLog(path: string): LogWriter {
 export function attachLog(world: World, logPath: string): { bytes: number; events: number } | null {
   const release = lockLog(logPath);
   let cut: { bytes: number; events: number } | null = null;
-  if (existsSync(logPath)) {
-    const bytes = new Uint8Array(readFileSync(logPath));
-    const end = world.loadLog(bytes);
-    // A frame cut by a crash was never acknowledged, so it is not a commit, and its bytes are not kept anywhere:
-    // a copy of them would hold what `forget` cannot reach.
-    if (end < bytes.length) trimFile(logPath, end);
-    cut = world.logCut;
+  try {
+    if (existsSync(logPath)) {
+      const bytes = new Uint8Array(readFileSync(logPath));
+      const end = world.loadLog(bytes);
+      // A frame cut by a crash was never acknowledged, so it is not a commit, and its bytes are not kept anywhere:
+      // a copy of them would hold what `forget` cannot reach.
+      if (end < bytes.length) trimFile(logPath, end);
+      cut = world.logCut;
+    }
+  } catch (err) {
+    // A log that cannot be read is not held: the lock goes with the failure.
+    release();
+    throw err;
   }
   const log = openLog(logPath);
   world.store = (bytes) => {
-    log.close();
+    log.detach();
     replaceFile(logPath, bytes);
     log.adopt(bytes.length);
   };
@@ -152,6 +171,9 @@ export function copyLog(from: string, to: string): { bytes: number; path: string
   if (!hasMagic(bytes)) throw new Error(`${from} is not a log`);
   const path = existsSync(to) && statSync(to).isDirectory() ? join(to, basename(from)) : to;
   if (resolve(path) === resolve(from)) throw new Error(`${path} is the log itself`);
+  // A live log is not replaced behind the back of the server that writes it.
+  const holder = logHolder(path);
+  if (holder) throw new Error(`${path} is the log that process ${holder.pid} is writing; a copy does not replace it`);
   if (existsSync(path)) {
     const there = new Uint8Array(readFileSync(path).subarray(0, 4));
     if (!statSync(path).isFile() || !hasMagic(there)) throw new Error(`${path} is there and is not a log; a copy does not replace it`);

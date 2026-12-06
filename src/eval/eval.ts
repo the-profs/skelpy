@@ -224,7 +224,7 @@ export function interpolate(parts: Array<{ k: "lit"; s: string } | { k: "expr"; 
   return out;
 }
 
-export function evalHole(e: SExpr, env: Env, pures: Map<string, PureRef>): Value {
+function holeHooks(pures: Map<string, PureRef>): EvalHooks {
   const hooks: EvalHooks = {
     pure: (name, args, scope) => {
       const pure = pures.get(name);
@@ -234,7 +234,17 @@ export function evalHole(e: SExpr, env: Env, pures: Map<string, PureRef>): Value
       return evalExpr(pure.body, next, hooks);
     },
   };
-  return evalExpr(e, env, hooks);
+  return hooks;
+}
+
+export function evalHole(e: SExpr, env: Env, pures: Map<string, PureRef>): Value {
+  return evalExpr(e, env, holeHooks(pures));
+}
+
+// The condition of an `if` in a screen, and the names it binds for what the branch shows, as in an effect:
+// `rows[id] is some(row) and row.n > 3` binds `row`.
+export function evalHoleBound(e: SExpr, env: Env, pures: Map<string, PureRef>): { value: Value; binds: [string, Value][] } {
+  return evalBound(e, env, holeHooks(pures));
 }
 
 function contributes(expr: SExpr, env: Env, hooks: EvalHooks | undefined, personal: (field: SExpr & { k: "field" }) => boolean): boolean {

@@ -261,8 +261,8 @@ function visibleEnv(host: SurfaceHost, session: string, screen: ScreenItem, with
 }
 
 function clientChanges(host: SurfaceHost, session: string, env: Env): Record<string, Value> {
-  const changed: Record<string, Value> = { ...host.patches.extra };
-  host.patches.extra = {};
+  const changed: Record<string, Value> = { ...(host.patches.extra[session] ?? {}) };
+  delete host.patches.extra[session];
   const screen = host.screenFor(session);
   for (const [name, value] of Object.entries(host.lastChanged)) {
     const next = name === "presence" && env.has("presence")
