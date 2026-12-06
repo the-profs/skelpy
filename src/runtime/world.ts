@@ -16,6 +16,7 @@ import { equal, field, idKey, isTruthy, rec, reveal, vid, vint, vtext, NONE, typ
 import { accountId, CODE_LIFE_MS, CODES_PER_PERSON, codeKey, JOIN_FAILURES, JOIN_WINDOW_MS, newCode, newToken, hasRoom, openGate, take, tokenKey, verifyOperator, type Bucket } from "./call/admit.ts";
 import { deliverReady, headCrossing } from "./journal/crossing.ts";
 import { createFlowCache } from "./session/flow.ts";
+import { renameEvent, renameHeader, renameValue } from "../log/rename.ts";
 import { exportJournal, foldShared, everyMark, lastEveryRun, nextEvery, ingestLog, patchesAfter, persistAccount, persistJournal, persistKey, revertForgets, type EveryJob, type Journal } from "./journal/journal.ts";
 import { type CallMode, type LiveCall, type Outcome } from "./call/outcome.ts";
 import { createPatchCache, fanout as runFanout } from "./session/patch.ts";
@@ -171,7 +172,7 @@ export class World {
   readonly header: SchemaHeader;
 
   constructor(readonly prog: Program, prior?: SchemaHeader) {
-    if (prior) assertSchema(prog, prior);
+    if (prior) assertSchema(prog, renameHeader(prog.renames, prior));
     this.header = schemaHeader(prog);
     for (const gate of prog.gates) this.gateIds.set(gate.name, vid(this.nextId++));
     this.flow.identities = new Map([["clock", this.clockId], ["operator", this.operatorId], ...this.gateIds]);
@@ -889,6 +890,17 @@ export class World {
 
   reload(prog: Program) {
     Object.assign(this, { prog });
+    // A declaration renamed while the server runs takes what the old name held, in the state and in the history.
+    if (prog.renames.size > 0) {
+      this.log = this.log.map((event) => renameEvent(prog.renames, event));
+      for (const [old, now] of prog.renames) {
+        const value = this.shared.get(old);
+        if (value === undefined) continue;
+        this.shared.delete(old);
+        this.shared.set(now, renameValue(prog.renames, value));
+      }
+      for (const job of this.pending) job.name = prog.renames.get(job.name) ?? job.name;
+    }
     this.flow.calls.clear();
     this.flow.names.clear();
   }

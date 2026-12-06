@@ -34,6 +34,7 @@ import {
   type PendingJob,
 } from "../../log/log.ts";
 import { crossingOrders } from "./crossing.ts";
+import { renameEvent, renameHeader } from "../../log/rename.ts";
 import { tokenKey } from "../call/admit.ts";
 import { redactValue } from "../../value/personal.ts";
 import { carryRows, rowsWritten } from "../../value/rows.ts";
@@ -110,7 +111,9 @@ export function ingestLog(state: Journal, bytes: Uint8Array, hooks: { reindex():
   if (format?.t === "int" && format.n > BigInt(LOG_FORMAT)) {
     throw new Error(`this log was written by a newer skelpy (log format ${format.n}, and this one reads up to ${LOG_FORMAT}). Open it with that version or a later one.`);
   }
-  const header = readHeader(root);
+  // What the log holds under a name that a declaration now gives with `was` is read under the new one.
+  const renames = state.prog.renames;
+  const header = renameHeader(renames, readHeader(root));
   assertSchema(state.prog, header);
   state.salt = saltOf(root) ?? null;
   const embedded = field(root, "events");
@@ -126,7 +129,7 @@ export function ingestLog(state: Journal, bytes: Uint8Array, hooks: { reindex():
     else if (kind === "key") keyFrames.push(value);
     else appended.push(value);
   }
-  state.log = (embeddedEvents.length > 0 ? embeddedEvents : appended).map(eventFrom);
+  state.log = (embeddedEvents.length > 0 ? embeddedEvents : appended).map((value) => renameEvent(renames, eventFrom(value)));
   state.subjectKeys.clear();
   const keys = field(root, "keys");
   if (keys?.t === "rec") for (const [subject, key] of keys.f) if (key.t === "text") state.subjectKeys.set(subject, key.s);

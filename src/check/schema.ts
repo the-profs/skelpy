@@ -46,7 +46,7 @@ export function assertSchema(prog: Program, prior: SchemaHeader) {
   for (const record of prior.records) {
     const current = header.records.find((item) => item.name === record.name);
     if (!current || current.version < record.version) throw new Error(`schema header does not match: missing ${record.name} version ${record.version}`);
-    if (current.version === record.version && current.hash !== record.hash) throw new Error(`schema header does not match: ${record.name}`);
+    if (current.version === record.version && !sameMigrations(prog, current.name, record.hash)) throw new Error(`schema header does not match: ${record.name}`);
     if (current.version === record.version && record.fields && record.fields.join("\n") !== current.fields!.join("\n")) {
       const added = current.fields!.filter((field) => !record.fields!.includes(field));
       const removed = record.fields.filter((field) => !current.fields!.includes(field));
@@ -56,10 +56,32 @@ export function assertSchema(prog: Program, prior: SchemaHeader) {
   }
 }
 
-function migrateHash(prog: Program, name: string): string {
+// The hash of a record's migrations, so a log is not opened by a program whose migrations of it say something else.
+// It covers what the steps say and not where they are written. `before` maps a name of the program to the one the
+// log knew, so a migration that names a renamed record hashes as it did when the log was written.
+function migrateHash(prog: Program, name: string, before?: Map<string, string>): string {
+  const steps = prog.migrates.filter((step) => step.record === name).sort((a, b) => a.from - b.from);
+  if (steps.length === 0) return "";
+  const text = (value: unknown) => (typeof value === "string" && before?.has(value) ? before.get(value) : value);
+  return `2:${hashText(steps.map((step) => JSON.stringify(step.body, (key, value) => (key === "span" || key === "at" ? undefined : typeof value === "bigint" ? value.toString() : text(value)))).join("\n"))}`;
+}
+
+// The hash that logs written before 0.4 hold: it also covered the columns of the fields of a record in a step.
+function legacyHash(prog: Program, name: string): string {
   const steps = prog.migrates.filter((step) => step.record === name).sort((a, b) => a.from - b.from);
   if (steps.length === 0) return "";
   return hashText(steps.map((step) => JSON.stringify(step.body, (key, value) => (key === "span" ? undefined : typeof value === "bigint" ? value.toString() : value))).join("\n"));
+}
+
+// Whether the migrations of a record are the ones the log was written with. A log written before the hash left out
+// where a step is written cannot be checked for a record renamed since, whose steps now name it otherwise: its
+// version and fields are still checked.
+function sameMigrations(prog: Program, name: string, hash: string): boolean {
+  const before = new Map<string, string>();
+  for (const [old, now] of prog.renames) if (!before.has(now)) before.set(now, old);
+  if (hash === "" || hash.startsWith("2:")) return migrateHash(prog, name) === hash || (before.size > 0 && migrateHash(prog, name, before) === hash);
+  if (legacyHash(prog, name) === hash) return true;
+  return [...prog.renames.values()].includes(name);
 }
 
 function hashText(text: string): string {

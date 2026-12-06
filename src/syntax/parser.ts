@@ -30,14 +30,17 @@ export type Stmt =
   | { k: "result"; expr: SExpr; span: Span }
   | { k: "queueFull"; name: string; body: Stmt[]; span: Span };
 
+// The names the log knew for a declaration, each where it is written.
+export type Was = { name: string; span: Span }[];
+
 export type Item =
-  | { k: "shared"; name: string; type?: SType; init: SExpr; replicaOf?: string; span: Span }
-  | { k: "record"; name: string; fields: { name: string; type: SType; personal?: string }[]; span: Span }
+  | { k: "shared"; name: string; type?: SType; init: SExpr; replicaOf?: string; was?: Was; span: Span }
+  | { k: "record"; name: string; fields: { name: string; type: SType; personal?: string }[]; was?: Was; span: Span }
   | { k: "migrate"; record: string; from: number; to: number; body: SExpr; span: Span }
   | { k: "view"; name: string; of: string; fields: string[]; allow: SExpr | null; span: Span }
   | { k: "message"; name: string; of: string; fields: string[]; allow: SExpr | null; span: Span }
   | { k: "pure"; name: string; params: Param[]; ret: SType; body: SExpr; span: Span }
-  | { k: "effect"; name: string; params: Param[]; ret?: SType; locks: string[]; body: Stmt[]; span: Span }
+  | { k: "effect"; name: string; params: Param[]; ret?: SType; locks: string[]; body: Stmt[]; was?: Was; span: Span }
   | { k: "screen"; name: string; params: Param[]; sees: string[]; allow: SExpr | null; locals: Stmt[]; presence: Stmt[]; ui: Ui[]; span: Span }
   | { k: "flow"; name: string; collection: string; params: Param[]; view: string; limit: number; where: SExpr | null; sort: string | null; span: Span }
   | { k: "enum"; name: string; tags: string[]; span: Span }
@@ -53,6 +56,10 @@ export type Item =
   | { k: "gate"; name: string; secret: string; key: string; calls: { name: string; params: Param[] }[]; span: Span };
 
 const UNITS = new Set(["ms", "min", "day", "s"]);
+
+// Three letters after an amount are its currency, `5 eur`, except the words that may follow a value in a form:
+// `shared n = 0 was old_n`.
+const NOT_CURRENCIES = new Set(["was"]);
 
 // What a package gives a program: kinds that are named and stand on their own. State, screens, secrets, and what
 // runs on a schedule belong to the program, and a flow reads a collection that only a program has.
@@ -200,6 +207,20 @@ class Parser {
     return { k: "import", module, names, span };
   }
 
+  // `was shop.orders, orders_v1`: the names the log knows for a declaration that moved or was renamed. They are the
+  // names as the log holds them, a module's path and the name, and not names of this file.
+  private was(): { name: string; span: Span }[] | undefined {
+    if (!this.isId("was")) return undefined;
+    this.i++;
+    const names: { name: string; span: Span }[] = [];
+    do {
+      if (names.length) this.eatSym(",");
+      const span = this.peek().span;
+      names.push({ name: this.qname(), span });
+    } while (this.isSym(","));
+    return names;
+  }
+
   // A name that may be reached through a module, `orders.place` or `billing.invoices.Invoice`.
   private qname(): string {
     return this.packageName();
@@ -232,7 +253,8 @@ class Parser {
     }
     this.eatSym("=");
     const init = this.expr();
-    return { k: "shared", name, ...(type ? { type } : {}), init, span };
+    const was = this.was();
+    return { k: "shared", name, ...(type ? { type } : {}), init, ...(was ? { was } : {}), span };
   }
 
   private replica(): Item {
@@ -287,6 +309,7 @@ class Parser {
     this.eatKw("record");
     const span = this.peek().span;
     const name = this.eatId();
+    const was = this.was();
     this.eatSym("{");
     const fields: { name: string; type: SType }[] = [];
     while (!this.isSym("}")) {
@@ -299,7 +322,7 @@ class Parser {
       fields.push({ name: mark.name, type: this.type(), personal: mark.subject });
     }
     this.eatSym("}");
-    return { k: "record", name, fields, span };
+    return { k: "record", name, fields, ...(was ? { was } : {}), span };
   }
 
   private message(): Item {
@@ -380,8 +403,9 @@ class Parser {
       this.i++;
       locks.push(this.qname());
     }
+    const was = this.was();
     const body = this.stmts();
-    return { k: "effect", name, params, ...(ret ? { ret } : {}), locks, body, span };
+    return { k: "effect", name, params, ...(ret ? { ret } : {}), locks, body, ...(was ? { was } : {}), span };
   }
 
   private screen(): Item {
@@ -1099,7 +1123,7 @@ class Parser {
         continue;
       }
       const word = this.peek();
-      if (word.k === "id" && /^[a-z]{3}$/.test(word.s) && word.span.line === e.span.line) {
+      if (word.k === "id" && /^[a-z]{3}$/.test(word.s) && !NOT_CURRENCIES.has(word.s) && word.span.line === e.span.line) {
         this.i++;
         e = { k: "currency", a: e, cur: word.s.toUpperCase(), span: word.span };
         continue;
@@ -1116,7 +1140,7 @@ class Parser {
       const word = this.peek();
       const after = this.peekAt(1);
       const stops = new Set(["(", "=", "<-", ".", "{"]);
-      if (word.k === "id" && /^[a-z]{3}$/.test(word.s) && !(after.k === "sym" && stops.has(after.s))) {
+      if (word.k === "id" && /^[a-z]{3}$/.test(word.s) && !NOT_CURRENCIES.has(word.s) && !(after.k === "sym" && stops.has(after.s))) {
         this.i++;
         return { k: "money", cents: t.n, cur: word.s.toUpperCase(), span: t.span };
       }

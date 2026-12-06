@@ -161,3 +161,75 @@ describe("a program in many files", () => {
     expect([...files.keys()].sort()).toEqual(["a.sky", "b.sky"]);
   });
 });
+
+describe("was: what the log knew", () => {
+  const one = `record Order {\n  id: Id\n  qty: Int\n}\n\nshared orders: List[Order] = []\nshared placed = 0\n\neffect buy(qty: Int) {\n  allow anyone\n  let id = Id.new()\n  orders[id] <- Order { id: id, qty: qty }\n  placed <- placed + 1\n  after 1.day expire(id)\n}\n\neffect expire(id: Id) {\n  allow caller == clock\n  drop orders[id]\n}\n\nscreen Home {\n  text "{placed}"\n}\n`;
+
+  test("a name renamed in one file reads what the log held under the old one", () => {
+    const before = new World(program({ "app.sky": one }));
+    before.call("buy", "anna", [vint(2n)]);
+    const renamed = one.replace("shared placed = 0", "shared count_placed = 0 was placed").replaceAll("placed <- placed + 1", "count_placed <- count_placed + 1").replace('text "{placed}"', 'text "{count_placed}"');
+    const after = new World(program({ "app.sky": renamed }));
+    after.loadLog(before.exportLog());
+    expect(after.read("count_placed")).toEqual(vint(1n));
+    expect(after.call("buy", "bruno", [vint(1n)]).ok).toBe(true);
+    expect(after.read("count_placed")).toEqual(vint(2n));
+    expect(after.log.map((event) => event.writes.t === "rec" && event.writes.f.some(([name]) => name === "count_placed"))).toEqual([true, true]);
+  });
+
+  test("declarations moved to a module keep their rows, their history, and what was scheduled", () => {
+    const before = new World(program({ "app.sky": one }));
+    before.call("buy", "anna", [vint(2n)]);
+    const orders = `export record Order was Order {\n  id: Id\n  qty: Int\n}\n\nexport shared orders: List[Order] = [] was orders\nexport shared placed = 0 was placed\n\nexport effect buy(qty: Int) was buy {\n  allow anyone\n  let id = Id.new()\n  orders[id] <- Order { id: id, qty: qty }\n  placed <- placed + 1\n  after 1.day expire(id)\n}\n\neffect expire(id: Id) was expire {\n  allow caller == clock\n  drop orders[id]\n}\n\nexport pure left() -> Int { placed }\n`;
+    const after = new World(program({ "app.sky": `import orders\n\nscreen Home {\n  text "{orders.left()}"\n}\n`, "orders.sky": orders }));
+    after.loadLog(before.exportLog());
+    expect(after.read("orders.placed")).toEqual(vint(1n));
+    const rows = after.read("orders.orders")!;
+    expect(rows.t === "list" && rows.xs.length).toBe(1);
+    expect(rows.t === "list" && rows.xs[0]!.t === "rec" && rows.xs[0]!.type).toBe("orders.Order");
+    expect(after.log[0]!.name).toBe("orders.buy");
+    // The job that the old program scheduled runs as the effect it is now.
+    after.advance(2 * 86_400_000);
+    const left = after.read("orders.orders")!;
+    expect(left.t === "list" && left.xs.length).toBe(0);
+    expect(after.log.at(-1)!.name).toBe("orders.expire");
+  });
+
+  test("a name that was is not a name now, is given once, and is not the declaration's own", () => {
+    expect(mistakes({ "app.sky": one.replace("shared placed = 0", "shared placed = 0 was orders") })[0]).toBe("app.sky:7: orders is a name of the program now, and the log would read it as placed");
+    expect(mistakes({ "app.sky": one.replace("shared placed = 0", "shared placed = 0 was placed") })[0]).toBe("app.sky:7: placed is its own name, and was names one the log knew before");
+    const twice = one.replace("shared placed = 0", "shared placed = 0 was old").replace("effect buy(qty: Int) {", "effect buy(qty: Int) was old {");
+    expect(mistakes({ "app.sky": twice })[0]).toBe("app.sky:9: old was already placed");
+  });
+
+  test("a running program renamed while it is served keeps its state", () => {
+    const world = new World(program({ "app.sky": one }));
+    world.call("buy", "anna", [vint(2n)]);
+    const renamed = one.replace("shared placed = 0", "shared count_placed = 0 was placed").replaceAll("placed <- placed + 1", "count_placed <- count_placed + 1").replace('text "{placed}"', 'text "{count_placed}"');
+    world.reload(program({ "app.sky": renamed }));
+    expect(world.read("count_placed")).toEqual(vint(1n));
+    expect(world.call("buy", "anna", [vint(1n)]).ok).toBe(true);
+    expect(world.read("count_placed")).toEqual(vint(2n));
+  });
+
+  test("a renamed record keeps its migrations, which name it as the log knew it", () => {
+    const v2 = `record Order {\n  id: Id\n  qty: Int\n  note: Text\n}\n\nmigrate Order 1 -> 2 { Order { id: id, qty: qty, note: "" } }\n\nshared orders: List[Order] = []\n\neffect buy(qty: Int) {\n  allow anyone\n  let id = Id.new()\n  orders[id] <- Order { id: id, qty: qty, note: "x" }\n}\n\nscreen Home {\n  text "shop"\n}\n`;
+    const before = new World(program({ "app.sky": v2 }));
+    before.call("buy", "anna", [vint(2n)]);
+    const renamed = v2.replace("record Order {", "record Line was Order {").replaceAll("Order {", "Line {").replace("migrate Order", "migrate Line").replace("List[Order]", "List[Line]").replace("record Line was Line {", "record Line was Order {");
+    const after = new World(program({ "app.sky": renamed }));
+    after.loadLog(before.exportLog());
+    const rows = after.read("orders")!;
+    expect(rows.t === "list" && rows.xs[0]!.t === "rec" && rows.xs[0]!.type).toBe("Line");
+  });
+
+  test("a migration written again in another layout still opens the log, and one that says something else does not", () => {
+    const v2 = `record Order {\n  id: Id\n  note: Text\n}\n\nmigrate Order 1 -> 2 { Order { id: id, note: "" } }\n\nshared orders: List[Order] = []\n\neffect buy() {\n  allow anyone\n  let id = Id.new()\n  orders[id] <- Order { id: id, note: "x" }\n}\n\nscreen Home {\n  text "shop"\n}\n`;
+    const before = new World(program({ "app.sky": v2 }));
+    before.call("buy", "anna", []);
+    const spaced = new World(program({ "app.sky": v2.replace('{ Order { id: id, note: "" } }', '{\n  Order { id: id,   note: "" }\n}') }));
+    expect(() => spaced.loadLog(before.exportLog())).not.toThrow();
+    const other = new World(program({ "app.sky": v2.replace('note: "" }', 'note: "old" }') }));
+    expect(() => other.loadLog(before.exportLog())).toThrow(/schema header does not match: Order/);
+  });
+});
