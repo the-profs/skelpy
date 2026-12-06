@@ -6,6 +6,7 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 
 ### Added
 
+- A program in many files. `import orders` and `import billing.invoices { Invoice, issue as bill }` bring a module of the program, `export` makes a declaration reachable, `export import` gives names again, a folder may have a front file, and a module under `internal/` is reached only from its folder. Only a module's own effects write its state. Cycles, an import that nothing uses, and a name brought over another are refused where they are written. What a module stores is named by the module, `orders.place`, and a program of one file is as it was. See Modules in the reference and docs/design/modules.md.
 - `every 1.day at "03:00" in "Europe/Rome"` runs an effect at a time of day in a time zone, through the changes of its clocks: a time they skip runs when the skip ends. Each run is in the log, refused or not, so a restart does not run the day again. A time missed while the server was down runs once; a test that moves its clock runs each day.
 - A hole in any text that is a value: `reject "only {left} left"`, `let line = "{qty} x {name}"`. Each hole is checked as an expression, and a refusal does not show a personal value.
 
@@ -16,6 +17,7 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 
 ### Fixed
 
+- A screen that read a collection, by `rows[id]`, `count(rows)`, or a pure that reads it, compiled, and then showed nothing and an error in the window, since a window is never sent a collection. It does not compile; rows reach a screen through a flow.
 - A `pure` that reads a personal field gave a value that the checker did not count as personal, so `reject "{reveal(n)}"` showed another person's value to the caller, and `notes[id].label <- reveal(n)` wrote it to a plain field. A call to such a pure gives a personal value now, through the pures it calls.
 - The holes of a button's label were not checked: `button "{xs}"` with a list, a name that does not exist, and a secret compiled. They are checked as a text's are, and a screen cannot read a secret there either.
 - A text that started with a byte order mark lost it when the log was read again.

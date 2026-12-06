@@ -44,6 +44,9 @@ export type Item =
   | { k: "test"; name: string; body: Stmt[]; span: Span }
   | { k: "component"; name: string; params: Param[]; ui: Ui[]; span: Span }
   | { k: "use"; package: string; names: { name: string; as: string }[]; span: Span }
+  // `import orders` reads `orders.sky` of the program, `import admin.reports` reads `admin/reports.sky`.
+  // `import orders as o` names it; `import orders { Order, place as order }` brings names; `export import` gives them again.
+  | { k: "import"; module: string; as?: string; names?: { name: string; as: string }[]; exported?: boolean; span: Span }
   // `daily` is a time of day: the minute after midnight, in a time zone, for `every 1.day at "03:00" in "Europe/Rome"`.
   | { k: "every"; ms: number; name: string; args: SExpr[]; span: Span; daily?: { minute: number; zone: string; span: Span } }
   | { k: "secret"; name: string; env: string; source: "env" | "connect"; span: Span }
@@ -54,6 +57,10 @@ const UNITS = new Set(["ms", "min", "day", "s"]);
 // What a package gives a program: kinds that are named and stand on their own. State, screens, secrets, and what
 // runs on a schedule belong to the program, and a flow reads a collection that only a program has.
 export const EXPORTABLE: ReadonlySet<Item["k"]> = new Set(["record", "enum", "view", "message", "pure", "effect", "component"]);
+
+// What a file of a program may give the other files: every declaration with a name. A test, a migration, a
+// schedule, and an import are not reached by name.
+export const MODULE_EXPORTABLE: ReadonlySet<Item["k"]> = new Set([...EXPORTABLE, "shared", "screen", "flow", "secret", "gate"]);
 
 export function parse(source: string, file?: string): Item[] {
   return new Parser(lex(readSource(source), file)).program();
@@ -99,8 +106,9 @@ class Parser {
   private item(): Item {
     if (this.isKw("export")) {
       const span = this.eatKw("export").span;
+      if (this.isId("import")) return { ...(this.importItem() as Item & { k: "import" }), exported: true };
       const item = this.one();
-      if (!EXPORTABLE.has(item.k)) fail(span, `${item.k} cannot be exported`, `a package exports ${[...EXPORTABLE].join(", ")}`);
+      if (!MODULE_EXPORTABLE.has(item.k)) fail(span, `${item.k} cannot be exported`, `a file exports a declaration with a name: ${[...MODULE_EXPORTABLE].join(", ")}`);
       return { ...item, exported: true } as Item;
     }
     return this.one();
@@ -125,6 +133,8 @@ class Parser {
     if (t.k === "kw" && t.s === "component") return this.component();
     if (t.k === "kw" && t.s === "use") return this.useItem();
     if (t.k === "kw" && t.s === "test") return this.test();
+    // `import` is a word only where an item starts, so a field or a parameter may still be named import.
+    if (t.k === "id" && t.s === "import") return this.importItem();
     fail(t.span, `unexpected ${this.desc(t)}`);
   }
 
@@ -160,6 +170,48 @@ class Parser {
     return { k: "use", package: pkg, names, span };
   }
 
+  private importItem(): Item {
+    const span = this.peek().span;
+    this.i++;
+    const at = this.peek().span;
+    const module = this.packageName();
+    if (!/^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$/.test(module)) {
+      fail(at, `${module} is not a module name`, "a module is named by its path from the program's folder, in lower case: import orders, import admin.reports");
+    }
+    if (this.isKw("as")) {
+      this.eatKw("as");
+      return { k: "import", module, as: this.eatId(), span };
+    }
+    if (!this.isSym("{")) return { k: "import", module, span };
+    this.eatSym("{");
+    const names: { name: string; as: string }[] = [];
+    while (!this.isSym("}")) {
+      if (names.length) this.eatSym(",");
+      const name = this.eatId();
+      let alias = name;
+      if (this.isKw("as")) {
+        this.eatKw("as");
+        alias = this.eatId();
+      }
+      names.push({ name, as: alias });
+    }
+    this.eatSym("}");
+    if (names.length === 0) fail(span, `an import with braces names what it brings`, `import ${module}, or import ${module} { name }`);
+    return { k: "import", module, names, span };
+  }
+
+  // A name that may be reached through a module, `orders.place` or `billing.invoices.Invoice`.
+  private qname(): string {
+    return this.packageName();
+  }
+
+  // How many tokens a dotted name takes from here: 1 for `place`, 3 for `orders.place`.
+  private dottedAhead(): number {
+    let n = 1;
+    while (this.peekAt(n).k === "sym" && (this.peekAt(n) as { s: string }).s === "." && this.peekAt(n + 1).k === "id") n += 2;
+    return n;
+  }
+
   private packageName(): string {
     let name = this.eatId();
     while (this.isSym(".")) {
@@ -188,7 +240,7 @@ class Parser {
     const span = this.peek().span;
     const name = this.eatId();
     if (this.eatId() !== "of") fail(this.peek().span, "expected of");
-    const replicaOf = this.eatId();
+    const replicaOf = this.qname();
     this.eatSym("=");
     const init = this.expr();
     return { k: "shared", name, init, replicaOf, span };
@@ -204,7 +256,7 @@ class Parser {
 
   private migrate(): Item {
     const span = this.eatKw("migrate").span;
-    const record = this.eatId();
+    const record = this.qname();
     const from = Number(this.eatNum());
     this.eatSym("->");
     const to = Number(this.eatNum());
@@ -255,7 +307,7 @@ class Parser {
     const span = this.peek().span;
     const name = this.eatId();
     this.eatSym("(");
-    const of = this.eatId();
+    const of = this.qname();
     this.eatSym(")");
     this.eatSym("{");
     let allow: SExpr | null = null;
@@ -280,7 +332,7 @@ class Parser {
     const span = this.peek().span;
     const name = this.eatId();
     this.eatSym("(");
-    const of = this.eatId();
+    const of = this.qname();
     this.eatSym(")");
     this.eatSym("{");
     let allow: SExpr | null = null;
@@ -326,7 +378,7 @@ class Parser {
     const locks: string[] = [];
     while (this.isId("locks")) {
       this.i++;
-      locks.push(this.eatId());
+      locks.push(this.qname());
     }
     const body = this.stmts();
     return { k: "effect", name, params, ...(ret ? { ret } : {}), locks, body, span };
@@ -341,10 +393,10 @@ class Parser {
     const sees: string[] = [];
     if (this.isKw("sees")) {
       this.eatKw("sees");
-      sees.push(this.eatId());
+      sees.push(this.qname());
       while (this.isSym(",")) {
         this.eatSym(",");
-        sees.push(this.eatId());
+        sees.push(this.qname());
       }
     }
     this.eatSym("{");
@@ -383,7 +435,7 @@ class Parser {
     const span = this.peek().span;
     const name = this.eatId();
     this.eatSym("(");
-    const collection = this.eatId();
+    const collection = this.qname();
     const params: Param[] = [];
     while (this.isSym(",")) {
       this.eatSym(",");
@@ -396,7 +448,7 @@ class Parser {
     // A flow says the view it sends, so a row never reaches a window as it is kept.
     if (!this.isKw("as")) fail(this.peek().span, `flow ${name} names the view it sends`, `flow ${name}(${collection}) as View limit 10`);
     this.eatKw("as");
-    const view = this.eatId();
+    const view = this.qname();
     this.eatWord("limit");
     const limit = Number(this.eatNum());
     let where: SExpr | null = null;
@@ -449,17 +501,17 @@ class Parser {
     if (t.k === "kw" && t.s === "after") {
       const span = this.eatKw("after").span;
       const ms = this.duration();
-      const name = this.eatId();
+      const name = this.qname();
       const args = this.args();
       const key = this.isWord("key") ? (this.i++, this.expr()) : undefined;
       const compensate = this.isKw("else")
-        ? (this.eatKw("else"), { name: this.eatId(), args: this.args() })
+        ? (this.eatKw("else"), { name: this.qname(), args: this.args() })
         : undefined;
       return { k: "after", ms, name, args, ...(key ? { key } : {}), ...(compensate ? { compensate } : {}), span };
     }
     if (t.k === "kw" && t.s === "stop") {
       const span = this.eatKw("stop").span;
-      const name = this.eatId();
+      const name = this.qname();
       return { k: "stop", name, args: this.args(), span };
     }
     if (t.k === "kw" && t.s === "drop") {
@@ -518,7 +570,7 @@ class Parser {
       const span = this.eatKw("tell").span;
       if (this.isKw("go")) {
         this.eatKw("go");
-        const name = this.eatId();
+        const name = this.qname();
         const args = this.isSym("(") ? this.args() : [];
         return { k: "tell", op: "go", arg: name, args, span };
       }
@@ -532,7 +584,7 @@ class Parser {
       const span = this.eatKw("expect").span;
       if (this.isKw("failure")) {
         this.eatKw("failure");
-        return { k: "expectFailure", name: this.eatId(), span };
+        return { k: "expectFailure", name: this.qname(), span };
       }
       if (this.isKw("reject")) {
         this.eatKw("reject");
@@ -553,7 +605,10 @@ class Parser {
         const span = this.eatSym("=").span;
         return { k: "assign", name: path.root, expr: this.expr(), span };
       }
-      if (this.isSym("(") && path.steps.length === 0) {
+      // `orders.place(x)` on a line of its own calls the effect of another file. It is a call only if every step is
+      // a field; the names resolved later say whether `orders` is a module.
+      const qualified = path.steps.length > 0 && path.steps.every((step) => step.k === "field");
+      if (this.isSym("(") && (path.steps.length === 0 || qualified)) {
         const args = this.args();
         let as: string | undefined;
         if (this.isKw("as")) {
@@ -562,7 +617,8 @@ class Parser {
         }
         // `count(rows) { r in ... }` is a form of an expression, and the line is a result, not a call.
         const form = ["fold", "map", "sum", "count"].includes(path.root) && this.isSym("{");
-        if (!form && (as !== undefined || !this.continuesExpr())) return { k: "call", name: path.root, args, as, span: path.span };
+        const name = [path.root, ...path.steps.map((step) => (step.k === "field" ? step.name : ""))].join(".");
+        if (!form && (as !== undefined || !this.continuesExpr())) return { k: "call", name, args, as, span: path.span };
       }
       this.i = start;
     }
@@ -631,7 +687,7 @@ class Parser {
           label = this.eatStr();
         } else if (this.isWord("check") && check === null) {
           this.i++;
-          check = this.eatId();
+          check = this.qname();
         } else if (this.isWord("hint") && hint === null) {
           this.i++;
           hint = this.eatStr();
@@ -710,9 +766,10 @@ class Parser {
       this.eatSym("}");
       return { k: "for", item, flow, source, args, key, children, span };
     }
-    if (t.k === "id" && this.peekAt(1).k === "sym" && this.peekAt(1).s === "(") {
+    const dotted = this.dottedAhead();
+    if (t.k === "id" && this.peekAt(dotted).k === "sym" && this.peekAt(dotted).s === "(") {
       const span = t.span;
-      const name = this.eatId();
+      const name = this.qname();
       return { k: "component", name, args: this.componentArgs(), span };
     }
     fail(t.span, `expected interface, found ${this.desc(t)}`);
@@ -799,7 +856,7 @@ class Parser {
     }
     if (this.isKw("go")) {
       const span = this.eatKw("go").span;
-      const name = this.eatId();
+      const name = this.qname();
       const args = this.isSym("(") ? this.args() : [];
       return { k: "go", name, args, span };
     }
@@ -808,8 +865,9 @@ class Parser {
       const span = this.eatSym("=").span;
       return { k: "assign", name: path.root, expr: this.expr(), span };
     }
-    if (this.isSym("(") && path.steps.length === 0) {
-      return { k: "call", name: path.root, args: this.args(), span: path.span };
+    if (this.isSym("(") && path.steps.every((step) => step.k === "field")) {
+      const name = [path.root, ...path.steps.map((step) => (step.k === "field" ? step.name : ""))].join(".");
+      return { k: "call", name, args: this.args(), span: path.span };
     }
     fail(path.span, "expected an action");
   }
@@ -919,7 +977,7 @@ class Parser {
 
   private typeIn(): SType {
     const span = this.peek().span;
-    const name = this.eatId();
+    const name = this.qname();
     let arg: SType | undefined;
     if (this.isSym("[")) {
       this.eatSym("[");
@@ -981,14 +1039,14 @@ class Parser {
     }
     if (this.isKw("preview")) {
       const span = this.eatKw("preview").span;
-      const name = this.eatId();
+      const name = this.qname();
       const args = this.isSym("(") ? this.args() : [];
       return { k: "preview", name, args, span };
     }
     // `pending name` asks whether a call of an effect is on its way.
     if (this.isKw("pending")) {
       const span = this.eatKw("pending").span;
-      return { k: "pending", name: this.eatId(), span };
+      return { k: "pending", name: this.qname(), span };
     }
     if (this.isKw("forgotten")) {
       const span = this.eatKw("forgotten").span;
@@ -1089,9 +1147,11 @@ class Parser {
       this.eatSym(")");
       return { k: "some", value, span };
     }
-    if (t.k === "id" && /^[A-Z]/.test(t.s) && this.peekAt(1).k === "sym" && this.peekAt(1).s === "{" && !this.noRecord && this.startsRecord()) {
+    const dots = t.k === "id" ? this.dottedAhead() : 1;
+    const last = this.peekAt(dots - 1);
+    if (t.k === "id" && last.k === "id" && /^[A-Z]/.test(last.s) && this.peekAt(dots).k === "sym" && this.peekAt(dots).s === "{" && !this.noRecord && this.startsRecord(dots - 1)) {
       const span = t.span;
-      const name = this.eatId();
+      const name = this.qname();
       this.eatSym("{");
       const fields: { name: string; value: SExpr; at?: Span }[] = [];
       while (!this.isSym("}")) {
@@ -1154,7 +1214,7 @@ class Parser {
       daily = { minute: Number(parsed[1]) * 60 + Number(parsed[2]), zone, span: at };
     }
     this.eatSym("{");
-    const name = this.eatId();
+    const name = this.qname();
     const args = this.isSym("(") ? this.args() : [];
     this.eatSym("}");
     return { k: "every", ms, name, args, span, ...(daily ? { daily } : {}) };
@@ -1329,10 +1389,10 @@ class Parser {
 
   // `Name {` opens a record only when a field follows, `Name { field:`, or when it is empty.
   // Otherwise the name is a tag and the brace opens a block: `if state == Paid {`.
-  private startsRecord(): boolean {
-    const next = this.peekAt(2);
+  private startsRecord(skip = 0): boolean {
+    const next = this.peekAt(2 + skip);
     if (next.k === "sym" && next.s === "}") return true;
-    const after = this.peekAt(3);
+    const after = this.peekAt(3 + skip);
     return next.k === "id" && after.k === "sym" && after.s === ":";
   }
 

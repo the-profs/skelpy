@@ -12,7 +12,7 @@ import { checkValueExpr } from "./expr.ts";
 import { checkPure, propagateServerPures } from "./pure.ts";
 import { checkFlow, checkScreen } from "./ui/screen.ts";
 import { checkTypes } from "./types.ts";
-import { checkNames } from "./names.ts";
+import { linkModules } from "./modules.ts";
 import { checkShapes } from "./shapes.ts";
 
 // Every program has one effect it does not write: `forget`, which the operator runs to forget a person, as
@@ -26,7 +26,9 @@ function operatorForget(): Item & { k: "effect" } {
 // The passes run in phases. Inside a phase, a mistake in one item or one pass does not stop the others, so
 // every mistake the phase finds is reported together; a phase runs only on what the phases before it accepted,
 // so a later pass never reads a program that an earlier one refused.
-export function compile(source: string, items: Item[]): Program {
+// `linked` says that the items come from linkModules, which has resolved their names and checked them file by file.
+// A program of one file is linked here.
+export function compile(source: string, items: Item[], linked = false): Program {
   const found: CompileError[] = [];
   const attempt = (check: () => void) => {
     try {
@@ -49,7 +51,7 @@ export function compile(source: string, items: Item[]): Program {
     throw all.length === 1 ? all[0]! : new CompileErrors(all);
   };
 
-  checkNames(items);
+  if (!linked) items = linkModules([{ path: "", items }]);
   items = [...items, operatorForget()];
   const prog = indexItems(items);
   attempt(() => checkComponents(prog));

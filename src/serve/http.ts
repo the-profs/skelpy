@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, watch, writeFileSync } from "fs";
 import { basename, dirname, join, resolve } from "path";
 import { announceLog, attachLog, copyLog, logCutLine } from "../log/disk.ts";
-import { diskTree, resolveProgram, type Tree } from "../package/package.ts";
+import { diskTree, programUnits, resolveProgram, type Tree } from "../package/package.ts";
 import type { Program } from "../check/program.ts";
 import { walkItem } from "../check/walk.ts";
 import { readSource } from "../syntax/source.ts";
@@ -188,6 +188,8 @@ export type ServeOptions = {
   // The address to listen on: `127.0.0.1` for `dev`, every address when it is not given.
   hostname?: string;
   embedded?: boolean;
+  // The name of the program's file among its files, so that no module imports it: `app.sky`.
+  entry?: string;
   // The browser client, for a server that has no bundler. Without it an embedded server reads `runtime.js` beside itself.
   runtime?: string;
   // The address of a caller is the address of its socket. Behind a proxy that this server trusts, it is the last
@@ -230,7 +232,8 @@ const presenceShown = new WeakMap<object, boolean>();
 export function serveProgram(source: string, opts: ServeOptions = {}) {
   const file = opts.file;
   const tree = opts.tree ?? diskTree(file ? dirname(resolve(file)) : process.cwd());
-  const world = new World(resolveProgram(source, tree));
+  const entry = opts.entry ?? (file ? basename(file) : "");
+  const world = new World(resolveProgram(source, tree, entry));
   world.slow = opts.slow ?? false;
   world.at = opts.at ?? null;
   const logPath = opts.log ?? (file && !opts.embedded ? `${file}.log` : undefined);
@@ -568,30 +571,62 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
   }
 
   if (opts.file && !opts.embedded) {
+    // Every file of the program is watched: its entry and each module it imports, as they are after each reload.
+    const dir = dirname(resolve(opts.file));
     let reloadTimer: ReturnType<typeof setTimeout> | undefined;
-    const watcher = watch(opts.file, () => {
+    const watchers = new Map<string, ReturnType<typeof watch>>();
+    const modules = (text: string) => {
+      try {
+        return [...programUnits(text, diskTree(dir), basename(opts.file!)).files.keys()].map((path) => join(dir, ...path.split("/")));
+      } catch {
+        return [...watchers.keys()].filter((path) => path !== resolve(opts.file!));
+      }
+    };
+    const follow = (paths: string[]) => {
+      const wanted = new Set([resolve(opts.file!), ...paths]);
+      for (const [path, watcher] of watchers) {
+        if (wanted.has(path)) continue;
+        watcher.close();
+        watchers.delete(path);
+      }
+      for (const path of wanted) {
+        if (watchers.has(path)) continue;
+        try {
+          const watcher = watch(path, changed);
+          // A watch that ends, because the file or its folder was removed (Windows says EPERM), stops reloading
+          // that file and does not take the server down with it.
+          watcher.on("error", (err) => {
+            watcher.close();
+            watchers.delete(path);
+            console.error(`${path} is no longer watched: ${err.message}`);
+          });
+          watchers.set(path, watcher);
+        } catch (err) {
+          console.error(`${path} is not watched: ${err instanceof Error ? err.message : String(err)}`);
+        }
+      }
+    };
+    function changed() {
       clearTimeout(reloadTimer);
       reloadTimer = setTimeout(() => {
         try {
-          world.reload(resolveProgram(readSource(readFileSync(opts.file!, "utf8")), dirname(resolve(opts.file!))));
+          const text = readSource(readFileSync(opts.file!, "utf8"));
+          follow(modules(text));
+          world.reload(resolveProgram(text, dir, basename(opts.file!)));
           broadcast(true);
           console.log(`reloaded ${opts.file}`);
         } catch (err) {
           console.error(err instanceof Error ? err.message : String(err));
         }
       }, 100);
-    });
-    // A watch that ends, because the file or its folder was removed (Windows says EPERM), stops reloading and
-    // does not take the server down with it.
-    watcher.on("error", (err) => {
-      watcher.close();
-      console.error(`${opts.file} is no longer watched: ${err.message}`);
-    });
+    }
+    follow(modules(source));
     // A server that stops stops watching, so its folder can be removed.
     const stopServing = server.stop.bind(server);
     server.stop = ((closeActive?: boolean) => {
       clearTimeout(reloadTimer);
-      watcher.close();
+      for (const watcher of watchers.values()) watcher.close();
+      watchers.clear();
       return stopServing(closeActive);
     }) as typeof server.stop;
   }

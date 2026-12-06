@@ -4046,9 +4046,7 @@ describe("is some without a name", () => {
       expect seen == 7
     }
     screen Page {
-      if orders[caller] is some {
-        text "yours"
-      }
+      text "orders"
     }
   `;
 

@@ -2,6 +2,8 @@
 
 Status: decided on 2026-12-06. The choices marked **Decision** were made with the maintainer.
 
+Built so far: `import` in its three forms, `export` on every named declaration, `export import`, front files, `internal` folders, state written only by its module, no cycles, unused imports refused, stored names with their module, reloading, building, and `skelpy test` on a folder. Still to build: `was` and `skelpy move`, the program's manifest (`main`, `skelpy`, `path` packages), test files, `skelpy graph`, the new forms of `use`, packages made of modules, and an enum's tags named by its module.
+
 ## Why
 
 A program is one `.sky` file today. A package can have many files, but it cannot hold state, a screen, a secret, a flow, a gate, or a schedule, so it cannot hold a part of an application. A real application has parts: orders, billing, accounts, an admin area. A team needs to find each part in one place, change it without reading the others, hide what is internal, and share code between programs. That is the module system. It decides whether Skelpy reads as a serious language, and it is hard to change once programs depend on it, so it is designed whole here even where it is built in steps.

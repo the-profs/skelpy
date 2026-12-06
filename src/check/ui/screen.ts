@@ -27,6 +27,15 @@ export function checkScreen(prog: Program, screen: Item & { k: "screen" }) {
       fail(e.span, `${shown} is not in the views this screen sees`);
     }
     if (e.k === "name" && !own.has(e.n) && prog.flows.has(e.n)) seen(screen, prog.flows.get(e.n)!, e.span);
+    // A window is never sent a collection, only the rows a flow gives it, so a screen that reads one directly or
+    // through a pure would read nothing there.
+    if (e.k === "name" && !own.has(e.n) && isCollection(prog, e.n)) {
+      fail(e.span, `${e.n} is a collection, and a screen reads its rows through a flow`, `flow ... (${e.n}) of a view, or a total that an effect keeps in a shared value`);
+    }
+    if (e.k === "call" && prog.pures.has(e.name)) {
+      const read = [...pureReads(prog, e.name)].find((name) => isCollection(prog, name));
+      if (read) fail(e.span, `${e.name} reads ${read}, a collection, and a screen reads its rows through a flow`, `pass the pure the rows of a flow, or keep a total that an effect writes`);
+    }
     if (e.k === "preview") {
       const kind = prog.pureKind.get(e.name);
       if (!prog.pures.has(e.name)) fail(e.span, `unknown pure ${e.name}`);
@@ -38,6 +47,10 @@ export function checkScreen(prog: Program, screen: Item & { k: "screen" }) {
       fail(p.span, "presence cannot use a shared name");
     }
   }
+}
+
+function isCollection(prog: Program, name: string): boolean {
+  return prog.shared.get(name)?.init.k === "list";
 }
 
 export function checkFlow(flow: Item & { k: "flow" }, prog: Program) {

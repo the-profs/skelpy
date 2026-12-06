@@ -65,7 +65,7 @@ A log has one writer, which holds `<file.sky>.log.lock`. While `dev` or a built 
 
 `shared` `local` `presence` `secret` `pure` `effect` `view` `message` `screen` `sees` `flow` `if` `else` `for` `in` `preview` `tell` `live` `test` `expect` `history` `session` `close` `as` `not` `and` `or` `true` `false` `allow` `anyone` `reject` `record` `let` `drop` `export` `use` `component` `forgotten` `failure` `enum` `migrate` `personal` `none` `some` `is` `after` `stop` `every` `gate` `forget` `declassify` `replica` `go` `back` `pending`
 
-These are the only words a program cannot use as a name. Other words are words only where a form puts them, and names everywhere else: the nodes of a screen (`column`, `row`, `text`, `button`, `input`, `scroll`, `table`, `cell`, `layer`) where a node starts, the options of an input (`label`, `check`, `hint`, `placeholder`), `key`, `limit`, `where`, `sort`, and `locks` in their forms, `at` before a duration and after the duration of `every`, and `queue` before `name full`. `fold`, `map`, `sum`, and `count` are forms of an expression, and no pure takes their names. So `record Line { text: Text, key: Text, limit: Int }` compiles. A name that something is bound to, as in `is some(found)`, is not a keyword.
+These are the only words a program cannot use as a name. Other words are words only where a form puts them, and names everywhere else: the nodes of a screen (`column`, `row`, `text`, `button`, `input`, `scroll`, `table`, `cell`, `layer`) where a node starts, the options of an input (`label`, `check`, `hint`, `placeholder`), `key`, `limit`, `where`, `sort`, and `locks` in their forms, `at` before a duration and after the duration of `every`, `import` where an item starts, and `queue` before `name full`. `fold`, `map`, `sum`, and `count` are forms of an expression, and no pure takes their names. So `record Line { text: Text, key: Text, limit: Int }` compiles. A name that something is bound to, as in `is some(found)`, is not a keyword.
 
 After `tell`, the gestures are `focus`, `scroll`, `go`, `back`, and `download`, and no others. `go` takes a screen: `tell go Detail(id)`. `scroll` takes `"top"` or `"bottom"`, `focus` the name of an input, `back` nothing, and `download` the name of the file and the text that it holds: `tell download "report.csv"(text)`.
 
@@ -112,7 +112,7 @@ error: Item has no field lable
 
 A text is written between `"`. `\n` is a new line, `\t` a tab, and `\\`, `\"`, `\{`, and `\}` stand for themselves; any other letter after `\` is a mistake. In any text that is a value, `{...}` is a hole that shows the value of an expression: `text "{n} left"` on a screen, `reject "only {left} left"` in an effect, or `let line = "{qty} x {name}"`. A hole shows a number, a text, a `Bool`, an amount, a time, a tag, or an `Id`; a value that may be missing is tested with `is some(name)` first, a list or a record is shown by its fields, and a secret is never shown. A refusal does not show a personal value, since whoever called reads it. A quote inside a hole is written `\"`. A brace that is not a hole is written `\{` or `\}`; one that is not closed, or that closes nothing, is a mistake. A text that is a name and not a value, as the name of a test, an input's hint, or a file to download, has no holes. An expression, a block, or a chain of operators is nested at most 200 deep; deeper is a mistake at its place, which a `let` or a `pure` splits.
 
-It says so only when it knows. A collection that nothing writes a record into, no `flow` shows, and that does not say its type has rows of no known kind, and what is read from it is not checked. The result of a `query`, which is whatever the SQL selects, is open too. A collection is open only when it says nothing of its rows: say them with `shared items: List[Item] = []`. In a screen, `presence.count` is an `Int`, the windows on the same screen with the same arguments, and `presence.cursor` is a `List` of what the other windows there put in `presence cursor`; a presence declared with `across` after its start value, `presence online = false across`, is shared on the whole screen whatever its arguments. In a `test`, `history` and `presence` are known: `history.empty`, `history.last.name`, `history.last.who`, `history.names`, `history.of(effect)`, and `presence.count`, which there counts the windows the test has open. A collection of records is read by the `Id` of a row, `orders[id]`; a list of anything else by a position, `xs[0]`, and a shared one never by a position, which moves when someone else writes it. A record cannot hold itself, directly or through other records, except through an `Option` or a `List`. In the condition of an `if`, `Name {` opens the block, so a record there is written in parentheses: `if found == (Point { x: 1 }) {`. In a screen, as in an effect, `if rows[id] is some(row)` names the row for what the branch shows. A program with tests and no screen runs its tests. A step of a `migrate` reads the fields the record had. The first step has nothing before it, so what it reads is open. A later step reads what the step before it wrote, `cents` and `n` below, and a name that step did not write does not compile. The last step is held to the record, and the earlier ones are held to their own expressions and not to the record, because the record they make is not the one the program declares. `orders[id]` is an Option, and so is a field of it, `orders[id].total`. An Option is not added, ordered, or compared: it is tested with `is some` or `is none`, or named with `is some(held)`. An `expect` reads `orders[id].total` as the field, because a row that is not there fails the line.
+It says so only when it knows. A collection that nothing writes a record into, no `flow` shows, and that does not say its type has rows of no known kind, and what is read from it is not checked. The result of a `query`, which is whatever the SQL selects, is open too. A collection is open only when it says nothing of its rows: say them with `shared items: List[Item] = []`. In a screen, `presence.count` is an `Int`, the windows on the same screen with the same arguments, and `presence.cursor` is a `List` of what the other windows there put in `presence cursor`; a presence declared with `across` after its start value, `presence online = false across`, is shared on the whole screen whatever its arguments. In a `test`, `history` and `presence` are known: `history.empty`, `history.last.name`, `history.last.who`, `history.names`, `history.of(effect)`, and `presence.count`, which there counts the windows the test has open. A collection of records is read by the `Id` of a row, `orders[id]`; a list of anything else by a position, `xs[0]`, and a shared one never by a position, which moves when someone else writes it. A record cannot hold itself, directly or through other records, except through an `Option` or a `List`. In the condition of an `if`, `Name {` opens the block, so a record there is written in parentheses: `if found == (Point { x: 1 }) {`. A window is never sent a collection, so a screen reads rows through a flow, `for row in mine`, and not `rows[id]`, `count(rows)`, or a pure that reads the collection; each of those does not compile. Whether the caller has a row is a flow whose `where` is `id == caller`. A program with tests and no screen runs its tests. A step of a `migrate` reads the fields the record had. The first step has nothing before it, so what it reads is open. A later step reads what the step before it wrote, `cents` and `n` below, and a name that step did not write does not compile. The last step is held to the record, and the earlier ones are held to their own expressions and not to the record, because the record they make is not the one the program declares. `orders[id]` is an Option, and so is a field of it, `orders[id].total`. An Option is not added, ordered, or compared: it is tested with `is some` or `is none`, or named with `is some(held)`. An `expect` reads `orders[id].total` as the field, because a row that is not there fails the line.
 
 Here version 1 of `Order` kept a whole `price`, version 2 kept `cents` and a count `n`, and version 3 is the record the program declares:
 
@@ -229,6 +229,29 @@ A window sends whatever it likes, so the server checks it before the program rea
 - **Who is asking.** An address holds at most 200 sockets open and a person 16, and an address brings in at most 100 new people an hour; a socket over that is answered 429. These, a quota, and the limit on wrong codes are kept for the address of the socket. Behind a proxy that you run, set `SKELPY_TRUST_PROXY=1` and the last address that the proxy wrote in `x-forwarded-for` is used instead. Without it that header is ignored, since anyone can send it.
 - **Frames and paths.** A frame that is not a value closes its socket. A path or a cookie that is not text, and an `Origin` that is not a URL, are refused and do not stop the server. A screen that the program does not have is 404.
 
+## Modules
+
+A program can be many files. The file given to `skelpy dev`, `test`, `check`, or `build` is the program's entry; each `.sky` file it imports, directly or through others, is a module of it. The design is in [modules](design/modules.md).
+
+```sky fragment
+import orders                                   // orders.place(3), orders.Order, go orders.Detail(id)
+import orders as o                              // o.place(3)
+import billing.invoices { Invoice, issue as bill }
+export import billing.invoices { Invoice }      // in billing.sky: gives Invoice again
+```
+
+- A module's name is its path from the entry's folder, with `.` for `/`: `billing/invoices.sky` is `billing.invoices`. The file's name is in lower case, as the import writes it. There are no relative paths.
+- `import m` reaches the exports of `m` through its last part, `m.name`; `as` names it otherwise. `import m { a, b as c }` brings those names into the file. A name brought in that is already a name of the file does not compile.
+- A declaration is private to its file unless it is written with `export`. Any declaration with a name can be exported. `export import m { ... }` gives those names again, so a file beside a folder, `billing.sky` beside `billing/`, can be the front of the folder.
+- A module under a folder named `internal` is imported only from the folder that holds `internal`, and from below it.
+- Only the effects of a module write or drop the rows of a `shared` it declares. Another file reads it if it is exported, and changes it by calling an exported effect.
+- Modules do not import each other in a cycle; the error names the cycle. A module does not import the entry. An import, or a name in an import, that the file does not use does not compile.
+- A mistake is reported in its file, `orders.sky:12:3`, and every mistake of every file together.
+- What a module declares is named in the program by the module and the name: the effect `place` of `orders.sky` is `orders.place` in the log, in `skelpy call`, and in a window. What the entry declares keeps its name alone, so a program of one file is as it was.
+- The tags of enums are values of the whole program and keep their names, so two enums of two files have different tags.
+- `use` brings a package, in any file, as before.
+- `skelpy dev` reloads when any file of the program changes. `skelpy build` carries every file. `skelpy test` on a folder runs each program in it once, and not its modules as programs of their own.
+
 ## Files
 
 | File | Role |
@@ -267,6 +290,7 @@ shared orders: List[Order] = []
 shared ticks = 0
 shared settled = 0
 shared expired = 0
+shared revenue = 0 eur
 
 secret stripe_key = env("STRIPE_KEY")
 secret db = connect("memory://shop")
@@ -298,6 +322,7 @@ effect order(total: Money[eur]) -> Id {
   allow anyone
   let id = Id.new()
   orders[id] <- Order { id: id, owner: caller, total: total, paid: false }
+  revenue <- revenue + total
   after 15.min expire(id)
   id
 }
@@ -335,7 +360,7 @@ screen Page {
   local open = false
   column gap 12 {
     input q label "Search" hint "a word" placeholder "shoes" live 300.ms -> search() else search()
-    Price("total", total_of(orders))
+    Price("total", revenue)
     button "about" paper "#241C15" ink "#F7F1E6" radius 12 -> open = true
     scroll {
       table {
