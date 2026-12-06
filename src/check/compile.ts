@@ -137,7 +137,7 @@ function indexItems(items: Item[]): Program {
     if (item.k === "enum") {
       prog.enums.set(item.name, item);
       for (const tag of item.tags) {
-        if (!/^[A-Z][A-Za-z0-9_]*$/.test(tag)) fail(item.span, `tag ${tag} must be CapitalCase`);
+        if (!/^[A-Z][A-Za-z0-9_]*$/.test(tag.slice(tag.lastIndexOf(".") + 1))) fail(item.span, `tag ${tag} must be CapitalCase`);
         if (prog.tags.has(tag)) fail(item.span, `tag ${tag} is already declared`);
         prog.tags.set(tag, item.name);
       }

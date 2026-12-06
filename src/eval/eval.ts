@@ -54,7 +54,8 @@ export function evalExpr(e: SExpr, env: Env, hooks?: EvalHooks): Value {
       if (e.n === "anyone") return vbool(true);
       const v = env.get(e.n);
       if (v) return v;
-      if (/^[A-Z]/.test(e.n)) return { t: "tag", name: e.n };
+      // A tag is a name in capitals, `Paid`, or a module's, `orders.Paid`.
+      if (/(^|\.)[A-Z][A-Za-z0-9_]*$/.test(e.n)) return { t: "tag", name: e.n };
       throw new Error(`unknown name ${e.n}`);
     }
     case "none":

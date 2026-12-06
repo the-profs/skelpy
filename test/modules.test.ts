@@ -4,7 +4,7 @@ import { CompileErrors, type CompileError } from "../src/errors/errors.ts";
 import { mapTree, programUnits, resolveProgram } from "../src/package/package.ts";
 import { World } from "../src/runtime/world.ts";
 import { encode } from "../src/value/codec.ts";
-import { vint } from "../src/value/value.ts";
+import { show, vint } from "../src/value/value.ts";
 
 const program = (files: Record<string, string>, entry = "app.sky") => resolveProgram(files[entry]!, mapTree(new Map(Object.entries(files))), entry);
 
@@ -290,5 +290,24 @@ describe("the program's manifest", () => {
     write("orders.sky", `import money { cents }\n\nexport shared total = 0\n\nexport effect place(qty: Int) {\n  allow anyone\n  total <- total + cents(qty)\n}\n`);
     write("money.sky", `export pure cents(n: Int) -> Int { n }\n`);
     expect(run(["graph", dir], dir).out).toBe("shop.sky\n  import orders\nmoney.sky\norders.sky\n  import money { cents }\n");
+  });
+});
+
+describe("tags of a module", () => {
+  test("two files may have tags of one name; a tag is reached as its module's, and shown as its own name", () => {
+    const prog = program({
+      "app.sky": `import orders { Status }\nimport tickets\n\nshared shown = Open\nshared other = tickets.Open\n\nscreen Home {\n  text "{shown} {other}"\n}\n\ntest "tags" {\n  expect shown == Open\n  expect other == tickets.Open\n}\n`,
+      "orders.sky": `export enum Status { Open, Paid }\n`,
+      "tickets.sky": `export enum State { Open, Closed }\n`,
+    });
+    expect([...prog.tags.keys()].sort()).toEqual(["orders.Open", "orders.Paid", "tickets.Closed", "tickets.Open"]);
+    const world = new World(prog);
+    expect(world.runTests()).toEqual([]);
+    expect(show(world.read("shown")!)).toBe("Open");
+  });
+
+  test("an enum brought next to a tag of the same name is refused, and its module reaches it", () => {
+    const found = mistakes({ "app.sky": `import orders { Status }\nimport tickets { State }\n\nshared a = Open\n\npure k(s: State) -> Int { 1 }\n\nscreen Home {\n  text "{a}"\n}\n`, "orders.sky": `export enum Status { Open, Paid }\n`, "tickets.sky": `export enum State { Open, Closed }\n` });
+    expect(found).toContain("app.sky:2: the tag Open of State is already a name of this file");
   });
 });

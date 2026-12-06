@@ -10,6 +10,7 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 - `skelpy graph` prints each file of a program and what it imports.
 - A test file beside a module, `orders.test.sky`, tests it and sees its private names; only `skelpy test` reads it.
 - A program's `sky.json` may say `main`, the program's file, so every command takes the program's folder, and `skelpy`, the oldest version that runs it, so an older one stops and says so.
+- An enum's tags are named by its module, so two files may each have a tag `Open`: one file reaches another's as `orders.Open`, or brings it with its enum.
 - `was` after a `shared`, a record, or an effect says the name the log knew, so a declaration can move to another file or be renamed and the program still reads its log: its state, history, rows, and scheduled jobs are read under the new name.
 - `every 1.day at "03:00" in "Europe/Rome"` runs an effect at a time of day in a time zone, through the changes of its clocks: a time they skip runs when the skip ends. Each run is in the log, refused or not, so a restart does not run the day again. A time missed while the server was down runs once; a test that moves its clock runs each day.
 - A hole in any text that is a value: `reject "only {left} left"`, `let line = "{qty} x {name}"`. Each hole is checked as an expression, and a refusal does not show a personal value.

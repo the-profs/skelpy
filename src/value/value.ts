@@ -146,7 +146,8 @@ export function show(v: Value): string {
     case "sealed":
       return "";
     case "tag":
-      return v.name;
+      // A tag of a module, `orders.Paid`, is shown as its own name.
+      return v.name.slice(v.name.lastIndexOf(".") + 1);
     case "list":
       return `[${v.xs.map(show).join(", ")}]`;
     case "rec":

@@ -15,7 +15,8 @@ import { checkNames } from "./names.ts";
 export type Unit = { path: string; items: Item[]; file?: string };
 
 // What a name of a file stands for: a declaration of some module.
-type Decl = { module: string; name: string; kind: string; exported: boolean; tag?: boolean };
+// A tag says the enum it is of, `of`.
+type Decl = { module: string; name: string; kind: string; exported: boolean; tag?: boolean; of?: string };
 
 type ImportItem = Item & { k: "import" };
 
@@ -26,7 +27,7 @@ export function canonical(module: string, name: string): string {
 }
 
 function full(decl: Decl): string {
-  return decl.tag ? decl.name : canonical(decl.module, decl.name);
+  return canonical(decl.module, decl.name);
 }
 
 // The declarations a file makes, by the name it gives them. An enum's tags are values of the whole program, and
@@ -37,7 +38,7 @@ function declared(unit: Unit): Map<string, Decl> {
     if (STORED_FREE.has(item.k) || !("name" in item)) continue;
     const exported = "exported" in item && item.exported === true;
     own.set(item.name, { module: unit.path, name: item.name, kind: item.k, exported });
-    if (item.k === "enum") for (const tag of item.tags) own.set(tag, { module: unit.path, name: tag, kind: "tag", exported, tag: true });
+    if (item.k === "enum") for (const tag of item.tags) own.set(tag, { module: unit.path, name: tag, kind: "tag", exported, tag: true, of: item.name });
   }
   return own;
 }
@@ -59,6 +60,8 @@ export function linkModules(units: Unit[]): Item[] {
     const names = new Map<string, Decl>();
     const aliases = new Map<string, { path: string; span: Span }>();
     const origin = new Map<string, ImportItem | null>();
+    // A tag brought with its enum: using the tag uses the name the enum was brought by.
+    const tagOf = new Map<string, string>();
     const imports = unit.items.filter((item): item is ImportItem => item.k === "import");
     for (const [name, decl] of own) {
       names.set(name, decl);
@@ -72,10 +75,20 @@ export function linkModules(units: Unit[]): Item[] {
       }
       names.set(local, decl);
       origin.set(local, from);
-      // An enum brings its tags with it.
+      // An enum brings its tags with it. A tag that is already a name of the file is reached through its module.
       if (decl.kind === "enum") {
         const enumOwn = owns.get(decl.module)!;
-        for (const [tag, tagDecl] of enumOwn) if (tagDecl.tag && enumOf(units, decl, tag)) names.set(tag, tagDecl);
+        for (const [tag, tagDecl] of enumOwn) {
+          if (!tagDecl.tag || tagDecl.of !== decl.name) continue;
+          const there = names.get(tag);
+          if (there && full(there) !== full(tagDecl)) {
+            err(from.span, `the tag ${tag} of ${local} is already a name of this file`, `import ${decl.module} and write ${decl.module.split(".").at(-1)}.${tag}`);
+            continue;
+          }
+          names.set(tag, tagDecl);
+          origin.set(tag, from);
+          tagOf.set(tag, local);
+        }
       }
     };
     for (const from of imports) {
@@ -112,7 +125,7 @@ export function linkModules(units: Unit[]): Item[] {
 
     const usedFrom = new Set<string>();
     const usedAlias = new Set<string>();
-    const resolver = new Resolver(unit.path, names, aliases, exports, owns, origin, usedFrom, usedAlias, err);
+    const resolver = new Resolver(unit.path, names, aliases, exports, owns, origin, usedFrom, usedAlias, err, tagOf);
     // The entry's declarations come first, so its first screen is the one a window opens on.
     const resolved = unit.items.filter((item) => item.k !== "import").map((item) => resolver.item(item));
     if (unit.path === "") out.unshift(...resolved);
@@ -154,11 +167,6 @@ export function linkModules(units: Unit[]): Item[] {
   return out;
 }
 
-function enumOf(units: Unit[], decl: Decl, tag: string): boolean {
-  const unit = units.find((u) => u.path === decl.module);
-  const item = unit?.items.find((i) => i.k === "enum" && i.name === decl.name);
-  return item?.k === "enum" && item.tags.includes(tag);
-}
 
 // The file of each module, where it is not the module's path: a package's.
 const files = new Map<string, string>();
@@ -180,10 +188,11 @@ class Resolver {
     private readonly usedFrom: Set<string>,
     private readonly usedAlias: Set<string>,
     private readonly err: (span: Span, reason: string, help?: string) => void,
+    private readonly tagOf = new Map<string, string>(),
   ) {}
 
   private note(local: string) {
-    if (this.origin.get(local)) this.usedFrom.add(local);
+    if (this.origin.get(local)) this.usedFrom.add(this.tagOf.get(local) ?? local);
   }
 
   // A name of this file, or the name as it is when it is not one: a local, a name the language binds, or a
@@ -296,6 +305,7 @@ class Resolver {
         return item;
       case "enum":
         item.name = canonical(this.module, item.name);
+        item.tags = item.tags.map((tag) => canonical(this.module, tag));
         return item;
       case "test":
         item.body = this.stmts(item.body);
