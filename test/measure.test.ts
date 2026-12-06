@@ -4,7 +4,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
-import { runOnce, type Block, type Message, type Model, type ToolSpec, type Turn } from "../measure/agent.ts";
+import { fileTools, runOnce, type Block, type Message, type Model, type ToolSpec, type Turn } from "../measure/agent.ts";
 import { table } from "../measure/report.ts";
 import { TASKS, type Language } from "../measure/tasks.ts";
 
@@ -99,6 +99,15 @@ describe("a run of the measure", () => {
     const run = await runOnce(task("stock"), "typescript", new Scripted("server.ts", text, "typecheck"), dir);
     expect(run).toMatchObject({ checks: 1, failedChecks: 1, compiles: false, total: 3 });
     expect(run.passed).toBe(3);
+  });
+
+  test("an agent reads and writes only inside its folder", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "skelpy-measure-files-"));
+    dirs.push(dir);
+    const files = fileTools(dir);
+    expect(await files.call("write_file", { path: "sub/app.sky", text: "x" })).toEqual({ text: "wrote sub/app.sky", error: false });
+    expect((await files.call("list_files", {})).text).toBe("sub/app.sky");
+    for (const path of ["../escape.sky", join(tmpdir(), "elsewhere.sky"), "."]) await expect(files.call("write_file", { path, text: "x" })).rejects.toThrow(/outside the folder/);
   });
 
   test("with no run, the table says there is none", () => {

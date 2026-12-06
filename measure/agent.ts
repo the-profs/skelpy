@@ -6,7 +6,7 @@
 // Skelpy, the tools of `skelpy mcp` (its documentation, check, test, map) and files; for TypeScript, files, the type
 // checker, and `bun test`. Neither is given the hidden checks.
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "fs";
-import { dirname, join, relative, resolve } from "path";
+import { dirname, isAbsolute, join, relative, resolve } from "path";
 import { INSTRUCTIONS, McpServer, MODERN, TOOLS as MCP_TOOLS } from "../src/tools/mcp.ts";
 import { resolveProgram } from "../src/package/package.ts";
 import { readSource } from "../src/syntax/source.ts";
@@ -57,16 +57,17 @@ type Tools = { specs: ToolSpec[]; call(name: string, input: Record<string, unkno
 type Seen = { checked?: boolean; failed?: boolean; kinds?: string[] };
 
 // The files of the folder, read and written only inside it.
-function fileTools(dir: string): Tools {
+export function fileTools(dir: string): Tools {
   const inside = (path: unknown): string => {
     if (typeof path !== "string" || path === "") throw new Error("path is a file of the folder, such as app.sky");
     const full = resolve(dir, path);
-    if (full !== dir && !full.startsWith(`${dir}/`)) throw new Error(`${path} is outside the folder`);
+    const within = relative(dir, full);
+    if (within === "" || within.startsWith("..") || isAbsolute(within)) throw new Error(`${path} is outside the folder`);
     return full;
   };
   const list = (at: string): string[] => readdirSync(at).flatMap((name) => {
     const full = join(at, name);
-    return statSync(full).isDirectory() ? list(full) : [relative(dir, full)];
+    return statSync(full).isDirectory() ? list(full) : [relative(dir, full).split("\\").join("/")];
   });
   return {
     specs: [
