@@ -8,6 +8,7 @@ Forms the interpreter in this repository accepts, including changes that are not
 skelpy dev <file.sky> [--port <port>] [--host <address>] [--slow] [--at <instant>]
 skelpy check <file.sky>
 skelpy test [file.sky | folder]
+skelpy graph <file.sky | folder>
 skelpy build <file.sky> [--host] [--runtime <folder>]
 skelpy call <effect> <file.sky> [arguments...] [--remote <url>]
 skelpy forget <id-hex> <file.sky>
@@ -253,6 +254,7 @@ export import billing.invoices { Invoice }      // in billing.sky: gives Invoice
 - `was` names what the log knew when a `shared`, a record, or an effect moved to another file or was renamed: `export shared orders: List[Order] = [] was orders`, `export record Order was Order { ... }`, `export effect place(qty: Int) was buy { ... }`. The log is not rewritten: each time it is read, what it holds under the old name, events, rows, kinds of records, jobs waiting, and messages, is read under the new one, and what is written after uses the new name. A program that is served takes the rename when it reloads. A name in `was` is not a name of the program now, is given by one declaration, and is not the declaration's own; several are written with commas.
 - The tags of enums are values of the whole program and keep their names, so two enums of two files have different tags.
 - `use` brings a package, in any file, as before.
+- `skelpy graph` prints each file of a program and what it imports.
 - A test file beside a module, `orders.test.sky` beside `orders.sky` (or beside the entry), holds tests, the pures they use, and imports. `skelpy test` reads it as part of that module, so its tests see the module's private names; it is not part of the program that runs, and not a program of its own.
 - `skelpy dev` reloads when any file of the program changes. `skelpy build` carries every file. `skelpy test` on a folder runs each program in it once, and not its modules as programs of their own.
 

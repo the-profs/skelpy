@@ -284,4 +284,11 @@ describe("the program's manifest", () => {
     expect(run(["test", dir], dir).err).toContain("a test file holds tests, the pures they use, and imports, and not an effect");
     expect(run(["check", dir], dir).code).toBe(0);
   });
+
+  test("graph prints each file and what it imports", () => {
+    const { dir, write } = shop();
+    write("orders.sky", `import money { cents }\n\nexport shared total = 0\n\nexport effect place(qty: Int) {\n  allow anyone\n  total <- total + cents(qty)\n}\n`);
+    write("money.sky", `export pure cents(n: Int) -> Int { n }\n`);
+    expect(run(["graph", dir], dir).out).toBe("shop.sky\n  import orders\nmoney.sky\norders.sky\n  import money { cents }\n");
+  });
 });

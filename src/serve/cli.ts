@@ -235,6 +235,31 @@ const COMMANDS: Record<string, Command> = {
       console.log(`${file}: ok (${count(prog.screens.size, "screen")}, ${count(prog.effects.size - 1, "effect")})`);
     },
   },
+  graph: {
+    args: "<file.sky | folder>",
+    min: 1,
+    max: 1,
+    help: "print the files of a program and what each one imports and uses",
+    flags: {},
+    async run(a) {
+      const file = entryOf(a.pos[0]!);
+      const source = await programText(file);
+      let units: ReturnType<typeof programUnits>["units"];
+      try {
+        units = programUnits(source, dirname(resolve(file)), basename(file)).units;
+      } catch (err) {
+        report(err, file, source);
+      }
+      // The entry first, then each module in the order it is read, each after what it imports.
+      for (const unit of [...units].sort((x, y) => (x.path === "" ? -1 : y.path === "" ? 1 : 0))) {
+        console.log(unit.path === "" ? basename(file) : `${unit.path.split(".").join("/")}.sky`);
+        for (const item of unit.items) {
+          if (item.k === "import") console.log(`  ${item.exported ? "export import" : "import"} ${item.module}${item.as ? ` as ${item.as}` : ""}${item.names ? ` { ${item.names.map((n) => (n.as === n.name ? n.name : `${n.name} as ${n.as}`)).join(", ")} }` : ""}`);
+          if (item.k === "use") console.log(`  use ${item.package} (package)`);
+        }
+      }
+    },
+  },
   test: {
     args: "[file.sky | folder]",
     min: 0,
