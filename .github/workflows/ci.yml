@@ -43,6 +43,9 @@ jobs:
         run: bun install
       - name: Check the types
         run: bun run types
+      # The measure's TypeScript arm checks types with the compiler installed here, so its tests run here whole.
+      - name: The measure, with the type checker
+        run: bun test test/measure.test.ts
 
   # The connections to PostgreSQL, against a real one. A service runs only on Linux, so this is a job of its own.
   postgres:

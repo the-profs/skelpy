@@ -1,0 +1,40 @@
+// Private notes. Each person keeps their own; a count of the notes ever written is public; a person can be forgotten.
+record Note {
+  id: Id
+  owner: Id
+  personal text of owner: Text
+}
+
+view MyNote(Note) {
+  allow anyone
+  id
+  text
+}
+
+shared notes: List[Note] = []
+shared notes_count = 0
+
+flow mine(notes) as MyNote limit 50 where owner == caller
+
+effect add_note(personal text of caller: Text) {
+  allow anyone
+  if text == "" {
+    reject "write something"
+  }
+  let id = Id.new()
+  notes[id] <- Note { id: id, owner: caller, text: text }
+  notes_count <- notes_count + 1
+}
+
+effect forget_me() {
+  allow anyone
+  forget caller
+}
+
+screen Notes sees MyNote {
+  text "{notes_count} notes written"
+  for note in mine key note.id {
+    text "{note.text}"
+  }
+  button "forget me" -> forget_me()
+}

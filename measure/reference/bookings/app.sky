@@ -1,0 +1,82 @@
+// Bookings of a small restaurant. A slot holds the seats; a booking takes them by a message to the slot's row.
+record Slot {
+  id: Id
+  label: Text
+  seats_left: Int
+}
+
+record Booking {
+  id: Id
+  guest: Id
+  slot: Id
+  party: Int
+  personal name of guest: Text
+  personal phone of guest: Text
+}
+
+view SlotCard(Slot) {
+  allow anyone
+  id
+  label
+  seats_left
+}
+
+view MyBooking(Booking) {
+  allow anyone
+  id
+  party
+  name
+  phone
+}
+
+shared slots: List[Slot] = []
+shared bookings: List[Booking] = []
+
+flow open_slots(slots) as SlotCard limit 50 sort label
+flow mine(bookings) as MyBooking limit 20 where guest == caller
+
+effect open_slot(label: Text, seats: Int) -> Id {
+  allow caller == operator
+  if seats < 1 {
+    reject "a slot needs seats"
+  }
+  let id = Id.new()
+  slots[id] <- Slot { id: id, label: label, seats_left: seats }
+  id
+}
+
+effect book(slot: Id, party: Int, personal name of caller: Text, personal phone of caller: Text) {
+  allow anyone
+  if party < 1 or party > 8 {
+    reject "a table seats one to eight"
+  }
+  let id = Id.new()
+  bookings[id] <- Booking { id: id, guest: caller, slot: slot, party: party, name: name, phone: phone }
+  after 0.ms take(slot, party) key id else cancel(id)
+}
+
+effect take(slot: Id, party: Int) {
+  allow caller == clock
+  if slots[slot] is some(found) {
+    if found.seats_left < party {
+      reject "not enough seats"
+    }
+    slots[slot].seats_left <- found.seats_left - party
+  } else {
+    reject "no such slot"
+  }
+}
+
+effect cancel(id: Id) {
+  allow caller == clock
+  drop bookings[id]
+}
+
+screen Page sees SlotCard, MyBooking {
+  for slot in open_slots key slot.id {
+    text "{slot.label}: {slot.seats_left} seats"
+  }
+  for booking in mine key booking.id {
+    text "{booking.name}, {booking.phone}: {booking.party}"
+  }
+}
