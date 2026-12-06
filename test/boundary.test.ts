@@ -4,7 +4,7 @@ import { tmpdir } from "os";
 import { join } from "path";
 import { attachLog } from "../src/log/disk.ts";
 import { load, World } from "../src/runtime/world.ts";
-import { addressOf, sameOrigin, serveProgram } from "../src/serve/http.ts";
+import { addressOf, portOf, sameOrigin, serveProgram } from "../src/serve/http.ts";
 import { encode } from "../src/value/codec.ts";
 import { kindError } from "../src/value/kind.ts";
 import { field, rec, vid, vint, vtext, type Value } from "../src/value/value.ts";
@@ -214,7 +214,7 @@ describe("the routes and the socket answer a bad request with a refusal", () => 
   async function serve<T>(use: (base: string, port: number) => Promise<T>): Promise<T> {
     const server = serveProgram(source, { embedded: true, runtime: "/* the client */", port: 0 });
     try {
-      return await use(`http://localhost:${server.port}`, server.port);
+      return await use(`http://localhost:${portOf(server)}`, portOf(server));
     } finally {
       server.stop(true);
     }
