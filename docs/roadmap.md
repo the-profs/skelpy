@@ -39,7 +39,7 @@ What is built is not yet whole. These close it, and then 0.4.0 is released, when
 
 **1.2 Packages that use packages, and a reproducible install.** Built on `main`. `require` in a package's manifest, installed and locked with it; `skelpy install` rebuilds `packages/` from `sky.lock.json` and refuses a changed hash, so `packages/` need not be committed. *Why:* I-58, and the [known limit](limits.md#packages) that a package cannot use another. *Done when:* a package that requires another is added, locked, installed in a clean checkout, and a changed file is refused.
 
-**1.3 The operator in a window.** A person becomes the operator in a window by a one-time code that `skelpy operator link` prints, as devices are linked. *Why:* I-37; today the operator acts only from the command line. Keeps rules 3 and 9.
+**1.3 The operator in a window.** Built on `main`. A person becomes the operator in a window by a one-time code that `skelpy operator link` prints, as devices are linked. *Why:* I-37; today the operator acts only from the command line. Keeps rules 3 and 9.
 
 **1.4 A third program, as a user would write it.** A program for a real kind of work, in modules, reading and writing a database, with personal data and tests, written in the open as a user would, and shown with its `skelpy map`. *Why:* the [research](research.md) ends on it: the proof is a real application. It is also where the steps after this are tested before they are believed. *Done when:* it runs, its tests pass, and every friction found is either fixed or written as an open problem.
 

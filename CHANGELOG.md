@@ -6,6 +6,8 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 
 ### Added
 
+- The operator in a window: `skelpy operator link` prints a code that, given at `/account`, makes a window the operator, and `skelpy operator unlink` makes every such window a stranger again.
+
 - A package may use another: its manifest `require`s it by version, its files `use` it, and `skelpy add` installs what it requires too, in the lock and not in the program's `sky.json`. A version of another major, a cycle, and a use the manifest does not require are refused.
 - `skelpy install` puts back every package of `sky.lock.json`, each checked against its hash, so `packages/` need not be committed.
 
@@ -48,6 +50,8 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 - A hole of a screen's text shows a value: an Option is tested with `is some(name)` first, and a list or a record is shown by its fields, as in any other text.
 
 ### Fixed
+
+- **Security.** The server's operator route took any request that carried a stamp, signed or not, for an operation other than a call: anyone who reached the server could have it copy its log to a path of their choosing on its machine. A stamp signs an effect and its arguments, and is checked when the effect runs; it now opens nothing else, and a copy is asked only from the server's own machine with the token of its lock. Found while adding the operator in a window; 0.3.0 has it, and the next release closes it.
 
 - `skelpy publish` signed only what a package's front exports, while a program may `use` any file of it: a change to another file's exports passed as a patch. It signs every file a program may use.
 - A write to a database waiting in a checkpoint's outbox lost the rename of its `then` when the log opened from that checkpoint.

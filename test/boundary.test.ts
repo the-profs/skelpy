@@ -795,3 +795,67 @@ describe("a window is told only what a committed effect said, and is forgotten w
     expect(w.logs.length).toBeLessThanOrEqual(1000);
   });
 });
+
+describe("the operator", () => {
+  test("a stamp that is not checked opens no operation: a copy of the log is asked only from this machine", async () => {
+    const { mkdtempSync, writeFileSync, existsSync, rmSync } = await import("fs");
+    const { join } = await import("path");
+    const { tmpdir } = await import("os");
+    const { encode } = await import("../src/value/codec.ts");
+    const { rec, vtext, vint } = await import("../src/value/value.ts");
+    const dir = mkdtempSync(join(tmpdir(), "skelpy-op-"));
+    const file = join(dir, "app.sky");
+    writeFileSync(file, source);
+    const server = serveProgram(source, { file, port: 0, hostname: "127.0.0.1" });
+    try {
+      const fake = rec({ key: vtext("x"), nonce: vtext("y"), time: vint(1n), signature: vtext("z") });
+      const stolen = join(dir, "stolen.log");
+      for (const op of ["copy", "operator-link", "operator-unlink"]) {
+        const res = await fetch(`http://127.0.0.1:${portOf(server)}/operator`, { method: "POST", body: encode(rec({ op: vtext(op), dest: vtext(stolen), stamp: fake })) });
+        expect(res.status).toBe(403);
+      }
+      expect(existsSync(stolen)).toBe(false);
+    } finally {
+      server.stop(true);
+      rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    }
+  });
+
+  test("a window becomes the operator by a code given once, keeps it after a restart, and loses it when unlinked", async () => {
+    const { mkdtempSync, rmSync } = await import("fs");
+    const { join } = await import("path");
+    const { tmpdir } = await import("os");
+    const { attachLog } = await import("../src/log/disk.ts");
+    const { load, World } = await import("../src/runtime/world.ts");
+    const program = `shared n = 0\neffect bump() {\n  allow caller == operator\n  n <- n + 1\n}\nscreen Home {\n  text "{n}"\n}\n`;
+    const dir = mkdtempSync(join(tmpdir(), "skelpy-op-"));
+    const path = join(dir, "app.sky.log");
+    try {
+      const world = new World(load(program));
+      attachLog(world, path);
+      world.bind("w1", "stranger");
+      expect(world.call("bump", "w1", []).ok).toBe(false);
+      const code = world.operatorCode();
+      const joined = world.join(code, "1.2.3.4");
+      expect(joined && joined !== "busy").toBe(true);
+      const token = (joined as { token: string }).token;
+      expect(world.isOperator(token)).toBe(true);
+      world.bind("w2", token);
+      expect(world.call("bump", "w2", []).ok).toBe(true);
+      // A code works once.
+      expect(world.join(code, "1.2.3.4")).toBeNull();
+      world.flush?.();
+      world.closeLog?.();
+      const again = new World(load(program));
+      attachLog(again, path);
+      expect(again.isOperator(token)).toBe(true);
+      expect(again.unlinkOperator()).toBe(1);
+      expect(again.isOperator(token)).toBe(false);
+      again.bind("w3", token);
+      expect(again.call("bump", "w3", []).ok).toBe(false);
+      again.closeLog?.();
+    } finally {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    }
+  });
+});
