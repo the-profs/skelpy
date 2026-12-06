@@ -3,6 +3,7 @@ import { basename, dirname, join, resolve } from "path";
 import { announceLog, attachLog, copyLog, logCutLine } from "../log/disk.ts";
 import { diskTree, resolveProgram, type Tree } from "../package/package.ts";
 import type { Program } from "../check/program.ts";
+import { walkItem } from "../check/walk.ts";
 import { readSource } from "../syntax/source.ts";
 import { World } from "../runtime/world.ts";
 import { encode, decode } from "../value/codec.ts";
@@ -222,6 +223,9 @@ function decoded(text: string): string | null {
     return null;
   }
 }
+
+// Whether a screen shows anything of who else is there, found once for each screen of a program.
+const presenceShown = new WeakMap<object, boolean>();
 
 export function serveProgram(source: string, opts: ServeOptions = {}) {
   const file = opts.file;
@@ -588,19 +592,35 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
     (timer as { unref?: () => void }).unref?.();
   }
 
+  // Whether the windows on a screen show anything of who else is there: a `presence`, or `presence.count`.
+  function showsPresence(screen: string): boolean {
+    const item = world.prog.screens.get(screen);
+    if (!item) return false;
+    let shows = presenceShown.get(item);
+    if (shows === undefined) {
+      shows = item.presence.length > 0;
+      if (!shows) walkItem(item, (e) => (shows ||= e.k === "name" && e.n === "presence"));
+      presenceShown.set(item, shows);
+    }
+    return shows;
+  }
+
   // A window arrived: the others on its screen see it in their `presence`.
   function arrived(name: string) {
-    world.presenceMoved(name, world.screenName(name));
-    broadcast(false, world.screenName(name));
+    const screen = world.screenName(name);
+    if (!showsPresence(screen)) return;
+    world.presenceMoved(name, screen);
+    broadcast(false, screen);
   }
 
   // A window went from one place to another: the windows it left and the ones it joined see it go and come.
   function movedFrom(name: string, from: string, place: string) {
     if (world.placeOf(name) === place) return;
     const to = world.screenName(name);
-    world.presenceMoved(name, from, to);
-    broadcast(false, from);
-    if (to !== from) broadcast(false, to);
+    const told = [...new Set([from, to])].filter(showsPresence);
+    if (told.length === 0) return;
+    world.presenceMoved(name, ...told);
+    for (const screen of told) broadcast(false, screen);
   }
 
   function broadcast(full: boolean, onlyScreen?: string) {
