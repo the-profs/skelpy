@@ -997,6 +997,24 @@ class Checker {
     return this.declared(pure.ret);
   }
 
+  // The kind of a query's rows: a record whose fields a column can hold, each an Int, a Text, a Bool, an amount, an
+  // Id, a Time, a tag of an enum, or an Option of one. Each row is checked against it when it comes.
+  private queryRow(kind: SType): Ty {
+    const record = this.prog.records.get(kind.name);
+    if (!record) {
+      this.err(kind.span, `the rows of a query are read as a record, and ${kind.name} is not one`);
+      return ANY;
+    }
+    const column = (type: SType): boolean => {
+      if (type.name === "Option") return !!type.arg && type.arg.name !== "Option" && column(type.arg);
+      return ["Int", "Text", "Bool", "Money", "Id", "Time"].includes(type.name) || this.prog.enums.has(type.name);
+    };
+    for (const field of record.fields) {
+      if (!column(field.type)) this.err(kind.span, `${field.name} of ${record.name} cannot be a column of a row`, "a row holds an Int, a Text, a Bool, an amount, an Id, a Time, a tag, or an Option of one");
+    }
+    return this.declared(kind);
+  }
+
   private method(e: SExpr & { k: "method" }, scope: Scope): Ty {
     if (e.recv.k === "name" && e.recv.n === "Id" && e.name === "new") {
       for (const arg of e.args) this.expr(arg, scope);
@@ -1005,6 +1023,10 @@ class Checker {
     const recv = this.expr(e.recv, scope);
     const args = e.args.map((arg) => this.expr(arg, scope));
     if (recv.k === "secret") {
+      if ((e.name === "query" || e.name === "one") && e.kind) {
+        const row = this.queryRow(e.kind);
+        return e.name === "query" ? { k: "list", of: row } : { k: "opt", of: row };
+      }
       if (e.name === "query") return ANY;
       if (e.name === "verify") {
         if (args.length !== 1 || !fits(args[0]!, TEXT)) this.err(e.span, "verify takes the Text to compare with the secret", "allow pin.verify(code)");

@@ -17,7 +17,8 @@ export type SExpr = {
   | { k: "field"; a: SExpr; name: string; at?: Span; rec?: string }
   | { k: "index"; a: SExpr; i: SExpr }
   | { k: "preview"; name: string; args: SExpr[] }
-  | { k: "method"; recv: SExpr; name: string; args: SExpr[] }
+  // `kind` is the record a query's rows are read as: `db.query[Product](...)`.
+  | { k: "method"; recv: SExpr; name: string; args: SExpr[]; kind?: SType }
   | { k: "list"; xs: SExpr[] }
   | { k: "none" }
   | { k: "some"; value: SExpr }

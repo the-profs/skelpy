@@ -1,6 +1,6 @@
 # Design: connecting to a database
 
-Status: proposed. PostgreSQL first, then MySQL and SQLite, then MongoDB.
+Status: reads from PostgreSQL are built (see Databases in the reference). Writes as messages, `skelpy check --db`, and the other databases are to come.
 
 ## The problem
 
@@ -66,6 +66,10 @@ effect place(order: Id, total: Money[eur]) {
 ## Personal data
 
 A value read from a database is personal only if the record that reads it says so. `forget` clears the log and the state, not the database: the program decides what a forget does there, with an effect on `forget` that sends the deletes as messages. The reference will say this plainly, since it is the program's duty and not the language's.
+
+## How reads were built
+
+A query that waits is not a promise inside the language: an effect is evaluated as it always is, and when it asks for rows that are not there yet, the call stops and is run again from its start once they are, with every row it has read so far. An effect that queries writes no shared state, so running it again changes nothing but what it reads; the rows it read are kept for the call, so each query goes to the database once. A call that does not query costs nothing more. `bench/query.ts` measures it: the runtime's part of a call that waits for one row is about 0.1 ms, beside 0.07 ms for a call that commits a write, and a call that reads one row of a local PostgreSQL about 0.4 ms, 500 of them at once 50 ms. The bench fails when the runtime's part is more than six times a call that writes.
 
 ## How it is built
 

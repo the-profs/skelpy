@@ -16,7 +16,10 @@ None open.
 
 ## Medium
 
-None open.
+**I-72. A call that writes nothing appends an event, and waits for a sync.** Found on 6 December 2026, measuring calls that read a database.
+*See it:* `shared n = 0`, `effect look() -> Int { allow anyone n }`; two calls of `look` leave two events in the log. On a log on disk each one is a write and an `fsync` (about 2 ms alone), and a search that reads as a person types writes the log at each key.
+*Why it matters:* the log grows with reads, which it does not need to hold: an event is what changed. Opening, checkpoints, `copy`, and backups pay for it, and so does each read with its sync.
+*Fix:* a call that writes nothing, schedules nothing, forgets nothing, and publishes nothing commits no event. What still needs one: a job of the clock, whose event says it ran, so it does not run again after a restart; a call through a gate or with a key, which is done once. The answer to a call id of a read is kept in memory only, since running a read again changes nothing. To check first: `history` in tests, the `reads` of an event, and what reads `seq`.
 
 ## Low
 

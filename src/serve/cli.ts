@@ -416,7 +416,8 @@ async function call(a: Parsed) {
   const cut = attachLog(world, logPath);
   world.startClock(() => BigInt(Date.now()));
   if (cut) console.error(logCutLine(cut));
-  const outcome = world.call(effect, "operator", args, world.operatorId);
+  const outcome = await world.callAndWait(effect, "operator", args, world.operatorId);
+  await world.closeDatabases();
   world.flush?.();
   answered(outcome, "ok");
 }

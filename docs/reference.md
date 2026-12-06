@@ -232,6 +232,32 @@ A window sends whatever it likes, so the server checks it before the program rea
 - **Who is asking.** An address holds at most 200 sockets open and a person 16, and an address brings in at most 100 new people an hour; a socket over that is answered 429. These, a quota, and the limit on wrong codes are kept for the address of the socket. Behind a proxy that you run, set `SKELPY_TRUST_PROXY=1` and the last address that the proxy wrote in `x-forwarded-for` is used instead. Without it that header is ignored, since anyone can send it.
 - **Frames and paths.** A frame that is not a value closes its socket. A path or a cookie that is not text, and an `Origin` that is not a URL, are refused and do not stop the server. A screen that the program does not have is 404.
 
+## Databases
+
+```sky fragment
+record Product {
+  id: Int
+  name: Text
+  price: Money[eur]
+  note: Option[Text]
+}
+secret shop = postgres(env("SHOP_URL"))
+
+effect find(shop: secret, id: Int) -> Option[Product] {
+  allow anyone
+  shop.one[Product]("select id, name, price_cents as price, note from products where id = $1", id)
+}
+```
+
+- `shop.query[Product]("select ...", a, b)` gives a `List[Product]`, and `shop.one[Product](...)` an `Option[Product]`: none for no row, and a failure for two. The SQL is a text literal without holes, and the values go in only as `$1`, `$2`, so no command is built from a value.
+- Every row is checked against the record before the program sees it: each field from the column of its name, and no column that is not a field. A column that is NULL where the field is not an `Option`, a number that is not whole or does not fit 64 bits, or a text that is not a tag of the enum fails the call, and the server log says which column of which row. A field that is an `Option` may be missing.
+- The kinds of a column: `Int` from an integer, `Text` from text, `Bool` from a boolean, `Money[eur]` from a whole number of cents, `Id` from a `uuid`, `Time` from a `timestamptz` or a number of milliseconds, a tag from the text of its name, and `Option` from NULL or the kind inside it. A record whose field is anything else, a list or another record, is not the kind of a row.
+- A query gives at most 1000 rows; one that would give more fails, and is written with `limit`.
+- A query of PostgreSQL is a `select` (or `with`), and its kind is named. The connections read only, so the database refuses a write whatever the text says, and a statement stops after 5 s. They are a pool of 10, made when the program first asks, and closed when the server stops.
+- A call that queries PostgreSQL waits for the rows: it is run again from its start once they are there, with every row it has read, until it ends, and it is answered then. An effect that queries writes no shared state, so running it again changes nothing; what it read reaches the state through an effect it runs with `after`. A window, `skelpy call`, `after` without a key, and `every` run such an effect; another effect's `call`, a message with a key, and a gate do not, since they could not wait for it.
+- `connect("memory://name")` keeps its rows in memory until the server stops. Its queries answer at once, and one that names no kind gives the rows as they are, and may insert, update, or delete, as in tests.
+- A write to a database is to come: a message sent once the event is on disk, run once by its key (docs/design/databases.md).
+
 ## Modules
 
 A program can be many files. The file given to `skelpy dev`, `test`, `check`, or `build` is the program's entry; each `.sky` file it imports, directly or through others, is a module of it. The design is in [modules](design/modules.md).
@@ -402,7 +428,7 @@ test "an order expires after fifteen minutes" {
 - **Operators.** `+`, `-`, `*`, `/`, `%`; `==`, `!=`, `<`, `>`, `<=`, `>=`; `and`, `or`, `not`. `if a { x } else if b { y } else { z }` is an expression too.
 - **`every 1.day { tick() }`** calls an effect on a schedule, as `clock`. The effect allows `caller == clock`. **`every 1.day at "03:00" in "Europe/Rome"`** calls it at that time of day in that zone, `UTC` when no zone is given, and follows the zone when its clocks change: a time that happens twice is the first, and one the clocks skip runs when the skip ends, at 03:00 for a job at 02:30 on the night the clocks go from 02:00 to 03:00. Each run is in the log, whether it commits or is refused. A time of day missed while the server was down, or while its machine slept, runs once when it runs again, and not once for each day; a test that moves its clock with `at 3.day` runs each day.
 - **`after 15.min expire(id)`** in an effect calls another later, as `clock`; with `key` and `else`, it is a message (below).
-- **`secret stripe_key = env("STRIPE_KEY")`** reads a secret from the environment when the server starts; it is never sent to a window. A parameter of the kind `secret` is checked with `verify`. **`secret db = connect("memory://shop")`** is a database; this build has the in-memory one only (see [limits](limits.md)). `db.query("select ... where id = $1", id)` takes its arguments as parameters, never pasted into the text, and returns a `List` that is not checked. An effect that queries does not write shared state, since a call that waits holds no transaction: it writes in another effect, run with `after`.
+- **`secret stripe_key = env("STRIPE_KEY")`** reads a secret from the environment when the server starts; it is never sent to a window. A parameter of the kind `secret` is checked with `verify`. **`secret shop = postgres(env("SHOP_URL"))`** is a PostgreSQL database, whose address, password included, is read from the environment and never from the program; **`secret db = connect("memory://shop")`** is the in-memory stand-in of tests. See [Databases](#databases).
 - **`gate stripe secret stripe_key key event: Text { paid(id: Id) }`** is a door for another system: a request signed with the secret calls one of the effects it lists, as `stripe`, once per `key`. In a test, `gate stripe key "evt_1" { paid(anna) }` delivers one.
 - **`fold(xs, start) { acc, x in ... }`**, **`map(xs) { x in ... }`**, **`sum(xs, start) { x in ... }`**, and **`count(xs) { x in ... }`** go over a list in a pure, an effect, or a screen.
 - **`component Price(label: Text, amount: Money[eur]) { ... }`** is a piece of a screen with parameters; a screen uses it as `Price("total", amount)`. A component reads only its parameters.

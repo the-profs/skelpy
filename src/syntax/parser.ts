@@ -54,7 +54,8 @@ export type Item =
   | { k: "import"; module: string; as?: string; names?: { name: string; as: string }[]; exported?: boolean; use?: boolean; span: Span }
   // `daily` is a time of day: the minute after midnight, in a time zone, for `every 1.day at "03:00" in "Europe/Rome"`.
   | { k: "every"; ms: number; name: string; args: SExpr[]; span: Span; daily?: { minute: number; zone: string; span: Span } }
-  | { k: "secret"; name: string; env: string; source: "env" | "connect"; span: Span }
+  // `postgres` is a connection whose address is in the environment variable `env`.
+  | { k: "secret"; name: string; env: string; source: "env" | "connect" | "postgres"; span: Span }
   | { k: "gate"; name: string; secret: string; key: string; calls: { name: string; params: Param[] }[]; span: Span };
 
 const UNITS = new Set(["ms", "min", "day", "s"]);
@@ -226,6 +227,22 @@ class Parser {
       names.push({ name: this.qname(), span });
     } while (this.isSym(","));
     return names;
+  }
+
+  // The kind in `query[Product]`, when what follows the bracket is a kind and then the call: otherwise the bracket is an
+  // index, and is read as one.
+  private queryKind(): SType | undefined {
+    const start = this.i;
+    if (this.peekAt(1).k !== "id") return undefined;
+    this.eatSym("[");
+    const kind = this.typeIn();
+    const named = /^[A-Z]/.test(kind.name.slice(kind.name.lastIndexOf(".") + 1));
+    if (!named || !this.isSym("]") || this.peekAt(1).k !== "sym" || (this.peekAt(1) as { s: string }).s !== "(") {
+      this.i = start;
+      return undefined;
+    }
+    this.eatSym("]");
+    return kind;
   }
 
   // A name that may be reached through a module, `orders.place` or `billing.invoices.Invoice`.
@@ -1117,10 +1134,13 @@ class Parser {
         this.eatSym(".");
         const at = this.peek().span;
         const name = this.eatId();
+        // `db.query[Product](...)` and `db.one[Product](...)` name the kind of the rows a query gives.
+        const kind = (name === "query" || name === "one") && this.isSym("[") ? this.queryKind() : undefined;
         if (this.isSym("(")) {
           const args = this.args();
-          e = deeper({ k: "method", recv: e, name, args, span: e.span }, e, ...args);
-        } else e = deeper({ k: "field", a: e, name, at, span: e.span }, e);
+          e = deeper({ k: "method", recv: e, name, args, ...(kind ? { kind } : {}), span: e.span }, e, ...args);
+        } else if (kind) fail(at, `${name}[${kind.name}] is a query, and is called with its SQL`, `${name}[${kind.name}]("select ...")`);
+        else e = deeper({ k: "field", a: e, name, at, span: e.span }, e);
         continue;
       }
       if (this.isSym("[")) {
@@ -1258,8 +1278,18 @@ class Parser {
     const name = this.eatId();
     this.eatSym("=");
     const source = this.eatId();
-    if (source !== "env" && source !== "connect") fail(span, "expected env or connect");
+    if (source !== "env" && source !== "connect" && source !== "postgres") fail(span, "expected env, connect, or postgres");
     this.eatSym("(");
+    // The address of a database holds its password, so it comes from the environment and never from the program.
+    if (source === "postgres") {
+      if (!this.isId("env")) fail(this.peek().span, "a database's address is read from the environment", `secret ${name} = postgres(env("DATABASE_URL"))`);
+      this.i++;
+      this.eatSym("(");
+      const variable = this.eatStr();
+      this.eatSym(")");
+      this.eatSym(")");
+      return { k: "secret", name, env: variable, source, span };
+    }
     const env = this.eatStr();
     this.eatSym(")");
     // The one connection there is keeps its rows in memory, as a stand-in for tests. A database that the address

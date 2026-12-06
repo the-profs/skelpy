@@ -6,6 +6,7 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 
 ### Added
 
+- PostgreSQL: `secret shop = postgres(env("SHOP_URL"))`, and `shop.query[Product]("select ...", id)` and `shop.one[Product](...)`, whose rows are checked against the record, column by column, before the program sees them. A query gives at most 1000 rows, the connections read only and stop a statement after 5 s, and a call that queries waits for its rows and is answered when it ends. Tested against a real PostgreSQL in CI; `bench/query.ts` measures it.
 - A program in many files. `import orders` and `import billing.invoices { Invoice, issue as bill }` bring a module of the program, `export` makes a declaration reachable, `export import` gives names again, a folder may have a front file, and a module under `internal/` is reached only from its folder. Only a module's own effects write its state. Cycles, an import that nothing uses, and a name brought over another are refused where they are written. What a module stores is named by the module, `orders.place`, and a program of one file is as it was. See Modules in the reference and docs/design/modules.md.
 - `skelpy graph` prints each file of a program and what it imports.
 - A test file beside a module, `orders.test.sky`, tests it and sees its private names; only `skelpy test` reads it.
