@@ -12,10 +12,12 @@ The order is by what a wrong result costs. Inside a level, the entries that othe
 
 ## High
 
+None open.
+
 ## Medium
+
+None open.
 
 ## Low
 
-**I-23. The actions of the workflows are pinned by a tag and not by a commit.**
-`actions/checkout`, `oven-sh/setup-bun`, `actions/upload-artifact`, `actions/download-artifact`, and `softprops/action-gh-release` are named by a major version. A tag can be moved. The job that publishes is the only one that can write, and it uses the last of them.
-Fix: pin each by the commit that its tag points to, with the tag in a comment, and let Dependabot move them. Dependabot is set up (`.github/dependabot.yml`) and opens the pull requests; the commits are not resolved yet because they could not be read from where this was written.
+None open.
