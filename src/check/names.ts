@@ -230,6 +230,7 @@ function ui(nodes: Ui[], scope: Scope) {
     } else if (node.k === "text") {
       for (const part of node.parts) if (part.k === "expr") expr(part.e, scope);
     } else if (node.k === "button") {
+      for (const part of node.parts) if (part.k === "expr") expr(part.e, scope);
       action(node.action, scope);
     } else if (node.k === "if") {
       expr(node.cond, scope);

@@ -160,7 +160,10 @@ export function walkOne(node: Ui, fn: (e: SExpr) => void) {
     for (const call of [node.call, node.else]) if (call) for (const arg of call.args) walkExpr(arg, fn);
   }
   if (node.k === "text") for (const p of node.parts) if (p.k === "expr") walkExpr(p.e, fn);
-  if (node.k === "button") walkAction(node.action, fn);
+  if (node.k === "button") {
+    for (const p of node.parts) if (p.k === "expr") walkExpr(p.e, fn);
+    walkAction(node.action, fn);
+  }
   if (node.k === "if") {
     walkExpr(node.cond, fn);
     walkUi(node.then, fn);

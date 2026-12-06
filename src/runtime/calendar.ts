@@ -28,7 +28,10 @@ function formatOf(zone: string): Intl.DateTimeFormat {
 function wall(instant: number, zone: string): number {
   const parts: Record<string, number> = {};
   for (const part of formatOf(zone).formatToParts(new Date(instant))) if (part.type !== "literal") parts[part.type] = Number(part.value);
-  return Date.UTC(parts.year!, parts.month! - 1, parts.day!, parts.hour!, parts.minute!, parts.second!);
+  // Date.UTC reads a year below 100 as one of the 1900s, so the year is set on its own.
+  const date = new Date(Date.UTC(2000, parts.month! - 1, parts.day!, parts.hour!, parts.minute!, parts.second!));
+  date.setUTCFullYear(parts.year!);
+  return date.getTime();
 }
 
 // How far the zone's clock is ahead of UTC at an instant.
@@ -37,14 +40,23 @@ function offsetAt(instant: number, zone: string): number {
 }
 
 // The instant at which the clocks of the zone show a wall time. A wall time that happens twice, when the clocks go
-// back, is its first; one that does not happen, when they go forward, is the instant the gap ends at, so a job set
-// for 02:30 on that night runs at 03:30 and is not skipped.
+// back, is its first. One that does not happen, when they go forward, is the instant the gap ends at: a job set for
+// 02:30 on the night the clocks go from 02:00 to 03:00 runs at 03:00, and is not skipped.
 export function instantOf(local: number, zone: string): number {
   const before = offsetAt(local - DAY / 2, zone);
   const after = offsetAt(local + DAY / 2, zone);
   const found = [local - before, local - after].filter((instant) => wall(instant, zone) === local);
   if (found.length > 0) return Math.min(...found);
-  return local - before;
+  // The clocks changed between the two instants that would have shown it. The change is found by halves, to the
+  // second, where the offset stops being the one before.
+  let low = local - after;
+  let high = local - before;
+  while (high - low > 1000) {
+    const middle = low + Math.floor((high - low) / 2000) * 1000;
+    if (offsetAt(middle, zone) === before) low = middle;
+    else high = middle;
+  }
+  return high;
 }
 
 // The first instant after `after` at which the job is due: the minute of the day in the zone, on a day whose count

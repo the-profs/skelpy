@@ -254,7 +254,8 @@ function readText(r: { buf: Uint8Array; i: number }): string {
   return TEXT.decode(b.subarray(start, start + n));
 }
 
-const TEXT = new TextDecoder();
+// A text that starts with a byte order mark keeps it: the decoder would drop it otherwise.
+const TEXT = new TextDecoder("utf-8", { ignoreBOM: true });
 
 function u32(n: number): Uint8Array {
   const b = new Uint8Array(4);

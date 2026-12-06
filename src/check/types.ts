@@ -1066,6 +1066,8 @@ class Checker {
           for (const part of node.parts) if (part.k === "expr") this.shown(part.e, scope);
           break;
         case "button":
+          // A label's holes are shown as a text's are.
+          for (const part of node.parts) if (part.k === "expr") this.shown(part.e, scope);
           this.action(node.action, scope);
           break;
         case "if": {

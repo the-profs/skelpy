@@ -44,7 +44,25 @@ export function nextEvery(job: EveryJob, after: bigint): bigint {
   return job.daily ? BigInt(nextAt(Number(after), job.daily.minute, 1, job.daily.zone)) : after + BigInt(job.ms);
 }
 
-export type EveryJob = { name: string; args: SExpr[]; ms: number; at: bigint; daily?: { minute: number; zone: string } };
+export type EveryJob = { name: string; args: SExpr[]; ms: number; at: bigint; daily?: { minute: number; zone: string; key: string } };
+
+// What an event of the clock says when it is a run of a job at a time of day: which job, by its key.
+export function everyMark(key: string): Value {
+  return rec({ op: vtext("every"), job: vtext(key) });
+}
+
+// When a job at a time of day last ran, committed or refused. A log written before runs were marked has no mark, and
+// there the last event of the clock with the job's effect is taken.
+export function lastEveryRun(log: Event[], job: EveryJob, clock: Value): bigint | undefined {
+  let unmarked: bigint | undefined;
+  for (let i = log.length - 1; i >= 0; i--) {
+    const event = log[i]!;
+    const ops = event.schedule?.t === "list" ? event.schedule.xs : [];
+    if (ops.some((op) => textOf(op, "op") === "every" && textOf(op, "job") === job.daily?.key)) return event.time;
+    if (unmarked === undefined && event.name === job.name && idKey(event.caller) === idKey(clock) && !ops.some((op) => textOf(op, "op") === "every")) unmarked = event.time;
+  }
+  return unmarked;
+}
 
 export type Journal = {
   readonly prog: Program;
