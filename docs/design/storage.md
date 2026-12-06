@@ -16,7 +16,7 @@ What is open is the medium: the file Skelpy writes today, or a database engine t
 4. `forget` that clears a person's values where they are, without rewriting the whole log. Today a forget on disk rewrites the file.
 5. One writer per log, and a copy or a backup taken while the server runs.
 6. One binary, no service to install, for `skelpy dev` and for a small deployment. Linux, macOS, and Windows.
-7. Later, many domains on many machines (roadmap, "Milestone: many domains").
+7. Later, many domains on many machines (roadmap, step 5.3).
 
 ## The options
 

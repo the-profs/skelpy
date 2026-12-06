@@ -1,39 +1,108 @@
 # Roadmap
 
-Release 0.3.0 is one process and one log. An effect runs on a snapshot of that log and appends one event, or nothing. That is the guarantee the release holds. The [changelog](../CHANGELOG.md) separates that release from the work on `main`.
+Skelpy builds multi-user applications that cannot leak data, cannot charge twice, are usable by everyone, and always know where a person's data is, whoever writes them, a person or an AI ([research](research.md)). The roadmap is the order in which that sentence becomes true.
 
-The domain work below is in this repository. It is in 0.3.0. None of it weakens `allow`, views, secrets, or personal data.
+## How it is ordered
 
-## Now
+Each step says why it comes (the research, an open problem, or a limit), what it is, when it is done, and which [design rules](design-limits.md) it must keep. The order follows three principles:
 
-One machine. Hundreds of people on a shared screen, not tens of thousands of sockets and not thousands of commits a second. In 0.3.0, beyond 0.2.0:
+1. **Finish what is started before starting more.** Work that is built on `main` is made whole and released first.
+2. **Measure before investing.** The language is meant to be written by AI and read by a person. So the loop an agent works in, and a measure of whether it works, come before the rest of the language; what the measure finds reorders the steps after it.
+3. **The guarantees are the reason to exist.** Features that every framework has come only as far as a program needs them; the guarantees no framework can give come right after.
 
-- Commits that are ready in the same turn share one `fsync`, and the answer is sent after it. A crash loses only the group that was not acknowledged. At 300 sessions the commit of a scalar is about 0.3 ms; a row write records that row, about 473 bytes; a patch that does not depend on who is looking is built once, about 0.8 ms for 500 rows.
+A step that is built moves to the changelog. One that is turned down is written in [design limits](design-limits.md) with the reason. The research's proposals are named by their letters (A1, B2, AI4) and the open problems by their numbers (I-37).
+
+## Released: 0.3.0
+
+One process and one log. An effect runs on a snapshot of that log and appends one event, or nothing. Beyond 0.2.0:
+
+- Commits that are ready in the same turn share one `fsync`, and the answer is sent after it. A crash loses only the group that was not acknowledged.
 - `skelpy copy` writes the log to another file, and a released command runs a program without this repository. A second device is linked at `/account` with a code.
 - One clock owned by the server stamps every event and wakes for the earliest `after`, `every`, or delivery; `now` is the stamp of the event, and `Time` has arithmetic with durations.
 - One writer per log: a lock on the log, and a signed route on the server that `call`, `forget`, and `copy` use while it runs.
 - `sum` and `count` over a collection, which `declassify` publishes.
 
-## Next
+## Built on `main`, for 0.4.0
 
-These come before any second machine. They are what the first people who run a program will hit, and they do not change the transaction. The first three are designed in [docs/design](design/), and are built in this order.
+The [changelog](../CHANGELOG.md) lists each change under Unreleased.
 
-**1. A program in many files.** Built on `main`, for the next release: modules, `import` and `export`, `internal` folders, front files, state owned by its module, `was`, test files, `skelpy graph`, packages made of modules and required by their path. Still to come: `skelpy move`. See [modules](design/modules.md).
+- **A program in many files.** Modules, `import` and `export`, `internal` folders, front files, state owned by its module, `was`, test files, `skelpy graph`, packages made of modules and required by their path. See [modules](design/modules.md).
+- **Where the log is kept.** SQLite, measured against the file of 0.3; a log opens from its last checkpoint; a `forget` writes back only its own rows. See [storage](design/storage.md).
+- **Connections to databases.** PostgreSQL, MySQL, and SQLite, read row by row against a record and written once by key after the event is on disk; `skelpy check --db`. See [databases](design/databases.md).
+- **A language an AI writes and a person reads.** `skelpy mcp`, `skelpy map` with `--diff`, `skelpy check --json`. See [ai](design/ai.md).
 
-**2. Where the log is kept, and checkpoints.** Built on `main`, for the next release: SQLite was measured against the file and is the store; a log opens from its last checkpoint, and a `forget` writes back only its own rows. See [storage](design/storage.md).
+## Phase 1. Finish 0.4.0 and release it
 
-**3. Connections to databases.** Reads and writes of PostgreSQL are built on `main`: a read is checked row by row against a record; a write is a message sent after the event is on disk, and runs once by its key in the same database transaction. MySQL and SQLite are read and written too, and `skelpy check --db` asks the database about each statement. Still to come: MongoDB. See [databases](design/databases.md).
+What is built is not yet whole. These close it, and then 0.4.0 is released, when the owner says so.
 
-**4. A language an AI writes and a person reads.** Built on `main`: `skelpy mcp`, `skelpy map` with `--diff`, and `skelpy check --json`. Next, from the research: sure fixes as edits, `skelpy agents` to set up an agent in a program's folder, and a measure of the claim against TypeScript. See [ai](design/ai.md) and [research, part two](research.md#part-two-when-an-ai-writes-the-program).
+**1.1 Moving a declaration.** `skelpy move shop.orders orders.orders` moves a declaration to another module, rewrites every use, and writes the `was` that keeps the log readable. `was` on a `secret`, a `gate`, and a `screen`, which may be renamed today only by breaking what refers to them (a write in the outbox names its connection; a gate's identity is in the log). `internal` folders in packages. *Why:* the [modules design](design/modules.md) promised them; without `move`, splitting a program into files is done by hand, and a missed `was` is found only when the log does not open. *Done when:* a program of one file is split into modules by `move` alone, its log opens, and its tests pass. Keeps rule 11.
 
-**The operator in a window.** A person becomes the operator in a window by a one-time code that `skelpy operator link` prints, as devices are linked. From I-37. Keeps rules 3 and 9.
+**1.2 Packages that use packages, and a reproducible install.** `require` in a package's manifest, installed and locked with it; `skelpy install` rebuilds `packages/` from `sky.lock.json` and refuses a changed hash, so `packages/` need not be committed. *Why:* I-58, and the [known limit](limits.md#packages) that a package cannot use another. *Done when:* a package that requires another is added, locked, installed in a clean checkout, and a changed file is refused.
 
+**1.3 The operator in a window.** A person becomes the operator in a window by a one-time code that `skelpy operator link` prints, as devices are linked. *Why:* I-37; today the operator acts only from the command line. Keeps rules 3 and 9.
 
-## Milestone: many domains
+**1.4 A third program, as a user would write it.** A program for a real kind of work, in modules, reading and writing a database, with personal data and tests, written in the open as a user would, and shown with its `skelpy map`. *Why:* the [research](research.md) ends on it: the proof is a real application. It is also where the steps after this are tested before they are believed. *Done when:* it runs, its tests pass, and every friction found is either fixed or written as an open problem.
+
+**1.5 Release 0.4.0.** Through the release workflow, with the changelog's section, when the owner says yes ([releasing](releasing.md)).
+
+## Phase 2. The loop an agent works in, and a measure of it
+
+The research found that a model writes a language it has seldom seen badly, and the compiler is what teaches it: 39% of exercises solved with no help, 96% with the compiler's errors given back ([research, part two](research.md#part-two-when-an-ai-writes-the-program)). `skelpy mcp` gives the agent the compiler. These steps make the loop short and then measure it, so the rest of the roadmap is ordered by evidence.
+
+**2.1 Errors that fix themselves (AI2).** An error whose fix the compiler can be sure of says it as an edit: a name misspelled, an `Option` not tested, a missing `allow`, a field a view does not list. `check --json` and `skelpy mcp` give the edit, and `skelpy check --fix` applies it. Each kind of error has a name and a page with an example, which `skelpy mcp` gives on request. *Done when:* the errors the measure (2.3) meets most often have a sure fix or a page.
+
+**2.2 An agent set up in one command (AI4).** `skelpy agents` writes into a program's folder the `.mcp.json` that starts `skelpy mcp`, a section of `AGENTS.md` with the rules of the language, and an Agent Skill for writing Skelpy, each matched to the installed version and rewritten by the same command after an update. *Why:* the conventions agents read (AGENTS.md, Agent Skills) are now shared by most of them; Laravel Boost is the example. *Done when:* an agent opened in a new folder writes a program that compiles without being told where anything is.
+
+**2.3 A measure of the claim (AI7).** A set of tasks written as a person asks them ("a booking system where a guest sees only their own bookings"), given to an agent through `skelpy mcp`, scored on whether the program compiles, whether its tests pass, how many tries it took, and how many leaks the compiler refused on the way; the same tasks in TypeScript give the comparison. It runs again at each release. *Why:* without the number, "safe for AI to write" is a slogan. *Done when:* the numbers are published in the repository, with the tasks, and the steps of phase 3 are reordered by what they show.
+
+**2.4 Tests that try every failure (B2).** `skelpy test --simulate` runs a program's tests thousands of times with messages delayed, duplicated, dropped, and reordered, crashes between commits, and clocks that jump, and gives back the one seed that breaks a rule, to replay; rules are written in the program, `invariant stock >= 0`. *Why:* an agent writes the common path well and the rare failure badly; the runtime owns time, the network, and randomness, so it can try them. *Done when:* the crossing tests of the many-domains work run under it, and a planted bug is found by seed.
+
+## Phase 3. The language a program needs every day
+
+What every program meets, from the problems of the audit and from programs written as a user would. Each is small and bounded; together they are why a person or an agent does not have to work around the language. The order below is the default, and 2.3 may change it.
+
+**3.1 Ids that cannot be guessed.** `Id.new()` today gives `...01000000`, `...02000000`, which can be guessed and are unreadable on a screen. An Id is random in 128 bits and the log keeps it, so a replay gives the same one; a short form is for people to read. *Why:* a guessable id is the first step of the access-control attacks the research cites (OWASP A01). Keeps rule 4.
+
+**3.2 A closed library of Int, Text, and Money.** `min`, `max`, `Int.parse` that gives an `Option`, and `Text.length`, `trim`, `lower`, `upper`, `starts_with`, `List.length`, `first`, `last`; a method not on the list does not compile. Money gets `amount.percent(22, round half_even)` and `amount.split(3)`, whose parts sum back, with the rounding written. Keeps rule 15.
+
+**3.3 Order and window of a flow.** `sort field desc` and `limit 50 from end`, so a chat shows its last messages. Keeps rule 18.
+
+**3.4 Forms.** `form NewRoom -> open_room(title) { ... }` submits once per gesture with one call id, clears its locals when the effect commits and keeps them when it refuses; a typed input, `input seats: Int`, parses on the device as a preview and on the server as the argument check; `if refused open_room { ... }` shows the refusal in place. From I-45. Keeps rules 9, 12, and 13.
+
+**3.5 A URL for each screen.** `go Chat(id)` pushes `/Chat/<id>`, or `/orders/Detail/<id>` for a screen of a module, with typed arguments; the server checks the screen's `allow` when it is opened by URL; `back` is the browser's history, and a reload stays on the screen.
+
+**3.6 A bounded `for` in an effect.** `for l in c.lines limit 20 { after 0.ms take_stock(l.product, l.qty) key l.id else release(caller) }` iterates a list the effect holds, with a required limit, and may only send messages or touch the same row. From the shop program, where a checkout of N lines became a chain of `after`. Keeps rules 1, 2, and 18.
+
+**3.7 A read of another row that may be old.** `effect add_to_cart(product: Id, qty: Int) reads catalog[product]` reads a row of a replica, takes no lock, and records the version it read; a role check is `reads roles[caller]`, and a price is read on the server and not sent by the window. A view field may be a lookup into a replica. From I-44. Keeps rules 1 and 2, since the read says it may be old.
+
+**3.8 More aggregates, and fields only their owner sees.** `mean`, and a `where` in an aggregate; a screen that shows a total without receiving rows. `note to author` in a view sends the bytes only to the window of the subject. From I-28. Keeps rules 5, 7, and 8.
+
+## Phase 4. Guarantees you can show
+
+What no framework can give, because only a compiler that knows who may see each value can give it ([research, group A](research.md#group-a-guarantees-you-can-show)).
+
+**4.1 The kinds that make the rules (I-28, I-29, I-44, I-68).** `Personal[T]`, `Secret`, and `Replica[T]` become kinds that the type checker enforces everywhere, and the passes that find them by the shape of the code are deleted. *Why:* every guarantee below rests on the compiler knowing, without exception, where a personal value goes. Keeps rules 6, 7, and 13.
+
+**4.2 The access map, whole (A1).** `skelpy map` already says who may call each effect and what it changes. It gains the other half: for each field, who sees it, through which view and flow, and whose personal data it is, so the map answers "who can see `Booking.note`" in one line, and `--diff` shows a change to it in review.
+
+**4.3 Personal data, provable (A2).** A key for each person: every personal value in the log is sealed under its subject's key, and `forget` deletes the key, so every copy and backup is unreadable at once; this lifts the [known limit](limits.md#personal-data) that `forget` does not reach a copy, which rule 14 promises. `skelpy person <id>` exports everything held about one person (GDPR articles 15 and 20). Retention and purpose on the field, `personal note of owner: Text keep 2.years for support`: the server clears it on time, a use outside its purpose does not compile, and a record of processing (article 30) is generated from the program. Keeps rule 14.
+
+**4.4 AI inside the application (A6).** Calling a model is an effect that waits on the outside, as a query does. A personal value goes to it only if the program says so, `send note to model for support`, which the map and the record of processing show; what comes back is text that a screen shows as text. *Why:* 22% of what employees paste into generative AI holds personal or payment data (research). Keeps rules 6 and 7.
+
+**4.5 Screens accessible by construction (A5).** The compiler refuses an input without a label, a button without text, an image without a description, and colours whose contrast is below WCAG AA; keyboard use and focus are part of the runtime. *Why:* 95.9% of home pages fail WCAG, and the European Accessibility Act applies since June 2025. Keeps rule 20.
+
+## Phase 5. Organisations, relationships, and many domains
+
+**5.1 Organisations kept apart (A3).** `tenant Company` declares the boundary: every row belongs to one, an effect and a view run inside one, and a read across two does not compile. *Why:* one missing filter shows one company's data to another (the Asana case in the research).
+
+**5.2 Permissions as relationships (A4).** `allow caller in project.members` and `view Doc to project.members`, with roles as data, checked where `allow` and views are checked today.
+
+**5.3 Many domains.** The design below, which is in this repository and in 0.3.0 for one process: what remains is a domain placed on another machine.
+
 
 A domain is the unit that has one log and today's transaction. Adding domains is how the model grows. It is not, by itself, survival of a dead machine: if the node that holds a domain stops, that domain does not answer. Replication and failover are not this milestone.
 
-### Where a domain is
+#### Where a domain is
 
 A scalar name is one domain. `stock` does not split.
 
@@ -45,7 +114,7 @@ An effect that touches two row identities is a crossing, including a call to an 
 
 Queues and locks on a single identity are a second concurrency level inside a domain. They stay specified. On one thread they are not something a program can watch. They are not how domains scale. The unit that serializes a transaction is the domain.
 
-### Delivery
+#### Delivery
 
 Crossing is a later effect. The first effect commits its own writes and the message. A following effect applies the result. Inside a domain the guarantee stays the one from 0.1: one commit, or none. Between domains the outcome is eventual. A window reads the latest commit of its own domain. It does not read a draft from another machine.
 
@@ -57,7 +126,7 @@ The key is a literal `Text` or `Int`, `caller`, a parameter of the kind `Text`, 
 
 This is the delivery. One process can still run both commits in one turn when nothing holds them apart. The same message can also leave one log and commit on another. The sender keeps it until the other log has the key. A duplicate there does not append again. The sender's own values stay as they were. If the node that holds a domain stops, that domain does not answer. Replication and failover are not this milestone.
 
-### Reference data
+#### Reference data
 
 An effect does not read a second domain. A price list that every domain needs is an explicit replica, copied in, not a live read.
 
@@ -67,7 +136,7 @@ replica listed of price = 5
 
 `listed` can move on its own. Writing it where the current `price` is required does not compile, and neither does comparing the two. A later effect that only reads `listed` does not read `price`.
 
-### What may be copied
+#### What may be copied
 
 A value allowed onto a device, through a view, is not thereby allowed onto another node. A `message` is its own declaration, with its own `allow`. The value that crosses keeps only the fields that declaration lists. A `personal` field keeps its mark.
 
@@ -75,40 +144,31 @@ A `personal` value that is copied keeps its mark. It enters the index of every p
 
 `allow`, views, secrets, and personal fields do not get looser because there are more machines.
 
-### Tests
+#### Tests
 
 0.2.0 is held in place by tests. The domain behavior in this repository is held the same way: a deterministic network delays, duplicates, drops, and reorders a message, and a crash sits between the two commits. `skelpy dev` still opens one process. A name is not placed on one machine yet. `forget` of a copy already committed on another log stays unfinished until that log confirms the deletion. If the other node never answers, `forgotten` stays false.
 
 This is not absolute consistency at an unbounded scale. The absolute consistency stays inside the domain. The scale grows by adding domains, not by making one log pretend to be many.
 
-## Ideas from the audit
 
-These came from the problems in [issues](issues.md) and from six programs written as a user would write them. They are not promised. Each says which problem it comes from and which [design rule](design-limits.md) it must keep. An idea that is built is moved up, and one that is turned down is written in design limits with the reason.
+## Phase 6. Running in the real world
 
-**A key per subject (crypto-shredding).** The hashes of crossings are sealed this way already (I-35). The rest of the idea: every personal value in the log is sealed under the key of its subject, and `forget` deletes the key, so every copy and backup is unreadable at once. It closes the `skelpy copy` limit. Keeps rule 14.
+**6.1 Why a value is what it is (C2).** `skelpy why orders[id].total` shows the events that made it, who called them, and when; with a record of what each window was sent, it also answers who saw a field.
 
-**`Personal[T]`, `Secret`, and `Replica[T]` as types.** The rules that work by shapes today (`leaks()`, `rejectCompare`), and `personal`, which the checker now finds by the record of each field (I-68), become type constructors that `fits` and `binop` enforce everywhere, and the syntactic passes are deleted. From I-28, I-29, I-44. Keeps rules 6, 7, and 13.
+**6.2 Updates without downtime (C3).** A new version is checked against the log before it starts, and open windows are told what changed.
 
-**Window names as a namespace.** A screen declares what its window may hold, with kinds, as a view declares what it may see, and the server checks every frame against it. From I-25. Keeps rules 9 and 12.
+**6.3 A security report from the program (C4).** `skelpy surface` prints what a window can call, the gates, the secrets, and what crosses to other systems: the start of the documentation the Cyber Resilience Act asks for.
 
-**Forms.** `form NewRoom -> open_room(title) { input title label "Room" ... button "create" }` submits once per gesture with one call id, clears its locals when the effect commits and keeps them when it refuses. A typed input (`input seats: Int`) parses on the device as a preview and on the server as the argument check. `if refused open_room { text "{refusal open_room}" }` shows the outcome in place, kept per window and not in the log. From I-45. Keeps rules 9, 12, and 13.
+**6.4 An agent on a running server (AI5).** Tools of `skelpy mcp` that read a running server, its state, its log, `why`; tools that change it are signed by the operator's key and confirmed by a person through the protocol's input requests.
 
-**`reads`: a read of a second row that may be stale.** `effect add_to_cart(product: Id, qty: Int) reads catalog[product]` reads a row of a replica, takes no lock, and records the version that it read. A role check is `reads roles[caller]`, and a price is read on the server and not sent by the client, which is what the one-row rule forces a program to do today. A view field may be a lookup into a replica (`author_name = names[author].name`). From I-44. Keeps rules 1 and 2, since the read is declared as one that may be old.
+**6.5 Offline windows with the same rules (C1).** A window keeps what its views gave it and the effects called while offline; the server runs each behind the same `allow`, and a refused one comes back as a refusal.
 
-**More aggregates.** `mean`, and a `where` in an aggregate, beside the `sum` and `count` that `declassify` takes; and a screen that shows a total without receiving rows. From I-28.
+**6.6 Constrained writing (AI6).** The grammar published for constrained decoding (GBNF, Lark), so a model that writes through such a decoder cannot write Skelpy that does not parse.
 
-**Owner-only fields in a view.** `note to author` sends the bytes only to the window whose caller is the subject, and an empty slot to everyone else. From I-28. Keeps rules 5 and 7.
+## Not now
 
-**A bounded `for` in an effect, over a list value.** `for l in c.lines limit 20 { after 0.ms take_stock(l.product, l.qty) key l.id else release(caller) }` iterates a list the effect already holds, with a limit that is required, and may only send crossings or touch the same row. From the shop program, where the checkout of N lines became a recursive chain of `after`. Keeps rules 1, 2, and 18.
+- **MongoDB.** The decision is written in [databases](design/databases.md): the owner chose to leave it for now.
 
-**An `Int` and `Text` library.** `min`, `max`, `Int.parse` that gives an `Option`, and a closed list of methods: `Text.length`, `trim`, `lower`, `upper`, `starts_with`, `List.length`, `first`, `last`. A method that is not in the list is a compile error. Money gets `amount.percent(22, round half_even)` and `amount.split(3)`, whose parts sum back, with the rounding written and never implied (rule 15: no float).
+## Done in another form
 
-**Order and window of a flow.** `sort field desc` and `limit 50 from end`, so a chat shows its last messages. Both are bounded and the row index already keeps the order. Keeps rule 18.
-
-**A URL for each screen.** `go Chat(id)` pushes `/Chat/<id>` with typed arguments, the server checks the screen's `allow` when it is opened by URL, and `back` is the browser's history. A reload stays on the screen.
-
-**A package that uses another.** `require` in a package's manifest, installed and locked with it, and a file of the package that `use`s what it requires through the same lock. From I-58.
-
-**`skelpy install`.** It rebuilds `packages/` from `sky.lock.json`, compares each hash, and refuses a change, so a checkout is reproducible and `packages/` need not be committed. From I-58.
-
-**Hand-written ids that are not sequential.** `Id.new()` today gives `...01000000`, `...02000000`, which are guessable and unreadable on a screen. An Id is random in 128 bits and the log keeps it, so a replay gives the same one. A short form is for people to read.
+- **Window names as a namespace (I-25).** The server checks every value a window keeps against the kind the compiler found for that name on that screen ([reference](reference.md#what-a-window-sends)), which is what the idea was for; a declaration of the kinds by hand would add nothing the compiler does not already know.

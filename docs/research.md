@@ -1,6 +1,6 @@
 # Research: what would make Skelpy worth choosing
 
-Status: research for a decision, 2026-12-06; part two, on AI writing the program, the same day. Nothing here is in the roadmap until the maintainer picks it. Sources are at the end.
+Status: research for a decision, 2026-12-06; part two, on AI writing the program, the same day. The [roadmap](roadmap.md) takes these proposals up, in its own order and by their letters, since the owner asked on 6 December 2026 that it be built on this research. Sources are at the end.
 
 ## In one paragraph
 

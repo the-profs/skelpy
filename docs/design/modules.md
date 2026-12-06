@@ -150,7 +150,7 @@ A module may hold any declaration a program may. Some rules keep the program one
 
 - **No cycles.** If `orders` imports `accounts`, `accounts` cannot import `orders`, directly or through others. The error names the cycle. A cycle says that two files are one part; the fix is a third module that both import, or one file. A cycle also makes it unclear which file owns a record that the other uses.
 - **Nothing runs on import.** A file declares; it does not execute. The start value of a `shared` is a value, not code that runs. Importing a module twice is importing it once, and the order of imports changes nothing.
-- **One entry.** Screens can be in any module. The first screen of the entry file is the one a window opens on, as today; `go orders.Detail(id)` opens another. A screen's URL is its module path and name, `/orders/Detail/<id>` (see "A URL for each screen" in the roadmap).
+- **One entry.** Screens can be in any module. The first screen of the entry file is the one a window opens on, as today; `go orders.Detail(id)` opens another. A screen's URL is its module path and name, `/orders/Detail/<id>` (roadmap, step 3.5).
 - **Schedules and gates** may be in any module, and they call effects that the module can see.
 - **Migrations** are beside the record they migrate.
 
@@ -162,7 +162,7 @@ A module may hold any declaration a program may. Some rules keep the program one
 
 ## Packages with modules
 
-A package is built of modules as a program is. Its manifest names its entry file, `lib.sky` by default, and what that file exports is what a program that uses the package gets: `use money_format { euros }`. Its other modules are reached as `use money_format.rounding`, unless they are under `internal`. Inside a package, its own files `import` each other. A package imports the packages it requires through its own `sky.json`, and the lock of the program holds them all ("A package that uses another" in the roadmap). The rest of the rules of packages, the hash, the lock, no state, stay as they are.
+A package is built of modules as a program is. Its manifest names its entry file, `lib.sky` by default, and what that file exports is what a program that uses the package gets: `use money_format { euros }`. Its other modules are reached as `use money_format.rounding`, unless they are under `internal`. Inside a package, its own files `import` each other. A package imports the packages it requires through its own `sky.json`, and the lock of the program holds them all (roadmap, step 1.2). The rest of the rules of packages, the hash, the lock, no state, stay as they are.
 
 ## Keywords
 
