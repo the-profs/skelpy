@@ -48,6 +48,8 @@ jobs:
         run: bun bench/disk.ts
       - name: Opening a log on disk
         run: bun bench/open.ts
+      - name: The file against SQLite
+        run: bun bench/store.ts
 
   release:
     name: release build

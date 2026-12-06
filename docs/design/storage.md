@@ -1,6 +1,6 @@
 # Design: where the log is kept
 
-Status: proposed, with a measurement to decide it (step 2 below).
+Status: measured on 2026-12-06; SQLite meets the gate (see "The measurement"). The store is built behind an interface in the steps below.
 
 ## What is decided, and what is open
 
@@ -36,7 +36,21 @@ What is open is the medium: the file Skelpy writes today, or a database engine t
 4. `skelpy copy` converts: a `.sky.log` into the new store, and back, for as long as the file format is supported. A log of 0.3.0 is opened by the next release.
 5. PostgreSQL as a second store, after the connections of [databases](databases.md) bring a PostgreSQL driver into the codebase. Then the store of a deployment is chosen by the address: `skelpy serve app.sky --store postgres://...`.
 
-## Why not decide now
+## The measurement
+
+`bench/store.ts` writes 32000 events with a personal field through the server (17.2 MB), then stores the same frames in the file and in SQLite (WAL, `synchronous = FULL`, so a commit answered is on disk in both) on the same disk, and measures each. Two runs on a Linux machine of the cloud:
+
+| | file | SQLite |
+| --- | --- | --- |
+| a commit that waits for its own sync | 0.18 ms | 0.13 to 0.37 ms |
+| a commit that shares a sync with 49 others | 0.006 ms | 0.006 to 0.010 ms |
+| reading every event back, as bytes | 23 to 26 ms | 18 to 19 ms |
+| reading one event by its number | 19 to 21 ms (the whole file) | 0.007 ms |
+| clearing a person from 20 events | 53 to 61 ms (the whole file) | 0.19 ms |
+
+A grouped commit costs the same, well inside twice; reading one event and clearing a person stop growing with the history, which is what checkpoints, `--at`, and `forget` need. So the gate is met, and SQLite becomes the store. The frames are stored as they are, with their sums and salt, so a damaged row is found as a damaged frame is today: SQLite does not check its pages by itself. The figures of the disk change with the machine; the bench is in CI so the comparison is run again on each change.
+
+## Why measure first
 
 The choice touches every commit. The measurement is a few days of work and it gives the answer. Building checkpoints on the file first would be work that option B makes unnecessary, and building on SQLite without measuring would risk the commit cost that the group `fsync` won. So step 1 and 2 come before checkpoints.
 
