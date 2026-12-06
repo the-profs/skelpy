@@ -1,6 +1,6 @@
 # Design: connecting to a database
 
-Status: reads and writes of PostgreSQL are built (see Databases in the reference). `skelpy check --db` and the other databases are to come.
+Status: reads and writes of PostgreSQL, and `skelpy check --db`, are built (see Databases in the reference). The other databases are to come.
 
 ## The problem
 
@@ -44,7 +44,7 @@ effect search(shop: secret, words: Text) -> List[Product] {
 - `query[Kind]` gives `List[Kind]`, `one[Kind]` an `Option[Kind]`. Every row is checked against the record, column by column, as the server checks the arguments of a call: a `NULL` in a field that is not an `Option`, a number too large for an `Int`, or a missing column is a failure of the call, never a wrong value in the program. `Money` reads an integer number of cents, so no float enters (rule 15).
 - A read has a limit: a query without `limit` reads at most 1000 rows and fails above it, so a screen cannot pull a whole table by mistake.
 - An effect that queries waits on the outside. It does not write shared state (the rule today: an effect is a transaction or a wait, never both). What it read reaches the state through an effect it calls with `after`, which is a transaction.
-- `skelpy check --db shop=postgres://...` asks the database to prepare each query and compares its columns with the record, so a wrong column is found before the program runs.
+- `skelpy check --db` asks the database to prepare each statement and compares its columns and values with the program, so a wrong column is found before the program runs. The address comes from the environment, as the server's does, and is never written on the command line, where a shell's history and `ps` would show the password.
 
 ## Writing
 
@@ -84,6 +84,10 @@ What was decided, and why:
 - **The key's table.** `skelpy_done (key text primary key, hash text, done_at timestamptz)` is made by the first write with `create table if not exists`. A database where the program may not create it is given it by its owner. The keys stay: a write sent after a long time is still known. A program that wants them gone deletes old rows itself, as it would any table.
 
 Measured by `bench/query.ts`. The runtime's part of a call that sends a write and of the `then` that records it is about 0.07 ms, beside 0.05 ms for a call that commits. Against a local PostgreSQL, 500 writes, each in its own transaction with its key, are sent and recorded in about 0.5 s; the driver alone does one in 0.14 ms with 8 at once, and the rest is the round trips of the transaction and the commit of each. The outbox was a cost found by measuring: finding the head of each intention walked the outbox once for each message, so 2000 queued writes took 28 s to drain. The heads are now found in one walk for each round of a pass, and the writes that wait for room are not looked at: 2000 take 1.5 s.
+
+## How the check was built
+
+`PREPARE` analyzes a statement without running it, in PostgreSQL as in MySQL, and `pg_prepared_statements` says the type the database chose for each value. The columns of a query are read by running it inside `select * from (...) limit 0` with each value NULL: it reads no row, and the answer names each column, its type, and the table and column it comes from, whose `not null` is read from `pg_attribute`. All of it happens in a transaction of the pool that reads only, so a write that is checked is never run. The comparison itself, `problemsOf`, is a function of the program and of what the database said, and is tested without a database.
 
 ## How it is built
 

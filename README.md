@@ -54,7 +54,7 @@ Then open [http://localhost:4173](http://localhost:4173) in two windows.
 | Command | What it does |
 | --- | --- |
 | `skelpy dev <file.sky>` | Run the program and serve the screens to this machine; `--host 0.0.0.0` opens it to the network |
-| `skelpy check <file.sky>` | Compile the program and say every mistake |
+| `skelpy check <file.sky> [--db]` | Compile the program and say every mistake; `--db` also asks each database about each statement |
 | `skelpy test [file.sky \| folder]` | Run the `test` blocks of a program, or of every program under a folder |
 | `skelpy build <file.sky> [--host] [--runtime <folder>]` | Write a standalone server for that program under `dist/`: the `skelpy` command of each system with the program after it. It keeps its log beside itself |
 

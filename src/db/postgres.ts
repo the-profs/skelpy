@@ -3,6 +3,7 @@
 // itself. The pool that writes is opened by the first write and runs each one in a transaction with its key. In both,
 // a statement that runs longer than its time is stopped by the database.
 import { DONE_TABLE, paramCell, WriteError, type Driver, type Row, type Written } from "./driver.ts";
+import type { Column, Description } from "./check.ts";
 import type { Value } from "../value/value.ts";
 
 export type PostgresOptions = { max?: number; writers?: number; statementMs?: number; connectMs?: number };
@@ -71,6 +72,42 @@ export function postgresDriver(url: string, options: PostgresOptions = {}): Driv
       } catch (err) {
         throw err instanceof WriteError ? err : failure(err);
       }
+    },
+    async describe(text: string, write: boolean): Promise<Description> {
+      const statement = text.trim().replace(/;\s*$/, "");
+      // In a transaction that reads only and is rolled back: PREPARE analyzes the statement without running it, and
+      // the database says the type of each value. A query is also run with limit 0 and its values NULL, which reads
+      // nothing and says the name and type of each column, and the table column it comes from.
+      return (await reader.begin(async (tx: typeof reader) => {
+        await tx.unsafe(`prepare skelpy_check as ${statement}`);
+        const [prepared] = (await tx.unsafe(`select array(select format_type(t, null) from unnest(parameter_types) as t) as params, array(select t::oid from unnest(parameter_types) as t) as oids from pg_prepared_statements where name = 'skelpy_check'`)) as { params: string[]; oids: number[] }[];
+        await tx.unsafe("deallocate skelpy_check");
+        const params = prepared?.params ?? [];
+        const enumOf = async (oids: number[]) =>
+          new Map(((await tx.unsafe(`select t.oid::int as oid, format_type(t.oid, null) as name, array(select e.enumlabel::text from pg_enum e where e.enumtypid = t.oid order by e.enumsortorder) as labels from pg_type t where t.oid = any($1::oid[]) and t.typtype = 'e'`, [oids])) as { oid: number; name: string; labels: string[] }[]).map((row) => [row.oid, row]));
+        const paramEnums = await enumOf(prepared?.oids ?? []);
+        const description: Description = { params, columns: [], enums: [...paramEnums.values()].map((row) => row.name) };
+        if (write) return description;
+        const result = (await tx.unsafe(`select * from (${statement}) as skelpy_rows limit 0`, params.map(() => null) as never[])) as unknown as { columns?: { name: string; type: number; table: number; number: number }[] };
+        const columns = result.columns ?? [];
+        const types = new Map(((await tx.unsafe(`select oid::int as oid, format_type(oid, null) as name from pg_type where oid = any($1::oid[])`, [columns.map((column) => column.type)])) as { oid: number; name: string }[]).map((row) => [row.oid, row.name]));
+        const enums = await enumOf(columns.map((column) => column.type));
+        const fromTable = columns.filter((column) => column.table > 0 && column.number > 0);
+        const notNull = new Set(
+          fromTable.length
+            ? ((await tx.unsafe(`select attrelid::int as rel, attnum::int as num from pg_attribute where attnotnull and (attrelid, attnum) in (select unnest($1::oid[]), unnest($2::int2[]))`, [fromTable.map((column) => column.table), fromTable.map((column) => column.number)])) as { rel: number; num: number }[]).map((row) => `${row.rel}:${row.num}`)
+            : [],
+        );
+        description.columns = columns.map((column): Column => ({
+          name: column.name,
+          type: types.get(column.type) ?? String(column.type),
+          // A column read straight from a table may be NULL unless the table says not null; one the query computes
+          // may be anything, and is left to the row check.
+          nullable: column.table > 0 && column.number > 0 ? !notNull.has(`${column.table}:${column.number}`) : null,
+          ...(enums.has(column.type) ? { labels: enums.get(column.type)!.labels } : {}),
+        }));
+        return description;
+      })) as Description;
     },
     async close() {
       await Promise.all([reader.close(), writer?.close()]);

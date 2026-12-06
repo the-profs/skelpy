@@ -433,3 +433,100 @@ screen Page { text "x" }
     expect(() => load(source.replace(", email) key", ", \"x\") key"))).not.toThrow();
   });
 });
+
+// `skelpy check --db`: what a database says of each statement, held against the program.
+describe("a statement held against what its database says", () => {
+  const { problemsOf, statementsOf } = require("../src/db/check.ts") as typeof import("../src/db/check.ts");
+  const source = `enum Mood { Happy, Sad }
+record Item {
+  id: Int
+  name: Text
+  price: Money[eur]
+  note: Option[Text]
+  mood: Mood
+  added: Time
+}
+secret shop = postgres(env("SHOP_URL"))
+effect find(shop: secret, id: Int, mood: Mood) -> List[Item] {
+  allow anyone
+  shop.query[Item]("select id, name, price, note, mood, added from items where id = $1 and mood = $2", id, mood)
+}
+effect add(shop: secret, id: Int, when: Time) {
+  allow anyone
+  after 0.ms shop.exec("insert into items (id, added) values ($1, $2)", id, when) key id else no(id)
+}
+effect no(id: Int) {
+  allow caller == clock
+}
+screen Page { text "x" }
+`;
+  const prog = load(source);
+  const [find, add] = statementsOf(prog);
+  const column = (name: string, type: string, nullable: boolean | null = false, labels?: string[]) => ({ name, type, nullable, ...(labels ? { labels } : {}) });
+  const right = [column("id", "bigint"), column("name", "text"), column("price", "bigint"), column("note", "text", true), column("mood", "mood", false, ["Happy", "Sad"]), column("added", "timestamp with time zone")];
+
+  test("every statement of the program is found, with the kinds of its values", () => {
+    expect(find).toMatchObject({ db: "shop", kind: "Item", write: false, params: [{ k: "int" }, { k: "tag" }] });
+    expect(add).toMatchObject({ db: "shop", write: true, params: [{ k: "int" }, { k: "time" }] });
+  });
+
+  test("a statement that is what the program reads finds nothing", () => {
+    expect(problemsOf(prog, find!, { params: ["bigint", "mood"], columns: right, enums: ["mood"] })).toEqual([]);
+  });
+
+  test("each mistake the row check would find when it runs is found before", () => {
+    const wrong = [column("id", "numeric"), column("price", "numeric(10,2)"), column("note", "text", true), column("mood", "mood", false, ["Happy", "Sad", "Angry"]), column("added", "timestamp without time zone", true), column("extra", "text")];
+    expect(problemsOf(prog, find!, { params: ["text", "mood"], columns: wrong, enums: ["mood"] })).toEqual([
+      "$1: a whole number is given where text is asked for",
+      "a numeric may hold a fraction; read it as a whole number, ::bigint",
+      "no column name, which Item asks for",
+      "an amount is read as whole cents; read price as round(price * 100)::bigint, or keep cents in the table",
+      "mood may hold 'Angry', which is not a tag of Mood",
+      "added is a time without a zone, which is no instant; read it as added at time zone 'UTC', or keep a timestamptz",
+      "added may be NULL, and is not an Option of Item; make the field an Option, or the column not null",
+      "a column extra, which is not a field of Item",
+    ]);
+  });
+
+  test("a Time given to a timestamp says how to write it", () => {
+    expect(problemsOf(prog, add!, { params: ["bigint", "timestamp with time zone"], columns: [] })).toEqual(["$2: a Time is given as milliseconds; write to_timestamp($2 / 1000.0)"]);
+    expect(problemsOf(prog, add!, { params: ["bigint", "bigint", "text"], columns: [] })).toEqual(["the statement asks for 3 values, and is given 2"]);
+  });
+});
+
+describe.skipIf(!url)("skelpy check --db", () => {
+  const admin = url ? new Bun.SQL(url) : null;
+  const schema = `skelpy_check_${process.pid}`;
+  afterAll(async () => {
+    await admin?.unsafe(`drop schema if exists ${schema} cascade`);
+    await admin?.close();
+  });
+
+  test("asks the database of each statement, and says each mistake where it is written", async () => {
+    const { mkdtempSync, rmSync, writeFileSync } = await import("fs");
+    const { join } = await import("path");
+    const { tmpdir } = await import("os");
+    await admin!.unsafe(`create schema ${schema}`);
+    await admin!.unsafe(`create table ${schema}.items (id bigint primary key, name text not null, price_cents bigint not null, note text)`);
+    const dir = mkdtempSync(join(tmpdir(), "skelpy-check-"));
+    const program = (columns: string) => `record Item {\n  id: Int\n  name: Text\n  price: Money[eur]\n  note: Option[Text]\n}\nsecret shop = postgres(env("SKELPY_TEST_POSTGRES"))\neffect all(shop: secret) -> List[Item] {\n  allow anyone\n  shop.query[Item]("select ${columns} from ${schema}.items")\n}\neffect add(shop: secret, id: Int, name: Text) {\n  allow anyone\n  after 0.ms shop.exec("insert into ${schema}.items (id, name, price_cents) values ($1, $2, 0)", id, name) key id else no(id)\n}\neffect no(id: Int) {\n  allow caller == clock\n}\nscreen Page { text "x" }\n`;
+    const run = (text: string) => {
+      const path = join(dir, "app.sky");
+      writeFileSync(path, text);
+      return Bun.spawnSync(["bun", "src/serve/cli.ts", "check", path, "--db"], { env: { ...process.env, SKELPY_TEST_POSTGRES: url! } });
+    };
+    try {
+      const good = run(program("id, name, price_cents as price, note"));
+      expect(good.stdout.toString()).toContain("shop: 2 statements, ok");
+      expect(good.exitCode).toBe(0);
+      const bad = run(program("id, nam, price_cents as price, note"));
+      expect(bad.stderr.toString()).toMatch(/app\.sky:10:\d+: shop: column "nam" does not exist \(42703\)/);
+      expect(bad.exitCode).toBe(1);
+      const nullable = run(program("id, note as name, price_cents as price, note"));
+      expect(nullable.stderr.toString()).toContain("shop: name may be NULL, and is not an Option of Item");
+      expect(nullable.exitCode).toBe(1);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

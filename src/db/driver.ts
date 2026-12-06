@@ -3,6 +3,7 @@
 import type { Program } from "../check/program.ts";
 import type { SType } from "../syntax/expr.ts";
 import { rec, vbool, vint, vtext, NONE, type Value } from "../value/value.ts";
+import type { Description } from "./check.ts";
 
 // What a column holds as a driver gives it: a value of the language from the memory driver, or a value of JavaScript
 // from a database.
@@ -16,6 +17,9 @@ export type Driver = {
   // there is not run again. `done` when it ran now or ran before with the same hash, `conflict` when the key ran
   // with another hash. A failure throws a WriteError, which says whether trying again may help.
   exec?(sql: string, params: Value[], key: string, hash: string): Written | Promise<Written>;
+  // A statement analyzed and not run, for `skelpy check --db`: the kinds of its values and of its columns. A
+  // statement the database cannot analyze throws, with what the database said.
+  describe?(sql: string, write: boolean): Promise<Description>;
   // How many writes it takes at once. The others wait in the outbox, in their order, and are sent as these end.
   writers?: number;
   close?(): Promise<void> | void;
