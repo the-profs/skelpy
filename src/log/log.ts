@@ -78,6 +78,9 @@ export const CRC = (() => {
 // can hold the bytes of a whole frame, but not one that sums right without the salt, which is in no window: so a
 // frame found inside a cut record is never taken for one that follows it.
 export function crc32(bytes: Uint8Array, salt?: Uint8Array): number {
+  // Bun sums natively, the same CRC-32 as below; the table is for where it is not there.
+  const native = (globalThis as { Bun?: { hash: { crc32(data: Uint8Array, seed?: number): number } } }).Bun?.hash.crc32;
+  if (native) return native(bytes, salt ? native(salt) : 0) >>> 0;
   let c = 0xffffffff;
   if (salt) for (let i = 0; i < salt.length; i++) c = CRC[(c ^ salt[i]!) & 0xff]! ^ (c >>> 8);
   for (let i = 0; i < bytes.length; i++) c = CRC[(c ^ bytes[i]!) & 0xff]! ^ (c >>> 8);
@@ -157,14 +160,19 @@ export function accountFrame(key: string, id: Value, next: number, salt: Uint8Ar
   return frame(encode(rec({ k: vtext("account"), token: vtext(key), id, next: vint(next) })), salt);
 }
 
-export function isAccount(value: Value): boolean {
+// What a frame is: "skelpy-log" for the root, "account" for a visitor, "key" for a person's key, and "" for an
+// event. A log that opens asks it of every frame, so it is read once for each.
+export function frameKind(value: Value): string {
   const kind = field(value, "k");
-  return kind?.t === "text" && kind.s === "account";
+  return kind?.t === "text" ? kind.s : "";
+}
+
+export function isAccount(value: Value): boolean {
+  return frameKind(value) === "account";
 }
 
 export function isHeader(value: Value): boolean {
-  const kind = field(value, "k");
-  return kind?.t === "text" && kind.s === "skelpy-log";
+  return frameKind(value) === "skelpy-log";
 }
 
 export function countTail(buf: Uint8Array, from: number): number {
@@ -182,7 +190,11 @@ export function countTail(buf: Uint8Array, from: number): number {
 }
 
 export function lostEvents(buf: Uint8Array, values: Value[], end: number, committed: number | null): number {
-  const loaded = values.filter((value) => !isHeader(value) && !isAccount(value)).length;
+  let loaded = 0;
+  for (const value of values) {
+    const kind = frameKind(value);
+    if (kind !== "skelpy-log" && kind !== "account") loaded++;
+  }
   const tail = end < buf.length ? countTail(buf, end) : 0;
   const missing = committed === null ? 0 : Math.max(0, committed - loaded);
   return Math.max(missing, tail);
@@ -239,26 +251,46 @@ export function eventValue(event: Event): Value {
   });
 }
 
+// An event read back from its frame. Its fields are taken in one pass, since a log that opens reads thousands.
 export function eventFrom(value: Value): Event {
+  let seq = 0n;
+  let time = 0n;
+  let caller: Value = NONE;
+  let name = "";
+  let args: Value = { t: "list", xs: [] };
+  let result: Value = NONE;
+  let reads: Value = { t: "list", xs: [] };
+  let writes: Value | undefined;
+  let schemaValue: Value | undefined;
+  let schedule: Value = { t: "list", xs: [] };
+  let gateKey = "";
+  let declassify: Value = NONE;
+  let next = -1;
+  let call = "";
+  const fields = value.t === "rec" ? value.f : [];
+  // Read from the last field back, so that of two fields with one name the first is the one kept, as `field` reads it.
+  for (let i = fields.length - 1; i >= 0; i--) {
+    const [key, item] = fields[i]!;
+    switch (key) {
+      case "seq": if (item.t === "int") seq = item.n; break;
+      case "time": if (item.t === "int") time = item.n; break;
+      case "caller": caller = item; break;
+      case "name": if (item.t === "text") name = item.s; break;
+      case "args": args = item; break;
+      case "result": result = item; break;
+      case "reads": reads = item; break;
+      case "writes": writes = item; break;
+      case "schema": schemaValue = item; break;
+      case "schedule": schedule = item; break;
+      case "gate": if (item.t === "text") gateKey = item.s; break;
+      case "declassify": declassify = item; break;
+      case "next": if (item.t === "int") next = Number(item.n); break;
+      case "call": if (item.t === "text") call = item.s; break;
+    }
+  }
   const schema: Record<string, number> = {};
-  const raw = field(value, "schema");
-  if (raw?.t === "rec") for (const [name, version] of raw.f) if (version.t === "int") schema[name] = Number(version.n);
-  return {
-    seq: intOf(value, "seq"),
-    time: intOf(value, "time"),
-    caller: field(value, "caller") ?? NONE,
-    name: textOf(value, "name"),
-    args: field(value, "args") ?? { t: "list", xs: [] },
-    result: field(value, "result") ?? NONE,
-    reads: field(value, "reads") ?? { t: "list", xs: [] },
-    writes: field(value, "writes") ?? rec({}),
-    schema,
-    schedule: field(value, "schedule") ?? { t: "list", xs: [] },
-    gateKey: textOf(value, "gate"),
-    declassify: field(value, "declassify") ?? NONE,
-    next: field(value, "next")?.t === "int" ? Number(intOf(value, "next")) : -1,
-    call: textOf(value, "call"),
-  };
+  if (schemaValue?.t === "rec") for (const [table, version] of schemaValue.f) if (version.t === "int") schema[table] = Number(version.n);
+  return { seq, time, caller, name, args, result, reads, writes: writes ?? rec({}), schema, schedule, gateKey, declassify, next, call };
 }
 
 export function readHeader(root: Value): SchemaHeader {
@@ -294,8 +326,7 @@ export function keyFrame(subject: string, key: string, salt: Uint8Array | null):
 }
 
 export function isKeyFrame(value: Value): boolean {
-  const kind = field(value, "k");
-  return kind?.t === "text" && kind.s === "key";
+  return frameKind(value) === "key";
 }
 
 export function conflictMark(key: string, hash: string): string {
@@ -557,7 +588,8 @@ export function applySchedule(ops: Value[], pending: PendingJob[], owner?: strin
 export function replayPending(log: Event[], open: PendingJob[] = []): PendingJob[] {
   for (const event of log) {
     const ops = event.schedule?.t === "list" ? event.schedule.xs : [];
-    open = applySchedule(ops, open, idKey(event.caller));
+    if (ops.length > 0) open = applySchedule(ops, open, idKey(event.caller));
+    if (open.length === 0) continue;
     const fired = event.args?.t === "list" ? event.args.xs : [];
     open = open.filter((job) => !(job.name === event.name && sameArgs(job.args, fired) && job.at <= event.time));
   }

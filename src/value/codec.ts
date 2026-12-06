@@ -210,18 +210,21 @@ function need(r: { buf: Uint8Array; i: number }, n: number) {
   if (n < 0 || r.i + n > r.buf.length) throw new Error("truncated");
 }
 
+// A log of thousands of events is decoded when it opens, so a number is read from the bytes as they are, and not
+// through a view made for each one.
 function readU32(r: { buf: Uint8Array; i: number }): number {
   need(r, 4);
-  const v = new DataView(r.buf.buffer, r.buf.byteOffset + r.i, 4);
+  const b = r.buf;
+  const i = r.i;
   r.i += 4;
-  return v.getUint32(0, true);
+  return (b[i]! | (b[i + 1]! << 8) | (b[i + 2]! << 16)) + b[i + 3]! * 0x1000000;
 }
 
 function readI64(r: { buf: Uint8Array; i: number }): bigint {
   need(r, 8);
-  const v = new DataView(r.buf.buffer, r.buf.byteOffset + r.i, 8);
-  r.i += 8;
-  return v.getBigInt64(0, true);
+  const low = readU32(r);
+  const high = readU32(r);
+  return BigInt.asIntN(64, (BigInt(high) << 32n) | BigInt(low));
 }
 
 function declared(r: { buf: Uint8Array; i: number }, n: number) {
@@ -239,10 +242,19 @@ function readFields(r: { buf: Uint8Array; i: number }): [string, Value][] {
 function readText(r: { buf: Uint8Array; i: number }): string {
   const n = readU32(r);
   declared(r, n);
-  const bytes = r.buf.slice(r.i, r.i + n);
+  const b = r.buf;
+  const start = r.i;
   r.i += n;
-  return new TextDecoder().decode(bytes);
+  // Most texts of a log are short and plain, such as the names of fields, and are read without a decoder.
+  if (n <= 64) {
+    let i = start;
+    while (i < start + n && b[i]! < 0x80) i++;
+    if (i === start + n) return String.fromCharCode.apply(null, b.subarray(start, start + n) as unknown as number[]);
+  }
+  return TEXT.decode(b.subarray(start, start + n));
 }
+
+const TEXT = new TextDecoder();
 
 function u32(n: number): Uint8Array {
   const b = new Uint8Array(4);

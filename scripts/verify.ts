@@ -19,7 +19,7 @@ run("test");
 step("program tests");
 run("src/serve/cli.ts", "test");
 step("benchmarks");
-for (const bench of ["commit", "personal", "fanout", "mine", "disk"]) run(`bench/${bench}.ts`);
+for (const bench of ["commit", "personal", "fanout", "mine", "disk", "open"]) run(`bench/${bench}.ts`);
 step("release build");
 // The release script replaces dist/ and release/, so what was there is put away first and put back after.
 const kept = mkdtempSync(join(tmpdir(), "skelpy-verify-"));

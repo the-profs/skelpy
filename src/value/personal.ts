@@ -39,25 +39,38 @@ export function personalSubjects(value: Value, out: Value[] = []): Value[] {
   return out;
 }
 
+// The domain of a mark: where it is, down to the row. It is written out only when a mark is found in it, since
+// most rows hold none and a log that opens walks every row of every event.
+type Domain = { text?: string; up?: Domain; id?: Value };
+
+function domainText(dom: Domain): string {
+  dom.text ??= `${domainText(dom.up!)}:${idKey(reveal(dom.id!) ?? dom.id!)}`;
+  return dom.text;
+}
+
 function walkMarks(value: Value, domain: string, visit: (key: string, domain: string) => void) {
-  const walk = (item: Value, dom: string) => {
+  const walk = (item: Value, dom: Domain) => {
     if (item.t === "personal") {
-      visit(idKey(item.subject), dom);
+      visit(idKey(item.subject), domainText(dom));
       walk(item.v, dom);
       return;
     }
     // A list row extends the domain. list, record, some, and personal are the containers in mapContainers.
     if (item.t === "list") {
       for (const child of item.xs) {
-        const id = child.t === "rec" ? child.f.find((pair) => pair[0] === "id")?.[1] : undefined;
-        walk(child, id ? `${dom}:${idKey(reveal(id) ?? id)}` : dom);
+        if (child.t !== "rec") {
+          walk(child, dom);
+          continue;
+        }
+        const id = child.f.find((pair) => pair[0] === "id")?.[1];
+        walk(child, id ? { up: dom, id } : dom);
       }
       return;
     }
     if (item.t === "rec") for (const [, child] of item.f) walk(child, dom);
     if (item.t === "some") walk(item.v, dom);
   };
-  walk(value, domain);
+  walk(value, { text: domain });
 }
 
 export function indexMarks(index: Map<string, Set<string>>, forgetDone: Set<string>, value: Value, domain: string) {

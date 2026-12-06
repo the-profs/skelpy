@@ -46,6 +46,8 @@ jobs:
         run: bun bench/mine.ts
       - name: Commit cost with the disk
         run: bun bench/disk.ts
+      - name: Opening a log on disk
+        run: bun bench/open.ts
 
   release:
     name: release build
