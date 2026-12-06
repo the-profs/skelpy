@@ -34,7 +34,8 @@ import {
   type PendingJob,
 } from "../../log/log.ts";
 import { crossingOrders } from "./crossing.ts";
-import { renameEvent, renameHeader } from "../../log/rename.ts";
+import { renameEvent, renameHeader, renameValue } from "../../log/rename.ts";
+import type { CheckpointData } from "./checkpoint.ts";
 import { tokenKey } from "../call/admit.ts";
 import { redactValue } from "../../value/personal.ts";
 import { carryRows, rowsWritten } from "../../value/rows.ts";
@@ -100,7 +101,9 @@ export function exportJournal(state: Journal): Uint8Array {
   return encode(logRoot(state, state.log.map(eventValue)));
 }
 
-export function ingestLog(state: Journal, bytes: Uint8Array, hooks: { reindex(): void; deliver(): void }): number {
+// `start` is a checkpoint: the bytes then hold the root and only the frames after it, and what the checkpoint keeps
+// stands for the events before it.
+export function ingestLog(state: Journal, bytes: Uint8Array, hooks: { reindex(): void; deliver(): void }, start?: CheckpointData): number {
   const framed = hasMagic(bytes);
   const scanned = framed ? scanFrames(bytes) : legacyFrames(bytes);
   const { values: frames, end, lost } = scanned;
@@ -132,21 +135,26 @@ export function ingestLog(state: Journal, bytes: Uint8Array, hooks: { reindex():
   state.log = (embeddedEvents.length > 0 ? embeddedEvents : appended).map((value) => renameEvent(renames, eventFrom(value)));
   state.subjectKeys.clear();
   const keys = field(root, "keys");
-  if (keys?.t === "rec") for (const [subject, key] of keys.f) if (key.t === "text") state.subjectKeys.set(subject, key.s);
+  if (start) for (const [subject, key] of start.subjectKeys) state.subjectKeys.set(subject, key);
+  else if (keys?.t === "rec") for (const [subject, key] of keys.f) if (key.t === "text") state.subjectKeys.set(subject, key.s);
   for (const item of keyFrames) state.subjectKeys.set(textOf(item, "subject"), textOf(item, "key"));
   const seq = field(root, "seq");
   const time = field(root, "time");
   const next = field(root, "next");
   if (seq?.t === "int") state.seq = seq.n;
   if (time?.t === "int") state.time = time.n;
+  if (start && start.seq > state.seq) state.seq = start.seq;
+  if (start && start.time > state.time) state.time = start.time;
   // The header says where the log stood when it was last written whole. What was appended since is later.
   for (const event of state.log) {
     if (event.seq > state.seq) state.seq = event.seq;
     if (event.time > state.time) state.time = event.time;
   }
   if (next?.t === "int") state.nextId = Number(next.n);
+  if (start && start.nextId > state.nextId) state.nextId = start.nextId;
   state.accounts.clear();
-  const accounts = field(root, "accounts");
+  if (start) for (const [token, id] of start.accounts) state.accounts.set(token, id);
+  const accounts = start ? undefined : field(root, "accounts");
   // A log from before tokens were hashed has the tokens themselves, which are 32 characters and not 64.
   let legacy = false;
   if (accounts?.t === "rec") {
@@ -172,7 +180,12 @@ export function ingestLog(state: Journal, bytes: Uint8Array, hooks: { reindex():
   if (legacy) state.rewrite = true;
   const gates = field(root, "gates");
   const given = new Set<string>();
-  if (gates?.t === "rec") {
+  if (start) {
+    for (const [name, id] of start.gateIds) {
+      state.gateIds.set(name, id);
+      given.add(name);
+    }
+  } else if (gates?.t === "rec") {
     for (const [name, id] of gates.f) {
       state.gateIds.set(name, id);
       given.add(name);
@@ -182,10 +195,10 @@ export function ingestLog(state: Journal, bytes: Uint8Array, hooks: { reindex():
   // the history, so a log that holds one is not read as if the events were all there.
   const snapshot = field(root, "snapshot");
   if (snapshot && snapshot.t !== "none") throw new Error("this log was compacted, and this version of skelpy reads only a log that has every event");
-  state.shared = foldShared(state, null);
+  state.shared = foldShared(state, null, start ? checkpointShared(state.prog, start) : undefined);
   // A log from before the next identity was kept with each commit does not say what was handed out since it
   // was last written whole, so it is read for the largest one.
-  if (state.log.some((event) => event.next < 0)) state.nextId = Math.max(state.nextId, idFloor(state));
+  if (!start && state.log.some((event) => event.next < 0)) state.nextId = Math.max(state.nextId, idFloor(state));
   // A gate that the log does not know is new to this program. It gets an identity that nobody has, and not the one
   // the world made for it before it read the log, which a person may already hold.
   for (const gate of state.prog.gates) {
@@ -193,21 +206,25 @@ export function ingestLog(state: Journal, bytes: Uint8Array, hooks: { reindex():
     state.gateIds.set(gate.name, vid(state.nextId++));
     state.rewrite = true;
   }
-  state.pending = replayPending(state.log, []);
-  state.gateKeys = new Set(state.log.map((event) => event.gateKey).filter((key) => key.length > 0));
+  const rename = (name: string) => renames.get(name) ?? name;
+  state.pending = replayPending(state.log, start ? start.pending.map((job) => ({ ...job, name: rename(job.name), args: job.args.map((arg) => renameValue(renames, arg)) })) : []);
+  state.gateKeys = new Set([...(start?.gateKeys ?? []), ...state.log.map((event) => event.gateKey).filter((key) => key.length > 0)]);
   state.doneCross = new Set([...state.gateKeys].filter((key) => key.startsWith(CROSS)).map(carriedKey));
-  state.crossHash = new Map();
-  state.outbox = foldCrossings(state.log, [], state.doneCross, state.crossHash);
+  state.crossHash = new Map(start?.crossHash ?? []);
+  const outbox = (start?.outbox ?? []).map((job) => ({ ...job, name: rename(job.name), elseName: rename(job.elseName), args: job.args.map((arg) => renameValue(renames, arg)), elseArgs: job.elseArgs.map((arg) => renameValue(renames, arg)) }));
+  state.outbox = foldCrossings(state.log, outbox, state.doneCross, state.crossHash);
   const forgotten = field(root, "forgotten");
+  for (const item of start?.forgetDone ?? []) state.forgetDone.add(item);
   if (forgotten?.t === "list") {
     for (const item of forgotten.xs) if (item.t === "text") state.forgetDone.add(item.s);
   }
   hooks.reindex();
   state.nextOrd = crossingOrders(state.log);
+  for (const [intent, ord] of start?.nextOrd ?? []) if (ord > (state.nextOrd.get(intent) ?? 0)) state.nextOrd.set(intent, ord);
   if (state.autoDeliver) hooks.deliver();
   for (const job of state.everyNext) {
-    const last = [...state.log].reverse().find((event) => event.name === job.name);
-    job.at = nextEvery(job, last?.time ?? state.time);
+    const last = [...state.log].reverse().find((event) => event.name === job.name)?.time ?? lastOf(start, renames, `effect:${job.name}`);
+    job.at = nextEvery(job, last ?? state.time);
   }
   const oneFrame = embeddedEvents.length > 0 && frames.length === 1;
   state.durable = framed && !oneFrame ? state.log.length : 0;
@@ -306,7 +323,7 @@ export function persistJournal(
   state: Journal,
   event: Event | undefined,
   io: {
-    append: ((bytes: Uint8Array) => void) | null;
+    append: ((bytes: Uint8Array, seq?: number) => void) | null;
     store: ((bytes: Uint8Array) => void) | null;
     count: ((events: number) => void) | null;
   },
@@ -314,7 +331,7 @@ export function persistJournal(
   const rewrite = state.rewrite;
   state.rewrite = false;
   if (!rewrite && event && io.append && state.headed && state.durable === state.log.length - 1) {
-    io.append(frame(encode(eventValue(event)), state.salt));
+    io.append(frame(encode(eventValue(event)), state.salt), Number(event.seq));
     state.durable = state.log.length;
     io.count?.(state.log.length);
     return;
@@ -324,10 +341,12 @@ export function persistJournal(
   if (io.store) state.headed = true;
 }
 
-export function foldShared(state: Journal, until: bigint | null): Map<string, Value> {
+// `from` is the state at a checkpoint, which the events of the log come after.
+export function foldShared(state: Journal, until: bigint | null, from?: Map<string, Value>): Map<string, Value> {
   const shared = new Map<string, Value>();
   const folds = new Map<string, RowFold>();
   for (const item of state.prog.shared.values()) shared.set(item.name, evalExpr(item.init, new Map()));
+  for (const [name, value] of from ?? []) shared.set(name, value);
   for (const event of state.log) {
     if (until !== null && event.time > until) break;
     if (event.writes.t !== "rec") continue;
@@ -490,6 +509,30 @@ function logRoot(state: Journal, events: Value[]): Value {
     events: { t: "list", xs: events },
     forgotten: { t: "list", xs: [...state.forgetDone].map((key) => vtext(key)) },
   });
+}
+
+// The last time a checkpoint keeps for `kind:name`, where the name may be one the program gives with `was`.
+function lastOf(start: CheckpointData | undefined, renames: Map<string, string>, wanted: string): bigint | undefined {
+  if (!start) return undefined;
+  for (const [key, at] of start.everyLast) {
+    const colon = key.indexOf(":");
+    const name = key.slice(colon + 1);
+    if (`${key.slice(0, colon)}:${renames.get(name) ?? name}` === wanted) return at;
+  }
+  return undefined;
+}
+
+// The state a checkpoint keeps, under the names the program gives it now and at the versions of its records now.
+function checkpointShared(prog: Program, start: CheckpointData): Map<string, Value> {
+  const out = new Map<string, Value>();
+  for (const [name, value] of start.shared) out.set(prog.renames.get(name) ?? name, migrateValue(prog, renameValue(prog.renames, value), renameSchema(prog, start.schema)));
+  return out;
+}
+
+function renameSchema(prog: Program, schema: Record<string, number>): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const [name, version] of Object.entries(schema)) out[prog.renames.get(name) ?? name] = version;
+  return out;
 }
 
 function migrateValue(prog: Program, value: Value, schema: Record<string, number> | undefined): Value {

@@ -17,6 +17,7 @@ import { accountId, CODE_LIFE_MS, CODES_PER_PERSON, codeKey, JOIN_FAILURES, JOIN
 import { deliverReady, headCrossing } from "./journal/crossing.ts";
 import { createFlowCache } from "./session/flow.ts";
 import { renameEvent, renameHeader, renameValue } from "../log/rename.ts";
+import { checkpointValue, type CheckpointData } from "./journal/checkpoint.ts";
 import { exportJournal, foldShared, everyMark, lastEveryRun, nextEvery, ingestLog, patchesAfter, persistAccount, persistJournal, persistKey, revertForgets, type EveryJob, type Journal } from "./journal/journal.ts";
 import { type CallMode, type LiveCall, type Outcome } from "./call/outcome.ts";
 import { createPatchCache, fanout as runFanout } from "./session/patch.ts";
@@ -155,7 +156,8 @@ export class World {
   private foldStats = new Map<string, { collection: string; rows: number; personal: boolean }>();
   private declassifyAt = new Map<string, bigint>();
   store: ((bytes: Uint8Array) => void) | null = null;
-  append: ((bytes: Uint8Array) => void) | null = null;
+  // `seq` is the number of the event a frame holds, for a store that finds events by it.
+  append: ((bytes: Uint8Array, seq?: number) => void) | null = null;
   count: ((events: number) => void) | null = null;
   afterCommit: (() => Promise<void>) | null = null;
   flush: (() => void) | null = null;
@@ -207,7 +209,10 @@ export class World {
   }
 
   account(token: string): Value {
-    return accountId(this.accounts, token, () => vid(this.nextId++), (key, id) => persistAccount(this.journal(), key, id, { append: this.append, store: this.store }));
+    return accountId(this.accounts, token, () => vid(this.nextId++), (key, id) => {
+      if (this.rewrite || !this.headed) this.materialize();
+      persistAccount(this.journal(), key, id, { append: this.append, store: this.store });
+    });
   }
 
   // ---- one person on more than one device
@@ -250,6 +255,7 @@ export class World {
     const token = newToken();
     const hashed = tokenKey(token);
     this.accounts.set(hashed, link.id);
+    if (this.rewrite || !this.headed) this.materialize();
     persistAccount(this.journal(), hashed, link.id, { append: this.append, store: this.store });
     return { token };
   }
@@ -822,6 +828,7 @@ export class World {
 
   private reindexCalls() {
     this.answered.clear();
+    for (const [key, seq] of this.baseAnswered) this.answered.set(key, seq);
     for (const event of this.log) if (event.call) this.answered.set(memoKeyFor(event.caller, event.call), event.seq);
   }
 
@@ -834,6 +841,7 @@ export class World {
   }
 
   private eventAt(seq: bigint): Event | undefined {
+    if (this.base && seq < (this.log[0]?.seq ?? this.seq + 1n)) return this.base.read(seq);
     const first = this.log[0]?.seq ?? 0n;
     const at = this.log[Number(seq - first)];
     return at?.seq === seq ? at : this.log.find((event) => event.seq === seq);
@@ -1305,6 +1313,8 @@ export class World {
   }
 
   private applyForgets(ids: Value[]): () => void {
+    // A forget clears the events that hold the person, wherever they are, so the whole history is read first.
+    this.materialize();
     return revertForgets(this.journal(), ids, {
       where: (id) => this.domains(id),
       // Nothing of them is left to find, and no one else's marks moved.
@@ -1317,12 +1327,15 @@ export class World {
   }
 
   exportLog(): Uint8Array {
+    this.materialize();
     return exportJournal(this.journal());
   }
 
   logCut: { bytes: number; events: number } | null = null;
 
   loadLog(bytes: Uint8Array): number {
+    this.base = null;
+    this.baseMarks = null;
     const end = ingestLog(this.journal(), bytes, {
       reindex: () => this.reindex(),
       deliver: () => this.deliverCrossings(),
@@ -1333,6 +1346,99 @@ export class World {
     this.deliveries = [];
     for (const event of this.log) this.noteHistory(event);
     return end;
+  }
+
+  // The events before a checkpoint, read when something asks for them: one by its number, or all of them.
+  private base: { count: number; read(seq: bigint): Event | undefined; all(): Event[] } | null = null;
+  private baseMarks: Map<string, string[]> | null = null;
+  private baseAnswered = new Map<string, bigint>();
+  private baseEveryLast = new Map<string, bigint>();
+
+  // A log opened from a checkpoint: `bytes` hold the root and the frames after it, and `history` gives the events
+  // before it as the store has them.
+  loadCheckpoint(bytes: Uint8Array, start: CheckpointData, history: { read(seq: bigint): Event | undefined; all(): Event[] }): number {
+    const renames = this.prog.renames;
+    this.base = {
+      count: start.events,
+      read: (seq) => {
+        const event = history.read(seq);
+        return event ? renameEvent(this.prog.renames, event) : undefined;
+      },
+      all: () => history.all().map((event) => renameEvent(this.prog.renames, event)),
+    };
+    this.baseMarks = start.marks;
+    this.checkpointedAt = start.seq;
+    const end = ingestLog(this.journal(), bytes, { reindex: () => this.reindex(), deliver: () => this.deliverCrossings() }, start);
+    this.baseAnswered = start.answered;
+    // A name after its kind, `effect:place`, is the program's name now.
+    this.baseEveryLast = new Map([...start.everyLast].map(([key, at]) => {
+      const colon = key.indexOf(":");
+      const kind = key.slice(0, colon);
+      const name = key.slice(colon + 1);
+      return [kind === "job" ? key : `${kind}:${renames.get(name) ?? name}`, at];
+    }));
+    this.reindexCalls();
+    this.released = new Map([...start.released].map(([key, sets]) => [key, sets.map((rows) => new Set(rows))]));
+    this.deliveries = [...start.deliveries];
+    for (const event of this.log) this.noteHistory(event);
+    return end;
+  }
+
+  // The whole history in memory, for what reads all of it: a forget, writing the log whole, the state at an instant.
+  private materialize() {
+    if (!this.base) return;
+    const older = this.base.all();
+    if (older.length !== this.base.count) throw new Error(`the log holds ${older.length} events before its checkpoint, and the checkpoint says ${this.base.count}`);
+    this.base = null;
+    this.baseMarks = null;
+    this.baseAnswered = new Map();
+    this.baseEveryLast = new Map();
+    this.log = [...older, ...this.log];
+    this.durable += older.length;
+    this.reindexCalls();
+    this.reindex();
+  }
+
+  // What a checkpoint keeps: what the server derives from the events up to now.
+  checkpointData(): CheckpointData {
+    const marks = new Map<string, string[]>();
+    for (const [subject, domains] of this.personalIndex) {
+      const inLog = [...domains].filter((domain) => domain.startsWith("log:"));
+      if (inLog.length) marks.set(subject, inLog);
+    }
+    // The last time of each effect, of each effect the clock ran, and of each daily job by its mark.
+    const everyLast = new Map(this.baseEveryLast);
+    for (const event of this.log) {
+      everyLast.set(`effect:${event.name}`, event.time);
+      if (idKey(event.caller) !== idKey(this.clockId)) continue;
+      const marks = (event.schedule.t === "list" ? event.schedule.xs : []).filter((op) => textOf(op, "op") === "every");
+      if (marks.length) for (const op of marks) everyLast.set(`job:${textOf(op, "job")}`, event.time);
+      else everyLast.set(`clock:${event.name}`, event.time);
+    }
+    const answered = new Map(this.baseAnswered);
+    for (const event of this.log) if (event.call) answered.set(memoKeyFor(event.caller, event.call), event.seq);
+    return {
+      seq: this.seq,
+      time: this.time,
+      nextId: this.nextId,
+      events: (this.base?.count ?? 0) + this.log.length,
+      schema: Object.fromEntries(this.prog.version),
+      shared: new Map(this.shared),
+      accounts: new Map(this.accounts),
+      gateIds: new Map(this.gateIds),
+      subjectKeys: new Map(this.subjectKeys),
+      forgetDone: [...this.forgetDone],
+      pending: this.pending,
+      outbox: this.outbox,
+      crossHash: new Map(this.crossHash),
+      gateKeys: [...this.gateKeys],
+      nextOrd: new Map(this.nextOrd),
+      released: new Map([...this.released].map(([key, sets]) => [key, sets.map((rows) => [...rows])])),
+      deliveries: [...this.deliveries],
+      marks,
+      answered,
+      everyLast,
+    };
   }
 
   // A server starts its clock once the log is read. A job of `every` that fell due while the server was down
@@ -1347,7 +1453,7 @@ export class World {
     for (const job of this.everyNext) {
       if (job.ms <= 0) continue;
       if (job.daily) {
-        const ran = lastEveryRun(this.log, job, this.clockId);
+        const ran = lastEveryRun(this.log, job, this.clockId) ?? this.baseEveryLast.get(`job:${job.daily.key}`) ?? this.baseEveryLast.get(`clock:${job.name}`);
         const at = nextEvery(job, ran ?? now);
         job.at = at < now ? now : at;
         continue;
@@ -1367,6 +1473,7 @@ export class World {
       if (!key) {
         key = randomBytes(32).toString("hex");
         this.subjectKeys.set(subject, key);
+        if (this.rewrite || !this.headed) this.materialize();
         persistKey(this.journal(), subject, key, { append: this.append, store: this.store });
       }
       return vtext(createHmac("sha256", key).update(encode(value.v)).digest("hex"));
@@ -1706,6 +1813,21 @@ export class World {
     return !outcome.ok && (outcome.failure === "busy" || outcome.failure === "quota" || outcome.waiting) ? "later" : "refused";
   }
 
+  // Where a checkpoint goes, and how many events apart: set by a store that keeps them.
+  checkpoint: ((seq: bigint, value: Value) => void) | null = null;
+  // Whether the store would take one now: it may ask that the log has grown by as much as the last checkpoint.
+  checkpointReady: (() => boolean) | null = null;
+  checkpointEvery = 1000;
+  private checkpointedAt = 0n;
+
+  // Called between turns, when what was committed is on disk and the state is the state after it.
+  maybeCheckpoint() {
+    if (!this.checkpoint || this.seq - this.checkpointedAt < BigInt(this.checkpointEvery)) return;
+    if (this.checkpointReady && !this.checkpointReady()) return;
+    this.checkpointedAt = this.seq;
+    this.checkpoint(this.seq, checkpointValue(this.checkpointData()));
+  }
+
   private noteEvent(event: Event, rewritten?: { name: string; before: Value; after: Value; rows: Value | null }[]) {
     this.noteHistory(event);
     this.outbox = foldCrossings([event], this.outbox, this.doneCross, this.crossHash);
@@ -1791,6 +1913,11 @@ export class World {
 
   private reindex() {
     this.personalIndex.clear();
+    // The marks of the events before a checkpoint are the checkpoint's.
+    for (const [subject, domains] of this.baseMarks ?? []) {
+      this.personalIndex.set(subject, new Set(domains));
+      this.forgetDone.delete(subject);
+    }
     for (const [name, value] of this.shared) indexMarks(this.personalIndex, this.forgetDone, value, `name:${name}`);
     for (const event of this.log) this.indexEvent(event);
     this.indexedOutbox = [];
@@ -1798,10 +1925,13 @@ export class World {
   }
 
   private saved(event?: Event) {
+    // A log written whole holds every event.
+    if (this.rewrite || !this.headed) this.materialize();
     persistJournal(this.journal(), event, { append: this.append, store: this.store, count: this.count });
   }
 
   folded(until: bigint | null): Map<string, Value> {
+    if (until !== null) this.materialize();
     return foldShared(this.journal(), until);
   }
 

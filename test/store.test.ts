@@ -103,3 +103,104 @@ describe("the store of a log", () => {
     world.closeLog?.();
   });
 });
+
+describe("checkpoints", () => {
+  const rich = `record Note {\n  id: Id\n  personal text of id: Text\n}\nshared notes: List[Note] = []\nshared n = 0\nshared expired = 0\neffect bump() {\n  allow anyone\n  n <- n + 1\n  after 1.day expire()\n}\neffect expire() {\n  allow caller == clock\n  expired <- expired + 1\n}\neffect write(personal text of caller: Text) {\n  allow anyone\n  notes[caller] <- Note { id: caller, text: text }\n}\nscreen Page { text "{n}" }\n`;
+  const lcg = (seed: number) => () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 2 ** 32;
+  };
+  const open = (path: string, every: number) => {
+    const world = new World(load(rich));
+    world.checkpointEvery = every;
+    attachLog(world, path);
+    return world;
+  };
+  const same = (a: World, b: World) => {
+    for (const name of ["notes", "n", "expired"]) expect(a.read(name)).toEqual(b.read(name));
+    expect(a.seq).toBe(b.seq);
+    expect(a.pending.map((job) => `${job.name}@${job.at}`)).toEqual(b.pending.map((job) => `${job.name}@${job.at}`));
+  };
+
+  for (const seed of [1, 2, 3, 4, 5]) {
+    test(`a log opened from its checkpoints is the log read whole, seed ${seed}`, () => {
+      const path = join(folder(), "app.sky.log");
+      const roll = lcg(seed);
+      const steady = new World(load(rich));
+      let world = open(path, 4);
+      const people: string[] = [];
+      for (let step = 0; step < 120; step++) {
+        const pick = roll();
+        if (pick < 0.15 || people.length === 0) {
+          const token = `token-${people.length}`;
+          people.push(token);
+          expect(world.bind(`w${step}`, token)).toEqual(steady.bind(`w${step}`, token));
+        } else if (pick < 0.8) {
+          const token = people[Math.floor(roll() * people.length)]!;
+          const name = `s${step}`;
+          expect(world.bind(name, token)).toEqual(steady.bind(name, token));
+          const effect = roll() < 0.5 ? "write" : "bump";
+          const args = effect === "write" ? [vtext(`note ${step}`)] : [];
+          expect(world.call(effect, name, args).ok).toBe(steady.call(effect, name, args).ok);
+        } else if (pick < 0.88) {
+          world.advance(86_400_000);
+          steady.advance(86_400_000);
+        } else {
+          world.flush?.();
+          world.closeLog?.();
+          world = open(path, 4);
+          same(world, steady);
+        }
+      }
+      world.flush?.();
+      world.closeLog?.();
+      // Opened from a checkpoint, and read whole, it is the world that never stopped.
+      const fromCheckpoint = open(path, 4);
+      same(fromCheckpoint, steady);
+      const whole = new World(load(rich));
+      whole.loadLog(readLogBytes(path));
+      same(whole, steady);
+      // It holds in memory only the events after its checkpoint.
+      expect(fromCheckpoint.log.length).toBeLessThan(steady.log.length);
+      // The history before the checkpoint is read when it is asked for, and is all there.
+      expect(new World(load(rich)).loadLog(fromCheckpoint.exportLog())).toBeGreaterThan(0);
+      expect(fromCheckpoint.log.map((event) => event.seq)).toEqual(steady.log.map((event) => event.seq));
+      fromCheckpoint.closeLog?.();
+    });
+  }
+
+  test("a forget after a checkpoint clears the events before it, and the checkpoints", () => {
+    const path = join(folder(), "app.sky.log");
+    let world = open(path, 3);
+    world.call("write", "anna", [vtext("Anna's diagnosis")]);
+    const anna = world.session("anna");
+    for (let i = 0; i < 10; i++) world.call("bump", "bruno", []);
+    world.flush?.();
+    world.closeLog?.();
+    world = open(path, 3);
+    expect(world.log.length).toBeLessThan(11);
+    expect(world.call("forget", "operator", [anna], world.operatorId).ok).toBe(true);
+    world.flush?.();
+    expect(raw(path)).not.toContain("Anna's diagnosis");
+    world.closeLog?.();
+    const again = open(path, 3);
+    expect(again.read("n")).toEqual(vint(10n));
+    again.closeLog?.();
+  });
+
+  test("a checkpoint that cannot be read is passed over, and the log is read whole", () => {
+    const path = join(folder(), "app.sky.log");
+    const world = open(path, 2);
+    for (let i = 0; i < 9; i++) world.call("bump", "anna", []);
+    world.flush?.();
+    world.closeLog?.();
+    const { Database } = require("bun:sqlite");
+    const db = new Database(path);
+    db.run("UPDATE checkpoints SET frame = X'00010203040506070809'");
+    db.close();
+    const again = open(path, 2);
+    expect(again.read("n")).toEqual(vint(9n));
+    expect(again.log.length).toBe(9);
+    again.closeLog?.();
+  });
+});

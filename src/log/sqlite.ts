@@ -4,7 +4,9 @@
 // The journal reads the frames back as the bytes of a log, so everything that reads a log reads either.
 import { Database } from "bun:sqlite";
 import { closeSync, existsSync, openSync, readSync, renameSync, rmSync } from "fs";
-import { LOG_MAGIC } from "./log.ts";
+import { decode } from "../value/codec.ts";
+import { field, type Value } from "../value/value.ts";
+import { frameKind, LOG_MAGIC } from "./log.ts";
 
 const SQLITE_MAGIC = "SQLite format 3\0";
 
@@ -39,19 +41,55 @@ function prepare(db: Database) {
   // What a forget clears is overwritten, and not left in a free page.
   db.run("PRAGMA secure_delete = ON");
   db.run("CREATE TABLE IF NOT EXISTS root (id INTEGER PRIMARY KEY CHECK (id = 1), frame BLOB NOT NULL, committed INTEGER NOT NULL)");
-  db.run("CREATE TABLE IF NOT EXISTS frames (n INTEGER PRIMARY KEY, frame BLOB NOT NULL)");
+  // `seq` is the number of the event a frame holds, and null for a visitor or a key.
+  db.run("CREATE TABLE IF NOT EXISTS frames (n INTEGER PRIMARY KEY, frame BLOB NOT NULL, seq INTEGER)");
+  const columns = once(db, "PRAGMA table_info(frames)", (s) => s.all()) as { name: string }[];
+  if (!columns.some((column) => column.name === "seq")) {
+    // A log of the first SQLite build: its events are numbered once, from their frames.
+    db.run("ALTER TABLE frames ADD COLUMN seq INTEGER");
+    const rows = once(db, "SELECT n, frame FROM frames", (s) => s.values()) as [number, Uint8Array][];
+    once(db, "UPDATE frames SET seq = ? WHERE n = ?", (update) => {
+      for (const [n, frame] of rows) {
+        const seq = seqOf(frame);
+        if (seq !== null) update.run(seq, n);
+      }
+    });
+  }
+  db.run("CREATE INDEX IF NOT EXISTS frames_seq ON frames (seq)");
+  // A checkpoint is the state after the frame `n`, the event `seq`.
+  db.run("CREATE TABLE IF NOT EXISTS checkpoints (n INTEGER PRIMARY KEY, seq INTEGER NOT NULL, frame BLOB NOT NULL)");
 }
 
-// The frames of a log in the file's form: its magic, the events it says were committed, the root, and the rest.
-function asBytes(db: Database): Uint8Array | null {
+// The number of the event a frame holds, or null for a frame that is not an event, or one that cannot be read.
+function seqOf(frame: Uint8Array): number | null {
+  const value = frameValue(frame);
+  if (!value || frameKind(value) !== "") return null;
+  const seq = field(value, "seq");
+  return seq?.t === "int" ? Number(seq.n) : null;
+}
+
+// The value a frame holds, read without its sum: the sum is checked when the journal reads the log.
+function frameValue(frame: Uint8Array): Value | null {
+  try {
+    return decode(frame.subarray(4, frame.length - 4));
+  } catch {
+    return null;
+  }
+}
+
+// The frames of a log in the file's form: its magic, the events it says were committed, the root, and the rest, or
+// only those after the frame `after`.
+function asBytes(db: Database, after = 0): Uint8Array | null {
   const root = once(db, "SELECT frame, committed FROM root WHERE id = 1", (s) => s.get()) as { frame: Uint8Array; committed: number } | null;
   if (!root) return null;
-  const rows = once(db, "SELECT frame FROM frames ORDER BY n", (s) => s.values()) as [Uint8Array][];
+  const rows = once(db, "SELECT frame FROM frames WHERE n > ? ORDER BY n", (s) => s.values(after)) as [Uint8Array][];
+  // The events the frames before `after` hold are not counted among those the log says were committed here.
+  const before = after > 0 ? ((once(db, "SELECT count(*) AS c FROM frames WHERE n <= ? AND seq IS NOT NULL", (s) => s.get(after)) as { c: number }).c) : 0;
   let size = 8 + root.frame.length;
   for (const [frame] of rows) size += frame.length;
   const out = new Uint8Array(size);
   out.set(LOG_MAGIC, 0);
-  new DataView(out.buffer).setUint32(4, root.committed, true);
+  new DataView(out.buffer).setUint32(4, Math.max(0, root.committed - before), true);
   out.set(root.frame, 8);
   let at = 8 + root.frame.length;
   for (const [frame] of rows) {
@@ -82,8 +120,10 @@ function cut(bytes: Uint8Array): { root: Uint8Array; frames: Uint8Array[]; commi
 function fill(db: Database, bytes: Uint8Array) {
   const { root, frames, committed } = cut(bytes);
   db.run("DELETE FROM frames");
+  // A checkpoint is of the log as it was, and the log written whole may have cleared what it holds.
+  db.run("DELETE FROM checkpoints");
   db.run("INSERT OR REPLACE INTO root (id, frame, committed) VALUES (1, ?, ?)", [root, committed]);
-  once(db, "INSERT INTO frames (n, frame) VALUES (?, ?)", (insert) => frames.forEach((frame, i) => insert.run(i + 1, frame)));
+  once(db, "INSERT INTO frames (n, frame, seq) VALUES (?, ?, ?)", (insert) => frames.forEach((frame, i) => insert.run(i + 1, frame, seqOf(frame))));
 }
 
 // The log at a path as the bytes the journal reads, whichever form it is kept in; null when there is none.
@@ -131,9 +171,19 @@ export function copySqliteLog(from: string, to: string) {
   }
 }
 
+export type Checkpoint = { n: number; seq: number; frame: Uint8Array };
+
 export type SqliteLog = {
   bytes(): Uint8Array | null;
-  write(frame: Uint8Array): void;
+  // The last checkpoint, and the log in the file's form with only the frames after it.
+  checkpoint(): Checkpoint | null;
+  bytesAfter(n: number): Uint8Array | null;
+  // The frames of the events up to the frame `n`, in order; and the frame of one event.
+  eventsUpTo(n: number): Uint8Array[];
+  eventFrame(seq: number): Uint8Array | null;
+  writeCheckpoint(seq: number, frame: Uint8Array): void;
+  lastFrame(): number;
+  write(frame: Uint8Array, seq?: number | null): void;
   setCount(events: number): void;
   store(bytes: Uint8Array): void;
   flush(): void;
@@ -142,11 +192,13 @@ export type SqliteLog = {
   copy(to: string): void;
 };
 
-export function openSqliteLog(path: string): SqliteLog {
+// `committed` is called when the commits of a turn are on disk, between turns, where the server's state is the state
+// after them: the place for a checkpoint.
+export function openSqliteLog(path: string, committed?: () => void): SqliteLog {
   const db = new Database(path, { create: true });
   prepare(db);
   let next = ((once(db, "SELECT max(n) AS n FROM frames", (s) => s.get()) as { n: number | null }).n ?? 0) + 1;
-  const insert = db.prepare("INSERT INTO frames (n, frame) VALUES (?, ?)");
+  const insert = db.prepare("INSERT INTO frames (n, frame, seq) VALUES (?, ?, ?)");
   const count = db.prepare("UPDATE root SET committed = ? WHERE id = 1");
   let open = false;
   let closed = false;
@@ -157,8 +209,13 @@ export function openSqliteLog(path: string): SqliteLog {
     if (open) return;
     db.run("BEGIN IMMEDIATE");
     open = true;
-    if (!timer) timer = setTimeout(flush, 0);
+    if (!timer) timer = setTimeout(endTurn, 0);
   };
+  function endTurn() {
+    const wrote = open;
+    flush();
+    if (wrote && !closed) committed?.();
+  }
   // The commits of a turn are one transaction, and it is committed when the turn ends, or when something waits.
   function flush() {
     if (timer) {
@@ -175,9 +232,22 @@ export function openSqliteLog(path: string): SqliteLog {
   }
   return {
     bytes: () => asBytes(db),
-    write(frame) {
+    checkpoint: () => (once(db, "SELECT n, seq, frame FROM checkpoints ORDER BY n DESC LIMIT 1", (s) => s.get()) as Checkpoint | null) ?? null,
+    bytesAfter: (n) => asBytes(db, n),
+    eventsUpTo: (n) => (once(db, "SELECT frame FROM frames WHERE n <= ? AND seq IS NOT NULL ORDER BY n", (s) => s.values(n)) as [Uint8Array][]).map(([frame]) => frame),
+    eventFrame: (seq) => (once(db, "SELECT frame FROM frames WHERE seq = ?", (s) => s.get(seq)) as { frame: Uint8Array } | null)?.frame ?? null,
+    lastFrame: () => next - 1,
+    // A checkpoint follows the commits it is of, which are on disk, in a transaction of its own. The last two are kept.
+    writeCheckpoint(seq, frame) {
+      flush();
+      db.transaction(() => {
+        once(db, "INSERT OR REPLACE INTO checkpoints (n, seq, frame) VALUES (?, ?, ?)", (s) => s.run(next - 1, seq, frame));
+        once(db, "DELETE FROM checkpoints WHERE n NOT IN (SELECT n FROM checkpoints ORDER BY n DESC LIMIT 2)", (s) => s.run());
+      })();
+    },
+    write(frame, seq = null) {
       begin();
-      insert.run(next++, frame);
+      insert.run(next++, frame, seq);
     },
     setCount(events) {
       begin();
@@ -191,7 +261,8 @@ export function openSqliteLog(path: string): SqliteLog {
       next = ((once(db, "SELECT max(n) AS n FROM frames", (s) => s.get()) as { n: number | null }).n ?? 0) + 1;
       db.run("PRAGMA wal_checkpoint(TRUNCATE)");
     },
-    flush,
+    // The turn ends here when something asks the commits to be on disk now.
+    flush: endTurn,
     synced() {
       if (!open) return Promise.resolve();
       return new Promise((resolve) => waiters.push(resolve));

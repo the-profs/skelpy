@@ -31,7 +31,7 @@ Measured by `bench/commit.ts`, `bench/personal.ts`, `bench/fanout.ts`, and `benc
 ## Reading the log
 
 - A log is read in one pass, with each collection followed by id. A row patch was applied to a copy of the whole collection before, and 8000 events took 6.9 s. `skelpy dev --at` reads the state at an instant the same way: 20 ms for 8000 events, where it took 4.9 s.
-- A server reads its whole log when it starts, and the time grows with the log, at about 36 µs an event in SQLite. `bench/open.ts`, which CI runs, writes rows with a `personal` field and opens them again: 8000 events (5.5 MB) open in about 0.29 s, and 32000 (21.9 MB) in about 1.1 s. The file of 0.3 opened them in 0.9 s, since SQLite gives the rows back to be joined and read as the file is; checkpoints read only what came after the last one, and are what lifts this: see [storage](design/storage.md).
+- A server opens its log from the last checkpoint and the events after it. A checkpoint is the state and what the server derives from the history, written when at least 1000 events and as many bytes as the last checkpoint have been added, so opening reads at most about twice the state. `bench/open.ts`, which CI runs, adds a row with a `personal` field at each event, so its state grows as its history: 8000 events open in about 0.1 s and 32000 in about 0.5 s, where the whole log took 0.29 s and 1.1 s. A program whose events change rows more than they add them opens in the time of its state. The history before the checkpoint is read when something asks for all of it: `--at`, a `forget`, `skelpy copy`.
 
 ## Personal data
 

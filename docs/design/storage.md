@@ -1,6 +1,6 @@
 # Design: where the log is kept
 
-Status: measured on 2026-12-06; SQLite meets the gate (see "The measurement"). The store is built behind an interface in the steps below.
+Status: measured on 2026-12-06; SQLite meets the gate (see "The measurement") and is the store. Checkpoints are built (steps 1 to 3 of the plan); step 4, a `forget` that rewrites only its rows, is to come.
 
 ## What is decided, and what is open
 
