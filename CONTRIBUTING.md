@@ -34,3 +34,5 @@ The subject says why.
 ## Reporting a bug
 
 Include the `.sky` program, the command you ran, and what you expected. A failing `test` block is the best report. Use the bug template.
+
+A release follows [docs/releasing.md](docs/releasing.md): the maintainer decides, and nothing is published without that yes.
