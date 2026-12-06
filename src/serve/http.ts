@@ -288,7 +288,8 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
   const runtime = opts.embedded ? (opts.runtime ?? embeddedRuntime()) : "";
   const lanes = new Map<object, { chunks: Uint8Array[]; readyAt: number }>();
 
-  const server = Bun.serve({
+  // What a socket carries from its upgrade: the cookie's token and the address it came from.
+  const server = Bun.serve<{ token: string; address: string }>({
     port: opts.port ?? 4173,
     // `dev` answers this machine only, unless it is told an address; a built server is for a network.
     ...(opts.hostname ? { hostname: opts.hostname } : {}),
@@ -568,7 +569,7 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
       void (world.afterCommit?.() ?? Promise.resolve()).then(() => broadcast(false));
     });
   };
-  if (logPath) announceLog(logPath, server.port, operatorToken);
+  if (logPath) announceLog(logPath, portOf(server), operatorToken);
   // A server that stops stops its clock and its slow lane, so nothing it scheduled writes after it let go of the log.
   const stopListening = server.stop.bind(server);
   server.stop = ((closeActive?: boolean) => {
@@ -793,4 +794,10 @@ function bool(v: Value, name: string): boolean {
 function list(v: Value, name: string): Value[] {
   const found = field(v, name);
   return found?.t === "list" ? found.xs : [];
+}
+
+// The port a server listens on. A server of Skelpy listens on TCP, so it always has one.
+export function portOf(server: { port?: number }): number {
+  if (server.port === undefined) throw new Error("the server is not listening on a port");
+  return server.port;
 }
