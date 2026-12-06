@@ -122,7 +122,7 @@ describe("checkpoints", () => {
     expect(a.pending.map((job) => `${job.name}@${job.at}`)).toEqual(b.pending.map((job) => `${job.name}@${job.at}`));
   };
 
-  for (const seed of [1, 2, 3, 4, 5]) {
+  for (const seed of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]) {
     test(`a log opened from its checkpoints is the log read whole, seed ${seed}`, () => {
       const path = join(folder(), "app.sky.log");
       const roll = lcg(seed);
@@ -145,10 +145,19 @@ describe("checkpoints", () => {
         } else if (pick < 0.88) {
           world.advance(86_400_000);
           steady.advance(86_400_000);
+        } else if (pick < 0.92) {
+          // A person is forgotten: by the rows that hold them in the log, and in the world that never stopped.
+          const token = people[Math.floor(roll() * people.length)]!;
+          const id = steady.bind(`f${step}`, token);
+          expect(world.bind(`f${step}`, token)).toEqual(id);
+          expect(world.call("forget", "operator", [id], world.operatorId).ok).toBe(steady.call("forget", "operator", [id], steady.operatorId).ok);
+          same(world, steady);
         } else {
           world.flush?.();
           world.closeLog?.();
           world = open(path, 4);
+          // The clock of a server that starts again is the clock of the machine, which kept going.
+          if (steady.time > world.time) world.advance(Number(steady.time - world.time));
           same(world, steady);
         }
       }
@@ -179,12 +188,16 @@ describe("checkpoints", () => {
     world.closeLog?.();
     world = open(path, 3);
     expect(world.log.length).toBeLessThan(11);
+    const held = world.log.length;
     expect(world.call("forget", "operator", [anna], world.operatorId).ok).toBe(true);
     world.flush?.();
     expect(raw(path)).not.toContain("Anna's diagnosis");
+    // The forget read and wrote back the event that held her, and not the whole history.
+    expect(world.log.length).toBe(held + 1);
     world.closeLog?.();
     const again = open(path, 3);
     expect(again.read("n")).toEqual(vint(10n));
+    expect(again.read("notes")).toEqual(world.read("notes"));
     again.closeLog?.();
   });
 
