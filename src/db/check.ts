@@ -17,7 +17,8 @@ export type Statement = { db: string; sql: string; kind?: string; write: boolean
 export type Column = { name: string; type: string; nullable: boolean | null; labels?: string[] };
 // `enums` are the types among the values that are enums of the database, which take a text.
 // `boolFromInt` is a database that keeps a Bool as 0 or 1. A type that is "" is one the database does not say.
-export type Description = { params: string[]; columns: Column[]; enums?: string[]; boolFromInt?: boolean };
+// `dialect` says how to write what a hint suggests.
+export type Description = { params: string[]; columns: Column[]; enums?: string[]; boolFromInt?: boolean; dialect?: "postgres" | "mysql" | "sqlite" };
 
 export function statementsOf(prog: Program): Statement[] {
   const out: Statement[] = [];
@@ -54,17 +55,17 @@ const INTEGER = ["smallint", "integer", "bigint"];
 const isText = (type: string) => type === "text" || type === "name" || type === "citext" || type.startsWith("character");
 
 // The kinds of the database that a field of a record is read from, and what to write instead when it is not one.
-function readsAs(prog: Program, type: SType, column: Column, boolFromInt: boolean): string | null {
+function readsAs(prog: Program, type: SType, column: Column, boolFromInt: boolean, mysql: boolean): string | null {
   const name = type.name === "Option" ? type.arg!.name : type.name;
   const t = column.type;
   if (t === "") return null;
   switch (name) {
     case "Int":
       if (INTEGER.includes(t)) return null;
-      return t === "numeric" || t.startsWith("numeric(") ? "a numeric may hold a fraction; read it as a whole number, ::bigint" : `an Int is read from an integer, and ${column.name} is ${t}`;
+      return t === "numeric" || t.startsWith("numeric(") ? `a numeric may hold a fraction; read it as a whole number, ${mysql ? `cast(${column.name} as signed)` : "::bigint"}` : `an Int is read from an integer, and ${column.name} is ${t}`;
     case "Money":
       if (INTEGER.includes(t)) return null;
-      return t.startsWith("numeric") || t === "money" || t === "double precision" || t === "real" ? `an amount is read as whole cents; read ${column.name} as round(${column.name} * 100)::bigint, or keep cents in the table` : `an amount is read from whole cents, and ${column.name} is ${t}`;
+      return t.startsWith("numeric") || t === "money" || t === "double precision" || t === "real" ? `an amount is read as whole cents; read ${column.name} as ${mysql ? `cast(round(${column.name} * 100) as signed)` : `round(${column.name} * 100)::bigint`}, or keep cents in the table` : `an amount is read from whole cents, and ${column.name} is ${t}`;
     case "Text":
       return isText(t) || column.labels ? null : `a Text is read from text, and ${column.name} is ${t}; read it as ${column.name}::text`;
     case "Bool":
@@ -74,7 +75,7 @@ function readsAs(prog: Program, type: SType, column: Column, boolFromInt: boolea
       return t === "uuid" || t === "bytea" || isText(t) ? null : `an Id is read from a uuid, and ${column.name} is ${t}`;
     case "Time":
       if (t === "timestamp with time zone" || t === "bigint") return null;
-      if (t === "timestamp without time zone") return `${column.name} is a time without a zone, which is no instant; read it as ${column.name} at time zone 'UTC', or keep a timestamptz`;
+      if (t === "timestamp without time zone") return mysql ? `${column.name} is a DATETIME, which has no zone and is no instant; keep a TIMESTAMP, or milliseconds` : `${column.name} is a time without a zone, which is no instant; read it as ${column.name} at time zone 'UTC', or keep a timestamptz`;
       return `a Time is read from a timestamptz or from milliseconds, and ${column.name} is ${t}`;
     default: {
       const found = prog.enums.get(name);
@@ -138,7 +139,7 @@ export function problemsOf(prog: Program, statement: Statement, description: Des
       if (field.type.name !== "Option") problems.push(`no column ${field.name}, which ${record.name} asks for`);
       continue;
     }
-    const wrong = readsAs(prog, field.type, column, description.boolFromInt ?? false);
+    const wrong = readsAs(prog, field.type, column, description.boolFromInt ?? false, description.dialect === "mysql");
     if (wrong) problems.push(wrong);
     if (field.type.name !== "Option" && column.nullable === true) problems.push(`${field.name} may be NULL, and is not an Option of ${record.name}; make the field an Option, or the column not null`);
   }
