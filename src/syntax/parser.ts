@@ -57,7 +57,9 @@ export type Item =
   // `daily` is a time of day: the minute after midnight, in a time zone, for `every 1.day at "03:00" in "Europe/Rome"`.
   | { k: "every"; ms: number; name: string; args: SExpr[]; span: Span; daily?: { minute: number; zone: string; span: Span } }
   // `postgres` is a connection whose address is in the environment variable `env`.
-  | { k: "secret"; name: string; env: string; source: "env" | "connect" | "postgres"; span: Span }
+  // `env` is the variable that holds the secret, or the address of `connect`. `file` is the path of an SQLite
+  // database written in the program, which holds no password.
+  | { k: "secret"; name: string; env: string; source: "env" | "connect" | "postgres" | "sqlite"; file?: string; span: Span }
   | { k: "gate"; name: string; secret: string; key: string; calls: { name: string; params: Param[] }[]; span: Span };
 
 const UNITS = new Set(["ms", "min", "day", "s"]);
@@ -1293,8 +1295,24 @@ class Parser {
     const name = this.eatId();
     this.eatSym("=");
     const source = this.eatId();
-    if (source !== "env" && source !== "connect" && source !== "postgres") fail(span, "expected env, connect, or postgres");
+    if (source !== "env" && source !== "connect" && source !== "postgres" && source !== "sqlite") fail(span, "expected env, connect, postgres, or sqlite");
     this.eatSym("(");
+    // A file of SQLite has no password, so its path may be written in the program, beside the program, or be read
+    // from the environment.
+    if (source === "sqlite" && !this.isId("env")) {
+      const file = this.eatStr();
+      this.eatSym(")");
+      if (file === "" || file.includes("\0")) fail(span, "an SQLite database is a path", `secret ${name} = sqlite("data/${name}.db")`);
+      return { k: "secret", name, env: "", source, file, span };
+    }
+    if (source === "sqlite") {
+      this.i++;
+      this.eatSym("(");
+      const variable = this.eatStr();
+      this.eatSym(")");
+      this.eatSym(")");
+      return { k: "secret", name, env: variable, source, span };
+    }
     // The address of a database holds its password, so it comes from the environment and never from the program.
     if (source === "postgres") {
       if (!this.isId("env")) fail(this.peek().span, "a database's address is read from the environment", `secret ${name} = postgres(env("DATABASE_URL"))`);

@@ -20,12 +20,17 @@ export type Driver = {
   // A statement analyzed and not run, for `skelpy check --db`: the kinds of its values and of its columns. A
   // statement the database cannot analyze throws, with what the database said.
   describe?(sql: string, write: boolean): Promise<Description>;
+  // How the values of its columns are told apart where a database has fewer kinds than the language.
+  cells?: CellMode;
   // How many writes it takes at once. The others wait in the outbox, in their order, and are sent as these end.
   writers?: number;
   close?(): Promise<void> | void;
 };
 
 export type Written = "done" | "conflict";
+
+// `boolFromInt`: a Bool is a whole number, 0 or 1, as SQLite keeps it.
+export type CellMode = { boolFromInt?: boolean };
 
 // A write that failed. `retry` when the database could not be reached or was busy and the same write may succeed
 // later; otherwise the database refused the statement (a constraint, a type, a mistake in it) and it never will.
@@ -58,11 +63,11 @@ function isValue(cell: Cell): cell is Value {
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-function cellValue(prog: Program, type: SType, cell: Cell, where: string): Value {
+function cellValue(prog: Program, type: SType, cell: Cell, where: string, mode: CellMode): Value {
   if (type.name === "Option") {
     if (cell === null || (isValue(cell) && cell.t === "none")) return NONE;
     if (isValue(cell) && cell.t === "some") return cell;
-    return { t: "some", v: cellValue(prog, type.arg!, cell, where) };
+    return { t: "some", v: cellValue(prog, type.arg!, cell, where, mode) };
   }
   if (cell === null) throw new RowError(`${where} is NULL, and is not an Option`);
   if (isValue(cell)) {
@@ -89,7 +94,8 @@ function cellValue(prog: Program, type: SType, cell: Cell, where: string): Value
       if (typeof cell !== "string") throw wrong(`a ${typeof cell}`);
       return vtext(cell);
     case "Bool":
-      if (typeof cell !== "boolean") throw wrong(`a ${typeof cell}`);
+      if (mode.boolFromInt && (cell === 0n || cell === 1n || cell === 0 || cell === 1)) return vbool(cell === 1n || cell === 1);
+      if (typeof cell !== "boolean") throw wrong(typeof cell === "bigint" || typeof cell === "number" ? `the number ${cell}` : `a ${typeof cell}`);
       return vbool(cell);
     case "Money":
       // An amount is read as whole cents, so no float enters.
@@ -115,7 +121,7 @@ function cellValue(prog: Program, type: SType, cell: Cell, where: string): Value
 }
 
 // A row read as the record a query names: every field from its column, and no column left that is not a field.
-export function rowValue(prog: Program, kind: string, row: Row, at: string): Value {
+export function rowValue(prog: Program, kind: string, row: Row, at: string, mode: CellMode = {}): Value {
   const record = prog.records.get(kind);
   if (!record) throw new RowError(`${kind} is not a record`);
   const fields: Record<string, Value> = {};
@@ -127,7 +133,7 @@ export function rowValue(prog: Program, kind: string, row: Row, at: string): Val
       }
       throw new RowError(`${at} has no column ${field.name}, which ${kind} asks for`);
     }
-    fields[field.name] = cellValue(prog, field.type, row[field.name]!, `${field.name} of ${at}`);
+    fields[field.name] = cellValue(prog, field.type, row[field.name]!, `${field.name} of ${at}`, mode);
   }
   for (const column of Object.keys(row)) {
     if (!record.fields.some((field) => field.name === column)) throw new RowError(`${at} has a column ${column}, which is not a field of ${kind}`);

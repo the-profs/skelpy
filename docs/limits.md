@@ -40,7 +40,8 @@ Measured by `bench/commit.ts`, `bench/personal.ts`, `bench/fanout.ts`, and `benc
 
 ## The language
 
-- A program reads and writes PostgreSQL, and `skelpy check --db` checks its statements. MySQL, SQLite, and MongoDB are to come: see [databases](design/databases.md).
+- A program reads and writes PostgreSQL and SQLite, and `skelpy check --db` checks their statements. MySQL and MongoDB are to come: see [databases](design/databases.md).
+- A `Time` in SQLite is kept as milliseconds; a column of text dates is not read as a `Time`.
 - `skelpy check --db` knows whether a column may be NULL only when the query reads it straight from a table; a column the query computes is left to the row check when the program runs. A `Time` goes to a database as milliseconds, so a `timestamptz` value is written `to_timestamp($1 / 1000.0)`, as the check says.
 - A write's `then` is given the values the effect chose when it committed, not what the statement returned: an `insert ... returning` gives nothing back. A program makes its own `Id` with `Id.new()` and writes it.
 - Each message delivered walks the outbox once, so a queue drains in a time that grows as the square of its length: 500 writes queued at once are sent and recorded in about 0.15 s, 2000 in 1.5 s (`bench/query.ts`). A queue that long is a database that was down for a while. `connect("memory://name")` keeps its rows in memory, as a stand-in for tests; they are not in the log and are gone when the server stops.

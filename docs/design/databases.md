@@ -1,6 +1,6 @@
 # Design: connecting to a database
 
-Status: reads and writes of PostgreSQL, and `skelpy check --db`, are built (see Databases in the reference). The other databases are to come.
+Status: reads and writes of PostgreSQL and SQLite, and `skelpy check --db`, are built (see Databases in the reference). MySQL and MongoDB are to come.
 
 ## The problem
 
@@ -88,6 +88,16 @@ Measured by `bench/query.ts`. The runtime's part of a call that sends a write an
 ## How the check was built
 
 `PREPARE` analyzes a statement without running it, in PostgreSQL as in MySQL, and `pg_prepared_statements` says the type the database chose for each value. The columns of a query are read by running it inside `select * from (...) limit 0` with each value NULL: it reads no row, and the answer names each column, its type, and the table and column it comes from, whose `not null` is read from `pg_attribute`. All of it happens in a transaction of the pool that reads only, so a write that is checked is never run. The comparison itself, `problemsOf`, is a function of the program and of what the database said, and is tested without a database.
+
+## How SQLite was built
+
+`bun:sqlite` answers at once, so the driver gives its rows and its answer to a write without a promise: the call runs through, and a write is recorded by its `then` in the same turn. A read of a file on the same machine is a few microseconds, which is less than a turn of the event loop, so there was no reason to wait for it. The rule that an effect that queries writes no shared state is kept for SQLite all the same, so a program's effects mean the same thing against either database, and a program can move from one to the other without a change of shape.
+
+SQLite has fewer kinds than the language. A `Bool` is 0 or 1, which the driver says, and the row check takes it for SQLite only; a `Time` is milliseconds; an `Id` is 16 bytes or the text of a uuid. Its error codes say which errors pass: `SQLITE_BUSY`, `LOCKED`, `IOERR`, `FULL`, `CANTOPEN`, `READONLY`, and `PROTOCOL` are tried again, and any other is the statement's own. The table of keys is made by the first write that gets the file, and not before: a first write that found the file busy left no handle that believed it was made, which a test caught.
+
+Measured by `bench/query.ts` on a file in WAL mode: a call that reads one row costs about 0.02 ms in all, less than the runtime's part of a call that waits for PostgreSQL; a write with its key, and the `then` that records it, about 0.33 ms, most of it SQLite's commit on disk, which the file's owner sets.
+
+A statement that is two was found while testing SQLite: `bun:sqlite` prepares the first statement of a text and leaves the rest unread, so a write of `insert ...; delete ...` would have run its insert only, without a word. PostgreSQL refuses such a text. The compiler now refuses a `;` that is not inside quotes and not at the end, for every database.
 
 ## How it is built
 

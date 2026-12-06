@@ -237,6 +237,9 @@ export function serveProgram(source: string, opts: ServeOptions = {}) {
   world.slow = opts.slow ?? false;
   world.at = opts.at ?? null;
   const logPath = opts.log ?? (file && !opts.embedded ? `${file}.log` : undefined);
+  // A path of the program's data, an SQLite file, is read beside its log: beside the program in `dev`, and beside
+  // a built server.
+  world.dataDir = logPath ? dirname(resolve(logPath)) : file ? dirname(resolve(file)) : process.cwd();
   const keysPath = opts.operatorKeys ?? (file ? join(dirname(resolve(file)), "sky.operator.json") : logPath ? join(dirname(logPath), "sky.operator.json") : undefined);
   if (keysPath && existsSync(keysPath)) world.operatorKeys = (JSON.parse(readFileSync(keysPath, "utf8")) as { keys?: typeof world.operatorKeys }).keys ?? [];
   if (logPath) {

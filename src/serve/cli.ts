@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "fs";
-import { basename, dirname, join, resolve } from "path";
+import { basename, dirname, isAbsolute, join, resolve } from "path";
 import { createHmac } from "crypto";
 import { addPackageSpec, createPackage, entryOf, majorOf, mapTree, programUnits, publishPackage, resolveProgram } from "../package/package.ts";
 import { readSource } from "../syntax/source.ts";
@@ -10,6 +10,7 @@ import { attachLog, copyLog, lockLog, logCutLine, logHolder, readLogBytes } from
 import { writeSqliteLog } from "../log/sqlite.ts";
 import { problemsOf, statementsOf } from "../db/check.ts";
 import { postgresDriver } from "../db/postgres.ts";
+import { sqliteDriver } from "../db/sqlite.ts";
 import { encode } from "../value/codec.ts";
 import { rec, vint, vtext, type Value } from "../value/value.ts";
 import { operatorText } from "../runtime/call/admit.ts";
@@ -194,15 +195,15 @@ async function checkDatabases(prog: ReturnType<typeof resolveProgram>, file: str
   const statements = statementsOf(prog);
   let problems = 0;
   for (const secret of prog.secrets) {
-    if (secret.source !== "postgres") continue;
+    if (secret.source !== "postgres" && secret.source !== "sqlite") continue;
     const mine = statements.filter((statement) => statement.db === secret.name);
-    const url = process.env[secret.env];
-    if (!url) {
+    const address = secret.file ?? process.env[secret.env];
+    if (!address) {
       console.error(`${secret.name}: not checked, since ${secret.env} is not set`);
       problems++;
       continue;
     }
-    const driver = postgresDriver(url, { max: 1 });
+    const driver = secret.source === "sqlite" ? sqliteDriver(isAbsolute(address) ? address : join(dirname(resolve(file)), address)) : postgresDriver(address, { max: 1 });
     let wrong = 0;
     try {
       for (const statement of mine) {
@@ -456,10 +457,14 @@ async function call(a: Parsed) {
   const served = await askServer(logPath, rec({ effect: vtext(effect), args: { t: "list", xs: args } }));
   if (served) answered(served, "ok");
   const world = new World(program);
+  world.dataDir = dirname(resolve(logPath));
   const cut = attachLog(world, logPath);
   world.startClock(() => BigInt(Date.now()));
   if (cut) console.error(logCutLine(cut));
   const outcome = await world.callAndWait(effect, "operator", args, world.operatorId);
+  // The writes to a database that the call sent are answered before the command lets go of the connections; one
+  // that is not answered in time stays in the outbox, and the server sends it when it starts.
+  await world.writesSettled(10_000);
   await world.closeDatabases();
   world.flush?.();
   answered(outcome, "ok");
