@@ -5,7 +5,7 @@
 import { showType } from "../syntax/show.ts";
 import type { Program } from "../check/program.ts";
 import { isBox } from "../syntax/ui.ts";
-import type { SExpr, SType } from "../syntax/expr.ts";
+import type { SExpr } from "../syntax/expr.ts";
 import type { Item, Stmt } from "../syntax/parser.ts";
 import type { Action, Ui } from "../syntax/ui.ts";
 import { showExpr } from "../syntax/show.ts";
@@ -49,12 +49,9 @@ export type ProgramMap = {
   invariants: string[];
 };
 
-function typeText(type: SType | undefined): string {
-  return type ? showType(type) : "";
-}
 
 function initText(item: Item & { k: "shared" }): string {
-  if (item.type) return typeText(item.type);
+  if (item.type) return showType(item.type);
   if (item.init.k === "list") return "a list";
   if (item.init.k === "int") return "Int";
   if (item.init.k === "text" || item.init.k === "interp") return "Text";
@@ -84,7 +81,7 @@ function screenCalls(ui: Ui[]): string[] {
   return [...new Set(out)];
 }
 
-function effectMap(prog: Program, effect: Item & { k: "effect" }): EffectMap {
+function effectMap(effect: Item & { k: "effect" }): EffectMap {
   const allow = effect.body.find((stmt) => stmt.k === "allow");
   const changes = new Set<string>();
   const calls = new Set<string>();
@@ -127,8 +124,8 @@ function effectMap(prog: Program, effect: Item & { k: "effect" }): EffectMap {
   });
   return {
     name: effect.name,
-    params: effect.params.filter((param) => !param.secret).map((param) => `${param.personal ? `personal ${param.name} of ${param.personal}` : param.name}: ${typeText(param.type)}`),
-    ...(effect.ret ? { result: typeText(effect.ret) } : {}),
+    params: effect.params.filter((param) => !param.secret).map((param) => `${param.personal ? `personal ${param.name} of ${param.personal}` : param.name}: ${showType(param.type)}`),
+    ...(effect.ret ? { result: showType(effect.ret) } : {}),
     allow: allow && allow.k === "allow" ? showExpr(allow.expr) : "nobody",
     changes: [...changes].sort(),
     calls: [...calls].sort(),
@@ -143,7 +140,7 @@ function effectMap(prog: Program, effect: Item & { k: "effect" }): EffectMap {
 
 export function programMap(prog: Program): ProgramMap {
   // The built-in `forget` is the language's, and is said once with what it does, not as an effect of the program.
-  const effects = [...prog.effects.values()].filter((effect) => effect.name !== "forget").map((effect) => effectMap(prog, effect));
+  const effects = [...prog.effects.values()].filter((effect) => effect.name !== "forget").map(effectMap);
   const byName = new Map(effects.map((effect) => [effect.name, effect]));
   const from = (name: string, who: string) => {
     const found = byName.get(name);

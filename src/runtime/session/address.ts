@@ -7,19 +7,29 @@
 // one that does not read as a screen of the program, with its arguments of their kinds, opens nothing.
 import type { Program } from "../../check/program.ts";
 import type { SType } from "../../syntax/expr.ts";
-import { fitsInt, show, vint, vtext, type Value } from "../../value/value.ts";
+import { fitsInt, idKey, idOfHex, show, vint, vtext, type Value } from "../../value/value.ts";
+import { ADDRESS_MAX, ROUTES } from "../../wire/wire.ts";
 import type { ScreenItem } from "./presence.ts";
 
 // The kinds a screen's address holds, and so the kinds a screen may take.
 export const ADDRESS_KINDS = ["Id", "Int", "Text", "Bool", "Money"];
 
-// The first parts of a path the server answers itself, which no screen's address may start with.
-export const SERVER_PATHS = ["live", "operator", "account", "screens", "styles", "runtime.js", "app.css"];
+// The path of the server's own that a screen's address would start with, or null when it starts with none.
+export function serverPathOf(screen: string): string | null {
+  const first = `/${screen.split(".")[0]}`;
+  return Object.values(ROUTES).find((path) => path === first) ?? null;
+}
 
-// So long an address at most, and so many screens behind one, as a window sends them: a browser keeps longer ones,
-// and a window of this program never makes them.
-export const ADDRESS_MAX = 2048;
-export const TRAIL_MAX = 64;
+// The first screen, which a window opens on: the entry file's first.
+export function homeOf(prog: Program): ScreenItem | undefined {
+  return prog.screens.values().next().value;
+}
+
+// The address of a window at a screen of the program, by its name, and `/` for one the program does not have.
+export function pathAt(prog: Program, name: string, args: Value[]): string {
+  const screen = prog.screens.get(name);
+  return screen ? screenPath(prog, screen, args) : "/";
+}
 
 export function screenPath(prog: Program, screen: ScreenItem, args: Value[]): string {
   if (!screen.params.length && homeOf(prog) === screen) return "/";
@@ -32,7 +42,7 @@ function argPart(value: Value | undefined): string {
   if (!value) return "";
   switch (value.t) {
     case "id":
-      return [...value.b].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+      return idKey(value);
     case "int":
       return String(value.n);
     case "money":
@@ -93,20 +103,12 @@ function readPart(prog: Program, type: SType, part: string): Value | null {
     }
     case "Bool":
       return part === "true" ? { t: "bool", v: true } : part === "false" ? { t: "bool", v: false } : null;
-    case "Id": {
-      if (!/^[0-9a-f]{32}$/.test(part)) return null;
-      const b = new Uint8Array(16);
-      for (let k = 0; k < 16; k++) b[k] = Number.parseInt(part.slice(k * 2, k * 2 + 2), 16);
-      return { t: "id", b };
-    }
+    case "Id":
+      return idOfHex(part);
     default: {
       // A tag of the enum, by the name it is shown with.
       const tag = prog.enums.get(type.name)?.tags.find((name) => name.slice(name.lastIndexOf(".") + 1) === part);
       return tag ? { t: "tag", name: tag } : null;
     }
   }
-}
-
-function homeOf(prog: Program): ScreenItem | undefined {
-  return prog.screens.values().next().value;
 }

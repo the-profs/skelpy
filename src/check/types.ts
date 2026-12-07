@@ -18,7 +18,7 @@ import type { Item, Stmt } from "../syntax/parser.ts";
 import { isBox, type Action, type Ui } from "../syntax/ui.ts";
 import type { Program } from "./program.ts";
 import { walkUi } from "./walk.ts";
-import { ADDRESS_KINDS, SERVER_PATHS } from "../runtime/session/address.ts";
+import { ADDRESS_KINDS, serverPathOf } from "../runtime/session/address.ts";
 import { showType } from "../syntax/show.ts";
 
 // Each form learns what its inputs are cleared to when its call commits: the value each one's local starts with.
@@ -1258,10 +1258,10 @@ class Checker {
   // A screen has an address, which a browser shows and keeps: what it takes is written there, so it takes only what
   // an address holds and nothing that is a person's, and the address is not one the server answers itself.
   private address(screen: Item & { k: "screen" }) {
-    const first = screen.name.split(".")[0]!;
-    if (SERVER_PATHS.includes(first)) {
-      const what = first === screen.name ? "the screen" : `the module ${first}`;
-      this.err(screen.span, `the address of screen ${screen.name} starts with /${first}, which is the server's own`, `rename ${what}`);
+    const taken = serverPathOf(screen.name);
+    if (taken) {
+      const what = screen.name.includes(".") ? `the module ${taken.slice(1)}` : "the screen";
+      this.err(screen.span, `the address of screen ${screen.name} starts with ${taken}, which is the server's own`, `rename ${what}`);
     }
     for (const param of screen.params) {
       if (param.personal !== undefined || param.secret) {

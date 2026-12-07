@@ -8,6 +8,7 @@ import { readSource } from "../syntax/source.ts";
 import { World } from "../runtime/world.ts";
 import { encode, decode } from "../value/codec.ts";
 import { field, NONE, rec, setField, vtext, type Value } from "../value/value.ts";
+import { ROUTES } from "../wire/wire.ts";
 import { browserRuntime } from "./browser-runtime.ts";
 import { newToken } from "../runtime/call/admit.ts";
 import { resultText } from "./args.ts";
@@ -82,8 +83,8 @@ export type StyleSheet = { href: string; text: string };
 export function styleSheets(tree: Tree, prog: Program): StyleSheet[] {
   const out: StyleSheet[] = [];
   const app = tree.read("app.css");
-  if (app !== null) out.push({ href: "/app.css", text: app });
-  for (const [name, text] of prog.styles) out.push({ href: `/styles/${encodeURIComponent(name)}`, text });
+  if (app !== null) out.push({ href: ROUTES.sheet, text: app });
+  for (const [name, text] of prog.styles) out.push({ href: `${ROUTES.styles}/${encodeURIComponent(name)}`, text });
   return out;
 }
 
@@ -124,7 +125,7 @@ export function pageHtml(sheets: StyleSheet[] = []): string {
 </style>
 ${links}
 <div id="app"></div><p id="note"></p>
-<script src="/runtime.js"></script>`;
+<script src="${ROUTES.runtime}"></script>`;
 }
 
 // What `/account` shows, for the person who is on this device: a code that makes another device the same person,
@@ -154,7 +155,7 @@ export function accountPage(): string {
 const note = (text) => (document.getElementById("note").textContent = text);
 const post = (path, body) => fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body ?? {}) });
 document.getElementById("link").onclick = async () => {
-  const res = await post("/account/link");
+  const res = await post("${ROUTES.account}/link");
   if (res.status === 409) return note("Open the app on this device first, then come back.");
   const { code, minutes } = await res.json();
   document.getElementById("code").textContent = code;
@@ -162,13 +163,13 @@ document.getElementById("link").onclick = async () => {
 };
 document.getElementById("join").onsubmit = async (ev) => {
   ev.preventDefault();
-  const res = await post("/account/join", { code: document.getElementById("typed").value });
+  const res = await post("${ROUTES.account}/join", { code: document.getElementById("typed").value });
   if (res.status === 429) return note("Too many tries. Wait a few minutes.");
   if (!res.ok) return note("That code is not valid. It may have been used, or it ran out.");
   location.href = "/";
 };
 document.getElementById("others").onclick = async () => {
-  const { gone } = await (await post("/account/others")).json();
+  const { gone } = await (await post("${ROUTES.account}/others")).json();
   note(gone === 0 ? "There were no other devices." : gone === 1 ? "One other device was signed out." : gone + " other devices were signed out.");
 };
 </script>`;
@@ -299,7 +300,7 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
     ...(opts.hostname ? { hostname: opts.hostname } : {}),
     async fetch(req, srv) {
       const url = new URL(req.url);
-      if (url.pathname === "/live") {
+      if (url.pathname === ROUTES.live) {
         if (!sameOrigin(req.headers.get("origin"), req.headers.get("host"))) return new Response("origin", { status: 403 });
         const token = cookieToken(req, secureOf(req));
         const address = addressOf(req, srv.requestIP(req)?.address ?? null, trustProxy);
@@ -309,7 +310,7 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
         world.leave(address, token.value);
         return new Response("upgrade failed", { status: 400 });
       }
-      if (url.pathname === "/operator" && req.method === "POST") {
+      if (url.pathname === ROUTES.operator && req.method === "POST") {
         let asked: Value;
         try {
           asked = decode(new Uint8Array(await req.arrayBuffer()));
@@ -363,29 +364,29 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
         }
         return Response.json({ ok: outcome.ok, failure: outcome.failure, reject: outcome.reject, ...(outcome.ok ? { result: resultText(outcome.result) } : {}) });
       }
-      if (url.pathname === "/account" && req.method === "GET") {
+      if (url.pathname === ROUTES.account && req.method === "GET") {
         const token = cookieToken(req, secureOf(req));
         const headers: Record<string, string> = { "content-type": "text/html", "cache-control": "no-store" };
         if (token.fresh) headers["set-cookie"] = token.header;
         return new Response(accountPage(), { headers });
       }
-      if (url.pathname.startsWith("/account/") && req.method === "POST") {
+      if (url.pathname.startsWith(`${ROUTES.account}/`) && req.method === "POST") {
         const host = req.headers.get("host");
         if (!sameOrigin(req.headers.get("origin"), host)) return new Response("origin", { status: 403 });
         const token = cookieToken(req, secureOf(req));
         const address = addressOf(req, srv.requestIP(req)?.address ?? null, trustProxy);
-        if (url.pathname === "/account/link") {
+        if (url.pathname === `${ROUTES.account}/link`) {
           const code = world.linkCode(token.value);
           return code ? Response.json({ code, minutes: 5 }) : new Response("open the app first", { status: 409 });
         }
-        if (url.pathname === "/account/join") {
+        if (url.pathname === `${ROUTES.account}/join`) {
           const body = (await req.json().catch(() => ({}))) as { code?: unknown };
           const joined = world.join(typeof body.code === "string" ? body.code : "", address);
           if (joined === "busy") return new Response("wait", { status: 429 });
           if (!joined) return new Response("no such code", { status: 404 });
           return new Response("joined", { headers: { "set-cookie": sessionCookie(joined.token, secureOf(req)), "cache-control": "no-store" } });
         }
-        if (url.pathname === "/account/others") {
+        if (url.pathname === `${ROUTES.account}/others`) {
           const gone = world.signOutOthers(token.value);
           // A window of a device that was signed out is closed now, and comes back as a stranger.
           for (const [client, who] of sessions) {
@@ -396,7 +397,7 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
         }
         return new Response("not found", { status: 404 });
       }
-      if (url.pathname === "/runtime.js") {
+      if (url.pathname === ROUTES.runtime) {
         const js = opts.embedded ? runtime : await bundleRuntime();
         return new Response(js, { headers: { "content-type": "text/javascript", "cache-control": "no-store" } });
       }
@@ -404,8 +405,8 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
       if (sheet) {
         return new Response(sheet.text, { headers: { "content-type": "text/css", "cache-control": "no-store" } });
       }
-      if (url.pathname.startsWith("/screens/")) {
-        const name = decoded(url.pathname.slice("/screens/".length).replace(/\.bin$/, ""));
+      if (url.pathname.startsWith(`${ROUTES.screens}/`)) {
+        const name = decoded(url.pathname.slice(ROUTES.screens.length + 1).replace(/\.bin$/, ""));
         if (name === null) return new Response("bad request", { status: 400 });
         if (!world.prog.screens.has(name)) return new Response("no such screen", { status: 404 });
         return new Response(encode(world.screenPayload(name)), { headers: { "content-type": "application/octet-stream" } });

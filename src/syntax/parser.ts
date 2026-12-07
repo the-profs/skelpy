@@ -1440,15 +1440,6 @@ class Parser {
     return t.k === "kw" && (t.s === "and" || t.s === "or" || t.s === "is");
   }
 
-  private followsCall(n: number): boolean {
-    return this.symAt(n, "(");
-  }
-
-  private isSymAt(n: number, s: string): boolean {
-    const t = this.peekAt(n);
-    return t.k === "sym" && t.s === s;
-  }
-
   private isPattern(): Pattern {
     if (this.isKw("none")) {
       this.eatKw("none");

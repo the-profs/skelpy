@@ -77,12 +77,13 @@ describe("a screen's address", () => {
   test("that is not one of the program, or whose arguments are not of their kinds, opens nothing", () => {
     const good = `/Detail/${"ab".repeat(16)}/1/2/true/Small`;
     expect(placeOfPath(prog, good)).not.toBeNull();
+    // An Id reads as `skelpy call` reads it, in either case.
+    expect(placeOfPath(prog, `/Detail/${"AB".repeat(16)}/1/2/true/Small`)!.args[0]).toEqual(placeOfPath(prog, good)!.args[0]!);
     for (const bad of [
       "/Nowhere",
       "/Chat",
       "/Chat/a/b",
       `/Detail/${"ab".repeat(15)}/1/2/true/Small`,
-      `/Detail/${"AB".repeat(16)}/1/2/true/Small`,
       `/Detail/${"ab".repeat(16)}/1.5/2/true/Small`,
       `/Detail/${"ab".repeat(16)}/9223372036854775808/2/true/Small`,
       `/Detail/${"ab".repeat(16)}/1/2/yes/Small`,

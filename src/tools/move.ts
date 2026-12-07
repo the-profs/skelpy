@@ -5,7 +5,7 @@
 import { lex, type Tok } from "../syntax/lexer.ts";
 import { parse, type Item } from "../syntax/parser.ts";
 import { CompileError, CompileErrors } from "../errors/errors.ts";
-import { mapTree, programUnits, resolveProgram, type Tree } from "../package/package.ts";
+import { programUnits, resolveProgram, type Tree } from "../package/package.ts";
 
 // The kinds whose name is in the log or in a window: they keep a `was`.
 const STORED = new Set(["shared", "effect", "record", "enum", "secret", "gate", "screen"]);

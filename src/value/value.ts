@@ -156,15 +156,30 @@ export function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
 const HEX = Array.from({ length: 256 }, (_, n) => n.toString(16).padStart(2, "0"));
 const idKeys = new WeakMap<Uint8Array, string>();
 
+// Bytes as hex digits, two for each byte.
+export function hexOf(bytes: Uint8Array): string {
+  let out = "";
+  for (let i = 0; i < bytes.length; i++) out += HEX[bytes[i]!];
+  return out;
+}
+
+// An Id as its 32 hex digits: the key it is kept under, and how `skelpy call` and a screen's address write it.
 export function idKey(v: Value): string {
   if (v.t !== "id") return show(v);
   let key = idKeys.get(v.b);
   if (key === undefined) {
-    key = "";
-    for (let i = 0; i < v.b.length; i++) key += HEX[v.b[i]!];
+    key = hexOf(v.b);
     idKeys.set(v.b, key);
   }
   return key;
+}
+
+// The Id that 32 hex digits write, or null for a text that is not them.
+export function idOfHex(text: string): Value | null {
+  if (!/^[0-9a-f]{32}$/i.test(text)) return null;
+  const b = new Uint8Array(16);
+  for (let k = 0; k < 16; k++) b[k] = Number.parseInt(text.slice(k * 2, k * 2 + 2), 16);
+  return { t: "id", b };
 }
 
 export function show(v: Value): string {

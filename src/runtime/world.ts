@@ -31,11 +31,10 @@ function memoryRows(list: Value): Row[] {
 import { argumentError, windowValueError } from "../value/kind.ts";
 import { encode } from "../value/codec.ts";
 import { evalBound, evalExpr, type Env, type EvalHooks } from "../eval/eval.ts";
-import { fail } from "../errors/errors.ts";
 import type { SExpr } from "../syntax/expr.ts";
 import { parse, type Item, type Stmt } from "../syntax/parser.ts";
 import { CROSS, applySchedule, argsHash, callKey, conflictMark, foldCrossings, foreignDeliveries, rowPatch, textOf, touches, type Crossing, type Delivery, type Event, type PendingJob } from "../log/log.ts";
-import { indexMarks, personalSubjects, sealAgainst, sealValue, unindexMarks } from "../value/personal.ts";
+import { indexMarks, personalSubjects, sealAgainst, unindexMarks } from "../value/personal.ts";
 import { equal, field, idKey, isTruthy, randomId, rec, reveal, vid, vint, vtext, NONE, listOf, type Value } from "../value/value.ts";
 import { accountId, CODE_LIFE_MS, CODES_PER_PERSON, codeKey, JOIN_FAILURES, JOIN_WINDOW_MS, newCode, newToken, hasRoom, openGate, take, tokenKey, verifyOperator, type Bucket } from "./call/admit.ts";
 import { deliverReady, headCrossing, readyHeads } from "./journal/crossing.ts";
@@ -45,7 +44,8 @@ import { checkpointValue, type CheckpointData } from "./journal/checkpoint.ts";
 import { exportJournal, foldShared, type RowChange, everyMark, lastEveryRun, nextEvery, ingestLog, patchesAfter, persistAccount, persistJournal, persistKey, revertForgets, type EveryJob, type Journal } from "./journal/journal.ts";
 import { type CallMode, type LiveCall, type Outcome, type Stamp } from "./call/outcome.ts";
 import { createPatchCache, fanout as runFanout } from "./session/patch.ts";
-import { placeOfPath, screenPath, TRAIL_MAX } from "./session/address.ts";
+import { homeOf, pathAt, placeOfPath } from "./session/address.ts";
+import { TRAIL_MAX } from "../wire/wire.ts";
 import { layerLocal, openSession, resetSurface as fillSurface, screenAllowed as allowScreen, type SessionState } from "./session/presence.ts";
 import { acquireSlots, pinSlot, releaseSlots, resolveQueueNeeds, touchSlots, unpinSlot, waitExpired, type Slot } from "./call/queue.ts";
 import { Halt, Reject, runStmts, type StmtHost } from "./call/stmt.ts";
@@ -497,8 +497,7 @@ export class World {
   // The address of the screen a window is on.
   pathOf(session: string): string {
     const state = this.sessions.get(session);
-    const screen = state ? this.prog.screens.get(state.screen) : undefined;
-    return screen ? screenPath(this.prog, screen, state!.args) : "/";
+    return state ? pathAt(this.prog, state.screen, state.args) : "/";
   }
 
   pin(key: string) {
@@ -1316,7 +1315,7 @@ export class World {
   // The first screen, or for a program that has none, as a library with tests, a screen that shows nothing, so
   // its tests open sessions and call effects as any program's do.
   private homeScreen(): Item & { k: "screen" } {
-    return [...this.prog.screens.values()][0] ?? NO_SCREEN;
+    return homeOf(this.prog) ?? NO_SCREEN;
   }
 
   private screenFor(session: string): Item & { k: "screen" } {
