@@ -557,7 +557,7 @@ describe("skelpy forget", () => {
   test("forgets a person in the log on disk, and refuses what is not an Id", () => {
     const dir = mkdtempSync(join(tmpdir(), "skelpy-forget-"));
     const sky = join(dir, "app.sky");
-    const source = `record Guest {\n id: Id\n personal name of id: Text\n}\nshared guests: List[Guest] = []\neffect join(personal name of caller: Text) {\n allow anyone\n guests[caller] <- Guest { id: caller, name: name }\n}\nscreen Page { text "x" }\n`;
+    const source = `record Member {\n id: Id\n personal name of id: Text\n}\nshared members: List[Member] = []\neffect join(personal name of caller: Text) {\n allow anyone\n members[caller] <- Member { id: caller, name: name }\n}\nscreen Page { text "x" }\n`;
     writeFileSync(sky, source);
     const w = new World(load(source));
     attachLog(w, `${sky}.log`);

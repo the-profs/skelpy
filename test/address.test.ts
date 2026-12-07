@@ -2,10 +2,9 @@
 // opened by a reload or a link if the screen allows it, and the browser's back and forward kept with `back`.
 import { describe, expect, test } from "bun:test";
 import { Address } from "../src/client/address.ts";
-import { CompileError, CompileErrors } from "../src/errors/errors.ts";
 import { placeOfPath, screenPath } from "../src/runtime/session/address.ts";
-import { mapTree, resolveProgram } from "../src/package/package.ts";
 import { load, World } from "../src/runtime/world.ts";
+import { mistakesOf, programOf } from "./helpers.ts";
 import { serveProgram } from "../src/serve/http.ts";
 import { decode, encode } from "../src/value/codec.ts";
 import { field, rec, show, vint, vtext, type Value } from "../src/value/value.ts";
@@ -36,7 +35,6 @@ screen Box {
 }
 `;
 
-const program = (files: Record<string, string>) => resolveProgram(files["app.sky"]!, mapTree(new Map(Object.entries(files))), "app.sky");
 
 const id = (n: number): Value => {
   const b = new Uint8Array(16);
@@ -45,15 +43,7 @@ const id = (n: number): Value => {
   return { t: "id", b };
 };
 
-const mistakes = (text: string): string[] => {
-  try {
-    load(text);
-    return [];
-  } catch (err) {
-    if (!(err instanceof CompileError)) throw err;
-    return (err instanceof CompileErrors ? err.all : [err]).map((item) => item.reason);
-  }
-};
+const mistakes = (text: string): string[] => mistakesOf(() => load(text)).map((item) => item.reason);
 
 describe("a screen's address", () => {
   const prog = load(source);
@@ -95,7 +85,7 @@ describe("a screen's address", () => {
   });
 
   test("of a screen of a module has the module's path before it", () => {
-    const prog = program({
+    const prog = programOf({
       "app.sky": `import orders\n\nscreen Home {\n  button "open" -> go orders.Detail(3)\n}\n`,
       "orders.sky": `export screen Detail(n: Int) {\n  text "{n}"\n}\n`,
     });
@@ -109,14 +99,7 @@ describe("a screen's address", () => {
     expect(mistakes(`screen Page(xs: List[Int]) { text "x" }\n`)[0]).toContain("takes xs: List[Int], and");
     expect(mistakes(`screen Page(o: Option[Id]) { text "x" }\n`)[0]).toContain("takes o: Option[Id], and");
     expect(mistakes(`screen Page(who: Id, personal name of who: Text) { text "x" }\n`)).toEqual(["screen Page takes name as personal, and a screen's address is kept in the browser's history"]);
-    const reserved = (() => {
-      try {
-        program({ "app.sky": `import account\n\nscreen Home {\n  button "me" -> go account.Me()\n}\n`, "account.sky": `export screen Me {\n  text "me"\n}\n` });
-        return [];
-      } catch (err) {
-        return (err instanceof CompileErrors ? err.all : [err as CompileError]).map((item) => item.reason);
-      }
-    })();
+    const reserved = mistakesOf(() => programOf({ "app.sky": `import account\n\nscreen Home {\n  button "me" -> go account.Me()\n}\n`, "account.sky": `export screen Me {\n  text "me"\n}\n` })).map((item) => item.reason);
     expect(reserved).toEqual(["the address of screen account.Me starts with /account, which is the server's own"]);
   });
 });

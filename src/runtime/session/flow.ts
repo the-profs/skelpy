@@ -1,11 +1,10 @@
 import type { Program } from "../../check/program.ts";
-import { freeNames } from "../../check/walk.ts";
-import { isBox } from "../../syntax/ui.ts";
+import { conjuncts, eachUi, freeNames } from "../../check/walk.ts";
+import type { Ui } from "../../syntax/ui.ts";
 import { rowDelta } from "../../value/delta.ts";
 import { evalExpr, type Env } from "../../eval/eval.ts";
 import type { SExpr } from "../../syntax/expr.ts";
 import type { Item } from "../../syntax/parser.ts";
-import type { Ui } from "../../syntax/ui.ts";
 import { fingerprint, rowsWith } from "../../value/rows.ts";
 import { field, isTruthy, rec, reveal, show, NONE, type Value } from "../../value/value.ts";
 
@@ -37,20 +36,9 @@ export function createFlowCache(): FlowCache {
 
 export function flowCalls(ui: Ui[]): Map<string, SExpr[]> {
   const calls = new Map<string, SExpr[]>();
-  const walk = (nodes: Ui[]) => {
-    for (const node of nodes) {
-      if (isBox(node)) walk(node.children);
-      if (node.k === "if") {
-        walk(node.then);
-        walk(node.else);
-      }
-      if (node.k === "for" && node.flow) {
-        calls.set(node.flow, node.args);
-        walk(node.children);
-      }
-    }
-  };
-  walk(ui);
+  eachUi(ui, (node) => {
+    if (node.k === "for" && node.flow) calls.set(node.flow, node.args);
+  });
   return calls;
 }
 
@@ -154,10 +142,6 @@ const INDEXED = 64;
 type Plan = { field: string; probe: SExpr };
 
 const plans = new WeakMap<object, Plan | null>();
-
-function conjuncts(expr: SExpr): SExpr[] {
-  return expr.k === "binop" && expr.op === "and" ? [...conjuncts(expr.a), ...conjuncts(expr.b)] : [expr];
-}
 
 // A name stands for the row's field when the row has it, except `caller` and the parameters, which the
 // row never shadows. So `field` is a name that is one of the record's fields and not one of those, and

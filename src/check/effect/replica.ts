@@ -3,7 +3,7 @@ import type { SExpr } from "../../syntax/expr.ts";
 import type { Item, Stmt } from "../../syntax/parser.ts";
 import type { Program } from "../program.ts";
 import { pureReads } from "../pure.ts";
-import { childExprs, walkUi } from "../walk.ts";
+import { childExprs, innerBlocks, mapStmtExprs, walkUi } from "../walk.ts";
 
 // A replica is a copy of a shared value that may be old: `replica listed of price`. It is read, shown, written into
 // a row, and sent on like any value, and that it may be old is what it says. What it is never is mixed with the
@@ -107,7 +107,10 @@ function expr(ctx: Ctx, e: SExpr, alias: Map<string, From>) {
 
 function stmts(ctx: Ctx, body: Stmt[], alias: Map<string, From>) {
   for (const stmt of body) {
-    for (const e of exprsOf(stmt)) expr(ctx, e, alias);
+    mapStmtExprs(stmt, (e) => {
+      expr(ctx, e, alias);
+      return e;
+    });
     if (stmt.k === "let") alias.set(stmt.name, from(ctx, stmt.expr, alias));
     if (stmt.k === "write") {
       const into = stmt.path.root;
@@ -123,34 +126,8 @@ function stmts(ctx: Ctx, body: Stmt[], alias: Map<string, From>) {
     }
     if (stmt.k === "call" || stmt.k === "stop") pass(ctx, stmt.name, stmt.args, alias);
     if (stmt.k === "let" && stmt.expr.k === "call") pass(ctx, stmt.expr.name, stmt.expr.args, alias);
-    if (stmt.k === "if") {
-      stmts(ctx, stmt.then, new Map(alias));
-      stmts(ctx, stmt.else, new Map(alias));
-    }
-    if (stmt.k === "at" || stmt.k === "gateCall" || stmt.k === "queueFull") stmts(ctx, stmt.body, alias);
-  }
-}
-
-function exprsOf(stmt: Stmt): SExpr[] {
-  switch (stmt.k) {
-    case "let":
-    case "allow":
-    case "expect":
-    case "result":
-    case "assign":
-      return [stmt.expr];
-    case "write":
-      return [stmt.expr, ...stmt.path.steps.flatMap((step) => (step.k === "index" ? [step.i] : []))];
-    case "if":
-      return [stmt.cond];
-    case "after":
-      return [...stmt.args, ...(stmt.key ? [stmt.key] : []), ...(stmt.then?.args ?? []), ...(stmt.compensate?.args ?? [])];
-    case "call":
-    case "tell":
-    case "stop":
-      return stmt.args;
-    default:
-      return [];
+    // Each branch of an `if` names its own copies; the other blocks name the body's.
+    for (const block of innerBlocks(stmt)) stmts(ctx, block, stmt.k === "if" ? new Map(alias) : alias);
   }
 }
 

@@ -1,22 +1,12 @@
 // What an AI agent works with (docs/design/ai.md): `skelpy mcp`, `skelpy map`, and `skelpy check --json`.
-import { afterAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "fs";
-import { tmpdir } from "os";
+import { describe, expect, test } from "bun:test";
+import { folders } from "./helpers.ts";
 import { join } from "path";
 import { McpServer, MODERN, sectionsOf, TOOLS } from "../src/tools/mcp.ts";
 import { diffMaps, mapText, programMap } from "../src/tools/map.ts";
 import { load } from "../src/runtime/world.ts";
 
-const dirs: string[] = [];
-afterAll(() => {
-  for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
-});
-const folder = (files: Record<string, string>) => {
-  const dir = mkdtempSync(join(tmpdir(), "skelpy-ai-"));
-  dirs.push(dir);
-  for (const [name, text] of Object.entries(files)) writeFileSync(join(dir, name), text);
-  return dir;
-};
+const folder = folders("ai");
 
 const shop = `record Order {
   id: Id

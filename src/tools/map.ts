@@ -2,14 +2,12 @@
 // it changes, what it schedules, what it reads from a database and writes to one; which effects change each piece
 // of state and which screens show it; whose personal data each field is. A person who reads the logic of a program
 // and not its code reads this, and `diffMaps` says what a change to the program changed in it.
-import { showType } from "../syntax/show.ts";
+import { showType, showExpr } from "../syntax/show.ts";
 import type { Program } from "../check/program.ts";
-import { isBox } from "../syntax/ui.ts";
+import type { Action, Ui } from "../syntax/ui.ts";
 import type { SExpr } from "../syntax/expr.ts";
 import type { Item, Stmt } from "../syntax/parser.ts";
-import type { Action, Ui } from "../syntax/ui.ts";
-import { showExpr } from "../syntax/show.ts";
-import { walkStmts } from "../check/walk.ts";
+import { eachUi, innerBlocks, walkStmts } from "../check/walk.ts";
 
 export type EffectMap = {
   name: string;
@@ -66,18 +64,10 @@ function screenCalls(ui: Ui[]): string[] {
   const action = (a: Action) => {
     if (a.k === "call") out.push(a.name);
   };
-  const walk = (nodes: Ui[]) => {
-    for (const node of nodes) {
-      if (node.k === "button") action(node.action);
-      if (node.k === "input") for (const call of [node.call, node.else]) if (call) out.push(call.name);
-      if (isBox(node) || node.k === "for") walk(node.children);
-      if (node.k === "if") {
-        walk(node.then);
-        walk(node.else);
-      }
-    }
-  };
-  walk(ui);
+  eachUi(ui, (node) => {
+    if (node.k === "button") action(node.action);
+    if (node.k === "input") for (const call of [node.call, node.else]) if (call) out.push(call.name);
+  });
   return [...new Set(out)];
 }
 
@@ -106,11 +96,7 @@ function effectMap(effect: Item & { k: "effect" }): EffectMap {
         } else schedules.push(`${stmt.name}(${stmt.args.map(showExpr).join(", ")}) after ${stmt.ms} ms${key}${outcome}`);
       }
       if (stmt.k === "stop") schedules.push(`stops ${stmt.name}(${stmt.args.map(showExpr).join(", ")})`);
-      if (stmt.k === "if") {
-        visit(stmt.then);
-        visit(stmt.else);
-      }
-      if (stmt.k === "at" || stmt.k === "gateCall" || stmt.k === "queueFull") visit(stmt.body);
+      for (const block of innerBlocks(stmt)) visit(block);
     }
   };
   visit(effect.body);
@@ -161,11 +147,7 @@ export function programMap(prog: Program): ProgramMap {
         if (stmt.k === "after" && !stmt.exec) from(stmt.name, `after, from ${effect.name}`);
         if (stmt.k === "after" && stmt.then) from(stmt.then.name, `then, from ${effect.name}`);
         if (stmt.k === "after" && stmt.compensate) from(stmt.compensate.name, `else, from ${effect.name}`);
-        if (stmt.k === "if") {
-          visit(stmt.then);
-          visit(stmt.else);
-        }
-        if (stmt.k === "at" || stmt.k === "gateCall" || stmt.k === "queueFull") visit(stmt.body);
+        for (const block of innerBlocks(stmt)) visit(block);
       }
     };
     visit(effect.body);

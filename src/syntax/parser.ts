@@ -184,7 +184,7 @@ class Parser {
 
   private useItem(): Item {
     const span = this.eatKw("use").span;
-    const pkg = this.packageName();
+    const pkg = this.qname();
     if (this.isKw("as")) {
       this.eatKw("as");
       return { k: "use", package: pkg, as: this.eatId(), span };
@@ -210,7 +210,7 @@ class Parser {
     const span = this.peek().span;
     this.i++;
     const at = this.peek().span;
-    const module = this.packageName();
+    const module = this.qname();
     if (!/^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$/.test(module)) {
       fail(at, `${module} is not a module name`, "a module is named by its path from the program's folder, in lower case: import orders, import admin.reports");
     }
@@ -272,11 +272,6 @@ class Parser {
     return kind;
   }
 
-  // A name that may be reached through a module, `orders.place` or `billing.invoices.Invoice`.
-  private qname(): string {
-    return this.packageName();
-  }
-
   // How many tokens a dotted name takes from here: 1 for `place`, 3 for `orders.place`.
   private dottedAhead(): number {
     let n = 1;
@@ -284,7 +279,8 @@ class Parser {
     return n;
   }
 
-  private packageName(): string {
+  // A name that may be reached through a module or a package, `orders.place` or `billing.invoices.Invoice`.
+  private qname(): string {
     let name = this.eatId();
     while (this.isSym(".")) {
       this.eatSym(".");
@@ -870,7 +866,7 @@ class Parser {
       const head = this.isKw("presence") ? this.eatKw("presence").s : this.eatId();
       let flow = head;
       let source: SExpr | null = null;
-      // A flow of a module is named with its module, `catalog.all`; only `presence.name` is a value read in place.
+      // A flow of a module is named with its module, `orders.all`; only `presence.name` is a value read in place.
       if (head !== "presence") {
         while (this.isSym(".")) {
           this.eatSym(".");

@@ -2,23 +2,17 @@
 import { describe, expect, test } from "bun:test";
 import { readdirSync } from "fs";
 import { tmpdir } from "os";
-import { CompileErrors, type CompileError } from "../src/errors/errors.ts";
 import { mapTree, programUnits, resolveProgram } from "../src/package/package.ts";
 import { World } from "../src/runtime/world.ts";
+import { mistakesOf, programOf } from "./helpers.ts";
 import { encode } from "../src/value/codec.ts";
 import { show, vint } from "../src/value/value.ts";
 
-const program = (files: Record<string, string>, entry = "app.sky") => resolveProgram(files[entry]!, mapTree(new Map(Object.entries(files))), entry);
+const program = programOf;
 
 // Every mistake of a program, as `file:line: reason`.
 function mistakes(files: Record<string, string>): string[] {
-  try {
-    program(files);
-    return [];
-  } catch (err) {
-    const all: CompileError[] = err instanceof CompileErrors ? err.all : [err as CompileError];
-    return all.map((one) => `${one.span.file ?? "app.sky"}:${one.span.line}: ${one.reason}`);
-  }
+  return mistakesOf(() => programOf(files)).map((one) => `${one.span.file ?? "app.sky"}:${one.span.line}: ${one.reason}`);
 }
 
 const orders = `export record Order {
@@ -74,10 +68,10 @@ describe("a program in many files", () => {
   });
 
   test("a screen's for walks a flow of another module, named with its module", () => {
-    const catalog = `export record Course {\n  id: Id\n  title: Text\n}\n\nexport shared courses: List[Course] = []\n\nexport view Card(Course) {\n  allow anyone\n  id\n  title\n}\n\nexport flow all(courses) as Card limit 50 sort title\n`;
-    const app = (flow: string) => `import catalog\n\nscreen Home sees catalog.Card {\n  for course in ${flow} key course.id {\n    text "{course.title}"\n  }\n}\n`;
-    expect(mistakes({ "app.sky": app("catalog.all"), "catalog.sky": catalog })).toEqual([]);
-    expect(mistakes({ "app.sky": app("catalog.none"), "catalog.sky": catalog })[0]).toContain("app.sky:4:");
+    const shelf = `export record Book {\n  id: Id\n  title: Text\n}\n\nexport shared books: List[Book] = []\n\nexport view Card(Book) {\n  allow anyone\n  id\n  title\n}\n\nexport flow all(books) as Card limit 50 sort title\n`;
+    const app = (flow: string) => `import shelf\n\nscreen Home sees shelf.Card {\n  for book in ${flow} key book.id {\n    text "{book.title}"\n  }\n}\n`;
+    expect(mistakes({ "app.sky": app("shelf.all"), "shelf.sky": shelf })).toEqual([]);
+    expect(mistakes({ "app.sky": app("shelf.none"), "shelf.sky": shelf })[0]).toContain("app.sky:4:");
   });
 
   test("a word of the language is not a name, and the mistake says so", () => {
@@ -583,6 +577,10 @@ describe("tests of a program in modules", () => {
     const files = { "app.sky": app, "store.sky": store, "db/schema.sql": "create table sales (id integer primary key);\n" };
     const before = readdirSync(tmpdir()).filter((name) => name.startsWith("skelpy-test-db-")).length;
     expect(tested(files)).toEqual([]);
+    // A `database` inside a block of the test, as `at`, reads its file too: it was left without its statements.
+    const later = { ...files, "app.sky": app.replace('  database store.db from "db/schema.sql"\n', '  at 1.min {\n    database store.db from "db/schema.sql"\n  }\n') };
+    expect(later["app.sky"]).toContain("  at 1.min {");
+    expect(tested(later)).toEqual([]);
     expect(readdirSync(tmpdir()).filter((name) => name.startsWith("skelpy-test-db-")).length).toBe(before);
     expect(() => tested({ ...files, "db/schema.sql": undefined as unknown as string })).toThrow(/db\/schema.sql is not there/);
     const pg = { ...files, "store.sky": store.replace('sqlite(env("STORE_DB"))', 'postgres(env("STORE_DB"))') };

@@ -15,9 +15,9 @@ import { CompileError, CompileErrors, type Replace, type Span } from "../errors/
 import { didYouMean, slip, slipInFile } from "../errors/suggest.ts";
 import type { Path, Pattern, SExpr, SType } from "../syntax/expr.ts";
 import type { Item, Stmt } from "../syntax/parser.ts";
-import { isBox, type Action, type Ui } from "../syntax/ui.ts";
+import type { Action, Ui } from "../syntax/ui.ts";
 import type { Program } from "./program.ts";
-import { walkUi } from "./walk.ts";
+import { anyStmt, innerBlocks, innerUis, walkUi } from "./walk.ts";
 import { ADDRESS_KINDS, serverPathOf } from "../runtime/session/address.ts";
 import { showType } from "../syntax/show.ts";
 
@@ -33,11 +33,7 @@ function formResets(ui: Ui[], locals: Stmt[], form: (Ui & { k: "form" }) | null 
       const local = locals.find((stmt) => stmt.k === "local" && stmt.name === node.name);
       if (local?.k === "local" && !form.resets!.some((reset) => reset.name === node.name)) form.resets!.push({ name: node.name, init: local.expr });
     }
-    if (isBox(node) || node.k === "for") formResets(node.children, locals, form);
-    if (node.k === "if") {
-      formResets(node.then, locals, form);
-      formResets(node.else, locals, form);
-    }
+    for (const inner of innerUis(node)) formResets(inner, locals, form);
   }
 }
 
@@ -338,11 +334,7 @@ class Checker {
         if (stmt.k === "write" && stmt.path.steps.length === 1 && stmt.path.steps[0]!.k === "index" && stmt.expr.k === "record" && this.prog.records.has(stmt.expr.name)) {
           learn(stmt.path.root, { k: "rec", name: stmt.expr.name }, stmt.span);
         }
-        if (stmt.k === "if") {
-          walk(stmt.then);
-          walk(stmt.else);
-        }
-        if (stmt.k === "at" || stmt.k === "gateCall" || stmt.k === "queueFull") walk(stmt.body);
+        for (const block of innerBlocks(stmt)) walk(block);
       }
     };
     for (const effect of this.prog.effects.values()) walk(effect.body);
@@ -621,7 +613,7 @@ class Checker {
   }
 
   private hasResult(body: Stmt[]): boolean {
-    return body.some((stmt) => stmt.k === "result" || ((stmt.k === "at" || stmt.k === "gateCall" || stmt.k === "queueFull") && this.hasResult(stmt.body)) || (stmt.k === "if" && (this.hasResult(stmt.then) || this.hasResult(stmt.else))));
+    return anyStmt(body, (stmt) => stmt.k === "result");
   }
 
   // `x is some(found)` names what x holds, for the rest of an `and` and for the block the condition guards.

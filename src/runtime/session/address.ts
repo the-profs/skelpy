@@ -7,7 +7,7 @@
 // one that does not read as a screen of the program, with its arguments of their kinds, opens nothing.
 import type { Program } from "../../check/program.ts";
 import type { SType } from "../../syntax/expr.ts";
-import { fitsInt, idKey, idOfHex, show, vint, vtext, type Value } from "../../value/value.ts";
+import { fitsInt, idKey, idOfHex, reveal, show, vint, vtext, type Value } from "../../value/value.ts";
 import { ADDRESS_MAX, ROUTES } from "../../wire/wire.ts";
 import type { ScreenItem } from "./presence.ts";
 
@@ -34,7 +34,7 @@ export function pathAt(prog: Program, name: string, args: Value[]): string {
 export function screenPath(prog: Program, screen: ScreenItem, args: Value[]): string {
   if (!screen.params.length && homeOf(prog) === screen) return "/";
   const parts = screen.name.split(".").map(encodeURIComponent);
-  screen.params.forEach((_, i) => parts.push(encodeURIComponent(argPart(args[i]))));
+  screen.params.forEach((_, i) => parts.push(encodeURIComponent(argPart(reveal(args[i])))));
   return `/${parts.join("/")}`;
 }
 
@@ -47,8 +47,6 @@ function argPart(value: Value | undefined): string {
       return String(value.n);
     case "money":
       return String(value.cents);
-    case "personal":
-      return argPart(value.v);
     default:
       return show(value);
   }

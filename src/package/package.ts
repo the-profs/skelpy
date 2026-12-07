@@ -4,12 +4,12 @@ import { basename, isAbsolute, join, resolve } from "path";
 import { compile } from "../check/compile.ts";
 import { linkModules, type Unit } from "../check/modules.ts";
 import type { Program } from "../check/program.ts";
+import { eachStmt } from "../check/walk.ts";
 import { fail, type Span } from "../errors/errors.ts";
 import { rememberSource } from "../errors/render.ts";
 import { replaceFile } from "../log/disk.ts";
-import type { SType } from "../syntax/expr.ts";
+import type { Param, SType } from "../syntax/expr.ts";
 import { EXPORTABLE, parse, type Item, type Stmt } from "../syntax/parser.ts";
-import type { Param } from "../syntax/expr.ts";
 import { readSource } from "../syntax/source.ts";
 import skelpyManifest from "../../package.json";
 
@@ -473,19 +473,15 @@ export function entryOf(path: string): string {
 // so the statements a test runs are those of the files the program was checked with.
 function readTestDatabases(units: Unit[], tree: Tree, entry: string) {
   const visit = (stmts: Stmt[], file: string) => {
-    for (const stmt of stmts) {
-      if (stmt.k === "if") {
-        visit(stmt.then, file);
-        visit(stmt.else, file);
-      }
-      if (stmt.k !== "database" || stmt.file === undefined) continue;
+    eachStmt(stmts, (stmt) => {
+      if (stmt.k !== "database" || stmt.file === undefined) return;
       const cut = file.lastIndexOf("/");
       const path = cut < 0 ? stmt.file : `${file.slice(0, cut)}/${stmt.file}`;
       if (stmt.file.startsWith("/") || stmt.file.split("/").includes("..")) fail(stmt.span, `${stmt.file} is a path of the program's folder, beside the test's file`);
       const text = tree.read(path);
       if (text === null) fail(stmt.span, `${path} is not there`, `write the statements that make the database in ${path}`);
       stmt.sql = text;
-    }
+    });
   };
   for (const unit of units) {
     for (const item of unit.items) if (item.k === "test") visit(item.body, item.span.file ?? unit.file ?? entry);

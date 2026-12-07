@@ -1,5 +1,6 @@
 import { evalHole, evalHoleBound, type Env, type PureRef } from "../eval/eval.ts";
 import type { SExpr } from "../syntax/expr.ts";
+import { walkExpr } from "../check/walk.ts";
 import { FRAME_MS, pointerGestures } from "./gestures.ts";
 import { equal, field, isTruthy, NONE, rec, show, vint, vtext, type Value } from "../value/value.ts";
 import { valueToExpr } from "../wire/wire.ts";
@@ -98,7 +99,7 @@ function schedulePaint() {
     queued = false;
     const started = performance.now();
     if (structural) {
-      clearBindings();
+      bound.clear();
       place(app, ui, false, true);
       structural = false;
       dirty.clear();
@@ -124,9 +125,6 @@ function paintTouched(keys: string[]) {
   }
 }
 
-function clearBindings() {
-  bound.clear();
-}
 
 function showNote() {
   note.textContent = [
@@ -185,25 +183,16 @@ function depsOf(node: Value): string[] {
   return [...new Set(found.filter(Boolean))];
 }
 
+// The names an expression of a pure reads, and those of the pures it calls, so the window paints again what
+// shows it when one of them changes.
 function sexprNames(expr: SExpr, found: string[]) {
-  if (expr.k === "name") found.push(expr.n);
-  if (expr.k === "unop") sexprNames(expr.a, found);
-  if (expr.k === "binop" || expr.k === "call" || expr.k === "preview") {
-    if (expr.k === "binop") {
-      sexprNames(expr.a, found);
-      sexprNames(expr.b, found);
-    } else {
-      const pure = pures.get(expr.name);
+  walkExpr(expr, (e) => {
+    if (e.k === "name") found.push(e.n);
+    if (e.k === "call" || e.k === "preview") {
+      const pure = pures.get(e.name);
       if (pure) namesOutside(pure, found);
-      for (const arg of expr.args) sexprNames(arg, found);
     }
-  }
-  if (expr.k === "field" || expr.k === "currency") sexprNames(expr.a, found);
-  if (expr.k === "if") {
-    sexprNames(expr.cond, found);
-    sexprNames(expr.then, found);
-    sexprNames(expr.else, found);
-  }
+  });
 }
 
 function exprNames(value: Value | undefined, found: string[]) {
@@ -212,7 +201,8 @@ function exprNames(value: Value | undefined, found: string[]) {
   if (kind === "name") found.push(textField(value, "n"));
   if (kind === "pending") found.push(`pending:${textField(value, "name")}`);
   if (kind === "refusal") found.push(`refusal:${textField(value, "name")}`);
-  if (kind === "preview") {
+  // A pure the window runs, called or previewed, shows what it reads.
+  if (kind === "preview" || kind === "call") {
     const pure = pures.get(textField(value, "name"));
     if (pure) namesOutside(pure, found);
   }
@@ -484,7 +474,7 @@ function bindInput(el: HTMLElement) {
     if (!node) return;
     const name = textField(node, "name");
     gen += 1n;
-    // `input seats: Int` holds a whole number: what is typed is read on the device, and a text that is not one is
+    // `input qty: Int` holds a whole number: what is typed is read on the device, and a text that is not one is
     // said under the input and not sent. The server reads the argument again.
     const typed = readTyped(node, input.value);
     if (typed === null) {
@@ -511,7 +501,7 @@ function bindInput(el: HTMLElement) {
     window.clearTimeout(timer);
     // What is typed is the window's own. It reaches the effect when the person sends it, with Enter, once; an
     // input that says `live` sends it as it is typed, after that pause.
-    const keep = () => sendRaw(rec({ k: vtext("assign"), name: vtext(name), value, gen: vint(gen) }));
+    const keep = () => sender(rec({ k: vtext("assign"), name: vtext(name), value, gen: vint(gen) }));
     if (live > 0) {
       timer = window.setTimeout(() => {
         keep();
@@ -543,7 +533,7 @@ function bindInput(el: HTMLElement) {
       if (gen !== sent) return;
       input.value = "";
       env.set(name, { t: "text", s: "" });
-      sendRaw(rec({ k: vtext("assign"), name: vtext(name), value: { t: "text", s: "" }, gen: vint(gen) }));
+      sender(rec({ k: vtext("assign"), name: vtext(name), value: { t: "text", s: "" }, gen: vint(gen) }));
       paintNow(name);
     });
   });
@@ -652,7 +642,7 @@ function openLayer(el: HTMLElement) {
     if (!(ev instanceof KeyboardEvent)) return;
     if (ev.key === "Escape") {
       ev.preventDefault();
-      sendRaw(rec({ k: vtext("back") }));
+      sender(rec({ k: vtext("back") }));
       return;
     }
     // Tab past the last control comes back to the first, and Shift+Tab before the first goes to the last.
@@ -756,7 +746,7 @@ function moveWindow(flow: string, next: number) {
   const offset = Math.max(0, next);
   if (offset === slot.offset) return;
   slot.offset = offset;
-  sendRaw(rec({ k: vtext("scroll"), flow: vtext(flow), offset: vint(BigInt(offset)) }));
+  sender(rec({ k: vtext("scroll"), flow: vtext(flow), offset: vint(BigInt(offset)) }));
 }
 
 function flowName(node: Value): string {
@@ -775,7 +765,7 @@ function paintNow(name?: string) {
   if (name && bound.has(name)) paintTouched([name]);
   else {
     structural = true;
-    clearBindings();
+    bound.clear();
     place(app, ui, false, true);
     structural = false;
   }
@@ -805,11 +795,11 @@ function sendAction(action: Value | undefined, el?: HTMLElement) {
   if (!action) return;
   const kind = textField(action, "k");
   if (kind === "back") {
-    sendRaw(rec({ k: vtext("back") }));
+    sender(rec({ k: vtext("back") }));
     return;
   }
   if (kind === "go") {
-    sendRaw(rec({ k: vtext("go"), name: vtext(textField(action, "name")), args: evalArgs(action, el) }));
+    sender(rec({ k: vtext("go"), name: vtext(textField(action, "name")), args: evalArgs(action, el) }));
     return;
   }
   if (kind === "call") sendCall(action, "", 0n, el);
@@ -817,7 +807,7 @@ function sendAction(action: Value | undefined, el?: HTMLElement) {
     const name = textField(action, "name");
     const value = evalAt(field(action, "expr"), el);
     env.set(name, value);
-    sendRaw(rec({ k: vtext("assign"), name: vtext(name), value }));
+    sender(rec({ k: vtext("assign"), name: vtext(name), value }));
     paintNow(name);
   }
 }
@@ -856,7 +846,7 @@ function submitForm(form: HTMLElement, button: HTMLElement) {
       const name = textField(reset, "name");
       const value = evalEncoded(field(reset, "init"));
       env.set(name, value);
-      sendRaw(rec({ k: vtext("assign"), name: vtext(name), value }));
+      sender(rec({ k: vtext("assign"), name: vtext(name), value }));
       for (const input of form.querySelectorAll<HTMLInputElement>("input")) {
         if (input.dataset.name === name) input.value = value.t === "text" ? value.s : show(value);
       }
@@ -885,7 +875,7 @@ function sendCall(action: Value | undefined, fieldName: string, gen: bigint, el?
 }
 
 function dispatch(item: Pending) {
-  sendRaw(rec({
+  sender(rec({
     k: vtext("call"),
     id: vtext(item.id),
     name: vtext(item.name),
@@ -907,6 +897,3 @@ function evalAt(v: Value | undefined, el?: HTMLElement): Value {
   return run(0);
 }
 
-function sendRaw(value: Value) {
-  sender(value);
-}

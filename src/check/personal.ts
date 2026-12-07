@@ -3,7 +3,7 @@ import type { SExpr, SType } from "../syntax/expr.ts";
 import type { Item, Stmt } from "../syntax/parser.ts";
 import type { Program, QueueNeed } from "./program.ts";
 import type { Ty } from "./types.ts";
-import { childExprs, mentionsField, walkExpr, walkStmts } from "./walk.ts";
+import { anyStmt, childExprs, conjuncts, innerBlocks, mentionsField, walkExpr, walkStmts } from "./walk.ts";
 import { showExpr } from "../syntax/show.ts";
 
 // What is personal is a field of a record, and a value of a record that holds one carries it. The type checker
@@ -66,7 +66,7 @@ export function checkPersonal(prog: Program) {
       if (!known) fail(param.span, `personal of ${param.personal} is not known before the queues`);
       // What a person types is theirs. Only the operator files a value as someone else's, and the clock one that a
       // message brings, which the effect that sent it filed under the same person (below).
-      if (param.personal !== "caller" && !operatorOnly(effect) && !clockOnly(effect)) {
+      if (param.personal !== "caller" && !allowsOnly(effect, "operator") && !allowsOnly(effect, "clock")) {
         fail(param.span, `${param.name} would be ${param.personal}'s, and what a caller sends is the caller's`, `write personal ${param.name} of caller, or allow caller == operator to enter someone's data`);
       }
     }
@@ -118,16 +118,14 @@ export function checkPersonal(prog: Program) {
         }
         if (stmt.k === "if") {
           const branches = stmt.then.concat(stmt.else);
-          if (isTainted(stmt.cond, foreign, prog) && stmtsHave(branches, (s) => s.k === "reject" || s.k === "tell")) {
+          if (isTainted(stmt.cond, foreign, prog) && anyStmt(branches, (s) => s.k === "reject" || s.k === "tell")) {
             fail(stmt.span, "a personal condition cannot reject or tell");
           }
-          if (isTainted(stmt.cond, tainted, prog) && stmtsHave(branches, (s) => s.k === "tell")) {
+          if (isTainted(stmt.cond, tainted, prog) && anyStmt(branches, (s) => s.k === "tell")) {
             fail(stmt.span, "a personal condition cannot tell");
           }
-          walk(stmt.then);
-          walk(stmt.else);
         }
-        if (stmt.k === "at" || stmt.k === "gateCall" || stmt.k === "queueFull") walk(stmt.body);
+        for (const block of innerBlocks(stmt)) walk(block);
       }
     };
     walk(effect.body);
@@ -137,7 +135,7 @@ export function checkPersonal(prog: Program) {
 
 // Whose a personal value is, as an expression of the effect that holds it: a parameter `personal note of who`
 // is `who`'s (`caller` for `of caller`), and a personal field of a row, `held.name`, is the row's subject,
-// `held.student`. Null when it cannot be said.
+// `held.owner`. Null when it cannot be said.
 function subjectOf(prog: Program, effect: Item & { k: "effect" }, arg: SExpr): SExpr | null {
   if (arg.k === "name") {
     const param = effect.params.find((p) => p.name === arg.n && p.personal);
@@ -168,27 +166,15 @@ function filedAsSame(prog: Program, effect: Item & { k: "effect" }, name: string
   return !!of && showExpr(of) === showExpr(subject);
 }
 
-// Whether the effect's `allow` holds only for the clock: one of its conjuncts is `caller == clock`.
-function clockOnly(effect: Item & { k: "effect" }): boolean {
+// Whether the effect's `allow` holds only for the clock or only for the operator: one of its conjuncts is
+// `caller == clock`, or `caller == operator`.
+function allowsOnly(effect: Item & { k: "effect" }, who: "clock" | "operator"): boolean {
   const allow = effect.body.find((stmt) => stmt.k === "allow");
   if (allow?.k !== "allow") return false;
-  const parts = (e: SExpr): SExpr[] => (e.k === "binop" && e.op === "and" ? [...parts(e.a), ...parts(e.b)] : [e]);
-  return parts(allow.expr).some((e) => {
+  return conjuncts(allow.expr).some((e) => {
     if (e.k !== "binop" || e.op !== "==") return false;
     const names = [e.a, e.b].map((side) => (side.k === "name" ? side.n : ""));
-    return names.includes("caller") && names.includes("clock");
-  });
-}
-
-// Whether the effect's `allow` holds only for the operator: one of its conjuncts is `caller == operator`.
-function operatorOnly(effect: Item & { k: "effect" }): boolean {
-  const allow = effect.body.find((stmt) => stmt.k === "allow");
-  if (allow?.k !== "allow") return false;
-  const parts = (e: SExpr): SExpr[] => (e.k === "binop" && e.op === "and" ? [...parts(e.a), ...parts(e.b)] : [e]);
-  return parts(allow.expr).some((e) => {
-    if (e.k !== "binop" || e.op !== "==") return false;
-    const names = [e.a, e.b].map((side) => (side.k === "name" ? side.n : ""));
-    return names.includes("caller") && names.includes("operator");
+    return names.includes("caller") && names.includes(who);
   });
 }
 
@@ -200,11 +186,7 @@ function checkDeclassify(effect: Item & { k: "effect" }, prog: Program) {
   const remember = (stmts: Stmt[]) => {
     for (const stmt of stmts) {
       if (stmt.k === "let" && stmt.expr.k === "map" && stmt.expr.agg) sums.set(stmt.name, stmt.expr);
-      if (stmt.k === "if") {
-        remember(stmt.then);
-        remember(stmt.else);
-      }
-      if (stmt.k === "at" || stmt.k === "gateCall" || stmt.k === "queueFull") remember(stmt.body);
+      for (const block of innerBlocks(stmt)) remember(block);
     }
   };
   remember(effect.body);
@@ -300,14 +282,6 @@ function pureGivesPersonal(prog: Program, name: string, calling: Set<string>): b
   }
 }
 
-function stmtsHave(stmts: Stmt[], pred: (stmt: Stmt) => boolean): boolean {
-  for (const stmt of stmts) {
-    if (pred(stmt)) return true;
-    if (stmt.k === "if" && (stmtsHave(stmt.then, pred) || stmtsHave(stmt.else, pred))) return true;
-  }
-  return false;
-}
-
 export function personalLocks(prog: Program, effect: Item & { k: "effect" }): QueueNeed[] {
   const needs: QueueNeed[] = [];
   const add = (param: string) => needs.push({ level: 1, key: `1:${param}`, name: param, mode: "exclusive", param });
@@ -322,11 +296,7 @@ export function personalLocks(prog: Program, effect: Item & { k: "effect" }): Qu
         const marked = (fieldStep?.k === "field" && personalAccess(prog, fieldStep.rec, fieldStep.name)) || literal?.fields.some((field) => field.personal);
         if (marked && index?.k === "index" && index.i.k === "name") add(index.i.n);
       }
-      if (stmt.k === "if") {
-        walk(stmt.then);
-        walk(stmt.else);
-      }
-      if (stmt.k === "at" || stmt.k === "gateCall" || stmt.k === "queueFull") walk(stmt.body);
+      for (const block of innerBlocks(stmt)) walk(block);
     }
   };
   walk(effect.body);

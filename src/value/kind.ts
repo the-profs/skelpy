@@ -1,7 +1,7 @@
 import type { Program } from "../check/program.ts";
 import type { Ty } from "../check/types.ts";
 import type { SType } from "../syntax/expr.ts";
-import { fitsInt, type Value } from "./value.ts";
+import { anyValue, fitsInt, type Value } from "./value.ts";
 
 // What a value is, said the way a program says it: `Int`, `Money[eur]`, `List[Id]`, `Slot`. It is the
 // runtime side of what the checker holds at compile time, for what comes from outside the program.
@@ -124,20 +124,7 @@ export function argumentError(prog: Program, effect: string, all: { name: string
 
 // A `personal` mark and `forgotten` are made by the server, so a value from outside never holds one.
 export function madeByServer(value: Value): boolean {
-  switch (value.t) {
-    case "personal":
-    case "forgotten":
-    case "sealed":
-      return true;
-    case "list":
-      return value.xs.some(madeByServer);
-    case "some":
-      return madeByServer(value.v);
-    case "rec":
-      return value.f.some(([, item]) => madeByServer(item));
-    default:
-      return false;
-  }
+  return anyValue(value, (item) => item.t === "personal" || item.t === "forgotten" || item.t === "sealed");
 }
 
 // The kind the checker found for a name, said the way a program says a type, so one check serves both.

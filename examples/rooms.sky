@@ -19,6 +19,11 @@ shared opened = 0
 
 flow all_rooms(rooms) as RoomCard limit 50 sort title
 
+// Run by the window: what it reads is painted again when it changes.
+pure summary() -> Text {
+  "{opened} opened"
+}
+
 effect open_room(title: Text, seats: Int) {
   allow anyone
   if title.trim() == "" {
@@ -45,7 +50,7 @@ screen Rooms sees RoomCard {
         text "{why}"
       }
     }
-    text "{opened} opened"
+    text "{summary()}"
     for room in all_rooms key room.id {
       row gap 8 {
         text "{room.title}: {room.seats} seats"

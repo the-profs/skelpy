@@ -1,12 +1,10 @@
 import type { Span } from "../../errors/errors.ts";
 import type { SExpr } from "../../syntax/expr.ts";
-import { isBox } from "../../syntax/ui.ts";
 import type { Item, Stmt } from "../../syntax/parser.ts";
-import type { Ui } from "../../syntax/ui.ts";
 import { personalLocks } from "../personal.ts";
 import type { Program, QueueNeed } from "../program.ts";
 import { pureReads } from "../pure.ts";
-import { childExprs, walkExpr, walkUi } from "../walk.ts";
+import { childExprs, eachUi, innerBlocks, mapStmtExprs, walkExpr, walkUi } from "../walk.ts";
 
 type Origin = "param" | "fresh" | "other";
 
@@ -26,25 +24,25 @@ export function reachablePures(prog: Program, screen: Item & { k: "screen" }): s
     if ((e.k === "preview" || e.k === "call") && prog.pures.has(e.name)) consider(e.name);
     if (e.k === "name" && prog.pures.has(e.n)) consider(e.n);
   });
-  const visit = (ui: Ui[]) => {
-    for (const node of ui) {
-      if (node.k === "input" && node.check) consider(node.check);
-      if (isBox(node)) visit(node.children);
-      if (node.k === "if") {
-        visit(node.then);
-        visit(node.else);
-      }
-      if (node.k === "for") visit(node.children);
-    }
-  };
-  visit(screen.ui);
+  eachUi(screen.ui, (node) => {
+    if (node.k === "input" && node.check) consider(node.check);
+  });
   return [...names];
 }
+
+// What an effect holds while it runs, found once for each effect of a program: a call asks for it each time, and the
+// effect does not change while the program runs.
+const needsOf = new WeakMap<Item, QueueNeed[]>();
 
 export function effectNeeds(prog: Program, name: string): QueueNeed[] {
   const effect = prog.effects.get(name);
   if (!effect) return [];
-  return [...analyzeEffect(prog, effect).needs, ...personalLocks(prog, effect)];
+  let needs = needsOf.get(effect);
+  if (!needs) {
+    needs = [...analyzeEffect(prog, effect).needs, ...personalLocks(prog, effect)];
+    needsOf.set(effect, needs);
+  }
+  return needs;
 }
 
 export function showIdentity(key: string): string {
@@ -147,54 +145,31 @@ export function analyzeEffect(
     for (const child of childExprs(e)) walkExpr(child, origin, false);
   };
 
+  // A statement's own rows first, a write's or a drop's; then each expression it holds (`mapStmtExprs`), what a
+  // `let` binds, and the blocks it holds: each branch of an `if` with its own names, the other blocks with the body's.
   const walkStmt = (stmt: Stmt, origin: Map<string, Origin>) => {
-    if (stmt.k === "write") {
-      const index = stmt.path.steps.find((s) => s.k === "index");
-      if (!index && isCollection(prog, stmt.path.root)) demand(stmt.path.root, stmt.span);
-      if (!index && prog.shared.has(stmt.path.root) && !isCollection(prog, stmt.path.root)) scalars.add(stmt.path.root);
-      if (index && index.k === "index" && prog.shared.has(stmt.path.root)) {
-        const kind = originOf(index.i, origin);
-        const indexed = indexParam(index.i, origin);
-        noteRow(stmt.path.root, index.i, origin);
-        if (indexed && !locked.has(stmt.path.root)) rows.set(`${stmt.path.root}:${indexed}`, indexed);
-        else if (kind !== "fresh") demand(stmt.path.root, stmt.span);
-        walkExpr(index.i, origin, false);
-      }
-      walkExpr(stmt.expr, origin, false);
-    }
-    if (stmt.k === "allow" || stmt.k === "expect") walkExpr(stmt.expr, origin, false);
-    if (stmt.k === "let") {
-      walkExpr(stmt.expr, origin, false);
-      if (originOf(stmt.expr, origin) === "fresh") origin.set(stmt.name, "fresh");
-    }
-    if (stmt.k === "if") {
-      walkExpr(stmt.cond, origin, false);
-      for (const s of stmt.then) walkStmt(s, new Map(origin));
-      for (const s of stmt.else) walkStmt(s, new Map(origin));
-    }
-    if (stmt.k === "drop") {
+    if (stmt.k === "write" || stmt.k === "drop") {
       const index = stmt.path.steps.find((step) => step.k === "index");
-      if (index?.k === "index" && prog.shared.has(stmt.path.root)) {
+      const root = stmt.path.root;
+      if (!index && stmt.k === "write" && isCollection(prog, root)) demand(root, stmt.span);
+      if (!index && stmt.k === "write" && prog.shared.has(root) && !isCollection(prog, root)) scalars.add(root);
+      if (index?.k === "index" && prog.shared.has(root)) {
         const indexed = indexParam(index.i, origin);
-        noteRow(stmt.path.root, index.i, origin);
-        if (indexed && !locked.has(stmt.path.root)) rows.set(`${stmt.path.root}:${indexed}`, indexed);
-        else if (originOf(index.i, origin) !== "fresh") demand(stmt.path.root, stmt.span);
+        noteRow(root, index.i, origin);
+        if (indexed && !locked.has(root)) rows.set(`${root}:${indexed}`, indexed);
+        else if (originOf(index.i, origin) !== "fresh") demand(root, stmt.span);
       }
     }
-    if (stmt.k === "after") {
-      for (const arg of stmt.args) walkExpr(arg, origin, false);
-      if (stmt.key) walkExpr(stmt.key, origin, false);
-      if (stmt.then) for (const arg of stmt.then.args) walkExpr(arg, origin, false);
-      if (stmt.compensate) for (const arg of stmt.compensate.args) walkExpr(arg, origin, false);
+    mapStmtExprs(stmt, (e) => {
+      walkExpr(e, origin, false);
+      return e;
+    });
+    if (stmt.k === "let" && originOf(stmt.expr, origin) === "fresh") origin.set(stmt.name, "fresh");
+    if (stmt.k === "call") absorb(stmt.name, stmt.args, origin);
+    for (const block of innerBlocks(stmt)) {
+      const names = stmt.k === "if" ? new Map(origin) : origin;
+      for (const s of block) walkStmt(s, names);
     }
-    if (stmt.k === "call" || stmt.k === "stop" || stmt.k === "tell") {
-      for (const arg of stmt.args) walkExpr(arg, origin, false);
-      if (stmt.k === "call") absorb(stmt.name, stmt.args, origin);
-    }
-    if (stmt.k === "assign" || stmt.k === "result") walkExpr(stmt.expr, origin, false);
-    if (stmt.k === "forget") walkExpr(stmt.subject, origin, false);
-    if (stmt.k === "at" || stmt.k === "gateCall") for (const s of stmt.body) walkStmt(s, origin);
-    if (stmt.k === "queueFull") for (const s of stmt.body) walkStmt(s, origin);
   };
 
   const origin = new Map<string, Origin>();
