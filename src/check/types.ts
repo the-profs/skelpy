@@ -20,6 +20,7 @@ import { FOR_CAP, type Program } from "./program.ts";
 import { replicaRecord } from "./effect/replica.ts";
 import { anyStmt, childExprs, innerBlocks, innerUis, walkUi } from "./walk.ts";
 import { pureReads } from "./pure.ts";
+import { carriesPersonal, personalAccess } from "./personal.ts";
 import { ADDRESS_KINDS, serverPathOf } from "../runtime/session/address.ts";
 import { showExpr, showType } from "../syntax/show.ts";
 
@@ -67,8 +68,10 @@ const LIBRARY: Record<string, Record<string, Method>> = {
 
 // What a value came from, beside its kind. `copies` are the values it holds a copy of, which may be old: the source
 // of each replica it read, or `*` for a parameter `Replica[T]`, whose source is not known. `sources` are the values
-// with a replica that it read as they are now. A value made from others came from all they came from.
-export type Marks = { copies?: ReadonlySet<string>; sources?: ReadonlySet<string> };
+// with a replica that it read as they are now. `personal` says it holds a person's value, `Personal[T]`: the
+// caller's `own`, as a parameter `personal x of caller`, or an `other`'s, as a personal field of a row or a parameter
+// of someone else. A value made from others came from all they came from, and is personal when one of them is.
+export type Marks = { copies?: ReadonlySet<string>; sources?: ReadonlySet<string>; personal?: "own" | "other" };
 
 // A copy whose source is not known: what an effect takes as `Replica[T]`.
 export const ANY_SOURCE = "*";
@@ -92,12 +95,14 @@ export type Ty = Marks & (
 export function withMarks(t: Ty, from: (Marks | undefined)[]): Ty {
   let copies: Set<string> | undefined;
   let sources: Set<string> | undefined;
+  let personal: "own" | "other" | undefined;
   for (const item of [t, ...from]) {
     if (item?.copies?.size) for (const name of item.copies) (copies ??= new Set()).add(name);
     if (item?.sources?.size) for (const name of item.sources) (sources ??= new Set()).add(name);
+    if (item?.personal && personal !== "other") personal = item.personal;
   }
-  if ((copies?.size ?? 0) === (t.copies?.size ?? 0) && (sources?.size ?? 0) === (t.sources?.size ?? 0)) return t;
-  return { ...t, ...(copies ? { copies } : {}), ...(sources ? { sources } : {}) };
+  if ((copies?.size ?? 0) === (t.copies?.size ?? 0) && (sources?.size ?? 0) === (t.sources?.size ?? 0) && personal === t.personal) return t;
+  return { ...t, ...(copies ? { copies } : {}), ...(sources ? { sources } : {}), ...(personal ? { personal } : {}) };
 }
 
 // What a shared value's own name gives a value read from it: a copy of its source, or the source as it is now.
@@ -191,7 +196,17 @@ function mixedSource(copy: Ty, current: Ty): { copy: string; source: string } | 
 
 // A kind as it is written, with `Replica[...]` around a value that holds a copy that may be old.
 export function showMarked(t: Ty): string {
-  return t.copies?.size ? `Replica[${show(t)}]` : show(t);
+  const inner = t.copies?.size ? `Replica[${show(t)}]` : show(t);
+  return t.personal ? `Personal[${inner}]` : inner;
+}
+
+// `t` without the mark of a person: what `declassify` publishes of many.
+export function unpersonal(t: Ty): Ty {
+  const { personal: _, ...rest } = t;
+  const out = rest as Ty;
+  // Inside too: a mean is an Option of what it averaged.
+  if (out.k === "opt" || out.k === "list") return { ...out, of: unpersonal(out.of) };
+  return out;
 }
 
 // Whether a value of kind `got` may be put where `want` is asked for.
@@ -307,8 +322,9 @@ class Checker {
   // effect or a pure takes, and a copy kept as state is declared `replica copy of value`.
   private unmarked(type: SType, what: string): Ty {
     const t = this.declared(type);
-    const mentions = (item: SType): boolean => item.name === "Replica" || (!!item.arg && mentions(item.arg));
-    if (mentions(type)) this.err(type.span, `${what} holds what is written into it, and Replica[...] is the kind of a parameter`, "declare a copy kept as state as replica copy of value");
+    const mentions = (item: SType, name: string): boolean => item.name === name || (!!item.arg && mentions(item.arg, name));
+    if (mentions(type, "Replica")) this.err(type.span, `${what} holds what is written into it, and Replica[...] is the kind of a parameter`, "declare a copy kept as state as replica copy of value");
+    if (mentions(type, "Personal")) this.err(type.span, `${what} is a person's only as a field that names whose it is`, `personal ${what.split(" ")[0]} of owner: ${showType(type.arg ?? type)}`);
     return t;
   }
 
@@ -337,6 +353,11 @@ class Checker {
         return { k: "list", of: type.arg ? this.declared(type.arg) : ANY };
       case "Option":
         return { k: "opt", of: type.arg ? this.declared(type.arg) : ANY };
+      case "Personal": {
+        // A person's value whose subject this parameter does not name.
+        const of = type.arg ? this.declared(type.arg) : ANY;
+        return withMarks(of, [{ personal: "other" }]);
+      }
       case "Replica": {
         // A copy that may be old, of a value this parameter does not name.
         const of = type.arg ? this.declared(type.arg) : ANY;
@@ -348,7 +369,7 @@ class Checker {
     if (this.prog.enums.has(type.name)) return { k: "tag", of: type.name };
     // A message is the row it was made from, with the fields it lists.
     if (this.prog.records.has(type.name) || this.prog.messages.has(type.name)) return { k: "rec", name: type.name };
-    this.errName(type.span, `unknown type ${type.name}`, type.name, [...this.prog.records.keys(), ...this.prog.enums.keys(), ...this.prog.messages.keys(), "Int", "Text", "Bool", "Id", "Time", "Money", "List", "Option", "Replica"]);
+    this.errName(type.span, `unknown type ${type.name}`, type.name, [...this.prog.records.keys(), ...this.prog.enums.keys(), ...this.prog.messages.keys(), "Int", "Text", "Bool", "Id", "Time", "Money", "List", "Option", "Replica", "Personal"]);
     return ANY;
   }
 
@@ -485,9 +506,13 @@ class Checker {
     return scope;
   }
 
-  private paramScope(params: { name: string; type: SType }[], scope: Scope): Scope {
+  private paramScope(params: { name: string; type: SType; personal?: string }[], scope: Scope): Scope {
     const next = new Map(scope);
-    for (const param of params) next.set(param.name, this.declared(param.type));
+    for (const param of params) {
+      const t = this.declared(param.type);
+      // `personal x of caller` is the caller's own, and of any other parameter someone else's.
+      next.set(param.name, param.personal ? withMarks(t, [{ personal: param.personal === "caller" ? "own" : "other" }]) : t);
+    }
     return next;
   }
 
@@ -507,13 +532,35 @@ class Checker {
   }
 
   private pure(pure: Item & { k: "pure" }) {
+    if (this.prog.types.has(pure.body)) return;
+    this.typing.add(pure.name);
     const scope = this.paramScope(pure.params, this.globals());
     const want = this.declared(pure.ret);
     const got = this.expr(pure.body, scope);
+    this.typing.delete(pure.name);
     if (!fits(got, want)) this.err(pure.body.span, `${pure.name} returns ${show(want)}, found ${show(got)}`);
   }
 
+  // The pures being typed, so that one that calls itself, which does not compile, does not type itself again.
+  private typing = new Set<string>();
+
+  // What a pure's body is made from, the pure typed first when it has not been.
+  private pureMarks(name: string): Marks {
+    const pure = this.prog.pures.get(name)!;
+    if (!this.prog.types.has(pure.body) && !this.typing.has(name)) {
+      const at = this.at;
+      this.at = `pure ${name}`;
+      this.pure(pure);
+      this.at = at;
+    }
+    return this.prog.types.get(pure.body) ?? {};
+  }
+
   private effect(effect: Item & { k: "effect" }) {
+    for (const param of effect.params) {
+      // An effect files a person's value under the person, whom its parameter names.
+      if (param.type.name === "Personal") this.err(param.type.span, `${param.name} is a person's only as a parameter that names whose it is`, `personal ${param.name} of caller: ${showType(param.type.arg ?? param.type)}`);
+    }
     const scope = this.paramScope(effect.params, this.globals());
     // `now` is the time of the event the effect makes, so a replay reads the same one.
     scope.set("now", TIME);
@@ -885,8 +932,14 @@ class Checker {
     let t = this.kindOf(e, scope);
     // A value made from others came from what they came from, and a pure's from what it reads too.
     const from: Marks[] = childExprs(e).map((child) => this.prog.types.get(child) ?? {});
-    if ((e.k === "call" || e.k === "preview") && this.prog.pures.has(e.name)) for (const name of pureReads(this.prog, e.name)) from.push(marksOfShared(this.prog, name));
+    if ((e.k === "call" || e.k === "preview") && this.prog.pures.has(e.name)) {
+      for (const name of pureReads(this.prog, e.name)) from.push(marksOfShared(this.prog, name));
+      // What a pure reads of a person itself, from a row it reads or one it is given.
+      if (this.pureMarks(e.name).personal) from.push({ personal: "other" });
+    }
     t = withMarks(t, from);
+    // What `declassify` publishes is of many people, and no one's.
+    if (e.k === "declassify") t = unpersonal(t);
     this.prog.types.set(e, t);
     return t;
   }
@@ -961,7 +1014,8 @@ class Checker {
         const personal = e.rec ? this.prog.records.get(e.rec)?.fields.find((item) => item.name === e.name)?.personal : undefined;
         const blank = personal ? blankOf(ty, e.span) : undefined;
         if (blank) e.blank = blank;
-        return ty;
+        // A personal field of a row is its subject's, someone the effect does not know to be the caller.
+        return personalAccess(this.prog, e.rec, e.name) ? withMarks(ty, [{ personal: "other" }]) : ty;
       }
       case "index":
         return this.indexed(this.expr(e.a, scope), this.expr(e.i, scope), e.i.span, e.a.k === "name" && this.isShared(e.a.n, scope) ? e.a.n : null);
@@ -1146,7 +1200,8 @@ class Checker {
         return BOOL;
       }
       if (!fits(a, b) && !fits(b, a)) this.err(e.span, `cannot compare ${show(a)} with ${show(b)}`);
-      return BOOL;
+      // Two values compared whole are compared in all they hold, a personal field too.
+      return carriesPersonal(this.prog, a) || carriesPersonal(this.prog, b) ? withMarks(BOOL, [{ personal: "other" }]) : BOOL;
     }
     if (a.k === "any" || b.k === "any") {
       // The other side says what the result is, as far as it can.

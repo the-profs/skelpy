@@ -71,32 +71,26 @@ export function checkPersonal(prog: Program) {
       }
     }
     // An `allow` answers the caller with `ok` or `forbidden`, so it cannot depend on another person's value.
-    const others = new Set(effect.params.filter((p) => p.personal && p.personal !== "caller").map((p) => p.name));
     for (const stmt of effect.body) {
-      if (stmt.k === "allow" && isTainted(stmt.expr, others, prog)) {
+      if (stmt.k === "allow" && kindOf(prog, stmt.expr) === "other") {
         fail(stmt.span, "an allow cannot read a personal value", "an allow answers the caller; read the row's owner, such as held.id == caller, and not what is personal");
       }
     }
-    const tainted = new Set(effect.params.filter((p) => p.personal).map((p) => p.name));
-    // What is personal and not the caller's own: another person's parameter, a personal field of a row, and what is
-    // made from them. A refusal goes to the caller, so a condition on what the caller sent as their own may refuse.
-    const foreign = new Set(effect.params.filter((p) => p.personal && p.personal !== "caller").map((p) => p.name));
+    // What is personal is so by its kind, `Personal[T]`, which the type checker carries through every `let`, item,
+    // and pure. It is `other` when it is not the caller's own: another person's parameter, a personal field of a row,
+    // and what is made from them. A refusal goes to the caller, so a condition on the caller's own may refuse.
+    const personal = (e: SExpr) => kindOf(prog, e) !== undefined;
     const walk = (stmts: Stmt[]) => {
       for (const stmt of stmts) {
-        if (stmt.k === "let" && isTainted(stmt.expr, tainted, prog)) tainted.add(stmt.name);
-        if (stmt.k === "let" && isTainted(stmt.expr, foreign, prog)) foreign.add(stmt.name);
-        // Each item of a personal list is as personal as the list.
-        if (stmt.k === "for" && isTainted(stmt.list, tainted, prog)) tainted.add(stmt.item);
-        if (stmt.k === "for" && isTainted(stmt.list, foreign, prog)) foreign.add(stmt.item);
-        if (stmt.k === "result" && isTainted(stmt.expr, tainted, prog)) fail(stmt.span, "a personal value needs a personal field");
-        if (stmt.k === "write" && isTainted(stmt.expr, tainted, prog)) checkPersonalWrite(stmt, tainted, prog);
+        if (stmt.k === "result" && personal(stmt.expr)) fail(stmt.span, "a personal value needs a personal field");
+        if (stmt.k === "write" && personal(stmt.expr)) checkPersonalWrite(stmt, prog);
         if (stmt.k === "after" || stmt.k === "stop" || stmt.k === "tell" || stmt.k === "call") {
           const args = stmt.k === "after" ? [...stmt.args, ...(stmt.then?.args ?? []), ...(stmt.compensate?.args ?? []), ...(stmt.key ? [stmt.key] : [])] : stmt.args;
           const sends: [string, SExpr[]][] = stmt.k === "after"
             ? [[stmt.exec ? "" : stmt.name, stmt.args], ...(stmt.then ? [[stmt.then.name, stmt.then.args] as [string, SExpr[]]] : []), ...(stmt.compensate ? [[stmt.compensate.name, stmt.compensate.args] as [string, SExpr[]]] : [])]
             : stmt.k === "call" ? [[stmt.name, stmt.args]] : [];
           for (const arg of args) {
-            if (!isTainted(arg, tainted, prog)) continue;
+            if (!personal(arg)) continue;
             // `forget` clears the log and the state, and could not reach a row of another database.
             if (stmt.k === "after" && stmt.exec) fail(arg.span, "a personal value is not written to a database, where forget could not clear it", "write the person's Id, and keep what is personal in the program's state");
             // A message or a call may carry it to an effect that files it under the same person.
@@ -108,23 +102,23 @@ export function checkPersonal(prog: Program) {
         // A window keeps what it is given, so a personal value, or a record that holds one, does not reach it by
         // `=` or a `tell`: it reaches a window through a view or a message, which seal it for anyone else.
         // What a refusal says is read by whoever called, so it does not show a personal value.
-        if (stmt.k === "reject" && isTainted(stmt.text, tainted, prog)) {
+        if (stmt.k === "reject" && personal(stmt.text)) {
           fail(stmt.text.span, "a refusal cannot show a personal value", "say what is wrong without the value");
         }
         if (stmt.k === "assign" || stmt.k === "tell") {
           const given = stmt.k === "assign" ? [stmt.expr] : stmt.args;
           for (const value of given) {
-            if (isTainted(value, tainted, prog) || carriesPersonal(prog, prog.types.get(value))) {
+            if (personal(value) || carriesPersonal(prog, prog.types.get(value))) {
               fail(value.span, `a personal value cannot be given to a window by ${stmt.k === "assign" ? "=" : "tell"}`, "show it through a view, which only its subject sees whole");
             }
           }
         }
         if (stmt.k === "if") {
           const branches = stmt.then.concat(stmt.else);
-          if (isTainted(stmt.cond, foreign, prog) && anyStmt(branches, (s) => s.k === "reject" || s.k === "tell")) {
+          if (kindOf(prog, stmt.cond) === "other" && anyStmt(branches, (s) => s.k === "reject" || s.k === "tell")) {
             fail(stmt.span, "a personal condition cannot reject or tell");
           }
-          if (isTainted(stmt.cond, tainted, prog) && anyStmt(branches, (s) => s.k === "tell")) {
+          if (personal(stmt.cond) && anyStmt(branches, (s) => s.k === "tell")) {
             fail(stmt.span, "a personal condition cannot tell");
           }
         }
@@ -294,10 +288,10 @@ function comparesPersonal(prog: Program, e: SExpr & { k: "binop" }): boolean {
   return carriesPersonal(prog, prog.types.get(e.a)) || carriesPersonal(prog, prog.types.get(e.b));
 }
 
-function checkPersonalWrite(stmt: Stmt & { k: "write" }, tainted: Set<string>, prog: Program) {
+function checkPersonalWrite(stmt: Stmt & { k: "write" }, prog: Program) {
   const shaped = stmt.expr.k === "record" || stmt.expr.k === "list";
   if (shaped) {
-    checkShape(stmt.expr, tainted, prog);
+    checkShape(stmt.expr, prog);
     return;
   }
   const last = stmt.path.steps.at(-1);
@@ -305,45 +299,28 @@ function checkPersonalWrite(stmt: Stmt & { k: "write" }, tainted: Set<string>, p
   fail(stmt.span, "a personal value needs a personal field");
 }
 
-function checkShape(e: SExpr, tainted: Set<string>, prog: Program) {
+function checkShape(e: SExpr, prog: Program) {
   if (e.k === "list") {
-    for (const item of e.xs) checkShape(item, tainted, prog);
+    for (const item of e.xs) checkShape(item, prog);
     return;
   }
   if (e.k !== "record") {
-    if (isTainted(e, tainted, prog)) fail(e.span, "a personal value needs a personal field");
+    if (kindOf(prog, e)) fail(e.span, "a personal value needs a personal field");
     return;
   }
   const record = prog.records.get(e.name);
   for (const field of e.fields) {
     const decl = record?.fields.find((item) => item.name === field.name);
-    if (isTainted(field.value, tainted, prog) && !decl?.personal && field.value.k !== "record" && field.value.k !== "list") {
+    if (kindOf(prog, field.value) && !decl?.personal && field.value.k !== "record" && field.value.k !== "list") {
       fail(field.value.span, "a personal value needs a personal field");
     }
-    if (field.value.k === "record" || field.value.k === "list") checkShape(field.value, tainted, prog);
+    if (field.value.k === "record" || field.value.k === "list") checkShape(field.value, prog);
   }
 }
 
-// Whether an expression may give a personal value. A call to a pure gives one when an argument is one, and when the
-// pure reads a personal field itself, from a row it is given or from shared state, through the pures it calls.
-function isTainted(e: SExpr, names: Set<string>, prog: Program, calling = new Set<string>()): boolean {
-  if (e.k === "declassify") return false;
-  if (e.k === "name") return names.has(e.n);
-  if (e.k === "field") return personalRead(prog, e) || isTainted(e.a, names, prog, calling);
-  if (e.k === "binop" && comparesPersonal(prog, e)) return true;
-  if ((e.k === "call" || e.k === "preview") && pureGivesPersonal(prog, e.name, calling)) return true;
-  return childExprs(e).some((child) => isTainted(child, names, prog, calling));
-}
-
-function pureGivesPersonal(prog: Program, name: string, calling: Set<string>): boolean {
-  const pure = prog.pures.get(name);
-  if (!pure || calling.has(name)) return false;
-  calling.add(name);
-  try {
-    return isTainted(pure.body, new Set(), prog, calling);
-  } finally {
-    calling.delete(name);
-  }
+// Whose a value is, by its kind: the caller's `own`, an `other`'s, or no one's.
+function kindOf(prog: Program, e: SExpr): "own" | "other" | undefined {
+  return prog.types.get(e)?.personal;
 }
 
 export function personalLocks(prog: Program, effect: Item & { k: "effect" }): QueueNeed[] {

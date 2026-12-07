@@ -113,6 +113,7 @@ A name means one thing, and the compiler holds a program to it.
 | `Time` | An instant, in milliseconds. In an effect `now` is the time of the event it makes, from the server's clock, and a replay reads the same one. A `Time` moves by an `Int` of milliseconds (`h.made + 10.min`), two are that many apart, and they are ordered with `<` and `>`. `10.min`, `5.s`, `1.day`, and `250.ms` are milliseconds in any expression |
 | `List` | A list. Shared rows are addressed by `Id`, not by position |
 | `Replica[Int]` | A copy that may be old, as what is read of a `replica`. An effect's or a pure's parameter is declared so to take one |
+| `Personal[Text]` | A person's value, as a `personal` field and what is made from it. A pure's parameter may be declared so; a field and an effect's parameter say whose it is, `personal name of id: Text` |
 
 Every parameter declares its type: `effect buy(id: Id)`. A missing type does not compile. The call site does not repeat it: `buy(order)`.
 
