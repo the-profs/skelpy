@@ -7,6 +7,7 @@ export const KINDS: Kind[] = [
   { code: "keyword", pattern: /is a word of the language, and not a name/ },
   { code: "screen-address", pattern: /a screen's address |, which is the server's own$/ },
   { code: "bounded-for", pattern: /^a for (in an effect says|writes the same row|inside a for|walks a list)|^a message sent in a for|cannot be in a for$|of a for is from 1 to / },
+  { code: "replica-read", pattern: /, a copy that may be old, and does not say it$| is not a replica: an effect reads it as it is now$|^reads \S+\[\.\.\.\] names its row by | says it reads \S+, and does not read it$/ },
   { code: "test-state", pattern: /^a test does not write |sets what the test starts from, and line / },
   { code: "unused-import", pattern: /^nothing in this file uses / },
   { code: "private", pattern: / is private to / },

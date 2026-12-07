@@ -122,7 +122,10 @@ export function walkItem(item: Item, fn: (e: SExpr) => void) {
   if (item.k === "flow" && item.where) fn(item.where);
   if (item.k === "migrate") fn(item.body);
   if (item.k === "invariant") fn(item.expr);
-  if (item.k === "effect") walkStmts(item.body, fn);
+  if (item.k === "effect") {
+    for (const read of item.reads) if (read.key) walkExpr(read.key, fn);
+    walkStmts(item.body, fn);
+  }
   if (item.k === "test") walkStmts(item.body, fn);
   if (item.k === "screen") {
     if (item.allow) fn(item.allow);

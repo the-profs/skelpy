@@ -2975,7 +2975,7 @@ describe("replicas", () => {
       shared price = 5
       replica listed of price = 5
       shared orders = []
-      effect bill(id: Id) {
+      effect bill(id: Id) reads listed {
         allow anyone
         orders[id] <- listed
       }
