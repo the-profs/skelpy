@@ -75,6 +75,8 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 
 ### Fixed
 
+- A forgotten value in a calculation stopped the program with `length is not a value expression`, as `n.body.length()` after `forget`, or failed `n.spent + 1`. It is read as the empty value of its kind, `""`, `0`, `0 eur`, `false`, `none`, or `[]`, which the checker writes on each personal field, so a count or a sum goes on without it. The measure with DeepSeek met it.
+
 - `stock = 5` in a test, as the guide shows it, did nothing: the effects the test called read the program's start value. It is now what the test starts from, before its first call, and a test read back from its log after a restart starts from it too. `stock <- 0` in a test changed what the test's next line read and nothing a restart kept; it does not compile, and neither does a `stock =` after a call (`skelpy explain test-state`).
 - A screen that said `allow` before a `local` did not compile, with `expected interface, found local`. A screen says its `local`s, `presence`, and `allow` in any order before what it shows; one of them after it says so, and anything else a screen cannot show is said with what a screen shows.
 - `for tag in book.tags` in a screen, over a field of a row, said `book is not a module this file imports`. It says that a for in a screen walks a flow, or presence.
