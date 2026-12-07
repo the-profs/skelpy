@@ -18,6 +18,8 @@ export type EffectMap = {
   changes: string[];
   calls: string[];
   schedules: string[];
+  // What it reads of a replica, a copy that may be old: `catalog[product]`, or `catalog` whole.
+  copies: string[];
   reads: string[];
   writes: string[];
   forgets: boolean;
@@ -118,6 +120,7 @@ function effectMap(effect: Item & { k: "effect" }): EffectMap {
     changes: [...changes].sort(),
     calls: [...calls].sort(),
     schedules,
+    copies: effect.reads.map((read) => (read.key ? `${read.name}[${showExpr(read.key)}]` : read.name)),
     reads,
     writes,
     forgets,
@@ -199,6 +202,7 @@ export function mapText(map: ProgramMap): string {
     out.push(...list("changes", effect.changes));
     out.push(...list("calls", effect.calls));
     out.push(...list("schedules", effect.schedules));
+    out.push(...list("reads a copy that may be old", effect.copies));
     out.push(...list("reads from a database", effect.reads));
     out.push(...list("writes to a database", effect.writes));
     if (effect.forgets) out.push("  forgets a person");
@@ -262,7 +266,7 @@ export function diffMaps(before: ProgramMap, after: ProgramMap): string[] {
     }
     for (const name of old.keys()) if (!now.has(name)) out.push(`- ${kind} ${name}`);
   };
-  compare("effect", before.effects, after.effects, ["allow", "params", "result", "from", "changes", "calls", "schedules", "reads", "writes", "forgets", "declassifies"]);
+  compare("effect", before.effects, after.effects, ["allow", "params", "result", "from", "changes", "calls", "schedules", "copies", "reads", "writes", "forgets", "declassifies"]);
   compare("state", before.state, after.state, ["type", "changedBy", "shownOn"]);
   compare("record", before.records, after.records, ["personal"]);
   compare("screen", before.screens, after.screens, ["allow", "shows", "calls"]);

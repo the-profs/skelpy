@@ -209,7 +209,7 @@ describe("a replica may be old, and is never mixed with what it copies", () => {
       shared products: List[Product] = []
       replica catalog of products = []
       shared carts: List[Cart] = []
-      effect add(product: Id) {
+      effect add(product: Id) reads catalog[product] {
         allow anyone
         if catalog[product] is some(p) {
           carts[caller] <- Cart { id: caller, total: p.price }

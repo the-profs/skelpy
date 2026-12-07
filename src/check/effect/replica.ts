@@ -1,9 +1,10 @@
 import { fail } from "../../errors/errors.ts";
 import type { SExpr } from "../../syntax/expr.ts";
-import type { Item, Stmt } from "../../syntax/parser.ts";
+import type { Item, Read, Stmt } from "../../syntax/parser.ts";
+import { showExpr } from "../../syntax/show.ts";
 import type { Program } from "../program.ts";
 import { pureReads } from "../pure.ts";
-import { childExprs, innerBlocks, mapStmtExprs, walkUi } from "../walk.ts";
+import { childExprs, eachStmt, innerBlocks, mapStmtExprs, walkStmts, walkUi } from "../walk.ts";
 
 // A replica is a copy of a shared value that may be old: `replica listed of price`. It is read, shown, written into
 // a row, and sent on like any value, and that it may be old is what it says. What it is never is mixed with the
@@ -131,3 +132,52 @@ function stmts(ctx: Ctx, body: Stmt[], alias: Map<string, From>) {
   }
 }
 
+
+// `reads catalog[product]`: an effect says what it reads of a replica, which may be old, and which row, so the map
+// and the log say it, and a reader of the effect knows that what it read was a copy. A replica the effect writes
+// itself is current to it, and is not said. What a pure it calls reads of one is read whole.
+export function checkReads(prog: Program, effect: Item & { k: "effect" }) {
+  const replica = (name: string) => !!prog.shared.get(name)?.replicaOf;
+  for (const read of effect.reads) {
+    const shared = prog.shared.get(read.name);
+    if (!shared) fail(read.span, `unknown shared ${read.name}`);
+    if (!shared.replicaOf) fail(read.span, `${read.name} is not a replica: an effect reads it as it is now`, `read a copy that may be old, replica copy of ${read.name}, or read ${read.name} itself without reads`);
+    const key = read.key;
+    if (key && !(key.k === "name" && (key.n === "caller" || effect.params.some((param) => param.name === key.n)))) {
+      fail(key.span, `reads ${read.name}[...] names its row by caller or a parameter, known before the effect runs`);
+    }
+  }
+  const written = new Set<string>();
+  eachStmt(effect.body, (stmt) => {
+    if (stmt.k === "write" || stmt.k === "drop") written.add(stmt.path.root);
+  });
+  // What the body reads of each replica: a row, by the text of its key, or all of it.
+  const rows: { name: string; key: string; at: SExpr }[] = [];
+  const whole: { name: string; at: SExpr }[] = [];
+  const keyed = new Set<SExpr>();
+  walkStmts(effect.body, (e) => {
+    if (e.k === "index" && e.a.k === "name" && replica(e.a.n) && !written.has(e.a.n)) {
+      rows.push({ name: e.a.n, key: showExpr(e.i), at: e });
+      keyed.add(e.a);
+    } else if (e.k === "name" && replica(e.n) && !written.has(e.n) && !keyed.has(e)) whole.push({ name: e.n, at: e });
+    if ((e.k === "call" || e.k === "preview") && prog.pures.has(e.name)) {
+      for (const name of pureReads(prog, e.name)) if (replica(name) && !written.has(name)) whole.push({ name, at: e });
+    }
+  });
+  const used = new Set<Read>();
+  const said = (name: string, key: string | null): Read | undefined =>
+    effect.reads.find((read) => read.name === name && !read.key) ?? (key === null ? undefined : effect.reads.find((read) => read.name === name && read.key && showExpr(read.key) === key));
+  for (const row of rows) {
+    const read = said(row.name, row.key);
+    if (!read) fail(row.at.span, `effect ${effect.name} reads ${row.name}[${row.key}], a copy that may be old, and does not say it`, `effect ${effect.name}(...) reads ${row.name}[${row.key}]`);
+    used.add(read);
+  }
+  for (const item of whole) {
+    const read = said(item.name, null);
+    if (!read) fail(item.at.span, `effect ${effect.name} reads ${item.name}, a copy that may be old, and does not say it`, `effect ${effect.name}(...) reads ${item.name}`);
+    used.add(read);
+  }
+  for (const read of effect.reads) {
+    if (!used.has(read)) fail(read.span, `effect ${effect.name} says it reads ${read.name}${read.key ? `[${showExpr(read.key)}]` : ""}, and does not read it`, "take the reads away");
+  }
+}

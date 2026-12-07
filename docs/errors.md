@@ -636,6 +636,64 @@ screen Shop {
 }
 ```
 
+## replica-read
+
+A replica is a copy that may be old, and an effect that reads one says so in its header: `reads catalog[product]` for the row it reads, by a parameter or `caller`, or `reads catalog` for all of it, which a pure that reads the replica reads too. Reading a copy takes no lock and is not a second row, so the effect writes its own row beside it. The map says what each effect reads of a copy, and the event keeps the position of the log it read the copy at. A replica the effect writes itself is current to it and is not said. A `reads` names a replica the effect reads, and only one.
+
+```sky wrong
+record Product {
+  id: Id
+  price: Int
+}
+
+record Cart {
+  id: Id
+  total: Int
+}
+
+shared products: List[Product] = []
+replica catalog of products = []
+shared carts: List[Cart] = []
+
+effect add(product: Id) {
+  allow anyone
+  if catalog[product] is some(p) {
+    carts[caller] <- Cart { id: caller, total: p.price }
+  }
+}
+
+screen Shop {
+  text "shop"
+}
+```
+
+```sky
+record Product {
+  id: Id
+  price: Int
+}
+
+record Cart {
+  id: Id
+  total: Int
+}
+
+shared products: List[Product] = []
+replica catalog of products = []
+shared carts: List[Cart] = []
+
+effect add(product: Id) reads catalog[product] {
+  allow anyone
+  if catalog[product] is some(p) {
+    carts[caller] <- Cart { id: caller, total: p.price }
+  }
+}
+
+screen Shop {
+  text "shop"
+}
+```
+
 ## test-state
 
 A test says what the state starts from on its first lines, `stock = 0`, before it calls an effect; from then on, only the effects it calls change the state, as on a server. A test does not write the state with `<-`, and a `stock =` after a call is refused, since the log the test is read back from would not hold it.

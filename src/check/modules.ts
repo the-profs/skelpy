@@ -290,6 +290,10 @@ class Resolver {
         this.params(item.params);
         if (item.ret) this.type(item.ret);
         item.locks = item.locks.map((name) => this.ref(name, item.span));
+        for (const read of item.reads) {
+          read.name = this.ref(read.name, read.span);
+          if (read.key) read.key = this.expr(read.key);
+        }
         item.body = this.stmts(item.body);
         return item;
       case "screen":

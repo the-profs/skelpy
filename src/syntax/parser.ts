@@ -7,6 +7,9 @@ import type { Param, Path, Pattern, SExpr, SType } from "./expr.ts";
 import { lex, UI_WORDS, type Tok } from "./lexer.ts";
 import type { Action, Look, Ui } from "./ui.ts";
 
+// A replica an effect reads, and the row when it reads one: `reads catalog[product]`.
+export type Read = { name: string; key?: SExpr; span: Span };
+
 export type Stmt =
   | { k: "allow"; expr: SExpr; span: Span }
   | { k: "let"; name: string; expr: SExpr; span: Span }
@@ -53,7 +56,8 @@ export type Item =
   | { k: "view"; name: string; of: string; fields: string[]; allow: SExpr | null; span: Span }
   | { k: "message"; name: string; of: string; fields: string[]; allow: SExpr | null; span: Span }
   | { k: "pure"; name: string; params: Param[]; ret: SType; body: SExpr; span: Span }
-  | { k: "effect"; name: string; params: Param[]; ret?: SType; locks: string[]; body: Stmt[]; was?: Was; span: Span }
+  // `reads catalog[product]` says that the effect reads a row of a replica, which may be old, and which row.
+  | { k: "effect"; name: string; params: Param[]; ret?: SType; locks: string[]; reads: Read[]; body: Stmt[]; was?: Was; span: Span }
   | { k: "screen"; name: string; params: Param[]; sees: string[]; allow: SExpr | null; locals: Stmt[]; presence: Stmt[]; ui: Ui[]; was?: Was; span: Span }
   // `sort field desc` orders from the largest; `limit 50 from end` shows the last rows of that order, as a chat does.
   | { k: "flow"; name: string; collection: string; params: Param[]; view: string; limit: number; fromEnd?: boolean; where: SExpr | null; sort: string | null; desc?: boolean; span: Span }
@@ -451,9 +455,23 @@ class Parser {
       ret = this.type();
     }
     const locks: string[] = [];
-    while (this.isId("locks")) {
-      this.i++;
-      locks.push(this.qname());
+    const reads: Read[] = [];
+    // What the effect holds and what it reads that may be old, in any order, each named once a word.
+    while (this.isId("locks") || this.isId("reads")) {
+      const word = this.eatId();
+      if (word === "locks") {
+        locks.push(this.qname());
+        continue;
+      }
+      const span = this.peek().span;
+      const name = this.qname();
+      let key: SExpr | undefined;
+      if (this.isSym("[")) {
+        this.eatSym("[");
+        key = this.expr();
+        this.eatSym("]");
+      }
+      reads.push({ name, ...(key ? { key } : {}), span });
     }
     const was = this.was();
     const outer = this.secretParams;
@@ -464,7 +482,7 @@ class Parser {
     } finally {
       this.secretParams = outer;
     }
-    return { k: "effect", name, params, ...(ret ? { ret } : {}), locks, body, ...(was ? { was } : {}), span };
+    return { k: "effect", name, params, ...(ret ? { ret } : {}), locks, reads, body, ...(was ? { was } : {}), span };
   }
 
   private screen(): Item {

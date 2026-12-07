@@ -6,6 +6,7 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 
 ### Added
 
+- An effect says what it reads of a replica, a copy that may be old (roadmap 3.7): `effect add(product: Id) reads catalog[product] {` reads the row of a parameter or `caller`, `reads catalog` all of it. A replica read and not said, one said and not read, and a `reads` of a `shared` that is not a replica do not compile (`skelpy explain replica-read`); an effect that read a replica before must now say it. `skelpy map` says what each effect reads of a copy.
 - A bounded `for` in an effect (roadmap 3.6): `for line in cart.lines limit 20 { after 0.ms take(line.product, line.qty) key line.id else short(caller) }` walks a list the effect holds, at most its limit, from 1 to 100; a longer list fails the call with `unavailable` and changes nothing. Its body sends messages, each with a key made from the item, refuses, makes names, asks, and writes the row the effect writes anyway; a row of each item, a call, a `for` inside a `for`, and a `for` in a test do not compile (`skelpy explain bounded-for`). A key made from the item is a field of it of the kind `Text`, `Int`, or `Id`. `skelpy map` says the messages it sends for each item, with the list and the limit, and `--simulate` takes each line once in any order.
 - Two lists of one kind add with `+`: `cart.lines + [line]`.
 
