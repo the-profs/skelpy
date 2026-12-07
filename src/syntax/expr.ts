@@ -35,12 +35,15 @@ export type SExpr = {
   | { k: "forgotten"; subject: SExpr }
   // `sum` and `count` are a map that the language adds up: `sum(rows, 0 eur) { r in r.total }`, `count(rows) { r in r.open }`.
   // `first(rows) { r in cond } by field`: the row that holds, with the smallest field, or the first in order.
-  | { k: "map"; list: SExpr; item: string; body: SExpr; agg?: "sum" | "count" | "first" | "last"; init?: SExpr; by?: string }
+  // `where` keeps the rows an aggregate reads: `sum(orders) { o in o.total where o.paid }`.
+  | { k: "map"; list: SExpr; item: string; body: SExpr; agg?: Aggregate; init?: SExpr; by?: string; where?: SExpr }
   | { k: "record"; name: string; fields: { name: string; value: SExpr; at?: Span }[] }
   | { k: "currency"; a: SExpr; cur: string }
 );
 
 export type Pattern = { k: "none" } | { k: "some"; name: string } | { k: "tag"; name: string };
+
+export type Aggregate = "sum" | "count" | "mean" | "first" | "last";
 
 export type SType = { name: string; arg?: SType; span: Span };
 

@@ -923,6 +923,7 @@ class Checker {
         const inner = new Map(scope);
         inner.set(e.item, this.itemOf(list, e.list.span));
         const body = this.expr(e.body, inner);
+        if (e.where) this.need(e.where, inner, BOOL);
         if (e.agg === "count") {
           if (!fits(body, BOOL)) this.err(e.body.span, `count counts the rows for which its body is true, and it is ${show(body)}`);
           return INT;
@@ -936,6 +937,11 @@ class Checker {
             if (!ORDERED.has(plain.k) || by.k === "opt") this.err(e.span, `${e.agg} orders by a field that is an Int, an amount, a Time, or a Text, and ${e.by} is ${show(by)}`);
           }
           return { k: "opt", of: item };
+        }
+        if (e.agg === "mean") {
+          if (body.k !== "any" && body.k !== "int" && body.k !== "money") this.err(e.body.span, `mean is of Int or Money, and this is ${show(body)}`);
+          // There is no mean of no rows.
+          return { k: "opt", of: body };
         }
         if (e.agg === "sum") {
           const start = e.init ? this.expr(e.init, scope) : INT;

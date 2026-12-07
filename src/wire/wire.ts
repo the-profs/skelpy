@@ -1,4 +1,4 @@
-import type { SExpr } from "../syntax/expr.ts";
+import type { Aggregate, SExpr } from "../syntax/expr.ts";
 import type { Ui } from "../syntax/ui.ts";
 import { field, rec, vint, vtext, NONE, type Value } from "../value/value.ts";
 
@@ -175,6 +175,7 @@ export function exprValue(e: SExpr): Value {
         agg: vtext(e.agg ?? ""),
         ...(e.init ? { init: exprValue(e.init) } : {}),
         ...(e.by ? { by: vtext(e.by) } : {}),
+        ...(e.where ? { where: exprValue(e.where) } : {}),
       });
     case "call":
       return rec({ k: vtext("call"), name: vtext(e.name), args: { t: "list", xs: e.args.map(exprValue) } });
@@ -291,7 +292,8 @@ export function valueToExpr(v: Value): SExpr {
       item: textAt("item", "item"),
       body: valueToExpr(get("body") ?? NONE),
       span,
-      ...(get("agg")?.t === "text" && (get("agg") as { s: string }).s ? { agg: (get("agg") as { s: string }).s as "sum" | "count" | "first" | "last" } : {}),
+      ...(get("agg")?.t === "text" && (get("agg") as { s: string }).s ? { agg: (get("agg") as { s: string }).s as Aggregate } : {}),
+      ...(get("where") ? { where: valueToExpr(get("where")!) } : {}),
       ...(get("init") ? { init: valueToExpr(get("init")!) } : {}),
       ...(get("by")?.t === "text" ? { by: (get("by") as { s: string }).s } : {}),
     };

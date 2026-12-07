@@ -291,7 +291,7 @@ describe("nested expressions", () => {
         at 0.ms { published <- declassify(1) }
       }
       screen Page { text "x" }
-    `)).toThrow(/declassify publishes a sum or a count/);
+    `)).toThrow(/declassify publishes a sum, a count, or a mean/);
   });
 
   test("what is personal is a field of its record, and not every field of that name", () => {

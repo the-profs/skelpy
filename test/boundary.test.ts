@@ -768,7 +768,7 @@ describe("declassify publishes what many people made, and not one of them", () =
       }
       screen Page { text "x" }
     `;
-    expect(() => load(source.replace("sum(customers) { c in if c.id == who { c.spent } else { 0 } }", "fold(customers, 0) { acc, c in acc * 0 + c.spent }"))).toThrow(/declassify publishes a sum or a count/);
+    expect(() => load(source.replace("sum(customers) { c in if c.id == who { c.spent } else { 0 } }", "fold(customers, 0) { acc, c in acc * 0 + c.spent }"))).toThrow(/declassify publishes a sum, a count, or a mean/);
     const w = new World(load(source));
     w.declassifyEvery = 0;
     for (const who of ["a", "b", "c", "d", "e", "f"]) w.call("add", who, [vint(100)]);

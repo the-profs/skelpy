@@ -52,7 +52,8 @@ export function mapChildExprs(e: SExpr, fn: (child: SExpr) => SExpr): SExpr {
       const list = fn(e.list);
       const init = e.init ? fn(e.init) : undefined;
       const body = fn(e.body);
-      return list === e.list && init === e.init && body === e.body ? e : { ...e, list, ...(init ? { init } : {}), body };
+      const where = e.where ? fn(e.where) : undefined;
+      return list === e.list && init === e.init && body === e.body && where === e.where ? e : { ...e, list, ...(init ? { init } : {}), body, ...(where ? { where } : {}) };
     }
     case "if": {
       const cond = fn(e.cond);

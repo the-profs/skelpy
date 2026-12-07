@@ -64,7 +64,7 @@ export function showExpr(expr: SExpr): string {
       return `fold(${showExpr(expr.list)}, ${showExpr(expr.init)}) { ${expr.acc}, ${expr.item} in ${showExpr(expr.body)} }`;
     case "map": {
       const args = [showExpr(expr.list), ...(expr.init ? [showExpr(expr.init)] : [])].join(", ");
-      return `${expr.agg ?? "map"}(${args}) { ${expr.item} in ${showExpr(expr.body)} }${expr.by ? ` by ${expr.by}` : ""}`;
+      return `${expr.agg ?? "map"}(${args}) { ${expr.item} in ${showExpr(expr.body)}${expr.where ? ` where ${showExpr(expr.where)}` : ""} }${expr.by ? ` by ${expr.by}` : ""}`;
     }
     case "pending":
       return `pending ${expr.name}`;
