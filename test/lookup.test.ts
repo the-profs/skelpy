@@ -116,7 +116,7 @@ describe("a field of a view read from a replica", () => {
     const screen = `screen Compare sees LineRow, ProductCard {
   for line in all_lines key line.id {
     for product in all_products key product.id {
-      if line.price == some(product.price) {
+      if line.price is some(price) and price == product.price {
         text "same"
       }
     }
@@ -136,6 +136,6 @@ screen Both sees ProductCard {
 }`;
     expect(messages(row, rows)).toContain("catalog is a replica of products, and it is not compared with it");
     // The fields of the line itself are not the copy.
-    expect(messages(row, screen.replace("line.price == some(product.price)", "line.product == product.id"))).toEqual([]);
+    expect(messages(row, screen.replace("line.price is some(price) and price == product.price", "line.product == product.id"))).toEqual([]);
   });
 });

@@ -18,7 +18,8 @@ import type { Item, Stmt } from "../syntax/parser.ts";
 import type { Action, Ui } from "../syntax/ui.ts";
 import { FOR_CAP, type Program } from "./program.ts";
 import { replicaRecord } from "./effect/replica.ts";
-import { anyStmt, innerBlocks, innerUis, walkUi } from "./walk.ts";
+import { anyStmt, childExprs, innerBlocks, innerUis, walkUi } from "./walk.ts";
+import { pureReads } from "./pure.ts";
 import { ADDRESS_KINDS, serverPathOf } from "../runtime/session/address.ts";
 import { showExpr, showType } from "../syntax/show.ts";
 
@@ -64,7 +65,15 @@ const LIBRARY: Record<string, Record<string, Method>> = {
   },
 };
 
-export type Ty =
+// What a value came from, beside its kind. `copies` are the values it holds a copy of, which may be old: the source
+// of each replica it read, or `*` for a parameter `Replica[T]`, whose source is not known. `sources` are the values
+// with a replica that it read as they are now. A value made from others came from all they came from.
+export type Marks = { copies?: ReadonlySet<string>; sources?: ReadonlySet<string> };
+
+// A copy whose source is not known: what an effect takes as `Replica[T]`.
+export const ANY_SOURCE = "*";
+
+export type Ty = Marks & (
   | { k: "any" }
   | { k: "int" }
   | { k: "text" }
@@ -77,7 +86,27 @@ export type Ty =
   | { k: "list"; of: Ty }
   | { k: "opt"; of: Ty }
   // A secret is used and never seen: it is queried, or a text is verified against it, and nothing else.
-  | { k: "secret" };
+  | { k: "secret" });
+
+// `t` with what the values in `from` came from added to its own.
+export function withMarks(t: Ty, from: (Marks | undefined)[]): Ty {
+  let copies: Set<string> | undefined;
+  let sources: Set<string> | undefined;
+  for (const item of [t, ...from]) {
+    if (item?.copies?.size) for (const name of item.copies) (copies ??= new Set()).add(name);
+    if (item?.sources?.size) for (const name of item.sources) (sources ??= new Set()).add(name);
+  }
+  if ((copies?.size ?? 0) === (t.copies?.size ?? 0) && (sources?.size ?? 0) === (t.sources?.size ?? 0)) return t;
+  return { ...t, ...(copies ? { copies } : {}), ...(sources ? { sources } : {}) };
+}
+
+// What a shared value's own name gives a value read from it: a copy of its source, or the source as it is now.
+function marksOfShared(prog: Program, name: string): Marks {
+  const of = prog.shared.get(name)?.replicaOf;
+  if (of) return { copies: new Set([of]) };
+  for (const shared of prog.shared.values()) if (shared.replicaOf === name) return { sources: new Set([name]) };
+  return {};
+}
 
 const ANY: Ty = { k: "any" };
 
@@ -149,6 +178,20 @@ export function show(t: Ty): string {
     case "secret":
       return "a secret";
   }
+}
+
+// The source of a copy on one side that is the other side as it is now, or null.
+function mixedSource(copy: Ty, current: Ty): { copy: string; source: string } | null {
+  for (const source of current.sources ?? []) {
+    if (copy.copies?.has(source)) return { copy: source, source };
+    if (copy.copies?.has(ANY_SOURCE)) return { copy: ANY_SOURCE, source };
+  }
+  return null;
+}
+
+// A kind as it is written, with `Replica[...]` around a value that holds a copy that may be old.
+export function showMarked(t: Ty): string {
+  return t.copies?.size ? `Replica[${show(t)}]` : show(t);
 }
 
 // Whether a value of kind `got` may be put where `want` is asked for.
@@ -256,8 +299,17 @@ class Checker {
 
   private records() {
     for (const record of this.prog.records.values()) {
-      for (const field of record.fields) this.declared(field.type);
+      for (const field of record.fields) this.unmarked(field.type, `${field.name} of ${record.name}`);
     }
+  }
+
+  // A row and a shared value hold what was written into them, which is their own: `Replica[T]` is the kind of what an
+  // effect or a pure takes, and a copy kept as state is declared `replica copy of value`.
+  private unmarked(type: SType, what: string): Ty {
+    const t = this.declared(type);
+    const mentions = (item: SType): boolean => item.name === "Replica" || (!!item.arg && mentions(item.arg));
+    if (mentions(type)) this.err(type.span, `${what} holds what is written into it, and Replica[...] is the kind of a parameter`, "declare a copy kept as state as replica copy of value");
+    return t;
   }
 
   // The kind that a written type stands for.
@@ -285,13 +337,18 @@ class Checker {
         return { k: "list", of: type.arg ? this.declared(type.arg) : ANY };
       case "Option":
         return { k: "opt", of: type.arg ? this.declared(type.arg) : ANY };
+      case "Replica": {
+        // A copy that may be old, of a value this parameter does not name.
+        const of = type.arg ? this.declared(type.arg) : ANY;
+        return withMarks(of, [{ copies: new Set([ANY_SOURCE]) }]);
+      }
       case "secret":
         return SECRET;
     }
     if (this.prog.enums.has(type.name)) return { k: "tag", of: type.name };
     // A message is the row it was made from, with the fields it lists.
     if (this.prog.records.has(type.name) || this.prog.messages.has(type.name)) return { k: "rec", name: type.name };
-    this.errName(type.span, `unknown type ${type.name}`, type.name, [...this.prog.records.keys(), ...this.prog.enums.keys(), ...this.prog.messages.keys(), "Int", "Text", "Bool", "Id", "Time", "Money", "List", "Option"]);
+    this.errName(type.span, `unknown type ${type.name}`, type.name, [...this.prog.records.keys(), ...this.prog.enums.keys(), ...this.prog.messages.keys(), "Int", "Text", "Bool", "Id", "Time", "Money", "List", "Option", "Replica"]);
     return ANY;
   }
 
@@ -305,7 +362,8 @@ class Checker {
       for (const lookup of view.lookups) {
         const rows = replicaRecord(this.prog, lookup.replica);
         const found = rows ? this.fieldType(rows, lookup.field) : undefined;
-        fields[lookup.name] = found ? (found.k === "opt" ? found : { k: "opt", of: found }) : ANY;
+        const copy = { copies: new Set([this.prog.shared.get(lookup.replica)?.replicaOf ?? ANY_SOURCE]) };
+        fields[lookup.name] = withMarks(found ? (found.k === "opt" ? found : { k: "opt", of: found }) : ANY, [copy]);
       }
       for (const owned of view.owned) {
         const found = fields[owned.name];
@@ -392,13 +450,17 @@ class Checker {
   private declareShared(item: Item & { k: "shared" }) {
     let t = this.expr(item.init, new Map());
     if (item.type) {
-      const want = this.declared(item.type);
+      const want = this.unmarked(item.type, item.name);
       if (!fits(t, want)) this.err(item.init.span, `${item.name} is ${show(want)}, found ${show(t)}`);
       t = want;
     }
     if (item.replicaOf) t = this.shared.get(item.replicaOf) ?? t;
     if (t.k === "list" && t.of.k === "any") t = { k: "list", of: this.rows.get(item.name) ?? ANY };
-    this.shared.set(item.name, t);
+    // What is read of a replica is a copy, row by row too, and what is read of its source is the source now.
+    const marks = marksOfShared(this.prog, item.name);
+    t = { ...t, copies: undefined, sources: undefined };
+    if (t.k === "list") t = { ...t, of: withMarks({ ...t.of, copies: undefined, sources: undefined }, [marks]) };
+    this.shared.set(item.name, withMarks(t, [marks]));
   }
 
   // What every body may read: the shared state, and the names the server gives.
@@ -598,7 +660,7 @@ class Checker {
         if (list.k !== "list" && list.k !== "any") this.err(stmt.list.span, `a for walks a list, found ${show(list)}`);
         if (!Number.isInteger(stmt.limit) || stmt.limit < 1 || stmt.limit > FOR_CAP) this.err(stmt.span, `limit ${stmt.limit} of a for is from 1 to ${FOR_CAP}`, `for ${stmt.item} in ${showExpr(stmt.list)} limit ${Math.min(Math.max(1, stmt.limit), FOR_CAP)} { ... }`);
         const inner = new Map(scope);
-        inner.set(stmt.item, list.k === "list" ? list.of : ANY);
+        inner.set(stmt.item, list.k === "list" ? withMarks(list.of, [list]) : ANY);
         this.stmts(stmt.body, inner, ctx);
         return;
       }
@@ -672,7 +734,7 @@ class Checker {
   private bindPattern(cond: SExpr, scope: Scope) {
     if (cond.k === "is" && cond.pattern.k === "some" && cond.pattern.name) {
       const subject = this.expr(cond.a, scope);
-      scope.set(cond.pattern.name, subject.k === "opt" ? subject.of : ANY);
+      scope.set(cond.pattern.name, subject.k === "opt" ? withMarks(subject.of, [subject]) : ANY);
     } else if (cond.k === "binop" && cond.op === "and") {
       this.bindPattern(cond.a, scope);
       this.bindPattern(cond.b, scope);
@@ -722,6 +784,11 @@ class Checker {
       if (!scope.has(stmt.path.root) && !this.shared.has(stmt.path.root)) this.errName(stmt.path.span, `unknown name ${stmt.path.root}`, stmt.path.root, this.shared.keys());
     } else {
       want = this.path(stmt.path, scope, stmt.span, true);
+    }
+    // What is written into a value is its value now, and a copy of it may be old.
+    const into = stmt.path.root;
+    if (this.shared.get(into)?.sources?.has(into) && (got.copies?.has(into) || got.copies?.has(ANY_SOURCE))) {
+      this.err(stmt.span, got.copies?.has(into) ? `a replica of ${into} is not written into ${into}` : `a copy that may be old is not written into ${into}`, "a replica may be old; the current value is written from what is current");
     }
     if (got.k === "secret") this.err(stmt.expr.span, "a secret cannot be stored");
     else if (!fits(got, want)) {
@@ -800,17 +867,26 @@ class Checker {
       this.err(span, `${name} takes ${params.length} ${params.length === 1 ? "argument" : "arguments"}, found ${args.length}`);
       return;
     }
+    const effect = this.prog.effects.has(name);
     params.forEach((param, i) => {
       const got = this.expr(args[i]!, scope);
       const want = this.declared(param.type);
       if (!fits(got, want)) this.err(args[i]!.span, `${param.name} of ${name} is ${show(want)}, found ${show(got)}`);
+      // An effect takes a copy that may be old only where its parameter says so, which is how it knows.
+      else if (effect && got.copies?.size && !want.copies?.size) {
+        this.err(args[i]!.span, `${param.name} of ${name} is ${show(want)}, and this is ${showMarked(got)}, a copy that may be old`, `take it as one: ${param.name}: Replica[${showType(param.type)}]`);
+      }
     });
   }
 
   // ---- expressions
 
   expr(e: SExpr, scope: Scope): Ty {
-    const t = this.kindOf(e, scope);
+    let t = this.kindOf(e, scope);
+    // A value made from others came from what they came from, and a pure's from what it reads too.
+    const from: Marks[] = childExprs(e).map((child) => this.prog.types.get(child) ?? {});
+    if ((e.k === "call" || e.k === "preview") && this.prog.pures.has(e.name)) for (const name of pureReads(this.prog, e.name)) from.push(marksOfShared(this.prog, name));
+    t = withMarks(t, from);
     this.prog.types.set(e, t);
     return t;
   }
@@ -988,7 +1064,7 @@ class Checker {
   }
 
   private itemOf(list: Ty, span: Span): Ty {
-    if (list.k === "list") return list.of;
+    if (list.k === "list") return withMarks(list.of, [list]);
     if (list.k !== "any") this.err(span, `expected a List, found ${show(list)}`);
     return ANY;
   }
@@ -1046,6 +1122,14 @@ class Checker {
     }
     const b = this.expr(e.b, right);
     const op = e.op;
+    // A copy that may be old is never taken for the value it copies: no operator has one on one side and that value,
+    // as it is now, on the other. A test may compare them, since it says what the program should have done.
+    const mixed = op === "and" || op === "or" || this.at.startsWith("test ") ? null : mixedSource(a, b) ?? mixedSource(b, a);
+    if (mixed) {
+      const verb = op === "==" || op === "!=" || ORDER.has(op) ? "compared" : "combined";
+      const copy = mixed.copy === ANY_SOURCE ? "a copy that may be old" : [...this.prog.shared.values()].find((item) => item.replicaOf === mixed.source)?.name ?? "a replica";
+      this.err(e.span, mixed.copy === ANY_SOURCE ? `${copy} is not ${verb} with ${mixed.source}` : `${copy} is a replica of ${mixed.source}, and it is not ${verb} with it`, "a replica may be old; read the current value, or keep to the copy");
+    }
     if (a.k === "secret" || b.k === "secret") {
       this.err(e.span, `a secret is not ${op === "==" || op === "!=" ? "compared" : "combined"}`, "compare a text with a secret by secret.verify(text)");
       return op === "==" || op === "!=" || ORDER.has(op) ? BOOL : ANY;
@@ -1296,7 +1380,8 @@ class Checker {
     const scope = this.paramScope(screen.params, this.globals());
     for (const flow of this.prog.flows.values()) {
       const view = this.prog.views.get(flow.view);
-      scope.set(flow.name, { k: "list", of: view && this.prog.records.has(view.of) ? this.rowOf(view) : ANY });
+      const marks = marksOfShared(this.prog, flow.collection);
+      scope.set(flow.name, withMarks({ k: "list", of: withMarks(view && this.prog.records.has(view.of) ? this.rowOf(view) : ANY, [marks]) }, [marks]));
     }
     for (const local of [...screen.locals, ...screen.presence]) this.stmt(local, scope, { effect: null, result: null, out: { result: null } });
     // A total of a flow is the value its expression has over the flow's rows.
@@ -1377,7 +1462,7 @@ class Checker {
             if (flow) this.callArgs(node.flow, flow.params, node.args, scope, node.span);
             else for (const arg of node.args) this.expr(arg, scope);
             const listed = scope.get(node.flow);
-            item = listed?.k === "list" ? listed.of : ANY;
+            item = listed?.k === "list" ? withMarks(listed.of, [listed]) : ANY;
           }
           const inner = new Map(scope);
           inner.set(node.item, item);

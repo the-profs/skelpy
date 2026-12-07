@@ -65,7 +65,7 @@ describe("an effect says what it reads of a replica", () => {
   });
 
   test("what it says is a replica it reads, by a row known before it runs", () => {
-    expect(messages(`effect add() reads products {\n  allow anyone\n  fee <- count(products) { p in true }\n}`))
+    expect(messages(`effect add() locks products reads products {\n  allow anyone\n  fee <- count(products) { p in true }\n}`))
       .toContain("products is not a replica: an effect reads it as it is now");
     expect(messages(`effect add() reads missing {\n  allow anyone\n  fee <- 1\n}`)).toEqual(["unknown shared missing"]);
     expect(messages(`effect add(product: Id) reads catalog {\n  allow anyone\n  fee <- 1\n}`))

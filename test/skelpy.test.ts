@@ -3012,7 +3012,52 @@ describe("replicas", () => {
         price <- n
       }
       screen Page { text "x" }
-    `)).toThrow(/a replica of price is not written into price/);
+    `)).toThrow(/n of apply is Int, and this is Replica\[Int\], a copy that may be old/);
+    // An effect that takes a copy says so, and does not write it into a value that has a copy.
+    expect(() => load(`
+      shared price = 5
+      replica listed of price = 5
+      effect send(intent: Text) {
+        allow anyone
+        after 0.ms apply(listed) key intent else apply(listed)
+      }
+      effect apply(n: Replica[Int]) {
+        allow caller == clock
+        price <- n
+      }
+      screen Page { text "x" }
+    `)).toThrow(/a copy that may be old is not written into price/);
+    expect(() => load(`
+      shared price = 5
+      replica listed of price = 5
+      shared quotes: List[Int] = []
+      effect send(intent: Text) reads listed {
+        allow anyone
+        after 0.ms apply(listed) key intent else apply(listed)
+      }
+      effect apply(n: Replica[Int]) {
+        allow caller == clock
+        if n == price {
+          reject "same"
+        }
+      }
+      screen Page { text "x" }
+    `)).toThrow(/a copy that may be old is not compared with price/);
+    expect(() => load(`
+      shared price = 5
+      replica listed of price = 5
+      shared quoted = 0
+      effect send(intent: Text) reads listed {
+        allow anyone
+        after 0.ms apply(listed) key intent else apply(listed)
+      }
+      effect apply(n: Replica[Int]) {
+        allow caller == clock
+        quoted <- n
+      }
+      screen Page { text "x" }
+    `)).not.toThrow();
+    expect(() => load(`shared x: Replica[Int] = 5\nscreen Page { text "x" }`)).toThrow(/x holds what is written into it, and Replica\[...\] is the kind of a parameter/);
     const world = new World(load(source));
     expect(world.call("nudge", "anna").ok).toBe(true);
     expect(world.read("listed")).toEqual(vint(6));

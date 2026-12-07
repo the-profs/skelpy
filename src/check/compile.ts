@@ -4,7 +4,7 @@ import { analyzeEffect, showIdentity } from "./effect/effects.ts";
 import { checkCrossings, checkPayload } from "./effect/payload.ts";
 import { checkOwned, checkPersonal } from "./personal.ts";
 import type { Program } from "./program.ts";
-import { checkLookups, checkReads, checkReplicas as checkReplicaFlows } from "./effect/replica.ts";
+import { checkLookups, checkReads } from "./effect/replica.ts";
 import { checkMigrates } from "./schema.ts";
 import { innerBlocks, walkItem, walkStmts } from "./walk.ts";
 import { checkComponents, expandUi } from "./ui/expand.ts";
@@ -68,8 +68,6 @@ export function compile(source: string, items: Item[], linked = false): Program 
   propagateServerPures(prog);
   attempt(() => checkEffects(prog));
   attempt(() => checkReplicas(prog));
-  attempt(() => checkReplicaFlows(prog));
-  for (const effect of prog.effects.values()) attempt(() => checkReads(prog, effect));
   attempt(() => checkMessages(prog));
   for (const view of prog.views.values()) attempt(() => checkLookups(prog, view));
   for (const view of prog.views.values()) attempt(() => checkOwned(prog, view));
@@ -79,6 +77,9 @@ export function compile(source: string, items: Item[], linked = false): Program 
   for (const item of items) attempt(() => walkItem(item, (e) => checkValueExpr(e, prog)));
   settle();
   checkTypes(prog, source);
+  // What an effect says it reads of a copy is checked once a copy mixed with what it copies has been refused.
+  for (const effect of prog.effects.values()) attempt(() => checkReads(prog, effect));
+  settle();
   // What is personal is known by the kinds, so it is checked once the kinds are known.
   checkPersonal(prog);
   return prog;
