@@ -2,7 +2,7 @@
 // which row; the map says it, and the event keeps the position of the log it read the copy at.
 import { describe, expect, test } from "bun:test";
 import { load, World } from "../src/runtime/world.ts";
-import { field, vid, vint, vtext } from "../src/value/value.ts";
+import { field, show, vid, vint, vtext } from "../src/value/value.ts";
 import { mapText, programMap } from "../src/tools/map.ts";
 import { mistakesOf } from "./helpers.ts";
 
@@ -91,7 +91,7 @@ describe("an effect says what it reads of a replica", () => {
     expect(world.call("add", "anna", [vid(1)]).ok).toBe(true);
     const [stocked, event] = world.log.slice(-2) as [(typeof world.log)[number], (typeof world.log)[number]];
     const reads = event.reads.t === "list" ? event.reads.xs : [];
-    const catalog = reads.find((read) => field(read, "name").t === "text" && field(read, "name").s === "catalog");
+    const catalog = reads.find((read) => show(field(read, "name")!) === "catalog");
     // The copy as it was after the last event before this one.
     expect(catalog && field(catalog, "seq")).toEqual(vint(stocked.seq));
     expect(reads.map((read) => field(read, "name"))).toContainEqual(vtext("catalog"));
