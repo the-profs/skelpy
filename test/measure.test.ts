@@ -4,7 +4,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
-import { fileTools, runOnce, type Block, type Message, type Model, type ToolSpec, type Turn } from "../measure/agent.ts";
+import { fileTools, MessagesModel, PROVIDERS, runOnce, type Block, type Message, type Model, type Provider, type ToolSpec, type Turn } from "../measure/agent.ts";
 import { table } from "../measure/report.ts";
 import { TASKS, type Language } from "../measure/tasks.ts";
 
@@ -112,5 +112,32 @@ describe("a run of the measure", () => {
 
   test("with no run, the table says there is none", () => {
     expect(table([])).toContain("No run has been made yet");
+  });
+});
+
+describe("the model of the measure", () => {
+  test("is asked at its provider's address, with its key, and what it thought is given back in the next turn", async () => {
+    const asked: { url: string; headers: Record<string, string>; body: { model: string; messages: Message[] } }[] = [];
+    const real = globalThis.fetch;
+    globalThis.fetch = (async (url: string, init: { headers: Record<string, string>; body: string }) => {
+      asked.push({ url, headers: init.headers, body: JSON.parse(init.body) });
+      const content = [{ type: "thinking", thinking: "write it", signature: "s" }, { type: "tool_use", id: "t1", name: "write_file", input: { path: "app.sky", text: "" } }];
+      return new Response(JSON.stringify({ content, stop_reason: "tool_use", usage: { input_tokens: 3, output_tokens: 2 } }));
+    }) as unknown as typeof fetch;
+    try {
+      for (const provider of Object.keys(PROVIDERS) as Provider[]) {
+        const model = new MessagesModel(`${provider}-model`, `${provider}-key`, provider);
+        const turn = await model.next("system", [{ role: "user", content: [{ type: "text", text: "Write the program." }] }], []);
+        expect(turn.stop).toBe("tool_use");
+        // The thinking comes back with the call, and runOnce puts the whole turn in the messages it sends next.
+        expect(turn.content.map((block) => block.type)).toEqual(["thinking", "tool_use"]);
+      }
+      expect(asked.map((one) => [one.url, one.headers["x-api-key"], one.body.model])).toEqual([
+        ["https://api.anthropic.com/v1/messages", "anthropic-key", "anthropic-model"],
+        ["https://api.deepseek.com/anthropic/v1/messages", "deepseek-key", "deepseek-model"],
+      ]);
+    } finally {
+      globalThis.fetch = real;
+    }
   });
 });
