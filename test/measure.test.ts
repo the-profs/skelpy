@@ -4,7 +4,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
-import { fileTools, MessagesModel, PROVIDERS, runOnce, type Block, type Message, type Model, type Provider, type ToolSpec, type Turn } from "../measure/agent.ts";
+import { fileTools, MessagesModel, PROVIDERS, runOnce, withoutKeys, type Block, type Message, type Model, type Provider, type ToolSpec, type Turn } from "../measure/agent.ts";
 import { table } from "../measure/report.ts";
 import { TASKS, type Language } from "../measure/tasks.ts";
 
@@ -139,5 +139,12 @@ describe("the model of the measure", () => {
     } finally {
       globalThis.fetch = real;
     }
+  });
+});
+
+describe("the keys of the measure", () => {
+  test("are not in the environment of what a run writes", () => {
+    const env = withoutKeys({ DEEPSEEK_API_KEY: "d", ANTHROPIC_API_KEY: "a", PATH: "/bin" });
+    expect(env).toEqual({ PATH: "/bin" });
   });
 });

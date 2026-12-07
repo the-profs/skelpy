@@ -9,7 +9,7 @@
 // result in docs/measure.md.
 import { mkdirSync, rmSync, writeFileSync } from "fs";
 import { join } from "path";
-import { MessagesModel, PROVIDERS, runOnce, TASKS, type Provider, type Run } from "./agent.ts";
+import { MessagesModel, PROVIDERS, runOnce, TASKS, withoutKeys, type Provider, type Run } from "./agent.ts";
 import type { Language } from "./tasks.ts";
 
 const args = process.argv.slice(2);
@@ -25,6 +25,9 @@ if (!model || !key) {
   console.error(`usage: ${PROVIDERS[provider].key}=... bun measure/run.ts [--provider ${Object.keys(PROVIDERS).join("|")}] --model <model> [--runs 3] [--task <id>] [--language skelpy|typescript]`);
   process.exit(2);
 }
+// The key is held by the model alone: the programs a run writes, and the tools that run them, find none.
+const kept = withoutKeys(process.env);
+for (const name of Object.keys(process.env)) if (!(name in kept)) delete process.env[name];
 const runs = Number(flag("--runs") ?? "3");
 if (!Number.isInteger(runs) || runs < 1) throw new Error("--runs is a whole number, 1 or more");
 const tasks = TASKS.filter((task) => !flag("--task") || task.id === flag("--task"));

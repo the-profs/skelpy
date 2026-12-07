@@ -38,6 +38,14 @@ export const PROVIDERS = {
 } as const;
 export type Provider = keyof typeof PROVIDERS;
 
+// An environment without the keys of the providers. What a run writes is code of the model, which the tools run:
+// it gets no key to read, print, or write into a file that is kept.
+export function withoutKeys(env: Record<string, string | undefined>): Record<string, string | undefined> {
+  const out = { ...env };
+  for (const provider of Object.values(PROVIDERS)) delete out[provider.key];
+  return out;
+}
+
 // The Messages API. The key and the model are the person's, from the environment; nothing is sent elsewhere than
 // to the provider.
 export class MessagesModel implements Model {
@@ -162,7 +170,7 @@ function typescriptTools(dir: string): Tools {
         return { text: checked.text, error: false, seen: { checked: true, failed: !checked.ok } };
       }
       if (name === "run_tests") {
-        const run = Bun.spawnSync(["bun", "test"], { cwd: dir, env: { ...process.env, NO_COLOR: "1" }, timeout: 60_000 });
+        const run = Bun.spawnSync(["bun", "test"], { cwd: dir, env: { ...withoutKeys(process.env), NO_COLOR: "1" }, timeout: 60_000 });
         const text = `${run.stdout.toString()}\n${run.stderr.toString()}`.trim().slice(-6000);
         return { text: text || "no output", error: false, seen: { checked: true, failed: run.exitCode !== 0 } };
       }
