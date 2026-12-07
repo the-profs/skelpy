@@ -17,7 +17,10 @@ import { TASKS, written, type Check, type Language, type Task } from "./tasks.ts
 export type Block =
   | { type: "text"; text: string }
   | { type: "tool_use"; id: string; name: string; input: Record<string, unknown> }
-  | { type: "tool_result"; tool_use_id: string; content: string; is_error?: boolean };
+  | { type: "tool_result"; tool_use_id: string; content: string; is_error?: boolean }
+  // What a model thought before it answered, given back as it came: a model that thinks and calls tools needs it
+  // in the turns after.
+  | { type: "thinking" | "redacted_thinking"; [field: string]: unknown };
 export type Message = { role: "user" | "assistant"; content: Block[] };
 export type ToolSpec = { name: string; description: string; input_schema: Record<string, unknown> };
 export type Turn = { content: Block[]; stop: "end_turn" | "tool_use" | "max_tokens" | string; tokens: { input: number; output: number } };
@@ -27,13 +30,22 @@ export interface Model {
   next(system: string, messages: Message[], tools: ToolSpec[]): Promise<Turn>;
 }
 
-// The Messages API. The key and the model are the person's, from the environment; nothing is sent elsewhere.
-export class AnthropicModel implements Model {
-  constructor(readonly name: string, private readonly key: string) {}
+// Who answers in the words of the Messages API, and the variable of the environment that holds the key. DeepSeek
+// speaks them at its own address, so both are given the same turns in the same words.
+export const PROVIDERS = {
+  anthropic: { url: "https://api.anthropic.com/v1/messages", key: "ANTHROPIC_API_KEY" },
+  deepseek: { url: "https://api.deepseek.com/anthropic/v1/messages", key: "DEEPSEEK_API_KEY" },
+} as const;
+export type Provider = keyof typeof PROVIDERS;
+
+// The Messages API. The key and the model are the person's, from the environment; nothing is sent elsewhere than
+// to the provider.
+export class MessagesModel implements Model {
+  constructor(readonly name: string, private readonly key: string, private readonly provider: Provider = "anthropic") {}
 
   async next(system: string, messages: Message[], tools: ToolSpec[]): Promise<Turn> {
     for (let attempt = 0; ; attempt++) {
-      const res = await fetch("https://api.anthropic.com/v1/messages", {
+      const res = await fetch(PROVIDERS[this.provider].url, {
         method: "POST",
         headers: { "x-api-key": this.key, "anthropic-version": "2023-06-01", "content-type": "application/json" },
         body: JSON.stringify({ model: this.name, max_tokens: 16000, system, messages, tools }),

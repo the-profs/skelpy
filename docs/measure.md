@@ -19,8 +19,11 @@ Skelpy says that a program an AI writes in it is safer than the same program wri
 ```sh
 bun install
 ANTHROPIC_API_KEY=... bun measure/run.ts --model <model> --runs 3
+DEEPSEEK_API_KEY=... bun measure/run.ts --provider deepseek --model deepseek-flash --runs 3
 bun measure/report.ts
 ```
+
+The model is asked through the Messages API, at Anthropic's address or at DeepSeek's, which speaks it too; each provider reads its key from its own variable of the environment, and the key goes to that address only. A model that thinks before it answers gets what it thought back in the turns after, as a model that calls tools needs. The table has a row for each model, so two providers are compared on the same tasks.
 
 Each run's folder is kept under `measure/work/`, to read what the agent wrote. The results go to `measure/results/`, and the report writes the table below from all of them. A run costs the tokens of up to 40 turns of the model.
 
