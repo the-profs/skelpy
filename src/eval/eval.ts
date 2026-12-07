@@ -129,6 +129,8 @@ export function evalExpr(e: SExpr, env: Env, hooks?: EvalHooks): Value {
       if (a.t === "none") return NONE;
       const f = reveal(field(a, e.name));
       if (!f) throw new Error(`missing field ${e.name}`);
+      // A forgotten value is read as the empty value of its kind, which the checker wrote: it no longer counts.
+      if (f.t === "forgotten" && e.blank) return evalExpr(e.blank, env, hooks);
       return f;
     }
     case "index": {

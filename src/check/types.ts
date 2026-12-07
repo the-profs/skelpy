@@ -79,6 +79,27 @@ export type Ty =
   | { k: "secret" };
 
 const ANY: Ty = { k: "any" };
+
+// The empty value of a kind, as an expression: what a forgotten value is read as. A kind with no empty value, an
+// Id, a Time, a tag, or a record, has none, and a forgotten one stays forgotten.
+function blankOf(ty: Ty, span: Span): SExpr | undefined {
+  switch (ty.k) {
+    case "text":
+      return { k: "text", s: "", span };
+    case "int":
+      return { k: "int", n: 0n, span };
+    case "money":
+      return ty.cur ? { k: "money", cents: 0n, cur: ty.cur, span } : undefined;
+    case "bool":
+      return { k: "bool", v: false, span };
+    case "opt":
+      return { k: "none", span };
+    case "list":
+      return { k: "list", xs: [], span };
+    default:
+      return undefined;
+  }
+}
 // The kinds a row is ordered by, in `first ... by` and `min` and `max`.
 const ORDERED = new Set(["int", "money", "time", "text", "any"]);
 // How a share of an amount is rounded to its smallest unit: to the nearer, and the even one when halfway; to the
@@ -837,7 +858,12 @@ class Checker {
       case "field": {
         const base = this.expr(e.a, scope);
         e.rec = this.fieldRecord(base);
-        return this.fieldOf(base, e.name, e.at ?? e.span);
+        const ty = this.fieldOf(base, e.name, e.at ?? e.span);
+        // A personal field may be forgotten, and is then read as the empty value of its kind.
+        const personal = e.rec ? this.prog.records.get(e.rec)?.fields.find((item) => item.name === e.name)?.personal : undefined;
+        const blank = personal ? blankOf(ty, e.span) : undefined;
+        if (blank) e.blank = blank;
+        return ty;
       }
       case "index":
         return this.indexed(this.expr(e.a, scope), this.expr(e.i, scope), e.i.span, e.a.k === "name" && this.isShared(e.a.n, scope) ? e.a.n : null);

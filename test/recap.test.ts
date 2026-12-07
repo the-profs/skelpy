@@ -563,3 +563,39 @@ screen Shop { text "{stock}" }
     expect(mistakesOf(() => load(source))[0]?.reason).toBe("book.tags is a field of a row, and a for in a screen walks a flow, or presence");
   });
 });
+
+describe("a forgotten value in a calculation", () => {
+  test("is read as the empty value of its kind, and no longer counts", () => {
+    const source = `record Note {
+  id: Id
+  owner: Id
+  personal body of owner: Text
+  personal spent of owner: Money[eur]
+  personal tags of owner: List[Text]
+}
+shared notes: List[Note] = []
+effect add(text: Text, amount: Money[eur]) {
+  allow anyone
+  let id = Id.new()
+  notes[id] <- Note { id: id, owner: caller, body: text, spent: amount, tags: [text] }
+}
+effect forget_me() {
+  allow anyone
+  forget caller
+}
+screen P { text "x" }
+test "what forget leaves" {
+  session anna
+  session bruno
+  add("hello", 300 eur) as anna
+  add("hi", 200 eur) as bruno
+  forget_me() as anna
+  expect count(notes) { n in n.body.length() > 0 } == 1
+  expect sum(notes, 0 eur) { n in n.spent } == 200 eur
+  expect count(notes) { n in n.body == "" and n.tags == [] } == 1
+}
+`;
+    // It stopped with "length is not a value expression": a library call on a forgotten value.
+    expect(new World(load(source)).runTests()).toEqual([]);
+  });
+});

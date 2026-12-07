@@ -14,7 +14,9 @@ export type SExpr = {
   | { k: "binop"; op: string; a: SExpr; b: SExpr }
   | { k: "call"; name: string; args: SExpr[]; as?: string }
   // `rec` is the record whose field this is, written by the type checker; what is personal is a field of a record.
-  | { k: "field"; a: SExpr; name: string; at?: Span; rec?: string }
+  // `blank` is what a personal field reads as once it is forgotten, the empty value of its kind, written by the type
+  // checker: "", 0, 0 of its currency, false, none, or [].
+  | { k: "field"; a: SExpr; name: string; at?: Span; rec?: string; blank?: SExpr }
   | { k: "index"; a: SExpr; i: SExpr }
   | { k: "preview"; name: string; args: SExpr[] }
   // `kind` is the record a query's rows are read as: `db.query[Product](...)`.
