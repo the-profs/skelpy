@@ -1,5 +1,6 @@
 import { fail, type Span } from "../../errors/errors.ts";
 import type { SExpr } from "../../syntax/expr.ts";
+import { isBox } from "../../syntax/ui.ts";
 import type { Item } from "../../syntax/parser.ts";
 import type { Ui } from "../../syntax/ui.ts";
 import { FLOW_CAP, type Program } from "../program.ts";
@@ -94,7 +95,7 @@ export function checkFlow(flow: Item & { k: "flow" }, prog: Program) {
 
 function loopNames(ui: Ui[], into: Set<string>) {
   for (const node of ui) {
-    if (node.k === "column" || node.k === "row" || node.k === "scroll" || node.k === "table" || node.k === "cell" || node.k === "layer") loopNames(node.children, into);
+    if (isBox(node)) loopNames(node.children, into);
     if (node.k === "if") {
       loopNames(node.then, into);
       loopNames(node.else, into);
@@ -108,7 +109,7 @@ function loopNames(ui: Ui[], into: Set<string>) {
 
 function checkFors(ui: Ui[], prog: Program, screen: Item & { k: "screen" }) {
   for (const node of ui) {
-    if (node.k === "column" || node.k === "row" || node.k === "scroll" || node.k === "table" || node.k === "cell" || node.k === "layer") checkFors(node.children, prog, screen);
+    if (isBox(node)) checkFors(node.children, prog, screen);
     if (node.k === "if") {
       checkFors(node.then, prog, screen);
       checkFors(node.else, prog, screen);
@@ -146,7 +147,7 @@ function presenceRoot(expr: SExpr): boolean {
 
 function checkInputs(ui: Ui[], prog: Program) {
   for (const node of ui) {
-    if (node.k === "column" || node.k === "row" || node.k === "scroll" || node.k === "table" || node.k === "cell" || node.k === "layer") checkInputs(node.children, prog);
+    if (isBox(node)) checkInputs(node.children, prog);
     if (node.k === "if") {
       checkInputs(node.then, prog);
       checkInputs(node.else, prog);
@@ -204,7 +205,7 @@ export function screenReads(prog: Program, screen: Item & { k: "screen" }): Map<
   const flows = (ui: Ui[]) => {
     for (const node of ui) {
       if (node.k === "for" && !node.source) whole(node.flow);
-      if (node.k === "column" || node.k === "row" || node.k === "scroll" || node.k === "table" || node.k === "cell" || node.k === "layer" || node.k === "for") flows(node.children);
+      if (isBox(node) || node.k === "for") flows(node.children);
       if (node.k === "if") {
         flows(node.then);
         flows(node.else);

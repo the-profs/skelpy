@@ -1,5 +1,6 @@
 import { fail, type Span } from "../../errors/errors.ts";
 import type { SExpr } from "../../syntax/expr.ts";
+import { isBox } from "../../syntax/ui.ts";
 import type { Item } from "../../syntax/parser.ts";
 import type { Program } from "../program.ts";
 import { childExprs } from "../walk.ts";
@@ -20,7 +21,7 @@ export function expandUi(ui: Ui[], components: Map<string, Item & { k: "componen
       out.push(...expandUi(component.ui.map((child) => substUi(child, subst)), components, depth + 1));
       continue;
     }
-    if (node.k === "column" || node.k === "row" || node.k === "scroll" || node.k === "table" || node.k === "cell" || node.k === "layer") {
+    if (isBox(node)) {
       out.push({ ...node, children: expandUi(node.children, components, depth) });
     } else if (node.k === "if") {
       out.push({
@@ -58,7 +59,7 @@ function bindComponent(
 }
 
 function substUi(node: Ui, subst: Subst): Ui {
-  if (node.k === "column" || node.k === "row" || node.k === "scroll" || node.k === "table" || node.k === "cell" || node.k === "layer") {
+  if (isBox(node)) {
     return { ...node, children: node.children.map((child) => substUi(child, subst)) };
   }
   if (node.k === "text") return { ...node, parts: node.parts.map((part) => (part.k === "expr" ? { ...part, e: substExpr(part.e, subst) } : part)) };
@@ -184,7 +185,7 @@ export function checkComponents(prog: Program) {
           if (node.key) check(node.key, inner);
           visit(node.children, inner);
         }
-        if (node.k === "column" || node.k === "row" || node.k === "scroll" || node.k === "table" || node.k === "cell" || node.k === "layer") visit(node.children, bound);
+        if (isBox(node)) visit(node.children, bound);
         if (node.k === "component") for (const arg of node.args) {
           if (arg.expr) check(arg.expr, bound);
           if (arg.action) actionExprs(arg.action).forEach((e) => check(e, bound));

@@ -1,5 +1,6 @@
 import { fail, type Span } from "../errors/errors.ts";
 import type { Param, SExpr } from "../syntax/expr.ts";
+import { isBox } from "../syntax/ui.ts";
 import type { Item, Stmt } from "../syntax/parser.ts";
 import type { Action, CallRef, Ui } from "../syntax/ui.ts";
 import { childExprs } from "./walk.ts";
@@ -233,7 +234,7 @@ function call(c: CallRef | null, scope: Scope) {
 
 function ui(nodes: Ui[], scope: Scope) {
   for (const node of nodes) {
-    if (node.k === "column" || node.k === "row" || node.k === "scroll" || node.k === "table" || node.k === "cell" || node.k === "layer") {
+    if (isBox(node)) {
       ui(node.children, scope);
     } else if (node.k === "text") {
       for (const part of node.parts) if (part.k === "expr") expr(part.e, scope);

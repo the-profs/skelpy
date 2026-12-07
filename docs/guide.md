@@ -112,6 +112,28 @@ record Order {
 
 The kinds are checked when the program loads. `count <- "a"` where `count` is an `Int`, `Item { id: caller }` where `Item` has more fields, `price: 1 usd` where the field is `Money[eur]`, `if count { ... }`, and `buy("x")` where `buy` takes an `Id` do not compile, and the message gives the line and the two kinds. What the program does not fix, such as the rows of a collection that nothing writes into, is left open and is not refused. [The reference](reference.md#what-the-compiler-checks) lists what is checked and what is not.
 
+## Forms
+
+A form gathers what a person types and sends it once:
+
+```sky fragment
+screen Rooms {
+  local title = ""
+  local seats = 1
+
+  form {
+    input title label "Title"
+    input seats: Int label "Seats" hint "a whole number"
+    button "Open" -> open_room(title, seats)
+    if refusal open_room is some(why) {
+      text "{why}"
+    }
+  }
+}
+```
+
+The button sends `open_room` once a press, and Enter in either input presses it. `seats: Int` is read as a number as it is typed; "twelve" is said under it and never sent. When the room is opened, the inputs go back to `""` and `1`; when it is refused, they keep what was typed and the reason appears under them. `examples/rooms.sky` is this form whole.
+
 ## Tests
 
 Tests live in the same file as the program.

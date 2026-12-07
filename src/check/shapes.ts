@@ -4,7 +4,7 @@ import type { Stmt } from "../syntax/parser.ts";
 import type { Ui } from "../syntax/ui.ts";
 import type { Program } from "./program.ts";
 import { didYouMean } from "../errors/suggest.ts";
-import { walkExpr } from "./walk.ts";
+import { walkExpr, walkItem } from "./walk.ts";
 
 // A statement the program cannot carry out is refused where it is written. The runtime has a closed list of
 // things that it does, and a line outside it used to be skipped without a word: a write to a field of a
@@ -67,6 +67,12 @@ export function checkShapes(prog: Program) {
     }
     if ((item.k === "view" || item.k === "message" || item.k === "screen") && item.allow) noEffectCall(prog, item.allow);
     if (item.k === "invariant") noEffectCall(prog, item.expr, "an invariant reads the state and does not change it");
+    // Why a call was refused is the window's: a screen reads it, as it reads what is pending.
+    if (item.k !== "screen" && item.k !== "component") {
+      walkItem(item, (e) => {
+        if (e.k === "refusal") fail(e.span, `refusal ${e.name} is what a window was told, and a screen reads it`, `if refusal ${e.name} is some(why) { text "{why}" }`);
+      });
+    }
   }
   checkCycles(prog);
   pureCycles(prog);

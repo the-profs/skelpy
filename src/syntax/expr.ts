@@ -28,6 +28,8 @@ export type SExpr = {
   | { k: "if"; cond: SExpr; then: SExpr; else: SExpr }
   | { k: "declassify"; expr: SExpr }
   | { k: "pending"; name: string }
+  // `refusal open_room`: why the window's last call of the effect was refused, or none; the window's own, as pending.
+  | { k: "refusal"; name: string }
   | { k: "forgotten"; subject: SExpr }
   // `sum` and `count` are a map that the language adds up: `sum(rows, 0 eur) { r in r.total }`, `count(rows) { r in r.open }`.
   // `first(rows) { r in cond } by field`: the row that holds, with the smallest field, or the first in order.

@@ -27,7 +27,7 @@ export const KEYWORDS: ReadonlySet<string> = new Set([
 // form, and names everywhere else, so a record may have a field `key` or `limit`.
 // The words of a screen are names everywhere else: `text`, `row`, and `check` are fields and parameters as often
 // as they are nodes, so they are read as words only where a node of a screen, or an option of an input, starts.
-export const UI_WORDS: ReadonlySet<string> = new Set(["column", "row", "text", "button", "input", "scroll", "table", "cell", "layer"]);
+export const UI_WORDS: ReadonlySet<string> = new Set(["column", "row", "text", "button", "input", "scroll", "table", "cell", "layer", "form"]);
 
 
 // `file` is the file the text is from when it is not the program's own, so an error in a package names it. `at` is

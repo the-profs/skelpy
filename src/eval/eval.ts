@@ -44,6 +44,9 @@ export function evalExpr(e: SExpr, env: Env, hooks?: EvalHooks): Value {
     }
     case "pending":
       return vbool(hooks?.pending?.(e.name) ?? false);
+    // The window keeps why its last call of an effect was refused, under this name; none when it was not.
+    case "refusal":
+      return env.get(`refusal:${e.name}`) ?? NONE;
     case "forgotten":
       return vbool(hooks?.forgotten?.(evalExpr(e.subject, env, hooks)) ?? false);
     case "bool":
