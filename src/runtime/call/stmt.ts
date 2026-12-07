@@ -59,6 +59,8 @@ export type StmtHost = {
   // What a `let x = effect(...)` binds: the result, or none for a call that failed.
   invoke(stmt: { name: string; args: SExpr[]; as?: string }, env: Env, session: string): Value;
   setLocal(session: string, name: string, value: Value): void;
+  // In a test, `stock = 5` before its first call: the state the test starts from.
+  setStart(name: string, value: Value): void;
   advance(ms: number): void;
   go(session: string, screen: string, args: Value[]): boolean;
   back(session: string): boolean;
@@ -106,7 +108,9 @@ export function runStmts(host: StmtHost, body: Stmt[], env: Env, writes: [string
     if (stmt.k === "assign") {
       const value = host.ev(stmt.expr, env);
       // `=` changes what the window of the caller keeps. Shared state is written with `<-`, and the checker sees to it.
+      // In a test, it sets what the state starts from, which the checker keeps before the first call.
       if (session !== "test") host.setLocal(session, stmt.name, value);
+      else if (host.prog.shared.has(stmt.name)) host.setStart(stmt.name, value);
       env.set(stmt.name, value);
       continue;
     }

@@ -6,6 +6,7 @@ export type Kind = { code: string; pattern: RegExp };
 export const KINDS: Kind[] = [
   { code: "keyword", pattern: /is a word of the language, and not a name/ },
   { code: "screen-address", pattern: /a screen's address |, which is the server's own$/ },
+  { code: "test-state", pattern: /^a test does not write |sets what the test starts from, and line / },
   { code: "unused-import", pattern: /^nothing in this file uses / },
   { code: "private", pattern: / is private to / },
   { code: "import-cycle", pattern: /^the modules import each other/ },
@@ -15,7 +16,7 @@ export const KINDS: Kind[] = [
   { code: "two-rows", pattern: /^effect \S+ touches / },
   { code: "must-lock", pattern: /^effect \S+ must lock / },
   { code: "crossing", pattern: /^a crossing (key|names)|^then follows a message|names a key, so it is done once/ },
-  { code: "screen-reads-collection", pattern: /a collection, and a screen reads its rows through a flow/ },
+  { code: "screen-reads-collection", pattern: /a collection, and a screen reads its rows through a flow|is a field of a row, and a for in a screen walks a flow/ },
   { code: "not-in-view", pattern: / is not in view |is not in the views this screen sees|whose view \S+ it does not see/ },
   { code: "option-not-tested", pattern: / may be missing|^an Option is tested|^== is not defined on Option|, found Option\[/ },
   { code: "secret", pattern: /^a secret (cannot|is never|is not)|is a secret, and a screen cannot read it/ },

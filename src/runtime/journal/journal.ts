@@ -75,6 +75,8 @@ export type Journal = {
   readonly accounts: Map<string, Value>;
   readonly gateIds: Map<string, Value>;
   shared: Map<string, Value>;
+  // What a test said its state starts from, `stock = 5`, in place of the program's start values.
+  readonly starts: ReadonlyMap<string, Value>;
   pending: PendingJob[];
   gateKeys: Set<string>;
   doneCross: Set<string>;
@@ -381,7 +383,7 @@ export function persistJournal(
 export function foldShared(state: Journal, until: bigint | null, from?: Map<string, Value>): Map<string, Value> {
   const shared = new Map<string, Value>();
   const folds = new Map<string, RowFold>();
-  for (const item of state.prog.shared.values()) shared.set(item.name, evalExpr(item.init, new Map()));
+  for (const item of state.prog.shared.values()) shared.set(item.name, state.starts.get(item.name) ?? evalExpr(item.init, new Map()));
   for (const [name, value] of from ?? []) shared.set(name, value);
   for (const event of state.log) {
     if (until !== null && event.time > until) break;

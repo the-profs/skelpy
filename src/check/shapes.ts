@@ -48,10 +48,18 @@ export function checkShapes(prog: Program) {
     }
     if (item.k === "effect") results(item.body, true);
     if (item.k === "test") {
+      // `stock = 5` says what the state starts from, before anything happens to it; afterwards only effects change it.
+      let acted: string | null = null;
       eachStmt(item.body, (stmt) => {
         if (stmt.k === "result") fail(stmt.span, "a value on a line of its own does nothing in a test", `check it: expect ...`);
         const why = NOT_IN_TEST[stmt.k];
         if (why) fail(stmt.span, `${stmt.k} cannot be in a test`, why);
+        if (stmt.k === "write") fail(stmt.span, `a test does not write ${stmt.path.root}: an effect does`, `say what the test starts from on its first lines, ${stmt.path.root} = value, or call an effect that writes it`);
+        if (stmt.k === "assign" && prog.shared.has(stmt.name) && acted) {
+          fail(stmt.span, `${stmt.name} = sets what the test starts from, and line ${acted} has already called an effect`, `move it above line ${acted}`);
+        }
+        const effectCall = (e: SExpr) => e.k === "call" && prog.effects.has(e.name);
+        if (!acted && (stmt.k === "call" || stmt.k === "gateCall" || stmt.k === "at" || stmt.k === "queueFull" || (stmt.k === "let" && effectCall(stmt.expr)))) acted = String(stmt.span.line);
         statement(prog, stmt);
       });
     }

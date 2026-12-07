@@ -444,7 +444,7 @@ class Resolver {
 
   // A node of a screen, with each name resolved: the names it holds here, its expressions by `mapUiExprs`, and the
   // nodes it holds.
-  private ui(node: Ui): Ui {
+  private ui(node: Ui, loops: ReadonlySet<string> = new Set()): Ui {
     const action = (a: Action) => {
       if (a.k === "call" || a.k === "go") a.name = this.ref(a.name, a.span);
     };
@@ -452,9 +452,14 @@ class Resolver {
       case "button":
         action(node.action);
         break;
-      case "for":
-        if (node.flow) node.flow = this.ref(node.flow, node.span);
+      case "for": {
+        // `for entry in row.entries`, with `row` the row of a `for` above, walks a field and not a flow of a module.
+        const root = node.flow.split(".")[0]!;
+        if (node.flow.includes(".") && loops.has(root)) {
+          this.err(node.span, `${node.flow} is a field of a row, and a for in a screen walks a flow, or presence`, `keep each of them as a row of its own collection, and walk a flow of those rows`);
+        } else if (node.flow) node.flow = this.ref(node.flow, node.span);
         break;
+      }
       case "component":
         node.name = this.ref(node.name, node.span);
         for (const arg of node.args) if (arg.action) action(arg.action);
@@ -465,11 +470,12 @@ class Resolver {
         break;
     }
     mapUiExprs(node, (e) => this.expr(e));
-    for (const inner of innerUis(node)) inner.splice(0, inner.length, ...this.uis(inner));
+    const inside = node.k === "for" ? new Set([...loops, node.item]) : loops;
+    for (const inner of innerUis(node)) inner.splice(0, inner.length, ...this.uis(inner, inside));
     return node;
   }
 
-  private uis(nodes: Ui[]): Ui[] {
-    return nodes.map((node) => this.ui(node));
+  private uis(nodes: Ui[], loops: ReadonlySet<string> = new Set()): Ui[] {
+    return nodes.map((node) => this.ui(node, loops));
   }
 }

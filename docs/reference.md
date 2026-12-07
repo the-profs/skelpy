@@ -229,6 +229,8 @@ Every line has a form that the program can carry out, and the compiler refuses t
 - `allow` reads. It may call a `pure` and may not call an effect.
 - An effect that calls an effect runs it in the same commit, so the calls cannot make a loop: `a` calling `b` calling `a` does not compile. `after 5.ms a()` runs it later and is not a call.
 - `session`, `close`, `expect failure`, and `expect reject` are for tests, and `local` and `presence` for screens.
+- A screen says its `local`s, its `presence`, and its `allow`, once, in any order, before what it shows; one of them after what it shows does not compile.
+- A test says what the state starts from on its first lines, `stock = 0`, before it calls an effect. It is not an event, and a test read back from its log after a restart, as `--simulate` does, starts from it too. A test does not write the state with `<-`, and a `stock =` after a call does not compile.
 
 ## Outcomes
 
