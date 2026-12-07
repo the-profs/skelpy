@@ -3,6 +3,7 @@
 // of state and which screens show it; whose personal data each field is. A person who reads the logic of a program
 // and not its code reads this, and `diffMaps` says what a change to the program changed in it.
 import type { Program } from "../check/program.ts";
+import { isBox } from "../syntax/ui.ts";
 import type { SExpr, SType } from "../syntax/expr.ts";
 import type { Item, Stmt } from "../syntax/parser.ts";
 import type { Action, Ui } from "../syntax/ui.ts";
@@ -72,7 +73,7 @@ function screenCalls(ui: Ui[]): string[] {
     for (const node of nodes) {
       if (node.k === "button") action(node.action);
       if (node.k === "input") for (const call of [node.call, node.else]) if (call) out.push(call.name);
-      if (node.k === "column" || node.k === "row" || node.k === "scroll" || node.k === "table" || node.k === "cell" || node.k === "layer" || node.k === "for") walk(node.children);
+      if (isBox(node) || node.k === "for") walk(node.children);
       if (node.k === "if") {
         walk(node.then);
         walk(node.else);

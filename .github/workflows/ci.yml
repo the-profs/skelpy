@@ -169,6 +169,8 @@ jobs:
         run: bun scripts/browser.ts
       - name: Signup example, a label and a hint
         run: bun scripts/field.ts
+      - name: Rooms example, a form
+        run: bun scripts/form.ts
       - name: Stock example behind an https proxy
         run: bun scripts/tls.ts
       - name: Booking project, two guests

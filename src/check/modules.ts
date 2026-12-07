@@ -470,6 +470,7 @@ class Resolver {
         e.args = e.args.map((arg) => this.expr(arg));
         return e;
       case "pending":
+      case "refusal":
         e.name = this.ref(e.name, e.span);
         return e;
       case "record":
@@ -570,6 +571,7 @@ class Resolver {
       case "table":
       case "cell":
       case "layer":
+      case "form":
         node.children = this.uis(node.children);
         return node;
       case "text":

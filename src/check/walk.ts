@@ -1,5 +1,6 @@
 import type { SExpr } from "../syntax/expr.ts";
 import type { Item, Stmt } from "../syntax/parser.ts";
+import { isBox } from "../syntax/ui.ts";
 import type { Ui } from "../syntax/ui.ts";
 
 export function childExprs(e: SExpr): SExpr[] {
@@ -34,6 +35,7 @@ export function childExprs(e: SExpr): SExpr[] {
     case "declassify":
       return [e.expr];
     case "pending":
+    case "refusal":
       return [];
     case "forgotten":
       return [e.subject];
@@ -157,7 +159,7 @@ export function walkUi(ui: Ui[], fn: (e: SExpr) => void) {
 }
 
 export function walkOne(node: Ui, fn: (e: SExpr) => void) {
-  if (node.k === "column" || node.k === "row" || node.k === "scroll" || node.k === "table" || node.k === "cell" || node.k === "layer") walkUi(node.children, fn);
+  if (isBox(node)) walkUi(node.children, fn);
   if (node.k === "input") {
     for (const call of [node.call, node.else]) if (call) for (const arg of call.args) walkExpr(arg, fn);
   }

@@ -1,0 +1,60 @@
+// A form: two inputs, one of them a number, sent by a button or by Enter, once a press. The inputs are cleared when
+// the room is opened, and kept with the reason under them when it is refused.
+record Room {
+  id: Id
+  title: Text
+  seats: Int
+}
+
+view RoomCard(Room) {
+  allow anyone
+  id
+  title
+  seats
+}
+
+shared rooms: List[Room] = []
+shared opened = 0
+
+flow all_rooms(rooms) as RoomCard limit 50 sort title
+
+effect open_room(title: Text, seats: Int) {
+  allow anyone
+  if title.trim() == "" {
+    reject "a room needs a title"
+  }
+  if seats < 1 or seats > 40 {
+    reject "a room has 1 to 40 seats"
+  }
+  let id = Id.new()
+  rooms[id] <- Room { id: id, title: title.trim(), seats: seats }
+  opened <- opened + 1
+}
+
+screen Rooms sees RoomCard {
+  local title = ""
+  local seats = 1
+
+  column gap 12 {
+    form {
+      input title label "Title" placeholder "Reading room"
+      input seats: Int label "Seats" hint "a whole number"
+      button "Open" -> open_room(title, seats)
+      if refusal open_room is some(why) {
+        text "{why}"
+      }
+    }
+    text "{opened} opened"
+    for room in all_rooms key room.id {
+      text "{room.title}: {room.seats} seats"
+    }
+  }
+}
+
+test "a room is opened, and one without seats is refused" {
+  session anna
+  open_room("Reading room", 12) as anna
+  expect opened == 1
+  open_room("Empty", 0) as anna
+  expect reject "a room has 1 to 40 seats"
+}

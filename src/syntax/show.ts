@@ -68,6 +68,8 @@ export function showExpr(expr: SExpr): string {
     }
     case "pending":
       return `pending ${expr.name}`;
+    case "refusal":
+      return `refusal ${expr.name}`;
     default: {
       // Every form is shown above; a new one is a mistake the type checker finds here.
       const unknown: never = expr;

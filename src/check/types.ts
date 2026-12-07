@@ -15,9 +15,29 @@ import { CompileError, CompileErrors, type Replace, type Span } from "../errors/
 import { didYouMean, slip, slipInFile } from "../errors/suggest.ts";
 import type { Path, Pattern, SExpr, SType } from "../syntax/expr.ts";
 import type { Item, Stmt } from "../syntax/parser.ts";
-import type { Action, Ui } from "../syntax/ui.ts";
+import { isBox, type Action, type Ui } from "../syntax/ui.ts";
 import type { Program } from "./program.ts";
 import { walkUi } from "./walk.ts";
+
+// Each form learns what its inputs are cleared to when its call commits: the value each one's local starts with.
+function formResets(ui: Ui[], locals: Stmt[], form: (Ui & { k: "form" }) | null = null) {
+  for (const node of ui) {
+    if (node.k === "form") {
+      node.resets = [];
+      formResets(node.children, locals, node);
+      continue;
+    }
+    if (node.k === "input" && form) {
+      const local = locals.find((stmt) => stmt.k === "local" && stmt.name === node.name);
+      if (local?.k === "local" && !form.resets!.some((reset) => reset.name === node.name)) form.resets!.push({ name: node.name, init: local.expr });
+    }
+    if (isBox(node) || node.k === "for") formResets(node.children, locals, form);
+    if (node.k === "if") {
+      formResets(node.then, locals, form);
+      formResets(node.else, locals, form);
+    }
+  }
+}
 
 // The library: every method of each kind, what it takes, and what it gives. A method not here does not compile.
 type Method = { args: ("Int" | "Text" | "rounding")[]; result: (recv: Ty) => Ty };
@@ -784,6 +804,9 @@ class Checker {
         return { k: "opt", of: this.expr(e.value, scope) };
       case "pending":
         return BOOL;
+      case "refusal":
+        if (!this.prog.effects.has(e.name)) this.errName(e.span, `unknown effect ${e.name}`, e.name, this.prog.effects.keys());
+        return { k: "opt", of: TEXT };
       case "forgotten":
         this.expr(e.subject, scope);
         return BOOL;
@@ -1209,6 +1232,7 @@ class Checker {
       scope.set(flow.name, { k: "list", of: view && this.prog.records.has(view.of) ? { k: "rec", name: view.of } : ANY });
     }
     for (const local of [...screen.locals, ...screen.presence]) this.stmt(local, scope, { effect: null, result: null, out: { result: null } });
+    formResets(screen.ui, screen.locals);
     const keeps = new Map<string, { ty: Ty; presence: boolean }>();
     for (const s of [...screen.locals, ...screen.presence]) {
       if (s.k === "local" || s.k === "presence") keeps.set(s.name, { ty: scope.get(s.name) ?? ANY, presence: s.k === "presence" });
@@ -1237,6 +1261,7 @@ class Checker {
         case "table":
         case "cell":
         case "layer":
+        case "form":
           this.ui(node.children, scope);
           break;
         case "text":
@@ -1274,7 +1299,10 @@ class Checker {
         }
         case "input": {
           const bound = scope.get(node.name);
-          if (bound && !fits(bound, TEXT)) this.err(node.span, `${node.name} is ${show(bound)}, and an input holds Text`);
+          const holds = node.kind === "Int" ? INT : TEXT;
+          if (bound && !fits(bound, holds)) {
+            this.err(node.span, `${node.name} is ${show(bound)}, and ${node.kind === "Int" ? `input ${node.name}: Int holds an Int` : "an input holds Text"}`, bound.k === "int" && !node.kind ? `input ${node.name}: Int` : undefined);
+          }
           for (const call of [node.call, node.else]) if (call) this.callEffect(call.name, call.args, scope, node.span, "an input");
           break;
         }

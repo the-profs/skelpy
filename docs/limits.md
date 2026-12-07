@@ -60,6 +60,7 @@ Measured by `bench/commit.ts`, `bench/personal.ts`, `bench/fanout.ts`, and `benc
 
 - A person is a cookie, and a second device is linked to it at `/account` with a code. A person who loses every device they were signed in on is a new person: there is no email or password, and no way back in. A program that needs that builds it with a `secret` and an effect.
 - A person has no name that the operator can give: a teacher in `projects/courses` reads their number on the screen, `{caller}`, and the office opens the course with it. Roles as data are [roadmap](roadmap.md) 5.2, and a short form of an `Id` 3.1.
+- Why a window's call was refused, `refusal name`, is kept by the window, as `pending` is: a reload, or a move to another screen, forgets it.
 - A device that was linked stays linked until the person signs the other devices out. There is no list of them: `/account` signs all the others out at once and says how many it signed out.
 
 ## Where it runs

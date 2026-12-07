@@ -7,7 +7,7 @@ import { textField } from "./fields.ts";
 import { reconnectDelay, socketUrl } from "./net.ts";
 
 // `onOk` runs when the call commits: an input that sent it on Enter is cleared then.
-export type Pending = { id: string; name: string; args: Value; field: string; gen: bigint; onOk?: () => void };
+export type Pending = { id: string; name: string; args: Value; field: string; gen: bigint; onOk?: () => void; onDone?: () => void };
 
 export type Page = {
   seq: bigint;
@@ -147,6 +147,12 @@ function onMessage(host: LiveHost, msg: Value, send: (value: Value) => void) {
     if (index >= 0) {
       const [done] = page.pending.splice(index, 1);
       if (kind === "ok") done?.onOk?.();
+      done?.onDone?.();
+      // Why it was refused is kept for the window, under the effect's name, for `refusal name` to show.
+      if (done) {
+        page.env.set(`refusal:${done.name}`, kind === "fail" ? { t: "some", v: { t: "text", s: textField(msg, "failure") } } : { t: "none" });
+        page.dirty.add(`refusal:${done.name}`);
+      }
     }
     else if (!id) page.pending.splice(0);
     host.set({ status: kind === "fail" ? textField(msg, "failure") : "" });

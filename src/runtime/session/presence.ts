@@ -30,7 +30,7 @@ export function layerLocal(ui: Ui[]): string | null {
         continue;
       }
       if (node.k === "layer") return flag;
-      if (node.k === "column" || node.k === "row" || node.k === "scroll" || node.k === "table" || node.k === "cell") {
+      if (node.k === "column" || node.k === "row" || node.k === "scroll" || node.k === "table" || node.k === "cell" || node.k === "form") {
         const found = walk(node.children, flag);
         if (found) return found;
       }

@@ -1,5 +1,6 @@
 import type { Program } from "../../check/program.ts";
 import { freeNames } from "../../check/walk.ts";
+import { isBox } from "../../syntax/ui.ts";
 import { rowDelta } from "../../value/delta.ts";
 import { evalExpr, type Env } from "../../eval/eval.ts";
 import type { SExpr } from "../../syntax/expr.ts";
@@ -38,7 +39,7 @@ export function flowCalls(ui: Ui[]): Map<string, SExpr[]> {
   const calls = new Map<string, SExpr[]>();
   const walk = (nodes: Ui[]) => {
     for (const node of nodes) {
-      if (node.k === "column" || node.k === "row" || node.k === "scroll" || node.k === "table" || node.k === "cell" || node.k === "layer") walk(node.children);
+      if (isBox(node)) walk(node.children);
       if (node.k === "if") {
         walk(node.then);
         walk(node.else);

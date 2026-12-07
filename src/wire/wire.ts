@@ -33,6 +33,11 @@ export function nodeBody(node: Ui): Record<string, Value> {
   if (node.k === "scroll" || node.k === "table" || node.k === "cell" || node.k === "layer") {
     return { k: vtext(node.k), children: uiValue(node.children) };
   }
+  if (node.k === "form") {
+    // What each input is cleared to when a call of the form commits.
+    const resets = (node.resets ?? []).map((reset) => rec({ name: vtext(reset.name), init: exprValue(reset.init) }));
+    return { k: vtext("form"), children: uiValue(node.children), resets: { t: "list", xs: resets } };
+  }
   if (node.k === "text") {
     return {
       k: vtext("text"),
@@ -79,6 +84,7 @@ export function nodeBody(node: Ui): Record<string, Value> {
     label: vtext(node.label ?? ""),
     call: callOf(node.call),
     else: callOf(node.else),
+    kind: vtext(node.kind ?? "Text"),
   };
 }
 
@@ -108,6 +114,8 @@ export function exprValue(e: SExpr): Value {
       return rec({ k: vtext("name"), n: vtext(e.n) });
     case "pending":
       return rec({ k: vtext("pending"), name: vtext(e.name) });
+    case "refusal":
+      return rec({ k: vtext("refusal"), name: vtext(e.name) });
     case "forgotten":
       return rec({ k: vtext("forgotten"), subject: exprValue(e.subject) });
     case "list":
@@ -209,6 +217,7 @@ export function valueToExpr(v: Value): SExpr {
   }
   if (kind === "name") return { k: "name", n: textAt("n", ""), span };
   if (kind === "pending") return { k: "pending", name: textAt("name", ""), span };
+  if (kind === "refusal") return { k: "refusal", name: textAt("name", ""), span };
   if (kind === "forgotten") return { k: "forgotten", subject: valueToExpr(get("subject") ?? { t: "none" }), span };
   if (kind === "unop") {
     return { k: "unop", op: textAt("op", "") === "neg" ? "neg" : "not", a: valueToExpr(get("a") ?? NONE), span };

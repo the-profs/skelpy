@@ -4973,3 +4973,35 @@ describe("the order and the window of a flow (roadmap 3.3)", () => {
     expect(() => load(personal.replace("sort body", "where body == \"x\""))).toThrow(/body is personal, and which rows a window gets would tell it something of it/);
   });
 });
+
+describe("forms (roadmap 3.4)", () => {
+  const rooms = (screen: string, extra = "") => `shared opened = 0\n${extra}\neffect open_room(title: Text, seats: Int) {\n  allow anyone\n  if seats < 1 {\n    reject "a room has seats"\n  }\n  opened <- opened + 1\n}\nscreen Rooms {\n  local title = ""\n  local seats = 1\n${screen}\n}\n`;
+  const form = `  form {\n    input title label "Title"\n    input seats: Int label "Seats"\n    button "Open" -> open_room(title, seats)\n    if refusal open_room is some(why) {\n      text "{why}"\n    }\n  }`;
+
+  test("a form tells the window what each input is cleared to, and an input what it reads", () => {
+    const world = new World(load(rooms(form)));
+    world.session("anna");
+    const sent = show(world.snapshot("anna", true));
+    expect(sent).toContain("k: form");
+    expect(sent).toContain("resets: [{ init: { k: text, s:  }, name: title }, { init: { k: int, n: 1 }, name: seats }]");
+    expect(sent).toContain("kind: Int");
+    expect(sent).toContain("k: refusal, name: open_room");
+  });
+
+  test("a typed input holds its kind, and a number in a text input is said", () => {
+    expect(() => load(rooms(`  input title: Int`))).toThrow(/title is Text, and input title: Int holds an Int/);
+    expect(() => load(rooms(`  input seats`))).toThrow(/seats is Int, and an input holds Text/);
+    try {
+      load(rooms(`  input seats`));
+    } catch (err) {
+      expect((err as CompileError).help).toBe("input seats: Int");
+    }
+    expect(() => load(rooms(`  input seats: Money`))).toThrow(/an input reads a Text, or an Int with input seats: Int, and not Money/);
+  });
+
+  test("refusal names an effect, is read on a screen, and is a word only before a name", () => {
+    expect(() => load(rooms(`  if refusal open_rom is some(why) {\n    text "{why}"\n  }`))).toThrow(/unknown effect open_rom/);
+    expect(() => load(rooms(`  text "x"`, `shared last = ""\neffect note() {\n  allow anyone\n  if refusal open_room is some(why) {\n    last <- why\n  }\n}`))).toThrow(/refusal open_room is what a window was told, and a screen reads it/);
+    expect(() => load(rooms(`  text "{refusal}"`, `shared refusal = 2`))).not.toThrow();
+  });
+});

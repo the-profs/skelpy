@@ -1,7 +1,7 @@
 import { evalHole, evalHoleBound, type Env, type PureRef } from "../eval/eval.ts";
 import type { SExpr } from "../syntax/expr.ts";
 import { FRAME_MS, pointerGestures } from "./gestures.ts";
-import { equal, field, isTruthy, rec, show, vint, vtext, type Value } from "../value/value.ts";
+import { equal, field, isTruthy, NONE, rec, show, vint, vtext, type Value } from "../value/value.ts";
 import { valueToExpr } from "../wire/wire.ts";
 import { num, textField } from "./fields.ts";
 import { attachSocket, type Pending } from "./socket.ts";
@@ -211,6 +211,7 @@ function exprNames(value: Value | undefined, found: string[]) {
   const kind = textField(value, "k");
   if (kind === "name") found.push(textField(value, "n"));
   if (kind === "pending") found.push(`pending:${textField(value, "name")}`);
+  if (kind === "refusal") found.push(`refusal:${textField(value, "name")}`);
   if (kind === "preview") {
     const pure = pures.get(textField(value, "name"));
     if (pure) namesOutside(pure, found);
@@ -289,6 +290,13 @@ function fill(el: HTMLElement, node: Value, inTable: boolean, capture: boolean) 
   const kind = textField(node, "k");
   // An input is a field: its label, the input itself, and the hint under it. The look is the input's.
   paintLook(kind === "input" ? inputOf(el) : el, node);
+  if (kind === "form") {
+    el.className = "form column";
+    el.setAttribute("role", "form");
+    const children = field(node, "children");
+    place(el, children?.t === "list" ? children.xs : [], false, capture);
+    return;
+  }
   if (kind === "column" || kind === "row") {
     el.className = kind;
     const gap = num(field(node, "gap"));
@@ -456,9 +464,11 @@ function fillInput(el: HTMLElement, node: Value) {
   const named = textField(node, "label");
   label.textContent = named;
   label.hidden = named === "";
-  if (document.activeElement !== input) input.value = show(env.get(name) ?? { t: "text", s: "" });
+  // What a person is typing is theirs, and so is a number they have not finished: neither is painted over.
+  if (document.activeElement !== input && el.dataset.invalid !== "1") input.value = show(env.get(name) ?? { t: "text", s: "" });
   // What is shown is what the value in hand says, so a window that opens on a refused value shows why.
-  showHint(el, input.value !== "" && !passes(node) ? textField(node, "hint") : "");
+  if (el.dataset.invalid === "1") showHint(el, textField(node, "hint") || "a whole number");
+  else showHint(el, input.value !== "" && !passes(node) ? textField(node, "hint") : "");
 }
 
 function bindInput(el: HTMLElement) {
@@ -472,7 +482,17 @@ function bindInput(el: HTMLElement) {
     if (!node) return;
     const name = textField(node, "name");
     gen += 1n;
-    const value = { t: "text" as const, s: input.value };
+    // `input seats: Int` holds a whole number: what is typed is read on the device, and a text that is not one is
+    // said under the input and not sent. The server reads the argument again.
+    const typed = readTyped(node, input.value);
+    if (typed === null) {
+      el.dataset.invalid = "1";
+      showHint(el, input.value === "" ? "" : textField(node, "hint") || "a whole number");
+      paintNow(name);
+      return;
+    }
+    delete el.dataset.invalid;
+    const value = typed;
     env.set(name, value);
     const ok = passes(node);
     if (!ok) {
@@ -501,6 +521,16 @@ function bindInput(el: HTMLElement) {
   input.addEventListener("keydown", (ev) => {
     const node = specOf.get(el);
     if (!node || (ev as KeyboardEvent).key !== "Enter" || num(field(node, "live")) > 0) return;
+    // In a form, Enter presses the form's first button that calls, as a person expects of a form.
+    const form = formOf(el);
+    if (form && field(node, "call")?.t !== "rec") {
+      const press = [...form.querySelectorAll<HTMLElement>("button")].find((button) => textField(field(specOf.get(button), "action"), "k") === "call");
+      if (press) {
+        ev.preventDefault();
+        submitForm(form, press);
+      }
+      return;
+    }
     if (!field(node, "call") || !passes(node)) return;
     ev.preventDefault();
     const name = textField(node, "name");
@@ -586,7 +616,12 @@ function passes(node: Value): boolean {
 }
 
 function bindPress(el: HTMLElement, node: Value) {
-  const fire = () => sendAction(field(specOf.get(el) ?? node, "action"), el);
+  const fire = () => {
+    const action = field(specOf.get(el) ?? node, "action");
+    const form = formOf(el);
+    if (form && textField(action, "k") === "call") submitForm(form, el);
+    else sendAction(action, el);
+  };
   el.addEventListener(pointerGestures.press, fire);
   el.addEventListener("keydown", (ev) => {
     if (ev instanceof KeyboardEvent && ev.key === "Enter") fire();
@@ -785,15 +820,61 @@ function sendAction(action: Value | undefined, el?: HTMLElement) {
   }
 }
 
-function sendCall(action: Value | undefined, fieldName: string, gen: bigint, el?: HTMLElement, onOk?: () => void) {
+// ---- forms
+
+// The forms with a call on its way: a form sends once a gesture, and a second press while the first is out is not one.
+const formsOut = new WeakSet<HTMLElement>();
+
+function formOf(el: HTMLElement): HTMLElement | null {
+  return el.parentElement?.closest<HTMLElement>("[data-kind=form]") ?? null;
+}
+
+// What an input holds: its text, or for `input n: Int` the whole number it writes, or null when it writes none.
+function readTyped(node: Value, text: string): Value | null {
+  if (textField(node, "kind") !== "Int") return { t: "text", s: text };
+  if (!/^-?\d{1,18}$/.test(text.trim())) return null;
+  return vint(BigInt(text.trim()));
+}
+
+function submitForm(form: HTMLElement, button: HTMLElement) {
+  if (formsOut.has(form)) return;
+  // An input that does not hold what it says is said, and nothing is sent.
+  const wrong = [...form.querySelectorAll<HTMLElement>("[data-kind=input]")].find((input) => input.dataset.invalid === "1" || (textField(specOf.get(input), "kind") === "Int" && inputOf(input).value.trim() === ""));
+  if (wrong) {
+    showHint(wrong, textField(specOf.get(wrong), "hint") || "a whole number");
+    inputOf(wrong).focus();
+    return;
+  }
+  const action = field(specOf.get(button), "action");
+  formsOut.add(form);
+  sendCall(action, "", 0n, button, () => {
+    // Committed: each input goes back to what its local starts with.
+    const resets = field(specOf.get(form), "resets");
+    for (const reset of resets?.t === "list" ? resets.xs : []) {
+      const name = textField(reset, "name");
+      const value = evalEncoded(field(reset, "init"));
+      env.set(name, value);
+      sendRaw(rec({ k: vtext("assign"), name: vtext(name), value }));
+      for (const input of form.querySelectorAll<HTMLInputElement>("input")) {
+        if (input.dataset.name === name) input.value = value.t === "text" ? value.s : show(value);
+      }
+      paintNow(name);
+    }
+  }, () => formsOut.delete(form));
+}
+
+function sendCall(action: Value | undefined, fieldName: string, gen: bigint, el?: HTMLElement, onOk?: () => void, onDone?: () => void) {
   if (!action || textField(action, "k") !== "call") return;
   const name = textField(action, "name");
   if (!name) return;
+  // A new call of the effect clears why the last one was refused.
+  env.set(`refusal:${name}`, NONE);
+  dirty.add(`refusal:${name}`);
   if (fieldName) {
     const older = pending.findIndex((item) => item.field === fieldName);
     if (older >= 0) pending.splice(older, 1);
   }
-  const item: Pending = { id: crypto.randomUUID(), name, args: evalArgs(action, el), field: fieldName, gen, ...(onOk ? { onOk } : {}) };
+  const item: Pending = { id: crypto.randomUUID(), name, args: evalArgs(action, el), field: fieldName, gen, ...(onOk ? { onOk } : {}), ...(onDone ? { onDone } : {}) };
   pending.push(item);
   inflight.add(name);
   dirty.add(`pending:${name}`);

@@ -67,7 +67,7 @@ What every program meets, from the problems of the audit and from programs writt
 
 **3.3 Order and window of a flow.** Built on `main`; writing it found that a flow could filter or sort by a personal field, which told every window something of a sealed value, and that is refused now. `sort field desc` and `limit 50 from end`, so a chat shows its last messages. Keeps rule 18.
 
-**3.4 Forms.** `form NewRoom -> open_room(title) { ... }` submits once per gesture with one call id, clears its locals when the effect commits and keeps them when it refuses; a typed input, `input seats: Int`, parses on the device as a preview and on the server as the argument check; `if refused open_room { ... }` shows the refusal in place. From I-45. Keeps rules 9, 12, and 13.
+**3.4 Forms.** Built on `main`, written as a box whose buttons call, `form { input title  button "Open" -> open_room(title) }`, since a call belongs to a button everywhere else, and with `if refusal open_room is some(why) { text "{why}" }`, since the refusal carries its reason. `form NewRoom -> open_room(title) { ... }` submits once per gesture with one call id, clears its locals when the effect commits and keeps them when it refuses; a typed input, `input seats: Int`, parses on the device as a preview and on the server as the argument check; `if refused open_room { ... }` shows the refusal in place. From I-45. Keeps rules 9, 12, and 13.
 
 **3.5 A URL for each screen.** `go Chat(id)` pushes `/Chat/<id>`, or `/orders/Detail/<id>` for a screen of a module, with typed arguments; the server checks the screen's `allow` when it is opened by URL; `back` is the browser's history, and a reload stays on the screen.
 

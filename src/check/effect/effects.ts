@@ -1,5 +1,6 @@
 import type { Span } from "../../errors/errors.ts";
 import type { SExpr } from "../../syntax/expr.ts";
+import { isBox } from "../../syntax/ui.ts";
 import type { Item, Stmt } from "../../syntax/parser.ts";
 import type { Ui } from "../../syntax/ui.ts";
 import { personalLocks } from "../personal.ts";
@@ -28,7 +29,7 @@ export function reachablePures(prog: Program, screen: Item & { k: "screen" }): s
   const visit = (ui: Ui[]) => {
     for (const node of ui) {
       if (node.k === "input" && node.check) consider(node.check);
-      if (node.k === "column" || node.k === "row" || node.k === "scroll" || node.k === "table" || node.k === "cell" || node.k === "layer") visit(node.children);
+      if (isBox(node)) visit(node.children);
       if (node.k === "if") {
         visit(node.then);
         visit(node.else);

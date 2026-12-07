@@ -771,7 +771,7 @@ class Parser {
       }
       return { k: word, gap, children: this.uiBlock(), ...(faced ? { look } : {}), span };
     }
-    if (word === "scroll" || word === "table" || word === "cell" || word === "layer") {
+    if (word === "scroll" || word === "table" || word === "cell" || word === "layer" || word === "form") {
       const span = t.span;
       const look = this.face();
       return { k: word, children: this.uiBlock(), ...(look ? { look } : {}), span };
@@ -793,6 +793,14 @@ class Parser {
     if (word === "input") {
       const span = t.span;
       const name = this.eatId();
+      let kind: "Int" | undefined;
+      if (this.isSym(":")) {
+        this.eatSym(":");
+        const typed = this.peek();
+        const given = this.eatId();
+        if (given !== "Int" && given !== "Text") fail(typed.span, `an input reads a Text, or an Int with input ${name}: Int, and not ${given}`, `input ${name}: Int`);
+        if (given === "Int") kind = "Int";
+      }
       let check: string | null = null;
       let hint: string | null = null;
       let placeholder: string | null = null;
@@ -834,7 +842,7 @@ class Parser {
         els = { name: c.name, args: c.args };
       }
       const look = this.face();
-      return { k: "input", name, liveMs, check, hint, placeholder, label, call, else: els, ...(look ? { look } : {}), span };
+      return { k: "input", name, liveMs, check, hint, placeholder, label, call, else: els, ...(kind ? { kind } : {}), ...(look ? { look } : {}), span };
     }
     if (t.k === "kw" && t.s === "if") {
       const span = this.eatKw("if").span;
@@ -1168,6 +1176,12 @@ class Parser {
       const name = this.qname();
       const args = this.isSym("(") ? this.args() : [];
       return { k: "preview", name, args, span };
+    }
+    // `refusal name` is why the window's last call of an effect was refused. `refusal` is a word only before a name.
+    if (this.isId("refusal") && this.peekAt(1).k === "id" && this.peekAt(1).span.line === this.peek().span.line) {
+      const span = this.peek().span;
+      this.i++;
+      return { k: "refusal", name: this.qname(), span };
     }
     // `pending name` asks whether a call of an effect is on its way.
     if (this.isKw("pending")) {
