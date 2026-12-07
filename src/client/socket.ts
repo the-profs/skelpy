@@ -5,6 +5,7 @@ import { field, rec, vint, vtext, listOf, type Value } from "../value/value.ts";
 import { valueToExpr } from "../wire/wire.ts";
 import { textField } from "./fields.ts";
 import { reconnectDelay, socketUrl } from "./net.ts";
+import { Address } from "./address.ts";
 
 // `onOk` runs when the call commits: an input that sent it on Enter is cleared then.
 export type Pending = { id: string; name: string; args: Value; field: string; gen: bigint; onOk?: () => void; onDone?: () => void };
@@ -43,6 +44,12 @@ export function attachSocket(host: LiveHost) {
     if (ws && ws.readyState === WebSocket.OPEN) ws.send(encode(value));
   };
   host.useSend(send);
+  address = new Address(window);
+  // The browser's back and forward ask the server for the screen they come to.
+  window.addEventListener("popstate", (ev) => {
+    const visit = address?.popped(ev.state);
+    if (visit) send(rec({ k: vtext("visit"), path: vtext(visit.path), trail: texts(visit.trail), back: { t: "bool", v: visit.back } }));
+  });
 
   // How many times in a row the server was not there, for the wait before the next try.
   let failures = 0;
@@ -52,7 +59,9 @@ export function attachSocket(host: LiveHost) {
     ws.onopen = () => {
       failures = 0;
       const page = host.page();
-      send(rec({ k: vtext("hello"), seq: vint(page.seq), base: { t: "bool", v: page.hasView } }));
+      // The address too, so a reload, a link, or a server started again opens the screen the window is at.
+      const at = address!.hello();
+      send(rec({ k: vtext("hello"), seq: vint(page.seq), base: { t: "bool", v: page.hasView }, path: vtext(at.path), trail: texts(at.trail) }));
       for (const call of page.pending) host.dispatch(call);
     };
     ws.onmessage = (ev) => onMessage(host, decode(new Uint8Array(ev.data as ArrayBuffer)), send);
@@ -70,11 +79,20 @@ export function attachSocket(host: LiveHost) {
 // The screen the window draws, as the last snapshot said. The server is the truth about which screen a window is
 // on: a patch for another one, as after the server restarted, asks for a snapshot of that one.
 let shownScreen = "";
+let address: Address | undefined;
+
+function texts(items: string[]): Value {
+  return { t: "list", xs: items.map(vtext) };
+}
 
 function onMessage(host: LiveHost, msg: Value, send: (value: Value) => void) {
   const kind = textField(msg, "k");
   const page = host.page();
-  if (kind === "snap") shownScreen = textField(msg, "screen");
+  if (kind === "snap") {
+    shownScreen = textField(msg, "screen");
+    const path = textField(msg, "path");
+    if (path) address?.arrived(path, textField(msg, "nav"));
+  }
   if (kind === "patch" && shownScreen && textField(msg, "screen") && textField(msg, "screen") !== shownScreen) {
     shownScreen = "";
     send(rec({ k: vtext("hello"), seq: vint(0), base: { t: "bool", v: false } }));

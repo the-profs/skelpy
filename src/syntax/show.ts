@@ -1,7 +1,7 @@
 // An expression written back as a program writes it: for a failed `expect`, and for `skelpy map`, which shows a
 // person the rules of a program in its own words. Parentheses are put where an operand is itself an operation, so
 // what is shown reads as it is evaluated.
-import type { SExpr } from "./expr.ts";
+import type { SExpr, SType } from "./expr.ts";
 import { PREC } from "./prec.ts";
 
 // An operand of an operator, in parentheses when it binds less tightly: on the right, when it binds as tightly too,
@@ -76,4 +76,9 @@ export function showExpr(expr: SExpr): string {
       return String((unknown as { k: string }).k);
     }
   }
+}
+
+// A type as it is written: `Option[Id]`.
+export function showType(type: SType): string {
+  return type.arg ? `${type.name}[${showType(type.arg)}]` : type.name;
 }

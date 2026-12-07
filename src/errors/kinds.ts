@@ -5,6 +5,7 @@ export type Kind = { code: string; pattern: RegExp };
 
 export const KINDS: Kind[] = [
   { code: "keyword", pattern: /is a word of the language, and not a name/ },
+  { code: "screen-address", pattern: /a screen's address |, which is the server's own$/ },
   { code: "unused-import", pattern: /^nothing in this file uses / },
   { code: "private", pattern: / is private to / },
   { code: "import-cycle", pattern: /^the modules import each other/ },

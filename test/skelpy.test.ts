@@ -226,6 +226,9 @@ describe("nested expressions", () => {
 
   test("Id.new inside an if stays out of a screen", () => {
     expect(() => load(`screen Page { text "{if true { Id.new() } else { 0 }}" }`)).toThrow(/Id.new is only available inside an effect/);
+    // A start value is read again each time the program starts, so it makes no identity. It compiled, and the server stopped as it started.
+    expect(() => load(`shared owner = Id.new()\nscreen Page { text "x" }`)).toThrow(/Id.new is only available inside an effect/);
+    expect(() => load(`shared n = 0\ninvariant Id.new() != Id.new()\nscreen Page { text "x" }`)).toThrow(/Id.new is only available inside an effect/);
   });
 
   test("money cannot be divided from a nested expression", () => {
@@ -1591,8 +1594,9 @@ describe("the remaining v1 edges", () => {
     expect(field(stockWrite!, "before")).toEqual(vint(0));
     expect(field(stockWrite!, "after")).toEqual(vint(4));
     world.call("hold", "anna");
+    // `tell go Detail(id)` from Detail is another place, so `tell back` comes back to the one before, without an id.
     expect(world.screen).toBe("Detail");
-    expect(world.screenArgs).toHaveLength(1);
+    expect(world.screenArgs).toHaveLength(0);
     expect(world.tells.map((tell) => tell.op)).toEqual(["go", "scroll", "back", "download"]);
     world.afterQuota = 0;
     world.callQuota = 10;

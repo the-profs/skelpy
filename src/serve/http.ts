@@ -7,7 +7,7 @@ import { walkItem } from "../check/walk.ts";
 import { readSource } from "../syntax/source.ts";
 import { World } from "../runtime/world.ts";
 import { encode, decode } from "../value/codec.ts";
-import { field, NONE, rec, vtext, type Value } from "../value/value.ts";
+import { field, NONE, rec, setField, vtext, type Value } from "../value/value.ts";
 import { browserRuntime } from "./browser-runtime.ts";
 import { newToken } from "../runtime/call/admit.ts";
 import { resultText } from "./args.ts";
@@ -449,7 +449,11 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
           const cursor = int(msg, "seq");
           const base = bool(msg, "base");
           world.arrive(name, cursor);
-          send(ws, base && cursor > 0n ? world.reconnect(name, cursor) : world.snapshot(name, true));
+          // The address the window is at, as after a reload or a link: it opens there if it may, and at the first
+          // screen if not, and then has nothing on screen to bring up to date.
+          const path = field(msg, "path");
+          const opened = path?.t === "text" ? world.visit(name, path.s, trailOf(msg)) : true;
+          send(ws, base && cursor > 0n && opened ? world.reconnect(name, cursor) : navigated(world.snapshot(name, true), "replace"));
           world.markCaughtUp(name);
           flushTells();
           arrived(name);
@@ -471,7 +475,18 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
           const from = world.screenName(name);
           const place = world.placeOf(name);
           const moved = world.go(name, text(msg, "name"), args);
-          send(ws, world.snapshot(name, moved));
+          send(ws, moved ? navigated(world.snapshot(name, true), "push") : world.snapshot(name, false));
+          movedFrom(name, from, place);
+          return;
+        }
+        if (kind === "visit") {
+          // The browser's back or forward, to an address the window was at: checked as a link is.
+          const from = world.screenName(name);
+          const place = world.placeOf(name);
+          const back = bool(msg, "back");
+          const opened = world.visit(name, text(msg, "path"), trailOf(msg), back);
+          // Refused, the window stays, and the browser is put back where it was: forward again after a back.
+          send(ws, navigated(world.snapshot(name, true), opened ? "replace" : back ? "restore" : "replace"));
           movedFrom(name, from, place);
           return;
         }
@@ -479,7 +494,8 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
           const from = world.screenName(name);
           const place = world.placeOf(name);
           world.back(name);
-          send(ws, world.snapshot(name, true));
+          // A back that closed a layer leaves the window where it is; one to the screen before is the browser's too.
+          send(ws, navigated(world.snapshot(name, true), world.placeOf(name) === place ? "replace" : "back"));
           movedFrom(name, from, place);
           return;
         }
@@ -505,7 +521,7 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
             const finish = (done: typeof outcome) => {
               if (world.log.length !== before) broadcast(false);
               if (world.placeOf(name) !== placeBefore) {
-                send(ws, world.snapshot(name, true));
+                send(ws, navigated(world.snapshot(name, true), "push"));
                 movedFrom(name, screenBefore, placeBefore);
               }
               const failure = done.ok ? "" : (done.failure ?? done.reject ?? "");
@@ -818,4 +834,15 @@ function list(v: Value, name: string): Value[] {
 export function portOf(server: { port?: number }): number {
   if (server.port === undefined) throw new Error("the server is not listening on a port");
   return server.port;
+}
+
+// A snapshot with how the window moved, for its browser's history: `push` an address after the one it is at,
+// `back` to the one before, `restore` the one it left by a back that was refused, or `replace` the one it is at.
+function navigated(snapshot: Value, how: "push" | "back" | "restore" | "replace"): Value {
+  return snapshot.t === "rec" && field(snapshot, "k")?.t === "text" ? setField(snapshot, "nav", vtext(how)) : snapshot;
+}
+
+// The addresses a window was at before the one it is at, as its browser keeps them, for `back`.
+function trailOf(v: Value): string[] {
+  return list(v, "trail").flatMap((item) => (item.t === "text" ? [item.s] : []));
 }

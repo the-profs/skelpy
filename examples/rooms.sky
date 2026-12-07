@@ -1,5 +1,6 @@
 // A form: two inputs, one of them a number, sent by a button or by Enter, once a press. The inputs are cleared when
-// the room is opened, and kept with the reason under them when it is refused.
+// the room is opened, and kept with the reason under them when it is refused. Each room has a screen with an
+// address, /Seats/<id>, which a link or a reload opens, and the desk is the operator's: its address opens nothing else.
 record Room {
   id: Id
   title: Text
@@ -46,9 +47,30 @@ screen Rooms sees RoomCard {
     }
     text "{opened} opened"
     for room in all_rooms key room.id {
-      text "{room.title}: {room.seats} seats"
+      row gap 8 {
+        text "{room.title}: {room.seats} seats"
+        button "See {room.title}" -> go Seats(room.id)
+      }
     }
+    button "Desk" -> go Desk()
   }
+}
+
+screen Seats(room: Id) sees RoomCard {
+  column gap 12 {
+    for found in all_rooms key found.id {
+      if found.id == room {
+        text "Room {found.title}"
+        text "{found.seats} seats"
+      }
+    }
+    button "Back" -> back()
+  }
+}
+
+screen Desk {
+  allow caller == operator
+  text "The desk"
 }
 
 test "a room is opened, and one without seats is refused" {

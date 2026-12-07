@@ -62,6 +62,8 @@ An effect body runs on a snapshot of the committed state. Other sessions do not 
 
 `local` on a screen stays on that window. `preview` of a `pure` runs there too, so the screen can show the next stock before the effect has committed.
 
+`go Seats(room.id)` moves the window to another screen, and `back()` to the one before. Each screen has an address, `/Seats/<id>`, which the browser shows: a reload stays on the screen, a link opens it in another window, and the browser's back and forward go where the window was. The server opens an address only if the screen's `allow` holds for whoever opens it, so `screen Desk { allow caller == operator ... }` at `/Desk` shows the first screen to anyone else. Since the arguments are written in the address, a screen takes an `Id`, an `Int`, a `Text`, a `Bool`, a `Money`, or a tag, and never a row or a personal value: it takes the row's `Id` and finds the row in a flow. `examples/rooms.sky` has a screen for each room.
+
 A `view` is the shape of a record a screen is allowed to receive.
 
 ```sky

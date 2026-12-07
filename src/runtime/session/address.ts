@@ -1,0 +1,112 @@
+// The address of a screen: the path a browser shows and keeps in its history, so a link opens the screen, a reload
+// stays on it, and the browser's back goes where the window was. `go Chat(id)` is at `/Chat/<id>`, a screen of a
+// module at `/orders/Detail/<id>`, and the first screen, when it takes nothing, at `/`. Each argument is one part of
+// the path, written by its kind: an Id as its 32 hex digits, as `skelpy call` prints it; an Int in digits; a Money
+// in its minor units; a Bool as true or false; a tag by its name; a Text as it is, with what a path cannot hold
+// escaped. The compiler lets a screen take only these kinds. An address is read back with the program's types, and
+// one that does not read as a screen of the program, with its arguments of their kinds, opens nothing.
+import type { Program } from "../../check/program.ts";
+import type { SType } from "../../syntax/expr.ts";
+import { fitsInt, show, vint, vtext, type Value } from "../../value/value.ts";
+import type { ScreenItem } from "./presence.ts";
+
+// The kinds a screen's address holds, and so the kinds a screen may take.
+export const ADDRESS_KINDS = ["Id", "Int", "Text", "Bool", "Money"];
+
+// The first parts of a path the server answers itself, which no screen's address may start with.
+export const SERVER_PATHS = ["live", "operator", "account", "screens", "styles", "runtime.js", "app.css"];
+
+// So long an address at most, and so many screens behind one, as a window sends them: a browser keeps longer ones,
+// and a window of this program never makes them.
+export const ADDRESS_MAX = 2048;
+export const TRAIL_MAX = 64;
+
+export function screenPath(prog: Program, screen: ScreenItem, args: Value[]): string {
+  if (!screen.params.length && homeOf(prog) === screen) return "/";
+  const parts = screen.name.split(".").map(encodeURIComponent);
+  screen.params.forEach((_, i) => parts.push(encodeURIComponent(argPart(args[i]))));
+  return `/${parts.join("/")}`;
+}
+
+function argPart(value: Value | undefined): string {
+  if (!value) return "";
+  switch (value.t) {
+    case "id":
+      return [...value.b].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+    case "int":
+      return String(value.n);
+    case "money":
+      return String(value.cents);
+    case "personal":
+      return argPart(value.v);
+    default:
+      return show(value);
+  }
+}
+
+export type Place = { screen: ScreenItem; args: Value[] };
+
+// The screen and arguments an address names, or null for one that names none of this program.
+export function placeOfPath(prog: Program, path: string): Place | null {
+  if (path.length > ADDRESS_MAX || !path.startsWith("/")) return null;
+  if (path === "/") {
+    const home = homeOf(prog);
+    return home && !home.params.length ? { screen: home, args: [] } : null;
+  }
+  const parts: string[] = [];
+  for (const raw of path.slice(1).split("/")) {
+    try {
+      parts.push(decodeURIComponent(raw));
+    } catch {
+      return null;
+    }
+  }
+  // A module's name has dots where its path has slashes; the screen is the one whose name the first parts make and
+  // whose arguments are the rest.
+  for (let cut = 1; cut <= parts.length; cut++) {
+    const screen = prog.screens.get(parts.slice(0, cut).join("."));
+    if (!screen || screen.params.length !== parts.length - cut) continue;
+    const args: Value[] = [];
+    for (let i = 0; i < screen.params.length; i++) {
+      const value = readPart(prog, screen.params[i]!.type, parts[cut + i]!);
+      if (!value) return null;
+      args.push(value);
+    }
+    return { screen, args };
+  }
+  return null;
+}
+
+function readPart(prog: Program, type: SType, part: string): Value | null {
+  switch (type.name) {
+    case "Text":
+      return vtext(part);
+    case "Int": {
+      if (!/^-?\d{1,19}$/.test(part)) return null;
+      const n = BigInt(part);
+      return fitsInt(n) ? vint(n) : null;
+    }
+    case "Money": {
+      if (!/^-?\d{1,19}$/.test(part)) return null;
+      const cents = BigInt(part);
+      return fitsInt(cents) ? { t: "money", cents, cur: (type.arg?.name ?? "eur").toUpperCase() } : null;
+    }
+    case "Bool":
+      return part === "true" ? { t: "bool", v: true } : part === "false" ? { t: "bool", v: false } : null;
+    case "Id": {
+      if (!/^[0-9a-f]{32}$/.test(part)) return null;
+      const b = new Uint8Array(16);
+      for (let k = 0; k < 16; k++) b[k] = Number.parseInt(part.slice(k * 2, k * 2 + 2), 16);
+      return { t: "id", b };
+    }
+    default: {
+      // A tag of the enum, by the name it is shown with.
+      const tag = prog.enums.get(type.name)?.tags.find((name) => name.slice(name.lastIndexOf(".") + 1) === part);
+      return tag ? { t: "tag", name: tag } : null;
+    }
+  }
+}
+
+function homeOf(prog: Program): ScreenItem | undefined {
+  return prog.screens.values().next().value;
+}

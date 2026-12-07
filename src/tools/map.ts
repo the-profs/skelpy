@@ -2,6 +2,7 @@
 // it changes, what it schedules, what it reads from a database and writes to one; which effects change each piece
 // of state and which screens show it; whose personal data each field is. A person who reads the logic of a program
 // and not its code reads this, and `diffMaps` says what a change to the program changed in it.
+import { showType } from "../syntax/show.ts";
 import type { Program } from "../check/program.ts";
 import { isBox } from "../syntax/ui.ts";
 import type { SExpr, SType } from "../syntax/expr.ts";
@@ -49,8 +50,7 @@ export type ProgramMap = {
 };
 
 function typeText(type: SType | undefined): string {
-  if (!type) return "";
-  return type.arg ? `${type.name}[${typeText(type.arg)}]` : type.name;
+  return type ? showType(type) : "";
 }
 
 function initText(item: Item & { k: "shared" }): string {

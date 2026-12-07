@@ -18,6 +18,8 @@ import type { Item, Stmt } from "../syntax/parser.ts";
 import { isBox, type Action, type Ui } from "../syntax/ui.ts";
 import type { Program } from "./program.ts";
 import { walkUi } from "./walk.ts";
+import { ADDRESS_KINDS, SERVER_PATHS } from "../runtime/session/address.ts";
+import { showType } from "../syntax/show.ts";
 
 // Each form learns what its inputs are cleared to when its call commits: the value each one's local starts with.
 function formResets(ui: Ui[], locals: Stmt[], form: (Ui & { k: "form" }) | null = null) {
@@ -1226,6 +1228,7 @@ class Checker {
 
   private screen(screen: Item & { k: "screen" }) {
     this.screenName = screen.name;
+    this.address(screen);
     const scope = this.paramScope(screen.params, this.globals());
     for (const flow of this.prog.flows.values()) {
       const view = this.prog.views.get(flow.view);
@@ -1250,6 +1253,25 @@ class Checker {
       if (e.k === "name" && this.prog.secrets.some((secret) => secret.name === e.n)) this.err(e.span, `${e.n} is a secret, and a screen cannot read it`);
     });
     this.ui(screen.ui, scope);
+  }
+
+  // A screen has an address, which a browser shows and keeps: what it takes is written there, so it takes only what
+  // an address holds and nothing that is a person's, and the address is not one the server answers itself.
+  private address(screen: Item & { k: "screen" }) {
+    const first = screen.name.split(".")[0]!;
+    if (SERVER_PATHS.includes(first)) {
+      const what = first === screen.name ? "the screen" : `the module ${first}`;
+      this.err(screen.span, `the address of screen ${screen.name} starts with /${first}, which is the server's own`, `rename ${what}`);
+    }
+    for (const param of screen.params) {
+      if (param.personal !== undefined || param.secret) {
+        this.err(param.span, `screen ${screen.name} takes ${param.name} as ${param.secret ? "a secret" : "personal"}, and a screen's address is kept in the browser's history`, "take the Id of the row it is in, and read it on the screen");
+        continue;
+      }
+      const name = param.type.name;
+      if (ADDRESS_KINDS.includes(name) || this.prog.enums.has(name)) continue;
+      this.err(param.type.span, `screen ${screen.name} takes ${param.name}: ${showType(param.type)}, and a screen's address holds only an Id, an Int, a Text, a Bool, a Money, or a tag`, `take the Id of the row, and read the row on the screen: ${param.name}: Id`);
+    }
   }
 
   private ui(nodes: Ui[], scope: Scope) {
