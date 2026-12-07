@@ -81,7 +81,7 @@ What every program meets, from the problems of the audit and from programs writt
 
 What no framework can give, because only a compiler that knows who may see each value can give it ([research, group A](research.md#group-a-guarantees-you-can-show)).
 
-**4.1 The kinds that make the rules (I-28, I-29, I-44, I-68).** `Personal[T]`, `Secret`, and `Replica[T]` become kinds that the type checker enforces everywhere, and the passes that find them by the shape of the code are deleted. *Why:* every guarantee below rests on the compiler knowing, without exception, where a personal value goes. Keeps rules 6, 7, and 13.
+**4.1 The kinds that make the rules (I-28, I-29, I-44, I-68).** Built on `main`, written in the program: `Replica[T]` is what is read of a replica and what an effect's parameter that takes a copy declares, and `Personal[T]` is a person's value and what is made from it, which a pure's parameter may declare; a field and an effect's parameter still say whose it is. `Secret` was a kind already. `Personal[T]`, `Secret`, and `Replica[T]` become kinds that the type checker enforces everywhere, and the passes that find them by the shape of the code are deleted. *Why:* every guarantee below rests on the compiler knowing, without exception, where a personal value goes. Keeps rules 6, 7, and 13.
 
 **4.2 The access map, whole (A1).** `skelpy map` already says who may call each effect and what it changes. It gains the other half: for each field, who sees it, through which view and flow, and whose personal data it is, so the map answers "who can see `Booking.note`" in one line, and `--diff` shows a change to it in review.
 

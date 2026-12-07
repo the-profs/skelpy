@@ -68,6 +68,7 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 
 ### Changed
 
+- A person's value is of the kind `Personal[T]`, which the type checker carries through every expression, `let`, item, and pure, in any order the pures are declared (roadmap 4.1); the rules of where it may go read the kind, and the pass that followed personal values by their names is gone. A pure's parameter may be declared `Personal[Text]`, and what the pure gives is then a person's; a field, a shared value, and an effect's parameter say whose it is instead.
 - What is read of a replica is of the kind `Replica[T]`, which the type checker carries through every expression, `let`, pure, item of a list, and row of a flow (roadmap 4.1). An effect takes a copy only by a parameter `n: Replica[Int]`; one that took a copy as `Int` must now say it, and such a parameter is not written into, compared with, or combined with a value that has a replica (`skelpy explain replica-kind`). The pass that followed copies by their names is gone.
 - A value sealed for a window, a person's value in another's window, is `none` to `is none` there, as it is shown as nothing; it was neither `some` nor `none`.
 - A count, a sum, or a mean of a flow on a screen counted only the rows in the window, at most its `limit`, so a count of 50 open orders in a flow of 20 said 20. It counts every row the window may see now, on the server.
