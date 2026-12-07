@@ -21,7 +21,7 @@ export const KINDS: Kind[] = [
   { code: "effect-in-place", pattern: / is an effect, and | waits for a database, and | is a pure, and / },
   { code: "statement", pattern: /^a (query|write) is (a literal|one statement)|^exec writes, and a select is a query|^a query reads: it is a select/ },
   { code: "arguments", pattern: / takes \d+ arguments?, found |^missing \S+$| needs [a-z_, ]+$/ },
-  { code: "unknown-name", pattern: /^unknown (name|effect|pure|record|type|screen|tag|view|flow|collection|component|shared) |^no screen has an input named |^\S+ has no (?!field )\S+$/ },
+  { code: "unknown-name", pattern: /^unknown (name|effect|pure|record|type|screen|tag|view|flow|collection|component|shared) |^no screen has an input named |^\S+ has no (?!field )\S+$| has no method |^\S+ has no methods$/ },
   { code: "no-field", pattern: / has no field |^\S+ is not a field of / },
   { code: "wrong-kind", pattern: /, found |^cannot (add|subtract|compare|order|[a-z]+) .+ and | wants a Bool/ },
 ];

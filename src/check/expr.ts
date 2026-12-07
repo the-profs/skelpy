@@ -38,7 +38,7 @@ export function checkValueExpr(e: SExpr, prog: Program) {
   }
   if (e.k === "call" && prog.views.has(e.name)) fail(e.span, `${e.name} is a view, not a message`);
   if (e.k === "call" && prog.messages.has(e.name) && e.args.length !== 1) fail(e.span, `message ${e.name} takes the record`);
-  if (e.k === "name" && /^[A-Z]/.test(e.n) && e.n !== "Id" && !prog.tags.has(e.n)) {
+  if (e.k === "name" && /^[A-Z]/.test(e.n) && e.n !== "Id" && e.n !== "Int" && !prog.tags.has(e.n)) {
     const near = slipInFile(e.span, e.n, prog.tags.keys());
     fail(e.span, `unknown tag ${e.n}`, near.help, near.replace);
   }
@@ -54,7 +54,7 @@ export function checkValueExpr(e: SExpr, prog: Program) {
     if (e.name === "one" && !e.kind) fail(e.span, "one names the kind of the row it gives", `${secret.name}.one[Row]("select ...")`);
     if (secret.source !== "connect" && !/^\s*(select|with)\b/i.test(e.args[0].s)) fail(e.args[0].span, "a query reads: it is a select", "a write to a database is a message, sent when the event is on disk");
   }
-  if (e.k === "method" && e.recv.k === "name" && e.recv.n === "Id") {
+  if (e.k === "method" && e.recv.k === "name" && (e.recv.n === "Id" || (e.recv.n === "Int" && !prog.tags.has("Int")))) {
     for (const arg of e.args) checkValueExpr(arg, prog);
     return;
   }

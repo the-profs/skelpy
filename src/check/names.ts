@@ -14,7 +14,8 @@ const RESERVED: Record<string, string> = {
 
 // `fold(xs, 0) { ... }` and its kin are forms of an expression, so a pure of one of these names would be read as the
 // form. An effect, a component, or a value may still be named `count`.
-const FORMS = new Set(["fold", "map", "sum", "count"]);
+// `first(rows) { ... }` and `last` are told from a pure of that name by their block; `min(a, b)` and `max` are not.
+const FORMS = new Set(["fold", "map", "sum", "count", "min", "max"]);
 
 type Declared = { kind: string; span: Span };
 
@@ -67,6 +68,7 @@ function declare(items: Item[]): Map<string, Declared> {
   const add = (name: string, kind: string, span: Span) => {
     if (name in RESERVED) fail(span, `${name} is ${RESERVED[name]}, and a ${kind} cannot take its name`);
     if (FORMS.has(name) && kind === "pure") fail(span, `${name} is a form of the language, and a pure cannot take its name`, "choose another name");
+    if ((name === "min" || name === "max") && kind === "effect") fail(span, `${name} is a form of the language, and an effect cannot take its name`, "choose another name");
     const first = globals.get(name);
     if (first) fail(span, `${name} is already declared as a ${first.kind}`, `the first one is on line ${first.span.line}`);
     globals.set(name, { kind, span });

@@ -101,16 +101,13 @@ export effect withdraw(registry: secret, id: Id) locks enrolments {
     if held.state == Admitted {
       let gone = Id.new()
       after 0.ms registry.exec("delete from registrations where enrolment = $1", id) key gone else not_registered(id)
-      let next = fold(enrolments, 0) { low, e in if e.course == held.course and e.state == Waiting and (low == 0 or e.turn < low) { e.turn } else { low } }
-      if next == 0 {
-        after 0.ms seats.give_back(held.course)
+      // The first who waits for the course, by their place in the line.
+      if first(enrolments) { e in e.course == held.course and e.state == Waiting } by turn is some(promoted) {
+        enrolments[promoted.id].state <- Admitted
+        let entry = Id.new()
+        after 0.ms registry.exec("insert into registrations (enrolment, course, student) values ($1, $2, $3)", promoted.id, promoted.course, promoted.student) key entry then registered(promoted.id) else not_registered(promoted.id)
       } else {
-        let first = fold(enrolments, id) { found, e in if e.course == held.course and e.turn == next { e.id } else { found } }
-        if enrolments[first] is some(promoted) {
-          enrolments[first].state <- Admitted
-          let entry = Id.new()
-          after 0.ms registry.exec("insert into registrations (enrolment, course, student) values ($1, $2, $3)", first, promoted.course, promoted.student) key entry then registered(first) else not_registered(first)
-        }
+        after 0.ms seats.give_back(held.course)
       }
     }
   }

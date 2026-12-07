@@ -12,12 +12,38 @@
 import { isDatabase, secondStatement } from "./expr.ts";
 import { knownZone } from "../runtime/calendar.ts";
 import { CompileError, CompileErrors, type Replace, type Span } from "../errors/errors.ts";
-import { didYouMean, slipInFile } from "../errors/suggest.ts";
+import { didYouMean, slip, slipInFile } from "../errors/suggest.ts";
 import type { Path, Pattern, SExpr, SType } from "../syntax/expr.ts";
 import type { Item, Stmt } from "../syntax/parser.ts";
 import type { Action, Ui } from "../syntax/ui.ts";
 import type { Program } from "./program.ts";
 import { walkUi } from "./walk.ts";
+
+// The library: every method of each kind, what it takes, and what it gives. A method not here does not compile.
+type Method = { args: ("Int" | "Text" | "rounding")[]; result: (recv: Ty) => Ty };
+const LIBRARY: Record<string, Record<string, Method>> = {
+  text: {
+    contains: { args: ["Text"], result: () => BOOL },
+    length: { args: [], result: () => INT },
+    trim: { args: [], result: () => TEXT },
+    lower: { args: [], result: () => TEXT },
+    upper: { args: [], result: () => TEXT },
+    starts_with: { args: ["Text"], result: () => BOOL },
+    ends_with: { args: ["Text"], result: () => BOOL },
+  },
+  list: {
+    length: { args: [], result: () => INT },
+    first: { args: [], result: (recv) => ({ k: "opt", of: recv.k === "list" ? recv.of : ANY }) },
+    last: { args: [], result: (recv) => ({ k: "opt", of: recv.k === "list" ? recv.of : ANY }) },
+  },
+  money: {
+    percent: { args: ["Int", "rounding"], result: (recv) => recv },
+    split: { args: ["Int"], result: (recv) => ({ k: "list", of: recv }) },
+  },
+  id: {
+    short: { args: [], result: () => TEXT },
+  },
+};
 
 export type Ty =
   | { k: "any" }
@@ -35,6 +61,11 @@ export type Ty =
   | { k: "secret" };
 
 const ANY: Ty = { k: "any" };
+// The kinds a row is ordered by, in `first ... by` and `min` and `max`.
+const ORDERED = new Set(["int", "money", "time", "text", "any"]);
+// How a share of an amount is rounded to its smallest unit: to the nearer, and the even one when halfway; to the
+// nearer, and up when halfway; toward zero; away from zero.
+export const ROUNDINGS = ["half_even", "half_up", "down", "up"];
 // The operators that order two values.
 const ORDER = new Set(["<", ">", "<=", ">="]);
 const INT: Ty = { k: "int" };
@@ -766,7 +797,9 @@ class Checker {
           if (!(a.k === "any" || a.k === "bool" || a.k === "opt")) this.err(e.a.span, `not wants a Bool, found ${show(a)}`);
           return BOOL;
         }
-        if (!fits(a, INT)) this.err(e.a.span, `a minus wants an Int, found ${show(a)}`);
+        // A refund is an amount below zero, as `-75 eur`.
+        if (a.k === "money") return a;
+        if (!fits(a, INT)) this.err(e.a.span, `a minus wants an Int or an amount, found ${show(a)}`);
         return INT;
       }
       case "binop":
@@ -820,6 +853,16 @@ class Checker {
           if (!fits(body, BOOL)) this.err(e.body.span, `count counts the rows for which its body is true, and it is ${show(body)}`);
           return INT;
         }
+        if (e.agg === "first" || e.agg === "last") {
+          const item = this.itemOf(list, e.list.span);
+          if (!fits(body, BOOL)) this.err(e.body.span, `${e.agg} finds a row for which its body is true, and it is ${show(body)}`, `${e.agg}(rows) { r in r.state == Waiting } by turn`);
+          if (e.by) {
+            const by = this.fieldOf(item, e.by, e.span);
+            const plain = by.k === "opt" ? by.of : by;
+            if (!ORDERED.has(plain.k) || by.k === "opt") this.err(e.span, `${e.agg} orders by a field that is an Int, an amount, a Time, or a Text, and ${e.by} is ${show(by)}`);
+          }
+          return { k: "opt", of: item };
+        }
         if (e.agg === "sum") {
           const start = e.init ? this.expr(e.init, scope) : INT;
           if (body.k !== "any" && body.k !== "int" && body.k !== "money") this.err(e.body.span, `sum adds Int or Money, and this is ${show(body)}`);
@@ -845,6 +888,11 @@ class Checker {
     const tag = this.prog.tags.get(e.n);
     if (tag) return { k: "tag", of: tag };
     if (e.n === "Id") return ANY;
+    // `Int` names the kind only in `Int.parse(text)`, which method() reads.
+    if (e.n === "Int") {
+      this.err(e.span, "Int is a kind, and is not a value; Int.parse(text) reads one", "Int.parse(typed)");
+      return ANY;
+    }
     if (this.prog.secrets.some((secret) => secret.name === e.n)) return SECRET;
     if (this.prog.flows.has(e.n)) {
       this.err(e.span, `${e.n} is a flow, which a screen reads`, `read the collection ${this.prog.flows.get(e.n)!.collection} here`);
@@ -1031,6 +1079,18 @@ class Checker {
       if (!fits(item, of)) this.err(e.args[1]!.span, `a list of ${show(of)} cannot take ${show(item)}`);
       return list.k === "list" ? list : { k: "list", of: item };
     }
+    // `min(a, b)` and `max(a, b)`: two numbers, amounts of one currency, times, or texts, of the same kind.
+    // Neither a pure nor an effect can take these names.
+    if (e.name === "min" || e.name === "max") {
+      const args = e.args.map((arg) => this.expr(arg, scope));
+      if (args.length !== 2) {
+        this.err(e.span, `${e.name} takes two values, found ${args.length}`, `${e.name}(a, b)`);
+        return ANY;
+      }
+      const [a, b] = args as [Ty, Ty];
+      if (!ORDERED.has(a.k) || !fits(a, b) || !fits(b, a)) this.err(e.span, `${e.name} takes two Ints, two amounts of one currency, two Times, or two Texts, found ${show(a)} and ${show(b)}`);
+      return a.k === "any" ? b : a;
+    }
     const effect = this.prog.effects.get(e.name);
     if (effect) {
       // An effect runs as a line, which commits or not; inside an expression it would run in the middle of one.
@@ -1075,6 +1135,16 @@ class Checker {
       for (const arg of e.args) this.expr(arg, scope);
       return ID;
     }
+    // `Int.parse(text)`: the number a text writes, or none, since a person may type anything.
+    if (e.recv.k === "name" && e.recv.n === "Int" && !scope.has("Int")) {
+      if (e.name !== "parse") {
+        this.err(e.span, `Int has parse, and not ${e.name}`, "Int.parse(text)");
+        return ANY;
+      }
+      const args = e.args.map((arg) => this.expr(arg, scope));
+      if (args.length !== 1 || !fits(args[0]!, TEXT)) this.err(e.span, "Int.parse takes the Text to read", "Int.parse(typed)");
+      return { k: "opt", of: INT };
+    }
     const recv = this.expr(e.recv, scope);
     if (recv.k === "secret" && (e.name === "query" || e.name === "one") && e.args.length > 0) {
       this.expr(e.args[0]!, scope);
@@ -1107,7 +1177,25 @@ class Checker {
       if (!fits(recv, ID) || args.length) this.err(e.span, `short is asked of an Id, with nothing, found ${show(recv)}`, "text \"{order.id.short()}\"");
       return TEXT;
     }
-    this.err(e.span, `${show(recv)} has no method ${e.name}`, "the methods are contains, of, short, Id.new, and a secret's query and verify");
+    const library = recv.k === "any" ? null : LIBRARY[recv.k === "opt" ? "" : recv.k];
+    const found = library?.[e.name];
+    if (found) {
+      const wants = found.args;
+      if (args.length !== wants.length) this.err(e.span, `${e.name} takes ${wants.length === 0 ? "nothing" : wants.join(" and ")}, found ${args.length} ${args.length === 1 ? "argument" : "arguments"}`);
+      else {
+        wants.forEach((want, i) => {
+          const ok = want === "Int" ? fits(args[i]!, INT) : want === "Text" ? fits(args[i]!, TEXT) : want === "rounding" ? e.args[i]!.k === "text" && ROUNDINGS.includes((e.args[i] as { s: string }).s) : true;
+          if (!ok) this.err(e.args[i]!.span, want === "rounding" ? `${e.name} says how it rounds, as one of ${ROUNDINGS.map((r) => `"${r}"`).join(", ")}` : `${e.name} takes ${wants.join(" and ")}, found ${show(args[i]!)}`, want === "rounding" ? `total.percent(22, "half_even")` : undefined);
+        });
+      }
+      return found.result(recv);
+    }
+    if (recv.k === "any") return ANY;
+    const names = library ? Object.keys(library) : [];
+    const kind = show(recv);
+    // A slip of the keys in a method has the edit; otherwise the help lists the methods of the kind.
+    const near = names.length ? slip(e.span, e.name, names) : {};
+    this.err(e.span, names.length ? `${kind} has no method ${e.name}` : `${kind} has no methods`, near.replace ? near.help : names.length ? `the methods of ${kind} are ${names.join(", ")}` : undefined, near.replace);
     return ANY;
   }
 

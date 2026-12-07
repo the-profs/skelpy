@@ -41,7 +41,7 @@ catalog.enrol  ->  enrolments.ask  ->  seats.take  then enrolments.admitted  -> 
 
 `enrol` reads the course's row for its teacher and sends `ask`, with the student's name. `ask` writes the enrolment and asks `seats` for a seat with `then admitted(id) else waiting(id)`. `seats` imports nothing of the enrolments: the one that asks says what follows, both ways. `admitted` writes the place to the registry, once, by its key. An enrolment withdrawn while its seat was on the way gives it back when the seat arrives.
 
-**A withdrawal passes the seat on.** `withdraw` locks the enrolments, since it changes two of them: the student's, and that of the first who waits, found by the smallest place in the line. The seat does not go back to the course and come out again; with nobody waiting, a job of the clock gives it back.
+**A withdrawal passes the seat on.** `withdraw` locks the enrolments, since it changes two of them: the student's, and that of the first who waits, `first(enrolments) { e in ... } by turn`. The seat does not go back to the course and come out again; with nobody waiting, a job of the clock gives it back.
 
 **Personal data.** The name and the mark are `personal ... of student`. The name travels in the message from `catalog` to `enrolments` marked as the student's, so a `forget` before it arrives clears it there. The student sees their own name and mark. The teacher sees their class, without names or marks: a personal value reaches only its subject (see below). The registry receives `Id`s only; the compiler refuses a personal value in a write to a database.
 
@@ -79,11 +79,12 @@ Each of these was fixed, with a test, and is in the [changelog](../../CHANGELOG.
 
 Writing `then` turned up one more, older than this program: an effect renamed with `was` took again a message it had already taken.
 
+Taken up since: the first who waits was found with two folds and a placeholder `Id`; `first(enrolments) { e in ... } by turn` finds it now (roadmap 3.2).
+
 These are not built yet, and are written as [known limits](../../docs/limits.md), each with the step of the roadmap that takes it up:
 
 - The teacher cannot see the names or the marks of the class: a personal value reaches only its subject (5.2).
 - `mark` reads the teacher from a copy kept in each enrolment, which does not follow a change of teacher (3.7).
-- The first who waits is found with two folds (3.2).
 - The screen lists the seats left apart from the courses' titles: it cannot join two flows (3.7).
 - The teacher reads their number on the screen and gives it to the office: a person has no name the office can give (5.2, 3.1).
 - `then` cannot carry what the effect it follows gave back.
