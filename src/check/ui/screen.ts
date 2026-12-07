@@ -3,7 +3,7 @@ import type { SExpr } from "../../syntax/expr.ts";
 import type { Ui } from "../../syntax/ui.ts";
 import type { Item } from "../../syntax/parser.ts";
 import { FLOW_CAP, type Program } from "../program.ts";
-import { eachUi, walkExpr, walkUi } from "../walk.ts";
+import { eachUi, freeNames, innerUis, mapChildExprs, mapUiExprs, walkExpr, walkUi } from "../walk.ts";
 import { rejectIdNew } from "../expr.ts";
 import { reachablePures } from "../effect/effects.ts";
 import { pureReads } from "../pure.ts";
@@ -12,12 +12,16 @@ export function checkScreen(prog: Program, screen: Item & { k: "screen" }) {
   const hidden = hiddenFields(screen, prog);
   // A bare name that the screen binds itself is not a read of a hidden field.
   const own = new Set<string>([...screen.params.map((p) => p.name), ...[...screen.locals, ...screen.presence].flatMap((s) => (s.k === "local" || s.k === "presence" ? [s.name] : []))]);
+  // What the window itself holds, without the rows of its loops.
+  const window = new Set(own);
   loopNames(screen.ui, own);
   for (const local of [...screen.locals, ...screen.presence]) {
     if (local.k === "local" || local.k === "presence") walkExpr(local.expr, (e) => rejectIdNew(e));
   }
   if (screen.allow) walkExpr(screen.allow, (e) => rejectIdNew(e));
   checkFors(screen.ui, prog, screen);
+  // A total is the server's, so the flow it counts is not sent for it.
+  totals(prog, screen, own, window);
   prog.reads.set(screen.name, screenReads(prog, screen));
   checkInputs(screen.ui, prog);
   walkUi(screen.ui, (e) => {
@@ -168,6 +172,65 @@ function hiddenFields(screen: Item & { k: "screen" }, prog: Program): Set<string
 // actions it sends, and the shared names that the pures it runs read. Of a shared record that it reads only
 // as `config.fee`, it reads those fields. The surface sends a window this, so a value that no screen reads,
 // such as a code that an `allow` compares with, never reaches one.
+// `count(open_orders) { o in true where o.paid }` on a screen: a sum, a count, or a mean of a flow is worked out on the
+// server over every row of the flow that the window may see, and not only those in its window, and the window
+// receives the one value and none of the rows. The node becomes a name the server fills. What it reads of a row is
+// what the view shows and nothing personal, since the rows it counts are not all the window's own; and the rest of
+// what it reads is the window's: its parameters, its locals, the shared names, and the caller, and not a row of a
+// `for` around it, which the server does not walk.
+function totals(prog: Program, screen: Item & { k: "screen" }, own: Set<string>, window: Set<string>) {
+  let count = 0;
+  const total = (e: SExpr): SExpr => {
+    if (e.k === "map" && (e.agg === "sum" || e.agg === "count" || e.agg === "mean") && e.list.k === "name" && !own.has(e.list.n) && prog.flows.has(e.list.n)) {
+      const flow = prog.flows.get(e.list.n)!;
+      seen(screen, flow, e.list.span);
+      checkTotal(prog, flow, e, window);
+      const name = `${flow.name}#${screen.name}.${++count}`;
+      prog.totals.set(name, { name, screen: screen.name, flow: flow.name, expr: e });
+      return { k: "name", n: name, span: e.span };
+    }
+    return mapChildExprs(e, total);
+  };
+  const visit = (ui: Ui[]) => {
+    for (const node of ui) {
+      mapUiExprs(node, total);
+      for (const block of innerUis(node)) visit(block);
+    }
+  };
+  visit(screen.ui);
+}
+
+function checkTotal(prog: Program, flow: Item & { k: "flow" }, e: SExpr & { k: "map" }, window: Set<string>) {
+  const what = `${e.agg} of ${flow.name}`;
+  if (flow.params.length) fail(e.span, `a ${what} is worked out for the window, and ${flow.name} takes parameters`, "a flow without parameters reads the screen's own names in its where");
+  const view = prog.views.get(flow.view);
+  const record = view ? prog.records.get(view.of) : undefined;
+  if (!view || !record) return;
+  const shown = new Set([...view.fields, ...view.lookups.map((lookup) => lookup.name)]);
+  const personal = new Set(record.fields.filter((field) => field.personal).map((field) => field.name));
+  const parts = [e.body, ...(e.where ? [e.where] : [])];
+  const fielded = new WeakSet<SExpr>();
+  const bound = new Set<string>([e.item]);
+  for (const part of parts) {
+    walkExpr(part, (node) => {
+      if (node.k === "is" && node.pattern.k === "some" && node.pattern.name) bound.add(node.pattern.name);
+      if (node.k !== "field" || node.a.k !== "name" || node.a.n !== e.item) return;
+      fielded.add(node.a);
+      if (!shown.has(node.name)) fail(node.span, `${node.name} is not in view ${view.name}, and a ${what} reads what the view shows`);
+      if (personal.has(node.name)) fail(node.span, `${node.name} is personal, and a ${what} would tell the window something of rows that are not its own`, "count a field that is not personal, or publish it with declassify in an effect");
+    });
+    walkExpr(part, (node) => {
+      if (node.k === "name" && node.n === e.item && !fielded.has(node)) fail(node.span, `a ${what} reads the fields of ${e.item}, and not the whole row`, `${e.item}.field`);
+    });
+  }
+  for (const part of parts) {
+    for (const name of freeNames(part, bound)) {
+      const known = window.has(name) || name === "caller" || prog.shared.has(name) || prog.tags.has(name);
+      if (!known) fail(e.span, `a ${what} is worked out on the server for the window, and ${name} is not the window's`, "read the screen's parameters, its locals, and the shared values, and not a row of a for around it");
+    }
+  }
+}
+
 export function screenReads(prog: Program, screen: Item & { k: "screen" }): Map<string, Set<string> | null> {
   const reads = new Map<string, Set<string> | null>();
   const whole = (name: string) => reads.set(name, null);

@@ -1,3 +1,4 @@
+import type { SExpr } from "../syntax/expr.ts";
 import type { Item } from "../syntax/parser.ts";
 import type { Ty } from "./types.ts";
 
@@ -11,6 +12,10 @@ export type WindowName = { ty: Ty; presence: boolean };
 export const FLOW_CAP = 100;
 // The most items a `for` in an effect walks: each may send a message, and a caller has at most 100 waiting.
 export const FOR_CAP = 100;
+
+// A sum, a count, or a mean of a flow on a screen: the server works it out over every row of the flow the window may
+// see, and the window receives the one value, under `name`, and none of the rows.
+export type Total = { name: string; screen: string; flow: string; expr: SExpr & { k: "map" } };
 
 export type QueueNeed = {
   level: number;
@@ -48,6 +53,8 @@ export type Program = {
   // The shared names and flows a screen reads, and of a shared record the fields it reads, or null for all of
   // it. A window receives these and nothing else of the server's state.
   reads: Map<string, Map<string, Set<string> | null>>;
+  // The totals of each screen's flows, by the name a window receives each under.
+  totals: Map<string, Total>;
   // The kind the type checker found for each expression, which is how what is personal is known by its type.
   types: WeakMap<object, Ty>;
   // The style of each package the program uses, as it was when the package's hash was checked.

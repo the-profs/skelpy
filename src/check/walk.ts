@@ -166,7 +166,7 @@ export function freeNames(expr: SExpr, bound = new Set<string>()): string[] {
   if (expr.k === "map") {
     const inner = new Set(bound);
     inner.add(expr.item);
-    return [...freeNames(expr.list, bound), ...(expr.init ? freeNames(expr.init, bound) : []), ...freeNames(expr.body, inner)];
+    return [...freeNames(expr.list, bound), ...(expr.init ? freeNames(expr.init, bound) : []), ...freeNames(expr.body, inner), ...(expr.where ? freeNames(expr.where, inner) : [])];
   }
   return childExprs(expr).flatMap((child) => freeNames(child, bound));
 }
