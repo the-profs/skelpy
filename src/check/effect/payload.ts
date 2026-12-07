@@ -49,6 +49,8 @@ function rejectPayload(expr: SExpr, bound: Map<string, "row" | "record">, prog: 
 
 export function checkCrossings(effect: Item & { k: "effect" }, prog: Program) {
   const seen = new Set<string>();
+  // The items of the `for`s a statement is in: a field of one, `line.id`, is a key, one for each item.
+  const items = new Set<string>();
   const walk = (stmts: Stmt[]) => {
     for (const stmt of stmts) {
       if (stmt.k === "after" && stmt.then && !stmt.exec && !stmt.key) fail(stmt.span, "then follows a message that is taken once, so the message names a key", `after 0.ms ${stmt.name}(...) key k then ${stmt.then.name}(...) else ${stmt.then.name}_refused(...)`);
@@ -56,7 +58,7 @@ export function checkCrossings(effect: Item & { k: "effect" }, prog: Program) {
       if (stmt.k === "after" && (stmt.key || stmt.compensate)) {
         if (!stmt.key) fail(stmt.span, "a crossing names a key");
         if (!stmt.compensate) fail(stmt.span, "a crossing names the effect that runs if the other rejects");
-        if (!crossingKey(stmt.key, effect)) fail(stmt.key.span, "a crossing key is a literal Text or Int, caller, a parameter of the kind Text, Int, or Id, or a name bound by let x = Id.new()");
+        if (!crossingKey(stmt.key, effect, items)) fail(stmt.key.span, "a crossing key is a literal Text or Int, caller, a parameter of the kind Text, Int, or Id, a name bound by let x = Id.new(), or a field of the item of a for");
         if (!stmt.exec && !prog.effects.has(stmt.name)) fail(stmt.span, `unknown effect ${stmt.name}`);
         if (stmt.then && !prog.effects.has(stmt.then.name)) fail(stmt.span, `unknown effect ${stmt.then.name}`);
         if (!prog.effects.has(stmt.compensate.name)) fail(stmt.span, `unknown effect ${stmt.compensate.name}`);
@@ -68,7 +70,9 @@ export function checkCrossings(effect: Item & { k: "effect" }, prog: Program) {
           seen.add(scoped);
         }
       }
+      if (stmt.k === "for") items.add(stmt.item);
       for (const block of innerBlocks(stmt)) walk(block);
+      if (stmt.k === "for") items.delete(stmt.item);
     }
   };
   walk(effect.body);
@@ -84,8 +88,9 @@ function freshId(stmts: Stmt[], name: string): boolean {
   });
 }
 
-function crossingKey(expr: SExpr, effect: Item & { k: "effect" }): boolean {
+function crossingKey(expr: SExpr, effect: Item & { k: "effect" }, items: ReadonlySet<string>): boolean {
   if (expr.k === "text" || expr.k === "int") return true;
+  if (expr.k === "field" && expr.a.k === "name" && items.has(expr.a.n)) return true;
   if (expr.k !== "name") return false;
   if (expr.n === "caller") return true;
   if (freshId(effect.body, expr.n)) return true;

@@ -79,7 +79,8 @@ function effectMap(effect: Item & { k: "effect" }): EffectMap {
   const reads: string[] = [];
   const writes: string[] = [];
   let forgets = false;
-  const visit = (stmts: Stmt[]) => {
+  // A message sent in a `for` is said with the list it is sent for, and how many at most.
+  const visit = (stmts: Stmt[], each = "") => {
     for (const stmt of stmts) {
       if (stmt.k === "write" || stmt.k === "drop") {
         const row = stmt.path.steps.some((step) => step.k === "index");
@@ -92,11 +93,12 @@ function effectMap(effect: Item & { k: "effect" }): EffectMap {
         const key = stmt.key ? ` once by ${showExpr(stmt.key)}` : "";
         if (stmt.exec) {
           const sql = stmt.args[0];
-          writes.push(`${stmt.exec.conn}: ${sql?.k === "text" ? sql.s.trim().replace(/\s+/g, " ") : "?"}${key}${outcome}`);
-        } else schedules.push(`${stmt.name}(${stmt.args.map(showExpr).join(", ")}) after ${stmt.ms} ms${key}${outcome}`);
+          writes.push(`${stmt.exec.conn}: ${sql?.k === "text" ? sql.s.trim().replace(/\s+/g, " ") : "?"}${key}${outcome}${each}`);
+        } else schedules.push(`${stmt.name}(${stmt.args.map(showExpr).join(", ")}) after ${stmt.ms} ms${key}${outcome}${each}`);
       }
-      if (stmt.k === "stop") schedules.push(`stops ${stmt.name}(${stmt.args.map(showExpr).join(", ")})`);
-      for (const block of innerBlocks(stmt)) visit(block);
+      if (stmt.k === "stop") schedules.push(`stops ${stmt.name}(${stmt.args.map(showExpr).join(", ")})${each}`);
+      const inner = stmt.k === "for" ? `, for each ${stmt.item} in ${showExpr(stmt.list)}, at most ${stmt.limit}` : each;
+      for (const block of innerBlocks(stmt)) visit(block, inner);
     }
   };
   visit(effect.body);

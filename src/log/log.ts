@@ -510,13 +510,39 @@ function settled(job: Crossing, done: Set<string>, hashes: Map<string, string>):
   return done.has(job.key);
 }
 
-export function foldCrossings(events: Event[], open: Crossing[], done: Set<string>, hashes: Map<string, string> = new Map()): Crossing[] {
-  for (const job of open) if (job.hash && !hashes.has(job.key)) hashes.set(job.key, job.hash);
-  let box = open.filter((job) => !settled(job, done, hashes));
+// The messages waiting after these events. `live` is the server's own box after the event it just committed: its
+// box holds nothing settled, and nothing of an event newer than the ones it has, so a message of the new event is
+// put in without reading the box, which holds every caller's messages. The index by key is made only when a key
+// must be looked for: a forget, a key sent again with other arguments, or a log read again.
+export function foldCrossings(events: Event[], open: Crossing[], done: Set<string>, hashes: Map<string, string> = new Map(), live = false): Crossing[] {
+  if (!live) for (const job of open) if (job.hash && !hashes.has(job.key)) hashes.set(job.key, job.hash);
+  // A new array either way: whoever holds the box before, to put it back, keeps it as it was.
+  let box = live ? open.slice() : open.filter((job) => !settled(job, done, hashes));
+  let byKey: Map<string, Crossing[]> | null = null;
+  const indexed = () => {
+    if (!byKey) {
+      byKey = new Map();
+      for (const job of box) {
+        const same = byKey.get(job.key);
+        if (same) same.push(job);
+        else byKey.set(job.key, [job]);
+      }
+    }
+    return byKey;
+  };
+  const put = (job: Crossing) => {
+    box.push(job);
+    if (!byKey) return;
+    const same = byKey.get(job.key);
+    if (same) same.push(job);
+    else byKey.set(job.key, [job]);
+  };
+  const waiting = (key: string, test: (job: Crossing) => boolean) => indexed().get(key)?.some(test) ?? false;
   for (const event of events) {
     if (event.gateKey.startsWith(CROSS)) {
       done.add(carriedKey(event.gateKey));
       box = box.filter((job) => !settled(job, done, hashes));
+      byKey = null;
     }
     const ops = event.schedule?.t === "list" ? event.schedule.xs : [];
     let ord = 0;
@@ -526,6 +552,7 @@ export function foldCrossings(events: Event[], open: Crossing[], done: Set<strin
         const name = textOf(op, "name");
         const args = listOf(field(op, "args"));
         box = box.filter((job) => job.name !== name || !sameArgs(job.args, args));
+        byKey = null;
       }
       if ((kind === "after" || kind === "forget" || kind === "then") && textOf(op, "key")) {
         const key = textOf(op, "key");
@@ -535,13 +562,13 @@ export function foldCrossings(events: Event[], open: Crossing[], done: Set<strin
         if (known === undefined) hashes.set(key, hash);
         const job = crossingFrom(event, op, kind === "forget" ? 0 : ord);
         if (kind === "forget") {
-          if (!done.has(key) && !box.some((item) => item.key === key)) box.push(job);
+          if (!done.has(key) && !indexed().has(key)) put(job);
           continue;
         }
         const conflict = known !== undefined && known !== hash;
         if (conflict) {
-          if (!done.has(conflictMark(key, hash)) && !box.some((item) => item.key === key && item.hash === hash)) box.push(job);
-        } else if (!done.has(key) && !box.some((item) => item.intent === event.seq && item.key === key)) box.push(job);
+          if (!done.has(conflictMark(key, hash)) && !waiting(key, (item) => item.hash === hash)) put(job);
+        } else if (!done.has(key) && (live || !waiting(key, (item) => item.intent === event.seq))) put(job);
         ord++;
       }
     }

@@ -11,6 +11,8 @@ export type Stmt =
   | { k: "allow"; expr: SExpr; span: Span }
   | { k: "let"; name: string; expr: SExpr; span: Span }
   | { k: "if"; cond: SExpr; then: Stmt[]; else: Stmt[]; span: Span }
+  // `for line in cart.lines limit 20 { ... }`: each of a list the effect holds, at most `limit` of them.
+  | { k: "for"; item: string; list: SExpr; limit: number; body: Stmt[]; span: Span }
   | { k: "assign"; name: string; expr: SExpr; span: Span }
   // `files` are the parameters whose values the write puts in a personal field, written by the checker: the log
   // keeps them as the person's whose field it is, so `forget` clears them there too.
@@ -664,6 +666,16 @@ class Parser {
         els = this.isKw("if") ? [this.enter(() => this.stmt())] : this.stmts();
       }
       return { k: "if", cond, then, else: els, span };
+    }
+    if (t.k === "kw" && t.s === "for") {
+      const span = this.eatKw("for").span;
+      const item = this.eatId();
+      this.eatKw("in");
+      const list = this.condition();
+      if (!this.isId("limit")) fail(this.peek().span, "a for in an effect says how many it walks at most", `for ${item} in ${showExpr(list)} limit 20 { ... }`);
+      this.i++;
+      const limit = Number(this.eatNum());
+      return { k: "for", item, list, limit, body: this.stmts(), span };
     }
     if (t.k === "kw" && t.s === "session") {
       const span = this.eatKw("session").span;

@@ -146,7 +146,12 @@ function stmt1(s: Stmt, scope: Scope) {
   });
   const what = MADE[s.k];
   if (what && "name" in s) scope.make(s.name, s.span, what);
-  for (const block of innerBlocks(s)) stmts(block, scope.child());
+  for (const block of innerBlocks(s)) {
+    const inner = scope.child();
+    // A `for` makes its row for its body.
+    if (s.k === "for") inner.make(s.item, s.span, "loop variable");
+    stmts(block, inner);
+  }
 }
 
 function expr(e: SExpr, scope: Scope) {

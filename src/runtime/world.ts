@@ -2408,7 +2408,8 @@ export class World {
 
   private noteEvent(event: Event, rewritten?: { name: string; before: Value; after: Value; rows: Value | null }[]) {
     this.noteHistory(event);
-    this.outbox = foldCrossings([event], this.outbox, this.doneCross, this.crossHash);
+    // The server's own box, after the event it just committed.
+    this.outbox = foldCrossings([event], this.outbox, this.doneCross, this.crossHash, true);
     if (event.gateKey.startsWith(CROSS)) this.gateKeys.add(event.gateKey);
     this.reindexLive(event, rewritten);
   }

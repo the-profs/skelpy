@@ -6,6 +6,9 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 
 ### Added
 
+- A bounded `for` in an effect (roadmap 3.6): `for line in cart.lines limit 20 { after 0.ms take(line.product, line.qty) key line.id else short(caller) }` walks a list the effect holds, at most its limit, from 1 to 100; a longer list fails the call with `unavailable` and changes nothing. Its body sends messages, each with a key made from the item, refuses, makes names, asks, and writes the row the effect writes anyway; a row of each item, a call, a `for` inside a `for`, and a `for` in a test do not compile (`skelpy explain bounded-for`). A key made from the item is a field of it of the kind `Text`, `Int`, or `Id`. `skelpy map` says the messages it sends for each item, with the list and the limit, and `--simulate` takes each line once in any order.
+- Two lists of one kind add with `+`: `cart.lines + [line]`.
+
 - The operator in a window: `skelpy operator link` prints a code that, given at `/account`, makes a window the operator, and `skelpy operator unlink` makes every such window a stranger again.
 
 - A package may use another: its manifest `require`s it by version, its files `use` it, and `skelpy add` installs what it requires too, in the lock and not in the program's `sky.json`. A version of another major, a cycle, and a use the manifest does not require are refused.
@@ -59,6 +62,8 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 - `then` on a message to an effect: `after 0.ms seats.take(course, 1) key attempt then admitted(attempt) else waiting(attempt)`. The effect that is asked needs to know nothing of who asked, so two modules that answer each other no longer have to import each other, which they cannot. The event that takes the message sends the `then`, so a restart between them loses neither. Found by writing `projects/courses`.
 
 ### Changed
+
+- A commit that sends messages no longer reads every message waiting: with 20000 waiting, a checkout that sends 10 took 4.3 ms, and takes 0.25 ms, as with 1000. The box of a server's own commit takes the new messages in by their keys, and is read whole only for a log read back, a delivery, or a `stop`. `bench/outbox.ts` measures it, and CI runs it.
 
 - What an effect holds while it runs is found once for each effect, and not at each call: 5 to 11 µs a call on the booking project's effects.
 

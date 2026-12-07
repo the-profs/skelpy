@@ -85,6 +85,9 @@ export function checkPersonal(prog: Program) {
       for (const stmt of stmts) {
         if (stmt.k === "let" && isTainted(stmt.expr, tainted, prog)) tainted.add(stmt.name);
         if (stmt.k === "let" && isTainted(stmt.expr, foreign, prog)) foreign.add(stmt.name);
+        // Each item of a personal list is as personal as the list.
+        if (stmt.k === "for" && isTainted(stmt.list, tainted, prog)) tainted.add(stmt.item);
+        if (stmt.k === "for" && isTainted(stmt.list, foreign, prog)) foreign.add(stmt.item);
         if (stmt.k === "result" && isTainted(stmt.expr, tainted, prog)) fail(stmt.span, "a personal value needs a personal field");
         if (stmt.k === "write" && isTainted(stmt.expr, tainted, prog)) checkPersonalWrite(stmt, tainted, prog);
         if (stmt.k === "after" || stmt.k === "stop" || stmt.k === "tell" || stmt.k === "call") {
@@ -162,6 +165,10 @@ function checkSentAsPersonal(prog: Program, effect: Item & { k: "effect" }) {
     return out;
   };
   eachStmt(effect.body, (stmt) => {
+    if (stmt.k === "for") {
+      const made = from(stmt.list);
+      if (made.size) origins.set(stmt.item, made);
+    }
     if (stmt.k === "let") {
       const made = from(stmt.expr);
       if (made.size) origins.set(stmt.name, made);

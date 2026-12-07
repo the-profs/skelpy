@@ -549,6 +549,93 @@ screen Detail(order: Id) sees Card {
 }
 ```
 
+## bounded-for
+
+A `for` in an effect walks a list the effect holds, at most as many items as its `limit`, from 1 to 100. For each item it sends a message, refuses, makes a name, asks, or writes the row the effect writes anyway. A row that belongs to the item is another row: a message writes it, with a key made from the item, so each item is one intention that runs once.
+
+```sky wrong
+record Line {
+  id: Id
+  product: Id
+  qty: Int
+}
+
+record Cart {
+  id: Id
+  lines: List[Line]
+}
+
+record Product {
+  id: Id
+  stock: Int
+}
+
+shared carts: List[Cart] = []
+shared products: List[Product] = []
+
+effect checkout() {
+  allow anyone
+  if carts[caller] is some(cart) {
+    for line in cart.lines limit 20 {
+      products[line.product].stock <- 0
+    }
+  }
+}
+
+screen Shop {
+  text "shop"
+}
+```
+
+```sky
+record Line {
+  id: Id
+  product: Id
+  qty: Int
+}
+
+record Cart {
+  id: Id
+  lines: List[Line]
+}
+
+record Product {
+  id: Id
+  stock: Int
+}
+
+shared carts: List[Cart] = []
+shared products: List[Product] = []
+
+effect checkout() {
+  allow anyone
+  if carts[caller] is some(cart) {
+    for line in cart.lines limit 20 {
+      after 0.ms take(line.product, line.qty) key line.id else short(caller)
+    }
+  }
+}
+
+effect take(product: Id, qty: Int) {
+  allow caller == clock
+  if products[product] is some(p) {
+    if p.stock < qty {
+      reject "not enough"
+    }
+    products[product].stock <- p.stock - qty
+  }
+}
+
+effect short(who: Id) {
+  allow caller == clock
+  reject "short"
+}
+
+screen Shop {
+  text "shop"
+}
+```
+
 ## test-state
 
 A test says what the state starts from on its first lines, `stock = 0`, before it calls an effect; from then on, only the effects it calls change the state, as on a server. A test does not write the state with `<-`, and a `stock =` after a call is refused, since the log the test is read back from would not hold it.

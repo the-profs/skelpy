@@ -9,6 +9,8 @@ export type WindowName = { ty: Ty; presence: boolean };
 
 /** Server ceiling above any flow limit the program may declare. */
 export const FLOW_CAP = 100;
+// The most items a `for` in an effect walks: each may send a message, and a caller has at most 100 waiting.
+export const FOR_CAP = 100;
 
 export type QueueNeed = {
   level: number;
