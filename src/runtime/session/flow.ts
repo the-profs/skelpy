@@ -298,6 +298,15 @@ function project(prog: Program, viewName: string, row: Value, env: Env): Value {
   // A personal field keeps its mark here, and the surface seals it for every window but its subject's.
   const shown = row.f.filter(([key]) => allowed.has(key));
   for (const lookup of view.lookups) shown.push([lookup.name, copied(env.get(lookup.replica), field(row, lookup.key), lookup.field)]);
+  // A field that reaches only its owner is marked as the owner's, as a personal value is, and the surface seals it
+  // for every other window, which reads it as none.
+  for (const owned of view.owned) {
+    const at = shown.findIndex(([key]) => key === owned.name);
+    const subject = reveal(field(row, owned.to));
+    if (at < 0 || !subject) continue;
+    const value = shown[at]![1];
+    shown[at] = [owned.name, { t: "personal", subject, v: value.t === "some" || value.t === "none" ? value : { t: "some", v: value } }];
+  }
   return rec(Object.fromEntries(shown));
 }
 

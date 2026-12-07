@@ -366,3 +366,21 @@ export function personalLocks(prog: Program, effect: Item & { k: "effect" }): Qu
   walk(effect.body);
   return needs;
 }
+
+// `note to author` in a view: the field reaches the window of the person the row's `author` names, and every other
+// window receives it empty, so a screen reads it as an Option. A personal field already reaches only its subject.
+// Which rows a window gets, their order, and a total would tell the others something of it, so a flow and a total
+// never read it.
+export function checkOwned(prog: Program, view: Item & { k: "view" }) {
+  const record = prog.records.get(view.of);
+  if (!record) return;
+  for (const owned of view.owned) {
+    const found = record.fields.find((field) => field.name === owned.name);
+    if (!found) continue;
+    if (found.personal) fail(owned.span, `${owned.name} is personal, and reaches only the window of ${found.personal} already`, `${owned.name}`);
+    const to = record.fields.find((field) => field.name === owned.to);
+    if (!to) fail(owned.span, `${owned.to} is not a field of ${record.name}`);
+    if (to.type.name !== "Id") fail(owned.span, `${owned.name} reaches the window of the person ${owned.to} names, an Id, and ${owned.to} is ${showType(to.type)}`);
+    if (owned.to === owned.name) fail(owned.span, `${owned.name} names the person it reaches, and is not hidden from the others`);
+  }
+}

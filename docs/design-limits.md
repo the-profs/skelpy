@@ -35,7 +35,7 @@ Each rule says what it forbids, why, and what would break if it were lifted. If 
 ## What crosses to a screen
 
 **5. A screen reads only what a `view` lists.**
-*Forbids:* a screen, a flow, or a `message` carrying a field that its view does not name. This is checked by the compiler, not by a filter that someone must remember.
+*Forbids:* a screen, a flow, or a `message` carrying a field that its view does not name, and a total of a flow on a screen that reads one. A field the view lists `to` a person, `note to author`, reaches only that person's window, and a flow neither filters nor sorts by it. This is checked by the compiler, not by a filter that someone must remember.
 *Why:* a hidden field cannot reach a window by a mistake in the program.
 *If lifted:* every program would need to filter its own output, and one forgotten line would leak.
 
@@ -46,8 +46,8 @@ Each rule says what it forbids, why, and what would break if it were lifted. If 
 *Forbids:* a `personal` value without a subject, one that carries another person's subject, one that leaves through a view that does not list it, one that a caller files as someone else's other than by writing it into that person's row, where the effect's `allow` lets it write, and an `allow` that reads one. An argument a write puts in a personal field is kept in the log as the person's whose field it is, so `forget` clears it there too; one sent on to a personal parameter of another effect is taken as personal where it is sent. A field is personal as its record declares it, and a value of a record that holds one carries it: comparing two such values reads what is personal in them. A window receives a person's value only when it is that person's; every other window receives it sealed, in a flow, a shared value, or a record inside one.
 *Why:* `forget` needs to know whose each value is.
 
-**8. `declassify` publishes a `sum` or a `count` of at least five rows, and a new one only when five rows differ.**
-*Forbids:* a "total" that is really one person's value: a fold that keeps the last or the largest value, a sum that one row makes alone, and two totals that differ by one row, which say that row by their difference.
+**8. `declassify` publishes a `sum`, a `count`, or a `mean` of at least five rows, and a new one only when five rows differ.**
+*Forbids:* a "total" that is really one person's value: a fold that keeps the last or the largest value, a `first` or a `last`, a sum that one row makes alone, and two totals that differ by one row, which say that row by their difference.
 *Why:* an aggregate of fewer than five people, or the difference of two aggregates, can be read back to one of them. The language adds the rows up itself, so no body picks one out, and each release keeps the rows it counted.
 
 ## Who is who

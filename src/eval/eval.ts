@@ -68,7 +68,8 @@ export function evalExpr(e: SExpr, env: Env, hooks?: EvalHooks): Value {
       return { t: "some", v: evalExpr(e.value, env, hooks) };
     case "is": {
       const subject = evalExpr(e.a, env, hooks);
-      if (e.pattern.k === "none") return vbool(subject.t === "none");
+      // What reaches only another window is sealed here, and is nothing.
+      if (e.pattern.k === "none") return vbool(subject.t === "none" || subject.t === "sealed");
       if (e.pattern.k === "some") return vbool(subject.t === "some");
       return vbool(subject.t === "tag" && subject.name === e.pattern.name);
     }
