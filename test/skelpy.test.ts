@@ -4836,3 +4836,105 @@ describe("identities (roadmap 3.1)", () => {
     expect(() => load(source.replace("id.short()", "\"x\".short()"))).toThrow(/short is asked of an Id/);
   });
 });
+
+describe("the library (roadmap 3.2)", () => {
+  // A value of the library, read through a shared value that an effect writes: `out <- <expr>`.
+  const value = (expr: string, declare = "") => {
+    const world = new World(load(`${declare}\nshared out = [] \neffect make() locks out {\n  allow anyone\n  out <- [${expr}]\n}\nscreen Page {\n  text "x"\n}\n`));
+    const done = world.call("make", "anna", []);
+    if (!done.ok) throw new Error(done.failure ?? done.reject ?? "refused");
+    const out = world.read("out");
+    return show(out?.t === "list" ? out.xs[0]! : NONE);
+  };
+  const refused = (expr: string, declare = "") => () => load(`${declare}\nshared out = []\neffect make() locks out {\n  allow anyone\n  out <- [${expr}]\n}\nscreen Page {\n  text "x"\n}\n`);
+
+  test("Text: length in characters, trim, lower, upper, starts_with, ends_with", () => {
+    expect(value(`"caffè ☕".length()`)).toBe("7");
+    expect(value(`"  a b  ".trim()`)).toBe("a b");
+    expect(value(`"ÀbC".lower()`)).toBe("àbc");
+    expect(value(`"àbc".upper()`)).toBe("ÀBC");
+    expect(value(`"order-12".starts_with("order-")`)).toBe("true");
+    expect(value(`"order-12".ends_with("13")`)).toBe("false");
+  });
+
+  test("Int.parse gives the number a text writes, or none", () => {
+    expect(value(`Int.parse("42")`)).toBe("some(42)");
+    expect(value(`Int.parse("-7")`)).toBe("some(-7)");
+    for (const text of ["", " 42", "4 2", "+1", "1.5", "12a", "9223372036854775808"]) expect(value(`Int.parse("${text}")`)).toBe("none");
+    expect(value(`Int.parse("9223372036854775807")`)).toBe("some(9223372036854775807)");
+    expect(refused(`Int.parse(3)`)).toThrow(/Int.parse takes the Text to read/);
+    expect(refused(`Int.read("3")`)).toThrow(/Int has parse, and not read/);
+    expect(refused(`Int`)).toThrow(/Int is a kind, and is not a value/);
+  });
+
+  test("min and max of two values of one kind", () => {
+    expect(value(`max(3, 7)`)).toBe("7");
+    expect(value(`min(3 eur, 7 eur)`)).toBe(show({ t: "money", cents: 3n, cur: "EUR" }));
+    expect(value(`min("b", "a")`)).toBe("a");
+    expect(refused(`max(3, "a")`)).toThrow(/max takes two Ints, two amounts of one currency, two Times, or two Texts, found Int and Text/);
+    expect(refused(`max(3 eur, 3 usd)`)).toThrow(/max takes two Ints/);
+    expect(refused(`min(3)`)).toThrow(/min takes two values, found 1/);
+    expect(() => load(`pure max(a: Int) -> Int { a }\nscreen Page {\n  text "x"\n}\n`)).toThrow(/max is a form of the language, and a pure cannot take its name/);
+  });
+
+  test("List: length, first, last", () => {
+    expect(value(`[4, 5, 6].length()`)).toBe("3");
+    expect(value(`[4, 5, 6].first()`)).toBe("some(4)");
+    expect(value(`[4, 5, 6].last()`)).toBe("some(6)");
+    expect(value(`append([0], 1).first()`)).toBe("some(0)");
+  });
+
+  test("an amount: a percent rounded as it says, and a split whose parts sum back", () => {
+    const eur = (cents: bigint) => show({ t: "money", cents, cur: "EUR" });
+    // 22% of 1.05 EUR is 23.1 cents; of 0.25 EUR it is 5.5, halfway.
+    expect(value(`105 eur.percent(22, "half_even")`)).toBe(eur(23n));
+    expect(value(`25 eur.percent(22, "half_even")`)).toBe(eur(6n));
+    expect(value(`75 eur.percent(22, "half_even")`)).toBe(eur(16n));
+    expect(value(`75 eur.percent(22, "half_up")`)).toBe(eur(17n));
+    expect(value(`105 eur.percent(22, "down")`)).toBe(eur(23n));
+    expect(value(`105 eur.percent(22, "up")`)).toBe(eur(24n));
+    expect(value(`(-75 eur).percent(22, "half_up")`)).toBe(eur(-17n));
+    expect(value(`(-105 eur).percent(22, "down")`)).toBe(eur(-23n));
+    expect(value(`(-105 eur).percent(22, "up")`)).toBe(eur(-24n));
+    // A minus reads after a method, as in arithmetic: -100 eur.split(3) is the minus of a list, and does not compile.
+    expect(refused(`-100 eur.split(3)`)).toThrow(/a minus wants an Int or an amount, found List\[Money\[eur\]\]/);
+    expect(value(`100 eur.split(3)`)).toBe(`[${eur(34n)}, ${eur(33n)}, ${eur(33n)}]`);
+    expect(value(`(-100 eur).split(3)`)).toBe(`[${eur(-34n)}, ${eur(-33n)}, ${eur(-33n)}]`);
+    expect(value(`sum(1000 eur.split(7), 0 eur) { p in p }`)).toBe(eur(1000n));
+    expect(refused(`100 eur.percent(22)`)).toThrow(/percent takes Int and rounding, found 1 argument/);
+    expect(refused(`100 eur.percent(22, "nearest")`)).toThrow(/percent says how it rounds, as one of "half_even", "half_up", "down", "up"/);
+    // A split into no parts is refused when it runs, and the server log says why.
+    const split = new World(load(`shared out = []\neffect make(n: Int) locks out {\n  allow anyone\n  out <- 100 eur.split(n)\n}\nscreen Page {\n  text "x"\n}\n`));
+    expect(split.call("make", "anna", [vint(0n)]).ok).toBe(false);
+    expect(split.logs.join("\n")).toContain("an amount is split into one part or more");
+  });
+
+  test("first and last find a row by a condition, ordered by a field, and none when no row holds", () => {
+    const declare = `record W {\n  id: Id\n  turn: Int\n  name: Text\n}\nshared line: List[W] = []\neffect add(turn: Int, name: Text) {\n  allow anyone\n  let id = Id.new()\n  line[id] <- W { id: id, turn: turn, name: name }\n}`;
+    const world = new World(load(`${declare}\nshared out = ""\neffect pick(least: Int) locks line {\n  allow anyone\n  let a = first(line) { w in w.turn >= least } by turn\n  let b = last(line) { w in w.turn >= least } by turn\n  let c = first(line) { w in w.turn >= least }\n  let d = last(line) { w in w.turn > 100 }\n  out <- "{a is some} {b is some} {c is some} {d is some}"\n  if a is some(x) {\n    if b is some(y) {\n      if c is some(z) {\n        out <- "{x.name} {y.name} {z.name} {d is some}"\n      }\n    }\n  }\n}\nscreen Page {\n  text "x"\n}\n`));
+    for (const [turn, name] of [[5, "e"], [2, "b"], [9, "i"], [2, "b2"], [9, "i2"]] as const) world.call("add", "anna", [vint(turn), vtext(name)]);
+    world.call("pick", "anna", [vint(2n)]);
+    // The smallest turn, the earliest of a tie; the largest, the latest of a tie; the first in order; none.
+    expect(show(world.read("out")!)).toBe("b i2 e false");
+    expect(() => load(`${declare}\nshared out = 0\neffect pick() locks line {\n  allow anyone\n  if first(line) { w in w.turn } by turn is some(x) {\n    out <- x.turn\n  }\n}\nscreen Page {\n  text "x"\n}\n`)).toThrow(/first finds a row for which its body is true, and it is Int/);
+    expect(() => load(`${declare}\nshared out = 0\neffect pick() locks line {\n  allow anyone\n  if first(line) { w in true } by id is some(x) {\n    out <- x.turn\n  }\n}\nscreen Page {\n  text "x"\n}\n`)).toThrow(/first orders by a field that is an Int, an amount, a Time, or a Text, and id is Id/);
+    expect(() => load(`${declare}\nshared out = 0\neffect pick() {\n  allow anyone\n  if first(line) { w in true } is some(x) {\n    out <- x.turn\n  }\n}\nscreen Page {\n  text "x"\n}\n`)).toThrow(/must lock line/);
+  });
+
+  test("a method not on the list of its kind does not compile, and says the list", () => {
+    expect(refused(`"a".reverse()`)).toThrow(/Text has no method reverse/);
+    expect(refused(`3.length()`)).toThrow(/Int has no methods/);
+    try {
+      refused(`"a".reverse()`)();
+    } catch (err) {
+      expect((err as CompileError).help).toBe("the methods of Text are contains, length, trim, lower, upper, starts_with, ends_with");
+    }
+    // A slip of the keys in a method is mended as a name is.
+    try {
+      refused(`"a".lenght()`)();
+    } catch (err) {
+      expect((err as CompileError).help).toBe("did you mean `length`?");
+      expect((err as CompileError).replace).toEqual([{ span: (err as CompileError).span, old: "lenght", text: "length" }]);
+    }
+  });
+});

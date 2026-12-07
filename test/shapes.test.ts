@@ -171,7 +171,7 @@ describe("every name a program runs is one it has", () => {
   });
 
   test("a method is one of a closed list, a flow is read by a screen, and focus names an input", () => {
-    expect(wrong(`pure f(a: Text) -> Int { a.length() }\nscreen Page { text "x" }`)).toContain("Text has no method length");
+    expect(wrong(`pure f(a: Text) -> Int { a.size() }\nscreen Page { text "x" }`)).toContain("Text has no method size");
     expect(wrong(`record R {\n id: Id\n}\nview V(R) {\n allow anyone\n id\n}\nshared rs: List[R] = []\nshared n = 0\nflow all(rs) as V limit 5\neffect e() {\n allow anyone\n n <- fold(all, 0) { acc, r in acc + 1 }\n}\nscreen Page sees V { text "x" }`)).toContain("all is a flow, which a screen reads");
     expect(wrong(`${base}effect e() {\n allow anyone\n tell focus "serch"\n}\nscreen Page {\n local search = ""\n input search\n}`)).toContain("no screen has an input named serch");
   });

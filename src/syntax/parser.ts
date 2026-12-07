@@ -1182,7 +1182,7 @@ class Parser {
       if (this.isSym("(")) {
         if (e.k !== "name") fail(e.span, "only a name can be called");
         const args = this.args();
-        if ((e.n === "fold" || e.n === "map" || e.n === "sum" || e.n === "count") && this.isSym("{")) {
+        if ((e.n === "fold" || e.n === "map" || e.n === "sum" || e.n === "count" || e.n === "first" || e.n === "last") && this.isSym("{")) {
           e = this.collectionBlock(e.n, args, e.span);
           continue;
         }
@@ -1460,6 +1460,15 @@ class Parser {
     const body = this.expr();
     this.eatSym("}");
     if (name === "sum" || name === "count") return { k: "map", list: args[0]!, item, body, span, agg: name, ...(args[1] ? { init: args[1] } : {}) };
+    if (name === "first" || name === "last") {
+      // `by turn` orders the rows that hold by a field of theirs; without it, they are in the collection's order.
+      let by: string | undefined;
+      if (this.isId("by") && this.peek().span.line === this.peekAt(-1).span.line) {
+        this.i++;
+        by = this.eatId();
+      }
+      return { k: "map", list: args[0]!, item, body, span, agg: name, ...(by ? { by } : {}) };
+    }
     return { k: "map", list: args[0]!, item, body, span };
   }
 

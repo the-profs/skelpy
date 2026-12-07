@@ -72,7 +72,7 @@ describe("kinds are checked before a program runs", () => {
     refuses(effect(`let x = fold(count, 0) { acc, n in acc }`), /expected a List, found Int/);
     refuses(effect(`let x = append([1], "a")`), /a list of Int cannot take Text/);
     refuses(effect(`let x = "a" eur`), /a money suffix follows an Int, found Text/);
-    refuses(effect(`count <- -"a"`), /a minus wants an Int, found Text/);
+    refuses(effect(`count <- -"a"`), /a minus wants an Int or an amount, found Text/);
     refuses(effect(`let x = not 3`), /not wants a Bool, found Int/);
     expect(() => load(effect(`if total < 5 eur and count > 1 { count <- 1 }`))).not.toThrow();
   });

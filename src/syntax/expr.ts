@@ -30,7 +30,8 @@ export type SExpr = {
   | { k: "pending"; name: string }
   | { k: "forgotten"; subject: SExpr }
   // `sum` and `count` are a map that the language adds up: `sum(rows, 0 eur) { r in r.total }`, `count(rows) { r in r.open }`.
-  | { k: "map"; list: SExpr; item: string; body: SExpr; agg?: "sum" | "count"; init?: SExpr }
+  // `first(rows) { r in cond } by field`: the row that holds, with the smallest field, or the first in order.
+  | { k: "map"; list: SExpr; item: string; body: SExpr; agg?: "sum" | "count" | "first" | "last"; init?: SExpr; by?: string }
   | { k: "record"; name: string; fields: { name: string; value: SExpr; at?: Span }[] }
   | { k: "currency"; a: SExpr; cur: string }
 );

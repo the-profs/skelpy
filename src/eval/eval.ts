@@ -103,6 +103,7 @@ export function evalExpr(e: SExpr, env: Env, hooks?: EvalHooks): Value {
         xs.push(evalExpr(e.body, scope, hooks));
       }
       if (!e.agg) return { t: "list", xs };
+      if (e.agg === "first" || e.agg === "last") return chosen(list.xs, xs, e.agg, e.by);
       hooks?.onAggregate?.(e, list.xs, xs);
       if (e.agg === "count") return vint(BigInt(xs.filter(isTruthy).length));
       return xs.reduce((sum, value) => bin("+", sum, value), e.init ? evalExpr(e.init, env, hooks) : vint(0));
@@ -110,6 +111,7 @@ export function evalExpr(e: SExpr, env: Env, hooks?: EvalHooks): Value {
     case "unop": {
       const a = evalExpr(e.a, env, hooks);
       if (e.op === "not") return vbool(!isTruthy(a));
+      if (a.t === "money") return { t: "money", cents: checked(-a.cents, "-"), cur: a.cur };
       if (a.t !== "int") throw new Error("neg expects int");
       return vint(checked(-a.n, "-"));
     }
@@ -149,6 +151,12 @@ export function evalExpr(e: SExpr, env: Env, hooks?: EvalHooks): Value {
         const args = e.args.map((arg) => evalExpr(arg, env, hooks));
         return hooks.message?.(e.name, args, env) ?? NONE;
       }
+      if ((e.name === "min" || e.name === "max") && e.args.length === 2) {
+        const a = reveal(evalExpr(e.args[0]!, env, hooks));
+        const b = reveal(evalExpr(e.args[1]!, env, hooks));
+        const less = order(a, b) <= 0;
+        return e.name === "min" ? (less ? a : b) : less ? b : a;
+      }
       if (e.name === "append" && e.args.length === 2) {
         const list = evalExpr(e.args[0]!, env, hooks);
         if (list.t !== "list") throw new Error("append expects a list");
@@ -186,9 +194,20 @@ export function evalExpr(e: SExpr, env: Env, hooks?: EvalHooks): Value {
         if (!hooks?.idNew) throw new Error("Id.new is only available inside an effect");
         return hooks.idNew();
       }
+      if (e.recv.k === "name" && e.recv.n === "Int" && !env.has("Int") && e.name === "parse" && e.args.length === 1) {
+        const text = reveal(evalExpr(e.args[0]!, env, hooks));
+        if (text.t !== "text") throw new Error("Int.parse takes a Text");
+        return parseInt64(text.s);
+      }
       if (e.name === "short" && e.args.length === 0) {
         const recv = evalExpr(e.recv, env, hooks);
         return vtext(shortId(recv));
+      }
+      if (LIBRARY_NAMES.has(e.name)) {
+        const recv = reveal(evalExpr(e.recv, env, hooks));
+        const args = e.args.map((arg) => reveal(evalExpr(arg, env, hooks)));
+        const done = library(recv, e.name, args);
+        if (done !== undefined) return done;
       }
       if (e.name === "contains" && e.args.length === 1) {
         const recv = evalExpr(e.recv, env, hooks);
@@ -328,4 +347,99 @@ function bin(op: string, a: Value, b: Value): Value {
   if ((a.t === "money" || b.t === "money") && (op === "/" || op === "%")) throw new Error("money cannot be divided");
   if (a.t === "text" && b.t === "text" && op === "+") return vtext(a.s + b.s);
   throw new Error(`cannot ${op} ${a.t} and ${b.t}`);
+}
+
+// ---- the library (roadmap 3.2): what each kind can be asked, and nothing else; the type checker holds the list.
+
+const LIBRARY_NAMES = new Set(["length", "trim", "lower", "upper", "starts_with", "ends_with", "first", "last", "percent", "split"]);
+
+// How two values of one kind are ordered: numbers, amounts of one currency, times, and texts by their characters.
+function order(a: Value, b: Value): number {
+  if (a.t === "int" && b.t === "int") return a.n < b.n ? -1 : a.n > b.n ? 1 : 0;
+  if (a.t === "money" && b.t === "money" && a.cur === b.cur) return a.cents < b.cents ? -1 : a.cents > b.cents ? 1 : 0;
+  if (a.t === "text" && b.t === "text") return a.s < b.s ? -1 : a.s > b.s ? 1 : 0;
+  throw new Error(`cannot order ${a.t} and ${b.t}`);
+}
+
+// The row of `first` or `last`: of the rows whose body holds, the one with the smallest field `by` (or the largest),
+// the earliest of those that tie (or the latest); without `by`, the first or the last in order.
+function chosen(rows: Value[], held: Value[], agg: "first" | "last", by: string | undefined): Value {
+  let best: Value | undefined;
+  let bestKey: Value | undefined;
+  rows.forEach((row, i) => {
+    if (!isTruthy(held[i]!)) return;
+    if (!by) {
+      if (agg === "last" || best === undefined) best = row;
+      return;
+    }
+    const key = reveal(field(reveal(row), by) ?? NONE);
+    if (best === undefined || (agg === "first" ? order(key, bestKey!) < 0 : order(key, bestKey!) >= 0)) {
+      best = row;
+      bestKey = key;
+    }
+  });
+  return best === undefined ? NONE : { t: "some", v: best };
+}
+
+// The number a text writes: digits, with a minus before them, and nothing else; none for anything else, and for a
+// number beyond the 64 bits an Int holds.
+function parseInt64(text: string): Value {
+  if (!/^-?\d{1,19}$/.test(text)) return NONE;
+  const n = BigInt(text);
+  return fitsInt(n) ? { t: "some", v: vint(n) } : NONE;
+}
+
+// A whole number divided, rounded as it says.
+function divide(n: bigint, d: bigint, rounding: string): bigint {
+  const q = n / d;
+  const r = n % d;
+  if (r === 0n) return q;
+  const away = (n < 0n) !== (d < 0n) ? q - 1n : q + 1n;
+  if (rounding === "down") return q;
+  if (rounding === "up") return away;
+  const twice = (r < 0n ? -r : r) * 2n;
+  const half = d < 0n ? -d : d;
+  if (twice < half) return q;
+  if (twice > half) return away;
+  if (rounding === "half_up") return away;
+  return q % 2n === 0n ? q : away;
+}
+
+function library(recv: Value, name: string, args: Value[]): Value | undefined {
+  if (recv.t === "text") {
+    if (name === "length") return vint([...recv.s].length);
+    if (name === "trim") return vtext(recv.s.trim());
+    if (name === "lower") return vtext(recv.s.toLowerCase());
+    if (name === "upper") return vtext(recv.s.toUpperCase());
+    if (name === "starts_with" && args[0]?.t === "text") return vbool(recv.s.startsWith(args[0].s));
+    if (name === "ends_with" && args[0]?.t === "text") return vbool(recv.s.endsWith(args[0].s));
+  }
+  if (recv.t === "list") {
+    if (name === "length") return vint(recv.xs.length);
+    if (name === "first") return recv.xs.length ? { t: "some", v: recv.xs[0]! } : NONE;
+    if (name === "last") return recv.xs.length ? { t: "some", v: recv.xs[recv.xs.length - 1]! } : NONE;
+  }
+  if (recv.t === "money") {
+    if (name === "percent" && args[0]?.t === "int" && args[1]?.t === "text") {
+      return { t: "money", cents: checked(divide(recv.cents * args[0].n, 100n, args[1].s), "percent"), cur: recv.cur };
+    }
+    if (name === "split" && args[0]?.t === "int") {
+      // The parts sum back to the amount: each is the amount divided, toward zero, and the smallest units left are
+      // given one each to the first parts.
+      const n = args[0].n;
+      if (n < 1n) throw new Error("an amount is split into one part or more");
+      if (n > 10_000n) throw new Error("an amount is split into at most 10000 parts");
+      const base = recv.cents / n;
+      let left = recv.cents - base * n;
+      const step = left < 0n ? -1n : 1n;
+      const parts: Value[] = [];
+      for (let i = 0n; i < n; i++) {
+        const extra = left === 0n ? 0n : step;
+        left -= extra;
+        parts.push({ t: "money", cents: base + extra, cur: recv.cur });
+      }
+      return { t: "list", xs: parts };
+    }
+  }
+  return undefined;
 }
