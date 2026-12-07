@@ -1,12 +1,12 @@
 import type { Param } from "../syntax/expr.ts";
-import { reveal, show, vint, vtext, type Value } from "../value/value.ts";
+import { idKey, idOfHex, reveal, show, vint, vtext, type Value } from "../value/value.ts";
 
 // What an effect gave back, as `skelpy call` prints it: an Id, a number, an amount, or a text as the command takes
 // it, so it can be given to the next call; anything else as a value is shown. Nothing when it gave nothing.
 export function resultText(value: Value | undefined): string {
   const v = reveal(value);
   if (!v || v.t === "none") return "";
-  if (v.t === "id") return [...v.b].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  if (v.t === "id") return idKey(v);
   if (v.t === "int") return String(v.n);
   if (v.t === "money") return String(v.cents);
   if (v.t === "text") return v.s;
@@ -31,10 +31,9 @@ export function callArgs(effect: string, all: Param[], words: string[]): Value[]
       return { t: "money", cents: BigInt(word), cur: (param.type.arg?.name ?? "eur").toUpperCase() };
     }
     if (param.type.name === "Id") {
-      if (!/^[0-9a-f]{32}$/i.test(word)) throw bad(`"${word}" is not 32 hex digits`);
-      const b = new Uint8Array(16);
-      for (let k = 0; k < 16; k++) b[k] = Number.parseInt(word.slice(k * 2, k * 2 + 2), 16);
-      return { t: "id", b };
+      const id = idOfHex(word);
+      if (!id) throw bad(`"${word}" is not 32 hex digits`);
+      return id;
     }
     throw bad("the command line cannot pass this type");
   });

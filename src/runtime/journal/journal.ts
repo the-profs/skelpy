@@ -8,7 +8,6 @@ import type { SExpr } from "../../syntax/expr.ts";
 import {
   CROSS,
   carriedKey,
-  foreignDeliveries,
   eventFrom,
   eventValue,
   RowFold,
@@ -21,7 +20,6 @@ import {
   hasMagic,
   isRowPatch,
   legacyFrames,
-  callKey,
   LOG_FORMAT,
   LOG_MAGIC,
   readHeader,
@@ -39,7 +37,7 @@ import type { CheckpointData } from "./checkpoint.ts";
 import { tokenKey } from "../call/admit.ts";
 import { redactValue } from "../../value/personal.ts";
 import { carryRows, rowsWritten } from "../../value/rows.ts";
-import { field, idKey, mapContainers, rec, reveal, vint, vtext, vid, NONE, type Value } from "../../value/value.ts";
+import { field, idKey, mapContainers, rec, reveal, vint, vtext, NONE, type Value } from "../../value/value.ts";
 
 // When a job of `every` is next due after a time: a period later, or the next time of day in its zone.
 export function nextEvery(job: EveryJob, after: bigint): bigint {

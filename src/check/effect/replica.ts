@@ -1,7 +1,6 @@
-import { fail, type Span } from "../../errors/errors.ts";
+import { fail } from "../../errors/errors.ts";
 import type { SExpr } from "../../syntax/expr.ts";
 import type { Item, Stmt } from "../../syntax/parser.ts";
-import type { Ui } from "../../syntax/ui.ts";
 import type { Program } from "../program.ts";
 import { pureReads } from "../pure.ts";
 import { childExprs, walkUi } from "../walk.ts";

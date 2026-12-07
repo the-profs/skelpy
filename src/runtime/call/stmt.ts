@@ -5,7 +5,7 @@ import type { Item, Stmt } from "../../syntax/parser.ts";
 import type { SessionState } from "../session/presence.ts";
 import type { Program } from "../../check/program.ts";
 import { carryRows, hasTwins, rowAt, sameRow } from "../../value/rows.ts";
-import { equal, field, isTruthy, rec, reveal, setField, vint, vtext, NONE, type Value } from "../../value/value.ts";
+import { field, isTruthy, rec, reveal, setField, vint, vtext, NONE, type Value } from "../../value/value.ts";
 import type { Outcome } from "./outcome.ts";
 import { showExpr } from "../../syntax/show.ts";
 import { childExprs } from "../../check/walk.ts";

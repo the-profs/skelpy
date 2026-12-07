@@ -2,6 +2,22 @@ import type { SExpr } from "../syntax/expr.ts";
 import type { Ui } from "../syntax/ui.ts";
 import { field, rec, vint, vtext, NONE, type Value } from "../value/value.ts";
 
+// The paths the server answers itself. A screen's address starts with none of them, and the compiler says so.
+export const ROUTES = {
+  live: "/live",
+  operator: "/operator",
+  account: "/account",
+  screens: "/screens",
+  styles: "/styles",
+  runtime: "/runtime.js",
+  sheet: "/app.css",
+} as const;
+
+// So long an address at most, and so many addresses before it, as a window says them: a browser keeps longer ones,
+// and a window of this program never makes them.
+export const ADDRESS_MAX = 2048;
+export const TRAIL_MAX = 64;
+
 export function uiValue(ui: Ui[]): Value {
   return { t: "list", xs: ui.map(oneUi) };
 }

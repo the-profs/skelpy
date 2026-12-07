@@ -1,6 +1,6 @@
 import { createHash, createHmac, timingSafeEqual } from "crypto";
 import { encode } from "../../value/codec.ts";
-import { vint, vtext, type Value } from "../../value/value.ts";
+import { hexOf, vint, vtext, type Value } from "../../value/value.ts";
 
 // What the log keeps of a token. The token is what a window holds in its cookie and proves who it is, so it is
 // not written down: a copy of the log must not be a way in.
@@ -120,7 +120,7 @@ function decodeGate(params: { type: { name: string } }[], body: string): Value[]
 export function newToken(): string {
   const bytes = new Uint8Array(16);
   crypto.getRandomValues(bytes);
-  return [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
+  return hexOf(bytes);
 }
 
 // A code that links a second device is typed by a person, so it has no letter that looks like another: 10 of

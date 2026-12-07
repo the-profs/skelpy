@@ -3,6 +3,8 @@
 // opens the same screen, and the browser's back and forward ask the server for the screen they come to, which it
 // checks as it checks a link. `back` in a screen goes back in the browser's history as well, so the two never part.
 
+import { TRAIL_MAX } from "../wire/wire.ts";
+
 // What the browser keeps with each address: how many addresses of this program are before it, and which.
 export type Entry = { depth: number; trail: string[] };
 
@@ -19,7 +21,6 @@ type Browser = {
   };
 };
 
-const TRAIL_MAX = 64;
 
 function entryOf(state: unknown): Entry {
   const held = state as { skelpy?: Entry } | null;
