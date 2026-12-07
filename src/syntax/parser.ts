@@ -51,7 +51,8 @@ export type Item =
   | { k: "pure"; name: string; params: Param[]; ret: SType; body: SExpr; span: Span }
   | { k: "effect"; name: string; params: Param[]; ret?: SType; locks: string[]; body: Stmt[]; was?: Was; span: Span }
   | { k: "screen"; name: string; params: Param[]; sees: string[]; allow: SExpr | null; locals: Stmt[]; presence: Stmt[]; ui: Ui[]; was?: Was; span: Span }
-  | { k: "flow"; name: string; collection: string; params: Param[]; view: string; limit: number; where: SExpr | null; sort: string | null; span: Span }
+  // `sort field desc` orders from the largest; `limit 50 from end` shows the last rows of that order, as a chat does.
+  | { k: "flow"; name: string; collection: string; params: Param[]; view: string; limit: number; fromEnd?: boolean; where: SExpr | null; sort: string | null; desc?: boolean; span: Span }
   | { k: "enum"; name: string; tags: string[]; was?: Was; span: Span }
   | { k: "test"; name: string; body: Stmt[]; span: Span }
   | { k: "component"; name: string; params: Param[]; ui: Ui[]; span: Span }
@@ -534,9 +535,17 @@ class Parser {
     const view = this.qname();
     this.eatWord("limit");
     const limit = Number(this.eatNum());
+    let fromEnd = false;
+    if (this.isId("from")) {
+      this.i++;
+      if (!this.isId("end")) fail(this.peek().span, `limit ${limit} from end shows the last rows`, `flow ${name}(${collection}) as ${view} limit ${limit} from end`);
+      this.i++;
+      fromEnd = true;
+    }
     // `where` and `sort` may come in either order, each once.
     let where: SExpr | null = null;
     let sort: string | null = null;
+    let desc = false;
     for (;;) {
       if (this.isId("where")) {
         if (where) fail(this.peek().span, `flow ${name} says where once`);
@@ -546,9 +555,13 @@ class Parser {
         if (sort) fail(this.peek().span, `flow ${name} says sort once`);
         this.i++;
         sort = this.eatId();
+        if (this.isId("desc")) {
+          this.i++;
+          desc = true;
+        } else if (this.isId("asc")) this.i++;
       } else break;
     }
-    return { k: "flow", name, collection, params, view, limit, where, sort, span };
+    return { k: "flow", name, collection, params, view, limit, where, sort, ...(desc ? { desc } : {}), ...(fromEnd ? { fromEnd } : {}), span };
   }
 
   private test(): Item {

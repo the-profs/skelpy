@@ -293,7 +293,7 @@ function applyFlows(host: SurfaceHost, env: Env, screen: ScreenItem, session: st
       const arg = args?.[i];
       if (arg) scope.set(param.name, evalExpr(arg, env));
     });
-    const window = cachedWindow(host.prog, host.flow, host.seq, flow, scope, host.sessions.get(session)?.scroll.get(flow.name) ?? 0, host.flowCap);
+    const window = cachedWindow(host.prog, host.flow, host.seq, flow, scope, host.sessions.get(session)?.scroll.get(flow.name) ?? null, host.flowCap);
     env.set(flow.name, forViewer(window, host.sessions.get(session)?.id));
   }
 }

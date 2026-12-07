@@ -209,7 +209,7 @@ test "name" {
 
 `invariant count(slots) { s in s.seats_left < 0 } == 0` is a rule of the state: a `Bool` that reads the shared state and the pures, and not `caller`, `now`, or an effect. Every test checks each invariant after each of its lines, and says which one broke after which line; `skelpy test --simulate` checks them after each step. A server does not check them. `invariant` is a word only where an item starts.
 
-A `flow` names a collection, the view it sends, and how many rows at most; then `where`, the rows it keeps, and `sort`, a field of the view, in either order and each once: `flow class(enrolments) as ClassRow limit 100 where teacher == caller sort turn`. `locks rows` is written in an effect's header, `effect promote(id: Id) locks rows {`.
+A `flow` names a collection, the view it sends, and how many rows at most; then `where`, the rows it keeps, and `sort`, a field of the view, from the smallest or with `desc` from the largest, in either order and each once: `flow class(enrolments) as ClassRow limit 100 where teacher == caller sort turn`. Rows of the same value keep the collection's order. `limit 50 from end` shows the last 50 rows of that order, as a chat shows its last messages, and goes on showing the last as rows come, until the window scrolls; without it, a window shows the first. Neither `where` nor `sort` reads a personal field: which rows a window gets, and their order, would tell it something of a value that is sealed for it. `locks rows` is written in an effect's header, `effect promote(id: Id) locks rows {`.
 
 A record in the files here is one field per line, and its closing `}` is alone on the following line. The compiler follows the braces, so the same record on a single line is the same program.
 

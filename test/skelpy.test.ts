@@ -4938,3 +4938,38 @@ describe("the library (roadmap 3.2)", () => {
     }
   });
 });
+
+describe("the order and the window of a flow (roadmap 3.3)", () => {
+  const chat = (flow: string) => `record Message {\n  id: Id\n  n: Int\n  body: Text\n}\nview Line(Message) {\n  allow anyone\n  id\n  n\n  body\n}\nshared messages: List[Message] = []\nshared said = 0\n${flow}\neffect say(body: Text) {\n  allow anyone\n  said <- said + 1\n  let id = Id.new()\n  messages[id] <- Message { id: id, n: said, body: body }\n}\nscreen Chat sees Line {\n  for m in recent key m.id {\n    text "{m.body}"\n  }\n}\n`;
+  const bodies = (world: World, who: string) => (show(world.snapshot(who, true)).match(/m[0-9]+/g) ?? []).join(" ");
+  const said = (world: World, from: number, to: number) => {
+    for (let n = from; n <= to; n++) world.call("say", "anna", [vtext(`m${n}`)]);
+  };
+
+  test("limit from end shows the last rows, in their order, and goes on showing the last as rows come", () => {
+    const world = new World(load(chat("flow recent(messages) as Line limit 3 from end sort n")));
+    world.session("bruno");
+    said(world, 1, 5);
+    expect(bodies(world, "bruno")).toBe("m3 m4 m5");
+    said(world, 6, 6);
+    expect(bodies(world, "bruno")).toBe("m4 m5 m6");
+    // A window that scrolled to the top stays there.
+    world.setScroll("bruno", "recent", 0);
+    said(world, 7, 7);
+    expect(bodies(world, "bruno")).toBe("m1 m2 m3");
+  });
+
+  test("sort desc orders from the largest, and the first rows of it are the latest", () => {
+    const world = new World(load(chat("flow recent(messages) as Line limit 3 sort n desc")));
+    world.session("bruno");
+    said(world, 1, 5);
+    expect(bodies(world, "bruno")).toBe("m5 m4 m3");
+    expect(() => load(chat("flow recent(messages) as Line limit 3 from start sort n"))).toThrow(/limit 3 from end shows the last rows/);
+  });
+
+  test("a flow neither filters nor sorts by a personal field, whose value the order would tell", () => {
+    const personal = chat("flow recent(messages) as Line limit 3 sort body").replace("  body: Text\n}\nview", "  personal body of id: Text\n}\nview");
+    expect(() => load(personal)).toThrow(/body is personal, and the order of the rows would tell every window something of it/);
+    expect(() => load(personal.replace("sort body", "where body == \"x\""))).toThrow(/body is personal, and which rows a window gets would tell it something of it/);
+  });
+});
