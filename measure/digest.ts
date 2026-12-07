@@ -16,7 +16,8 @@ if (!stamp) {
   console.log("no run under measure/work/");
   process.exit(0);
 }
-const root = stamp.includes("/") ? stamp : join(work, stamp);
+// A folder that is there, as a path on any system, or the name of a measure under measure/work/.
+const root = existsSync(stamp) ? stamp : join(work, stamp);
 
 const short = (text: string) => (text.length > WIDTH ? `${text.slice(0, WIDTH)} [... ${text.length - WIDTH} more]` : text);
 
