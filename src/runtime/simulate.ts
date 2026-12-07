@@ -9,6 +9,7 @@ import type { Item, Stmt } from "../syntax/parser.ts";
 import { encode } from "../value/codec.ts";
 import { readyHeads } from "./journal/crossing.ts";
 import { World } from "./world.ts";
+import { seededIds } from "../value/value.ts";
 
 export type Broken = { test: string; seed: number; reason: string; trace: string[] };
 
@@ -33,7 +34,8 @@ class Failure extends Error {}
 export function simulateTest(prog: Program, test: Item & { k: "test" }, seed: number): Broken | null {
   const roll = random(seed);
   const trace: string[] = [];
-  let world = new World(prog);
+  // The identities of the seed, so a replay hands out the same ones.
+  let world = new World(prog, undefined, { ids: seededIds(seed) });
   world.autoDeliver = false;
   const env = world.testEnv();
   const holds = (after: string) => {

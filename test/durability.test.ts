@@ -7,7 +7,7 @@ import { argsHash, frame, LOG_FORMAT } from "../src/log/log.ts";
 import { load, World } from "../src/runtime/world.ts";
 import { serveProgram } from "../src/serve/http.ts";
 import { decode, encode } from "../src/value/codec.ts";
-import { field, NONE, rec, vint, vtext, type Value } from "../src/value/value.ts";
+import { field, NONE, rec, seededIds, vint, vtext, type Value } from "../src/value/value.ts";
 
 const source = `
   record Note { id: Id, body: Text }
@@ -47,9 +47,11 @@ function track(path: string, world: World): World {
 
 // A server that is started again is a process that ended, so the file is let go of first.
 const opened = new Map<string, World>();
-function open(path: string, store?: StoreKind): World {
+// A world opened on the log at the path. Two worlds compared hand out the same identities when given the same
+// seed's: identities are random, and a seed's are the same for the same count.
+function open(path: string, store?: StoreKind, ids?: (n: number) => Value): World {
   opened.get(path)?.closeLog?.();
-  const world = track(path, new World(load(source)));
+  const world = track(path, new World(load(source), undefined, { ids }));
   attachLog(world, path, { store });
   opened.set(path, world);
   return world;
@@ -287,8 +289,8 @@ describe("a restart is not an event", () => {
     test(`random people, calls, and restarts, seed ${seed}`, () => {
       inDir((path) => {
         const roll = lcg(seed);
-        const steady = new World(load(source));
-        let restarted = open(path);
+        const steady = new World(load(source), undefined, { ids: seededIds(seed) });
+        let restarted = open(path, undefined, seededIds(seed));
         const people: string[] = [];
         for (let step = 0; step < 80; step++) {
           const pick = roll();
@@ -306,7 +308,7 @@ describe("a restart is not an event", () => {
             expect(b.ok).toBe(a.ok);
           } else {
             restarted.flush?.();
-            restarted = open(path);
+            restarted = open(path, undefined, seededIds(seed));
           }
         }
         expect(restarted.read("notes")).toEqual(steady.read("notes"));

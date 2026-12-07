@@ -42,6 +42,47 @@ export function vbool(v: boolean): Value {
   return { t: "bool", v };
 }
 
+// A new identity: 128 bits from the system's source of randomness, so one cannot be guessed from another. The log
+// keeps each one where it is written, so reading the log gives the same identities back.
+export function randomId(): Value {
+  const b = new Uint8Array(16);
+  crypto.getRandomValues(b);
+  return { t: "id", b };
+}
+
+// The identities of a seed, the same on every machine: the n-th identity a world hands out is a mix of the seed and
+// n, so a world read back from a log goes on with the same ones as the world that wrote it. For a simulation, whose
+// seed replays its steps, and for tests that compare two worlds.
+export function seededIds(seed: number): (n: number) => Value {
+  return (n) => {
+    let state = (Math.imul(seed ^ 0x9e3779b9, 2654435761) ^ Math.imul(n + 1, 0x85ebca6b)) >>> 0 || 1;
+    const b = new Uint8Array(16);
+    const view = new DataView(b.buffer);
+    for (let i = 0; i < 4; i++) {
+      state ^= state << 13;
+      state >>>= 0;
+      state ^= state >>> 17;
+      state ^= state << 5;
+      state >>>= 0;
+      view.setUint32(i * 4, state);
+    }
+    return { t: "id", b };
+  };
+}
+
+// An identity as a person reads it: eight characters of its last forty bits, in the letters that are not mistaken
+// for others (Crockford's base 32, without I, L, O, and U), in two groups. It is to read, and does not name a row:
+// two identities may share it.
+const SHORT = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+export function shortId(id: Value): string {
+  if (id.t !== "id") throw new Error("short is asked of an Id");
+  let bits = 0n;
+  for (const byte of id.b.slice(11)) bits = (bits << 8n) | BigInt(byte);
+  let out = "";
+  for (let i = 7; i >= 0; i--) out += SHORT[Number((bits >> BigInt(i * 5)) & 31n)];
+  return `${out.slice(0, 4)}-${out.slice(4)}`;
+}
+
 export function vid(n: number): Value {
   const b = new Uint8Array(16);
   const view = new DataView(b.buffer);

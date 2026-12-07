@@ -16,7 +16,7 @@ import { serveProgram, sessionCookie, slowLink, styleSheets, thin, writeScreens 
 import { applyRowPatch, eventValue, RowFold } from "../src/log/log.ts";
 import { carryRows, fingerprint, hasTwins, lookupStats, placeStats, rowAt, rowsWith, rowsWritten, sameRow } from "../src/value/rows.ts";
 import { callArgs } from "../src/serve/args.ts";
-import { equal, field, listOf, rec, reveal, show, vid, vint, vtext, NONE, type Value } from "../src/value/value.ts";
+import { equal, field, listOf, rec, reveal, seededIds, shortId, show, vid, vint, vtext, NONE, type Value } from "../src/value/value.ts";
 import type { SExpr } from "../src/syntax/expr.ts";
 import { exprValue, valueToExpr } from "../src/wire/wire.ts";
 
@@ -4795,5 +4795,44 @@ describe("a server built into one file", () => {
     } finally {
       server.stop(true);
     }
+  });
+});
+
+describe("identities (roadmap 3.1)", () => {
+  const source = `record Order {\n  id: Id\n  n: Int\n}\nshared orders: List[Order] = []\nshared last = ""\neffect place(n: Int) -> Id {\n  allow anyone\n  let id = Id.new()\n  orders[id] <- Order { id: id, n: n }\n  last <- id.short()\n  id\n}\nscreen Page {\n  text "{last}"\n}\n`;
+
+  test("a new identity is random, and the log keeps it, so a world read from the log has the same one", () => {
+    const world = new World(load(source));
+    const ids = [1n, 2n, 3n].map((n) => world.call("place", "anna", [vint(n)]).result!);
+    // Not one after another: no two share their first twelve bytes, as counted ones did.
+    const heads = new Set(ids.map((id) => (id.t === "id" ? Buffer.from(id.b.slice(0, 12)).toString("hex") : "")));
+    expect(heads.size).toBe(3);
+    const other = new World(load(source));
+    expect(other.call("place", "anna", [vint(1n)]).result).not.toEqual(ids[0]);
+    const again = new World(load(source));
+    again.loadLog(world.exportLog());
+    expect(again.read("orders")).toEqual(world.read("orders"));
+  });
+
+  test("a seed's identities are the same for the same count, so two worlds of one seed hand out the same", () => {
+    const ids = seededIds(7);
+    expect(ids(3)).toEqual(seededIds(7)(3));
+    expect(ids(3)).not.toEqual(ids(4));
+    expect(seededIds(8)(3)).not.toEqual(ids(3));
+    const a = new World(load(source), undefined, { ids: seededIds(7) });
+    const b = new World(load(source), undefined, { ids: seededIds(7) });
+    expect(a.call("place", "anna", [vint(1n)]).result).toEqual(b.call("place", "anna", [vint(1n)]).result);
+  });
+
+  test("id.short() is eight letters to read, in two groups, without letters mistaken for others", () => {
+    const world = new World(load(source));
+    world.call("place", "anna", [vint(1n)]);
+    const last = world.read("last");
+    expect(last?.t === "text" && last.s).toMatch(/^[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}$/);
+    // An identity of an older log, counted, has its count in these bits too, so two of them read apart.
+    expect(shortId(vid(1))).toBe("000G-0000");
+    expect(shortId(vid(2))).not.toBe(shortId(vid(1)));
+    expect(shortId({ t: "id", b: new Uint8Array(16).fill(255) })).toBe("ZZZZ-ZZZZ");
+    expect(() => load(source.replace("id.short()", "\"x\".short()"))).toThrow(/short is asked of an Id/);
   });
 });

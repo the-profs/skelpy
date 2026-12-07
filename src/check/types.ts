@@ -1103,7 +1103,11 @@ class Checker {
       return BOOL;
     }
     if (e.name === "of") return INT;
-    this.err(e.span, `${show(recv)} has no method ${e.name}`, "the methods are contains, of, Id.new, and a secret's query and verify");
+    if (e.name === "short") {
+      if (!fits(recv, ID) || args.length) this.err(e.span, `short is asked of an Id, with nothing, found ${show(recv)}`, "text \"{order.id.short()}\"");
+      return TEXT;
+    }
+    this.err(e.span, `${show(recv)} has no method ${e.name}`, "the methods are contains, of, short, Id.new, and a secret's query and verify");
     return ANY;
   }
 
