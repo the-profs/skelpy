@@ -93,7 +93,7 @@ export const TOOLS: Tool[] = [
   {
     name: "check",
     title: "Check a program",
-    description: "Compile a program and give every mistake, each with its file, line, column, reason, what to try, its kind, and the edits that mend it when the compiler is sure of them. Give the path of the program; give source too to check that text as the program's file without writing it. Call it after every change.",
+    description: "Compile a program and give every mistake, each with its file, line, column, reason, what to try, its kind, and the edits that mend it when the compiler is sure of them. Give the path of the program; give source too to check that text as the program's file without writing it, for a file that is on disk or not yet. Call it after every change.",
     inputSchema: { type: "object", properties: { path: PATH, source: { type: "string", description: "The text of the program's file, checked in place of what is on disk." } }, required: ["path"], additionalProperties: false },
     outputSchema: {
       type: "object",
@@ -241,12 +241,14 @@ export class McpServer {
     return { tools: {}, resources: {}, prompts: {} };
   }
 
-  // A path the agent gave, inside the folder the server runs in, and never outside it.
-  private inside(given: Json | undefined): string {
+  // A path the agent gave, inside the folder the server runs in, and never outside it. A file checked from the text
+  // given with it need not be on disk yet: its folder is where what it imports is looked for.
+  private inside(given: Json | undefined, fromText = false): string {
     if (typeof given !== "string" || given === "") throw new ToolError("path is the program's .sky file or its folder");
     const path = resolve(this.root, given);
     const rel = relative(this.root, path);
     if (rel.startsWith("..") || isAbsolute(rel)) throw new ToolError(`${given} is outside ${this.root}, the folder this server reads`);
+    if (fromText && !existsSync(path) && path.endsWith(".sky") && existsSync(dirname(path))) return path;
     if (!existsSync(path)) throw new ToolError(`no file or folder ${given}`);
     if (!statSync(path).isDirectory()) return path;
     try {
@@ -286,7 +288,7 @@ export class McpServer {
         return [all.filter((section) => wanted.includes(section.id)).map((section) => section.text).join("\n\n"), undefined];
       }
       case "check": {
-        const file = this.inside(args.path);
+        const file = this.inside(args.path, typeof args.source === "string");
         const source = typeof args.source === "string" ? args.source : readSource(readFileSync(file, "utf8"));
         try {
           const prog = resolveProgram(source, dirname(file), basename(file));

@@ -7,6 +7,7 @@ import { join } from "path";
 import { attachLog } from "../src/log/disk.ts";
 import { instantOf, nextAt } from "../src/runtime/calendar.ts";
 import { load, World } from "../src/runtime/world.ts";
+import { simulate } from "../src/runtime/simulate.ts";
 import { serveProgram } from "../src/serve/http.ts";
 import { decode, encode } from "../src/value/codec.ts";
 import { field, rec, show, vint, vtext, type Value } from "../src/value/value.ts";
@@ -521,5 +522,44 @@ screen Page { text "x" }
     const [mistake] = mistakesOf(() => load(program));
     expect(mistake?.reason).toBe("text is sent on as personal, and the log keeps it as the caller sent it, where forget cannot clear it");
     expect(mistake?.replace).toEqual([{ span: expect.anything(), old: "text", text: "personal text of caller" }]);
+  });
+});
+
+describe("what the measure with DeepSeek ran into", () => {
+  const shop = `shared stock = 10
+effect buy() {
+  allow anyone
+  if stock < 1 {
+    reject "sold out"
+  }
+  stock <- stock - 1
+}
+screen Shop { text "{stock}" }
+`;
+
+  test("stock = 0 on a test's first lines is what the test starts from, and a restart keeps it", () => {
+    // It did nothing: the effect read the program's 10, and the test failed though the guide shows this very line.
+    const prog = load(`${shop}test "nothing left" {\n  session anna\n  stock = 0\n  buy() as anna\n  expect reject "sold out"\n  expect stock == 0\n}\n`);
+    expect(new World(prog).runTests()).toEqual([]);
+    expect(simulate(prog, 200).map((run) => run.broken?.reason ?? null)).toEqual([null]);
+  });
+
+  test("a test does not write the state, nor say where it starts after a call", () => {
+    // `stock <- 0` in a test changed what the next line read, and a server that started again from its log lost it.
+    expect(mistakesOf(() => load(`${shop}test "t" {\n  stock <- 0\n}\n`))[0]?.reason).toBe("a test does not write stock: an effect does");
+    expect(mistakesOf(() => load(`${shop}test "t" {\n  session anna\n  buy() as anna\n  stock = 0\n}\n`))[0]?.reason).toBe("stock = sets what the test starts from, and line 12 has already called an effect");
+  });
+
+  test("a screen says what it keeps and who may open it in any order, and nothing after what it shows", () => {
+    // `allow` before `local` said: expected interface, found local.
+    expect(() => load(`shared n = 0\nscreen Desk {\n  allow caller == operator\n  local x = 1\n  text "{n} {x}"\n}\n`)).not.toThrow();
+    expect(mistakesOf(() => load(`shared n = 0\nscreen Desk {\n  text "{n}"\n  local x = 1\n}\n`))[0]?.reason).toBe("local goes at the top of screen Desk, before what it shows");
+    expect(mistakesOf(() => load(`shared n = 0\nscreen Desk {\n  42\n}\n`))[0]?.reason).toBe("expected something a screen shows, found 42");
+  });
+
+  test("a for over a field of a row says that a screen walks a flow", () => {
+    const source = `record Book {\n  id: Id\n  tags: List[Text]\n}\nview Card(Book) {\n  allow anyone\n  id\n  tags\n}\nshared books: List[Book] = []\nflow all_books(books) as Card limit 10\nscreen Shelf sees Card {\n  for book in all_books key book.id {\n    for tag in book.tags {\n      text "{tag}"\n    }\n  }\n}\n`;
+    // It said that book is not a module this file imports.
+    expect(mistakesOf(() => load(source))[0]?.reason).toBe("book.tags is a field of a row, and a for in a screen walks a flow, or presence");
   });
 });

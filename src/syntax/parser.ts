@@ -484,8 +484,14 @@ class Parser {
     this.eatSym("{");
     const locals: Stmt[] = [];
     const presence: Stmt[] = [];
-    while (this.isKw("local") || this.isKw("presence")) {
-      if (this.isKw("local")) {
+    let allow: SExpr | null = null;
+    // What a screen keeps and who may open it come first, in any order, before what it shows.
+    while (this.isKw("local") || this.isKw("presence") || this.isKw("allow")) {
+      if (this.isKw("allow")) {
+        if (allow) fail(this.peek().span, `screen ${name} says allow once`);
+        this.eatKw("allow");
+        allow = this.expr();
+      } else if (this.isKw("local")) {
         const s = this.eatKw("local").span;
         const n = this.eatId();
         this.eatSym("=");
@@ -501,13 +507,14 @@ class Parser {
         presence.push({ k: "presence", name: n, expr, span: s, ...(across ? { across: true } : {}) });
       }
     }
-    let allow: SExpr | null = null;
-    if (this.isKw("allow")) {
-      this.eatKw("allow");
-      allow = this.expr();
-    }
     const ui: Ui[] = [];
-    while (!this.isSym("}")) ui.push(this.ui());
+    while (!this.isSym("}")) {
+      const t = this.peek();
+      if (t.k === "kw" && (t.s === "local" || t.s === "presence" || t.s === "allow")) {
+        fail(t.span, `${t.s} goes at the top of screen ${name}, before what it shows`, `move the ${t.s} line above the first thing the screen shows`);
+      }
+      ui.push(this.ui());
+    }
     this.eatSym("}");
     return { k: "screen", name, params, sees, allow, locals, presence, ui, ...(was ? { was } : {}), span };
   }
@@ -903,7 +910,7 @@ class Parser {
       const name = this.qname();
       return { k: "component", name, args: this.componentArgs(), span };
     }
-    fail(t.span, `expected interface, found ${this.desc(t)}`);
+    fail(t.span, `expected something a screen shows, found ${this.desc(t)}`, `a screen shows ${[...UI_WORDS, "if", "for"].join(", ")}, or a component`);
   }
 
   private componentArgs(): { name: string; expr?: SExpr; action?: Action }[] {

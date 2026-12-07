@@ -112,6 +112,10 @@ describe("skelpy mcp", () => {
     expect(bad.content[0]!.text).toContain("see: get_documentation errors/unknown-name");
     const page = await call(server, "get_documentation", { sections: ["errors/unknown-name"] });
     expect(page.content[0]!.text).toStartWith("## unknown-name");
+    // A text checked as a file not written yet, as an agent tries a small program: it said there was no such file.
+    const draft = await call(server, "check", { path: "draft.sky", source: "shared n = 0\nscreen Desk {\n  text \"{n}\"\n}\n" });
+    expect(draft.structuredContent).toEqual({ ok: true, errors: [] });
+    expect((await call(server, "check", { path: "draft.sky" })).content[0]!.text).toBe("no file or folder draft.sky");
     const outside = await call(server, "check", { path: "../../etc/passwd" });
     expect(outside.isError).toBe(true);
     expect(outside.content[0]!.text).toContain("outside");

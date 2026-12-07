@@ -549,6 +549,57 @@ screen Detail(order: Id) sees Card {
 }
 ```
 
+## test-state
+
+A test says what the state starts from on its first lines, `stock = 0`, before it calls an effect; from then on, only the effects it calls change the state, as on a server. A test does not write the state with `<-`, and a `stock =` after a call is refused, since the log the test is read back from would not hold it.
+
+```sky wrong
+shared stock = 10
+
+effect buy() {
+  allow anyone
+  if stock < 1 {
+    reject "sold out"
+  }
+  stock <- stock - 1
+}
+
+screen Shop {
+  text "{stock} left"
+}
+
+test "a buy is refused when nothing is left" {
+  session anna
+  stock <- 0
+  buy() as anna
+  expect reject "sold out"
+}
+```
+
+```sky
+shared stock = 10
+
+effect buy() {
+  allow anyone
+  if stock < 1 {
+    reject "sold out"
+  }
+  stock <- stock - 1
+}
+
+screen Shop {
+  text "{stock} left"
+}
+
+test "a buy is refused when nothing is left" {
+  session anna
+  stock = 0
+  buy() as anna
+  expect reject "sold out"
+  expect stock == 0
+}
+```
+
 ## effect-in-place
 
 An effect changes the state, so it is not called where a value is read: in an `allow`, a pure, or the middle of an expression. It is called on a line of its own, from a button, or by a message. An effect that waits for a database is run by a window, `skelpy call`, `after` without a key, or `every`, which can wait for it.

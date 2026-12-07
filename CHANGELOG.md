@@ -70,6 +70,11 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 
 ### Fixed
 
+- `stock = 5` in a test, as the guide shows it, did nothing: the effects the test called read the program's start value. It is now what the test starts from, before its first call, and a test read back from its log after a restart starts from it too. `stock <- 0` in a test changed what the test's next line read and nothing a restart kept; it does not compile, and neither does a `stock =` after a call (`skelpy explain test-state`).
+- A screen that said `allow` before a `local` did not compile, with `expected interface, found local`. A screen says its `local`s, `presence`, and `allow` in any order before what it shows; one of them after it says so, and anything else a screen cannot show is said with what a screen shows.
+- `for tag in book.tags` in a screen, over a field of a row, said `book is not a module this file imports`. It says that a for in a screen walks a flow, or presence.
+- The `check` tool of `skelpy mcp`, given the text of a program for a file not written yet, said there was no such file. It checks the text as that file.
+
 - An argument that a call wrote into a personal field stayed in the log as the caller sent it, and `forget` did not clear it there: `add_note(text: Text)` writing `Note { owner: caller, body: text }` kept the text of a forgotten person's note in the log. The checker now names the parameters a write puts in a personal field, and the log keeps them as the person's whose field it is, the caller's or, as a teacher's mark for a student, the other's; an argument sent on to a personal parameter of another effect is refused until it is taken as personal, with the fix. The measure with DeepSeek found it: the program it wrote compiled, passed its tests, and kept the note.
 
 - A text of a screen that shows a pure the window runs, `text "{summary()}"`, was not painted again when what the pure reads changed: a call of a pure was not counted as reading, and of a pure's body only some forms were, not a text with holes, a list, or a method.

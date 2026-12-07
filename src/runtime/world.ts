@@ -170,6 +170,8 @@ export class World {
   private turnGateKey = "";
   private turnDeclassify: Value = NONE;
   private turnForgets: Value[] = [];
+  // What a test said its state starts from, before its first call: the state the log is read over, after a restart too.
+  private starts = new Map<string, Value>();
   // The parameters of the call that a write put in a personal field, each with the person whose field it is: the log
   // keeps them as that person's.
   private turnFiled = new Map<string, Value>();
@@ -1368,6 +1370,7 @@ export class World {
   restarted(): World {
     const next = new World(this.prog, undefined, { ids: this.idSource });
     next.autoDeliver = this.autoDeliver;
+    next.starts = this.starts;
     next.loadLog(this.exportLog());
     next.databases = this.databases;
     next.memoryDone = this.memoryDone;
@@ -2542,6 +2545,10 @@ export class World {
       get forcedFull() { return w.forcedFull; },
       get foldStats() { return w.foldStats; },
       get turnForgets() { return w.turnForgets; },
+      setStart: (name, value) => {
+        w.starts.set(name, value);
+        w.shared.set(name, value);
+      },
       get turnFiled() { return w.turnFiled; },
       get turnSchedule() { return w.turnSchedule; },
       get gateSeen() { return w.gateSeen; },
@@ -2624,6 +2631,7 @@ export class World {
     const w = this;
     return {
       get prog() { return w.prog; },
+      get starts() { return w.starts; },
       get header() { return w.header; },
       get log() { return w.log; },
       set log(value) { w.log = value; },
