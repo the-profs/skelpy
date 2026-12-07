@@ -636,6 +636,49 @@ screen Shop {
 }
 ```
 
+## replica-kind
+
+A value read from a replica is of the kind `Replica[T]`: a copy that may be old. It is read, shown, and written into a row like any value, and what is made from it is a copy too. It is never taken for the value it copies: no operator has the copy on one side and that value as it is now on the other, and the copy is not written back into it. An effect that takes a copy says so, `n: Replica[Int]`, since a message may bring it long after it was read; such a parameter is a copy of a value it does not name, so it is not written into, compared with, or combined with any value that has a replica. A row and a shared value hold what is written into them, so `Replica[...]` is the kind of a parameter.
+
+```sky wrong
+shared price = 5
+replica listed of price = 5
+
+effect quote(intent: Text) reads listed {
+  allow anyone
+  after 0.ms apply(listed) key intent else apply(listed)
+}
+
+effect apply(n: Int) {
+  allow caller == clock
+  price <- n
+}
+
+screen Shop {
+  text "{listed}"
+}
+```
+
+```sky
+shared price = 5
+replica listed of price = 5
+shared quoted = 0
+
+effect quote(intent: Text) reads listed {
+  allow anyone
+  after 0.ms apply(listed) key intent else apply(listed)
+}
+
+effect apply(n: Replica[Int]) {
+  allow caller == clock
+  quoted <- n
+}
+
+screen Shop {
+  text "{listed}"
+}
+```
+
 ## replica-read
 
 A replica is a copy that may be old, and an effect that reads one says so in its header: `reads catalog[product]` for the row it reads, by a parameter or `caller`, or `reads catalog` for all of it, which a pure that reads the replica reads too. Reading a copy takes no lock and is not a second row, so the effect writes its own row beside it. The map says what each effect reads of a copy, and the event keeps the position of the log it read the copy at. A replica the effect writes itself is current to it and is not said. A `reads` names a replica the effect reads, and only one.

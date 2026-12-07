@@ -68,6 +68,7 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 
 ### Changed
 
+- What is read of a replica is of the kind `Replica[T]`, which the type checker carries through every expression, `let`, pure, item of a list, and row of a flow (roadmap 4.1). An effect takes a copy only by a parameter `n: Replica[Int]`; one that took a copy as `Int` must now say it, and such a parameter is not written into, compared with, or combined with a value that has a replica (`skelpy explain replica-kind`). The pass that followed copies by their names is gone.
 - A value sealed for a window, a person's value in another's window, is `none` to `is none` there, as it is shown as nothing; it was neither `some` nor `none`.
 - A count, a sum, or a mean of a flow on a screen counted only the rows in the window, at most its `limit`, so a count of 50 open orders in a flow of 20 said 20. It counts every row the window may see now, on the server.
 - A commit that sends messages no longer reads every message waiting: with 20000 waiting, a checkout that sends 10 took 4.3 ms, and takes 0.25 ms, as with 1000. The box of a server's own commit takes the new messages in by their keys, and is read whole only for a log read back, a delivery, or a `stop`. `bench/outbox.ts` measures it, and CI runs it.
