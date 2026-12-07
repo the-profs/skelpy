@@ -17,6 +17,7 @@ import type { Path, Pattern, SExpr, SType } from "../syntax/expr.ts";
 import type { Item, Stmt } from "../syntax/parser.ts";
 import type { Action, Ui } from "../syntax/ui.ts";
 import { FOR_CAP, type Program } from "./program.ts";
+import { replicaRecord } from "./effect/replica.ts";
 import { anyStmt, innerBlocks, innerUis, walkUi } from "./walk.ts";
 import { ADDRESS_KINDS, serverPathOf } from "../runtime/session/address.ts";
 import { showExpr, showType } from "../syntax/show.ts";
@@ -292,6 +293,23 @@ class Checker {
     if (this.prog.records.has(type.name) || this.prog.messages.has(type.name)) return { k: "rec", name: type.name };
     this.errName(type.span, `unknown type ${type.name}`, type.name, [...this.prog.records.keys(), ...this.prog.enums.keys(), ...this.prog.messages.keys(), "Int", "Text", "Bool", "Id", "Time", "Money", "List", "Option"]);
     return ANY;
+  }
+
+  // A row of a flow, as a screen reads it: the record of the view, and a field it reads from a replica, which may be
+  // missing there, as an Option.
+  private rowOf(view: Item & { k: "view" }): Ty {
+    if (!view.lookups.length) return { k: "rec", name: view.of };
+    if (!this.dynamic.has(view.name)) {
+      const fields: Record<string, Ty> = {};
+      for (const field of this.prog.records.get(view.of)!.fields) fields[field.name] = this.declared(field.type);
+      for (const lookup of view.lookups) {
+        const rows = replicaRecord(this.prog, lookup.replica);
+        const found = rows ? this.fieldType(rows, lookup.field) : undefined;
+        fields[lookup.name] = found ? (found.k === "opt" ? found : { k: "opt", of: found }) : ANY;
+      }
+      this.dynamic.set(view.name, fields);
+    }
+    return { k: "rec", name: view.name };
   }
 
   private fieldsOf(record: string): string[] {
@@ -1268,7 +1286,7 @@ class Checker {
     const scope = this.paramScope(screen.params, this.globals());
     for (const flow of this.prog.flows.values()) {
       const view = this.prog.views.get(flow.view);
-      scope.set(flow.name, { k: "list", of: view && this.prog.records.has(view.of) ? { k: "rec", name: view.of } : ANY });
+      scope.set(flow.name, { k: "list", of: view && this.prog.records.has(view.of) ? this.rowOf(view) : ANY });
     }
     for (const local of [...screen.locals, ...screen.presence]) this.stmt(local, scope, { effect: null, result: null, out: { result: null } });
     formResets(screen.ui, screen.locals);

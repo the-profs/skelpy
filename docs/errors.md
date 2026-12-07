@@ -694,6 +694,90 @@ screen Shop {
 }
 ```
 
+## replica-field
+
+A field of a view may be read from a row of a replica, a copy that may be old: `price = catalog[product].price`. The row is found by a field the view shows, an `Id`; what is read is a field that a view of the replica's record shows to `anyone`; and the window receives it as an `Option`, since the copy may have no such row. Which rows a window gets, and their order, never depend on an old copy, so a flow does not filter or sort by such a field.
+
+```sky wrong
+record Product {
+  id: Id
+  price: Int
+}
+
+record Line {
+  id: Id
+  product: Id
+  qty: Int
+}
+
+shared products: List[Product] = []
+replica catalog of products = []
+shared lines: List[Line] = []
+
+view ProductCard(Product) {
+  allow anyone
+  id
+  price
+}
+
+view LineRow(Line) {
+  allow anyone
+  id
+  product
+  qty
+  price = catalog[product].price
+}
+
+flow by_price(lines) as LineRow limit 50 sort price
+
+screen Shop sees LineRow {
+  for line in by_price key line.id {
+    text "{line.qty}"
+  }
+}
+```
+
+```sky
+record Product {
+  id: Id
+  price: Int
+}
+
+record Line {
+  id: Id
+  product: Id
+  qty: Int
+}
+
+shared products: List[Product] = []
+replica catalog of products = []
+shared lines: List[Line] = []
+
+view ProductCard(Product) {
+  allow anyone
+  id
+  price
+}
+
+view LineRow(Line) {
+  allow anyone
+  id
+  product
+  qty
+  price = catalog[product].price
+}
+
+flow by_qty(lines) as LineRow limit 50 sort qty
+
+screen Shop sees LineRow {
+  for line in by_qty key line.id {
+    if line.price is some(price) {
+      text "{line.qty} at {price}"
+    }
+  }
+}
+```
+
 ## test-state
 
 A test says what the state starts from on its first lines, `stock = 0`, before it calls an effect; from then on, only the effects it calls change the state, as on a server. A test does not write the state with `<-`, and a `stock =` after a call is refused, since the log the test is read back from would not hold it.

@@ -182,7 +182,7 @@ export function programMap(prog: Program): ProgramMap {
     .filter((record) => record.personal.length > 0);
   const connections = prog.secrets.filter((secret) => secret.source !== "env").map((secret) => `${secret.name}: ${secret.source}${secret.file ? ` ${secret.file}` : secret.env && secret.source !== "connect" ? `, address in ${secret.env}` : ""}`);
   for (const effect of effects) effect.from.sort();
-  const views: ViewMap[] = [...prog.views.values()].map((view) => ({ name: view.name, of: view.of, fields: [...view.fields], allow: view.allow ? showExpr(view.allow) : "anyone" }));
+  const views: ViewMap[] = [...prog.views.values()].map((view) => ({ name: view.name, of: view.of, fields: [...view.fields, ...view.lookups.map((lookup) => `${lookup.name} = ${lookup.replica}[${lookup.key}].${lookup.field}, a copy that may be old`)], allow: view.allow ? showExpr(view.allow) : "anyone" }));
   const invariants = prog.invariants.map((rule) => rule.text);
   return { effects, state, records, screens, flows, views, clock, gates, connections, invariants };
 }

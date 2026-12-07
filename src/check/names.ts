@@ -85,7 +85,10 @@ function declare(items: Item[]): Map<string, Declared> {
     add(item.name, item.k === "shared" && item.replicaOf ? "replica" : item.k, item.span);
     if (item.k === "enum") for (const tag of item.tags) add(tag, "tag", item.span);
     if (item.k === "record") once(item.fields.map((f) => ({ name: f.name, span: item.span })), "field", ` of ${item.name}`);
-    if (item.k === "view" || item.k === "message") once(item.fields.map((name) => ({ name, span: item.span })), "field", ` of ${item.name}`);
+    if (item.k === "view" || item.k === "message") {
+      const shown = item.k === "view" ? [...item.fields, ...item.lookups.map((lookup) => lookup.name)] : item.fields;
+      once(shown.map((name) => ({ name, span: item.span })), "field", ` of ${item.name}`);
+    }
   }
   return globals;
 }

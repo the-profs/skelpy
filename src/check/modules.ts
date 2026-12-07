@@ -277,6 +277,7 @@ class Resolver {
       case "message":
         item.name = canonical(this.module, item.name);
         item.of = this.ref(item.of, item.span);
+        if (item.k === "view") for (const lookup of item.lookups) lookup.replica = this.ref(lookup.replica, lookup.span);
         if (item.allow) item.allow = this.expr(item.allow);
         return item;
       case "pure":

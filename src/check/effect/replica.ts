@@ -4,7 +4,8 @@ import type { Item, Read, Stmt } from "../../syntax/parser.ts";
 import { showExpr } from "../../syntax/show.ts";
 import type { Program } from "../program.ts";
 import { pureReads } from "../pure.ts";
-import { childExprs, eachStmt, innerBlocks, mapStmtExprs, walkStmts, walkUi } from "../walk.ts";
+import { childExprs, eachStmt, innerBlocks, innerUis, mapStmtExprs, mapUiExprs, walkStmts } from "../walk.ts";
+import type { Ui } from "../../syntax/ui.ts";
 
 // A replica is a copy of a shared value that may be old: `replica listed of price`. It is read, shown, written into
 // a row, and sent on like any value, and that it may be old is what it says. What it is never is mixed with the
@@ -12,7 +13,9 @@ import { childExprs, eachStmt, innerBlocks, mapStmtExprs, walkStmts, walkUi } fr
 // value as the current one. This follows each value to where it came from, through `let`, through the pures that
 // read either, in effects, pures, and screens, and refuses an operator whose two sides are a replica and its source.
 
-type From = { replicas: Set<string>; sources: Set<string> };
+// `fields` is what a field of a row of a flow comes from, where it is not what the row comes from: a field its view
+// reads from a replica.
+type From = { replicas: Set<string>; sources: Set<string>; fields?: Map<string, From> };
 
 export function checkReplicas(prog: Program) {
   const sources = new Set<string>();
@@ -32,7 +35,34 @@ export function checkReplicas(prog: Program) {
   }
   ctx.checking = true;
   for (const effect of prog.effects.values()) stmts(ctx, effect.body, paramAlias(ctx, effect));
-  for (const screen of prog.screens.values()) walkUi(screen.ui, (e) => mixed(ctx, e, new Map()));
+  for (const screen of prog.screens.values()) screenUi(ctx, screen.ui, new Map());
+}
+
+// A row of a flow comes from the flow's collection, and a field its view reads from a replica from that replica.
+function screenUi(ctx: Ctx, ui: Ui[], alias: Map<string, From>) {
+  for (const node of ui) {
+    mapUiExprs(node, (e) => {
+      expr(ctx, e, alias);
+      return e;
+    });
+    const flow = node.k === "for" ? ctx.prog.flows.get(node.flow) : undefined;
+    const inner = node.k === "for" && flow ? new Map(alias).set(node.item, rowFrom(ctx, flow)) : alias;
+    for (const block of innerUis(node)) screenUi(ctx, block, inner);
+  }
+}
+
+function rowFrom(ctx: Ctx, flow: Item & { k: "flow" }): From {
+  const row = origin(ctx, flow.collection);
+  row.fields = new Map((ctx.prog.views.get(flow.view)?.lookups ?? []).map((lookup) => [lookup.name, origin(ctx, lookup.replica)]));
+  return row;
+}
+
+function origin(ctx: Ctx, name: string): From {
+  const out: From = { replicas: new Set(), sources: new Set() };
+  const of = ctx.prog.shared.get(name)?.replicaOf;
+  if (of) out.replicas.add(of);
+  if (ctx.sources.has(name)) out.sources.add(name);
+  return out;
 }
 
 // `params` is what each parameter of each effect may hold, by "effect\0param"; `checking` is false while that
@@ -66,20 +96,18 @@ function pass(ctx: Ctx, effect: string, args: SExpr[], alias: Map<string, From>)
 
 function from(ctx: Ctx, e: SExpr, alias: Map<string, From>): From {
   const out: From = { replicas: new Set(), sources: new Set() };
-  const add = (name: string) => {
-    const of = ctx.prog.shared.get(name)?.replicaOf;
-    if (of) out.replicas.add(of);
-    if (ctx.sources.has(name)) out.sources.add(name);
+  const merge = (known: From) => {
+    for (const r of known.replicas) out.replicas.add(r);
+    for (const s of known.sources) out.sources.add(s);
   };
   const visit = (node: SExpr) => {
+    const own = node.k === "field" && node.a.k === "name" ? alias.get(node.a.n)?.fields?.get(node.name) : undefined;
+    if (own) return merge(own);
     if (node.k === "name") {
       const known = alias.get(node.n);
-      if (known) {
-        for (const r of known.replicas) out.replicas.add(r);
-        for (const s of known.sources) out.sources.add(s);
-      } else add(node.n);
+      merge(known ?? origin(ctx, node.n));
     }
-    if ((node.k === "call" || node.k === "preview") && ctx.prog.pures.has(node.name)) for (const read of pureReads(ctx.prog, node.name)) add(read);
+    if ((node.k === "call" || node.k === "preview") && ctx.prog.pures.has(node.name)) for (const read of pureReads(ctx.prog, node.name)) merge(origin(ctx, read));
     for (const child of childExprs(node)) visit(child);
   };
   visit(e);
@@ -179,5 +207,39 @@ export function checkReads(prog: Program, effect: Item & { k: "effect" }) {
   }
   for (const read of effect.reads) {
     if (!used.has(read)) fail(read.span, `effect ${effect.name} says it reads ${read.name}${read.key ? `[${showExpr(read.key)}]` : ""}, and does not read it`, "take the reads away");
+  }
+}
+
+// The record of a replica's rows, as the replica or what it copies says it: `shared products: List[Product]`.
+export function replicaRecord(prog: Program, name: string): string | undefined {
+  const replica = prog.shared.get(name);
+  const said = replica?.type ?? (replica?.replicaOf ? prog.shared.get(replica.replicaOf)?.type : undefined);
+  return said?.name === "List" && said.arg && prog.records.has(said.arg.name) ? said.arg.name : undefined;
+}
+
+// `title = catalog[course].title` in a view: a window is sent the field of a row of a replica, a copy that may be
+// old, beside the row it sees. The row is found by a field the view shows, so the window learns nothing of what
+// it hides, and what is sent is what every window may see of the replica's row: a field that a view of its record
+// shows to anyone. Which rows a window gets, and their order, never depend on an old copy, so a flow neither
+// filters nor sorts by such a field.
+export function checkLookups(prog: Program, view: Item & { k: "view" }) {
+  const record = prog.records.get(view.of);
+  if (!record) return;
+  for (const lookup of view.lookups) {
+    const shared = prog.shared.get(lookup.replica);
+    if (!shared) fail(lookup.span, `unknown shared ${lookup.replica}`);
+    if (!shared.replicaOf) fail(lookup.span, `${lookup.replica} is not a replica: a view reads a row of a copy that may be old`, `replica copy of ${lookup.replica}, written by the effects that keep it`);
+    if (record.fields.some((field) => field.name === lookup.name)) fail(lookup.span, `${lookup.name} is a field of ${record.name}, and a field read from a replica takes another name`);
+    const key = record.fields.find((field) => field.name === lookup.key);
+    if (!key) fail(lookup.span, `${lookup.key} is not a field of ${record.name}`);
+    if (!view.fields.includes(lookup.key)) fail(lookup.span, `${lookup.key} is not in view ${view.name}, and a row of ${lookup.replica} is found by a field the view shows`, `show ${lookup.key} in ${view.name}`);
+    if (key.personal) fail(lookup.span, `${lookup.key} is personal, and the row read by it would tell every window something of it`);
+    if (key.type.name !== "Id") fail(lookup.span, `${lookup.replica} is read by the id of a row, an Id, and ${lookup.key} is ${key.type.name}`);
+    const rows = replicaRecord(prog, lookup.replica);
+    if (!rows) fail(lookup.span, `${lookup.replica} does not say what its rows are`, `shared ${shared.replicaOf}: List[Row] = []`);
+    const found = prog.records.get(rows)!.fields.find((field) => field.name === lookup.field);
+    if (!found) fail(lookup.span, `${lookup.field} is not a field of ${rows}`);
+    const open = [...prog.views.values()].some((other) => other.of === rows && other.fields.includes(lookup.field) && other.allow?.k === "name" && other.allow.n === "anyone");
+    if (found.personal || !open) fail(lookup.span, `${lookup.field} of ${rows} is not shown to anyone, and ${view.name} would show it to whoever sees a row`, `show ${lookup.field} in a view of ${rows} that allows anyone`);
   }
 }

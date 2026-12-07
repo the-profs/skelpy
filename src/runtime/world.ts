@@ -2527,7 +2527,10 @@ export class World {
     if (viewName) {
       const view = this.prog.views.get(viewName);
       if (!view) throw new Error(`unknown view ${viewName}`);
-      if (!view.fields.includes(name)) throw new Error(`${name} is not in ${viewName}`);
+      // A field read from a replica is changed by what writes the replica.
+      const lookup = view.lookups.find((item) => item.name === name);
+      if (lookup) name = lookup.replica;
+      else if (!view.fields.includes(name)) throw new Error(`${name} is not in ${viewName}`);
     }
     return this.log.filter((event) => touches(event, name)).map((event) => event.name);
   }
