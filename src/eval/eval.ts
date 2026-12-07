@@ -349,6 +349,7 @@ function bin(op: string, a: Value, b: Value): Value {
   if (a.t === "money" && b.t === "int" && op === "*") return { t: "money", cents: checked(a.cents * b.n, op), cur: a.cur };
   if ((a.t === "money" || b.t === "money") && (op === "/" || op === "%")) throw new Error("money cannot be divided");
   if (a.t === "text" && b.t === "text" && op === "+") return vtext(a.s + b.s);
+  if (a.t === "list" && b.t === "list" && op === "+") return { t: "list", xs: [...a.xs, ...b.xs] };
   throw new Error(`cannot ${op} ${a.t} and ${b.t}`);
 }
 

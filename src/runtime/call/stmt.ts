@@ -324,6 +324,24 @@ export function runStmts(host: StmtHost, body: Stmt[], env: Env, writes: [string
       host.tells.push({ op: stmt.op, arg: stmt.arg, args: told, who });
       continue;
     }
+    if (stmt.k === "for") {
+      // Each item of the list, at most `limit` of them: a list longer than the effect said is a mistake of the
+      // program, and the call fails rather than walk some of it.
+      const list = reveal(host.ev(stmt.list, env));
+      const items = list.t === "list" ? list.xs : [];
+      if (items.length > stmt.limit) throw new Halt("unavailable", `for ${stmt.item} in ${showExpr(stmt.list)} has ${items.length} items, above its limit ${stmt.limit}`);
+      const before = env.get(stmt.item);
+      try {
+        for (const item of items) {
+          env.set(stmt.item, item);
+          runStmts(host, stmt.body, env, writes, session);
+        }
+      } finally {
+        if (before) env.set(stmt.item, before);
+        else env.delete(stmt.item);
+      }
+      continue;
+    }
     if (stmt.k === "if") {
       const cond = host.evBound(stmt.cond, env);
       if (!isTruthy(cond.value)) {

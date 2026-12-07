@@ -16,10 +16,10 @@ import { didYouMean, slip, slipInFile } from "../errors/suggest.ts";
 import type { Path, Pattern, SExpr, SType } from "../syntax/expr.ts";
 import type { Item, Stmt } from "../syntax/parser.ts";
 import type { Action, Ui } from "../syntax/ui.ts";
-import type { Program } from "./program.ts";
+import { FOR_CAP, type Program } from "./program.ts";
 import { anyStmt, innerBlocks, innerUis, walkUi } from "./walk.ts";
 import { ADDRESS_KINDS, serverPathOf } from "../runtime/session/address.ts";
-import { showType } from "../syntax/show.ts";
+import { showExpr, showType } from "../syntax/show.ts";
 
 // Each form learns what its inputs are cleared to when its call commits: the value each one's local starts with.
 function formResets(ui: Ui[], locals: Stmt[], form: (Ui & { k: "form" }) | null = null) {
@@ -550,6 +550,15 @@ class Checker {
         this.stmts(stmt.else, new Map(scope), ctx);
         return;
       }
+      case "for": {
+        const list = this.expr(stmt.list, scope);
+        if (list.k !== "list" && list.k !== "any") this.err(stmt.list.span, `a for walks a list, found ${show(list)}`);
+        if (!Number.isInteger(stmt.limit) || stmt.limit < 1 || stmt.limit > FOR_CAP) this.err(stmt.span, `limit ${stmt.limit} of a for is from 1 to ${FOR_CAP}`, `for ${stmt.item} in ${showExpr(stmt.list)} limit ${Math.min(Math.max(1, stmt.limit), FOR_CAP)} { ... }`);
+        const inner = new Map(scope);
+        inner.set(stmt.item, list.k === "list" ? list.of : ANY);
+        this.stmts(stmt.body, inner, ctx);
+        return;
+      }
       case "call":
         this.callStmt(stmt, scope);
         return;
@@ -701,7 +710,11 @@ class Checker {
   private after(stmt: Stmt & { k: "after" }, scope: Scope) {
     if (stmt.exec) this.exec(stmt, stmt.exec.conn, scope);
     else this.callEffect(stmt.name, stmt.args, scope, stmt.span, "after");
-    if (stmt.key) this.expr(stmt.key, scope);
+    if (stmt.key) {
+      // A key is written in the log as text, and only these kinds are: a field of a for's item may be another.
+      const key = this.expr(stmt.key, scope);
+      if (key.k !== "any" && key.k !== "text" && key.k !== "int" && key.k !== "id") this.err(stmt.key.span, `a crossing key is a Text, an Int, or an Id, found ${show(key)}`);
+    }
     if (stmt.then) this.callEffect(stmt.then.name, stmt.then.args, scope, stmt.span, "then");
     if (stmt.compensate) {
       this.callEffect(stmt.compensate.name, stmt.compensate.args, scope, stmt.span, "else");
@@ -1027,6 +1040,11 @@ class Checker {
     }
     if (a.k === "money" && b.k === "int" && op === "*") return a;
     if (a.k === "text" && b.k === "text" && op === "+") return TEXT;
+    // Two lists of one kind are one list, the first then the second: `cart.lines + [line]`.
+    if (a.k === "list" && b.k === "list" && op === "+") {
+      if (!fits(a, b) && !fits(b, a)) this.err(e.span, `cannot add ${show(a)} and ${show(b)}`);
+      return a.of.k === "any" ? b : a;
+    }
     if ((a.k === "money" || b.k === "money") && (op === "/" || op === "%")) {
       this.err(e.span, "money cannot be divided");
       return a;

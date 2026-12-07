@@ -189,6 +189,9 @@ export function mapStmtExprs(stmt: Stmt, fn: (e: SExpr) => SExpr) {
     case "if":
       stmt.cond = fn(stmt.cond);
       return;
+    case "for":
+      stmt.list = fn(stmt.list);
+      return;
     case "forget":
       stmt.subject = fn(stmt.subject);
       return;
@@ -269,11 +272,11 @@ export function eachUi(ui: Ui[], fn: (node: Ui) => void) {
   }
 }
 
-// The blocks a statement holds: the two branches of an `if`, and the body of `at`, of a gate's call, and of
-// `queue ... full`. The one place that knows which statements hold others.
+// The blocks a statement holds: the two branches of an `if`, and the body of a `for`, of `at`, of a gate's call,
+// and of `queue ... full`. The one place that knows which statements hold others.
 export function innerBlocks(stmt: Stmt): Stmt[][] {
   if (stmt.k === "if") return [stmt.then, stmt.else];
-  if (stmt.k === "at" || stmt.k === "gateCall" || stmt.k === "queueFull") return [stmt.body];
+  if (stmt.k === "for" || stmt.k === "at" || stmt.k === "gateCall" || stmt.k === "queueFull") return [stmt.body];
   return [];
 }
 

@@ -4,7 +4,7 @@ import type { Stmt } from "../syntax/parser.ts";
 import type { Ui } from "../syntax/ui.ts";
 import type { Program } from "./program.ts";
 import { didYouMean } from "../errors/suggest.ts";
-import { eachStmt, innerBlocks, walkExpr, walkItem } from "./walk.ts";
+import { eachStmt, freeNames, innerBlocks, walkExpr, walkItem } from "./walk.ts";
 import { rejectIdNew } from "./expr.ts";
 
 // A statement the program cannot carry out is refused where it is written. The runtime has a closed list of
@@ -22,6 +22,7 @@ const NOT_IN_EFFECT: Record<string, string> = {
 };
 
 const NOT_IN_TEST: Record<string, string> = {
+  for: "a `for` walks a list in an effect; a test calls the effect",
   local: "a `local` belongs to a screen",
   presence: "`presence` belongs to a screen",
   allow: "`allow` begins an effect, a view, a message, or a screen",
@@ -44,6 +45,7 @@ export function checkShapes(prog: Program) {
         if (why) fail(stmt.span, `${stmt.k === "expectFailure" ? "expect failure" : stmt.k === "expectReject" ? "expect reject" : stmt.k} cannot be in an effect`, why);
         statement(prog, stmt);
         if (stmt.k === "allow") noEffectCall(prog, stmt.expr);
+        if (stmt.k === "for") forBody(stmt);
       });
     }
     if (item.k === "effect") results(item.body, true);
@@ -107,6 +109,31 @@ function pureCycles(prog: Program) {
     state.set(name, "done");
   };
   for (const name of calls.keys()) if (!state.has(name)) visit(name);
+}
+
+// What a `for` in an effect may do with each item: send a message, refuse, make a name, ask, and write the row the
+// effect writes anyway. A row of each item is another row, written by a message to the effect that holds it, with a
+// key made from the item, so each of them is one intention. The statements of the body are walked once each.
+const IN_FOR = new Set(["after", "let", "if", "reject", "write"]);
+
+function forBody(loop: Stmt & { k: "for" }) {
+  // The item, and each name made from it in the body.
+  const row = new Set([loop.item]);
+  const fromRow = (e: SExpr) => freeNames(e).some((name) => row.has(name));
+  eachStmt(loop.body, (stmt) => {
+    if (stmt.k === "for") fail(stmt.span, "a for inside a for", "send a message for each item, and walk the inner list in the effect it calls");
+    if (!IN_FOR.has(stmt.k)) fail(stmt.span, `${stmt.k === "call" ? "a call of an effect" : stmt.k} cannot be in a for`, "a for sends a message for each item, after 0.ms ... key item.id, and writes only the row the effect writes anyway");
+    if (stmt.k === "let" && fromRow(stmt.expr)) row.add(stmt.name);
+    if (stmt.k === "write") {
+      const index = stmt.path.steps.find((step) => step.k === "index");
+      if (index?.k === "index" && fromRow(index.i)) {
+        fail(stmt.path.span, `a for writes the same row each time, and ${stmt.path.root} at each ${loop.item} is another row`, `send a message for each: after 0.ms ... key ${loop.item}.id`);
+      }
+    }
+    if (stmt.k === "after" && stmt.key && !fromRow(stmt.key)) {
+      fail(stmt.key.span, `a message sent in a for has a key made from ${loop.item}, so each is its own intention`, `key ${loop.item}.id`);
+    }
+  });
 }
 
 // `=` changes what a screen keeps for its window, a `local` or a `presence`. `<-` is the only write of shared state, and

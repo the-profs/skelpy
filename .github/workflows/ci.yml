@@ -123,6 +123,8 @@ jobs:
           bun-version: 1.4.5
       - name: Commit cost at a short and a long log
         run: bun bench/commit.ts
+      - name: A commit that sends messages, with many waiting
+        run: bun bench/outbox.ts
       - name: Commit cost with personal fields, a drop, and a forget
         run: bun bench/personal.ts
       - name: A row update reaching 300 windows

@@ -50,6 +50,21 @@ There is no `fn`.
 
 `allow` is required. Without it, the program does not compile. It is the rule for who may run the effect or see the view. `allow anyone` is the open rule. A failed `allow` is `failure forbidden`. `reject "sold out"` is a refusal the effect writes itself, and a test can expect that text.
 
+An effect walks a list it holds with `for`, and says how many items it walks at most. A checkout sends a message for each line of the cart, each with the line's own key, so each line is taken once, however the server delivers them:
+
+```sky fragment
+effect checkout() {
+  allow anyone
+  if carts[caller] is some(cart) {
+    for line in cart.lines limit 20 {
+      after 0.ms take(line.product, line.qty) key line.id else short(caller)
+    }
+  }
+}
+```
+
+The limit is from 1 to 100, and a list longer than it fails the call with `unavailable`, which changes nothing. The body sends messages, refuses, makes names with `let`, asks with `if`, and writes the row the effect writes anyway; a row of each item is another row, which a message writes. Two lists of one kind are added with `+`: `cart.lines + [line]`.
+
 An effect body runs on a snapshot of the committed state. Other sessions do not see a draft. Two effects that touch the same value run one after the other. The second sees the first commit.
 
 ## The screen
