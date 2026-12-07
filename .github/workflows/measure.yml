@@ -1,0 +1,68 @@
+# The measure (docs/measure.md), run by hand on GitHub. The key is a secret of the repository, DEEPSEEK_API_KEY or
+# ANTHROPIC_API_KEY, which only this job reads and which goes only to the provider's address. What the runs wrote,
+# their results, and the table are kept as an artifact of the run.
+name: Measure
+
+on:
+  workflow_dispatch:
+    inputs:
+      provider:
+        description: Who answers
+        type: choice
+        options: [deepseek, anthropic]
+        default: deepseek
+      model:
+        description: The model, as the provider names it
+        required: true
+        default: deepseek-flash
+      runs:
+        description: Runs of each task in each language
+        default: "3"
+      task:
+        description: One task only (stock, bookings, notes), or empty for all
+        default: ""
+      language:
+        description: One language only (skelpy, typescript), or empty for both
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.5
+      # The TypeScript tasks are checked by the type checker, which is a dependency of development.
+      - run: bun install
+      - name: Runs
+        # What was typed in the form is read from the environment, never written into the script.
+        env:
+          PROVIDER: ${{ inputs.provider }}
+          MODEL: ${{ inputs.model }}
+          RUNS: ${{ inputs.runs }}
+          TASK: ${{ inputs.task }}
+          LANGUAGE: ${{ inputs.language }}
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          args=(--provider "$PROVIDER" --model "$MODEL" --runs "$RUNS")
+          if [ -n "$TASK" ]; then args+=(--task "$TASK"); fi
+          if [ -n "$LANGUAGE" ]; then args+=(--language "$LANGUAGE"); fi
+          bun measure/run.ts "${args[@]}"
+      - name: Table
+        if: always()
+        run: bun measure/report.ts
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: measure
+          path: |
+            measure/results/
+            measure/work/
+            docs/measure.md
+          if-no-files-found: warn
