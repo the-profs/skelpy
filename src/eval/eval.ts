@@ -99,16 +99,20 @@ export function evalExpr(e: SExpr, env: Env, hooks?: EvalHooks): Value {
     case "map": {
       const list = evalExpr(e.list, env, hooks);
       if (list.t !== "list") throw new Error("map expects a list");
+      const rows: Value[] = [];
       const xs: Value[] = [];
       for (const item of list.xs) {
         const scope = new Map(env);
         scope.set(e.item, item);
+        if (e.where && !isTruthy(evalExpr(e.where, scope, hooks))) continue;
+        rows.push(item);
         xs.push(evalExpr(e.body, scope, hooks));
       }
       if (!e.agg) return { t: "list", xs };
-      if (e.agg === "first" || e.agg === "last") return chosen(list.xs, xs, e.agg, e.by);
-      hooks?.onAggregate?.(e, list.xs, xs);
+      if (e.agg === "first" || e.agg === "last") return chosen(rows, xs, e.agg, e.by);
+      hooks?.onAggregate?.(e, rows, xs);
       if (e.agg === "count") return vint(BigInt(xs.filter(isTruthy).length));
+      if (e.agg === "mean") return mean(xs);
       return xs.reduce((sum, value) => bin("+", sum, value), e.init ? evalExpr(e.init, env, hooks) : vint(0));
     }
     case "unop": {
@@ -369,6 +373,26 @@ function order(a: Value, b: Value): number {
 
 // The row of `first` or `last`: of the rows whose body holds, the one with the smallest field `by` (or the largest),
 // the earliest of those that tie (or the latest); without `by`, the first or the last in order.
+// The mean of Ints or of amounts of one currency, to the nearest unit, a half up; none of no values.
+function mean(xs: Value[]): Value {
+  if (xs.length === 0) return NONE;
+  const n = BigInt(xs.length);
+  const units = (value: Value): bigint => {
+    if (value.t === "int") return value.n;
+    if (value.t === "money") return value.cents;
+    throw new Error("mean expects Int or Money");
+  };
+  let total = 0n;
+  for (const value of xs) total += units(value);
+  // floor((2 total + n) / 2n), with a floor that goes down for a negative total too.
+  const top = 2n * total + n;
+  const bottom = 2n * n;
+  const quotient = top / bottom - (top % bottom < 0n ? 1n : 0n);
+  const first = xs[0]!;
+  const value: Value = first.t === "money" ? { t: "money", cents: quotient, cur: first.cur } : vint(quotient);
+  return { t: "some", v: value };
+}
+
 function chosen(rows: Value[], held: Value[], agg: "first" | "last", by: string | undefined): Value {
   let best: Value | undefined;
   let bestKey: Value | undefined;

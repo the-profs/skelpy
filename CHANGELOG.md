@@ -6,6 +6,7 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 
 ### Added
 
+- `mean(orders) { o in o.total }` is the mean of `Int`s or of amounts, to the nearest unit with a half going up, as an `Option` that is `none` of no rows; `declassify` publishes it, and counts every row it reads as one that made it. A sum, a count, and a mean read only the rows a `where` keeps: `sum(orders) { o in o.total where o.paid }` (roadmap 3.8).
 - An effect says what it reads of a replica, a copy that may be old (roadmap 3.7): `effect add(product: Id) reads catalog[product] {` reads the row of a parameter or `caller`, `reads catalog` all of it. A replica read and not said, one said and not read, and a `reads` of a `shared` that is not a replica do not compile (`skelpy explain replica-read`); an effect that read a replica before must now say it. `skelpy map` says what each effect reads of a copy.
 - A field of a view may be read from a row of a replica (roadmap 3.7): `price = catalog[product].price` sends each row with the field of its row in the copy, as an `Option`, and sends it again when the copy moves. The row is found by an `Id` the view shows, the field is one a view shows to anyone, and a flow neither filters nor sorts by it (`skelpy explain replica-field`). `skelpy map` lists it among the view's fields.
 - A bounded `for` in an effect (roadmap 3.6): `for line in cart.lines limit 20 { after 0.ms take(line.product, line.qty) key line.id else short(caller) }` walks a list the effect holds, at most its limit, from 1 to 100; a longer list fails the call with `unavailable` and changes nothing. Its body sends messages, each with a key made from the item, refuses, makes names, asks, and writes the row the effect writes anyway; a row of each item, a call, a `for` inside a `for`, and a `for` in a test do not compile (`skelpy explain bounded-for`). A key made from the item is a field of it of the kind `Text`, `Int`, or `Id`. `skelpy map` says the messages it sends for each item, with the list and the limit, and `--simulate` takes each line once in any order.
@@ -77,6 +78,7 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 
 ### Fixed
 
+- `declassify(first(...))` compiled and failed `forbidden` on every call: a first or a last is one row, one person's. It does not compile now.
 - A screen that compares a row of a flow over a replica, or a field read from one, with a row of a flow over what it copies does not compile, as in an effect and a pure. A screen did not follow the rows of its flows, and such a comparison compiled.
 - A forgotten value in a calculation stopped the program with `length is not a value expression`, as `n.body.length()` after `forget`, or failed `n.spent + 1`. It is read as the empty value of its kind, `""`, `0`, `0 eur`, `false`, `none`, or `[]`, which the checker writes on each personal field, so a count or a sum goes on without it. The measure with DeepSeek met it.
 

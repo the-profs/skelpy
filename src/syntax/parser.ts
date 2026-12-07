@@ -786,7 +786,7 @@ class Parser {
           as = this.eatId();
         }
         // `count(rows) { r in ... }` is a form of an expression, and the line is a result, not a call.
-        const form = ["fold", "map", "sum", "count"].includes(path.root) && this.isSym("{");
+        const form = ["fold", "map", "sum", "count", "mean"].includes(path.root) && this.isSym("{");
         const name = [path.root, ...path.steps.map((step) => (step.k === "field" ? step.name : ""))].join(".");
         if (!form && (as !== undefined || !this.continuesExpr())) return { k: "call", name, args, as, span: path.span };
       }
@@ -1261,7 +1261,7 @@ class Parser {
       if (this.isSym("(")) {
         if (e.k !== "name") fail(e.span, "only a name can be called");
         const args = this.args();
-        if ((e.n === "fold" || e.n === "map" || e.n === "sum" || e.n === "count" || e.n === "first" || e.n === "last") && this.isSym("{")) {
+        if ((e.n === "fold" || e.n === "map" || e.n === "sum" || e.n === "count" || e.n === "mean" || e.n === "first" || e.n === "last") && this.isSym("{")) {
           e = this.collectionBlock(e.n, args, e.span);
           continue;
         }
@@ -1528,8 +1528,16 @@ class Parser {
     const item = this.eatId();
     this.eatKw("in");
     const body = this.expr();
+    // A sum, a count, or a mean reads the rows its `where` keeps.
+    let where: SExpr | undefined;
+    if (this.isId("where")) {
+      const at = this.peek().span;
+      this.i++;
+      if (name !== "sum" && name !== "count" && name !== "mean") fail(at, `${name} has no where`, name === "first" || name === "last" ? `its body says which rows it finds: ${name}(rows) { r in r.paid }` : "keep the rows with an if in the body");
+      where = this.expr();
+    }
     this.eatSym("}");
-    if (name === "sum" || name === "count") return { k: "map", list: args[0]!, item, body, span, agg: name, ...(args[1] ? { init: args[1] } : {}) };
+    if (name === "sum" || name === "count" || name === "mean") return { k: "map", list: args[0]!, item, body, span, agg: name, ...(args[1] ? { init: args[1] } : {}), ...(where ? { where } : {}) };
     if (name === "first" || name === "last") {
       // `by turn` orders the rows that hold by a field of theirs; without it, they are in the collection's order.
       let by: string | undefined;

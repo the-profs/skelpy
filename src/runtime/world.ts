@@ -1118,8 +1118,9 @@ export class World {
       },
       declassify: (expr, value) => this.declassify(expr, value),
       onAggregate: (expr, rows, each) => {
-        // The rows that went into a sum or a count, each known by a hash in which a person's values are sealed.
-        const counted = rows.filter((_, i) => {
+        // The rows that went into a sum or a count, each known by a hash in which a person's values are sealed. Every
+        // row a mean reads moves it, a zero too.
+        const counted = expr.k === "map" && expr.agg === "mean" ? rows : rows.filter((_, i) => {
           const value = each[i]!;
           return value.t === "bool" ? value.v : value.t === "int" ? value.n !== 0n : value.t === "money" ? value.cents !== 0n : true;
         });

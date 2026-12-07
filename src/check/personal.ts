@@ -255,10 +255,12 @@ function checkDeclassify(effect: Item & { k: "effect" }, prog: Program) {
   const visit = (expr: SExpr) => {
     if (expr.k !== "declassify") return;
     const inner = expr.expr;
-    const total = inner.k === "map" && inner.agg ? inner : inner.k === "name" ? sums.get(inner.n) : undefined;
-    if (!total) fail(expr.span, "declassify publishes a sum or a count", "declassify(sum(customers, 0 eur) { c in c.spent })");
+    const found = inner.k === "map" && inner.agg ? inner : inner.k === "name" ? sums.get(inner.n) : undefined;
+    // A first or a last is one row, one person's, and not something of many.
+    const total = found && (found.agg === "sum" || found.agg === "count" || found.agg === "mean") ? found : undefined;
+    if (!total) fail(expr.span, "declassify publishes a sum, a count, or a mean", "declassify(sum(customers, 0 eur) { c in c.spent })");
     if (total.list.k !== "name" || !effect.locks.includes(total.list.n)) fail(expr.span, "declassify adds up a collection that the effect locks", `effect ${effect.name}() locks ${total.list.k === "name" ? total.list.n : "rows"}`);
-    if (!mentionsPersonalField(total.body, prog)) fail(expr.span, "declassify needs a personal aggregate");
+    if (!mentionsPersonalField(total.body, prog) && !(total.where && mentionsPersonalField(total.where, prog))) fail(expr.span, "declassify needs a personal aggregate");
     // The runtime is given the aggregate itself, so what it counts is what this line publishes.
     (expr as { expr: SExpr }).expr = total;
   };
