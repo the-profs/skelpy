@@ -23,7 +23,7 @@ DEEPSEEK_API_KEY=... bun measure/run.ts --provider deepseek --model deepseek-fla
 bun measure/report.ts
 ```
 
-On GitHub, the workflow `Measure` runs the same by hand, with the key as a secret of the repository (`DEEPSEEK_API_KEY` or `ANTHROPIC_API_KEY`), and keeps the results, the folders of the runs, and the table as an artifact:
+On GitHub, the workflow `Measure` runs the same by hand, with the key as a secret of the repository (`DEEPSEEK_API_KEY` or `ANTHROPIC_API_KEY`), and keeps the results, the folders of the runs, and the table as an artifact. The key is held by the model alone: it is taken out of the environment before the first run, so the code a model writes, which the tools and the checks run, cannot read it, print it, or write it into a folder that is kept. The workflow is started by hand only, by who can write to the repository; a pull request does not start it:
 
 ```sh
 gh secret set DEEPSEEK_API_KEY
