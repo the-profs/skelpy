@@ -133,6 +133,7 @@ function indexItems(items: Item[]): Program {
     renames: new Map(),
     windows: new Map(),
     reads: new Map(),
+    totals: new Map(),
     types: new WeakMap(),
     styles: new Map(),
   };

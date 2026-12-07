@@ -1,4 +1,4 @@
-import type { Program } from "../../check/program.ts";
+import type { Program, Total } from "../../check/program.ts";
 import { conjuncts, eachUi, freeNames } from "../../check/walk.ts";
 import type { Ui } from "../../syntax/ui.ts";
 import { rowDelta } from "../../value/delta.ts";
@@ -188,6 +188,78 @@ function candidates(prog: Program, flow: Item & { k: "flow" }, rows: readonly Va
 // `offset` is the first row a window scrolled to, or null for one that did not: it shows the first rows, or the last
 // for a flow `from end`, and goes on showing the last as rows come.
 function computeWindow(prog: Program, cache: FlowCache, flow: Item & { k: "flow" }, env: Env, offset: number | null, cap: number): Value {
+  let xs = rowsOf(prog, flow, env);
+  if (flow.sort) {
+    const key = flow.sort;
+    const sign = flow.desc ? -1 : 1;
+    // The sort is stable: rows of the same value keep the collection's order, which way it goes.
+    xs.sort((a, b) => sign * compareValues(field(a, key), field(b, key)));
+  }
+  const take = Math.min(flow.limit, cap);
+  const last = Math.max(0, xs.length - take);
+  const start = offset === null ? (flow.fromEnd ? last : 0) : Math.min(Math.max(0, offset), last);
+  cache.applied.set(flow.name, start);
+  xs = xs.slice(start, start + take).map((row) => project(prog, flow.view, row, env));
+  return { t: "list", xs };
+}
+
+// A total of a flow for a window: its expression over every row of the flow the window may see, each as the view
+// shows it. Kept, as a window is, until the log moves.
+export function cachedTotal(prog: Program, cache: FlowCache, logSeq: bigint, total: Total, env: Env): Value {
+  const flow = prog.flows.get(total.flow)!;
+  env = new Map([...env, ...cache.identities]);
+  const key = cache.on ? totalKey(prog, cache, total, flow, env) : null;
+  if (key) {
+    if (cache.seq !== logSeq) {
+      cache.windows.clear();
+      cache.seq = logSeq;
+    }
+    const hit = cache.windows.get(key);
+    if (hit) return hit.value;
+  }
+  // The checker held the total to fields the view shows, so a row is read as it is, unless the view reads a field
+  // from a replica, which only the view's row holds. The total is worked out in a scope of the names it reads only,
+  // since each row it walks copies the scope.
+  const view = prog.views.get(flow.view);
+  const found = rowsOf(prog, flow, env);
+  const rows = view?.lookups.length ? found.map((row) => project(prog, flow.view, row, env)) : found;
+  const scope: Env = new Map();
+  for (const name of freeNames(total.expr)) {
+    const value = env.get(name);
+    if (value) scope.set(name, value);
+  }
+  const value = evalExpr(total.expr, scope.set(flow.name, { t: "list", xs: rows }));
+  if (key) cache.windows.set(key, { value, start: 0 });
+  return value;
+}
+
+function totalKey(prog: Program, cache: FlowCache, total: Total, flow: Item & { k: "flow" }, env: Env): string | null {
+  const rows = windowKey(prog, cache, flow, env, null);
+  if (rows === null) return null;
+  const parts = [total.name, rows];
+  for (const name of new Set(freeNames(total.expr))) {
+    if (name === flow.name) continue;
+    const printed = fingerprint(env.get(name));
+    if (printed === null) return null;
+    parts.push(name, printed);
+  }
+  return parts.join("\0");
+}
+
+// The totals a screen shows, each a name its windows receive.
+const screenTotals = new WeakMap<object, Total[]>();
+
+export function totalsOf(prog: Program, screen: Item & { k: "screen" }): Total[] {
+  let found = screenTotals.get(screen);
+  if (!found) {
+    found = [...prog.totals.values()].filter((total) => total.screen === screen.name);
+    screenTotals.set(screen, found);
+  }
+  return found;
+}
+
+// The rows of the flow that the window may see, in the collection's order.
+function rowsOf(prog: Program, flow: Item & { k: "flow" }, env: Env): Value[] {
   const coll = env.get(flow.collection);
   const rows = coll?.t === "list" ? coll.xs : [];
   const where = rowCondition(prog, flow);
@@ -214,19 +286,7 @@ function computeWindow(prog: Program, cache: FlowCache, flow: Item & { k: "flow"
     }
   };
   const found = candidates(prog, flow, rows, env);
-  let xs = (found ?? rows).filter(passes);
-  if (flow.sort) {
-    const key = flow.sort;
-    const sign = flow.desc ? -1 : 1;
-    // The sort is stable: rows of the same value keep the collection's order, which way it goes.
-    xs.sort((a, b) => sign * compareValues(field(a, key), field(b, key)));
-  }
-  const take = Math.min(flow.limit, cap);
-  const last = Math.max(0, xs.length - take);
-  const start = offset === null ? (flow.fromEnd ? last : 0) : Math.min(Math.max(0, offset), last);
-  cache.applied.set(flow.name, start);
-  xs = xs.slice(start, start + take).map((row) => project(prog, flow.view, row, env));
-  return { t: "list", xs };
+  return (found ?? rows).filter(passes);
 }
 
 // A row reaches a window as its view: the fields that the view lists, and no other, and those it reads from a row of

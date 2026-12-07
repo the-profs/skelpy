@@ -141,7 +141,7 @@ export function programMap(prog: Program): ProgramMap {
     const calls = screenCalls(screen.ui);
     for (const call of calls) from(call, `screen ${screen.name}`);
     const reads = prog.reads.get(screen.name);
-    return { name: screen.name, allow: screen.allow ? showExpr(screen.allow) : "anyone", shows: reads ? [...reads.keys()].sort() : [], calls };
+    return { name: screen.name, allow: screen.allow ? showExpr(screen.allow) : "anyone", shows: [...new Set([...(reads ? reads.keys() : []), ...[...prog.totals.values()].filter((total) => total.screen === screen.name).map((total) => `the ${total.expr.agg} of ${total.flow}`)])].sort(), calls };
   });
   for (const effect of effects) {
     for (const call of effect.calls) from(call, `effect ${effect.name}`);

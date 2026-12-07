@@ -1295,6 +1295,8 @@ class Checker {
       scope.set(flow.name, { k: "list", of: view && this.prog.records.has(view.of) ? this.rowOf(view) : ANY });
     }
     for (const local of [...screen.locals, ...screen.presence]) this.stmt(local, scope, { effect: null, result: null, out: { result: null } });
+    // A total of a flow is the value its expression has over the flow's rows.
+    for (const total of this.prog.totals.values()) if (total.screen === screen.name) scope.set(total.name, this.expr(total.expr, scope));
     formResets(screen.ui, screen.locals);
     const keeps = new Map<string, { ty: Ty; presence: boolean }>();
     for (const s of [...screen.locals, ...screen.presence]) {

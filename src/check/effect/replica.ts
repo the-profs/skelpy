@@ -103,10 +103,15 @@ function from(ctx: Ctx, e: SExpr, alias: Map<string, From>): From {
   const visit = (node: SExpr) => {
     const own = node.k === "field" && node.a.k === "name" ? alias.get(node.a.n)?.fields?.get(node.name) : undefined;
     if (own) return merge(own);
-    if (node.k === "name") {
-      const known = alias.get(node.n);
-      merge(known ?? origin(ctx, node.n));
+    // An aggregate of a flow's rows on a screen comes from what its rows, and the fields it reads, come from.
+    const flow = node.k === "map" && node.list.k === "name" && !alias.has(node.list.n) ? ctx.prog.flows.get(node.list.n) : undefined;
+    if (node.k === "map" && flow) {
+      const rows = new Map(alias).set(node.item, rowFrom(ctx, flow));
+      merge(from(ctx, node.body, rows));
+      if (node.where) merge(from(ctx, node.where, rows));
+      return;
     }
+    if (node.k === "name") merge(alias.get(node.n) ?? origin(ctx, node.n));
     if ((node.k === "call" || node.k === "preview") && ctx.prog.pures.has(node.name)) for (const read of pureReads(ctx.prog, node.name)) merge(origin(ctx, read));
     for (const child of childExprs(node)) visit(child);
   };

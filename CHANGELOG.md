@@ -6,6 +6,7 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 
 ### Added
 
+- A screen shows a total without receiving rows (roadmap 3.8): a sum, a count, or a mean of a flow, `{count(open) { o in true }} open`, is worked out on the server over every row of the flow the window may see, and the window receives the one value, again when a row or a name it reads changes. It reads what the view shows and nothing personal (`skelpy explain screen-total`). `skelpy map` lists it among what the screen shows.
 - `mean(orders) { o in o.total }` is the mean of `Int`s or of amounts, to the nearest unit with a half going up, as an `Option` that is `none` of no rows; `declassify` publishes it, and counts every row it reads as one that made it. A sum, a count, and a mean read only the rows a `where` keeps: `sum(orders) { o in o.total where o.paid }` (roadmap 3.8).
 - An effect says what it reads of a replica, a copy that may be old (roadmap 3.7): `effect add(product: Id) reads catalog[product] {` reads the row of a parameter or `caller`, `reads catalog` all of it. A replica read and not said, one said and not read, and a `reads` of a `shared` that is not a replica do not compile (`skelpy explain replica-read`); an effect that read a replica before must now say it. `skelpy map` says what each effect reads of a copy.
 - A field of a view may be read from a row of a replica (roadmap 3.7): `price = catalog[product].price` sends each row with the field of its row in the copy, as an `Option`, and sends it again when the copy moves. The row is found by an `Id` the view shows, the field is one a view shows to anyone, and a flow neither filters nor sorts by it (`skelpy explain replica-field`). `skelpy map` lists it among the view's fields.
@@ -66,6 +67,7 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 
 ### Changed
 
+- A count, a sum, or a mean of a flow on a screen counted only the rows in the window, at most its `limit`, so a count of 50 open orders in a flow of 20 said 20. It counts every row the window may see now, on the server.
 - A commit that sends messages no longer reads every message waiting: with 20000 waiting, a checkout that sends 10 took 4.3 ms, and takes 0.25 ms, as with 1000. The box of a server's own commit takes the new messages in by their keys, and is read whole only for a log read back, a delivery, or a `stop`. `bench/outbox.ts` measures it, and CI runs it.
 
 - What an effect holds while it runs is found once for each effect, and not at each call: 5 to 11 µs a call on the booking project's effects.

@@ -778,6 +778,54 @@ screen Shop sees LineRow {
 }
 ```
 
+## screen-total
+
+A sum, a count, or a mean of a flow on a screen is worked out on the server over every row of the flow that the window may see, and the window receives the one value. So it reads what the flow's view shows of a row, and nothing personal, and besides the row only what the window holds: its parameters, its locals, the shared values, and `caller`. A row of a `for` around it is not one of those, since the server works the total out once for the window.
+
+```sky wrong
+record Order {
+  id: Id
+  owner: Id
+  total: Int
+}
+
+shared orders: List[Order] = []
+
+view OrderRow(Order) {
+  allow anyone
+  id
+  total
+}
+
+flow recent(orders) as OrderRow limit 20
+
+screen Shop sees OrderRow {
+  text "{count(recent) { o in o.owner == caller }} are mine"
+}
+```
+
+```sky
+record Order {
+  id: Id
+  owner: Id
+  total: Int
+}
+
+shared orders: List[Order] = []
+
+view MyOrder(Order) {
+  allow owner == caller
+  id
+  total
+}
+
+flow mine(orders) as MyOrder limit 20
+
+screen Shop sees MyOrder {
+  text "{count(mine) { o in true }} are mine"
+}
+```
+
 ## test-state
 
 A test says what the state starts from on its first lines, `stock = 0`, before it calls an effect; from then on, only the effects it calls change the state, as on a server. A test does not write the state with `<-`, and a `stock =` after a call is refused, since the log the test is read back from would not hold it.

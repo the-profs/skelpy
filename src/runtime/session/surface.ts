@@ -6,7 +6,9 @@ import { evalExpr, type Env } from "../../eval/eval.ts";
 import { exprValue, uiValue } from "../../wire/wire.ts";
 import { rec, vint, vtext, NONE, type Value } from "../../value/value.ts";
 import { forViewer, holdsPersonal } from "../../value/personal.ts";
-import { cachedWindow, flowChanged, flowNames, flowPatch, rowFields, screenCalls, type FlowCache } from "./flow.ts";
+import { cachedTotal, cachedWindow, flowChanged, flowNames, flowPatch, rowFields, screenCalls, totalsOf, type FlowCache } from "./flow.ts";
+import { freeNames } from "../../check/walk.ts";
+import type { Item } from "../../syntax/parser.ts";
 import { cachedEnvelope, cachedShell, scrollKey, type PatchCache } from "./patch.ts";
 import { presenceList, shownPresence, type ScreenItem, type SessionState } from "./presence.ts";
 
@@ -111,6 +113,7 @@ export function publishSession(host: SurfaceHost, session: string) {
   for (const flow of host.prog.flows.values()) {
     if (env.has(flow.name)) changed[flow.name] = flowPatch(host.flow, session, flow.name, env.get(flow.name)!);
   }
+  for (const total of totalsOf(host.prog, screen)) changed[total.name] = env.get(total.name)!;
   host.lastChanged = changed;
   noteSession(host, session, "");
 }
@@ -131,14 +134,16 @@ function canSharePatch(host: SurfaceHost, screen: ScreenItem): boolean {
   if (Object.keys(host.patches.extra).length > 0) return false;
   if (patchNeedsPresence(host, screen)) return false;
   const calls = screenCalls(host.flow, screen);
+  const sameForAll = (flow: Item & { k: "flow" }) => flow.params.length === 0 && flowNames(host.prog, host.flow, flow).every((name) => name !== "caller" && !!rowFields(host.prog, flow)?.has(name));
   for (const flow of host.prog.flows.values()) {
     if (!calls.has(flow.name) || !flowChanged(host.prog, flow, host.lastChanged)) continue;
-    if (flow.params.length > 0) return false;
-    for (const name of flowNames(host.prog, host.flow, flow)) {
-      if (name === "caller") return false;
-      const fields = rowFields(host.prog, flow);
-      if (!fields?.has(name)) return false;
-    }
+    if (!sameForAll(flow)) return false;
+  }
+  // A total is the same for every window when its rows are, and it reads nothing of the window.
+  for (const total of totalsOf(host.prog, screen)) {
+    const flow = host.prog.flows.get(total.flow)!;
+    if (!flowChanged(host.prog, flow, host.lastChanged)) continue;
+    if (!sameForAll(flow) || freeNames(total.expr).some((name) => name !== flow.name)) return false;
   }
   return true;
 }
@@ -281,6 +286,10 @@ function clientChanges(host: SurfaceHost, session: string, env: Env): Record<str
       changed[flow.name] = flowPatch(host.flow, session, flow.name, env.get(flow.name)!);
     }
   }
+  for (const total of totalsOf(host.prog, screen)) {
+    const flow = host.prog.flows.get(total.flow)!;
+    if (flowChanged(host.prog, flow, host.lastChanged) || freeNames(total.expr).some((name) => host.lastChanged[name] !== undefined)) changed[total.name] = env.get(total.name)!;
+  }
   return changed;
 }
 
@@ -299,6 +308,7 @@ function applyFlows(host: SurfaceHost, env: Env, screen: ScreenItem, session: st
     const window = cachedWindow(host.prog, host.flow, host.seq, flow, scope, host.sessions.get(session)?.scroll.get(flow.name) ?? null, host.flowCap);
     env.set(flow.name, forViewer(window, host.sessions.get(session)?.id));
   }
+  for (const total of totalsOf(host.prog, screen)) env.set(total.name, cachedTotal(host.prog, host.flow, host.seq, total, env));
 }
 
 function purePayload(host: SurfaceHost, screen: ScreenItem): Value {
