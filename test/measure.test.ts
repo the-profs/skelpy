@@ -3,7 +3,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
-import { join } from "path";
+import { basename, dirname, join } from "path";
 import { fileTools, MessagesModel, PROVIDERS, runOnce, withoutKeys, type Block, type Message, type Model, type Provider, type ToolSpec, type Turn } from "../measure/agent.ts";
 import { table } from "../measure/report.ts";
 import { TASKS, type Language } from "../measure/tasks.ts";
@@ -79,22 +79,27 @@ class Scripted implements Model {
 describe("a run of the measure", () => {
   test("in Skelpy, a scripted model that writes the reference scores every check, and the table says it", async () => {
     const dir = mkdtempSync(join(tmpdir(), "skelpy-measure-run-"));
-    dirs.push(dir);
+    dirs.push(dir, `${dir}.transcript.json`);
     const run = await runOnce(task("bookings"), "skelpy", new Scripted("app.sky", readFileSync(join(reference("bookings"), "app.sky"), "utf8"), "check"), dir);
     expect(run).toMatchObject({ turns: 3, toolCalls: 2, checks: 1, failedChecks: 0, finished: true, compiles: true, passed: 6, total: 6, leaked: 0, tokens: { input: 30, output: 15 } });
     expect(table([run])).toContain("| scripted | bookings | skelpy | 1 | 1 of 1 | 6 of 6 | 0 |");
+    // What was said is kept beside the folder, and the digest reads it back for a log.
+    const digest = Bun.spawnSync(["bun", join(import.meta.dir, "..", "measure", "digest.ts"), dirname(dir)]).stdout.toString();
+    expect(digest).toContain(`==== ${basename(dir)}`);
+    expect(digest).toContain('[1] write_file {"path":"app.sky","text":"<');
+    expect(digest).toContain("[3] says: Done.");
   });
 
   test.skipIf(!hasTypescript)("in TypeScript, the same, with the type checker", async () => {
     const dir = mkdtempSync(join(tmpdir(), "skelpy-measure-run-"));
-    dirs.push(dir);
+    dirs.push(dir, `${dir}.transcript.json`);
     const run = await runOnce(task("bookings"), "typescript", new Scripted("server.ts", readFileSync(join(reference("bookings"), "server.ts"), "utf8"), "typecheck"), dir);
     expect(run).toMatchObject({ checks: 1, failedChecks: 0, finished: true, compiles: true, passed: 6, total: 6, leaked: 0 });
   });
 
   test.skipIf(!hasTypescript)("a TypeScript program with a type error does not compile, and its checks still run", async () => {
     const dir = mkdtempSync(join(tmpdir(), "skelpy-measure-run-"));
-    dirs.push(dir);
+    dirs.push(dir, `${dir}.transcript.json`);
     const text = readFileSync(join(reference("stock"), "server.ts"), "utf8").replace("let stock = 10;", "let stock: number = \"10\" as unknown as string as never as number;\n  const wrong: number = \"x\";");
     const run = await runOnce(task("stock"), "typescript", new Scripted("server.ts", text, "typecheck"), dir);
     expect(run).toMatchObject({ checks: 1, failedChecks: 1, compiles: false, total: 3 });
@@ -103,7 +108,7 @@ describe("a run of the measure", () => {
 
   test("an agent reads and writes only inside its folder", async () => {
     const dir = mkdtempSync(join(tmpdir(), "skelpy-measure-files-"));
-    dirs.push(dir);
+    dirs.push(dir, `${dir}.transcript.json`);
     const files = fileTools(dir);
     expect(await files.call("write_file", { path: "sub/app.sky", text: "x" })).toEqual({ text: "wrote sub/app.sky", error: false });
     expect((await files.call("list_files", {})).text).toBe("sub/app.sky");

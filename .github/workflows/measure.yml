@@ -57,6 +57,11 @@ jobs:
       - name: Table
         if: always()
         run: bun measure/report.ts
+      # What each run did, in the log: the folders of the runs are in the artifact too, but a log can be read where
+      # an artifact cannot be downloaded.
+      - name: Digest
+        if: always()
+        run: bun measure/digest.ts
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
