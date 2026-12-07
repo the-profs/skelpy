@@ -96,7 +96,7 @@ export function cachedWindow(
   logSeq: bigint,
   flow: Item & { k: "flow" },
   env: Env,
-  offset: number,
+  offset: number | null,
   cap: number,
 ): Value {
   env = new Map([...env, ...cache.identities]);
@@ -113,7 +113,7 @@ export function cachedWindow(
     }
   }
   const value = computeWindow(prog, cache, flow, env, offset, cap);
-  if (cacheKey) cache.windows.set(cacheKey, { value, start: cache.applied.get(flow.name) ?? offset });
+  if (cacheKey) cache.windows.set(cacheKey, { value, start: cache.applied.get(flow.name) ?? offset ?? 0 });
   return value;
 }
 
@@ -125,7 +125,7 @@ export function flowPatch(cache: FlowCache, session: string, name: string, next:
   return rowDelta(prev, next);
 }
 
-function windowKey(prog: Program, cache: FlowCache, flow: Item & { k: "flow" }, env: Env, offset: number): string | null {
+function windowKey(prog: Program, cache: FlowCache, flow: Item & { k: "flow" }, env: Env, offset: number | null): string | null {
   const fields = rowFields(prog, flow);
   const parts = [flow.name, String(offset)];
   for (const param of flow.params) {
@@ -200,7 +200,9 @@ function candidates(prog: Program, flow: Item & { k: "flow" }, rows: readonly Va
   return print === null ? null : rowsWith(rows, plan.field, print);
 }
 
-function computeWindow(prog: Program, cache: FlowCache, flow: Item & { k: "flow" }, env: Env, offset: number, cap: number): Value {
+// `offset` is the first row a window scrolled to, or null for one that did not: it shows the first rows, or the last
+// for a flow `from end`, and goes on showing the last as rows come.
+function computeWindow(prog: Program, cache: FlowCache, flow: Item & { k: "flow" }, env: Env, offset: number | null, cap: number): Value {
   const coll = env.get(flow.collection);
   const rows = coll?.t === "list" ? coll.xs : [];
   const where = rowCondition(prog, flow);
@@ -230,10 +232,13 @@ function computeWindow(prog: Program, cache: FlowCache, flow: Item & { k: "flow"
   let xs = (found ?? rows).filter(passes);
   if (flow.sort) {
     const key = flow.sort;
-    xs.sort((a, b) => compareValues(field(a, key), field(b, key)));
+    const sign = flow.desc ? -1 : 1;
+    // The sort is stable: rows of the same value keep the collection's order, which way it goes.
+    xs.sort((a, b) => sign * compareValues(field(a, key), field(b, key)));
   }
   const take = Math.min(flow.limit, cap);
-  const start = Math.min(Math.max(0, offset), Math.max(0, xs.length - take));
+  const last = Math.max(0, xs.length - take);
+  const start = offset === null ? (flow.fromEnd ? last : 0) : Math.min(Math.max(0, offset), last);
   cache.applied.set(flow.name, start);
   xs = xs.slice(start, start + take).map((row) => project(prog, flow.view, row));
   return { t: "list", xs };

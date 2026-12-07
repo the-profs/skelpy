@@ -66,6 +66,15 @@ export function checkFlow(flow: Item & { k: "flow" }, prog: Program) {
   const shown = new Set(view.fields);
   if (flow.sort && record && !fields.has(flow.sort)) fail(flow.span, `${flow.sort} is not a field of ${record.name}`);
   if (flow.sort && !shown.has(flow.sort)) fail(flow.span, `${flow.sort} is not in view ${view.name}, and a flow sorts by what its view shows`);
+  // A personal field is sealed for every window but its subject's, and which rows a window gets, and their order,
+  // would tell the others what it holds: a flow neither filters nor sorts by one.
+  const personal = new Set(record?.fields.filter((f) => f.personal).map((f) => f.name) ?? []);
+  if (flow.sort && personal.has(flow.sort)) fail(flow.span, `${flow.sort} is personal, and the order of the rows would tell every window something of it`, "sort by a field that is not personal");
+  if (flow.where) {
+    walkExpr(flow.where, (e) => {
+      if (e.k === "name" && personal.has(e.n) && !flow.params.some((p) => p.name === e.n)) fail(flow.span, `${e.n} is personal, and which rows a window gets would tell it something of it`, "filter by a field that is not personal, or in an effect behind its allow");
+    });
+  }
   if (!flow.where || !record) return;
   const known = new Set<string>([...fields, ...flow.params.map((p) => p.name), "caller", "anyone", ...prog.shared.keys(), ...prog.tags.keys()]);
   // `owner == caller` is the one thing a hidden field may say: which rows are the caller's own, which it knows.

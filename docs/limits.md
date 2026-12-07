@@ -38,6 +38,7 @@ Measured by `bench/commit.ts`, `bench/personal.ts`, `bench/fanout.ts`, and `benc
 - `forget` clears this log. A copy made by `skelpy copy` is not rewritten. [Design limits](design-limits.md) says `forget` is meant to reach every copy, so this one is to be lifted.
 - A copy on another log is deleted only after that log confirms. A node that never answers leaves `forgotten` false.
 - A personal value reaches only the window of its subject. A program cannot say yet that a field is shown to someone else for a reason, as the names and marks of a class to its teacher: in `projects/courses` the teacher's window receives them sealed. To be lifted by [roadmap](roadmap.md) 5.2, a view shown to a relation of the row.
+- A flow neither filters nor sorts by a personal field, also when every row it keeps is the caller's own: a person's own rows, sorted by their own names, are sorted on the device.
 - A personal value goes to another effect only as itself, a parameter or a field of a row: through a `let`, the compiler no longer knows whose it is, and refuses it.
 
 ## The language

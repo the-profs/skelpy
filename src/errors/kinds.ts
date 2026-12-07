@@ -9,7 +9,7 @@ export const KINDS: Kind[] = [
   { code: "private", pattern: / is private to / },
   { code: "import-cycle", pattern: /^the modules import each other/ },
   { code: "module-state", pattern: /only its effects write it|is written only by its own effects/ },
-  { code: "personal-leak", pattern: /a personal value needs a personal field|a refusal cannot show a personal value|a personal condition cannot|an allow cannot read a personal value|a personal value cannot be given to a window|a personal value is not written to a database|, and what a caller sends is the caller's|which is personal/ },
+  { code: "personal-leak", pattern: /a personal value needs a personal field|a refusal cannot show a personal value|a personal condition cannot|an allow cannot read a personal value|a personal value cannot be given to a window|a personal value is not written to a database|, and what a caller sends is the caller's|which is personal| is personal, and (the order of the rows|which rows a window gets)/ },
   { code: "no-allow", pattern: / must start with allow$| must allow$/ },
   { code: "two-rows", pattern: /^effect \S+ touches / },
   { code: "must-lock", pattern: /^effect \S+ must lock / },

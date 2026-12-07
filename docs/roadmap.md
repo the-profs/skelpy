@@ -65,7 +65,7 @@ What every program meets, from the problems of the audit and from programs writt
 
 **3.2 A closed library of Int, Text, and Money.** Built on `main`, with `ends_with` beside `starts_with`, `first ... by` and `last ... by`, and an amount below zero written `-75 eur`; a rounding is a text, `"half_even"`, since a name such as `down` may be a tag of the program. `min`, `max`, `Int.parse` that gives an `Option`, and `Text.length`, `trim`, `lower`, `upper`, `starts_with`, `List.length`, `first`, `last`; a method not on the list does not compile. One row found by a condition, `first(rows) where e.state == Waiting sort turn`, where `projects/courses` takes two folds today. Money gets `amount.percent(22, round half_even)` and `amount.split(3)`, whose parts sum back, with the rounding written. Keeps rule 15.
 
-**3.3 Order and window of a flow.** `sort field desc` and `limit 50 from end`, so a chat shows its last messages. Keeps rule 18.
+**3.3 Order and window of a flow.** Built on `main`; writing it found that a flow could filter or sort by a personal field, which told every window something of a sealed value, and that is refused now. `sort field desc` and `limit 50 from end`, so a chat shows its last messages. Keeps rule 18.
 
 **3.4 Forms.** `form NewRoom -> open_room(title) { ... }` submits once per gesture with one call id, clears its locals when the effect commits and keeps them when it refuses; a typed input, `input seats: Int`, parses on the device as a preview and on the server as the argument check; `if refused open_room { ... }` shows the refusal in place. From I-45. Keeps rules 9, 12, and 13.
 
