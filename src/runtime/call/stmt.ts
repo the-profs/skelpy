@@ -5,6 +5,7 @@ import type { Item, Stmt } from "../../syntax/parser.ts";
 import type { SessionState } from "../session/presence.ts";
 import type { Program } from "../../check/program.ts";
 import { carryRows, hasTwins, rowAt, sameRow } from "../../value/rows.ts";
+import { personalSubjects, sealValue } from "../../value/personal.ts";
 import { field, isTruthy, rec, reveal, setField, vint, vtext, NONE, type Value } from "../../value/value.ts";
 import type { Outcome } from "./outcome.ts";
 import { showExpr } from "../../syntax/show.ts";
@@ -36,6 +37,7 @@ export type StmtHost = {
   readonly forcedFull: Set<string>;
   readonly foldStats: Map<string, FoldStat>;
   readonly turnForgets: Value[];
+  readonly turnFiled: Map<string, Value>;
   readonly turnSchedule: Value[];
   readonly gateSeen: Map<string, bigint>;
   readonly gateKeys: Set<string>;
@@ -114,6 +116,7 @@ export function runStmts(host: StmtHost, body: Stmt[], env: Env, writes: [string
     }
     if (stmt.k === "write") {
       const value = reveal(host.ev(stmt.expr, env));
+      if (stmt.files) file(host, stmt, env, value);
       const index = stmt.path.steps.find((step) => step.k === "index");
       const named = stmt.path.steps.find((step) => step.k === "field");
       if (index?.k === "index" && named?.k === "field") {
@@ -384,6 +387,22 @@ function missingRow(host: StmtHost, expr: SExpr, env: Env): SExpr | null {
   return look(expr);
 }
 
+
+// The parameters a write puts in a personal field are the person's whose field it is: the one the field's record
+// names, read from the row written. The first person a parameter is filed under keeps it.
+function file(host: StmtHost, stmt: Stmt & { k: "write" }, env: Env, value: Value) {
+  const index = stmt.path.steps.find((step) => step.k === "index");
+  const named = stmt.path.steps.find((step) => step.k === "field");
+  let written = value;
+  if (index?.k === "index" && named?.k === "field") {
+    const cur = env.get(stmt.path.root);
+    const row = cur?.t === "list" ? cur.xs[rowAt(cur.xs, host.ev(index.i, env), true)] : undefined;
+    if (row) written = keepType(row, setField(row, named.name, value));
+  }
+  const subject = personalSubjects(sealValue(written, host.prog))[0];
+  if (!subject) return;
+  for (const name of stmt.files!) if (!host.turnFiled.has(name)) host.turnFiled.set(name, subject);
+}
 
 // A message holds its arguments until it runs, in the log and in the outbox. One that the effect it calls files as
 // personal is marked with its person there, so `forget` finds it before it is delivered, and a hash of it is sealed.

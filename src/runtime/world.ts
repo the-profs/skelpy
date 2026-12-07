@@ -170,6 +170,9 @@ export class World {
   private turnGateKey = "";
   private turnDeclassify: Value = NONE;
   private turnForgets: Value[] = [];
+  // The parameters of the call that a write put in a personal field, each with the person whose field it is: the log
+  // keeps them as that person's.
+  private turnFiled = new Map<string, Value>();
   private turnWrites: [string, Value][] | null = null;
   private draft: Map<string, Value> | null = null;
   private crossHash = new Map<string, string>();
@@ -932,6 +935,7 @@ export class World {
     const forcedGateKey = this.forcedGateKey;
     const forcedThen = this.forcedThen;
     const turnForgets = this.turnForgets;
+    const turnFiled = this.turnFiled;
     const effectResult = this.effectResult;
     const pendingFold = this.pendingFold;
     this.readsOn = true;
@@ -940,6 +944,7 @@ export class World {
     this.turnDeclassify = NONE;
     this.foldStats = new Map();
     this.turnForgets = [];
+    this.turnFiled = new Map();
     this.effectResult = NONE;
     this.pendingFold = null;
     this.turnGateKey = "";
@@ -958,6 +963,7 @@ export class World {
         this.forcedGateKey = forcedGateKey;
         this.forcedThen = forcedThen;
         this.turnForgets = turnForgets;
+        this.turnFiled = turnFiled;
         this.effectResult = effectResult;
         this.pendingFold = pendingFold;
       },
@@ -1665,7 +1671,9 @@ export class World {
       const param = params[i];
       if (param?.secret) return;
       if (!param?.personal) {
-        logged.push(arg);
+        // A parameter a write put in someone's personal field is kept as theirs.
+        const filed = this.turnFiled.get(param?.name ?? "");
+        logged.push(filed ? { t: "personal", subject: filed, v: reveal(arg) } : arg);
         return;
       }
       const subject = param.personal === "caller" ? caller : args[params.findIndex((item) => item.name === param.personal)] ?? NONE;
@@ -2534,6 +2542,7 @@ export class World {
       get forcedFull() { return w.forcedFull; },
       get foldStats() { return w.foldStats; },
       get turnForgets() { return w.turnForgets; },
+      get turnFiled() { return w.turnFiled; },
       get turnSchedule() { return w.turnSchedule; },
       get gateSeen() { return w.gateSeen; },
       get gateKeys() { return w.gateKeys; },

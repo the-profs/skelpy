@@ -70,6 +70,8 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 
 ### Fixed
 
+- An argument that a call wrote into a personal field stayed in the log as the caller sent it, and `forget` did not clear it there: `add_note(text: Text)` writing `Note { owner: caller, body: text }` kept the text of a forgotten person's note in the log. The checker now names the parameters a write puts in a personal field, and the log keeps them as the person's whose field it is, the caller's or, as a teacher's mark for a student, the other's; an argument sent on to a personal parameter of another effect is refused until it is taken as personal, with the fix. The measure with DeepSeek found it: the program it wrote compiled, passed its tests, and kept the note.
+
 - A text of a screen that shows a pure the window runs, `text "{summary()}"`, was not painted again when what the pure reads changed: a call of a pure was not counted as reading, and of a pure's body only some forms were, not a text with holes, a list, or a method.
 - An argument of a component inside a text with holes in an expression, `say("hello {who}")`, did not compile: `unknown name who`.
 - An action given to a component, `Field("Name", { save(label) })`, was sent with the component's names in place of the screen's: `label` was the component's parameter, and not the screen's local.

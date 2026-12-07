@@ -1,6 +1,7 @@
 // What the second audit found in the work after it, each as it was reproduced.
 import { describe, expect, test } from "bun:test";
 import { folders } from "./helpers.ts";
+import { mistakesOf } from "./helpers.ts";
 import { existsSync, statSync, writeFileSync } from "fs";
 import { join } from "path";
 import { attachLog } from "../src/log/disk.ts";
@@ -461,5 +462,64 @@ describe("what reading the code against its rules turned up", () => {
     const button = prog.screens.get("Page")!.ui[0]!;
     // The button sent save("Name"): the component's own label took the place of the screen's.
     expect(button.k === "button" && button.action.k === "call" && button.action.args[0]).toMatchObject({ k: "name", n: "label" });
+  });
+});
+
+describe("what a caller sends and a write files as a person's", () => {
+  const source = `record Note {
+  id: Id
+  owner: Id
+  personal body of owner: Text
+  tag: Text
+}
+shared notes: List[Note] = []
+effect add(text: Text, tag: Text) {
+  allow anyone
+  let id = Id.new()
+  let note = Note { id: id, owner: caller, body: text.trim(), tag: tag }
+  notes[id] <- note
+}
+effect mark(id: Id, owner: Id, text: Text) {
+  allow anyone
+  notes[id] <- Note { id: id, owner: owner, body: "", tag: "" }
+  notes[id].body <- text
+}
+effect erase(who: Id) {
+  allow caller == operator
+  forget who
+}
+screen Page { text "x" }
+`;
+  const logText = (world: World) => new TextDecoder().decode(world.exportLog());
+
+  test("is kept in the log as the person's whose field it is, and forget clears it there", () => {
+    const world = new World(load(source));
+    const anna = world.session("anna");
+    expect(world.call("add", "anna", [vtext("  plan for tuesday "), vtext("work")]).ok).toBe(true);
+    // The note's text was kept in the log as anna sent it, and a forget of anna left it there.
+    expect(logText(world)).toContain("plan for tuesday");
+    expect(world.call("erase", "op", [anna], world.operatorId).ok).toBe(true);
+    expect(logText(world)).not.toContain("plan for tuesday");
+    // What went to a field that is not personal stays as it was sent.
+    expect(logText(world)).toContain("work");
+  });
+
+  test("written by one person into another's row, it is the other's", () => {
+    const world = new World(load(source));
+    const bruno = world.session("bruno");
+    world.session("carla");
+    const id = { t: "id" as const, b: new Uint8Array(16).fill(7) };
+    expect(world.call("mark", "carla", [id, bruno, vtext("a mark for bruno")]).ok).toBe(true);
+    expect(world.call("erase", "op", [world.session("carla")], world.operatorId).ok).toBe(true);
+    expect(logText(world)).toContain("a mark for bruno");
+    expect(world.call("erase", "op", [bruno], world.operatorId).ok).toBe(true);
+    expect(logText(world)).not.toContain("a mark for bruno");
+  });
+
+  test("sent on to a personal parameter, it is refused, and the parameter is mended", () => {
+    const program = `effect keep(personal t of caller: Text) {\n  allow anyone\n}\neffect add(text: Text) {\n  allow anyone\n  keep(text)\n}\nscreen Page { text "x" }\n`;
+    const [mistake] = mistakesOf(() => load(program));
+    expect(mistake?.reason).toBe("text is sent on as personal, and the log keeps it as the caller sent it, where forget cannot clear it");
+    expect(mistake?.replace).toEqual([{ span: expect.anything(), old: "text", text: "personal text of caller" }]);
   });
 });

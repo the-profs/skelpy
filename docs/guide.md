@@ -176,6 +176,8 @@ record Customer {
 
 What is personal is the field of the record that marks it: `customer.name` is personal, and the `name` of another record that does not mark it is not. A value of a record that holds a personal field carries it, so two customers compared with `==` are compared in their names too, and that comparison cannot decide a `reject`, a `tell`, or an `allow`. Whether a row is there, `customers[id] is some`, is not personal. Where the compiler cannot know the record of a value, as for a collection with no declared kind that nothing writes, a field is taken as personal when any record marks a field of that name.
 
+The log keeps each call with what its caller sent. An argument that a write puts in a personal field is kept there as the person's whose field it is: `add_note(text: Text)` that writes `Note { owner: caller, body: text }` keeps `text` in the log as the caller's, and a teacher's `mark(id, grade)` that writes `enrolments[id].mark` keeps `grade` as the student's, so `forget` clears it from the log as well as from the row. An argument sent on to a personal parameter of another effect is taken as personal where it is sent, `personal text of caller: Text`.
+
 What a person types as their own is checked like any argument: `if name == "" { reject "write your name" }` refuses, since the refusal goes to that person. A value of someone else, or one read from a row, does not decide a refusal.
 
 A personal value goes to another effect, in a call or a message, only to be filed as the same person's. In `projects/courses` a student enrols through the catalog, which knows the course's teacher, and the enrolment is kept by another module:
