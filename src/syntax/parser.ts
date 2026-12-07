@@ -12,7 +12,9 @@ export type Stmt =
   | { k: "let"; name: string; expr: SExpr; span: Span }
   | { k: "if"; cond: SExpr; then: Stmt[]; else: Stmt[]; span: Span }
   | { k: "assign"; name: string; expr: SExpr; span: Span }
-  | { k: "write"; path: Path; expr: SExpr; span: Span }
+  // `files` are the parameters whose values the write puts in a personal field, written by the checker: the log
+  // keeps them as the person's whose field it is, so `forget` clears them there too.
+  | { k: "write"; path: Path; expr: SExpr; files?: string[]; span: Span }
   | { k: "call"; name: string; args: SExpr[]; as?: string; span: Span }
   | { k: "session"; name: string; span: Span }
   | { k: "close"; name: string; span: Span }

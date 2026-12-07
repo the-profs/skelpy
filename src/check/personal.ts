@@ -3,8 +3,8 @@ import type { SExpr, SType } from "../syntax/expr.ts";
 import type { Item, Stmt } from "../syntax/parser.ts";
 import type { Program, QueueNeed } from "./program.ts";
 import type { Ty } from "./types.ts";
-import { anyStmt, childExprs, conjuncts, innerBlocks, mentionsField, walkExpr, walkStmts } from "./walk.ts";
-import { showExpr } from "../syntax/show.ts";
+import { anyStmt, childExprs, conjuncts, eachStmt, freeNames, innerBlocks, mentionsField, walkExpr, walkStmts } from "./walk.ts";
+import { showExpr, showType } from "../syntax/show.ts";
 
 // What is personal is a field of a record, and a value of a record that holds one carries it. The type checker
 // writes on each field it reads the record it is read from, so this pass runs after it and asks the record.
@@ -129,8 +129,63 @@ export function checkPersonal(prog: Program) {
       }
     };
     walk(effect.body);
+    checkSentAsPersonal(prog, effect);
     checkDeclassify(effect, prog);
   }
+}
+
+// What a caller sends is kept in the log as it came, and `forget` clears in the log only what is marked as a
+// person's. A parameter that is not personal and whose value a write puts in a personal field is filed by that
+// write: the checker names it on the write, and the server marks it in the log as the person's whose field it is.
+// One sent on to a personal parameter of another effect is refused: it is the caller's, and is taken as personal.
+function checkSentAsPersonal(prog: Program, effect: Item & { k: "effect" }) {
+  const params = new Set(effect.params.filter((p) => !p.personal && !p.secret).map((p) => p.name));
+  // The parameters each name is made from, and those a `let` puts in a personal field of a record it makes.
+  const origins = new Map<string, Set<string>>();
+  const flows = new Map<string, Set<string>>();
+  for (const name of params) origins.set(name, new Set([name]));
+  const from = (e: SExpr): Set<string> => new Set(freeNames(e).flatMap((name) => [...(origins.get(name) ?? [])]));
+  // The parameters that reach a personal field of a record made in `e`, or of a value a `let` made so.
+  const personalFlow = (e: SExpr): Set<string> => {
+    const out = new Set<string>();
+    const add = (more: Iterable<string>) => {
+      for (const name of more) out.add(name);
+    };
+    if (e.k === "record") {
+      const record = prog.records.get(e.name);
+      for (const field of e.fields) {
+        const personal = record?.fields.find((item) => item.name === field.name)?.personal;
+        add(personal ? from(field.value) : personalFlow(field.value));
+      }
+    } else if (e.k === "name") add(flows.get(e.n) ?? []);
+    else if (e.k === "list" || e.k === "some" || e.k === "if") for (const child of childExprs(e)) add(personalFlow(child));
+    return out;
+  };
+  eachStmt(effect.body, (stmt) => {
+    if (stmt.k === "let") {
+      const made = from(stmt.expr);
+      if (made.size) origins.set(stmt.name, made);
+      const flow = personalFlow(stmt.expr);
+      if (flow.size) flows.set(stmt.name, flow);
+    }
+    if (stmt.k === "write") {
+      const last = stmt.path.steps.at(-1);
+      const files = last?.k === "field" && personalOf(prog, last.rec, last.name) ? from(stmt.expr) : personalFlow(stmt.expr);
+      if (files.size) stmt.files = [...files];
+    }
+    if (stmt.k === "after" || stmt.k === "call") {
+      const sends: [string, SExpr[]][] = stmt.k === "call" ? [[stmt.name, stmt.args]] : [[stmt.exec ? "" : stmt.name, stmt.args], ...(stmt.then ? [[stmt.then.name, stmt.then.args] as [string, SExpr[]]] : []), ...(stmt.compensate ? [[stmt.compensate.name, stmt.compensate.args] as [string, SExpr[]]] : [])];
+      for (const [target, given] of sends) {
+        const taking = prog.effects.get(target)?.params.filter((p) => !p.secret) ?? [];
+        given.forEach((arg, i) => {
+          const name = [...from(arg)][0];
+          if (!name || !taking[i]?.personal) return;
+          const param = effect.params.find((p) => p.name === name);
+          fail(arg.span, `${name} is sent on as personal, and the log keeps it as the caller sent it, where forget cannot clear it`, `take it as personal: personal ${name} of caller: ${showType(param?.type ?? { name: "Text", span: arg.span })}`, param ? [{ span: param.span, old: name, text: `personal ${name} of caller` }] : undefined);
+        });
+      }
+    }
+  });
 }
 
 // Whose a personal value is, as an expression of the effect that holds it: a parameter `personal note of who`
