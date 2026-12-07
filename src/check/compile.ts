@@ -2,7 +2,7 @@ import { CompileError, CompileErrors, fail, type Span } from "../errors/errors.t
 import { parse, type Item, type Stmt } from "../syntax/parser.ts";
 import { analyzeEffect, showIdentity } from "./effect/effects.ts";
 import { checkCrossings, checkPayload } from "./effect/payload.ts";
-import { checkPersonal } from "./personal.ts";
+import { checkOwned, checkPersonal } from "./personal.ts";
 import type { Program } from "./program.ts";
 import { checkLookups, checkReads, checkReplicas as checkReplicaFlows } from "./effect/replica.ts";
 import { checkMigrates } from "./schema.ts";
@@ -72,6 +72,7 @@ export function compile(source: string, items: Item[], linked = false): Program 
   for (const effect of prog.effects.values()) attempt(() => checkReads(prog, effect));
   attempt(() => checkMessages(prog));
   for (const view of prog.views.values()) attempt(() => checkLookups(prog, view));
+  for (const view of prog.views.values()) attempt(() => checkOwned(prog, view));
   for (const screen of prog.screens.values()) attempt(() => checkScreen(prog, screen));
   attempt(() => checkMigrates(prog));
   for (const flow of prog.flows.values()) attempt(() => checkFlow(flow, prog));

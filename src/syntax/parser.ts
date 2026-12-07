@@ -53,11 +53,14 @@ export type Was = { name: string; span: Span; implied?: boolean }[];
 // a field of the view's row, `field` a field of the replica's.
 export type Lookup = { name: string; replica: string; key: string; field: string; span: Span };
 
+// A field of a view that reaches only the window of a person the row names: `note to author`.
+export type Owned = { name: string; to: string; span: Span };
+
 export type Item =
   | { k: "shared"; name: string; type?: SType; init: SExpr; replicaOf?: string; was?: Was; span: Span }
   | { k: "record"; name: string; fields: { name: string; type: SType; personal?: string }[]; was?: Was; span: Span }
   | { k: "migrate"; record: string; from: number; to: number; body: SExpr; span: Span }
-  | { k: "view"; name: string; of: string; fields: string[]; lookups: Lookup[]; allow: SExpr | null; span: Span }
+  | { k: "view"; name: string; of: string; fields: string[]; lookups: Lookup[]; owned: Owned[]; allow: SExpr | null; span: Span }
   | { k: "message"; name: string; of: string; fields: string[]; allow: SExpr | null; span: Span }
   | { k: "pure"; name: string; params: Param[]; ret: SType; body: SExpr; span: Span }
   // `reads catalog[product]` says that the effect reads a row of a replica, which may be old, and which row.
@@ -425,6 +428,7 @@ class Parser {
     }
     const fields: string[] = [];
     const lookups: Lookup[] = [];
+    const owned: Owned[] = [];
     while (!this.isSym("}")) {
       if (this.isSym(",")) {
         this.i++;
@@ -432,6 +436,12 @@ class Parser {
       }
       const at = this.peek().span;
       const field = this.eatId();
+      if (this.isId("to") && this.peek().span.line === at.line) {
+        this.i++;
+        fields.push(field);
+        owned.push({ name: field, to: this.eatId(), span: at });
+        continue;
+      }
       if (!this.isSym("=")) {
         fields.push(field);
         continue;
@@ -445,7 +455,7 @@ class Parser {
       lookups.push({ name: field, replica, key, field: this.eatId(), span: at });
     }
     this.eatSym("}");
-    return { k: "view", name, of, fields, lookups, allow, span };
+    return { k: "view", name, of, fields, lookups, owned, allow, span };
   }
 
   private pure(): Item {

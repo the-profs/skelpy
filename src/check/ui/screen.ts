@@ -72,6 +72,13 @@ export function checkFlow(flow: Item & { k: "flow" }, prog: Program) {
   const copied = new Set(view.lookups.map((lookup) => lookup.name));
   const old = (name: string) => fail(flow.span, `${name} is read from a copy that may be old, and a flow does not filter or sort by it`, "filter and sort by a field of the row");
   if (flow.sort && copied.has(flow.sort)) old(flow.sort);
+  // A field that reaches only its owner is empty for the others, who would learn something of it from the rows.
+  const owned = new Map(view.owned.map((item) => [item.name, item.to]));
+  const mine = (name: string) => fail(flow.span, `${name} reaches only the window of ${owned.get(name)}, and which rows a window gets, and their order, would tell the others something of it`, "filter and sort by a field every window sees");
+  if (flow.sort && owned.has(flow.sort)) mine(flow.sort);
+  if (flow.where) walkExpr(flow.where, (e) => {
+    if (e.k === "name" && owned.has(e.n) && !flow.params.some((p) => p.name === e.n)) mine(e.n);
+  });
   if (flow.where) walkExpr(flow.where, (e) => {
     if (e.k === "name" && copied.has(e.n) && !fields.has(e.n) && !flow.params.some((p) => p.name === e.n)) old(e.n);
   });
@@ -218,6 +225,8 @@ function checkTotal(prog: Program, flow: Item & { k: "flow" }, e: SExpr & { k: "
       fielded.add(node.a);
       if (!shown.has(node.name)) fail(node.span, `${node.name} is not in view ${view.name}, and a ${what} reads what the view shows`);
       if (personal.has(node.name)) fail(node.span, `${node.name} is personal, and a ${what} would tell the window something of rows that are not its own`, "count a field that is not personal, or publish it with declassify in an effect");
+      const owner = view.owned.find((item) => item.name === node.name);
+      if (owner) fail(node.span, `${node.name} reaches only the window of ${owner.to}, and a ${what} would tell the window something of rows that are not its own`);
     });
     walkExpr(part, (node) => {
       if (node.k === "name" && node.n === e.item && !fielded.has(node)) fail(node.span, `a ${what} reads the fields of ${e.item}, and not the whole row`, `${e.item}.field`);

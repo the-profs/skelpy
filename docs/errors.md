@@ -826,6 +826,64 @@ screen Shop sees MyOrder {
 }
 ```
 
+## owned-field
+
+A field a view lists `to` a person, `note to author`, reaches the window of the person that field of the row names, an `Id`, and every other window receives it empty, so a screen reads it as an `Option`. Which rows a window gets, their order, and a total of them would tell the other windows something of it, so a flow does not filter or sort by it and a total does not read it. A personal field already reaches only its subject and is listed as it is.
+
+```sky wrong
+record Post {
+  id: Id
+  author: Id
+  title: Text
+  note: Text
+}
+
+shared posts: List[Post] = []
+
+view PostRow(Post) {
+  allow anyone
+  id
+  title
+  note to author
+}
+
+flow by_note(posts) as PostRow limit 20 sort note
+
+screen Board sees PostRow {
+  for p in by_note key p.id {
+    text "{p.title}"
+  }
+}
+```
+
+```sky
+record Post {
+  id: Id
+  author: Id
+  title: Text
+  note: Text
+}
+
+shared posts: List[Post] = []
+
+view PostRow(Post) {
+  allow anyone
+  id
+  title
+  note to author
+}
+
+flow by_title(posts) as PostRow limit 20 sort title
+
+screen Board sees PostRow {
+  for p in by_title key p.id {
+    if p.note is some(n) {
+      text "{p.title}: {n}"
+    }
+  }
+}
+```
+
 ## test-state
 
 A test says what the state starts from on its first lines, `stock = 0`, before it calls an effect; from then on, only the effects it calls change the state, as on a server. A test does not write the state with `<-`, and a `stock =` after a call is refused, since the log the test is read back from would not hold it.

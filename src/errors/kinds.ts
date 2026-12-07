@@ -9,6 +9,7 @@ export const KINDS: Kind[] = [
   { code: "bounded-for", pattern: /^a for (in an effect says|writes the same row|inside a for|walks a list)|^a message sent in a for|cannot be in a for$|of a for is from 1 to / },
   { code: "replica-read", pattern: /, a copy that may be old, and does not say it$| is not a replica: an effect reads it as it is now$|^reads \S+\[\.\.\.\] names its row by | says it reads \S+, and does not read it$/ },
   { code: "replica-field", pattern: / is not a replica: a view reads a row of |, and a row of \S+ is found by a field the view shows$| is read from a copy that may be old, and a flow does not |, and a field read from a replica takes another name$| would show it to whoever sees a row$| does not say what its rows are$|, and the row read by it would tell every window something of it$|^\S+ is read by the id of a row, an Id, and (?!this )\S+ is \S+$/ },
+  { code: "owned-field", pattern: / reaches (only )?the window of / },
   { code: "screen-total", pattern: /^a (sum|count|mean) of \S+ (is worked out|reads the fields)|, and a (sum|count|mean) of \S+ reads what the view shows$|would tell the window something of rows that are not its own$/ },
   { code: "test-state", pattern: /^a test does not write |sets what the test starts from, and line / },
   { code: "unused-import", pattern: /^nothing in this file uses / },

@@ -295,10 +295,10 @@ class Checker {
     return ANY;
   }
 
-  // A row of a flow, as a screen reads it: the record of the view, and a field it reads from a replica, which may be
-  // missing there, as an Option.
+  // A row of a flow, as a screen reads it: the record of the view, a field it reads from a replica, which may be
+  // missing there, and a field that reaches only its owner, which is empty for the others, each as an Option.
   private rowOf(view: Item & { k: "view" }): Ty {
-    if (!view.lookups.length) return { k: "rec", name: view.of };
+    if (!view.lookups.length && !view.owned.length) return { k: "rec", name: view.of };
     if (!this.dynamic.has(view.name)) {
       const fields: Record<string, Ty> = {};
       for (const field of this.prog.records.get(view.of)!.fields) fields[field.name] = this.declared(field.type);
@@ -306,6 +306,10 @@ class Checker {
         const rows = replicaRecord(this.prog, lookup.replica);
         const found = rows ? this.fieldType(rows, lookup.field) : undefined;
         fields[lookup.name] = found ? (found.k === "opt" ? found : { k: "opt", of: found }) : ANY;
+      }
+      for (const owned of view.owned) {
+        const found = fields[owned.name];
+        if (found && found.k !== "any" && found.k !== "opt") fields[owned.name] = { k: "opt", of: found };
       }
       this.dynamic.set(view.name, fields);
     }
