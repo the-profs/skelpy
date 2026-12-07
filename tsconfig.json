@@ -10,6 +10,6 @@
     "allowImportingTsExtensions": true,
     "skipLibCheck": true
   },
-  "include": ["src", "test", "measure"],
+  "include": ["src", "test", "measure", "projects/**/*.test.ts"],
   "exclude": ["measure/work"]
 }

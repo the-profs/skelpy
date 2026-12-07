@@ -338,33 +338,33 @@ describe("a window sets only what its screen keeps", () => {
 
 describe("a row reaches a window only through a view that allows it", () => {
   const program = `
-    record Guest {
+    record Member {
       id: Id
       name: Text
       salary: Int
     }
-    view Pub(Guest) {
+    view Pub(Member) {
       allow anyone
       id
       name
     }
-    view Own(Guest) {
+    view Own(Member) {
       allow id == caller
       id
       salary
     }
-    view Admin(Guest) {
+    view Admin(Member) {
       allow caller == operator
       id
       salary
     }
-    shared guests: List[Guest] = []
-    flow everyone(guests) as Pub limit 10
-    flow mine(guests) as Own limit 10
-    flow all(guests) as Admin limit 10
+    shared members: List[Member] = []
+    flow everyone(members) as Pub limit 10
+    flow mine(members) as Own limit 10
+    flow all(members) as Admin limit 10
     effect join(name: Text, salary: Int) {
       allow anyone
-      guests[caller] <- Guest { id: caller, name: name, salary: salary }
+      members[caller] <- Member { id: caller, name: name, salary: salary }
     }
     screen Page sees Pub, Own, Admin {
       for g in everyone key g.id { text "{g.name}" }

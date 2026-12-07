@@ -1,10 +1,9 @@
 import { fail, type Span } from "../../errors/errors.ts";
 import type { SExpr } from "../../syntax/expr.ts";
-import { isBox } from "../../syntax/ui.ts";
-import type { Item } from "../../syntax/parser.ts";
 import type { Ui } from "../../syntax/ui.ts";
+import type { Item } from "../../syntax/parser.ts";
 import { FLOW_CAP, type Program } from "../program.ts";
-import { walkExpr, walkUi } from "../walk.ts";
+import { eachUi, walkExpr, walkUi } from "../walk.ts";
 import { rejectIdNew } from "../expr.ts";
 import { reachablePures } from "../effect/effects.ts";
 import { pureReads } from "../pure.ts";
@@ -94,42 +93,26 @@ export function checkFlow(flow: Item & { k: "flow" }, prog: Program) {
 }
 
 function loopNames(ui: Ui[], into: Set<string>) {
-  for (const node of ui) {
-    if (isBox(node)) loopNames(node.children, into);
-    if (node.k === "if") {
-      loopNames(node.then, into);
-      loopNames(node.else, into);
-    }
-    if (node.k === "for") {
-      into.add(node.item);
-      loopNames(node.children, into);
-    }
-  }
+  eachUi(ui, (node) => {
+    if (node.k === "for") into.add(node.item);
+  });
 }
 
 function checkFors(ui: Ui[], prog: Program, screen: Item & { k: "screen" }) {
-  for (const node of ui) {
-    if (isBox(node)) checkFors(node.children, prog, screen);
-    if (node.k === "if") {
-      checkFors(node.then, prog, screen);
-      checkFors(node.else, prog, screen);
+  eachUi(ui, (node) => {
+    if (node.k !== "for") return;
+    if (node.source) {
+      if (!presenceRoot(node.source)) fail(node.span, "a for over presence reads presence.name");
+      return;
     }
-    if (node.k === "for") {
-      if (node.source) {
-        if (!presenceRoot(node.source)) fail(node.span, "a for over presence reads presence.name");
-        checkFors(node.children, prog, screen);
-        continue;
-      }
-      const flow = prog.flows.get(node.flow);
-      if (!flow) {
-        if (prog.shared.has(node.flow)) fail(node.span, `for over ${node.flow} needs a flow`);
-        fail(node.span, `unknown flow ${node.flow}`);
-      }
-      if (node.args.length !== flow.params.length) fail(node.span, `flow ${flow.name} takes ${flow.params.length} arguments`);
-      seen(screen, flow, node.span);
-      checkFors(node.children, prog, screen);
+    const flow = prog.flows.get(node.flow);
+    if (!flow) {
+      if (prog.shared.has(node.flow)) fail(node.span, `for over ${node.flow} needs a flow`);
+      fail(node.span, `unknown flow ${node.flow}`);
     }
-  }
+    if (node.args.length !== flow.params.length) fail(node.span, `flow ${flow.name} takes ${flow.params.length} arguments`);
+    seen(screen, flow, node.span);
+  });
 }
 
 // A screen sees a flow's rows only through a view that it names in `sees`.
@@ -146,13 +129,7 @@ function presenceRoot(expr: SExpr): boolean {
 }
 
 function checkInputs(ui: Ui[], prog: Program) {
-  for (const node of ui) {
-    if (isBox(node)) checkInputs(node.children, prog);
-    if (node.k === "if") {
-      checkInputs(node.then, prog);
-      checkInputs(node.else, prog);
-    }
-    if (node.k === "for") checkInputs(node.children, prog);
+  eachUi(ui, (node) => {
     if (node.k === "input" && node.check) {
       if (!prog.pures.has(node.check)) fail(node.span, `unknown pure ${node.check}`);
       if (prog.pureKind.get(node.check) === "server") fail(node.span, `check ${node.check} reads data the screen does not have`);
@@ -160,7 +137,7 @@ function checkInputs(ui: Ui[], prog: Program) {
       const pure = prog.pures.get(node.check)!;
       if (pure.params.length > 1 || (pure.params[0] && pure.params[0].type.name !== "Text")) fail(node.span, `check ${node.check} takes the Text that was typed, or nothing`);
     }
-  }
+  });
 }
 
 function hiddenFields(screen: Item & { k: "screen" }, prog: Program): Set<string> {
@@ -202,17 +179,9 @@ export function screenReads(prog: Program, screen: Item & { k: "screen" }): Map<
     if (e.k === "name") names.push(e);
   });
   for (const e of names) if (!covered.has(e) && (prog.shared.has(e.n) || prog.flows.has(e.n))) whole(e.n);
-  const flows = (ui: Ui[]) => {
-    for (const node of ui) {
-      if (node.k === "for" && !node.source) whole(node.flow);
-      if (isBox(node) || node.k === "for") flows(node.children);
-      if (node.k === "if") {
-        flows(node.then);
-        flows(node.else);
-      }
-    }
-  };
-  flows(screen.ui);
+  eachUi(screen.ui, (node) => {
+    if (node.k === "for" && !node.source) whole(node.flow);
+  });
   for (const pure of reachablePures(prog, screen)) for (const name of pureReads(prog, pure)) whole(name);
   return reads;
 }

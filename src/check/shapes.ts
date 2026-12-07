@@ -4,23 +4,12 @@ import type { Stmt } from "../syntax/parser.ts";
 import type { Ui } from "../syntax/ui.ts";
 import type { Program } from "./program.ts";
 import { didYouMean } from "../errors/suggest.ts";
-import { walkExpr, walkItem } from "./walk.ts";
+import { eachStmt, innerBlocks, walkExpr, walkItem } from "./walk.ts";
 import { rejectIdNew } from "./expr.ts";
 
 // A statement the program cannot carry out is refused where it is written. The runtime has a closed list of
 // things that it does, and a line outside it used to be skipped without a word: a write to a field of a
 // shared record, a `drop` of something that is not a row, a `local` inside an effect. This is that list.
-
-function eachStmt(body: Stmt[], fn: (s: Stmt) => void) {
-  for (const stmt of body) {
-    fn(stmt);
-    if (stmt.k === "if") {
-      eachStmt(stmt.then, fn);
-      eachStmt(stmt.else, fn);
-    }
-    if (stmt.k === "at" || stmt.k === "gateCall" || stmt.k === "queueFull") eachStmt(stmt.body, fn);
-  }
-}
 
 const NOT_IN_EFFECT: Record<string, string> = {
   session: "a session is made in a test",
@@ -129,11 +118,8 @@ function results(body: Stmt[], tail: boolean) {
   body.forEach((stmt, i) => {
     const last = tail && i === body.length - 1;
     if (stmt.k === "result" && !last) fail(stmt.span, "a value on a line of its own does nothing here", "write it with <-, or make it the last line of the effect, which gives it back");
-    if (stmt.k === "if") {
-      results(stmt.then, last);
-      results(stmt.else, last);
-    }
-    if (stmt.k === "at" || stmt.k === "gateCall" || stmt.k === "queueFull") results(stmt.body, false);
+    // The last line of each branch of the last `if` is the last line too; a line of another block is not.
+    for (const block of innerBlocks(stmt)) results(block, stmt.k === "if" && last);
   });
 }
 

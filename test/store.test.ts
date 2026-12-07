@@ -1,22 +1,14 @@
 // Where the log is kept: SQLite for a new log, and the file of 0.3 as it was (docs/design/storage.md).
-import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "fs";
-import { tmpdir } from "os";
+import { describe, expect, test } from "bun:test";
+import { folders } from "./helpers.ts";
+import { existsSync, readFileSync } from "fs";
 import { join } from "path";
 import { attachLog, copyLog, readLogBytes, storeOf } from "../src/log/disk.ts";
 import { isSqliteFile, writeSqliteLog } from "../src/log/sqlite.ts";
 import { load, World } from "../src/runtime/world.ts";
 import { seededIds, vint, vtext, type Value } from "../src/value/value.ts";
 
-const made: string[] = [];
-const folder = () => {
-  const dir = mkdtempSync(join(tmpdir(), "skelpy-store-"));
-  made.push(dir);
-  return dir;
-};
-afterEach(() => {
-  for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
-});
+const folder = folders("store");
 
 const source = `record Note {\n  id: Id\n  personal text of id: Text\n}\nshared notes: List[Note] = []\nshared n = 0\neffect bump() {\n  allow anyone\n  n <- n + 1\n}\neffect write(personal text of caller: Text) {\n  allow anyone\n  notes[caller] <- Note { id: caller, text: text }\n}\nscreen Page { text "{n}" }\n`;
 

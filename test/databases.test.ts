@@ -7,11 +7,6 @@ import { WriteError, type Row } from "../src/db/driver.ts";
 
 const program = (body: string) => `record Product {\n  id: Int\n  name: Text\n  price: Money[eur]\n  note: Option[Text]\n}\n${body}\nscreen Page { text "shop" }\n`;
 
-async function settle(world: World, effect: string, as: string, args: Value[] = []) {
-  const first = world.call(effect, as, args);
-  return first.ok ? first : ((first as { until?: Promise<typeof first> }).until ? await (first as { until: Promise<typeof first> }).until : first);
-}
-
 describe("a query names the kind of its rows", () => {
   const memory = program(`secret shop = connect("memory://shop")\neffect add(shop: secret, id: Int, name: Text, cents: Money[eur]) {\n  allow anyone\n  shop.query("insert into products (id, name, price, note) values ($1, $2, $3, $4)", id, name, cents, none)\n}\neffect wrong(shop: secret, id: Int, cents: Int) {\n  allow anyone\n  shop.query("insert into products (id, name, price, note) values ($1, $2, $3, $4)", id, "x", cents, none)\n}\neffect find(shop: secret, id: Int) -> Option[Product] {\n  allow anyone\n  shop.one[Product]("select id, name, price, note from products where id = $1", id)\n}\neffect all(shop: secret) -> List[Product] {\n  allow anyone\n  shop.query[Product]("select id, name, price, note from products")\n}`);
 

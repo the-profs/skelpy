@@ -60,6 +60,8 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 
 ### Changed
 
+- What an effect holds while it runs is found once for each effect, and not at each call: 5 to 11 µs a call on the booking project's effects.
+
 - A log in SQLite opens from its last checkpoint and the events after it: 32000 events that each add a row open in about 0.5 s, where reading them all took 1.1 s, and a program whose events change rows opens in the time of its state. A checkpoint is written between turns, once the log has grown by as much as the last one; a damaged one is passed over and the log is read whole. A test opens random logs both ways, with forgets and restarts, and compares them. A `forget` in SQLite reads and writes back only the events that hold the person, and a `declassify` and a `forget` no longer read every event.
 - A new log is kept in SQLite, measured against the file of 0.3 by `bench/store.ts`: a grouped commit costs the same, reading one event is 0.007 ms where the file had to be read whole, and a `forget` that clears 20 events 0.19 ms where the file was written again, 53 ms. The frames are the same, each with its sum; `forget` empties the write-ahead log, so what it clears is in no file. A log of 0.3 is read and written as it was, and `skelpy copy` and `skelpy restore` move it to SQLite.
 - A package is made of modules: its files import each other, and a program takes its front or one of its files with `use shop`, `use shop as s`, `use shop { base as unit }`, or `use shop.rounding`. What a package declares is named by the package, `shop.base`, so a private pure of the package serves its exports. A log written by 0.3, which named what a program took from a package by the name it took it under, is read under the new name. A `use` or a name in it that a file does not use does not compile, and a mistake in a package names its own declaration as `shop.base`.
@@ -67,6 +69,14 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 - A hole of a screen's text shows a value: an Option is tested with `is some(name)` first, and a list or a record is shown by its fields, as in any other text.
 
 ### Fixed
+
+- A text of a screen that shows a pure the window runs, `text "{summary()}"`, was not painted again when what the pure reads changed: a call of a pure was not counted as reading, and of a pure's body only some forms were, not a text with holes, a list, or a method.
+- An argument of a component inside a text with holes in an expression, `say("hello {who}")`, did not compile: `unknown name who`.
+- An action given to a component, `Field("Name", { save(label) })`, was sent with the component's names in place of the screen's: `label` was the component's parameter, and not the screen's local.
+- A flow with an argument inside a `for` over `presence` was not sent to the window.
+- What a refusal reads, `reject "{count(rows) { r in ... }}"`, and the index of a `drop`, were not counted in what an effect holds: an effect read a collection in its refusal without having to lock it.
+- `database shop from "shop.sql"` inside a block of a test, as `at`, was not given its statements.
+- A name made inside a refusal's text or a sum's start value, as a fold's, could hide another name; it is refused there as it is everywhere else.
 
 - `go` to the screen a window is on, with other arguments, was not a place: `back` skipped it.
 - A screen that walks the same flow as the screen before it, with the same keys, kept the rows the screen before had drawn.

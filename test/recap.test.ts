@@ -1,7 +1,7 @@
 // What the second audit found in the work after it, each as it was reproduced.
-import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from "fs";
-import { tmpdir } from "os";
+import { describe, expect, test } from "bun:test";
+import { folders } from "./helpers.ts";
+import { existsSync, statSync, writeFileSync } from "fs";
 import { join } from "path";
 import { attachLog } from "../src/log/disk.ts";
 import { instantOf, nextAt } from "../src/runtime/calendar.ts";
@@ -10,15 +10,7 @@ import { serveProgram } from "../src/serve/http.ts";
 import { decode, encode } from "../src/value/codec.ts";
 import { field, rec, show, vint, vtext, type Value } from "../src/value/value.ts";
 
-const made: string[] = [];
-const folder = () => {
-  const dir = mkdtempSync(join(tmpdir(), "skelpy-recap-"));
-  made.push(dir);
-  return dir;
-};
-afterEach(() => {
-  for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
-});
+const folder = folders("recap");
 
 describe("a window is told only what is its own", () => {
   test("a tell goes to the window of the person who called, and not to the next window that says hello", async () => {
@@ -262,7 +254,10 @@ describe("holes in every text that is a value", () => {
   test("a refusal and a let show values, checked as a screen's text is", () => {
     const world = new World(load(`shared left = 2\neffect take(n: Int) {\n  allow anyone\n  if n > left { reject "only {left} left, and {n} were asked for" }\n  let said = "took {n} of {left}"\n  left <- left - n\n}\nscreen Page { text "{left}" }\n`));
     expect(world.call("take", "anna", [vint(5)])).toMatchObject({ ok: false, reject: "only 2 left, and 5 were asked for" });
-    expect(() => load(`shared rows: List[Int] = []\neffect e() {\n  allow anyone\n  reject "rows {rows}"\n}\nscreen Page { text "x" }\n`)).toThrow(/a text shows a value/);
+    expect(() => load(`shared rows: List[Int] = []\neffect e() locks rows {\n  allow anyone\n  reject "rows {rows}"\n}\nscreen Page { text "x" }\n`)).toThrow(/a text shows a value/);
+    // What a refusal reads is read by the effect: the whole collection, which it locks. It was not seen, and the
+    // effect read the collection without holding it.
+    expect(() => load(`shared rows: List[Int] = []\neffect e() {\n  allow anyone\n  reject "rows {count(rows) { r in r > 0 }}"\n}\nscreen Page { text "x" }\n`)).toThrow(/effect e must lock rows/);
     expect(() => load(`record N {\n  id: Id\n  personal body of id: Text\n}\nshared ns: List[N] = []\neffect e(o: Id) {\n  allow anyone\n  if ns[o] is some(x) { reject "it says {x.body}" }\n}\nscreen Page { text "x" }\n`)).toThrow(/a refusal cannot show a personal value|personal condition/);
   });
 });
@@ -434,5 +429,37 @@ describe("what the third review found", () => {
 
   test("a text that starts with a byte order mark keeps it", () => {
     expect(decode(encode(vtext("﻿hello")))).toEqual(vtext("﻿hello"));
+  });
+});
+
+describe("what reading the code against its rules turned up", () => {
+  test("an argument of a component reaches a text with holes inside an expression", () => {
+    const source = `shared said = ""\neffect say(t: Text) {\n  allow anyone\n  said <- t\n}\ncomponent Greet(who: Text) {\n  button "hi" -> say("hello {who}")\n}\nscreen Page {\n  Greet("anna")\n  text "{said}"\n}\n`;
+    const world = new World(load(source));
+    // It said `unknown name who`: the copy of the component did not look inside a text with holes.
+    expect(show(field(world.snapshot("A"), "ui")!)).toContain("k: text, s: anna");
+  });
+
+  test("a name made inside a refusal's text does not hide another", () => {
+    const source = `shared total = 0\neffect e(n: Int) {\n  allow anyone\n  reject "{fold([1, 2], 0) { n, x in n + x }}"\n}\nscreen Page { text "{total}" }\n`;
+    expect(() => load(source)).toThrow(/n is already made here, and a fold variable of that name would hide it/);
+  });
+
+  test("a flow with an argument inside a for over presence is sent with its rows", () => {
+    const source = `record Order {\n  id: Int\n  customer: Text\n}\nview Card(Order) {\n  allow anyone\n  id\n  customer\n}\nshared orders: List[Order] = []\nflow found(orders, q: Text) as Card limit 10 where customer == q\nscreen Page sees Card {\n  local q = "a"\n  presence here = true\n  for p in presence.here key p {\n    for item in found(q) key item.id { text "{item.customer}" }\n  }\n}\n`;
+    const world = new World(load(source));
+    world.session("anna");
+    world.shared.set("orders", { t: "list", xs: [rec({ id: vint(1), customer: vtext("a") }), rec({ id: vint(2), customer: vtext("b") })] });
+    // The window got no rows: the screen's flows were not looked for inside a for over presence.
+    const found = field(field(world.snapshot("anna"), "env"), "found");
+    expect(found && show(found)).toBe("[{ customer: a, id: 1 }]");
+  });
+
+  test("an action given to a component names the screen's names, and not the component's", () => {
+    const source = `shared saved = ""\neffect save(t: Text) {\n  allow anyone\n  saved <- t\n}\ncomponent Field(label: Text, act: Action) {\n  button "{label}" -> act()\n}\nscreen Page {\n  local label = "typed"\n  Field("Name", { save(label) })\n  text "{saved}"\n}\n`;
+    const prog = load(source);
+    const button = prog.screens.get("Page")!.ui[0]!;
+    // The button sent save("Name"): the component's own label took the place of the screen's.
+    expect(button.k === "button" && button.action.k === "call" && button.action.args[0]).toMatchObject({ k: "name", n: "label" });
   });
 });

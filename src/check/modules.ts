@@ -10,6 +10,7 @@ import type { Param, SExpr, SType } from "../syntax/expr.ts";
 import type { Item, Stmt } from "../syntax/parser.ts";
 import type { Action, Ui } from "../syntax/ui.ts";
 import { checkNames } from "./names.ts";
+import { innerBlocks, innerUis, mapChildExprs, mapStmtExprs, mapUiExprs } from "./walk.ts";
 
 // A file of the program. `path` is its module name, `orders` or `billing.invoices`, and "" for the entry.
 // `file` is where it is read from, for what is said about it: `orders.sky`, or `packages/shop/lib.sky` for a package's.
@@ -207,10 +208,6 @@ class Resolver {
     return full(decl);
   }
 
-  private declOf(name: string): Decl | undefined {
-    return this.names.get(name);
-  }
-
   // `orders.place`: a name of a module this file imports.
   private through(alias: string, member: string, span: Span): string | null {
     const target = this.aliases.get(alias);
@@ -351,30 +348,14 @@ class Resolver {
     return body.map((stmt) => this.stmt(stmt));
   }
 
+  // A statement, with each name resolved: the names it holds here, its expressions by `mapStmtExprs`, and its blocks.
   private stmt(s: Stmt): Stmt {
     switch (s.k) {
-      case "allow":
-      case "let":
-      case "expect":
-      case "local":
-      case "presence":
-      case "result":
-      case "assign":
-        s.expr = this.expr(s.expr);
-        return s;
-      case "if":
-        s.cond = this.expr(s.cond);
-        s.then = this.stmts(s.then);
-        s.else = this.stmts(s.else);
-        return s;
       case "write":
-      case "drop": {
+      case "drop":
         this.owned(s.path.root, s.path.span);
         s.path.root = this.plain(s.path.root);
-        for (const step of s.path.steps) if (step.k === "index") step.i = this.expr(step.i);
-        if (s.k === "write") s.expr = this.expr(s.expr);
-        return s;
-      }
+        break;
       case "call": {
         const dot = s.name.indexOf(".");
         // `db.query(...)` on a line is a value, the result of the effect: only a module makes a dotted call.
@@ -384,60 +365,31 @@ class Resolver {
           for (const part of parts.slice(1, -1)) recv = { k: "field", a: recv, name: part, span: s.span };
           return { k: "result", expr: this.expr({ k: "method", recv, name: parts.at(-1)!, args: s.args, span: s.span }), span: s.span };
         }
-        s.args = s.args.map((arg) => this.expr(arg));
         s.name = this.ref(s.name, s.span);
-        return s;
+        break;
       }
       case "tell":
-        s.args = s.args.map((arg) => this.expr(arg));
         if (s.op === "go") s.arg = this.ref(s.arg, s.span);
-        return s;
-      case "stop":
-        s.name = this.ref(s.name, s.span);
-        s.args = s.args.map((arg) => this.expr(arg));
-        return s;
+        break;
       case "after":
         // A write to a database names a parameter of the effect, which is named as the secret it asks for.
         if (s.exec) {
           s.exec.conn = this.plain(s.exec.conn);
           s.name = `${s.exec.conn}.exec`;
         } else s.name = this.ref(s.name, s.span);
-        s.args = s.args.map((arg) => this.expr(arg));
-        if (s.key) s.key = this.expr(s.key);
-        if (s.then) {
-          s.then.name = this.ref(s.then.name, s.span);
-          s.then.args = s.then.args.map((arg) => this.expr(arg));
-        }
-        if (s.compensate) {
-          s.compensate.name = this.ref(s.compensate.name, s.span);
-          s.compensate.args = s.compensate.args.map((arg) => this.expr(arg));
-        }
-        return s;
-      case "reject":
-        s.text = this.expr(s.text);
-        return s;
-      case "forget":
-        s.subject = this.expr(s.subject);
-        return s;
+        if (s.then) s.then.name = this.ref(s.then.name, s.span);
+        if (s.compensate) s.compensate.name = this.ref(s.compensate.name, s.span);
+        break;
+      case "stop":
       case "database":
-        s.name = this.ref(s.name, s.span);
-        return s;
-      case "at":
-        s.body = this.stmts(s.body);
-        return s;
       case "gateCall":
-        s.name = this.ref(s.name, s.span);
-        s.body = this.stmts(s.body);
-        return s;
-      case "queueFull":
-        s.body = this.stmts(s.body);
-        return s;
       case "expectFailure":
         s.name = this.ref(s.name, s.span);
-        return s;
-      default:
-        return s;
+        break;
     }
+    mapStmtExprs(s, (e) => this.expr(e));
+    for (const block of innerBlocks(s)) block.splice(0, block.length, ...this.stmts(block));
+    return s;
   }
 
   private isModule(alias: string): boolean {
@@ -451,14 +403,14 @@ class Resolver {
       this.err(span, `the state of ${fileOf(this.aliases.get(root)!.path)} is written only by its own effects`, `call an effect that ${this.aliases.get(root)!.path} exports`);
       return;
     }
-    const decl = this.declOf(root);
+    const decl = this.names.get(root);
     if (decl && decl.kind === "shared" && decl.module !== this.module) {
       this.note(root);
       this.err(span, `${root} belongs to ${fileOf(decl.module)}, and only its effects write it`, `call an effect that ${decl.module} exports`);
     }
   }
 
-  // An expression, with each name resolved.
+  // An expression, with each name resolved: the names it holds here, and its children by `mapChildExprs`.
   private expr(e: SExpr): SExpr {
     switch (e.k) {
       case "name":
@@ -466,150 +418,58 @@ class Resolver {
         return e;
       case "call":
       case "preview":
-        e.name = this.ref(e.name, e.span);
-        e.args = e.args.map((arg) => this.expr(arg));
-        return e;
       case "pending":
       case "refusal":
-        e.name = this.ref(e.name, e.span);
-        return e;
       case "record":
         e.name = this.ref(e.name, e.span);
-        for (const field of e.fields) field.value = this.expr(field.value);
-        return e;
-      case "field": {
+        break;
+      case "field":
         // `orders.total` is the exported `total` of the module `orders`.
-        if (e.a.k === "name" && this.isModule(e.a.n)) {
-          const name = this.through(e.a.n, e.name, e.span) ?? e.name;
-          return { k: "name", n: name, span: e.span };
-        }
-        e.a = this.expr(e.a);
-        return e;
-      }
-      case "method": {
-        const given = e.args;
+        if (e.a.k === "name" && this.isModule(e.a.n)) return { k: "name", n: this.through(e.a.n, e.name, e.span) ?? e.name, span: e.span };
+        break;
+      case "method":
+        // `orders.place(3)` is a call of the exported effect `place` of the module `orders`.
         if (e.recv.k === "name" && this.isModule(e.recv.n)) {
           const name = this.through(e.recv.n, e.name, e.span) ?? e.name;
-          return { k: "call", name, args: given.map((arg) => this.expr(arg)), ...(e.as !== undefined ? { as: e.as } : {}), span: e.span };
+          return { k: "call", name, args: e.args.map((arg) => this.expr(arg)), ...(e.as !== undefined ? { as: e.as } : {}), span: e.span };
         }
-        e.recv = this.expr(e.recv);
-        e.args = given.map((arg) => this.expr(arg));
         if (e.kind) this.type(e.kind);
-        return e;
-      }
-      case "unop":
-        e.a = this.expr(e.a);
-        return e;
-      case "binop":
-        e.a = this.expr(e.a);
-        e.b = this.expr(e.b);
-        return e;
-      case "index":
-        e.a = this.expr(e.a);
-        e.i = this.expr(e.i);
-        return e;
-      case "list":
-        e.xs = e.xs.map((x) => this.expr(x));
-        return e;
-      case "some":
-        e.value = this.expr(e.value);
-        return e;
+        break;
       case "is":
-        e.a = this.expr(e.a);
         if (e.pattern.k === "tag") e.pattern.name = this.ref(e.pattern.name, e.span);
-        return e;
-      case "fold":
-        e.list = this.expr(e.list);
-        e.init = this.expr(e.init);
-        e.body = this.expr(e.body);
-        return e;
-      case "map":
-        e.list = this.expr(e.list);
-        if (e.init) e.init = this.expr(e.init);
-        e.body = this.expr(e.body);
-        return e;
-      case "if":
-        e.cond = this.expr(e.cond);
-        e.then = this.expr(e.then);
-        e.else = this.expr(e.else);
-        return e;
-      case "declassify":
-        e.expr = this.expr(e.expr);
-        return e;
-      case "forgotten":
-        e.subject = this.expr(e.subject);
-        return e;
-      case "currency":
-        e.a = this.expr(e.a);
-        return e;
-      case "interp":
-        for (const part of e.parts) if (part.k === "expr") part.e = this.expr(part.e);
-        return e;
-      default:
-        return e;
+        break;
     }
+    return mapChildExprs(e, (child) => this.expr(child));
   }
 
-  private action(a: Action): Action {
-    if (a.k === "call" || a.k === "go") {
-      a.name = this.ref(a.name, a.span);
-      a.args = a.args.map((arg) => this.expr(arg));
+  // A node of a screen, with each name resolved: the names it holds here, its expressions by `mapUiExprs`, and the
+  // nodes it holds.
+  private ui(node: Ui): Ui {
+    const action = (a: Action) => {
+      if (a.k === "call" || a.k === "go") a.name = this.ref(a.name, a.span);
+    };
+    switch (node.k) {
+      case "button":
+        action(node.action);
+        break;
+      case "for":
+        if (node.flow) node.flow = this.ref(node.flow, node.span);
+        break;
+      case "component":
+        node.name = this.ref(node.name, node.span);
+        for (const arg of node.args) if (arg.action) action(arg.action);
+        break;
+      case "input":
+        if (node.check) node.check = this.ref(node.check, node.span);
+        for (const call of [node.call, node.else]) if (call) call.name = this.ref(call.name, node.span);
+        break;
     }
-    if (a.k === "assign") a.expr = this.expr(a.expr);
-    return a;
+    mapUiExprs(node, (e) => this.expr(e));
+    for (const inner of innerUis(node)) inner.splice(0, inner.length, ...this.uis(inner));
+    return node;
   }
 
   private uis(nodes: Ui[]): Ui[] {
     return nodes.map((node) => this.ui(node));
-  }
-
-  private ui(node: Ui): Ui {
-    switch (node.k) {
-      case "column":
-      case "row":
-      case "scroll":
-      case "table":
-      case "cell":
-      case "layer":
-      case "form":
-        node.children = this.uis(node.children);
-        return node;
-      case "text":
-        for (const part of node.parts) if (part.k === "expr") part.e = this.expr(part.e);
-        return node;
-      case "button":
-        for (const part of node.parts) if (part.k === "expr") part.e = this.expr(part.e);
-        node.action = this.action(node.action);
-        return node;
-      case "if":
-        node.cond = this.expr(node.cond);
-        node.then = this.uis(node.then);
-        node.else = this.uis(node.else);
-        return node;
-      case "for":
-        if (node.flow) node.flow = this.ref(node.flow, node.span);
-        if (node.source) node.source = this.expr(node.source);
-        node.args = node.args.map((arg) => this.expr(arg));
-        if (node.key) node.key = this.expr(node.key);
-        node.children = this.uis(node.children);
-        return node;
-      case "component":
-        node.name = this.ref(node.name, node.span);
-        for (const arg of node.args) {
-          if (arg.expr) arg.expr = this.expr(arg.expr);
-          if (arg.action) arg.action = this.action(arg.action);
-        }
-        return node;
-      case "input":
-        if (node.check) node.check = this.ref(node.check, node.span);
-        for (const ref of [node.call, node.else]) {
-          if (!ref) continue;
-          ref.name = this.ref(ref.name, node.span);
-          ref.args = ref.args.map((arg) => this.expr(arg));
-        }
-        return node;
-      default:
-        return node;
-    }
   }
 }

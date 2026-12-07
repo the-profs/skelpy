@@ -354,18 +354,18 @@ describe("nested expressions", () => {
     `)).toThrow(/a personal value needs a personal field/);
   });
 
-  // From projects/courses: an enrolment is asked for in one module and kept in another, with the student's name.
+  // A value asked for in one effect and kept by another, with the name of the person it is for.
   test("a personal value goes to an effect that files it under the same person, marked in the message", () => {
-    const app = (send: string, param = "personal name of student: Text") => `
-      record Entry { id: Id student: Id personal name of student: Text }
+    const app = (send: string, param = "personal name of owner: Text") => `
+      record Entry { id: Id owner: Id personal name of owner: Text }
       shared entries: List[Entry] = []
       effect ask(${param}) {
         allow anyone
         ${send}
       }
-      effect keep(student: Id, ${param.includes("personal") ? "personal name of student: Text" : "name: Text"}) {
+      effect keep(owner: Id, ${param.includes("personal") ? "personal name of owner: Text" : "name: Text"}) {
         allow caller == clock
-        entries[student] <- Entry { id: student, student: student, name: name }
+        entries[owner] <- Entry { id: owner, owner: owner, name: name }
       }
       effect lost() {
         allow caller == clock
@@ -392,11 +392,11 @@ describe("nested expressions", () => {
     expect(field(row, "name")?.t).toBe("personal");
     // Filed under someone else, or as a plain value, it does not compile.
     expect(() => load(app("after 1.min keep(operator, name) key caller else lost()", "personal name of caller: Text"))).toThrow(/a personal value needs a personal field/);
-    expect(() => load(app("after 1.min keep(caller, name) key caller else lost()", "personal name of caller: Text").replace("effect keep(student: Id, personal name of student: Text)", "effect keep(student: Id, name: Text)"))).toThrow(/a personal value needs a personal field/);
+    expect(() => load(app("after 1.min keep(caller, name) key caller else lost()", "personal name of caller: Text").replace("effect keep(owner: Id, personal name of owner: Text)", "effect keep(owner: Id, name: Text)"))).toThrow(/a personal value needs a personal field/);
     // A message runs as the clock, so "of caller" there would be the clock's.
-    expect(() => load(ok.replace("effect keep(student: Id, personal name of student: Text) {\n        allow caller == clock", "effect keep(student: Id, personal name of caller: Text) {\n        allow caller == clock"))).toThrow(/a personal value needs a personal field/);
+    expect(() => load(ok.replace("effect keep(owner: Id, personal name of owner: Text) {\n        allow caller == clock", "effect keep(owner: Id, personal name of caller: Text) {\n        allow caller == clock"))).toThrow(/a personal value needs a personal field/);
     // Only the clock, or the operator, takes a value as another person's.
-    expect(() => load(ok.replace("allow caller == clock\n        entries", "allow anyone\n        entries"))).toThrow(/name would be student's/);
+    expect(() => load(ok.replace("allow caller == clock\n        entries", "allow anyone\n        entries"))).toThrow(/name would be owner's/);
   });
 
   test("a condition on what the caller sent as their own may refuse, and one on a stored personal value may not", () => {
@@ -4285,18 +4285,18 @@ describe("crossing keys", () => {
 
 describe("hidden field names on a screen", () => {
   const program = (ui: string) => `
-    record Guest {
+    record Member {
       id: Id
       phone: Text
       city: Text
     }
-    view Card(Guest) {
+    view Card(Member) {
       allow anyone
       id
       city
     }
-    shared guests = []
-    flow cards(guests) as Card limit 5
+    shared members = []
+    flow cards(members) as Card limit 5
     screen Page sees Card {
       local phone = ""
       ${ui}
@@ -4306,7 +4306,7 @@ describe("hidden field names on a screen", () => {
   test("a local or a loop variable may share the name of a hidden field", () => {
     expect(() => load(program(`text "{phone}"`))).not.toThrow();
     expect(() => load(program(`for city in cards key city.id { text "{city.city}" }`))).not.toThrow();
-    expect(() => load(program(`for guest in cards key guest.id { text "{guest.city}" }`))).not.toThrow();
+    expect(() => load(program(`for member in cards key member.id { text "{member.city}" }`))).not.toThrow();
   });
 
   test("the hidden field itself stays out of reach", () => {
@@ -4345,44 +4345,44 @@ describe("skelpy call arguments", () => {
 
 describe("patches after a crossing", () => {
   const source = `
-    record Slot {
+    record Pool {
       id: Id
-      seats: Int
+      size: Int
     }
     record Held {
       id: Id
       ok: Bool
     }
-    view SlotCard(Slot) {
+    view PoolCard(Pool) {
       allow anyone
       id
-      seats
+      size
     }
     view HeldCard(Held) {
       allow anyone
       id
       ok
     }
-    shared slots = []
+    shared pools = []
     shared held = []
-    flow open_slots(slots) as SlotCard limit 5
+    flow open_pools(pools) as PoolCard limit 5
     flow holds(held) as HeldCard limit 5
     effect open() {
       allow caller == operator
       let id = Id.new()
-      slots[id] <- Slot { id: id, seats: 4 }
+      pools[id] <- Pool { id: id, size: 4 }
       id
     }
-    effect ask(slot: Id) {
+    effect ask(pool: Id) {
       allow anyone
       held[caller] <- Held { id: caller, ok: false }
       let attempt = Id.new()
-      after 0.ms take(slot, caller) key attempt else drop_hold(caller)
+      after 0.ms take(pool, caller) key attempt else drop_hold(caller)
     }
-    effect take(slot: Id, who: Id) {
+    effect take(pool: Id, who: Id) {
       allow caller == clock
-      if slots[slot] is some(found) {
-        slots[slot].seats <- found.seats - 1
+      if pools[pool] is some(found) {
+        pools[pool].size <- found.size - 1
         let ticket = Id.new()
         after 0.ms confirm(who) key ticket else drop_hold(who)
       }
@@ -4395,56 +4395,56 @@ describe("patches after a crossing", () => {
       allow caller == clock
       drop held[who]
     }
-    screen Page sees SlotCard, HeldCard {
-      for item in open_slots key item.id { text "{item.seats}" }
+    screen Page sees PoolCard, HeldCard {
+      for item in open_pools key item.id { text "{item.size}" }
       for mine in holds key mine.id { text "held" }
     }
   `;
 
   test("a patch carries every collection that a chain of commits changed", () => {
     const world = new World(load(source));
-    const slot = (world.call("open", "host", [], world.operatorId) as { result: Value }).result;
+    const pool = (world.call("open", "host", [], world.operatorId) as { result: Value }).result;
     world.session("luigi");
     world.snapshot("luigi");
-    expect(world.call("ask", "anna", [slot]).ok).toBe(true);
+    expect(world.call("ask", "anna", [pool]).ok).toBe(true);
     expect(world.log.map((event) => event.name)).toEqual(["open", "ask", "take", "confirm"]);
-    expect(Object.keys(world.lastChanged).sort()).toEqual(["held", "slots"]);
+    expect(Object.keys(world.lastChanged).sort()).toEqual(["held", "pools"]);
     const patch = world.snapshot("luigi", false);
     const flows = field(patch, "flows");
-    expect(flows?.t === "list" && flows.xs.map((item) => (item.t === "text" ? item.s : ""))).toContain("open_slots");
+    expect(flows?.t === "list" && flows.xs.map((item) => (item.t === "text" ? item.s : ""))).toContain("open_pools");
   });
 
   test("the same holds when the browser's call is kept and the chain is delivered after", () => {
     const world = new World(load(source));
-    const slot = (world.call("open", "host", [], world.operatorId) as { result: Value }).result;
+    const pool = (world.call("open", "host", [], world.operatorId) as { result: Value }).result;
     world.session("luigi");
     world.snapshot("luigi");
-    const asked = world.call("ask", "anna", [slot], undefined, undefined, undefined, undefined, { keep: true });
+    const asked = world.call("ask", "anna", [pool], undefined, undefined, undefined, undefined, { keep: true });
     expect(asked.ok).toBe(true);
     world.unlock(asked.ok ? asked.kept : undefined);
     expect(world.log.map((event) => event.name)).toEqual(["open", "ask", "take", "confirm"]);
-    expect(Object.keys(world.lastChanged).sort()).toEqual(["held", "slots"]);
+    expect(Object.keys(world.lastChanged).sort()).toEqual(["held", "pools"]);
   });
 });
 
 describe("forget and the people watching", () => {
   const source = `
-    record Guest {
+    record Member {
       id: Id
       personal name of id: Text
       city: Text
     }
-    view Card(Guest) {
+    view Card(Member) {
       allow anyone
       id
       name
       city
     }
-    shared guests = []
-    flow cards(guests) as Card limit 5
+    shared members = []
+    flow cards(members) as Card limit 5
     effect join(personal name of caller: Text) {
       allow anyone
-      guests[caller] <- Guest { id: caller, name: name, city: "Rome" }
+      members[caller] <- Member { id: caller, name: name, city: "Rome" }
     }
     effect leave() {
       allow anyone
@@ -4461,7 +4461,7 @@ describe("forget and the people watching", () => {
     expect(world.call("join", "anna", [vtext("Anna")]).ok).toBe(true);
     world.snapshot("luigi");
     expect(world.call("leave", "anna").ok).toBe(true);
-    expect(Object.keys(world.lastChanged)).toEqual(["guests"]);
+    expect(Object.keys(world.lastChanged)).toEqual(["members"]);
     const patch = world.snapshot("luigi", false);
     const flows = field(patch, "flows");
     expect(flows?.t === "list" && flows.xs.map((item) => (item.t === "text" ? item.s : ""))).toContain("cards");
@@ -4664,31 +4664,6 @@ describe("a tag before a block", () => {
     const world = new World(load(source("found.state == Paid")));
     expect(world.call("pay", "anna").ok).toBe(true);
     expect(world.call("pay", "anna").reject).toBe("already paid");
-  });
-});
-
-describe("the booking project", () => {
-  const read = () => Bun.file("projects/booking/booking.sky").text();
-
-  test("its own tests pass", async () => {
-    expect(new World(load(await read())).runTests()).toEqual([]);
-  });
-
-  test("a confirm that finds the booking no longer pending gives the seats back", async () => {
-    const world = new World(load(await read()));
-    world.autoDeliver = false;
-    const slot = (world.call("open_slot", "host", [vtext("19:00"), vint(4)], world.operatorId) as { result: Value }).result;
-    const anna = world.session("anna");
-    expect(world.call("request", "anna", [slot, vint(2), vtext("Anna"), vtext("555")]).ok).toBe(true);
-    expect(world.step(0)).toBe("done");
-    const seats = () => {
-      const slots = world.read("slots");
-      return slots?.t === "list" ? field(slots.xs[0]!, "seats_left") : undefined;
-    };
-    expect(seats()).toEqual(vint(2));
-    expect(world.call("decline", "clock", [anna], world.clockId).ok).toBe(true);
-    expect(world.step(0)).toBe("done");
-    expect(seats()).toEqual(vint(4));
   });
 });
 
@@ -4979,33 +4954,33 @@ describe("the order and the window of a flow (roadmap 3.3)", () => {
 });
 
 describe("forms (roadmap 3.4)", () => {
-  const rooms = (screen: string, extra = "") => `shared opened = 0\n${extra}\neffect open_room(title: Text, seats: Int) {\n  allow anyone\n  if seats < 1 {\n    reject "a room has seats"\n  }\n  opened <- opened + 1\n}\nscreen Rooms {\n  local title = ""\n  local seats = 1\n${screen}\n}\n`;
-  const form = `  form {\n    input title label "Title"\n    input seats: Int label "Seats"\n    button "Open" -> open_room(title, seats)\n    if refusal open_room is some(why) {\n      text "{why}"\n    }\n  }`;
+  const program = (screen: string, extra = "") => `shared opened = 0\n${extra}\neffect add_item(title: Text, qty: Int) {\n  allow anyone\n  if qty < 1 {\n    reject "an item has a quantity"\n  }\n  opened <- opened + 1\n}\nscreen Items {\n  local title = ""\n  local qty = 1\n${screen}\n}\n`;
+  const form = `  form {\n    input title label "Title"\n    input qty: Int label "Quantity"\n    button "Open" -> add_item(title, qty)\n    if refusal add_item is some(why) {\n      text "{why}"\n    }\n  }`;
 
   test("a form tells the window what each input is cleared to, and an input what it reads", () => {
-    const world = new World(load(rooms(form)));
+    const world = new World(load(program(form)));
     world.session("anna");
     const sent = show(world.snapshot("anna", true));
     expect(sent).toContain("k: form");
-    expect(sent).toContain("resets: [{ init: { k: text, s:  }, name: title }, { init: { k: int, n: 1 }, name: seats }]");
+    expect(sent).toContain("resets: [{ init: { k: text, s:  }, name: title }, { init: { k: int, n: 1 }, name: qty }]");
     expect(sent).toContain("kind: Int");
-    expect(sent).toContain("k: refusal, name: open_room");
+    expect(sent).toContain("k: refusal, name: add_item");
   });
 
   test("a typed input holds its kind, and a number in a text input is said", () => {
-    expect(() => load(rooms(`  input title: Int`))).toThrow(/title is Text, and input title: Int holds an Int/);
-    expect(() => load(rooms(`  input seats`))).toThrow(/seats is Int, and an input holds Text/);
+    expect(() => load(program(`  input title: Int`))).toThrow(/title is Text, and input title: Int holds an Int/);
+    expect(() => load(program(`  input qty`))).toThrow(/qty is Int, and an input holds Text/);
     try {
-      load(rooms(`  input seats`));
+      load(program(`  input qty`));
     } catch (err) {
-      expect((err as CompileError).help).toBe("input seats: Int");
+      expect((err as CompileError).help).toBe("input qty: Int");
     }
-    expect(() => load(rooms(`  input seats: Money`))).toThrow(/an input reads a Text, or an Int with input seats: Int, and not Money/);
+    expect(() => load(program(`  input qty: Money`))).toThrow(/an input reads a Text, or an Int with input qty: Int, and not Money/);
   });
 
   test("refusal names an effect, is read on a screen, and is a word only before a name", () => {
-    expect(() => load(rooms(`  if refusal open_rom is some(why) {\n    text "{why}"\n  }`))).toThrow(/unknown effect open_rom/);
-    expect(() => load(rooms(`  text "x"`, `shared last = ""\neffect note() {\n  allow anyone\n  if refusal open_room is some(why) {\n    last <- why\n  }\n}`))).toThrow(/refusal open_room is what a window was told, and a screen reads it/);
-    expect(() => load(rooms(`  text "{refusal}"`, `shared refusal = 2`))).not.toThrow();
+    expect(() => load(program(`  if refusal add_iten is some(why) {\n    text "{why}"\n  }`))).toThrow(/unknown effect add_iten/);
+    expect(() => load(program(`  text "x"`, `shared last = ""\neffect note() {\n  allow anyone\n  if refusal add_item is some(why) {\n    last <- why\n  }\n}`))).toThrow(/refusal add_item is what a window was told, and a screen reads it/);
+    expect(() => load(program(`  text "{refusal}"`, `shared refusal = 2`))).not.toThrow();
   });
 });

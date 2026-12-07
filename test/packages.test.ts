@@ -1,22 +1,14 @@
-import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "fs";
+import { describe, expect, test } from "bun:test";
+import { folders } from "./helpers.ts";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "fs";
 import { createHash } from "crypto";
-import { tmpdir } from "os";
 import { dirname, join } from "path";
 import { addPackage, addPackageSpec, addPackageUrl, checkManifest, createPackage, mapTree, packageNameError, publishPackage, resolveProgram } from "../src/package/package.ts";
 import { collectProgram } from "../src/serve/bundle.ts";
 import { EXPORTABLE } from "../src/syntax/parser.ts";
 import { load, World } from "../src/runtime/world.ts";
 
-const made: string[] = [];
-const folder = () => {
-  const dir = mkdtempSync(join(tmpdir(), "skelpy-pkg-"));
-  made.push(dir);
-  return dir;
-};
-afterEach(() => {
-  for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true });
-});
+const folder = folders("pkg");
 
 // A registry that serves one package, with the manifest and the files that the test chooses.
 function registry(manifest: unknown, files: Record<string, string>) {

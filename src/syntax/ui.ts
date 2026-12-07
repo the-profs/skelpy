@@ -35,7 +35,7 @@ export type Ui = {
   | { k: "if"; cond: SExpr; then: Ui[]; else: Ui[] }
   | { k: "for"; item: string; flow: string; source: SExpr | null; args: SExpr[]; key: SExpr | null; children: Ui[] }
   | { k: "component"; name: string; args: { name: string; expr?: SExpr; action?: Action }[] }
-  // `input seats: Int` reads what is typed as a whole number, on the device before it is sent and on the server after.
+  // `input qty: Int` reads what is typed as a whole number, on the device before it is sent and on the server after.
   | { k: "input"; name: string; liveMs: number; check: string | null; hint: string | null; placeholder: string | null; label: string | null; call: CallRef | null; else: CallRef | null; kind?: "Int" }
 );
 

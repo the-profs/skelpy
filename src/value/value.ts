@@ -235,12 +235,18 @@ export function mapContainers(value: Value, fn: (child: Value) => Value): Value 
   return undefined;
 }
 
-export function hasField(value: Value, name: string): boolean {
-  if (value.t === "rec" && value.f.some(([key]) => key === name)) return true;
-  if (value.t === "list") return value.xs.some((child) => hasField(child, name));
-  if (value.t === "some" || value.t === "personal") return hasField(value.v, name);
-  if (value.t === "rec") return value.f.some(([, child]) => hasField(child, name));
+// Whether the value, or a value it holds in a list, a record, `some`, or `personal`, is one of which `test` holds:
+// the containers `mapContainers` knows, read without making anything.
+export function anyValue(value: Value, test: (value: Value) => boolean): boolean {
+  if (test(value)) return true;
+  if (value.t === "list") return value.xs.some((child) => anyValue(child, test));
+  if (value.t === "some" || value.t === "personal") return anyValue(value.v, test);
+  if (value.t === "rec") return value.f.some(([, child]) => anyValue(child, test));
   return false;
+}
+
+export function hasField(value: Value, name: string): boolean {
+  return anyValue(value, (item) => item.t === "rec" && item.f.some(([key]) => key === name));
 }
 
 export function isTruthy(v: Value): boolean {

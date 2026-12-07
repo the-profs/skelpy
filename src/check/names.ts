@@ -1,9 +1,8 @@
 import { fail, type Span } from "../errors/errors.ts";
 import type { Param, SExpr } from "../syntax/expr.ts";
-import { isBox } from "../syntax/ui.ts";
+import type { Ui } from "../syntax/ui.ts";
 import type { Item, Stmt } from "../syntax/parser.ts";
-import type { Action, CallRef, Ui } from "../syntax/ui.ts";
-import { childExprs } from "./walk.ts";
+import { childExprs, innerBlocks, innerUis, mapStmtExprs, mapUiExprs } from "./walk.ts";
 
 // The names the runtime binds before a program runs. A program can read them and cannot make them.
 const RESERVED: Record<string, string> = {
@@ -137,63 +136,17 @@ function stmts(body: Stmt[], scope: Scope) {
   for (const stmt of body) stmt1(stmt, scope);
 }
 
+// What a statement makes is made after its expressions are read, and each block it holds is a scope of its own.
+const MADE: Partial<Record<Stmt["k"], string>> = { let: "variable", local: "local", presence: "presence", session: "session" };
+
 function stmt1(s: Stmt, scope: Scope) {
-  switch (s.k) {
-    case "let":
-      expr(s.expr, scope);
-      scope.make(s.name, s.span, "variable");
-      return;
-    case "local":
-      expr(s.expr, scope);
-      scope.make(s.name, s.span, "local");
-      return;
-    case "presence":
-      expr(s.expr, scope);
-      scope.make(s.name, s.span, "presence");
-      return;
-    case "session":
-      scope.make(s.name, s.span, "session");
-      return;
-    case "database":
-      return;
-    case "if":
-      expr(s.cond, scope);
-      stmts(s.then, scope.child());
-      stmts(s.else, scope.child());
-      return;
-    case "at":
-    case "gateCall":
-    case "queueFull":
-      stmts(s.body, scope.child());
-      return;
-    case "allow":
-    case "expect":
-    case "result":
-    case "assign":
-    case "write":
-      expr(s.expr, scope);
-      if (s.k === "write") for (const step of s.path.steps) if (step.k === "index") expr(step.i, scope);
-      return;
-    case "call":
-    case "tell":
-    case "stop":
-      for (const arg of s.args) expr(arg, scope);
-      return;
-    case "after":
-      for (const arg of s.args) expr(arg, scope);
-      if (s.key) expr(s.key, scope);
-      if (s.then) for (const arg of s.then.args) expr(arg, scope);
-      if (s.compensate) for (const arg of s.compensate.args) expr(arg, scope);
-      return;
-    case "forget":
-      expr(s.subject, scope);
-      return;
-    case "drop":
-      for (const step of s.path.steps) if (step.k === "index") expr(step.i, scope);
-      return;
-    default:
-      return;
-  }
+  mapStmtExprs(s, (e) => {
+    expr(e, scope);
+    return e;
+  });
+  const what = MADE[s.k];
+  if (what && "name" in s) scope.make(s.name, s.span, what);
+  for (const block of innerBlocks(s)) stmts(block, scope.child());
 }
 
 function expr(e: SExpr, scope: Scope) {
@@ -208,6 +161,7 @@ function expr(e: SExpr, scope: Scope) {
   }
   if (e.k === "map") {
     expr(e.list, scope);
+    if (e.init) expr(e.init, scope);
     const inner = scope.child();
     inner.make(e.item, e.span, "map variable");
     expr(e.body, inner);
@@ -223,43 +177,19 @@ function expr(e: SExpr, scope: Scope) {
   for (const child of childExprs(e)) expr(child, scope);
 }
 
-function action(a: Action, scope: Scope) {
-  if (a.k === "call" || a.k === "go") for (const arg of a.args) expr(arg, scope);
-  if (a.k === "assign") expr(a.expr, scope);
-}
-
-function call(c: CallRef | null, scope: Scope) {
-  if (c) for (const arg of c.args) expr(arg, scope);
-}
-
+// A `for` makes its row for its key and its children; each branch of an `if` is a scope of its own.
 function ui(nodes: Ui[], scope: Scope) {
   for (const node of nodes) {
-    if (isBox(node)) {
-      ui(node.children, scope);
-    } else if (node.k === "text") {
-      for (const part of node.parts) if (part.k === "expr") expr(part.e, scope);
-    } else if (node.k === "button") {
-      for (const part of node.parts) if (part.k === "expr") expr(part.e, scope);
-      action(node.action, scope);
-    } else if (node.k === "if") {
-      expr(node.cond, scope);
+    const row = node.k === "for" ? scope.child() : scope;
+    if (node.k === "for") row.make(node.item, node.span, "loop variable");
+    const key = node.k === "for" ? node.key : null;
+    mapUiExprs(node, (e) => {
+      expr(e, e === key ? row : scope);
+      return e;
+    });
+    if (node.k === "if") {
       ui(node.then, scope.child());
       ui(node.else, scope.child());
-    } else if (node.k === "for") {
-      if (node.source) expr(node.source, scope);
-      for (const arg of node.args) expr(arg, scope);
-      const inner = scope.child();
-      inner.make(node.item, node.span, "loop variable");
-      if (node.key) expr(node.key, inner);
-      ui(node.children, inner);
-    } else if (node.k === "component") {
-      for (const arg of node.args) {
-        if (arg.expr) expr(arg.expr, scope);
-        if (arg.action) action(arg.action, scope);
-      }
-    } else if (node.k === "input") {
-      call(node.call, scope);
-      call(node.else, scope);
-    }
+    } else for (const inner of innerUis(node)) ui(inner, row);
   }
 }

@@ -16,11 +16,7 @@ const QUERY_WAITS = 32;
 
 // Whether a value holds what a forget cleared.
 function holdsForgotten(value: Value): boolean {
-  if (value.t === "forgotten") return true;
-  if (value.t === "some") return holdsForgotten(value.v);
-  if (value.t === "list") return value.xs.some(holdsForgotten);
-  if (value.t === "rec") return value.f.some(([, item]) => holdsForgotten(item));
-  return false;
+  return anyValue(value, (item) => item.t === "forgotten");
 }
 
 // The rows of the memory stand-in, as a driver gives them.
@@ -35,7 +31,7 @@ import type { SExpr } from "../syntax/expr.ts";
 import { parse, type Item, type Stmt } from "../syntax/parser.ts";
 import { CROSS, applySchedule, argsHash, callKey, conflictMark, foldCrossings, foreignDeliveries, rowPatch, textOf, touches, type Crossing, type Delivery, type Event, type PendingJob } from "../log/log.ts";
 import { indexMarks, personalSubjects, sealAgainst, unindexMarks } from "../value/personal.ts";
-import { equal, field, idKey, isTruthy, randomId, rec, reveal, vid, vint, vtext, NONE, listOf, type Value } from "../value/value.ts";
+import { anyValue, equal, field, idKey, isTruthy, randomId, rec, reveal, vid, vint, vtext, NONE, listOf, type Value } from "../value/value.ts";
 import { accountId, CODE_LIFE_MS, CODES_PER_PERSON, codeKey, JOIN_FAILURES, JOIN_WINDOW_MS, newCode, newToken, hasRoom, openGate, take, tokenKey, verifyOperator, type Bucket } from "./call/admit.ts";
 import { deliverReady, headCrossing, readyHeads } from "./journal/crossing.ts";
 import { createFlowCache } from "./session/flow.ts";

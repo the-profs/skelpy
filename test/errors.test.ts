@@ -1,20 +1,13 @@
 // The kinds of mistakes and their pages (docs/errors.md), and the fixes the compiler is sure of.
 import { describe, expect, test } from "bun:test";
-import { CompileError, CompileErrors } from "../src/errors/errors.ts";
+import { CompileError } from "../src/errors/errors.ts";
 import { KINDS, kindOf } from "../src/errors/kinds.ts";
 import { load } from "../src/runtime/world.ts";
+import { mistakesOf } from "./helpers.ts";
 
 const pages = await Bun.file(new URL("../docs/errors.md", import.meta.url)).text();
 const sections = pages.split(/^(?=## )/m).slice(1).map((part) => ({ code: /^## (\S+)/.exec(part)![1]!, text: part }));
-const mistakesOf = (source: string): CompileError[] => {
-  try {
-    load(source);
-    return [];
-  } catch (err) {
-    if (!(err instanceof CompileError)) throw err;
-    return err instanceof CompileErrors ? err.all : [err];
-  }
-};
+const mistakesIn = (source: string): CompileError[] => mistakesOf(() => load(source));
 
 describe("each kind of mistake has a page, and each page shows its mistake", () => {
   test("the kinds and the pages are the same", () => {
@@ -24,8 +17,8 @@ describe("each kind of mistake has a page, and each page shows its mistake", () 
     test(section.code, () => {
       const wrong = [...section.text.matchAll(/^```sky wrong\n([\s\S]*?)^```$/gm)].map((block) => block[1]!);
       const right = [...section.text.matchAll(/^```sky\n([\s\S]*?)^```$/gm)].map((block) => block[1]!);
-      for (const source of wrong) expect(mistakesOf(source).map((err) => kindOf(err.reason))).toContain(section.code);
-      for (const source of right) expect(mistakesOf(source).map((err) => err.message)).toEqual([]);
+      for (const source of wrong) expect(mistakesIn(source).map((err) => kindOf(err.reason))).toContain(section.code);
+      for (const source of right) expect(mistakesIn(source).map((err) => err.message)).toEqual([]);
       expect(wrong.length + right.length + [...section.text.matchAll(/^```sky fragment\n/gm)].length).toBeGreaterThan(0);
     });
   }

@@ -18,7 +18,7 @@ export type SExpr = {
   | { k: "index"; a: SExpr; i: SExpr }
   | { k: "preview"; name: string; args: SExpr[] }
   // `kind` is the record a query's rows are read as: `db.query[Product](...)`.
-  // `as` follows a call of another module's effect in a test, `catalog.open_course("A1", carla) as operator`.
+  // `as` follows a call of another module's effect in a test, `let id = orders.place(3) as operator`.
   | { k: "method"; recv: SExpr; name: string; args: SExpr[]; kind?: SType; as?: string }
   | { k: "list"; xs: SExpr[] }
   | { k: "none" }

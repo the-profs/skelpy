@@ -6,7 +6,7 @@ import { checkPersonal } from "./personal.ts";
 import type { Program } from "./program.ts";
 import { checkReplicas as checkReplicaFlows } from "./effect/replica.ts";
 import { checkMigrates } from "./schema.ts";
-import { walkItem, walkStmts } from "./walk.ts";
+import { innerBlocks, walkItem, walkStmts } from "./walk.ts";
 import { checkComponents, expandUi } from "./ui/expand.ts";
 import { checkValueExpr, isConnection } from "./expr.ts";
 import { checkPure, propagateServerPures } from "./pure.ts";
@@ -207,11 +207,7 @@ function checkSecrets(prog: Program) {
     const visit = (stmts: Stmt[]) => {
       for (const stmt of stmts) {
         if (stmt.k === "write" || stmt.k === "drop") writes ??= stmt.span;
-        if (stmt.k === "if") {
-          visit(stmt.then);
-          visit(stmt.else);
-        }
-        if (stmt.k === "at" || stmt.k === "gateCall" || stmt.k === "queueFull") visit(stmt.body);
+        for (const block of innerBlocks(stmt)) visit(block);
       }
     };
     visit(effect.body);
@@ -229,11 +225,7 @@ function checkSecrets(prog: Program) {
         if (waits) {
           fail(stmt.span, `${waits} waits for a database, and a message with a key does not run it`, "send the message to an effect that does not query, and query from a window or with after without a key");
         }
-        if (stmt.k === "if") {
-          visit(stmt.then);
-          visit(stmt.else);
-        }
-        if (stmt.k === "at" || stmt.k === "gateCall" || stmt.k === "queueFull") visit(stmt.body);
+        for (const block of innerBlocks(stmt)) visit(block);
       }
     };
     visit(effect.body);

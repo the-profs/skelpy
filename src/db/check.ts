@@ -7,7 +7,7 @@ import type { Ty } from "../check/types.ts";
 import type { Span } from "../errors/errors.ts";
 import type { SExpr, SType } from "../syntax/expr.ts";
 import type { Stmt } from "../syntax/parser.ts";
-import { walkStmts } from "../check/walk.ts";
+import { innerBlocks, walkStmts } from "../check/walk.ts";
 
 // A statement of the program: the connection, the text, and for a query the record its rows are read as.
 export type Statement = { db: string; sql: string; kind?: string; write: boolean; params: Ty[]; at: Span };
@@ -39,11 +39,7 @@ export function statementsOf(prog: Program): Statement[] {
           const sql = stmt.args[0];
           if (secret && sql?.k === "text") out.push({ db: secret.name, sql: sql.s, write: true, params: stmt.args.slice(1).map(kindOf), at: stmt.span });
         }
-        if (stmt.k === "if") {
-          visit(stmt.then);
-          visit(stmt.else);
-        }
-        if (stmt.k === "at" || stmt.k === "gateCall" || stmt.k === "queueFull") visit(stmt.body);
+        for (const block of innerBlocks(stmt)) visit(block);
       }
     };
     visit(effect.body);

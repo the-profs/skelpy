@@ -205,7 +205,7 @@ export function fingerprint(value: Value | undefined): string | null {
     case "money":
       return `m:${value.cents}:${value.cur}`;
     case "id":
-      return `id:${[...value.b].join(".")}`;
+      return `id:${idKey(value)}`;
     default:
       return null;
   }

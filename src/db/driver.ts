@@ -2,7 +2,7 @@
 // the record the query names before the program sees it, as the arguments of a call are checked against an effect.
 import type { Program } from "../check/program.ts";
 import type { SType } from "../syntax/expr.ts";
-import { rec, vbool, vint, vtext, NONE, type Value } from "../value/value.ts";
+import { idKey, idOfHex, rec, vbool, vint, vtext, NONE, type Value } from "../value/value.ts";
 import type { Description } from "./check.ts";
 
 // What a column holds as a driver gives it: a value of the language from the memory driver, or a value of JavaScript
@@ -106,7 +106,7 @@ function cellValue(prog: Program, type: SType, cell: Cell, where: string, mode: 
       return vint(integer());
     case "Id": {
       if (cell instanceof Uint8Array && cell.length === 16) return { t: "id", b: new Uint8Array(cell) };
-      if (typeof cell === "string" && UUID.test(cell)) return { t: "id", b: new Uint8Array(Buffer.from(cell.replace(/-/g, ""), "hex")) };
+      if (typeof cell === "string" && UUID.test(cell)) return idOfHex(cell.replace(/-/g, ""))!;
       throw wrong("not a uuid");
     }
     default: {
@@ -156,7 +156,7 @@ export function paramCell(value: Value, idAsBytes = false): Cell {
       return value.cents;
     case "id": {
       if (idAsBytes) return new Uint8Array(value.b);
-      const hex = Buffer.from(value.b).toString("hex");
+      const hex = idKey(value);
       return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
     }
     case "tag":

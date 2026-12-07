@@ -1,20 +1,11 @@
-import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "fs";
-import { tmpdir } from "os";
+import { describe, expect, test } from "bun:test";
+import { folders } from "./helpers.ts";
+import { existsSync, mkdirSync, readdirSync, writeFileSync } from "fs";
 import { join } from "path";
 import manifest from "../package.json";
 
 const CLI = join(import.meta.dir, "../src/serve/cli.ts");
-const made: string[] = [];
-const folder = () => {
-  const dir = mkdtempSync(join(tmpdir(), "skelpy-cli-"));
-  made.push(dir);
-  return dir;
-};
-afterEach(() => {
-  // On Windows a process that was just stopped may hold its folder for a moment.
-  for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
-});
+const folder = folders("cli");
 
 function run(args: string[], cwd = folder(), env: Record<string, string> = {}) {
   const proc = Bun.spawnSync([process.execPath, CLI, ...args], { cwd, env: { ...process.env, ...env }, stdout: "pipe", stderr: "pipe" });

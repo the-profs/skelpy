@@ -552,9 +552,7 @@ const COMMANDS: Record<string, Command> = {
     max: Infinity,
     help: "call an effect as the operator, on the log or through the server that holds it",
     flags: { "--remote": { kind: "url", value: "<url>", help: "send the call to a server, signed with SKELPY_OPERATOR_KEY" } },
-    async run(a) {
-      await call(a);
-    },
+    run: call,
   },
   operator: {
     args: "<link | unlink> <file.sky | folder>",

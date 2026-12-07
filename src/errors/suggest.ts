@@ -47,14 +47,14 @@ export function slip(span: Span, word: string, names: Iterable<string>): { help?
   const apart = distance(word.toLowerCase(), found.toLowerCase());
   const tied = all.some((name) => name !== found && name !== word && distance(word.toLowerCase(), name.toLowerCase()) === apart);
   if (tied) return { help };
-  // A name of a module is written in its file by its last part: `ask` for `enrolments.ask`.
+  // A name of a module is written in its file by its last part: `place` for `orders.place`.
   const cut = Math.min(word.lastIndexOf("."), found.lastIndexOf("."));
   const same = cut > 0 && word.slice(0, cut) === found.slice(0, cut);
   return { help, replace: [{ span, old: word, text: found, ...(same ? { short: { old: word.slice(cut + 1), text: found.slice(cut + 1) } } : {}) }] };
 }
 
-// A name of a module is written in its file by itself, `admitted`, and known to the program as
-// `enrolments.admitted`, so in a module a short name is held to the module's own names too, written short.
+// A name of a module is written in its file by itself, `place`, and known to the program as
+// `orders.place`, so in a module a short name is held to the module's own names too, written short.
 export function slipInFile(span: Span, word: string, names: Iterable<string>): { help?: string; replace?: Replace[] } {
   const module = span.file?.endsWith(".sky") ? span.file.slice(0, -4).split("/").join(".") : "";
   const all = [...names];

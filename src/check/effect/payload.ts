@@ -2,6 +2,7 @@ import { fail } from "../../errors/errors.ts";
 import type { SExpr } from "../../syntax/expr.ts";
 import type { Item, Stmt } from "../../syntax/parser.ts";
 import type { Program } from "../program.ts";
+import { anyStmt, innerBlocks } from "../walk.ts";
 
 export function checkPayload(effect: Item & { k: "effect" }, prog: Program) {
   const walk = (stmts: Stmt[], bound: Map<string, "row" | "record">) => {
@@ -10,16 +11,13 @@ export function checkPayload(effect: Item & { k: "effect" }, prog: Program) {
         const kind = payloadKind(stmt.expr, prog, bound);
         if (kind) bound.set(stmt.name, kind);
       }
-      if (stmt.k === "if") {
-        walk(stmt.then, new Map(bound));
-        walk(stmt.else, new Map(bound));
-      }
       if (stmt.k === "after" && stmt.key) {
         for (const arg of stmt.args) rejectPayload(arg, bound, prog);
         if (stmt.then) for (const arg of stmt.then.args) rejectPayload(arg, bound, prog);
         if (stmt.compensate) for (const arg of stmt.compensate.args) rejectPayload(arg, bound, prog);
       }
-      if (stmt.k === "at" || stmt.k === "gateCall" || stmt.k === "queueFull") walk(stmt.body, bound);
+      // Each branch of an `if` binds its own names; the other blocks bind the body's.
+      for (const block of innerBlocks(stmt)) walk(block, stmt.k === "if" ? new Map(bound) : bound);
     }
   };
   walk(effect.body, new Map());
@@ -70,11 +68,7 @@ export function checkCrossings(effect: Item & { k: "effect" }, prog: Program) {
           seen.add(scoped);
         }
       }
-      if (stmt.k === "if") {
-        walk(stmt.then);
-        walk(stmt.else);
-      }
-      if (stmt.k === "at" || stmt.k === "gateCall" || stmt.k === "queueFull") walk(stmt.body);
+      for (const block of innerBlocks(stmt)) walk(block);
     }
   };
   walk(effect.body);
@@ -83,14 +77,10 @@ export function checkCrossings(effect: Item & { k: "effect" }, prog: Program) {
 // A key that is a fresh `Id` names one intention. It is chosen once in the commit and the message
 // keeps it, so a delivery that is repeated carries the same key.
 function freshId(stmts: Stmt[], name: string): boolean {
-  return stmts.some((stmt) => {
-    if (stmt.k === "let") {
-      const e = stmt.expr;
-      return stmt.name === name && e.k === "method" && e.recv.k === "name" && e.recv.n === "Id" && e.name === "new" && e.args.length === 0;
-    }
-    if (stmt.k === "if") return freshId(stmt.then, name) || freshId(stmt.else, name);
-    if (stmt.k === "at") return freshId(stmt.body, name);
-    return false;
+  return anyStmt(stmts, (stmt) => {
+    if (stmt.k !== "let") return false;
+    const e = stmt.expr;
+    return stmt.name === name && e.k === "method" && e.recv.k === "name" && e.recv.n === "Id" && e.name === "new" && e.args.length === 0;
   });
 }
 

@@ -1,7 +1,7 @@
 import type { Program } from "../check/program.ts";
 import { sharedEnds } from "../log/log.ts";
 import { carryRows } from "./rows.ts";
-import { equal, idKey, mapContainers, reveal, type Value } from "./value.ts";
+import { anyValue, equal, idKey, mapContainers, reveal, type Value } from "./value.ts";
 
 export function sealValue(value: Value, prog: Program): Value {
   if (value.t === "list" || value.t === "some" || value.t === "personal") {
@@ -114,9 +114,5 @@ export function forViewer(value: Value, viewer: Value | undefined): Value {
 
 // Whether a value holds a mark of a person, so that what a window receives of it depends on who is looking.
 export function holdsPersonal(value: Value): boolean {
-  if (value.t === "personal" || value.t === "sealed") return true;
-  if (value.t === "list") return value.xs.some(holdsPersonal);
-  if (value.t === "some") return holdsPersonal(value.v);
-  if (value.t === "rec") return value.f.some(([, child]) => holdsPersonal(child));
-  return false;
+  return anyValue(value, (item) => item.t === "personal" || item.t === "sealed");
 }
