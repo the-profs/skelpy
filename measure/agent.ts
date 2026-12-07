@@ -190,6 +190,8 @@ export type Run = {
   checks: number;
   failedChecks: number;
   leaksRefused: number;
+  // The kinds of the mistakes its checks found, by how many times each: what the language made hard for the model.
+  kinds: Record<string, number>;
   tokens: { input: number; output: number };
   seconds: number;
   finished: boolean;
@@ -223,7 +225,7 @@ export async function runOnce(task: Task, language: Language, model: Model, dir:
   const tools = language === "skelpy" ? skelpyTools(dir) : typescriptTools(dir);
   const system = systemPrompt(task, language);
   const messages: Message[] = [{ role: "user", content: [{ type: "text", text: "Write the program." }] }];
-  const run: Run = { task: task.id, language, model: model.name, turns: 0, toolCalls: 0, checks: 0, failedChecks: 0, leaksRefused: 0, tokens: { input: 0, output: 0 }, seconds: 0, finished: false, compiles: false, passed: 0, total: 0, leaked: 0, results: [] };
+  const run: Run = { task: task.id, language, model: model.name, turns: 0, toolCalls: 0, checks: 0, failedChecks: 0, leaksRefused: 0, kinds: {}, tokens: { input: 0, output: 0 }, seconds: 0, finished: false, compiles: false, passed: 0, total: 0, leaked: 0, results: [] };
   const started = Date.now();
   try {
     for (; run.turns < MAX_TURNS; ) {
@@ -246,6 +248,7 @@ export async function runOnce(task: Task, language: Language, model: Model, dir:
             run.checks++;
             if (answer.seen.failed) run.failedChecks++;
             run.leaksRefused += (answer.seen.kinds ?? []).filter((kind) => kind === "personal-leak").length;
+            for (const kind of answer.seen.kinds ?? []) run.kinds[kind || "no kind"] = (run.kinds[kind || "no kind"] ?? 0) + 1;
           }
           answers.push({ type: "tool_result", tool_use_id: call.id, content: answer.text, ...(answer.error ? { is_error: true } : {}) });
         } catch (err) {
@@ -258,6 +261,8 @@ export async function runOnce(task: Task, language: Language, model: Model, dir:
     run.error = err instanceof Error ? err.message : String(err);
   }
   run.seconds = Math.round((Date.now() - started) / 100) / 10;
+  // What was said, beside the folder and not in it, so the checks read only what the model wrote.
+  writeFileSync(`${dir}.transcript.json`, `${JSON.stringify({ system, messages }, null, 2)}\n`);
   await score(run, task, language, dir);
   return run;
 }
