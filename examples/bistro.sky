@@ -1,0 +1,65 @@
+// A small restaurant: bookings with a name that is the guest's own, a note only its guest sees, totals the screen
+// receives without the rows, and a guest who can be forgotten. The README walks through it.
+record Booking {
+  id: Id
+  personal name of id: Text
+  seats: Int
+  note: Text
+}
+
+view Table(Booking) {
+  allow anyone
+  id
+  seats
+  note to id
+}
+
+shared bookings: List[Booking] = []
+shared tables = 12
+
+flow tonight(bookings) as Table limit 20 sort seats
+
+effect book(personal name of caller: Text, seats: Int, note: Text) {
+  allow anyone
+  if seats < 1 or seats > tables {
+    reject "from 1 to {tables} seats"
+  }
+  bookings[caller] <- Booking { id: caller, name: name, seats: seats, note: note }
+}
+
+effect forget_me() {
+  allow anyone
+  forget caller
+}
+
+screen Home sees Table {
+  local name = ""
+  local seats = "2"
+  local note = ""
+
+  column gap 12 {
+    text "{count(tonight) { b in true }} tables booked, {sum(tonight) { b in b.seats }} seats"
+    input name label "Your name"
+    input seats label "Seats"
+    input note label "A note only you see"
+    if Int.parse(seats) is some(n) {
+      button "book" -> book(name, n, note)
+    }
+    for b in tonight key b.id {
+      if b.note is some(mine) {
+        text "{b.seats} seats, your note: {mine}"
+      } else {
+        text "{b.seats} seats"
+      }
+    }
+    button "forget me" -> forget_me()
+  }
+}
+
+test "a table for two, and none for thirteen" {
+  session anna
+  book("Anna", 2, "by the window") as anna
+  expect count(bookings) { b in true } == 1
+  book("Anna", 13, "") as anna
+  expect reject "from 1 to 12 seats"
+}

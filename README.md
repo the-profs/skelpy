@@ -1,12 +1,16 @@
-# Skelpy
+<h1 align="center">Skelpy</h1>
 
-One program for the screen and the server.
+<p align="center">
+  <b>One program for the screen and the server. A compiler that knows who may see each value.</b>
+</p>
 
-Skelpy is a language for applications where several people look at the same data and the screen has to stay current. The device draws and reacts. The server keeps the real values. The language knows what lives on each side, what is allowed to cross, and what it costs to show on a slow phone.
+<p align="center">
+  <a href="https://github.com/the-profs/skelpy/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/the-profs/skelpy/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="https://github.com/the-profs/skelpy/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/the-profs/skelpy"></a>
+  <a href="LICENSE"><img alt="MIT" src="https://img.shields.io/badge/license-MIT-blue"></a>
+</p>
 
-A Skelpy file is a program. Saving it, testing it, and running it are commands of the language. The same source runs in a phone browser, in a desktop browser, and, for the server half, as a process on Windows, Linux, and macOS.
-
-![Two windows. Buy on the left, and the right shows the same stock.](docs/two-windows.gif)
+Skelpy is a language for applications where several people look at the same data. You write one `.sky` file. The screen, the server, the live updates between them, the tests, and the rules on who may see what are all in that file. The compiler checks every one of those rules before the program runs.
 
 ```sky
 shared stock = 5
@@ -22,21 +26,197 @@ screen Page {
 }
 ```
 
-Open that file twice. Buy in one window. The other window shows the new stock. You did not write a request, a cache, or a socket message.
+Open that program in two windows and buy in one. The other one shows the new stock straight away. You did not write a request, an endpoint, a cache, or a socket message.
 
-## Status
+![Two windows. Buy on the left, and the right shows the same stock.](docs/two-windows.gif)
 
-The latest release is [0.3.0](https://github.com/the-profs/skelpy/releases/tag/v0.3.0). `package.json` carries that number until the next tag. This repository may be ahead of 0.3.0. The [changelog](CHANGELOG.md) lists what is already released and what is only on `main`.
+## Why Skelpy
 
-Skelpy is a poor fit for a brochure site, a batch job with no interface, or an app that is almost entirely local animation and has no shared truth.
+- **One program, both sides.** The device draws and reacts. The server keeps the real values. The language knows what lives where, and what crosses between them.
+- **Live by default.** Every window sees a change as soon as it commits. A list reaches a phone as a window of rows, and only the rows that changed are sent again.
+- **Privacy the compiler checks.** A person's data is a kind of value, `Personal[T]`. Wherever it goes, the compiler follows it, and stops it from going anywhere it must not. `forget caller` erases a person.
+- **Rules you can read.** `skelpy map` prints the program's rules in plain words: who may call each effect, what it changes, and who sees each field. Each mistake has a page that shows it fixed.
+- **A log you can replay.** Every commit is one event in a log, so you can see the state at any instant, copy the log, and restore it.
+- **Built to be written by AI too.** `skelpy mcp` serves the language, its documentation, and its checker to an AI agent.
 
-## Install
+## A tour in one program
 
-Download `skelpy` for your system from the [latest release](https://github.com/the-profs/skelpy/releases/latest). That file is the command. It runs a `.sky` program without a separate install of this repository.
+[`examples/bistro.sky`](examples/bistro.sky) is a small restaurant. Guests book a table, each guest's name stays their own, a note is shown only to the guest who wrote it, and everyone sees how full the evening is without receiving anyone's booking.
+
+```sky
+record Booking {
+  id: Id
+  personal name of id: Text
+  seats: Int
+  note: Text
+}
+
+view Table(Booking) {
+  allow anyone
+  id
+  seats
+  note to id
+}
+
+shared bookings: List[Booking] = []
+shared tables = 12
+
+flow tonight(bookings) as Table limit 20 sort seats
+
+effect book(personal name of caller: Text, seats: Int, note: Text) {
+  allow anyone
+  if seats < 1 or seats > tables {
+    reject "from 1 to {tables} seats"
+  }
+  bookings[caller] <- Booking { id: caller, name: name, seats: seats, note: note }
+}
+
+effect forget_me() {
+  allow anyone
+  forget caller
+}
+
+screen Home sees Table {
+  local name = ""
+  local seats = "2"
+  local note = ""
+
+  column gap 12 {
+    text "{count(tonight) { b in true }} tables booked, {sum(tonight) { b in b.seats }} seats"
+    input name label "Your name"
+    input seats label "Seats"
+    input note label "A note only you see"
+    if Int.parse(seats) is some(n) {
+      button "book" -> book(name, n, note)
+    }
+    for b in tonight key b.id {
+      if b.note is some(mine) {
+        text "{b.seats} seats, your note: {mine}"
+      } else {
+        text "{b.seats} seats"
+      }
+    }
+    button "forget me" -> forget_me()
+  }
+}
+
+test "a table for two, and none for thirteen" {
+  session anna
+  book("Anna", 2, "by the window") as anna
+  expect count(bookings) { b in true } == 1
+  book("Anna", 13, "") as anna
+  expect reject "from 1 to 12 seats"
+}
+```
+
+Here is what each part does.
+
+| In the program | What happens |
+| --- | --- |
+| `personal name of id` | The name belongs to the guest. It never reaches another window, and `forget caller` clears it from the state and from the log. |
+| `view Table` | A window receives only the fields a view lists. The name is not one of them, so no screen can show it. |
+| `note to id` | The note reaches the window of the guest who wrote it. Every other window gets an empty slot. |
+| `flow tonight ... limit 20` | A window receives at most 20 rows, and only the rows that change are sent again. |
+| `count(tonight)`, `sum(tonight)` | The server works out these totals over every booking and sends only the numbers. |
+| `allow anyone`, `reject` | `allow` says who may call an effect. A refusal is an answer the caller sees, and nothing is written. |
+| `test` | The test runs with `skelpy test`. `skelpy test --simulate` runs it 1000 times, each time with messages delayed, repeated, or lost in between. |
+
+## The compiler stops the leaks
+
+Copy a guest's name into a value that every window receives, and the program does not compile:
+
+```sky wrong
+shared last_name = ""
+
+effect book(personal name of caller: Text, seats: Int) {
+  allow anyone
+  last_name <- name
+}
+```
+
+```text
+error: a personal value needs a personal field
+ --> leak.sky:5:13
+  |
+5 |   last_name <- name
+  |             ^
+  = see: skelpy explain personal-leak
+```
+
+The compiler follows the type, not the name, so a `let`, a list, or a pure function called on the name does not get it past the check. Other rules work the same way:
+
+- **A `secret`** is a database connection or a key. It is never stored, shown, or sent.
+- **`declassify`** publishes a sum, a count, or a mean of at least five people, and a new figure only when at least five rows differ from the last one.
+- **A `replica`** is a copy that may be old, of the kind `Replica[T]`. It is never taken for the value it copies:
+
+```sky wrong
+shared price = 900
+replica quoted of price = 900
+
+effect bargain() reads quoted {
+  allow quoted < price
+  price <- quoted
+}
+```
+
+```text
+error: quoted is a replica of price, and it is not compared with it
+error: a replica of price is not written into price
+```
+
+Every kind of mistake has a page: `skelpy explain replica-kind` prints what the mistake means and shows the program fixed. `skelpy check --fix` makes the edits the compiler is sure of.
+
+## The rules, in plain words
+
+`skelpy map examples/bistro.sky` prints the program for someone who reviews its rules rather than its code:
+
+```text
+Effects
+- book(personal name of caller: Text, seats: Int, note: Text)
+  allowed when: anyone
+  run by: screen Home
+  changes: bookings (a row)
+- forget_me()
+  allowed when: anyone
+  run by: screen Home
+  forgets a person
+
+Views
+- Table of Booking: id, seats, note to id; to anyone
+
+Personal data
+- Booking: name of id
+
+Screens
+- Home, open to: anyone
+  shows: the count of tonight; the sum of tonight; tonight
+  calls: book; forget_me
+```
+
+`skelpy map --diff old.sky` prints only what a change did, one line each, so a pull request that widens who may see a field shows it in the review.
+
+## What else is included
+
+| | |
+| --- | --- |
+| **Databases** | PostgreSQL, MySQL, and SQLite. A query waits outside the transaction, and a write goes through an outbox, delivered once by its key. `skelpy check --db` asks the database about every statement before the program runs. |
+| **Messages between effects** | `after 0.ms take(line.product, line.qty) key line.id then done(id) else undo(id)` is a step that runs once, survives a restart, and says what follows. A bounded `for` sends one message for each line. |
+| **Durable log** | Every commit is an event in a SQLite log, synced before the answer is sent. `skelpy dev --at <instant>` shows the state as it was then. `skelpy copy` and `skelpy restore` back the log up and put it back. |
+| **Slow networks** | `skelpy dev --slow` shows what a phone on a weak connection would wait for. Each patch shows its size. |
+| **Addresses** | Each screen has its own URL, so the browser's back button and a reload work. |
+| **Modules and packages** | `use` another file. `skelpy add` installs a package, which is signed and checked against its hash. `skelpy move` moves a declaration and rewrites every file that names it. |
+| **One file to ship** | `skelpy build` writes a standalone server for Windows, Linux, and macOS, which needs nothing else installed. |
+| **AI agents** | `skelpy mcp` gives an agent the documentation and `check`, `test`, and `map`. `skelpy agents` writes `.mcp.json`, a section of `AGENTS.md`, and an Agent Skill into a project. |
+
+## Get started
+
+Download `skelpy` for your system from the [latest release](https://github.com/the-profs/skelpy/releases/latest). That one file is the whole command.
 
 ```sh
-skelpy dev examples/stock.sky
+skelpy dev examples/bistro.sky
 ```
+
+Open [http://localhost:4173](http://localhost:4173) in two windows, or on two devices with `--host 0.0.0.0`.
 
 To work on the language itself, use [Bun](https://bun.sh) 1.4.5 or newer:
 
@@ -44,77 +224,54 @@ To work on the language itself, use [Bun](https://bun.sh) 1.4.5 or newer:
 git clone https://github.com/the-profs/skelpy.git
 cd skelpy
 bun test
-bun src/serve/cli.ts dev examples/stock.sky
+bun src/serve/cli.ts dev examples/bistro.sky
 ```
 
-Then open [http://localhost:4173](http://localhost:4173) in two windows.
-
-`bun src/serve/cli.ts` is the `skelpy` command. The useful ones:
+`bun src/serve/cli.ts` is the `skelpy` command. The commands you will use most:
 
 | Command | What it does |
 | --- | --- |
-| `skelpy dev <file.sky>` | Run the program and serve the screens to this machine; `--host 0.0.0.0` opens it to the network |
-| `skelpy check <file.sky> [--db] [--fix]` | Compile the program and say every mistake; `--db` also asks each database about each statement, `--fix` makes the edits the compiler is sure of |
-| `skelpy explain <kind>` | The page of a kind of mistake: what it means, and the program mended |
-| `skelpy map <file.sky>` | The rules of the program in plain words; `--diff old.sky` says what changed |
-| `skelpy mcp` | Serve the language to an AI agent over MCP: its documentation, and check, test, and map |
-| `skelpy agents [folder]` | Write what an AI agent opened in the folder needs: `.mcp.json`, a section of `AGENTS.md`, and an Agent Skill |
-| `skelpy test [file.sky \| folder]` | Run the `test` blocks of a program, or of every program under a folder |
-| `skelpy build <file.sky> [--host] [--runtime <folder>]` | Write a standalone server for that program under `dist/`: the `skelpy` command of each system with the program after it. It keeps its log beside itself |
+| `skelpy dev <file.sky>` | Run the program and serve its screens while you write it |
+| `skelpy check <file.sky>` | Compile and list every mistake; `--db` asks the databases too, `--fix` applies the sure edits |
+| `skelpy test [file.sky \| folder]` | Run the tests; `--simulate` runs them with a network that misbehaves |
+| `skelpy map <file.sky>` | Print the program's rules in plain words; `--diff old.sky` prints what changed |
+| `skelpy explain <kind>` | Print the page of a kind of mistake, with the program fixed |
+| `skelpy build <file.sky>` | Write a standalone server for each system under `dist/` |
+| `skelpy forget <id> <file.sky>` | Clear everything personal about one person |
+| `skelpy mcp` | Serve the language to an AI agent |
 
-`dev` accepts `--port <port>`, `--slow` (a tight link, so you can see what a phone would wait for), and `--at <instant>` (the shared state as it was at that instant). `skelpy --help` lists every command, and the [reference](docs/reference.md#commands) says each one.
+`skelpy --help` lists all of them, and the [reference](docs/reference.md#commands) explains each one.
 
-[0.3.0](https://github.com/the-profs/skelpy/releases/tag/v0.3.0) is the `skelpy` command and the stock server, each for Windows, Linux, and macOS, as [0.2.0](https://github.com/the-profs/skelpy/releases/tag/v0.2.0) was. [0.1.1](https://github.com/the-profs/skelpy/releases/tag/v0.1.1) was the command alone. [0.1.0](https://github.com/the-profs/skelpy/releases/tag/v0.1.0) published the stock example as a server. Those `stock-*` files are the example, not the command. A version tag `v*.*.*` builds the next release, and only when it is the version in `package.json` and [CHANGELOG.md](CHANGELOG.md) has its section. [Releasing](docs/releasing.md) says who decides and the steps. The changes go in the changelog first, under Unreleased.
+## More examples
 
-## A slightly larger program
+- [`examples/stock.sky`](examples/stock.sky): the program at the top of this page, with a local panel, presence, a preview, and tests.
+- [`examples/register.sky`](examples/register.sky): a list of records, a view that hides a field, and a second screen.
+- [`examples/rooms.sky`](examples/rooms.sky): forms, refusals shown in place, and a URL for each screen.
+- [`examples/notes.sky`](examples/notes.sky): a long list scrolled one window at a time, and a dialog.
+- [`projects/`](projects): complete programs, such as restaurant bookings and a language school's courses, each with its tests.
 
-`examples/stock.sky` is the program above, with a local panel, a presence flag, a pure preview, and tests. `examples/register.sky` is a list of records, a view that hides a field, and a second screen. [`projects/`](projects) holds programs that someone could run, such as a booking system for a restaurant.
+## Status
 
-```sky
-record Order {
-  id: Id
-  customer: Text
-  total: Money[eur]
-  internal_cost: Money[eur]
-}
+The latest release is [0.3.0](https://github.com/the-profs/skelpy/releases/tag/v0.3.0). `main` is ahead of it: the `Personal[T]` and `Replica[T]` kinds, totals of a flow, fields only their owner sees, `mean`, bounded `for`, and the URL for each screen are listed under Unreleased in the [changelog](CHANGELOG.md) and will be in the next release.
 
-view Register(Order) {
-  allow anyone
-  id
-  total
-}
+Skelpy suits applications where people share live data: bookings, orders, classes, shared lists, back offices. It is a poor fit for a brochure site, a batch job with no interface, or an app that is mostly local animation with no shared data.
 
-shared orders = []
+## Documentation
 
-flow rows(orders) as Register limit 8 sort total
+| | |
+| --- | --- |
+| [Guide](docs/guide.md) | The model, from the first screen to messages between effects |
+| [Reference](docs/reference.md) | Every form, every command, and what the server checks |
+| [Mistakes](docs/errors.md) | Each kind of mistake, with a wrong program and the program fixed |
+| [Design limits](docs/design-limits.md) | The rules the language keeps on purpose, and why |
+| [Known limits](docs/limits.md) | What is not built yet |
+| [Roadmap](docs/roadmap.md) | What comes next, phase by phase |
+| [Research](docs/research.md) | What would make Skelpy worth choosing, with sources |
+| [Measure](docs/measure.md) | How well an AI model writes Skelpy compared with TypeScript |
 
-screen Page sees Register {
-  for item in rows key item.id {
-    text "{item.total}"
-  }
-}
-```
+## Contributing
 
-`internal_cost` is on the server. The screen cannot name it, because `Register` does not list it. `120 eur` is 1.20 EUR: money is an integer number of cents, and a float literal is not money.
-
-## What you stop writing
-
-- A hand-written request between the interface and the server
-- A second project for the client
-- Loading states and caches kept in sync by hand
-- Presence (a cursor, "someone is typing") stored next to the real data
-- A live channel that resends a whole list to a phone
-
-Read the [guide](docs/guide.md) for the model, and the [reference](docs/reference.md) for the commands and the forms. The [roadmap](docs/roadmap.md) says what the releases hold, and what many domains still leave open. The [design limits](docs/design-limits.md) are the rules the language keeps on purpose. The [known limits](docs/limits.md) are what is not built yet. The [open problems](docs/issues.md) are the known mistakes. The [changelog](CHANGELOG.md) is the list of versions. The [research](docs/research.md) asks what would make Skelpy worth choosing, and the [designs](docs/design/) are the work that is decided and not yet built.
-
-## Development
-
-```sh
-bun test
-bun src/serve/cli.ts test examples/stock.sky
-```
-
-`bun test` is the language suite. `skelpy test` runs the `test` blocks inside a `.sky` file. Both should pass before a change is proposed. See [CONTRIBUTING.md](CONTRIBUTING.md).
+`bun test` runs the language's test suite, and `bun src/serve/cli.ts test` runs the tests of every program in the repository. Both must pass before you propose a change. See [CONTRIBUTING.md](CONTRIBUTING.md), and [SECURITY.md](SECURITY.md) to report a vulnerability.
 
 ## License
 
