@@ -171,6 +171,8 @@ jobs:
         run: bun scripts/field.ts
       - name: Rooms example, a form
         run: bun scripts/form.ts
+      - name: Rooms example, an address for each screen
+        run: bun scripts/address.ts
       - name: Stock example behind an https proxy
         run: bun scripts/tls.ts
       - name: Booking project, two guests

@@ -1,3 +1,4 @@
+import { screenPath } from "./address.ts";
 import { reachablePures } from "../../check/effect/effects.ts";
 import type { Program } from "../../check/program.ts";
 import { encode } from "../../value/codec.ts";
@@ -64,6 +65,8 @@ export function projectSnapshot(host: SurfaceHost, session: string, full = true)
     forgotten: { t: "bool", v: host.callerForgotten(session) },
   };
   if (full) {
+    // Where the window is, for the browser to show and keep in its history.
+    body.path = vtext(host.prog.screens.has(screen.name) ? screenPath(host.prog, screen, state.args) : "/");
     body.env = rec(Object.fromEntries([...env].flatMap(([key, value]) => {
       const shown = shownValue(host.prog, screen, key, value, state.id);
       return shown ? [[key, shown]] : [];

@@ -507,6 +507,48 @@ screen Page {
 }
 ```
 
+## screen-address
+
+A screen has an address, which the browser shows and keeps in its history: `go Detail(id)` is at `/Detail/<id>`, and a reload or a link opens it. What a screen takes is written in its address, so it takes only what an address holds: an `Id`, an `Int`, a `Text`, a `Bool`, a `Money`, or a tag of an enum. It takes nothing that is a person's or a secret, since a browser keeps its history and sends it on, and its address does not start with a path the server answers itself: `/live`, `/operator`, `/account`, `/screens`, `/styles`.
+
+A screen that would take a row takes its `Id`, and finds the row in a flow it reads.
+
+```sky wrong
+record Order {
+  id: Id
+  total: Int
+}
+
+screen Detail(order: Order) {
+  text "{order.total}"
+}
+```
+
+```sky
+record Order {
+  id: Id
+  total: Int
+}
+
+shared orders: List[Order] = []
+
+view Card(Order) {
+  allow anyone
+  id
+  total
+}
+
+flow all_orders(orders) as Card limit 20
+
+screen Detail(order: Id) sees Card {
+  for o in all_orders key o.id {
+    if o.id == order {
+      text "{o.total}"
+    }
+  }
+}
+```
+
 ## effect-in-place
 
 An effect changes the state, so it is not called where a value is read: in an `allow`, a pure, or the middle of an expression. It is called on a line of its own, from a button, or by a message. An effect that waits for a database is run by a window, `skelpy call`, `after` without a key, or `every`, which can wait for it.

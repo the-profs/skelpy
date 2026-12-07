@@ -45,6 +45,7 @@ import { checkpointValue, type CheckpointData } from "./journal/checkpoint.ts";
 import { exportJournal, foldShared, type RowChange, everyMark, lastEveryRun, nextEvery, ingestLog, patchesAfter, persistAccount, persistJournal, persistKey, revertForgets, type EveryJob, type Journal } from "./journal/journal.ts";
 import { type CallMode, type LiveCall, type Outcome, type Stamp } from "./call/outcome.ts";
 import { createPatchCache, fanout as runFanout } from "./session/patch.ts";
+import { placeOfPath, screenPath, TRAIL_MAX } from "./session/address.ts";
 import { layerLocal, openSession, resetSurface as fillSurface, screenAllowed as allowScreen, type SessionState } from "./session/presence.ts";
 import { acquireSlots, pinSlot, releaseSlots, resolveQueueNeeds, touchSlots, unpinSlot, waitExpired, type Slot } from "./call/queue.ts";
 import { Halt, Reject, runStmts, type StmtHost } from "./call/stmt.ts";
@@ -437,7 +438,9 @@ export class World {
     this.session(session);
     const state = this.sessions.get(session)!;
     if (!this.screenAllowed(session, next, args)) return false;
-    if (push && state.screen !== screen) state.stack.push({ screen: state.screen, args: state.args });
+    // The same screen with other arguments is another place, which `back` comes back to.
+    const same = state.screen === screen && state.args.length === args.length && state.args.every((arg, i) => equal(arg, args[i]!));
+    if (push && !same) state.stack.push({ screen: state.screen, args: state.args });
     state.screen = screen;
     state.args = args;
     this.screen = screen;
@@ -464,6 +467,38 @@ export class World {
     if (!dest || !this.screenAllowed(session, dest, prev.args)) return false;
     state.stack.pop();
     return this.go(session, prev.screen, prev.args, false);
+  }
+
+  // A window that opens an address, as a link, a reload, or the browser's back and forward do: the screen it names,
+  // if its allow holds, with the screens the browser keeps behind it, which `back` goes to and checks again then. A
+  // back from the browser closes a layer that is open first, as `back` does. False when the window stays where it
+  // is: the address names no screen of the program, or the screen does not allow this caller.
+  visit(session: string, path: string, trail: string[], back = false): boolean {
+    this.session(session);
+    const state = this.sessions.get(session)!;
+    if (back) {
+      const flag = layerLocal(this.screenFor(session).ui);
+      if (flag && isTruthy(state.locals.get(flag) ?? { t: "bool", v: false })) {
+        this.back(session);
+        return false;
+      }
+    }
+    const place = placeOfPath(this.prog, path);
+    if (!place || !this.screenAllowed(session, place.screen, place.args)) return false;
+    const behind = trail.slice(-TRAIL_MAX).flatMap((step) => {
+      const found = placeOfPath(this.prog, step);
+      return found ? [{ screen: found.screen.name, args: found.args }] : [];
+    });
+    if (!this.go(session, place.screen.name, place.args, false)) return false;
+    state.stack = behind;
+    return true;
+  }
+
+  // The address of the screen a window is on.
+  pathOf(session: string): string {
+    const state = this.sessions.get(session);
+    const screen = state ? this.prog.screens.get(state.screen) : undefined;
+    return screen ? screenPath(this.prog, screen, state!.args) : "/";
   }
 
   pin(key: string) {

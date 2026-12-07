@@ -348,7 +348,9 @@ function fill(el: HTMLElement, node: Value, inTable: boolean, capture: boolean) 
   if (kind === "input") fillInput(el, node);
 }
 
-const painted = new WeakMap<HTMLElement, Value>();
+// What each row was drawn from: its value and the nodes of the screen that drew it. A row of another screen that
+// walks the same flow has the same key and value, and is drawn again with this screen's nodes.
+const painted = new WeakMap<HTMLElement, { value: Value; nodes: Value[] }>();
 
 function fillFor(el: HTMLElement, node: Value, inTable: boolean) {
   const source = field(node, "source");
@@ -377,13 +379,13 @@ function fillFor(el: HTMLElement, node: Value, inTable: boolean) {
     stale.delete(group.key);
     const rowValue = valueOfKey(flow, group.key) ?? { t: "none" };
     const previous = painted.get(row);
-    if (previous && equal(previous, rowValue)) {
+    if (previous && previous.nodes === group.nodes && equal(previous.value, rowValue)) {
       el.append(row);
       continue;
     }
     const inner = inTable ? cellsOf(group.nodes) : group.nodes;
     within({ name: item, value: rowValue }, () => place(row, inner, inTable, false));
-    painted.set(row, rowValue);
+    painted.set(row, { value: rowValue, nodes: group.nodes });
     el.append(row);
   }
   for (const row of stale.values()) row.remove();
