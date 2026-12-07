@@ -73,6 +73,7 @@ export type Journal = {
   seq: bigint;
   time: bigint;
   nextId: number;
+  newId(): Value;
   readonly accounts: Map<string, Value>;
   readonly gateIds: Map<string, Value>;
   shared: Map<string, Value>;
@@ -207,7 +208,7 @@ export function ingestLog(state: Journal, bytes: Uint8Array, hooks: { reindex():
   // the world made for it before it read the log, which a person may already hold.
   for (const gate of state.prog.gates) {
     if (given.has(gate.name)) continue;
-    state.gateIds.set(gate.name, vid(state.nextId++));
+    state.gateIds.set(gate.name, state.newId());
     state.rewrite = true;
   }
   const rename = (name: string) => renames.get(name) ?? name;

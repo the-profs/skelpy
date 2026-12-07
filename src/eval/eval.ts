@@ -1,7 +1,7 @@
 import { mentionsField } from "../check/walk.ts";
 import type { SExpr } from "../syntax/expr.ts";
 import { rowAt } from "../value/rows.ts";
-import { equal, field, fitsInt, isTruthy, rec, reveal, show, vint, vbool, vtext, NONE, type Value } from "../value/value.ts";
+import { equal, field, fitsInt, isTruthy, rec, reveal, shortId, show, vint, vbool, vtext, NONE, type Value } from "../value/value.ts";
 
 export type Env = Map<string, Value>;
 
@@ -185,6 +185,10 @@ export function evalExpr(e: SExpr, env: Env, hooks?: EvalHooks): Value {
       if (e.recv.k === "name" && e.recv.n === "Id" && e.name === "new" && e.args.length === 0) {
         if (!hooks?.idNew) throw new Error("Id.new is only available inside an effect");
         return hooks.idNew();
+      }
+      if (e.name === "short" && e.args.length === 0) {
+        const recv = evalExpr(e.recv, env, hooks);
+        return vtext(shortId(recv));
       }
       if (e.name === "contains" && e.args.length === 1) {
         const recv = evalExpr(e.recv, env, hooks);

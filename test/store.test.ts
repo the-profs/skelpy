@@ -6,7 +6,7 @@ import { join } from "path";
 import { attachLog, copyLog, readLogBytes, storeOf } from "../src/log/disk.ts";
 import { isSqliteFile, writeSqliteLog } from "../src/log/sqlite.ts";
 import { load, World } from "../src/runtime/world.ts";
-import { vint, vtext } from "../src/value/value.ts";
+import { seededIds, vint, vtext, type Value } from "../src/value/value.ts";
 
 const made: string[] = [];
 const folder = () => {
@@ -110,8 +110,8 @@ describe("checkpoints", () => {
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
     return seed / 2 ** 32;
   };
-  const open = (path: string, every: number) => {
-    const world = new World(load(rich));
+  const open = (path: string, every: number, ids?: (n: number) => Value) => {
+    const world = new World(load(rich), undefined, { ids });
     world.checkpointEvery = every;
     attachLog(world, path);
     return world;
@@ -126,8 +126,8 @@ describe("checkpoints", () => {
     test(`a log opened from its checkpoints is the log read whole, seed ${seed}`, () => {
       const path = join(folder(), "app.sky.log");
       const roll = lcg(seed);
-      const steady = new World(load(rich));
-      let world = open(path, 4);
+      const steady = new World(load(rich), undefined, { ids: seededIds(seed) });
+      let world = open(path, 4, seededIds(seed));
       const people: string[] = [];
       for (let step = 0; step < 120; step++) {
         const pick = roll();
@@ -155,7 +155,7 @@ describe("checkpoints", () => {
         } else {
           world.flush?.();
           world.closeLog?.();
-          world = open(path, 4);
+          world = open(path, 4, seededIds(seed));
           // The clock of a server that starts again is the clock of the machine, which kept going.
           if (steady.time > world.time) world.advance(Number(steady.time - world.time));
           same(world, steady);
@@ -164,9 +164,9 @@ describe("checkpoints", () => {
       world.flush?.();
       world.closeLog?.();
       // Opened from a checkpoint, and read whole, it is the world that never stopped.
-      const fromCheckpoint = open(path, 4);
+      const fromCheckpoint = open(path, 4, seededIds(seed));
       same(fromCheckpoint, steady);
-      const whole = new World(load(rich));
+      const whole = new World(load(rich), undefined, { ids: seededIds(seed) });
       whole.loadLog(readLogBytes(path));
       same(whole, steady);
       // It holds in memory only the events after its checkpoint.

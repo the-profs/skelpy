@@ -36,7 +36,7 @@ import type { SExpr } from "../syntax/expr.ts";
 import { parse, type Item, type Stmt } from "../syntax/parser.ts";
 import { CROSS, applySchedule, argsHash, callKey, conflictMark, foldCrossings, foreignDeliveries, rowPatch, textOf, touches, type Crossing, type Delivery, type Event, type PendingJob } from "../log/log.ts";
 import { indexMarks, personalSubjects, sealAgainst, sealValue, unindexMarks } from "../value/personal.ts";
-import { equal, field, idKey, isTruthy, rec, reveal, vid, vint, vtext, NONE, listOf, type Value } from "../value/value.ts";
+import { equal, field, idKey, isTruthy, randomId, rec, reveal, vid, vint, vtext, NONE, listOf, type Value } from "../value/value.ts";
 import { accountId, CODE_LIFE_MS, CODES_PER_PERSON, codeKey, JOIN_FAILURES, JOIN_WINDOW_MS, newCode, newToken, hasRoom, openGate, take, tokenKey, verifyOperator, type Bucket } from "./call/admit.ts";
 import { deliverReady, headCrossing, readyHeads } from "./journal/crossing.ts";
 import { createFlowCache } from "./session/flow.ts";
@@ -199,16 +199,24 @@ export class World {
   fanout(body: () => void) {
     runFanout(this.flow, this.patches, body);
   }
+  // How many identities were handed out, which says whether a call handed one out; each one is random.
   private nextId = 1;
   // Where the identities stood when the call now running began.
   private idsFrom = 1;
+  // Where new identities come from: the system's randomness, or a seed's for a simulation.
+  private idSource: (n: number) => Value = randomId;
+
+  newId(): Value {
+    return this.idSource(this.nextId++);
+  }
 
   readonly header: SchemaHeader;
 
-  constructor(readonly prog: Program, prior?: SchemaHeader) {
+  constructor(readonly prog: Program, prior?: SchemaHeader, options: { ids?: (n: number) => Value } = {}) {
+    if (options.ids) this.idSource = options.ids;
     if (prior) assertSchema(prog, renameHeader(prog.renames, prior));
     this.header = schemaHeader(prog);
-    for (const gate of prog.gates) this.gateIds.set(gate.name, vid(this.nextId++));
+    for (const gate of prog.gates) this.gateIds.set(gate.name, this.newId());
     this.flow.identities = new Map([["clock", this.clockId], ["operator", this.operatorId], ...this.gateIds]);
     for (const secret of prog.secrets) {
       this.secrets.set(secret.name, { t: "tag", name: `secret:${secret.name}` });
@@ -237,11 +245,11 @@ export class World {
   }
 
   session(name: string, id?: Value): Value {
-    return openSession(this.sessions, this.present, name, id, this.homeScreen(), this.visibleShared(), () => vid(this.nextId++));
+    return openSession(this.sessions, this.present, name, id, this.homeScreen(), this.visibleShared(), () => this.newId());
   }
 
   account(token: string): Value {
-    return accountId(this.accounts, token, () => vid(this.nextId++), (key, id) => {
+    return accountId(this.accounts, token, () => this.newId(), (key, id) => {
       if (this.rewrite || !this.headed) this.materialize();
       persistAccount(this.journal(), key, id, { append: this.append, store: this.store });
     });
@@ -1059,7 +1067,7 @@ export class World {
 
   private hooks(): EvalHooks {
     return {
-      idNew: () => vid(this.nextId++),
+      idNew: () => this.newId(),
       versions: this.prog.version,
       textMax: this.textMax,
       personal: (field) => personalAccess(this.prog, field.rec, field.name),
@@ -1322,7 +1330,7 @@ export class World {
   // and not in the log is gone, and the outbox and the jobs are read back from the log. What is outside the
   // program stays: its databases, and the windows of a test, which are its people.
   restarted(): World {
-    const next = new World(this.prog);
+    const next = new World(this.prog, undefined, { ids: this.idSource });
     next.autoDeliver = this.autoDeliver;
     next.loadLog(this.exportLog());
     next.databases = this.databases;
@@ -2586,6 +2594,7 @@ export class World {
       set time(value) { w.time = value; },
       get nextId() { return w.nextId; },
       set nextId(value) { w.nextId = value; },
+      newId: () => w.newId(),
       get accounts() { return w.accounts; },
       get gateIds() { return w.gateIds; },
       get shared() { return w.shared; },

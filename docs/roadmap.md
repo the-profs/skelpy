@@ -61,7 +61,7 @@ The research found that a model writes a language it has seldom seen badly, and 
 
 What every program meets, from the problems of the audit and from programs written as a user would. Each is small and bounded; together they are why a person or an agent does not have to work around the language. The order below is the default, and 2.3 may change it.
 
-**3.1 Ids that cannot be guessed.** `Id.new()` today gives `...01000000`, `...02000000`, which can be guessed and are unreadable on a screen. An Id is random in 128 bits and the log keeps it, so a replay gives the same one; a short form is for people to read. *Why:* a guessable id is the first step of the access-control attacks the research cites (OWASP A01). Keeps rule 4.
+**3.1 Ids that cannot be guessed.** Built on `main`. `Id.new()` today gives `...01000000`, `...02000000`, which can be guessed and are unreadable on a screen. An Id is random in 128 bits and the log keeps it, so a replay gives the same one; a short form is for people to read. *Why:* a guessable id is the first step of the access-control attacks the research cites (OWASP A01). Keeps rule 4.
 
 **3.2 A closed library of Int, Text, and Money.** `min`, `max`, `Int.parse` that gives an `Option`, and `Text.length`, `trim`, `lower`, `upper`, `starts_with`, `List.length`, `first`, `last`; a method not on the list does not compile. One row found by a condition, `first(rows) where e.state == Waiting sort turn`, where `projects/courses` takes two folds today. Money gets `amount.percent(22, round half_even)` and `amount.split(3)`, whose parts sum back, with the rounding written. Keeps rule 15.
 
