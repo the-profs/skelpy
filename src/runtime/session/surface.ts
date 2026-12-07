@@ -6,7 +6,7 @@ import { evalExpr, type Env } from "../../eval/eval.ts";
 import { exprValue, uiValue } from "../../wire/wire.ts";
 import { rec, vint, vtext, NONE, type Value } from "../../value/value.ts";
 import { forViewer, holdsPersonal } from "../../value/personal.ts";
-import { cachedWindow, flowNames, flowPatch, rowFields, screenCalls, type FlowCache } from "./flow.ts";
+import { cachedWindow, flowChanged, flowNames, flowPatch, rowFields, screenCalls, type FlowCache } from "./flow.ts";
 import { cachedEnvelope, cachedShell, scrollKey, type PatchCache } from "./patch.ts";
 import { presenceList, shownPresence, type ScreenItem, type SessionState } from "./presence.ts";
 
@@ -119,7 +119,7 @@ export function noteSession(host: SurfaceHost, session: string, effect: string) 
   const fields = Object.keys(host.lastChanged).filter((name) => !host.prog.flows.has(name) && !collectionName(host.prog, name));
   const flows = Object.keys(host.lastChanged).filter((name) => host.prog.flows.has(name));
   for (const flow of host.prog.flows.values()) {
-    if (host.lastChanged[flow.collection] && !flows.includes(flow.name)) flows.push(flow.name);
+    if (flowChanged(host.prog, flow, host.lastChanged) && !flows.includes(flow.name)) flows.push(flow.name);
   }
   host.lastFields = fields;
   host.lastFlows = flows;
@@ -132,7 +132,7 @@ function canSharePatch(host: SurfaceHost, screen: ScreenItem): boolean {
   if (patchNeedsPresence(host, screen)) return false;
   const calls = screenCalls(host.flow, screen);
   for (const flow of host.prog.flows.values()) {
-    if (!calls.has(flow.name) || !host.lastChanged[flow.collection]) continue;
+    if (!calls.has(flow.name) || !flowChanged(host.prog, flow, host.lastChanged)) continue;
     if (flow.params.length > 0) return false;
     for (const name of flowNames(host.prog, host.flow, flow)) {
       if (name === "caller") return false;
@@ -225,7 +225,7 @@ function patchNeedsPresence(host: SurfaceHost, screen: ScreenItem): boolean {
   }
   const calls = screenCalls(host.flow, screen);
   for (const flow of host.prog.flows.values()) {
-    if (!calls.has(flow.name) || !host.lastChanged[flow.collection]) continue;
+    if (!calls.has(flow.name) || !flowChanged(host.prog, flow, host.lastChanged)) continue;
     for (const name of flowNames(host.prog, host.flow, flow)) if (presence.has(name)) return true;
   }
   return false;
@@ -277,7 +277,7 @@ function clientChanges(host: SurfaceHost, session: string, env: Env): Record<str
     if (shown) changed[name] = shown;
   }
   for (const flow of host.prog.flows.values()) {
-    if (host.lastChanged[flow.collection] && env.has(flow.name)) {
+    if (flowChanged(host.prog, flow, host.lastChanged) && env.has(flow.name)) {
       changed[flow.name] = flowPatch(host.flow, session, flow.name, env.get(flow.name)!);
     }
   }

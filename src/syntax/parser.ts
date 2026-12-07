@@ -49,11 +49,15 @@ export type Stmt =
 // `implied` is one the compiler adds itself, for what a package gave a program under the name it used before 0.4.
 export type Was = { name: string; span: Span; implied?: boolean }[];
 
+// A field of a view read from a row of a replica, a copy that may be old: `title = catalog[course].title`. `key` is
+// a field of the view's row, `field` a field of the replica's.
+export type Lookup = { name: string; replica: string; key: string; field: string; span: Span };
+
 export type Item =
   | { k: "shared"; name: string; type?: SType; init: SExpr; replicaOf?: string; was?: Was; span: Span }
   | { k: "record"; name: string; fields: { name: string; type: SType; personal?: string }[]; was?: Was; span: Span }
   | { k: "migrate"; record: string; from: number; to: number; body: SExpr; span: Span }
-  | { k: "view"; name: string; of: string; fields: string[]; allow: SExpr | null; span: Span }
+  | { k: "view"; name: string; of: string; fields: string[]; lookups: Lookup[]; allow: SExpr | null; span: Span }
   | { k: "message"; name: string; of: string; fields: string[]; allow: SExpr | null; span: Span }
   | { k: "pure"; name: string; params: Param[]; ret: SType; body: SExpr; span: Span }
   // `reads catalog[product]` says that the effect reads a row of a replica, which may be old, and which row.
@@ -420,15 +424,28 @@ class Parser {
       allow = this.expr();
     }
     const fields: string[] = [];
+    const lookups: Lookup[] = [];
     while (!this.isSym("}")) {
       if (this.isSym(",")) {
         this.i++;
         continue;
       }
-      fields.push(this.eatId());
+      const at = this.peek().span;
+      const field = this.eatId();
+      if (!this.isSym("=")) {
+        fields.push(field);
+        continue;
+      }
+      this.eatSym("=");
+      const replica = this.qname();
+      this.eatSym("[");
+      const key = this.eatId();
+      this.eatSym("]");
+      this.eatSym(".");
+      lookups.push({ name: field, replica, key, field: this.eatId(), span: at });
     }
     this.eatSym("}");
-    return { k: "view", name, of, fields, allow, span };
+    return { k: "view", name, of, fields, lookups, allow, span };
   }
 
   private pure(): Item {

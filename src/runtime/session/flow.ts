@@ -5,7 +5,7 @@ import { rowDelta } from "../../value/delta.ts";
 import { evalExpr, type Env } from "../../eval/eval.ts";
 import type { SExpr } from "../../syntax/expr.ts";
 import type { Item } from "../../syntax/parser.ts";
-import { fingerprint, rowsWith } from "../../value/rows.ts";
+import { fingerprint, rowAt, rowsWith } from "../../value/rows.ts";
 import { field, isTruthy, rec, reveal, show, NONE, type Value } from "../../value/value.ts";
 
 export type FlowCache = {
@@ -225,17 +225,47 @@ function computeWindow(prog: Program, cache: FlowCache, flow: Item & { k: "flow"
   const last = Math.max(0, xs.length - take);
   const start = offset === null ? (flow.fromEnd ? last : 0) : Math.min(Math.max(0, offset), last);
   cache.applied.set(flow.name, start);
-  xs = xs.slice(start, start + take).map((row) => project(prog, flow.view, row));
+  xs = xs.slice(start, start + take).map((row) => project(prog, flow.view, row, env));
   return { t: "list", xs };
 }
 
-// A row reaches a window as its view: the fields that the view lists, and no other.
-function project(prog: Program, viewName: string, row: Value): Value {
+// A row reaches a window as its view: the fields that the view lists, and no other, and those it reads from a row of
+// a replica, as an Option, since the copy may have no such row.
+function project(prog: Program, viewName: string, row: Value, env: Env): Value {
   const view = prog.views.get(viewName);
   if (!view || row.t !== "rec") return rec({});
   const allowed = new Set(view.fields);
   // A personal field keeps its mark here, and the surface seals it for every window but its subject's.
-  return rec(Object.fromEntries(row.f.filter(([key]) => allowed.has(key))));
+  const shown = row.f.filter(([key]) => allowed.has(key));
+  for (const lookup of view.lookups) shown.push([lookup.name, copied(env.get(lookup.replica), field(row, lookup.key), lookup.field)]);
+  return rec(Object.fromEntries(shown));
+}
+
+function copied(replica: Value | undefined, key: Value | undefined, name: string): Value {
+  if (replica?.t !== "list" || !key) return NONE;
+  const found = replica.xs[rowAt(replica.xs, key, true)];
+  const value = found?.t === "rec" ? field(found, name) : undefined;
+  if (!value) return NONE;
+  return value.t === "some" || value.t === "none" ? value : { t: "some", v: value };
+}
+
+// What a flow's rows are made from: its collection, and each replica its view reads a row of. A change to any of
+// them is a change to what its windows hold.
+const sources = new WeakMap<object, string[]>();
+
+function flowSources(prog: Program, flow: Item & { k: "flow" }): string[] {
+  let found = sources.get(flow);
+  if (!found) {
+    const view = prog.views.get(flow.view);
+    found = [flow.collection, ...(view?.lookups.map((lookup) => lookup.replica) ?? [])];
+    sources.set(flow, found);
+  }
+  return found;
+}
+
+// Whether what changed reaches the rows of the flow.
+export function flowChanged(prog: Program, flow: Item & { k: "flow" }, changed: Record<string, Value>): boolean {
+  return flowSources(prog, flow).some((name) => changed[name] !== undefined);
 }
 
 function compareValues(a: Value | undefined, b: Value | undefined): number {

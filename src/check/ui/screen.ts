@@ -64,6 +64,13 @@ export function checkFlow(flow: Item & { k: "flow" }, prog: Program) {
   // A window learns which rows it is sent and in what order, so `where` and `sort` read what the view shows and
   // nothing it hides. A filter on hidden data is an effect's, behind its `allow`.
   const shown = new Set(view.fields);
+  // A field read from a replica is a copy that may be old, and which rows a window gets is not decided by one.
+  const copied = new Set(view.lookups.map((lookup) => lookup.name));
+  const old = (name: string) => fail(flow.span, `${name} is read from a copy that may be old, and a flow does not filter or sort by it`, "filter and sort by a field of the row");
+  if (flow.sort && copied.has(flow.sort)) old(flow.sort);
+  if (flow.where) walkExpr(flow.where, (e) => {
+    if (e.k === "name" && copied.has(e.n) && !fields.has(e.n) && !flow.params.some((p) => p.name === e.n)) old(e.n);
+  });
   if (flow.sort && record && !fields.has(flow.sort)) fail(flow.span, `${flow.sort} is not a field of ${record.name}`);
   if (flow.sort && !shown.has(flow.sort)) fail(flow.span, `${flow.sort} is not in view ${view.name}, and a flow sorts by what its view shows`);
   // A personal field is sealed for every window but its subject's, and which rows a window gets, and their order,
