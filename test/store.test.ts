@@ -3,10 +3,11 @@ import { describe, expect, test } from "bun:test";
 import { folders } from "./helpers.ts";
 import { existsSync, readFileSync } from "fs";
 import { join } from "path";
-import { attachLog, copyLog, readLogBytes, storeOf } from "../src/log/disk.ts";
+import { attachLog, copyLog, keysPath, readLogBytes, storeOf } from "../src/log/disk.ts";
+import { fileKeys } from "../src/log/keys.ts";
 import { isSqliteFile, writeSqliteLog } from "../src/log/sqlite.ts";
 import { load, World } from "../src/runtime/world.ts";
-import { seededIds, vint, vtext, type Value } from "../src/value/value.ts";
+import { idKey, seededIds, vint, vtext, type Value } from "../src/value/value.ts";
 
 const folder = folders("store");
 
@@ -65,17 +66,28 @@ describe("the store of a log", () => {
     moved.closeLog?.();
   });
 
-  test("forget leaves what it cleared in no file, the write-ahead log included", () => {
+  test("a person's value is in no file as it is, and forget deletes the key that opens it", () => {
     const path = join(folder(), "app.sky.log");
     const world = new World(load(source));
     attachLog(world, path);
     world.call("write", "anna", [vtext("Anna's secret diagnosis")]);
     world.flush?.();
-    expect(raw(path)).toContain("Anna's secret diagnosis");
+    // The log holds it sealed, and the keys beside it hold anna's key, which a copy of the log does not take.
+    expect(raw(path)).not.toContain("Anna's secret diagnosis");
+    const anna = idKey(world.session("anna"));
+    expect(fileKeys(keysPath(path)).get(anna)).toBeDefined();
+    const copy = join(folder(), "copy.log");
+    copyLog(path, copy);
+    expect(existsSync(keysPath(copy))).toBe(false);
     expect(world.call("forget", "operator", [world.session("anna")], world.operatorId).ok).toBe(true);
     world.flush?.();
-    expect(raw(path)).not.toContain("Anna's secret diagnosis");
+    expect(raw(keysPath(path))).not.toContain(anna);
     world.closeLog?.();
+    // The copy taken before the forget, read with the keys there are now, holds nothing of her.
+    const restored = new World(load(source));
+    restored.keys = fileKeys(keysPath(path));
+    restored.loadLog(readLogBytes(copy));
+    expect(JSON.stringify(restored.read("notes"), (_, v) => (typeof v === "bigint" ? String(v) : v))).not.toContain("diagnosis");
     expect(raw(path)).not.toContain("Anna's secret diagnosis");
   });
 
@@ -158,7 +170,9 @@ describe("checkpoints", () => {
       // Opened from a checkpoint, and read whole, it is the world that never stopped.
       const fromCheckpoint = open(path, 4, seededIds(seed));
       same(fromCheckpoint, steady);
+      // Read whole, with the keys kept beside it: without them, a person's values are not there to read.
       const whole = new World(load(rich), undefined, { ids: seededIds(seed) });
+      whole.keys = fileKeys(keysPath(path));
       whole.loadLog(readLogBytes(path));
       same(whole, steady);
       // It holds in memory only the events after its checkpoint.

@@ -2,12 +2,13 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
-import { attachLog, readLogBytes, type StoreKind } from "../src/log/disk.ts";
+import { attachLog, keysPath, readLogBytes, type StoreKind } from "../src/log/disk.ts";
 import { argsHash, frame, LOG_FORMAT } from "../src/log/log.ts";
+import { fileKeys } from "../src/log/keys.ts";
 import { load, World } from "../src/runtime/world.ts";
 import { serveProgram } from "../src/serve/http.ts";
 import { decode, encode } from "../src/value/codec.ts";
-import { field, NONE, rec, seededIds, vint, vtext, type Value } from "../src/value/value.ts";
+import { field, idKey, NONE, rec, seededIds, vint, vtext, type Value } from "../src/value/value.ts";
 
 const source = `
   record Note { id: Id, body: Text }
@@ -531,23 +532,25 @@ describe("forget reaches what was made from a person's value", () => {
     attachLog(w, path);
     w.autoDeliver = false;
     w.bind("anna", "t-anna");
-    const hexes = () => new Set([...rawLog(path).matchAll(/[0-9a-f]{64}/g)].map((m) => m[0]));
     w.flush?.();
-    const before = hexes();
     w.call("keep", "anna", [vtext("555-0142")]);
     w.flush?.();
     const op = (w.log.at(-1)!.schedule as { xs: Value[] }).xs[0]!;
     const args = (field(op, "args") as { xs: Value[] }).xs;
     const stored = (field(op, "hash") as { s: string }).s;
-    // A hash of the value itself could be found again by guessing it; the stored one is sealed with anna's key.
+    // A hash of the value itself could be found again by guessing it; the stored one is sealed with anna's key, which
+    // is kept beside the log and not in it.
     expect(stored).not.toBe(argsHash(args));
-    const made = [...hexes()].filter((hex) => !before.has(hex) && hex !== stored);
-    expect(made.length).toBeGreaterThan(0);
+    const anna = idKey(w.session("anna"));
+    const key = w.keys.get(anna)!;
+    expect(rawLog(path).includes(key)).toBe(false);
+    expect(rawLog(keysPath(path)).includes(key)).toBe(true);
+    expect(rawLog(path).includes("555-0142")).toBe(false);
     w.call("forget_me", "anna");
     w.flush?.();
-    const after = rawLog(path);
-    expect(after.includes("555-0142")).toBe(false);
-    for (const hex of made) expect(after.includes(hex)).toBe(false);
+    expect(rawLog(path).includes("555-0142")).toBe(false);
+    expect(w.keys.get(anna)).toBeUndefined();
+    expect(rawLog(keysPath(path)).includes(key)).toBe(false);
     w.closeLog?.();
     rmSync(dir, { recursive: true, force: true });
   });
@@ -565,13 +568,18 @@ describe("skelpy forget", () => {
     w.call("join", "anna", [vtext("Anna Private")]);
     w.flush?.();
     w.closeLog?.();
-    expect(rawLog(`${sky}.log`)).toContain("Anna Private");
+    // The log holds her name sealed with her key, which is beside it.
+    expect(rawLog(`${sky}.log`)).not.toContain("Anna Private");
+    const key = fileKeys(keysPath(`${sky}.log`));
+    const hexKey = key.get(idKey(anna))!;
+    key.close();
+    expect(rawLog(keysPath(`${sky}.log`))).toContain(hexKey);
     const cli = (...args: string[]) => Bun.spawnSync([process.execPath, join(import.meta.dir, "../src/serve/cli.ts"), ...args], { stdout: "pipe", stderr: "pipe" });
     const hex = Buffer.from((anna as { b: Uint8Array }).b).toString("hex");
     expect(cli("forget", "ab", sky).exitCode).toBe(1);
     const done = cli("forget", hex, sky);
     expect(done.stdout.toString()).toContain("forgotten");
-    expect(rawLog(`${sky}.log`)).not.toContain("Anna Private");
+    expect(rawLog(keysPath(`${sky}.log`))).not.toContain(hexKey);
     rmSync(dir, { recursive: true, force: true });
   });
 });

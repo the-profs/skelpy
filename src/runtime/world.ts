@@ -1,5 +1,5 @@
 import { isAbsolute, join } from "path";
-import { createHash, createHmac, randomBytes, timingSafeEqual } from "crypto";
+import { createHash, createHmac, timingSafeEqual } from "crypto";
 import { compile } from "../check/compile.ts";
 import { personalAccess } from "../check/personal.ts";
 import { FLOW_CAP, type Program, type QueueNeed } from "../check/program.ts";
@@ -37,7 +37,8 @@ import { deliverReady, headCrossing, readyHeads } from "./journal/crossing.ts";
 import { createFlowCache } from "./session/flow.ts";
 import { renameAnswered, renameCrossKey, renameEvent, renameGateKey, renameHeader, renameValue } from "../log/rename.ts";
 import { checkpointValue, type CheckpointData } from "./journal/checkpoint.ts";
-import { exportJournal, foldShared, type RowChange, everyMark, lastEveryRun, nextEvery, ingestLog, patchesAfter, persistAccount, persistJournal, persistKey, revertForgets, type EveryJob, type Journal } from "./journal/journal.ts";
+import { lockPersonal, memoryKeys, type KeyStore } from "../log/keys.ts";
+import { exportJournal, foldShared, type RowChange, everyMark, lastEveryRun, nextEvery, ingestLog, patchesAfter, persistAccount, persistJournal, revertForgets, type EveryJob, type Journal } from "./journal/journal.ts";
 import { type CallMode, type LiveCall, type Outcome, type Stamp } from "./call/outcome.ts";
 import { createPatchCache, fanout as runFanout } from "./session/patch.ts";
 import { homeOf, pathAt, placeOfPath } from "./session/address.ts";
@@ -178,7 +179,9 @@ export class World {
   private turnWrites: [string, Value][] | null = null;
   private draft: Map<string, Value> | null = null;
   private crossHash = new Map<string, string>();
-  private subjectKeys = new Map<string, string>();
+  // The key of each person, kept apart from the log; attaching a log keeps them in a file beside it (log/keys.ts).
+  keys: KeyStore = memoryKeys();
+  private unsealed = false;
   private logSalt: Uint8Array | null = null;
   private rewrite = false;
   private pendingFold: { collection: string; rows: number; personal: boolean } | null = null;
@@ -1370,6 +1373,8 @@ export class World {
   // program stays: its databases, and the windows of a test, which are its people.
   restarted(): World {
     const next = new World(this.prog, undefined, { ids: this.idSource });
+    // The keys are not in the log, and stay where they are kept, as they do for a server that starts again.
+    next.keys = this.keys;
     next.autoDeliver = this.autoDeliver;
     next.starts = this.starts;
     next.loadLog(this.exportLog());
@@ -1691,6 +1696,7 @@ export class World {
     // those events alone; the file is written whole, so its history is read whole first.
     if (!this.rows) this.materialize();
     const marks = this.baseMarks ? new Map(this.baseMarks) : null;
+    this.forgetting = ids.map(idKey);
     const undo = revertForgets(this.journal(), ids, {
       where: (id) => this.domains(id),
       // Nothing of them is left to find, and no one else's marks moved.
@@ -1704,6 +1710,7 @@ export class World {
     });
     return () => {
       if (marks) this.baseMarks = marks;
+      this.forgetting = [];
       undo();
     };
   }
@@ -1808,7 +1815,6 @@ export class World {
       shared: new Map(this.shared),
       accounts: new Map(this.accounts),
       gateIds: new Map(this.gateIds),
-      subjectKeys: new Map(this.subjectKeys),
       forgetDone: [...this.forgetDone],
       pending: this.pending,
       outbox: this.outbox,
@@ -1850,14 +1856,7 @@ export class World {
   // The hash of a crossing's arguments, with each person's value sealed by that person's key.
   hashArgs(args: Value[]): string {
     return argsHash(args, (value) => {
-      const subject = idKey(value.subject);
-      let key = this.subjectKeys.get(subject);
-      if (!key) {
-        key = randomBytes(32).toString("hex");
-        this.subjectKeys.set(subject, key);
-        if (this.rewrite || !this.headed) this.materialize();
-        persistKey(this.journal(), subject, key, { append: this.append, store: this.store });
-      }
+      const key = this.keys.make(idKey(value.subject));
       return vtext(createHmac("sha256", key).update(encode(value.v)).digest("hex"));
     });
   }
@@ -2404,7 +2403,7 @@ export class World {
     if (!this.checkpoint || this.seq - this.checkpointedAt < BigInt(this.checkpointEvery)) return;
     if (this.checkpointReady && !this.checkpointReady()) return;
     this.checkpointedAt = this.seq;
-    this.checkpoint(this.seq, checkpointValue(this.checkpointData()));
+    this.checkpoint(this.seq, lockPersonal(checkpointValue(this.checkpointData()), this.keys));
   }
 
   private noteEvent(event: Event, rewritten?: { name: string; before: Value; after: Value; rows: Value | null }[]) {
@@ -2508,7 +2507,29 @@ export class World {
   private saved(event?: Event) {
     // A log written whole holds every event; a forget in a store that keeps events by number writes only its own.
     if ((this.rewrite && !(this.rows && this.redacted)) || !this.headed) this.materialize();
-    persistJournal(this.journal(), event, { append: this.append, store: this.store, count: this.count, rows: this.rows });
+    // A person forgotten is forgotten in every copy of the log once their key is gone, which is after the log says so.
+    const forgetting = this.forgetting;
+    if (forgetting.length && event) this.keys.plan(forgetting, event.seq);
+    try {
+      persistJournal(this.journal(), event, { append: this.append, store: this.store, count: this.count, rows: this.rows });
+    } catch (err) {
+      this.keys.cancel(forgetting);
+      throw err;
+    }
+    if (forgetting.length) this.keys.drop(forgetting);
+    this.forgetting = [];
+  }
+
+  // The people the commit being saved forgets, whose keys go once it is on disk.
+  private forgetting: string[] = [];
+
+  // A log read as it was written before a person's values were sealed is written again, sealed, at once: a copy of
+  // it taken after this holds none of them as they are.
+  sealLog() {
+    if (!this.unsealed || !this.store) return;
+    this.rewrite = true;
+    this.saved();
+    this.unsealed = false;
   }
 
   folded(until: bigint | null): Map<string, Value> {
@@ -2678,7 +2699,9 @@ export class World {
       get nextOrd() { return w.nextOrd; },
       set nextOrd(value) { w.nextOrd = value; },
       get crossHash() { return w.crossHash; },
-      get subjectKeys() { return w.subjectKeys; },
+      get keys() { return w.keys; },
+      get unsealed() { return w.unsealed; },
+      set unsealed(value) { w.unsealed = value; },
       get salt() { return w.logSalt; },
       set salt(value) { w.logSalt = value; },
       set crossHash(value) { w.crossHash = value; },

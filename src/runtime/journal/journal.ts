@@ -16,7 +16,6 @@ import {
   accountFrame,
   frameKind,
   saltOf,
-  keyFrame,
   hasMagic,
   isRowPatch,
   legacyFrames,
@@ -33,6 +32,7 @@ import {
 } from "../../log/log.ts";
 import { crossingOrders } from "./crossing.ts";
 import { renameCrossKey, renameEvent, renameGateKey, renameHeader, renameValue } from "../../log/rename.ts";
+import { lockPersonal, unlockPersonal, type KeyStore } from "../../log/keys.ts";
 import type { CheckpointData } from "./checkpoint.ts";
 import { tokenKey } from "../call/admit.ts";
 import { redactValue } from "../../value/personal.ts";
@@ -94,14 +94,22 @@ export type Journal = {
   lastCrossing: Crossing | null;
   nextOrd: Map<string, number>;
   crossHash: Map<string, string>;
-  // The key of each person whose values have entered a hash, by the person's id. `forget` deletes it.
-  readonly subjectKeys: Map<string, string>;
+  // The key of each person, by the hex of their id, kept apart from the log (log/keys.ts): every personal value
+  // the log writes is sealed with it, and `forget` deletes it.
+  readonly keys: KeyStore;
+  // Whether the log that was read was written before personal values were sealed, and is written again sealed.
+  unsealed: boolean;
   // The salt of the frames after the root, or null for a log written before there was one.
   salt: Uint8Array | null;
 };
 
 export function exportJournal(state: Journal): Uint8Array {
-  return encode(logRoot(state, state.log.map(eventValue)));
+  return encode(sealed(state, logRoot(state, state.log.map(eventValue))));
+}
+
+// A value as the log keeps it on disk, each person's value sealed with their key.
+function sealed(state: Journal, value: Value): Value {
+  return lockPersonal(value, state.keys);
 }
 
 // `start` is a checkpoint: the bytes then hold the root and only the frames after it, and what the checkpoint keeps
@@ -135,12 +143,14 @@ export function ingestLog(state: Journal, bytes: Uint8Array, hooks: { reindex():
     else if (kind === "key") keyFrames.push(value);
     else appended.push(value);
   }
-  state.log = (embeddedEvents.length > 0 ? embeddedEvents : appended).map((value) => renameEvent(renames, eventFrom(value)));
-  state.subjectKeys.clear();
+  // A log of format 3 kept the keys in itself, and its personal values as they are: the keys go to where the keys are
+  // kept, and the log is written again without them, sealed.
   const keys = field(root, "keys");
-  if (start) for (const [subject, key] of start.subjectKeys) state.subjectKeys.set(subject, key);
-  else if (keys?.t === "rec") for (const [subject, key] of keys.f) if (key.t === "text") state.subjectKeys.set(subject, key.s);
-  for (const item of keyFrames) state.subjectKeys.set(textOf(item, "subject"), textOf(item, "key"));
+  if (start?.legacyKeys) for (const [subject, key] of start.legacyKeys) state.keys.adopt(subject, key);
+  if (keys?.t === "rec") for (const [subject, key] of keys.f) if (key.t === "text") state.keys.adopt(subject, key.s);
+  for (const item of keyFrames) state.keys.adopt(textOf(item, "subject"), textOf(item, "key"));
+  state.unsealed = !(format?.t === "int" && format.n >= BigInt(LOG_FORMAT));
+  state.log = (embeddedEvents.length > 0 ? embeddedEvents : appended).map((value) => renameEvent(renames, eventFrom(unlockPersonal(value, state.keys))));
   const seq = field(root, "seq");
   const time = field(root, "time");
   const next = field(root, "next");
@@ -235,6 +245,11 @@ export function ingestLog(state: Journal, bytes: Uint8Array, hooks: { reindex():
   if (forgotten?.t === "list") {
     for (const item of forgotten.xs) if (item.t === "text") state.forgetDone.add(item.s);
   }
+  // A forget that the log holds and whose keys were not deleted, as when the process stopped between the two, deletes
+  // them now; one the log does not hold was never answered, and its people keep their keys.
+  const planned = state.keys.planned();
+  state.keys.drop(planned.filter((item) => item.seq <= state.seq).map((item) => item.subject));
+  state.keys.cancel(planned.filter((item) => item.seq > state.seq).map((item) => item.subject));
   hooks.reindex();
   state.nextOrd = crossingOrders(state.log);
   for (const [intent, ord] of start?.nextOrd ?? []) if (ord > (state.nextOrd.get(intent) ?? 0)) state.nextOrd.set(intent, ord);
@@ -286,23 +301,6 @@ export function persistAccount(
   state.headed = true;
 }
 
-export function persistKey(
-  state: Journal,
-  subject: string,
-  key: string,
-  io: { append: ((bytes: Uint8Array) => void) | null; store: ((bytes: Uint8Array) => void) | null },
-) {
-  if (io.append && state.headed && !state.rewrite) {
-    io.append(keyFrame(subject, key, state.salt));
-    return;
-  }
-  if (!io.store) return;
-  storeWhole(state, io.store);
-  state.rewrite = false;
-  state.durable = state.log.length;
-  state.headed = true;
-}
-
 // Where the marks of a person are, as the index of marks knows them: `log:<seq>` is an event,
 // `name:<collection>` is the state, and `msg:<key>` is a message not yet delivered. `drop` takes the
 // person out of the index once they are cleared.
@@ -316,7 +314,6 @@ export function revertForgets(state: Journal, ids: Value[], hooks: ForgetHooks):
   const pending = state.pending;
   const lastCrossing = state.lastCrossing;
   const forgetDone = new Set(state.forgetDone);
-  const keys = new Map(state.subjectKeys);
   // The events that hold a mark are copied before they are cleared, and every other event is the
   // same object as before.
   state.log = log.slice();
@@ -324,11 +321,8 @@ export function revertForgets(state: Journal, ids: Value[], hooks: ForgetHooks):
   const outside = new Map<bigint, Event>();
   for (const id of ids) redactId(state, id, hooks, copied, outside);
   state.redacted = [...copied, ...outside.values()];
-  // Without its key, a hash that held one of the person's values cannot be matched to it any more.
-  for (const id of ids) state.subjectKeys.delete(idKey(id));
+  // The keys of the people go once the commit is on disk (World), and not before: a commit that fails keeps them.
   return () => {
-    state.subjectKeys.clear();
-    for (const [subject, key] of keys) state.subjectKeys.set(subject, key);
     state.log = log;
     state.shared = shared;
     state.outbox = outbox;
@@ -340,9 +334,8 @@ export function revertForgets(state: Journal, ids: Value[], hooks: ForgetHooks):
   };
 }
 
-// What a forget changes in a store that keeps events by number: the events it cleared, the root, and the people it
-// forgot, whose keys go.
-export type RowChange = { events: { seq: number; frame: Uint8Array }[]; root: Uint8Array; forgotten: string[] };
+// What a forget changes in a store that keeps events by number: the events it cleared, and the root.
+export type RowChange = { events: { seq: number; frame: Uint8Array }[]; root: Uint8Array };
 
 export function persistJournal(
   state: Journal,
@@ -360,16 +353,15 @@ export function persistJournal(
   // the root, and the rest of the log is not touched.
   if (rewrite && state.redacted && io.rows && state.headed && event && state.durable === state.log.length - 1) {
     io.rows({
-      events: state.redacted.map((item) => ({ seq: Number(item.seq), frame: frame(encode(eventValue(item)), state.salt) })),
+      events: state.redacted.map((item) => ({ seq: Number(item.seq), frame: frame(encode(sealed(state, eventValue(item))), state.salt) })),
       root: frame(encode(logRoot(state, []))),
-      forgotten: [...state.forgetDone],
     });
     state.redacted = null;
     rewrite = false;
   }
   state.redacted = null;
   if (!rewrite && event && io.append && state.headed && state.durable === state.log.length - 1) {
-    io.append(frame(encode(eventValue(event)), state.salt), Number(event.seq));
+    io.append(frame(encode(sealed(state, eventValue(event))), state.salt), Number(event.seq));
     state.durable = state.log.length;
     io.count?.(state.log.length);
     return;
@@ -522,7 +514,7 @@ function storeWhole(state: Journal, store: (bytes: Uint8Array) => void) {
 function journalBytes(state: Journal): Uint8Array {
   // A log written whole has a salt, a new one each time, so frames copied from an older file never sum right.
   state.salt = new Uint8Array(randomBytes(16));
-  const parts = [LOG_MAGIC, u32bytes(state.log.length), frame(encode(logRoot(state, []))), ...state.log.map((event) => frame(encode(eventValue(event)), state.salt))];
+  const parts = [LOG_MAGIC, u32bytes(state.log.length), frame(encode(logRoot(state, []))), ...state.log.map((event) => frame(encode(sealed(state, eventValue(event))), state.salt))];
   const len = parts.reduce((sum, part) => sum + part.length, 0);
   const out = new Uint8Array(len);
   let at = 0;
@@ -555,7 +547,6 @@ function logRoot(state: Journal, events: Value[]): Value {
     seq: vint(state.seq),
     time: vint(state.time),
     accounts: rec(accounts),
-    keys: rec(Object.fromEntries([...state.subjectKeys].map(([subject, key]) => [subject, vtext(key)]))),
     gates: rec(gates),
     events: { t: "list", xs: events },
     forgotten: { t: "list", xs: [...state.forgetDone].map((key) => vtext(key)) },

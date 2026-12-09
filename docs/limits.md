@@ -35,7 +35,8 @@ Measured by `bench/commit.ts`, `bench/personal.ts`, `bench/fanout.ts`, and `benc
 
 ## Personal data
 
-- `forget` clears this log. A copy made by `skelpy copy` is not rewritten. [Design limits](design-limits.md) says `forget` is meant to reach every copy, so this one is to be lifted.
+- The file of keys, `<file.sky>.log.keys`, is a file on the disk the log is on. A backup of it taken before a forget still holds that person's key, and so does a disk that keeps what was overwritten. A key held by a separate service, which forgets at once wherever it is, is to come.
+- A value written to a database the program connects to is that database's, and `forget` does not reach it there: the program clears it with its own statement.
 - A copy on another log is deleted only after that log confirms. A node that never answers leaves `forgotten` false.
 - A personal value reaches only the window of its subject. A program cannot say yet that a field is shown to someone else for a reason, as the names and marks of a class to its teacher: in `projects/courses` the teacher's window receives them sealed. To be lifted by [roadmap](roadmap.md) 5.2, a view shown to a relation of the row.
 - A flow neither filters nor sorts by a personal field, also when every row it keeps is the caller's own: a person's own rows, sorted by their own names, are sorted on the device.

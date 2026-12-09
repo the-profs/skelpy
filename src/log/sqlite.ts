@@ -184,7 +184,7 @@ export type SqliteLog = {
   writeCheckpoint(seq: number, frame: Uint8Array): void;
   // What a forget changes: the events it cleared, the root, and the keys of the people it forgot, in the transaction
   // of the forget's own commit. The checkpoints go, since they hold what was cleared.
-  rewriteRows(change: { events: { seq: number; frame: Uint8Array }[]; root: Uint8Array; forgotten: string[] }): void;
+  rewriteRows(change: { events: { seq: number; frame: Uint8Array }[]; root: Uint8Array }): void;
   lastFrame(): number;
   write(frame: Uint8Array, seq?: number | null): void;
   setCount(events: number): void;
@@ -196,8 +196,9 @@ export type SqliteLog = {
 };
 
 // `committed` is called when the commits of a turn are on disk, between turns, where the server's state is the state
-// after them: the place for a checkpoint.
-export function openSqliteLog(path: string, committed?: () => void): SqliteLog {
+// after them: the place for a checkpoint. `durable` is called before anything written is made durable: the keys that
+// seal a person's values are on disk first.
+export function openSqliteLog(path: string, committed?: () => void, durable?: () => void): SqliteLog {
   const db = new Database(path, { create: true });
   prepare(db);
   let next = ((once(db, "SELECT max(n) AS n FROM frames", (s) => s.get()) as { n: number | null }).n ?? 0) + 1;
@@ -227,6 +228,7 @@ export function openSqliteLog(path: string, committed?: () => void): SqliteLog {
       timer = null;
     }
     if (open) {
+      durable?.();
       db.run("COMMIT");
       open = false;
       if (scrub) {
@@ -248,6 +250,7 @@ export function openSqliteLog(path: string, committed?: () => void): SqliteLog {
     // A checkpoint follows the commits it is of, which are on disk, in a transaction of its own. The last two are kept.
     writeCheckpoint(seq, frame) {
       flush();
+      durable?.();
       db.transaction(() => {
         once(db, "INSERT OR REPLACE INTO checkpoints (n, seq, frame) VALUES (?, ?, ?)", (s) => s.run(next - 1, seq, frame));
         once(db, "DELETE FROM checkpoints WHERE n NOT IN (SELECT n FROM checkpoints ORDER BY n DESC LIMIT 2)", (s) => s.run());
@@ -259,16 +262,6 @@ export function openSqliteLog(path: string, committed?: () => void): SqliteLog {
       try {
         once(db, "UPDATE frames SET frame = ? WHERE seq = ?", (update) => {
           for (const event of change.events) update.run(event.frame, event.seq);
-        });
-        // A person's key is a frame of its own, which goes with them.
-        const gone = new Set(change.forgotten);
-        const others = once(db, "SELECT n, frame FROM frames WHERE seq IS NULL", (s) => s.values()) as [number, Uint8Array][];
-        once(db, "DELETE FROM frames WHERE n = ?", (remove) => {
-          for (const [n, frame] of others) {
-            const value = frameValue(frame);
-            const subject = value ? field(value, "subject") : undefined;
-            if (value && frameKind(value) === "key" && subject?.t === "text" && gone.has(subject.s)) remove.run(n);
-          }
         });
         once(db, "UPDATE root SET frame = ? WHERE id = 1", (s) => s.run(change.root));
         db.run("DELETE FROM checkpoints");
@@ -293,6 +286,7 @@ export function openSqliteLog(path: string, committed?: () => void): SqliteLog {
     // emptied, so what was cleared is in no file.
     store(bytes) {
       flush();
+      durable?.();
       db.transaction(() => fill(db, bytes))();
       next = ((once(db, "SELECT max(n) AS n FROM frames", (s) => s.get()) as { n: number | null }).n ?? 0) + 1;
       db.run("PRAGMA wal_checkpoint(TRUNCATE)");

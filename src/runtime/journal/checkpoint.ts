@@ -14,7 +14,8 @@ export type CheckpointData = {
   shared: Map<string, Value>;
   accounts: Map<string, Value>;
   gateIds: Map<string, Value>;
-  subjectKeys: Map<string, string>;
+  // The keys a checkpoint of a log of format 3 kept, which are brought to the keys of the log and not written again.
+  legacyKeys?: Map<string, string>;
   forgetDone: string[];
   pending: PendingJob[];
   outbox: Crossing[];
@@ -113,7 +114,6 @@ export function checkpointValue(d: CheckpointData): Value {
     shared: pairs(d.shared, (v) => v),
     accounts: pairs(d.accounts, (v) => v),
     gates: pairs(d.gateIds, (v) => v),
-    keys: pairs(d.subjectKeys, vtext),
     forgotten: texts(d.forgetDone),
     pending: { t: "list", xs: d.pending.map(job) },
     outbox: { t: "list", xs: d.outbox.map(crossing) },
@@ -139,7 +139,7 @@ export function checkpointOf(v: Value): CheckpointData {
     shared: unpair(field(v, "shared"), (x) => x),
     accounts: unpair(field(v, "accounts"), (x) => x),
     gateIds: unpair(field(v, "gates"), (x) => x),
-    subjectKeys: unpair(field(v, "keys"), textOf),
+    legacyKeys: unpair(field(v, "keys"), textOf),
     forgetDone: textsOf(field(v, "forgotten")),
     pending: valuesOf(field(v, "pending")).map(jobOf),
     outbox: valuesOf(field(v, "outbox")).map(crossingOf),

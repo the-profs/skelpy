@@ -27,8 +27,10 @@ export type Event = {
 export type PendingJob = { name: string; args: Value[]; at: bigint; owner?: string };
 
 // What a log holds, as a number. 1 is a log of 0.2.0, which says nothing. 2 adds accounts, call ids, and hashed cookies.
+// 3 adds the salt that makes a frame valid in its place only. 4 seals a person's values with their key, which is
+// kept apart from the log, and the log keeps no key.
 // A version that reads a log that is newer than it knows stops and says so, and does not read it as a damaged one.
-export const LOG_FORMAT = 3;
+export const LOG_FORMAT = 4;
 
 export const CROSS = "cross\0";
 
@@ -324,15 +326,6 @@ export function argsHash(args: Value[], seal?: (value: Value & { t: "personal" }
     return mapContainers(value, canonical) ?? value;
   };
   return createHash("sha256").update(encode({ t: "list", xs: args.map(canonical) })).digest("hex");
-}
-
-// The key a person's values are sealed with in a hash. It is one frame, kept until that person is forgotten.
-export function keyFrame(subject: string, key: string, salt: Uint8Array | null): Uint8Array {
-  return frame(encode(rec({ k: vtext("key"), subject: vtext(subject), key: vtext(key) })), salt);
-}
-
-export function isKeyFrame(value: Value): boolean {
-  return frameKind(value) === "key";
 }
 
 export function conflictMark(key: string, hash: string): string {

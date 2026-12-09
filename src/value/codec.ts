@@ -14,6 +14,7 @@ const T_PERSONAL = 10;
 const T_FORGOTTEN = 11;
 const T_TYPED = 12;
 const T_SEALED = 13;
+const T_LOCKED = 14;
 
 // Bytes that this module allocates itself, and so never a view of a shared buffer, which a socket or a response takes.
 export type Bytes = Uint8Array<ArrayBuffer>;
@@ -143,6 +144,12 @@ function writeOne(v: Value, parts: Uint8Array[]) {
     case "sealed":
       parts.push(new Uint8Array([T_SEALED]));
       return;
+    case "locked":
+      parts.push(new Uint8Array([T_LOCKED]));
+      write(v.subject, parts);
+      parts.push(u32(v.box.length));
+      parts.push(v.box);
+      return;
     case "tag":
       parts.push(new Uint8Array([T_TAG]));
       parts.push(text(v.name));
@@ -193,6 +200,14 @@ function read(r: { buf: Uint8Array; i: number }): Value {
       return { t: "forgotten" };
     case T_SEALED:
       return { t: "sealed" };
+    case T_LOCKED: {
+      const subject = read(r);
+      const n = readU32(r);
+      need(r, n);
+      const box = r.buf.slice(r.i, r.i + n);
+      r.i += n;
+      return { t: "locked", subject, box };
+    }
     case T_TAG:
       return { t: "tag", name: readText(r) };
     case T_SOME:
