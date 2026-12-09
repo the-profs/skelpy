@@ -31,13 +31,13 @@ try {
   const anna = await open("anna");
   const luigi = await open("luigi");
   const book = async (page: Page, name: string, phone: string, more: number) => {
-    await page.locator('input[data-name="name"]').fill(name);
-    await page.locator('input[data-name="phone"]').fill(phone);
+    await page.getByLabel("Name").fill(name);
+    await page.getByLabel("Phone").fill(phone);
     for (let i = 0; i < more; i++) await page.getByRole("button", { name: "more" }).click();
     await page.getByRole("button", { name: "book" }).first().click();
   };
 
-  report.check("the inputs say what to type", (await anna.locator('input[data-name="name"]').getAttribute("placeholder")) === "Your name" && (await anna.locator('input[data-name="phone"]').getAttribute("placeholder")) === "Your phone");
+  report.check("the inputs say what to type", (await anna.getByLabel("Name").getAttribute("placeholder")) === "Your name" && (await anna.getByLabel("Phone").getAttribute("placeholder")) === "Your phone");
   report.check("both windows list the two slots", (await shows(anna, "19:00: 4 seats")) && (await shows(luigi, "21:00: 6 seats")));
   await book(anna, "Anna", "555 0101", 0);
   report.check("Anna is confirmed for two", await shows(anna, "Anna: 2 guests, Confirmed"));

@@ -10,6 +10,8 @@ bun src/serve/cli.ts dev projects/booking/booking.sky
 
 Open `http://localhost:4173` in two windows. Each window is one guest. Book in one, and the seats change in the other.
 
+The program is the folder: `booking.sky` holds the data and the effects, and `Page.skyview` the screen, its template styled by `skelpy.css`, which `skelpy check --fix` wrote when it moved the screen from the nodes it was written with.
+
 ## What is in it
 
 **A request is a crossing.** A booking is one row and the seats are another. An effect may not touch both, so `request` writes the booking and sends `take` to the slot. `take` holds the seats and sends `confirm` back. Each message has a key and an `else` that undoes it:
