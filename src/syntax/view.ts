@@ -11,11 +11,11 @@ import type { Action, Attr, On, Parts, Ui } from "./ui.ts";
 // The elements that have no end tag.
 const VOID = new Set(["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"]);
 // What runs code or puts markup into the page, which a view never holds.
-const FORBIDDEN = new Set(["script", "style", "iframe", "object", "embed", "base", "meta", "link"]);
+const FORBIDDEN = new Set(["script", "style", "iframe", "object", "embed", "base", "meta", "link", "frame", "frameset", "applet", "portal"]);
 // What an element does when the user acts on it, by the name written after `@`.
 const EVENTS = new Set(["click", "submit", "input", "change", "enter"]);
 // The attributes whose value is an address, which is a page's own, or of the web, and never code.
-const ADDRESSES = new Set(["href", "src", "action", "formaction", "poster", "cite", "srcset"]);
+const ADDRESSES = new Set(["href", "xlink:href", "src", "action", "formaction", "poster", "cite", "srcset"]);
 
 type Raw = { tag: string; attrs: RawAttr[]; children: RawNode[]; span: Span };
 type RawAttr = { name: string; value: string | null; span: Span; valueAt: Span };
@@ -46,6 +46,16 @@ export function parseView(text: string, file: string): Item[] {
   view.ui = new Template(file, screen).nodes(template.children);
   if (words.includes("home")) (view as Item & { k: "screen" }).home = true;
   return items;
+}
+
+// An icon, `icons/Trash.svg`: a component with no props, named by its file, whose root is its `<svg>`. It is read
+// as a template is, so one that runs code does not compile.
+export function parseIcon(text: string, file: string): Item & { k: "component" } {
+  const source = readSource(text);
+  const name = file.replace(/^.*\//, "").replace(/\.svg$/, "");
+  const root = new Reader(source, file).svg();
+  const ui = new Template(file, false).nodes([root]);
+  return { k: "component", name, params: [], own: [], ui, span: { line: 1, col: 1, file } };
 }
 
 // The markup of a template, as the tree a screen has.
@@ -196,15 +206,18 @@ class Template {
   private attr(attr: RawAttr): Attr {
     const bound = attr.name.startsWith(":");
     const name = bound ? attr.name.slice(1) : attr.name;
-    if (!/^[a-z][a-z0-9-]*$/.test(name)) fail(attr.span, `${attr.name} is not an attribute a view writes`);
+    // An attribute of HTML is in lower case; one of SVG may not be, `viewBox`, or have its space, `xlink:href`.
+    if (!/^[A-Za-z][A-Za-z0-9-]*(:[A-Za-z][A-Za-z0-9-]*)?$/.test(name)) fail(attr.span, `${attr.name} is not an attribute a view writes`);
     if (name.startsWith("v-")) fail(attr.span, `${name} is not an attribute a view writes`, "a view's own attributes start with s-, and none of them puts markup into the page");
-    if (name.startsWith("on")) fail(attr.span, `${name} runs code, and a view acts by @${name.slice(2)} or another event of its own`, `@click="..."`);
+    // An animation of SVG that sets an address sets it to what it says, code included.
+    if (name.toLowerCase() === "attributename" && /href$/i.test(attr.value ?? "")) fail(attr.span, "an animation does not set an address", "show the element with s-if, or bind the address with :href");
+    if (name.toLowerCase().startsWith("on")) fail(attr.span, `${name} runs code, and a view acts by @${name.slice(2)} or another event of its own`, `@click="..."`);
     if (name === "srcdoc") fail(attr.span, "srcdoc puts markup into the page, which a view does not do");
     if (bound) return { name, parts: [{ k: "expr", e: parseExprAt(this.code(attr), this.file, attr.valueAt) }], bound: true, span: attr.span };
     const value = attr.value ?? "";
     // An address is of the web, `mailto:`, or a path of the program; any other scheme may run code.
     const scheme = /^\s*([A-Za-z][A-Za-z0-9+.-]*):/.exec(value);
-    if (ADDRESSES.has(name) && scheme && !["http", "https", "mailto"].includes(scheme[1]!.toLowerCase())) {
+    if (ADDRESSES.has(name.toLowerCase()) && scheme && !["http", "https", "mailto"].includes(scheme[1]!.toLowerCase())) {
       fail(attr.valueAt, `${name} is an address of the web, mailto:, or a path, and not ${scheme[1]}:`);
     }
     const parts = attr.value === null ? [] : this.parts(value, attr.valueAt).map((part) => (part.k === "lit" ? { k: "lit" as const, s: entities(part.s, attr.valueAt) } : part));
@@ -395,6 +408,26 @@ class Reader {
       }
     }
     return out;
+  }
+
+  // The one `<svg>` of an icon's file, after what a file of SVG may start with: `<?xml ...?>`, a doctype, and
+  // comments.
+  svg(): RawNode {
+    for (;;) {
+      this.space();
+      if (this.at("<?") || this.at("<!DOCTYPE") || this.at("<!doctype")) {
+        const end = this.src.indexOf(">", this.i);
+        if (end < 0) fail(this.span(), "a declaration that is not closed", ">");
+        this.step(end + 1 - this.i);
+      } else break;
+    }
+    const span = this.span();
+    if (!this.at("<svg")) fail(span, "an icon is one <svg> element", "<svg viewBox=\"0 0 24 24\"> ... </svg>");
+    const open = this.openTag();
+    const children = open.selfClosing ? [] : this.children("svg");
+    this.space();
+    if (this.i < this.src.length) fail(this.span(), "an icon is one <svg> element, and nothing after it");
+    return { k: "el", el: { tag: "svg", attrs: open.attrs, children, span } };
   }
 
   // Blank space and comments.

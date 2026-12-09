@@ -279,7 +279,7 @@ class Resolver {
     // A view is one name of the program, and a file sees it only by its import or in its folder.
     const view = this.viewNames.get(name);
     if (dot < 0 && view !== undefined && !this.names.has(name)) {
-      this.err(span, `${name} is the view ${view.split(".").join("/")}.skyview, which this file does not import`, this.view ? `import ${view}` : "a module does not import a view: the data does not depend on how it is shown");
+      this.err(span, `${name} is the view ${fileOf(view)}, which this file does not import`, this.view ? `import ${view}` : "a module does not import a view: the data does not depend on how it is shown");
       return name;
     }
     if (dot < 0) return this.plain(name);

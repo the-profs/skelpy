@@ -391,4 +391,28 @@ describe("the files a view imports", () => {
     expect(new TextDecoder().decode(back.blobs!.get("img/logo.svg"))).toBe(logo);
     expect(resolveProgram(back.files.get("_program.sky")!, mapTree(back.files, back.blobs), "_program.sky").assets.size).toBe(1);
   });
+
+});
+
+describe("an icon, and SVG in a template", () => {
+  const trash = '<?xml version="1.0"?>\n<!-- a bin -->\n<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18"/></svg>\n';
+
+  test("an .svg is a component with no props, imported by its file, whose class falls through to its svg", () => {
+    const prog = program({ "icons/Trash.svg": trash, "Home.skyview": home('<main><button @click="back" aria-label="Back"><Trash class="h-4 w-4" /></button></main>', "  import icons.Trash\n") });
+    const svg = els(prog.screens.get("Home")!.ui).find((el) => el.tag === "svg")!;
+    expect(svg.attrs.map((attr) => attr.name)).toEqual(["xmlns", "viewBox", "class"]);
+    expect(mistakes({ "icons/Trash.svg": trash, "Home.skyview": home("<main><Trash /></main>", "") }).join("\n")).toContain("unknown component Trash");
+  });
+
+  test("an icon or a template that runs code does not compile", () => {
+    const icon = (svg: string) => mistakes({ "icons/Bad.svg": svg, "Home.skyview": home("<main><Bad /></main>", "  import icons.Bad\n") }).join("\n");
+    expect(icon('<svg><script>alert(1)</script></svg>')).toContain("does not hold <script>");
+    expect(icon('<svg onload="alert(1)"><path d="M0 0"/></svg>')).toContain("runs code");
+    expect(icon('<svg><a href="javascript:alert(1)"><path d="M0 0"/></a></svg>')).toContain("not javascript:");
+    expect(icon('<svg><animate attributeName="href" to="javascript:alert(1)"/></svg>')).toContain("an animation does not set an address");
+    expect(icon("<svg><style>path { fill: red }</style></svg>")).toContain("does not hold <style>");
+    expect(icon("<div>not an icon</div>")).toContain("an icon is one <svg> element");
+    expect(refused(view('<svg viewBox="0 0 2 2" ONCLICK="x"><circle r="1"/></svg>'))).toContain("runs code");
+    expect(parsed(view('<svg viewBox="0 0 2 2"><circle :r="n"/></svg>'))[0]!.k).toBe("el");
+  });
 });
