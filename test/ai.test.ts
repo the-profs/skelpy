@@ -156,7 +156,17 @@ describe("skelpy map", () => {
 
   test("a change to the rules is one line for each thing that changed", () => {
     const after = programMap(load(shop.replace("allow stock > 0", "allow anyone").replace(" where id == caller", "")));
-    expect(diffMaps(map, after)).toEqual(["~ effect buy: allow was stock > 0, is anyone", "~ flow mine: where was id == caller, is every row"]);
+    expect(diffMaps(map, after)).toEqual([
+      "~ effect buy: allow was stock > 0, is anyone",
+      // Who sees each field the flow shows changed with it, and the review says so field by field.
+      "~ field Order.id: seen + anyone, through view Mine and flow mine on Page",
+      "~ field Order.id: seen - anyone, through view Mine and flow mine, rows where id == caller on Page",
+      "~ field Order.note: seen + only the person id names, through view Mine and flow mine on Page",
+      "~ field Order.note: seen - only the person id names, through view Mine and flow mine, rows where id == caller on Page",
+      "~ field Order.total: seen + anyone, through view Mine and flow mine on Page",
+      "~ field Order.total: seen - anyone, through view Mine and flow mine, rows where id == caller on Page",
+      "~ flow mine: where was id == caller, is every row",
+    ]);
     expect(diffMaps(map, map)).toEqual([]);
   });
 });

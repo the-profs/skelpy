@@ -16,7 +16,7 @@ import { readSource } from "../syntax/source.ts";
 import { renderErrors } from "../errors/render.ts";
 import { World } from "../runtime/world.ts";
 import { diagnosticsOf } from "./diagnostics.ts";
-import { diffMaps, mapText, programMap } from "./map.ts";
+import { diffMaps, fieldLine, mapText, programMap } from "./map.ts";
 
 export const MODERN = "2026-07-28";
 const LEGACY = ["2025-11-25", "2025-06-18", "2025-03-26"];
@@ -139,8 +139,8 @@ export const TOOLS: Tool[] = [
   {
     name: "map",
     title: "Map a program's rules",
-    description: "The rules of a program in its own words: who may call each effect, what it changes, what it schedules, what it reads from and writes to a database; which effects change each piece of state and which screens show it; whose personal data each field is. With diff_from, only what changed from that version: show it to the person, who reviews the logic there.",
-    inputSchema: { type: "object", properties: { path: PATH, diff_from: { ...PATH, description: "Another version of the program, to say what changed from it." } }, required: ["path"], additionalProperties: false },
+    description: "The rules of a program in its own words: who may call each effect, what it changes, what it schedules, what it reads from and writes to a database; which effects change each piece of state and which screens show it; whose personal data each field is, and who sees each field and through what. With diff_from, only what changed from that version: show it to the person, who reviews the logic there. With field, only who sees that field.",
+    inputSchema: { type: "object", properties: { path: PATH, diff_from: { ...PATH, description: "Another version of the program, to say what changed from it." }, field: { type: "string", description: "A field written Record.field, to say only who sees it and through what." } }, required: ["path"], additionalProperties: false },
     annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
   },
 ];
@@ -310,6 +310,11 @@ export class McpServer {
       case "map": {
         const file = this.inside(args.path);
         const map = programMap(this.compiled(file));
+        if (typeof args.field === "string") {
+          const line = fieldLine(map, args.field);
+          if (!line) throw new RpcError(PARAMS, `No field is named ${args.field}: a field is written Record.field.`);
+          return [line, map.fields.find((item) => item.name === args.field) as unknown as Json];
+        }
         if (args.diff_from !== undefined) {
           const before = programMap(this.compiled(this.inside(args.diff_from)));
           const changes = diffMaps(before, map);

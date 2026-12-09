@@ -7,7 +7,8 @@ import type { Program } from "../check/program.ts";
 import type { Action, Ui } from "../syntax/ui.ts";
 import type { SExpr } from "../syntax/expr.ts";
 import type { Item, Stmt } from "../syntax/parser.ts";
-import { eachUi, innerBlocks, walkStmts } from "../check/walk.ts";
+import { eachUi, innerBlocks, walkExpr, walkStmts } from "../check/walk.ts";
+import { replicaRecord } from "../check/effect/replica.ts";
 
 export type EffectMap = {
   name: string;
@@ -34,11 +35,15 @@ export type FlowMap = { name: string; of: string; view: string; where: string };
 // A view: the fields of a record that a window receives through it, and to whom.
 export type ViewMap = { name: string; of: string; fields: string[]; allow: string };
 export type RecordMap = { name: string; personal: string[] };
+// A field of a record, `Booking.note`: whose personal data it is, and every way it leaves the server, each said as
+// who sees it and through what.
+export type FieldMap = { name: string; personal?: string; seen: string[] };
 export type ScreenMap = { name: string; allow: string; shows: string[]; calls: string[] };
 export type ProgramMap = {
   effects: EffectMap[];
   state: StateMap[];
   records: RecordMap[];
+  fields: FieldMap[];
   screens: ScreenMap[];
   flows: FlowMap[];
   views: ViewMap[];
@@ -184,7 +189,87 @@ export function programMap(prog: Program): ProgramMap {
   for (const effect of effects) effect.from.sort();
   const views: ViewMap[] = [...prog.views.values()].map((view) => ({ name: view.name, of: view.of, fields: viewFields(view), allow: view.allow ? showExpr(view.allow) : "anyone" }));
   const invariants = prog.invariants.map((rule) => rule.text);
-  return { effects, state, records, screens, flows, views, clock, gates, connections, invariants };
+  return { effects, state, records, fields: fieldMaps(prog), screens, flows, views, clock, gates, connections, invariants };
+}
+
+// Who sees each field of each record, and through what: a view, and the flows and screens that show it; a total a
+// screen receives; a view that reads it from a replica; a message that carries it out of the module.
+function fieldMaps(prog: Program): FieldMap[] {
+  const seen = new Map<string, string[]>();
+  const add = (record: string, field: string, line: string) => {
+    const key = `${record}.${field}`;
+    const lines = seen.get(key) ?? [];
+    if (!lines.includes(line)) lines.push(line);
+    seen.set(key, lines);
+  };
+  // Who a condition lets in, as the map says it: anyone, or when the condition holds.
+  const who = (allow: SExpr | null) => (!allow || (allow.k === "name" && allow.n === "anyone") ? "anyone" : `when ${showExpr(allow)}`);
+  const shownOn = (flow: string) => [...prog.screens.values()].filter((screen) => prog.reads.get(screen.name)?.has(flow)).map((screen) => (who(screen.allow) === "anyone" ? screen.name : `${screen.name}, open ${who(screen.allow)}`));
+  const totalsOf = (flow: string) => [...prog.totals.values()].filter((total) => total.flow === flow);
+  for (const view of prog.views.values()) {
+    const record = prog.records.get(view.of);
+    if (!record) continue;
+    const owners = new Map(view.owned.map((item) => [item.name, item.to]));
+    const to = who(view.allow);
+    const flows = [...prog.flows.values()].filter((flow) => flow.view === view.name);
+    const where = (field: string, through: string) => {
+      const owner = owners.get(field) ?? record.fields.find((item) => item.name === field)?.personal;
+      // A field that is a person's, or that a view gives only to its owner, reaches only the window of that person.
+      const reader = owner ? `only the person ${owner} names` : to;
+      if (!flows.length) return [`${reader}, through ${through}, which no flow shows`];
+      return flows.map((flow) => {
+        const screens = shownOn(flow.name);
+        const rows = flow.where ? `, rows where ${showExpr(flow.where)}` : "";
+        return `${reader}, through ${through} and flow ${flow.name}${rows}${screens.length ? ` on ${screens.join(", ")}` : ", which no screen shows"}`;
+      });
+    };
+    for (const field of view.fields) for (const line of where(field, `view ${view.name}`)) add(record.name, field, line);
+    for (const lookup of view.lookups) {
+      const rows = replicaRecord(prog, lookup.replica);
+      if (rows) for (const line of where(lookup.name, `view ${view.name} as ${lookup.name}, a copy read from ${lookup.replica}`)) add(rows, lookup.field, line);
+    }
+    // A total reads its fields over every row a window may see, and the window receives the one value.
+    for (const flow of flows) {
+      for (const total of totalsOf(flow.name)) {
+        const parts = [total.expr.body, ...(total.expr.where ? [total.expr.where] : [])];
+        for (const part of parts) {
+          walkExpr(part, (e) => {
+            if (e.k === "field" && e.a.k === "name" && e.a.n === total.expr.item) add(record.name, e.name, `${to}, as the ${total.expr.agg} of ${flow.name} on ${total.screen}, and not row by row`);
+          });
+        }
+      }
+    }
+  }
+  for (const message of prog.messages.values()) {
+    const record = prog.records.get(message.of);
+    if (!record) continue;
+    const senders = [...prog.effects.values()].filter((effect) => {
+      let sends = false;
+      walkStmts(effect.body, (e) => {
+        if (e.k === "call" && e.name === message.name) sends = true;
+      });
+      return sends;
+    });
+    for (const field of message.fields) {
+      add(record.name, field, `the effect a message ${message.name} goes to${senders.length ? `, sent by ${senders.map((effect) => effect.name).join(", ")}` : ", which nothing sends"}`);
+    }
+  }
+  const out: FieldMap[] = [];
+  for (const record of prog.records.values()) {
+    for (const field of record.fields) {
+      const name = `${record.name}.${field.name}`;
+      out.push({ name, ...(field.personal ? { personal: field.personal } : {}), seen: (seen.get(name) ?? []).sort() });
+    }
+  }
+  return out;
+}
+
+// The line of one field, as the map says it, or undefined when the program has no such field.
+export function fieldLine(map: ProgramMap, name: string): string | undefined {
+  const field = map.fields.find((item) => item.name === name);
+  if (!field) return undefined;
+  const whose = field.personal ? `personal data of ${field.personal}; ` : "";
+  return `- ${field.name}: ${whose}${field.seen.length ? `seen by ${field.seen.join("; ")}` : "no window sees it"}`;
 }
 
 function list(label: string, items: string[]): string[] {
@@ -236,6 +321,10 @@ export function mapText(map: ProgramMap): string {
     out.push("", "Personal data");
     for (const record of map.records) out.push(`- ${record.name}: ${record.personal.join(", ")}`);
   }
+  if (map.fields.length) {
+    out.push("", "Who sees each field");
+    for (const field of map.fields) out.push(fieldLine(map, field.name)!);
+  }
   out.push("", "Screens");
   for (const screen of map.screens) {
     out.push(`- ${screen.name}, open to: ${screen.allow}`);
@@ -278,6 +367,7 @@ export function diffMaps(before: ProgramMap, after: ProgramMap): string[] {
   compare("effect", before.effects, after.effects, ["allow", "params", "result", "from", "changes", "calls", "schedules", "copies", "reads", "writes", "forgets", "declassifies"]);
   compare("state", before.state, after.state, ["type", "changedBy", "shownOn"]);
   compare("record", before.records, after.records, ["personal"]);
+  compare("field", before.fields ?? [], after.fields ?? [], ["personal", "seen"]);
   compare("screen", before.screens, after.screens, ["allow", "shows", "calls"]);
   compare("flow", before.flows, after.flows, ["of", "view", "where"]);
   compare("view", before.views, after.views, ["of", "fields", "allow"]);
