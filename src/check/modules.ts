@@ -24,7 +24,7 @@ type Decl = { module: string; name: string; kind: string; exported: boolean; tag
 
 type ImportItem = Item & { k: "import" };
 
-const STORED_FREE = new Set(["test", "migrate", "every", "use", "import", "invariant", "sheet"]);
+const STORED_FREE = new Set(["test", "migrate", "every", "use", "import", "invariant", "sheet", "texts"]);
 
 export function canonical(module: string, name: string): string {
   return module ? `${module}.${name}` : name;
@@ -159,6 +159,9 @@ export function linkModules(units: Unit[]): Item[] {
     const outside = new Map<string, string>();
     for (const [name, decl] of names) if (!own.has(name)) outside.set(name, decl.kind);
     for (const alias of aliases.keys()) outside.set(alias, "module");
+    // A view that reads texts reads them as `t`.
+    const texts = unit.items.find((item): item is Item & { k: "texts" } => item.k === "texts");
+    if (texts) outside.set("t", "texts");
     try {
       checkNames(unit.items.filter((item) => item.k !== "import"), outside);
     } catch (caught) {
@@ -169,7 +172,7 @@ export function linkModules(units: Unit[]): Item[] {
 
     const usedFrom = new Set<string>();
     const usedAlias = new Set<string>();
-    const resolver = new Resolver(unit.path, names, aliases, exports, owns, origin, usedFrom, usedAlias, err, tagOf, unit.view === true, viewNames, addresses);
+    const resolver = new Resolver(unit.path, names, aliases, exports, owns, origin, usedFrom, usedAlias, err, tagOf, unit.view === true, viewNames, addresses, texts);
     // The entry's declarations come first, so its first screen is the one a window opens on, unless a view says that
     // its screen is.
     const resolved = unit.items.filter((item) => item.k !== "import").map((item) => resolver.item(item));
@@ -239,6 +242,8 @@ class Resolver {
     private readonly viewNames = new Map<string, string>(),
     // The address of each file a view imports, by its name in the program.
     private readonly addresses = new Map<string, string>(),
+    // The texts of each language the file reads as `t`, when it reads some.
+    private readonly texts?: Item & { k: "texts" },
   ) {}
 
   private note(local: string) {
@@ -400,6 +405,7 @@ class Resolver {
       case "use":
       case "import":
       case "sheet":
+      case "texts":
         return item;
       case "asset":
         item.name = canonical(this.module, item.name);
@@ -474,6 +480,18 @@ class Resolver {
   }
 
   // An expression, with each name resolved: the names it holds here, and its children by `mapChildExprs`.
+  // `t.key(...)`: a text of the files `texts` names, with an argument for each of its holes.
+  private phrase(key: string, args: SExpr[], span: Span): SExpr {
+    const holes = this.texts!.holes?.get(key);
+    if (!holes) {
+      const near = slip(span, key, this.texts!.holes?.keys() ?? []);
+      this.err(span, `${this.texts!.paths[0]} has no text ${key}`, near.help, near.replace);
+    } else if (holes.length !== args.length) {
+      this.err(span, `t.${key} has ${holes.length === 0 ? "no hole" : `the hole${holes.length === 1 ? "" : "s"} ${holes.map((hole) => `{${hole}}`).join(", ")}`}, and is given ${args.length}`, holes.length ? `t.${key}(${holes.join(", ")})` : `t.${key}`);
+    }
+    return { k: "phrase", set: this.texts!.set ?? "", key, args, span };
+  }
+
   private expr(e: SExpr): SExpr {
     switch (e.k) {
       case "name": {
@@ -494,10 +512,12 @@ class Resolver {
         e.name = this.ref(e.name, e.span);
         break;
       case "field":
+        if (e.a.k === "name" && e.a.n === "t" && this.texts) return this.phrase(e.name, [], e.span);
         // `orders.total` is the exported `total` of the module `orders`.
         if (e.a.k === "name" && this.isModule(e.a.n)) return { k: "name", n: this.through(e.a.n, e.name, e.span) ?? e.name, span: e.span };
         break;
       case "method":
+        if (e.recv.k === "name" && e.recv.n === "t" && this.texts) return this.phrase(e.name, e.args.map((arg) => this.expr(arg)), e.span);
         // `orders.place(3)` is a call of the exported effect `place` of the module `orders`.
         if (e.recv.k === "name" && this.isModule(e.recv.n)) {
           const name = this.through(e.recv.n, e.name, e.span) ?? e.name;

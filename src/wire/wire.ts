@@ -164,6 +164,8 @@ export function exprValue(e: SExpr): Value {
       return rec({ k: vtext("pending"), name: vtext(e.name) });
     case "refusal":
       return rec({ k: vtext("refusal"), name: vtext(e.name) });
+    case "phrase":
+      return rec({ k: vtext("phrase"), set: vtext(e.set), key: vtext(e.key), args: { t: "list", xs: e.args.map(exprValue) } });
     case "forgotten":
       return rec({ k: vtext("forgotten"), subject: exprValue(e.subject) });
     case "list":
@@ -267,6 +269,10 @@ export function valueToExpr(v: Value): SExpr {
   if (kind === "name") return { k: "name", n: textAt("n", ""), span };
   if (kind === "pending") return { k: "pending", name: textAt("name", ""), span };
   if (kind === "refusal") return { k: "refusal", name: textAt("name", ""), span };
+  if (kind === "phrase") {
+    const args = get("args");
+    return { k: "phrase", set: textAt("set", ""), key: textAt("key", ""), args: args?.t === "list" ? args.xs.map(valueToExpr) : [], span };
+  }
   if (kind === "forgotten") return { k: "forgotten", subject: valueToExpr(get("subject") ?? { t: "none" }), span };
   if (kind === "unop") {
     return { k: "unop", op: textAt("op", "") === "neg" ? "neg" : "not", a: valueToExpr(get("a") ?? NONE), span };

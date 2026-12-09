@@ -150,8 +150,10 @@ function indexItems(items: Item[]): Program {
     assets: new Map(),
     sheets: [],
     fonts: [],
+    texts: new Map(),
   };
   for (const item of items) {
+    if (item.k === "texts" && item.set && item.table) prog.texts.set(item.set, { languages: [...item.table.keys()], table: item.table });
     if ((item.k === "asset" || item.k === "sheet") && item.address) {
       prog.assets.set(item.address, item.path);
       const list = item.k === "sheet" ? (item.role === "style" ? prog.sheets : prog.fonts) : null;

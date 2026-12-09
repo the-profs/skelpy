@@ -64,4 +64,7 @@ export type Program = {
   assets: Map<string, string>;
   sheets: string[];
   fonts: string[];
+  // The texts views read, by the files that hold them: the languages in the order the files are given, and each
+  // language's texts as their parts, a text or the place of an argument.
+  texts: Map<string, { languages: string[]; table: Map<string, Map<string, (string | number)[]>> }>;
 };

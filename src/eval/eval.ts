@@ -47,6 +47,14 @@ export function evalExpr(e: SExpr, env: Env, hooks?: EvalHooks): Value {
     // The window keeps why its last call of an effect was refused, under this name; none when it was not.
     case "refusal":
       return env.get(`refusal:${e.name}`) ?? NONE;
+    // The window is given the texts of its language under `t:` and the files and the key: each a list of its parts,
+    // a text or the place of an argument.
+    case "phrase": {
+      const parts = env.get(`t:${e.set}:${e.key}`);
+      let out = "";
+      if (parts?.t === "list") for (const part of parts.xs) out += part.t === "int" ? show(evalExpr(e.args[Number(part.n)] ?? { k: "text", s: "", span: e.span }, env, hooks)) : part.t === "text" ? part.s : "";
+      return vtext(out);
+    }
     case "forgotten":
       return vbool(hooks?.forgotten?.(evalExpr(e.subject, env, hooks)) ?? false);
     case "bool":

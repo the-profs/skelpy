@@ -14,6 +14,10 @@ export type SessionState = {
   stack: { screen: string; args: Value[] }[];
   scroll: Map<string, number>;
   mode: "connected" | "late" | "suspended" | "caught_up";
+  // The languages the window's browser prefers, and the languages of the texts it was last sent, one for each file
+  // of texts, joined (runtime/session/texts.ts).
+  languages?: string[];
+  said?: string;
 };
 
 export type ScreenItem = Item & { k: "screen" };

@@ -1512,6 +1512,13 @@ export class World {
     this.present.add(name);
   }
 
+  // The languages a window's browser prefers, of which the texts of its views are given in the first they have. A
+  // window says at most a few, each a short tag.
+  speaks(name: string, languages: string[]) {
+    this.session(name);
+    this.sessions.get(name)!.languages = languages.filter((one) => /^[A-Za-z]{2,3}(-[A-Za-z0-9]{1,8}){0,3}$/.test(one)).slice(0, 8);
+  }
+
   markCaughtUp(name: string) {
     const state = this.sessions.get(name);
     if (state && state.mode !== "suspended") state.mode = "caught_up";

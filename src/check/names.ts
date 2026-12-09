@@ -77,7 +77,7 @@ function declare(items: Item[]): Map<string, Declared> {
   };
   const tests = new Map<string, Span>();
   for (const item of items) {
-    if (item.k === "use" || item.k === "import" || item.k === "migrate" || item.k === "every" || item.k === "invariant" || item.k === "sheet") continue;
+    if (item.k === "use" || item.k === "import" || item.k === "migrate" || item.k === "every" || item.k === "invariant" || item.k === "sheet" || item.k === "texts") continue;
     if (item.k === "test") {
       const first = tests.get(item.name);
       if (first) fail(item.span, `a test named "${item.name}" is already on line ${first.line}`);

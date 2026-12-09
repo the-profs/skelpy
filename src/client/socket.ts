@@ -62,7 +62,8 @@ export function attachSocket(host: LiveHost) {
       const page = host.page();
       // The address too, so a reload, a link, or a server started again opens the screen the window is at.
       const at = address!.hello();
-      send(rec({ k: vtext("hello"), seq: vint(page.seq), base: { t: "bool", v: page.hasView }, path: vtext(at.path), trail: texts(at.trail) }));
+      // And the languages its browser prefers, for the texts of its views.
+      send(rec({ k: vtext("hello"), seq: vint(page.seq), base: { t: "bool", v: page.hasView }, path: vtext(at.path), trail: texts(at.trail), languages: texts([...navigator.languages]) }));
       for (const call of page.pending) host.dispatch(call);
     };
     ws.onmessage = (ev) => onMessage(host, decode(new Uint8Array(ev.data as ArrayBuffer)), send);
@@ -96,7 +97,7 @@ function onMessage(host: LiveHost, msg: Value, send: (value: Value) => void) {
   }
   if (kind === "patch" && shownScreen && textField(msg, "screen") && textField(msg, "screen") !== shownScreen) {
     shownScreen = "";
-    send(rec({ k: vtext("hello"), seq: vint(0), base: { t: "bool", v: false } }));
+    send(rec({ k: vtext("hello"), seq: vint(0), base: { t: "bool", v: false }, languages: texts([...navigator.languages]) }));
     return;
   }
   if (kind === "snap" || kind === "patch") {
@@ -122,6 +123,12 @@ function onMessage(host: LiveHost, msg: Value, send: (value: Value) => void) {
         put(host.page().env, key, val);
         host.page().dirty.add(key);
       }
+    }
+    // The texts of the window's language, sent when it opens and when its language changes.
+    const said = field(msg, "texts");
+    if (said?.t === "rec") for (const [key, val] of said.f) {
+      put(host.page().env, key, val);
+      host.page().dirty.add(key);
     }
     readOpen(host, msg);
     readForgotten(host, msg);

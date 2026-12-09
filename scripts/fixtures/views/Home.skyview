@@ -6,11 +6,13 @@
   local stars = 1
   local link = "javascript:alert(1)"
   own listed = true
+  texts "i18n/en.json", "i18n/it.json"
 </skelpy>
 
 <template>
   <main class="page">
-    <h1>Notes</h1>
+    <h1>{t.notes}</h1>
+    <p class="count">{t.count(count(app.all) { n in true })}</p>
     <form s-form @submit="app.add(draft, stars)">
       <label>Text <input s-model="draft" /></label>
       <label>Stars <input s-model="stars" inputmode="numeric" /></label>

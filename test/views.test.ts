@@ -11,6 +11,7 @@ import { field, type Value } from "../src/value/value.ts";
 import { join } from "path";
 import { collectProgram } from "../src/serve/bundle.ts";
 import { pageHtml, serveProgram } from "../src/serve/http.ts";
+import { World } from "../src/runtime/world.ts";
 import { carriedBy, payload } from "../src/serve/bundle.ts";
 import { mapTree, resolveProgram } from "../src/package/package.ts";
 import { writeFileSync } from "fs";
@@ -414,5 +415,56 @@ describe("an icon, and SVG in a template", () => {
     expect(icon("<div>not an icon</div>")).toContain("an icon is one <svg> element");
     expect(refused(view('<svg viewBox="0 0 2 2" ONCLICK="x"><circle r="1"/></svg>'))).toContain("runs code");
     expect(parsed(view('<svg viewBox="0 0 2 2"><circle :r="n"/></svg>'))[0]!.k).toBe("el");
+  });
+
+});
+
+describe("the texts of each language", () => {
+  const it = '{ "title": "Prenotazioni", "booked": "{count} tavoli prenotati da {who}" }';
+  const en = '{ "title": "Bookings", "booked": "{who} booked {count} tables" }';
+  const page = (template: string, setup = '  texts "i18n/it.json", "i18n/en.json"\n  local n = 2\n  local language = ""\n') => home(template, setup);
+  const good = '<main><h1>{t.title}</h1><p :title="t.title">{t.booked(n, \'Ada\')}</p></main>';
+  const wrong = (files: Record<string, string>, template = good) => mistakes({ "i18n/it.json": it, "i18n/en.json": en, ...files, "Home.skyview": page(template) }).join("\n");
+
+  test("a key of every file is read as t.key, with an argument for each hole in the order the first file writes them", () => {
+    const prog = program({ "i18n/it.json": it, "i18n/en.json": en, "Home.skyview": page(good) });
+    const [set] = [...prog.texts.keys()];
+    expect(set).toBe("i18n/it.json+i18n/en.json");
+    expect(prog.texts.get(set!)!.languages).toEqual(["it", "en"]);
+    expect(prog.texts.get(set!)!.table.get("en")!.get("booked")).toEqual([1, " booked ", 0, " tables"]);
+    expect(JSON.stringify(prog.screens.get("Home")!.ui)).toContain('"k":"phrase"');
+  });
+
+  test("a key missing in a language, a hole missing in one, and a key or a hole that is not one do not compile", () => {
+    expect(wrong({ "i18n/en.json": '{ "title": "Bookings" }' })).toContain("booked is in i18n/it.json and not in i18n/en.json");
+    expect(wrong({ "i18n/en.json": '{ "title": "Bookings", "booked": "{count} tables" }' })).toContain("booked has the hole {who} in i18n/it.json and not in i18n/en.json");
+    expect(wrong({ "i18n/en.json": '{ "title": "Bookings", "booked": "{count} tables {who} {x}" }' })).toContain("booked has the hole {x} in i18n/en.json and not in i18n/it.json");
+    expect(wrong({ "i18n/en.json": '{ "Title": "x" }' })).toContain("Title in i18n/en.json is not a key");
+    expect(wrong({ "i18n/en.json": '{ "title": "{ x", "booked": "" }' })).toContain("has a brace that is not a hole");
+    expect(wrong({ "i18n/en.json": "[1]" })).toContain("is not a map of keys to texts");
+    expect(wrong({ "i18n/en.json": "{" })).toContain("i18n/en.json is not JSON");
+  });
+
+  test("a key that is not there, and a hole not given, do not compile", () => {
+    expect(wrong({}, "<main>{t.titel}</main>")).toContain("i18n/it.json has no text titel");
+    expect(wrong({}, "<main>{t.booked(n)}</main>")).toContain("t.booked has the holes {count}, {who}, and is given 1");
+    expect(wrong({}, "<main>{t.booked(n, [1])}</main>")).toMatch(/booked|List/);
+  });
+
+  test("a window is sent the texts of its language: its local, then its browser's, then the first file's", () => {
+    const prog = program({ "i18n/it.json": it, "i18n/en.json": en, "Home.skyview": page(good) });
+    const world = new World(prog);
+    const texts = (name: string, full = true) => {
+      const sent = field(world.snapshot(name, full), "texts");
+      return sent?.t === "rec" ? Object.fromEntries(sent.f.map(([key, value]) => [key.split(":").at(-1)!, value])) : undefined;
+    };
+    world.speaks("a", ["en-GB", "it"]);
+    expect(texts("a")!.title).toEqual({ t: "list", xs: [{ t: "text", s: "Bookings" }] });
+    world.speaks("b", ["fr"]);
+    expect(texts("b")!.title).toEqual({ t: "list", xs: [{ t: "text", s: "Prenotazioni" }] });
+    // Not sent again while the language stays, and sent when the screen's local changes it.
+    expect(texts("a", false)).toBeUndefined();
+    world.setLocal("a", "language", { t: "text", s: "it" });
+    expect(texts("a", false)!.title).toEqual({ t: "list", xs: [{ t: "text", s: "Prenotazioni" }] });
   });
 });

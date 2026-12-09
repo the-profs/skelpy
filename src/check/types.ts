@@ -1003,6 +1003,10 @@ class Checker {
       case "refusal":
         if (!this.prog.effects.has(e.name)) this.errName(e.span, `unknown effect ${e.name}`, e.name, this.prog.effects.keys());
         return { k: "opt", of: TEXT };
+      case "phrase":
+        // Each argument is shown in a hole, as a text shows it.
+        for (const arg of e.args) this.shown(arg, scope);
+        return TEXT;
       case "forgotten":
         this.expr(e.subject, scope);
         return BOOL;

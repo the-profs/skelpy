@@ -11,6 +11,7 @@ import { freeNames } from "../../check/walk.ts";
 import type { Item } from "../../syntax/parser.ts";
 import { cachedEnvelope, cachedShell, scrollKey, type PatchCache } from "./patch.ts";
 import { presenceList, shownPresence, type ScreenItem, type SessionState } from "./presence.ts";
+import { languagesOf, saidOf, textsValue } from "./texts.ts";
 
 export type SurfaceHost = {
   readonly prog: Program;
@@ -42,7 +43,10 @@ export function projectSnapshot(host: SurfaceHost, session: string, full = true)
   host.session(session);
   const screen = host.screenFor(session);
   const state = host.sessions.get(session)!;
-  if (!full && host.flow.on && canSharePatch(host, screen)) {
+  // A window whose language changed is sent its texts, which no other window shares.
+  const chosen = languagesOf(host.prog, state);
+  const speaking = host.prog.texts.size > 0 && (full || saidOf(chosen) !== state.said);
+  if (!full && !speaking && host.flow.on && canSharePatch(host, screen)) {
     const shared = sharedPatch(host, session, screen, state);
     if (shared) {
       state.cursor = host.seq;
@@ -66,6 +70,10 @@ export function projectSnapshot(host: SurfaceHost, session: string, full = true)
     open: openList(host, session),
     forgotten: { t: "bool", v: host.callerForgotten(session) },
   };
+  if (speaking) {
+    body.texts = textsValue(host.prog, chosen);
+    state.said = saidOf(chosen);
+  }
   if (full) {
     // Where the window is, for the browser to show and keep in its history.
     body.path = vtext(pathAt(host.prog, screen.name, state.args));

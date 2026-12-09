@@ -1232,3 +1232,39 @@ What a screen reader says of a screen has to be there: an input bound by `s-mode
   </main>
 </template>
 ```
+
+## view-texts
+
+A view reads the texts of each language from the files `texts` names, each a map of keys to texts named by its language, `it.json`, `en.json`, as `t.key`, or `t.key(...)` with an argument for each hole in the order the first file writes them. Every key is in every file, and each key has the same holes in every language, so no window shows a key or an empty hole because its language was written later.
+
+```skyview wrong
+<!-- i18n/en.json -->
+{ "booked": "{count} tables booked" }
+<!-- i18n/it.json -->
+{ "booked": "tavoli prenotati" }
+<!-- Home.skyview -->
+<skelpy setup screen>
+  texts "i18n/en.json", "i18n/it.json"
+  local booked = 3
+</skelpy>
+
+<template>
+  <main><p>{t.booked(booked)}</p></main>
+</template>
+```
+
+```skyview
+<!-- i18n/en.json -->
+{ "booked": "{count} tables booked" }
+<!-- i18n/it.json -->
+{ "booked": "{count} tavoli prenotati" }
+<!-- Home.skyview -->
+<skelpy setup screen>
+  texts "i18n/en.json", "i18n/it.json"
+  local booked = 3
+</skelpy>
+
+<template>
+  <main><p>{t.booked(booked)}</p></main>
+</template>
+```

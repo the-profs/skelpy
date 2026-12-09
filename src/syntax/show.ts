@@ -70,6 +70,8 @@ export function showExpr(expr: SExpr): string {
       return `pending ${expr.name}`;
     case "refusal":
       return `refusal ${expr.name}`;
+    case "phrase":
+      return `t.${expr.key}${expr.args.length ? `(${expr.args.map(showExpr).join(", ")})` : ""}`;
     default: {
       // Every form is shown above; a new one is a mistake the type checker finds here.
       const unknown: never = expr;
