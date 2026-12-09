@@ -19,7 +19,7 @@ if (made.status !== 0) {
 }
 
 process.env.SKELPY_TRUST_PROXY = "1";
-const dev = await startDev("examples/stock.sky");
+const dev = await startDev("examples/stock/stock.sky");
 const upstream = new URL(dev.url);
 const problems: string[] = [];
 let forwarded = "";

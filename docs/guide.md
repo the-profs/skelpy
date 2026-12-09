@@ -69,7 +69,7 @@ An effect body runs on a snapshot of the committed state. Other sessions do not 
 
 ## The screen
 
-`screen` is what one window draws. The built-in pieces are `column`, `row`, `text`, `button`, and `input`. They are words only where a piece of a screen starts, and a record or a parameter may use them as names. `gap`, `pad`, and `face` are arguments. An `input` takes `label "Name"`, the text that names it and stays when it holds text, `placeholder "Your name"`, the text it shows while it is empty, and `check` with `hint`, the pure that decides whether the text is right and the message to show under the input when it is not. The four come in any order. A `check` pure takes the `Text` that was typed, `pure has_at(address: Text) -> Bool { address.contains("@") }`, and an input that is refused sends nothing. `input address ... -> join(address)` sends the call once, when the person presses Enter, and the input is emptied when the call commits; what is typed before that stays in the window. `live 300.ms` sends it as it is typed instead, after that pause, which is for a search. `examples/signup.sky` has all four.
+`screen` is what one window draws. The built-in pieces are `column`, `row`, `text`, `button`, and `input`. They are words only where a piece of a screen starts, and a record or a parameter may use them as names. `gap`, `pad`, and `face` are arguments. An `input` takes `label "Name"`, the text that names it and stays when it holds text, `placeholder "Your name"`, the text it shows while it is empty, and `check` with `hint`, the pure that decides whether the text is right and the message to show under the input when it is not. The four come in any order. A `check` pure takes the `Text` that was typed, `pure has_at(address: Text) -> Bool { address.contains("@") }`, and an input that is refused sends nothing. `input address ... -> join(address)` sends the call once, when the person presses Enter, and the input is emptied when the call commits; what is typed before that stays in the window. `live 300.ms` sends it as it is typed instead, after that pause, which is for a search. `examples/signup/signup.sky` has all four.
 
 `button "buy" -> buy()` is an action. On a function, `->` is the result type: `pure after_buy() -> Int`. An effect says what it gives the same way, `effect place(total: Money[eur]) -> Id`, and what it gives is its last line, `id`. The compiler checks that the line is that kind, and `let id = place(5 eur)` in a test has it.
 
@@ -77,7 +77,7 @@ An effect body runs on a snapshot of the committed state. Other sessions do not 
 
 `local` on a screen stays on that window. `preview` of a `pure` runs there too, so the screen can show the next stock before the effect has committed.
 
-`go Seats(room.id)` moves the window to another screen, and `back()` to the one before. Each screen has an address, `/Seats/<id>`, which the browser shows: a reload stays on the screen, a link opens it in another window, and the browser's back and forward go where the window was. The server opens an address only if the screen's `allow` holds for whoever opens it, so `screen Desk { allow caller == operator ... }` at `/Desk` shows the first screen to anyone else. Since the arguments are written in the address, a screen takes an `Id`, an `Int`, a `Text`, a `Bool`, a `Money`, or a tag, and never a row or a personal value: it takes the row's `Id` and finds the row in a flow. `examples/rooms.sky` has a screen for each room.
+`go Seats(room.id)` moves the window to another screen, and `back()` to the one before. Each screen has an address, `/Seats/<id>`, which the browser shows: a reload stays on the screen, a link opens it in another window, and the browser's back and forward go where the window was. The server opens an address only if the screen's `allow` holds for whoever opens it, so `screen Desk { allow caller == operator ... }` at `/Desk` shows the first screen to anyone else. Since the arguments are written in the address, a screen takes an `Id`, an `Int`, a `Text`, a `Bool`, a `Money`, or a tag, and never a row or a personal value: it takes the row's `Id` and finds the row in a flow. `examples/rooms/rooms.sky` has a screen for each room.
 
 A `view` is the shape of a record a screen is allowed to receive.
 
@@ -149,7 +149,7 @@ screen Rooms {
 }
 ```
 
-The button sends `open_room` once a press, and Enter in either input presses it. `seats: Int` is read as a number as it is typed; "twelve" is said under it and never sent. When the room is opened, the inputs go back to `""` and `1`; when it is refused, they keep what was typed and the reason appears under them. `examples/rooms.sky` is this form whole.
+The button sends `open_room` once a press, and Enter in either input presses it. `seats: Int` is read as a number as it is typed; "twelve" is said under it and never sent. When the room is opened, the inputs go back to `""` and `1`; when it is refused, they keep what was typed and the reason appears under them. `examples/rooms/rooms.sky` is this form whole.
 
 ## Tests
 

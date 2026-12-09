@@ -29,11 +29,13 @@ body { font: 16px/1.4 system-ui, sans-serif; margin: 2rem; }
 .sky-scroll { overflow: auto; max-height: 70vh; touch-action: pan-y; }
 .sky-contents { display: contents; }
 .sky-table { border-collapse: separate; border-spacing: 0 8px; width: 100%; }
-.sky-layer { position: fixed; inset: 10vh 10vw auto; background: var(--paper, #fff); border: 1px solid #ccc; padding: 1rem; z-index: 2; }
+.sky-layer { position: fixed; inset: 10vh 10vw auto; margin: 0; background: var(--paper, #fff); border: 1px solid #ccc; padding: 1rem; }
 .sky-field { display: flex; flex-direction: column; gap: 0.2rem; }
 .sky-field input { width: 100%; }
 .sky-label { font-size: 0.9em; color: #555; }
 .sky-hint { color: #a33; font-size: 0.9em; }
+.sky-invalid { display: none; }
+[aria-invalid="true"] + .sky-invalid { display: block; }
 @media (max-width: 640px) {
   .sky-row { flex-direction: column; }
   .sky-table :is(tr, td) { display: block; }
@@ -113,6 +115,8 @@ class Writer {
   private readonly views = new Set<string>();
   private readonly own: Set<string>;
   private readonly events = new Map<string, string>();
+  // The local whose `if` shows what is being written, which a layer's Escape sets to false.
+  private shownBy: string | null = null;
   private readonly uses_ = new Set<string>();
   private readonly usedNames = new Map<string, Set<string>>();
 
@@ -280,15 +284,18 @@ class Writer {
         return `${pad}<table class="sky-table"${this.look(node.look)}>\n${inner(node.children, true)}\n${pad}</table>`;
       case "cell":
         return inTable ? `${pad}<td${this.look(node.look)}>\n${inner(node.children, false)}\n${pad}</td>` : `${pad}<div${this.look(node.look)}>\n${inner(node.children, false)}\n${pad}</div>`;
-      case "layer":
-        this.note(node, "a layer is a dialog that took the focus when it opened, and a view's does not");
-        return `${pad}<div class="sky-layer" role="dialog" aria-modal="true" tabindex="-1"${this.look(node.look)}>\n${inner(node.children)}\n${pad}</div>`;
+      case "layer": {
+        // A layer is a dialog: shown over the page with the focus, and Escape closes it, as it did, by the local
+        // that shows it, or by going back.
+        const close = this.shownBy ? `${this.shownBy} = false` : "back";
+        return `${pad}<dialog class="sky-layer" aria-modal="true" @cancel="${close}"${this.look(node.look)}>\n${inner(node.children)}\n${pad}</dialog>`;
+      }
       case "form": {
         // Enter in an input of the form presses its first button that calls, which is the form's submit.
         const first = firstCall(node.children);
         const submit = first ? ` @submit=${q(this.action(first.action))}` : "";
         if (first) submitting.add(first);
-        return `${pad}<form class="sky-form" s-form${submit}${this.look(node.look)}>\n${inner(node.children)}\n${pad}</form>`;
+        return `${pad}<form class="sky-form" role="form" s-form${submit}${this.look(node.look)}>\n${inner(node.children)}\n${pad}</form>`;
       }
       case "text":
         return `${pad}<p${this.look(node.look)}>${this.parts(node.parts)}</p>`;
@@ -299,7 +306,10 @@ class Writer {
       }
       case "if": {
         const cond = this.expr(node.cond);
+        const outer = this.shownBy;
+        this.shownBy = node.cond.k === "name" ? node.cond.n : null;
         const then = `${pad}<div class="sky-contents" s-if=${q(cond)}>\n${inner(node.then)}\n${pad}</div>`;
+        this.shownBy = outer;
         return node.else.length ? `${then}\n${pad}<div class="sky-contents" s-else>\n${inner(node.else)}\n${pad}</div>` : then;
       }
       case "for": {
@@ -331,18 +341,27 @@ class Writer {
   }
 
   private input(node: Ui & { k: "input" }, pad: string): string {
+    // The call is sent with Enter, or as it is typed after the pause of `live`; with a check, only when what is typed
+    // passes it.
     const live = node.liveMs > 0 ? ` s-live="${node.liveMs}.ms"` : "";
-    const call = node.call ? ` @input=${q(this.action({ k: "call", name: node.call.name, args: node.call.args, span: node.span }))}` : "";
+    const guard = node.check ? ` when ${node.check}(${node.name})` : "";
+    const call = node.call ? ` @${node.liveMs > 0 ? "input" : "enter"}=${q(this.action({ k: "call", name: node.call.name, args: node.call.args, span: node.span }) + guard)}` : "";
     if (node.else) this.note(node, `the input ${node.name} called ${node.else.name} when what is typed stops passing its check, which a view does not do`);
     const holder = node.placeholder ? ` placeholder="${escape(node.placeholder)}"` : "";
     const named = node.label ? "" : ` aria-label="${escape(node.name)}"`;
-    const input = `<input s-model="${node.name}"${holder}${named}${live}${call}${node.kind === "Int" ? ' inputmode="numeric"' : ""}${this.look(node.look)} />`;
+    // What is typed and refused by its check is said under the input, tied to it, and marks it.
+    const refused = `${node.name} != "" and not ${node.check}(${node.name})`;
+    const marked = node.check ? ` :aria-invalid=${q(refused)} aria-describedby="hint-${node.name}"` : "";
+    const input = `<input s-model="${node.name}"${holder}${named}${marked}${live}${call}${node.kind === "Int" ? ' inputmode="numeric"' : ""}${this.look(node.look)} />`;
     const hint = node.check
-      ? `\n${pad}  <p class="sky-hint" s-if=${q(`${node.name} != "" and not ${node.check}(${node.name})`)}>${escape(node.hint ?? "")}</p>`
-      : "";
+      ? `\n${pad}  <p class="sky-hint" id="hint-${node.name}" s-if=${q(refused)}>${escape(node.hint ?? "")}</p>`
+      : node.kind === "Int"
+        ? // An input of an Int that does not hold one is marked by the window, and its stylesheet shows the hint.
+          `\n${pad}  <p class="sky-hint sky-invalid">${escape(node.hint ?? "a whole number")}</p>`
+        : "";
     if (node.check) this.uses(node.check);
-    if (node.check && node.call) this.note(node, `the input ${node.name} called ${node.call.name} only when what is typed passed ${node.check}, and a view calls it as it is typed`);
-    return `${pad}<label class="sky-field">${node.label ? `<span class="sky-label">${escape(node.label)}</span>` : ""}\n${pad}  ${input}${hint}\n${pad}</label>`;
+    // An input that calls is emptied when its call commits, as a form's inputs are.
+    return `${pad}<label class="sky-field"${node.call ? " s-form" : ""}>${node.label ? `<span class="sky-label">${escape(node.label)}</span>` : ""}\n${pad}  ${input}${hint}\n${pad}</label>`;
   }
 
   private parts(parts: Array<{ k: "lit"; s: string } | { k: "expr"; e: SExpr }>): string {

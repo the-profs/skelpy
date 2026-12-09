@@ -1,0 +1,13 @@
+<skelpy setup screen>
+  style "skelpy.css"
+  local search = ""
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <p>detail</p>
+    <label class="sky-field"><span class="sky-label">Search</span>
+      <input s-model="search" />
+    </label>
+  </main>
+</template>

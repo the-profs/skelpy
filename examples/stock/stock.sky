@@ -1,29 +1,12 @@
-shared stock = 5
+export shared stock = 5
 
-pure after_buy() -> Int {
+export pure after_buy() -> Int {
   stock - 1
 }
 
-effect buy() {
+export effect buy() {
   allow anyone
   stock <- stock - 1
-}
-
-screen Page {
-  local open = false
-  presence typing = false
-
-  column gap 12 {
-    row gap 8 {
-      button "buy" -> buy()
-      button "details" -> open = not open
-    }
-    text "{stock} left"
-    text "then {preview after_buy()}"
-    if typing {
-      text "writing"
-    }
-  }
 }
 
 test "two buys drop the stock" {

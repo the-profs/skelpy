@@ -1,4 +1,4 @@
-// Opens examples/notes.sky in a real browser with thirty notes, and checks what a keyboard does: the window of
+// Opens examples/notes/notes.sky in a real browser with thirty notes, and checks what a keyboard does: the window of
 // rows moves by the arrows, Page Down, Home, and End, and the dialog keeps the focus inside it, goes with Escape,
 // and gives the focus back to the button that opened it.
 // It needs Playwright with a browser (BROWSER=chromium, firefox, or webkit), which is not a dependency of this repository.
@@ -12,7 +12,7 @@ import { loadBrowser, reporter, startDev } from "./lib/dev.ts";
 const engine = await loadBrowser();
 const report = reporter();
 const problems: string[] = [];
-const dev = await startDev("examples/notes.sky", (copy) => {
+const dev = await startDev("examples/notes/notes.sky", (copy) => {
   const world = new World(resolveProgram(readFileSync(copy, "utf8"), copy.slice(0, copy.lastIndexOf("/"))));
   attachLog(world, `${copy}.log`);
   for (let n = 1; n <= 30; n++) world.call("write", "operator", [vint(BigInt(n)), vtext(`text ${n}`)], world.operatorId);

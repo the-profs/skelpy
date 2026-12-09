@@ -694,6 +694,22 @@ function closeLayers() {
 
 // A windowed list moves by the wheel, by dragging, and by the keyboard, all through `moveWindow`: it is focusable,
 // and the arrows move a row, Page Up and Page Down a window, Home to the first row and End to the last.
+// The rows a window of a flow shows: those of a screen of nodes, or the elements a view draws in it, through an
+// element that is only its children's, as one with `display: contents` is.
+function rowsOf(el: HTMLElement): Element[] {
+  const marked = el.querySelectorAll("tr, [data-key]");
+  if (marked.length) return [...marked];
+  const out: Element[] = [];
+  const walk = (parent: Element) => {
+    for (const child of parent.children) {
+      if (getComputedStyle(child).display === "contents") walk(child);
+      else out.push(child);
+    }
+  };
+  walk(el);
+  return out;
+}
+
 function bindDrag(el: HTMLElement, flow: string) {
   if (flow) {
     el.tabIndex = 0;
@@ -702,7 +718,7 @@ function bindDrag(el: HTMLElement, flow: string) {
   }
   el.addEventListener("keydown", (ev) => {
     if (!flow || !(ev instanceof KeyboardEvent) || ev.target !== el) return;
-    const page = Math.max(1, el.querySelectorAll("tr, [data-key]").length - 1);
+    const page = Math.max(1, rowsOf(el).length - 1);
     const at = windowSlot(flow).offset;
     const to: Record<string, number> = { ArrowDown: at + 1, ArrowUp: at - 1, PageDown: at + page, PageUp: at - page, Home: 0, End: Number.MAX_SAFE_INTEGER };
     if (!(ev.key in to)) return;
@@ -715,7 +731,7 @@ function bindDrag(el: HTMLElement, flow: string) {
   let pending = 0;
   const step = (dy: number) => {
     if (!flow || dy === 0) return;
-    const row = el.querySelector("tr, [data-key]");
+    const row = rowsOf(el)[0];
     const height = row instanceof HTMLElement && row.offsetHeight > 0 ? row.offsetHeight : 48;
     pending += dy;
     const rows = Math.trunc(pending / height);
@@ -854,7 +870,8 @@ const viewHost: ViewHost = {
   setLocal(name, value) {
     env.set(name, value);
     sender(rec({ k: vtext("assign"), name: vtext(name), value }));
-    schedulePaint();
+    // What is typed is shown at once, as the key is pressed.
+    paintNow(name);
   },
   old(node, there) {
     const kind = textField(node, "k");

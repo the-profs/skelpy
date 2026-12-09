@@ -84,7 +84,7 @@ for (const target of targets) {
 // from the commands of every system that this release has.
 step("build the stock server with the command");
 const command = resolve("release", `skelpy-${here}${exe(here)}`);
-run([command, "build", "examples/stock.sky", "--runtime", "release", ...(host ? ["--host"] : [])]);
+run([command, "build", "examples/stock/stock.sky", "--runtime", "release", ...(host ? ["--host"] : [])]);
 for (const target of targets) copyFileSync(`dist/stock-${target}${exe(target)}`, `release/stock-${target}${exe(target)}`);
 const stock = resolve("release", `stock-${here}${exe(here)}`);
 
@@ -130,7 +130,7 @@ try {
   copyFileSync(stock, lone);
   await serves("the stock server", [lone], alone);
   run([process.execPath, "scripts/keeps.ts", stock]);
-  await serves("the command", [command, "dev", "examples/stock.sky"], root);
+  await serves("the command", [command, "dev", "examples/stock/stock.sky"], root);
 } finally {
   rmSync(alone, { recursive: true, force: true });
 }

@@ -136,6 +136,16 @@ export function parseActionAt(source: string, file: string, at: Span): Action {
   return whole(source, file, at, (p) => p.action());
 }
 
+// An action of an event of a view, with the condition after `when` that it waits on, when it has one.
+export function parseOnAt(source: string, file: string, at: Span): { action: Action; when?: SExpr } {
+  return whole(source, file, at, (p) => {
+    const action = p.action();
+    if (!p.isWord("when")) return { action };
+    p.eatWord("when");
+    return { action, when: p.condition() };
+  });
+}
+
 export function parseForAt(source: string, file: string, at: Span): ForHead {
   return whole(source, file, at, (p) => p.forHead(at));
 }
@@ -1734,14 +1744,14 @@ class Parser {
 
   // A word of a form, where the form may take it: not when it starts a write, an assignment, a call, or a field read,
   // as `key <- 2` on the next line, or a component `hint(...)`, which are a statement and a node of their own.
-  private isWord(word: string): boolean {
+  isWord(word: string): boolean {
     if (!this.isId(word)) return false;
     const next = this.peekAt(1);
     return !(next.k === "sym" && ["<-", "=", "(", "."].includes(next.s));
   }
 
   // A word of a form that is a name elsewhere, where the form needs it.
-  private eatWord(word: string) {
+  eatWord(word: string) {
     if (!this.isId(word)) fail(this.peek().span, `expected ${word}, found ${this.desc(this.peek())}`);
     this.i++;
   }

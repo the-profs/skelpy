@@ -103,7 +103,7 @@ export function nodeBody(node: Ui): Record<string, Value> {
       k: vtext("el"),
       tag: vtext(node.tag),
       attrs: { t: "list", xs: node.attrs.map((attr) => rec({ name: vtext(attr.name), parts: partsValue(attr.parts), bound: { t: "bool", v: attr.bound === true } })) },
-      on: { t: "list", xs: node.on.map((on) => rec({ event: vtext(on.event), action: actionValue(on.action) })) },
+      on: { t: "list", xs: node.on.map((on) => rec({ event: vtext(on.event), action: actionValue(on.action), ...(on.when ? { when: exprValue(on.when) } : {}) })) },
       model: node.model ? rec({ name: vtext(node.model.name), kind: vtext(node.model.kind ?? "Text") }) : NONE,
       scroll: vtext(node.scroll ?? ""),
       form: { t: "bool", v: node.form === true },

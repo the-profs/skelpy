@@ -41,7 +41,7 @@ Open that program in two windows and buy in one. The other one shows the new sto
 
 ## A tour in one program
 
-[`examples/bistro.sky`](examples/bistro.sky) is a small restaurant. Guests book a table, each guest's name stays their own, a note is shown only to the guest who wrote it, and everyone sees how full the evening is without receiving anyone's booking.
+[`examples/bistro/bistro.sky`](examples/bistro/bistro.sky) is a small restaurant. Guests book a table, each guest's name stays their own, a note is shown only to the guest who wrote it, and everyone sees how full the evening is without receiving anyone's booking.
 
 ```sky
 record Booking {
@@ -168,7 +168,7 @@ Every kind of mistake has a page: `skelpy explain replica-kind` prints what the 
 
 ## The rules, in plain words
 
-`skelpy map examples/bistro.sky` prints the program for someone who reviews its rules rather than its code:
+`skelpy map examples/bistro/bistro.sky` prints the program for someone who reviews its rules rather than its code:
 
 ```text
 Effects
@@ -219,7 +219,7 @@ Screens
 Download `skelpy` for your system from the [latest release](https://github.com/the-profs/skelpy/releases/latest). That one file is the whole command.
 
 ```sh
-skelpy dev examples/bistro.sky
+skelpy dev examples/bistro/bistro.sky
 ```
 
 Open [http://localhost:4173](http://localhost:4173) in two windows, or on two devices with `--host 0.0.0.0`.
@@ -230,7 +230,7 @@ To work on the language itself, use [Bun](https://bun.sh) 1.4.5 or newer:
 git clone https://github.com/the-profs/skelpy.git
 cd skelpy
 bun test
-bun src/serve/cli.ts dev examples/bistro.sky
+bun src/serve/cli.ts dev examples/bistro/bistro.sky
 ```
 
 `bun src/serve/cli.ts` is the `skelpy` command. The commands you will use most:
@@ -250,10 +250,10 @@ bun src/serve/cli.ts dev examples/bistro.sky
 
 ## More examples
 
-- [`examples/stock.sky`](examples/stock.sky): the program at the top of this page, with a local panel, presence, a preview, and tests.
-- [`examples/register.sky`](examples/register.sky): a list of records, a view that hides a field, and a second screen.
-- [`examples/rooms.sky`](examples/rooms.sky): forms, refusals shown in place, and a URL for each screen.
-- [`examples/notes.sky`](examples/notes.sky): a long list scrolled one window at a time, and a dialog.
+- [`examples/stock/stock.sky`](examples/stock/stock.sky): the program at the top of this page, with a local panel, presence, a preview, and tests.
+- [`examples/register/register.sky`](examples/register/register.sky): a list of records, a view that hides a field, and a second screen.
+- [`examples/rooms/rooms.sky`](examples/rooms/rooms.sky): forms, refusals shown in place, and a URL for each screen.
+- [`examples/notes/notes.sky`](examples/notes/notes.sky): a long list scrolled one window at a time, and a dialog.
 - [`projects/`](projects): complete programs, such as restaurant bookings and a language school's courses, each with its tests.
 
 ## Status

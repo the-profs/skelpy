@@ -13,6 +13,11 @@ import { addPackage, addPackageUrl, createPackage, diskTree, publishPackage, res
 import { attachLog, copyLog, keysPath, logCutLine, openLog, readLogBytes, replaceFile, trimFile } from "../src/log/disk.ts";
 import { fileKeys } from "../src/log/keys.ts";
 import { load, World } from "../src/runtime/world.ts";
+
+// An example of the repository, a folder with its views, compiled as `skelpy dev` compiles it.
+function example(name: string) {
+  return resolveProgram(readFileSync(`examples/${name}/${name}.sky`, "utf8"), `examples/${name}`, `${name}.sky`);
+}
 import { serveProgram, sessionCookie, slowLink, styleSheets, thin, writeScreens } from "../src/serve/http.ts";
 import { applyRowPatch, eventValue, RowFold } from "../src/log/log.ts";
 import { carryRows, fingerprint, hasTwins, lookupStats, placeStats, rowAt, rowsWith, rowsWritten, sameRow } from "../src/value/rows.ts";
@@ -92,8 +97,7 @@ describe("codec", () => {
 
 describe("stock", () => {
   test("two sessions see the same stock", async () => {
-    const source = await Bun.file("examples/stock.sky").text();
-    const world = new World(load(source));
+    const world = new World(example("stock"));
     world.session("anna");
     world.session("luigi");
     expect(world.call("buy", "anna").ok).toBe(true);
@@ -107,13 +111,11 @@ describe("stock", () => {
   });
 
   test("file tests pass", async () => {
-    const source = await Bun.file("examples/stock.sky").text();
-    expect(new World(load(source)).runTests()).toEqual([]);
+    expect(new World(example("stock")).runTests()).toEqual([]);
   });
 
   test("history folds to a past instant", async () => {
-    const source = await Bun.file("examples/stock.sky").text();
-    const world = new World(load(source));
+    const world = new World(example("stock"));
     world.call("buy", "anna");
     const first = world.log[0]!.time;
     world.call("buy", "luigi");
@@ -123,8 +125,7 @@ describe("stock", () => {
   });
 
   test("a patch has a byte size", async () => {
-    const source = await Bun.file("examples/stock.sky").text();
-    const world = new World(load(source));
+    const world = new World(example("stock"));
     world.call("buy", "anna");
     expect(world.lastPatchBytes).toBeGreaterThan(0);
   });
@@ -534,8 +535,7 @@ describe("nested expressions", () => {
 
 describe("patches and presence", () => {
   test("reconnect sends only later writes", async () => {
-    const source = await Bun.file("examples/stock.sky").text();
-    const world = new World(load(source));
+    const world = new World(example("stock"));
     world.call("buy", "anna");
     const cursor = world.seq;
     world.call("buy", "luigi");
@@ -546,8 +546,7 @@ describe("patches and presence", () => {
   });
 
   test("snapshot exposes presence count and locals", async () => {
-    const source = await Bun.file("examples/stock.sky").text();
-    const world = new World(load(source));
+    const world = new World(example("stock"));
     world.session("anna");
     world.session("luigi");
     const snap = world.snapshot("anna");
@@ -559,8 +558,7 @@ describe("patches and presence", () => {
   });
 
   test("slow mode shortens event spacing", async () => {
-    const source = await Bun.file("examples/stock.sky").text();
-    const world = new World(load(source));
+    const world = new World(example("stock"));
     world.slow = true;
     world.call("buy", "anna");
     world.call("buy", "luigi");
@@ -570,16 +568,14 @@ describe("patches and presence", () => {
 
 describe("flow and navigation", () => {
   test("tell go changes the screen", async () => {
-    const source = await Bun.file("examples/register.sky").text();
-    const world = new World(load(source));
+    const world = new World(example("register"));
     world.call("place", "anna");
     expect(world.screen).toBe("Detail");
     expect(world.tells.some((t) => t.op === "focus")).toBe(true);
   });
 
   test("flow window appears in the snapshot", async () => {
-    const source = await Bun.file("examples/register.sky").text();
-    const world = new World(load(source));
+    const world = new World(example("register"));
     world.shared.set("orders", {
       t: "list",
       xs: [
@@ -641,8 +637,7 @@ describe("flow and navigation", () => {
 
 describe("accounts and queues", () => {
   test("one token is one anonymous account", async () => {
-    const source = await Bun.file("examples/stock.sky").text();
-    const world = new World(load(source));
+    const world = new World(example("stock"));
     const a = world.bind("win-a", "tok");
     const b = world.bind("win-b", "tok");
     const c = world.bind("win-c", "other");
@@ -1078,8 +1073,8 @@ describe("time and gates", () => {
 
 describe("disk log", () => {
   test("a reloaded log keeps the stock and the account", async () => {
-    const source = await Bun.file("examples/stock.sky").text();
-    const world = new World(load(source));
+    const source = await Bun.file("examples/stock/stock.sky").text();
+    const world = new World(example("stock"));
     const anna = world.bind("anna", "tok");
     world.call("buy", "anna");
     world.call("buy", "anna");
@@ -1141,9 +1136,9 @@ describe("disk log", () => {
   });
 
   test("a commit appends one event instead of rewriting the file", async () => {
-    const source = await Bun.file("examples/stock.sky").text();
+    const source = await Bun.file("examples/stock/stock.sky").text();
     const path = join(tmpdir(), `skelpy-log-${Date.now()}`);
-    const world = new World(load(source));
+    const world = new World(example("stock"));
     world.store = (bytes) => writeFileSync(path, bytes);
     world.append = (bytes) => {
       const fd = openSync(path, "a");
@@ -1168,9 +1163,9 @@ describe("disk log", () => {
   });
 
   test("a torn tail is dropped and the last whole event remains", async () => {
-    const source = await Bun.file("examples/stock.sky").text();
+    const source = await Bun.file("examples/stock/stock.sky").text();
     const path = join(tmpdir(), `skelpy-torn-${Date.now()}`);
-    const world = new World(load(source));
+    const world = new World(example("stock"));
     world.store = (bytes) => writeFileSync(path, bytes);
     world.append = (bytes) => {
       const fd = openSync(path, "a");
@@ -1199,8 +1194,7 @@ describe("disk log", () => {
   });
 
   test("every prefix keeps the last whole event", async () => {
-    const source = await Bun.file("examples/stock.sky").text();
-    const prog = load(source);
+    const prog = example("stock");
     const path = join(tmpdir(), `skelpy-every-${Date.now()}`);
     const world = new World(prog);
     world.store = (bytes) => writeFileSync(path, bytes);
@@ -1228,9 +1222,9 @@ describe("disk log", () => {
   });
 
   test("a broken record with bytes after it is kept and reported", async () => {
-    const source = await Bun.file("examples/stock.sky").text();
+    const source = await Bun.file("examples/stock/stock.sky").text();
     const path = join(tmpdir(), `skelpy-mid-${Date.now()}`);
-    const world = new World(load(source));
+    const world = new World(example("stock"));
     world.store = (bytes) => writeFileSync(path, bytes);
     world.append = (bytes) => {
       const fd = openSync(path, "a");
@@ -1254,9 +1248,9 @@ describe("disk log", () => {
   });
 
   test("a torn tail is cut, and kept nowhere", async () => {
-    const source = await Bun.file("examples/stock.sky").text();
+    const source = await Bun.file("examples/stock/stock.sky").text();
     const path = join(tmpdir(), `skelpy-tail-${Date.now()}`);
-    const world = new World(load(source));
+    const world = new World(example("stock"));
     world.store = (bytes) => writeFileSync(path, bytes);
     world.append = (bytes) => {
       const fd = openSync(path, "a");
@@ -1282,12 +1276,12 @@ describe("disk log", () => {
   });
 
   test("a trimmed tail is reported at startup and by skelpy call", async () => {
-    const source = await Bun.file("examples/stock.sky").text();
+    const source = await Bun.file("examples/stock/stock.sky").text();
     const dir = mkdtempSync(join(tmpdir(), "skelpy-warn-"));
     const sky = join(dir, "stock.sky");
     writeFileSync(sky, source);
     const path = `${sky}.log`;
-    const world = new World(load(source));
+    const world = new World(example("stock"));
     world.store = (bytes) => writeFileSync(path, bytes);
     world.append = (bytes) => {
       const fd = openSync(path, "a");
@@ -1325,11 +1319,11 @@ describe("disk log", () => {
   });
 
   test("commits removed from the file are counted", async () => {
-    const source = await Bun.file("examples/stock.sky").text();
+    const source = await Bun.file("examples/stock/stock.sky").text();
     const dir = mkdtempSync(join(tmpdir(), "skelpy-gap-"));
     const sky = join(dir, "stock.sky");
     writeFileSync(sky, source);
-    const world = new World(load(source));
+    const world = new World(example("stock"));
     attachLog(world, `${sky}.log`, { store: "file" });
     world.call("buy", "anna");
     world.call("buy", "anna");
@@ -1365,9 +1359,8 @@ describe("disk log", () => {
   });
 
   test("a copied log stays when the live log moves on", async () => {
-    const source = await Bun.file("examples/stock.sky").text();
     const path = join(tmpdir(), `skelpy-copy-${Date.now()}`);
-    const world = new World(load(source));
+    const world = new World(example("stock"));
     world.store = (bytes) => writeFileSync(path, bytes);
     world.append = (bytes) => {
       const fd = openSync(path, "a");
@@ -1529,8 +1522,7 @@ describe("declassify", () => {
 
 describe("the remaining v1 edges", () => {
   test("a repeated call id does not apply twice", async () => {
-    const source = await Bun.file("examples/stock.sky").text();
-    const world = new World(load(source));
+    const world = new World(example("stock"));
     expect(world.call("buy", "anna", [], undefined, "c1").ok).toBe(true);
     expect(world.call("buy", "anna", [], undefined, "c1").ok).toBe(true);
     expect(equal(world.read("stock")!, vint(4))).toBe(true);
@@ -4827,7 +4819,7 @@ describe("crossing keys are scoped to the effect they call", () => {
 
 describe("a server built into one file", () => {
   test("it serves the client it was built with, and reads no file beside it", async () => {
-    const server = serveProgram(await Bun.file("examples/stock.sky").text(), { embedded: true, runtime: "/* the client */", port: 0 });
+    const server = serveProgram(await Bun.file("examples/stock/stock.sky").text(), { embedded: true, runtime: "/* the client */", port: 0 });
     try {
       const res = await fetch(`http://localhost:${server.port}/runtime.js`);
       expect(res.status).toBe(200);

@@ -1,0 +1,10 @@
+<skelpy setup screen>
+  style "skelpy.css"
+  allow caller == operator
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <p>The desk</p>
+  </main>
+</template>

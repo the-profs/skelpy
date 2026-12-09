@@ -17,9 +17,9 @@ view Table(Booking) {
 shared bookings: List[Booking] = []
 shared tables = 12
 
-flow tonight(bookings) as Table limit 20 sort seats
+export flow tonight(bookings) as Table limit 20 sort seats
 
-effect book(personal name of caller: Text, seats: Int, note: Text) {
+export effect book(personal name of caller: Text, seats: Int, note: Text) {
   allow anyone
   if seats < 1 or seats > tables {
     reject "from 1 to {tables} seats"
@@ -27,33 +27,9 @@ effect book(personal name of caller: Text, seats: Int, note: Text) {
   bookings[caller] <- Booking { id: caller, name: name, seats: seats, note: note }
 }
 
-effect forget_me() {
+export effect forget_me() {
   allow anyone
   forget caller
-}
-
-screen Home sees Table {
-  local name = ""
-  local seats = "2"
-  local note = ""
-
-  column gap 12 {
-    text "{count(tonight) { b in true }} tables booked, {sum(tonight) { b in b.seats }} seats"
-    input name label "Your name"
-    input seats label "Seats"
-    input note label "A note only you see"
-    if Int.parse(seats) is some(n) {
-      button "book" -> book(name, n, note)
-    }
-    for b in tonight key b.id {
-      if b.note is some(mine) {
-        text "{b.seats} seats, your note: {mine}"
-      } else {
-        text "{b.seats} seats"
-      }
-    }
-    button "forget me" -> forget_me()
-  }
 }
 
 test "a table for two, and none for thirteen" {

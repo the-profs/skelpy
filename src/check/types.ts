@@ -1561,7 +1561,13 @@ class Checker {
         case "el": {
           // An attribute shows its holes as a text does.
           for (const attr of node.attrs) for (const part of attr.parts) if (part.k === "expr") this.shown(part.e, scope);
-          for (const on of node.on) this.action(on.action, scope);
+          for (const on of node.on) {
+            this.action(on.action, scope);
+            if (on.when) {
+              const cond = this.expr(on.when, scope);
+              if (!fits(cond, BOOL)) this.err(on.when.span, `when takes a Bool, found ${show(cond)}`);
+            }
+          }
           if (node.model) {
             const kept = this.prog.windows.get(this.screenName)?.get(node.model.name)?.ty ?? this.owns.get(node.model.name);
             if (!kept) this.err(node.model.span, `${node.model.name} is not a local or an own value of screen ${this.screenName}`, "s-model binds an input to one of them");

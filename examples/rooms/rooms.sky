@@ -17,14 +17,14 @@ view RoomCard(Room) {
 shared rooms: List[Room] = []
 shared opened = 0
 
-flow all_rooms(rooms) as RoomCard limit 50 sort title
+export flow all_rooms(rooms) as RoomCard limit 50 sort title
 
 // Run by the window: what it reads is painted again when it changes.
-pure summary() -> Text {
+export pure summary() -> Text {
   "{opened} opened"
 }
 
-effect open_room(title: Text, seats: Int) {
+export effect open_room(title: Text, seats: Int) {
   allow anyone
   if title.trim() == "" {
     reject "a room needs a title"
@@ -35,47 +35,6 @@ effect open_room(title: Text, seats: Int) {
   let id = Id.new()
   rooms[id] <- Room { id: id, title: title.trim(), seats: seats }
   opened <- opened + 1
-}
-
-screen Rooms sees RoomCard {
-  local title = ""
-  local seats = 1
-
-  column gap 12 {
-    form {
-      input title label "Title" placeholder "Reading room"
-      input seats: Int label "Seats" hint "a whole number"
-      button "Open" -> open_room(title, seats)
-      if refusal open_room is some(why) {
-        text "{why}"
-      }
-    }
-    text "{summary()}"
-    for room in all_rooms key room.id {
-      row gap 8 {
-        text "{room.title}: {room.seats} seats"
-        button "See {room.title}" -> go Seats(room.id)
-      }
-    }
-    button "Desk" -> go Desk()
-  }
-}
-
-screen Seats(room: Id) sees RoomCard {
-  column gap 12 {
-    for found in all_rooms key found.id {
-      if found.id == room {
-        text "Room {found.title}"
-        text "{found.seats} seats"
-      }
-    }
-    button "Back" -> back()
-  }
-}
-
-screen Desk {
-  allow caller == operator
-  text "The desk"
 }
 
 test "a room is opened, and one without seats is refused" {
