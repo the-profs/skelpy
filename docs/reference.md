@@ -354,6 +354,54 @@ export import billing.invoices { Invoice }      // in billing.sky: gives Invoice
 - A test file beside a module, `orders.test.sky` beside `orders.sky` (or beside the entry), holds tests, the pures they use, and imports. `skelpy test` reads it as part of that module, so its tests see the module's private names; it is not part of the program that runs, and not a program of its own.
 - `skelpy dev` reloads when any file of the program changes. `skelpy build` carries every file. `skelpy test` on a folder runs each program in it once, and not its modules as programs of their own.
 
+## Views
+
+A screen or a component may be a `.skyview` file, as a Vue file is: `<skelpy setup>` holds its Skelpy, and `<template>` its markup, HTML with holes that any CSS styles, Tailwind included. The design, with what comes next, is in [views](design/views.md). The compiler reads and checks views, and expands their components; the browser draws them from the next step of roadmap 3.9, so a program served today still shows its screens of nodes.
+
+```html
+<!-- ui/Card.skyview -->
+<skelpy setup>
+  props(title: Text, on_close: Action)
+  own open = false
+</skelpy>
+
+<template>
+  <article class="rounded-xl border p-4">
+    <h3 @click="open = not open">{title}</h3>
+    <div s-if="open"><slot>nothing more</slot></div>
+    <button @click="on_close">Close</button>
+  </article>
+</template>
+```
+
+```html
+<!-- Home.skyview -->
+<skelpy setup screen>
+  import app
+  import ui.Card
+  sees app.Row
+  local name = ""
+</skelpy>
+
+<template>
+  <main>
+    <Card s-for="b in app.all key b.id" :title="b.name" @close="name = ''" class="mb-2">{b.seats} seats</Card>
+  </main>
+</template>
+```
+
+- A program with views is a folder with a `sky.json`. Its views are every `.skyview` under the folder, but in `packages/`, `dist/`, `node_modules/`, a folder whose name starts with a dot, and a folder of another program, one with a `sky.json` of its own. A `.skyview` in a folder without a `sky.json` does not compile.
+- A view is named by its file, which starts with a capital letter: `ui/Card.skyview` is `Card`, and `Home.skyview` the screen `Home`, at `/Home`. Two views of one name do not compile, nor a view named as a declaration of the entry. `<skelpy setup screen>` makes a screen, `<skelpy setup screen home>` the one at `/`; without one, the first screen of the entry is, or else the first screen of the views in the order of their paths.
+- The setup of a component holds `props(...)`, `own` values, `pure`s, and `import`s; a screen's holds `params(...)`, `sees`, `allow`, `local`, `presence`, `own`, `pure`s, and `import`s. Anything else is a module's, and does not compile there.
+- A view imports a module as a module does, the entry by the name `main` gives it in `sky.json`, and another view by its file, `import ui.Card`, used as `<Card>`, or `import ui.Card as Panel`. The views of one folder see each other without an import. A tag that names no view the file imports or its folder holds does not compile, and a `.sky` file does not import a view.
+- `{expr}` is a hole in a text or an attribute, shown as text and never as markup. `:name="expr"` is an attribute whose value is the expression; `class` and `:class` are one class, as `style` and `:style` are. A text inside an attribute is written between single quotes, `'Ada'`, and a character by its HTML name, `&amp;`, `&lt;`, `&lbrace;`, or its number.
+- `@click`, `@submit`, `@input`, `@change`, and `@enter` take an action: an effect called, `go Screen(...)`, `back`, `name = expr` on a `local` or an `own` value, or the name of an action a component was given, `on_close`.
+- `s-if`, `s-else-if`, and `s-else` on elements side by side are one condition. `s-for="b in flow key b.id"` repeats an element. `s-model="name"` binds an input, a textarea, or a select to a `local` or `own` value of `Text` or `Int`. `s-live="300.ms"` makes its `@input` wait. `s-scroll="flow"` makes an element the window of a flow, and `s-form` clears its inputs when a call of its buttons commits.
+- A component is used by its tag: `:title="..."` gives a prop, `title="..."` gives it a text, `@close="..."` gives the prop `on_close` an action, and what is between its tags goes to its `<slot>`, or to `<slot name="actions">` from `<template #actions>`. What it is given is of the kind of its prop. `class`, `style`, `id`, `title`, `role`, `aria-*`, and `data-*` that it does not take as props fall through to its root: `class` and `style` are added to the root's, any other takes the place of the root's. A component reads its props, its `own` values, and the program's declarations, and nothing of the screen it is used in.
+- `own open = false` is a value of one instance of a component, or of a screen, on the device: its actions set it, its template reads it, and the server never receives it. Each place a component is used has its own.
+- A template holds one element at its root. `<script>`, `<style>`, `<iframe>`, an attribute `on...` or `v-...`, and an address in `href`, `src`, or `action` whose scheme is not `http`, `https`, or `mailto` do not compile (`skelpy explain view-markup`).
+- What a screen reader says has to be there: an input bound by `s-model` has a label, a `<label>` around it, one whose `for` names its `id`, or an `aria-label`; a button has a text or an `aria-label`; an `<img>` has an `alt` (`skelpy explain screen-reader`).
+
 ## Files
 
 | File | Role |

@@ -43,12 +43,14 @@ export function checkNames(items: Item[], outside = new Map<string, string>()) {
     }
     if (item.k === "component") {
       bindParams(item.params, here, "parameter");
+      stmts(item.own ?? [], here);
       ui(item.ui, here);
     }
     if (item.k === "screen") {
       bindParams(item.params, here, "parameter");
       stmts(item.locals, here);
       stmts(item.presence, here);
+      stmts(item.own ?? [], here);
       if (item.allow) expr(item.allow, here);
       ui(item.ui, here);
     }
@@ -140,7 +142,7 @@ function stmts(body: Stmt[], scope: Scope) {
 }
 
 // What a statement makes is made after its expressions are read, and each block it holds is a scope of its own.
-const MADE: Partial<Record<Stmt["k"], string>> = { let: "variable", local: "local", presence: "presence", session: "session" };
+const MADE: Partial<Record<Stmt["k"], string>> = { let: "variable", local: "local", presence: "presence", session: "session", own: "own value" };
 
 function stmt1(s: Stmt, scope: Scope) {
   mapStmtExprs(s, (e) => {

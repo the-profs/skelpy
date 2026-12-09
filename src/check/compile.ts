@@ -11,6 +11,7 @@ import { checkComponents, expandUi } from "./ui/expand.ts";
 import { checkValueExpr, isConnection } from "./expr.ts";
 import { checkPure, propagateServerPures } from "./pure.ts";
 import { checkFlow, checkScreen } from "./ui/screen.ts";
+import { checkMarkup } from "./ui/markup.ts";
 import { checkTypes } from "./types.ts";
 import { linkModules } from "./modules.ts";
 import { checkShapes } from "./shapes.ts";
@@ -57,7 +58,7 @@ export function compile(source: string, items: Item[], linked = false): Program 
   attempt(() => checkComponents(prog));
   attempt(() => checkWas(prog));
   settle();
-  for (const screen of prog.screens.values()) attempt(() => (screen.ui = expandUi(screen.ui, prog.components, 0)));
+  for (const screen of prog.screens.values()) attempt(() => (screen.ui = expandUi(screen.ui, prog.components, 0, (screen.own ??= []))));
   attempt(() => checkRecords(prog));
   attempt(() => checkShapes(prog));
   attempt(() => checkSecrets(prog));
@@ -72,6 +73,7 @@ export function compile(source: string, items: Item[], linked = false): Program 
   for (const view of prog.views.values()) attempt(() => checkLookups(prog, view));
   for (const view of prog.views.values()) attempt(() => checkOwned(prog, view));
   for (const screen of prog.screens.values()) attempt(() => checkScreen(prog, screen));
+  for (const screen of prog.screens.values()) attempt(() => checkMarkup(screen));
   attempt(() => checkMigrates(prog));
   for (const flow of prog.flows.values()) attempt(() => checkFlow(flow, prog));
   for (const item of items) attempt(() => walkItem(item, (e) => checkValueExpr(e, prog)));

@@ -11,12 +11,12 @@ import { pureReads } from "../pure.ts";
 export function checkScreen(prog: Program, screen: Item & { k: "screen" }) {
   const hidden = hiddenFields(screen, prog);
   // A bare name that the screen binds itself is not a read of a hidden field.
-  const own = new Set<string>([...screen.params.map((p) => p.name), ...[...screen.locals, ...screen.presence].flatMap((s) => (s.k === "local" || s.k === "presence" ? [s.name] : []))]);
+  const own = new Set<string>([...screen.params.map((p) => p.name), ...[...screen.locals, ...screen.presence, ...(screen.own ?? [])].flatMap((s) => (s.k === "local" || s.k === "presence" || s.k === "own" ? [s.name] : []))]);
   // What the window itself holds, without the rows of its loops.
   const window = new Set(own);
   loopNames(screen.ui, own);
-  for (const local of [...screen.locals, ...screen.presence]) {
-    if (local.k === "local" || local.k === "presence") walkExpr(local.expr, (e) => rejectIdNew(e));
+  for (const local of [...screen.locals, ...screen.presence, ...(screen.own ?? [])]) {
+    if (local.k === "local" || local.k === "presence" || local.k === "own") walkExpr(local.expr, (e) => rejectIdNew(e));
   }
   if (screen.allow) walkExpr(screen.allow, (e) => rejectIdNew(e));
   checkFors(screen.ui, prog, screen);

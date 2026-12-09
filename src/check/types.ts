@@ -255,7 +255,14 @@ export function typeErrors(prog: Program): TypeError[] {
 }
 
 export function checkTypes(prog: Program, source = "") {
-  const found = typeErrors(prog);
+  // A mistake inside a component is found once for each place it is used, and said once.
+  const seen = new Set<string>();
+  const found = typeErrors(prog).filter((item) => {
+    const key = `${item.span.file ?? ""}:${item.span.line}:${item.span.col}:${item.message}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
   if (found.length === 0) return;
   if (process.env.SKELPY_TYPES === "report") {
     for (const item of found) console.error(`types ${item.span.line}:${item.span.col}: ${item.message} [${item.in}] | ${(source.split("\n")[item.span.line - 1] ?? "").trim()}`);
@@ -409,6 +416,8 @@ class Checker {
   private dynamic = new Map<string, Record<string, Ty>>();
   private letCall: SExpr | null = null;
   private screenName = "";
+  // The own values of the screen being checked, which its actions set as they set a local, and the window never sends.
+  private owns = new Map<string, Ty>();
   // What an effect gives to a window name with `=`, checked when every screen has said what it keeps.
   private assigns: { name: string; got: Ty; span: Span; at: string }[] = [];
 
@@ -679,6 +688,7 @@ class Checker {
         return;
       case "local":
       case "presence":
+      case "own":
         scope.set(stmt.name, this.expr(stmt.expr, scope));
         return;
       case "assign": {
@@ -1438,7 +1448,7 @@ class Checker {
       const marks = marksOfShared(this.prog, flow.collection);
       scope.set(flow.name, withMarks({ k: "list", of: withMarks(view && this.prog.records.has(view.of) ? this.rowOf(view) : ANY, [marks]) }, [marks]));
     }
-    for (const local of [...screen.locals, ...screen.presence]) this.stmt(local, scope, { effect: null, result: null, out: { result: null } });
+    for (const local of [...screen.locals, ...screen.presence, ...(screen.own ?? [])]) this.stmt(local, scope, { effect: null, result: null, out: { result: null } });
     // A total of a flow is the value its expression has over the flow's rows.
     for (const total of this.prog.totals.values()) if (total.screen === screen.name) scope.set(total.name, this.expr(total.expr, scope));
     formResets(screen.ui, screen.locals);
@@ -1447,6 +1457,7 @@ class Checker {
       if (s.k === "local" || s.k === "presence") keeps.set(s.name, { ty: scope.get(s.name) ?? ANY, presence: s.k === "presence" });
     }
     this.prog.windows.set(screen.name, keeps);
+    this.owns = new Map((screen.own ?? []).flatMap((s) => (s.k === "own" ? [[s.name, scope.get(s.name) ?? ANY] as const] : [])));
     // `presence` is how many windows are there, and for each thing a window puts there, what the others put.
     const name = `presence of ${screen.name}`;
     const others: Record<string, Ty> = { count: INT };
@@ -1534,6 +1545,31 @@ class Checker {
           for (const call of [node.call, node.else]) if (call) this.callEffect(call.name, call.args, scope, node.span, "an input");
           break;
         }
+        case "el": {
+          // An attribute shows its holes as a text does.
+          for (const attr of node.attrs) for (const part of attr.parts) if (part.k === "expr") this.shown(part.e, scope);
+          for (const on of node.on) this.action(on.action, scope);
+          if (node.model) {
+            const kept = this.prog.windows.get(this.screenName)?.get(node.model.name)?.ty ?? this.owns.get(node.model.name);
+            if (!kept) this.err(node.model.span, `${node.model.name} is not a local or an own value of screen ${this.screenName}`, "s-model binds an input to one of them");
+            else if (!fits(kept, TEXT) && !fits(kept, INT)) this.err(node.model.span, `${node.model.name} is ${show(kept)}, and an input holds Text or an Int`);
+          }
+          if (node.scroll && !this.prog.flows.has(node.scroll)) this.errName(node.span, `unknown flow ${node.scroll}`, node.scroll, this.prog.flows.keys());
+          this.ui(node.children, scope);
+          break;
+        }
+        case "slot":
+          this.ui(node.children, scope);
+          break;
+        case "given":
+          // What a component is given is of the kind its prop is, where it is given.
+          for (const prop of node.props) {
+            const got = this.expr(prop.expr, scope);
+            const want = this.declared(prop.type);
+            if (!fits(got, want)) this.err(prop.expr.span, `${prop.name} of ${node.component} is ${show(want)}, found ${show(got)}`);
+          }
+          this.ui(node.children, scope);
+          break;
         case "component":
           break;
       }
@@ -1546,7 +1582,7 @@ class Checker {
     } else if (action.k === "assign") {
       const got = this.expr(action.expr, scope);
       // A button changes what its window keeps, as `=` does in an effect, and nothing else.
-      const kept = this.prog.windows.get(this.screenName)?.get(action.name);
+      const kept = this.prog.windows.get(this.screenName)?.get(action.name) ?? (this.owns.has(action.name) ? { ty: this.owns.get(action.name)! } : undefined);
       if (!kept) {
         const near = didYouMean(action.name, [...(this.prog.windows.get(this.screenName)?.keys() ?? [])]);
         this.err(action.span, this.prog.shared.has(action.name) ? `${action.name} is shared, and a button does not write shared state` : `${action.name} is not a local or a presence of screen ${this.screenName}`, near ?? "call an effect to change shared state");

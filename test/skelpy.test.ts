@@ -1422,7 +1422,9 @@ describe("packages", () => {
     const program = resolveProgram(source, app);
     expect(program.pures.has("shop.price.format")).toBe(true);
     const screen = [...program.screens.values()][0]!;
-    expect(screen.ui[0]?.k).toBe("text");
+    // The component is put in its place, with what it was given.
+    expect(screen.ui[0]?.k).toBe("given");
+    expect(screen.ui[0]?.k === "given" && screen.ui[0].children[0]?.k).toBe("text");
     writeFileSync(join(app, "packages", "shop.price", "lib.sky"), "export pure format(value: Money[eur]) -> Text { \"other\" }\n");
     expect(() => resolveProgram(source, app)).toThrow();
     publishPackage(created);

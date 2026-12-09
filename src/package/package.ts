@@ -8,6 +8,7 @@ import { eachStmt } from "../check/walk.ts";
 import { fail, type Span } from "../errors/errors.ts";
 import { rememberSource } from "../errors/render.ts";
 import { replaceFile } from "../log/disk.ts";
+import { parseView } from "../syntax/view.ts";
 import type { Param, SType } from "../syntax/expr.ts";
 import { EXPORTABLE, parse, type Item, type Stmt } from "../syntax/parser.ts";
 import { readSource } from "../syntax/source.ts";
@@ -407,6 +408,7 @@ export function programUnits(source: string, dir: string | Tree, entry = "", tes
     const exact = present.includes(`${segments.at(-1)}.sky`);
     const text = exact ? tree.read(file) : null;
     if (text === null) {
+      if (present.includes(`${segments.at(-1)}.skyview`)) fail(from.span, `${segments.join("/")}.skyview is a view, and a module does not import one: the data does not depend on how it is shown`, "import the module from the view");
       const near = present.find((name) => name.toLowerCase() === `${segments.at(-1)}.sky`);
       fail(from.span, near ? `${file} is written ${folder ? `${folder}/` : ""}${near} in the folder` : `${file} is not in the program's folder`, near ? "a module's file is named in lower case, as its import" : undefined);
     }
@@ -440,8 +442,62 @@ export function programUnits(source: string, dir: string | Tree, entry = "", tes
     order.push(path);
   };
   visit("", parsed.get("")!, [""]);
-  return { units: order.map((path) => ({ path, items: parsed.get(path)! })), files };
+  const views = viewFiles(tree);
+  // The views of the program, after the modules they import, which never import them. Views find each other by
+  // owner, so a screen and the one it goes back to may each import the other.
+  const viewPaths = new Set(views.map((file) => file.slice(0, -".skyview".length).split("/").join(".")));
+  const viewUnits: Unit[] = [];
+  // The entry is named as its sky.json names it, which a built server, carrying it under another name, keeps.
+  const manifest = views.length > 0 ? tree.read("sky.json") : null;
+  const main = manifest === null ? undefined : checkManifest(parseJson(manifest, "sky.json"), true).main;
+  const entryName = main ? main.slice(0, -".sky".length).split("/").join(".") : entryModule;
+  for (const file of views) {
+    const body = readSource(tree.read(file)!);
+    files.set(file, body);
+    rememberSource(file, body);
+    const items = parseView(body, file);
+    for (const item of items) {
+      if (item.k !== "import") continue;
+      // A view imports the program's entry as it imports any module, by its name, which is the module "".
+      if (item.module === entryName && entryName !== "") {
+        if (!item.names && !item.as) item.as = entryName.split(".").at(-1)!;
+        item.module = "";
+      }
+      if (viewPaths.has(item.module) || state.get(item.module) === "done") continue;
+      visit(item.module, read(item.module, item), [item.module]);
+    }
+    viewUnits.push({ path: file.slice(0, -".skyview".length).split("/").join("."), items, file, view: true });
+  }
+  return { units: [...order.map((path) => ({ path, items: parsed.get(path)! })), ...viewUnits], files };
 }
+
+// The `.skyview` files of a program, in the order of their paths. A program with views is a folder with a `sky.json`,
+// and its views are every `.skyview` under it but in a folder of packages, of what a build wrote, of another program
+// (one with a `sky.json` of its own), or one whose name starts with a dot. A folder of programs of one file each, as
+// `examples/` is, has none, since a view there would be every program's.
+function viewFiles(tree: Tree): string[] {
+  const top = tree.list("");
+  if (!top.includes("sky.json")) {
+    const loose = top.find((name) => name.endsWith(".skyview"));
+    if (loose) fail({ line: 1, col: 1, file: loose }, `${loose} is a view of no program: a program with views is a folder with a sky.json`, 'a sky.json beside it, with "name", "version", and "main": "app.sky"');
+    return [];
+  }
+  const walk = (dir: string): string[] => {
+    const out: string[] = [];
+    for (const name of [...tree.list(dir)].sort()) {
+      const path = dir ? `${dir}/${name}` : name;
+      if (name.endsWith(".skyview")) out.push(path);
+      else if (!name.startsWith(".") && !(dir === "" && SKIPPED.has(name)) && !name.includes(".")) {
+        // A name without a dot that lists something is a folder.
+        const inner = tree.list(path);
+        if (inner.length > 0 && !inner.includes("sky.json")) out.push(...walk(path));
+      }
+    }
+    return out;
+  };
+  return walk("");
+}
+const SKIPPED = new Set(["packages", "dist", "node_modules"]);
 
 // The oldest skelpy a program says it needs, against this one. A program that needs a newer one stops here, before
 // anything of it is read as this version would read it.

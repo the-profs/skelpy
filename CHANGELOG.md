@@ -6,6 +6,8 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 
 ### Added
 
+- Screens and components as `.skyview` files, the first step of roadmap 3.9: `<skelpy setup>` holds a view's Skelpy and `<template>` its HTML, with holes, `:attr`, `@click` and the other events, `s-if`, `s-for`, `s-model`, and components used by their tag with typed props, events, slots, attributes that fall through to their root, and `own` values of each instance. The compiler reads, links, and checks them in a program folder with a `sky.json`; the browser draws them from the next step. A template that runs code or is not well made, a view a file does not import, and an input, a button, or a picture that says nothing to a screen reader do not compile (`skelpy explain view-markup`, `view-import`, `screen-reader`).
+
 - Each person has a key, and the log keeps every personal value of theirs sealed with it: an event, a checkpoint, a message waiting, and the hash of a crossing's arguments (roadmap 4.3). The keys are kept beside the log in `<file.sky>.log.keys`, which `skelpy copy` does not take, and `forget` deletes the key once its event is on disk, so a copy or backup of the log taken before the forget holds nothing of the person. Back up the file of keys apart from the log. The first commit of a new person waits for one more write to disk, of their key.
 - `skelpy map` says who sees each field of each record, and through what (roadmap 4.2): a view and the flows and screens that show it, only the person a personal field or a field `to` a person names, a total a screen receives, a copy read from a replica, a message to another effect, or no window at all. `--field Booking.note` prints that one line, the MCP `map` tool takes `field` too, and `--diff` has a line for each change to who sees a field.
 - A field of a view may reach only its owner (roadmap 3.8): `note to author` sends it to the window of the person the row's `author` names, and every other window receives it empty, so a screen reads it as an `Option`. A flow does not filter or sort by it, and a total does not read it (`skelpy explain owned-field`).
@@ -86,6 +88,8 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 - A hole of a screen's text shows a value: an Option is tested with `is some(name)` first, and a list or a record is shown by its fields, as in any other text.
 
 ### Fixed
+
+- What a component is given is checked against the kind of its prop: `Tag(label: 1)` for `component Tag(label: Text)` compiled, and showed `1`; it now does not compile, where it is given. A mistake inside a component used in many places is said once.
 
 - `declassify(first(...))` compiled and failed `forbidden` on every call: a first or a last is one row, one person's. It does not compile now.
 - A screen that compares a row of a flow over a replica, or a field read from one, with a row of a flow over what it copies does not compile, as in an effect and a pure. A screen did not follow the rows of its flows, and such a comparison compiled.

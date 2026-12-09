@@ -32,6 +32,8 @@ export type Stmt =
   | { k: "local"; name: string; expr: SExpr; span: Span }
   // `across` shares it with the windows on the screen whatever its arguments, and not only those at the same place.
   | { k: "presence"; name: string; expr: SExpr; span: Span; across?: boolean }
+  // A value of one screen or component on the device, which the server never receives (docs/design/views.md).
+  | { k: "own"; name: string; expr: SExpr; span: Span }
   | { k: "tell"; op: string; arg: string; args: SExpr[]; span: Span }
   | { k: "reject"; text: SExpr; span: Span }
   | { k: "forget"; subject: SExpr; span: Span }
@@ -65,12 +67,13 @@ export type Item =
   | { k: "pure"; name: string; params: Param[]; ret: SType; body: SExpr; span: Span }
   // `reads catalog[product]` says that the effect reads a row of a replica, which may be old, and which row.
   | { k: "effect"; name: string; params: Param[]; ret?: SType; locks: string[]; reads: Read[]; body: Stmt[]; was?: Was; span: Span }
-  | { k: "screen"; name: string; params: Param[]; sees: string[]; allow: SExpr | null; locals: Stmt[]; presence: Stmt[]; ui: Ui[]; was?: Was; span: Span }
+  // `own` are a view's own values, on the device (docs/design/views.md); `home` is the view of a screen that opens at `/`.
+  | { k: "screen"; name: string; params: Param[]; sees: string[]; allow: SExpr | null; locals: Stmt[]; presence: Stmt[]; own?: Stmt[]; ui: Ui[]; home?: true; was?: Was; span: Span }
   // `sort field desc` orders from the largest; `limit 50 from end` shows the last rows of that order, as a chat does.
   | { k: "flow"; name: string; collection: string; params: Param[]; view: string; limit: number; fromEnd?: boolean; where: SExpr | null; sort: string | null; desc?: boolean; span: Span }
   | { k: "enum"; name: string; tags: string[]; was?: Was; span: Span }
   | { k: "test"; name: string; body: Stmt[]; span: Span }
-  | { k: "component"; name: string; params: Param[]; ui: Ui[]; span: Span }
+  | { k: "component"; name: string; params: Param[]; own?: Stmt[]; ui: Ui[]; span: Span }
   // `use shop { base as unit }`, `use shop`, `use shop as s`, `use shop.rounding`: a package, or a module of one.
   | { k: "use"; package: string; names?: { name: string; as: string }[]; as?: string; span: Span }
   // `import orders` reads `orders.sky` of the program, `import admin.reports` reads `admin/reports.sky`.
@@ -104,6 +107,39 @@ export const MODULE_EXPORTABLE: ReadonlySet<Item["k"]> = new Set([...EXPORTABLE,
 export function parse(source: string, file?: string): Item[] {
   return new Parser(lex(readSource(source), file)).program();
 }
+
+// The pieces of a view (syntax/view.ts), each read from its place in the file, `at`, so what is said of it names that
+// place: the setup, an expression, a condition, an action, and the head of an `s-for`.
+export function parseSetup(source: string, file: string, at: Span, view: { name: string; screen: boolean; span: Span }): Item[] {
+  return whole(source, file, at, (p) => p.setup(view));
+}
+
+export function parseExprAt(source: string, file: string, at: Span): SExpr {
+  return whole(source, file, at, (p) => p.expr());
+}
+
+export function parseConditionAt(source: string, file: string, at: Span): SExpr {
+  return whole(source, file, at, (p) => p.condition());
+}
+
+export function parseActionAt(source: string, file: string, at: Span): Action {
+  return whole(source, file, at, (p) => p.action());
+}
+
+export function parseForAt(source: string, file: string, at: Span): ForHead {
+  return whole(source, file, at, (p) => p.forHead(at));
+}
+
+// A piece read whole: what follows it in its text is a mistake.
+function whole<T>(source: string, file: string, at: Span, read: (p: Parser) => T): T {
+  const parser = new Parser(lex(source, file, at));
+  const out = read(parser);
+  parser.done();
+  return out;
+}
+
+// What `for item in source key k` says: a flow, with its arguments, or a list read in place.
+export type ForHead = { item: string; flow: string; source: SExpr | null; args: SExpr[]; key: SExpr | null };
 
 // How deep a program may nest: an expression in another, a block in another. Past it the compiler says where,
 // instead of running out of stack.
@@ -142,6 +178,113 @@ class Parser {
     const items: Item[] = [];
     while (!this.eof()) items.push(this.item());
     return items;
+  }
+
+  done() {
+    if (!this.eof()) fail(this.peek().span, `unexpected ${this.desc(this.peek())}`);
+  }
+
+  // The setup of a view: what its template reads besides its markup. A screen's says what its window receives and
+  // holds, as a screen's head does; a component's says its props. Both may have imports, `own` values, and pures.
+  setup(view: { name: string; screen: boolean; span: Span }): Item[] {
+    const items: Item[] = [];
+    let params: Param[] | null = null;
+    const sees: string[] = [];
+    let allow: SExpr | null = null;
+    const locals: Stmt[] = [];
+    const presence: Stmt[] = [];
+    const own: Stmt[] = [];
+    const where = view.screen ? "a screen's setup" : "a component's setup";
+    while (!this.eof()) {
+      const t = this.peek();
+      if (t.k === "id" && t.s === "import") items.push(this.importItem(true));
+      else if (t.k === "kw" && t.s === "pure") items.push(this.pure());
+      else if (t.k === "id" && (t.s === "props" || t.s === "params") && this.symAt(1, "(")) {
+        const word = t.s === "props" ? (view.screen ? "params" : "props") : view.screen ? "params" : "props";
+        if (t.s !== word) fail(t.span, `${where} says ${word}(...), and not ${t.s}`, `${word}(...)`);
+        if (params) fail(t.span, `${where} says ${word} once`);
+        this.i++;
+        params = this.params();
+      } else if (t.k === "id" && t.s === "own") {
+        this.i++;
+        const name = this.eatId();
+        this.eatSym("=");
+        own.push({ k: "own", name, expr: this.expr(), span: t.span });
+      } else if (view.screen && t.k === "kw" && t.s === "sees") {
+        this.eatKw("sees");
+        sees.push(this.qname());
+        while (this.isSym(",")) {
+          this.eatSym(",");
+          sees.push(this.qname());
+        }
+      } else if (view.screen && t.k === "kw" && t.s === "allow") {
+        if (allow) fail(t.span, `screen ${view.name} says allow once`);
+        this.eatKw("allow");
+        allow = this.expr();
+      } else if (view.screen && t.k === "kw" && t.s === "local") {
+        this.eatKw("local");
+        const name = this.eatId();
+        this.eatSym("=");
+        locals.push({ k: "local", name, expr: this.expr(), span: t.span });
+      } else if (view.screen && t.k === "kw" && t.s === "presence") {
+        this.eatKw("presence");
+        const name = this.eatId();
+        this.eatSym("=");
+        const expr = this.expr();
+        const across = this.isId("across");
+        if (across) this.i++;
+        presence.push({ k: "presence", name, expr, span: t.span, ...(across ? { across: true } : {}) });
+      } else {
+        const word = t.k === "kw" || t.k === "id" ? t.s : this.desc(t);
+        const model = ["effect", "shared", "record", "view", "flow", "enum", "message", "secret", "gate", "replica", "every", "test", "migrate", "screen", "component"].includes(word);
+        fail(
+          t.span,
+          model ? `${where} does not hold ${/^[aeiou]/.test(word) ? "an" : "a"} ${word}: it belongs to a .sky module` : `${where} holds imports, ${view.screen ? "params(...), sees, allow, local, presence" : "props(...)"}, own values, and pures, and not ${word}`,
+          model ? `declare it in a .sky module, and import that module here` : undefined,
+        );
+      }
+    }
+    const ui: Ui[] = [];
+    if (view.screen) items.push({ k: "screen", name: view.name, params: params ?? [], sees, allow, locals, presence, own, ui, span: view.span });
+    else items.push({ k: "component", name: view.name, params: params ?? [], own, ui, span: view.span });
+    return items;
+  }
+
+  forHead(at: Span): ForHead {
+    const item = this.eatId();
+    this.eatKw("in");
+    return { item, ...this.forSource(at) };
+  }
+
+  // What a `for` walks, after `in`, and its key: shared by a screen's `for` and a view's `s-for`.
+  private forSource(span: Span): Omit<ForHead, "item"> {
+    const head = this.isKw("presence") ? this.eatKw("presence").s : this.eatId();
+    let flow = head;
+    let source: SExpr | null = null;
+    // A flow of a module is named with its module, `orders.all`; only `presence.name` is a value read in place.
+    if (head !== "presence") {
+      while (this.isSym(".")) {
+        this.eatSym(".");
+        flow = `${flow}.${this.eatId()}`;
+      }
+    }
+    if (this.isSym(".")) {
+      let expr: SExpr = { k: "name", n: head, span };
+      while (this.isSym(".")) {
+        this.eatSym(".");
+        const at = this.peek().span;
+        expr = { k: "field", a: expr, name: this.eatId(), at, span };
+      }
+      source = expr;
+      flow = "";
+    }
+    const args = !source && this.isSym("(") ? this.args() : [];
+    let key: SExpr | null = null;
+    if (this.isWord("key")) {
+      this.i++;
+      key = this.expr();
+    }
+    return { flow, source, args, key };
   }
 
   private item(): Item {
@@ -221,12 +364,17 @@ class Parser {
     return { k: "use", package: pkg, names, span };
   }
 
-  private importItem(): Item {
+  // A view imports views too, whose file is named as its tag is: `import ui.BookingCard`.
+  private importItem(view = false): Item {
     const span = this.peek().span;
     this.i++;
     const at = this.peek().span;
     const module = this.qname();
-    if (!/^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$/.test(module)) {
+    const viewName = view && /^([a-z][a-z0-9_]*\.)*[A-Z][A-Za-z0-9]*$/.test(module);
+    if (!view && /^([a-z][a-z0-9_]*\.)*[A-Z][A-Za-z0-9]*$/.test(module)) {
+      fail(at, `${module} is a view, and a module does not import one: the data does not depend on how it is shown`, "import the module from the view");
+    }
+    if (!viewName && !/^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$/.test(module)) {
       fail(at, `${module} is not a module name`, "a module is named by its path from the program's folder, in lower case: import orders, import admin.reports");
     }
     if (this.isKw("as")) {
@@ -929,32 +1077,7 @@ class Parser {
       const span = this.eatKw("for").span;
       const item = this.eatId();
       this.eatKw("in");
-      const head = this.isKw("presence") ? this.eatKw("presence").s : this.eatId();
-      let flow = head;
-      let source: SExpr | null = null;
-      // A flow of a module is named with its module, `orders.all`; only `presence.name` is a value read in place.
-      if (head !== "presence") {
-        while (this.isSym(".")) {
-          this.eatSym(".");
-          flow = `${flow}.${this.eatId()}`;
-        }
-      }
-      if (this.isSym(".")) {
-        let expr: SExpr = { k: "name", n: head, span };
-        while (this.isSym(".")) {
-          this.eatSym(".");
-          const at = this.peek().span;
-          expr = { k: "field", a: expr, name: this.eatId(), at, span };
-        }
-        source = expr;
-        flow = "";
-      }
-      const args = !source && this.isSym("(") ? this.args() : [];
-      let key: SExpr | null = null;
-      if (this.isWord("key")) {
-        this.i++;
-        key = this.expr();
-      }
+      const { flow, source, args, key } = this.forSource(span);
       this.eatSym("{");
       const children: Ui[] = [];
       while (!this.isSym("}")) children.push(this.ui());
@@ -1042,7 +1165,7 @@ class Parser {
     return children;
   }
 
-  private action(): Action {
+  action(): Action {
     if (this.isKw("back")) {
       const span = this.eatKw("back").span;
       this.eatSym("(");
@@ -1127,7 +1250,7 @@ class Parser {
 
   // The condition of an `if` is followed by its block, so `if state == Paid {` opens the block and is not a record
   // `Paid { }`. A record in a condition is written in parentheses, `if found == (Point { x: 1 }) {`.
-  private condition(): SExpr {
+  condition(): SExpr {
     const was = this.noRecord;
     this.noRecord = true;
     try {
@@ -1199,7 +1322,7 @@ class Parser {
     return { k: "if", cond, then, else: els, span };
   }
 
-  private expr(): SExpr {
+  expr(): SExpr {
     return this.enter(() => this.bin(0));
   }
 

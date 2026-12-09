@@ -3,11 +3,21 @@ import { describe, expect, test } from "bun:test";
 import { CompileError } from "../src/errors/errors.ts";
 import { KINDS, kindOf } from "../src/errors/kinds.ts";
 import { load } from "../src/runtime/world.ts";
-import { mistakesOf } from "./helpers.ts";
+import { mistakesOf, programOf } from "./helpers.ts";
 
 const pages = await Bun.file(new URL("../docs/errors.md", import.meta.url)).text();
 const sections = pages.split(/^(?=## )/m).slice(1).map((part) => ({ code: /^## (\S+)/.exec(part)![1]!, text: part }));
 const mistakesIn = (source: string): CompileError[] => mistakesOf(() => load(source));
+
+// A block of views is a program's views: each file after a line `<!-- path -->`, or Home.skyview, in a folder with
+// a sky.json and an empty program beside them.
+function viewMistakes(block: string): CompileError[] {
+  const files: Record<string, string> = { "sky.json": '{ "name": "app", "version": "0.1.0", "main": "app.sky" }', "app.sky": "" };
+  const marked = [...block.matchAll(/^<!-- (\S+) -->\n/gm)];
+  if (marked.length === 0) files["Home.skyview"] = block;
+  marked.forEach((mark, i) => (files[mark[1]!] = block.slice(mark.index! + mark[0].length, marked[i + 1]?.index ?? block.length)));
+  return mistakesOf(() => programOf(files));
+}
 
 describe("each kind of mistake has a page, and each page shows its mistake", () => {
   test("the kinds and the pages are the same", () => {
@@ -19,7 +29,11 @@ describe("each kind of mistake has a page, and each page shows its mistake", () 
       const right = [...section.text.matchAll(/^```sky\n([\s\S]*?)^```$/gm)].map((block) => block[1]!);
       for (const source of wrong) expect(mistakesIn(source).map((err) => kindOf(err.reason))).toContain(section.code);
       for (const source of right) expect(mistakesIn(source).map((err) => err.message)).toEqual([]);
-      expect(wrong.length + right.length + [...section.text.matchAll(/^```sky fragment\n/gm)].length).toBeGreaterThan(0);
+      const wrongViews = [...section.text.matchAll(/^```skyview wrong\n([\s\S]*?)^```$/gm)].map((block) => block[1]!);
+      const rightViews = [...section.text.matchAll(/^```skyview\n([\s\S]*?)^```$/gm)].map((block) => block[1]!);
+      for (const block of wrongViews) expect(viewMistakes(block).map((err) => kindOf(err.reason))).toContain(section.code);
+      for (const block of rightViews) expect(viewMistakes(block).map((err) => err.message)).toEqual([]);
+      expect(wrong.length + right.length + wrongViews.length + rightViews.length + [...section.text.matchAll(/^```sky fragment\n/gm)].length).toBeGreaterThan(0);
     });
   }
 });

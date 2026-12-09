@@ -1,0 +1,267 @@
+// Screens and components as `.skyview` files: docs/design/views.md.
+import { describe, expect, test } from "bun:test";
+import type { Program } from "../src/check/program.ts";
+import type { Ui } from "../src/syntax/ui.ts";
+import { parseView } from "../src/syntax/view.ts";
+import { innerUis } from "../src/check/walk.ts";
+import { join } from "path";
+import { collectProgram } from "../src/serve/bundle.ts";
+import { folders, mistakesOf, programOf } from "./helpers.ts";
+
+const folder = folders("views");
+
+const manifest = '{ "name": "shop", "version": "0.1.0", "main": "app.sky" }';
+
+const app = `record Booking {
+  id: Id
+  name: Text
+  seats: Int
+}
+
+export view Row(Booking) {
+  allow anyone
+  id
+  name
+  seats
+}
+
+shared bookings: List[Booking] = []
+
+export flow all(bookings) as Row limit 20
+
+export effect book(name: Text, seats: Int) {
+  allow anyone
+  bookings[caller] <- Booking { id: caller, name: name, seats: seats }
+}
+`;
+
+const card = `<skelpy setup>
+  props(title: Text, on_close: Action)
+  own open = false
+</skelpy>
+
+<template>
+  <article class="card">
+    <h3>{title}</h3>
+    <button @click="open = not open" :aria-expanded="open">Details</button>
+    <div s-if="open"><slot>nothing more</slot></div>
+    <footer><slot name="actions" /></footer>
+    <button @click="on_close">Close</button>
+  </article>
+</template>
+`;
+
+const withCard = "  import app\n  import ui.Card\n  sees app.Row\n  local name = \"\"\n";
+const withApp = "  import app\n  local name = \"\"\n";
+const plain = "  local name = \"\"\n";
+
+function home(template: string, setup = plain): string {
+  return `<skelpy setup screen>\n${setup}</skelpy>\n\n<template>\n${template}\n</template>\n`;
+}
+
+function program(files: Record<string, string>): Program {
+  return programOf({ "sky.json": manifest, "app.sky": app, "ui/Card.skyview": card, ...files });
+}
+
+function mistakes(files: Record<string, string>): string[] {
+  return mistakesOf(() => program(files)).map((one) => `${one.span.file ?? "app.sky"}:${one.span.line}: ${one.reason}`);
+}
+
+function parsed(text: string, file = "Card.skyview"): Ui[] {
+  const items = parseView(text, file);
+  const view = items.at(-1)!;
+  return (view as { ui: Ui[] }).ui;
+}
+
+function refused(text: string, file = "Card.skyview"): string {
+  try {
+    parseView(text, file);
+  } catch (err) {
+    return (err as Error).message;
+  }
+  throw new Error("the view was read");
+}
+
+const view = (template: string, setup = "  props(n: Int)\n") => `<skelpy setup>\n${setup}</skelpy>\n<template>\n${template}\n</template>\n`;
+
+const els = (nodes: Ui[]): (Ui & { k: "el" })[] => nodes.flatMap((node) => [...(node.k === "el" ? [node] : []), ...innerUis(node).flatMap(els)]);
+
+describe("a view is read as its setup and its template", () => {
+  test("a component is named by its file, with its props, its own values, and its markup", () => {
+    const items = parseView(card, "ui/Card.skyview");
+    const component = items.at(-1)!;
+    expect(component.k).toBe("component");
+    if (component.k !== "component") return;
+    expect(component.name).toBe("Card");
+    expect(component.params.map((param) => param.name)).toEqual(["title", "on_close"]);
+    expect(component.own?.map((own) => own.k === "own" && own.name)).toEqual(["open"]);
+    const root = component.ui[0]!;
+    expect(root.k === "el" && root.tag).toBe("article");
+  });
+
+  test("s-if, s-else-if, and s-else side by side are one if", () => {
+    const [root] = parsed(view('<div>\n<p s-if="n > 2">many</p>\n<p s-else-if="n > 0">some</p>\n<p s-else>none</p>\n</div>'));
+    if (root?.k !== "el") throw new Error("no root");
+    expect(root.children.length).toBe(1);
+    const chain = root.children[0]!;
+    expect(chain.k).toBe("if");
+    if (chain.k !== "if") return;
+    expect(chain.else[0]?.k).toBe("if");
+    const inner = chain.else[0] as Ui & { k: "if" };
+    expect(inner.else[0]?.k).toBe("el");
+  });
+
+  test("a hole is read where it is written, so a mistake in it names its line", () => {
+    const message = refused(view("<div>\n  <p>\n    {n +}\n  </p>\n</div>"));
+    expect(message).toContain("Card.skyview:7:");
+  });
+
+  test("class and :class are one class, the static part first", () => {
+    const [root] = parsed(view('<p class="a" :class="n > 1">x</p>'));
+    if (root?.k !== "el") throw new Error("no root");
+    expect(root.attrs.length).toBe(1);
+    expect(root.attrs[0]!.parts[0]).toEqual({ k: "lit", s: "a" });
+    expect(root.attrs[0]!.bound).toBe(true);
+  });
+
+  test("s-for walks rows, and a component tag gives props, events, and slots", () => {
+    const [root] = parsed(view('<ul>\n<li s-for="x in xs">{x}</li>\n<Card :title="t" @close="go Home" class="mt-2">body<template #actions><b>ok</b></template></Card>\n</ul>', "  props(xs: List[Text], t: Text)\n"));
+    if (root?.k !== "el") throw new Error("no root");
+    expect(root.children[0]!.k).toBe("for");
+    const used = root.children[1]!;
+    if (used.k !== "component") throw new Error("no component");
+    expect(used.args.map((arg) => arg.name)).toEqual(["title", "on_close"]);
+    expect(used.attrs?.map((attr) => attr.name)).toEqual(["class"]);
+    expect(used.slots?.map((slot) => slot.name)).toEqual(["actions", ""]);
+  });
+
+  test("what runs code or puts markup in the page does not compile", () => {
+    expect(refused(view("<div><script>alert(1)</script></div>"))).toContain("does not hold <script>");
+    expect(refused(view('<div onclick="x()">a</div>'))).toContain("onclick runs code");
+    expect(refused(view('<a href="javascript:alert(1)">a</a>'))).toContain("not javascript:");
+    expect(refused(view('<img src="data:image/png;base64,AA" alt="" />'))).toContain("not data:");
+    expect(refused(view('<div v-html="n">a</div>'))).toContain("v-html is not an attribute");
+  });
+
+  test("a text in an attribute is written between single quotes, and a character by its HTML name", () => {
+    const [root] = parsed(view(`<p title="a &amp; b" @click="n = 'x'.length">&lt;b&gt; &#123;</p>`));
+    if (root?.k !== "el") throw new Error("no root");
+    expect(root.attrs[0]!.parts).toEqual([{ k: "lit", s: "a & b" }]);
+    expect(root.children[0]).toMatchObject({ k: "text", parts: [{ k: "lit", s: "<b> {" }] });
+    const action = root.on[0]!.action;
+    expect(action.k === "assign" && action.expr.k).toBe("field");
+    expect(refused(view('<p title="&bogus;">a</p>'))).toContain("&bogus; is not a character");
+  });
+
+  test("markup that is not well made does not compile", () => {
+    expect(refused(view("<div><p>a</div>"))).toContain("</div> closes <p>");
+    expect(refused(view("<div>a"))).toContain("</template> closes <div>");
+    expect(refused(view("<p>a</p><p>b</p>"))).toContain("one element, the root");
+    expect(refused(view('<div><p s-else>a</p></div>'))).toContain("s-else follows");
+    expect(refused(view('<div @hover="n = 1">a</div>'))).toContain("@hover is not an event");
+    expect(refused(view('<input s-live="300.ms" />'))).toContain("has no @input");
+    expect(refused(view('<div s-model="n">a</div>'))).toContain("not of a <div>");
+    expect(refused(view("<div>a</div>", "  props(n: Int)\n  shared x = 1\n"))).toContain("Card");
+    expect(refused('<skelpy setup screen>\n</skelpy>\n<template>\n<div><slot /></div>\n</template>\n', "Home.skyview")).toContain("has no <slot>");
+    expect(refused('<skelpy setup>\n</skelpy>\n<template>\n<div>a</div>\n</template>\n', "card.skyview")).toContain("capital letter");
+  });
+});
+
+describe("the views of a program", () => {
+  test("a screen imports a module and a component, and its component is put in its place", () => {
+    const prog = program({ "Home.skyview": home('<main>\n  <Card s-for="b in app.all key b.id" :title="b.name" @close="name = \'\'" class="mb-2">{b.seats} seats</Card>\n</main>', withCard) });
+    const screen = prog.screens.get("Home")!;
+    expect(screen.own?.length).toBe(1);
+    const article = els(screen.ui).find((el) => el.tag === "article")!;
+    expect(article.attrs.find((attr) => attr.name === "class")!.parts).toEqual([{ k: "lit", s: "card" }, { k: "lit", s: " " }, { k: "lit", s: "mb-2" }]);
+    // The default slot is given the screen's text, and the named one its fallback, which is nothing.
+    const text = JSON.stringify(screen.ui);
+    expect(text).toContain('"seats"');
+    expect(text).not.toContain("nothing more");
+  });
+
+  test("each instance of a component has its own values", () => {
+    const prog = program({ "Home.skyview": home('<main>\n  <Card title="one" @close="back" />\n  <Card title="two" @close="back" />\n</main>', withCard) });
+    const owns = prog.screens.get("Home")!.own!.map((own) => own.k === "own" && own.name);
+    expect(owns.length).toBe(2);
+    expect(new Set(owns).size).toBe(2);
+    expect(JSON.stringify(prog.screens.get("Home")!.ui)).toContain("nothing more");
+  });
+
+  test("a component in the slot of the same component is two, and one that holds itself does not compile", () => {
+    const prog = program({ "Home.skyview": home('<main>\n  <Card title="a" @close="back"><Card title="b" @close="back" /></Card>\n</main>', withCard) });
+    expect(prog.screens.get("Home")!.own?.length).toBe(2);
+    const loop = '<skelpy setup>\n  props(n: Int)\n</skelpy>\n<template>\n  <div><Loop :n="n" /></div>\n</template>\n';
+    expect(mistakes({ "ui/Loop.skyview": loop, "Home.skyview": home('<main><Loop :n="1" /></main>', "  import ui.Loop\n") }).join("\n")).toContain("component Loop holds itself: Loop -> Loop");
+  });
+
+  test("views of one folder see each other without an import", () => {
+    const prog = program({
+      "ui/Panel.skyview": '<skelpy setup>\n  props(label: Text)\n</skelpy>\n<template>\n  <section><Card :title="label" @close="back" /></section>\n</template>\n',
+      "Home.skyview": home('<main><Panel label="x" /></main>', "  import ui.Panel\n"),
+    });
+    expect(prog.components.has("Panel")).toBe(true);
+  });
+
+  test("a tag that names no view the file imports or its folder holds does not compile", () => {
+    expect(mistakes({ "Home.skyview": home("<main><Card title=\"x\" @close=\"back\" /></main>", "") }).join("\n")).toMatch(/Card/);
+  });
+
+  test("the home of the program is the screen at /", () => {
+    const prog = program({
+      "About.skyview": home("<main>about</main>", ""),
+      "Start.skyview": '<skelpy setup screen home>\n</skelpy>\n<template>\n<main>start</main>\n</template>\n',
+    });
+    expect(prog.items.find((item) => item.k === "screen")!.name).toBe("Start");
+  });
+
+  test("a module does not import a view, and two views have two names", () => {
+    expect(mistakes({ "app.sky": `import ui.Card\n${app}` }).join("\n")).toContain("a module does not import one");
+    expect(mistakes({ "Home.skyview": home("<main>a</main>", ""), "admin/Home.skyview": home("<main>b</main>", "") }).join("\n")).toContain("has one name in the program");
+  });
+
+  test("a view of no program, and the views of another program, are not read", () => {
+    const files = { "app.sky": app, "Home.skyview": home("<main>a</main>", "") };
+    expect(mistakesOf(() => programOf(files)).map((one) => one.reason).join("\n")).toContain("a program with views is a folder with a sky.json");
+    const prog = program({ "other/sky.json": manifest, "other/Broken.skyview": "<template>" });
+    expect(prog.components.has("Card")).toBe(true);
+  });
+
+  test("a component's props are given, as an attribute or bound, and nothing else", () => {
+    expect(mistakes({ "Home.skyview": home('<main><Card :title="1" @close="back" /></main>', withCard) }).join("\n")).toMatch(/title/);
+    expect(mistakes({ "Home.skyview": home('<main><Card title="x" @close="back" href="/x" /></main>', withCard) }).join("\n")).toContain("Card takes no href");
+    expect(mistakes({ "Home.skyview": home('<main><Card title="x" /></main>', withCard) }).join("\n")).toContain("missing on_close");
+    expect(mistakes({ "Home.skyview": home('<main><Card title="x" @close="back"><template #footer>x</template></Card></main>', withCard) }).join("\n")).toContain("Card has no slot footer");
+  });
+
+  test("what a component is given is of the kind of its prop, in a view and in a module", () => {
+    expect(mistakes({ "Home.skyview": home('<main><Card :title="1" @close="back" /></main>', withCard) }).join("\n")).toContain("title of Card is Text, found Int");
+    const module = "component Tag(label: Text) {\n  text \"{label}\"\n}\n\nscreen Page {\n  Tag(label: 1)\n}\n";
+    expect(mistakesOf(() => programOf({ "app.sky": module })).map((one) => one.reason)).toEqual(["label of Tag is Text, found Int"]);
+  });
+
+  test("an action sets a local or an own value, and s-model binds one", () => {
+    expect(mistakes({ "Home.skyview": home('<main><button @click="nmae = \'x\'">x</button></main>') }).join("\n")).toContain("nmae is not a local");
+    expect(mistakes({ "Home.skyview": home('<main><label>Name <input s-model="nobody" /></label></main>') }).join("\n")).toContain("nobody is not a local or an own value");
+    expect(mistakes({ "Home.skyview": home('<main><label>Name <input s-model="name" /></label><button @click="app.book(name, 2)">Book</button></main>', withApp) })).toEqual([]);
+  });
+
+  test("an input has a label, a button a name, and a picture an alt", () => {
+    expect(mistakes({ "Home.skyview": home('<main><input s-model="name" /></main>') }).join("\n")).toContain("has no label");
+    expect(mistakes({ "Home.skyview": home('<main><label for="n">Name</label><input id="n" s-model="name" /></main>') })).toEqual([]);
+    expect(mistakes({ "Home.skyview": home('<main><input aria-label="Name" s-model="name" /></main>') })).toEqual([]);
+    expect(mistakes({ "Home.skyview": home('<main><button @click="back"><img src="x.svg" alt="" /></button></main>') }).join("\n")).toContain("says nothing");
+    expect(mistakes({ "Home.skyview": home('<main><img src="x.svg" /></main>') }).join("\n")).toContain("has no alt");
+  });
+
+  test("a component reads its props, its own values, and the program's names, and nothing of the screen", () => {
+    const panel = '<skelpy setup>\n  props(label: Text)\n</skelpy>\n<template>\n  <section>{name}</section>\n</template>\n';
+    expect(mistakes({ "ui/Panel.skyview": panel, "Home.skyview": home('<main><Panel label="x" /></main>', '  import ui.Panel\n  local name = ""\n') }).join("\n")).toContain("reads name, which it is not given");
+  });
+
+  test("a build carries the views, and they still find the entry by the name sky.json gives it", () => {
+    const dir = folder({ "sky.json": manifest, "app.sky": app, "ui/Card.skyview": card, "Home.skyview": home('<main><Card :title="app.label()" @close="back" /></main>', "  import app\n  import ui.Card\n") });
+    const files = collectProgram(join(dir, "app.sky"), `${app}\nexport pure label() -> Text { "x" }\n`);
+    expect([...files.keys()].sort()).toEqual(["Home.skyview", "_program.sky", "sky.json", "ui/Card.skyview"]);
+  });
+});
