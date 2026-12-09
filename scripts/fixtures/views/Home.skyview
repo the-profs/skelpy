@@ -1,0 +1,25 @@
+<skelpy setup screen>
+  import app
+  import ui.Item
+  sees app.Row
+  local draft = ""
+  local stars = 1
+  local link = "javascript:alert(1)"
+  own listed = true
+</skelpy>
+
+<template>
+  <main class="page">
+    <h1>Notes</h1>
+    <form s-form @submit="app.add(draft, stars)">
+      <label>Text <input s-model="draft" /></label>
+      <label>Stars <input s-model="stars" inputmode="numeric" /></label>
+      <button type="submit">Add</button>
+    </form>
+    <button type="button" @click="listed = not listed" :aria-pressed="listed">List</button>
+    <ul s-if="listed" class="notes">
+      <Item s-for="n in app.all key n.id" :text="n.text" :stars="n.stars" @star="app.star(n.id)" class="note" />
+    </ul>
+    <a :href="link">elsewhere</a>
+  </main>
+</template>

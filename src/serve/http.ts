@@ -692,12 +692,25 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
       }, 100);
     }
     follow(modules(source));
+    // A program with views is its folder: a view written or removed there is a change of the program too.
+    let views: ReturnType<typeof watch> | undefined;
+    if (existsSync(join(dir, "sky.json"))) {
+      try {
+        views = watch(dir, { recursive: true }, (_event, name) => {
+          if (name && String(name).endsWith(".skyview")) changed();
+        });
+        views.on("error", () => views?.close());
+      } catch (err) {
+        console.error(`the views of ${dir} are not watched: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
     // A server that stops stops watching, so its folder can be removed.
     const stopServing = server.stop.bind(server);
     server.stop = ((closeActive?: boolean) => {
       clearTimeout(reloadTimer);
       for (const watcher of watchers.values()) watcher.close();
       watchers.clear();
+      views?.close();
       return stopServing(closeActive);
     }) as typeof server.stop;
   }

@@ -1,7 +1,7 @@
 import { fail, type Span } from "../../errors/errors.ts";
 import type { SExpr } from "../../syntax/expr.ts";
 import type { Action, Attr, Ui } from "../../syntax/ui.ts";
-import type { Item, Stmt } from "../../syntax/parser.ts";
+import type { Item } from "../../syntax/parser.ts";
 import type { Program } from "../program.ts";
 import { childExprs, innerUis, mapChildExprs, mapUiExprs } from "../walk.ts";
 
@@ -15,8 +15,8 @@ let counter = 0;
 
 // The nodes of a screen with each component put in its place: a copy of the component's nodes, with its arguments
 // in place of its parameters, what it was given in place of its slots, and the attributes that fall through on its
-// root. Each instance's own values are renamed for it and kept in `owns`, the screen's.
-export function expandUi(ui: Ui[], components: Map<string, Item & { k: "component" }>, depth: number, owns: Stmt[] = [], chain: string[] = []): Ui[] {
+// root. Each instance's own values are renamed for it, and kept on it.
+export function expandUi(ui: Ui[], components: Map<string, Item & { k: "component" }>, depth: number, chain: string[] = []): Ui[] {
   return ui.flatMap((node) => {
     if (node.k === "component") {
       const component = components.get(node.name);
@@ -28,22 +28,20 @@ export function expandUi(ui: Ui[], components: Map<string, Item & { k: "componen
       for (const own of component.own ?? []) if (own.k === "own") renamed.set(own.name, `${own.name}'${++counter}`);
       for (const [name, fresh] of renamed) subst.exprs.set(name, { k: "name", n: fresh, span: node.span });
       subst.owns = renamed;
-      for (const own of component.own ?? []) {
-        if (own.k === "own") owns.push({ ...own, name: renamed.get(own.name)!, expr: substExpr(structuredClone(own.expr), subst) });
-      }
+      const owns = (component.own ?? []).flatMap((own) => (own.k === "own" ? [{ name: renamed.get(own.name)!, expr: substExpr(structuredClone(own.expr), subst) }] : []));
       let body = component.ui.map((child) => substUi(structuredClone(child), subst));
       // What the component is given for its slots is the user's, put in place where the user wrote it: a Card in
       // the slot of a Card is two cards, and not a card that holds itself.
-      const slots = (node.slots ?? []).map((slot) => ({ name: slot.name, children: expandUi(slot.children, components, depth, owns, chain) }));
+      const slots = (node.slots ?? []).map((slot) => ({ name: slot.name, children: expandUi(slot.children, components, depth, chain) }));
       body = fillSlots(body, component, slots, node.span);
       fallThrough(body, component, node.attrs ?? []);
       const props = component.params.flatMap((param) => {
         const expr = subst.exprs.get(param.name);
         return expr && param.type.name !== "Action" ? [{ name: param.name, expr, type: param.type }] : [];
       });
-      return [{ k: "given", component: component.name, props, children: expandUi(body, components, depth + 1, owns, [...chain, node.name]), span: node.span }];
+      return [{ k: "given", component: component.name, props, owns, children: expandUi(body, components, depth + 1, [...chain, node.name]), span: node.span }];
     }
-    for (const inner of innerUis(node)) inner.splice(0, inner.length, ...expandUi(inner, components, depth, owns, chain));
+    for (const inner of innerUis(node)) inner.splice(0, inner.length, ...expandUi(inner, components, depth, chain));
     return [node];
   });
 }

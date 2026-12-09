@@ -14,7 +14,11 @@ export async function loadBrowser() {
     process.exit(1);
   }
   try {
-    return (await import("playwright"))[name];
+    const engine = (await import("playwright"))[name];
+    // CHROME names a browser already on the machine, for a run outside CI.
+    const path = process.env.CHROME;
+    if (!path) return engine;
+    return { launch: (options: Parameters<typeof engine.launch>[0] = {}) => engine.launch({ ...options, executablePath: path }) } as typeof engine;
   } catch {
     // On a machine without Playwright the check is skipped. In CI a missing install is a failure.
     if (process.env.CI) {

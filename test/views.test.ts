@@ -4,8 +4,14 @@ import type { Program } from "../src/check/program.ts";
 import type { Ui } from "../src/syntax/ui.ts";
 import { parseView } from "../src/syntax/view.ts";
 import { innerUis } from "../src/check/walk.ts";
+import { isView } from "../src/client/view.ts";
+import { textField } from "../src/client/fields.ts";
+import { uiValue } from "../src/wire/wire.ts";
+import { field, type Value } from "../src/value/value.ts";
 import { join } from "path";
 import { collectProgram } from "../src/serve/bundle.ts";
+import { serveProgram } from "../src/serve/http.ts";
+import { writeFileSync } from "fs";
 import { folders, mistakesOf, programOf } from "./helpers.ts";
 
 const folder = folders("views");
@@ -83,6 +89,9 @@ function refused(text: string, file = "Card.skyview"): string {
 }
 
 const view = (template: string, setup = "  props(n: Int)\n") => `<skelpy setup>\n${setup}</skelpy>\n<template>\n${template}\n</template>\n`;
+
+// The own values of every instance in a screen.
+const owns = (nodes: Ui[]): string[] => nodes.flatMap((node) => [...(node.k === "given" ? node.owns.map((own) => own.name) : []), ...innerUis(node).flatMap(owns)]);
 
 const els = (nodes: Ui[]): (Ui & { k: "el" })[] => nodes.flatMap((node) => [...(node.k === "el" ? [node] : []), ...innerUis(node).flatMap(els)]);
 
@@ -171,7 +180,7 @@ describe("the views of a program", () => {
   test("a screen imports a module and a component, and its component is put in its place", () => {
     const prog = program({ "Home.skyview": home('<main>\n  <Card s-for="b in app.all key b.id" :title="b.name" @close="name = \'\'" class="mb-2">{b.seats} seats</Card>\n</main>', withCard) });
     const screen = prog.screens.get("Home")!;
-    expect(screen.own?.length).toBe(1);
+    expect(owns(screen.ui).length).toBe(1);
     const article = els(screen.ui).find((el) => el.tag === "article")!;
     expect(article.attrs.find((attr) => attr.name === "class")!.parts).toEqual([{ k: "lit", s: "card" }, { k: "lit", s: " " }, { k: "lit", s: "mb-2" }]);
     // The default slot is given the screen's text, and the named one its fallback, which is nothing.
@@ -182,15 +191,15 @@ describe("the views of a program", () => {
 
   test("each instance of a component has its own values", () => {
     const prog = program({ "Home.skyview": home('<main>\n  <Card title="one" @close="back" />\n  <Card title="two" @close="back" />\n</main>', withCard) });
-    const owns = prog.screens.get("Home")!.own!.map((own) => own.k === "own" && own.name);
-    expect(owns.length).toBe(2);
-    expect(new Set(owns).size).toBe(2);
+    const names = owns(prog.screens.get("Home")!.ui);
+    expect(names.length).toBe(2);
+    expect(new Set(names).size).toBe(2);
     expect(JSON.stringify(prog.screens.get("Home")!.ui)).toContain("nothing more");
   });
 
   test("a component in the slot of the same component is two, and one that holds itself does not compile", () => {
     const prog = program({ "Home.skyview": home('<main>\n  <Card title="a" @close="back"><Card title="b" @close="back" /></Card>\n</main>', withCard) });
-    expect(prog.screens.get("Home")!.own?.length).toBe(2);
+    expect(owns(prog.screens.get("Home")!.ui).length).toBe(2);
     const loop = '<skelpy setup>\n  props(n: Int)\n</skelpy>\n<template>\n  <div><Loop :n="n" /></div>\n</template>\n';
     expect(mistakes({ "ui/Loop.skyview": loop, "Home.skyview": home('<main><Loop :n="1" /></main>', "  import ui.Loop\n") }).join("\n")).toContain("component Loop holds itself: Loop -> Loop");
   });
@@ -263,5 +272,62 @@ describe("the views of a program", () => {
     const dir = folder({ "sky.json": manifest, "app.sky": app, "ui/Card.skyview": card, "Home.skyview": home('<main><Card :title="app.label()" @close="back" /></main>', "  import app\n  import ui.Card\n") });
     const files = collectProgram(join(dir, "app.sky"), `${app}\nexport pure label() -> Text { "x" }\n`);
     expect([...files.keys()].sort()).toEqual(["Home.skyview", "_program.sky", "sky.json", "ui/Card.skyview"]);
+  });
+
+});
+
+describe("what a window is sent of a view", () => {
+  const sent = (files: Record<string, string>): Value[] => {
+    const value = uiValue(program(files).screens.get("Home")!.ui);
+    return value.t === "list" ? value.xs : [];
+  };
+  const kinds = (nodes: Value[]): string[] => nodes.flatMap((node) => {
+    const children = field(node, "children");
+    return [textField(node, "k"), ...(children?.t === "list" ? kinds(children.xs) : [])];
+  });
+
+  test("an element with its tag, its attributes, and its events; an instance only with its own values", () => {
+    const nodes = sent({ "Home.skyview": home('<main><Card title="a" @close="back" /></main>', withCard) });
+    expect(isView(nodes)).toBe(true);
+    expect(kinds(nodes).filter((kind) => kind !== "text")).toEqual(["el", "given", "el", "el", "el", "if", "el", "el"]);
+    const panel = '<skelpy setup>\n  props(label: Text)\n</skelpy>\n<template>\n  <section>{label}</section>\n</template>\n';
+    // A component without own values is sent as its nodes.
+    expect(kinds(sent({ "ui/Panel.skyview": panel, "Home.skyview": home('<main><Panel label="x" /></main>', "  import ui.Panel\n") }))).toEqual(["el", "el", "text"]);
+  });
+
+  test("an input bound to an Int says so, and s-form says what each input starts with", () => {
+    const [main] = sent({ "Home.skyview": home('<main><form s-form @submit="back"><label>N <input s-model="n" /></label><label>T <input s-model="t" /></label></form></main>', '  local n = 1\n  local t = "x"\n') });
+    const form = (field(main!, "children") as { xs: Value[] }).xs[0]!;
+    expect(field(form, "form")).toEqual({ t: "bool", v: true });
+    expect((field(form, "resets") as { xs: Value[] }).xs.map((reset) => textField(reset, "name"))).toEqual(["n", "t"]);
+    const label = (field(form, "children") as { xs: Value[] }).xs[0]!;
+    const input = (field(label, "children") as { xs: Value[] }).xs.find((node) => textField(node, "k") === "el")!;
+    expect(textField(field(input, "model"), "kind")).toBe("Int");
+  });
+
+  test("a screen of nodes is not a view", () => {
+    const value = uiValue(programOf({ "app.sky": "screen Home {\n  text \"x\"\n}\n" }).screens.get("Home")!.ui);
+    expect(isView(value.t === "list" ? value.xs : [])).toBe(false);
+  });
+
+});
+
+describe("a program served with its views", () => {
+  test("dev reads a view written into the folder after it started", async () => {
+    const dir = folder({ "sky.json": manifest, "app.sky": app, "Home.skyview": home("<main>home</main>", "") });
+    const server = serveProgram(app, { file: join(dir, "app.sky"), port: 0, hostname: "127.0.0.1" });
+    try {
+      const at = (name: string) => fetch(`http://127.0.0.1:${server.port}/screens/${name}`).then((res) => res.status);
+      expect(await at("About")).toBe(404);
+      writeFileSync(join(dir, "About.skyview"), home("<main>about</main>", ""));
+      let status = 404;
+      for (let i = 0; i < 60 && status !== 200; i++) {
+        await new Promise((done) => setTimeout(done, 50));
+        status = await at("About");
+      }
+      expect(status).toBe(200);
+    } finally {
+      server.stop(true);
+    }
   });
 });

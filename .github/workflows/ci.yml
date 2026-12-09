@@ -183,3 +183,5 @@ jobs:
         run: bun projects/courses/browser.ts
       - name: Notes example, the keyboard and a dialog
         run: bun scripts/keys.ts
+      - name: A program written as views
+        run: bun scripts/views.ts

@@ -24,20 +24,27 @@ import { carriesPersonal, personalAccess } from "./personal.ts";
 import { ADDRESS_KINDS, serverPathOf } from "../runtime/session/address.ts";
 import { showExpr, showType } from "../syntax/show.ts";
 
-// Each form learns what its inputs are cleared to when its call commits: the value each one's local starts with.
-function formResets(ui: Ui[], locals: Stmt[], form: (Ui & { k: "form" }) | null = null) {
+// Each form learns what its inputs are cleared to when its call commits: the value each one's local, or own value,
+// starts with. A form is a `form` node, or an element with `s-form`.
+function formResets(ui: Ui[], locals: Stmt[], form: (Ui & { k: "form" | "el" }) | null = null, owns: ReadonlyMap<string, SExpr> = new Map()) {
   for (const node of ui) {
-    if (node.k === "form") {
+    if (node.k === "form" || (node.k === "el" && node.form)) {
       node.resets = [];
-      formResets(node.children, locals, node);
+      if (node.k === "el" && node.model) reset(node, node.model.name, locals, owns);
+      formResets(node.children, locals, node, owns);
       continue;
     }
-    if (node.k === "input" && form) {
-      const local = locals.find((stmt) => stmt.k === "local" && stmt.name === node.name);
-      if (local?.k === "local" && !form.resets!.some((reset) => reset.name === node.name)) form.resets!.push({ name: node.name, init: local.expr });
-    }
-    for (const inner of innerUis(node)) formResets(inner, locals, form);
+    if (node.k === "input" && form) reset(form, node.name, locals, owns);
+    if (node.k === "el" && node.model && form) reset(form, node.model.name, locals, owns);
+    const inside = node.k === "given" ? new Map([...owns, ...node.owns.map((own) => [own.name, own.expr] as const)]) : owns;
+    for (const inner of innerUis(node)) formResets(inner, locals, form, inside);
   }
+}
+
+function reset(form: Ui & { k: "form" | "el" }, name: string, locals: Stmt[], owns: ReadonlyMap<string, SExpr>) {
+  const local = locals.find((stmt) => stmt.k === "local" && stmt.name === name);
+  const init = local?.k === "local" ? local.expr : owns.get(name);
+  if (init && !form.resets!.some((one) => one.name === name)) form.resets!.push({ name, init });
 }
 
 // The library: every method of each kind, what it takes, and what it gives. A method not here does not compile.
@@ -1448,7 +1455,7 @@ class Checker {
       const marks = marksOfShared(this.prog, flow.collection);
       scope.set(flow.name, withMarks({ k: "list", of: withMarks(view && this.prog.records.has(view.of) ? this.rowOf(view) : ANY, [marks]) }, [marks]));
     }
-    for (const local of [...screen.locals, ...screen.presence, ...(screen.own ?? [])]) this.stmt(local, scope, { effect: null, result: null, out: { result: null } });
+    for (const local of [...screen.locals, ...screen.presence]) this.stmt(local, scope, { effect: null, result: null, out: { result: null } });
     // A total of a flow is the value its expression has over the flow's rows.
     for (const total of this.prog.totals.values()) if (total.screen === screen.name) scope.set(total.name, this.expr(total.expr, scope));
     formResets(screen.ui, screen.locals);
@@ -1457,7 +1464,7 @@ class Checker {
       if (s.k === "local" || s.k === "presence") keeps.set(s.name, { ty: scope.get(s.name) ?? ANY, presence: s.k === "presence" });
     }
     this.prog.windows.set(screen.name, keeps);
-    this.owns = new Map((screen.own ?? []).flatMap((s) => (s.k === "own" ? [[s.name, scope.get(s.name) ?? ANY] as const] : [])));
+    this.owns = new Map();
     // `presence` is how many windows are there, and for each thing a window puts there, what the others put.
     const name = `presence of ${screen.name}`;
     const others: Record<string, Ty> = { count: INT };
@@ -1552,7 +1559,8 @@ class Checker {
           if (node.model) {
             const kept = this.prog.windows.get(this.screenName)?.get(node.model.name)?.ty ?? this.owns.get(node.model.name);
             if (!kept) this.err(node.model.span, `${node.model.name} is not a local or an own value of screen ${this.screenName}`, "s-model binds an input to one of them");
-            else if (!fits(kept, TEXT) && !fits(kept, INT)) this.err(node.model.span, `${node.model.name} is ${show(kept)}, and an input holds Text or an Int`);
+            else if (fits(kept, INT) && !fits(kept, TEXT)) node.model.kind = "Int";
+            else if (!fits(kept, TEXT)) this.err(node.model.span, `${node.model.name} is ${show(kept)}, and an input holds Text or an Int`);
           }
           if (node.scroll && !this.prog.flows.has(node.scroll)) this.errName(node.span, `unknown flow ${node.scroll}`, node.scroll, this.prog.flows.keys());
           this.ui(node.children, scope);
@@ -1561,15 +1569,26 @@ class Checker {
         case "slot":
           this.ui(node.children, scope);
           break;
-        case "given":
+        case "given": {
           // What a component is given is of the kind its prop is, where it is given.
           for (const prop of node.props) {
             const got = this.expr(prop.expr, scope);
             const want = this.declared(prop.type);
             if (!fits(got, want)) this.err(prop.expr.span, `${prop.name} of ${node.component} is ${show(want)}, found ${show(got)}`);
           }
-          this.ui(node.children, scope);
+          // Its own values are its own: what is inside it reads them, and its actions set them.
+          const inner = new Map(scope);
+          const outer = this.owns;
+          this.owns = new Map(outer);
+          for (const own of node.owns) {
+            const t = this.expr(own.expr, inner);
+            inner.set(own.name, t);
+            this.owns.set(own.name, t);
+          }
+          this.ui(node.children, inner);
+          this.owns = outer;
           break;
+        }
         case "component":
           break;
       }

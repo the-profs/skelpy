@@ -260,6 +260,7 @@ export function mapUiExprs(node: Ui, fn: (e: SExpr) => SExpr) {
       return;
     case "given":
       for (const prop of node.props) prop.expr = fn(prop.expr);
+      for (const own of node.owns) own.expr = fn(own.expr);
       return;
     default:
       return;
