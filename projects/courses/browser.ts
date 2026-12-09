@@ -47,7 +47,7 @@ try {
   report.check("each window lists the course and its seat", (await shows(anna, "Spanish A1")) && (await shows(bruno, "1 seats left")));
 
   const enrol = async (page: Page, name: string) => {
-    await page.locator('input[data-name="name"]').fill(name);
+    await page.getByLabel("Your name").fill(name);
     await page.getByRole("button", { name: "enrol" }).first().click();
   };
   await enrol(anna, "Anna");

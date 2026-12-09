@@ -28,7 +28,8 @@ Four files, each a module with its own state:
 | `catalog.sky` | The courses and their teachers. A student enrols through the course, which knows its teacher. |
 | `seats.sky` | The seats left of each course. It knows nothing of who asks for one. |
 | `enrolments.sky` | Each student's place: asked, admitted, waiting, or withdrawn, with the name and the mark. The registry. |
-| `courses.sky` | The screen, and `forget_me`. `courses.test.sky` beside it holds the tests. |
+| `courses.sky` | `forget_me`. `courses.test.sky` beside it holds the tests. |
+| `Home.skyview` | The screen: its setup, what it imports of the modules, and its template, styled by `skelpy.css`, which `skelpy check --fix` wrote when it moved the screen from the nodes it was written with. |
 
 `skelpy map courses.sky` says the rules in its own words: who may call each effect, what it changes, and who sees what.
 

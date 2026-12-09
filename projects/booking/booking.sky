@@ -35,13 +35,13 @@ view Mine(Booking) {
 shared slots = []
 shared bookings = []
 shared deposit = 1000 eur
-replica quoted of deposit = 1000 eur
+export replica quoted of deposit = 1000 eur
 
-flow open_slots(slots) as SlotCard limit 12 sort label
+export flow open_slots(slots) as SlotCard limit 12 sort label
 
 // No slot gives more seats than it has: the tests check it after each line, and skelpy test --simulate after each step.
 invariant count(slots) { s in s.seats_left < 0 } == 0
-flow mine(bookings) as Mine limit 1 where id == caller
+export flow mine(bookings) as Mine limit 1 where id == caller
 
 // The host opens a slot with a number of seats.
 effect open_slot(label: Text, seats: Int) {
@@ -66,7 +66,7 @@ effect publish_deposit() {
 }
 
 // A guest asks for a slot. The booking is written here. The seats are taken on the slot's row.
-effect request(slot: Id, party: Int, personal name of caller: Text, personal phone of caller: Text) {
+export effect request(slot: Id, party: Int, personal name of caller: Text, personal phone of caller: Text) {
   allow anyone
   if party < 1 or party > 8 {
     reject "a table seats one to eight"
@@ -122,7 +122,7 @@ effect give_back(slot: Id, party: Int) {
 }
 
 // The guest cancels. The seats go back to the slot.
-effect cancel() {
+export effect cancel() {
   allow anyone
   if bookings[caller] is some(held) {
     if held.state != Confirmed {
@@ -137,7 +137,7 @@ effect cancel() {
 }
 
 // The guest asks to be forgotten. The name and the phone go. The seats stay taken.
-effect forget_me() {
+export effect forget_me() {
   allow anyone
   forget caller
 }
@@ -224,35 +224,3 @@ test "the quoted deposit moves when the host publishes it" {
   expect quoted == 2000 eur
 }
 
-screen Page sees SlotCard, Mine {
-  local party = 2
-  local name = ""
-  local phone = ""
-
-  column gap 12 {
-    text "Tonight"
-    text "deposit {quoted}"
-    for item in open_slots key item.id {
-      row gap 8 {
-        text "{item.label}: {item.seats_left} seats"
-        button "book" -> request(item.id, party, name, phone)
-      }
-    }
-    row gap 8 {
-      button "fewer" -> party = party - 1
-      text "{party} guests"
-      button "more" -> party = party + 1
-    }
-    input name label "Name" placeholder "Your name"
-    input phone label "Phone" placeholder "Your phone"
-    for booking in mine key booking.id {
-      column gap 8 {
-        text "{booking.name}: {booking.party} guests, {booking.state}"
-        row gap 8 {
-          button "cancel" -> cancel()
-          button "forget me" -> forget_me()
-        }
-      }
-    }
-  }
-}

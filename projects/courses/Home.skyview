@@ -1,0 +1,47 @@
+<skelpy setup screen home>
+  import catalog
+  import seats
+  import enrolments
+  import courses { forget_me }
+  style "skelpy.css"
+  local name = ""
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <div class="sky-column" style="--gap: 12px">
+      <p>Courses</p>
+      <p>Your number: {caller}</p>
+      <label class="sky-field"><span class="sky-label">Your name</span>
+        <input s-model="name" placeholder="Name" />
+      </label>
+      <div class="sky-contents" s-for="course in catalog.all_courses key course.id">
+        <div class="sky-row" style="--gap: 8px">
+          <p>{course.title}</p>
+          <button type="button" @click="catalog.enrol(course.id, name)">enrol</button>
+        </div>
+      </div>
+      <div class="sky-contents" s-for="count in seats.seat_counts key count.id">
+        <p>{count.left} seats left</p>
+      </div>
+      <p>Mine</p>
+      <div class="sky-contents" s-for="mine in enrolments.mine key mine.id">
+        <div class="sky-row" style="--gap: 8px">
+          <p>{mine.name}: {mine.state}</p>
+          <div class="sky-contents" s-if="mine.mark is some(given)">
+            <p>mark {given}</p>
+          </div>
+          <button type="button" @click="enrolments.withdraw(mine.id)">withdraw</button>
+        </div>
+      </div>
+      <button type="button" @click="forget_me()">forget me</button>
+      <p>My class</p>
+      <div class="sky-contents" s-for="row in enrolments.my_class key row.id">
+        <div class="sky-row" style="--gap: 8px">
+          <p>{row.turn}. {row.state}</p>
+          <button type="button" @click="enrolments.mark(row.id, 8)">give 8</button>
+        </div>
+      </div>
+    </div>
+  </main>
+</template>
