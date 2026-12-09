@@ -145,6 +145,32 @@ A `.skyview` imports three kinds of file in its setup, each by its path from the
 - A `.sky` module never imports a `.skyview`: the data does not depend on how it is shown. A view imports views and modules, and two views do not import each other in a cycle.
 - A package may export components and stylesheets as it exports modules, and they are checked against its hash as its modules are.
 
+A view imports the files a page is made of too: pictures, icons, fonts, and the texts of each language.
+
+```html
+<skelpy setup>
+  asset logo = "img/logo.svg"           // a file the page shows or links: logo is its address
+  import icons.Trash                    // icons/Trash.svg, used as <Trash class="h-4 w-4" />
+  font "fonts/Inter.woff2"              // a font the page loads first
+  texts "i18n/it.json", "i18n/en.json"  // the texts of each language, read as t.key(...)
+</skelpy>
+
+<template>
+  <header>
+    <img :src="logo" alt="Bistro" />
+    <h1>{t.tables_booked(booked)}</h1>
+    <button @click="forget_me()" :aria-label="t.forget_me"><Trash class="h-4 w-4" /></button>
+  </header>
+</template>
+```
+
+- **A file**, `asset name = "path"`: a picture, a PDF, or any file a page shows or links, of the program or of a package. `name` is a `Text`, its address, with a hash of its bytes in it, `/assets/logo.3f2a9c.svg`, so a browser keeps it as long as the file does not change. A file that is not there does not compile, and `skelpy build` carries every file a view names into the server, as it carries `app.css`.
+- **An icon**, `import icons.Trash`: an `.svg` file is a component with no props, whose root is its `<svg>`. The attributes it is given fall through to it, so `class` colours it with `currentColor` and sizes it. A package may export a set of them. An `.svg` with a `<script>` or an attribute `on...` does not compile.
+- **A font**, `font "path.woff2"`: served as a file, and named in the head of every page that shows the view, so the browser loads it before the text and the text does not change its face while the page opens. The stylesheet says which elements use it, with `@font-face` naming the same file.
+- **The texts of each language**, `texts "i18n/it.json", "i18n/en.json"`: each file a map of keys to texts, with holes, `"tables_booked": "{count} tables booked"`. The view reads them as `t.tables_booked(booked)`, or `t.forget_me` for a text without holes. A key that is not in every file, a hole that is not in every language, and a value of a kind a hole cannot show do not compile. The window's language is the browser's, among those the files give, and a screen may set it by a `local` named `language`; the server sends a window the texts of its language only.
+
+A view does not import data, which is a model's, in a `shared` or an `enum` of a `.sky` module; nor markup to put into the page from a file, which is how a page is made to run what it should not. A component that renders a text as markup it builds itself, as Markdown, is a component like any other.
+
 ## The template language
 
 It is HTML, with holes, a few attributes that Skelpy reads, and nothing that runs code of its own.
@@ -168,6 +194,10 @@ What does not compile:
 - A hole that is not a Skelpy expression, a name that is not there, a field the screen's views do not list, and an action of the wrong kind, each as a screen's nodes are checked today.
 - An element that is not closed, a closing tag that does not match, and a component with more than one root.
 - For a person using a screen reader: an input with `s-model` and no label (a `<label>` around it or naming its `id`, or `aria-label`), a button with no text and no `aria-label`, and an `<img>` with no `alt`. This is what is left of roadmap 4.5 that the compiler can see; contrast is the stylesheet's, and is not checked.
+
+## JavaScript of its own, later
+
+A chart, a map, or an editor needs code that Skelpy does not write. That is designed as a component whose markup is a script's, `import widget Chart from "widgets/chart.js"`: it is given only its props, which came through the views as any value does, and it answers only by the actions it was given. It sees nothing else of the page or of the server, and the map says which screens run code that is not Skelpy's. It is not part of the first build of views ([roadmap](../roadmap.md) 3.10).
 
 ## CSS and Tailwind
 
