@@ -208,6 +208,7 @@ class Parser {
     while (!this.eof()) {
       const t = this.peek();
       if (t.k === "id" && t.s === "import") items.push(this.importItem(true));
+      else if (t.k === "kw" && t.s === "use") items.push(this.useItem());
       else if (t.k === "kw" && t.s === "pure") items.push(this.pure());
       else if (t.k === "id" && (t.s === "props" || t.s === "params") && this.symAt(1, "(")) {
         const word = t.s === "props" ? (view.screen ? "params" : "props") : view.screen ? "params" : "props";

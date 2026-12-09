@@ -118,7 +118,7 @@ describe("skelpy check --fix, --json, and explain", () => {
     const run = Bun.spawnSync(["bun", join(import.meta.dir, "../src/serve/cli.ts"), ...args], { cwd });
     return { out: run.stdout.toString(), err: run.stderr.toString(), code: run.exitCode };
   };
-  const app = "﻿import orders\r\nimport billing\r\n\r\nshared stok = 5\r\n\r\neffect buy() {\r\n  allow anyone\r\n  stock <- stok - 1\r\n  orders.plce(2)\r\n}\r\n\r\nscreen Page {\r\n  text \"{stok}\"\r\n}\r\n";
+  const app = "﻿import orders\r\nimport billing\r\n\r\nshared stok = 5\r\n\r\neffect buy() {\r\n  allow anyone\r\n  stock <- stok - 1\r\n  orders.plce(2)\r\n}\r\n";
   const orders = "export record Order {\n  id: Id\n  qty: Int\n}\n\nexport shared orders: List[Order] = []\n\nexport effect place(qty: Int) {\n  allow anyone\n  let id = Id.new()\n  orders[id] <- Order { id: id, qtty: qty }\n}\n";
 
   test("--fix makes every sure edit in the program's files, round after round, and keeps their marks and line ends", () => {
@@ -153,7 +153,8 @@ describe("skelpy check --fix, --json, and explain", () => {
     try {
       writeFileSync(join(dir, "app.sky"), "import shop\nscreen Page {\n  button \"x\" -> shop.buy()\n}\n");
       writeFileSync(join(dir, "shop.sky"), "export shared n = 0\nexport effect buy() {\n  allow anyone\n  after 1.min admited()\n}\neffect admitted() {\n  allow caller == clock\n  n <- n + 1\n}\n");
-      expect(cli(["check", "app.sky", "--fix"], dir).out).toBe("shop.sky:4:15: `admited` to `admitted`\napp.sky: ok (1 screen, 2 effects)\n");
+      // The program compiles once mended, so its screen is moved to a view.
+      expect(cli(["check", "app.sky", "--fix"], dir).out).toBe("shop.sky:4:15: `admited` to `admitted`\nPage.skyview:1:1: a screen or a component written as a view\napp.sky:1:1: its screens and components moved to views\nsky.json:1:1: written for the views\nskelpy.css:1:1: written for the views\napp.sky:1:1: take away `import shop`\napp.sky: ok (1 screen, 2 effects)\n");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

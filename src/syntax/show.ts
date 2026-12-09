@@ -1,5 +1,6 @@
-// An expression written back as a program writes it: for a failed `expect`, and for `skelpy map`, which shows a
-// person the rules of a program in its own words. Parentheses are put where an operand is itself an operation, so
+// An expression written back as a program writes it, so it reads back as the same expression: for a failed
+// `expect`, for `skelpy map`, which shows a person the rules of a program in its own words, and for the move of a
+// screen to a view. Parentheses are put where an operand is itself an operation, so
 // what is shown reads as it is evaluated.
 import type { SExpr, SType } from "./expr.ts";
 import { PREC } from "./prec.ts";
@@ -26,7 +27,7 @@ export function showExpr(expr: SExpr): string {
     case "bool":
       return String(expr.v);
     case "money":
-      return `${expr.cents} ${expr.cur}`;
+      return `${expr.cents} ${expr.cur.toLowerCase()}`;
     case "unop":
       return `${expr.op === "not" ? "not " : "-"}${operand(expr.a)}`;
     case "binop": {
@@ -59,7 +60,7 @@ export function showExpr(expr: SExpr): string {
     case "forgotten":
       return `forgotten ${showExpr(expr.subject)}`;
     case "currency":
-      return `${operand(expr.a)} ${expr.cur}`;
+      return `${operand(expr.a)} ${expr.cur.toLowerCase()}`;
     case "fold":
       return `fold(${showExpr(expr.list)}, ${showExpr(expr.init)}) { ${expr.acc}, ${expr.item} in ${showExpr(expr.body)} }`;
     case "map": {

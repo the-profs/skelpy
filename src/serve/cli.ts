@@ -289,6 +289,7 @@ const COMMANDS: Record<string, Command> = {
       if (a.flags.has("--fix")) {
         const fixed = fixProgram(file);
         for (const item of fixed.made) console.log(`${item.file}:${item.line}:${item.col}: ${item.title}`);
+        for (const note of fixed.notes) console.log(`note: ${note}`);
         if (fixed.made.length === 0) console.log("nothing the compiler is sure how to mend");
       }
       if (a.flags.has("--json")) {
