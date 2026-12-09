@@ -124,7 +124,9 @@ describe("a person's values in the log", () => {
     expect(texts(world)).toContain("anna's diary");
     // At once, and not at the next commit: a copy taken now holds nothing as it is.
     expect(raw(path)).not.toContain("anna's diary");
-    expect(fileKeys(keysPath(path)).get(anna)).toBe(old.keys.get(anna));
+    const kept = fileKeys(keysPath(path));
+    expect(kept.get(anna)).toBe(old.keys.get(anna));
+    kept.close();
     world.closeLog?.();
     const again = new World(load(source));
     attachLog(again, path);
