@@ -1,9 +1,10 @@
 // `skelpy check --fix`: the edits the compiler is sure of, made in the program's files, and the program checked
 // again, until it compiles or no sure edit is left. Only the program's own files are written, never a package's,
 // and each keeps its byte order mark and its line endings.
-import { existsSync, readFileSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "fs";
 import { basename, dirname, join, resolve } from "path";
-import { programUnits, resolveProgram } from "../package/package.ts";
+import { diskTree, programUnits, resolveProgram } from "../package/package.ts";
+import { moveToViews } from "./views.ts";
 import { readSource } from "../syntax/source.ts";
 import { applyEdits, type Edit } from "../errors/fix.ts";
 import { diagnosticsOf } from "./diagnostics.ts";
@@ -13,10 +14,59 @@ export type Made = { file: string; line: number; col: number; title: string };
 // At most so many rounds: a round mends what it can, and the next check may find a mistake that one hid.
 const ROUNDS = 10;
 
-export function fixProgram(path: string): { made: Made[]; ok: boolean } {
+// `notes` says what a screen moved to a view could not keep as it was.
+export function fixProgram(path: string): { made: Made[]; ok: boolean; notes: string[] } {
   const dir = dirname(resolve(path));
   const entry = basename(path);
   const made: Made[] = [];
+  // The mistakes first, then the screens moved, then what the move left: an import only the screens used. A program
+  // with a mistake left is not moved, since what its screens name may not be what it means.
+  const first = rounds(path, dir, entry, made);
+  if (!first.ok) return { ...first, notes: [] };
+  const notes = moveScreens(dir, entry, made);
+  const done = rounds(path, dir, entry, made);
+  return { ...done, notes };
+}
+
+// Screens and components written with nodes are moved to views (docs/design/views.md), and the program becomes a
+// folder with a sky.json.
+function moveScreens(dir: string, entry: string, made: Made[]): string[] {
+  const tree = diskTree(dir);
+  const source = readSource(readFileSync(join(dir, entry), "utf8"));
+  if (!existsSync(join(dir, "sky.json"))) {
+    // The folder becomes the program's, so a program of one file among others is moved to a folder of its own first.
+    let mine: Set<string>;
+    try {
+      mine = new Set(programUnits(source, tree, entry).files.keys());
+    } catch {
+      mine = new Set([entry]);
+    }
+    mine.add(entry);
+    // A file of tests is its module's: `courses.test.sky` of `courses.sky`.
+    const others = readdirSync(dir).filter((name) => name.endsWith(".sky") && !mine.has(name) && !mine.has(name.replace(/\.test\.sky$/, ".sky")));
+    if (others.length && moveable(source, tree, entry)) {
+      throw new Error(`${entry} shares its folder with ${others.join(", ")}, and its screens become files of its folder: move it to a folder of its own first`);
+    }
+  }
+  const moved = moveToViews(tree, entry, basename(dir));
+  for (const [file, text] of moved.files) {
+    const full = join(dir, ...file.split("/"));
+    mkdirSync(dirname(full), { recursive: true });
+    writeFileSync(full, text);
+    made.push({ file, line: 1, col: 1, title: file.endsWith(".skyview") ? "a screen or a component written as a view" : file.endsWith(".sky") ? "its screens and components moved to views" : `written for the views` });
+  }
+  return moved.notes;
+}
+
+function moveable(source: string, tree: ReturnType<typeof diskTree>, entry: string): boolean {
+  try {
+    return programUnits(source, tree, entry).units.some((unit) => unit.items.some((item) => (item.k === "screen" || item.k === "component") && !("markup" in item && item.markup)));
+  } catch {
+    return false;
+  }
+}
+
+function rounds(path: string, dir: string, entry: string, made: Made[]): { made: Made[]; ok: boolean } {
   for (let round = 0; round < ROUNDS; round++) {
     const source = readSource(readFileSync(path, "utf8"));
     let errors;

@@ -440,7 +440,9 @@ class Resolver {
         break;
       }
       case "tell":
-        if (s.op === "go") s.arg = this.ref(s.arg, s.span);
+        // A screen of a view is a name of the whole program, and an effect sends a window to it without an import:
+        // the data names where a window goes, not how it is drawn.
+        if (s.op === "go") s.arg = this.viewNames.has(s.arg) && !this.names.has(s.arg) ? s.arg : this.ref(s.arg, s.span);
         break;
       case "after":
         // A write to a database names a parameter of the effect, which is named as the secret it asks for.
