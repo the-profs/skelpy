@@ -1,36 +1,26 @@
 <skelpy setup screen home>
   import bistro { book, forget_me, tonight }
-  style "skelpy.css"
+  style "bistro.css"
   local name = ""
-  local seats = "2"
+  local seats = 2
   local note = ""
 </skelpy>
 
 <template>
-  <main class="sky-page">
-    <div class="sky-column" style="--gap: 12px">
-      <p>{count(tonight) { b in true }} tables booked, {sum(tonight) { b in b.seats }} seats</p>
-      <label class="sky-field"><span class="sky-label">Your name</span>
-        <input s-model="name" />
-      </label>
-      <label class="sky-field"><span class="sky-label">Seats</span>
-        <input s-model="seats" />
-      </label>
-      <label class="sky-field"><span class="sky-label">A note only you see</span>
-        <input s-model="note" />
-      </label>
-      <div class="sky-contents" s-if="Int.parse(seats) is some(n)">
-        <button type="button" @click="book(name, n, note)">book</button>
-      </div>
-      <div class="sky-contents" s-for="b in tonight key b.id">
-        <div class="sky-contents" s-if="b.note is some(mine)">
-          <p>{b.seats} seats, your note: {mine}</p>
-        </div>
-        <div class="sky-contents" s-else>
-          <p>{b.seats} seats</p>
-        </div>
-      </div>
-      <button type="button" @click="forget_me()">forget me</button>
-    </div>
+  <main class="bistro">
+    <h1>{count(tonight) { b in true }} tables booked, {sum(tonight) { b in b.seats }} seats</h1>
+    <form s-form @submit="book(name, seats, note)">
+      <label>Your name <input s-model="name" /></label>
+      <label>Seats <input s-model="seats" inputmode="numeric" /></label>
+      <label>A note only you see <input s-model="note" /></label>
+      <button :aria-busy="pending book">Book</button>
+      <p s-if="refusal book is some(why)" role="alert">{why}</p>
+    </form>
+    <ul>
+      <li s-for="b in tonight key b.id">
+        {b.seats} seats<span s-if="b.note is some(mine)">, your note: {mine}</span>
+      </li>
+    </ul>
+    <button @click="forget_me()">Forget me</button>
   </main>
 </template>

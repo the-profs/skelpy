@@ -31,7 +31,7 @@ Each command takes only its own flags, each flag a value of its kind, and as man
 
 Where a command takes `<file.sky>`, it also takes the program's folder when the folder's `sky.json` names the program's file with `main`; `test` given such a folder runs that one program. A `sky.json` may say `"skelpy": ">=0.4.0"`, the oldest skelpy that runs the program, and an older one stops and says so before it reads anything.
 
-`dev` serves the program at `http://localhost:4173` to this machine only; `--host 0.0.0.0` opens it to the network, and the first line says where it listens. The log is `<file.sky>.log`, next to the source. `check` compiles the program and reports every mistake without running it. With `--db` it also asks each database the program connects to about each of its statements (see Databases). With `--json` it prints the mistakes as data, `{ "ok": false, "errors": [{ "file", "line", "col", "reason", "help", "kind", "fix" }] }`, and exits 1 when there are any. `kind` names the kind of the mistake, whose page `skelpy explain <kind>` prints ([mistakes](errors.md)); `fix`, when the compiler is sure how to mend it, is `{ "title", "edits": [{ "line", "col", "endLine", "endCol", "text" }] }`, lines and columns from 1 and the end the first character after what is replaced. It is sure of a name one slip of the keys from a single declared name, written as the file writes it, and of an import or a `use` that nothing uses, on a line of its own; an edit is given only when the file holds, at its place, what the compiler expects there. With `--fix` it makes those edits in the program's files, never a package's, keeping each file's byte order mark and line endings, says each one at the place the check found it, and checks again, round after round, until the program compiles or no sure edit is left; then it says what is left as `check` does. A program that compiles and still has screens or components written with nodes has them moved to views: each becomes a `.skyview` beside its module, the entry's beside the entry and a module's in a folder of the module's name, each node an element with a class of its own name, `<div class="sky-column">`, and its look a `style`; `skelpy.css` gives those classes what the nodes looked like; the module exports what its views read and loses an import only they used; and a `sky.json` is written when there is none. What a view cannot say as the nodes did, a layer taking the focus, an input calling an effect only when its check passes, is said in a line `note:` with its place. A program of one file that shares its folder with other programs is not moved, since its views would be theirs too: it is moved to a folder of its own first. A mistake that is a rule working, as an `allow` missing or a field a view does not show, has no sure edit: its page says how to decide it.
+`dev` serves the program at `http://localhost:4173` to this machine only; `--host 0.0.0.0` opens it to the network, and the first line says where it listens. The log is `<file.sky>.log`, next to the source. `check` compiles the program and reports every mistake without running it. With `--db` it also asks each database the program connects to about each of its statements (see Databases). With `--json` it prints the mistakes as data, `{ "ok": false, "errors": [{ "file", "line", "col", "reason", "help", "kind", "fix" }] }`, and exits 1 when there are any. `kind` names the kind of the mistake, whose page `skelpy explain <kind>` prints ([mistakes](errors.md)); `fix`, when the compiler is sure how to mend it, is `{ "title", "edits": [{ "line", "col", "endLine", "endCol", "text" }] }`, lines and columns from 1 and the end the first character after what is replaced. It is sure of a name one slip of the keys from a single declared name, written as the file writes it, and of an import or a `use` that nothing uses, on a line of its own; an edit is given only when the file holds, at its place, what the compiler expects there. With `--fix` it makes those edits in the program's files, never a package's, keeping each file's byte order mark and line endings, says each one at the place the check found it, and checks again, round after round, until the program compiles or no sure edit is left; then it says what is left as `check` does. A program that compiles and still has screens or components written with nodes has them moved to views: each becomes a `.skyview` beside its module, the entry's beside the entry and a module's in a folder of the module's name, each node an element with a class of its own name, `<div class="sky-column">`, and its look a `style`; `skelpy.css` gives those classes what the nodes looked like; the module exports what its views read and loses an import only they used; and a `sky.json` is written when there is none. A `layer` becomes a `<dialog>` that Escape closes as it did, an input's call is sent on Enter, or as it is typed with `live`, and waits on its `check` by `when`, and an `Int` input says when it does not hold one. What a view cannot say as the nodes did, an input's `else` call and a screen's `was`, is said in a line `note:` with its place. A program of one file that shares its folder with other programs is not moved, since its views would be theirs too: it is moved to a folder of its own first. A mistake that is a rule working, as an `allow` missing or a field a view does not show, has no sure edit: its page says how to decide it.
 
 `explain` prints the page of a kind of mistake: what it means, why the language refuses it, and a program with the mistake and mended. With no name it lists them.
 
@@ -134,7 +134,7 @@ error: Item has no field lable
   = help: did you mean `label`?
 ```
 
-A text is written between `"`. `\n` is a new line, `\t` a tab, and `\\`, `\"`, `\{`, and `\}` stand for themselves; any other letter after `\` is a mistake. In any text that is a value, `{...}` is a hole that shows the value of an expression: `text "{n} left"` on a screen, `reject "only {left} left"` in an effect, or `let line = "{qty} x {name}"`. A hole shows a number, a text, a `Bool`, an amount, a time, a tag, or an `Id`; a value that may be missing is tested with `is some(name)` first, a list or a record is shown by its fields, and a secret is never shown. A refusal does not show a personal value, since whoever called reads it. A quote inside a hole is written `\"`. A brace that is not a hole is written `\{` or `\}`; one that is not closed, or that closes nothing, is a mistake. A text that is a name and not a value, as the name of a test, an input's hint, or a file to download, has no holes. An expression, a block, or a chain of operators is nested at most 200 deep; deeper is a mistake at its place, which a `let` or a `pure` splits.
+A text is written between `"`. `\n` is a new line, `\t` a tab, and `\\`, `\"`, `\{`, and `\}` stand for themselves; any other letter after `\` is a mistake. In any text that is a value, `{...}` is a hole that shows the value of an expression: `{n} left` in a template, `reject "only {left} left"` in an effect, or `let line = "{qty} x {name}"`. A hole shows a number, a text, a `Bool`, an amount, a time, a tag, or an `Id`; a value that may be missing is tested with `is some(name)` first, a list or a record is shown by its fields, and a secret is never shown. A refusal does not show a personal value, since whoever called reads it. A quote inside a hole is written `\"`. A brace that is not a hole is written `\{` or `\}`; one that is not closed, or that closes nothing, is a mistake. A text that is a name and not a value, as the name of a test, an input's hint, or a file to download, has no holes. An expression, a block, or a chain of operators is nested at most 200 deep; deeper is a mistake at its place, which a `let` or a `pure` splits.
 
 It says so only when it knows. A collection that nothing writes a record into, no `flow` shows, and that does not say its type has rows of no known kind, and what is read from it is not checked. The result of a `query`, which is whatever the SQL selects, is open too. A collection is open only when it says nothing of its rows: say them with `shared items: List[Item] = []`. In a screen, `presence.count` is an `Int`, the windows on the same screen with the same arguments, and `presence.cursor` is a `List` of what the other windows there put in `presence cursor`; a presence declared with `across` after its start value, `presence online = false across`, is shared on the whole screen whatever its arguments. In a `test`, `history` and `presence` are known: `history.empty`, `history.last.name`, `history.last.who`, `history.names`, `history.of(effect)`, and `presence.count`, which there counts the windows the test has open. A collection of records is read by the `Id` of a row, `orders[id]`; a list of anything else by a position, `xs[0]`, and a shared one never by a position, which moves when someone else writes it. A record cannot hold itself, directly or through other records, except through an `Option` or a `List`. In the condition of an `if`, `Name {` opens the block, so a record there is written in parentheses: `if found == (Point { x: 1 }) {`. A window is never sent a collection, so a screen reads rows through a flow, `for row in mine`, and not `rows[id]`, `count(rows)`, or a pure that reads the collection; each of those does not compile. Whether the caller has a row is a flow whose `where` is `id == caller`. A program with tests and no screen runs its tests. A step of a `migrate` reads the fields the record had. The first step has nothing before it, so what it reads is open. A later step reads what the step before it wrote, `cents` and `n` below, and a name that step did not write does not compile. The last step is held to the record, and the earlier ones are held to their own expressions and not to the record, because the record they make is not the one the program declares. `orders[id]` is an Option, and so is a field of it, `orders[id].total`. An Option is not added, ordered, or compared: it is tested with `is some` or `is none`, or named with `is some(held)`. An `expect` reads `orders[id].total` as the field, because a row that is not there fails the line.
 
@@ -156,8 +156,6 @@ migrate Order 2 -> 3 {
 }
 
 shared orders: List[Order] = []
-
-screen Page { text "x" }
 ```
 
 `x is some(found)` names what `x` holds for the rest of an `and` and for the block it guards, so `allow orders[id] is some(held) and held.owner == caller` is false, and not a failure, when there is no row. `and` and `or` stop at the side that decides, so the other side is not read.
@@ -194,12 +192,6 @@ view Register(Order) {
 }
 
 flow rows(orders) as Register limit 8 sort total
-
-screen Page sees Register {
-  local open = false
-  presence typing = false
-  for item in rows key item.id { text "{item.total}" }
-}
 
 test "name" {
   session anna
@@ -450,10 +442,10 @@ record Order {
 }
 
 shared orders: List[Order] = []
-shared ticks = 0
-shared settled = 0
+export shared ticks = 0
+export shared settled = 0
 shared expired = 0
-shared revenue = 0 eur
+export shared revenue = 0 eur
 
 secret stripe_key = env("STRIPE_KEY")
 secret db = connect("memory://shop")
@@ -472,7 +464,7 @@ pure totals(xs: List[Order]) -> List[Money[eur]] {
   map(xs) { o in o.total }
 }
 
-pure size(n: Int) -> Text {
+export pure size(n: Int) -> Text {
   if n >= 100 { "large" } else if n > 10 { "medium" } else { "small" }
 }
 
@@ -507,39 +499,8 @@ effect lookup(id: Id) -> List {
   db.query("select id from item where id = $1", id)
 }
 
-effect search() {
+export effect search(q: Text) {
   allow anyone
-}
-
-component Price(label: Text, amount: Money[eur]) {
-  row gap 8 {
-    text "{label}" ink "#6B5D52" size 14
-    text "{amount}" size 18
-  }
-}
-
-screen Page {
-  local q = ""
-  local open = false
-  column gap 12 {
-    input q label "Search" hint "a word" placeholder "shoes" live 300.ms -> search() else search()
-    Price("total", revenue)
-    button "about" paper "#241C15" ink "#F7F1E6" radius 12 -> open = true
-    scroll {
-      table {
-        row {
-          cell { text "count" }
-          cell { text "{ticks}" }
-        }
-      }
-    }
-    if open {
-      layer {
-        text "{size(ticks)} {settled - 1 * 2}"
-        button "close" -> open = false
-      }
-    }
-  }
 }
 
 test "an order expires after fifteen minutes" {
@@ -551,6 +512,41 @@ test "an order expires after fifteen minutes" {
   gate stripe key "evt_1" { paid(anna) }
   expect settled == 1
 }
+```
+
+Its screen and a component are views beside it, `shop.sky` being the program's entry:
+
+```skyview
+<!-- Price.skyview -->
+<skelpy setup>
+  props(label: Text, amount: Money[eur])
+</skelpy>
+
+<template>
+  <p class="price"><span class="label">{label}</span> {amount}</p>
+</template>
+
+<!-- Page.skyview -->
+<skelpy setup screen>
+  import shop { revenue, search, settled, size, ticks }
+  local q = ""
+  local open = false
+</skelpy>
+
+<template>
+  <main>
+    <label>Search <input s-model="q" placeholder="shoes" s-live="300.ms" @input="search(q) when q != ''" /></label>
+    <Price label="total" :amount="revenue" class="total" />
+    <button @click="open = true">about</button>
+    <table>
+      <tr><td>count</td><td>{ticks}</td></tr>
+    </table>
+    <dialog s-if="open" @cancel="open = false">
+      <p>{size(ticks)} {settled - 1 * 2}</p>
+      <button @click="open = false">close</button>
+    </dialog>
+  </main>
+</template>
 ```
 
 - **Durations** are an `Int` and a unit: `300.ms`, `5.s`, `15.min`, `1.day`. They are written where a time is waited for, and in an expression, where they are milliseconds.
@@ -573,10 +569,8 @@ test "an order expires after fifteen minutes" {
   | `Int` | `Int.parse(t)`: the number `t` writes, digits with a minus before them and nothing else | `Option[Int]`, `none` for anything else |
 
   `min(a, b)` and `max(a, b)` take two `Int`s, two amounts of one currency, two `Time`s, or two `Text`s; neither a pure nor an effect takes their names. A rounding is `"half_even"`, to the nearer and to the even one when halfway; `"half_up"`, to the nearer and away from zero when halfway; `"down"`, toward zero; or `"up"`, away from zero. A minus reads after a method, as in arithmetic: `(-100 eur).split(3)`, since `-100 eur.split(3)` is the minus of a list. `-75 eur` is an amount below zero.
-- **`component Price(label: Text, amount: Money[eur]) { ... }`** is a piece of a screen with parameters; a screen uses it as `Price("total", amount)`. A component reads only its parameters, which it reads anywhere it holds an expression, in a text with holes too. A parameter `on_press: Action` takes an action, `Open(on_press: { save(label) })`, which the component calls as `on_press()`; the action names the screen's names, so `label` there is the screen's even when the component has a parameter of that name.
-- **Screens.** `column` and `row` take `gap`; `scroll` shows a window of a flow, moved by the wheel, a drag, or the keyboard; `table`, `row`, and `cell` make a table; `layer` is a dialog over the screen. Each node may take `ink` and `paper` (a color `#RRGGBB`), `radius`, `size`, `pad`, `cap` (the widest it grows), `grow`, and `face` (a name a package's style gives a look).
-- **`input q label "Search" hint "a word" placeholder "shoes" live 300.ms -> search() else search()`** binds a `local`, calls its effect as the person types once they stop for the `live` time, and calls the `else` effect when the first is refused; `check name` names a pure that says whether what is typed is accepted. `input seats: Int` binds a local that is an `Int`: what is typed is read as a whole number on the device, a text that is not one is said under the input with its `hint` ("a whole number" without one) and not sent, and the server reads the argument again.
-- **`form { ... }`** gathers inputs and the buttons that send them. A button of a form that calls an effect sends once a press, and a press while its call is out sends nothing; Enter in an input of the form presses its first button that calls; an input that does not hold its kind stops the press and says why. When the call commits, each input of the form goes back to what its local starts with; when it is refused, what was typed stays. `refusal open_room` is why the window's last call of that effect was refused, an `Option[Text]` that a new call of it clears, so `if refusal open_room is some(why) { text "{why}" }` says it in place. A `refusal` is the window's, as `pending` is, and only a screen reads it; `refusal` is a word only before a name.
+- **Screens and components** are `.skyview` files ([Views](#views)): `<Price label="total" :amount="revenue" />` uses a component, whose props are checked against their kinds, and whose `Action` props, `on_press`, it is given as `@press="..."`; an action it is given names the names of the template it is written in.
+- **A form** is an element with `s-form`, `<form s-form @submit="open_room(title, seats)">`: its call is sent once a gesture, and a gesture while it is out sends nothing; Enter in one of its inputs submits it; an input bound to an `Int` that does not hold one stops it. When the call commits, each input inside it goes back to what its `local` or `own` value starts with; when it is refused, what was typed stays. `refusal open_room` is why the window's last call of that effect was refused, an `Option[Text]` that a new call of it clears, so `<p s-if="refusal open_room is some(why)">{why}</p>` says it in place. A `refusal` is the window's, as `pending` is, and only a screen reads it; `refusal` is a word only before a name.
 - **In a test**, `session anna` opens a window, `effect() as anna` calls, `let id = orders.place(2) as operator` calls an effect of another module and keeps what it gave back, `expect` checks, `expect failure busy` checks a refusal, `at 16.min { ... }` moves the clock and runs what is due (a job of `after` without a key runs then; a message with a key is delivered at once), and `queue stock full { ... }` runs its block as if the queue of `stock` were full.
 - **`database shop from "shop.sql"`** in a test gives the connection `shop`, of SQLite, a new database for that test, made by the statements of the file, which is read beside the test's file when the program loads; `database shop "create table ..."` gives the statements in place. The database is a file in a folder of its own, removed when the test ends, so each test starts from its statements. A connection of PostgreSQL or MySQL is not given one: a test uses SQLite, or `connect("memory://...")`. A test file may repeat the imports of its module, and the same import is one.
 - **`use shop { base as unit }`**, `use shop`, `use shop as s`, and `use shop.rounding` bring what a package exports; see [Files](#files).
@@ -605,7 +599,7 @@ A message keeps its order within its intent, not across the program. One that ne
 
 `locks orders` reads every row of that collection and may write the whole collection. It stays on this log. It is not a per-row operation, and it does not cross to another log.
 
-A `message` is not a `view`. A screen cannot `sees` it, and a `flow` cannot use it as its row shape. `allow` reads the whole record. The value that crosses keeps only the listed fields. A `personal` field keeps its mark. A row, a record literal, or a `view` in that position does not compile.
+A `message` is not a `view`. A screen cannot show it, and a `flow` cannot use it as its row shape. `allow` reads the whole record. The value that crosses keeps only the listed fields. A `personal` field keeps its mark. A row, a record literal, or a `view` in that position does not compile.
 
 ```sky fragment
 message Credit(Order) {

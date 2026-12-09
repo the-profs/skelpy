@@ -17,10 +17,6 @@ effect buy() {
   allow anyone
   stok <- stock - 1
 }
-
-screen Page {
-  text "{stock} left"
-}
 ```
 
 ```sky
@@ -29,10 +25,6 @@ shared stock = 5
 effect buy() {
   allow anyone
   stock <- stock - 1
-}
-
-screen Page {
-  text "{stock} left"
 }
 ```
 
@@ -54,10 +46,6 @@ effect add(text: Text) {
   allow anyone
   items[caller] <- Item { id: caller, lable: text }
 }
-
-screen Page {
-  text "items"
-}
 ```
 
 ```sky
@@ -72,10 +60,6 @@ effect add(text: Text) {
   allow anyone
   items[caller] <- Item { id: caller, label: text }
 }
-
-screen Page {
-  text "items"
-}
 ```
 
 ## wrong-kind
@@ -89,10 +73,6 @@ effect restock(n: Text) {
   allow caller == operator
   stock <- n
 }
-
-screen Page {
-  text "{stock}"
-}
 ```
 
 ```sky
@@ -101,10 +81,6 @@ shared stock = 5
 effect restock(n: Int) {
   allow caller == operator
   stock <- n
-}
-
-screen Page {
-  text "{stock}"
 }
 ```
 
@@ -125,10 +101,6 @@ effect note(id: Id) {
   allow anyone
   biggest <- orders[id].total
 }
-
-screen Page {
-  text "{biggest}"
-}
 ```
 
 ```sky
@@ -146,10 +118,6 @@ effect note(id: Id) {
     biggest <- found.total
   }
 }
-
-screen Page {
-  text "{biggest}"
-}
 ```
 
 ## no-allow
@@ -162,10 +130,6 @@ shared stock = 5
 effect restock(n: Int) {
   stock <- stock + n
 }
-
-screen Page {
-  text "{stock}"
-}
 ```
 
 ```sky
@@ -175,37 +139,42 @@ effect restock(n: Int) {
   allow caller == operator
   stock <- stock + n
 }
-
-screen Page {
-  text "{stock}"
-}
 ```
 
 ## screen-reads-collection
 
 A window is never sent a collection: what it shows of the rows comes through a flow, which says the view each row is sent through and how many rows at most. A screen that reads `rows[id]`, `count(rows)`, or a pure that reads the collection does not compile.
 
-```sky wrong
+```skyview wrong
+<!-- app.sky -->
 record Note {
   id: Id
   body: Text
 }
 
-shared notes: List[Note] = []
+export shared notes: List[Note] = []
 
-screen Page {
-  text "{count(notes) { n in true }} notes"
-}
+<!-- Page.skyview -->
+<skelpy setup screen>
+  import app { notes }
+</skelpy>
+
+<template>
+  <main>
+    <p>{count(notes) { n in true }} notes</p>
+  </main>
+</template>
 ```
 
-```sky
+```skyview
+<!-- app.sky -->
 record Note {
   id: Id
   body: Text
 }
 
 shared notes: List[Note] = []
-shared written = 0
+export shared written = 0
 
 effect write(body: Text) {
   allow anyone
@@ -213,14 +182,21 @@ effect write(body: Text) {
   written <- written + 1
 }
 
-screen Page {
-  text "{written} notes"
-}
+<!-- Page.skyview -->
+<skelpy setup screen>
+  import app { written }
+</skelpy>
+
+<template>
+  <main>
+    <p>{written} notes</p>
+  </main>
+</template>
 ```
 
 ## not-in-view
 
-A screen reads only the fields of the views it `sees`, and a flow filters and sorts only by what its view shows. A field that is not there was not sent to the window. The fix may be to add the field to the view, which sends it to everyone the view allows: that is a decision about who sees it, so the compiler does not make it.
+A screen reads only the fields of the views of the flows it reads, and a flow filters and sorts only by what its view shows. A field that is not there was not sent to the window. The fix may be to add the field to the view, which sends it to everyone the view allows: that is a decision about who sees it, so the compiler does not make it.
 
 ```sky wrong
 record Order {
@@ -238,12 +214,6 @@ view Card(Order) {
 shared orders: List[Order] = []
 
 flow recent(orders) as Card limit 10 sort owner
-
-screen Page sees Card {
-  for order in recent key order.id {
-    text "{order.total}"
-  }
-}
 ```
 
 ```sky
@@ -262,12 +232,6 @@ view Card(Order) {
 shared orders: List[Order] = []
 
 flow recent(orders) as Card limit 10 sort total
-
-screen Page sees Card {
-  for order in recent key order.id {
-    text "{order.total}"
-  }
-}
 ```
 
 ## two-rows
@@ -294,10 +258,6 @@ effect book(slot: Id) {
   if slots[slot] is some(found) {
     slots[slot].left <- found.left - 1
   }
-}
-
-screen Page {
-  text "slots"
 }
 ```
 
@@ -335,10 +295,6 @@ effect undo(who: Id) {
   allow caller == clock
   drop bookings[who]
 }
-
-screen Page {
-  text "slots"
-}
 ```
 
 ## must-lock
@@ -358,10 +314,6 @@ effect recount() {
   allow caller == operator
   free <- count(seats) { s in not s.taken }
 }
-
-screen Page {
-  text "{free} free"
-}
 ```
 
 ```sky
@@ -376,10 +328,6 @@ shared free = 0
 effect recount() locks seats {
   allow caller == operator
   free <- count(seats) { s in not s.taken }
-}
-
-screen Page {
-  text "{free} free"
 }
 ```
 
@@ -399,10 +347,6 @@ effect take() {
   allow caller == clock
   n <- n + 1
 }
-
-screen Page {
-  text "{n}"
-}
 ```
 
 ```sky
@@ -420,10 +364,6 @@ effect take() {
 
 effect refused() {
   allow caller == clock
-}
-
-screen Page {
-  text "{n}"
 }
 ```
 
@@ -445,10 +385,6 @@ effect save(personal phone of caller: Text) {
   profiles[caller] <- Profile { id: caller, phone: phone }
   last <- phone
 }
-
-screen Page {
-  text "{last}"
-}
 ```
 
 ```sky
@@ -465,10 +401,6 @@ effect save(personal phone of caller: Text) {
   profiles[caller] <- Profile { id: caller, phone: phone }
   saved <- saved + 1
 }
-
-screen Page {
-  text "{saved} saved"
-}
 ```
 
 ## secret
@@ -484,10 +416,6 @@ effect keep(pin: secret) {
   allow caller == operator
   copy <- pin
 }
-
-screen Page {
-  text "x"
-}
 ```
 
 ```sky
@@ -501,10 +429,6 @@ effect open(pin: secret, typed: Text) {
     opened <- true
   }
 }
-
-screen Page {
-  text "x"
-}
 ```
 
 ## screen-address
@@ -513,18 +437,28 @@ A screen has an address, which the browser shows and keeps in its history: `go D
 
 A screen that would take a row takes its `Id`, and finds the row in a flow it reads.
 
-```sky wrong
-record Order {
+```skyview wrong
+<!-- app.sky -->
+export record Order {
   id: Id
   total: Int
 }
 
-screen Detail(order: Order) {
-  text "{order.total}"
-}
+<!-- Detail.skyview -->
+<skelpy setup screen>
+  import app { Order }
+  params(order: Order)
+</skelpy>
+
+<template>
+  <main>
+    <p>{order.total}</p>
+  </main>
+</template>
 ```
 
-```sky
+```skyview
+<!-- app.sky -->
 record Order {
   id: Id
   total: Int
@@ -538,15 +472,23 @@ view Card(Order) {
   total
 }
 
-flow all_orders(orders) as Card limit 20
+export flow all_orders(orders) as Card limit 20
 
-screen Detail(order: Id) sees Card {
-  for o in all_orders key o.id {
-    if o.id == order {
-      text "{o.total}"
-    }
-  }
-}
+<!-- Detail.skyview -->
+<skelpy setup screen>
+  import app { all_orders }
+  params(order: Id)
+</skelpy>
+
+<template>
+  <main>
+    <div s-for="o in all_orders key o.id">
+      <div s-if="o.id == order">
+        <p>{o.total}</p>
+      </div>
+    </div>
+  </main>
+</template>
 ```
 
 ## bounded-for
@@ -580,10 +522,6 @@ effect checkout() {
       products[line.product].stock <- 0
     }
   }
-}
-
-screen Shop {
-  text "shop"
 }
 ```
 
@@ -630,10 +568,6 @@ effect short(who: Id) {
   allow caller == clock
   reject "short"
 }
-
-screen Shop {
-  text "shop"
-}
 ```
 
 ## replica-kind
@@ -653,10 +587,6 @@ effect apply(n: Int) {
   allow caller == clock
   price <- n
 }
-
-screen Shop {
-  text "{listed}"
-}
 ```
 
 ```sky
@@ -672,10 +602,6 @@ effect quote(intent: Text) reads listed {
 effect apply(n: Replica[Int]) {
   allow caller == clock
   quoted <- n
-}
-
-screen Shop {
-  text "{listed}"
 }
 ```
 
@@ -704,10 +630,6 @@ effect add(product: Id) {
     carts[caller] <- Cart { id: caller, total: p.price }
   }
 }
-
-screen Shop {
-  text "shop"
-}
 ```
 
 ```sky
@@ -730,10 +652,6 @@ effect add(product: Id) reads catalog[product] {
   if catalog[product] is some(p) {
     carts[caller] <- Cart { id: caller, total: p.price }
   }
-}
-
-screen Shop {
-  text "shop"
 }
 ```
 
@@ -772,12 +690,6 @@ view LineRow(Line) {
 }
 
 flow by_price(lines) as LineRow limit 50 sort price
-
-screen Shop sees LineRow {
-  for line in by_price key line.id {
-    text "{line.qty}"
-  }
-}
 ```
 
 ```sky
@@ -811,21 +723,14 @@ view LineRow(Line) {
 }
 
 flow by_qty(lines) as LineRow limit 50 sort qty
-
-screen Shop sees LineRow {
-  for line in by_qty key line.id {
-    if line.price is some(price) {
-      text "{line.qty} at {price}"
-    }
-  }
-}
 ```
 
 ## screen-total
 
 A sum, a count, or a mean of a flow on a screen is worked out on the server over every row of the flow that the window may see, and the window receives the one value. So it reads what the flow's view shows of a row, and nothing personal, and besides the row only what the window holds: its parameters, its locals, the shared values, and `caller`. A row of a `for` around it is not one of those, since the server works the total out once for the window.
 
-```sky wrong
+```skyview wrong
+<!-- app.sky -->
 record Order {
   id: Id
   owner: Id
@@ -840,14 +745,22 @@ view OrderRow(Order) {
   total
 }
 
-flow recent(orders) as OrderRow limit 20
+export flow recent(orders) as OrderRow limit 20
 
-screen Shop sees OrderRow {
-  text "{count(recent) { o in o.owner == caller }} are mine"
-}
+<!-- Shop.skyview -->
+<skelpy setup screen>
+  import app { recent }
+</skelpy>
+
+<template>
+  <main>
+    <p>{count(recent) { o in o.owner == caller }} are mine</p>
+  </main>
+</template>
 ```
 
-```sky
+```skyview
+<!-- app.sky -->
 record Order {
   id: Id
   owner: Id
@@ -862,11 +775,18 @@ view MyOrder(Order) {
   total
 }
 
-flow mine(orders) as MyOrder limit 20
+export flow mine(orders) as MyOrder limit 20
 
-screen Shop sees MyOrder {
-  text "{count(mine) { o in true }} are mine"
-}
+<!-- Shop.skyview -->
+<skelpy setup screen>
+  import app { mine }
+</skelpy>
+
+<template>
+  <main>
+    <p>{count(mine) { o in true }} are mine</p>
+  </main>
+</template>
 ```
 
 ## owned-field
@@ -891,12 +811,6 @@ view PostRow(Post) {
 }
 
 flow by_note(posts) as PostRow limit 20 sort note
-
-screen Board sees PostRow {
-  for p in by_note key p.id {
-    text "{p.title}"
-  }
-}
 ```
 
 ```sky
@@ -917,14 +831,6 @@ view PostRow(Post) {
 }
 
 flow by_title(posts) as PostRow limit 20 sort title
-
-screen Board sees PostRow {
-  for p in by_title key p.id {
-    if p.note is some(n) {
-      text "{p.title}: {n}"
-    }
-  }
-}
 ```
 
 ## test-state
@@ -940,10 +846,6 @@ effect buy() {
     reject "sold out"
   }
   stock <- stock - 1
-}
-
-screen Shop {
-  text "{stock} left"
 }
 
 test "a buy is refused when nothing is left" {
@@ -963,10 +865,6 @@ effect buy() {
     reject "sold out"
   }
   stock <- stock - 1
-}
-
-screen Shop {
-  text "{stock} left"
 }
 
 test "a buy is refused when nothing is left" {
@@ -995,10 +893,6 @@ effect twice() {
   allow anyone
   n <- bump() + 1
 }
-
-screen Page {
-  text "{n}"
-}
 ```
 
 ```sky
@@ -1013,10 +907,6 @@ effect twice() {
   allow anyone
   bump()
   bump()
-}
-
-screen Page {
-  text "{n}"
 }
 ```
 
@@ -1042,30 +932,46 @@ effect find(shop: secret, name: Text) -> List[Product] {
 
 A call gives as many values as the effect, the pure, or the screen takes, in the order of its parameters; a record names every field it has.
 
-```sky wrong
+```skyview wrong
+<!-- app.sky -->
 shared total = 0
 
-effect add(a: Int, b: Int) {
+export effect add(a: Int, b: Int) {
   allow anyone
   total <- a + b
 }
 
-screen Page {
-  button "add" -> add(1)
-}
+<!-- Page.skyview -->
+<skelpy setup screen>
+  import app { add }
+</skelpy>
+
+<template>
+  <main>
+    <button type="button" @click="add(1)">add</button>
+  </main>
+</template>
 ```
 
-```sky
+```skyview
+<!-- app.sky -->
 shared total = 0
 
-effect add(a: Int, b: Int) {
+export effect add(a: Int, b: Int) {
   allow anyone
   total <- a + b
 }
 
-screen Page {
-  button "add" -> add(1, 2)
-}
+<!-- Page.skyview -->
+<skelpy setup screen>
+  import app { add }
+</skelpy>
+
+<template>
+  <main>
+    <button type="button" @click="add(1, 2)">add</button>
+  </main>
+</template>
 ```
 
 ## keyword
@@ -1079,10 +985,6 @@ effect go() {
   allow anyone
   n <- n + 1
 }
-
-screen Page {
-  button "go" -> go()
-}
 ```
 
 ```sky
@@ -1091,10 +993,6 @@ shared n = 0
 effect start() {
   allow anyone
   n <- n + 1
-}
-
-screen Page {
-  button "go" -> start()
 }
 ```
 
@@ -1240,8 +1138,10 @@ A view reads the texts of each language from the files `texts` names, each a map
 ```skyview wrong
 <!-- i18n/en.json -->
 { "booked": "{count} tables booked" }
+
 <!-- i18n/it.json -->
 { "booked": "tavoli prenotati" }
+
 <!-- Home.skyview -->
 <skelpy setup screen>
   texts "i18n/en.json", "i18n/it.json"
@@ -1256,8 +1156,10 @@ A view reads the texts of each language from the files `texts` names, each a map
 ```skyview
 <!-- i18n/en.json -->
 { "booked": "{count} tables booked" }
+
 <!-- i18n/it.json -->
 { "booked": "{count} tavoli prenotati" }
+
 <!-- Home.skyview -->
 <skelpy setup screen>
   texts "i18n/en.json", "i18n/it.json"

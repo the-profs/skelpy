@@ -10,29 +10,39 @@
   <a href="LICENSE"><img alt="MIT" src="https://img.shields.io/badge/license-MIT-blue"></a>
 </p>
 
-Skelpy is a language for applications where several people look at the same data. You write one `.sky` file. The screen, the server, the live updates between them, the tests, and the rules on who may see what are all in that file. The compiler checks every one of those rules before the program runs.
+Skelpy is a language for applications where several people look at the same data. A `.sky` file holds the data, what may change it, the tests, and the rules on who may see what. A `.skyview` file beside it holds a screen, in HTML with any CSS, Tailwind included, as a Vue file does. The server, the live updates between them, and the checks are Skelpy's: the compiler checks every rule before the program runs.
 
 ```sky
-shared stock = 5
+export shared stock = 5
 
-effect buy() {
+export effect buy() {
   allow anyone
   stock <- stock - 1
 }
-
-screen Page {
-  text "{stock} left"
-  button "buy" -> buy()
-}
 ```
 
-Open that program in two windows and buy in one. The other one shows the new stock straight away. You did not write a request, an endpoint, a cache, or a socket message.
+```skyview
+<!-- Page.skyview -->
+<skelpy setup screen>
+  import app { stock, buy }
+</skelpy>
+
+<template>
+  <main>
+    <p>{stock} left</p>
+    <button @click="buy()">buy</button>
+  </main>
+</template>
+```
+
+Open that program in two windows and buy in one. The other one shows the new stock straight away. You did not write a request, an endpoint, a cache, a socket message, or a view-model: the compiler works out what the screen receives from what its template reads.
 
 ![Two windows. Buy on the left, and the right shows the same stock.](docs/two-windows.gif)
 
 ## Why Skelpy
 
 - **One program, both sides.** The device draws and reacts. The server keeps the real values. The language knows what lives where, and what crosses between them.
+- **Your markup, your CSS.** A screen is a template of HTML with holes and a few attributes, `{seats}`, `@click`, `s-if`, `s-for`; components are used as in Vue, with typed props and slots. Skelpy passes values and states, never a look.
 - **Live by default.** Every window sees a change as soon as it commits. A list reaches a phone as a window of rows, and only the rows that changed are sent again.
 - **Privacy the compiler checks.** A person's data is a kind of value, `Personal[T]`. Wherever it goes, the compiler follows it, and stops it from going anywhere it must not. `forget caller` erases a person, from the log and from every copy of it.
 - **Rules you can read.** `skelpy map` prints the program's rules in plain words: who may call each effect, what it changes, and who sees each field. Each mistake has a page that shows it fixed.
@@ -41,7 +51,7 @@ Open that program in two windows and buy in one. The other one shows the new sto
 
 ## A tour in one program
 
-[`examples/bistro/bistro.sky`](examples/bistro/bistro.sky) is a small restaurant. Guests book a table, each guest's name stays their own, a note is shown only to the guest who wrote it, and everyone sees how full the evening is without receiving anyone's booking.
+[`examples/bistro`](examples/bistro) is a small restaurant. Guests book a table, each guest's name stays their own, a note is shown only to the guest who wrote it, and everyone sees how full the evening is without receiving anyone's booking. `bistro.sky` holds the data and the rules:
 
 ```sky
 record Booking {
@@ -61,9 +71,9 @@ view Table(Booking) {
 shared bookings: List[Booking] = []
 shared tables = 12
 
-flow tonight(bookings) as Table limit 20 sort seats
+export flow tonight(bookings) as Table limit 20 sort seats
 
-effect book(personal name of caller: Text, seats: Int, note: Text) {
+export effect book(personal name of caller: Text, seats: Int, note: Text) {
   allow anyone
   if seats < 1 or seats > tables {
     reject "from 1 to {tables} seats"
@@ -71,33 +81,9 @@ effect book(personal name of caller: Text, seats: Int, note: Text) {
   bookings[caller] <- Booking { id: caller, name: name, seats: seats, note: note }
 }
 
-effect forget_me() {
+export effect forget_me() {
   allow anyone
   forget caller
-}
-
-screen Home sees Table {
-  local name = ""
-  local seats = "2"
-  local note = ""
-
-  column gap 12 {
-    text "{count(tonight) { b in true }} tables booked, {sum(tonight) { b in b.seats }} seats"
-    input name label "Your name"
-    input seats label "Seats"
-    input note label "A note only you see"
-    if Int.parse(seats) is some(n) {
-      button "book" -> book(name, n, note)
-    }
-    for b in tonight key b.id {
-      if b.note is some(mine) {
-        text "{b.seats} seats, your note: {mine}"
-      } else {
-        text "{b.seats} seats"
-      }
-    }
-    button "forget me" -> forget_me()
-  }
 }
 
 test "a table for two, and none for thirteen" {
@@ -107,6 +93,37 @@ test "a table for two, and none for thirteen" {
   book("Anna", 13, "") as anna
   expect reject "from 1 to 12 seats"
 }
+```
+
+and `Home.skyview` the screen, styled by its own `bistro.css` (left out here):
+
+```skyview
+<!-- Home.skyview -->
+<skelpy setup screen>
+  import bistro { book, forget_me, tonight }
+  local name = ""
+  local seats = 2
+  local note = ""
+</skelpy>
+
+<template>
+  <main class="bistro">
+    <h1>{count(tonight) { b in true }} tables booked, {sum(tonight) { b in b.seats }} seats</h1>
+    <form s-form @submit="book(name, seats, note)">
+      <label>Your name <input s-model="name" /></label>
+      <label>Seats <input s-model="seats" inputmode="numeric" /></label>
+      <label>A note only you see <input s-model="note" /></label>
+      <button :aria-busy="pending book">Book</button>
+      <p s-if="refusal book is some(why)" role="alert">{why}</p>
+    </form>
+    <ul>
+      <li s-for="b in tonight key b.id">
+        {b.seats} seats<span s-if="b.note is some(mine)">, your note: {mine}</span>
+      </li>
+    </ul>
+    <button @click="forget_me()">Forget me</button>
+  </main>
+</template>
 ```
 
 Here is what each part does.

@@ -3,20 +3,14 @@ import { describe, expect, test } from "bun:test";
 import { CompileError } from "../src/errors/errors.ts";
 import { KINDS, kindOf } from "../src/errors/kinds.ts";
 import { load } from "../src/runtime/world.ts";
-import { mistakesOf, programOf } from "./helpers.ts";
+import { mistakesOf, programOf, viewProgram } from "./helpers.ts";
 
 const pages = await Bun.file(new URL("../docs/errors.md", import.meta.url)).text();
 const sections = pages.split(/^(?=## )/m).slice(1).map((part) => ({ code: /^## (\S+)/.exec(part)![1]!, text: part }));
 const mistakesIn = (source: string): CompileError[] => mistakesOf(() => load(source));
 
-// A block of views is a program's views: each file after a line `<!-- path -->`, or Home.skyview, in a folder with
-// a sky.json and an empty program beside them.
 function viewMistakes(block: string): CompileError[] {
-  const files: Record<string, string> = { "sky.json": '{ "name": "app", "version": "0.1.0", "main": "app.sky" }', "app.sky": "" };
-  const marked = [...block.matchAll(/^<!-- (\S+) -->\n/gm)];
-  if (marked.length === 0) files["Home.skyview"] = block;
-  marked.forEach((mark, i) => (files[mark[1]!] = block.slice(mark.index! + mark[0].length, marked[i + 1]?.index ?? block.length)));
-  return mistakesOf(() => programOf(files));
+  return mistakesOf(() => programOf(viewProgram(block)));
 }
 
 describe("each kind of mistake has a page, and each page shows its mistake", () => {

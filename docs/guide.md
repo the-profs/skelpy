@@ -1,30 +1,38 @@
 # Guide
 
-Skelpy programs are read from the top: where the data lives, then the functions, then the screen.
+A Skelpy program is a folder. Its `.sky` files are read from the top: where the data lives, then the functions, then the effects that change it. Its `.skyview` files are its screens, each the setup of one window and its template.
 
 ```sky
-shared stock = 5
+export shared stock = 5
 
-pure after_buy() -> Int {
+export pure after_buy() -> Int {
   stock - 1
 }
 
-effect buy() {
+export effect buy() {
   allow anyone
   stock <- stock - 1
 }
+```
 
-screen Page {
+```skyview
+<!-- Page.skyview -->
+<skelpy setup screen>
+  import app { after_buy, buy, stock }
   local open = false
   presence typing = false
+</skelpy>
 
-  column gap 12 {
-    button "buy" -> buy()
-    text "{stock} left"
-    text "then {preview after_buy()}"
-  }
-}
+<template>
+  <main>
+    <button @click="buy()">buy</button>
+    <p>{stock} left</p>
+    <p>then {preview after_buy()}</p>
+  </main>
+</template>
 ```
+
+The folder holds a `sky.json` that names the entry, `{ "name": "shop", "version": "0.1.0", "main": "app.sky" }`, and a view imports the entry by that name, as it imports any module.
 
 ## Where a value lives
 
@@ -69,15 +77,15 @@ An effect body runs on a snapshot of the committed state. Other sessions do not 
 
 ## The screen
 
-`screen` is what one window draws. The built-in pieces are `column`, `row`, `text`, `button`, and `input`. They are words only where a piece of a screen starts, and a record or a parameter may use them as names. `gap`, `pad`, and `face` are arguments. An `input` takes `label "Name"`, the text that names it and stays when it holds text, `placeholder "Your name"`, the text it shows while it is empty, and `check` with `hint`, the pure that decides whether the text is right and the message to show under the input when it is not. The four come in any order. A `check` pure takes the `Text` that was typed, `pure has_at(address: Text) -> Bool { address.contains("@") }`, and an input that is refused sends nothing. `input address ... -> join(address)` sends the call once, when the person presses Enter, and the input is emptied when the call commits; what is typed before that stays in the window. `live 300.ms` sends it as it is typed instead, after that pause, which is for a search. `examples/signup/signup.sky` has all four.
+A screen is a `.skyview` file, `Page.skyview` for the screen `Page`. `<skelpy setup screen>` says what one window holds and may do: the modules it imports, its `params(...)`, its `allow`, its `local` and `presence` values, and `own` values, which stay on the device. `<template>` is how it looks, in HTML, styled by any CSS: `app.css` beside the program, or a stylesheet the view imports with `style "home.css"`. Skelpy passes values and states, never a look.
 
-`button "buy" -> buy()` is an action. On a function, `->` is the result type: `pure after_buy() -> Int`. An effect says what it gives the same way, `effect place(total: Money[eur]) -> Id`, and what it gives is its last line, `id`. The compiler checks that the line is that kind, and `let id = place(5 eur)` in a test has it.
-
-`"{stock} left"` is text with an expression in braces. Braces inside quotes do not open a block.
+`{stock} left` in a template is a text with an expression in braces, put in as text, never as markup. `:aria-busy="pending buy"` is an attribute whose value is an expression. `@click="buy()"` is an action: an effect called, `go Seats(room.id)`, `back`, or `open = not open` on a `local` or an `own` value. `s-if` and `s-for` show an element when a condition holds and once for each row. `s-model="name"` binds an input to a value of the window. On a function, `->` is the result type: `pure after_buy() -> Int`. An effect says what it gives the same way, `effect place(total: Money[eur]) -> Id`, and what it gives is its last line, `id`. The compiler checks that the line is that kind, and `let id = place(5 eur)` in a test has it.
 
 `local` on a screen stays on that window. `preview` of a `pure` runs there too, so the screen can show the next stock before the effect has committed.
 
-`go Seats(room.id)` moves the window to another screen, and `back()` to the one before. Each screen has an address, `/Seats/<id>`, which the browser shows: a reload stays on the screen, a link opens it in another window, and the browser's back and forward go where the window was. The server opens an address only if the screen's `allow` holds for whoever opens it, so `screen Desk { allow caller == operator ... }` at `/Desk` shows the first screen to anyone else. Since the arguments are written in the address, a screen takes an `Id`, an `Int`, a `Text`, a `Bool`, a `Money`, or a tag, and never a row or a personal value: it takes the row's `Id` and finds the row in a flow. `examples/rooms/rooms.sky` has a screen for each room.
+`go Seats(room.id)` moves the window to another screen, and `back` to the one before. Each screen has an address, `/Seats/<id>`, which the browser shows: a reload stays on the screen, a link opens it in another window, and the browser's back and forward go where the window was. The server opens an address only if the screen's `allow` holds for whoever opens it, so a screen whose setup says `allow caller == operator` shows the first screen to anyone else at its address. Since the arguments are written in the address, a screen takes an `Id`, an `Int`, a `Text`, a `Bool`, a `Money`, or a tag, and never a row or a personal value: it takes the row's `Id` and finds the row in a flow. `examples/rooms` has a screen for each room.
+
+A component is a `.skyview` too, without `screen`, used as a tag, `<Price :amount="item.total" class="text-lg" />`, with typed props, events, and slots, as in Vue. [The reference](reference.md#views) has every attribute and rule.
 
 A `view` is the shape of a record a screen is allowed to receive.
 
@@ -95,18 +103,25 @@ view Register(Order) {
   total
 }
 
-flow rows(orders) as Register limit 20
-
-screen Page sees Register {
-  for item in rows key item.id {
-    text "{item.total}"
-  }
-}
+export flow rows(orders) as Register limit 20
 ```
 
-A field that `Register` does not list cannot be named on that screen, and it is not in what the window receives. The full record stays on the server.
+```skyview
+<!-- Page.skyview -->
+<skelpy setup screen>
+  import app { rows }
+</skelpy>
 
-`flow` is a window over a `shared` collection: a view, a `where`, a `sort`, and a `limit`. The device receives that window, not the collection. Every flow names its view, a row reaches a window only when the view's `allow` holds for it (`allow owner == caller` sends each person their own rows), and a screen reads a flow only when its view is in the screen's `sees`. A `where` and a `sort` read the fields the view shows, since a window learns which rows it is sent and in what order; the one exception is `owner == caller`, which only says which rows are the caller's own. A count, a sum, or a mean of a flow on a screen, `{count(open) { o in true }} open`, is worked out on the server over all the rows the window may see, and the window receives only the number.
+<template>
+  <ul>
+    <li s-for="item in rows key item.id">{item.total}</li>
+  </ul>
+</template>
+```
+
+A field that `Register` does not list cannot be named on that screen, and it is not in what the window receives. The full record stays on the server. No one writes what the screen receives: the compiler works it out from what its template reads, and a view's `allow` says who may read it.
+
+`flow` is a window over a `shared` collection: a view, a `where`, a `sort`, and a `limit`. The device receives that window, not the collection. Every flow names its view, and a row reaches a window only when the view's `allow` holds for it (`allow owner == caller` sends each person their own rows). A `where` and a `sort` read the fields the view shows, since a window learns which rows it is sent and in what order; the one exception is `owner == caller`, which only says which rows are the caller's own. A count, a sum, or a mean of a flow on a screen, `{count(open) { o in true }} open`, is worked out on the server over all the rows the window may see, and the window receives only the number.
 
 ## Records, money, identity
 
@@ -133,23 +148,34 @@ The kinds are checked when the program loads. `count <- "a"` where `count` is an
 
 A form gathers what a person types and sends it once:
 
-```sky fragment
-screen Rooms {
-  local title = ""
-  local seats = 1
-
-  form {
-    input title label "Title"
-    input seats: Int label "Seats" hint "a whole number"
-    button "Open" -> open_room(title, seats)
-    if refusal open_room is some(why) {
-      text "{why}"
-    }
+```sky
+export effect open_room(title: Text, seats: Int) {
+  allow anyone
+  if seats < 1 or seats > 40 {
+    reject "a room has 1 to 40 seats"
   }
 }
 ```
 
-The button sends `open_room` once a press, and Enter in either input presses it. `seats: Int` is read as a number as it is typed; "twelve" is said under it and never sent. When the room is opened, the inputs go back to `""` and `1`; when it is refused, they keep what was typed and the reason appears under them. `examples/rooms/rooms.sky` is this form whole.
+```skyview
+<!-- Rooms.skyview -->
+<skelpy setup screen>
+  import app { open_room }
+  local title = ""
+  local seats = 1
+</skelpy>
+
+<template>
+  <form s-form @submit="open_room(title, seats)">
+    <label>Title <input s-model="title" /></label>
+    <label>Seats <input s-model="seats" inputmode="numeric" /></label>
+    <button>Open</button>
+    <p s-if="refusal open_room is some(why)" role="alert">{why}</p>
+  </form>
+</template>
+```
+
+The form sends `open_room` once a press, and Enter in either input presses it. `seats` is an `Int`, so what is typed is read as a whole number; "twelve" marks the input `aria-invalid` and is never sent. When the room is opened, the inputs go back to `""` and `1`; when it is refused, they keep what was typed and the reason appears. `examples/rooms` is a form of this kind.
 
 ## Tests
 
