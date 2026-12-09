@@ -1,0 +1,154 @@
+# Design: screens and components written as markup
+
+Status: designed, not built. It is [roadmap](../roadmap.md) 3.9.
+
+## The problem
+
+A screen today draws itself with Skelpy's own nodes and looks: `column gap 12`, `row`, `layer`, `text "..." ink "#6B5D52" size 14`, `button ... paper "#241C15" radius 12`. The runtime builds the page from them, and `app.css` can only be laid over a page whose structure Skelpy chose. A frontend that works with Tailwind, its own CSS, or a design system cannot use what it already knows, and Skelpy keeps a second, smaller styling language that nobody asked for.
+
+What Skelpy is good at is everything except the look: which values a window may see, what may change them, what crosses the wire, and keeping every window current. So it keeps those, and the look goes to the frontend.
+
+## The split
+
+It is a model, a controller, and a view, as a PHP framework has them, with one more layer between, and with the guarantees a framework cannot give.
+
+| Part | In Skelpy | What it owns |
+| --- | --- | --- |
+| Model | `record`, `shared`, `view`, `flow`, `replica` | The data, and what of it may leave the server |
+| Controller | `effect`, with `allow` and `reject` | The only ways the data changes |
+| View-model | `screen` | What one window receives, holds, and may call, and its address |
+| View | `template`, in a screen or a component | The markup, in HTML, with any CSS |
+
+The compiler checks the view against the view-model, and the server enforces the view-model whatever the view asks for. A template that reads `b.name` where the view does not list `name` does not compile; and if it did, the server would not send it.
+
+## A component
+
+```sky
+component BookingCard(seats: Int, note: Option[Text], on_cancel: Action) {
+  own open = false
+
+  template
+    <article class="rounded-xl border p-4">
+      <header class="flex justify-between">
+        <h3>{seats} seats</h3>
+        <button @click="open = not open" :aria-expanded="open">Details</button>
+      </header>
+      <p s-if="open and note is some(n)" class="italic">{n}</p>
+      <slot />
+      <footer>
+        <slot name="actions" />
+        <button @click="on_cancel">Cancel</button>
+      </footer>
+    </article>
+}
+```
+
+The parameters are its props, each of a kind, as a component's parameters are today. A parameter of kind `Action` is an event the user of the component gives. A component reads its props and its `own` values, and nothing else: no `shared`, no flow, no collection. What it shows is what it was given.
+
+`template` is followed by one element, the root, and the template ends where the root closes. There is no other delimiter, and a component has one root, so the attributes it is given have one place to go.
+
+## Using a component
+
+From a screen's template, or another component's:
+
+```html
+<BookingCard :seats="b.seats" :note="b.note" @cancel="forget_me()" class="bg-sky-200" />
+
+<BookingCard :seats="b.seats" :note="b.note" @cancel="forget_me()" class="bg-sky-200">
+  <span class="text-sm">booked tonight</span>
+  <template #actions>
+    <a :href="'/Seats/' + b.id">Seats</a>
+  </template>
+</BookingCard>
+```
+
+- `:seats="..."` is a Skelpy expression, checked against the prop's kind. A prop the component does not have, a prop of the wrong kind, and a missing prop do not compile.
+- `@cancel="..."` gives the prop `on_cancel` an action: an effect called, `go` to a screen, or an assignment of a `local` or `own`.
+- `class`, `id`, `aria-*`, `data-*`, `title`, and `style` that the component does not take as props fall through to its root. `class` and `style` are added to the root's own; any other attribute replaces the root's.
+- What is written between the tags goes to `<slot />`. `<template #actions>` fills `<slot name="actions" />`. A slot that is not filled shows what the component wrote inside it, or nothing.
+
+A tag that starts with a capital letter is a component, found as any name is, in the module or through `import`; a tag in lower case is an HTML element. A component of a package is used the same way, and brings no CSS of its own unless its package says so.
+
+## `own`: a component's own value
+
+`own open = false` is a value that belongs to one instance of the component, on the device: a menu open or closed, a tab chosen, a text being typed before it is sent. It is Vue's `ref`, named for what it is: the component's own.
+
+- Only the instance reads and writes it, by `=` in an action, and a template reads it as any name.
+- The server never receives it, and no effect, flow, or other component reads it. It is not a `local`, which belongs to the window and which the server knows.
+- It starts at its value each time the instance appears: when its `s-if` becomes true, or when its row comes into a `s-for`, by the row's key. A row that stays keeps its `own` values while the rows around it change.
+- It holds any value a template can hold, a person's value included, which then stays on that device as the template shows it.
+
+A screen has `local` and `presence`, as today, and may have `own` values too, for what is only the page's own.
+
+## A screen
+
+```sky
+screen Home sees Table {
+  local name = ""
+  local seats = "2"
+  local note = ""
+
+  template
+    <main class="mx-auto max-w-xl space-y-4 p-6">
+      <h1 class="text-2xl font-bold">{count(tonight) { b in true }} tables booked</h1>
+      <form s-form class="grid gap-2">
+        <label>Your name <input s-model="name" /></label>
+        <label>Seats <input s-model="seats" inputmode="numeric" /></label>
+        <button s-if="Int.parse(seats) is some(n)" @click="book(name, n, note)">Book</button>
+      </form>
+      <ul s-scroll="tonight" class="divide-y">
+        <li s-for="b in tonight key b.id">
+          <BookingCard :seats="b.seats" :note="b.note" @cancel="forget_me()" />
+        </li>
+      </ul>
+    </main>
+}
+```
+
+The head of a screen is what it is today: `sees`, `allow`, `local`, `presence`, its parameters, which make its address. The template is the rest.
+
+## The template language
+
+It is HTML, with holes, a few attributes that Skelpy reads, and nothing that runs code of its own.
+
+| Written | What it does |
+| --- | --- |
+| `{expr}` | A hole in a text or an attribute's value. The value is put as text, never as markup |
+| `:attr="expr"` | The attribute's value is the expression: a `Text`, a number, or a `Bool`, which sets or removes it. `:class` and `:style` add to the static ones |
+| `@click`, `@submit`, `@input`, `@change`, `@enter` | An action when that happens: an effect called, `go`, `back`, or `=` on a `local` or `own` |
+| `s-if`, `s-else-if`, `s-else` | The element is there only when its condition holds |
+| `s-for="b in tonight key b.id"` | One element for each row of a flow or item of a list. A flow's rows need a key |
+| `s-model="name"` | An input, a textarea, or a select bound to a `local` or `own`. A kind other than `Text` is read with the check it has today, on the device and on the server |
+| `s-live="300.ms"` | An input's `@input` waits until typing stops that long |
+| `s-scroll="tonight"` | The element is the window of that flow: the wheel, a drag, and the keyboard move it, and the server sends the rows of the window |
+| `s-form` | The inputs inside it are cleared when a call of its buttons commits, and Enter presses its first button that calls |
+| `<slot />`, `<slot name="..." />` | Where a component puts what it was given |
+
+What does not compile:
+
+- `<script>`, an attribute `on...`, `v-html` or anything like it, and a `:href` or `:src` whose scheme is not `http`, `https`, `mailto`, or a path. A template cannot run JavaScript or put markup from a value into the page.
+- A hole that is not a Skelpy expression, a name that is not there, a field the screen's views do not list, and an action of the wrong kind, each as a screen's nodes are checked today.
+- An element that is not closed, a closing tag that does not match, and a component with more than one root.
+- For a person using a screen reader: an input with `s-model` and no label (a `<label>` around it or naming its `id`, or `aria-label`), a button with no text and no `aria-label`, and an `<img>` with no `alt`. This is what is left of roadmap 4.5 that the compiler can see; contrast is the stylesheet's, and is not checked.
+
+## CSS and Tailwind
+
+The program's styles are its own. `app.css` beside the program is served as today, and `sky.json` may list more stylesheets, each a file of the program, served from the program's address with the same rules. Tailwind finds its classes in the templates as in any file: `content: ["./**/*.sky"]`, and its output is `app.css`. A class that is built from an expression, `:class="late ? 'text-red-600' : ''"`, is written whole, as Tailwind asks of any template.
+
+## What goes away
+
+The nodes `column`, `row`, `scroll`, `table`, `cell`, `layer`, `form`, `text`, `button`, and `input`, and the looks `gap`, `ink`, `paper`, `pad`, `radius`, `size`, `cap`, `grow`, and `face`, with the styles of packages that give a `face`. What they did that was not a look is kept as an attribute: a window of a flow is `s-scroll`, a form that clears is `s-form`, a dialog is an element the template shows with `s-if`.
+
+`skelpy check --fix` writes the template of a screen that still has nodes: each node as an element with a class of its own name, `<div class="sky-column">`, and a stylesheet `skelpy.css` that gives those classes what the nodes looked like, so a program that is moved looks as it did and can then be styled as its authors want.
+
+## What stays Skelpy's
+
+Everything that is a value, a rule, or a wire: what a window is sent and when, a flow's window as it moves, a form's inputs cleared on commit, the checks of an input, the screen's address and `go` and `back`, a preview computed on the device, the size of each patch that `--slow` shows. The runtime builds the page from the template, keeps it current with the same patches as today, and touches only the elements and attributes that hold a hole.
+
+## How it is built
+
+1. The parser reads `template` and its markup into the tree a screen already has, with one new node, an element with its tag, its attributes, its bound attributes, its events, its directives, and its children; and `own`.
+2. The passes that read a screen's tree today read the element node too: names, kinds, what a screen reads and sends, totals, personal values, the map. Components are expanded with their props, their slots, and what falls through.
+3. The runtime builds and patches elements in place of the nodes it draws today, and keeps `own` values by instance.
+4. `check --fix` moves the old nodes to templates, and the examples, the projects, the guide, the reference, the pages of mistakes, and the measure's tasks are written again in templates.
+5. The old nodes and looks are removed.

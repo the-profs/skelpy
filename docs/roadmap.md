@@ -77,6 +77,8 @@ What every program meets, from the problems of the audit and from programs writt
 
 **3.8 More aggregates, and fields only their owner sees.** Built on `main`, with a mean that is an `Option` to the nearest unit, a `where` at the end of an aggregate's body, a total of a flow that a screen receives as one value worked out over every row the window may see, and a field `to` a person that other windows receive empty. Writing it found that `declassify(first(...))` compiled, and that a count of a flow on a screen counted only the rows in the window. `mean`, and a `where` in an aggregate; a screen that shows a total without receiving rows. `note to author` in a view sends the bytes only to the window of the subject. From I-28. Keeps rules 5, 7, and 8.
 
+**3.9 Screens and components written as markup.** [Designed](design/views.md), not built. A screen says what its window receives, holds, and may call, and a `template` of HTML says how it looks, with any CSS, Tailwind included. Components are used as in Vue, `<BookingCard :seats="b.seats" @cancel="forget_me()" class="bg-sky-200">`, with typed props, slots, and the attributes they are given falling through to their root, and `own` values, a component's own state on the device. The nodes and looks of today (`column`, `row`, `ink`, `pad`, and the rest) go, and `check --fix` moves a screen to its template. *Why:* the look is the frontend's trade, and the rules are Skelpy's: a team keeps its CSS and its design system, and every value it shows still comes through a view the server enforces.
+
 ## Phase 4. Guarantees you can show
 
 What no framework can give, because only a compiler that knows who may see each value can give it ([research, group A](research.md#group-a-guarantees-you-can-show)).
