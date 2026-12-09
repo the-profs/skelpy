@@ -23,6 +23,7 @@ function rules(version: string): string {
 - After every change, check: the MCP tool \`check\`, or \`skelpy check <file.sky> --json\`. Fix every mistake. A mistake with a \`fix\` gives the edits the compiler is sure of: make them, or run \`skelpy check <file.sky> --fix\`. A mistake with a \`kind\` has a page: \`get_documentation errors/<kind>\`, or \`skelpy explain <kind>\`.
 - Never make a mistake go away by weakening a rule: an \`allow\`, a view, a \`personal\` mark, a \`secret\`. The mistake is the language saying the program would leak or break; mend where the value goes.
 - One effect changes one row. A change of two rows is a message: \`after 0.ms other(x) key k then done(k) else undo(k)\`.
+- A program with screens is a folder: \`sky.json\` names its entry, the \`.sky\` files hold the data and the effects, and each screen or component is a \`.skyview\`, a \`<skelpy setup>\` and an HTML \`<template>\` (the reference's section on views).
 - A screen shows rows only through a \`flow\` and a \`view\`. A personal value reaches only the window of its person.
 - Write tests in the program, \`test "..." { ... }\`, and run them: the MCP tool \`test\`, or \`skelpy test <file.sky>\`.
 - Show the person what changed in the rules, not the code: the MCP tool \`map\` with \`diff_from\`, or \`skelpy map <file.sky> --diff <old.sky>\`. They review who may call each effect, what it changes, and who sees what.`;

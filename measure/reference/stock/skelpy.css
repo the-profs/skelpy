@@ -1,0 +1,24 @@
+/* What the nodes of Skelpy looked like, for the views moved from them. A view's own CSS may replace any of it. */
+body { font: 16px/1.4 system-ui, sans-serif; margin: 2rem; }
+.sky-page, .sky-page * { box-sizing: border-box; }
+.sky-page :is(p, button, input) { margin: 0; }
+.sky-page :is(button, input) { font: inherit; }
+.sky-page button { cursor: pointer; text-align: center; }
+.sky-column, .sky-row, .sky-scroll { display: flex; flex-wrap: wrap; width: 100%; gap: var(--gap, 0px); }
+.sky-column, .sky-form { flex-direction: column; align-items: stretch; }
+.sky-form { display: flex; gap: var(--gap, 0px); }
+.sky-row { align-items: center; }
+.sky-scroll { overflow: auto; max-height: 70vh; touch-action: pan-y; }
+.sky-contents { display: contents; }
+.sky-table { border-collapse: separate; border-spacing: 0 8px; width: 100%; }
+.sky-layer { position: fixed; inset: 10vh 10vw auto; margin: 0; background: var(--paper, #fff); border: 1px solid #ccc; padding: 1rem; }
+.sky-field { display: flex; flex-direction: column; gap: 0.2rem; }
+.sky-field input { width: 100%; }
+.sky-label { font-size: 0.9em; color: #555; }
+.sky-hint { color: #a33; font-size: 0.9em; }
+.sky-invalid { display: none; }
+[aria-invalid="true"] + .sky-invalid { display: block; }
+@media (max-width: 640px) {
+  .sky-row { flex-direction: column; }
+  .sky-table :is(tr, td) { display: block; }
+}

@@ -1,0 +1,15 @@
+<skelpy setup screen home>
+  import app { mine, open_slots }
+  style "skelpy.css"
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <div class="sky-contents" s-for="slot in open_slots key slot.id">
+      <p>{slot.label}: {slot.seats_left} seats</p>
+    </div>
+    <div class="sky-contents" s-for="booking in mine key booking.id">
+      <p>{booking.name}, {booking.phone}: {booking.party}</p>
+    </div>
+  </main>
+</template>

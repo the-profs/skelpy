@@ -1,0 +1,11 @@
+<skelpy setup screen home>
+  import app { buy, stock }
+  style "skelpy.css"
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <p>{stock} left</p>
+    <button type="button" @click="buy()">buy</button>
+  </main>
+</template>

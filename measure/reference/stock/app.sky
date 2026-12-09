@@ -1,6 +1,6 @@
-shared stock = 10
+export shared stock = 10
 
-effect buy() {
+export effect buy() {
   allow anyone
   if stock < 1 {
     reject "sold out"
@@ -14,11 +14,6 @@ effect restock(n: Int) {
     reject "restock at least one"
   }
   stock <- stock + n
-}
-
-screen Shop {
-  text "{stock} left"
-  button "buy" -> buy()
 }
 
 test "the last one is sold, and no more" {
