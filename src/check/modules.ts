@@ -15,7 +15,8 @@ import { innerBlocks, innerUis, mapChildExprs, mapStmtExprs, mapUiExprs } from "
 // A file of the program. `path` is its module name, `orders` or `billing.invoices`, and "" for the entry.
 // `file` is where it is read from, for what is said about it: `orders.sky`, or `packages/shop/lib.sky` for a package's.
 // `internal` is a module of a package that only the package's own files import.
-export type Unit = { path: string; items: Item[]; file?: string; internal?: boolean };
+// `view` is a `.skyview` file, whose screen or component is one name of the whole program (docs/design/views.md).
+export type Unit = { path: string; items: Item[]; file?: string; internal?: boolean; view?: boolean };
 
 // What a name of a file stands for: a declaration of some module.
 // A tag says the enum it is of, `of`.
@@ -40,7 +41,9 @@ function declared(unit: Unit): Map<string, Decl> {
   for (const item of unit.items) {
     if (STORED_FREE.has(item.k) || !("name" in item)) continue;
     const exported = "exported" in item && item.exported === true;
-    own.set(item.name, { module: unit.path, name: item.name, kind: item.k, exported });
+    // The screen or the component of a view is named as the program's entry names its own.
+    const module = unit.view && (item.k === "screen" || item.k === "component") ? "" : unit.path;
+    own.set(item.name, { module, name: item.name, kind: item.k, exported });
     if (item.k === "enum") for (const tag of item.tags) own.set(tag, { module: unit.path, name: tag, kind: "tag", exported, tag: true, of: item.name });
   }
   return own;
@@ -54,6 +57,20 @@ export function linkModules(units: Unit[]): Item[] {
   const owns = new Map<string, Map<string, Decl>>();
   const exports = new Map<string, Map<string, Decl>>();
   for (const unit of units) owns.set(unit.path, declared(unit));
+  // A view's screen or component is one name of the whole program, as the address of a screen is.
+  const views = new Map<string, Decl>();
+  const viewUnits = units.filter((unit) => unit.view);
+  for (const unit of viewUnits) {
+    const item = unit.items.find((item) => item.k === "screen" || item.k === "component")!;
+    const decl = owns.get(unit.path)!.get(item.name)!;
+    const twin = viewUnits.find((other) => other !== unit && other.path.split(".").at(-1) === item.name);
+    if (twin && twin.path < unit.path) err(item.span, `${item.name} is a view of ${files.get(twin.path)} too, and a screen or a component has one name in the program`, "rename one of the files");
+    else if (owns.get("")?.has(item.name)) err(item.span, `${item.name} is a name of the program's entry too`, "rename the file, or the declaration");
+    views.set(unit.path, decl);
+  }
+  const viewNames = new Map([...views].map(([path, decl]) => [decl.name, path]));
+  const homes = viewUnits.flatMap((unit) => unit.items.filter((item): item is Item & { k: "screen" } => item.k === "screen" && item.home === true));
+  for (const extra of homes.slice(1)) err(extra.span, `${homes[0]!.name} is the program's home already`, "say home of one screen");
 
   // The units come with what they import before them, so the exports of a module are known when a file that
   // imports it is read, re-exports included.
@@ -94,7 +111,29 @@ export function linkModules(units: Unit[]): Item[] {
         }
       }
     };
+    // A view sees the views of its folder without an import, as the files of one feature are written together.
+    if (unit.view) {
+      const folder = unit.path.split(".").slice(0, -1).join(".");
+      for (const other of viewUnits) {
+        const decl = views.get(other.path)!;
+        if (other === unit || other.path.split(".").slice(0, -1).join(".") !== folder || names.has(decl.name)) continue;
+        names.set(decl.name, decl);
+        origin.set(decl.name, null);
+      }
+    }
     for (const from of imports) {
+      const view = views.get(from.module);
+      if (view) {
+        // A view is imported by its file, and used by the name of the file or the one `as` gives.
+        if (!unit.view) err(from.span, `${files.get(from.module)} is a view, and a module does not import one: the data does not depend on how it is shown`, "import the module from the view");
+        else if (from.names) err(from.span, "a view is imported whole, and named by its file", `import ${from.module}`);
+        else {
+          from.names = [{ name: view.name, as: from.as ?? view.name }];
+          delete from.as;
+          bring(from.names[0]!.as, view, from);
+        }
+        continue;
+      }
       const theirs = exports.get(from.module);
       if (!theirs) continue;
       if (from.names) {
@@ -129,10 +168,11 @@ export function linkModules(units: Unit[]): Item[] {
 
     const usedFrom = new Set<string>();
     const usedAlias = new Set<string>();
-    const resolver = new Resolver(unit.path, names, aliases, exports, owns, origin, usedFrom, usedAlias, err, tagOf);
-    // The entry's declarations come first, so its first screen is the one a window opens on.
+    const resolver = new Resolver(unit.path, names, aliases, exports, owns, origin, usedFrom, usedAlias, err, tagOf, unit.view === true, viewNames);
+    // The entry's declarations come first, so its first screen is the one a window opens on, unless a view says that
+    // its screen is.
     const resolved = unit.items.filter((item) => item.k !== "import").map((item) => resolver.item(item));
-    if (unit.path === "") out.unshift(...resolved);
+    if (unit.path === "" || resolved.some((item) => item.k === "screen" && item.home)) out.unshift(...resolved);
     else out.push(...resolved);
 
     // What this module gives: what it exports, and what it brings in to give again.
@@ -193,6 +233,9 @@ class Resolver {
     private readonly usedAlias: Set<string>,
     private readonly err: (span: Span, reason: string, help?: string, replace?: Replace[]) => void,
     private readonly tagOf = new Map<string, string>(),
+    private readonly view = false,
+    // The name of each view of the program, and its path, which a file that uses it imports.
+    private readonly viewNames = new Map<string, string>(),
   ) {}
 
   private note(local: string) {
@@ -230,6 +273,12 @@ class Resolver {
   // A name written where a declaration is named, which may be reached through a module: `place`, `orders.place`.
   private ref(name: string, span: Span): string {
     const dot = name.indexOf(".");
+    // A view is one name of the program, and a file sees it only by its import or in its folder.
+    const view = this.viewNames.get(name);
+    if (dot < 0 && view !== undefined && !this.names.has(name)) {
+      this.err(span, `${name} is the view ${view.split(".").join("/")}.skyview, which this file does not import`, this.view ? `import ${view}` : "a module does not import a view: the data does not depend on how it is shown");
+      return name;
+    }
     if (dot < 0) return this.plain(name);
     const alias = name.slice(0, dot);
     const member = name.slice(dot + 1);
@@ -298,12 +347,13 @@ class Resolver {
         item.body = this.stmts(item.body);
         return item;
       case "screen":
-        item.name = canonical(this.module, item.name);
+        item.name = canonical(this.view ? "" : this.module, item.name);
         this.params(item.params);
         item.sees = item.sees.map((name) => this.ref(name, item.span));
         if (item.allow) item.allow = this.expr(item.allow);
         item.locals = this.stmts(item.locals);
         item.presence = this.stmts(item.presence);
+        if (item.own) item.own = this.stmts(item.own);
         item.ui = this.uis(item.ui);
         return item;
       case "flow":
@@ -321,8 +371,9 @@ class Resolver {
         item.body = this.stmts(item.body);
         return item;
       case "component":
-        item.name = canonical(this.module, item.name);
+        item.name = canonical(this.view ? "" : this.module, item.name);
         this.params(item.params);
+        if (item.own) item.own = this.stmts(item.own);
         item.ui = this.uis(item.ui);
         return item;
       case "invariant":
@@ -472,6 +523,10 @@ class Resolver {
       case "input":
         if (node.check) node.check = this.ref(node.check, node.span);
         for (const call of [node.call, node.else]) if (call) call.name = this.ref(call.name, node.span);
+        break;
+      case "el":
+        for (const on of node.on) action(on.action);
+        if (node.scroll) node.scroll = this.ref(node.scroll, node.span);
         break;
     }
     mapUiExprs(node, (e) => this.expr(e));

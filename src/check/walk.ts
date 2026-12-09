@@ -130,9 +130,10 @@ export function walkItem(item: Item, fn: (e: SExpr) => void) {
   if (item.k === "test") walkStmts(item.body, fn);
   if (item.k === "screen") {
     if (item.allow) fn(item.allow);
-    walkStmts([...item.locals, ...item.presence], fn);
+    walkStmts([...item.locals, ...item.presence, ...(item.own ?? [])], fn);
     walkUi(item.ui, fn);
   }
+  if (item.k === "component" && item.own) walkStmts(item.own, fn);
 }
 
 // The parts of a condition joined by `and`, each on its own: `a and b and c` is `a`, `b`, and `c`.
@@ -187,6 +188,7 @@ export function mapStmtExprs(stmt: Stmt, fn: (e: SExpr) => SExpr) {
     case "assign":
     case "local":
     case "presence":
+    case "own":
     case "result":
       stmt.expr = fn(stmt.expr);
       return;
@@ -247,9 +249,17 @@ export function mapUiExprs(node: Ui, fn: (e: SExpr) => SExpr) {
         if (arg.expr) arg.expr = fn(arg.expr);
         if (arg.action) mapActionExprs(arg.action, fn);
       }
+      for (const attr of node.attrs ?? []) for (const part of attr.parts) if (part.k === "expr") part.e = fn(part.e);
+      return;
+    case "el":
+      for (const attr of node.attrs) for (const part of attr.parts) if (part.k === "expr") part.e = fn(part.e);
+      for (const on of node.on) mapActionExprs(on.action, fn);
       return;
     case "input":
       for (const call of [node.call, node.else]) if (call) call.args = mapAll(call.args, fn);
+      return;
+    case "given":
+      for (const prop of node.props) prop.expr = fn(prop.expr);
       return;
     default:
       return;
@@ -261,10 +271,12 @@ export function mapActionExprs(action: Action, fn: (e: SExpr) => SExpr) {
   if (action.k === "assign") action.expr = fn(action.expr);
 }
 
-// The nodes a node of a screen holds: a box's and a `for`'s children, and the two branches of an `if`.
+// The nodes a node of a screen holds: a box's, a `for`'s, an element's, a slot's, and a component's put in its place, the two branches of an
+// `if`, and what a component is given for its slots.
 export function innerUis(node: Ui): Ui[][] {
-  if (isBox(node) || node.k === "for") return [node.children];
+  if (isBox(node) || node.k === "for" || node.k === "el" || node.k === "slot" || node.k === "given") return [node.children];
   if (node.k === "if") return [node.then, node.else];
+  if (node.k === "component") return (node.slots ?? []).map((slot) => slot.children);
   return [];
 }
 

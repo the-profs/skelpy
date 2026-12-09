@@ -1,5 +1,5 @@
 import type { Span } from "../errors/errors.ts";
-import type { SExpr } from "./expr.ts";
+import type { SExpr, SType } from "./expr.ts";
 
 export type Action =
   | { k: "call"; name: string; args: SExpr[]; span: Span }
@@ -20,6 +20,16 @@ export type Look = {
   face?: string;
 };
 
+// A text with holes: what an attribute or a text node of a view holds.
+export type Parts = Array<{ k: "lit"; s: string } | { k: "expr"; e: SExpr }>;
+
+// An attribute of an element of a view. `bound` is `:name="expr"`: the attribute is the value, and a `Bool` sets it
+// or takes it away; otherwise it is a text with holes.
+export type Attr = { name: string; parts: Parts; bound?: true; span: Span };
+
+// What an element of a view does when the user acts on it: `@click="book(n)"`.
+export type On = { event: string; action: Action; span: Span };
+
 export type Ui = {
   span: Span;
   look?: Look;
@@ -34,9 +44,20 @@ export type Ui = {
   | { k: "button"; label: string; parts: Array<{ k: "lit"; s: string } | { k: "expr"; e: SExpr }>; action: Action }
   | { k: "if"; cond: SExpr; then: Ui[]; else: Ui[] }
   | { k: "for"; item: string; flow: string; source: SExpr | null; args: SExpr[]; key: SExpr | null; children: Ui[] }
-  | { k: "component"; name: string; args: { name: string; expr?: SExpr; action?: Action }[] }
+  // A component used, with its arguments; one used in a view also has the attributes that fall through to its root,
+  // and what it is given for each slot, by name, "" for the one without a name.
+  | { k: "component"; name: string; args: { name: string; expr?: SExpr; action?: Action }[]; attrs?: Attr[]; slots?: { name: string; children: Ui[] }[] }
   // `input qty: Int` reads what is typed as a whole number, on the device before it is sent and on the server after.
   | { k: "input"; name: string; liveMs: number; check: string | null; hint: string | null; placeholder: string | null; label: string | null; call: CallRef | null; else: CallRef | null; kind?: "Int" }
+  // An element of a view (docs/design/views.md): an HTML tag, its attributes, what it does when acted on, and what
+  // Skelpy keeps of it: `model`, the `local` or `own` an input is bound to; `scroll`, the flow whose window it is;
+  // `form`, whether its inputs clear when a call of its buttons commits; `liveMs`, how long `@input` waits.
+  | { k: "el"; tag: string; attrs: Attr[]; on: On[]; model?: { name: string; span: Span }; scroll?: string; form?: true; liveMs?: number; children: Ui[] }
+  // Where a component puts what it was given: the slot of that name, or what it holds when it was given nothing.
+  | { k: "slot"; name: string; children: Ui[] }
+  // A component put in its place, which the compiler makes: what it was given for each prop, of the kind the prop
+  // is, checked where it was given, and its nodes. It shows nothing of its own.
+  | { k: "given"; component: string; props: { name: string; expr: SExpr; type: SType }[]; children: Ui[] }
 );
 
 // A node that holds others and shows them, with nothing of its own to compute.

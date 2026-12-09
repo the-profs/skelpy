@@ -1133,3 +1133,102 @@ Only the effects of a module write the state it declares. Another file reads it,
 // app.sky
 button "add" -> orders.place(3)       // and not orders.orders[id] <- ...
 ```
+
+## view-markup
+
+The template of a `.skyview` is HTML with holes, a few attributes Skelpy reads, and nothing that runs code: no `<script>`, no attribute `on...` or `v-...`, and no address in `href` or `src` whose scheme is not `http`, `https`, or `mailto`. Its markup is well made: each element closed by its own tag, one element at the root, an `s-else` after an `s-if`, and only the events `@click`, `@submit`, `@input`, `@change`, and `@enter`. A view acts by its actions, which the server checks; anything else on the page would act on a person's behalf without them.
+
+```skyview wrong
+<skelpy setup screen>
+  local open = false
+</skelpy>
+
+<template>
+  <main>
+    <button onclick="open = true">More</button>
+  </main>
+</template>
+```
+
+```skyview
+<skelpy setup screen>
+  local open = false
+</skelpy>
+
+<template>
+  <main>
+    <button @click="open = true">More</button>
+  </main>
+</template>
+```
+
+## view-import
+
+A view is found by its file: a view imports another as `import ui.Card`, used as `<Card>`, and sees the views of its own folder without an import. Two views do not have one name, since a screen's name is its address. A `.sky` module does not import a view, since the data does not depend on how it is shown, and a view belongs to a program, a folder with a `sky.json`.
+
+```skyview wrong
+<!-- ui/Badge.skyview -->
+<skelpy setup>
+  props(label: Text)
+</skelpy>
+
+<template>
+  <span class="badge">{label}</span>
+</template>
+
+<!-- Home.skyview -->
+<skelpy setup screen>
+</skelpy>
+
+<template>
+  <main><Badge label="new" /></main>
+</template>
+```
+
+```skyview
+<!-- ui/Badge.skyview -->
+<skelpy setup>
+  props(label: Text)
+</skelpy>
+
+<template>
+  <span class="badge">{label}</span>
+</template>
+
+<!-- Home.skyview -->
+<skelpy setup screen>
+  import ui.Badge
+</skelpy>
+
+<template>
+  <main><Badge label="new" /></main>
+</template>
+```
+
+## screen-reader
+
+What a screen reader says of a screen has to be there: an input bound by `s-model` has a label, a `<label>` around it or one that names its `id`, or an `aria-label`; a button has a text or an `aria-label`; and an `<img>` has an `alt`, which is `alt=""` for one that only decorates. The compiler reads the screen with its components in place, so a label around a component's input counts. Contrast and the rest of how a page looks are its stylesheet's, and are not checked.
+
+```skyview wrong
+<skelpy setup screen>
+  local name = ""
+</skelpy>
+
+<template>
+  <main>
+    <input s-model="name" placeholder="Name" />
+  </main>
+</template>
+```
+
+```skyview
+<skelpy setup screen>
+  local name = ""
+</skelpy>
+
+<template>
+  <main>
+    <label>Name <input s-model="name" /></label>
+  </main>
+</template>
+```

@@ -18,8 +18,13 @@ export const ROUTES = {
 export const ADDRESS_MAX = 2048;
 export const TRAIL_MAX = 64;
 
+// A component put in its place is sent as its nodes, which are all the window draws of it.
 export function uiValue(ui: Ui[]): Value {
-  return { t: "list", xs: ui.map(oneUi) };
+  return { t: "list", xs: placed(ui).map(oneUi) };
+}
+
+function placed(ui: Ui[]): Ui[] {
+  return ui.flatMap((node) => (node.k === "given" ? placed(node.children) : [node]));
 }
 
 export function oneUi(node: Ui): Value {

@@ -465,7 +465,8 @@ describe("what reading the code against its rules turned up", () => {
   test("an action given to a component names the screen's names, and not the component's", () => {
     const source = `shared saved = ""\neffect save(t: Text) {\n  allow anyone\n  saved <- t\n}\ncomponent Field(label: Text, act: Action) {\n  button "{label}" -> act()\n}\nscreen Page {\n  local label = "typed"\n  Field("Name", { save(label) })\n  text "{saved}"\n}\n`;
     const prog = load(source);
-    const button = prog.screens.get("Page")!.ui[0]!;
+    const placed = prog.screens.get("Page")!.ui[0]!;
+    const button = placed.k === "given" ? placed.children[0]! : placed;
     // The button sent save("Name"): the component's own label took the place of the screen's.
     expect(button.k === "button" && button.action.k === "call" && button.action.args[0]).toMatchObject({ k: "name", n: "label" });
   });

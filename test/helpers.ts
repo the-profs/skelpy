@@ -1,9 +1,9 @@
 // What the tests of the language share: a program of many files, the mistakes a program makes, and folders that
 // are removed when each test ends.
 import { afterEach } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
-import { join } from "path";
+import { dirname, join } from "path";
 import type { Program } from "../src/check/program.ts";
 import { CompileError, CompileErrors } from "../src/errors/errors.ts";
 import { mapTree, resolveProgram } from "../src/package/package.ts";
@@ -24,7 +24,8 @@ export function mistakesOf(make: () => unknown): CompileError[] {
   }
 }
 
-// New folders for the tests of a file, each removed when its test ends, and with the files given written into it.
+// New folders for the tests of a file, each removed when its test ends, and with the files given written into it,
+// each in its folder.
 // On Windows a process that was just stopped may hold its folder for a moment, so a removal is tried again.
 export function folders(prefix: string): (files?: Record<string, string>) => string {
   const made: string[] = [];
@@ -34,7 +35,10 @@ export function folders(prefix: string): (files?: Record<string, string>) => str
   return (files = {}) => {
     const dir = mkdtempSync(join(tmpdir(), `skelpy-${prefix}-`));
     made.push(dir);
-    for (const [name, text] of Object.entries(files)) writeFileSync(join(dir, name), text);
+    for (const [name, text] of Object.entries(files)) {
+      mkdirSync(dirname(join(dir, name)), { recursive: true });
+      writeFileSync(join(dir, name), text);
+    }
     return dir;
   };
 }
