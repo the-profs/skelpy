@@ -10,7 +10,7 @@ import { attachLog, copyLog, lockLog, logCutLine, logHolder, readLogBytes } from
 import { writeSqliteLog } from "../log/sqlite.ts";
 import { problemsOf, statementsOf } from "../db/check.ts";
 import { diagnosticsOf } from "../tools/diagnostics.ts";
-import { diffMaps, mapText, programMap } from "../tools/map.ts";
+import { diffMaps, fieldLine, mapText, programMap } from "../tools/map.ts";
 import { serveMcp } from "../tools/mcp.ts";
 import { moveDeclaration, MoveError } from "../tools/move.ts";
 import { postgresDriver } from "../db/postgres.ts";
@@ -401,6 +401,7 @@ const COMMANDS: Record<string, Command> = {
     flags: {
       "--json": { kind: "switch", help: "print the map as JSON" },
       "--diff": { kind: "text", value: "<file.sky | folder>", help: "say what changed from that version of the program to this one" },
+      "--field": { kind: "text", value: "<Record.field>", help: "say only who sees that field, and through what" },
     },
     async run(a) {
       const file = entryOf(a.pos[0]!);
@@ -411,6 +412,16 @@ const COMMANDS: Record<string, Command> = {
         const changes = diffMaps(programMap(compiled(before, await programText(before))), map);
         if (a.flags.has("--json")) console.log(JSON.stringify(changes));
         else console.log(changes.length ? changes.join("\n") : "no change to the rules");
+        return;
+      }
+      const field = a.flags.get("--field");
+      if (typeof field === "string") {
+        const line = fieldLine(map, field);
+        if (!line) {
+          const near = nearest(field, map.fields.map((item) => item.name));
+          throw new Error(`no field is named ${field}${near ? `; did you mean ${near}?` : ""}; a field is written Record.field`);
+        }
+        console.log(a.flags.has("--json") ? JSON.stringify(map.fields.find((item) => item.name === field)) : line);
         return;
       }
       console.log(a.flags.has("--json") ? JSON.stringify(map, null, 2) : mapText(map));

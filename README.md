@@ -187,13 +187,19 @@ Views
 Personal data
 - Booking: name of id
 
+Who sees each field
+- Booking.id: seen by anyone, through view Table and flow tonight on Home
+- Booking.name: personal data of id; no window sees it
+- Booking.seats: seen by anyone, as the sum of tonight on Home, and not row by row; anyone, through view Table and flow tonight on Home
+- Booking.note: seen by only the person id names, through view Table and flow tonight on Home
+
 Screens
 - Home, open to: anyone
   shows: the count of tonight; the sum of tonight; tonight
   calls: book; forget_me
 ```
 
-`skelpy map --diff old.sky` prints only what a change did, one line each, so a pull request that widens who may see a field shows it in the review.
+`skelpy map --field Booking.note` answers "who can see this?" in one line. `skelpy map --diff old.sky` prints only what a change did, one line each, so a pull request that widens who may see a field shows it in the review.
 
 ## What else is included
 
@@ -234,7 +240,7 @@ bun src/serve/cli.ts dev examples/bistro.sky
 | `skelpy dev <file.sky>` | Run the program and serve its screens while you write it |
 | `skelpy check <file.sky>` | Compile and list every mistake; `--db` asks the databases too, `--fix` applies the sure edits |
 | `skelpy test [file.sky \| folder]` | Run the tests; `--simulate` runs them with a network that misbehaves |
-| `skelpy map <file.sky>` | Print the program's rules in plain words; `--diff old.sky` prints what changed |
+| `skelpy map <file.sky>` | Print the program's rules in plain words; `--field Record.field` says who sees one field, `--diff old.sky` what changed |
 | `skelpy explain <kind>` | Print the page of a kind of mistake, with the program fixed |
 | `skelpy build <file.sky>` | Write a standalone server for each system under `dist/` |
 | `skelpy forget <id> <file.sky>` | Clear everything personal about one person |
