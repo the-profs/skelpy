@@ -216,7 +216,27 @@ function make(node: Value, svg: boolean): HTMLElement {
     ev.preventDefault();
     fire(el, "cancel", ev);
   });
-  if (el instanceof HTMLDialogElement) opened.push(el);
+  if (el instanceof HTMLDialogElement) {
+    opened.push(el);
+    // Tab past its last control comes back to its first, and Shift+Tab before its first goes to its last, in every
+    // browser: one lets the focus leave a modal dialog for its own bar.
+    el.addEventListener("keydown", (ev) => {
+      if (!(ev instanceof KeyboardEvent) || ev.key !== "Tab") return;
+      const controls = [...el.querySelectorAll<HTMLElement>("a[href], button, input, select, textarea, [tabindex]")].filter((one) => one.tabIndex >= 0 && !one.hasAttribute("disabled"));
+      if (controls.length === 0) {
+        ev.preventDefault();
+        return;
+      }
+      const here = document.activeElement;
+      if (ev.shiftKey && (here === controls[0] || here === el)) {
+        ev.preventDefault();
+        controls.at(-1)!.focus();
+      } else if (!ev.shiftKey && here === controls.at(-1)) {
+        ev.preventDefault();
+        controls[0]!.focus();
+      }
+    });
+  }
   const flow = textField(node, "scroll");
   if (flow) host.scroll(el, flow);
   return el;
