@@ -3,7 +3,7 @@
 // changes only what differs from the page: an attribute, a text, an element that came or went. An element is the
 // same element from one paint to the next when it stands at the same place of the tree, in the same row of a `for`
 // by the row's key, so what a person is typing in it and the focus stay. A hole is put in as text, never as markup.
-import { field, show, type Value } from "../value/value.ts";
+import { field, isTruthy, show, type Value } from "../value/value.ts";
 import { num, textField } from "./fields.ts";
 
 // A name the nodes inside see: a row of a `for`, what `is some(name)` found, or an own value, with the key of the
@@ -50,6 +50,10 @@ const owns = new Map<string, Value>();
 const drawn = new Set<string>();
 // A form whose call is on its way: a second gesture while it is out is not one.
 const formsOut = new WeakSet<HTMLElement>();
+// A `<dialog>` is shown as a dialog of the page when it comes, with what is behind it out of reach, and gives the
+// focus back to what had it when it goes. `opened` are those drawn this paint, and `openers` what had the focus.
+const opened: HTMLDialogElement[] = [];
+const openers = new WeakMap<Element, Element | null>();
 
 let host: ViewHost;
 
@@ -68,6 +72,11 @@ export function drawView(root: HTMLElement, nodes: Value[], with_: ViewHost) {
   host = with_;
   drawn.clear();
   place(root, nodes);
+  for (const dialog of opened.splice(0)) {
+    if (!dialog.isConnected || dialog.open) continue;
+    openers.set(dialog, document.activeElement);
+    dialog.showModal();
+  }
   // An instance not drawn is gone: when it appears again, its own values start again.
   for (const key of [...owns.keys()]) if (!drawn.has(key)) owns.delete(key);
 }
@@ -82,7 +91,15 @@ function place(parent: HTMLElement, nodes: Value[]) {
   gather(nodes, "", before, now, order, svg);
   held.set(parent, now);
   const wanted = new Set(order);
-  for (const child of [...parent.childNodes]) if (!wanted.has(child)) child.remove();
+  for (const child of [...parent.childNodes]) {
+    if (wanted.has(child)) continue;
+    const dialogs = child instanceof Element ? [...(child.localName === "dialog" ? [child] : []), ...child.querySelectorAll("dialog")] : [];
+    child.remove();
+    for (const dialog of dialogs) {
+      const opener = openers.get(dialog);
+      if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
+    }
+  }
   order.forEach((node, index) => {
     if (parent.childNodes[index] !== node) parent.insertBefore(node, parent.childNodes[index] ?? null);
   });
@@ -194,6 +211,12 @@ function make(node: Value, svg: boolean): HTMLElement {
     if (live > 0) timer = window.setTimeout(() => fire(el, "input", ev), live);
     else fire(el, "input", ev);
   });
+  // Escape asks a dialog to close: its `@cancel` says what that does, and the template whether it goes.
+  el.addEventListener("cancel", (ev) => {
+    ev.preventDefault();
+    fire(el, "cancel", ev);
+  });
+  if (el instanceof HTMLDialogElement) opened.push(el);
   const flow = textField(node, "scroll");
   if (flow) host.scroll(el, flow);
   return el;
@@ -230,6 +253,8 @@ function attrValue(name: string, attr: Value): string | null {
   let text: string;
   if (bound?.t === "bool" && bound.v && parts.length === 1 && textField(parts[0], "k") === "expr") {
     const value = host.value(field(parts[0]!, "e"));
+    // An attribute of ARIA says `true` or `false`; any other is there or not.
+    if (value.t === "bool" && name.startsWith("aria-")) return String(value.v);
     if (value.t === "bool") return value.v ? "" : null;
     if (value.t === "none") return null;
     text = value.t === "some" ? shown(value.v) : shown(value);
@@ -276,6 +301,8 @@ function keep(el: HTMLElement, name: string, value: Value) {
   const own = ownOf(el, name);
   if (own) {
     owns.set(own, value);
+    // What the element's actions read of it is the value now, before the page is painted again.
+    for (const binding of host.captured(el)) if (binding.own === own) binding.value = value;
     host.repaint();
   } else host.setLocal(name, value);
 }
@@ -290,6 +317,9 @@ function fire(el: HTMLElement, event: string, ev: Event) {
   const on = listOf(spec, "on").find((item) => textField(item, "event") === event);
   if (!on) return;
   if (event === "enter" || event === "click") ev.preventDefault();
+  // An event with `when` does nothing while its condition does not hold.
+  const when = field(on, "when");
+  if (when && !isTruthy(host.valueAt(when, el))) return;
   const action = field(on, "action");
   if (textField(action, "k") === "assign") {
     const name = textField(action, "name");
@@ -304,6 +334,12 @@ function fire(el: HTMLElement, event: string, ev: Event) {
   const form = formOf(el);
   if (form && textField(action, "k") === "call") {
     if (formsOut.has(form)) return;
+    // An input of the form that does not hold its kind stops the call, and has the focus, so it is seen.
+    const wrong = form.querySelector<HTMLElement>("[data-invalid]");
+    if (wrong) {
+      wrong.focus();
+      return;
+    }
     formsOut.add(form);
     host.act(
       action,
@@ -313,7 +349,10 @@ function fire(el: HTMLElement, event: string, ev: Event) {
           // An own value is the instance's of the input that binds it.
           const name = textField(reset, "name");
           const input = [...form.querySelectorAll<HTMLElement>("input, textarea, select")].find((one) => textField(field(specOf.get(one), "model"), "name") === name) ?? form;
-          keep(input, name, host.valueAt(field(reset, "init"), input));
+          const init = host.valueAt(field(reset, "init"), input);
+          keep(input, name, init);
+          // The input is emptied even while it has the focus, which a paint leaves alone.
+          if (input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement || input instanceof HTMLSelectElement) input.value = shown(init);
         }
       },
       () => formsOut.delete(form),

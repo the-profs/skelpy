@@ -1,0 +1,17 @@
+<skelpy setup screen home>
+  import signup { has_at, join, joined }
+  style "skelpy.css"
+  local address = ""
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <div class="sky-column" style="--gap: 8px">
+      <label class="sky-field" s-form><span class="sky-label">Email</span>
+        <input s-model="address" placeholder="you@example.com" :aria-invalid='address != "" and not has_at(address)' aria-describedby="hint-address" @enter="join(address) when has_at(address)" />
+        <p class="sky-hint" id="hint-address" s-if='address != "" and not has_at(address)'>An address has an @</p>
+      </label>
+      <p>{joined} joined</p>
+    </div>
+  </main>
+</template>

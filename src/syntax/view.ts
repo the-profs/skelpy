@@ -3,7 +3,7 @@
 // already has: elements, texts with holes, and `if` and `for` for `s-if` and `s-for`. Every expression is read from
 // its place in the file, so a mistake in it names that place.
 import { fail, type Span } from "../errors/errors.ts";
-import { parseActionAt, parseConditionAt, parseExprAt, parseForAt, parseSetup, type Item } from "./parser.ts";
+import { parseActionAt, parseConditionAt, parseExprAt, parseForAt, parseOnAt, parseSetup, type Item } from "./parser.ts";
 import { readSource } from "./source.ts";
 import type { SExpr } from "./expr.ts";
 import type { Action, Attr, On, Parts, Ui } from "./ui.ts";
@@ -13,7 +13,7 @@ const VOID = new Set(["area", "base", "br", "col", "embed", "hr", "img", "input"
 // What runs code or puts markup into the page, which a view never holds.
 const FORBIDDEN = new Set(["script", "style", "iframe", "object", "embed", "base", "meta", "link", "frame", "frameset", "applet", "portal"]);
 // What an element does when the user acts on it, by the name written after `@`.
-const EVENTS = new Set(["click", "submit", "input", "change", "enter"]);
+const EVENTS = new Set(["click", "submit", "input", "change", "enter", "cancel"]);
 // The attributes whose value is an address, which is a page's own, or of the web, and never code.
 const ADDRESSES = new Set(["href", "xlink:href", "src", "action", "formaction", "poster", "cite", "srcset"]);
 
@@ -132,7 +132,7 @@ class Template {
       if (attr.name.startsWith("@")) {
         const event = attr.name.slice(1);
         if (!EVENTS.has(event)) fail(attr.span, `@${event} is not an event of a view`, `${[...EVENTS].map((name) => `@${name}`).join(", ")}`);
-        on.push({ event, action: this.action(attr), span: attr.span });
+        on.push({ event, ...this.on(attr), span: attr.span });
       } else if (attr.name === "s-model") {
         const value = this.value(attr).trim();
         if (!/^[a-z_][A-Za-z0-9_]*$/.test(value)) fail(attr.valueAt, "s-model names a local or an own value of the view", 's-model="name"');
@@ -222,6 +222,20 @@ class Template {
     }
     const parts = attr.value === null ? [] : this.parts(value, attr.valueAt).map((part) => (part.k === "lit" ? { k: "lit" as const, s: entities(part.s, attr.valueAt) } : part));
     return { name, parts, span: attr.span };
+  }
+
+  // An event's action, and the condition after `when` it waits on.
+  private on(attr: RawAttr): { action: Action; when?: SExpr } {
+    const text = this.code(attr);
+    if (!/\bwhen\b/.test(text)) return { action: this.action(attr) };
+    // A bare name is an event a component was given, called as it is: `on_close when open`.
+    const bare = /^(\s*)([a-z_][A-Za-z0-9_]*)\s+when\b/.exec(text);
+    if (bare) {
+      const rest = bare[0].length;
+      const action: Action = bare[2] === "back" ? { k: "back", span: attr.valueAt } : { k: "call", name: bare[2]!, args: [], span: attr.valueAt };
+      return { action, when: parseConditionAt(text.slice(rest), this.file, advance(attr.valueAt, text.slice(0, rest))) };
+    }
+    return parseOnAt(text, this.file, attr.valueAt);
   }
 
   // An action: an effect called, `go`, `back`, an assignment, or the name of an action a component was given, which

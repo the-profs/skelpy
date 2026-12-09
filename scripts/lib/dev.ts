@@ -1,6 +1,6 @@
 // Shared by the browser checks: Playwright when it is installed, and a dev server on a copy of a
 // program, so the log of the repository copy is never written.
-import { cpSync, mkdtempSync, rmSync } from "fs";
+import { cpSync, existsSync, mkdtempSync, rmSync } from "fs";
 import { tmpdir } from "os";
 import { basename, dirname, join } from "path";
 
@@ -36,7 +36,8 @@ export type Dev = { url: string; dir: string; stop: () => void };
 export async function startDev(program: string, before: (copy: string) => void = () => {}, options: { folder?: boolean; env?: Record<string, string> } = {}): Promise<Dev> {
   const dir = mkdtempSync(join(tmpdir(), "skelpy-browser-"));
   const copy = join(dir, basename(program));
-  if (options.folder) cpSync(dirname(join(root, program)), dir, { recursive: true });
+  // A program with views is its folder, copied whole.
+  if (options.folder || existsSync(join(dirname(join(root, program)), "sky.json"))) cpSync(dirname(join(root, program)), dir, { recursive: true });
   else cpSync(join(root, program), copy);
   before(copy);
   const server = Bun.spawn(["bun", join(root, "src/serve/cli.ts"), "dev", copy], { stdout: "pipe", stderr: "pipe", env: { ...process.env, ...options.env } });

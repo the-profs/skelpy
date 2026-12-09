@@ -7,7 +7,7 @@ import { loadBrowser, reporter, startDev } from "./lib/dev.ts";
 const engine = await loadBrowser();
 const report = reporter();
 const problems: string[] = [];
-const dev = await startDev("examples/stock.sky");
+const dev = await startDev("examples/stock/stock.sky");
 
 try {
   const browser = await engine.launch();

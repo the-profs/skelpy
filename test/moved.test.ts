@@ -102,7 +102,7 @@ describe("screens of nodes moved to views", () => {
     expect(home).toContain("<skelpy setup screen home>");
     expect(home).toContain("import shop { add, added, all, label, short }");
     expect(home).toContain("import orders.Basket");
-    expect(home).toContain('<form class="sky-form" s-form @submit="add(name, price)">');
+    expect(home).toContain('<form class="sky-form" role="form" s-form @submit="add(name, price)">');
     expect(home).toContain('<button type="submit">Add</button>');
     expect(home).toContain('<div class="sky-scroll" s-scroll="all">');
     expect(home).toContain('<Price :amount="i.price" @more="go Basket" />');
@@ -113,7 +113,8 @@ describe("screens of nodes moved to views", () => {
     expect(module).not.toContain("screen Home");
     expect(module).toContain("export flow all(items)");
     expect(module).toContain("export pure label(n: Int)");
-    expect(moved.notes).toEqual(["shop.sky:64: a layer is a dialog that took the focus when it opened, and a view's does not"]);
+    expect(home).toContain('<dialog class="sky-layer" aria-modal="true" @cancel="back">');
+    expect(moved.notes).toEqual([]);
     // The module still imports orders, which only its screen used: check --fix takes the import away after.
     const files = new Map([...moved.files]);
     files.set("shop.sky", files.get("shop.sky")!.replace("import orders\n", ""));

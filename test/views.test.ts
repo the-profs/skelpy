@@ -222,6 +222,13 @@ describe("the views of a program", () => {
     expect(mistakes({ "Home.skyview": home("<main>a</main>", "  sees app.Row\n") }).join("\n")).toContain("does not write sees");
   });
 
+  test("an event waits on its condition after when, which is a Bool", () => {
+    const prog = program({ "Home.skyview": home('<main><label>N <input s-model="name" @enter="app.book(name, 2) when name != \'\'" /></label><dialog @cancel="back">x</dialog></main>', withApp) });
+    const input = els(prog.screens.get("Home")!.ui).find((el) => el.tag === "input")!;
+    expect(input.on[0]!.when?.k).toBe("binop");
+    expect(mistakes({ "Home.skyview": home('<main><button @click="back when 1">x</button></main>') }).join("\n")).toContain("when takes a Bool, found Int");
+  });
+
   test("the states of a window are names a template reads anywhere, and a view does not hide offline with a name of its own", () => {
     const prog = program({ "Home.skyview": home('<main><button @click="app.book(name, 2)" :aria-busy="pending app.book">Book</button><p s-if="offline">offline</p><p s-if="refusal app.book is some(why)">{why}</p></main>', withApp) });
     expect(JSON.stringify(prog.screens.get("Home")!.ui, (_key, value) => (typeof value === "bigint" ? String(value) : value))).toContain('"k":"offline"');

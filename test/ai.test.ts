@@ -179,7 +179,7 @@ describe("skelpy check --json", () => {
     expect(out.ok).toBe(false);
     expect(out.errors.map((e: { line: number }) => e.line)).toEqual([4, 5]);
     expect(run.exitCode).toBe(1);
-    const good = Bun.spawnSync(["bun", "src/serve/cli.ts", "check", "examples/stock.sky", "--json"]);
+    const good = Bun.spawnSync(["bun", "src/serve/cli.ts", "check", "examples/stock/stock.sky", "--json"]);
     expect(JSON.parse(good.stdout.toString())).toEqual({ ok: true, errors: [] });
   });
 });

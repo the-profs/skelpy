@@ -1,0 +1,15 @@
+// An input that says what it is, and refuses what it cannot take before anything is sent.
+export shared joined = 0
+
+export pure has_at(address: Text) -> Bool { address.contains("@") }
+
+export effect join(address: Text) {
+  allow anyone
+  joined <- joined + 1
+}
+
+test "an address joins" {
+  session anna
+  join("anna@example.com") as anna
+  expect joined == 1
+}

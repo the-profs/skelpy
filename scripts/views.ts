@@ -11,7 +11,7 @@ import { loadBrowser, reporter, startDev } from "./lib/dev.ts";
 const engine = await loadBrowser();
 const report = reporter();
 const problems: string[] = [];
-const dev = await startDev("scripts/fixtures/views/app.sky", () => {}, { folder: true });
+const dev = await startDev("scripts/fixtures/views/app.sky");
 
 try {
   const browser = await engine.launch();
@@ -68,6 +68,10 @@ try {
   const marco = await open("marco", "it-IT");
   report.check("a window is given the texts of its browser's language", (await marco.locator("h1").textContent()) === "Appunti" && (await anna.locator("h1").textContent()) === "Notes");
   report.check("a text's hole is filled, and follows the data", await until(async () => (await marco.locator("p.count").textContent()) === "2 appunti"));
+  await anna.getByRole("button", { name: "Add" }).click();
+  await new Promise((done) => setTimeout(done, 300));
+  report.check("a form with an input that does not hold its kind sends nothing", (await anna.getByRole("alert").count()) === 0);
+  await anna.getByLabel("Stars").fill("1");
   await anna.getByRole("button", { name: "Add" }).click();
   report.check("a refusal is a name a template reads", await until(async () => (await anna.getByRole("alert").textContent()) === "a note has a text"));
   report.check("the console stays clean", problems.length === 0);

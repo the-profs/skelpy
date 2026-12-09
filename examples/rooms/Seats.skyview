@@ -1,0 +1,19 @@
+<skelpy setup screen>
+  import rooms { all_rooms }
+  style "skelpy.css"
+  params(room: Id)
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <div class="sky-column" style="--gap: 12px">
+      <div class="sky-contents" s-for="found in all_rooms key found.id">
+        <div class="sky-contents" s-if="found.id == room">
+          <p>Room {found.title}</p>
+          <p>{found.seats} seats</p>
+        </div>
+      </div>
+      <button type="button" @click="back">Back</button>
+    </div>
+  </main>
+</template>

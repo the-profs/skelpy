@@ -1,4 +1,4 @@
-// Opens examples/rooms.sky in a real browser and checks the address of each screen: a move to a room's screen
+// Opens examples/rooms/rooms.sky in a real browser and checks the address of each screen: a move to a room's screen
 // shows /Seats/<id>, a reload stays there, `back` and the browser's back and forward go where the window was, a link
 // opens the room in another window, and an address the screen does not allow, or that names nothing, opens the
 // first screen and says so in the address bar.
@@ -8,7 +8,7 @@ import { loadBrowser, reporter, startDev } from "./lib/dev.ts";
 const engine = await loadBrowser();
 const report = reporter();
 const problems: string[] = [];
-const dev = await startDev("examples/rooms.sky");
+const dev = await startDev("examples/rooms/rooms.sky");
 type Page = import("playwright").Page;
 const shows = (page: Page, text: string, ms = 3000) => page.getByText(text, { exact: true }).first().waitFor({ timeout: ms }).then(() => true, () => false);
 const pathOf = (page: Page) => new URL(page.url()).pathname;

@@ -254,7 +254,10 @@ export function mapUiExprs(node: Ui, fn: (e: SExpr) => SExpr) {
       return;
     case "el":
       for (const attr of node.attrs) for (const part of attr.parts) if (part.k === "expr") part.e = fn(part.e);
-      for (const on of node.on) mapActionExprs(on.action, fn);
+      for (const on of node.on) {
+        mapActionExprs(on.action, fn);
+        if (on.when) on.when = fn(on.when);
+      }
       return;
     case "input":
       for (const call of [node.call, node.else]) if (call) call.args = mapAll(call.args, fn);

@@ -27,8 +27,9 @@ export type Parts = Array<{ k: "lit"; s: string } | { k: "expr"; e: SExpr }>;
 // or takes it away; otherwise it is a text with holes.
 export type Attr = { name: string; parts: Parts; bound?: true; span: Span };
 
-// What an element of a view does when the user acts on it: `@click="book(n)"`.
-export type On = { event: string; action: Action; span: Span };
+// What an element of a view does when the user acts on it: `@click="book(n)"`, and `when`, a condition without which
+// it does nothing: `@enter="join(address) when has_at(address)"`.
+export type On = { event: string; action: Action; when?: SExpr; span: Span };
 
 export type Ui = {
   span: Span;

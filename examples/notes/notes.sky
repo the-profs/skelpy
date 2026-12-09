@@ -15,31 +15,12 @@ view Line(Note) {
 
 shared notes: List[Note] = []
 
-flow lines(notes) as Line limit 5 sort n
+export flow lines(notes) as Line limit 5 sort n
 
 effect write(n: Int, body: Text) {
   allow caller == operator
   let id = Id.new()
   notes[id] <- Note { id: id, n: n, body: body }
-}
-
-screen Page sees Line {
-  local about = false
-
-  column gap 12 {
-    button "about" -> about = true
-    scroll {
-      for line in lines key line.id {
-        text "note {line.n}: {line.body}"
-      }
-    }
-    if about {
-      layer {
-        text "Notes are kept in the log, one event each."
-        button "close" -> about = false
-      }
-    }
-  }
 }
 
 test "a note is kept" {

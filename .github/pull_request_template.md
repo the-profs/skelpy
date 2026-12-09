@@ -5,7 +5,7 @@
 ## Tests
 
 - [ ] `bun test`
-- [ ] `bun src/serve/cli.ts test examples/stock.sky`
+- [ ] `bun src/serve/cli.ts test examples/stock/stock.sky`
 
 ## Changelog
 
