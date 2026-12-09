@@ -9,7 +9,8 @@ import { CompileError, CompileErrors } from "../src/errors/errors.ts";
 import { mapTree, resolveProgram } from "../src/package/package.ts";
 
 // A program of many files, given by name, read from `entry`.
-export function programOf(files: Record<string, string>, entry = "app.sky"): Program {
+// The entry is `app.sky`, or the one a sky.json among the files names.
+export function programOf(files: Record<string, string>, entry = files["sky.json"] ? (JSON.parse(files["sky.json"]) as { main?: string }).main ?? "app.sky" : "app.sky"): Program {
   return resolveProgram(files[entry]!, mapTree(new Map(Object.entries(files))), entry);
 }
 
@@ -41,4 +42,16 @@ export function folders(prefix: string): (files?: Record<string, string>) => str
     }
     return dir;
   };
+}
+
+// A program of a document's blocks: the entry, `app.sky`, and the views of a block, each file after a line
+// `<!-- path -->`, or the block as Home.skyview, in a folder with a sky.json.
+// The entry is named as the views import it, `import bistro { ... }` for `bistro.sky`, and `app.sky` when they do not.
+export function viewProgram(block: string, entry = ""): Record<string, string> {
+  const name = /^\s*import ([a-z][a-z0-9_]*)\b(?!\.)/m.exec(block)?.[1] ?? "app";
+  const files: Record<string, string> = { "sky.json": `{ "name": "app", "version": "0.1.0", "main": "${name}.sky" }`, [`${name}.sky`]: entry };
+  const marked = [...block.matchAll(/^<!-- (\S+) -->\n/gm)];
+  if (marked.length === 0) files["Home.skyview"] = block;
+  marked.forEach((mark, i) => (files[mark[1]!] = block.slice(mark.index! + mark[0].length, marked[i + 1]?.index ?? block.length)));
+  return files;
 }
