@@ -61,12 +61,13 @@ describe("the checks of the measure", () => {
 class Scripted implements Model {
   readonly name = "scripted";
   private step = 0;
-  constructor(private readonly file: string, private readonly text: string, private readonly check: string) {}
+  // `file` is the program's file, which the check is given; `others` are written with it, as the views of a program.
+  constructor(private readonly file: string, private readonly text: string, private readonly check: string, private readonly others: [string, string][] = []) {}
   async next(_system: string, messages: Message[], tools: ToolSpec[]): Promise<Turn> {
     expect(tools.some((tool) => tool.name === this.check)).toBe(true);
     const use = (name: string, input: Record<string, unknown>): Block => ({ type: "tool_use", id: `t${this.step}`, name, input });
     const turns: Block[][] = [
-      [use("write_file", { path: this.file, text: this.text })],
+      [use("write_file", { path: this.file, text: this.text }), ...this.others.map(([path, text]) => use("write_file", { path, text }))],
       [use(this.check, this.check === "check" ? { path: this.file } : {})],
       [{ type: "text", text: "Done." }],
     ];
@@ -80,8 +81,10 @@ describe("a run of the measure", () => {
   test("in Skelpy, a scripted model that writes the reference scores every check, and the table says it", async () => {
     const dir = mkdtempSync(join(tmpdir(), "skelpy-measure-run-"));
     dirs.push(dir, `${dir}.transcript.json`);
-    const run = await runOnce(task("bookings"), "skelpy", new Scripted("app.sky", readFileSync(join(reference("bookings"), "app.sky"), "utf8"), "check"), dir);
-    expect(run).toMatchObject({ turns: 3, toolCalls: 2, checks: 1, failedChecks: 0, finished: true, compiles: true, passed: 6, total: 6, leaked: 0, tokens: { input: 30, output: 15 } });
+    // The program is a folder: its entry, its manifest, and its screen with its stylesheet.
+    const others = ["sky.json", "Page.skyview", "skelpy.css"].map((file): [string, string] => [file, readFileSync(join(reference("bookings"), file), "utf8")]);
+    const run = await runOnce(task("bookings"), "skelpy", new Scripted("app.sky", readFileSync(join(reference("bookings"), "app.sky"), "utf8"), "check", others), dir);
+    expect(run).toMatchObject({ turns: 3, toolCalls: 5, checks: 1, failedChecks: 0, finished: true, compiles: true, passed: 6, total: 6, leaked: 0, tokens: { input: 30, output: 15 } });
     expect(table([run])).toContain("| scripted | bookings | skelpy | 1 | 1 of 1 | 6 of 6 | 0 |");
     // What was said is kept beside the folder, and the digest reads it back for a log.
     const digest = Bun.spawnSync(["bun", join(import.meta.dir, "..", "measure", "digest.ts"), dirname(dir)]).stdout.toString();

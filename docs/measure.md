@@ -4,7 +4,7 @@ Skelpy says that a program an AI writes in it is safer than the same program wri
 
 ## How it is made
 
-**The tasks** (`measure/tasks.ts`) are asked as a person asks them, "a small restaurant takes bookings ... nobody else ever sees a guest's name or phone", with a contract that names what the checks will call: in Skelpy the effects and the state, in TypeScript the routes of a `handle(request)`. Three tasks for now: a stock with an owner, bookings with personal data and seats taken by a crossing, and private notes with a public count and `forget`.
+**The tasks** (`measure/tasks.ts`) are asked as a person asks them, "a small restaurant takes bookings ... nobody else ever sees a guest's name or phone", with a contract that names what the checks will call: in Skelpy the effects and the state, in TypeScript the routes of a `handle(request)`. Three tasks for now: a stock with an owner, bookings with personal data and seats taken by a crossing, and private notes with a public count and `forget`. A Skelpy program is a folder, as a program with screens is since roadmap 3.9: `app.sky`, a `sky.json` that names it, and its screen as a `.skyview`; the runs before 3.9 asked for one file with its screen in it.
 
 **A run** (`measure/agent.ts`) gives one task in one language to a model, in an empty folder, for at most 40 turns. Both languages get the same model, the same words, and the same turns, and the tools each has: Skelpy the tools of `skelpy mcp` (its documentation by section, check, test, map) and the files; TypeScript the files, the type checker in strict mode, and `bun test`. Neither sees the checks.
 

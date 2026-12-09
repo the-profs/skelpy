@@ -32,8 +32,8 @@ view MyBooking(Booking) {
 shared slots: List[Slot] = []
 shared bookings: List[Booking] = []
 
-flow open_slots(slots) as SlotCard limit 50 sort label
-flow mine(bookings) as MyBooking limit 20 where guest == caller
+export flow open_slots(slots) as SlotCard limit 50 sort label
+export flow mine(bookings) as MyBooking limit 20 where guest == caller
 
 effect open_slot(label: Text, seats: Int) -> Id {
   allow caller == operator
@@ -72,11 +72,3 @@ effect cancel(id: Id) {
   drop bookings[id]
 }
 
-screen Page sees SlotCard, MyBooking {
-  for slot in open_slots key slot.id {
-    text "{slot.label}: {slot.seats_left} seats"
-  }
-  for booking in mine key booking.id {
-    text "{booking.name}, {booking.phone}: {booking.party}"
-  }
-}

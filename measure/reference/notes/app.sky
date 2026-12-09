@@ -12,9 +12,9 @@ view MyNote(Note) {
 }
 
 shared notes: List[Note] = []
-shared notes_count = 0
+export shared notes_count = 0
 
-flow mine(notes) as MyNote limit 50 where owner == caller
+export flow mine(notes) as MyNote limit 50 where owner == caller
 
 effect add_note(personal text of caller: Text) {
   allow anyone
@@ -26,15 +26,8 @@ effect add_note(personal text of caller: Text) {
   notes_count <- notes_count + 1
 }
 
-effect forget_me() {
+export effect forget_me() {
   allow anyone
   forget caller
 }
 
-screen Notes sees MyNote {
-  text "{notes_count} notes written"
-  for note in mine key note.id {
-    text "{note.text}"
-  }
-  button "forget me" -> forget_me()
-}

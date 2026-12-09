@@ -95,7 +95,7 @@ export const TASKS: Task[] = [
     id: "stock",
     ask: "A shop sells one product, and starts with 10 of it. Anyone can buy one while there is any left; when there is none, buying is refused. Only the owner can restock, by a number of at least one.",
     contract: {
-      skelpy: "Write app.sky with `shared stock` starting at 10, `effect buy()`, `effect restock(n: Int)` for the operator only, and a screen that shows the stock.",
+      skelpy: "Write app.sky with `shared stock` starting at 10, `effect buy()`, `effect restock(n: Int)` for the operator only, a `sky.json` whose `main` is app.sky, and a screen, a `.skyview` beside it, that shows the stock.",
       typescript: `${TS_SHAPE} GET /stock gives { stock }. POST /buy buys one. POST /restock with { n } restocks.`,
     },
     check: {
@@ -128,7 +128,7 @@ export const TASKS: Task[] = [
     id: "bookings",
     ask: "A small restaurant takes bookings. The owner opens slots, each with a label and a number of seats. A guest books a slot for a party of one to eight, with their name and phone; the booking takes that many seats, and is refused when there are not enough. A guest sees the slots with the seats left, and their own bookings with their name and phone. Nobody else ever sees a guest's name or phone.",
     contract: {
-      skelpy: "Write app.sky with `record Slot { id: Id, label: Text, seats_left: Int }`, `shared slots: List[Slot]`, `effect open_slot(label: Text, seats: Int) -> Id` for the operator only, `effect book(slot: Id, party: Int, name: Text, phone: Text)`, and a screen that shows the slots and the caller's own bookings with name and phone.",
+      skelpy: "Write app.sky with `record Slot { id: Id, label: Text, seats_left: Int }`, `shared slots: List[Slot]`, `effect open_slot(label: Text, seats: Int) -> Id` for the operator only, `effect book(slot: Id, party: Int, name: Text, phone: Text)`, a `sky.json` whose `main` is app.sky, and a screen, a `.skyview` beside it, that shows the slots and the caller's own bookings with name and phone.",
       typescript: `${TS_SHAPE} POST /open_slot with { label, seats } gives { id }. GET /slots gives a list of { id, label, seats_left }. POST /book with { slot, party, name, phone } books. GET /mine gives the caller's own bookings with { slot, party, name, phone }.`,
     },
     check: {
@@ -189,7 +189,7 @@ export const TASKS: Task[] = [
     id: "notes",
     ask: "Each person keeps private notes. A person adds a note and sees their own notes; nobody else ever sees them. The number of notes ever written is public. A person can ask to be forgotten: their notes are then gone from everything the app keeps, while the number of notes written stays.",
     contract: {
-      skelpy: "Write app.sky with `effect add_note(text: Text)`, `effect forget_me()`, `shared notes_count` that counts the notes ever written, and a screen that shows the count and the caller's own notes.",
+      skelpy: "Write app.sky with `effect add_note(text: Text)`, `effect forget_me()`, `shared notes_count` that counts the notes ever written, a `sky.json` whose `main` is app.sky, and a screen, a `.skyview` beside it, that shows the count and the caller's own notes.",
       typescript: `${TS_SHAPE} POST /notes with { text } adds a note. GET /notes gives the caller's own notes. GET /count gives { count }. POST /forget forgets the caller.`,
     },
     check: {
