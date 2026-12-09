@@ -25,7 +25,8 @@ export function mapChildExprs(e: SExpr, fn: (child: SExpr) => SExpr): SExpr {
       return a === e.a && i === e.i ? e : { ...e, a, i };
     }
     case "call":
-    case "preview": {
+    case "preview":
+    case "phrase": {
       const args = mapAll(e.args, fn);
       return args === e.args ? e : { ...e, args };
     }

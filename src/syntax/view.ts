@@ -271,7 +271,7 @@ class Template {
       lit = "";
       const inner = text.slice(i + 1, end);
       if (!inner.trim()) fail(where(i), "an empty hole");
-      parts.push({ k: "expr", e: parseExprAt(inner, this.file, where(i + 1)) });
+      parts.push({ k: "expr", e: parseExprAt(singleQuoted(inner, where(i + 1)), this.file, where(i + 1)) });
       i = end + 1;
     }
     if (lit) parts.push({ k: "lit", s: lit });
@@ -334,6 +334,12 @@ function closing(text: string, start: number): number {
   let depth = 0;
   for (let i = start; i < text.length; i++) {
     const ch = text[i]!;
+    if (ch === "'") {
+      // A text between single quotes is read whole: a brace inside it is the text's.
+      i++;
+      while (i < text.length && text[i] !== "'") i += text[i] === "\\" ? 2 : 1;
+      continue;
+    }
     if (ch === '"') {
       // A text inside a hole has its own holes, which have their own braces.
       i++;

@@ -481,6 +481,8 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
           const cursor = int(msg, "seq");
           const base = bool(msg, "base");
           world.arrive(name, cursor);
+          const languages = field(msg, "languages");
+          if (languages?.t === "list") world.speaks(name, languages.xs.flatMap((one) => (one.t === "text" ? [one.s] : [])));
           // The address the window is at, as after a reload or a link: it opens there if it may, and at the first
           // screen if not, and then has nothing on screen to bring up to date.
           const path = field(msg, "path");

@@ -79,6 +79,10 @@ export type Item =
   // written when the file is read, with a hash of its bytes in it.
   | { k: "asset"; name: string; path: string; address?: string; span: Span }
   | { k: "sheet"; role: "style" | "font"; path: string; address?: string; span: Span }
+  // `texts "i18n/it.json", "i18n/en.json"`: the texts of each language, which the view reads as `t.key(...)`. When
+  // the files are read, `set` names them, `holes` says the holes of each key in the order the first file writes them,
+  // and `table` holds each language's texts as their parts: a text, or the place of an argument.
+  | { k: "texts"; paths: string[]; set?: string; holes?: Map<string, string[]>; table?: Map<string, Map<string, (string | number)[]>>; span: Span }
   // `use shop { base as unit }`, `use shop`, `use shop as s`, `use shop.rounding`: a package, or a module of one.
   | { k: "use"; package: string; names?: { name: string; as: string }[]; as?: string; span: Span }
   // `import orders` reads `orders.sky` of the program, `import admin.reports` reads `admin/reports.sky`.
@@ -239,6 +243,15 @@ class Parser {
       } else if (t.k === "id" && (t.s === "style" || t.s === "font") && this.peekAt(1).k === "str") {
         this.i++;
         items.push({ k: "sheet", role: t.s === "style" ? "style" : "font", path: this.eatStr(), span: t.span });
+      } else if (t.k === "id" && t.s === "texts" && this.peekAt(1).k === "str") {
+        this.i++;
+        const paths = [this.eatStr()];
+        while (this.isSym(",")) {
+          this.eatSym(",");
+          paths.push(this.eatStr());
+        }
+        if (items.some((item) => item.k === "texts")) fail(t.span, `${where} says texts once, with every language`);
+        items.push({ k: "texts", paths, span: t.span });
       } else if (view.screen && t.k === "kw" && t.s === "presence") {
         this.eatKw("presence");
         const name = this.eatId();
@@ -252,7 +265,7 @@ class Parser {
         const model = ["effect", "shared", "record", "view", "flow", "enum", "message", "secret", "gate", "replica", "every", "test", "migrate", "screen", "component"].includes(word);
         fail(
           t.span,
-          model ? `${where} does not hold ${/^[aeiou]/.test(word) ? "an" : "a"} ${word}: it belongs to a .sky module` : `${where} holds imports, ${view.screen ? "params(...), sees, allow, local, presence" : "props(...)"}, own values, pures, assets, styles, and fonts, and not ${word}`,
+          model ? `${where} does not hold ${/^[aeiou]/.test(word) ? "an" : "a"} ${word}: it belongs to a .sky module` : `${where} holds imports, ${view.screen ? "params(...), sees, allow, local, presence" : "props(...)"}, own values, pures, assets, styles, fonts, and texts, and not ${word}`,
           model ? `declare it in a .sky module, and import that module here` : undefined,
         );
       }

@@ -471,6 +471,7 @@ export function programUnits(source: string, dir: string | Tree, entry = "", tes
     rememberSource(file, body);
     const items = parseView(body, file);
     for (const item of items) {
+      if (item.k === "texts") readTexts(tree, item, files);
       if (item.k === "asset" || item.k === "sheet") {
         item.address = assetAddress(tree, item.path, item.span, item.k === "sheet" ? item.role : "file");
         assets.set(item.address, item.path);
@@ -497,6 +498,80 @@ export function programUnits(source: string, dir: string | Tree, entry = "", tes
     viewUnits.push({ path: file.slice(0, -".skyview".length).split("/").join("."), items, file, view: true });
   }
   return { units: [...order.map((path) => ({ path, items: parsed.get(path)! })), ...iconUnits, ...viewUnits], files, assets };
+}
+
+// The texts of each language a view reads: each file a map of keys to texts, named by its language, `it.json`, with
+// every key in every file, and each key with the same holes in every language. The first file is the language of a
+// window whose own is none of them, and says the order of a key's holes, which `t.key(...)` gives in that order.
+// Each file read is kept in `files`, which `dev` watches and `build` carries.
+function readTexts(tree: Tree, item: Item & { k: "texts" }, files: Map<string, string>) {
+  const languages = new Map<string, { path: string; texts: Map<string, string> }>();
+  for (const path of item.paths) {
+    if (/^[A-Za-z][A-Za-z0-9+.-]*:/.test(path) || path.startsWith("/") || path.includes("\\") || path.split("/").some((part) => part === "" || part === "." || part === "..")) {
+      fail(item.span, `${path} is not a path in the program's folder`, "a path from the program's folder, written with /: i18n/en.json");
+    }
+    const language = /([^/]+)\.json$/.exec(path)?.[1];
+    if (!language || !/^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$/.test(language)) fail(item.span, `${path} is not named by its language`, "it.json, en.json, pt-BR.json");
+    if (languages.has(language.toLowerCase())) fail(item.span, `${language} is given twice`);
+    let text: string | null;
+    try {
+      text = tree.read(path);
+    } catch (err) {
+      fail(item.span, err instanceof Error ? err.message : String(err));
+    }
+    if (text === null) fail(item.span, `${path} is not in the program's folder`);
+    files.set(path, text);
+    let data: unknown;
+    try {
+      data = JSON.parse(text);
+    } catch (err) {
+      fail(item.span, `${path} is not JSON: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    if (typeof data !== "object" || data === null || Array.isArray(data)) fail(item.span, `${path} is not a map of keys to texts`, '{ "tables_booked": "{count} tables booked" }');
+    const texts = new Map<string, string>();
+    for (const [key, value] of Object.entries(data as Record<string, unknown>)) {
+      if (!/^[a-z_][a-z0-9_]*$/.test(key)) fail(item.span, `${key} in ${path} is not a key a view reads as t.${key}`, "a key is written in lower case, with _: tables_booked");
+      if (typeof value !== "string") fail(item.span, `${key} in ${path} is not a text`);
+      texts.set(key, value);
+    }
+    languages.set(language.toLowerCase(), { path, texts });
+  }
+  const [first, ...others] = [...languages.values()];
+  const holes = new Map<string, string[]>();
+  for (const [key, text] of first!.texts) holes.set(key, holesOf(text, key, first!.path, item.span));
+  for (const other of others) {
+    for (const key of first!.texts.keys()) if (!other.texts.has(key)) fail(item.span, `${key} is in ${first!.path} and not in ${other.path}`);
+    for (const key of other.texts.keys()) if (!first!.texts.has(key)) fail(item.span, `${key} is in ${other.path} and not in ${first!.path}`);
+    for (const [key, text] of other.texts) {
+      const mine = new Set(holesOf(text, key, other.path, item.span));
+      const theirs = holes.get(key)!;
+      const missing = theirs.find((hole) => !mine.has(hole)) ?? [...mine].find((hole) => !theirs.includes(hole));
+      if (missing) fail(item.span, `${key} has the hole {${missing}} in ${theirs.includes(missing) ? first!.path : other.path} and not in ${theirs.includes(missing) ? other.path : first!.path}`);
+    }
+  }
+  const table = new Map<string, Map<string, (string | number)[]>>();
+  for (const [language, { texts }] of languages) {
+    const parts = new Map<string, (string | number)[]>();
+    for (const [key, text] of texts) {
+      const order = holes.get(key)!;
+      parts.set(key, text.split(/(\{[a-z_][a-z0-9_]*\})/).filter((piece) => piece !== "").map((piece) => (/^\{[a-z_][a-z0-9_]*\}$/.test(piece) ? order.indexOf(piece.slice(1, -1)) : piece)));
+    }
+    table.set(language, parts);
+  }
+  item.set = item.paths.join("+");
+  item.holes = holes;
+  item.table = table;
+}
+
+// The holes of a text of a language, each once, in the order it writes them. A brace is a hole's, and nothing else.
+function holesOf(text: string, key: string, path: string, span: Span): string[] {
+  const out: string[] = [];
+  for (const piece of text.split(/(\{[a-z_][a-z0-9_]*\})/)) {
+    if (/^\{[a-z_][a-z0-9_]*\}$/.test(piece)) {
+      if (!out.includes(piece.slice(1, -1))) out.push(piece.slice(1, -1));
+    } else if (/[{}]/.test(piece)) fail(span, `${key} in ${path} has a brace that is not a hole`, "a hole is {name}, in lower case");
+  }
+  return out;
 }
 
 // The address a file a view imports is served at: its name, a hash of its bytes, and its extension,

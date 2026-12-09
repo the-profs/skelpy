@@ -1,8 +1,9 @@
 // A program written as views, in a real browser: the page holds the elements of its templates and nothing of
 // Skelpy's around them, a form with s-form is cleared when its call commits, each row of a component keeps its own
 // value and loses it when it goes, an input bound to an Int says when it does not hold one, an icon is drawn as SVG,
-// an address that is code is not set, and a second window sees the rows and not the first one's own values. It needs
-// Playwright with a browser (BROWSER=chromium, firefox, or webkit); without it the script says so and exits with 0.
+// each window reads the texts of its browser's language, an address that is code is not set, and a second window sees
+// the rows and not the first one's own values. It needs Playwright with a browser (BROWSER=chromium, firefox, or
+// webkit); without it the script says so and exits with 0.
 import type { Page } from "playwright";
 import { loadBrowser, reporter, startDev } from "./lib/dev.ts";
 
@@ -13,8 +14,8 @@ const dev = await startDev("scripts/fixtures/views/app.sky", () => {}, { folder:
 
 try {
   const browser = await engine.launch();
-  const open = async (who: string): Promise<Page> => {
-    const page = await (await browser.newContext()).newPage();
+  const open = async (who: string, locale = "en-US"): Promise<Page> => {
+    const page = await (await browser.newContext({ locale })).newPage();
     page.on("pageerror", (err) => problems.push(`${who}: ${err.message}`));
     page.on("console", (msg) => msg.type() === "error" && problems.push(`${who}: ${msg.text()}`));
     await page.goto(dev.url);
@@ -63,6 +64,9 @@ try {
   report.check("an input bound to an Int says when it does not hold one", await until(async () => (await anna.getByLabel("Stars").getAttribute("aria-invalid")) === "true"));
   report.check("an icon is drawn as SVG, with the class it was given", await anna.evaluate(() => document.querySelector("li svg.icon")?.namespaceURI === "http://www.w3.org/2000/svg" && document.querySelector("li svg.icon path") !== null));
   report.check("an address that is code is not set", (await anna.getByText("elsewhere").getAttribute("href")) === null);
+  const marco = await open("marco", "it-IT");
+  report.check("a window is given the texts of its browser's language", (await marco.locator("h1").textContent()) === "Appunti" && (await anna.locator("h1").textContent()) === "Notes");
+  report.check("a text's hole is filled, and follows the data", await until(async () => (await marco.locator("p.count").textContent()) === "2 appunti"));
   report.check("the console stays clean", problems.length === 0);
   if (problems.length) console.log(problems.join("\n"));
   await browser.close();
