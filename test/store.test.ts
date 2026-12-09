@@ -75,7 +75,9 @@ describe("the store of a log", () => {
     // The log holds it sealed, and the keys beside it hold anna's key, which a copy of the log does not take.
     expect(raw(path)).not.toContain("Anna's secret diagnosis");
     const anna = idKey(world.session("anna"));
-    expect(fileKeys(keysPath(path)).get(anna)).toBeDefined();
+    const kept = fileKeys(keysPath(path));
+    expect(kept.get(anna)).toBeDefined();
+    kept.close();
     const copy = join(folder(), "copy.log");
     copyLog(path, copy);
     expect(existsSync(keysPath(copy))).toBe(false);
@@ -88,6 +90,7 @@ describe("the store of a log", () => {
     restored.keys = fileKeys(keysPath(path));
     restored.loadLog(readLogBytes(copy));
     expect(JSON.stringify(restored.read("notes"), (_, v) => (typeof v === "bigint" ? String(v) : v))).not.toContain("diagnosis");
+    restored.keys.close();
     expect(raw(path)).not.toContain("Anna's secret diagnosis");
   });
 
@@ -175,6 +178,7 @@ describe("checkpoints", () => {
       whole.keys = fileKeys(keysPath(path));
       whole.loadLog(readLogBytes(path));
       same(whole, steady);
+      whole.keys.close();
       // It holds in memory only the events after its checkpoint.
       expect(fromCheckpoint.log.length).toBeLessThan(steady.log.length);
       // The history before the checkpoint is read when it is asked for, and is all there.
