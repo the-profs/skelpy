@@ -147,8 +147,16 @@ function indexItems(items: Item[]): Program {
     totals: new Map(),
     types: new WeakMap(),
     styles: new Map(),
+    assets: new Map(),
+    sheets: [],
+    fonts: [],
   };
   for (const item of items) {
+    if ((item.k === "asset" || item.k === "sheet") && item.address) {
+      prog.assets.set(item.address, item.path);
+      const list = item.k === "sheet" ? (item.role === "style" ? prog.sheets : prog.fonts) : null;
+      if (list && !list.includes(item.address)) list.push(item.address);
+    }
     if (item.k === "shared") prog.shared.set(item.name, item);
     if (item.k === "record") prog.records.set(item.name, item);
     if (item.k === "view") prog.views.set(item.name, item);

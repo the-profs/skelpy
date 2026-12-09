@@ -1,3 +1,4 @@
+import { createHash } from "crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, watch, writeFileSync } from "fs";
 import { basename, dirname, join, resolve } from "path";
 import { announceLog, attachLog, copyLog, logCutLine } from "../log/disk.ts";
@@ -78,6 +79,25 @@ function stampOf(value: Value | undefined): { key: string; nonce: string; time: 
 
 export type StyleSheet = { href: string; text: string };
 
+// What each kind of file a view imports is served as.
+const ASSET_TYPES: Record<string, string> = {
+  ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+  ".gif": "image/gif", ".webp": "image/webp", ".avif": "image/avif", ".ico": "image/x-icon", ".pdf": "application/pdf",
+  ".woff2": "font/woff2", ".woff": "font/woff", ".ttf": "font/ttf", ".otf": "font/otf", ".txt": "text/plain; charset=utf-8",
+  ".json": "application/json", ".mp4": "video/mp4", ".webm": "video/webm", ".mp3": "audio/mpeg",
+};
+
+// A file of a view is kept by the browser as long as its address, which changes with its bytes. Opened on its own,
+// as a picture of SVG may be, it runs nothing: it is a file of the page, and not a page.
+function assetHeaders(path: string): Record<string, string> {
+  return {
+    "content-type": ASSET_TYPES[path.slice(path.lastIndexOf(".")).toLowerCase()] ?? "application/octet-stream",
+    "cache-control": "public, max-age=31536000, immutable",
+    "x-content-type-options": "nosniff",
+    "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+  };
+}
+
 // The program's `app.css`, and the style of each package it `use`s, from the files that its hash was checked on.
 // The program's own stylesheet, and the style of each package it uses, from what was checked against the lock.
 export function styleSheets(tree: Tree, prog: Program): StyleSheet[] {
@@ -88,22 +108,26 @@ export function styleSheets(tree: Tree, prog: Program): StyleSheet[] {
   return out;
 }
 
-export function pageHtml(sheets: StyleSheet[] = []): string {
-  const links = sheets.map((sheet) => `<link rel="stylesheet" href="${sheet.href}">`).join("");
-  return `<!doctype html><meta charset="utf-8"><title>skelpy</title>
+// The page every window opens: the stylesheets, the program's own and its packages' and then its views', in that
+// order, and the fonts its views name, loaded before the text so it does not change its face as the page opens.
+export function pageHtml(sheets: StyleSheet[] = [], views: { sheets: string[]; fonts: string[] } = { sheets: [], fonts: [] }): string {
+  const fonts = views.fonts.map((href) => `<link rel="preload" href="${href}" as="font" type="${ASSET_TYPES[href.slice(href.lastIndexOf("."))] ?? "font/woff2"}" crossorigin>`).join("");
+  const links = [...sheets.map((sheet) => sheet.href), ...views.sheets].map((href) => `<link rel="stylesheet" href="${href}">`).join("");
+  return `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>skelpy</title>${fonts}
 <style>
 @layer skelpy {
-  body { font: 16px/1.4 system-ui, sans-serif; margin: 2rem; color: var(--ink, inherit); background: var(--paper, transparent); }
-  #app, #app * { box-sizing: border-box; }
-  p, button, input { margin: 0; }
+  body:not(.view) { font: 16px/1.4 system-ui, sans-serif; margin: 2rem; color: var(--ink, inherit); background: var(--paper, transparent); }
+  body:not(.view) #app, body:not(.view) #app * { box-sizing: border-box; }
+  body:not(.view) :is(p, button, input) { margin: 0; }
+  body.view:not(.slow) #note { display: none; }
   .column, .row, .scroll { display: flex; flex-wrap: wrap; width: 100%; gap: var(--gap, 0px); }
   .column { flex-direction: column; align-items: stretch; }
   .row { align-items: center; }
   .scroll { overflow: auto; max-height: 70vh; touch-action: pan-y; }
-  button, input { font: inherit; }
-  button { cursor: pointer; text-align: center; border: var(--line, revert-layer); }
-  input { width: 100%; }
-  table { border-collapse: separate; border-spacing: 0 8px; width: 100%; }
+  body:not(.view) :is(button, input) { font: inherit; }
+  body:not(.view) button { cursor: pointer; text-align: center; border: var(--line, revert-layer); }
+  body:not(.view) input { width: 100%; }
+  body:not(.view) table { border-collapse: separate; border-spacing: 0 8px; width: 100%; }
   .layer { position: fixed; inset: 10vh 10vw auto; background: var(--paper, #fff); border: 1px solid #ccc; padding: 1rem; z-index: 2; }
   .field { display: flex; flex-direction: column; gap: 0.2rem; }
   .label { font-size: 0.9em; color: #555; }
@@ -119,7 +143,7 @@ export function pageHtml(sheets: StyleSheet[] = []): string {
   #app [style*="--line"] { border: var(--line); }
   @media (max-width: 640px) {
     .row { flex-direction: column; }
-    tr, td { display: block; }
+    body:not(.view) :is(tr, td) { display: block; }
   }
 }
 </style>
@@ -401,6 +425,13 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
         const js = opts.embedded ? runtime : await bundleRuntime();
         return new Response(js, { headers: { "content-type": "text/javascript", "cache-control": "no-store" } });
       }
+      // A file a view imports, at an address with the hash of its bytes: served while it still has them.
+      if (url.pathname.startsWith(`${ROUTES.assets}/`)) {
+        const path = world.prog.assets.get(url.pathname);
+        const bytes = path !== undefined && opts.tree?.bytes ? opts.tree.bytes(path) : null;
+        if (!bytes || !url.pathname.includes(`.${createHash("sha256").update(bytes).digest("hex").slice(0, 12)}.`)) return new Response("not found", { status: 404 });
+        return new Response(bytes as Uint8Array<ArrayBuffer>, { headers: assetHeaders(url.pathname) });
+      }
       const sheet = sheets().find((item) => item.href === url.pathname);
       if (sheet) {
         return new Response(sheet.text, { headers: { "content-type": "text/css", "cache-control": "no-store" } });
@@ -414,7 +445,7 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
       const token = cookieToken(req, secureOf(req));
       const headers: Record<string, string> = { "content-type": "text/html", "cache-control": "no-store" };
       if (token.fresh) headers["set-cookie"] = token.header;
-      return new Response(pageHtml(sheets()), { headers });
+      return new Response(pageHtml(sheets(), world.prog), { headers });
     },
     websocket: {
       open(ws) {
@@ -639,7 +670,9 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
     const watchers = new Map<string, ReturnType<typeof watch>>();
     const modules = (text: string) => {
       try {
-        const own = [...programUnits(text, diskTree(dir), basename(opts.file!)).files.keys()].map((path) => join(dir, ...path.split("/")));
+        // The files its views import too, whose address changes with them.
+        const units = programUnits(text, diskTree(dir), basename(opts.file!));
+        const own = [...units.files.keys(), ...units.assets.values()].map((path) => join(dir, ...path.split("/")));
         // A package required by its path is the program's code too, and is reloaded when it changes.
         const manifest = join(dir, "sky.json");
         const required = existsSync(manifest) ? (checkManifest(JSON.parse(readFileSync(manifest, "utf8")), true).require ?? {}) : {};

@@ -11,6 +11,7 @@ export const ROUTES = {
   styles: "/styles",
   runtime: "/runtime.js",
   sheet: "/app.css",
+  assets: "/assets",
 } as const;
 
 // So long an address at most, and so many addresses before it, as a window says them: a browser keeps longer ones,

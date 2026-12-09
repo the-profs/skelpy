@@ -55,7 +55,7 @@ Measured by `bench/commit.ts`, `bench/personal.ts`, `bench/fanout.ts`, and `benc
 - `then` runs with the values the sender chose; it is not given what the effect it follows gave back.
 - A test gives a database only to a connection of SQLite; one of PostgreSQL or MySQL is tested with `connect("memory://...")`.
 - A window draws a view whole at each paint and changes only what differs on the page: a screen of 100 rows of a component is drawn again in about 1 ms in Chrome on a laptop, measured by hand with `scripts/fixtures/views` and 100 notes. A `for` over a list has no window as a flow has, so a long list is drawn whole.
-- A view imports modules and other views; the stylesheets, pictures, icons, fonts, and texts it will import are [roadmap](roadmap.md) 3.9. Until then a program's styles are `app.css`.
+- A view imports modules, other views, files, stylesheets, and fonts of its program; icons and the texts of each language are [roadmap](roadmap.md) 3.9, and a stylesheet or a component of a package is not imported yet. A file a view imports is at most 8 MiB, and a built server carries every one in its binary.
 - The kinds of a program are checked when it loads, as far as the program fixes them. What it does not fix stays open: a collection that does not say its rows with `shared items: List[Item]` and that nothing writes a record into or shows, a `query` result, the first step of a `migrate`, which reads fields the program no longer says. The reference lists them.
 
 

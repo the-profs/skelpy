@@ -77,7 +77,7 @@ function declare(items: Item[]): Map<string, Declared> {
   };
   const tests = new Map<string, Span>();
   for (const item of items) {
-    if (item.k === "use" || item.k === "import" || item.k === "migrate" || item.k === "every" || item.k === "invariant") continue;
+    if (item.k === "use" || item.k === "import" || item.k === "migrate" || item.k === "every" || item.k === "invariant" || item.k === "sheet") continue;
     if (item.k === "test") {
       const first = tests.get(item.name);
       if (first) fail(item.span, `a test named "${item.name}" is already on line ${first.line}`);
@@ -124,7 +124,7 @@ class Scope {
   make(name: string, span: Span, what: string, remember = true, asks = false) {
     if (name in RESERVED) fail(span, `${name} is ${RESERVED[name]}, and a ${what} cannot take its name`, `use another name`);
     const global = this.globals.get(name);
-    if (global && !asks) fail(span, `${name} is already a ${global.kind}, and a ${what} of that name would hide it`, `use another name for the ${what}`);
+    if (global && !asks) fail(span, `${name} is already ${article(global.kind)} ${global.kind}, and ${article(what)} ${what} of that name would hide it`, `use another name for the ${what}`);
     if (this.has(name)) fail(span, `${name} is already made here, and a ${what} of that name would hide it`, `use another name for the ${what}`);
     if (remember) this.names.add(name);
   }
@@ -202,4 +202,8 @@ function ui(nodes: Ui[], scope: Scope) {
       ui(node.else, scope.child());
     } else for (const inner of innerUis(node)) ui(inner, row);
   }
+}
+
+function article(word: string): string {
+  return /^[aeiou]/.test(word) ? "an" : "a";
 }

@@ -24,7 +24,7 @@ type Decl = { module: string; name: string; kind: string; exported: boolean; tag
 
 type ImportItem = Item & { k: "import" };
 
-const STORED_FREE = new Set(["test", "migrate", "every", "use", "import", "invariant"]);
+const STORED_FREE = new Set(["test", "migrate", "every", "use", "import", "invariant", "sheet"]);
 
 export function canonical(module: string, name: string): string {
   return module ? `${module}.${name}` : name;
@@ -69,6 +69,7 @@ export function linkModules(units: Unit[]): Item[] {
     views.set(unit.path, decl);
   }
   const viewNames = new Map([...views].map(([path, decl]) => [decl.name, path]));
+  const addresses = new Map(viewUnits.flatMap((unit) => unit.items.flatMap((item) => (item.k === "asset" && item.address ? [[canonical(unit.path, item.name), item.address] as const] : []))));
   const homes = viewUnits.flatMap((unit) => unit.items.filter((item): item is Item & { k: "screen" } => item.k === "screen" && item.home === true));
   for (const extra of homes.slice(1)) err(extra.span, `${homes[0]!.name} is the program's home already`, "say home of one screen");
 
@@ -168,7 +169,7 @@ export function linkModules(units: Unit[]): Item[] {
 
     const usedFrom = new Set<string>();
     const usedAlias = new Set<string>();
-    const resolver = new Resolver(unit.path, names, aliases, exports, owns, origin, usedFrom, usedAlias, err, tagOf, unit.view === true, viewNames);
+    const resolver = new Resolver(unit.path, names, aliases, exports, owns, origin, usedFrom, usedAlias, err, tagOf, unit.view === true, viewNames, addresses);
     // The entry's declarations come first, so its first screen is the one a window opens on, unless a view says that
     // its screen is.
     const resolved = unit.items.filter((item) => item.k !== "import").map((item) => resolver.item(item));
@@ -236,6 +237,8 @@ class Resolver {
     private readonly view = false,
     // The name of each view of the program, and its path, which a file that uses it imports.
     private readonly viewNames = new Map<string, string>(),
+    // The address of each file a view imports, by its name in the program.
+    private readonly addresses = new Map<string, string>(),
   ) {}
 
   private note(local: string) {
@@ -396,6 +399,10 @@ class Resolver {
         return item;
       case "use":
       case "import":
+      case "sheet":
+        return item;
+      case "asset":
+        item.name = canonical(this.module, item.name);
         return item;
     }
   }
@@ -469,9 +476,16 @@ class Resolver {
   // An expression, with each name resolved: the names it holds here, and its children by `mapChildExprs`.
   private expr(e: SExpr): SExpr {
     switch (e.k) {
-      case "name":
+      case "name": {
+        // The name of a file a view imports is its address.
+        const decl = this.names.get(e.n);
+        if (decl?.kind === "asset") {
+          this.note(e.n);
+          return { k: "text", s: this.addresses.get(full(decl)) ?? "", span: e.span };
+        }
         e.n = this.plain(e.n);
         return e;
+      }
       case "call":
       case "preview":
       case "pending":

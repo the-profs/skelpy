@@ -59,4 +59,9 @@ export type Program = {
   types: WeakMap<object, Ty>;
   // The style of each package the program uses, as it was when the package's hash was checked.
   styles: Map<string, string>;
+  // The files the views import (docs/design/views.md): each address and the path of its file in the program's
+  // folder, and the stylesheets and the fonts the page loads, by address, in the order of the views' paths.
+  assets: Map<string, string>;
+  sheets: string[];
+  fonts: string[];
 };
