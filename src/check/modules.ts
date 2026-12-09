@@ -162,6 +162,8 @@ export function linkModules(units: Unit[]): Item[] {
     // A view that reads texts reads them as `t`.
     const texts = unit.items.find((item): item is Item & { k: "texts" } => item.k === "texts");
     if (texts) outside.set("t", "texts");
+    // And the state of its window as `offline`.
+    if (unit.view) outside.set("offline", "state of the window");
     try {
       checkNames(unit.items.filter((item) => item.k !== "import"), outside);
     } catch (caught) {
@@ -495,6 +497,8 @@ class Resolver {
   private expr(e: SExpr): SExpr {
     switch (e.k) {
       case "name": {
+        // `offline` in a view is the state of its window, which no name of the view hides.
+        if (e.n === "offline" && this.view && !this.names.has("offline")) return { k: "offline", span: e.span };
         // The name of a file a view imports is its address.
         const decl = this.names.get(e.n);
         if (decl?.kind === "asset") {

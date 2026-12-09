@@ -60,7 +60,8 @@ const card = `<skelpy setup>
 </template>
 `;
 
-const withCard = "  import app\n  import ui.Card\n  sees app.Row\n  local name = \"\"\n";
+const withCard = "  import ui.Card\n  local name = \"\"\n";
+const withAppAndCard = "  import app\n  import ui.Card\n  local name = \"\"\n";
 const withApp = "  import app\n  local name = \"\"\n";
 const plain = "  local name = \"\"\n";
 
@@ -181,7 +182,7 @@ describe("a view is read as its setup and its template", () => {
 
 describe("the views of a program", () => {
   test("a screen imports a module and a component, and its component is put in its place", () => {
-    const prog = program({ "Home.skyview": home('<main>\n  <Card s-for="b in app.all key b.id" :title="b.name" @close="name = \'\'" class="mb-2">{b.seats} seats</Card>\n</main>', withCard) });
+    const prog = program({ "Home.skyview": home('<main>\n  <Card s-for="b in app.all key b.id" :title="b.name" @close="name = \'\'" class="mb-2">{b.seats} seats</Card>\n</main>', withAppAndCard) });
     const screen = prog.screens.get("Home")!;
     expect(owns(screen.ui).length).toBe(1);
     const article = els(screen.ui).find((el) => el.tag === "article")!;
@@ -213,6 +214,18 @@ describe("the views of a program", () => {
       "Home.skyview": home('<main><Panel label="x" /></main>', "  import ui.Panel\n"),
     });
     expect(prog.components.has("Panel")).toBe(true);
+  });
+
+  test("a view's screen sees the views of the flows it reads, and does not write sees", () => {
+    const prog = program({ "Home.skyview": home('<main><p s-for="b in app.all key b.id">{b.name}</p></main>', withApp) });
+    expect(prog.screens.get("Home")!.sees).toEqual(["Row"]);
+    expect(mistakes({ "Home.skyview": home("<main>a</main>", "  sees app.Row\n") }).join("\n")).toContain("does not write sees");
+  });
+
+  test("the states of a window are names a template reads anywhere, and a view does not hide offline with a name of its own", () => {
+    const prog = program({ "Home.skyview": home('<main><button @click="app.book(name, 2)" :aria-busy="pending app.book">Book</button><p s-if="offline">offline</p><p s-if="refusal app.book is some(why)">{why}</p></main>', withApp) });
+    expect(JSON.stringify(prog.screens.get("Home")!.ui, (_key, value) => (typeof value === "bigint" ? String(value) : value))).toContain('"k":"offline"');
+    expect(mistakes({ "Home.skyview": home('<main><p s-if="offline">x</p></main>', "  local offline = false\n") }).join("\n")).toContain("offline is already a state of the window");
   });
 
   test("a tag that names no view the file imports or its folder holds does not compile", () => {

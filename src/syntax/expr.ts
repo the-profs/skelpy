@@ -35,6 +35,9 @@ export type SExpr = {
   // `t.tables_booked(booked)` in a view: the text of that key in the window's language, from the files `texts` names,
   // `set`; each argument fills a hole, in the order the first file writes them.
   | { k: "phrase"; set: string; key: string; args: SExpr[] }
+  // `offline` in a view: the window has lost the server, and what it shows is the last it was sent; the window's own,
+  // as `pending` is.
+  | { k: "offline" }
   | { k: "forgotten"; subject: SExpr }
   // `sum` and `count` are a map that the language adds up: `sum(rows, 0 eur) { r in r.total }`, `count(rows) { r in r.open }`.
   // `first(rows) { r in cond } by field`: the row that holds, with the smallest field, or the first in order.

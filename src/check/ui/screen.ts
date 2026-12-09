@@ -9,6 +9,7 @@ import { reachablePures } from "../effect/effects.ts";
 import { pureReads } from "../pure.ts";
 
 export function checkScreen(prog: Program, screen: Item & { k: "screen" }) {
+  if (screen.markup) screen.sees = seenViews(prog, screen);
   const hidden = hiddenFields(screen, prog);
   // A bare name that the screen binds itself is not a read of a hidden field.
   const own = new Set<string>([...screen.params.map((p) => p.name), ...[...screen.locals, ...screen.presence, ...(screen.own ?? [])].flatMap((s) => (s.k === "local" || s.k === "presence" || s.k === "own" ? [s.name] : []))]);
@@ -131,6 +132,20 @@ function checkFors(ui: Ui[], prog: Program, screen: Item & { k: "screen" }) {
     if (node.args.length !== flow.params.length) fail(node.span, `flow ${flow.name} takes ${flow.params.length} arguments`);
     seen(screen, flow, node.span);
   });
+}
+
+// The views a screen of a `.skyview` sees: those of the flows its template reads, in a `for`, a total, or a name. The
+// template says what it reads, and a view's `allow` says who may read it, so `sees` is not written.
+function seenViews(prog: Program, screen: Item & { k: "screen" }): string[] {
+  const out = new Set<string>();
+  const bound = new Set<string>([...screen.params.map((p) => p.name), ...[...screen.locals, ...screen.presence].flatMap((s) => (s.k === "local" || s.k === "presence" ? [s.name] : []))]);
+  eachUi(screen.ui, (node) => {
+    if (node.k === "for" && !node.source && prog.flows.has(node.flow)) out.add(prog.flows.get(node.flow)!.view);
+  });
+  walkUi(screen.ui, (e) => {
+    if (e.k === "name" && !bound.has(e.n) && prog.flows.has(e.n)) out.add(prog.flows.get(e.n)!.view);
+  });
+  return [...out];
 }
 
 // A screen sees a flow's rows only through a view that it names in `sees`.

@@ -1,4 +1,4 @@
-import { evalHole, evalHoleBound, type Env, type PureRef } from "../eval/eval.ts";
+import { evalHole, evalHoleBound, type Env, type PureRef, type WindowHooks } from "../eval/eval.ts";
 import type { SExpr } from "../syntax/expr.ts";
 import { walkExpr } from "../check/walk.ts";
 import { FRAME_MS, pointerGestures } from "./gestures.ts";
@@ -49,6 +49,7 @@ const cost = { bytes: 0n, fields: "", flows: "", effects: "" };
 const pending: Pending[] = [];
 let openEffects = new Set<string>();
 let callerForgotten = false;
+let offline = false;
 let sender = (_value: Value) => {};
 
 attachSocket({
@@ -59,6 +60,7 @@ attachSocket({
     structural,
     status,
     callerForgotten,
+    offline,
     env,
     ui,
     pures,
@@ -74,6 +76,7 @@ attachSocket({
     if (next.structural !== undefined) structural = next.structural;
     if (next.status !== undefined) status = next.status;
     if (next.callerForgotten !== undefined) callerForgotten = next.callerForgotten;
+    if (next.offline !== undefined) offline = next.offline;
     if (next.env) env = next.env;
     if (next.ui) ui = next.ui;
     if (next.pures) pures = next.pures;
@@ -414,10 +417,10 @@ function branch(node: Value): { then: boolean; nodes: Value[]; bindings: Binding
   const cond = valueToExpr(field(node, "cond") ?? { t: "none" });
   let bindings: Binding[] = [];
   let matched: boolean;
-  if (cond.k === "pending") matched = inflight.has(cond.name) || openEffects.has(cond.name);
-  else if (cond.k === "forgotten") matched = cond.subject.k === "name" && cond.subject.n === "caller" && callerForgotten;
+  // `forgotten caller` is answered by the server's flag, whether or not the window was sent who its caller is.
+  if (cond.k === "forgotten" && cond.subject.k === "name" && cond.subject.n === "caller") matched = callerForgotten;
   else {
-    const held = evalHoleBound(cond, env, pures);
+    const held = evalHoleBound(cond, env, pures, windowHooks);
     matched = isTruthy(held.value);
     bindings = held.binds.map(([name, value]) => ({ name, value }));
   }
@@ -803,8 +806,16 @@ function textOf(node: Value): string {
 
 function evalEncoded(v: Value | undefined): Value {
   if (!v) return { t: "text", s: "" };
-  return evalHole(valueToExpr(v), env, pures);
+  return evalHole(valueToExpr(v), env, pures, windowHooks);
 }
+
+// What only the window knows, read by any expression of a screen: a call of an effect on its way, the caller
+// forgotten, and the server lost.
+const windowHooks: WindowHooks = {
+  pending: (name) => inflight.has(name) || openEffects.has(name),
+  forgotten: (id) => callerForgotten && equal(id, env.get("caller") ?? NONE),
+  offline: () => offline,
+};
 
 function sendAction(action: Value | undefined, el?: HTMLElement, onOk?: () => void, onDone?: () => void) {
   if (!action) return;
