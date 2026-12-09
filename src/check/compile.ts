@@ -58,7 +58,14 @@ export function compile(source: string, items: Item[], linked = false): Program 
   attempt(() => checkComponents(prog));
   attempt(() => checkWas(prog));
   settle();
-  for (const screen of prog.screens.values()) attempt(() => (screen.ui = expandUi(screen.ui, prog.components, 0, (screen.own ??= []))));
+  for (const screen of prog.screens.values()) {
+    attempt(() => {
+      screen.ui = expandUi(screen.ui, prog.components, 0);
+      // A screen's own values are kept as a component's are, around its nodes.
+      const owns = (screen.own ?? []).flatMap((own) => (own.k === "own" ? [{ name: own.name, expr: own.expr }] : []));
+      if (owns.length) screen.ui = [{ k: "given", component: screen.name, props: [], owns, children: screen.ui, span: screen.span }];
+    });
+  }
   attempt(() => checkRecords(prog));
   attempt(() => checkShapes(prog));
   attempt(() => checkSecrets(prog));

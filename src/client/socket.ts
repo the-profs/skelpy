@@ -6,6 +6,7 @@ import { valueToExpr } from "../wire/wire.ts";
 import { textField } from "./fields.ts";
 import { reconnectDelay, socketUrl } from "./net.ts";
 import { Address } from "./address.ts";
+import { modelled, scrolled } from "./view.ts";
 
 // `onOk` runs when the call commits: an input that sent it on Enter is cleared then.
 export type Pending = { id: string; name: string; args: Value; field: string; gen: bigint; onOk?: () => void; onDone?: () => void };
@@ -138,11 +139,11 @@ function onMessage(host: LiveHost, msg: Value, send: (value: Value) => void) {
     const arg = textField(msg, "arg");
     if (op === "focus") {
       // Looked up by comparing, so a name with a quote in it is a name and not a selector.
-      const el = [...document.querySelectorAll<HTMLElement>("[data-name]")].find((item) => item.dataset.name === arg);
+      const el = [...document.querySelectorAll<HTMLElement>("[data-name]")].find((item) => item.dataset.name === arg) ?? modelled(arg);
       el?.focus();
     }
     if (op === "scroll") {
-      const el = document.querySelector(".scroll");
+      const el = document.querySelector(".scroll") ?? scrolled();
       if (el instanceof HTMLElement) el.scrollTop = arg === "bottom" ? el.scrollHeight : 0;
     }
     if (op === "download") {

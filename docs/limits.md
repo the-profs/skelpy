@@ -54,6 +54,8 @@ Measured by `bench/commit.ts`, `bench/personal.ts`, `bench/fanout.ts`, and `benc
 - A screen shows flows one after the other and does not join them: the seats left of a course are listed apart from its title. [Roadmap](roadmap.md) 3.7, a view field that looks up another row.
 - `then` runs with the values the sender chose; it is not given what the effect it follows gave back.
 - A test gives a database only to a connection of SQLite; one of PostgreSQL or MySQL is tested with `connect("memory://...")`.
+- A window draws a view whole at each paint and changes only what differs on the page: a screen of 100 rows of a component is drawn again in about 1 ms in Chrome on a laptop, measured by hand with `scripts/fixtures/views` and 100 notes. A `for` over a list has no window as a flow has, so a long list is drawn whole.
+- A view imports modules and other views; the stylesheets, pictures, icons, fonts, and texts it will import are [roadmap](roadmap.md) 3.9. Until then a program's styles are `app.css`.
 - The kinds of a program are checked when it loads, as far as the program fixes them. What it does not fix stays open: a collection that does not say its rows with `shared items: List[Item]` and that nothing writes a record into or shows, a `query` result, the first step of a `migrate`, which reads fields the program no longer says. The reference lists them.
 
 

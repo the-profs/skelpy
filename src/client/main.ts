@@ -6,6 +6,7 @@ import { equal, field, isTruthy, NONE, rec, show, vint, vtext, type Value } from
 import { valueToExpr } from "../wire/wire.ts";
 import { num, textField } from "./fields.ts";
 import { attachSocket, type Pending } from "./socket.ts";
+import { drawView, isView, type Binding, type ViewHost } from "./view.ts";
 
 const app = document.querySelector("#app")!;
 const note = document.querySelector("#note")!;
@@ -27,7 +28,6 @@ const inflight = new Set<string>();
 const specOf = new WeakMap<HTMLElement, Value>();
 // The names a node is inside: the item of each `for`, and what each `if ... is some(name)` found. A button keeps
 // the ones it was made inside, so its arguments read them when it is pressed.
-type Binding = { name: string; value: Value };
 const captured = new WeakMap<HTMLElement, Binding[]>();
 const bindings: Binding[] = [];
 
@@ -98,7 +98,11 @@ function schedulePaint() {
   const run = () => {
     queued = false;
     const started = performance.now();
-    if (structural) {
+    // A view is drawn whole each time, changing only what differs on the page.
+    if (isView(ui)) {
+      drawView(app as HTMLElement, ui, viewHost);
+      structural = false;
+    } else if (structural) {
       bound.clear();
       place(app, ui, false, true);
       structural = false;
@@ -240,6 +244,8 @@ function place(parent: ParentNode & { children: HTMLCollection }, nodes: Value[]
     el.remove();
   }
   const host = parent as HTMLElement;
+  // What a view drew there before is not this screen's.
+  if (host.id === "app") for (const child of [...host.childNodes]) if (!(child instanceof HTMLElement && child.dataset.slot)) child.remove();
   ordered.forEach((el, index) => {
     if (host.children[index] !== el) host.insertBefore(el, host.children[index] ?? null);
   });
@@ -258,7 +264,7 @@ function create(node: Value, inTable: boolean, capture: boolean): HTMLElement {
   const el = document.createElement(elementKind(kind, inTable));
   if (kind === "input") bindInput(el);
   if (kind === "button") bindPress(el, node);
-  if (kind === "scroll") bindDrag(el, node);
+  if (kind === "scroll") bindDrag(el, flowName(node));
   fill(el, node, inTable, capture);
   return el;
 }
@@ -395,7 +401,7 @@ function valueOfKey(flow: Value | undefined, key: string): Value | undefined {
 }
 
 // The branch of an `if` to show, and what `is some(name)` found, which its children see by that name.
-function branch(node: Value): { nodes: Value[]; bindings: Binding[] } {
+function branch(node: Value): { then: boolean; nodes: Value[]; bindings: Binding[] } {
   const cond = valueToExpr(field(node, "cond") ?? { t: "none" });
   let bindings: Binding[] = [];
   let matched: boolean;
@@ -407,7 +413,7 @@ function branch(node: Value): { nodes: Value[]; bindings: Binding[] } {
     bindings = held.binds.map(([name, value]) => ({ name, value }));
   }
   const chosen = matched ? field(node, "then") : field(node, "else");
-  return { nodes: chosen?.t === "list" ? chosen.xs : [], bindings: matched ? bindings : [] };
+  return { then: matched, nodes: chosen?.t === "list" ? chosen.xs : [], bindings: matched ? bindings : [] };
 }
 
 let fields = 0;
@@ -676,8 +682,7 @@ function closeLayers() {
 
 // A windowed list moves by the wheel, by dragging, and by the keyboard, all through `moveWindow`: it is focusable,
 // and the arrows move a row, Page Up and Page Down a window, Home to the first row and End to the last.
-function bindDrag(el: HTMLElement, node: Value) {
-  const flow = flowName(node);
+function bindDrag(el: HTMLElement, flow: string) {
   if (flow) {
     el.tabIndex = 0;
     el.setAttribute("role", "region");
@@ -762,7 +767,8 @@ function flowName(node: Value): string {
 
 function paintNow(name?: string) {
   const started = performance.now();
-  if (name && bound.has(name)) paintTouched([name]);
+  if (isView(ui)) drawView(app as HTMLElement, ui, viewHost);
+  else if (name && bound.has(name)) paintTouched([name]);
   else {
     structural = true;
     bound.clear();
@@ -791,7 +797,7 @@ function evalEncoded(v: Value | undefined): Value {
   return evalHole(valueToExpr(v), env, pures);
 }
 
-function sendAction(action: Value | undefined, el?: HTMLElement) {
+function sendAction(action: Value | undefined, el?: HTMLElement, onOk?: () => void, onDone?: () => void) {
   if (!action) return;
   const kind = textField(action, "k");
   if (kind === "back") {
@@ -802,7 +808,7 @@ function sendAction(action: Value | undefined, el?: HTMLElement) {
     sender(rec({ k: vtext("go"), name: vtext(textField(action, "name")), args: evalArgs(action, el) }));
     return;
   }
-  if (kind === "call") sendCall(action, "", 0n, el);
+  if (kind === "call") sendCall(action, "", 0n, el, onOk, onDone);
   if (kind === "assign") {
     const name = textField(action, "name");
     const value = evalAt(field(action, "expr"), el);
@@ -811,6 +817,38 @@ function sendAction(action: Value | undefined, el?: HTMLElement) {
     paintNow(name);
   }
 }
+
+// What a view asks of the window: its names, its actions, and the nodes of the old kinds it holds.
+const viewHost: ViewHost = {
+  value: (expr) => evalEncoded(expr),
+  lookup: (name) => env.get(name),
+  within,
+  branch,
+  capture(el) {
+    if (bindings.length) captured.set(el, [...bindings]);
+    else captured.delete(el);
+  },
+  captured: (el) => captured.get(el) ?? [],
+  act: (action, el, onOk, onDone) => sendAction(action, el, onOk, onDone),
+  valueAt: (expr, el) => evalAt(expr, el),
+  setLocal(name, value) {
+    env.set(name, value);
+    sender(rec({ k: vtext("assign"), name: vtext(name), value }));
+    schedulePaint();
+  },
+  old(node, there) {
+    const kind = textField(node, "k");
+    if (there && there.dataset.kind === kind) {
+      fill(there, node, false, true);
+      return there;
+    }
+    const el = create(node, false, true);
+    el.dataset.kind = kind;
+    return el;
+  },
+  scroll: (el, flow) => bindDrag(el, flow),
+  repaint: () => schedulePaint(),
+};
 
 // ---- forms
 

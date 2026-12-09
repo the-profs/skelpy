@@ -52,12 +52,15 @@ export type Ui = {
   // An element of a view (docs/design/views.md): an HTML tag, its attributes, what it does when acted on, and what
   // Skelpy keeps of it: `model`, the `local` or `own` an input is bound to; `scroll`, the flow whose window it is;
   // `form`, whether its inputs clear when a call of its buttons commits; `liveMs`, how long `@input` waits.
-  | { k: "el"; tag: string; attrs: Attr[]; on: On[]; model?: { name: string; span: Span }; scroll?: string; form?: true; liveMs?: number; children: Ui[] }
+  // `model.kind` is `Int` for an input bound to an `Int`, which the compiler says; `resets`, of an element with
+  // `s-form`, is each input inside it and the value it starts with.
+  | { k: "el"; tag: string; attrs: Attr[]; on: On[]; model?: { name: string; span: Span; kind?: "Int" }; scroll?: string; form?: true; liveMs?: number; resets?: { name: string; init: SExpr }[]; children: Ui[] }
   // Where a component puts what it was given: the slot of that name, or what it holds when it was given nothing.
   | { k: "slot"; name: string; children: Ui[] }
   // A component put in its place, which the compiler makes: what it was given for each prop, of the kind the prop
-  // is, checked where it was given, and its nodes. It shows nothing of its own.
-  | { k: "given"; component: string; props: { name: string; expr: SExpr; type: SType }[]; children: Ui[] }
+  // is, checked where it was given, the own values of this instance, renamed for it, and its nodes. It shows nothing
+  // of its own. A screen with own values of its own is one too, around its nodes.
+  | { k: "given"; component: string; props: { name: string; expr: SExpr; type: SType }[]; owns: { name: string; expr: SExpr }[]; children: Ui[] }
 );
 
 // A node that holds others and shows them, with nothing of its own to compute.

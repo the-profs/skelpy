@@ -1,0 +1,343 @@
+// How a window draws a view (docs/design/views.md): the elements of its template, as they are written, with no
+// element of Skelpy's own around them, so a stylesheet styles what the author wrote. Each paint walks the tree and
+// changes only what differs from the page: an attribute, a text, an element that came or went. An element is the
+// same element from one paint to the next when it stands at the same place of the tree, in the same row of a `for`
+// by the row's key, so what a person is typing in it and the focus stay. A hole is put in as text, never as markup.
+import { field, show, type Value } from "../value/value.ts";
+import { num, textField } from "./fields.ts";
+
+// A name the nodes inside see: a row of a `for`, what `is some(name)` found, or an own value, with the key of the
+// instance it belongs to.
+export type Binding = { name: string; value: Value; own?: string };
+
+export type ViewHost = {
+  // An expression of the wire, in the window's names and the bindings of where it is drawn.
+  value(expr: Value | undefined): Value;
+  // A name of the window, a local, a flow, or a binding, as it is now.
+  lookup(name: string): Value | undefined;
+  within<T>(binding: Binding, paint: () => T): T;
+  // The branch an `if` shows, and what its condition found.
+  branch(node: Value): { then: boolean; nodes: Value[]; bindings: Binding[] };
+  // The bindings an element was drawn inside, kept for its actions.
+  capture(el: HTMLElement): void;
+  captured(el: HTMLElement): Binding[];
+  // An action, as a button does it: `onOk` runs when a call commits, and `onDone` when it is answered.
+  act(action: Value | undefined, el: HTMLElement, onOk?: () => void, onDone?: () => void): void;
+  // An expression evaluated as an action reads it, with the bindings the element was drawn inside.
+  valueAt(expr: Value | undefined, el: HTMLElement): Value;
+  // A local of the window set, as an input sets it: the server is told.
+  setLocal(name: string, value: Value): void;
+  // A node of the old kinds, made or filled.
+  old(node: Value, there: HTMLElement | undefined): HTMLElement;
+  // An element that is the window of a flow.
+  scroll(el: HTMLElement, flow: string): void;
+  repaint(): void;
+};
+
+// The attributes whose value is an address. One whose scheme is not of the web, mailto, or none is not set: a
+// value from the data is never code.
+const ADDRESSES = new Set(["href", "src", "action", "formaction", "poster", "cite", "srcset"]);
+const SAFE = /^(https?|mailto):/i;
+const SCHEME = /^\s*[A-Za-z][A-Za-z0-9+.-]*:/;
+
+// For each element, the nodes it holds by their key; for each, the spec it was drawn from, and the attributes set.
+const held = new WeakMap<Node, Map<string, Node>>();
+const specOf = new WeakMap<HTMLElement, Value>();
+const attrsOf = new WeakMap<HTMLElement, Set<string>>();
+// The own values of the instances on the page, by the key of each, and those this paint drew.
+const owns = new Map<string, Value>();
+const drawn = new Set<string>();
+// A form whose call is on its way: a second gesture while it is out is not one.
+const formsOut = new WeakSet<HTMLElement>();
+
+let host: ViewHost;
+
+// Whether a screen's tree is a view's, which this module draws, and not one of nodes.
+export function isView(nodes: Value[]): boolean {
+  return nodes.some((node) => {
+    const kind = textField(node, "k");
+    if (kind === "el" || kind === "given") return true;
+    if (kind === "if") return isView(listOf(node, "then")) || isView(listOf(node, "else"));
+    if (kind === "for") return isView(listOf(node, "children"));
+    return false;
+  });
+}
+
+export function drawView(root: HTMLElement, nodes: Value[], with_: ViewHost) {
+  host = with_;
+  drawn.clear();
+  place(root, nodes);
+  // An instance not drawn is gone: when it appears again, its own values start again.
+  for (const key of [...owns.keys()]) if (!drawn.has(key)) owns.delete(key);
+}
+
+// The children of `parent`, made to be the nodes of `nodes`, in order.
+function place(parent: HTMLElement, nodes: Value[]) {
+  const before = held.get(parent) ?? new Map<string, Node>();
+  const now = new Map<string, Node>();
+  const order: Node[] = [];
+  gather(nodes, "", before, now, order);
+  held.set(parent, now);
+  const wanted = new Set(order);
+  for (const child of [...parent.childNodes]) if (!wanted.has(child)) child.remove();
+  order.forEach((node, index) => {
+    if (parent.childNodes[index] !== node) parent.insertBefore(node, parent.childNodes[index] ?? null);
+  });
+}
+
+// The DOM nodes `nodes` draw under one parent: an `if`, a `for`, and an instance draw their nodes in its place.
+function gather(nodes: Value[], prefix: string, before: Map<string, Node>, now: Map<string, Node>, order: Node[]) {
+  nodes.forEach((node, index) => {
+    const kind = textField(node, "k");
+    const key = `${prefix}/${index}`;
+    if (kind === "el") {
+      const at = `${key}<${textField(node, "tag")}`;
+      const there = before.get(at);
+      const el = there instanceof HTMLElement ? there : make(node);
+      fill(el, node);
+      now.set(at, el);
+      order.push(el);
+    } else if (kind === "text") {
+      const at = `${key}#`;
+      const there = before.get(at);
+      const text = there instanceof Text ? there : document.createTextNode("");
+      const next = textOf(node);
+      if (text.data !== next) text.data = next;
+      now.set(at, text);
+      order.push(text);
+    } else if (kind === "if") {
+      const chosen = host.branch(node);
+      nest(chosen.bindings, () => gather(chosen.nodes, `${key}?${chosen.then ? "t" : "e"}`, before, now, order));
+    } else if (kind === "for") {
+      rows(node, key, before, now, order);
+    } else if (kind === "given") {
+      instance(node, key, before, now, order);
+    } else {
+      // A node of the old kinds, from a component of a module, is one element of its own.
+      const at = `${key}~${kind}`;
+      const there = before.get(at);
+      const el = host.old(node, there instanceof HTMLElement ? there : undefined);
+      now.set(at, el);
+      order.push(el);
+    }
+  });
+}
+
+function nest(bindings: Binding[], paint: () => void, i = 0): void {
+  if (i === bindings.length) paint();
+  else host.within(bindings[i]!, () => nest(bindings, paint, i + 1));
+}
+
+// One copy of the children for each row, found again by its key.
+function rows(node: Value, key: string, before: Map<string, Node>, now: Map<string, Node>, order: Node[]) {
+  const source = field(node, "source");
+  const list = source && source.t !== "none" ? host.value(source) : host.lookup(textField(node, "flow"));
+  if (list?.t !== "list") return;
+  const item = textField(node, "item");
+  const keyExpr = field(node, "key");
+  const children = listOf(node, "children");
+  const used = new Set<string>();
+  list.xs.forEach((row, index) => {
+    host.within({ name: item, value: row }, () => {
+      let rowKey = keyExpr && keyExpr.t !== "none" ? show(host.value(keyExpr)) : String(index);
+      // Two rows of one key are two rows.
+      while (used.has(rowKey)) rowKey += "'";
+      used.add(rowKey);
+      gather(children, `${key}@${rowKey}`, before, now, order);
+    });
+  });
+}
+
+// A component's instance, or a screen, with own values: each is found by the place of the instance, and starts at
+// its value the first time the instance is drawn.
+function instance(node: Value, key: string, before: Map<string, Node>, now: Map<string, Node>, order: Node[]) {
+  const bind = (i: number): void => {
+    const list = listOf(node, "owns");
+    if (i === list.length) {
+      gather(listOf(node, "children"), `${key}$`, before, now, order);
+      return;
+    }
+    const own = list[i]!;
+    const name = textField(own, "name");
+    const at = `${key}$${name}`;
+    drawn.add(at);
+    if (!owns.has(at)) owns.set(at, host.value(field(own, "init")));
+    host.within({ name, value: owns.get(at)!, own: at }, () => bind(i + 1));
+  };
+  bind(0);
+}
+
+function make(node: Value): HTMLElement {
+  const el = document.createElement(textField(node, "tag"));
+  el.addEventListener("click", (ev) => fire(el, "click", ev));
+  el.addEventListener("change", (ev) => {
+    readModel(el);
+    fire(el, "change", ev);
+  });
+  el.addEventListener("submit", (ev) => {
+    // A view's form is sent by its actions, and never by the browser to an address.
+    ev.preventDefault();
+    fire(el, "submit", ev);
+  });
+  el.addEventListener("keydown", (ev) => {
+    if (ev instanceof KeyboardEvent && ev.key === "Enter") fire(el, "enter", ev);
+  });
+  let timer = 0;
+  el.addEventListener("input", (ev) => {
+    if (!readModel(el)) return;
+    const live = num(field(specOf.get(el), "live"));
+    window.clearTimeout(timer);
+    if (live > 0) timer = window.setTimeout(() => fire(el, "input", ev), live);
+    else fire(el, "input", ev);
+  });
+  const flow = textField(node, "scroll");
+  if (flow) host.scroll(el, flow);
+  return el;
+}
+
+function fill(el: HTMLElement, node: Value) {
+  specOf.set(el, node);
+  host.capture(el);
+  const set = new Set<string>();
+  for (const attr of listOf(node, "attrs")) {
+    const name = textField(attr, "name");
+    const value = attrValue(name, attr);
+    if (value === null) continue;
+    set.add(name);
+    if (el.getAttribute(name) !== value) el.setAttribute(name, value);
+  }
+  for (const name of attrsOf.get(el) ?? []) if (!set.has(name)) el.removeAttribute(name);
+  attrsOf.set(el, set);
+  const model = field(node, "model");
+  if (model?.t === "rec" && document.activeElement !== el && !el.dataset.invalid) {
+    const value = host.lookup(textField(model, "name"));
+    const text = value ? shown(value) : "";
+    const input = el as HTMLInputElement;
+    if (input.value !== text) input.value = text;
+  }
+  place(el, listOf(node, "children"));
+}
+
+// What an attribute holds now, or null when it is not set: a `Bool` sets it or takes it away, `none` takes it
+// away, and an address that is not of the web is not set.
+function attrValue(name: string, attr: Value): string | null {
+  const parts = listOf(attr, "parts");
+  const bound = field(attr, "bound");
+  let text: string;
+  if (bound?.t === "bool" && bound.v && parts.length === 1 && textField(parts[0], "k") === "expr") {
+    const value = host.value(field(parts[0]!, "e"));
+    if (value.t === "bool") return value.v ? "" : null;
+    if (value.t === "none") return null;
+    text = value.t === "some" ? shown(value.v) : shown(value);
+  } else text = parts.map((part) => (textField(part, "k") === "lit" ? textField(part, "s") : shown(host.value(field(part, "e"))))).join("");
+  if (ADDRESSES.has(name) && SCHEME.test(text) && !SAFE.test(text.trim())) return null;
+  return text;
+}
+
+function shown(value: Value): string {
+  if (value.t === "text") return value.s;
+  if (value.t === "none") return "";
+  if (value.t === "some") return shown(value.v);
+  return show(value);
+}
+
+function textOf(node: Value): string {
+  return listOf(node, "parts").map((part) => (textField(part, "k") === "lit" ? textField(part, "s") : shown(host.value(field(part, "e"))))).join("");
+}
+
+// What an input bound by `s-model` holds, kept as its local or own value: false when it is not a value of its kind,
+// which the input says, and nothing is kept.
+function readModel(el: HTMLElement): boolean {
+  const model = field(specOf.get(el), "model");
+  if (model?.t !== "rec") return true;
+  const name = textField(model, "name");
+  const typed = (el as HTMLInputElement).value;
+  let value: Value;
+  if (textField(model, "kind") === "Int") {
+    if (!/^-?\d{1,18}$/.test(typed.trim())) {
+      el.dataset.invalid = "1";
+      el.setAttribute("aria-invalid", "true");
+      return false;
+    }
+    value = { t: "int", n: BigInt(typed.trim()) };
+  } else value = { t: "text", s: typed };
+  delete el.dataset.invalid;
+  el.removeAttribute("aria-invalid");
+  keep(el, name, value);
+  return true;
+}
+
+// A value set by the window: an own value stays on the device, and a local is told to the server.
+function keep(el: HTMLElement, name: string, value: Value) {
+  const own = ownOf(el, name);
+  if (own) {
+    owns.set(own, value);
+    host.repaint();
+  } else host.setLocal(name, value);
+}
+
+function ownOf(el: HTMLElement, name: string): string | undefined {
+  return [...host.captured(el)].reverse().find((binding) => binding.name === name)?.own;
+}
+
+// What an element does on an event it says, with the bindings it was drawn inside.
+function fire(el: HTMLElement, event: string, ev: Event) {
+  const spec = specOf.get(el);
+  const on = listOf(spec, "on").find((item) => textField(item, "event") === event);
+  if (!on) return;
+  if (event === "enter" || event === "click") ev.preventDefault();
+  const action = field(on, "action");
+  if (textField(action, "k") === "assign") {
+    const name = textField(action, "name");
+    const own = ownOf(el, name);
+    if (own) {
+      owns.set(own, host.valueAt(field(action, "expr"), el));
+      host.repaint();
+      return;
+    }
+  }
+  // A call made inside an element with `s-form` clears its inputs when it commits, and is made once at a time.
+  const form = formOf(el);
+  if (form && textField(action, "k") === "call") {
+    if (formsOut.has(form)) return;
+    formsOut.add(form);
+    host.act(
+      action,
+      el,
+      () => {
+        for (const reset of listOf(specOf.get(form), "resets")) {
+          // An own value is the instance's of the input that binds it.
+          const name = textField(reset, "name");
+          const input = [...form.querySelectorAll<HTMLElement>("input, textarea, select")].find((one) => textField(field(specOf.get(one), "model"), "name") === name) ?? form;
+          keep(input, name, host.valueAt(field(reset, "init"), input));
+        }
+      },
+      () => formsOut.delete(form),
+    );
+    return;
+  }
+  host.act(action, el);
+}
+
+function formOf(el: HTMLElement): HTMLElement | null {
+  for (let at: HTMLElement | null = el; at; at = at.parentElement) {
+    const form = field(specOf.get(at), "form");
+    if (form?.t === "bool" && form.v) return at;
+  }
+  return null;
+}
+
+// The element of a view bound to a local, for `tell focus`, and the one that is the window of a flow, for
+// `tell scroll`.
+export function modelled(name: string): HTMLElement | undefined {
+  return [...document.querySelectorAll<HTMLElement>("input, textarea, select")].find((el) => textField(field(specOf.get(el), "model"), "name") === name);
+}
+
+export function scrolled(): HTMLElement | undefined {
+  return [...document.querySelectorAll<HTMLElement>("#app *")].find((el) => textField(specOf.get(el), "scroll") !== "");
+}
+
+function listOf(v: Value | undefined, name: string): Value[] {
+  const found = v ? field(v, name) : undefined;
+  return found?.t === "list" ? found.xs : [];
+}

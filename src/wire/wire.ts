@@ -18,13 +18,18 @@ export const ROUTES = {
 export const ADDRESS_MAX = 2048;
 export const TRAIL_MAX = 64;
 
-// A component put in its place is sent as its nodes, which are all the window draws of it.
+// A component put in its place is sent as its nodes, which are all the window draws of it, and with its own values
+// when it has some, which the window keeps for it.
 export function uiValue(ui: Ui[]): Value {
   return { t: "list", xs: placed(ui).map(oneUi) };
 }
 
 function placed(ui: Ui[]): Ui[] {
-  return ui.flatMap((node) => (node.k === "given" ? placed(node.children) : [node]));
+  return ui.flatMap((node) => (node.k === "given" && node.owns.length === 0 ? placed(node.children) : [node]));
+}
+
+function partsValue(parts: Array<{ k: "lit"; s: string } | { k: "expr"; e: SExpr }>): Value {
+  return { t: "list", xs: parts.map((p) => (p.k === "lit" ? rec({ k: vtext("lit"), s: vtext(p.s) }) : rec({ k: vtext("expr"), e: exprValue(p.e) }))) };
 }
 
 export function oneUi(node: Ui): Value {
@@ -89,6 +94,27 @@ export function nodeBody(node: Ui): Record<string, Value> {
       args: { t: "list", xs: node.args.map(exprValue) },
       key: node.key ? exprValue(node.key) : NONE,
       source: node.source ? exprValue(node.source) : NONE,
+      children: uiValue(node.children),
+    };
+  }
+  if (node.k === "el") {
+    return {
+      k: vtext("el"),
+      tag: vtext(node.tag),
+      attrs: { t: "list", xs: node.attrs.map((attr) => rec({ name: vtext(attr.name), parts: partsValue(attr.parts), bound: { t: "bool", v: attr.bound === true } })) },
+      on: { t: "list", xs: node.on.map((on) => rec({ event: vtext(on.event), action: actionValue(on.action) })) },
+      model: node.model ? rec({ name: vtext(node.model.name), kind: vtext(node.model.kind ?? "Text") }) : NONE,
+      scroll: vtext(node.scroll ?? ""),
+      form: { t: "bool", v: node.form === true },
+      live: vint(node.liveMs ?? 0),
+      resets: { t: "list", xs: (node.resets ?? []).map((reset) => rec({ name: vtext(reset.name), init: exprValue(reset.init) })) },
+      children: uiValue(node.children),
+    };
+  }
+  if (node.k === "given") {
+    return {
+      k: vtext("given"),
+      owns: { t: "list", xs: node.owns.map((own) => rec({ name: vtext(own.name), init: exprValue(own.expr) })) },
       children: uiValue(node.children),
     };
   }

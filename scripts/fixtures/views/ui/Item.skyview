@@ -1,0 +1,12 @@
+<skelpy setup>
+  props(text: Text, stars: Int, on_star: Action)
+  own open = false
+</skelpy>
+
+<template>
+  <li :data-open="open">
+    <button type="button" @click="open = not open">{text}</button>
+    <button type="button" @click="on_star">Star</button>
+    <p s-if="open">{stars} stars</p>
+  </li>
+</template>

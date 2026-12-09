@@ -1,0 +1,73 @@
+// A program written as views, in a real browser: the page holds the elements of its templates and nothing of
+// Skelpy's around them, a form with s-form is cleared when its call commits, each row of a component keeps its own
+// value and loses it when it goes, an input bound to an Int says when it does not hold one, an address that is code is
+// not set, and a second window sees the rows and not the first one's own values. It needs Playwright with a browser
+// (BROWSER=chromium, firefox, or webkit); without it the script says so and exits with 0.
+import type { Page } from "playwright";
+import { loadBrowser, reporter, startDev } from "./lib/dev.ts";
+
+const engine = await loadBrowser();
+const report = reporter();
+const problems: string[] = [];
+const dev = await startDev("scripts/fixtures/views/app.sky", () => {}, { folder: true });
+
+try {
+  const browser = await engine.launch();
+  const open = async (who: string): Promise<Page> => {
+    const page = await (await browser.newContext()).newPage();
+    page.on("pageerror", (err) => problems.push(`${who}: ${err.message}`));
+    page.on("console", (msg) => msg.type() === "error" && problems.push(`${who}: ${msg.text()}`));
+    await page.goto(dev.url);
+    await page.locator("main.page").waitFor({ timeout: 5000 });
+    return page;
+  };
+  const until = (check: () => Promise<boolean>, ms = 3000) =>
+    (async () => {
+      const end = Date.now() + ms;
+      while (Date.now() < end) {
+        if (await check()) return true;
+        await new Promise((done) => setTimeout(done, 50));
+      }
+      return false;
+    })();
+  const anna = await open("anna");
+  const luigi = await open("luigi");
+
+  report.check("the page is the template's elements, with no element of Skelpy's around them", await anna.evaluate(() => document.querySelector("#app > main.page > form > label > input") !== null && document.querySelector("#app > main.page > ul.notes") !== null));
+
+  const add = async (text: string) => {
+    await anna.getByLabel("Text").fill(text);
+    await anna.getByRole("button", { name: "Add" }).click();
+  };
+  await add("first");
+  report.check("a row comes as an element of the list, with the class it was given", await until(async () => (await anna.locator("ul.notes > li.note").count()) === 1));
+  report.check("an s-form is cleared when its call commits", await until(async () => (await anna.getByLabel("Text").inputValue()) === ""));
+  await add("second");
+  await until(async () => (await anna.locator("ul.notes > li").count()) === 2);
+  report.check("the other window follows", await until(async () => (await luigi.locator("ul.notes > li").count()) === 2));
+
+  await anna.getByRole("button", { name: "first" }).click();
+  report.check("an own value belongs to one row", await until(async () => (await anna.locator("li[data-open]").count()) === 1 && (await anna.getByText("1 stars").count()) === 1));
+  report.check("another window does not have it", (await luigi.locator("li[data-open]").count()) === 0);
+  await anna.getByRole("button", { name: "Star" }).first().click();
+  report.check("an action a component was given is the screen's", await until(async () => (await anna.getByText("2 stars").count()) === 1));
+  report.check("a row that stays keeps its own value while the data changes", (await anna.locator("li[data-open]").count()) === 1);
+
+  await anna.getByRole("button", { name: "List" }).click();
+  await until(async () => (await anna.locator("ul.notes").count()) === 0);
+  await anna.getByRole("button", { name: "List" }).click();
+  await until(async () => (await anna.locator("ul.notes").count()) === 1);
+  report.check("an instance that goes and comes again starts at its value", (await anna.locator("li[data-open]").count()) === 0);
+
+  await anna.getByLabel("Stars").fill("two");
+  report.check("an input bound to an Int says when it does not hold one", await until(async () => (await anna.getByLabel("Stars").getAttribute("aria-invalid")) === "true"));
+  report.check("an address that is code is not set", (await anna.getByText("elsewhere").getAttribute("href")) === null);
+  report.check("the console stays clean", problems.length === 0);
+  if (problems.length) console.log(problems.join("\n"));
+  await browser.close();
+} catch (err) {
+  report.fail(err instanceof Error ? err.message : String(err));
+} finally {
+  dev.stop();
+}
+process.exit(report.failed ? 1 : 0);

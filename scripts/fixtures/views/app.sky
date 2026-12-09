@@ -1,0 +1,33 @@
+// The program of scripts/views.ts: notes, drawn by a screen and a component written as views.
+record Note {
+  id: Id
+  text: Text
+  stars: Int
+}
+
+export view Row(Note) {
+  allow anyone
+  id
+  text
+  stars
+}
+
+shared notes: List[Note] = []
+
+export flow all(notes) as Row limit 20
+
+export effect add(text: Text, stars: Int) {
+  allow anyone
+  if text.trim() == "" {
+    reject "a note has a text"
+  }
+  let id = Id.new()
+  notes[id] <- Note { id: id, text: text.trim(), stars: stars }
+}
+
+export effect star(id: Id) {
+  allow anyone
+  if notes[id] is some(note) {
+    notes[id].stars <- note.stars + 1
+  }
+}
