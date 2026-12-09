@@ -36,7 +36,8 @@ export type ViewHost = {
 
 // The attributes whose value is an address. One whose scheme is not of the web, mailto, or none is not set: a
 // value from the data is never code.
-const ADDRESSES = new Set(["href", "src", "action", "formaction", "poster", "cite", "srcset"]);
+const ADDRESSES = new Set(["href", "xlink:href", "src", "action", "formaction", "poster", "cite", "srcset"]);
+const SVG = "http://www.w3.org/2000/svg";
 const SAFE = /^(https?|mailto):/i;
 const SCHEME = /^\s*[A-Za-z][A-Za-z0-9+.-]*:/;
 
@@ -76,7 +77,9 @@ function place(parent: HTMLElement, nodes: Value[]) {
   const before = held.get(parent) ?? new Map<string, Node>();
   const now = new Map<string, Node>();
   const order: Node[] = [];
-  gather(nodes, "", before, now, order);
+  // The elements inside an `<svg>` are of SVG, but inside its `<foreignObject>`.
+  const svg = parent.namespaceURI === SVG && parent.localName !== "foreignObject";
+  gather(nodes, "", before, now, order, svg);
   held.set(parent, now);
   const wanted = new Set(order);
   for (const child of [...parent.childNodes]) if (!wanted.has(child)) child.remove();
@@ -86,14 +89,14 @@ function place(parent: HTMLElement, nodes: Value[]) {
 }
 
 // The DOM nodes `nodes` draw under one parent: an `if`, a `for`, and an instance draw their nodes in its place.
-function gather(nodes: Value[], prefix: string, before: Map<string, Node>, now: Map<string, Node>, order: Node[]) {
+function gather(nodes: Value[], prefix: string, before: Map<string, Node>, now: Map<string, Node>, order: Node[], svg: boolean) {
   nodes.forEach((node, index) => {
     const kind = textField(node, "k");
     const key = `${prefix}/${index}`;
     if (kind === "el") {
       const at = `${key}<${textField(node, "tag")}`;
       const there = before.get(at);
-      const el = there instanceof HTMLElement ? there : make(node);
+      const el = there instanceof Element ? (there as HTMLElement) : make(node, svg);
       fill(el, node);
       now.set(at, el);
       order.push(el);
@@ -107,11 +110,11 @@ function gather(nodes: Value[], prefix: string, before: Map<string, Node>, now: 
       order.push(text);
     } else if (kind === "if") {
       const chosen = host.branch(node);
-      nest(chosen.bindings, () => gather(chosen.nodes, `${key}?${chosen.then ? "t" : "e"}`, before, now, order));
+      nest(chosen.bindings, () => gather(chosen.nodes, `${key}?${chosen.then ? "t" : "e"}`, before, now, order, svg));
     } else if (kind === "for") {
-      rows(node, key, before, now, order);
+      rows(node, key, before, now, order, svg);
     } else if (kind === "given") {
-      instance(node, key, before, now, order);
+      instance(node, key, before, now, order, svg);
     } else {
       // A node of the old kinds, from a component of a module, is one element of its own.
       const at = `${key}~${kind}`;
@@ -129,7 +132,7 @@ function nest(bindings: Binding[], paint: () => void, i = 0): void {
 }
 
 // One copy of the children for each row, found again by its key.
-function rows(node: Value, key: string, before: Map<string, Node>, now: Map<string, Node>, order: Node[]) {
+function rows(node: Value, key: string, before: Map<string, Node>, now: Map<string, Node>, order: Node[], svg: boolean) {
   const source = field(node, "source");
   const list = source && source.t !== "none" ? host.value(source) : host.lookup(textField(node, "flow"));
   if (list?.t !== "list") return;
@@ -143,18 +146,18 @@ function rows(node: Value, key: string, before: Map<string, Node>, now: Map<stri
       // Two rows of one key are two rows.
       while (used.has(rowKey)) rowKey += "'";
       used.add(rowKey);
-      gather(children, `${key}@${rowKey}`, before, now, order);
+      gather(children, `${key}@${rowKey}`, before, now, order, svg);
     });
   });
 }
 
 // A component's instance, or a screen, with own values: each is found by the place of the instance, and starts at
 // its value the first time the instance is drawn.
-function instance(node: Value, key: string, before: Map<string, Node>, now: Map<string, Node>, order: Node[]) {
+function instance(node: Value, key: string, before: Map<string, Node>, now: Map<string, Node>, order: Node[], svg: boolean) {
   const bind = (i: number): void => {
     const list = listOf(node, "owns");
     if (i === list.length) {
-      gather(listOf(node, "children"), `${key}$`, before, now, order);
+      gather(listOf(node, "children"), `${key}$`, before, now, order, svg);
       return;
     }
     const own = list[i]!;
@@ -167,8 +170,9 @@ function instance(node: Value, key: string, before: Map<string, Node>, now: Map<
   bind(0);
 }
 
-function make(node: Value): HTMLElement {
-  const el = document.createElement(textField(node, "tag"));
+function make(node: Value, svg: boolean): HTMLElement {
+  const tag = textField(node, "tag");
+  const el = (svg || tag === "svg" ? document.createElementNS(SVG, tag) : document.createElement(tag)) as HTMLElement;
   el.addEventListener("click", (ev) => fire(el, "click", ev));
   el.addEventListener("change", (ev) => {
     readModel(el);
@@ -230,7 +234,7 @@ function attrValue(name: string, attr: Value): string | null {
     if (value.t === "none") return null;
     text = value.t === "some" ? shown(value.v) : shown(value);
   } else text = parts.map((part) => (textField(part, "k") === "lit" ? textField(part, "s") : shown(host.value(field(part, "e"))))).join("");
-  if (ADDRESSES.has(name) && SCHEME.test(text) && !SAFE.test(text.trim())) return null;
+  if (ADDRESSES.has(name.toLowerCase()) && SCHEME.test(text) && !SAFE.test(text.trim())) return null;
   return text;
 }
 

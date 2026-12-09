@@ -8,7 +8,7 @@ import { eachStmt } from "../check/walk.ts";
 import { fail, type Span } from "../errors/errors.ts";
 import { rememberSource } from "../errors/render.ts";
 import { replaceFile } from "../log/disk.ts";
-import { parseView } from "../syntax/view.ts";
+import { parseIcon, parseView } from "../syntax/view.ts";
 import type { Param, SType } from "../syntax/expr.ts";
 import { EXPORTABLE, parse, type Item, type Stmt } from "../syntax/parser.ts";
 import { readSource } from "../syntax/source.ts";
@@ -458,6 +458,7 @@ export function programUnits(source: string, dir: string | Tree, entry = "", tes
   // owner, so a screen and the one it goes back to may each import the other.
   const viewPaths = new Set(views.map((file) => file.slice(0, -".skyview".length).split("/").join(".")));
   const viewUnits: Unit[] = [];
+  const iconUnits: Unit[] = [];
   // The address of each file the views import, and its path in the program's folder.
   const assets = new Map<string, string>();
   // The entry is named as its sky.json names it, which a built server, carrying it under another name, keeps.
@@ -481,11 +482,21 @@ export function programUnits(source: string, dir: string | Tree, entry = "", tes
         item.module = "";
       }
       if (viewPaths.has(item.module) || state.get(item.module) === "done") continue;
+      // An icon is an `.svg` of the program, imported by its file as a view is.
+      const svg = `${item.module.split(".").join("/")}.svg`;
+      if (/^[A-Z]/.test(item.module.split(".").at(-1)!) && tree.list(svg.slice(0, Math.max(0, svg.lastIndexOf("/")))).includes(svg.slice(svg.lastIndexOf("/") + 1))) {
+        const text = tree.read(svg)!;
+        files.set(svg, readSource(text));
+        rememberSource(svg, readSource(text));
+        viewPaths.add(item.module);
+        iconUnits.push({ path: item.module, items: [parseIcon(text, svg)], file: svg, view: true });
+        continue;
+      }
       visit(item.module, read(item.module, item), [item.module]);
     }
     viewUnits.push({ path: file.slice(0, -".skyview".length).split("/").join("."), items, file, view: true });
   }
-  return { units: [...order.map((path) => ({ path, items: parsed.get(path)! })), ...viewUnits], files, assets };
+  return { units: [...order.map((path) => ({ path, items: parsed.get(path)! })), ...iconUnits, ...viewUnits], files, assets };
 }
 
 // The address a file a view imports is served at: its name, a hash of its bytes, and its extension,
