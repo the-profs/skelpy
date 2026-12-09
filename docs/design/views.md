@@ -16,36 +16,44 @@ It is a model, a controller, and a view, as a PHP framework has them, with one m
 | --- | --- | --- |
 | Model | `record`, `shared`, `view`, `flow`, `replica` | The data, and what of it may leave the server |
 | Controller | `effect`, with `allow` and `reject` | The only ways the data changes |
-| View-model | `screen` | What one window receives, holds, and may call, and its address |
-| View | `template`, in a screen or a component | The markup, in HTML, with any CSS |
+| View-model | `<skelpy setup>` of a screen or a component | What one window receives, holds, and may call, and its address |
+| View | `<template>`, in the file of a screen or a component | The markup, in HTML, with any CSS |
 
 The compiler checks the view against the view-model, and the server enforces the view-model whatever the view asks for. A template that reads `b.name` where the view does not list `name` does not compile; and if it did, the server would not send it.
 
-## A component
+## A component is a file
 
-```sky
-component BookingCard(seats: Int, note: Option[Text], on_cancel: Action) {
+A component is one file, as in Vue: the Skelpy of it in `<skelpy setup>`, and its markup in `<template>`. The file's name is the component's name, `BookingCard.sky` for `BookingCard`, and a file whose first line is a tag is a component or a screen; any other `.sky` file is a module, as today, and holds the model and the controller.
+
+```html
+<skelpy setup>
+  import bookings
+
+  props(seats: Int, note: Option[Text], on_cancel: Action)
   own open = false
+</skelpy>
 
-  template
-    <article class="rounded-xl border p-4">
-      <header class="flex justify-between">
-        <h3>{seats} seats</h3>
-        <button @click="open = not open" :aria-expanded="open">Details</button>
-      </header>
-      <p s-if="open and note is some(n)" class="italic">{n}</p>
-      <slot />
-      <footer>
-        <slot name="actions" />
-        <button @click="on_cancel">Cancel</button>
-      </footer>
-    </article>
-}
+<template>
+  <article class="rounded-xl border p-4">
+    <header class="flex justify-between">
+      <h3>{seats} seats</h3>
+      <button @click="open = not open" :aria-expanded="open">Details</button>
+    </header>
+    <p s-if="open and note is some(n)" class="italic">{n}</p>
+    <slot />
+    <footer>
+      <slot name="actions" />
+      <button @click="on_cancel">Cancel</button>
+    </footer>
+  </article>
+</template>
 ```
 
-The parameters are its props, each of a kind, as a component's parameters are today. A parameter of kind `Action` is an event the user of the component gives. A component reads its props and its `own` values, and nothing else: no `shared`, no flow, no collection. What it shows is what it was given.
+`<skelpy setup>` holds what the template reads besides its markup: `import`s, `props(...)`, `own` values, and `pure`s of its own, which only it calls. An `effect`, a `shared`, a `record`, a `view`, or a `flow` there does not compile: they belong to a module, where the rules of the data are kept apart from how one piece of the page looks.
 
-`template` is followed by one element, the root, and the template ends where the root closes. There is no other delimiter, and a component has one root, so the attributes it is given have one place to go.
+`props(...)` are the component's parameters, each of a kind, as a component's parameters are today. A prop of kind `Action` is an event the user of the component gives. A component reads its props, its `own` values, and its pures, and nothing else: no `shared`, no flow, no collection. What it shows is what it was given.
+
+`<template>` holds one element, the root, so the attributes the component is given have one place to go. A file has one `<skelpy setup>` and one `<template>`, in that order or the other, and nothing else outside them but blank lines and comments, `<!-- ... -->`.
 
 ## Using a component
 
@@ -73,39 +81,48 @@ A tag that starts with a capital letter is a component, found as any name is, in
 
 `own open = false` is a value that belongs to one instance of the component, on the device: a menu open or closed, a tab chosen, a text being typed before it is sent. It is Vue's `ref`, named for what it is: the component's own.
 
-- Only the instance reads and writes it, by `=` in an action, and a template reads it as any name.
+- It is declared in `<skelpy setup>`. Only the instance reads and writes it, by `=` in an action, and the template reads it as any name.
 - The server never receives it, and no effect, flow, or other component reads it. It is not a `local`, which belongs to the window and which the server knows.
 - It starts at its value each time the instance appears: when its `s-if` becomes true, or when its row comes into a `s-for`, by the row's key. A row that stays keeps its `own` values while the rows around it change.
 - It holds any value a template can hold, a person's value included, which then stays on that device as the template shows it.
 
 A screen has `local` and `presence`, as today, and may have `own` values too, for what is only the page's own.
 
-## A screen
+## A screen is a file
 
-```sky
-screen Home sees Table {
+A screen is a file of the same shape, whose setup says `screen`:
+
+```html
+<skelpy setup screen>
+  import bookings
+
+  sees Table
+  allow anyone
   local name = ""
   local seats = "2"
   local note = ""
+</skelpy>
 
-  template
-    <main class="mx-auto max-w-xl space-y-4 p-6">
-      <h1 class="text-2xl font-bold">{count(tonight) { b in true }} tables booked</h1>
-      <form s-form class="grid gap-2">
-        <label>Your name <input s-model="name" /></label>
-        <label>Seats <input s-model="seats" inputmode="numeric" /></label>
-        <button s-if="Int.parse(seats) is some(n)" @click="book(name, n, note)">Book</button>
-      </form>
-      <ul s-scroll="tonight" class="divide-y">
-        <li s-for="b in tonight key b.id">
-          <BookingCard :seats="b.seats" :note="b.note" @cancel="forget_me()" />
-        </li>
-      </ul>
-    </main>
-}
+<template>
+  <main class="mx-auto max-w-xl space-y-4 p-6">
+    <h1 class="text-2xl font-bold">{count(tonight) { b in true }} tables booked</h1>
+    <form s-form class="grid gap-2">
+      <label>Your name <input s-model="name" /></label>
+      <label>Seats <input s-model="seats" inputmode="numeric" /></label>
+      <button s-if="Int.parse(seats) is some(n)" @click="book(name, n, note)">Book</button>
+    </form>
+    <ul s-scroll="tonight" class="divide-y">
+      <li s-for="b in tonight key b.id">
+        <BookingCard :seats="b.seats" :note="b.note" @cancel="forget_me()" />
+      </li>
+    </ul>
+  </main>
+</template>
 ```
 
-The head of a screen is what it is today: `sees`, `allow`, `local`, `presence`, its parameters, which make its address. The template is the rest.
+The setup of a screen is what the head of a screen is today: `params(...)`, which make its address, `sees`, `allow`, `local`, `presence`, and `own` values and pures as a component has them. `Home.sky` is the screen `Home`, at `/Home/...`, and the first screen of the program, as today, is the one at `/`.
+
+A program is then a folder of modules, which hold the data and the effects, and of screens and components, which hold the pages: `bookings.sky`, `Home.sky`, `BookingCard.sky`.
 
 ## The template language
 
@@ -133,13 +150,13 @@ What does not compile:
 
 ## CSS and Tailwind
 
-The program's styles are its own. `app.css` beside the program is served as today, and `sky.json` may list more stylesheets, each a file of the program, served from the program's address with the same rules. Tailwind finds its classes in the templates as in any file: `content: ["./**/*.sky"]`, and its output is `app.css`. A class that is built from an expression, `:class="late ? 'text-red-600' : ''"`, is written whole, as Tailwind asks of any template.
+The program's styles are its own. `app.css` beside the program is served as today, and `sky.json` may list more stylesheets, each a file of the program, served from the program's address with the same rules. Tailwind finds its classes in the templates as in any file: `content: ["./**/*.sky"]`, which reads the screens and components, and its output is `app.css`. A class that is built from an expression, `:class="late ? 'text-red-600' : ''"`, is written whole, as Tailwind asks of any template.
 
 ## What goes away
 
 The nodes `column`, `row`, `scroll`, `table`, `cell`, `layer`, `form`, `text`, `button`, and `input`, and the looks `gap`, `ink`, `paper`, `pad`, `radius`, `size`, `cap`, `grow`, and `face`, with the styles of packages that give a `face`. What they did that was not a look is kept as an attribute: a window of a flow is `s-scroll`, a form that clears is `s-form`, a dialog is an element the template shows with `s-if`.
 
-`skelpy check --fix` writes the template of a screen that still has nodes: each node as an element with a class of its own name, `<div class="sky-column">`, and a stylesheet `skelpy.css` that gives those classes what the nodes looked like, so a program that is moved looks as it did and can then be styled as its authors want.
+`skelpy check --fix` writes each screen and component that still has nodes into a file of its own, a setup and a template: each node as an element with a class of its own name, `<div class="sky-column">`, and a stylesheet `skelpy.css` that gives those classes what the nodes looked like, so a program that is moved looks as it did and can then be styled as its authors want.
 
 ## What stays Skelpy's
 
@@ -147,7 +164,7 @@ Everything that is a value, a rule, or a wire: what a window is sent and when, a
 
 ## How it is built
 
-1. The parser reads `template` and its markup into the tree a screen already has, with one new node, an element with its tag, its attributes, its bound attributes, its events, its directives, and its children; and `own`.
+1. A file that starts with a tag is read as its two blocks: the setup by the parser of today, and the template into the tree a screen already has, with one new node, an element with its tag, its attributes, its bound attributes, its events, its directives, and its children; and `own`, `props`, and `params`. A component or a screen is named by its file, and found by the modules' resolution as a name of that module is.
 2. The passes that read a screen's tree today read the element node too: names, kinds, what a screen reads and sends, totals, personal values, the map. Components are expanded with their props, their slots, and what falls through.
 3. The runtime builds and patches elements in place of the nodes it draws today, and keeps `own` values by instance.
 4. `check --fix` moves the old nodes to templates, and the examples, the projects, the guide, the reference, the pages of mistakes, and the measure's tasks are written again in templates.
