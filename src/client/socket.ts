@@ -18,6 +18,7 @@ export type Page = {
   structural: boolean;
   status: string;
   callerForgotten: boolean;
+  offline: boolean;
   env: Env;
   ui: Value[];
   pures: Map<string, PureRef>;
@@ -59,6 +60,7 @@ export function attachSocket(host: LiveHost) {
     ws.binaryType = "arraybuffer";
     ws.onopen = () => {
       failures = 0;
+      host.set({ offline: false });
       const page = host.page();
       // The address too, so a reload, a link, or a server started again opens the screen the window is at.
       const at = address!.hello();
@@ -67,7 +69,14 @@ export function attachSocket(host: LiveHost) {
       for (const call of page.pending) host.dispatch(call);
     };
     ws.onmessage = (ev) => onMessage(host, decode(new Uint8Array(ev.data as ArrayBuffer)), send);
-    ws.onclose = () => setTimeout(connect, reconnectDelay(failures++, host.page().slowMode));
+    ws.onclose = () => {
+      // The window shows what it was last sent, and says so to a view that reads `offline`.
+      if (!host.page().offline) {
+        host.set({ offline: true });
+        host.schedulePaint();
+      }
+      setTimeout(connect, reconnectDelay(failures++, host.page().slowMode));
+    };
   };
   connect();
   document.addEventListener("visibilitychange", () => {

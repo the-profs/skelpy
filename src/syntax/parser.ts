@@ -68,7 +68,8 @@ export type Item =
   // `reads catalog[product]` says that the effect reads a row of a replica, which may be old, and which row.
   | { k: "effect"; name: string; params: Param[]; ret?: SType; locks: string[]; reads: Read[]; body: Stmt[]; was?: Was; span: Span }
   // `own` are a view's own values, on the device (docs/design/views.md); `home` is the view of a screen that opens at `/`.
-  | { k: "screen"; name: string; params: Param[]; sees: string[]; allow: SExpr | null; locals: Stmt[]; presence: Stmt[]; own?: Stmt[]; ui: Ui[]; home?: true; was?: Was; span: Span }
+  // `markup` is a screen of a `.skyview`, which does not write `sees`: it sees the views of the flows it reads.
+  | { k: "screen"; name: string; params: Param[]; sees: string[]; allow: SExpr | null; locals: Stmt[]; presence: Stmt[]; own?: Stmt[]; ui: Ui[]; home?: true; markup?: true; was?: Was; span: Span }
   // `sort field desc` orders from the largest; `limit 50 from end` shows the last rows of that order, as a chat does.
   | { k: "flow"; name: string; collection: string; params: Param[]; view: string; limit: number; fromEnd?: boolean; where: SExpr | null; sort: string | null; desc?: boolean; span: Span }
   | { k: "enum"; name: string; tags: string[]; was?: Was; span: Span }
@@ -220,12 +221,7 @@ class Parser {
         this.eatSym("=");
         own.push({ k: "own", name, expr: this.expr(), span: t.span });
       } else if (view.screen && t.k === "kw" && t.s === "sees") {
-        this.eatKw("sees");
-        sees.push(this.qname());
-        while (this.isSym(",")) {
-          this.eatSym(",");
-          sees.push(this.qname());
-        }
+        fail(t.span, `screen ${view.name} does not write sees: what it reads is worked out from its template, and a view's allow says who may read it`, "remove the line");
       } else if (view.screen && t.k === "kw" && t.s === "allow") {
         if (allow) fail(t.span, `screen ${view.name} says allow once`);
         this.eatKw("allow");
@@ -265,13 +261,13 @@ class Parser {
         const model = ["effect", "shared", "record", "view", "flow", "enum", "message", "secret", "gate", "replica", "every", "test", "migrate", "screen", "component"].includes(word);
         fail(
           t.span,
-          model ? `${where} does not hold ${/^[aeiou]/.test(word) ? "an" : "a"} ${word}: it belongs to a .sky module` : `${where} holds imports, ${view.screen ? "params(...), sees, allow, local, presence" : "props(...)"}, own values, pures, assets, styles, fonts, and texts, and not ${word}`,
+          model ? `${where} does not hold ${/^[aeiou]/.test(word) ? "an" : "a"} ${word}: it belongs to a .sky module` : `${where} holds imports, ${view.screen ? "params(...), allow, local, presence" : "props(...)"}, own values, pures, assets, styles, fonts, and texts, and not ${word}`,
           model ? `declare it in a .sky module, and import that module here` : undefined,
         );
       }
     }
     const ui: Ui[] = [];
-    if (view.screen) items.push({ k: "screen", name: view.name, params: params ?? [], sees, allow, locals, presence, own, ui, span: view.span });
+    if (view.screen) items.push({ k: "screen", name: view.name, params: params ?? [], sees, allow, locals, presence, own, ui, markup: true, span: view.span });
     else items.push({ k: "component", name: view.name, params: params ?? [], own, ui, span: view.span });
     return items;
   }

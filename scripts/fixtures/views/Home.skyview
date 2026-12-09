@@ -1,7 +1,6 @@
 <skelpy setup screen>
   import app
   import ui.Item
-  sees app.Row
   local draft = ""
   local stars = 1
   local link = "javascript:alert(1)"
@@ -16,8 +15,10 @@
     <form s-form @submit="app.add(draft, stars)">
       <label>Text <input s-model="draft" /></label>
       <label>Stars <input s-model="stars" inputmode="numeric" /></label>
-      <button type="submit">Add</button>
+      <button type="submit" :aria-busy="pending app.add">Add</button>
     </form>
+    <p s-if="refusal app.add is some(why)" role="alert">{why}</p>
+    <p s-if="offline" class="offline">offline</p>
     <button type="button" @click="listed = not listed" :aria-pressed="listed">List</button>
     <ul s-if="listed" class="notes">
       <Item s-for="n in app.all key n.id" :text="n.text" :stars="n.stars" @star="app.star(n.id)" class="note" />

@@ -70,6 +70,8 @@ export function showExpr(expr: SExpr): string {
       return `pending ${expr.name}`;
     case "refusal":
       return `refusal ${expr.name}`;
+    case "offline":
+      return "offline";
     case "phrase":
       return `t.${expr.key}${expr.args.length ? `(${expr.args.map(showExpr).join(", ")})` : ""}`;
     default: {

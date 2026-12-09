@@ -1,9 +1,10 @@
 // A program written as views, in a real browser: the page holds the elements of its templates and nothing of
 // Skelpy's around them, a form with s-form is cleared when its call commits, each row of a component keeps its own
 // value and loses it when it goes, an input bound to an Int says when it does not hold one, an icon is drawn as SVG,
-// each window reads the texts of its browser's language, an address that is code is not set, and a second window sees
-// the rows and not the first one's own values. It needs Playwright with a browser (BROWSER=chromium, firefox, or
-// webkit); without it the script says so and exits with 0.
+// each window reads the texts of its browser's language, an address that is code is not set, a second window sees
+// the rows and not the first one's own values, and a refusal and the loss of the server are names a template reads.
+// It needs Playwright with a browser (BROWSER=chromium, firefox, or webkit); without it the script says so and exits
+// with 0.
 import type { Page } from "playwright";
 import { loadBrowser, reporter, startDev } from "./lib/dev.ts";
 
@@ -67,8 +68,12 @@ try {
   const marco = await open("marco", "it-IT");
   report.check("a window is given the texts of its browser's language", (await marco.locator("h1").textContent()) === "Appunti" && (await anna.locator("h1").textContent()) === "Notes");
   report.check("a text's hole is filled, and follows the data", await until(async () => (await marco.locator("p.count").textContent()) === "2 appunti"));
+  await anna.getByRole("button", { name: "Add" }).click();
+  report.check("a refusal is a name a template reads", await until(async () => (await anna.getByRole("alert").textContent()) === "a note has a text"));
   report.check("the console stays clean", problems.length === 0);
   if (problems.length) console.log(problems.join("\n"));
+  dev.stop();
+  report.check("a window that loses the server says so, by offline", await until(() => anna.locator("p.offline").isVisible(), 5000));
   await browser.close();
 } catch (err) {
   report.fail(err instanceof Error ? err.message : String(err));

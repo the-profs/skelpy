@@ -17,6 +17,7 @@ export type EvalHooks = {
   declassify?: (expr: SExpr, value: Value) => Value;
   onAggregate?: (expr: SExpr, rows: Value[], each: Value[]) => void;
   pending?: (name: string) => boolean;
+  offline?: () => boolean;
   forgotten?: (id: Value) => boolean;
   textMax?: number;
   // `kind` is the record a query's rows are read as, and `one` says it gives one row or none.
@@ -49,6 +50,8 @@ export function evalExpr(e: SExpr, env: Env, hooks?: EvalHooks): Value {
       return env.get(`refusal:${e.name}`) ?? NONE;
     // The window is given the texts of its language under `t:` and the files and the key: each a list of its parts,
     // a text or the place of an argument.
+    case "offline":
+      return vbool(hooks?.offline?.() ?? false);
     case "phrase": {
       const parts = env.get(`t:${e.set}:${e.key}`);
       let out = "";
@@ -273,8 +276,12 @@ export function interpolate(parts: Array<{ k: "lit"; s: string } | { k: "expr"; 
   return out;
 }
 
-function holeHooks(pures: Map<string, PureRef>): EvalHooks {
+// What only the window knows, a call on its way, the caller forgotten, the server lost, which a screen reads anywhere.
+export type WindowHooks = Pick<EvalHooks, "pending" | "forgotten" | "offline">;
+
+function holeHooks(pures: Map<string, PureRef>, window: WindowHooks = {}): EvalHooks {
   const hooks: EvalHooks = {
+    ...window,
     pure: (name, args, scope) => {
       const pure = pures.get(name);
       if (!pure) return undefined;
@@ -286,14 +293,14 @@ function holeHooks(pures: Map<string, PureRef>): EvalHooks {
   return hooks;
 }
 
-export function evalHole(e: SExpr, env: Env, pures: Map<string, PureRef>): Value {
-  return evalExpr(e, env, holeHooks(pures));
+export function evalHole(e: SExpr, env: Env, pures: Map<string, PureRef>, window?: WindowHooks): Value {
+  return evalExpr(e, env, holeHooks(pures, window));
 }
 
 // The condition of an `if` in a screen, and the names it binds for what the branch shows, as in an effect:
 // `rows[id] is some(row) and row.n > 3` binds `row`.
-export function evalHoleBound(e: SExpr, env: Env, pures: Map<string, PureRef>): { value: Value; binds: [string, Value][] } {
-  return evalBound(e, env, holeHooks(pures));
+export function evalHoleBound(e: SExpr, env: Env, pures: Map<string, PureRef>, window?: WindowHooks): { value: Value; binds: [string, Value][] } {
+  return evalBound(e, env, holeHooks(pures, window));
 }
 
 function contributes(expr: SExpr, env: Env, hooks: EvalHooks | undefined, personal: (field: SExpr & { k: "field" }) => boolean): boolean {
