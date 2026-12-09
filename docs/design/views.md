@@ -1,6 +1,6 @@
 # Design: screens and components written as markup
 
-Status: designed, not built. It is [roadmap](../roadmap.md) 3.9.
+Status: being built, as [roadmap](../roadmap.md) 3.9 says: views are read, checked, drawn, and import their files and icons; the texts of each language, what a screen receives worked out from its template, the states of a window, and the move from the old nodes are next. The surface of a screen and `derived` are roadmap 4.3.
 
 ## The problem
 
@@ -10,16 +10,16 @@ What Skelpy is good at is everything except the look: which values a window may 
 
 ## The split
 
-It is a model, a controller, and a view, as a PHP framework has them, with one more layer between, and with the guarantees a framework cannot give.
+It looks like a model, a controller, and a view, as a PHP framework has them, but no one writes the layer between that a framework needs, the view-model of MVVM or the API of a backend. That layer is where a frontend decides what to load, how to keep it current, what to send back, and how to show it loading, refused, or old, and where data goes where it should not. Skelpy knows all of it already, from the program, so the compiler works it out.
 
 | Part | In Skelpy | What it owns |
 | --- | --- | --- |
 | Model | `record`, `shared`, `view`, `flow`, `replica` | The data, and what of it may leave the server |
 | Controller | `effect`, with `allow` and `reject` | The only ways the data changes |
-| View-model | `<skelpy setup>` of a screen or a component | What one window receives, holds, and may call, and its address |
-| View | `<template>`, in the file of a screen or a component | The markup, in HTML, with any CSS |
+| Contract | Worked out by the compiler, never written | What one window receives, holds, and may call: the names its template reads, through the views whose `allow` lets them through, and the effects it calls |
+| View | `<skelpy setup>` and `<template>`, in the file of a screen or a component | Its address, its own state, and its markup, in HTML, with any CSS |
 
-The compiler checks the view against the view-model, and the server enforces the view-model whatever the view asks for. A template that reads `b.name` where the view does not list `name` does not compile; and if it did, the server would not send it.
+The server enforces the contract whatever the view asks for. A template that reads `b.name` where the view does not list `name` does not compile; and if it did, the server would not send it. The contract is not written, and it is not hidden either: `skelpy surface` prints it (see [the surface of a screen](#the-surface-of-a-screen)).
 
 ## A component is a file
 
@@ -96,7 +96,6 @@ A screen is a file of the same shape, whose setup says `screen`:
 <skelpy setup screen>
   import bookings
 
-  sees Table
   allow anyone
   local name = ""
   local seats = "2"
@@ -120,9 +119,28 @@ A screen is a file of the same shape, whose setup says `screen`:
 </template>
 ```
 
-The setup of a screen is what the head of a screen is today: `params(...)`, which make its address, `sees`, `allow`, `local`, `presence`, and `own` values and pures as a component has them. `Home.skyview` is the screen `Home`, at `/Home/...`, and the first screen of the program, as today, is the one at `/`.
+The setup of a screen is what the head of a screen is today but `sees`: `params(...)`, which make its address, `allow`, `local`, `presence`, and `own` values and pures as a component has them. What it reads of the server is worked out from its template: the flows it walks, totals, and lookups name their views, and a view's `allow` is what lets a row through, so `sees` would only say again what the template says. A screen of a `.sky` module still writes `sees` until the old nodes go. `Home.skyview` is the screen `Home`, at `/Home/...`, and the first screen of the program, as today, is the one at `/`.
 
 A program is then a folder of modules, which hold the data and the effects, and of screens and components, which hold the pages: `bookings.sky`, `Home.skyview`, `BookingCard.skyview`.
+
+## The states of a window
+
+What a view-model handles by hand elsewhere, a frontend's loading, error, and stale states, are names every template reads, and nothing else is needed to show them:
+
+| Written | What it is |
+| --- | --- |
+| `pending book` | A `Bool`: a call of the effect `book` from this window is on its way, or its message has not committed |
+| `refusal book` | An `Option[Text]`: why this window's last call of `book` was refused, which a new call clears |
+| `forgotten x` | A `Bool`: the person `x` names has been forgotten |
+| `offline` | A `Bool`: the window has lost the server, and what it shows is the last it was sent |
+
+So `<button :disabled="pending book">`, `<p s-if="refusal book is some(why)" role="alert">{why}</p>`, and `<div s-if="offline" class="banner">` are a view's whole handling of them. They are the window's own, and no effect reads them.
+
+## The surface of a screen
+
+The contract of a screen is computed, and printed so a person, an auditor, or an agent can read it ([roadmap](../roadmap.md) 4.3). `skelpy surface Home` lists each name the screen reads and where it lives: on the server only, in the window (`local`), on the device only (`own`), kept current (a flow), personal and whose, a copy that may be old, a text of a language; and each effect it may call, with what that effect changes. `skelpy why Home b.name` says through which view, `allow`, and flow a value reaches the screen. Under `skelpy dev` a patch carries its cause, the effect, its caller, and what changed, so the page can say why it changed.
+
+A value worked out from others and named in the setup, `derived total = sum(lines) { l in l.price }`, is read only, worked out on the device when what it reads changes, and keeps the marks of what it reads, personal or a copy; it is Vue's `computed`, and the last thing a view-model held.
 
 ## What a view imports
 
@@ -193,7 +211,7 @@ What does not compile:
 - `<script>`, an attribute `on...`, `v-html` or anything like it, and a `:href` or `:src` whose scheme is not `http`, `https`, `mailto`, or a path. A template cannot run JavaScript or put markup from a value into the page.
 - A hole that is not a Skelpy expression, a name that is not there, a field the screen's views do not list, and an action of the wrong kind, each as a screen's nodes are checked today.
 - An element that is not closed, a closing tag that does not match, and a component with more than one root.
-- For a person using a screen reader: an input with `s-model` and no label (a `<label>` around it or naming its `id`, or `aria-label`), a button with no text and no `aria-label`, and an `<img>` with no `alt`. This is what is left of roadmap 4.5 that the compiler can see; contrast is the stylesheet's, and is not checked.
+- For a person using a screen reader: an input with `s-model` and no label (a `<label>` around it or naming its `id`, or `aria-label`), a button with no text and no `aria-label`, and an `<img>` with no `alt`. This is what of roadmap 4.6 the compiler can see; contrast is the stylesheet's, and is not checked.
 
 ## JavaScript of its own, later
 
