@@ -23,7 +23,7 @@ The compiler checks the view against the view-model, and the server enforces the
 
 ## A component is a file
 
-A component is one file, as in Vue: the Skelpy of it in `<skelpy setup>`, and its markup in `<template>`. The file's name is the component's name, `BookingCard.sky` for `BookingCard`, and a file whose first line is a tag is a component or a screen; any other `.sky` file is a module, as today, and holds the model and the controller.
+A component is one file, as in Vue: the Skelpy of it in `<skelpy setup>`, and its markup in `<template>`. Its extension is `.skyview`, and its name is the component's name, `BookingCard.skyview` for `BookingCard`. A `.sky` file is a module, as today, and holds the model and the controller; a `.skyview` file holds a screen or a component, and nothing else. So the two grammars, Skelpy alone and HTML around a block of Skelpy, are told apart by the name of the file, which an editor, Tailwind, and the compiler all read.
 
 ```html
 <skelpy setup>
@@ -49,7 +49,7 @@ A component is one file, as in Vue: the Skelpy of it in `<skelpy setup>`, and it
 </template>
 ```
 
-`<skelpy setup>` holds what the template reads besides its markup: `import`s, `props(...)`, `own` values, and `pure`s of its own, which only it calls. An `effect`, a `shared`, a `record`, a `view`, or a `flow` there does not compile: they belong to a module, where the rules of the data are kept apart from how one piece of the page looks.
+`<skelpy setup>` holds what the template reads besides its markup: `import`s, `props(...)`, `own` values, and `pure`s of its own, which only it calls. An `effect`, a `shared`, a `record`, a `view`, or a `flow` there does not compile: they belong to a `.sky` module, where the rules of the data are kept apart from how one piece of the page looks; and a `<template>` in a `.sky` file does not compile either.
 
 `props(...)` are the component's parameters, each of a kind, as a component's parameters are today. A prop of kind `Action` is an event the user of the component gives. A component reads its props, its `own` values, and its pures, and nothing else: no `shared`, no flow, no collection. What it shows is what it was given.
 
@@ -120,9 +120,30 @@ A screen is a file of the same shape, whose setup says `screen`:
 </template>
 ```
 
-The setup of a screen is what the head of a screen is today: `params(...)`, which make its address, `sees`, `allow`, `local`, `presence`, and `own` values and pures as a component has them. `Home.sky` is the screen `Home`, at `/Home/...`, and the first screen of the program, as today, is the one at `/`.
+The setup of a screen is what the head of a screen is today: `params(...)`, which make its address, `sees`, `allow`, `local`, `presence`, and `own` values and pures as a component has them. `Home.skyview` is the screen `Home`, at `/Home/...`, and the first screen of the program, as today, is the one at `/`.
 
-A program is then a folder of modules, which hold the data and the effects, and of screens and components, which hold the pages: `bookings.sky`, `Home.sky`, `BookingCard.sky`.
+A program is then a folder of modules, which hold the data and the effects, and of screens and components, which hold the pages: `bookings.sky`, `Home.skyview`, `BookingCard.skyview`.
+
+## What a view imports
+
+A `.skyview` imports three kinds of file in its setup, each by its path from the program's folder, with `.` for `/` as a module's name is written:
+
+```html
+<skelpy setup screen>
+  import bookings                       // a module: bookings.sky, its exports as bookings.name
+  import bookings { Table, tonight }    // or some of them by name
+  import ui.BookingCard                 // a component: ui/BookingCard.skyview, used as <BookingCard>
+  import ui.BookingCard as Card         // used as <Card>
+  import shop.cards { PriceTag }        // a component a package exports
+  style "home.css"                      // a stylesheet of the program, or of a package: shop.cards/cards.css
+</skelpy>
+```
+
+- A module is imported as today, and its views, flows, effects, pures, records, and screens are reached by its name.
+- A component is imported by its file, and the name of the file is the tag: the last part, `BookingCard`, or the name `as` gives. A tag that names no component imported, and none of the same file's folder, does not compile, with the nearest name offered. Components of one folder see each other without an import, as the files of one feature are written together.
+- A stylesheet is `style "path.css"`: a file of the program, or of a package by its name. It is served from the program's address with the same rules as `app.css`, once however many views import it, in the order the views were first imported, after `app.css`. A path outside the program, an address on the network, and a file that is not there do not compile. A stylesheet is not read by the compiler; `@import` inside it reaches only what the browser allows the page, which is the program's own files.
+- A `.sky` module never imports a `.skyview`: the data does not depend on how it is shown. A view imports views and modules, and two views do not import each other in a cycle.
+- A package may export components and stylesheets as it exports modules, and they are checked against its hash as its modules are.
 
 ## The template language
 
@@ -150,13 +171,13 @@ What does not compile:
 
 ## CSS and Tailwind
 
-The program's styles are its own. `app.css` beside the program is served as today, and `sky.json` may list more stylesheets, each a file of the program, served from the program's address with the same rules. Tailwind finds its classes in the templates as in any file: `content: ["./**/*.sky"]`, which reads the screens and components, and its output is `app.css`. A class that is built from an expression, `:class="late ? 'text-red-600' : ''"`, is written whole, as Tailwind asks of any template.
+The program's styles are its own. `app.css` beside the program is served as today, and a view brings its own with `style`. Tailwind finds its classes in the views as in any file: `content: ["./**/*.skyview"]`, and its output is `app.css`. A class that is built from an expression, `:class="late ? 'text-red-600' : ''"`, is written whole, as Tailwind asks of any template.
 
 ## What goes away
 
 The nodes `column`, `row`, `scroll`, `table`, `cell`, `layer`, `form`, `text`, `button`, and `input`, and the looks `gap`, `ink`, `paper`, `pad`, `radius`, `size`, `cap`, `grow`, and `face`, with the styles of packages that give a `face`. What they did that was not a look is kept as an attribute: a window of a flow is `s-scroll`, a form that clears is `s-form`, a dialog is an element the template shows with `s-if`.
 
-`skelpy check --fix` writes each screen and component that still has nodes into a file of its own, a setup and a template: each node as an element with a class of its own name, `<div class="sky-column">`, and a stylesheet `skelpy.css` that gives those classes what the nodes looked like, so a program that is moved looks as it did and can then be styled as its authors want.
+`skelpy check --fix` writes each screen and component that still has nodes into a `.skyview` of its own, a setup and a template: each node as an element with a class of its own name, `<div class="sky-column">`, and a stylesheet `skelpy.css` that gives those classes what the nodes looked like, so a program that is moved looks as it did and can then be styled as its authors want.
 
 ## What stays Skelpy's
 
@@ -164,7 +185,7 @@ Everything that is a value, a rule, or a wire: what a window is sent and when, a
 
 ## How it is built
 
-1. A file that starts with a tag is read as its two blocks: the setup by the parser of today, and the template into the tree a screen already has, with one new node, an element with its tag, its attributes, its bound attributes, its events, its directives, and its children; and `own`, `props`, and `params`. A component or a screen is named by its file, and found by the modules' resolution as a name of that module is.
+1. A `.skyview` is read as its two blocks: the setup by the parser of today, and the template into the tree a screen already has, with one new node, an element with its tag, its attributes, its bound attributes, its events, its directives, and its children; and `own`, `props`, and `params`. A component or a screen is named by its file, and found by its import, or in its folder.
 2. The passes that read a screen's tree today read the element node too: names, kinds, what a screen reads and sends, totals, personal values, the map. Components are expanded with their props, their slots, and what falls through.
 3. The runtime builds and patches elements in place of the nodes it draws today, and keeps `own` values by instance.
 4. `check --fix` moves the old nodes to templates, and the examples, the projects, the guide, the reference, the pages of mistakes, and the measure's tasks are written again in templates.
