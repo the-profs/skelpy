@@ -10,7 +10,9 @@ import { uiValue } from "../src/wire/wire.ts";
 import { field, type Value } from "../src/value/value.ts";
 import { join } from "path";
 import { collectProgram } from "../src/serve/bundle.ts";
-import { serveProgram } from "../src/serve/http.ts";
+import { pageHtml, serveProgram } from "../src/serve/http.ts";
+import { carriedBy, payload } from "../src/serve/bundle.ts";
+import { mapTree, resolveProgram } from "../src/package/package.ts";
 import { writeFileSync } from "fs";
 import { folders, mistakesOf, programOf } from "./helpers.ts";
 
@@ -329,5 +331,64 @@ describe("a program served with its views", () => {
     } finally {
       server.stop(true);
     }
+  });
+
+});
+
+describe("the files a view imports", () => {
+  const logo = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><circle cx="5" cy="5" r="4"/></svg>';
+  const header = (setup: string) => home('<main><img :src="logo" alt="Logo" /></main>', setup);
+  const files = { "img/logo.svg": logo, "home.css": "main { color: red }", "fonts/Inter.woff2": "font" };
+
+  test("a file's name is its address, with a hash of its bytes in it", () => {
+    const prog = program({ ...files, "Home.skyview": header('  asset logo = "img/logo.svg"\n  style "home.css"\n  font "fonts/Inter.woff2"\n') });
+    const [address] = [...prog.assets.keys()].filter((key) => key.endsWith(".svg"));
+    expect(address).toMatch(/^\/assets\/logo\.[0-9a-f]{12}\.svg$/);
+    expect(JSON.stringify(prog.screens.get("Home")!.ui)).toContain(address!);
+    const page = pageHtml([], prog);
+    expect(page).toContain(`<link rel="stylesheet" href="${prog.sheets[0]}">`);
+    expect(page).toContain(`<link rel="preload" href="${prog.fonts[0]}" as="font" type="font/woff2" crossorigin>`);
+    expect(page).toContain('name="viewport"');
+  });
+
+  test("a path that is not the program's, a file that is not there, and a file of the wrong kind do not compile", () => {
+    const wrong = (setup: string) => mistakes({ ...files, "Home.skyview": header(setup) }).join("\n");
+    expect(wrong('  asset logo = "../logo.svg"\n')).toContain("is not a path in the program's folder");
+    expect(wrong('  asset logo = "https://example.com/logo.svg"\n')).toContain("is not a path in the program's folder");
+    expect(wrong('  asset logo = "img/none.svg"\n')).toContain("img/none.svg is not in the program's folder");
+    expect(wrong('  asset logo = "img/logo.svg"\n  style "img/logo.svg"\n')).toContain("style takes a .css file");
+    expect(wrong('  asset logo = "img/logo.svg"\n  font "home.css"\n')).toContain("font takes a .woff2");
+    expect(wrong('  asset logo = "img/logo.svg"\n  own logo = 1\n')).toMatch(/logo/);
+  });
+
+  test("the server gives a file at its address while it has those bytes, and a built server carries it", async () => {
+    const dir = folder({ "sky.json": manifest, "app.sky": app, ...files, "Home.skyview": header('  asset logo = "img/logo.svg"\n') });
+    const server = serveProgram(app, { file: join(dir, "app.sky"), port: 0, hostname: "127.0.0.1" });
+    try {
+      const page = await (await fetch(`http://127.0.0.1:${server.port}/`)).text();
+      expect(page).not.toContain("/assets/");
+      const prog = resolveProgram(app, dir, "app.sky");
+      const address = [...prog.assets.keys()][0]!;
+      const res = await fetch(`http://127.0.0.1:${server.port}${address}`);
+      expect(res.status).toBe(200);
+      expect(await res.text()).toBe(logo);
+      expect(res.headers.get("content-type")).toBe("image/svg+xml");
+      expect(res.headers.get("cache-control")).toContain("immutable");
+      expect(res.headers.get("content-security-policy")).toContain("sandbox");
+      writeFileSync(join(dir, "img/logo.svg"), "<svg/>");
+      expect((await fetch(`http://127.0.0.1:${server.port}${address}`)).status).toBe(404);
+      expect((await fetch(`http://127.0.0.1:${server.port}/assets/none.svg`)).status).toBe(404);
+    } finally {
+      server.stop(true);
+    }
+    writeFileSync(join(dir, "img/logo.svg"), logo);
+    const blobs = new Map<string, Uint8Array>();
+    const carried = collectProgram(join(dir, "app.sky"), app, blobs);
+    expect([...blobs.keys()]).toEqual(["img/logo.svg"]);
+    const out = join(dir, "server.bin");
+    writeFileSync(out, payload({ name: "app", version: "0.1.0", runtime: "", files: carried, blobs }));
+    const back = carriedBy(out)!;
+    expect(new TextDecoder().decode(back.blobs!.get("img/logo.svg"))).toBe(logo);
+    expect(resolveProgram(back.files.get("_program.sky")!, mapTree(back.files, back.blobs), "_program.sky").assets.size).toBe(1);
   });
 });

@@ -99,7 +99,7 @@ function schedulePaint() {
     queued = false;
     const started = performance.now();
     // A view is drawn whole each time, changing only what differs on the page.
-    if (isView(ui)) {
+    if (markView()) {
       drawView(app as HTMLElement, ui, viewHost);
       structural = false;
     } else if (structural) {
@@ -129,6 +129,15 @@ function paintTouched(keys: string[]) {
   }
 }
 
+
+// Whether the screen is a view's, said on the page too: the page's own look is then the program's, and the note of
+// what each patch cost shows only under --slow.
+function markView(): boolean {
+  const view = isView(ui);
+  document.body.classList.toggle("view", view);
+  document.body.classList.toggle("slow", slowMode);
+  return view;
+}
 
 function showNote() {
   note.textContent = [
@@ -767,7 +776,7 @@ function flowName(node: Value): string {
 
 function paintNow(name?: string) {
   const started = performance.now();
-  if (isView(ui)) drawView(app as HTMLElement, ui, viewHost);
+  if (markView()) drawView(app as HTMLElement, ui, viewHost);
   else if (name && bound.has(name)) paintTouched([name]);
   else {
     structural = true;

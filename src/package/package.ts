@@ -48,6 +48,8 @@ const HASH = /^[0-9a-f]{64}$/;
 // The most a package may hold, from a folder or from the network.
 const FILES_MAX = 64;
 const FILE_BYTES = 1 << 20;
+// The largest file a view imports: a picture, a font, or a stylesheet.
+export const ASSET_BYTES = 8 << 20;
 const MANIFEST_BYTES = 64 << 10;
 const MANIFEST_KEYS = new Set(["name", "version", "require", "files", "style", "internal"]);
 
@@ -200,7 +202,8 @@ export function createPackage(parent: string, name: string) {
 // the folder of the program and uses `/`.
 // `at` gives the tree of a folder beside, `../common`, which a program's files on disk can reach and what a built
 // server carries cannot: it carries those files under `packages/` instead.
-export type Tree = { read(path: string): string | null; list(dir: string): string[]; at?(relative: string): Tree };
+// `bytes` reads a file as it is, for a picture or a font a view imports; a tree without it holds only texts.
+export type Tree = { read(path: string): string | null; list(dir: string): string[]; at?(relative: string): Tree; bytes?(path: string): Uint8Array | null };
 
 export function diskTree(root: string): Tree {
   return {
@@ -215,16 +218,24 @@ export function diskTree(root: string): Tree {
       const full = join(root, ...dir.split("/"));
       return existsSync(full) && statSync(full).isDirectory() ? readdirSync(full) : [];
     },
+    bytes: (path) => {
+      const full = join(root, ...path.split("/"));
+      if (!existsSync(full) || !statSync(full).isFile()) return null;
+      if (statSync(full).size > ASSET_BYTES) throw new Error(`${path} is larger than ${ASSET_BYTES} bytes`);
+      return new Uint8Array(readFileSync(full));
+    },
   };
 }
 
-export function mapTree(files: Map<string, string>): Tree {
+// The files of a program in memory: its texts, and the files of its views as bytes.
+export function mapTree(files: Map<string, string>, blobs: Map<string, Uint8Array> = new Map()): Tree {
   return {
     read: (path) => files.get(path) ?? null,
+    bytes: (path) => blobs.get(path) ?? (files.has(path) ? new TextEncoder().encode(files.get(path)!) : null),
     list: (dir) => {
       const prefix = dir ? `${dir}/` : "";
       const names = new Set<string>();
-      for (const path of files.keys()) {
+      for (const path of [...files.keys(), ...blobs.keys()]) {
         if (!path.startsWith(prefix)) continue;
         // A file of the folder, or the first part of the path of a folder in it.
         names.add(path.slice(prefix.length).split("/")[0]!);
@@ -368,7 +379,7 @@ export function packageUnits(name: string, files: File[], span: Span, folder = `
 // With `tests`, the test file beside each module, `orders.test.sky` beside `orders.sky`, is read as part of that module,
 // so its tests see the module's private names. It holds tests, the pures they use, and imports, and only
 // `skelpy test` reads it.
-export function programUnits(source: string, dir: string | Tree, entry = "", tests = false): { units: Unit[]; files: Map<string, string> } {
+export function programUnits(source: string, dir: string | Tree, entry = "", tests = false): { units: Unit[]; files: Map<string, string>; assets: Map<string, string> } {
   const tree = typeof dir === "string" ? diskTree(dir) : dir;
   const files = new Map<string, string>();
   const entryModule = entry.endsWith(".sky") ? entry.slice(0, -4) : "";
@@ -447,6 +458,8 @@ export function programUnits(source: string, dir: string | Tree, entry = "", tes
   // owner, so a screen and the one it goes back to may each import the other.
   const viewPaths = new Set(views.map((file) => file.slice(0, -".skyview".length).split("/").join(".")));
   const viewUnits: Unit[] = [];
+  // The address of each file the views import, and its path in the program's folder.
+  const assets = new Map<string, string>();
   // The entry is named as its sky.json names it, which a built server, carrying it under another name, keeps.
   const manifest = views.length > 0 ? tree.read("sky.json") : null;
   const main = manifest === null ? undefined : checkManifest(parseJson(manifest, "sky.json"), true).main;
@@ -457,6 +470,10 @@ export function programUnits(source: string, dir: string | Tree, entry = "", tes
     rememberSource(file, body);
     const items = parseView(body, file);
     for (const item of items) {
+      if (item.k === "asset" || item.k === "sheet") {
+        item.address = assetAddress(tree, item.path, item.span, item.k === "sheet" ? item.role : "file");
+        assets.set(item.address, item.path);
+      }
       if (item.k !== "import") continue;
       // A view imports the program's entry as it imports any module, by its name, which is the module "".
       if (item.module === entryName && entryName !== "") {
@@ -468,7 +485,30 @@ export function programUnits(source: string, dir: string | Tree, entry = "", tes
     }
     viewUnits.push({ path: file.slice(0, -".skyview".length).split("/").join("."), items, file, view: true });
   }
-  return { units: [...order.map((path) => ({ path, items: parsed.get(path)! })), ...viewUnits], files };
+  return { units: [...order.map((path) => ({ path, items: parsed.get(path)! })), ...viewUnits], files, assets };
+}
+
+// The address a file a view imports is served at: its name, a hash of its bytes, and its extension,
+// `/assets/logo.3f2a9c0b1d4e.svg`, so a browser keeps it until it changes. The path is the program's own, and the
+// file is of the kind its import says.
+function assetAddress(tree: Tree, path: string, span: Span, role: "file" | "style" | "font"): string {
+  if (/^[A-Za-z][A-Za-z0-9+.-]*:/.test(path) || path.startsWith("/") || path.includes("\\") || path.split("/").some((part) => part === "" || part === "." || part === "..")) {
+    fail(span, `${path} is not a path in the program's folder`, "a path from the program's folder, written with /: img/logo.svg");
+  }
+  const ext = /\.[A-Za-z0-9]+$/.exec(path)?.[0]?.toLowerCase() ?? "";
+  if (role === "style" && ext !== ".css") fail(span, `style takes a .css file, and ${path} is not one`);
+  if (role === "font" && ![".woff2", ".woff", ".ttf", ".otf"].includes(ext)) fail(span, `font takes a .woff2, .woff, .ttf, or .otf file, and ${path} is not one`);
+  if (role === "file" && [".sky", ".skyview"].includes(ext)) fail(span, `${path} is the program's code, and not a file a page shows`);
+  let bytes: Uint8Array | null;
+  try {
+    bytes = tree.bytes ? tree.bytes(path) : null;
+  } catch (err) {
+    fail(span, err instanceof Error ? err.message : String(err));
+  }
+  if (bytes === null) fail(span, `${path} is not in the program's folder`);
+  if (bytes.length > ASSET_BYTES) fail(span, `${path} is larger than ${ASSET_BYTES} bytes`);
+  const stem = path.slice(path.lastIndexOf("/") + 1, path.length - ext.length).replace(/[^A-Za-z0-9_-]/g, "-") || "file";
+  return `/assets/${stem}.${createHash("sha256").update(bytes).digest("hex").slice(0, 12)}${ext}`;
 }
 
 // The `.skyview` files of a program, in the order of their paths. A program with views is a folder with a `sky.json`,

@@ -14,7 +14,8 @@ import { field, rec, vtext } from "../value/value.ts";
 const MAGIC = new TextEncoder().encode("skelpy program 1");
 const TRAILER = 8 + 32 + MAGIC.length;
 
-export type Carried = { name: string; version: string; runtime: string; files: Map<string, string> };
+// `blobs` are the files the views import, by their path, as they are.
+export type Carried = { name: string; version: string; runtime: string; files: Map<string, string>; blobs?: Map<string, Uint8Array> };
 
 // What a program is made of, from its folder: its source, its `app.css` and `sky.lock.json` when it has them, and
 // the files of each package it uses. It is resolved from these alone before it is carried, so a package that does
@@ -23,10 +24,12 @@ export type Carried = { name: string; version: string; runtime: string; files: M
 // is carried under this name.
 export const ENTRY = "_program.sky";
 
-export function collectProgram(file: string, source: string): Map<string, string> {
+// The files the views import are put in `blobs`, as they are.
+export function collectProgram(file: string, source: string, blobs: Map<string, Uint8Array> = new Map()): Map<string, string> {
   const tree = diskTree(dirname(resolve(file)));
   const files = new Map<string, string>([[ENTRY, source]]);
-  const { units, files: modules } = programUnits(source, tree, basename(file));
+  const { units, files: modules, assets } = programUnits(source, tree, basename(file));
+  for (const path of assets.values()) blobs.set(path, tree.bytes!(path)!);
   const manifestText = tree.read("sky.json");
   const required = manifestText === null ? {} : (checkManifest(JSON.parse(manifestText), true).require ?? {});
   const requiredPath = (pkg: string): string | null => {
@@ -53,7 +56,7 @@ export function collectProgram(file: string, source: string): Map<string, string
       if (text !== null) files.set(`${dir}/${name}`, text);
     }
   }
-  resolveProgram(source, mapTree(files), ENTRY);
+  resolveProgram(source, mapTree(files, blobs), ENTRY);
   return files;
 }
 
@@ -64,6 +67,7 @@ export function payload(carried: Carried): Uint8Array {
       version: vtext(carried.version),
       runtime: vtext(carried.runtime),
       files: rec(Object.fromEntries([...carried.files].map(([path, text]) => [path, vtext(text)]))),
+      blobs: rec(Object.fromEntries([...(carried.blobs ?? [])].map(([path, bytes]) => [path, vtext(Buffer.from(bytes).toString("base64"))]))),
     }),
   );
   const out = new Uint8Array(body.length + TRAILER);
@@ -103,7 +107,10 @@ export function carriedBy(path: string): Carried | null {
     const files = new Map<string, string>();
     const listed = field(value, "files");
     if (listed?.t === "rec") for (const [p, t] of listed.f) if (t.t === "text") files.set(p, t.s);
-    return { name: text("name"), version: text("version"), runtime: text("runtime"), files };
+    const blobs = new Map<string, Uint8Array>();
+    const carriedBlobs = field(value, "blobs");
+    if (carriedBlobs?.t === "rec") for (const [p, t] of carriedBlobs.f) if (t.t === "text") blobs.set(p, new Uint8Array(Buffer.from(t.s, "base64")));
+    return { name: text("name"), version: text("version"), runtime: text("runtime"), files, blobs };
   } finally {
     closeSync(fd);
   }

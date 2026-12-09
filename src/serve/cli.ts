@@ -756,8 +756,9 @@ async function restore(copyPath: string, sky: string) {
 async function build(file: string, a: Parsed) {
   const source = await programText(file);
   let files: Map<string, string>;
+  const blobs = new Map<string, Uint8Array>();
   try {
-    files = collectProgram(file, source);
+    files = collectProgram(file, source, blobs);
   } catch (err) {
     report(err, file, source);
   }
@@ -766,10 +767,10 @@ async function build(file: string, a: Parsed) {
   writeScreens("dist/screens", world);
   const js = await bundleRuntime();
   await Bun.write("dist/runtime.js", js);
-  await Bun.write("dist/index.html", pageHtml());
+  await Bun.write("dist/index.html", pageHtml([], world.prog));
   await Bun.write("dist/app.sky", source);
   const name = basename(file).replace(/\.sky$/, "");
-  const carried = payload({ name, version: manifest.version, runtime: js, files });
+  const carried = payload({ name, version: manifest.version, runtime: js, files, blobs });
   const runtimes = a.flags.get("--runtime");
   const results: { target: string; ok: boolean; outfile: string; why?: string }[] = [];
   for (const target of a.flags.has("--host") ? [hostTarget()] : [...new Set([hostTarget(), ...TARGETS])]) {
@@ -853,7 +854,7 @@ async function serveCarried(carried: NonNullable<ReturnType<typeof carriedBy>>, 
     embedded: true,
     entry: ENTRY,
     runtime: carried.runtime,
-    tree: mapTree(carried.files),
+    tree: mapTree(carried.files, carried.blobs),
     log: join(data, `${carried.name}.sky.log`),
     port: portOf(a),
     ...(typeof host === "string" ? { hostname: host } : {}),
