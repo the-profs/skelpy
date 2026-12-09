@@ -46,7 +46,11 @@ try {
   report.check("what was typed stays when it is refused", (await title.inputValue()) === "Hall" && (await seats.inputValue()) === "90");
   await seats.fill("30");
   await open.click();
-  report.check("the next press clears the reason, and opens the room", (await shows(page, "Hall: 30 seats")) && (await page.getByText("a room has 1 to 40 seats").count()) === 0);
+  // The reason goes from the form when the press is sent, and the room comes when it commits: each is waited for, as
+  // a person sees them, since a browser may paint the room in the frame before the one without the reason. The note
+  // under the page says the last refusal too, and is not the form.
+  const gone = await page.locator("#app").getByText("a room has 1 to 40 seats", { exact: true }).waitFor({ state: "hidden", timeout: 3000 }).then(() => true, () => false);
+  report.check("the next press clears the reason, and opens the room", (await shows(page, "Hall: 30 seats")) && gone);
   report.check("the console stays clean", problems.length === 0);
   if (problems.length) console.log(problems.join("\n"));
   await browser.close();
