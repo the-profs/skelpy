@@ -12,6 +12,9 @@ export type Value =
   | { t: "forgotten" }
   // Someone else's `personal` value, as a window that is not theirs receives it. Only the surface makes it.
   | { t: "sealed" }
+  // A `personal` value as the log keeps it on disk: sealed with its subject's key, which `forget` deletes. Only the
+  // journal makes it, as it writes a frame, and opens it again as it reads one (log/keys.ts).
+  | { t: "locked"; subject: Value; box: Uint8Array }
   | { t: "tag"; name: string };
 
 export const NONE: Value = { t: "none" };
@@ -129,6 +132,8 @@ export function equal(a: Value, b: Value): boolean {
       return b.t === "some" && equal(a.v, b.v);
     case "personal":
       return b.t === "personal" && equal(a.subject, b.subject) && equal(a.v, b.v);
+    case "locked":
+      return b.t === "locked" && equal(a.subject, b.subject) && bytesEqual(a.box, b.box);
     case "forgotten":
     case "sealed":
       return b.t === a.t;
@@ -208,6 +213,7 @@ export function show(v: Value): string {
     case "forgotten":
       return "forgotten";
     case "sealed":
+    case "locked":
       return "";
     case "tag":
       // A tag of a module, `orders.Paid`, is shown as its own name.
@@ -233,6 +239,32 @@ export function mapContainers(value: Value, fn: (child: Value) => Value): Value 
   if (value.t === "personal") return { ...value, v: fn(value.v) };
   if (value.t === "rec") return { ...value, f: value.f.map(([key, child]) => [key, fn(child)]) };
   return undefined;
+}
+
+// As `mapContainers`, in one walk that copies only what changed: a container none of whose items `fn` changed is the
+// same object, and a value that is not a container is itself.
+export function mapChanged(value: Value, fn: (child: Value) => Value): Value {
+  if (value.t === "list") {
+    let xs: Value[] | null = null;
+    value.xs.forEach((child, i) => {
+      const next = fn(child);
+      if (next !== child) (xs ??= value.xs.slice())[i] = next;
+    });
+    return xs ? { t: "list", xs } : value;
+  }
+  if (value.t === "rec") {
+    let f: [string, Value][] | null = null;
+    value.f.forEach(([key, child], i) => {
+      const next = fn(child);
+      if (next !== child) (f ??= value.f.slice())[i] = [key, next];
+    });
+    return f ? { ...value, f } : value;
+  }
+  if (value.t === "some" || value.t === "personal") {
+    const next = fn(value.v);
+    return next === value.v ? value : { ...value, v: next };
+  }
+  return value;
 }
 
 // Whether the value, or a value it holds in a list, a record, `some`, or `personal`, is one of which `test` holds:

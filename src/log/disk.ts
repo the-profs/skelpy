@@ -5,6 +5,7 @@ import { checkpointOf, type CheckpointData } from "../runtime/journal/checkpoint
 import { decode, encode } from "../value/codec.ts";
 import type { Value } from "../value/value.ts";
 import { crc32, eventFrom, frame, hasMagic, readFrame, saltOf, type Event } from "./log.ts";
+import { fileKeys, unlockPersonal } from "./keys.ts";
 import { copySqliteLog, isSqliteFile, openSqliteLog, readSqliteLog, writeSqliteLog, type SqliteLog } from "./sqlite.ts";
 
 export function replaceFile(path: string, bytes: Uint8Array) {
@@ -172,11 +173,29 @@ export function readLogBytes(logPath: string): Uint8Array {
   return new Uint8Array(readFileSync(logPath));
 }
 
+// The keys of a log are kept beside it, in `<log>.keys`, which a copy of the log does not take.
+export function keysPath(logPath: string): string {
+  return `${logPath}.keys`;
+}
+
 export function attachLog(world: World, logPath: string, opts: { store?: StoreKind } = {}): { bytes: number; events: number } | null {
-  if (storeOf(logPath, opts.store) === "sqlite") return attachSqlite(world, logPath);
+  const cut = storeOf(logPath, opts.store) === "sqlite" ? attachSqlite(world, logPath) : attachFile(world, logPath);
+  world.sealLog();
+  return cut;
+}
+
+// The keys a world made before it had a log are kept with the log's.
+function attachKeys(world: World, logPath: string) {
+  const keys = fileKeys(keysPath(logPath));
+  world.keys.close();
+  world.keys = keys;
+}
+
+function attachFile(world: World, logPath: string): { bytes: number; events: number } | null {
   const release = lockLog(logPath);
   let cut: { bytes: number; events: number } | null = null;
   try {
+    attachKeys(world, logPath);
     if (existsSync(logPath)) {
       const bytes = new Uint8Array(readFileSync(logPath));
       const end = world.loadLog(bytes);
@@ -186,21 +205,28 @@ export function attachLog(world: World, logPath: string, opts: { store?: StoreKi
       cut = world.logCut;
     }
   } catch (err) {
-    // A log that cannot be read is not held: the lock goes with the failure.
+    // A log that cannot be read is not held: the lock and the keys go with the failure.
+    world.keys.close();
     release();
     throw err;
   }
   const log = openLog(logPath);
   world.store = (bytes) => {
+    world.keys.sync();
     log.detach();
     replaceFile(logPath, bytes);
     log.adopt(bytes.length);
   };
-  world.append = (bytes) => log.write(bytes);
+  // A frame is written after the keys it was sealed with are on disk: the file has no transaction to hold both.
+  world.append = (bytes) => {
+    world.keys.sync();
+    log.write(bytes);
+  };
   world.count = (events) => log.setCount(events);
   world.flush = () => log.flush();
   world.closeLog = () => {
     log.close();
+    world.keys.close();
     release();
   };
   world.afterCommit = () => log.synced();
@@ -211,14 +237,16 @@ function attachSqlite(world: World, logPath: string): { bytes: number; events: n
   const release = lockLog(logPath);
   let log: SqliteLog | null = null;
   try {
-    log = openSqliteLog(logPath, () => world.maybeCheckpoint());
+    attachKeys(world, logPath);
+    log = openSqliteLog(logPath, () => world.maybeCheckpoint(), () => world.keys.sync());
     if (!fromCheckpoint(world, log)) {
       const bytes = log.bytes();
       if (bytes) world.loadLog(bytes);
     }
   } catch (err) {
-    // A log that cannot be read is not held: its database and its lock go with the failure.
+    // A log that cannot be read is not held: its database, its keys, and its lock go with the failure.
     log?.close();
+    world.keys.close();
     release();
     throw err;
   }
@@ -238,6 +266,7 @@ function attachSqlite(world: World, logPath: string): { bytes: number; events: n
   world.flush = () => opened.flush();
   world.closeLog = () => {
     opened.close();
+    world.keys.close();
     release();
   };
   world.afterCommit = () => opened.synced();
@@ -257,7 +286,7 @@ function fromCheckpoint(world: World, log: SqliteLog): boolean {
   if (!checkpoint) return false;
   let start: CheckpointData;
   try {
-    start = checkpointOf(unframe(checkpoint.frame));
+    start = checkpointOf(unlockPersonal(unframe(checkpoint.frame), world.keys));
   } catch {
     return false;
   }
@@ -268,7 +297,7 @@ function fromCheckpoint(world: World, log: SqliteLog): boolean {
     if (!bytes) return undefined;
     const found = readFrame(bytes, 0, salt);
     if (!found || !found.ok) throw new Error("an event before the checkpoint is damaged");
-    return eventFrom(found.value);
+    return eventFrom(unlockPersonal(found.value, world.keys));
   };
   world.loadCheckpoint(tail, start, {
     read: (seq) => read(log.eventFrame(Number(seq))),

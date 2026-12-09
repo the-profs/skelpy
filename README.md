@@ -34,7 +34,7 @@ Open that program in two windows and buy in one. The other one shows the new sto
 
 - **One program, both sides.** The device draws and reacts. The server keeps the real values. The language knows what lives where, and what crosses between them.
 - **Live by default.** Every window sees a change as soon as it commits. A list reaches a phone as a window of rows, and only the rows that changed are sent again.
-- **Privacy the compiler checks.** A person's data is a kind of value, `Personal[T]`. Wherever it goes, the compiler follows it, and stops it from going anywhere it must not. `forget caller` erases a person.
+- **Privacy the compiler checks.** A person's data is a kind of value, `Personal[T]`. Wherever it goes, the compiler follows it, and stops it from going anywhere it must not. `forget caller` erases a person, from the log and from every copy of it.
 - **Rules you can read.** `skelpy map` prints the program's rules in plain words: who may call each effect, what it changes, and who sees each field. Each mistake has a page that shows it fixed.
 - **A log you can replay.** Every commit is one event in a log, so you can see the state at any instant, copy the log, and restore it.
 - **Built to be written by AI too.** `skelpy mcp` serves the language, its documentation, and its checker to an AI agent.
@@ -113,7 +113,7 @@ Here is what each part does.
 
 | In the program | What happens |
 | --- | --- |
-| `personal name of id` | The name belongs to the guest. It never reaches another window, and `forget caller` clears it from the state and from the log. |
+| `personal name of id` | The name belongs to the guest. It never reaches another window, the log keeps it sealed with the guest's own key, and `forget caller` deletes that key, so no copy or backup can be read for it either. |
 | `view Table` | A window receives only the fields a view lists. The name is not one of them, so no screen can show it. |
 | `note to id` | The note reaches the window of the guest who wrote it. Every other window gets an empty slot. |
 | `flow tonight ... limit 20` | A window receives at most 20 rows, and only the rows that change are sent again. |

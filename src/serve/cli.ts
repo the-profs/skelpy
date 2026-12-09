@@ -6,7 +6,7 @@ import { addPackageSpec, createPackage, diskTree, installLocked, entryOf, majorO
 import { readSource } from "../syntax/source.ts";
 import { carriedBy, collectProgram, ENTRY, payload } from "./bundle.ts";
 import manifest from "../../package.json";
-import { attachLog, copyLog, lockLog, logCutLine, logHolder, readLogBytes } from "../log/disk.ts";
+import { attachLog, copyLog, keysPath, lockLog, logCutLine, logHolder, readLogBytes } from "../log/disk.ts";
 import { writeSqliteLog } from "../log/sqlite.ts";
 import { problemsOf, statementsOf } from "../db/check.ts";
 import { diagnosticsOf } from "../tools/diagnostics.ts";
@@ -729,6 +729,8 @@ async function copy(sky: string, dest: string) {
   const check = new World(program);
   check.loadLog(readLogBytes(copied.path));
   console.log(`copied ${copied.bytes} bytes, ${check.log.length} events, to ${copied.path}`);
+  // The copy holds each person's values sealed; the keys that open them are not in it.
+  if (existsSync(keysPath(`${sky}.log`))) console.log(`the keys of its people stay in ${keysPath(`${sky}.log`)}: back that file up apart`);
 }
 
 // A copy goes back in place of the log only while nothing holds the log, and only when it is a log of this program.

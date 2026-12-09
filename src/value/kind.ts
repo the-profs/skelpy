@@ -35,6 +35,8 @@ export function kindName(value: Value): string {
       return "forgotten";
     case "sealed":
       return "sealed";
+    case "locked":
+      return "locked";
   }
 }
 

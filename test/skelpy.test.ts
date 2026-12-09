@@ -10,7 +10,8 @@ import { evalHole } from "../src/eval/eval.ts";
 import { CompileError } from "../src/errors/errors.ts";
 import { direction, pointerGestures, rowIndex } from "../src/client/gestures.ts";
 import { addPackage, addPackageUrl, createPackage, diskTree, publishPackage, resolveProgram } from "../src/package/package.ts";
-import { attachLog, copyLog, logCutLine, openLog, readLogBytes, replaceFile, trimFile } from "../src/log/disk.ts";
+import { attachLog, copyLog, keysPath, logCutLine, openLog, readLogBytes, replaceFile, trimFile } from "../src/log/disk.ts";
+import { fileKeys } from "../src/log/keys.ts";
 import { load, World } from "../src/runtime/world.ts";
 import { serveProgram, sessionCookie, slowLink, styleSheets, thin, writeScreens } from "../src/serve/http.ts";
 import { applyRowPatch, eventValue, RowFold } from "../src/log/log.ts";
@@ -3825,6 +3826,16 @@ describe("forget finds every mark", () => {
   // there after it, and what a person wrote and then asked to be forgotten is in no byte of the file.
   // Each step that flushes waits for the disk, which on Windows takes 2 to 5 s for the 300 steps: the time is the
   // disk's, so it is given more than the 5 s a test has by default.
+  // The log at a path as it reads with the keys kept beside it: every event and the state, as text.
+  const readable = (path: string): string => {
+    const reader = new World(load(source));
+    reader.keys = fileKeys(keysPath(path));
+    reader.loadLog(readLogBytes(path));
+    const text = JSON.stringify([reader.log, reader.read("notes"), reader.read("slips")], (_, v) => (typeof v === "bigint" ? String(v) : v));
+    reader.keys.close();
+    return text;
+  };
+
   for (const seed of [3, 4, 5, 6]) test(`restarts and forgets leave the state as it was, and the file without the forgotten (seed ${seed})`, () => {
     const dir = mkdtempSync(join(tmpdir(), "skelpy-disk-"));
     const path = join(dir, "app.sky.log");
@@ -3860,8 +3871,10 @@ describe("forget finds every mark", () => {
         else if (pick < 11) {
           act(who, "forget_me", []);
           world.flush?.();
+          // Neither in the bytes of the file, nor in the log as it is read with the keys beside it.
           const bytes = rawLog(path);
-          for (const word of written.get(who)!) expect(bytes.includes(word)).toBe(false);
+          const opened = readable(path);
+          for (const word of written.get(who)!) expect(bytes.includes(word) || opened.includes(word)).toBe(false);
           written.set(who, []);
         } else {
           world.flush?.();
@@ -3875,8 +3888,9 @@ describe("forget finds every mark", () => {
         }
       }
       world.flush?.();
-      const bytes = rawLog(path);
-      expect(people.some((who) => written.get(who)!.some((word) => bytes.includes(word)))).toBe(true);
+      // The search above finds what is there: the words of the people not forgotten, read with their keys.
+      const opened = readable(path);
+      expect(people.some((who) => written.get(who)!.some((word) => opened.includes(word)))).toBe(true);
     } finally {
       world?.closeLog?.();
       rmSync(dir, { recursive: true, force: true });

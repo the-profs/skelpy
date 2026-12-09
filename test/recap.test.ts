@@ -297,6 +297,8 @@ describe("every at a time of day", () => {
     now = utc("2026-12-06T02:00:00Z");
     w.tick(now);
     const again = new World(load(source));
+    // The log as it is kept on disk, read with the keys that seal its people's values.
+    again.keys = w.keys;
     again.loadLog(w.exportLog());
     const later = utc("2026-12-09T10:00:00Z");
     again.startClock(() => later);
@@ -356,6 +358,7 @@ describe("a log that opens faster reads the same", () => {
     const world = new World(load(source));
     for (const who of ["anna", "bruno", "anna"]) world.call("place", who, [vtext(`for ${who}`)]);
     const again = new World(load(source));
+    again.keys = world.keys;
     again.loadLog(world.exportLog());
     for (const who of ["anna", "bruno"]) {
       const before = world.domains(world.session(who)).sort();
@@ -390,6 +393,8 @@ describe("what the third review found", () => {
     const seq = w.seq;
     expect(seq).toBe(2n);
     const again = new World(load(source));
+    // The log as it is kept on disk, read with the keys that seal its people's values.
+    again.keys = w.keys;
     again.loadLog(w.exportLog());
     const later = utc("2026-12-07T08:01:00Z");
     again.startClock(() => later);
@@ -491,7 +496,8 @@ effect erase(who: Id) {
 }
 screen Page { text "x" }
 `;
-  const logText = (world: World) => new TextDecoder().decode(world.exportLog());
+  // The log as the world reads it, a person's values opened with their keys.
+  const logText = (world: World) => JSON.stringify(world.log, (_, v) => (typeof v === "bigint" ? String(v) : v));
 
   test("is kept in the log as the person's whose field it is, and forget clears it there", () => {
     const world = new World(load(source));
