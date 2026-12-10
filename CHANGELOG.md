@@ -17,6 +17,7 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 ### Fixed
 
 - What one window set of its own, a value it keeps or where it scrolled, and the rows of its flows worked out again for it, were kept as what had changed for every window until the next commit; a patch sent to another window before then, as for a presence, carried them, so a window could receive another's typed text, or another person's rows of a flow that shows each person their own. A window's own changes are now its own patch's alone, and what changes for every window is only the program's state and presence, which each window works out for itself.
+- A value a window set between a commit and the patches that follow it, as an input a form clears when its call commits, put aside what the commit changed, so the other windows were not sent it. And of the jobs the clock ran in one pass, a patch carried what the last one changed only. A window's own value now leaves what changed for the others as it is, and the commits of one pass of the clock are one change, as those of a delivery are.
 - A method `Id` does not have, as `Id.make()`, compiled and failed when it ran; it does not compile now.
 
 ## [0.4.0] - 2026-12-10
