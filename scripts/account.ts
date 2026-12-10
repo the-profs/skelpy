@@ -25,8 +25,13 @@ try {
   const laptop = await open("laptop");
   const phone = await open("phone");
   await laptop.goto(new URL("/account", dev.url).toString());
-  await laptop.getByRole("button", { name: "Show a code" }).click();
-  const code = ((await laptop.locator("#code").textContent({ timeout: 3000 })) ?? "").trim();
+  // The code comes with the answer of the server; a window not yet its person is told to open the app first, and
+  // asks again.
+  let code = "";
+  for (let tries = 0; tries < 10 && !code; tries++) {
+    await laptop.getByRole("button", { name: "Show a code" }).click();
+    code = await laptop.waitForFunction(() => document.getElementById("code")!.textContent!.trim(), null, { timeout: 1000 }).then((handle) => handle.jsonValue() as Promise<string>, () => "");
+  }
   report.check("the laptop shows a code", code.length > 5);
   await laptop.waitForFunction(() => document.querySelectorAll("#devices li").length === 1, null, { timeout: 3000 });
   report.check("the laptop's list holds this device alone", (await devices(laptop).first().textContent())?.startsWith("This device") ?? false);
