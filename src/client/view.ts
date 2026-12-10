@@ -5,6 +5,7 @@
 // by the row's key, so what a person is typing in it and the focus stay. A hole is put in as text, never as markup.
 import { field, isTruthy, show, type Value } from "../value/value.ts";
 import { num, textField } from "./fields.ts";
+import { makeFrame, propJson, updateFrame } from "./widget.ts";
 
 // A name the nodes inside see: a row of a `for`, what `is some(name)` found, or an own value, with the key of the
 // instance it belongs to.
@@ -23,6 +24,8 @@ export type ViewHost = {
   captured(el: HTMLElement): Binding[];
   // An action, as a button does it: `onOk` runs when a call commits, and `onDone` when it is answered.
   act(action: Value | undefined, el: HTMLElement, onOk?: () => void, onDone?: () => void): void;
+  // An action of a widget's event, with the names its values are bound to besides the element's own.
+  actWith(action: Value | undefined, el: HTMLElement, bound: Binding[]): void;
   // An expression evaluated as an action reads it, with the bindings the element was drawn inside.
   valueAt(expr: Value | undefined, el: HTMLElement): Value;
   // A local of the window set, as an input sets it: the server is told.
@@ -119,6 +122,16 @@ function gather(nodes: Value[], prefix: string, before: Map<string, Node>, now: 
       rows(node, key, before, now, order, svg);
     } else if (kind === "given") {
       instance(node, key, before, now, order, svg);
+    } else if (kind === "widget") {
+      // A widget runs in a frame of its own, found again by its place, with the props this paint gives it.
+      const at = `${key}<widget`;
+      const there = before.get(at);
+      const frame = there instanceof HTMLIFrameElement ? there : makeFrame();
+      fill(frame, node);
+      const props = Object.fromEntries(listOf(node, "props").map((prop) => [textField(prop, "name"), propJson(host.value(field(prop, "expr")))]));
+      updateFrame(frame, node, props, { act: (action, el, bound) => host.actWith(action, el, bound) });
+      now.set(at, frame);
+      order.push(frame);
     }
   });
 }

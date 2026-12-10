@@ -90,6 +90,10 @@ export type Item =
   // address `logo` is, and `style "home.css"` and `font "fonts/Inter.woff2"`, which the page loads. `address` is
   // written when the file is read, with a hash of its bytes in it.
   | { k: "asset"; name: string; path: string; address?: string; span: Span }
+  // `import widget Chart from "widgets/chart.js" { points: List[Point]  on pick(day: Int) }`: code that Skelpy does
+  // not write, run apart from the page, given only its props and answering only by its events (roadmap 3.10).
+  // `address` is where the window fetches the file, as an asset's.
+  | { k: "widget"; name: string; path: string; props: Param[]; events: { name: string; params: Param[]; span: Span }[]; address?: string; span: Span }
   | { k: "sheet"; role: "style" | "font"; path: string; address?: string; span: Span }
   // `texts "i18n/it.json", "i18n/en.json"`: the texts of each language, which the view reads as `t.key(...)`. When
   // the files are read, `set` names them, `holes` says the holes of each key in the order the first file writes them,
@@ -259,7 +263,8 @@ class Parser {
     const where = view.screen ? "a screen's setup" : "a component's setup";
     while (!this.eof()) {
       const t = this.peek();
-      if (t.k === "id" && t.s === "import") items.push(this.importItem(true));
+      if (t.k === "id" && t.s === "import" && this.peekAt(1).k === "id" && (this.peekAt(1) as { s: string }).s === "widget") items.push(this.widget());
+      else if (t.k === "id" && t.s === "import") items.push(this.importItem(true));
       else if (t.k === "kw" && t.s === "use") items.push(this.useItem());
       else if (t.k === "kw" && t.s === "pure") items.push(this.pure());
       else if (t.k === "id" && (t.s === "props" || t.s === "params") && this.symAt(1, "(")) {
@@ -1827,6 +1832,41 @@ class Parser {
       forgetPath = path;
     }
     return { k: "secret", name, env, source, address, ...(model !== undefined ? { model } : {}), ...(keepsNothing ? { keepsNothing } : {}), ...(forgetPath !== undefined ? { forgetPath } : {}), ...this.wasOf(), span };
+  }
+
+  // `import widget Chart from "widgets/chart.js" { ... }`: each line of the block a prop, `points: List[Point]`, or an
+  // event, `on pick(day: Int)`, whose parameters are what the widget gives the action.
+  private widget(): Item {
+    const span = this.peek().span;
+    this.i += 2;
+    const name = this.eatId();
+    if (!/^[A-Z]/.test(name)) fail(span, `a widget is used as a tag, and its name starts with a capital letter: ${name[0]!.toUpperCase()}${name.slice(1)}`);
+    if (!this.isId("from")) fail(this.peek().span, "a widget names its file", `import widget ${name} from "widgets/${name.toLowerCase()}.js"`);
+    this.i++;
+    const at = this.peek().span;
+    const path = this.eatStr();
+    if (!path.endsWith(".js")) fail(at, "a widget is a file of JavaScript, .js", `import widget ${name} from "widgets/${name.toLowerCase()}.js"`);
+    const props: Param[] = [];
+    const events: { name: string; params: Param[]; span: Span }[] = [];
+    if (this.isSym("{")) {
+      this.eatSym("{");
+      while (!this.isSym("}")) {
+        if (this.isKw("on") || this.isId("on")) {
+          const on = this.peek().span;
+          this.i++;
+          const event = this.eatId();
+          events.push({ name: event, params: this.isSym("(") ? this.params() : [], span: on });
+        } else {
+          const prop = this.peek().span;
+          const field = this.eatId();
+          this.eatSym(":");
+          props.push({ name: field, type: this.type(), span: prop });
+        }
+        if (this.isSym(",")) this.eatSym(",");
+      }
+      this.eatSym("}");
+    }
+    return { k: "widget", name, path, props, events, span };
   }
 
   private gateItem(): Item {

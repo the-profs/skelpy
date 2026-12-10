@@ -6,7 +6,7 @@ import { showExpr, showType } from "../syntax/show.ts";
 import type { Program } from "../check/program.ts";
 import type { SExpr } from "../syntax/expr.ts";
 import type { Item } from "../syntax/parser.ts";
-import { eachUi, walkExpr, walkUi } from "../check/walk.ts";
+import { eachUi, uiActions, walkExpr, walkUi } from "../check/walk.ts";
 import { showMarked } from "../check/types.ts";
 import { programMap, type EffectMap, type ProgramMap } from "./map.ts";
 
@@ -69,10 +69,9 @@ export function screenSurface(prog: Program, name: string, map: ProgramMap = pro
     if (e.k === "call" && prog.pures.has(e.name)) runs.add(e.name);
   });
   eachUi(screen.ui, (node) => {
-    if (node.k !== "el") return;
-    for (const on of node.on) {
-      if (on.action.k === "call") calls.add(on.action.name);
-      if (on.action.k === "go") opens.add(on.action.name);
+    for (const action of uiActions(node)) {
+      if (action.k === "call") calls.add(action.name);
+      if (action.k === "go") opens.add(action.name);
     }
   });
   return {

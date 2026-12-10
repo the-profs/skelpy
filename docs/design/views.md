@@ -215,9 +215,11 @@ What does not compile:
 
 These are what of roadmap 4.6 the compiler can see. Contrast is the stylesheet's, as the browser applies it, so the window checks it under `skelpy dev`, with whether a focus the keyboard gives shows; and a window that comes to another screen puts the focus on its heading (reference, Views).
 
-## JavaScript of its own, later
+## JavaScript of its own
 
-A chart, a map, or an editor needs code that Skelpy does not write. That is designed as a component whose markup is a script's, `import widget Chart from "widgets/chart.js"`: it is given only its props, which came through the views as any value does, and it answers only by the actions it was given. It sees nothing else of the page or of the server, and the map says which screens run code that is not Skelpy's. It is not part of the first build of views ([roadmap](../roadmap.md) 3.10).
+A chart, a map, or an editor needs code that Skelpy does not write ([roadmap](../roadmap.md) 3.10, built). It is a widget, `import widget Chart from "widgets/chart.js" { points: List[Point]  on pick(day: Int) }`, used as a tag: it is given only its props, which came through the views as any value does, and it answers only by the events its import declares, each with the kinds of its values, whose actions run as a button's do. Fenced means fenced in the browser too, and not only in the compiler: the widget runs in an `<iframe sandbox="allow-scripts">`, whose origin is no one's, so it reads nothing of the page, its cookies, or its storage, under a policy that lets it load nothing and reach no address, so it talks to no server, and it is given its props by a message and gives its events by one, which the page checks before it acts. The map says which screens run code that is not Skelpy's, and by which file.
+
+What was weighed: a widget in the page itself, as a Vue component is, could read every value of the window and send it anywhere, which is what the views are there to stop; a Web Worker has no page to draw on; a frame with the page's origin would read the page. Its events take an `Int`, a `Text`, a `Bool`, or an `Id`, which a window sends anyway; a record from a widget is not taken, since nothing but its kinds would check it.
 
 ## CSS and Tailwind
 

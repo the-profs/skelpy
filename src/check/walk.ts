@@ -260,9 +260,20 @@ export function mapUiExprs(node: Ui, fn: (e: SExpr) => SExpr) {
       for (const prop of node.props) prop.expr = fn(prop.expr);
       for (const own of node.owns) own.expr = fn(own.expr);
       return;
+    case "widget":
+      for (const prop of node.props) prop.expr = fn(prop.expr);
+      for (const on of node.on) mapActionExprs(on.action, fn);
+      for (const attr of node.attrs) for (const part of attr.parts) if (part.k === "expr") part.e = fn(part.e);
+      return;
     default:
       return;
   }
+}
+
+// The actions a node of a screen runs: an element's events, and a widget's, which run as an element's do.
+export function uiActions(node: Ui): Action[] {
+  if (node.k === "el" || node.k === "widget") return node.on.map((on) => on.action);
+  return [];
 }
 
 export function mapActionExprs(action: Action, fn: (e: SExpr) => SExpr) {

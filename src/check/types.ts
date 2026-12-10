@@ -1618,6 +1618,25 @@ class Checker {
           this.owns = outer;
           break;
         }
+        case "widget": {
+          // A widget is given values the window holds, of the kind its prop is, and gives an event's action only
+          // what a window sends, which the server checks as it checks a click's.
+          for (const prop of node.props) {
+            const got = this.expr(prop.expr, scope);
+            const want = this.declared(prop.type);
+            if (!fits(got, want)) this.err(prop.expr.span, `${prop.name} of ${node.name} is ${show(want)}, found ${show(got)}`);
+          }
+          for (const on of node.on) {
+            const inner = new Map(scope);
+            for (const param of on.params) {
+              if (!["Int", "Text", "Bool", "Id"].includes(param.type.name)) this.err(param.span, `${param.name} of the event ${on.event} is ${showType(param.type)}, and a widget gives an Int, a Text, a Bool, or an Id`);
+              inner.set(param.name, this.declared(param.type));
+            }
+            this.action(on.action, inner);
+          }
+          for (const attr of node.attrs) for (const part of attr.parts) if (part.k === "expr") this.expr(part.e, scope);
+          break;
+        }
         case "component":
           break;
       }

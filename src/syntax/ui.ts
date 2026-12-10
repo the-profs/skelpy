@@ -1,5 +1,5 @@
 import type { Span } from "../errors/errors.ts";
-import type { SExpr, SType } from "./expr.ts";
+import type { Param, SExpr, SType } from "./expr.ts";
 
 export type Action =
   | { k: "call"; name: string; args: SExpr[]; span: Span }
@@ -52,6 +52,9 @@ export type Ui = { span: Span } & (
   // is, checked where it was given, the own values of this instance, renamed for it, and its nodes. It shows nothing
   // of its own. A screen with own values of its own is one too, around its nodes.
   | { k: "given"; component: string; props: { name: string; expr: SExpr; type: SType }[]; owns: { name: string; expr: SExpr }[]; children: Ui[] }
+  // A widget put in its place (roadmap 3.10): the file the window fetches, what it is given for each prop, the action
+  // of each event with the names the widget gives it, and the attributes of the frame it runs in.
+  | { k: "widget"; name: string; address: string; props: { name: string; expr: SExpr; type: SType }[]; on: { event: string; params: Param[]; action: Action; span: Span }[]; attrs: Attr[] }
 );
 
 // The nodes a screen of a `.sky` file was written with before 3.9: read only so that `skelpy check --fix` moves it

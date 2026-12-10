@@ -69,7 +69,7 @@ export function compile(source: string, items: Item[], linked = false): Program 
   settle();
   for (const screen of prog.screens.values()) {
     attempt(() => {
-      screen.ui = expandUi(screen.ui, prog.components, 0);
+      screen.ui = expandUi(screen.ui, prog.components, 0, [], prog.widgets);
       // A screen's own values are kept as a component's are, around its nodes.
       const owns = (screen.own ?? []).flatMap((own) => (own.k === "own" ? [{ name: own.name, expr: own.expr }] : []));
       if (owns.length) screen.ui = [{ k: "given", component: screen.name, props: [], owns, children: screen.ui, span: screen.span }];
@@ -149,6 +149,7 @@ function indexItems(items: Item[]): Program {
     secrets: [],
     purposes: new Map(),
     sends: [],
+    widgets: new Map(),
     components: new Map(),
     version: new Map(),
     tests: [],
@@ -167,7 +168,8 @@ function indexItems(items: Item[]): Program {
   };
   for (const item of items) {
     if (item.k === "texts" && item.set && item.table) prog.texts.set(item.set, { languages: [...item.table.keys()], table: item.table });
-    if ((item.k === "asset" || item.k === "sheet") && item.address) {
+    if (item.k === "widget") prog.widgets.set(item.name, item);
+    if ((item.k === "asset" || item.k === "sheet" || item.k === "widget") && item.address) {
       prog.assets.set(item.address, item.path);
       const list = item.k === "sheet" ? (item.role === "style" ? prog.sheets : prog.fonts) : null;
       if (list && !list.includes(item.address)) list.push(item.address);

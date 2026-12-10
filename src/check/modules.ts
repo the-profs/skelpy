@@ -478,6 +478,10 @@ class Resolver {
       case "purpose":
         item.name = canonical(this.module, item.name);
         return item;
+      case "widget":
+        item.name = canonical(this.module, item.name);
+        for (const param of [...item.props, ...item.events.flatMap((event) => event.params)]) this.type(param.type);
+        return item;
     }
   }
 
