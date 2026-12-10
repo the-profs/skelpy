@@ -1,0 +1,10 @@
+<skelpy setup screen>
+  style "access.css"
+</skelpy>
+
+<template>
+  <main>
+    <button type="button" @click="back">Back</button>
+    <h1>Detail</h1>
+  </main>
+</template>

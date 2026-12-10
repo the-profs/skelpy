@@ -26,6 +26,7 @@ export type SurfaceHost = {
   lastFlows: string[];
   lastEffect: string;
   readonly causes: boolean;
+  readonly audits: boolean;
   readonly lastCause: { caller: Value | null; before: Record<string, Value> };
   callerName(caller: Value, session: string): string;
   readonly sessions: Map<string, SessionState>;
@@ -78,6 +79,8 @@ export function projectSnapshot(host: SurfaceHost, session: string, full = true)
     state.said = saidOf(chosen);
   }
   if (full) {
+    // Under `skelpy dev` the window checks its page and says what fails.
+    if (host.audits) body.audit = { t: "bool", v: true };
     // Where the window is, for the browser to show and keep in its history.
     body.path = vtext(pathAt(host.prog, screen.name, state.args));
     body.env = rec(Object.fromEntries([...env].flatMap(([key, value]) => {

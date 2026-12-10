@@ -1,0 +1,14 @@
+<skelpy setup screen home>
+  style "access.css"
+</skelpy>
+
+<template>
+  <main>
+    <h1>Home</h1>
+    <p class="faint">Hard to read</p>
+    <p class="large">Large and grey enough</p>
+    <p class="clear">Easy to read</p>
+    <button type="button" class="plain" @click="go Detail">Details</button>
+    <button type="button" class="ringed">Ringed</button>
+  </main>
+</template>

@@ -1,0 +1,3 @@
+// What scripts/access.ts checks in a browser: a text too faint to read, a large one that is not, a button whose
+// focus shows nothing, and the focus on the screen the window comes to.
+shared visits = 0

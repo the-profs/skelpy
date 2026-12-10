@@ -211,7 +211,9 @@ What does not compile:
 - `<script>`, an attribute `on...`, `v-html` or anything like it, and a `:href` or `:src` whose scheme is not `http`, `https`, `mailto`, or a path. A template cannot run JavaScript or put markup from a value into the page.
 - A hole that is not a Skelpy expression, a name that is not there, a field the screen's views do not list, and an action of the wrong kind, each as a screen's nodes are checked today.
 - An element that is not closed, a closing tag that does not match, and a component with more than one root.
-- For a person using a screen reader: an input with `s-model` and no label (a `<label>` around it or naming its `id`, or `aria-label`), a button with no text and no `aria-label`, and an `<img>` with no `alt`. This is what of roadmap 4.6 the compiler can see; contrast is the stylesheet's, and is not checked.
+- For a person using a screen reader: an input with `s-model` and no label (a `<label>` around it or naming its `id`, or `aria-label`), a button with no text and no `aria-label`, and an `<img>` with no `alt`. - For a person using the keyboard: a `@click` on an element Tab does not reach or Enter does not press, and a `tabindex` above 0.
+
+These are what of roadmap 4.6 the compiler can see. Contrast is the stylesheet's, as the browser applies it, so the window checks it under `skelpy dev`, with whether a focus the keyboard gives shows; and a window that comes to another screen puts the focus on its heading (reference, Views).
 
 ## JavaScript of its own, later
 

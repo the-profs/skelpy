@@ -236,6 +236,7 @@ export function serveProgram(source: string, opts: ServeOptions = {}) {
   world.slow = opts.slow ?? false;
   // A built server is embedded, and says no cause: what a patch says of who called is for the one who writes.
   world.causes = !opts.embedded;
+  world.audits = !opts.embedded;
   world.at = opts.at ?? null;
   const logPath = opts.log ?? (file && !opts.embedded ? `${file}.log` : undefined);
   // A path of the program's data, an SQLite file, is read beside its log: beside the program in `dev`, and beside
@@ -508,6 +509,10 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
           // A back that closed a layer leaves the window where it is; one to the screen before is the browser's too.
           send(ws, navigated(world.snapshot(name, true), world.placeOf(name) === place ? "replace" : "back"));
           movedFrom(name, from, place);
+          return;
+        }
+        if (kind === "audit") {
+          world.audit(world.screenName(name), list(msg, "lines").flatMap((line) => (line.t === "text" ? [line.s] : [])));
           return;
         }
         if (kind === "scroll") {

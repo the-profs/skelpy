@@ -26,6 +26,11 @@ export type Page = {
   pending: Pending[];
   inflight: Set<string>;
   dirty: Set<string>;
+  // The window came to another place, by `go`, `back`, a link, or the browser's history: the next paint puts the
+  // focus at its start.
+  arrived: boolean;
+  // Under `skelpy dev`: the window checks its page and says what fails (client/access.ts).
+  audits: boolean;
 };
 
 export type LiveHost = {
@@ -90,6 +95,7 @@ export function attachSocket(host: LiveHost) {
 // The screen the window draws, as the last snapshot said. The server is the truth about which screen a window is
 // on: a patch for another one, as after the server restarted, asks for a snapshot of that one.
 let shownScreen = "";
+let shownPath = "";
 let address: Address | undefined;
 
 function texts(items: string[]): Value {
@@ -100,8 +106,12 @@ function onMessage(host: LiveHost, msg: Value, send: (value: Value) => void) {
   const kind = textField(msg, "k");
   const page = host.page();
   if (kind === "snap") {
-    shownScreen = textField(msg, "screen");
+    const screen = textField(msg, "screen");
     const path = textField(msg, "path");
+    // The first screen is where the page loaded, and the browser puts the focus there itself.
+    if (shownPath && (path || screen) !== shownPath) host.set({ arrived: true });
+    shownScreen = screen;
+    shownPath = path || screen;
     if (path) address?.arrived(path, textField(msg, "nav"));
   }
   if (kind === "patch" && shownScreen && textField(msg, "screen") && textField(msg, "screen") !== shownScreen) {
@@ -119,6 +129,7 @@ function onMessage(host: LiveHost, msg: Value, send: (value: Value) => void) {
     host.set({ slowMode: slow?.t === "bool" && slow.v });
     host.rememberCost(msg);
     if (kind === "snap") {
+      if (field(msg, "audit")?.t === "bool") host.set({ audits: true });
       host.set({
         env: envFrom(field(msg, "env")),
         ui: listOf(field(msg, "ui")),
@@ -154,7 +165,9 @@ function onMessage(host: LiveHost, msg: Value, send: (value: Value) => void) {
     const op = textField(msg, "op");
     const arg = textField(msg, "arg");
     if (op === "focus") {
-      // Looked up by comparing, so a name with a quote in it is a name and not a selector.
+      // Looked up by comparing, so a name with a quote in it is a name and not a selector. The program said where the
+      // focus goes, so a place the window came to does not move it.
+      host.set({ arrived: false });
       const el = modelled(arg);
       el?.focus();
     }

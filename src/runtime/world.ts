@@ -185,6 +185,21 @@ export class World {
   // Under `skelpy dev`, a patch says its cause (roadmap 4.3): who called the effect that made it, and what each value
   // it changed was before. A built server sends none of it.
   causes = false;
+  // Under `skelpy dev`, a window checks what a person reads and reaches on its page and says what fails, which the
+  // server log says once each (client/access.ts). A built server asks no window for it.
+  audits = false;
+  private audited = new Set<string>();
+
+  // What a window found on its page: each line once, without anything the page showed, which may be a person's.
+  audit(screen: string, lines: string[]) {
+    if (!this.audits) return;
+    for (const line of lines.slice(0, 50)) {
+      const said = `${screen}: ${line.slice(0, 300)}`;
+      if (this.audited.has(said)) continue;
+      this.audited.add(said);
+      this.serverLog(`access: ${said}`);
+    }
+  }
   lastCause: { caller: Value | null; before: Record<string, Value> } = { caller: null, before: {} };
   private forcedCaller: Value | undefined;
   private forcedAs: string | undefined;
@@ -2856,6 +2871,7 @@ export class World {
       get lastEffect() { return w.lastEffect; },
       set lastEffect(value) { w.lastEffect = value; },
       get causes() { return w.causes; },
+      get audits() { return w.audits; },
       get lastCause() { return w.lastCause; },
       get sessions() { return w.sessions; },
       get present() { return w.present; },

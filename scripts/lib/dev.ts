@@ -30,7 +30,8 @@ export async function loadBrowser() {
   }
 }
 
-export type Dev = { url: string; dir: string; stop: () => void };
+// `logs` is what the server wrote to its log so far.
+export type Dev = { url: string; dir: string; stop: () => void; logs: () => string };
 
 // A program of many files is copied with its folder; `env` is given to the server on top of this process's.
 export async function startDev(program: string, before: (copy: string) => void = () => {}, options: { folder?: boolean; env?: Record<string, string> } = {}): Promise<Dev> {
@@ -41,6 +42,11 @@ export async function startDev(program: string, before: (copy: string) => void =
   else cpSync(join(root, program), copy);
   before(copy);
   const server = Bun.spawn(["bun", join(root, "src/serve/cli.ts"), "dev", copy], { stdout: "pipe", stderr: "pipe", env: { ...process.env, ...options.env } });
+  let logged = "";
+  void (async () => {
+    const decoder = new TextDecoder();
+    for await (const chunk of server.stderr) logged += decoder.decode(chunk);
+  })();
   const reader = server.stdout.getReader();
   let seen = "";
   const stop = Date.now() + 15_000;
@@ -59,7 +65,7 @@ export async function startDev(program: string, before: (copy: string) => void =
     end();
     throw new Error(`the server did not start: ${seen}`);
   }
-  return { url, dir, stop: end };
+  return { url, dir, stop: end, logs: () => logged };
 }
 
 export function reporter() {
