@@ -1,6 +1,6 @@
-// Two people and two companies in a real browser. Anna makes Acme and Bruno Globex; each adds a project in their
-// own; Bruno adds Anna to Globex by her number; Anna then works in each company in turn, and sees in each only its
-// projects. Bruno's window, and Bruno at the address of Acme, never hold what is Acme's. Run it with
+// Two people and two companies in a real browser. Anna makes Acme and Bruno Globex, and each works in theirs at
+// once and adds a project; Bruno adds Anna to Globex by her number; Anna then works in each company in turn, and
+// sees in each only its projects. Bruno's window, and Bruno at the address of Acme, never hold what is Acme's. Run it with
 // `bun projects/teams/browser.ts`. It needs Playwright with Chromium.
 import type { Page } from "playwright";
 import { loadBrowser, reporter, startDev } from "../../scripts/lib/dev.ts";
@@ -43,18 +43,18 @@ try {
   const anna = await open("anna");
   const bruno = await open("bruno");
   report.check("a new person is in no company", await shows(anna, "You are in no company yet."));
+  // Making a company makes its maker its first member, and the window works in it at once.
   await make(anna, "Acme");
-  await make(bruno, "Globex");
-  report.check("each lists the company they made", (await shows(anna, "Acme")) && (await shows(bruno, "Globex")));
-
-  report.check("Anna works in Acme", await enter(anna, "Acme"));
+  report.check("Anna works in Acme as she makes it", await heading(anna, "Acme"));
   const acme = new URL(anna.url()).pathname;
   report.check("the address names the company", /^\/[0-9a-f]{32}\/Projects$/.test(acme));
   await add(anna, "Rockets");
   report.check("Anna sees her project", await shows(anna, "Rockets"));
-  report.check("Bruno works in Globex", await enter(bruno, "Globex"));
+  await make(bruno, "Globex");
+  report.check("Bruno works in Globex as he makes it", await heading(bruno, "Globex"));
   await add(bruno, "Lasers");
   report.check("Bruno sees his project", await shows(bruno, "Lasers"));
+  report.check("Bruno's company is not Anna's", (await bruno.getByText("Rockets").count()) === 0);
 
   // Bruno adds Anna to Globex by the number on her page.
   await anna.getByRole("button", { name: "your companies" }).click();

@@ -36,7 +36,7 @@ export type Stmt =
   | { k: "own"; name: string; expr: SExpr; span: Span }
   // A value a screen or a component works out from what it reads, read only, and worked out again where it is read.
   | { k: "derived"; name: string; expr: SExpr; span: Span }
-  | { k: "tell"; op: string; arg: string; args: SExpr[]; span: Span }
+  | { k: "tell"; op: string; arg: string; args: SExpr[]; in?: SExpr; span: Span }
   | { k: "reject"; text: SExpr; span: Span }
   | { k: "forget"; subject: SExpr; span: Span }
   // `after 0.ms shop.exec("insert ...", a) key k then done(k) else failed(k)` is a write to a database, sent after the
@@ -1077,7 +1077,8 @@ class Parser {
         this.eatKw("go");
         const name = this.qname();
         const args = this.isSym("(") ? this.args() : [];
-        return { k: "tell", op: "go", arg: name, args, span };
+        const place = this.organisation();
+        return { k: "tell", op: "go", arg: name, args, ...(place ? { in: place } : {}), span };
       }
       // The gestures are words: `back` is one of the language, and `focus`, `scroll`, and `download` are names.
       const op = this.isKw("back") ? (this.i++, "back") : this.eatId();

@@ -779,6 +779,7 @@ class Checker {
         return;
       }
       case "tell": {
+        this.organisation(stmt.in, scope);
         const screen = stmt.op === "go" ? this.prog.screens.get(stmt.arg) : undefined;
         if (screen) this.callArgs(stmt.arg, screen.params, stmt.args, scope, stmt.span);
         else for (const arg of stmt.args) {

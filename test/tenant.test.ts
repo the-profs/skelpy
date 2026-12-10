@@ -62,8 +62,10 @@ effect open_org(name: Text) -> Id outside tenant {
   allow anyone
   let id = Id.new()
   orgs[id] <- Org { id: id, name: name }
-  after 0.ms first_member(caller, name)
+  let member = Id.new()
+  members[member] <- Member { id: member, person: caller, name: name, org: id }
   after 0.ms copy_name(id, name)
+  tell go Items() in id
   id
 }
 
@@ -207,6 +209,22 @@ effect wide() across tenants {
     ]);
   });
 
+  test("an effect that makes an organisation writes its first rows with it, of that organisation and new", () => {
+    const made = (body: string) => said(`${head}
+effect make(name: Text, other: Id, person: Id) -> Id outside tenant {
+  allow anyone
+  let id = Id.new()
+  orgs[id] <- Org { id: id, name: name }
+${body}
+  id
+}
+`, {});
+    expect(made(`  let m = Id.new()\n  members[m] <- Member { id: m, person: caller, name: name, org: id }`)).toEqual([]);
+    expect(made(`  let m = Id.new()\n  members[m] <- Member { id: m, person: caller, name: name, org: other }`)).toEqual(["a row made outside any organisation is of the organisation the effect makes, and org names another"]);
+    expect(made(`  members[person] <- Member { id: person, person: caller, name: name, org: id }`)).toEqual(["effect make touches members[person] and orgs[id]"]);
+    expect(made(`  let m = Id.new()\n  members[m] <- Member { id: m, person: caller, name: name }`)).toEqual(["Member is made outside any organisation, so it says which organisation it belongs to"]);
+  });
+
   test("a test says which organisation a call runs in", () => {
     const bad = `${app}
 test "no organisation" {
@@ -223,6 +241,8 @@ test "no organisation" {
     expect(said(app, unnamed)).toEqual(["screen Items is of an organisation, and screen Start is outside any, so go says which"]);
     const calls = { ...screens, "Start.skyview": screens["Start.skyview"].replace("<h1>Your orgs</h1>", "<h1>Your orgs</h1>\n    <button type=\"button\" @click=\"add_item('x')\">add</button>") };
     expect(said(app, calls)).toEqual(["screen Start is outside any organisation, and add_item runs inside one"]);
+    const unnamedTell = app.replace("  tell go Items() in id\n", "  tell go Items()\n");
+    expect(said(unnamedTell)).toEqual(["effect open_org runs outside any organisation, and screen Items is of one, so the go says which"]);
     const reads = { ...screens, "Start.skyview": screens["Start.skyview"].replace("<h1>Your orgs</h1>", "<h1 s-if=\"tenant == tenant\">Your orgs</h1>") };
     expect(said(app, reads)).toEqual(["screen Start is outside any organisation, so it has no tenant", "screen Start is outside any organisation, so it has no tenant"]);
   });
@@ -270,7 +290,10 @@ test "two orgs are kept apart" {
     if (!alpha.ok || !beta.ok) throw new Error("not made");
     world.advance(1);
     const alphaId = alpha.result;
+    // The effect that made the organisation made its maker a member, and moved the window into it.
+    expect(world.pathOf("anna")).toBe(`/${idKey(alphaId)}/Items`);
     // Outside any, a person sees the organisations they belong to, with the name copied for each.
+    expect(world.go("anna", "Start", [])).toBe(true);
     const listed = rows(world, "anna", "mine");
     expect(listed.map((row) => show(field(row, "org_name")!))).toEqual(['some(Alpha)']);
     expect(world.go("bruno", "Items", [], true, alphaId)).toBe(false);
@@ -281,6 +304,8 @@ test "two orgs are kept apart" {
     // The window's calls run in its organisation.
     const made_first = world.call("add_item", "anna", [vtext("first")]);
     expect(made_first.ok).toBe(true);
+    // Bruno's window outside any organisation calls no effect of one.
+    expect(world.go("bruno", "Start", [])).toBe(true);
     expect(world.call("add_item", "bruno", [vtext("second")]).ok).toBe(false);
     expect(world.go("bruno", "Items", [], true, beta.result)).toBe(true);
     expect(world.call("add_item", "bruno", [vtext("second")]).ok).toBe(true);

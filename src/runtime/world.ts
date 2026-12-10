@@ -109,7 +109,7 @@ export class World {
   lastChanged: Record<string, Value> = {};
   slow = false;
   at: bigint | null = null;
-  tells: { op: string; arg: string; args: Value[]; who?: string }[] = [];
+  tells: { op: string; arg: string; args: Value[]; who?: string; tenant?: Value }[] = [];
   lastOutcome: Outcome = { ok: true, result: NONE };
   readonly clockId = vid(0);
   // Who called, as a window is told under `skelpy dev`: itself, the clock, the operator, a gate by name, or another
@@ -743,7 +743,7 @@ export class World {
     if (!outcome.ok) this.tells.length = Math.min(this.tells.length, tellsAt);
     else for (const told of this.tells.slice(tellsAt)) {
       if (!told.who) continue;
-      if (told.op === "go") this.go(told.who, told.arg, told.args);
+      if (told.op === "go") this.go(told.who, told.arg, told.args, true, told.tenant);
       if (told.op === "back") this.back(told.who);
       if (told.op === "scroll") this.scrollWord(told.who, told.arg);
     }
@@ -1632,9 +1632,10 @@ export class World {
     const tenant = this.prog.tenant;
     const place = this.place;
     if (!tenant || !place) return;
+    const fresh = place.k === "outside" ? made(tenant, writes, this.shared.get(tenant.collection)) : [];
     for (const item of writes) {
       const whole = this.shared.get(item[0]) ?? { t: "list" as const, xs: [] };
-      const merged = mergeInto(tenant, item[0], whole, viewOf(tenant, item[0], whole, place), item[1], place);
+      const merged = mergeInto(tenant, item[0], whole, viewOf(tenant, item[0], whole, place), item[1], place, fresh);
       if (typeof merged === "string") throw new Halt("forbidden", `${merged}, which the call does not write`);
       item[1] = merged;
     }

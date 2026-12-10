@@ -42,7 +42,7 @@ export type StmtHost = {
   readonly gateSeen: Map<string, bigint>;
   readonly gateKeys: Set<string>;
   readonly gateIds: Map<string, Value>;
-  readonly tells: { op: string; arg: string; args: Value[]; who?: string }[];
+  readonly tells: { op: string; arg: string; args: Value[]; who?: string; tenant?: Value }[];
   readonly log: Event[];
   readonly presentCount: number;
   pendingFold: FoldStat | null;
@@ -317,11 +317,14 @@ export function runStmts(host: StmtHost, body: Stmt[], env: Env, writes: [string
       const told = stmt.args.map((arg) => host.ev(arg, env));
       const who = session === "test" ? ([...host.sessions.keys()].at(-1) ?? "test") : session;
       // What a window is told happens when the effect commits, and not at all when it does not (world.ts).
+      // A go into an organisation the call names, as one it made, is checked when the call commits, once the
+      // window's person is a member of it.
+      const tenant = stmt.in ? host.ev(stmt.in, env) : undefined;
       if (stmt.op === "go") {
         const screen = host.prog.screens.get(stmt.arg);
-        if (!screen || !host.screenAllowed(who, screen, told)) continue;
+        if (!screen || (!tenant && !host.screenAllowed(who, screen, told))) continue;
       }
-      host.tells.push({ op: stmt.op, arg: stmt.arg, args: told, who });
+      host.tells.push({ op: stmt.op, arg: stmt.arg, args: told, who, ...(tenant ? { tenant } : {}) });
       continue;
     }
     if (stmt.k === "for") {
