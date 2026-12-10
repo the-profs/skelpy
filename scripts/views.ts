@@ -45,6 +45,8 @@ try {
     await anna.getByLabel("Text").fill(text);
     await anna.getByRole("button", { name: "Add" }).click();
   };
+  await anna.getByLabel("Text").fill("  four  ");
+  report.check("a derived value is worked out again as what it reads changes", await until(async () => (await anna.locator("p.typed").textContent()) === "4 typed"));
   await add("first");
   report.check("a row comes as an element of the list, with the class it was given", await until(async () => (await anna.locator("ul.notes > li.note").count()) === 1));
   report.check("an s-form is cleared when its call commits", await until(async () => (await anna.getByLabel("Text").inputValue()) === ""));

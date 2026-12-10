@@ -190,6 +190,7 @@ export function mapStmtExprs(stmt: Stmt, fn: (e: SExpr) => SExpr) {
     case "local":
     case "presence":
     case "own":
+    case "derived":
     case "result":
       stmt.expr = fn(stmt.expr);
       return;

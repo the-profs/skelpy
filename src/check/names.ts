@@ -142,7 +142,7 @@ function stmts(body: Stmt[], scope: Scope) {
 }
 
 // What a statement makes is made after its expressions are read, and each block it holds is a scope of its own.
-const MADE: Partial<Record<Stmt["k"], string>> = { let: "variable", local: "local", presence: "presence", session: "session", own: "own value" };
+const MADE: Partial<Record<Stmt["k"], string>> = { let: "variable", local: "local", presence: "presence", session: "session", own: "own value", derived: "derived value" };
 
 function stmt1(s: Stmt, scope: Scope) {
   mapStmtExprs(s, (e) => {

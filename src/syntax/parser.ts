@@ -34,6 +34,8 @@ export type Stmt =
   | { k: "presence"; name: string; expr: SExpr; span: Span; across?: boolean }
   // A value of one screen or component on the device, which the server never receives (docs/design/views.md).
   | { k: "own"; name: string; expr: SExpr; span: Span }
+  // A value a screen or a component works out from what it reads, read only, and worked out again where it is read.
+  | { k: "derived"; name: string; expr: SExpr; span: Span }
   | { k: "tell"; op: string; arg: string; args: SExpr[]; span: Span }
   | { k: "reject"; text: SExpr; span: Span }
   | { k: "forget"; subject: SExpr; span: Span }
@@ -237,6 +239,12 @@ class Parser {
         const name = this.eatId();
         this.eatSym("=");
         own.push({ k: "own", name, expr: this.expr(), span: t.span });
+      } else if (t.k === "id" && t.s === "derived") {
+        // `derived total = sum(lines) { l in l.price }`, kept with the own values, which its setup holds too.
+        this.i++;
+        const name = this.eatId();
+        this.eatSym("=");
+        own.push({ k: "derived", name, expr: this.expr(), span: t.span });
       } else if (view.screen && t.k === "kw" && t.s === "sees") {
         fail(t.span, `screen ${view.name} does not write sees: what it reads is worked out from its template, and a view's allow says who may read it`, "remove the line");
       } else if (view.screen && t.k === "kw" && t.s === "allow") {
@@ -282,7 +290,7 @@ class Parser {
         const model = ["effect", "shared", "record", "view", "flow", "enum", "message", "secret", "gate", "replica", "every", "test", "migrate", "screen", "component"].includes(word);
         fail(
           t.span,
-          model ? `${where} does not hold ${/^[aeiou]/.test(word) ? "an" : "a"} ${word}: it belongs to a .sky module` : `${where} holds imports, ${view.screen ? "params(...), allow, local, presence, was" : "props(...)"}, own values, pures, assets, styles, fonts, and texts, and not ${word}`,
+          model ? `${where} does not hold ${/^[aeiou]/.test(word) ? "an" : "a"} ${word}: it belongs to a .sky module` : `${where} holds imports, ${view.screen ? "params(...), allow, local, presence, derived, was" : "props(...), derived"}, own values, pures, assets, styles, fonts, and texts, and not ${word}`,
           model ? `declare it in a .sky module, and import that module here` : this.setupHelp(word, view.screen),
         );
       }

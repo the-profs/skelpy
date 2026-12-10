@@ -1,6 +1,6 @@
 # Design: screens and components written as markup
 
-Status: built, as [roadmap](../roadmap.md) 3.9 says: views are read, checked, drawn, import their files, icons, and texts, work out what a screen receives from its template, and read the states of a window; the old nodes are gone, and `check --fix` moves a screen of them to its view. The surface of a screen and `derived` are roadmap 4.3.
+Status: built, as [roadmap](../roadmap.md) 3.9 says: views are read, checked, drawn, import their files, icons, and texts, work out what a screen receives from its template, and read the states of a window; the old nodes are gone, and `check --fix` moves a screen of them to its view. The surface of a screen, why a value is what it is, the cause of a patch, and `derived` are built too, as roadmap 4.3 says.
 
 ## The problem
 
@@ -140,7 +140,7 @@ So `<button :disabled="pending book">`, `<p s-if="refusal book is some(why)" rol
 
 The contract of a screen is computed, and printed so a person, an auditor, or an agent can read it ([roadmap](../roadmap.md) 4.3). `skelpy surface Home` lists each name the screen reads and where it lives: on the server only, in the window (`local`), on the device only (`own`), kept current (a flow), personal and whose, a copy that may be old, a text of a language; and each effect it may call, with what that effect changes. `skelpy why Home b.name` says through which view, `allow`, and flow a value reaches the screen. Under `skelpy dev` a patch carries its cause, the effect, its caller, and what changed, so the page can say why it changed.
 
-A value worked out from others and named in the setup, `derived total = sum(lines) { l in l.price }`, is read only, worked out on the device when what it reads changes, and keeps the marks of what it reads, personal or a copy; it is Vue's `computed`, and the last thing a view-model held.
+A value worked out from others and named in the setup, `derived total = sum(lines) { l in l.price }`, is read only, worked out again where it is read, on the device, or on the server for a total of a flow, and keeps the marks of what it reads, personal or a copy; it is Vue's `computed`, and the last thing a view-model held.
 
 ## What a view imports
 

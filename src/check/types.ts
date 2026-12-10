@@ -695,6 +695,7 @@ class Checker {
       case "local":
       case "presence":
       case "own":
+      case "derived":
         scope.set(stmt.name, this.expr(stmt.expr, scope));
         return;
       case "assign": {

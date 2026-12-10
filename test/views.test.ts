@@ -8,6 +8,7 @@ import { innerUis } from "../src/check/walk.ts";
 import { textField } from "../src/client/fields.ts";
 import { uiValue } from "../src/wire/wire.ts";
 import { field, type Value } from "../src/value/value.ts";
+import { showExpr } from "../src/syntax/show.ts";
 import { join } from "path";
 import { collectProgram } from "../src/serve/bundle.ts";
 import { pageHtml, serveProgram } from "../src/serve/http.ts";
@@ -501,5 +502,39 @@ describe("the texts of each language", () => {
     expect(texts("a", false)).toBeUndefined();
     world.setLocal("a", "language", { t: "text", s: "it" });
     expect(texts("a", false)!.title).toEqual({ t: "list", xs: [{ t: "text", s: "Prenotazioni" }] });
+  });
+});
+
+describe("a derived value", () => {
+  // The texts a screen shows, each hole written back as its expression.
+  const holes = (prog: Program, screen: string) => {
+    const out: string[] = [];
+    const visit = (nodes: Ui[]) => {
+      for (const node of nodes) {
+        if (node.k === "text") for (const part of node.parts) if (part.k === "expr") out.push(showExpr(part.e));
+        innerUis(node).forEach(visit);
+      }
+    };
+    visit(prog.screens.get(screen)!.ui);
+    return out;
+  };
+
+  test("is worked out where it is read, from what it reads, and may read another", () => {
+    const prog = program({
+      "Home.skyview": home(`  <main>\n    <p>{label}</p>\n    <Tag :n="3" />\n  </main>`, `${withApp}  derived left = 20 - count(app.all) { b in true }\n  derived label = "{left} seats left for {name}"\n`),
+      "Tag.skyview": view(`  <b>{twice}</b>`, "  props(n: Int)\n  derived twice = n * 2\n"),
+    });
+    // A count of a flow is a total, worked out on the server over every row the window may see, as if it were written
+    // where the value is read.
+    expect(holes(prog, "Home")).toEqual(['"{20 - all#Home.1} seats left for {name}"', "3 * 2"]);
+    expect([...prog.totals.values()].map((total) => [total.screen, total.flow])).toEqual([["Home", "all"]]);
+  });
+
+  test("is read only, and its name is its own", () => {
+    const derived = `${plain}  derived shown = name.trim()\n`;
+    expect(mistakes({ "Home.skyview": home(`  <button @click="shown = 'x'">x</button>`, derived) })).toEqual(["Home.skyview:7: shown is derived: it is worked out from what it reads, and nothing sets it"]);
+    expect(mistakes({ "Home.skyview": home(`  <input s-model="shown" aria-label="x" />`, derived) })).toEqual(["Home.skyview:7: shown is derived: it is worked out from what it reads, and an input does not hold it"]);
+    expect(mistakes({ "Home.skyview": home(`  <ul><li s-for="shown in app.all key shown.id">x</li></ul>`, `  import app\n${derived}`) })).toEqual(["Home.skyview:8: shown is already made here, and a loop variable of that name would hide it"]);
+    expect(mistakes({ "Home.skyview": home(`  <p>{name}</p>`, `${plain}  derived name = "x"\n`) })[0]).toBe("Home.skyview:3: name is already made here, and a derived value of that name would hide it");
   });
 });

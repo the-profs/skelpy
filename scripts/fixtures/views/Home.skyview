@@ -5,6 +5,7 @@
   local stars = 1
   local link = "javascript:alert(1)"
   own listed = true
+  derived typed = draft.trim().length()
   texts "i18n/en.json", "i18n/it.json"
 </skelpy>
 
@@ -15,6 +16,7 @@
     <form s-form @submit="app.add(draft, stars)">
       <label>Text <input s-model="draft" /></label>
       <label>Stars <input s-model="stars" inputmode="numeric" /></label>
+      <p class="typed">{typed} typed</p>
       <button type="submit" :aria-busy="pending app.add">Add</button>
     </form>
     <p s-if="refusal app.add is some(why)" role="alert">{why}</p>
