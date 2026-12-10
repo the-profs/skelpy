@@ -40,7 +40,7 @@ export function screenSurface(prog: Program, name: string, map: ProgramMap = pro
     else if (prog.shared.has(server)) reached({ name: server, lives: "server", says: sharedText(map, server, fields) });
   }
   for (const total of prog.totals.values()) {
-    if (total.screen === name) reached({ name: total.name, lives: "total", says: `the ${total.expr.agg} of flow ${total.flow}, worked out on the server over every row the window may see, and sent as the one value, kept current` });
+    if (total.screen === name) reached({ name: showExpr(total.expr), lives: "total", says: `the ${total.expr.agg} of flow ${total.flow}, worked out on the server over every row the window may see, and sent as the one value, kept current` });
   }
   for (const [local, window] of prog.windows.get(name) ?? []) {
     const presence = screen.presence.find((stmt) => stmt.k === "presence" && stmt.name === local);
