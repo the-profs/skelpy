@@ -59,6 +59,10 @@ export function showExpr(expr: SExpr): string {
       return `declassify ${operand(expr.expr)}`;
     case "forgotten":
       return `forgotten ${showExpr(expr.subject)}`;
+    case "related": {
+      const roles = expr.roles ? ` as ${expr.roles.length === 1 ? expr.roles[0] : `(${expr.roles.join(", ")})`}` : "";
+      return `${operand(expr.who)} in ${operand(expr.row)}.${expr.relation.slice(expr.relation.lastIndexOf(".") + 1)}${roles}`;
+    }
     case "currency":
       return `${operand(expr.a)} ${expr.cur.toLowerCase()}`;
     case "fold":

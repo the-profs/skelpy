@@ -80,6 +80,9 @@ export type Item =
   | { k: "effect"; name: string; params: Param[]; ret?: SType; locks: string[]; reads: Read[]; body: Stmt[]; was?: Was; purposes?: string[]; place?: "outside" | "across"; span: Span }
   // `tenant Company members Member`: the organisations a program keeps apart, and who belongs to one.
   | { k: "tenant"; record: string; members: string; span: Span }
+  // `relation members of Project in memberships by project`: a row of `memberships` ties its `person` to the Project
+  // its `project` names (check/relation.ts). `across` lets it tie a person of another organisation, a guest.
+  | { k: "relation"; name: string; record: string; collection: string; by: string; across?: true; span: Span }
   // `own` are a view's own values, on the device (docs/design/views.md); `home` is the view of a screen that opens at `/`.
   // `markup` is a screen of a `.skyview`, which does not write `sees`: it sees the views of the flows it reads.
   | { k: "screen"; name: string; params: Param[]; sees: string[]; allow: SExpr | null; locals: Stmt[]; presence: Stmt[]; own?: Stmt[]; ui: Ui[]; home?: true; was?: Was; outside?: true; span: Span }
@@ -439,6 +442,22 @@ class Parser {
       if (!this.isId("members")) fail(this.peek().span, "a tenant names the record of who belongs to one", `tenant ${record} members Member`);
       this.i++;
       return { k: "tenant", record, members: this.qname(), span: t.span };
+    }
+    // `relation members of Project in memberships by project`: a word only where an item starts.
+    if (t.k === "id" && t.s === "relation" && this.peekAt(1).k === "id" && this.peekAt(1).span.line === t.span.line && this.isIdAt(2, "of")) {
+      this.i++;
+      const name = this.eatId();
+      this.i++;
+      const record = this.qname();
+      if (!this.isKw("in")) fail(this.peek().span, "a relation says the collection of its rows", `relation ${name} of ${record} in memberships by ${record.toLowerCase()}`);
+      this.eatKw("in");
+      const collection = this.qname();
+      if (!this.isId("by")) fail(this.peek().span, "a relation says the field of its rows that names the row it ties to", `relation ${name} of ${record} in ${collection} by ${record.toLowerCase()}`);
+      this.i++;
+      const by = this.eatId();
+      const across = this.isId("across") && this.isIdAt(1, "tenants");
+      if (across) this.i += 2;
+      return { k: "relation", name, record, collection, by, ...(across ? { across: true as const } : {}), span: t.span };
     }
     if (t.k === "id" && t.s === "purpose" && this.peekAt(1).span.line === t.span.line) {
       this.i++;
@@ -1549,6 +1568,25 @@ class Parser {
       if (op.k === "kw" && op.s === "is" && 3 >= min) {
         this.i++;
         left = deeper({ k: "is", a: left, pattern: this.isPattern(), span: op.span }, left);
+        continue;
+      }
+      // `caller in project.members as owner`: whether a row of a relation ties the person to the row.
+      if (op.k === "kw" && op.s === "in" && 3 >= min) {
+        this.i++;
+        const right = this.bin(4);
+        if (right.k !== "field") fail(right.span, "in is read of a relation of a row", "caller in project.members");
+        let roles: string[] | undefined;
+        if (this.isKw("as")) {
+          this.eatKw("as");
+          roles = [];
+          if (this.isSym("(")) {
+            this.eatSym("(");
+            do roles.push(this.eatId());
+            while (this.isSym(",") && this.eatSym(","));
+            this.eatSym(")");
+          } else roles.push(this.eatId());
+        }
+        left = deeper({ k: "related", who: left, row: right.a, relation: right.name, ...(roles ? { roles } : {}), span: op.span }, left, right.a);
         continue;
       }
       const text = op.k === "sym" || op.k === "kw" ? op.s : "";

@@ -75,6 +75,12 @@ export function mapChildExprs(e: SExpr, fn: (child: SExpr) => SExpr): SExpr {
       const subject = fn(e.subject);
       return subject === e.subject ? e : { ...e, subject };
     }
+    case "related": {
+      const who = fn(e.who);
+      const row = fn(e.row);
+      const rows = e.rows ? fn(e.rows) : undefined;
+      return who === e.who && row === e.row && rows === e.rows ? e : { ...e, who, row, ...(rows ? { rows } : {}) };
+    }
     case "record": {
       let changed = false;
       const fields = e.fields.map((item) => {

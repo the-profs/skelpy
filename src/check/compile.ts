@@ -1,3 +1,4 @@
+import { makesWithTies, settleRelations } from "./relation.ts";
 import { checkTenantScreens, settleTenant } from "./tenant.ts";
 import { checkPurposes } from "./purpose.ts";
 import { CompileError, CompileErrors, fail, type Span } from "../errors/errors.ts";
@@ -64,6 +65,7 @@ export function compile(source: string, items: Item[], linked = false): Program 
   items = [...items, operatorForget()];
   const prog = indexItems(items);
   attempt(() => settleTenant(prog, items));
+  attempt(() => settleRelations(prog, items));
   settle();
   for (const item of [...prog.screens.values(), ...prog.components.values()]) attempt(() => derive(item));
   settle();
@@ -152,6 +154,7 @@ function indexItems(items: Item[]): Program {
     gates: [],
     secrets: [],
     purposes: new Map(),
+    relations: new Map(),
     sends: [],
     widgets: new Map(),
     components: new Map(),
@@ -298,12 +301,13 @@ function checkEffects(prog: Program) {
     const first = effect.body[0];
     if (!first || first.k !== "allow") fail(effect.span, `effect ${effect.name} must start with allow`);
     const found = analyzeEffect(prog, effect);
-    if (found.identities.size > 1 && !makesOrganisation(prog, effect, found.identities)) {
+    if (found.identities.size > 1 && !makesOrganisation(prog, effect, found.identities) && !makesWithTies(prog, effect, found.identities)) {
       const shown = [...found.identities].sort().map(showIdentity).join(" and ");
       fail(effect.span, `effect ${effect.name} touches ${shown}`);
     }
     for (const miss of found.missing) {
-      fail(miss.span, `effect ${effect.name} must lock ${miss.name}`);
+      const relation = [...prog.relations.values()].find((one) => one.collection === miss.name);
+      fail(miss.span, `effect ${effect.name} must lock ${miss.name}`, relation ? `a relation's rows are read whole, as a count reads them: effect ${effect.name}(...) locks ${miss.name}` : undefined);
     }
     checkCrossings(effect, prog);
     checkPayload(effect, prog);

@@ -484,6 +484,11 @@ class Resolver {
         item.record = this.ref(item.record, item.span);
         item.members = this.ref(item.members, item.span);
         return item;
+      case "relation":
+        item.name = canonical(this.module, item.name);
+        item.record = this.ref(item.record, item.span);
+        item.collection = this.ref(item.collection, item.span);
+        return item;
       case "widget":
         item.name = canonical(this.module, item.name);
         for (const param of [...item.props, ...item.events.flatMap((event) => event.params)]) this.type(param.type);
@@ -610,6 +615,12 @@ class Resolver {
         break;
       case "is":
         if (e.pattern.k === "tag") e.pattern.name = this.ref(e.pattern.name, e.span);
+        break;
+      // `p.members` names a relation of this file, or of a module it imports by its last part, which the compiler
+      // finds (check/relation.ts); a role is a tag.
+      case "related":
+        e.relation = this.plain(e.relation);
+        if (e.roles) e.roles = e.roles.map((role) => this.ref(role, e.span));
         break;
     }
     return mapChildExprs(e, (child) => this.expr(child));

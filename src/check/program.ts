@@ -25,6 +25,7 @@ export type QueueNeed = {
   param?: string;
 };
 
+import type { Relation } from "./relation.ts";
 import type { Tenant } from "./tenant.ts";
 
 export type Send = { effect: string; system: string; purpose: string; fields: string[] };
@@ -52,6 +53,8 @@ export type Program = {
   sends: Send[];
   // The organisations a program keeps apart, when it has a tenant (check/tenant.ts).
   tenant?: Tenant;
+  // Who the rows of a collection tie to the rows of another, by name (check/relation.ts).
+  relations: Map<string, Relation>;
   // The widgets the views import, by name: code that Skelpy does not write, run apart from the page (roadmap 3.10).
   widgets: Map<string, Item & { k: "widget" }>;
   components: Map<string, Item & { k: "component" }>;

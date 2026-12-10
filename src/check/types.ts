@@ -1029,6 +1029,8 @@ class Checker {
       case "forgotten":
         this.expr(e.subject, scope);
         return BOOL;
+      case "related":
+        return this.related(e, scope);
       case "declassify":
         return this.expr(e.expr, scope);
       case "name":
@@ -1286,6 +1288,31 @@ class Checker {
     }
     this.err(e.span, `cannot ${op} ${show(a)} and ${show(b)}`);
     return ANY;
+  }
+
+  // `who in row.members as Owner`: a person, and a row of the relation's record or its Id; each role is a tag of the
+  // enum of the rows' role. What it reads is the relation's collection, which check/relation.ts wrote on it.
+  private related(e: SExpr & { k: "related" }, scope: Scope): Ty {
+    const relation = this.prog.relations.get(e.relation);
+    const who = this.expr(e.who, scope);
+    if (!fits(who, ID)) this.err(e.who.span, `who is in a relation is a person, an Id, and this is ${show(who)}`);
+    const row = this.expr(e.row, scope);
+    if (!relation) return BOOL;
+    const of = relation.record.slice(relation.record.lastIndexOf(".") + 1);
+    if (!fits(row, ID) && !(row.k === "rec" && row.name === relation.record)) {
+      this.err(e.row.span, `${of.slice(0, 1).toLowerCase()}${of.slice(1)}.${e.relation.slice(e.relation.lastIndexOf(".") + 1)} reads a ${of} or its Id, and this is ${show(row)}`);
+    }
+    if (!e.roles) return BOOL;
+    const rows = this.prog.records.get(this.prog.shared.get(relation.collection)?.type?.arg?.name ?? "");
+    const role = relation.role ? rows?.fields.find((field) => field.name === relation.role) : undefined;
+    if (!role) {
+      this.err(e.span, `the rows of ${relation.collection} have no role, so as asks for none`, `add role: Role to the record of ${relation.collection}, or remove as`);
+      return BOOL;
+    }
+    for (const name of e.roles) {
+      if (this.prog.tags.get(name) !== role.type.name) this.errName(e.span, `${name} is not a role of ${relation.collection}, which are the tags of ${role.type.name}`, name, this.prog.enums.get(role.type.name)?.tags ?? []);
+    }
+    return BOOL;
   }
 
   private isTest(e: SExpr & { k: "is" }, scope: Scope): Ty {
