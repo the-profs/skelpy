@@ -1,6 +1,6 @@
 # Design: models and services a program sends to
 
-Status: built, as [roadmap](../roadmap.md) 4.5 says. The reference is in [Models and services](../reference.md#models-and-services).
+Status: built, released in 0.4.0, as [roadmap](../roadmap.md) 4.5 says. The reference is in [Models and services](../reference.md#models-and-services).
 
 ## The problem
 

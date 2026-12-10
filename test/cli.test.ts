@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { folders, writeMoved } from "./helpers.ts";
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, readdirSync, writeFileSync } from "fs";
 import { join } from "path";
 import manifest from "../package.json";
 
@@ -85,16 +85,15 @@ describe("the command line acts where it is told", () => {
 
   test("call names the organisation an effect of one runs in", () => {
     const dir = folder();
-    const project = join(import.meta.dir, "../projects/teams");
-    for (const name of ["sky.json", "teams.sky", "Start.skyview", "Projects.skyview", "teams.css"]) writeFileSync(join(dir, name), readFileSync(join(project, name)));
-    const sky = join(dir, "teams.sky");
-    const unnamed = run(["call", "add_project", sky, "Rockets"], dir);
+    const sky = join(dir, "app.sky");
+    writeFileSync(sky, `record Org {\n  id: Id\n  name: Text\n}\nrecord Member {\n  id: Id\n  person: Id\n}\nrecord Item {\n  id: Id\n  title: Text\n}\nshared orgs: List[Org] = []\nshared members: List[Member] = []\nshared items: List[Item] = []\ntenant Org members Member\neffect open_org(name: Text) -> Id outside tenant {\n  allow anyone\n  let id = Id.new()\n  orgs[id] <- Org { id: id, name: name }\n  id\n}\neffect add_item(title: Text) {\n  allow anyone\n  let id = Id.new()\n  items[id] <- Item { id: id, title: title }\n}\n`);
+    const unnamed = run(["call", "add_item", sky, "a"], dir);
     expect(unnamed.code).toBe(2);
-    expect(unnamed.err).toContain("add_project runs inside an organisation, so the call says which: --in <id>");
-    const made = run(["call", "open_company", sky, "Acme"], dir).out.split("\n");
+    expect(unnamed.err).toContain("add_item runs inside an organisation, so the call says which: --in <id>");
+    const made = run(["call", "open_org", sky, "alpha"], dir).out.split("\n");
     expect(made[0]).toBe("ok");
-    expect(run(["call", "add_project", sky, "Rockets", "--in", made[1]!], dir).out.split("\n")[0]).toBe("ok");
-    const nowhere = run(["call", "add_project", sky, "Rockets", "--in", "0".repeat(32)], dir);
+    expect(run(["call", "add_item", sky, "a", "--in", made[1]!], dir).out.split("\n")[0]).toBe("ok");
+    const nowhere = run(["call", "add_item", sky, "a", "--in", "0".repeat(32)], dir);
     expect(nowhere.code).toBe(1);
     expect(nowhere.err).toContain("forbidden");
   });

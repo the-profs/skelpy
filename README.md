@@ -136,7 +136,7 @@ Here is what each part does.
 | `flow tonight ... limit 20` | A window receives at most 20 rows, and only the rows that change are sent again. |
 | `count(tonight)`, `sum(tonight)` | The server works out these totals over every booking and sends only the numbers. |
 | `allow anyone`, `reject` | `allow` says who may call an effect. A refusal is an answer the caller sees, and nothing is written. |
-| `test` | The test runs with `skelpy test`. `skelpy test --simulate` runs it 1000 times, each time with messages delayed, repeated, or lost in between. |
+| `test` | The test runs with `skelpy test`. `skelpy test --simulate` runs it a thousand times, each time with messages delayed, reordered, or delivered twice, and the server stopped and started again, in between. |
 
 ## The compiler stops the leaks
 
@@ -223,6 +223,7 @@ Screens
 | | |
 | --- | --- |
 | **Databases** | PostgreSQL, MySQL, and SQLite. A query waits outside the transaction, and a write goes through an outbox, delivered once by its key. `skelpy check --db` asks the database about every statement before the program runs. |
+| **Organisations kept apart** | `tenant Company members Member`: every row belongs to one company, an effect and a window read only their company's rows, and what would cross from one company to another does not compile. |
 | **Messages between effects** | `after 0.ms take(line.product, line.qty) key line.id then done(id) else undo(id)` is a step that runs once, survives a restart, and says what follows. A bounded `for` sends one message for each line. |
 | **Durable log** | Every commit is an event in a SQLite log, synced before the answer is sent. `skelpy dev --at <instant>` shows the state as it was then. `skelpy copy` and `skelpy restore` back the log up and put it back. |
 | **Slow networks** | `skelpy dev --slow` shows what a phone on a weak connection would wait for. Each patch shows its size. |
@@ -276,11 +277,12 @@ bun src/serve/cli.ts dev examples/bistro/bistro.sky
 - [`examples/register/register.sky`](examples/register/register.sky): a list of records, a view that hides a field, and a second screen.
 - [`examples/rooms/rooms.sky`](examples/rooms/rooms.sky): forms, refusals shown in place, and a URL for each screen.
 - [`examples/notes/notes.sky`](examples/notes/notes.sky): a long list scrolled one window at a time, and a dialog.
-- [`projects/`](projects): complete programs, such as restaurant bookings and a language school's courses, each with its tests.
+- [`examples/signup/signup.sky`](examples/signup/signup.sky): an input that refuses a text, with its label and its hint.
+- [`projects/`](projects): complete programs, restaurant bookings, a language school's courses, and the projects of companies kept apart, each with its tests and a check in a browser.
 
 ## Status
 
-The latest release is [0.4.0](https://github.com/the-profs/skelpy/releases/tag/v0.4.0): screens and components written as views, with widgets in a sandboxed frame; personal data sealed with a key for each person, kept for a purpose and for a time, exported by `skelpy person`, and sent to a model or a service only for a purpose and only where `forget` reaches; the record of processing; what a window receives and why, with `skelpy surface` and `skelpy why`; screens the keyboard reaches; and the measure of an agent writing Skelpy against TypeScript. The [changelog](CHANGELOG.md) lists it all.
+The latest release is [0.4.0](https://github.com/the-profs/skelpy/releases/tag/v0.4.0): screens and components written as views, with widgets in a sandboxed frame; personal data sealed with a key for each person, kept for a purpose and for a time, exported by `skelpy person`, and sent to a model or a service only for a purpose and only where `forget` reaches; the record of processing; what a window receives and why, with `skelpy surface` and `skelpy why`; screens the keyboard reaches; and the measure of an agent writing Skelpy against TypeScript. On `main` after it: organisations kept apart. The [changelog](CHANGELOG.md) lists it all.
 
 Skelpy suits applications where people share live data: bookings, orders, classes, shared lists, back offices. It is a poor fit for a brochure site, a batch job with no interface, or an app that is mostly local animation with no shared data.
 

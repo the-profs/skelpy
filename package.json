@@ -13,10 +13,10 @@
   },
   "scripts": {
     "test": "bun test",
-    "bench": "bun bench/commit.ts && bun bench/personal.ts && bun bench/fanout.ts && bun bench/mine.ts && bun bench/tenant.ts && bun bench/disk.ts && bun bench/open.ts && bun bench/store.ts && bun bench/query.ts",
+    "bench": "bun scripts/verify.ts bench",
     "verify": "bun scripts/verify.ts",
-    "dev": "bun src/serve/cli.ts dev examples/stock.sky",
-    "check": "bun src/serve/cli.ts test examples/stock.sky",
+    "dev": "bun src/serve/cli.ts dev examples/stock/stock.sky",
+    "check": "bun src/serve/cli.ts test examples/stock/stock.sky",
     "types": "tsc --noEmit -p ."
   },
   "engines": {

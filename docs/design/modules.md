@@ -1,6 +1,6 @@
 # Design: programs in many files, folders, and packages
 
-Status: decided on 2026-12-06. The choices marked **Decision** were made with the maintainer.
+Status: built, released in 0.4.0, as [roadmap](../roadmap.md) 1.1 and 1.2 say; decided on 2026-12-06, and the choices marked **Decision** were made with the maintainer.
 
 Built so far: `import` in its three forms, `export` on every named declaration, `export import`, front files, `internal` folders, state written only by its module, no cycles, unused imports refused, stored names with their module, `was` on a shared, a record, an enum, and an effect, reloading, building, and `skelpy test` on a folder. Built too: the program's manifest says `main` and `skelpy`, test files, and `skelpy graph`. Packages are made of modules, and `use` has the forms of `import`. Packages can be required by their path. Still to build: `skelpy move`, `was` on secrets, gates, and screens, and `internal` folders in a package. An enum's tags are named by its module.
 

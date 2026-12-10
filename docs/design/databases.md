@@ -1,6 +1,6 @@
 # Design: connecting to a database
 
-Status: reads and writes of PostgreSQL, MySQL, and SQLite, and `skelpy check --db`, are built (see Databases in the reference). MongoDB is to come.
+Status: built in part, released in 0.4.0: reads and writes of PostgreSQL, MySQL, and SQLite, and `skelpy check --db` (see [Databases](../reference.md#databases) in the reference). MongoDB is to come.
 
 ## The problem
 

@@ -1,9 +1,10 @@
 // Runs everything that can be run on one machine: the suite, the program tests, the benchmarks, the build the
-// release uses, and a real browser when Playwright is installed. It stops at the first failure, and runs on Linux,
-// macOS, and Windows: `bun run verify`.
+// release uses, and the checks in a real browser when Playwright is installed. It stops at the first failure, and
+// runs on Linux, macOS, and Windows: `bun run verify`. `bun run bench` runs the benchmarks alone.
 import { existsSync, mkdtempSync, renameSync, rmSync } from "fs";
 import { tmpdir } from "os";
 import { join, resolve } from "path";
+import { benches, browserChecks } from "./lib/checks.ts";
 
 const root = resolve(import.meta.dir, "..");
 const step = (what: string) => console.log(`\n== ${what}`);
@@ -13,13 +14,21 @@ function run(...cmd: string[]) {
   if (proc.exitCode !== 0) throw new Error(`bun ${cmd.join(" ")} failed`);
 }
 
+if (process.argv[2] === "bench") {
+  for (const bench of benches(root)) {
+    step(bench);
+    run(bench);
+  }
+  process.exit(0);
+}
+
 step(`bun ${Bun.version}`);
 step("interpreter suite");
 run("test");
 step("program tests");
 run("src/serve/cli.ts", "test");
 step("benchmarks");
-for (const bench of ["commit", "personal", "fanout", "mine", "disk", "open", "store", "query"]) run(`bench/${bench}.ts`);
+for (const bench of benches(root)) run(bench);
 step("release build");
 // The release script replaces dist/ and release/, so what was there is put away first and put back after.
 const kept = mkdtempSync(join(tmpdir(), "skelpy-verify-"));
@@ -41,7 +50,7 @@ try {
 }
 if (playwright) {
   step("browser");
-  for (const check of ["scripts/browser.ts", "scripts/field.ts", "scripts/tls.ts", "projects/booking/browser.ts", "scripts/keys.ts"]) run(check);
+  for (const check of browserChecks(root)) run(check);
 } else {
   step("browser: skipped, Playwright is not installed (npm install --no-save playwright)");
 }
