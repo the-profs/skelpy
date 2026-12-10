@@ -506,7 +506,7 @@ describe.skipIf(!url)("skelpy check --db", () => {
     await admin!.unsafe(`create schema ${schema}`);
     await admin!.unsafe(`create table ${schema}.items (id bigint primary key, name text not null, price_cents bigint not null, note text)`);
     const dir = mkdtempSync(join(tmpdir(), "skelpy-check-"));
-    const program = (columns: string) => `record Item {\n  id: Int\n  name: Text\n  price: Money[eur]\n  note: Option[Text]\n}\nsecret shop = postgres(env("SKELPY_TEST_POSTGRES"))\neffect all(shop: secret) -> List[Item] {\n  allow anyone\n  shop.query[Item]("select ${columns} from ${schema}.items")\n}\neffect add(shop: secret, id: Int, name: Text) {\n  allow anyone\n  after 0.ms shop.exec("insert into ${schema}.items (id, name, price_cents) values ($1, $2, 0)", id, name) key id else no(id)\n}\neffect no(id: Int) {\n  allow caller == clock\n}\nscreen Page { text "x" }\n`;
+    const program = (columns: string) => `record Item {\n  id: Int\n  name: Text\n  price: Money[eur]\n  note: Option[Text]\n}\nsecret shop = postgres(env("SKELPY_TEST_POSTGRES"))\neffect all(shop: secret) -> List[Item] {\n  allow anyone\n  shop.query[Item]("select ${columns} from ${schema}.items")\n}\neffect add(shop: secret, id: Int, name: Text) {\n  allow anyone\n  after 0.ms shop.exec("insert into ${schema}.items (id, name, price_cents) values ($1, $2, 0)", id, name) key id else no(id)\n}\neffect no(id: Int) {\n  allow caller == clock\n}\n`;
     const run = (text: string) => {
       const path = join(dir, "app.sky");
       writeFileSync(path, text);
