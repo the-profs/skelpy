@@ -18,6 +18,9 @@ export shared courses: List[Course] = []
 
 export flow all_courses(courses) as CourseCard limit 50 sort title
 
+// A copy of the courses that another module reads a title from. It moves when a course is opened.
+export replica course_titles of courses = []
+
 export effect open_course(title: Text, teacher: Id) -> Id {
   allow caller == operator
   if title == "" {
@@ -25,6 +28,7 @@ export effect open_course(title: Text, teacher: Id) -> Id {
   }
   let id = Id.new()
   courses[id] <- Course { id: id, title: title, teacher: teacher }
+  after 0.ms publish(id, title, teacher)
   id
 }
 
@@ -44,4 +48,10 @@ export effect enrol(course: Id, personal name of caller: Text) {
 // An enrolment refused, because the student holds one in the course already, leaves nothing to undo.
 effect not_enrolled(attempt: Id) {
   allow caller == clock
+}
+
+// The copy of a course, a moment after it was opened: what other modules read, which may be that moment old.
+effect publish(id: Id, title: Text, teacher: Id) {
+  allow caller == clock
+  course_titles[id] <- Course { id: id, title: title, teacher: teacher }
 }

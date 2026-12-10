@@ -7,3 +7,17 @@ export effect forget_me() {
   forget caller
 }
 
+// The seats of each course with its title, read from a copy of the catalog, which may be a moment old: a course
+// opened a moment ago shows its seats, and its title as soon as the copy has it.
+import catalog
+import seats
+
+export view SeatsOfCourse(seats.Seats) {
+  allow anyone
+  id
+  left
+  title = catalog.course_titles[id].title
+}
+
+export flow seats_left(seats.seats) as SeatsOfCourse limit 50
+
