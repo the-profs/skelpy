@@ -87,7 +87,7 @@ function screenCalls(ui: Ui[]): string[] {
 export function systemText(prog: Program, name: string): string {
   const secret = prog.secrets.find((item) => item.name === name);
   if (!secret) return name;
-  const keeps = secret.keepsNothing ? ", which keeps nothing of it, as the program says" : "";
+  const keeps = secret.keepsNothing ? ", which keeps nothing of it, as the program says" : secret.forgetPath !== undefined ? `, which deletes a person's data when forget asks it, at ${secret.forgetPath}` : "";
   if (secret.source === "model") return `${name}, a model at ${secret.address}${keeps}`;
   if (secret.source === "http") return `${name}, a service at ${secret.address}${keeps}`;
   const where = secret.source === "connect" ? secret.env : secret.file ?? `the address in ${secret.env}`;

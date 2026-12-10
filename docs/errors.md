@@ -1334,7 +1334,7 @@ effect suggest(personal question of caller: Text) -> Int for support {
 
 ## kept-elsewhere
 
-`forget` clears every copy of a person's data the program makes, and could not reach one another system keeps. So a model or a service is sent a person's data only when the program says it keeps nothing of what it is sent: `secret helper = model(...) keeps nothing`. That is the program's word, which the record of processing states as such: say it only when the system keeps nothing, as a model under an agreement that it keeps no request, and otherwise send it nothing of a person's. A query of a database only reads what it is sent; the stand-in of tests runs a query that names no kind as it is, an insert too, so a person's data goes only to a query that names the kind of its rows.
+`forget` clears every copy of a person's data the program makes, and could not reach one another system keeps. So a model or a service is sent a person's data only when the program says what becomes of it there: `secret helper = model(...) keeps nothing`, when it keeps nothing of what it is sent, as a model under an agreement that it keeps no request; or, for a service that stores, `secret crm = http(...) forget "/people/{id}"`, the path where it deletes a person, which a forget asks and waits for. That is the program's word, which the record of processing states as such; when neither is true, send it nothing of a person's. A query of a database only reads what it is sent; the stand-in of tests runs a query that names no kind as it is, an insert too, so a person's data goes only to a query that names the kind of its rows.
 
 ```sky wrong
 purpose support "Answering a person's questions about their order"

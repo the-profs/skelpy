@@ -585,6 +585,33 @@ describe("skelpy forget", () => {
   });
 });
 
+describe("skelpy forget and a service that deletes a person", () => {
+  test("says forgotten here and names the service until it has said it deleted the person", () => {
+    const dir = mkdtempSync(join(tmpdir(), "skelpy-forget-"));
+    const sky = join(dir, "app.sky");
+    // A service on this machine that does not answer: its delete is tried again, and the person is not forgotten yet.
+    const source = `purpose support "Answering"\nrecord Member {\n id: Id\n personal name of id: Text for support\n}\nshared members: List[Member] = []\nsecret crm = http("http://127.0.0.1:9", env("CRM_TOKEN")) forget "/people/{id}"\neffect join(personal name of caller: Text) for support {\n allow anyone\n members[caller] <- Member { id: caller, name: name }\n}\neffect share(personal name of caller: Text) for support {\n allow anyone\n let said = crm.post("/people", name) for support\n}\n`;
+    writeFileSync(sky, source);
+    const w = new World(load(source));
+    attachLog(w, `${sky}.log`);
+    const anna = w.bind("anna", "t-anna");
+    w.call("join", "anna", [vtext("Anna Private")]);
+    w.flush?.();
+    w.closeLog?.();
+    const hex = Buffer.from((anna as { b: Uint8Array }).b).toString("hex");
+    const done = Bun.spawnSync([process.execPath, join(import.meta.dir, "../src/serve/cli.ts"), "forget", hex, sky], { stdout: "pipe", stderr: "pipe", env: { ...process.env, CRM_TOKEN: "t" } });
+    expect(done.exitCode).toBe(0);
+    expect(done.stdout.toString()).toContain("forgotten here; crm has not yet said it deleted the person, and the server asks again until it does");
+    // The delete waits in the log, for the server to send.
+    const again = new World(load(source));
+    attachLog(again, `${sky}.log`);
+    expect(again.erasing(anna)).toEqual(["crm"]);
+    expect(again.forgotten(anna)).toBe(false);
+    again.closeLog?.();
+    rmSync(dir, { recursive: true, force: true });
+  }, 30_000);
+});
+
 describe("a log has one writer", () => {
   test("a second writer is refused, and a command asks the server that holds the log", async () => {
     const dir = mkdtempSync(join(tmpdir(), "skelpy-writer-"));

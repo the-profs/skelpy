@@ -70,7 +70,7 @@ function sentFor(prog: Program, purpose: string): Sent[] {
     seen.add(`${send.system}\0${send.effect}`);
     const kind = secret.source === "model" ? "model" : secret.source === "http" ? "service" : "database";
     const address = secret.address ?? systemText(prog, secret.name).replace(/^.* at /, "");
-    const keeps = kind === "database" ? "reads it and keeps nothing of it" : "keeps nothing of it, as the program says";
+    const keeps = kind === "database" ? "reads it and keeps nothing of it" : secret.forgetPath !== undefined ? `deletes a person's data when forget asks it, at ${secret.forgetPath}` : "keeps nothing of it, as the program says";
     return [{ system: send.system, kind, address, by: send.effect, keeps }];
   });
 }

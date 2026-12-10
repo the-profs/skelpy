@@ -3,7 +3,9 @@
 // the environment's; what is sent goes to that address only, and nothing of what comes back is run.
 
 // A call to another system: a model asked a prompt, or a path of a service read or sent a value as JSON.
-export type Asked = { method: "ask"; prompt: string } | { method: "get"; path: string } | { method: "post"; path: string; body: unknown };
+// `delete` is what `forget` asks of a service that deletes a person: it answers once it is done, and a person who is
+// not there is done too.
+export type Asked = { method: "ask"; prompt: string } | { method: "get"; path: string } | { method: "post"; path: string; body: unknown } | { method: "delete"; path: string };
 
 // A client answers at once, as the stand-in of tests does, or later.
 export type Client = (asked: Asked) => string | Promise<string>;
@@ -18,14 +20,59 @@ export const MODEL_TOKENS = 2048;
 
 export type OutsideSecret = { name: string; source: "model" | "http"; address: string; model?: string; env: string };
 
+// How many times a call that may be asked again is, after the first, and how long it waits before the first of them,
+// twice as long before the next.
+export const RETRIES = 2;
+export const RETRY_MS = 500;
+
 // The client of a secret, with its key. `memory://` is the stand-in of tests: a model answers the prompt it was
-// asked, and a service the request it was sent, so a test reads what went out.
+// asked, and a service keeps what is posted to a path and gives it back to a get of that path, so a test reads what
+// went out.
 export function clientOf(secret: OutsideSecret, key: string): Client {
-  if (secret.address.startsWith("memory://")) {
-    return (asked) => (asked.method === "ask" ? asked.prompt : asked.method === "get" ? `GET ${asked.path}` : `POST ${asked.path} ${JSON.stringify(asked.body)}`);
-  }
+  if (secret.address.startsWith("memory://")) return secret.source === "model" ? memoryModel : memoryService();
   if (!key) throw new Error(`${secret.env} is not set, so ${secret.address} is not asked`);
-  return secret.source === "model" ? modelClient(secret.address, secret.model!, key) : serviceClient(secret.address, key);
+  return retried(secret.source === "model" ? modelClient(secret.address, secret.model!, key) : serviceClient(secret.address, key));
+}
+
+const memoryModel: Client = (asked) => {
+  if (asked.method !== "ask") throw new Error("a model is asked");
+  return asked.prompt;
+};
+
+function memoryService(): Client {
+  const kept = new Map<string, string>();
+  return (asked) => {
+    if (asked.method === "ask") throw new Error("a service is asked by get or post");
+    if (asked.method === "post") {
+      const text = JSON.stringify(asked.body);
+      kept.set(asked.path, text);
+      return text;
+    }
+    if (asked.method === "get") {
+      const found = kept.get(asked.path);
+      if (found === undefined) throw new ServiceError(404);
+      return found;
+    }
+    for (const path of [...kept.keys()]) if (path === asked.path || path.startsWith(`${asked.path}/`)) kept.delete(path);
+    return "";
+  };
+}
+
+// A model asked and a path read are asked again when the other system was busy or could not be reached, since asking
+// again changes nothing there. A post is not, since it could be done twice; a delete is, by the outbox, until done.
+function retried(client: Client): Client {
+  return async (asked) => {
+    if (asked.method === "post" || asked.method === "delete") return client(asked);
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await client(asked);
+      } catch (err) {
+        const again = err instanceof ServiceError ? err.retry : err instanceof TypeError;
+        if (!again || attempt >= RETRIES) throw err;
+        await new Promise((done) => setTimeout(done, RETRY_MS * 2 ** attempt));
+      }
+    }
+  };
 }
 
 function modelClient(address: string, model: string, key: string): Client {
@@ -39,7 +86,7 @@ function modelClient(address: string, model: string, key: string): Client {
       redirect: "error",
     });
     // What a model said of a request it refused may hold what it was sent, so only its status is said.
-    if (!res.ok) throw new Error(`the model answered ${res.status}`);
+    if (!res.ok) throw new ServiceError(res.status, "the model");
     const data = (await bounded(res)) as { content?: { type: string; text?: string }[] };
     const text = (data.content ?? []).filter((block) => block.type === "text").map((block) => block.text ?? "").join("");
     return text;
@@ -50,16 +97,28 @@ function serviceClient(address: string, key: string): Client {
   return async (asked) => {
     if (asked.method === "ask") throw new Error("a service is asked by get or post");
     const res = await fetch(pathOf(address, asked.path), {
-      method: asked.method === "get" ? "GET" : "POST",
+      method: asked.method.toUpperCase(),
       headers: { authorization: `Bearer ${key}`, ...(asked.method === "post" ? { "content-type": "application/json" } : {}) },
       ...(asked.method === "post" ? { body: JSON.stringify(asked.body) } : {}),
       signal: AbortSignal.timeout(SERVICE_MS),
       // A redirect could take the request, and its key, to another address.
       redirect: "error",
     });
-    if (!res.ok) throw new Error(`the service answered ${res.status}`);
+    if (asked.method === "delete" && res.status === 404) return "";
+    if (!res.ok) throw new ServiceError(res.status);
     return (await bounded(res, false)) as string;
   };
+}
+
+// A status a service answered. 429 and 5xx say it may answer later; another says it never will.
+export class ServiceError extends Error {
+  constructor(readonly status: number, who = "the service") {
+    super(`${who} answered ${status}`);
+  }
+
+  get retry(): boolean {
+    return this.status === 429 || this.status >= 500;
+  }
 }
 
 // The address of a path of a service: under the service's address, and never another host or a path above it.

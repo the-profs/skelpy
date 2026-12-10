@@ -1,5 +1,5 @@
 import { mentionsField } from "../check/walk.ts";
-import type { SExpr } from "../syntax/expr.ts";
+import type { SExpr, SType } from "../syntax/expr.ts";
 import { rowAt } from "../value/rows.ts";
 import { equal, field, fitsInt, isTruthy, rec, reveal, shortId, show, vint, vbool, vtext, NONE, type Value } from "../value/value.ts";
 
@@ -24,7 +24,7 @@ export type EvalHooks = {
   query?: (recv: Value, sql: string, params: Value[], read?: { kind: string; one: boolean }) => Value;
   verify?: (recv: Value, text: string) => boolean;
   // A call to a model or a service: `helper.ask(prompt)`, `crm.get(path)`, `crm.post(path, value)`.
-  outside?: (recv: Value, method: string, args: Value[]) => Value;
+  outside?: (recv: Value, method: string, args: Value[], kind?: SType) => Value;
   pure?: (name: string, args: Value[], env: Env) => Value | undefined;
   isMessage?: (name: string) => boolean;
   message?: (name: string, args: Value[], env: Env) => Value;
@@ -210,7 +210,7 @@ export function evalExpr(e: SExpr, env: Env, hooks?: EvalHooks): Value {
         const recv = evalExpr(e.recv, env, hooks);
         if (recv.t === "tag" && recv.name.startsWith("secret:")) {
           if (!hooks?.outside) throw new Error(`${e.name} is only available on the server`);
-          return hooks.outside(recv, e.name, e.args.map((arg) => evalExpr(arg, env, hooks)));
+          return hooks.outside(recv, e.name, e.args.map((arg) => evalExpr(arg, env, hooks)), e.kind);
         }
       }
       if (e.name === "verify" && e.args.length === 1) {

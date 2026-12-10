@@ -117,8 +117,11 @@ function checkSends(prog: Program, effect: Item & { k: "effect" }, err: (span: S
     prog.sends.push({ effect: effect.name, system: secret.name, purpose, fields: from });
     // forget clears every copy the program makes (design-limits rule 14), and could not reach one kept by another
     // system. A query only reads what it is sent.
-    if (!isDatabase(secret.source) && !secret.keepsNothing) {
-      err(e.span, `${call} sends a person's data to ${secret.name}, which may keep it where forget does not reach`, `secret ${secret.name} = ${secret.source}(...) keeps nothing, if ${secret.name} keeps nothing of what it is sent; otherwise send it nothing of a person's`);
+    if (!isDatabase(secret.source) && !secret.keepsNothing && secret.forgetPath === undefined) {
+      const help = secret.source === "http"
+        ? `secret ${secret.name} = http(...) forget "/people/{id}", the path where ${secret.name} deletes a person, or keeps nothing, if it keeps nothing of what it is sent`
+        : `secret ${secret.name} = model(...) keeps nothing, if ${secret.name} keeps nothing of what it is sent; otherwise send it nothing of a person's`;
+      err(e.span, `${call} sends a person's data to ${secret.name}, which may keep it where forget does not reach`, help);
     }
     // The stand-in of tests runs a query that names no kind as it is, an insert too.
     if (secret.source === "connect" && !e.kind) {

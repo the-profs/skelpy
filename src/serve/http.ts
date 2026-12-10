@@ -361,7 +361,9 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
           await world.afterCommit?.();
           broadcast(false);
         }
-        return Response.json({ ok: outcome.ok, failure: outcome.failure, reject: outcome.reject, ...(outcome.ok ? { result: resultText(outcome.result) } : {}) });
+        // A forget says the services that have not yet deleted the person, which the server asks until they do.
+        const erasing = outcome.ok && effect.s === "forget" && args.xs[0] ? world.erasing(args.xs[0]) : [];
+        return Response.json({ ok: outcome.ok, failure: outcome.failure, reject: outcome.reject, ...(outcome.ok ? { result: resultText(outcome.result) } : {}), ...(erasing.length ? { erasing } : {}) });
       }
       if (url.pathname === ROUTES.account && req.method === "GET") {
         const token = cookieToken(req, secureOf(req));
