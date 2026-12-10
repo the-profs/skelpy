@@ -8,13 +8,14 @@ export type Value =
   | { t: "rec"; f: [string, Value][]; type?: string; ver?: number }
   | { t: "none" }
   | { t: "some"; v: Value }
-  | { t: "personal"; subject: Value; v: Value }
+  // `until`, of a field the program keeps for a time: the end of the day after which it is cleared, in ms.
+  | { t: "personal"; subject: Value; v: Value; until?: bigint }
   | { t: "forgotten" }
   // Someone else's `personal` value, as a window that is not theirs receives it. Only the surface makes it.
   | { t: "sealed" }
   // A `personal` value as the log keeps it on disk: sealed with its subject's key, which `forget` deletes. Only the
   // journal makes it, as it writes a frame, and opens it again as it reads one (log/keys.ts).
-  | { t: "locked"; subject: Value; box: Uint8Array }
+  | { t: "locked"; subject: Value; box: Uint8Array; until?: bigint }
   | { t: "tag"; name: string };
 
 export const NONE: Value = { t: "none" };
@@ -131,9 +132,9 @@ export function equal(a: Value, b: Value): boolean {
     case "some":
       return b.t === "some" && equal(a.v, b.v);
     case "personal":
-      return b.t === "personal" && equal(a.subject, b.subject) && equal(a.v, b.v);
+      return b.t === "personal" && equal(a.subject, b.subject) && equal(a.v, b.v) && a.until === b.until;
     case "locked":
-      return b.t === "locked" && equal(a.subject, b.subject) && bytesEqual(a.box, b.box);
+      return b.t === "locked" && equal(a.subject, b.subject) && bytesEqual(a.box, b.box) && a.until === b.until;
     case "forgotten":
     case "sealed":
       return b.t === a.t;

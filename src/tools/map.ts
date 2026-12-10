@@ -2,7 +2,7 @@
 // it changes, what it schedules, what it reads from a database and writes to one; which effects change each piece
 // of state and which screens show it; whose personal data each field is. A person who reads the logic of a program
 // and not its code reads this, and `diffMaps` says what a change to the program changed in it.
-import { showType, showExpr } from "../syntax/show.ts";
+import { showDuration, showType, showExpr } from "../syntax/show.ts";
 import type { Program } from "../check/program.ts";
 import type { Action, Ui } from "../syntax/ui.ts";
 import type { SExpr } from "../syntax/expr.ts";
@@ -202,7 +202,7 @@ function guaranteesOf(prog: Program, screens: ScreenMap[]): string[] {
     for (const item of record.fields) {
       const readers = readersOf(prog, record, item);
       const reaches = readers.length ? `reaches ${readers.join("; ")}, and no one else` : "reaches no window and no other effect";
-      const kept = item.purposes ? `, kept for ${item.purposes.join(", ")}` : "";
+      const kept = `${item.purposes ? `, kept for ${item.purposes.join(", ")}` : ""}${item.keep !== undefined ? `${item.purposes ? "" : ", kept"} for ${showDuration(item.keep)}` : ""}`;
       out.push(`${record.name}.${item.name}${item.personal ? ` is personal data of ${item.personal}${kept}, which forget clears; it` : ""} ${reaches}`);
     }
   }

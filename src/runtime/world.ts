@@ -30,7 +30,7 @@ import { evalBound, evalExpr, type Env, type EvalHooks } from "../eval/eval.ts";
 import type { SExpr } from "../syntax/expr.ts";
 import { parse, type Item, type Stmt } from "../syntax/parser.ts";
 import { CROSS, applySchedule, argsHash, callKey, conflictMark, foldCrossings, foreignDeliveries, rowPatch, textOf, touches, type Crossing, type Delivery, type Event, type PendingJob } from "../log/log.ts";
-import { indexMarks, personalSubjects, sealAgainst, unindexMarks } from "../value/personal.ts";
+import { clearEnded, DAY, indexMarks, personalSubjects, sealAgainst, unindexMarks } from "../value/personal.ts";
 import { anyValue, equal, field, idKey, isTruthy, randomId, rec, reveal, vid, vint, vtext, NONE, listOf, type Value } from "../value/value.ts";
 import { accountId, CODE_LIFE_MS, CODES_PER_PERSON, codeKey, JOIN_FAILURES, JOIN_WINDOW_MS, newCode, newToken, hasRoom, openGate, take, tokenKey, verifyOperator, type Bucket } from "./call/admit.ts";
 import { deliverReady, headCrossing, readyHeads } from "./journal/crossing.ts";
@@ -774,7 +774,7 @@ export class World {
         for (const [name, value] of writes) final.set(name, value);
         const planned: { name: string; before: Value; existed: boolean; sealed: Value }[] = [];
         for (const [name, value] of final) {
-          planned.push({ name, before: this.shared.get(name) ?? NONE, existed: this.shared.has(name), sealed: sealAgainst(this.shared.get(name), value, this.prog) });
+          planned.push({ name, before: this.shared.get(name) ?? NONE, existed: this.shared.has(name), sealed: sealAgainst(this.shared.get(name), value, this.prog, this.turnTime ?? this.time) });
         }
         const changed: Record<string, Value> = {};
         const logged: Record<string, Value> = {};
@@ -1938,7 +1938,69 @@ export class World {
     for (const job of this.pending) consider(job.at);
     for (const job of this.everyNext) if (job.ms > 0) consider(job.at);
     for (const job of this.outbox) consider(job.at);
+    // A program that keeps a person's value for a time clears it when its day ends, so the clock wakes then.
+    if (this.keeps) consider(((this.time / DAY) + 1n) * DAY);
     return due;
+  }
+
+  // Whether the program keeps a person's value for a time (`keep`), which the clock clears.
+  private get keeps(): boolean {
+    return [...this.prog.records.values()].some((record) => record.fields.some((field) => field.keep !== undefined));
+  }
+
+  // The values the program keeps for a time whose day has ended: forgotten, as one event of the clock, `keep`, which
+  // says what it cleared, and then the keys of those days deleted, so every copy of the log loses them at once.
+  private clearKept() {
+    if (!this.keeps) return;
+    const now = this.time;
+    const logged: Record<string, Value> = {};
+    const changed: Record<string, Value> = {};
+    const rewritten: { name: string; before: Value; after: Value; rows: Value | null }[] = [];
+    for (const [name, before] of this.shared) {
+      const after = clearEnded(before, now);
+      if (after === before) continue;
+      const rows = rowPatch(before, after);
+      logged[name] = rows ?? rec({ before, after });
+      changed[name] = after;
+      rewritten.push({ name, before, after, rows });
+    }
+    if (rewritten.length) {
+      const seen = this.seq;
+      this.seq += 1n;
+      const event: Event = {
+        seq: this.seq,
+        time: now,
+        caller: this.clockId,
+        name: "keep",
+        args: { t: "list", xs: [vint(now)] },
+        result: NONE,
+        reads: { t: "list", xs: [] },
+        writes: rec(logged),
+        schema: Object.fromEntries(this.prog.version),
+        schedule: { t: "list", xs: [] },
+        gateKey: "",
+        declassify: NONE,
+        next: this.nextId,
+        call: "",
+      };
+      for (const item of rewritten) this.shared.set(item.name, item.after);
+      this.log.push(event);
+      try {
+        this.saved(event);
+      } catch (err) {
+        this.log.pop();
+        this.seq = seen;
+        for (const item of rewritten) this.shared.set(item.name, item.before);
+        this.serverLog(err instanceof Error ? err.message : String(err));
+        return;
+      }
+      this.noteEvent(event, rewritten);
+      this.lastChanged = changed;
+      this.lastCause = { caller: null, before: {} };
+      noteSession(this.surface(), "clock", "keep");
+    }
+    // After the log says it, so a crash between the two leaves a key whose values the log has already cleared.
+    this.keys.expire(now);
   }
 
   // The clock has reached `now`: what fell due runs, each as one event of the clock.
@@ -1957,6 +2019,7 @@ export class World {
     try {
       this.time += BigInt(ms);
       this.fireDue();
+      this.clearKept();
       if (this.autoDeliver) this.deliverCrossings();
     } finally {
       this.turnWrites = writes;

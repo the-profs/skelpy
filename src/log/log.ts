@@ -28,7 +28,8 @@ export type PendingJob = { name: string; args: Value[]; at: bigint; owner?: stri
 
 // What a log holds, as a number. 1 is a log of 0.2.0, which says nothing. 2 adds accounts, call ids, and hashed cookies.
 // 3 adds the salt that makes a frame valid in its place only. 4 seals a person's values with their key, which is
-// kept apart from the log, and the log keeps no key.
+// kept apart from the log, and the log keeps no key, and marks a value the program keeps for a time with the day it
+// is cleared after, sealed with its person's key for that day.
 // A version that reads a log that is newer than it knows stops and says so, and does not read it as a damaged one.
 export const LOG_FORMAT = 4;
 

@@ -93,3 +93,12 @@ export function showParam(param: Param): string {
   const name = param.personal ? `personal ${param.name} of ${param.personal}` : param.name;
   return `${param.secret ? "secret " : ""}${name}: ${showType(param.type)}`;
 }
+
+// A duration as a person says it: `2 years`, `30 days`, or in ms when it is no whole number of either.
+export function showDuration(ms: number): string {
+  const day = 86_400_000;
+  const say = (n: number, unit: string) => `${n} ${unit}${n === 1 ? "" : "s"}`;
+  if (ms % (365 * day) === 0) return say(ms / (365 * day), "year");
+  if (ms % day === 0) return say(ms / day, "day");
+  return `${ms} ms`;
+}
