@@ -38,6 +38,7 @@ export const KINDS: Kind[] = [
   { code: "arguments", pattern: / takes \d+ arguments?, found |^missing \S+$| needs [a-z_, ]+$/ },
   { code: "unknown-name", pattern: /^unknown (name|effect|pure|record|type|screen|tag|view|flow|collection|component|shared) |^no screen has an input named |^\S+ has no (?!field )\S+$| has no method |^\S+ has no methods$/ },
   { code: "no-field", pattern: / has no field |^\S+ is not a field of / },
+  { code: "syntax", pattern: /^expected .+, found |^unexpected |^a kind takes what it holds in brackets|^a let is a line of an effect or a test|, and takes no block$/ },
   { code: "wrong-kind", pattern: /, found |^cannot (add|subtract|compare|order|[a-z]+) .+ and | wants a Bool/ },
 ];
 

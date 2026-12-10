@@ -1,8 +1,8 @@
-import { showExpr } from "./show.ts";
+import { showExpr, showType } from "./show.ts";
 import { PREC } from "./prec.ts";
 import { readSource } from "./source.ts";
 export { PREC } from "./prec.ts";
-import { CompileError, fail, type Span } from "../errors/errors.ts";
+import { CompileError, CompileErrors, fail, type Span } from "../errors/errors.ts";
 import type { Param, Path, Pattern, SExpr, SType } from "./expr.ts";
 import { lex, UI_WORDS, type Tok } from "./lexer.ts";
 import type { Action, Look, OldUi, Ui } from "./ui.ts";
@@ -131,7 +131,8 @@ export const EXPORTABLE: ReadonlySet<Item["k"]> = new Set(["record", "enum", "vi
 export const MODULE_EXPORTABLE: ReadonlySet<Item["k"]> = new Set([...EXPORTABLE, "shared", "flow", "secret", "gate", "purpose", "old-screen", "old-component"]);
 
 export function parse(source: string, file?: string): Item[] {
-  return new Parser(lex(readSource(source), file)).program();
+  const parser = new Parser(lex(readSource(source), file));
+  return parser.finish(() => parser.program());
 }
 
 // The pieces of a view (syntax/view.ts), each read from its place in the file, `at`, so what is said of it names that
@@ -169,9 +170,11 @@ export function parseForAt(source: string, file: string, at: Span): ForHead {
 // A piece read whole: what follows it in its text is a mistake.
 function whole<T>(source: string, file: string, at: Span, read: (p: Parser) => T): T {
   const parser = new Parser(lex(source, file, at));
-  const out = read(parser);
-  parser.done();
-  return out;
+  return parser.finish(() => {
+    const out = read(parser);
+    parser.done();
+    return out;
+  });
 }
 
 // What `for item in source key k` says: a flow, with its arguments, or a list read in place.
@@ -199,7 +202,28 @@ class Parser {
   private secretParams = new Set<string>();
   // Whether a `Name {` here is the block that follows a condition, and not a record.
   private noRecord = false;
+  // Mistakes the parser reads past, as it knows what was meant: each is said with the others, and the text is still
+  // refused. `List<Order>` is read as `List[Order]`, so every one of them is said at once, each with its fix.
+  private slips: CompileError[] = [];
   constructor(private readonly toks: Tok[]) {}
+
+  private inOrder(): CompileError[] {
+    return [...this.slips].sort((a, b) => a.span.line - b.span.line || a.span.col - b.span.col);
+  }
+
+  // What `read` gives, or every mistake it met: those read past, and the one that stopped it.
+  finish<T>(read: () => T): T {
+    let out: T;
+    try {
+      out = read();
+    } catch (err) {
+      if (!this.slips.length || !(err instanceof CompileError)) throw err;
+      throw new CompileErrors([...this.inOrder(), ...(err instanceof CompileErrors ? err.all : [err])]);
+    }
+    if (this.slips.length === 1) throw this.slips[0]!;
+    if (this.slips.length) throw new CompileErrors(this.inOrder());
+    return out;
+  }
 
   private enter<T>(parse: () => T): T {
     if (++this.nest > MAX_DEPTH) fail(this.peek().span, `this is nested deeper than ${MAX_DEPTH} levels`, "name a part of it with let, or split it into pures");
@@ -1020,13 +1044,22 @@ class Parser {
     }
     if (t.k === "kw" && t.s === "expect") {
       const span = this.eatKw("expect").span;
+      // Both say what happened to the call on the line before; a block after one, as a test of another language
+      // wraps the call, said only that an expression was expected.
+      const noBlock = (what: string) => {
+        if (this.isSym("{") && this.peek().span.line === this.peekAt(-1).span.line) fail(this.peek().span, `${what} says how the call on the line before it ended, and takes no block`, `call it on its own line, then ${what} on the next`);
+      };
       if (this.isKw("failure")) {
         this.eatKw("failure");
-        return { k: "expectFailure", name: this.qname(), span };
+        const name = this.qname();
+        noBlock(`expect failure ${name}`);
+        return { k: "expectFailure", name, span };
       }
       if (this.isKw("reject")) {
         this.eatKw("reject");
-        return { k: "expectReject", text: this.eatStr(), span };
+        const text = this.eatStr();
+        noBlock(`expect reject ${JSON.stringify(text)}`);
+        return { k: "expectReject", text, span };
       }
       return { k: "expect", expr: this.expr(), span };
     }
@@ -1414,8 +1447,15 @@ class Parser {
     const span = this.peek().span;
     const name = this.qname();
     let arg: SType | undefined;
-    // `List<Order>`, as TypeScript writes it, said only that an `=` was expected.
-    if (this.isSym("<")) fail(this.peek().span, `a kind takes what it holds in brackets, not in < >`, `${name}[${this.peekAt(1).k === "id" ? (this.peekAt(1) as { s: string }).s : "..."}]`);
+    // `List<Order>`, as TypeScript writes it: read as `List[Order]`, and said with its fix.
+    if (this.isSym("<")) {
+      const open = this.eatSym("<").span;
+      arg = this.type();
+      if (!this.isSym(">")) fail(this.peek().span, `a kind takes what it holds in brackets, not in < >`, `${name}[${showType(arg)}]`);
+      const close = this.eatSym(">").span;
+      this.slips.push(new CompileError("a kind takes what it holds in brackets, not in < >", open, `${name}[${showType(arg)}]`, [{ span: open, old: "<", text: "[" }, { span: close, old: ">", text: "]" }]));
+      return { name, arg, span };
+    }
     if (this.isSym("[")) {
       this.eatSym("[");
       arg = this.type();
@@ -1653,6 +1693,8 @@ class Parser {
       this.eatSym(")");
       return e;
     }
+    // A pure, and a hole of a view, is one expression, where a line of an effect may name a value first.
+    if (t.k === "kw" && t.s === "let") fail(t.span, "a let is a line of an effect or a test, and a pure or a hole of a view is one expression", "write it as one expression, as if first(rows) { r in r.id == wanted } is some(found) { found.label } else { \"\" }, or name the part with another pure");
     fail(t.span, `expected an expression, found ${this.desc(t)}`);
   }
 
@@ -1836,12 +1878,12 @@ class Parser {
     const item = this.eatId();
     this.eatKw("in");
     const body = this.expr();
-    // A sum, a count, or a mean reads the rows its `where` keeps.
+    // A map, a sum, a count, or a mean reads the rows its `where` keeps.
     let where: SExpr | undefined;
     if (this.isId("where")) {
       const at = this.peek().span;
       this.i++;
-      if (name !== "sum" && name !== "count" && name !== "mean") fail(at, `${name} has no where`, name === "first" || name === "last" ? `its body says which rows it finds: ${name}(rows) { r in r.paid }` : "keep the rows with an if in the body");
+      if (name === "first" || name === "last") fail(at, `${name} has no where`, `its body says which rows it finds: ${name}(rows) { r in r.paid }`);
       where = this.expr();
     }
     this.eatSym("}");
@@ -1855,7 +1897,7 @@ class Parser {
       }
       return { k: "map", list: args[0]!, item, body, span, agg: name, ...(by ? { by } : {}) };
     }
-    return { k: "map", list: args[0]!, item, body, span };
+    return { k: "map", list: args[0]!, item, body, span, ...(where ? { where } : {}) };
   }
 
   private duration(): number {

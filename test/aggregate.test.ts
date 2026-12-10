@@ -67,6 +67,12 @@ describe("aggregates", () => {
     expect(value("mean([1, 2, 3]) { x in x where x > 5 }")).toBe("none");
   });
 
+  test("a map keeps the rows its where keeps, as a sum does", () => {
+    // An agent of the measure wrote it, and was told to keep the rows with an if, which cannot drop one.
+    expect(value("map([1, 2, 3, 4]) { x in x * 10 where x > 2 }")).toBe("[30, 40]");
+    expect(value("map([1, 2]) { x in x where x > 5 }")).toBe("[]");
+  });
+
   test("what does not compile", () => {
     const wrong = (line: string) => mistakesOf(() => load(`${shop}\n${line}\n`)).map((m) => m.message.replace(/^\d+:\d+: /, ""));
     expect(wrong("pure p() -> Int { sum(orders) { o in o.total where o.total } }")).toEqual(["expected Bool, found Int"]);
