@@ -48,6 +48,8 @@ export type Program = {
   // Each call that sends a person's data to another system, a model, a service, or a database a query asks: the
   // effect, the secret it goes through, what for, and the personal fields it was made from, `Record.field`.
   sends: Send[];
+  // The widgets the views import, by name: code that Skelpy does not write, run apart from the page (roadmap 3.10).
+  widgets: Map<string, Item & { k: "widget" }>;
   components: Map<string, Item & { k: "component" }>;
   version: Map<string, number>;
   tests: Array<Item & { k: "test" }>;

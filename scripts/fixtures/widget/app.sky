@@ -1,0 +1,18 @@
+export record Point {
+  id: Id
+  day: Int
+  sold: Int
+}
+shared points: List[Point] = []
+export view PointRow(Point) {
+  allow anyone
+  id
+  day
+  sold
+}
+export flow all_points(points) as PointRow limit 50
+export effect add(day: Int, sold: Int) {
+  allow anyone
+  let id = Id.new()
+  points[id] <- Point { id: id, day: day, sold: sold }
+}

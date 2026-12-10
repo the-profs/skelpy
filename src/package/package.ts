@@ -384,7 +384,7 @@ export function packageUnits(name: string, files: File[], span: Span, folder = `
     const items = parseView(file.text, label);
     for (const item of items) {
       if (item.k === "screen") fail(item.span, `${item.name} is a screen, and a package gives components: a screen is a program's`, "<skelpy setup> without screen");
-      if (item.k === "asset" || item.k === "sheet" || item.k === "texts") fail(item.span, "a view of a package takes its look from the package's style, which its sky.json names", "remove it, and put its CSS in the package's style");
+      if (item.k === "asset" || item.k === "sheet" || item.k === "texts" || item.k === "widget") fail(item.span, "a view of a package takes its look from the package's style, which its sky.json names", "remove it, and put its CSS in the package's style");
       if (item.k === "component") item.exported = true;
       if (item.k !== "import") continue;
       // A view of a package imports the package's files by their names, as its modules do, and its other views too.
@@ -495,7 +495,7 @@ export function programUnits(source: string, dir: string | Tree, entry = "", tes
     const items = parseView(body, file);
     for (const item of items) {
       if (item.k === "texts") readTexts(tree, item, files);
-      if (item.k === "asset" || item.k === "sheet") {
+      if (item.k === "asset" || item.k === "sheet" || item.k === "widget") {
         item.address = assetAddress(tree, item.path, item.span, item.k === "sheet" ? item.role : "file");
         assets.set(item.address, item.path);
       }

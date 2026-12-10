@@ -1,0 +1,17 @@
+<skelpy setup screen home>
+  import app { all_points, add, Point }
+  import widget Chart from "widgets/chart.js" {
+    points: List[Point]
+    on pick(day: Int)
+  }
+  local picked = 0
+</skelpy>
+
+<template>
+  <main>
+    <h1>Sales</h1>
+    <Chart :points="all_points" @pick="picked = day" class="chart" />
+    <p class="picked">Picked {picked}</p>
+    <button type="button" class="add" @click="add(7, 5)">Add a day</button>
+  </main>
+</template>

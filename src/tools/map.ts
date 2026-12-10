@@ -7,7 +7,7 @@ import type { Program } from "../check/program.ts";
 import type { Action, Ui } from "../syntax/ui.ts";
 import type { SExpr } from "../syntax/expr.ts";
 import type { Field, Item, Stmt } from "../syntax/parser.ts";
-import { eachUi, innerBlocks, walkExpr, walkStmts } from "../check/walk.ts";
+import { eachUi, innerBlocks, uiActions, walkExpr, walkStmts } from "../check/walk.ts";
 import { replicaRecord } from "../check/effect/replica.ts";
 import { isDatabase, waitsOn } from "../check/expr.ts";
 
@@ -41,7 +41,8 @@ export type RecordMap = { name: string; personal: string[] };
 // A field of a record, `Booking.note`: whose personal data it is, and every way it leaves the server, each said as
 // who sees it and through what.
 export type FieldMap = { name: string; personal?: string; seen: string[] };
-export type ScreenMap = { name: string; allow: string; shows: string[]; calls: string[] };
+// `runs` is the code that is not Skelpy's that a screen runs: each widget, by its file (roadmap 3.10).
+export type ScreenMap = { name: string; allow: string; shows: string[]; calls: string[]; runs?: string[] };
 export type ProgramMap = {
   effects: EffectMap[];
   state: StateMap[];
@@ -77,7 +78,7 @@ function screenCalls(ui: Ui[]): string[] {
     if (a.k === "call") out.push(a.name);
   };
   eachUi(ui, (node) => {
-    if (node.k === "el") for (const on of node.on) action(on.action);
+    for (const one of uiActions(node)) action(one);
   });
   return [...new Set(out)];
 }
@@ -166,7 +167,11 @@ export function programMap(prog: Program): ProgramMap {
     const calls = screenCalls(screen.ui);
     for (const call of calls) from(call, `screen ${screen.name}`);
     const reads = prog.reads.get(screen.name);
-    return { name: screen.name, allow: screen.allow ? showExpr(screen.allow) : "anyone", shows: [...new Set([...(reads ? reads.keys() : []), ...[...prog.totals.values()].filter((total) => total.screen === screen.name).map((total) => `the ${total.expr.agg} of ${total.flow}`)])].sort(), calls };
+    const runs = new Set<string>();
+    eachUi(screen.ui, (node) => {
+      if (node.k === "widget") runs.add(`${node.name.slice(node.name.lastIndexOf(".") + 1)}, ${prog.widgets.get(node.name)?.path ?? node.address}`);
+    });
+    return { name: screen.name, allow: screen.allow ? showExpr(screen.allow) : "anyone", ...(runs.size ? { runs: [...runs].sort() } : {}), shows: [...new Set([...(reads ? reads.keys() : []), ...[...prog.totals.values()].filter((total) => total.screen === screen.name).map((total) => `the ${total.expr.agg} of ${total.flow}`)])].sort(), calls };
   });
   for (const effect of effects) {
     for (const call of effect.calls) from(call, `effect ${effect.name}`);
@@ -235,6 +240,7 @@ function guaranteesOf(prog: Program, screens: ScreenMap[]): string[] {
     const what = send.fields.length ? send.fields.join(", ") : "a person's data it is given";
     out.push(`${send.effect} sends ${what} to ${systemText(prog, send.system)}, for ${send.purpose}`);
   }
+  for (const screen of screens) for (const runs of screen.runs ?? []) out.push(`screen ${screen.name} runs ${runs.slice(runs.indexOf(", ") + 2)}, which reads only what it is given and reaches nothing of the page or the server`);
   for (const secret of prog.secrets) out.push(`secret ${secret.name} reaches no window and no log`);
   return out;
 }
@@ -411,6 +417,7 @@ export function mapText(map: ProgramMap): string {
   for (const screen of map.screens) {
     out.push(`- ${screen.name}, open to: ${screen.allow}`);
     out.push(...list("shows", screen.shows));
+    out.push(...list("runs code that is not Skelpy's, in a frame of its own, given only its props", screen.runs ?? []));
     out.push(...list("calls", screen.calls));
   }
   if (map.clock.length) out.push("", "The clock", ...map.clock.map((line) => `- ${line}`));
@@ -451,7 +458,7 @@ export function diffMaps(before: ProgramMap, after: ProgramMap): string[] {
   compare("state", before.state, after.state, ["type", "changedBy", "shownOn"]);
   compare("record", before.records, after.records, ["personal"]);
   compare("field", before.fields ?? [], after.fields ?? [], ["personal", "seen"]);
-  compare("screen", before.screens, after.screens, ["allow", "shows", "calls"]);
+  compare("screen", before.screens, after.screens, ["allow", "shows", "calls", "runs"]);
   compare("flow", before.flows, after.flows, ["of", "view", "where"]);
   compare("view", before.views, after.views, ["of", "fields", "allow"]);
   const lists = (kind: string, a: string[], b: string[]) => {

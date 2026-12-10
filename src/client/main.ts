@@ -356,6 +356,16 @@ const viewHost: ViewHost = {
   },
   captured: (el) => captured.get(el) ?? [],
   act: (action, el, onOk, onDone) => sendAction(action, el, onOk, onDone),
+  actWith(action, el, bound) {
+    const kept = captured.get(el);
+    captured.set(el, [...(kept ?? []), ...bound]);
+    try {
+      sendAction(action, el);
+    } finally {
+      if (kept) captured.set(el, kept);
+      else captured.delete(el);
+    }
+  },
   valueAt: (expr, el) => evalAt(expr, el),
   setLocal(name, value) {
     env.set(name, value);

@@ -16,8 +16,9 @@ let counter = 0;
 // The nodes of a screen with each component put in its place: a copy of the component's nodes, with its arguments
 // in place of its parameters, what it was given in place of its slots, and the attributes that fall through on its
 // root. Each instance's own values are renamed for it, and kept on it.
-export function expandUi(ui: Ui[], components: Map<string, Item & { k: "component" }>, depth: number, chain: string[] = []): Ui[] {
+export function expandUi(ui: Ui[], components: Map<string, Item & { k: "component" }>, depth: number, chain: string[] = [], widgets: Map<string, Item & { k: "widget" }> = new Map()): Ui[] {
   return ui.flatMap((node) => {
+    if (node.k === "component" && widgets.has(node.name)) return [widgetNode(widgets.get(node.name)!, node)];
     if (node.k === "component") {
       const component = components.get(node.name);
       if (!component) fail(node.span, `unknown component ${node.name}`);
@@ -32,7 +33,7 @@ export function expandUi(ui: Ui[], components: Map<string, Item & { k: "componen
       let body = component.ui.map((child) => substUi(structuredClone(child), subst));
       // What the component is given for its slots is the user's, put in place where the user wrote it: a Card in
       // the slot of a Card is two cards, and not a card that holds itself.
-      const slots = (node.slots ?? []).map((slot) => ({ name: slot.name, children: expandUi(slot.children, components, depth, chain) }));
+      const slots = (node.slots ?? []).map((slot) => ({ name: slot.name, children: expandUi(slot.children, components, depth, chain, widgets) }));
       body = fillSlots(body, component, slots, node.span);
       fallThrough(body, component, node.attrs ?? []);
       const props = component.params.flatMap((param) => {
@@ -41,9 +42,36 @@ export function expandUi(ui: Ui[], components: Map<string, Item & { k: "componen
       });
       return [{ k: "given", component: component.name, props, owns, children: expandUi(body, components, depth + 1, [...chain, node.name]), span: node.span }];
     }
-    for (const inner of innerUis(node)) inner.splice(0, inner.length, ...expandUi(inner, components, depth, chain));
+    for (const inner of innerUis(node)) inner.splice(0, inner.length, ...expandUi(inner, components, depth, chain, widgets));
     return [node];
   });
+}
+
+// A widget used: each prop it is given, each event's action, and the attributes of its frame. It is given nothing
+// to show inside it, which it draws itself, and each prop it takes that is not an Option.
+function widgetNode(widget: Item & { k: "widget" }, node: Ui & { k: "component" }): Ui {
+  const short = widget.name.slice(widget.name.lastIndexOf(".") + 1);
+  if (node.slots?.length) fail(node.span, `${short} draws what it shows itself, and is given nothing inside it`, `<${short} ... />`);
+  const props: (Ui & { k: "widget" })["props"] = [];
+  const on: (Ui & { k: "widget" })["on"] = [];
+  for (const arg of node.args) {
+    if (arg.action) {
+      const name = arg.name.slice("on_".length);
+      const event = widget.events.find((one) => one.name === name);
+      if (!event) fail(node.span, `${short} has no event ${name}`, widget.events.length ? widget.events.map((one) => `@${one.name}`).join(", ") : "it says its events in its import, on name(...)");
+      on.push({ event: name, params: event.params, action: arg.action, span: node.span });
+      continue;
+    }
+    const prop = widget.props.find((one) => one.name === arg.name);
+    if (!prop) fail(node.span, `${short} takes no ${arg.name}`, widget.props.length ? widget.props.map((one) => `:${one.name}`).join(", ") : "it says its props in its import");
+    props.push({ name: prop.name, expr: arg.expr!, type: prop.type });
+  }
+  for (const prop of widget.props) {
+    if (prop.type.name !== "Option" && !props.some((given) => given.name === prop.name)) fail(node.span, `${short} needs ${prop.name}`, `:${prop.name}="..."`);
+  }
+  const attrs = node.attrs ?? [];
+  for (const attr of attrs) if (!FALLTHROUGH.test(attr.name)) fail(attr.span, `${short} takes no ${attr.name}`, "a widget takes its props, with :, and class, style, id, title, role, aria-*, and data-* for its frame");
+  return { k: "widget", name: widget.name, address: widget.address ?? "", props, on, attrs, span: node.span };
 }
 
 // A component's `<slot>`s with what its user gave them, which is written in the user's names and is not substituted,
@@ -192,8 +220,10 @@ export function derive(item: Item & ({ k: "screen" } | { k: "component" })) {
   }
   if (exprs.size === 0) return;
   eachUi(item.ui, (node) => {
+    // A component's events, a widget's among them, are actions too.
+    const actions = node.k === "el" ? node.on.map((on) => on.action) : node.k === "component" ? node.args.flatMap((arg) => (arg.action ? [arg.action] : [])) : [];
+    for (const action of actions) if (action.k === "assign" && exprs.has(action.name)) fail(action.span, `${action.name} is derived: it is worked out from what it reads, and nothing sets it`, "set what it reads, or make it a local");
     if (node.k !== "el") return;
-    for (const on of node.on) if (on.action.k === "assign" && exprs.has(on.action.name)) fail(on.action.span, `${on.action.name} is derived: it is worked out from what it reads, and nothing sets it`, "set what it reads, or make it a local");
     if (node.model && exprs.has(node.model.name)) fail(node.model.span, `${node.model.name} is derived: it is worked out from what it reads, and an input does not hold it`, "bind the input to a local");
   });
   const visit = (ui: Ui[]) => {

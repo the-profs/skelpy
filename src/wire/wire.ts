@@ -69,6 +69,15 @@ export function oneUi(node: Ui): Value {
         owns: { t: "list", xs: node.owns.map((own) => rec({ name: vtext(own.name), init: exprValue(own.expr) })) },
         children: uiValue(node.children),
       });
+    case "widget":
+      return rec({
+        k: vtext("widget"),
+        name: vtext(node.name),
+        address: vtext(node.address),
+        props: { t: "list", xs: node.props.map((prop) => rec({ name: vtext(prop.name), expr: exprValue(prop.expr) })) },
+        on: { t: "list", xs: node.on.map((on) => rec({ event: vtext(on.event), params: { t: "list", xs: on.params.map((param) => rec({ name: vtext(param.name), kind: vtext(param.type.name) })) }, action: actionValue(on.action) })) },
+        attrs: { t: "list", xs: node.attrs.map((attr) => rec({ name: vtext(attr.name), parts: partsValue(attr.parts), bound: { t: "bool", v: attr.bound === true } })) },
+      });
     default:
       // A component and a slot are put in their place by the compiler, and never reach a window.
       return rec({ k: vtext(node.k) });
