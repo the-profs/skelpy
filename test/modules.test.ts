@@ -267,10 +267,10 @@ describe("was: what the log knew", () => {
     const app = (name: string, was = "") => `secret ${name} = connect("memory://shop")${was}\nshared done = 0\neffect sell(${name}: secret, id: Int) {\n  allow anyone\n  after 1.min ${name}.exec("insert into sales (id) values ($1)", id) key id then sold(id) else lost(id)\n}\neffect sold(id: Int) {\n  allow caller == clock\n  done <- done + 1\n}\neffect lost(id: Int) {\n  allow caller == clock\n}\nscreen Home {\n  text "{done}"\n}\n`;
     const before = new World(program({ "app.sky": app("shop") }));
     before.call("sell", "anna", [vint(7n)]);
-    expect(before.outbox[0]!.key).toBe("shop.exec|i:7");
+    expect(before.outbox.toArray()[0]!.key).toBe("shop.exec|i:7");
     const after = new World(program({ "app.sky": app("store", " was shop") }));
     after.loadLog(before.exportLog());
-    expect(after.outbox[0]).toMatchObject({ name: "store.exec", key: "shop.exec|i:7", exec: { db: "store" } });
+    expect(after.outbox.toArray()[0]).toMatchObject({ name: "store.exec", key: "shop.exec|i:7", exec: { db: "store" } });
     after.advance(120_000);
     expect(after.read("done")).toEqual(vint(1n));
     // Renamed while it is served, the same holds.
@@ -299,7 +299,7 @@ describe("was: what the log knew", () => {
     expect(before.read("m")).toEqual(vint(1n));
     const after = new World(program({ "app.sky": app("grab", " was take") }));
     after.loadLog(before.exportLog());
-    expect(after.outbox.map((job) => job.key)).toEqual(["grab|i:2"]);
+    expect(after.outbox.toArray().map((job) => job.key)).toEqual(["grab|i:2"]);
     after.advance(120_000);
     expect(after.read("m")).toEqual(vint(2n));
     // Renamed while it is served.
@@ -322,7 +322,7 @@ describe("was: what the log knew", () => {
       first.closeLog?.();
       const second = new World(program({ "app.sky": app("grab", " was take") }));
       attachLog(second, path);
-      expect(second.outbox.map((job) => job.key).sort()).toEqual(["grab|i:2", "grab|i:3"]);
+      expect(second.outbox.toArray().map((job) => job.key).sort()).toEqual(["grab|i:2", "grab|i:3"]);
       second.advance(120_000);
       expect(second.read("m")).toEqual(vint(3n));
       second.closeLog?.();
@@ -351,7 +351,7 @@ describe("was: what the log knew", () => {
       attachLog(after, path);
       // It opened from a checkpoint, which holds the write.
       expect(after.log.length).toBeLessThan(5);
-      expect(after.outbox[0]).toMatchObject({ name: "store.exec", key: "shop.exec|i:9", thenName: "sold", exec: { db: "store" } });
+      expect(after.outbox.toArray()[0]).toMatchObject({ name: "store.exec", key: "shop.exec|i:9", thenName: "sold", exec: { db: "store" } });
       after.advance(120_000);
       expect(after.read("done")).toEqual(vint(1n));
       after.closeLog?.();
@@ -559,7 +559,7 @@ describe("then: what follows a message that was taken", () => {
     // The event that took the message sends its then: they are one commit, so a restart between them loses neither.
     const took = world.log.find((event) => event.name === "seats.take")!;
     expect(took.schedule.t === "list" && took.schedule.xs.length).toBe(1);
-    expect(world.outbox).toEqual([]);
+    expect(world.outbox.size).toBe(0);
   });
 
   test("a then that was not sent when the server stopped is sent when it starts, once", () => {
@@ -567,10 +567,10 @@ describe("then: what follows a message that was taken", () => {
     world.autoDeliver = false;
     world.call("ask", "anna", [{ t: "text", s: "anna" }]);
     // The seat is taken; what follows is in the outbox when the server stops.
-    const head = world.outbox[0]!;
+    const head = world.outbox.toArray()[0]!;
     expect(head.name).toBe("seats.take");
-    expect(world.step(0)).toBe("done");
-    expect(world.outbox.map((job) => [job.kind, job.name, job.key])).toEqual([["then", "taken", "taken|seats.take|t:anna"]]);
+    expect(world.step(world.outbox.toArray()[0]!)).toBe("done");
+    expect(world.outbox.toArray().map((job) => [job.kind, job.name, job.key])).toEqual([["then", "taken", "taken|seats.take|t:anna"]]);
     const again = new World(program({ "app.sky": app, "seats.sky": seats }));
     again.loadLog(world.exportLog());
     again.deliverCrossings();
@@ -589,7 +589,7 @@ describe("then: what follows a message that was taken", () => {
     world.advance(7_200_000);
     expect(world.read("seats.left")).toEqual(vint(0n));
     expect(world.read("admitted")).toEqual(vint(0n));
-    expect(world.outbox).toEqual([]);
+    expect(world.outbox.size).toBe(0);
     expect(world.logs).toContain("taken refused what followed seats.take, and is not sent again");
   });
 

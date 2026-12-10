@@ -240,7 +240,7 @@ record Sale {
     expect(sales.ok && sales.result.t === "list" && sales.result.xs.length).toBe(1);
     // The order, then what recorded the write: two events, and nothing left to send.
     expect(world.log.map((event) => event.name)).toEqual(["place", "synced"]);
-    expect(world.outbox.length).toBe(0);
+    expect(world.outbox.size).toBe(0);
   });
 
   test("a statement the database refuses goes to else, and is not tried again", () => {

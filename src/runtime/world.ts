@@ -12,6 +12,7 @@ import { clientOf, ServiceError, type Client, type OutsideSecret } from "../outs
 const ERASE = ".forget";
 import { jsonOf } from "../value/json.ts";
 import { answerValue } from "../outside/answer.ts";
+import { Outbox } from "../log/outbox.ts";
 import { clearClosed, closedBy, isMember, made, mergeInto, orphaned, viewOf, type Place } from "./tenant.ts";
 import { rowAt } from "../value/rows.ts";
 import { postgresDriver } from "../db/postgres.ts";
@@ -44,7 +45,7 @@ import { CROSS, applySchedule, argsHash, callKey, conflictMark, foldCrossings, f
 import { clearEnded, DAY, indexMarks, personalSubjects, sealAgainst, unindexMarks } from "../value/personal.ts";
 import { anyValue, equal, field, idKey, isTruthy, randomId, rec, reveal, vid, vint, vtext, NONE, listOf, type Value } from "../value/value.ts";
 import { accountId, CODE_LIFE_MS, CODES_PER_PERSON, codeKey, JOIN_FAILURES, JOIN_WINDOW_MS, newCode, newToken, hasRoom, openGate, take, tokenKey, verifyOperator, type Bucket } from "./call/admit.ts";
-import { deliverReady, headCrossing, readyHeads } from "./journal/crossing.ts";
+import { deliverReady, headCrossing } from "./journal/crossing.ts";
 import { createFlowCache } from "./session/flow.ts";
 import { renameAnswered, renameCrossKey, renameEvent, renameGateKey, renameHeader, renameValue } from "../log/rename.ts";
 import { checkpointValue, type CheckpointData } from "./journal/checkpoint.ts";
@@ -132,10 +133,9 @@ export class World {
   declassifyEvery = 60_000;
   gateIds = new Map<string, Value>();
   pending: PendingJob[] = [];
-  outbox: Crossing[] = [];
+  outbox = new Outbox();
   private personalIndex = new Map<string, Set<string>>();
   private personalDeclared: boolean | null = null;
-  private indexedOutbox: Crossing[] = [];
   private forgetDone = new Set<string>();
   private nextOrd = new Map<string, number>();
   private readonly worldId = Math.random().toString(36).slice(2);
@@ -1178,6 +1178,8 @@ export class World {
           job.name = `${job.exec.db}.exec`;
         } else job.name = rename(job.name);
       }
+      // Their keys changed, so the box finds them again by the new ones.
+      this.outbox = Outbox.from(this.outbox);
       this.baseAnswered = new Map([...this.baseAnswered].map(([key, seq]) => [renameAnswered(prog.renames, key), seq]));
       this.reindexCalls();
       for (const state of this.sessions.values()) {
@@ -1936,7 +1938,7 @@ export class World {
       drop: (id) => {
         this.personalIndex.delete(idKey(id));
         this.baseMarks?.delete(idKey(id));
-        this.indexedOutbox = this.outbox;
+        this.outbox.takeChanges();
       },
       reindex: () => this.reindex(),
       base: (seq) => this.base?.read(seq),
@@ -2050,7 +2052,7 @@ export class World {
       gateIds: new Map(this.gateIds),
       forgetDone: [...this.forgetDone],
       pending: this.pending,
-      outbox: this.outbox,
+      outbox: this.outbox.toArray(),
       crossHash: new Map(this.crossHash),
       gateKeys: [...this.gateKeys],
       nextOrd: new Map(this.nextOrd),
@@ -2144,7 +2146,8 @@ export class World {
     };
     for (const job of this.pending) consider(job.at);
     for (const job of this.everyNext) if (job.ms > 0) consider(job.at);
-    for (const job of this.outbox) consider(job.at);
+    const outboxDue = this.outbox.earliest();
+    if (outboxDue !== null) consider(outboxDue);
     // A program that keeps a person's value for a time clears it when its day ends, so the clock wakes then.
     if (this.keeps) consider(((this.time / DAY) + 1n) * DAY);
     // The rows of an organisation taken away are cleared at once, a bounded number at each wake.
@@ -2272,7 +2275,7 @@ export class World {
     const id = this.sessions.get(session)?.id;
     if (!id) return [];
     const caller = idKey(id);
-    return [...new Set(this.outbox.filter((job) => job.callerKey === caller).map((job) => job.source))];
+    return [...new Set(this.outbox.ofCaller(caller).map((job) => job.source))];
   }
 
   private carrying = false;
@@ -2289,20 +2292,35 @@ export class World {
           this.delivering = busy;
         },
         (skip) => {
-          // A write that is in flight is not looked at until its answer is there, and of the writes not sent yet, only
-          // as many as their database takes now: the others wait without a step, so a long queue of writes costs
-          // one walk of the outbox for each pass and not one for each write.
-          const room = new Map<string, number>();
-          return readyHeads(this.outbox, this.time, (job) => {
-            if (job.kind === "forget" || skip.has(job.intent)) return false;
-            if (!job.exec) return true;
-            const state = this.written.get(job.key);
-            if (state) return !!(state.answer || state.error);
-            const db = job.exec.db;
-            const left = room.get(db) ?? this.writersOf(db) - (this.writesOut.get(db) ?? 0);
-            room.set(db, left - 1);
-            return left > 0;
-          });
+          // A write that is in flight is looked at once its answer is there, and of the writes not sent yet, only as
+          // many as their database takes now, the earliest: the others wait without a step, so a pass reads what it
+          // can send and not the whole queue, which drains in a time that grows as its length.
+          const ready: Crossing[] = [];
+          const due = (job: Crossing) => job.at <= this.time && !skip.has(job.intent);
+          for (const group of this.outbox.headGroups()) {
+            const heads = this.outbox.headsOf(group);
+            if (group === "") {
+              for (const job of heads) if (job.kind !== "forget" && due(job)) ready.push(job);
+              continue;
+            }
+            // The writes sent and not yet recorded, in flight or answered, are the earliest firsts; once they are
+            // passed and the database has no room, the rest wait.
+            let room = this.writersOf(group) - (this.writesOut.get(group) ?? 0);
+            let sent = 0;
+            for (const key of this.written.keys()) if (key.startsWith(`${group}.exec|`)) sent++;
+            for (const job of heads) {
+              const state = this.written.get(job.key);
+              if (state) {
+                sent--;
+                if ((state.answer || state.error) && due(job)) ready.push(job);
+              } else if (room > 0 && due(job)) {
+                ready.push(job);
+                room--;
+              }
+              if (room <= 0 && sent <= 0) break;
+            }
+          }
+          return ready.sort((a, b) => (a.intent < b.intent ? -1 : a.intent > b.intent ? 1 : a.ord - b.ord));
         },
         (job) => this.receive(job),
       );
@@ -2311,9 +2329,8 @@ export class World {
     }
   }
 
-  step(index: number): string {
-    const job = this.outbox[index];
-    if (!job) return "duplicate";
+  step(job: Crossing): string {
+    if (!this.outbox.has(job)) return "duplicate";
     return this.guard(() => this.receive(job));
   }
 
@@ -2323,14 +2340,14 @@ export class World {
   }
 
   miss(): string {
-    if (!headCrossing(this.outbox, this.time)) return "later";
+    if (!headCrossing(this.outbox.heads(), this.time)) return "later";
     this.dropped++;
     return "drop";
   }
 
   hand(other: World): string {
     // A write to a database goes to the database, and not to another server.
-    const job = headCrossing(this.outbox, this.time, (item) => item.kind !== "exec");
+    const job = headCrossing(this.outbox.heads(), this.time, (item) => item.kind !== "exec");
     if (!job) return "later";
     const group = job.kind === "forget" ? `${job.from || this.worldId}:forget:${job.key}` : `${job.from || this.worldId}:${job.intent}`;
     const result = other.accept(job, group);
@@ -2497,33 +2514,31 @@ export class World {
       const mark = conflictMark(job.key, job.hash || this.hashArgs(job.args));
       if (this.doneCross.has(mark)) return "duplicate";
       if (job.at > this.time) return "later";
-      const listed = this.outbox.find((item) => item.intent === job.intent && item.key === job.key && item.hash === (job.hash || this.hashArgs(job.args)));
+      const listed = this.outbox.withKey(job.key).find((item) => item.intent === job.intent && item.hash === (job.hash || this.hashArgs(job.args)));
       if (!listed) return "duplicate";
-      const head = this.outbox.reduce((min, item) => (item.intent === job.intent ? Math.min(min, item.ord) : min), listed.ord);
-      if (listed.ord !== head) return "held";
-      this.outbox = this.outbox.filter((item) => item !== listed);
+      if (this.outbox.head(job.intent) !== listed) return "held";
+      this.outbox.delete(listed);
       this.lastCrossing = listed;
       const undone = listed.elseName ? this.runCrossing(listed, listed.elseName, listed.elseArgs, CROSS + mark) : "refused";
       if (undone === "done") return "done";
       if (undone === "later") {
-        this.outbox.push(listed);
+        this.outbox.add(listed);
         return "held";
       }
       return this.retryLater(listed);
     }
     if (this.doneCross.has(job.key)) return "duplicate";
     if (job.at > this.time) return "later";
-    const listed = this.outbox.find((item) => item.intent === job.intent && item.key === job.key);
+    const listed = this.outbox.withKey(job.key).find((item) => item.intent === job.intent);
     if (!listed) return "duplicate";
-    const head = this.outbox.reduce((min, item) => (item.intent === job.intent ? Math.min(min, item.ord) : min), listed.ord);
-    if (listed.ord !== head) return "held";
-    this.outbox = this.outbox.filter((item) => item !== listed);
+    if (this.outbox.head(job.intent) !== listed) return "held";
+    this.outbox.delete(listed);
     this.lastCrossing = listed;
     if (listed.exec) return this.receiveWrite(listed, listed.exec);
     const ran = this.runCrossing(listed, listed.name, listed.args, undefined, listed.thenName ? listed : undefined);
     if (ran === "done") return "done";
     if (ran === "later") {
-      this.outbox.push(listed);
+      this.outbox.add(listed);
       return "held";
     }
     // A `then` follows a message that was taken. What took it is done, so one that refuses is not sent again: the
@@ -2535,7 +2550,7 @@ export class World {
     const undone = listed.elseName ? this.runCrossing(listed, listed.elseName, listed.elseArgs) : "refused";
     if (undone === "done") return "done";
     if (undone === "later") {
-      this.outbox.push(listed);
+      this.outbox.add(listed);
       return "held";
     }
     return this.retryLater(listed);
@@ -2558,23 +2573,23 @@ export class World {
     if (!state) {
       // A database takes so many writes at once; the others wait their turn, and the one that ends sends the next.
       if ((this.writesOut.get(exec.db) ?? 0) >= this.writersOf(exec.db)) {
-        this.outbox.push(job);
+        this.outbox.add(job);
         return "held";
       }
       state = this.sendWrite(job, exec);
       if (!state.answer && !state.error) {
-        this.outbox.push(job);
+        this.outbox.add(job);
         return "held";
       }
     }
     if (!state.answer && !state.error) {
-      this.outbox.push(job);
+      this.outbox.add(job);
       return "held";
     }
     this.written.delete(job.key);
     const keep = (): string => {
       this.written.set(job.key, state!);
-      this.outbox.push(job);
+      this.outbox.add(job);
       return "held";
     };
     if (state.error?.retry) {
@@ -2718,7 +2733,7 @@ export class World {
     const tries = (this.retries.get(job) ?? 0) + 1;
     this.retries.set(job, tries);
     job.at = this.time + BigInt(Math.min(1000 * 2 ** tries, 3_600_000));
-    this.outbox.push(job);
+    this.outbox.add(job);
     this.serverLog(`${job.name} was not delivered, and is tried again in ${Number(job.at - this.time) / 1000} s`);
     return "retry";
   }
@@ -2835,24 +2850,22 @@ export class World {
 
   // Only the jobs that entered or left the outbox since the last commit are marked or unmarked.
   private remarkOutbox() {
-    const now = new Set(this.outbox);
-    const was = new Set(this.indexedOutbox);
-    for (const job of this.indexedOutbox) if (!now.has(job)) this.markJob(job, (value, domain) => unindexMarks(this.personalIndex, value, domain));
-    for (const job of this.outbox) if (!was.has(job)) this.markJob(job, (value, domain) => indexMarks(this.personalIndex, this.forgetDone, value, domain));
-    this.indexedOutbox = this.outbox;
+    const { added, removed } = this.outbox.takeChanges();
+    for (const job of removed) this.markJob(job, (value, domain) => unindexMarks(this.personalIndex, value, domain));
+    for (const job of added) this.markJob(job, (value, domain) => indexMarks(this.personalIndex, this.forgetDone, value, domain));
   }
 
   forgotten(id: Value): boolean {
     const key = idKey(id);
     if (!this.forgetDone.has(key) || (this.personalIndex.get(key)?.size ?? 0) !== 0) return false;
     if (this.erasing(id).length) return false;
-    return !this.outbox.some((job) => job.kind === "forget" && job.args.some((arg) => arg.t === "id" && idKey(arg) === key));
+    return ![...this.outbox].some((job) => job.kind === "forget" && job.args.some((arg) => arg.t === "id" && idKey(arg) === key));
   }
 
   // The services that have not yet said they deleted a person `forget` asked them to.
   erasing(id: Value): string[] {
     const key = idKey(id);
-    return this.outbox.filter((job) => job.exec && job.name === `${job.exec.db}${ERASE}` && job.args.some((arg) => arg.t === "id" && idKey(arg) === key)).map((job) => job.exec!.db);
+    return [...this.outbox].filter((job) => job.exec && job.name === `${job.exec.db}${ERASE}` && job.args.some((arg) => arg.t === "id" && idKey(arg) === key)).map((job) => job.exec!.db);
   }
 
   // What a forget asks of each service the program sends a person's data to and that deletes a person on request: a
@@ -2896,8 +2909,8 @@ export class World {
     }
     for (const [name, value] of this.shared) indexMarks(this.personalIndex, this.forgetDone, value, `name:${name}`);
     for (const event of this.log) this.indexEvent(event);
-    this.indexedOutbox = [];
-    this.remarkOutbox();
+    this.outbox.takeChanges();
+    for (const job of this.outbox) this.markJob(job, (value, domain) => indexMarks(this.personalIndex, this.forgetDone, value, domain));
   }
 
   private saved(event?: Event) {

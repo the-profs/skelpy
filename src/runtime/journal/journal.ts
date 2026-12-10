@@ -1,3 +1,4 @@
+import { Outbox } from "../../log/outbox.ts";
 import { nextAt } from "../calendar.ts";
 import { randomBytes } from "crypto";
 import type { Program } from "../../check/program.ts";
@@ -80,7 +81,7 @@ export type Journal = {
   pending: PendingJob[];
   gateKeys: Set<string>;
   doneCross: Set<string>;
-  outbox: Crossing[];
+  outbox: Outbox;
   forgetDone: Set<string>;
   readonly everyNext: EveryJob[];
   durable: number;
@@ -491,7 +492,7 @@ function redactId(state: Journal, id: Value, hooks: ForgetHooks, copied: Set<Eve
   // A key may hold colons itself, so a message is matched by its whole place, with or without a row after it.
   const sent = named("msg:");
   const carries = (job: Crossing) => sent.some((place) => place === job.key || place.startsWith(`${job.key}:`));
-  state.outbox = state.outbox.map((job) => (carries(job) ? redactJob(job) : job));
+  state.outbox = Outbox.from(state.outbox.toArray().map((job) => (carries(job) ? redactJob(job) : job)));
   if (state.lastCrossing) state.lastCrossing = redactJob(state.lastCrossing);
   state.pending = state.pending.map((job) => ({ ...job, args: job.args.map(walk) }));
   state.forgetDone.add(idKey(id));

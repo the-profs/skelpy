@@ -60,7 +60,7 @@ function median(): number {
 }
 
 const early = median();
-while (world.outbox.length < 20000) {
+while (world.outbox.size < 20000) {
   const who = `p${people++}`;
   world.call("fill", who, []);
   world.call("checkout", who, []);
@@ -69,7 +69,7 @@ const late = median();
 const ratio = late / Math.max(early, 0.005);
 
 console.log(`a checkout of 10 messages with ${sample * 10} waiting: ${early.toFixed(3)} ms`);
-console.log(`a checkout of 10 messages with ${world.outbox.length} waiting: ${late.toFixed(3)} ms`);
+console.log(`a checkout of 10 messages with ${world.outbox.size} waiting: ${late.toFixed(3)} ms`);
 console.log(`ratio: ${ratio.toFixed(2)} (limit ${limit})`);
 if (ratio > limit) {
   console.error("a commit that sends messages got slower as messages waited");

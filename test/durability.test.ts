@@ -461,7 +461,7 @@ describe("a job that cannot be done holds back only itself", () => {
     w.call("send", "anna", [vint(5)]);
     w.advance(10_000);
     expect(w.read("credits")).toEqual(vint(5));
-    expect(w.outbox.map((job) => job.key)).toEqual(["apply|i:13"]);
+    expect(w.outbox.toArray().map((job) => job.key)).toEqual(["apply|i:13"]);
     expect(w.logs.some((line) => line.includes("tried again"))).toBe(true);
   });
 

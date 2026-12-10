@@ -175,10 +175,10 @@ describe("skelpy test --simulate", () => {
     world.session("anna");
     const pool = world.call("open", "operator", [{ t: "int", n: 4n }], world.operatorId).result!;
     world.call("ask", "anna", [pool, { t: "int", n: 2n }]);
-    expect(world.outbox.map((job) => job.name)).toEqual(["take"]);
+    expect(world.outbox.toArray().map((job) => job.name)).toEqual(["take"]);
     world = world.restarted();
     // The message waits in the outbox read back from the log, and no identity is handed out twice.
-    expect(world.outbox.map((job) => job.name)).toEqual(["take"]);
+    expect(world.outbox.toArray().map((job) => job.name)).toEqual(["take"]);
     expect(world.sessions.get("anna")!.id).not.toEqual(pool);
     world.deliverCrossings();
     world.deliverCrossings();

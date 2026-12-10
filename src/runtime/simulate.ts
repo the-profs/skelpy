@@ -50,19 +50,19 @@ export function simulateTest(prog: Program, test: Item & { k: "test" }, seed: nu
 
   // One message that can be delivered now, and sometimes the same one again, which must change nothing.
   const deliverOne = (twice: boolean): boolean => {
-    const heads = readyHeads(world.outbox, world.time, (job) => job.kind !== "forget");
+    const heads = readyHeads(world.outbox.heads(), world.time, (job) => job.kind !== "forget");
     if (!heads.length) return false;
     const job = heads[Math.floor(roll() * heads.length)]!;
     const copy = { ...job, args: [...job.args], elseArgs: [...job.elseArgs], thenArgs: [...job.thenArgs] };
-    const done = world.step(world.outbox.indexOf(job));
+    const done = world.step(job);
     trace.push(`deliver ${job.name} (${job.key})${done === "done" ? "" : `: ${done}`}`);
     holds(`delivering ${job.name}`);
     if (twice && done === "done") {
       const before = state();
       const seq = world.seq;
-      world.outbox.push(copy);
-      const again = world.step(world.outbox.indexOf(copy));
-      world.outbox = world.outbox.filter((item) => item !== copy);
+      world.outbox.add(copy);
+      const again = world.step(copy);
+      world.outbox.delete(copy);
       trace.push(`deliver ${job.name} (${job.key}) again: ${again}`);
       if (world.seq !== seq || state() !== before) throw new Failure(`${job.name}, delivered twice by its key ${job.key}, changed the state the second time`);
     }
