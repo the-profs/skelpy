@@ -7,7 +7,7 @@ import type { Program } from "./program.ts";
 import { checkLookups, checkReads } from "./effect/replica.ts";
 import { checkMigrates } from "./schema.ts";
 import { innerBlocks, walkItem, walkStmts } from "./walk.ts";
-import { checkComponents, expandUi } from "./ui/expand.ts";
+import { checkComponents, derive, expandUi } from "./ui/expand.ts";
 import { checkValueExpr, isConnection } from "./expr.ts";
 import { checkPure, propagateServerPures } from "./pure.ts";
 import { checkFlow, checkScreen } from "./ui/screen.ts";
@@ -61,6 +61,8 @@ export function compile(source: string, items: Item[], linked = false): Program 
   settle();
   items = [...items, operatorForget()];
   const prog = indexItems(items);
+  for (const item of [...prog.screens.values(), ...prog.components.values()]) attempt(() => derive(item));
+  settle();
   attempt(() => checkComponents(prog));
   attempt(() => checkWas(prog));
   settle();

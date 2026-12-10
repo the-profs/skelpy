@@ -47,6 +47,9 @@ export function screenSurface(prog: Program, name: string, map: ProgramMap = pro
     if (window.presence) reached({ name: local, lives: "presence", says: `presence, of kind ${showMarked(window.ty)}, which the other windows ${presence && presence.k === "presence" && presence.across ? "of the person, on every screen," : "on this screen"} see` });
     else reached({ name: local, lives: "window", says: `in the window, of kind ${showMarked(window.ty)}, which the server receives only as what a call is given` });
   }
+  for (const stmt of screen.own ?? []) {
+    if (stmt.k === "derived") reached({ name: stmt.name, lives: "window", says: `derived, ${showExpr(stmt.expr)}, worked out again where it is read, and read only` });
+  }
   eachUi(screen.ui, (node) => {
     if (node.k !== "given") return;
     for (const own of node.owns) reached({ name: own.name.replace(/'\d+$/, ""), lives: "device", says: `on the device only, for each ${node.component === name ? "window of the screen" : `${node.component} it shows`}; the server never receives it` });

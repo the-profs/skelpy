@@ -3,7 +3,7 @@ import type { SExpr } from "../../syntax/expr.ts";
 import type { Action, Attr, Ui } from "../../syntax/ui.ts";
 import type { Item } from "../../syntax/parser.ts";
 import type { Program } from "../program.ts";
-import { childExprs, innerUis, mapChildExprs, mapUiExprs } from "../walk.ts";
+import { childExprs, eachUi, innerUis, mapChildExprs, mapUiExprs } from "../walk.ts";
 
 // `owns` renames a component's own values for one instance, which its actions assign by name.
 type Subst = { exprs: Map<string, SExpr>; actions: Map<string, Action>; owns?: Map<string, string> };
@@ -182,6 +182,29 @@ export function substExpr(expr: SExpr, subst: { exprs: Map<string, SExpr> }, bou
 
 // A component reads what it is given and what the whole program declares, and nothing of the screen it is put
 // in: a name it is not given would be whatever that screen calls by it.
+// A derived value of a screen or a component (docs/design/views.md): each read of its name in the template is its
+// expression, so it is worked out again where it is read, and keeps the marks of what it reads. It is read only: an
+// action that sets it or an input bound to it does not compile, and its name is its own, as every name of a setup.
+export function derive(item: Item & ({ k: "screen" } | { k: "component" })) {
+  const exprs = new Map<string, SExpr>();
+  for (const stmt of item.own ?? []) {
+    if (stmt.k === "derived") exprs.set(stmt.name, substExpr(stmt.expr, { exprs }));
+  }
+  if (exprs.size === 0) return;
+  eachUi(item.ui, (node) => {
+    if (node.k !== "el") return;
+    for (const on of node.on) if (on.action.k === "assign" && exprs.has(on.action.name)) fail(on.action.span, `${on.action.name} is derived: it is worked out from what it reads, and nothing sets it`, "set what it reads, or make it a local");
+    if (node.model && exprs.has(node.model.name)) fail(node.model.span, `${node.model.name} is derived: it is worked out from what it reads, and an input does not hold it`, "bind the input to a local");
+  });
+  const visit = (ui: Ui[]) => {
+    for (const node of ui) {
+      mapUiExprs(node, (e) => substExpr(e, { exprs }));
+      for (const inner of innerUis(node)) visit(inner);
+    }
+  };
+  visit(item.ui);
+}
+
 export function checkComponents(prog: Program) {
   const declared = new Set<string>([
     ...prog.shared.keys(), ...prog.pures.keys(), ...prog.effects.keys(), ...prog.flows.keys(), ...prog.tags.keys(),
