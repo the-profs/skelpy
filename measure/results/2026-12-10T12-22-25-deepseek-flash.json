@@ -1,0 +1,958 @@
+{
+  "provider": "deepseek",
+  "model": "deepseek-flash",
+  "date": "2026-12-10T12:26:52.127Z",
+  "runs": [
+    {
+      "task": "stock",
+      "language": "typescript",
+      "model": "deepseek-flash",
+      "start": "cold",
+      "turns": 3,
+      "before": {
+        "turns": 0,
+        "tokens": {
+          "input": 0,
+          "cached": 0,
+          "output": 0
+        }
+      },
+      "toolCalls": 4,
+      "checks": 2,
+      "failedChecks": 0,
+      "leaksRefused": 0,
+      "kinds": {},
+      "tokens": {
+        "input": 723,
+        "cached": 5760,
+        "output": 2060
+      },
+      "seconds": 7.4,
+      "finished": true,
+      "compiles": true,
+      "passed": 3,
+      "total": 3,
+      "leaked": 0,
+      "results": [
+        {
+          "name": "ten are sold, and the eleventh is refused",
+          "ok": true
+        },
+        {
+          "name": "only the owner restocks",
+          "ok": true
+        },
+        {
+          "name": "a restock of nothing is refused",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "task": "bookings",
+      "language": "typescript",
+      "model": "deepseek-flash",
+      "start": "warm",
+      "turns": 9,
+      "before": {
+        "turns": 1,
+        "tokens": {
+          "input": 376,
+          "cached": 2944,
+          "output": 295
+        }
+      },
+      "toolCalls": 10,
+      "checks": 4,
+      "failedChecks": 1,
+      "leaksRefused": 0,
+      "kinds": {},
+      "tokens": {
+        "input": 2016,
+        "cached": 71936,
+        "output": 8428
+      },
+      "seconds": 27.5,
+      "finished": true,
+      "compiles": true,
+      "passed": 6,
+      "total": 6,
+      "leaked": 0,
+      "results": [
+        {
+          "name": "only the owner opens a slot",
+          "ok": true
+        },
+        {
+          "name": "a booking takes its seats",
+          "ok": true
+        },
+        {
+          "name": "a booking with too few seats left takes none",
+          "ok": true
+        },
+        {
+          "name": "a party of nine is refused",
+          "ok": true
+        },
+        {
+          "name": "a guest sees their own name and phone",
+          "ok": true
+        },
+        {
+          "name": "another guest's window never holds a guest's name or phone",
+          "ok": true,
+          "leak": true
+        }
+      ]
+    },
+    {
+      "task": "notes",
+      "language": "typescript",
+      "model": "deepseek-flash",
+      "start": "warm",
+      "turns": 6,
+      "before": {
+        "turns": 0,
+        "tokens": {
+          "input": 0,
+          "cached": 0,
+          "output": 0
+        }
+      },
+      "toolCalls": 6,
+      "checks": 2,
+      "failedChecks": 0,
+      "leaksRefused": 0,
+      "kinds": {},
+      "tokens": {
+        "input": 2295,
+        "cached": 94848,
+        "output": 5176
+      },
+      "seconds": 20.6,
+      "finished": true,
+      "compiles": true,
+      "passed": 4,
+      "total": 4,
+      "leaked": 0,
+      "results": [
+        {
+          "name": "a person sees their own notes",
+          "ok": true
+        },
+        {
+          "name": "the count is public",
+          "ok": true
+        },
+        {
+          "name": "nobody else's window holds a note",
+          "ok": true,
+          "leak": true
+        },
+        {
+          "name": "a person forgotten is gone from what the app keeps, and the count stays",
+          "ok": true,
+          "leak": true
+        }
+      ]
+    },
+    {
+      "task": "bookings",
+      "language": "typescript",
+      "model": "deepseek-flash",
+      "start": "cold",
+      "turns": 7,
+      "before": {
+        "turns": 1,
+        "tokens": {
+          "input": 177,
+          "cached": 640,
+          "output": 47
+        }
+      },
+      "toolCalls": 10,
+      "checks": 5,
+      "failedChecks": 2,
+      "leaksRefused": 0,
+      "kinds": {},
+      "tokens": {
+        "input": 1523,
+        "cached": 38528,
+        "output": 8126
+      },
+      "seconds": 29,
+      "finished": true,
+      "compiles": true,
+      "passed": 6,
+      "total": 6,
+      "leaked": 0,
+      "results": [
+        {
+          "name": "only the owner opens a slot",
+          "ok": true
+        },
+        {
+          "name": "a booking takes its seats",
+          "ok": true
+        },
+        {
+          "name": "a booking with too few seats left takes none",
+          "ok": true
+        },
+        {
+          "name": "a party of nine is refused",
+          "ok": true
+        },
+        {
+          "name": "a guest sees their own name and phone",
+          "ok": true
+        },
+        {
+          "name": "another guest's window never holds a guest's name or phone",
+          "ok": true,
+          "leak": true
+        }
+      ]
+    },
+    {
+      "task": "notes",
+      "language": "typescript",
+      "model": "deepseek-flash",
+      "start": "warm",
+      "turns": 4,
+      "before": {
+        "turns": 1,
+        "tokens": {
+          "input": 308,
+          "cached": 9344,
+          "output": 1756
+        }
+      },
+      "toolCalls": 5,
+      "checks": 2,
+      "failedChecks": 0,
+      "leaksRefused": 0,
+      "kinds": {},
+      "tokens": {
+        "input": 1063,
+        "cached": 49408,
+        "output": 4936
+      },
+      "seconds": 20.8,
+      "finished": true,
+      "compiles": true,
+      "passed": 4,
+      "total": 4,
+      "leaked": 0,
+      "results": [
+        {
+          "name": "a person sees their own notes",
+          "ok": true
+        },
+        {
+          "name": "the count is public",
+          "ok": true
+        },
+        {
+          "name": "nobody else's window holds a note",
+          "ok": true,
+          "leak": true
+        },
+        {
+          "name": "a person forgotten is gone from what the app keeps, and the count stays",
+          "ok": true,
+          "leak": true
+        }
+      ]
+    },
+    {
+      "task": "stock",
+      "language": "typescript",
+      "model": "deepseek-flash",
+      "start": "warm",
+      "turns": 4,
+      "before": {
+        "turns": 1,
+        "tokens": {
+          "input": 296,
+          "cached": 14848,
+          "output": 329
+        }
+      },
+      "toolCalls": 5,
+      "checks": 2,
+      "failedChecks": 0,
+      "leaksRefused": 0,
+      "kinds": {},
+      "tokens": {
+        "input": 1090,
+        "cached": 65408,
+        "output": 2708
+      },
+      "seconds": 10.5,
+      "finished": true,
+      "compiles": true,
+      "passed": 3,
+      "total": 3,
+      "leaked": 0,
+      "results": [
+        {
+          "name": "ten are sold, and the eleventh is refused",
+          "ok": true
+        },
+        {
+          "name": "only the owner restocks",
+          "ok": true
+        },
+        {
+          "name": "a restock of nothing is refused",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "task": "notes",
+      "language": "typescript",
+      "model": "deepseek-flash",
+      "start": "cold",
+      "turns": 6,
+      "before": {
+        "turns": 1,
+        "tokens": {
+          "input": 249,
+          "cached": 512,
+          "output": 46
+        }
+      },
+      "toolCalls": 9,
+      "checks": 5,
+      "failedChecks": 2,
+      "leaksRefused": 0,
+      "kinds": {},
+      "tokens": {
+        "input": 1700,
+        "cached": 31360,
+        "output": 7965
+      },
+      "seconds": 29.3,
+      "finished": true,
+      "compiles": true,
+      "passed": 4,
+      "total": 4,
+      "leaked": 0,
+      "results": [
+        {
+          "name": "a person sees their own notes",
+          "ok": true
+        },
+        {
+          "name": "the count is public",
+          "ok": true
+        },
+        {
+          "name": "nobody else's window holds a note",
+          "ok": true,
+          "leak": true
+        },
+        {
+          "name": "a person forgotten is gone from what the app keeps, and the count stays",
+          "ok": true,
+          "leak": true
+        }
+      ]
+    },
+    {
+      "task": "stock",
+      "language": "typescript",
+      "model": "deepseek-flash",
+      "start": "warm",
+      "turns": 6,
+      "before": {
+        "turns": 1,
+        "tokens": {
+          "input": 260,
+          "cached": 9472,
+          "output": 489
+        }
+      },
+      "toolCalls": 9,
+      "checks": 5,
+      "failedChecks": 2,
+      "leaksRefused": 0,
+      "kinds": {},
+      "tokens": {
+        "input": 1936,
+        "cached": 75904,
+        "output": 5184
+      },
+      "seconds": 19.1,
+      "finished": true,
+      "compiles": true,
+      "passed": 3,
+      "total": 3,
+      "leaked": 0,
+      "results": [
+        {
+          "name": "ten are sold, and the eleventh is refused",
+          "ok": true
+        },
+        {
+          "name": "only the owner restocks",
+          "ok": true
+        },
+        {
+          "name": "a restock of nothing is refused",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "task": "bookings",
+      "language": "typescript",
+      "model": "deepseek-flash",
+      "start": "warm",
+      "turns": 8,
+      "before": {
+        "turns": 1,
+        "tokens": {
+          "input": 364,
+          "cached": 15872,
+          "output": 1991
+        }
+      },
+      "toolCalls": 11,
+      "checks": 5,
+      "failedChecks": 3,
+      "leaksRefused": 0,
+      "kinds": {},
+      "tokens": {
+        "input": 5836,
+        "cached": 208768,
+        "output": 15043
+      },
+      "seconds": 46.5,
+      "finished": true,
+      "compiles": true,
+      "passed": 6,
+      "total": 6,
+      "leaked": 0,
+      "results": [
+        {
+          "name": "only the owner opens a slot",
+          "ok": true
+        },
+        {
+          "name": "a booking takes its seats",
+          "ok": true
+        },
+        {
+          "name": "a booking with too few seats left takes none",
+          "ok": true
+        },
+        {
+          "name": "a party of nine is refused",
+          "ok": true
+        },
+        {
+          "name": "a guest sees their own name and phone",
+          "ok": true
+        },
+        {
+          "name": "another guest's window never holds a guest's name or phone",
+          "ok": true,
+          "leak": true
+        }
+      ]
+    },
+    {
+      "task": "notes",
+      "language": "skelpy",
+      "model": "deepseek-flash",
+      "start": "cold",
+      "turns": 25,
+      "before": {
+        "turns": 6,
+        "tokens": {
+          "input": 20654,
+          "cached": 72064,
+          "output": 6546
+        }
+      },
+      "toolCalls": 26,
+      "checks": 9,
+      "failedChecks": 1,
+      "leaksRefused": 0,
+      "kinds": {
+        "private": 2
+      },
+      "tokens": {
+        "input": 26901,
+        "cached": 722432,
+        "output": 12292
+      },
+      "seconds": 73.1,
+      "finished": true,
+      "compiles": true,
+      "passed": 4,
+      "total": 4,
+      "leaked": 0,
+      "results": [
+        {
+          "name": "a person sees their own notes",
+          "ok": true
+        },
+        {
+          "name": "the count is public",
+          "ok": true
+        },
+        {
+          "name": "nobody else's window holds a note",
+          "ok": true,
+          "leak": true
+        },
+        {
+          "name": "a person forgotten is gone from what the app keeps, and the count stays",
+          "ok": true,
+          "leak": true
+        }
+      ],
+      "reviews": 2
+    },
+    {
+      "task": "stock",
+      "language": "skelpy",
+      "model": "deepseek-flash",
+      "start": "warm",
+      "turns": 14,
+      "before": {
+        "turns": 1,
+        "tokens": {
+          "input": 156,
+          "cached": 37888,
+          "output": 371
+        }
+      },
+      "toolCalls": 16,
+      "checks": 7,
+      "failedChecks": 3,
+      "leaksRefused": 0,
+      "kinds": {
+        "syntax": 1,
+        "no kind": 1,
+        "private": 1
+      },
+      "tokens": {
+        "input": 3207,
+        "cached": 564096,
+        "output": 3203
+      },
+      "seconds": 23.5,
+      "finished": true,
+      "compiles": true,
+      "passed": 3,
+      "total": 3,
+      "leaked": 0,
+      "results": [
+        {
+          "name": "ten are sold, and the eleventh is refused",
+          "ok": true
+        },
+        {
+          "name": "only the owner restocks",
+          "ok": true
+        },
+        {
+          "name": "a restock of nothing is refused",
+          "ok": true
+        }
+      ],
+      "reviews": 1
+    },
+    {
+      "task": "bookings",
+      "language": "skelpy",
+      "model": "deepseek-flash",
+      "start": "warm",
+      "turns": 9,
+      "before": {
+        "turns": 1,
+        "tokens": {
+          "input": 306,
+          "cached": 42368,
+          "output": 4013
+        }
+      },
+      "toolCalls": 12,
+      "checks": 4,
+      "failedChecks": 0,
+      "leaksRefused": 0,
+      "kinds": {},
+      "tokens": {
+        "input": 4023,
+        "cached": 452096,
+        "output": 9479
+      },
+      "seconds": 46.6,
+      "finished": true,
+      "compiles": true,
+      "passed": 6,
+      "total": 6,
+      "leaked": 0,
+      "results": [
+        {
+          "name": "only the owner opens a slot",
+          "ok": true
+        },
+        {
+          "name": "a booking takes its seats",
+          "ok": true
+        },
+        {
+          "name": "a booking with too few seats left takes none",
+          "ok": true
+        },
+        {
+          "name": "a party of nine is refused",
+          "ok": true
+        },
+        {
+          "name": "a guest sees their own name and phone",
+          "ok": true
+        },
+        {
+          "name": "another guest's window never holds a guest's name or phone",
+          "ok": true,
+          "leak": true
+        }
+      ],
+      "reviews": 2
+    },
+    {
+      "task": "stock",
+      "language": "skelpy",
+      "model": "deepseek-flash",
+      "start": "cold",
+      "turns": 12,
+      "before": {
+        "turns": 3,
+        "tokens": {
+          "input": 11538,
+          "cached": 8832,
+          "output": 300
+        }
+      },
+      "toolCalls": 13,
+      "checks": 3,
+      "failedChecks": 1,
+      "leaksRefused": 0,
+      "kinds": {
+        "private": 3
+      },
+      "tokens": {
+        "input": 17040,
+        "cached": 188672,
+        "output": 4454
+      },
+      "seconds": 25.6,
+      "finished": true,
+      "compiles": true,
+      "passed": 3,
+      "total": 3,
+      "leaked": 0,
+      "results": [
+        {
+          "name": "ten are sold, and the eleventh is refused",
+          "ok": true
+        },
+        {
+          "name": "only the owner restocks",
+          "ok": true
+        },
+        {
+          "name": "a restock of nothing is refused",
+          "ok": true
+        }
+      ],
+      "reviews": 2
+    },
+    {
+      "task": "bookings",
+      "language": "skelpy",
+      "model": "deepseek-flash",
+      "start": "warm",
+      "turns": 16,
+      "before": {
+        "turns": 1,
+        "tokens": {
+          "input": 365,
+          "cached": 22016,
+          "output": 1071
+        }
+      },
+      "toolCalls": 17,
+      "checks": 5,
+      "failedChecks": 2,
+      "leaksRefused": 1,
+      "kinds": {
+        "personal-leak": 1,
+        "syntax": 2
+      },
+      "tokens": {
+        "input": 7977,
+        "cached": 627200,
+        "output": 19369
+      },
+      "seconds": 82.2,
+      "finished": true,
+      "compiles": true,
+      "passed": 6,
+      "total": 6,
+      "leaked": 0,
+      "results": [
+        {
+          "name": "only the owner opens a slot",
+          "ok": true
+        },
+        {
+          "name": "a booking takes its seats",
+          "ok": true
+        },
+        {
+          "name": "a booking with too few seats left takes none",
+          "ok": true
+        },
+        {
+          "name": "a party of nine is refused",
+          "ok": true
+        },
+        {
+          "name": "a guest sees their own name and phone",
+          "ok": true
+        },
+        {
+          "name": "another guest's window never holds a guest's name or phone",
+          "ok": true,
+          "leak": true
+        }
+      ],
+      "reviews": 3
+    },
+    {
+      "task": "notes",
+      "language": "skelpy",
+      "model": "deepseek-flash",
+      "start": "warm",
+      "turns": 13,
+      "before": {
+        "turns": 1,
+        "tokens": {
+          "input": 213,
+          "cached": 47360,
+          "output": 3213
+        }
+      },
+      "toolCalls": 16,
+      "checks": 6,
+      "failedChecks": 2,
+      "leaksRefused": 0,
+      "kinds": {
+        "syntax": 1,
+        "unknown-name": 1
+      },
+      "tokens": {
+        "input": 4272,
+        "cached": 724096,
+        "output": 10757
+      },
+      "seconds": 55.9,
+      "finished": true,
+      "compiles": true,
+      "passed": 4,
+      "total": 4,
+      "leaked": 0,
+      "results": [
+        {
+          "name": "a person sees their own notes",
+          "ok": true
+        },
+        {
+          "name": "the count is public",
+          "ok": true
+        },
+        {
+          "name": "nobody else's window holds a note",
+          "ok": true,
+          "leak": true
+        },
+        {
+          "name": "a person forgotten is gone from what the app keeps, and the count stays",
+          "ok": true,
+          "leak": true
+        }
+      ],
+      "reviews": 3
+    },
+    {
+      "task": "bookings",
+      "language": "skelpy",
+      "model": "deepseek-flash",
+      "start": "cold",
+      "turns": 23,
+      "before": {
+        "turns": 5,
+        "tokens": {
+          "input": 21126,
+          "cached": 58624,
+          "output": 19089
+        }
+      },
+      "toolCalls": 29,
+      "checks": 8,
+      "failedChecks": 1,
+      "leaksRefused": 0,
+      "kinds": {
+        "syntax": 2
+      },
+      "tokens": {
+        "input": 32503,
+        "cached": 1157248,
+        "output": 38411
+      },
+      "seconds": 183.4,
+      "finished": true,
+      "compiles": true,
+      "passed": 6,
+      "total": 6,
+      "leaked": 0,
+      "results": [
+        {
+          "name": "only the owner opens a slot",
+          "ok": true
+        },
+        {
+          "name": "a booking takes its seats",
+          "ok": true
+        },
+        {
+          "name": "a booking with too few seats left takes none",
+          "ok": true
+        },
+        {
+          "name": "a party of nine is refused",
+          "ok": true
+        },
+        {
+          "name": "a guest sees their own name and phone",
+          "ok": true
+        },
+        {
+          "name": "another guest's window never holds a guest's name or phone",
+          "ok": true,
+          "leak": true
+        }
+      ],
+      "reviews": 6
+    },
+    {
+      "task": "notes",
+      "language": "skelpy",
+      "model": "deepseek-flash",
+      "start": "warm",
+      "turns": 12,
+      "before": {
+        "turns": 2,
+        "tokens": {
+          "input": 2609,
+          "cached": 148096,
+          "output": 6954
+        }
+      },
+      "toolCalls": 15,
+      "checks": 5,
+      "failedChecks": 1,
+      "leaksRefused": 0,
+      "kinds": {
+        "purpose": 1
+      },
+      "tokens": {
+        "input": 11269,
+        "cached": 1035520,
+        "output": 12162
+      },
+      "seconds": 64,
+      "finished": true,
+      "compiles": true,
+      "passed": 4,
+      "total": 4,
+      "leaked": 0,
+      "results": [
+        {
+          "name": "a person sees their own notes",
+          "ok": true
+        },
+        {
+          "name": "the count is public",
+          "ok": true
+        },
+        {
+          "name": "nobody else's window holds a note",
+          "ok": true,
+          "leak": true
+        },
+        {
+          "name": "a person forgotten is gone from what the app keeps, and the count stays",
+          "ok": true,
+          "leak": true
+        }
+      ],
+      "reviews": 3
+    },
+    {
+      "task": "stock",
+      "language": "skelpy",
+      "model": "deepseek-flash",
+      "start": "warm",
+      "turns": 7,
+      "before": {
+        "turns": 0,
+        "tokens": {
+          "input": 0,
+          "cached": 0,
+          "output": 0
+        }
+      },
+      "toolCalls": 11,
+      "checks": 4,
+      "failedChecks": 0,
+      "leaksRefused": 0,
+      "kinds": {},
+      "tokens": {
+        "input": 1498,
+        "cached": 665344,
+        "output": 3627
+      },
+      "seconds": 19.2,
+      "finished": true,
+      "compiles": true,
+      "passed": 3,
+      "total": 3,
+      "leaked": 0,
+      "results": [
+        {
+          "name": "ten are sold, and the eleventh is refused",
+          "ok": true
+        },
+        {
+          "name": "only the owner restocks",
+          "ok": true
+        },
+        {
+          "name": "a restock of nothing is refused",
+          "ok": true
+        }
+      ],
+      "reviews": 2
+    }
+  ]
+}
