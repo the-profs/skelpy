@@ -47,7 +47,7 @@ Measured by `bench/commit.ts`, `bench/personal.ts`, `bench/fanout.ts`, and `benc
 
 - The contrast of a page is checked under `skelpy dev`, in the window a person opens, and only of the screens it opens: a screen nobody opens there is not checked, and an agent that only compiles does not see it. Text is checked, and not the edges of a control or a picture; a text over a picture or a gradient is not. A focus that shows nothing is found when the keyboard gives it.
 
-- A model is asked one prompt through the Messages API: no conversation, no tools, no streaming, and no other protocol yet. A service is asked by `GET` and `POST` with JSON. An answer is read as text, or as a record whose fields a row holds, or a list of them: a record inside a record, or a list inside one, is not read yet. A post that fails is not sent again, since it could be done twice; whoever called sends it again.
+- A model is asked one prompt through the Messages API: no conversation, no tools, no streaming, and no other protocol yet. A service is asked by `GET` and `POST` with JSON. An answer is read as text, or from JSON as a kind of the program. A post that fails is not sent again, since it could be done twice; whoever called sends it again.
 
 - A program reads and writes PostgreSQL, MySQL, and SQLite, and `skelpy check --db` checks their statements. MongoDB is to come: see [databases](design/databases.md).
 - A `DATETIME` of MySQL has no zone and is not read as a `Time`; a `TIMESTAMP` is. A key of a write to MySQL is at most 760 characters.

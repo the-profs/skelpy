@@ -68,7 +68,7 @@ function isValue(cell: Cell): cell is Value {
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-function cellValue(prog: Program, type: SType, cell: Cell, where: string, mode: CellMode): Value {
+export function cellValue(prog: Program, type: SType, cell: Cell, where: string, mode: CellMode = {}): Value {
   if (type.name === "Option") {
     if (cell === null || (isValue(cell) && cell.t === "none")) return NONE;
     if (isValue(cell) && cell.t === "some") return cell;
