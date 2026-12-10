@@ -25,6 +25,9 @@ export type SurfaceHost = {
   lastFields: string[];
   lastFlows: string[];
   lastEffect: string;
+  readonly causes: boolean;
+  readonly lastCause: { caller: Value | null; before: Record<string, Value> };
+  callerName(caller: Value, session: string): string;
   readonly sessions: Map<string, SessionState>;
   readonly present: Set<string>;
   readonly flow: FlowCache;
@@ -88,6 +91,8 @@ export function projectSnapshot(host: SurfaceHost, session: string, full = true)
     }
   } else {
     body.changed = rec(clientChanges(host, session, env));
+    const by = causedBy(host, session);
+    if (by) body.cause = causeOf(host, session, screen, by, body.changed);
   }
   state.cursor = host.seq;
   return rec(body);
@@ -194,7 +199,8 @@ function patchEnvelope(
   state: { mode: string; scroll: Map<string, number> },
   changed: Value,
 ): Value {
-  const key = `${screen.name}\0${state.mode}\0${scrollKey(state.scroll)}\0${host.openEffects(session).join(",")}\0${host.callerForgotten(session) ? 1 : 0}`;
+  const by = causedBy(host, session);
+  const key = `${screen.name}\0${state.mode}\0${scrollKey(state.scroll)}\0${host.openEffects(session).join(",")}\0${host.callerForgotten(session) ? 1 : 0}\0${by}`;
   if (host.flow.on) {
     const hit = host.patches.envelopes.get(key);
     if (hit) return hit;
@@ -214,8 +220,27 @@ function patchEnvelope(
     open: openList(host, session),
     forgotten: { t: "bool", v: host.callerForgotten(session) },
     changed,
+    ...(by ? { cause: causeOf(host, session, screen, by, changed) } : {}),
   };
   return cachedEnvelope(host.patches, host.flow.on, key, body);
+}
+
+// Why a patch changed what it changed, under `skelpy dev`: the effect, who called it, and each value of the server the
+// window receives from what it was to what it is, each as the window may see it. A flow is said by the shell.
+// Who called the effect a patch comes from, as this window is told it, or nothing when no cause is said.
+function causedBy(host: SurfaceHost, session: string): string {
+  return host.causes && host.lastEffect && host.lastCause.caller ? host.callerName(host.lastCause.caller, session) : "";
+}
+
+function causeOf(host: SurfaceHost, session: string, screen: ScreenItem, by: string, changed: Value): Value {
+  const viewer = host.sessions.get(session)?.id;
+  const changes: Value[] = [];
+  for (const [name, before] of Object.entries(host.lastCause.before)) {
+    const after = changed.t === "rec" ? changed.f.find(([key]) => key === name)?.[1] : undefined;
+    const was = after ? shownValue(host.prog, screen, name, before, viewer) : null;
+    if (after && was) changes.push(rec({ name: vtext(name), before: was, after }));
+  }
+  return rec({ effect: vtext(host.lastEffect), by: vtext(by), changes: { t: "list", xs: changes } });
 }
 
 function patchShell(host: SurfaceHost) {

@@ -104,6 +104,14 @@ export class World {
   tells: { op: string; arg: string; args: Value[]; who?: string }[] = [];
   lastOutcome: Outcome = { ok: true, result: NONE };
   readonly clockId = vid(0);
+  // Who called, as a window is told under `skelpy dev`: itself, the clock, the operator, a gate by name, or another
+  // person, whom it does not name.
+  callerName(caller: Value, session: string): string {
+    if (equal(caller, this.sessions.get(session)?.id ?? NONE)) return "you";
+    for (const [name, id] of this.named) if (equal(caller, id)) return `the ${name}`;
+    return "another person";
+  }
+
   // The callers the program names: the clock, the operator, and each gate, by name.
   get named(): Map<string, Value> {
     return this.flow.identities;
@@ -168,6 +176,10 @@ export class World {
   lastFields: string[] = [];
   lastFlows: string[] = [];
   lastEffect = "";
+  // Under `skelpy dev`, a patch says its cause (roadmap 4.3): who called the effect that made it, and what each value
+  // it changed was before. A built server sends none of it.
+  causes = false;
+  lastCause: { caller: Value | null; before: Record<string, Value> } = { caller: null, before: {} };
   private forcedCaller: Value | undefined;
   private forcedAs: string | undefined;
   private effectResult: Value = NONE;
@@ -797,6 +809,7 @@ export class World {
           this.nextId === idsFrom && !equal(caller, this.clockId)
         ) {
           this.lastChanged = this.carrying ? this.lastChanged : {};
+          if (!this.carrying) this.lastCause = { caller, before: {} };
           this.lastPatchBytes = 0;
           this.lastEffect = effect;
           noteSession(this.surface(), as, effect);
@@ -855,6 +868,8 @@ export class World {
         this.noteEvent(this.log.at(-1)!, forgets.length ? [] : rewritten);
         // The commits that a call sends on to other effects are one change to the people watching.
         this.lastChanged = this.carrying ? { ...this.lastChanged, ...changed } : changed;
+        const prior = Object.fromEntries(rewritten.filter((item) => !item.rows).map((item) => [item.name, item.before]));
+        this.lastCause = { caller, before: this.carrying ? { ...prior, ...this.lastCause.before } : prior };
         this.lastPatchBytes = bytes;
         this.lastEffect = effect;
         noteSession(this.surface(), as, effect);
@@ -2156,6 +2171,8 @@ export class World {
     this.noteEvent(event, []);
     const cleared = Object.fromEntries(marked.map((name) => [name, this.shared.get(name) ?? NONE]));
     this.lastChanged = this.carrying ? { ...this.lastChanged, ...cleared } : cleared;
+    // A forget says no values, and is not said to have been called by anyone.
+    if (!this.carrying) this.lastCause = { caller: null, before: {} };
     noteSession(this.surface(), "clock", "forget");
     return true;
   }
@@ -2649,11 +2666,14 @@ export class World {
       set lastFlows(value) { w.lastFlows = value; },
       get lastEffect() { return w.lastEffect; },
       set lastEffect(value) { w.lastEffect = value; },
+      get causes() { return w.causes; },
+      get lastCause() { return w.lastCause; },
       get sessions() { return w.sessions; },
       get present() { return w.present; },
       get flow() { return w.flow; },
       get patches() { return w.patches; },
       session: (name) => w.session(name),
+      callerName: (caller, session) => w.callerName(caller, session),
       visibleShared: () => w.visibleShared(),
       hasPresence: (session, name) => w.hasPresence(session, name),
       screenFor: (session) => w.screenFor(session),

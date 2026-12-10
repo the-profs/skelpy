@@ -234,6 +234,8 @@ export function serveProgram(source: string, opts: ServeOptions = {}) {
   const entry = opts.entry ?? (file ? basename(file) : "");
   const world = new World(resolveProgram(source, tree, entry));
   world.slow = opts.slow ?? false;
+  // A built server is embedded, and says no cause: what a patch says of who called is for the one who writes.
+  world.causes = !opts.embedded;
   world.at = opts.at ?? null;
   const logPath = opts.log ?? (file && !opts.embedded ? `${file}.log` : undefined);
   // A path of the program's data, an SQLite file, is read beside its log: beside the program in `dev`, and beside
