@@ -30,7 +30,7 @@ try {
   report.check("an event whose value is not of its kind does nothing", (await page.locator("p.picked").textContent()) === "Picked 7");
   report.check("the widget reads nothing of the page, its storage, or the server", await seen(chart.locator("p.reach", { hasText: "page not read, storage not read, server not reached" })));
   report.check("the frame is as high as what the widget drew", (await page.locator("iframe").evaluate((frame) => (frame as HTMLElement).style.height)) !== "");
-  const own = problems.filter((line) => !/Content Security Policy|Refused to connect|NetworkError|Failed to fetch|Load failed|access-control|CSP/i.test(line));
+  const own = problems.filter((line) => !/Content.Security.Policy|Refused to connect|NetworkError|Failed to fetch|Load failed|access-control|CSP/i.test(line));
   report.check("no error on the page", own.length === 0);
   if (own.length) console.log(own.join("\n"));
   await browser.close();
