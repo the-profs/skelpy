@@ -391,18 +391,41 @@ export class World {
     return !this.accounts.has(tokenKey(token));
   }
 
-  // Every other device of the person who holds `token` stops being them. The count is how many were.
-  signOutOthers(token: string): number {
+  // When each device was last seen by this server, by the hash of its token, in the wall clock: not in the log, so a
+  // device not seen since the server started says so.
+  private seenAt = new Map<string, number>();
+
+  seen(token: string) {
+    const key = tokenKey(token);
+    if (this.accounts.has(key)) this.seenAt.set(key, this.now());
+  }
+
+  // The devices of the person who holds `token`: each by the hash of its token, which names it and lets no one in,
+  // whether it is this one, and when this server last saw it.
+  devices(token: string): { device: string; current: boolean; seen: number | null }[] {
+    const mine = tokenKey(token);
+    const id = this.accounts.get(mine);
+    if (!id) return [];
+    return [...this.accounts]
+      .filter(([, other]) => equal(other, id))
+      .map(([key]) => ({ device: key, current: key === mine, seen: this.seenAt.get(key) ?? null }))
+      .sort((a, b) => Number(b.current) - Number(a.current) || (b.seen ?? 0) - (a.seen ?? 0));
+  }
+
+  // Every other device of the person who holds `token` stops being them, or the one `device` names. The count is how
+  // many were.
+  signOutOthers(token: string, device?: string): number {
     const mine = tokenKey(token);
     const id = this.accounts.get(mine);
     if (!id) return 0;
     let gone = 0;
     for (const [key, other] of [...this.accounts]) {
-      if (key === mine || !equal(other, id)) continue;
+      if (key === mine || !equal(other, id) || (device !== undefined && key !== device)) continue;
       this.accounts.delete(key);
+      this.seenAt.delete(key);
       gone++;
     }
-    for (const [key, link] of [...this.links]) if (equal(link.id, id)) this.links.delete(key);
+    if (device === undefined) for (const [key, link] of [...this.links]) if (equal(link.id, id)) this.links.delete(key);
     if (gone > 0) {
       // A person who left is not something that an appended frame can say, so the log is written whole.
       this.rewrite = true;

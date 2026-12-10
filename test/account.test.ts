@@ -125,6 +125,29 @@ describe("one person on two devices", () => {
     expect(world.bind("w3", phone)).not.toEqual(person);
   });
 
+  test("a person's devices are listed, with this one first, and one is signed out on its own", () => {
+    const { world, tick } = worldWithClock();
+    world.bind("w1", "laptop");
+    world.seen("laptop");
+    const phone = (world.join(world.linkCode("laptop")!, "a") as { token: string }).token;
+    const tablet = (world.join(world.linkCode("laptop")!, "a") as { token: string }).token;
+    tick(60_000);
+    world.seen(phone);
+    world.bind("w9", "stranger");
+    const listed = world.devices("laptop");
+    expect(listed.map((d) => d.current)).toEqual([true, false, false]);
+    expect(listed[1]!.seen).toBe(1_060_000);
+    expect(listed[2]!.seen).toBeNull();
+    // A device is named by the hash of its token, which lets no one in, and no device of another person is there.
+    expect(listed.some((d) => d.device === phone || d.device === tablet)).toBe(false);
+    expect(world.signOutOthers("laptop", listed[2]!.device)).toBe(1);
+    expect(world.signedOut(tablet)).toBe(true);
+    expect(world.signedOut(phone)).toBe(false);
+    // A device of another person is not signed out by naming it.
+    expect(world.signOutOthers("stranger", listed[1]!.device)).toBe(0);
+    expect(world.signedOut(phone)).toBe(false);
+  });
+
   test("a code made before the others were signed out does not bring one back", () => {
     const { world } = worldWithClock();
     world.bind("w1", "laptop");
@@ -207,7 +230,7 @@ describe("the page and its routes", () => {
 
   test("a post from another origin, or from none, is refused", async () => {
     await serve(async (base) => {
-      for (const path of ["/account/link", "/account/join", "/account/others"]) {
+      for (const path of ["/account/link", "/account/join", "/account/others", "/account/devices"]) {
         expect((await fetch(`${base}${path}`, { method: "POST" })).status).toBe(403);
         expect((await fetch(`${base}${path}`, { method: "POST", headers: { origin: "https://elsewhere.example" } })).status).toBe(403);
       }
