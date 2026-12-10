@@ -210,6 +210,8 @@ export function runStmts(host: StmtHost, body: Stmt[], env: Env, writes: [string
         hashed = [sql, ...args];
       }
       const op: Record<string, Value> = { op: vtext("after"), name: vtext(name), args: { t: "list", xs: args }, at: vint(at) };
+      // The organisation the message runs in, when the effect that sends it says it.
+      if (stmt.in) op.tenant = host.ev(stmt.in, env);
       if (target) {
         op.db = vtext(target.db);
         op.sql = target.sql;

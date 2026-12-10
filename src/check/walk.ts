@@ -229,6 +229,7 @@ export function mapStmtExprs(stmt: Stmt, fn: (e: SExpr) => SExpr) {
       return;
     case "after":
       stmt.args = mapAll(stmt.args, fn);
+      if (stmt.in) stmt.in = fn(stmt.in);
       if (stmt.key) stmt.key = fn(stmt.key);
       if (stmt.then) stmt.then.args = mapAll(stmt.then.args, fn);
       if (stmt.compensate) stmt.compensate.args = mapAll(stmt.compensate.args, fn);

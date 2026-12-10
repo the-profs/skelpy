@@ -101,6 +101,19 @@ effect count_items() -> Int locks items {
   count(items) { p in true }
 }
 
+effect stamp_all() across tenants locks orgs {
+  allow caller == operator
+  for o in orgs limit 10 {
+    after 0.ms stamp(o.name) in o.id
+  }
+}
+
+effect stamp(name: Text) {
+  allow caller == clock
+  let id = Id.new()
+  items[id] <- Item { id: id, title: "stamped {name}" }
+}
+
 effect sweep(id: Id) across tenants {
   allow caller == operator
   items[id].title <- "swept"
@@ -225,6 +238,23 @@ ${body}
     expect(made(`  let m = Id.new()\n  members[m] <- Member { id: m, person: caller, name: name }`)).toEqual(["Member is made outside any organisation, so it says which organisation it belongs to"]);
   });
 
+  test("a message runs in the organisation of its call, and one sent across them names it", () => {
+    const sends = (place: string, line: string) => said(`${head}
+effect target() {
+  allow caller == clock
+}
+
+effect send(org: Id) ${place} {
+  allow caller == operator
+${line}
+}
+`, {});
+    expect(sends("across tenants", "  after 0.ms target() in org")).toEqual([]);
+    expect(sends("across tenants", "  after 0.ms target()")).toEqual(["effect send works across organisations, and target runs inside one, which the message does not name"]);
+    expect(sends("", "  after 0.ms target() in org")).toEqual(["effect send runs inside an organisation, and its messages run in its own, so a message names no other"]);
+    expect(sends("outside tenant", "  after 0.ms target() in org")).toEqual(["effect send runs outside any organisation, and its messages run in the organisation it makes, so a message names no other"]);
+  });
+
   test("a test says which organisation a call runs in", () => {
     const bad = `${app}
 test "no organisation" {
@@ -276,6 +306,12 @@ test "two orgs are kept apart" {
   expect items[b].title == "second"
   add_item("third") as anna in beta
   expect count(items) { p in true } == 2
+  // The operator sends a message into each organisation, which runs in it.
+  stamp_all() as operator
+  at 2.ms {
+  }
+  expect count(items) { p in p.title == "stamped Alpha" and p.org == alpha } == 1
+  expect count(items) { p in p.title == "stamped Beta" and p.org == beta } == 1
 }
 `;
     expect(new World(programOf(files(tests))).runTests()).toEqual([]);

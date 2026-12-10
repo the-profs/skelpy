@@ -1615,7 +1615,7 @@ export class World {
   }
 
   // The messages a call sends, each with the organisation it runs in: the call's own inside one, and the one it made
-  // outside any, so the effect that writes its first member runs in it. Across them, a message runs in none.
+  // outside any. Across them, the one the message names, `after ... in org`, as one sent outside any may too.
   private stamped(ops: Value[], writes: [string, Value][]): Value[] {
     const tenant = this.prog.tenant;
     const place = this.place;
@@ -1623,7 +1623,8 @@ export class World {
     const fresh = place.k === "outside" ? made(tenant, writes, this.shared.get(tenant.collection)) : [];
     const id = place.k === "inside" ? place.id : fresh.length === 1 ? fresh[0]! : null;
     if (!id) return ops;
-    return ops.map((op) => (op.t === "rec" && (textOf(op, "op") === "after" || textOf(op, "op") === "then") ? { ...op, f: [...op.f.filter(([key]) => key !== "tenant"), ["tenant", id] as [string, Value]] } : op));
+    const stamp = (op: Value) => (op.t === "rec" && (textOf(op, "op") === "after" || textOf(op, "op") === "then") && !field(op, "tenant") ? { ...op, f: [...op.f, ["tenant", id] as [string, Value]] } : op);
+    return ops.map(stamp);
   }
 
   // What a call wrote of the collections of an organisation, put back among the rows it did not see. One that wrote a
