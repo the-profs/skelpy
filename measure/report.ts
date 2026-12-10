@@ -36,6 +36,8 @@ if (import.meta.main) {
   const begin = text.indexOf(BEGIN);
   const end = text.indexOf(END);
   if (begin < 0 || end < begin) throw new Error(`docs/measure.md has no ${BEGIN} ... ${END}`);
-  writeFileSync(doc, `${text.slice(0, begin + BEGIN.length)}\n${table(readResults(join(import.meta.dir, "results")))}\n${text.slice(end)}`);
-  console.log("docs/measure.md written");
+  const written = table(readResults(join(import.meta.dir, "results")));
+  writeFileSync(doc, `${text.slice(0, begin + BEGIN.length)}\n${written}\n${text.slice(end)}`);
+  // The table in the log too, which is read where the artifact of a run cannot be downloaded.
+  console.log(`docs/measure.md written:\n${written}`);
 }

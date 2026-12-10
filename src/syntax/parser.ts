@@ -283,7 +283,7 @@ class Parser {
         fail(
           t.span,
           model ? `${where} does not hold ${/^[aeiou]/.test(word) ? "an" : "a"} ${word}: it belongs to a .sky module` : `${where} holds imports, ${view.screen ? "params(...), allow, local, presence, was" : "props(...)"}, own values, pures, assets, styles, fonts, and texts, and not ${word}`,
-          model ? `declare it in a .sky module, and import that module here` : undefined,
+          model ? `declare it in a .sky module, and import that module here` : this.setupHelp(word, view.screen),
         );
       }
     }
@@ -291,6 +291,19 @@ class Parser {
     if (view.screen) items.push({ k: "screen", name: view.name, params: params ?? [], sees, allow, locals, presence, own, ui, ...(was ? { was } : {}), span: view.span });
     else items.push({ k: "component", name: view.name, params: params ?? [], own, ui, span: view.span });
     return items;
+  }
+
+  // What a setup that does not read probably meant, by the word and what follows it: a prop outside `props(...)`, a
+  // value held without `own` or `local`, or a list of them on one line.
+  private setupHelp(word: string, screen: boolean): string | undefined {
+    const list = screen ? "params" : "props";
+    const holds = screen ? `local ${word} = ...` : `own ${word} = ...`;
+    const next = this.peekAt(1);
+    if (word === "local" || word === "let" || word === "var") return screen ? `local name = ...` : "a component keeps a value of its own, on each instance, with own name = ...";
+    if (next.k === "sym" && next.s === ":") return `a ${screen ? "parameter" : "prop"} is written inside ${list}(...), with the others: ${list}(${word}: Text, ...), which may run over several lines`;
+    if (next.k === "sym" && next.s === "=") return holds;
+    if (word === ",") return `a setup says one thing on each line, each ${screen ? "local" : "own value"} and import on a line of its own, and what ${list}(...) takes is inside its parentheses`;
+    return undefined;
   }
 
   forHead(at: Span): ForHead {
