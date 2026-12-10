@@ -7,12 +7,14 @@ import { readSource } from "../syntax/source.ts";
 import { carriedBy, collectProgram, ENTRY, payload } from "./bundle.ts";
 import manifest from "../../package.json";
 import { attachLog, copyLog, keysPath, lockLog, logCutLine, logHolder, readLogBytes } from "../log/disk.ts";
+import { fileKeys } from "../log/keys.ts";
 import { writeSqliteLog } from "../log/sqlite.ts";
 import { problemsOf, statementsOf } from "../db/check.ts";
 import { diagnosticsOf } from "../tools/diagnostics.ts";
 import { diffMaps, fieldLine, mapText, programMap } from "../tools/map.ts";
 import { surfacesOf, surfaceText } from "../tools/surface.ts";
 import { whyHistory, whyReaches } from "../tools/why.ts";
+import { exportPerson } from "../tools/person.ts";
 import { serveMcp } from "../tools/mcp.ts";
 import { moveDeclaration, MoveError } from "../tools/move.ts";
 import { postgresDriver } from "../db/postgres.ts";
@@ -618,6 +620,26 @@ const COMMANDS: Record<string, Command> = {
       await operator(what, entryOf(a.pos[1]!));
     },
   },
+  person: {
+    args: "<id-hex> <file.sky | folder>",
+    min: 2,
+    max: 2,
+    help: "print as JSON everything the program holds about one person: their values, the rows that name them, and the calls they made",
+    flags: {},
+    async run(a) {
+      const id = idFromHex(a.pos[0]!);
+      const sky = entryOf(a.pos[1]!);
+      const prog = compiled(sky, await programText(sky));
+      const logPath = `${sky}.log`;
+      const world = new World(prog);
+      // Read as the server would read it after a restart, with the keys that open the person's values.
+      if (existsSync(keysPath(logPath))) world.keys = fileKeys(keysPath(logPath));
+      if (existsSync(logPath)) world.loadLog(readLogBytes(logPath));
+      const held = exportPerson(prog, world.shared, world.log, id, world.forgotten(id));
+      world.keys.close();
+      console.log(JSON.stringify(held, null, 2));
+    },
+  },
   forget: {
     args: "<id-hex> <file.sky | folder>",
     min: 2,
@@ -720,14 +742,18 @@ async function call(a: Parsed) {
   answered(outcome.ok ? { ok: true, result: resultText(outcome.result) } : { ok: false, failure: outcome.failure, reject: outcome.reject }, "ok");
 }
 
-async function forget(hex: string, sky: string) {
-  // A person is named by the 32 hex digits of their Id, and nothing near it: a wrong one would forget someone else.
+// A person is named by the 32 hex digits of their Id, and nothing near it: a wrong one would be someone else.
+function idFromHex(hex: string): Value {
   if (!/^[0-9a-fA-F]{32}$/.test(hex)) throw new Error(`${hex} is not an Id, which is 32 hex digits`);
-  const program = compiled(sky, await programText(sky));
-  const logPath = `${sky}.log`;
   const bytes = new Uint8Array(16);
   for (let i = 0; i < 16; i++) bytes[i] = Number.parseInt(hex.slice(i * 2, i * 2 + 2), 16);
-  const id: Value = { t: "id", b: bytes };
+  return { t: "id", b: bytes };
+}
+
+async function forget(hex: string, sky: string) {
+  const id = idFromHex(hex);
+  const program = compiled(sky, await programText(sky));
+  const logPath = `${sky}.log`;
   const served = await askServer(logPath, rec({ effect: vtext("forget"), args: { t: "list", xs: [id] } }));
   if (served) answered(served, "forgotten");
   const world = new World(program);

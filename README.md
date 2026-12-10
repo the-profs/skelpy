@@ -263,6 +263,7 @@ bun src/serve/cli.ts dev examples/bistro/bistro.sky
 | `skelpy why <file.sky> [Screen] <name>` | Say how a value reaches a screen, or which events of the log made it |
 | `skelpy explain <kind>` | Print the page of a kind of mistake, with the program fixed |
 | `skelpy build <file.sky>` | Write a standalone server for each system under `dist/` |
+| `skelpy person <id> <file.sky>` | Print as JSON everything held about one person |
 | `skelpy forget <id> <file.sky>` | Clear everything personal about one person |
 | `skelpy mcp` | Serve the language to an AI agent |
 
