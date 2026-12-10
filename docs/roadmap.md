@@ -33,7 +33,7 @@ The [changelog](../CHANGELOG.md) lists each change under Unreleased.
 
 ## Phase 1. Finish 0.4.0 and release it
 
-What is built is not yet whole. These close it, and then 0.4.0 is released, when the owner says so.
+What closed 0.4.0, which is released.
 
 **1.1 Moving a declaration.** Built on `main`. `skelpy move shop.orders orders.orders` moves a declaration to another module, rewrites every use, and writes the `was` that keeps the log readable. `was` on a `secret`, a `gate`, and a `screen`, which may be renamed today only by breaking what refers to them (a write in the outbox names its connection; a gate's identity is in the log). `internal` folders in packages. *Why:* the [modules design](design/modules.md) promised them; without `move`, splitting a program into files is done by hand, and a missed `was` is found only when the log does not open. *Done when:* a program of one file is split into modules by `move` alone, its log opens, and its tests pass. Keeps rule 11.
 
@@ -43,7 +43,7 @@ What is built is not yet whole. These close it, and then 0.4.0 is released, when
 
 **1.4 A third program, as a user would write it.** Built on `main`: [`projects/courses`](../projects/courses), evening courses of a language school, in four modules with a registry in SQLite, a waiting list, marks, and a check in a real browser. What it turned up is in its README: sixteen things fixed, among them `then` on a message, which lets two modules answer each other, a personal value carried by a message, and a test's own database; and eight written as limits, which the steps below take up. A program for a real kind of work, in modules, reading and writing a database, with personal data and tests, written in the open as a user would, and shown with its `skelpy map`. *Why:* the [research](research.md) ends on it: the proof is a real application. It is also where the steps after this are tested before they are believed. *Done when:* it runs, its tests pass, and every friction found is either fixed or written as an open problem.
 
-**1.5 Release 0.4.0.** Through the release workflow, with the changelog's section, when the owner says yes ([releasing](releasing.md)).
+**1.5 Release 0.4.0.** Released on 10 December 2026 ([v0.4.0](https://github.com/the-profs/skelpy/releases/tag/v0.4.0)), with phases 2 to 4 and 3.10 in it.
 
 ## Phase 2. The loop an agent works in, and a measure of it
 
