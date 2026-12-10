@@ -25,10 +25,10 @@ Four files, each a module with its own state:
 
 | File | What it holds |
 | --- | --- |
-| `catalog.sky` | The courses and their teachers. A student enrols through the course, which knows its teacher. |
+| `catalog.sky` | The courses and their teachers, and a copy of them that other modules read, a moment old. A student enrols through the course, which knows its teacher. |
 | `seats.sky` | The seats left of each course. It knows nothing of who asks for one. |
 | `enrolments.sky` | Each student's place: asked, admitted, waiting, or withdrawn, with the name and the mark. The registry. |
-| `courses.sky` | `forget_me`. `courses.test.sky` beside it holds the tests. |
+| `courses.sky` | `forget_me`, and the seats left of each course with its title, read from the catalog's copy (`seats_left`). `courses.test.sky` beside it holds the tests. |
 | `Home.skyview` | The screen: its setup, what it imports of the modules, and its template, styled by `skelpy.css`, which `skelpy check --fix` wrote when it moved the screen from the nodes it was written with. |
 
 `skelpy map courses.sky` says the rules in its own words: who may call each effect, what it changes, and who sees what.
@@ -80,14 +80,12 @@ Each of these was fixed, with a test, and is in the [changelog](../../CHANGELOG.
 
 Writing `then` turned up one more, older than this program: an effect renamed with `was` took again a message it had already taken.
 
-Taken up since: the first who waits was found with two folds and a placeholder `Id`; `first(enrolments) { e in ... } by turn` finds it now (roadmap 3.2).
+Taken up since: the first who waits was found with two folds and a placeholder `Id`; `first(enrolments) { e in ... } by turn` finds it now (roadmap 3.2). The screen listed the seats left apart from the courses' titles; a view of the seats reads each title from a copy of the catalog now, `title = catalog.course_titles[id].title` (3.7). A personal value passed through a `let` was refused in a message; a `let` made from one person's values is that person's now (4.5).
 
 These are not built yet, and are written as [known limits](../../docs/limits.md), each with the step of the roadmap that takes it up:
 
 - The teacher cannot see the names or the marks of the class: a personal value reaches only its subject (5.2).
-- `mark` reads the teacher from a copy kept in each enrolment, which does not follow a change of teacher (3.7).
-- The screen lists the seats left apart from the courses' titles: it cannot join two flows (3.7).
+- The teacher is written into each enrolment: `my_class` chooses its rows by the enrolment's own fields, and a flow does not choose them by a copy, so the class of a teacher is known only so. A change of teacher, which the program has no effect for, would not follow.
 - The teacher reads their number on the screen and gives it to the office: a person has no name the office can give (5.2, 3.1).
 - `then` cannot carry what the effect it follows gave back.
-- A personal value passed through a `let` is refused in a message.
 - A test of a connection of PostgreSQL or MySQL has no database of its own.

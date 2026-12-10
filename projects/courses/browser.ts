@@ -45,6 +45,8 @@ try {
   const anna = await open("anna");
   const bruno = await open("bruno");
   report.check("each window lists the course and its seat", (await shows(anna, "Spanish A1")) && (await shows(bruno, "1 seats left")));
+  // The seats are shown with the title of their course, read from a copy of the catalog.
+  report.check("the seats of a course are shown with its title", await shows(bruno, "Spanish A1: 1 seats left"));
 
   const enrol = async (page: Page, name: string) => {
     await page.getByLabel("Your name").fill(name);

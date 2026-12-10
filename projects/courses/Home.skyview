@@ -1,8 +1,7 @@
 <skelpy setup screen home>
   import catalog
-  import seats
   import enrolments
-  import courses { forget_me }
+  import courses { forget_me, seats_left }
   style "skelpy.css"
   local name = ""
 </skelpy>
@@ -21,8 +20,9 @@
           <button type="button" @click="catalog.enrol(course.id, name)">enrol</button>
         </div>
       </div>
-      <div class="sky-contents" s-for="count in seats.seat_counts key count.id">
-        <p>{count.left} seats left</p>
+      <div class="sky-contents" s-for="count in seats_left key count.id">
+        <p s-if="count.title is some(title)">{title}: {count.left} seats left</p>
+        <p s-else>{count.left} seats left</p>
       </div>
       <p>Mine</p>
       <div class="sky-contents" s-for="mine in enrolments.mine key mine.id">
