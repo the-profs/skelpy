@@ -12,7 +12,9 @@ export type SessionState = {
   cursor: bigint;
   screen: string;
   args: Value[];
-  stack: { screen: string; args: Value[] }[];
+  // The organisation the window works in, on a screen of one, in a program with a tenant.
+  tenant?: Value;
+  stack: { screen: string; args: Value[]; tenant?: Value }[];
   scroll: Map<string, number>;
   mode: "connected" | "late" | "suspended" | "caught_up";
   // The languages the window's browser prefers, and the languages of the texts it was last sent, one for each file

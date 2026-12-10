@@ -52,12 +52,13 @@ function unpair<T>(v: Value | undefined, value: (item: Value) => T): Map<string,
 }
 
 function job(j: PendingJob): Value {
-  return rec({ name: vtext(j.name), args: { t: "list", xs: j.args }, at: vint(j.at), owner: j.owner === undefined ? NONE : vtext(j.owner) });
+  return rec({ name: vtext(j.name), args: { t: "list", xs: j.args }, at: vint(j.at), owner: j.owner === undefined ? NONE : vtext(j.owner), ...(j.tenant ? { tenant: j.tenant } : {}) });
 }
 
 function jobOf(v: Value): PendingJob {
   const owner = field(v, "owner");
-  return { name: textOf(field(v, "name")), args: valuesOf(field(v, "args")), at: intOf(field(v, "at")), ...(owner?.t === "text" ? { owner: owner.s } : {}) };
+  const tenant = field(v, "tenant");
+  return { name: textOf(field(v, "name")), args: valuesOf(field(v, "args")), at: intOf(field(v, "at")), ...(owner?.t === "text" ? { owner: owner.s } : {}), ...(tenant ? { tenant } : {}) };
 }
 
 function crossing(c: Crossing): Value {
@@ -78,6 +79,7 @@ function crossing(c: Crossing): Value {
     thenName: vtext(c.thenName),
     thenArgs: { t: "list", xs: c.thenArgs },
     ...(c.exec ? { db: vtext(c.exec.db), sql: vtext(c.exec.sql) } : {}),
+    ...(c.tenant ? { tenant: c.tenant } : {}),
   });
 }
 
@@ -100,6 +102,7 @@ function crossingOf(v: Value): Crossing {
     thenName: textOf(field(v, "thenName")),
     thenArgs: valuesOf(field(v, "thenArgs")),
     ...(kind === "exec" ? { exec: { db: textOf(field(v, "db")), sql: textOf(field(v, "sql")) } } : {}),
+    ...(field(v, "tenant") ? { tenant: field(v, "tenant")! } : {}),
   };
 }
 

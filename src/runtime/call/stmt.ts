@@ -57,7 +57,7 @@ export type StmtHost = {
   testDatabase(name: string, sql: string | undefined): void;
   ev(expr: SExpr, env: Env): Value;
   // What a `let x = effect(...)` binds: the result, or none for a call that failed.
-  invoke(stmt: { name: string; args: SExpr[]; as?: string }, env: Env, session: string): Value;
+  invoke(stmt: { name: string; args: SExpr[]; as?: string; in?: SExpr }, env: Env, session: string): Value;
   setLocal(session: string, name: string, value: Value): void;
   // In a test, `stock = 5` before its first call: the state the test starts from.
   setStart(name: string, value: Value): void;

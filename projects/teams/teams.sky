@@ -1,0 +1,110 @@
+// Projects of companies, each kept apart from the others. A person makes a company, and is its first member; a
+// member adds a person to it by the number that person reads on their page; a person may be in several companies,
+// and works in one at a time, which the address of the window names.
+
+record Company {
+  id: Id
+  name: Text
+}
+
+record Member {
+  id: Id
+  person: Id
+}
+
+record Project {
+  id: Id
+  title: Text
+  done: Bool
+}
+
+shared companies: List[Company] = []
+shared members: List[Member] = []
+shared projects: List[Project] = []
+// A copy of the companies' names, which the page of a person's companies reads beside each membership.
+replica company_names of companies = []
+
+tenant Company members Member
+
+view CompanyName(Company) {
+  allow anyone
+  id
+  name
+}
+
+view Membership(Member) {
+  allow anyone
+  id
+  company
+  company_name = company_names[company].name
+}
+
+view ProjectRow(Project) {
+  allow anyone
+  id
+  title
+  done
+}
+
+// Outside a company, the memberships of the caller; inside one, its members.
+flow mine(members) as Membership limit 50
+flow all_projects(projects) as ProjectRow limit 100 sort title
+// The company the window is in, by its name.
+flow here(company_names) as CompanyName limit 1
+
+effect open_company(name: Text) -> Id outside tenant {
+  allow anyone
+  if name == "" {
+    reject "write the company's name"
+  }
+  let id = Id.new()
+  companies[id] <- Company { id: id, name: name }
+  after 0.ms join(caller)
+  after 0.ms copy_name(name)
+  id
+}
+
+effect copy_name(name: Text) locks company_names {
+  allow caller == clock
+  company_names[tenant] <- Company { id: tenant, name: name }
+}
+
+effect join(person: Id) {
+  allow caller == clock
+  let id = Id.new()
+  members[id] <- Member { id: id, person: person }
+}
+
+effect add_member(number: Text) locks members {
+  allow anyone
+  if Id.parse(number) is some(person) {
+    if count(members) { m in m.person == person } > 0 {
+      reject "already a member"
+    }
+    after 0.ms join(person)
+  } else {
+    reject "a number is 32 letters and digits"
+  }
+}
+
+effect add_project(title: Text) -> Id {
+  allow anyone
+  if title == "" {
+    reject "write the project's title"
+  }
+  let id = Id.new()
+  projects[id] <- Project { id: id, title: title, done: false }
+  id
+}
+
+effect finish(id: Id) locks projects {
+  allow anyone
+  if projects[id] is some(found) {
+    projects[id].done <- true
+  } else {
+    reject "no such project"
+  }
+}
+
+// No project is without a title.
+invariant count(projects) { p in p.title == "" } == 0

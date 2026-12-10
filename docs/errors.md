@@ -1268,6 +1268,81 @@ export effect visit() {
 </template>
 ```
 
+## tenant
+
+A program that says `tenant Company members Member` keeps its organisations apart: each row of every other collection belongs to one company, by a field `company` that the compiler adds and fills, and an effect runs inside the company of its call, reads its rows only, and writes nothing that is the whole program's. An effect that says `outside tenant` runs in none, touches no company's rows, and may make a company; one that says `across tenants` reads and writes every company, and is the operator's, the clock's, or a gate's. A record of a company's rows made inside one says nothing of `company`, since the server fills it; one made across them says which. A screen of a company opens in the company the window is in; the home screen, and a screen that lists a person's companies, says `outside tenant`, and its `go` into a company names it: `go Projects() in m.company`. What would cross from one company to another does not compile, and the mistake says which place the program meant; the mended program says it.
+
+```sky wrong
+record Company {
+  id: Id
+  name: Text
+}
+
+record Member {
+  id: Id
+  person: Id
+}
+
+record Project {
+  id: Id
+  title: Text
+}
+
+shared companies: List[Company] = []
+shared members: List[Member] = []
+shared projects: List[Project] = []
+shared opened = 0
+
+tenant Company members Member
+
+effect add_project(title: Text) -> Id {
+  allow anyone
+  let id = Id.new()
+  projects[id] <- Project { id: id, title: title }
+  opened <- opened + 1
+  id
+}
+```
+
+```sky
+record Company {
+  id: Id
+  name: Text
+  opened: Int
+}
+
+record Member {
+  id: Id
+  person: Id
+}
+
+record Project {
+  id: Id
+  title: Text
+}
+
+shared companies: List[Company] = []
+shared members: List[Member] = []
+shared projects: List[Project] = []
+
+tenant Company members Member
+
+effect add_project(title: Text) -> Id {
+  allow anyone
+  let id = Id.new()
+  projects[id] <- Project { id: id, title: title }
+  after 0.ms count_opened()
+  id
+}
+
+effect count_opened() locks companies {
+  allow caller == clock
+  if companies[tenant] is some(found) {
+    companies[tenant].opened <- found.opened + 1
+  }
+}
+```
+
 ## purpose
 
 A person's field may say what it is kept for, `personal note of owner: Text for support`, after a `purpose` that says it in a sentence, `purpose support "Answering a person's questions about their order"`. Then every effect, pure, view, and message that reads the field, writes it, or shows or sends it says `for` one of those purposes, after its parameters or its name. One that says no purpose, or another, does not compile: the field is used only for what it was given for, and the record of processing says so. Say the purpose where the use is what it is for; when it is not, the use is what to change. A purpose that no field is kept for does not compile either.

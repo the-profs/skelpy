@@ -1,0 +1,27 @@
+// A person in two companies, and each company's rows kept to it.
+test "a person in two companies sees each in its own" {
+  session anna
+  session bruno
+  let acme = open_company("Acme") as anna
+  let globex = open_company("Globex") as bruno
+  at 1.ms {
+  }
+  add_member("{anna}") as bruno in globex
+  at 2.ms {
+  }
+  let rockets = add_project("Rockets") as anna in acme
+  let lasers = add_project("Lasers") as anna in globex
+  expect projects[rockets].company == acme
+  expect projects[lasers].company == globex
+  finish(rockets) as bruno in globex
+  expect projects[rockets].done == false
+  finish(rockets) as bruno in acme
+  expect projects[rockets].done == false
+  finish(lasers) as bruno in globex
+  expect projects[lasers].done == true
+}
+
+test "a company has a name" {
+  open_company("") as anna
+  expect count(companies) { c in true } == 0
+}

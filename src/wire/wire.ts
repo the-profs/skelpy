@@ -84,13 +84,14 @@ export function oneUi(node: Ui): Value {
   }
 }
 
-export function actionValue(a: { k: string; name?: string; args?: SExpr[]; expr?: SExpr }): Value {
+export function actionValue(a: { k: string; name?: string; args?: SExpr[]; expr?: SExpr; in?: SExpr }): Value {
   if (a.k === "back") return rec({ k: vtext("back") });
   if (a.k === "assign" && a.name && a.expr) return rec({ k: vtext("assign"), name: vtext(a.name), expr: exprValue(a.expr) });
   return rec({
     k: vtext(a.k),
     name: vtext(a.name ?? ""),
     args: { t: "list", xs: (a.args ?? []).map(exprValue) },
+    ...(a.in ? { in: exprValue(a.in) } : {}),
   });
 }
 

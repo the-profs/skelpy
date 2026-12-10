@@ -356,7 +356,9 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
         const args = field(asked, "args");
         if (effect?.t !== "text" || args?.t !== "list") return new Response("bad request", { status: 400 });
         const before = world.log.length;
-        const first = world.call(effect.s, "operator", args.xs, world.operatorId, undefined, signed ?? undefined);
+        // The organisation the call runs in, in a program with a tenant, which a stamp signs too.
+        const place = field(asked, "in");
+        const first = world.inTenant(place?.t === "id" ? place : undefined, () => world.call(effect.s, "operator", args.xs, world.operatorId, undefined, signed ?? undefined));
         const outcome = first.ok === false && first.until ? await first.until : first;
         if (world.log.length !== before) {
           await world.afterCommit?.();
@@ -486,7 +488,10 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
           const args = list(msg, "args");
           const from = world.screenName(name);
           const place = world.placeOf(name);
-          const moved = world.go(name, text(msg, "name"), args);
+          // The organisation a screen of one opens in, when the window's go names it; the server checks the window's
+          // person belongs to it.
+          const into = field(msg, "in");
+          const moved = world.go(name, text(msg, "name"), args, true, into?.t === "id" ? into : undefined);
           send(ws, moved ? navigated(world.snapshot(name, true), "push") : world.snapshot(name, false));
           movedFrom(name, from, place);
           return;

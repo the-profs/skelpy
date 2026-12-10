@@ -4,13 +4,16 @@ import type { Ui } from "../syntax/ui.ts";
 import type { Item, Stmt } from "../syntax/parser.ts";
 import { childExprs, innerBlocks, innerUis, mapStmtExprs, mapUiExprs } from "./walk.ts";
 
-// The names the runtime binds before a program runs. A program can read them and cannot make them.
-const RESERVED: Record<string, string> = {
+// The names the runtime binds before a program runs. A program can read them and cannot make them. `tenant` is one
+// in a program that keeps organisations apart, and a name like any other in one that does not.
+const BOUND: Record<string, string> = {
   caller: "the identity of whoever is calling",
   operator: "the identity of the operator",
   clock: "the identity of the clock",
   now: "the time of the event an effect makes",
 };
+const KEPT_APART: Record<string, string> = { ...BOUND, tenant: "the organisation a call runs in" };
+let RESERVED = BOUND;
 
 // `fold(xs, 0) { ... }` and its kin are forms of an expression, so a pure of one of these names would be read as the
 // form. An effect, a component, or a value may still be named `count`.
@@ -24,7 +27,8 @@ type Declared = { kind: string; span: Span };
 // another name that can be seen from there: not a declared one, not one made before it, and not
 // one the language binds. So `caller` is always the caller, and `n <- n + 1` is always the shared `n`.
 // `outside` holds the names a file sees from other files, by what they are, so a name made inside cannot take one.
-export function checkNames(items: Item[], outside = new Map<string, string>()) {
+export function checkNames(items: Item[], outside = new Map<string, string>(), tenant = false) {
+  RESERVED = tenant ? KEPT_APART : BOUND;
   const globals = declare(items);
   for (const [name, kind] of outside) if (!globals.has(name)) globals.set(name, { kind, span: { line: 0, col: 0 } });
   for (const item of items) {
@@ -85,7 +89,7 @@ function declare(items: Item[]): Map<string, Declared> {
       purposes.set(item.name, item.span);
       continue;
     }
-    if (item.k === "use" || item.k === "import" || item.k === "migrate" || item.k === "every" || item.k === "invariant" || item.k === "sheet" || item.k === "texts") continue;
+    if (item.k === "use" || item.k === "import" || item.k === "migrate" || item.k === "every" || item.k === "invariant" || item.k === "sheet" || item.k === "texts" || item.k === "tenant") continue;
     if (item.k === "test") {
       const first = tests.get(item.name);
       if (first) fail(item.span, `a test named "${item.name}" is already on line ${first.line}`);

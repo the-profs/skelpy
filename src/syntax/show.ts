@@ -40,7 +40,7 @@ export function showExpr(expr: SExpr): string {
       return `${operand(expr.a)}[${showExpr(expr.i)}]`;
     case "call":
     case "preview":
-      return `${expr.k === "preview" ? "preview " : ""}${expr.name}(${expr.args.map(showExpr).join(", ")})`;
+      return `${expr.k === "preview" ? "preview " : ""}${expr.name}(${expr.args.map(showExpr).join(", ")})${expr.k === "call" && expr.as !== undefined ? ` as ${expr.as}${expr.in ? ` in ${showExpr(expr.in)}` : ""}` : ""}`;
     case "method":
       return `${operand(expr.recv)}.${expr.name}${expr.kind ? `[${expr.kind.name}]` : ""}(${expr.args.map(showExpr).join(", ")})${expr.purpose ? ` for ${expr.purpose.name}` : ""}`;
     case "is":

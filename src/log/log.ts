@@ -24,7 +24,8 @@ export type Event = {
 };
 
 // A job of `after` that is waiting, and who scheduled it, whose quota it counts in.
-export type PendingJob = { name: string; args: Value[]; at: bigint; owner?: string };
+// `tenant`, in a program with a tenant: the organisation the job runs in, as the call that scheduled it ran.
+export type PendingJob = { name: string; args: Value[]; at: bigint; owner?: string; tenant?: Value };
 
 // What a log holds, as a number. 1 is a log of 0.2.0, which says nothing. 2 adds accounts, call ids, and hashed cookies.
 // 3 adds the salt that makes a frame valid in its place only. 4 seals a person's values with their key, which is
@@ -62,6 +63,8 @@ export type Crossing = {
   thenArgs: Value[];
   // A write to a database: the connection and the statement.
   exec?: { db: string; sql: string };
+  // The organisation the message runs in, in a program with a tenant.
+  tenant?: Value;
 };
 
 export type Delivery = { key: string; subjects: string[] };
@@ -588,6 +591,7 @@ export function crossingFrom(event: Event, op: Value, ord: number): Crossing {
     thenName: textOf(op, "then"),
     thenArgs: listOf(field(op, "thenArgs")),
     ...(textOf(op, "db") ? { exec: { db: textOf(op, "db"), sql: textOf(op, "sql") } } : {}),
+    ...(field(op, "tenant") ? { tenant: field(op, "tenant")! } : {}),
   };
 }
 
@@ -609,7 +613,8 @@ export function applySchedule(ops: Value[], pending: PendingJob[], owner?: strin
     const kind = textOf(op, "op");
     const name = textOf(op, "name");
     const args = listOf(field(op, "args"));
-    if (kind === "after" && !textOf(op, "key")) open = [...open, { name, args, at: intOf(op, "at"), ...(owner ? { owner } : {}) }];
+    const tenant = field(op, "tenant");
+    if (kind === "after" && !textOf(op, "key")) open = [...open, { name, args, at: intOf(op, "at"), ...(owner ? { owner } : {}), ...(tenant ? { tenant } : {}) }];
     if (kind === "stop") open = open.filter((job) => job.name !== name || !sameArgs(job.args, args));
   }
   return open;

@@ -6,6 +6,7 @@ export type Kind = { code: string; pattern: RegExp };
 export const KINDS: Kind[] = [
   { code: "keyword", pattern: /is a word of the language, and not a name/ },
   { code: "screen-address", pattern: /a screen's address / },
+  { code: "tenant", pattern: /organisation| tenant apart$|, so it has no tenant$/ },
   { code: "bounded-for", pattern: /^a for (in an effect says|writes the same row|inside a for|walks a list)|^a message sent in a for|cannot be in a for$|of a for is from 1 to / },
   { code: "replica-kind", pattern: / is a replica of \S+, and it is not (compared|combined) with it$|^a copy that may be old is not (compared|combined|written)|^a replica of \S+ is not written into |, a copy that may be old$|, and Replica\[\.\.\.\] is the kind of a parameter$/ },
   { code: "replica-read", pattern: /, a copy that may be old, and does not say it$| is not a replica: an effect reads it as it is now$|^reads \S+\[\.\.\.\] names its row by | says it reads \S+, and does not read it$/ },

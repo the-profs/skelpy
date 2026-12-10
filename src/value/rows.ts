@@ -214,7 +214,11 @@ export function fingerprint(value: Value | undefined): string | null {
 // The rows of a list by what one of their fields holds. A row that has no such field, or whose field
 // has no fingerprint, is `loose`, and the reader tests it itself. `total` is the rows the sets hold, which
 // is the length of the list when they are right.
-type Lookup = { found: Map<string, Set<Value>>; loose: Set<Value>; total: number };
+// `changes` counts, for each value, the rows that came to hold it or left it, and `looseChanges` the loose rows, so a
+// reader that kept what it found for a value knows whether it is still right; `gen` tells one lookup from another.
+type Lookup = { found: Map<string, Set<Value>>; loose: Set<Value>; total: number; gen: number; changes: Map<string, number>; looseChanges: number };
+
+let lookupGen = 0;
 
 const lookups = new WeakMap<readonly Value[], Map<string, Lookup>>();
 // How many times a lookup was built by a pass over the list. A list made by one write after another never builds one again, and a test says so.
@@ -231,6 +235,7 @@ function enter(held: Lookup, name: string, row: Value) {
   if (set.has(row)) return;
   set.add(row);
   held.total++;
+  changed(held, print);
 }
 
 function leave(held: Lookup, name: string, row: Value) {
@@ -238,7 +243,22 @@ function leave(held: Lookup, name: string, row: Value) {
   const set = print === null ? held.loose : held.found.get(print);
   if (!set?.delete(row)) return;
   held.total--;
+  changed(held, print);
   if (print !== null && set.size === 0) held.found.delete(print);
+}
+
+function changed(held: Lookup, print: string | null) {
+  if (print === null) held.looseChanges++;
+  else held.changes.set(print, (held.changes.get(print) ?? 0) + 1);
+}
+
+// What the rows whose field holds `print` are at, as a text that changes whenever one of them, or a loose row, comes
+// or goes or is written; null when the list has no lookup of the field that is right. A reader that kept what it
+// found for `print` with this text finds it right while the text is the same.
+export function rowsStamp(xs: readonly Value[], name: string, print: string): string | null {
+  const held = lookups.get(xs)?.get(name);
+  if (!held || held.total !== xs.length) return null;
+  return `${held.gen}:${held.changes.get(print) ?? 0}:${held.looseChanges}`;
 }
 
 function lookupBy(xs: readonly Value[], name: string): Lookup {
@@ -247,7 +267,7 @@ function lookupBy(xs: readonly Value[], name: string): Lookup {
   const held = byField.get(name);
   if (held && held.total === xs.length) return held;
   lookupStats.built++;
-  const built: Lookup = { found: new Map(), loose: new Set(), total: 0 };
+  const built: Lookup = { found: new Map(), loose: new Set(), total: 0, gen: ++lookupGen, changes: new Map(), looseChanges: 0 };
   for (const row of xs) enter(built, name, row);
   byField.set(name, built);
   return built;

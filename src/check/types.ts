@@ -503,6 +503,8 @@ class Checker {
   private globals(): Scope {
     const scope: Scope = new Map(this.shared);
     scope.set("caller", ID);
+    // The organisation a call runs in, in a program with a tenant (check/tenant.ts).
+    if (this.prog.tenant) scope.set("tenant", ID);
     scope.set("operator", ID);
     scope.set("clock", ID);
     scope.set("anyone", BOOL);
@@ -866,7 +868,16 @@ class Checker {
     return path.root + path.steps.map((step) => (step.k === "field" ? `.${step.name}` : "[...]")).join("");
   }
 
+  // `as anna in acme`, `go Projects() in id`: the organisation a call runs in, or a screen opens in, an Id of one, in
+  // a program with a tenant.
+  private organisation(place: SExpr | undefined, scope: Scope) {
+    if (!place) return;
+    if (!this.prog.tenant) this.err(place.span, "in names an organisation, and the program keeps none apart", "tenant Company members Member");
+    this.need(place, scope, ID);
+  }
+
   private callStmt(stmt: Stmt & { k: "call" }, scope: Scope) {
+    this.organisation(stmt.in, scope);
     const effect = this.prog.effects.get(stmt.name);
     if (effect) {
       this.callArgs(stmt.name, effect.params, stmt.args, scope, stmt.span);
@@ -1311,6 +1322,7 @@ class Checker {
   }
 
   private call(e: SExpr & { k: "call" }, scope: Scope): Ty {
+    this.organisation(e.in, scope);
     const message = this.prog.messages.get(e.name);
     if (message) {
       const given = e.args.map((arg) => this.expr(arg, scope));
@@ -1427,6 +1439,17 @@ class Checker {
     if (e.recv.k === "name" && e.recv.n === "Id" && e.name === "new") {
       for (const arg of e.args) this.expr(arg, scope);
       return ID;
+    }
+    if (e.recv.k === "name" && e.recv.n === "Id" && !scope.has("Id") && e.name !== "parse") {
+      this.err(e.span, `Id has new and parse, and not ${e.name}`, "Id.new(), or Id.parse(text)");
+      for (const arg of e.args) this.expr(arg, scope);
+      return ANY;
+    }
+    // `Id.parse(text)`: the identity a text writes in its 32 hex digits, as a person reads theirs, or none.
+    if (e.recv.k === "name" && e.recv.n === "Id" && e.name === "parse") {
+      const args = e.args.map((arg) => this.expr(arg, scope));
+      if (args.length !== 1 || !fits(args[0]!, TEXT)) this.err(e.span, "Id.parse takes the Text to read", "Id.parse(typed)");
+      return { k: "opt", of: ID };
     }
     // `Int.parse(text)`: the number a text writes, or none, since a person may type anything.
     if (e.recv.k === "name" && e.recv.n === "Int" && !scope.has("Int")) {
@@ -1655,6 +1678,7 @@ class Checker {
         this.err(action.span, this.prog.shared.has(action.name) ? `${action.name} is shared, and a button does not write shared state` : `${action.name} is not a local or a presence of screen ${this.screenName}`, near ?? "call an effect to change shared state");
       } else if (!fits(got, kept.ty)) this.err(action.expr.span, `${action.name} is ${show(kept.ty)}, found ${show(got)}`);
     } else if (action.k === "go") {
+      this.organisation(action.in, scope);
       const screen = this.prog.screens.get(action.name);
       if (screen) this.callArgs(action.name, screen.params, action.args, scope, action.span);
       else {

@@ -1,7 +1,7 @@
 import { mentionsField } from "../check/walk.ts";
 import type { SExpr, SType } from "../syntax/expr.ts";
 import { rowAt } from "../value/rows.ts";
-import { equal, field, fitsInt, isTruthy, rec, reveal, shortId, show, vint, vbool, vtext, NONE, type Value } from "../value/value.ts";
+import { equal, field, fitsInt, idOfHex, isTruthy, rec, reveal, shortId, show, vint, vbool, vtext, NONE, type Value } from "../value/value.ts";
 
 export type Env = Map<string, Value>;
 
@@ -223,6 +223,12 @@ export function evalExpr(e: SExpr, env: Env, hooks?: EvalHooks): Value {
       if (e.recv.k === "name" && e.recv.n === "Id" && e.name === "new" && e.args.length === 0) {
         if (!hooks?.idNew) throw new Error("Id.new is only available inside an effect");
         return hooks.idNew();
+      }
+      if (e.recv.k === "name" && e.recv.n === "Id" && e.name === "parse" && e.args.length === 1) {
+        const text = reveal(evalExpr(e.args[0]!, env, hooks));
+        if (text.t !== "text") throw new Error("Id.parse takes a Text");
+        const id = idOfHex(text.s.trim().toLowerCase());
+        return id ? { t: "some", v: id } : NONE;
       }
       if (e.recv.k === "name" && e.recv.n === "Int" && !env.has("Int") && e.name === "parse" && e.args.length === 1) {
         const text = reveal(evalExpr(e.args[0]!, env, hooks));

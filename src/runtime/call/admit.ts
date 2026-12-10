@@ -1,6 +1,6 @@
 import { createHash, createHmac, timingSafeEqual } from "crypto";
 import { encode } from "../../value/codec.ts";
-import { hexOf, vint, vtext, type Value } from "../../value/value.ts";
+import { hexOf, idKey, vint, vtext, type Value } from "../../value/value.ts";
 
 // What the log keeps of a token. The token is what a window holds in its cookie and proves who it is, so it is
 // not written down: a copy of the log must not be a way in.
@@ -47,9 +47,11 @@ export function take(buckets: Map<string, Bucket>, key: string, cost: number, ca
 // What an operator signs: the effect, its arguments, when, and a word used once. A stamp is good within
 // `window` of the server's clock and not before the server started, so the words it has seen since cover every
 // stamp it could take, and a word is not taken twice.
-export function operatorText(effect: string, args: Value[], time: bigint, nonce: string): string {
+// What an operator's key signs: the effect, its arguments, when, a nonce, and, in a program with a tenant, the
+// organisation the call runs in, so a stamp for one is not a stamp for another.
+export function operatorText(effect: string, args: Value[], time: bigint, nonce: string, tenant?: Value): string {
   const digest = createHash("sha256").update(encode({ t: "list", xs: args })).digest("hex");
-  return `${effect}.${digest}.${time}.${nonce}`;
+  return `${effect}.${digest}.${time}.${nonce}${tenant ? `.${idKey(tenant)}` : ""}`;
 }
 
 export function verifyOperator(
@@ -61,6 +63,7 @@ export function verifyOperator(
   effect: string,
   args: Value[],
   stamp: { key: string; nonce: string; time: bigint; signature: string },
+  tenant?: Value,
 ): boolean {
   const key = keys.find((item) => item.id === stamp.key);
   if (!key?.active || key.secret === "") return false;
@@ -69,7 +72,7 @@ export function verifyOperator(
   if (stamp.time < since) return false;
   const skew = now > stamp.time ? now - stamp.time : stamp.time - now;
   if (skew > window) return false;
-  const expected = createHmac("sha256", key.secret).update(operatorText(effect, args, stamp.time, stamp.nonce)).digest();
+  const expected = createHmac("sha256", key.secret).update(operatorText(effect, args, stamp.time, stamp.nonce, tenant)).digest();
   const given = Buffer.from(stamp.signature, "hex");
   if (given.length !== expected.length || !timingSafeEqual(given, expected)) return false;
   nonces.set(stamp.nonce, stamp.time);

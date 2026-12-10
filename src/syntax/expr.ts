@@ -12,7 +12,7 @@ export type SExpr = {
   | { k: "name"; n: string }
   | { k: "unop"; op: "not" | "neg"; a: SExpr }
   | { k: "binop"; op: string; a: SExpr; b: SExpr }
-  | { k: "call"; name: string; args: SExpr[]; as?: string }
+  | { k: "call"; name: string; args: SExpr[]; as?: string; in?: SExpr }
   // `rec` is the record whose field this is, written by the type checker; what is personal is a field of a record.
   // `blank` is what a personal field reads as once it is forgotten, the empty value of its kind, written by the type
   // checker: "", 0, 0 of its currency, false, none, or [].
@@ -22,7 +22,7 @@ export type SExpr = {
   // `kind` is the record a query's rows are read as: `db.query[Product](...)`.
   // `as` follows a call of another module's effect in a test, `let id = orders.place(3) as operator`.
   // `purpose` is what a call to another system sends a person's data for: `helper.ask(prompt) for support`.
-  | { k: "method"; recv: SExpr; name: string; args: SExpr[]; kind?: SType; as?: string; purpose?: { name: string; span: Span } }
+  | { k: "method"; recv: SExpr; name: string; args: SExpr[]; kind?: SType; as?: string; in?: SExpr; purpose?: { name: string; span: Span } }
   | { k: "list"; xs: SExpr[] }
   | { k: "none" }
   | { k: "some"; value: SExpr }
