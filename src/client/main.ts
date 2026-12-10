@@ -1,6 +1,7 @@
 // The window: it keeps what the server sent of the screen, draws the screen's view (client/view.ts), sends what the
 // person does, and keeps the window of each flow as it is moved. A value is evaluated here as the compiler evaluates
 // it, with the names the server sent and what only the window knows.
+import { contrastProblems, focusProblem, rememberUnfocused } from "./access.ts";
 import { evalHole, evalHoleBound, type Env, type PureRef, type WindowHooks } from "../eval/eval.ts";
 import { FRAME_MS, pointerGestures } from "./gestures.ts";
 import { equal, field, isTruthy, listOf, NONE, rec, show, vint, vtext, type Value } from "../value/value.ts";
@@ -49,6 +50,8 @@ const pending: Pending[] = [];
 let openEffects = new Set<string>();
 let callerForgotten = false;
 let offline = false;
+let arrived = false;
+let audits = false;
 let sender = (_value: Value) => {};
 
 attachSocket({
@@ -67,6 +70,8 @@ attachSocket({
     pending,
     inflight,
     dirty,
+    arrived,
+    audits,
   }),
   set(next) {
     if (next.seq !== undefined) seq = next.seq;
@@ -80,6 +85,8 @@ attachSocket({
     if (next.ui) ui = next.ui;
     if (next.pures) pures = next.pures;
     if (next.openEffects) openEffects = next.openEffects;
+    if (next.arrived !== undefined) arrived = next.arrived;
+    if (next.audits !== undefined) audits = next.audits;
   },
   windowSlot,
   schedulePaint,
@@ -107,10 +114,56 @@ function paintNow() {
   const started = performance.now();
   document.body.classList.toggle("slow", slowMode);
   drawView(app as HTMLElement, ui, viewHost);
+  if (arrived) {
+    arrived = false;
+    focusArrival(app as HTMLElement);
+  }
+  if (audits) scheduleAudit();
   structural = false;
   dirty.clear();
   if (performance.now() - started > FRAME_MS) frameWarn = true;
   showNote();
+}
+
+// Under `skelpy dev`, the page is checked once it has been still for a moment, and what fails is said to the server,
+// which writes it in its log once, and in the console. A focus the keyboard gives is checked as it comes.
+let auditTimer: ReturnType<typeof setTimeout> | undefined;
+const said = new Set<string>();
+function scheduleAudit() {
+  clearTimeout(auditTimer);
+  auditTimer = setTimeout(() => {
+    const root = app as HTMLElement;
+    rememberUnfocused(root);
+    report(contrastProblems(root));
+  }, 400);
+}
+function report(lines: string[]) {
+  const fresh = lines.filter((line) => !said.has(line));
+  if (!fresh.length) return;
+  for (const line of fresh) {
+    said.add(line);
+    console.warn(`skelpy, access: ${line}`);
+  }
+  sender(rec({ k: vtext("audit"), lines: { t: "list", xs: fresh.map(vtext) } }));
+}
+document.addEventListener("focusin", (event) => {
+  if (!audits || !(event.target instanceof Element)) return;
+  const target = event.target;
+  requestAnimationFrame(() => {
+    const problem = document.activeElement === target ? focusProblem(target, app as HTMLElement) : null;
+    if (problem) report([problem]);
+  });
+});
+
+// A window that came to another place puts the focus at its start, as a page that loads does, so a screen reader
+// says where it is and Tab goes on from there: on its first heading, or on the screen. A dialog that opened with it
+// keeps the focus it took.
+function focusArrival(root: HTMLElement) {
+  if (document.activeElement?.closest("dialog[open]")) return;
+  const at = root.querySelector<HTMLElement>("h1") ?? root.querySelector<HTMLElement>("h2, main") ?? root;
+  if (!at.matches("a[href], button, input, select, textarea, [tabindex]")) at.setAttribute("tabindex", "-1");
+  at.focus({ preventScroll: true });
+  window.scrollTo(0, 0);
 }
 
 // The note under the page says what each patch cost, which the page shows under --slow.

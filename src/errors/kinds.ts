@@ -19,6 +19,7 @@ export const KINDS: Kind[] = [
   { code: "kept-elsewhere", pattern: /, which may keep it where forget does not reach$/ },
   { code: "old-nodes", pattern: / is written with the nodes of Skelpy, and a / },
   { code: "screen-reader", pattern: /, which a screen reader says|says nothing to a screen reader/ },
+  { code: "keyboard", pattern: /is not reached by the keyboard|changes the order the keyboard goes in/ },
   { code: "test-state", pattern: /^a test does not write |sets what the test starts from, and line / },
   { code: "unused-import", pattern: /^nothing in this file uses / },
   { code: "private", pattern: / is private to / },

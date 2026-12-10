@@ -1,0 +1,7 @@
+body { background: #ffffff; color: #111111; font-size: 16px; }
+.faint { color: #aaaaaa; }
+.large { color: #888888; font-size: 28px; }
+.clear { color: #333333; }
+.plain:focus { outline: none; }
+.plain { border: 1px solid #333333; background: #ffffff; color: #111111; }
+.ringed:focus-visible { outline: 3px solid #1a56db; }

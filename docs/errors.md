@@ -1160,6 +1160,34 @@ What a screen reader says of a screen has to be there: an input bound by `s-mode
 </template>
 ```
 
+## keyboard
+
+A person who does not use a mouse goes through a page with Tab and presses with Enter or Space. So a click is on an element Tab reaches and Enter presses: a `<button>`, an `<a>` with an `href`, an input, a `<select>`, a `<textarea>`, or a `<summary>`. A `<div>`, a `<li>`, or an `<a>` without `href` with `@click` is reached by a pointer only, and does not compile: a `<button type="button">` does what it did, and is styled as it was. A `tabindex` above 0 does not compile either: it changes the order Tab goes in, which is the order of the page; `tabindex="0"` puts an element in it where it stands.
+
+```skyview wrong
+<skelpy setup screen>
+  local open = false
+</skelpy>
+
+<template>
+  <main>
+    <div class="card" @click="open = true">Details</div>
+  </main>
+</template>
+```
+
+```skyview
+<skelpy setup screen>
+  local open = false
+</skelpy>
+
+<template>
+  <main>
+    <button type="button" class="card" @click="open = true">Details</button>
+  </main>
+</template>
+```
+
 ## view-texts
 
 A view reads the texts of each language from the files `texts` names, each a map of keys to texts named by its language, `it.json`, `en.json`, as `t.key`, or `t.key(...)` with an argument for each hole in the order the first file writes them. Every key is in every file, and each key has the same holes in every language, so no window shows a key or an empty hole because its language was written later.
