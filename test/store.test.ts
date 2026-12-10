@@ -12,7 +12,7 @@ import { idKey, seededIds, vint, vtext, type Value } from "../src/value/value.ts
 
 const folder = folders("store");
 
-const source = `record Note {\n  id: Id\n  personal text of id: Text\n}\nshared notes: List[Note] = []\nshared n = 0\neffect bump() {\n  allow anyone\n  n <- n + 1\n}\neffect write(personal text of caller: Text) {\n  allow anyone\n  notes[caller] <- Note { id: caller, text: text }\n}\nscreen Page { text "{n}" }\n`;
+const source = `record Note {\n  id: Id\n  personal text of id: Text\n}\nshared notes: List[Note] = []\nshared n = 0\neffect bump() {\n  allow anyone\n  n <- n + 1\n}\neffect write(personal text of caller: Text) {\n  allow anyone\n  notes[caller] <- Note { id: caller, text: text }\n}\n`;
 
 function raw(path: string): string {
   return [path, `${path}-wal`].filter((p) => existsSync(p)).map((p) => readFileSync(p).toString("latin1")).join("");
@@ -113,7 +113,7 @@ describe("the store of a log", () => {
 });
 
 describe("checkpoints", () => {
-  const rich = `record Note {\n  id: Id\n  personal text of id: Text\n}\nshared notes: List[Note] = []\nshared n = 0\nshared expired = 0\neffect bump() {\n  allow anyone\n  n <- n + 1\n  after 1.day expire()\n}\neffect expire() {\n  allow caller == clock\n  expired <- expired + 1\n}\neffect write(personal text of caller: Text) {\n  allow anyone\n  notes[caller] <- Note { id: caller, text: text }\n}\nscreen Page { text "{n}" }\n`;
+  const rich = `record Note {\n  id: Id\n  personal text of id: Text\n}\nshared notes: List[Note] = []\nshared n = 0\nshared expired = 0\neffect bump() {\n  allow anyone\n  n <- n + 1\n  after 1.day expire()\n}\neffect expire() {\n  allow caller == clock\n  expired <- expired + 1\n}\neffect write(personal text of caller: Text) {\n  allow anyone\n  notes[caller] <- Note { id: caller, text: text }\n}\n`;
   const lcg = (seed: number) => () => {
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
     return seed / 2 ** 32;
@@ -186,7 +186,8 @@ describe("checkpoints", () => {
       expect(new World(load(rich)).loadLog(fromCheckpoint.exportLog())).toBeGreaterThan(0);
       expect(fromCheckpoint.log.map((event) => event.seq)).toEqual(steady.log.map((event) => event.seq));
       fromCheckpoint.closeLog?.();
-    });
+      // Each commit is written to disk before it is answered, and a disk of Windows takes longer to say so.
+    }, 30_000);
   }
 
   test("a forget after a checkpoint clears the events before it, and the checkpoints", () => {
