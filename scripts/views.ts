@@ -11,6 +11,7 @@ import { loadBrowser, reporter, startDev } from "./lib/dev.ts";
 const engine = await loadBrowser();
 const report = reporter();
 const problems: string[] = [];
+const causes: string[] = [];
 const dev = await startDev("scripts/fixtures/views/app.sky");
 
 try {
@@ -18,7 +19,10 @@ try {
   const open = async (who: string, locale = "en-US"): Promise<Page> => {
     const page = await (await browser.newContext({ locale })).newPage();
     page.on("pageerror", (err) => problems.push(`${who}: ${err.message}`));
-    page.on("console", (msg) => msg.type() === "error" && problems.push(`${who}: ${msg.text()}`));
+    page.on("console", (msg) => {
+      if (msg.type() === "error") problems.push(`${who}: ${msg.text()}`);
+      if (msg.type() === "info" && msg.text().startsWith("skelpy: ")) causes.push(`${who}: ${msg.text()}`);
+    });
     await page.goto(dev.url);
     await page.locator("main.page").waitFor({ timeout: 5000 });
     return page;
@@ -47,6 +51,8 @@ try {
   await add("second");
   await until(async () => (await anna.locator("ul.notes > li").count()) === 2);
   report.check("the other window follows", await until(async () => (await luigi.locator("ul.notes > li").count()) === 2));
+  // Under skelpy dev each patch says why it came, and another window is not told who.
+  report.check("a patch says its cause in the console of each window", await until(async () => causes.some((line) => line.startsWith("anna: skelpy: add, called by you")) && causes.some((line) => line.startsWith("luigi: skelpy: add, called by another person"))));
 
   await anna.getByRole("button", { name: "first" }).click();
   report.check("an own value belongs to one row", await until(async () => (await anna.locator("li[data-open]").count()) === 1 && (await anna.getByText("1 stars").count()) === 1));

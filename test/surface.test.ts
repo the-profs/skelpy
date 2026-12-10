@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { World } from "../src/runtime/world.ts";
 import { screenSurface, surfacesOf, surfaceText } from "../src/tools/surface.ts";
 import { whyHistory, whyReaches } from "../src/tools/why.ts";
-import { field, idKey, vint, vtext, type Value } from "../src/value/value.ts";
+import { field, idKey, show, vint, vtext, type Value } from "../src/value/value.ts";
 import { programOf } from "./helpers.ts";
 
 // A shop: a screen that reads a shared count, a flow whose rows hold a person's note, a total, a local, presence,
@@ -156,5 +156,28 @@ describe("why a value is what it is", () => {
     expect(whyHistory(prog, world.log, `orders[${id}]`)[0]).toEndWith("changed it, a person's value, which is not printed");
     expect(whyHistory(prog, world.log, "secret_code")).toEqual(["no event of the log changed secret_code"]);
     expect(() => whyHistory(prog, world.log, "nothing_here")).toThrow("the program holds no nothing_here");
+  });
+});
+
+describe("the cause of a patch, under skelpy dev", () => {
+  test("says the effect, who called it, and each value the window reads from what it was, and a built server none", () => {
+    const cause = (world: World, session: string) => {
+      const said = field(world.snapshot(session, false), "cause");
+      return said ? show(said) : "none";
+    };
+    const world = new World(programOf(shop, "shop.sky"));
+    world.causes = true;
+    world.session("anna");
+    world.session("bob");
+    expect(world.call("buy", "anna", [vint(2), vtext("ring twice")]).ok).toBe(true);
+    expect(cause(world, "anna")).toBe("{ by: you, changes: [{ after: 3, before: 5, name: stock }], effect: buy }");
+    // Another window is not told who: only that it was another person.
+    expect(cause(world, "bob")).toBe("{ by: another person, changes: [{ after: 3, before: 5, name: stock }], effect: buy }");
+    expect(world.call("restock", "operator", [], world.operatorId).ok).toBe(true);
+    expect(cause(world, "bob")).toBe("{ by: the operator, changes: [{ after: 8, before: 3, name: stock }], effect: restock }");
+    const built = new World(programOf(shop, "shop.sky"));
+    built.session("anna");
+    built.call("buy", "anna", [vint(1), vtext("x")]);
+    expect(cause(built, "anna")).toBe("none");
   });
 });

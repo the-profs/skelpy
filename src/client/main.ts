@@ -3,7 +3,7 @@
 // it, with the names the server sent and what only the window knows.
 import { evalHole, evalHoleBound, type Env, type PureRef, type WindowHooks } from "../eval/eval.ts";
 import { FRAME_MS, pointerGestures } from "./gestures.ts";
-import { equal, field, isTruthy, NONE, rec, vint, vtext, type Value } from "../value/value.ts";
+import { equal, field, isTruthy, listOf, NONE, rec, show, vint, vtext, type Value } from "../value/value.ts";
 import { valueToExpr } from "../wire/wire.ts";
 import { textField } from "./fields.ts";
 import { attachSocket, type Pending } from "./socket.ts";
@@ -44,7 +44,7 @@ function within<T>(binding: Binding, paint: () => T): T {
   }
 }
 
-const cost = { bytes: 0n, fields: "", flows: "", effects: "" };
+const cost = { bytes: 0n, fields: "", flows: "", effects: "", cause: "" };
 const pending: Pending[] = [];
 let openEffects = new Set<string>();
 let callerForgotten = false;
@@ -120,7 +120,7 @@ function showNote() {
     `patch ${cost.bytes} B`,
     cost.fields ? `fields ${cost.fields}` : "",
     cost.flows ? `flows ${cost.flows}` : "",
-    cost.effects ? `effects ${cost.effects}` : "",
+    cost.cause || (cost.effects ? `effects ${cost.effects}` : ""),
     frameWarn ? "frame" : "",
     slowMode ? "slow" : "",
   ]
@@ -134,6 +134,17 @@ function rememberCost(msg: Value) {
   cost.fields = names(field(msg, "fields"));
   cost.flows = names(field(msg, "flows"));
   cost.effects = names(field(msg, "effects"));
+  cost.cause = causeText(field(msg, "cause"));
+  // Under `skelpy dev` a patch says why it came, which the console keeps, one line each.
+  if (cost.cause) console.info(`skelpy: ${cost.cause}`);
+}
+
+// `buy, called by another person: stock 6 -> 5; flows mine`.
+function causeText(cause: Value | undefined): string {
+  if (cause?.t !== "rec") return "";
+  const text = (value: Value | undefined) => (value?.t === "text" ? value.s : "");
+  const changes = listOf(field(cause, "changes")).map((change) => `${text(field(change, "name"))} ${show(field(change, "before") ?? NONE)} -> ${show(field(change, "after") ?? NONE)}`);
+  return `${text(field(cause, "effect"))}, called by ${text(field(cause, "by"))}${changes.length ? `: ${changes.join(", ")}` : ""}${cost.flows ? `; flows ${cost.flows}` : ""}`;
 }
 
 function names(value: Value | undefined): string {
