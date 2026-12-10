@@ -401,9 +401,11 @@ class Checker {
         const copy = { copies: new Set([this.prog.shared.get(lookup.replica)?.replicaOf ?? ANY_SOURCE]) };
         fields[lookup.name] = withMarks(found ? (found.k === "opt" ? found : { k: "opt", of: found }) : ANY, [copy]);
       }
+      // A person's value stays as it is: it is sealed for the windows it does not reach, as anywhere.
       for (const owned of view.owned) {
         const found = fields[owned.name];
-        if (found && found.k !== "any" && found.k !== "opt") fields[owned.name] = { k: "opt", of: found };
+        const personal = this.prog.records.get(view.of)!.fields.find((field) => field.name === owned.name)?.personal;
+        if (found && !personal && found.k !== "any" && found.k !== "opt") fields[owned.name] = { k: "opt", of: found };
       }
       this.dynamic.set(view.name, fields);
     }

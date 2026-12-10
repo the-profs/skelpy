@@ -120,9 +120,15 @@ export function sealAgainst(before: Value | undefined, value: Value, prog: Progr
 }
 
 // What a window receives of a value: a `personal` value whose subject is the window's caller stays as it is, and
-// anyone else's is sealed, wherever it travels, in a row of a flow, a shared value, or a record inside one.
+// anyone else's is sealed, wherever it travels, in a row of a flow, a shared value, or a record inside one. One a view
+// shows to the people a relation ties to its row reaches them too, and keeps of its readers the window's alone, so
+// it reads the same when it is read for the window again, and no window learns who else reads it.
 export function forViewer(value: Value, viewer: Value | undefined): Value {
-  if (value.t === "personal") return viewer && equal(value.subject, viewer) ? value : { t: "sealed" };
+  if (value.t === "personal") {
+    const { readers, ...kept } = value;
+    if (viewer && equal(value.subject, viewer)) return kept;
+    return viewer && readers?.some((reader) => equal(reader, viewer)) ? { ...kept, readers: [viewer] } : { t: "sealed" };
+  }
   return mapContainers(value, (child) => forViewer(child, viewer)) ?? value;
 }
 

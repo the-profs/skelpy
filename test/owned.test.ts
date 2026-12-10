@@ -79,3 +79,63 @@ describe("a field that reaches only its owner", () => {
     expect(messages(row, `screen Count sees PostRow {\n  text "{count(all_posts) { p in p.note == some(\\"x\\") }}"\n}`)).toContain("note reaches only the window of author, and a count of all_posts would tell the window something of rows that are not its own");
   });
 });
+
+// A person's value shown to the person a field of its row names, for a purpose it is kept for: the reader of a
+// letter reads its sender's name, which every other window receives sealed.
+const letters = (view: string) => `purpose replying "Answering a letter: the sender's name, for whom it is written to"
+
+record Letter {
+  id: Id
+  sender: Id
+  reader: Id
+  personal name of sender: Text for replying
+}
+
+shared letters: List[Letter] = []
+
+${view}
+
+flow all_letters(letters) as LetterRow limit 20
+
+effect write(reader: Id, name: Text) for replying {
+  allow anyone
+  letters[caller] <- Letter { id: caller, sender: caller, reader: reader, name: name }
+}
+
+screen Box {
+  for l in all_letters key l.id {
+    text "{l.name}"
+  }
+}
+`;
+
+const letterRow = `view LetterRow(Letter) for replying {
+  allow anyone
+  id
+  name to reader
+}`;
+
+describe("a person's value shown to the person a field names", () => {
+  test("the sender and the reader read it, and every other window receives it sealed", () => {
+    const world = new World(load(letters(letterRow)));
+    world.session("anna");
+    const bob = world.session("bob");
+    world.session("carl");
+    expect(world.call("write", "anna", [bob, vtext("Anna")]).ok).toBe(true);
+    const names = (who: string) => {
+      const rows = field(field(world.snapshot(who, true), "env")!, "all_letters");
+      return rows?.t === "list" ? rows.xs.map((item: Value) => show(field(item, "name")!)) : [];
+    };
+    expect(names("anna")).toEqual(["Anna"]);
+    expect(names("bob")).toEqual(["Anna"]);
+    expect(names("carl")).toEqual([""]);
+    expect(JSON.stringify(world.snapshot("carl", true), (_, v) => (typeof v === "bigint" ? String(v) : v))).not.toContain("Anna");
+  });
+
+  test("the map names the reader, and a value of no purpose is shown to no one else", () => {
+    expect(mapText(programMap(load(letters(letterRow))))).toContain("Letter.name is personal data of sender, kept for replying, which forget clears; it reaches the person reader names, through flow all_letters; the person sender names, through flow all_letters, and no one else");
+    const plain = letters(letterRow).replace("personal name of sender: Text for replying", "personal name of sender: Text").replace(" for replying {\n  allow anyone\n  id", " {\n  allow anyone\n  id").replace("effect write(reader: Id, name: Text) for replying", "effect write(reader: Id, name: Text)").replace('purpose replying "Answering a letter: the sender\'s name, for whom it is written to"\n', "");
+    expect(mistakesOf(() => load(plain)).map((mistake) => mistake.reason)).toContain("name is personal data of sender, and is shown to the person reader names only for a purpose it is kept for");
+    expect(mistakesOf(() => load(letters(letterRow.replace("name to reader", "name to sender")))).map((mistake) => mistake.reason)).toContain("name is personal, and reaches only the window of sender already");
+  });
+});

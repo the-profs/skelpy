@@ -58,7 +58,9 @@ export type Was = { name: string; span: Span; implied?: boolean }[];
 export type Lookup = { name: string; replica: string; key: string; field: string; span: Span };
 
 // A field of a view that reaches only the window of a person the row names: `note to author`.
-export type Owned = { name: string; to: string; span: Span };
+// `note to author`: the field reaches the window of the person `author` names. `name to course.teachers`: the people
+// the relation `teachers` ties to the row `course` names (check/relation.ts), and the person whose it is.
+export type Owned = { name: string; to: string; relation?: string; span: Span };
 
 // A field of a record: whose it is, when it is a person's, what it is kept for, and how long, in ms.
 // `implicit`: a field the compiler adds, the organisation a row belongs to (check/tenant.ts), which the program reads
@@ -764,7 +766,11 @@ class Parser {
       if (this.isId("to") && this.peek().span.line === at.line) {
         this.i++;
         fields.push(field);
-        owned.push({ name: field, to: this.eatId(), span: at });
+        const to = this.eatId();
+        if (this.isSym(".")) {
+          this.eatSym(".");
+          owned.push({ name: field, to, relation: this.eatId(), span: at });
+        } else owned.push({ name: field, to, span: at });
         continue;
       }
       if (!this.isSym("=")) {

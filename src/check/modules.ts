@@ -399,6 +399,7 @@ class Resolver {
         item.name = canonical(this.module, item.name);
         item.of = this.ref(item.of, item.span);
         if (item.k === "view") for (const lookup of item.lookups) lookup.replica = this.ref(lookup.replica, lookup.span);
+        if (item.k === "view") for (const owned of item.owned) if (owned.relation) owned.relation = this.plain(owned.relation);
         if (item.allow) item.allow = this.expr(item.allow);
         if (item.purposes) item.purposes = item.purposes.map((name) => this.purposeRef(name, item.span));
         return item;

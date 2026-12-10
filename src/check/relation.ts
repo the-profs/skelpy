@@ -9,7 +9,6 @@
 import { CompileError, CompileErrors, type Span } from "../errors/errors.ts";
 import type { Item } from "../syntax/parser.ts";
 
-import type { SExpr } from "../syntax/expr.ts";
 import type { Program } from "./program.ts";
 import { eachStmt, walkItem } from "./walk.ts";
 
@@ -61,19 +60,27 @@ export function settleRelations(prog: Program, items: Item[]) {
   }
 
   // `p.members` names a relation of its file, or of another by its last part when one relation has it.
-  const find = (e: SExpr & { k: "related" }): Relation | undefined => {
-    const own = prog.relations.get(e.relation);
+  const find = (name: string, span: Span): Relation | undefined => {
+    const own = prog.relations.get(name);
     if (own) return own;
-    const named = [...prog.relations.values()].filter((relation) => last(relation.name) === last(e.relation));
+    const named = [...prog.relations.values()].filter((relation) => last(relation.name) === last(name));
     if (named.length === 1) return named[0];
-    if (named.length > 1) err(e.span, `${last(e.relation)} is a relation of ${named.map((relation) => relation.record).join(" and of ")}`, "declare the relation in this file, or give each a name of its own");
-    else err(e.span, `${last(e.relation)} is not a relation`, `relation ${last(e.relation)} of Project in memberships by project`);
+    if (named.length > 1) err(span, `${last(name)} is a relation of ${named.map((relation) => relation.record).join(" and of ")}`, "declare the relation in this file, or give each a name of its own");
+    else err(span, `${last(name)} is not a relation`, `relation ${last(name)} of Project in memberships by project`);
     return undefined;
   };
+  // `name to course.teachers` in a view names one too.
+  for (const view of prog.views.values()) {
+    for (const owned of view.owned) {
+      if (!owned.relation) continue;
+      const relation = find(owned.relation, owned.span);
+      if (relation) owned.relation = relation.name;
+    }
+  }
   for (const item of items) {
     walkItem(item, (e) => {
       if (e.k !== "related") return;
-      const relation = find(e);
+      const relation = find(e.relation, e.span);
       if (!relation) return;
       e.relation = relation.name;
       e.rows = { k: "name", n: relation.collection, span: e.span };

@@ -9,7 +9,7 @@ import type { SExpr } from "../syntax/expr.ts";
 import type { Item } from "../syntax/parser.ts";
 import { eachUi, uiActions, walkExpr, walkUi } from "../check/walk.ts";
 import { showMarked } from "../check/types.ts";
-import { programMap, type EffectMap, type ProgramMap } from "./map.ts";
+import { fieldOwner, programMap, tiedReaders, type EffectMap, type ProgramMap } from "./map.ts";
 
 // Where a value a screen reads lives, and so how it reaches the window.
 export type Lives = "server" | "flow" | "total" | "address" | "window" | "presence" | "device" | "text" | "window state";
@@ -119,10 +119,12 @@ function sharedText(map: ProgramMap, name: string, fields: Set<string> | null): 
 function flowText(prog: Program, flow: Item & { k: "flow" }): string {
   const view = prog.views.get(flow.view)!;
   const record = prog.records.get(view.of);
-  const owners = new Map(view.owned.map((item) => [item.name, item.to]));
   const fields = view.fields.map((field) => {
-    const owner = owners.get(field) ?? record?.fields.find((item) => item.name === field)?.personal;
-    return owner ? `${field} (personal data of ${owner}, to that person only)` : field;
+    const found = record?.fields.find((item) => item.name === field);
+    const owner = found ? fieldOwner(view, found) : undefined;
+    const tied = found ? tiedReaders(prog, view, found) : undefined;
+    if (owner) return `${field} (personal data of ${owner}, to that person${tied ? ` and ${tied}` : ""} only)`;
+    return tied ? `${field} (to ${tied} only)` : field;
   });
   const copies = view.lookups.map((lookup) => `${lookup.name} (a copy read from ${lookup.replica}, which may be old)`);
   const kept = keptText(prog, flow.collection);

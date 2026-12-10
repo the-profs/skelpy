@@ -1,6 +1,6 @@
 // A teacher and two students in a real browser. The office opens a course for the teacher with one seat; Anna takes
-// it, Bruno waits; Anna withdraws and the seat passes to Bruno in his window; the teacher marks Bruno. No window
-// holds a name that is not its own. Run it with `bun projects/courses/browser.ts`. It needs Playwright with Chromium.
+// it, Bruno waits; Anna withdraws and the seat passes to Bruno in his window; the teacher marks Bruno. The teacher
+// reads the names and the marks of the class, for teaching it; a student's window holds no other student's name. Run it with `bun projects/courses/browser.ts`. It needs Playwright with Chromium.
 import { Database } from "bun:sqlite";
 import { spawnSync } from "child_process";
 import { readFileSync } from "fs";
@@ -57,7 +57,7 @@ try {
   report.check("Bruno sees the seat go without a reload", await shows(bruno, "0 seats left"));
   await enrol(bruno, "Bruno");
   report.check("Bruno waits", await shows(bruno, "Bruno: Waiting"));
-  report.check("the teacher sees two students of the class", (await shows(teacher, "1. Admitted")) && (await shows(teacher, "2. Waiting")));
+  report.check("the teacher sees the two students of the class by name", (await shows(teacher, "1. Anna: Admitted")) && (await shows(teacher, "2. Bruno: Waiting")));
 
   await anna.getByRole("button", { name: "withdraw" }).click();
   report.check("Anna's place is withdrawn", await shows(anna, "Anna: Withdrawn"));
@@ -66,13 +66,13 @@ try {
 
   await teacher.getByRole("button", { name: "give 8" }).nth(1).click();
   report.check("Bruno sees his mark", await shows(bruno, "mark 8"));
-  report.check("the teacher does not receive the mark, which is Bruno's", (await teacher.getByText("mark 8").count()) === 0);
+  report.check("the teacher sees the mark given", await shows(teacher, "marked 8"));
   const listed = call(copy, "enrolments.registrations", course);
   report.check("the registry holds Bruno's place and not Anna's, and no name", listed.split("enrolment:").length === 2 && !listed.includes("Bruno") && !listed.includes("Anna"));
 
   const pages = { anna: await anna.content(), bruno: await bruno.content(), teacher: await teacher.content() };
   report.check("Bruno's window never held Anna's name", !pages.bruno.includes("Anna"));
-  report.check("the teacher's window never held a student's name", !pages.teacher.includes("Anna") && !pages.teacher.includes("Bruno"));
+  report.check("Anna's window never held Bruno's name or mark", !pages.anna.includes("Bruno") && !pages.anna.includes("mark 8"));
   report.check("the console stays clean", problems.length === 0);
   if (problems.length) console.log(problems.join("\n"));
   await browser.close();

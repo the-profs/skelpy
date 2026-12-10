@@ -1,6 +1,6 @@
 import { fail } from "../errors/errors.ts";
 import type { SExpr, SType } from "../syntax/expr.ts";
-import type { Item, Stmt } from "../syntax/parser.ts";
+import type { Item, Owned, Stmt } from "../syntax/parser.ts";
 import type { Program, QueueNeed } from "./program.ts";
 import type { Ty } from "./types.ts";
 import { anyStmt, childExprs, conjuncts, eachStmt, freeNames, innerBlocks, mentionsField, walkExpr, walkStmts } from "./walk.ts";
@@ -404,16 +404,31 @@ export function personalLocks(prog: Program, effect: Item & { k: "effect" }): Qu
 // window receives it empty, so a screen reads it as an Option. A personal field already reaches only its subject.
 // Which rows a window gets, their order, and a total would tell the others something of it, so a flow and a total
 // never read it.
+// Whom a field a view gives to some people reaches, as the program writes it: `author`, or `course.teachers`.
+export function showOwned(owned: Owned): string {
+  return owned.relation ? `${owned.to}.${owned.relation.slice(owned.relation.lastIndexOf(".") + 1)}` : owned.to;
+}
+
 export function checkOwned(prog: Program, view: Item & { k: "view" }) {
   const record = prog.records.get(view.of);
   if (!record) return;
   for (const owned of view.owned) {
     const found = record.fields.find((field) => field.name === owned.name);
     if (!found) continue;
-    if (found.personal) fail(owned.span, `${owned.name} is personal, and reaches only the window of ${found.personal} already`, `${owned.name}`);
     const to = record.fields.find((field) => field.name === owned.to);
     if (!to) fail(owned.span, `${owned.to} is not a field of ${record.name}`);
-    if (to.type.name !== "Id") fail(owned.span, `${owned.name} reaches the window of the person ${owned.to} names, an Id, and ${owned.to} is ${showType(to.type)}`);
-    if (owned.to === owned.name) fail(owned.span, `${owned.name} names the person it reaches, and is not hidden from the others`);
+    if (owned.relation) {
+      const relation = prog.relations.get(owned.relation);
+      if (to.type.name !== "Id") fail(owned.span, `${owned.name} reaches the people ${showOwned(owned)} names, and ${owned.to} is ${showType(to.type)}, not the Id of a ${relation?.record ?? "row"}`);
+    } else {
+      if (to.type.name !== "Id") fail(owned.span, `${owned.name} reaches the window of the person ${owned.to} names, an Id, and ${owned.to} is ${showType(to.type)}`);
+      if (owned.to === owned.name) fail(owned.span, `${owned.name} names the person it reaches, and is not hidden from the others`);
+      if (found.personal && owned.to === found.personal) fail(owned.span, `${owned.name} is personal, and reaches only the window of ${found.personal} already`, `${owned.name}`);
+    }
+    // A person's value shown to someone else, the person a field names or the people a relation ties to the row, is
+    // shown for a reason, which the record of processing names with them; the view says it, as each use of the field
+    // does.
+    const whom = owned.relation ? `the people ${showOwned(owned)} names` : `the person ${owned.to} names`;
+    if (found.personal && !found.purposes?.length) fail(owned.span, `${owned.name} is personal data of ${found.personal}, and is shown to ${whom} only for a purpose it is kept for`, `personal ${owned.name} of ${found.personal}: ${showType(found.type)} for teaching, and view ${view.name}(${view.of}) for teaching`);
   }
 }

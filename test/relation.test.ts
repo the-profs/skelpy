@@ -7,7 +7,7 @@ import { showExpr } from "../src/syntax/show.ts";
 import { mapText, programMap } from "../src/tools/map.ts";
 import { surfacesOf } from "../src/tools/surface.ts";
 import { whyReaches } from "../src/tools/why.ts";
-import { field, show, vtext, type Value } from "../src/value/value.ts";
+import { field, show, vint, vtext, type Value } from "../src/value/value.ts";
 import { load, mistakesOf } from "./helpers.ts";
 
 const head = `enum Role { Owner Editor Reader }
@@ -278,5 +278,130 @@ effect open_org(name: Text) -> Id outside tenant {
     expect(said(program.replace('text "room"', 'text "{caller in project.members}"'))).toContain("caller in project.members reads the rows of memberships, which a window is not sent");
     const roleless = program.replace("  role: Role\n", "").replace(", role: Owner", "").replace(", role: role", "").replace("as Owner\n", "\n").replace(" as (Owner, Editor)", " as Editor");
     expect(said(roleless)).toContain("the rows of memberships have no role, so as asks for none");
+  });
+});
+
+// A person's value shown to the people a relation ties to its row: the leads of a group read the names and the
+// scores of its entries, which every other window receives sealed.
+const shown = `purpose guiding "Guiding a group: the names and the scores of its people, for who leads it"
+
+record Group {
+  id: Id
+  title: Text
+}
+
+record Lead {
+  id: Id
+  group: Id
+  person: Id
+}
+
+record Entry {
+  id: Id
+  group: Id
+  member: Id
+  personal name of member: Text for guiding
+  personal score of member: Int for guiding
+  remark: Text
+}
+
+shared groups: List[Group] = []
+shared leads: List[Lead] = []
+shared entries: List[Entry] = []
+
+relation leaders of Group in leads by group
+
+view EntryRow(Entry) for guiding {
+  allow caller in group.leaders or member == caller
+  id
+  name to group.leaders
+  score to group.leaders
+  remark to group.leaders
+}
+
+flow group_entries(entries) as EntryRow limit 50
+
+effect open_group(title: Text) -> Id {
+  allow anyone
+  let id = Id.new()
+  groups[id] <- Group { id: id, title: title }
+  let lead = Id.new()
+  leads[lead] <- Lead { id: lead, group: id, person: caller }
+  id
+}
+
+effect add_lead(group: Id, person: Id) -> Id locks leads {
+  allow caller in group.leaders
+  let lead = Id.new()
+  leads[lead] <- Lead { id: lead, group: group, person: person }
+  lead
+}
+
+effect join(group: Id, name: Text) -> Id for guiding {
+  allow anyone
+  let id = Id.new()
+  entries[id] <- Entry { id: id, group: group, member: caller, name: name, score: 0, remark: "" }
+  id
+}
+
+effect rate(id: Id, score: Int, remark: Text) for guiding locks leads {
+  allow entries[id] is some(e) and caller in e.group.leaders
+  entries[id].score <- score
+  entries[id].remark <- remark
+}
+
+screen Entries {
+  for e in group_entries key e.id {
+    text "{e.name}"
+  }
+}
+`;
+
+describe("a person's value shown to a relation of its row", () => {
+  const seen = (world: World, who: string): string[] => {
+    const rows = field(field(world.snapshot(who, true), "env")!, "group_entries");
+    return rows?.t === "list" ? rows.xs.map((row: Value) => ["name", "score", "remark"].map((name) => show(field(row, name)!)).join(" | ")) : [];
+  };
+  const bytes = (world: World, who: string) => JSON.stringify(world.snapshot(who, true), (_, v) => (typeof v === "bigint" ? String(v) : v));
+
+  test("the leads of the group read it, the person whose it is reads their own, and every other window receives it sealed", () => {
+    const world = new World(load(shown));
+    for (const who of ["lena", "anna", "bruno", "carla", "dario"]) world.session(who);
+    const group = world.call("open_group", "lena", [vtext("Evening")]);
+    if (!group.ok) throw new Error("not made");
+    const anna = world.call("join", "anna", [group.result, vtext("Anna")]);
+    const bruno = world.call("join", "bruno", [group.result, vtext("Bruno")]);
+    if (!anna.ok || !bruno.ok) throw new Error("not joined");
+    expect(world.call("rate", "bruno", [anna.result, vint(2n), vtext("no")]).ok).toBe(false);
+    expect(world.call("rate", "lena", [anna.result, vint(8n), vtext("steady")]).ok).toBe(true);
+    expect(seen(world, "lena")).toEqual(["Anna | 8 | some(steady)", "Bruno | 0 | some()"]);
+    // A member reads their own name and score, and not the remark, which is the leads' alone.
+    expect(seen(world, "anna")).toEqual(["Anna | 8 | "]);
+    expect(bytes(world, "anna")).not.toContain("steady");
+    expect(bytes(world, "bruno")).not.toContain("Anna");
+    expect(seen(world, "carla")).toEqual([]);
+    // A second lead is sent them when the relation ties them, though no entry changed.
+    const dario = world.session("dario");
+    expect(world.call("add_lead", "lena", [group.result, dario]).ok).toBe(true);
+    expect(seen(world, "dario")).toEqual(["Anna | 8 | some(steady)", "Bruno | 0 | some()"]);
+  });
+
+  test("the record of processing and the map name the relation among who receives it", () => {
+    const prog = load(shown);
+    const text = mapText(programMap(prog));
+    expect(text).toContain("Entry.name is personal data of member, kept for guiding, which forget clears; it reaches the people leaders ties to the Group group names, through flow group_entries; the person member names, through flow group_entries, and no one else");
+    expect(text).toContain("Entry.remark reaches the people leaders ties to the Group group names, through flow group_entries, and no one else");
+    expect(surfacesOf(prog, "Entries")[0]!.reads[0]!.says).toContain("name (personal data of member, to that person and the people leaders ties to the Group group names only)");
+    expect(whyReaches(prog, "Entries", "e.name")).toContain("name is personal data of member: only the window of the person member names, and those of the people leaders ties to the Group group names, receive it, and every other receives it sealed");
+  });
+
+  test("what does not compile", () => {
+    expect(said(shown)).toEqual([]);
+    expect(said(shown.replace("personal name of member: Text for guiding", "personal name of member: Text"))).toContain("name is personal data of member, and is shown to the people group.leaders names only for a purpose it is kept for");
+    expect(said(shown.replace("name to group.leaders", "name to title.leaders"))).toContain("title is not a field of Entry");
+    expect(said(shown.replace("name to group.leaders", "name to remark.leaders"))).toContain("name reaches the people remark.leaders names, and remark is Text, not the Id of a Group");
+    expect(said(shown.replace("name to group.leaders", "name to group.owners"))).toContain("owners is not a relation");
+    expect(said(shown.replace("name to group.leaders", "name to member"))).toContain("name is personal, and reaches only the window of member already");
+    expect(said(`${shown}\nflow by_remark(entries) as EntryRow limit 50 sort remark\n`)).toContain("remark reaches only the window of group.leaders, and which rows a window gets, and their order, would tell the others something of it");
   });
 });
