@@ -614,7 +614,6 @@ export class World {
     this.session(session);
     const state = this.sessions.get(session)!;
     state.scroll.set(flow, Math.max(0, Math.floor(offset)));
-    this.lastChanged = {};
     publishSession(this.surface(), session);
     const applied = this.flow.applied.get(flow);
     if (applied !== undefined) state.scroll.set(flow, applied);
@@ -1359,8 +1358,9 @@ export class World {
     if (state.presence.has(name)) state.presence.set(name, value);
     else state.locals.set(name, value);
     // Nothing of the program's state changed: the window is sent what it set, and what its screen works out from it,
-    // and the others on its screen work out a presence for themselves.
-    this.lastChanged = state.presence.has(name) ? { [name]: value, presence: rec({ count: vint(0) }) } : {};
+    // and the others on its screen work out a presence for themselves. What a commit changed and the windows have
+    // not been sent yet stays, so a window that sets a value between a commit and its patches loses none of them.
+    if (state.presence.has(name)) this.lastChanged = { ...this.lastChanged, [name]: value, presence: rec({ count: vint(0) }) };
     publishSession(this.surface(), session, { [name]: value });
   }
 
@@ -1508,7 +1508,19 @@ export class World {
   // again meanwhile.
   private inFlight = new Set<PendingJob>();
 
+  // The commits of one pass of the clock are one change to the people watching, as those of a delivery are, so the
+  // patches that follow carry what each of them changed.
   private fireDue() {
+    const outer = this.carrying;
+    this.carrying = true;
+    try {
+      this.fireJobs();
+    } finally {
+      this.carrying = outer;
+    }
+  }
+
+  private fireJobs() {
     const due = this.pending.filter((job) => job.at <= this.time && !this.inFlight.has(job));
     for (const job of due) {
       const before = this.seq;

@@ -67,6 +67,24 @@ describe("a window is told only what is its own", () => {
     expect(told).not.toContain("typed by A");
   });
 
+  test("a value a window sets between a commit and the patches loses nothing of the commit", () => {
+    const world = new World(load(`shared a = 0\nshared b = 0\neffect bump() {\n  allow anyone\n  a <- a + 1\n}\neffect later() {\n  allow anyone\n  after 1.ms set_a()\n  after 1.ms set_b()\n}\neffect set_a() {\n  allow caller == clock\n  a <- 10\n}\neffect set_b() {\n  allow caller == clock\n  b <- 20\n}\nscreen Page {\n  local draft = ""\n  text "{a} {b} {draft}"\n}\n`));
+    world.session("A");
+    world.session("B");
+    world.snapshot("A", true);
+    world.snapshot("B", true);
+    world.call("bump", "A");
+    world.setLocal("B", "draft", vtext("x"));
+    expect(show(field(world.snapshot("A", false), "changed")!)).toContain("a: 1");
+    // Two jobs the clock runs in one pass are one change: a patch after both carries what each wrote.
+    world.call("later", "A");
+    world.snapshot("A", false);
+    world.advance(1);
+    const told = show(field(world.snapshot("B", false), "changed")!);
+    expect(told).toContain("a: 10");
+    expect(told).toContain("b: 20");
+  });
+
   test("a layer that back closed in one window is not closed in another", () => {
     const world = new World(load(`screen Page {\n  local open = false\n  local name = ""\n  if open { layer { text "box" } }\n  text "{name}"\n}\n`));
     world.session("A");
