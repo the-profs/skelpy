@@ -292,6 +292,23 @@ describe("a component is what it is given", () => {
 });
 
 describe("money is in one currency", () => {
+  test("a currency is on its amount's line, and a word on the next line is what follows", () => {
+    // `let one = 1` and then `one` on its own line was read as 1 ONE, an amount, and the effect gave nothing.
+    const world = new World(load(`effect f() -> Int {\n  allow anyone\n  let one = 1\n  one\n}\n`));
+    expect(world.call("f", "anna", []).result).toEqual(vint(1));
+    expect(show(new World(load(`shared price = 5 eur\n`)).read("price")!)).toBe("EUR 0.05");
+  });
+
+  test("a kind in angle brackets, as TypeScript writes it, says it takes brackets", () => {
+    // An agent wrote `List<Slot>` and was told only that an `=` was expected.
+    expect(wrong(`record Slot {\n  id: Id\n}\nshared slots: List<Slot> = []\n`)).toContain("4:19: a kind takes what it holds in brackets, not in < >");
+    try {
+      load(`effect f(xs: List<Int>) {\n  allow anyone\n}\n`);
+    } catch (err) {
+      expect((err as { help?: string }).help).toBe("List[Int]");
+    }
+  });
+
   const wrong = (src: string) => {
     try {
       load(src);

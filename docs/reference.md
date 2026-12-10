@@ -109,7 +109,7 @@ A name means one thing, and the compiler holds a program to it.
 | `Text` | Text |
 | `Id` | A stable identity, 128 random bits, written as 32 hex digits. `Id.new()` exists inside an effect, and gives one that cannot be guessed from another; the log keeps it. `id.short()` is a `Text` of eight letters to read, `7KQH-3MZP`, which does not name a row: two identities may share it |
 | `Bool` | `true` or `false` |
-| `Money[eur]` | Integer minor units. `120 eur` is 1.20 EUR. A `Money` always names its currency, three letters, and two currencies never meet |
+| `Money[eur]` | Integer minor units. `120 eur` is 1.20 EUR. A `Money` always names its currency, three letters on the amount's line, and two currencies never meet. A kind takes what it holds in brackets, `List[Order]` |
 | `Time` | An instant, in milliseconds. In an effect `now` is the time of the event it makes, from the server's clock, and a replay reads the same one. A `Time` moves by an `Int` of milliseconds (`h.made + 10.min`), two are that many apart, and they are ordered with `<` and `>`. `10.min`, `5.s`, `1.day`, and `250.ms` are milliseconds in any expression |
 | `List` | A list. Shared rows are addressed by `Id`, not by position |
 | `Replica[Int]` | A copy that may be old, as what is read of a `replica`. An effect's or a pure's parameter is declared so to take one |

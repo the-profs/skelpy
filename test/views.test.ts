@@ -128,6 +128,8 @@ describe("a view is read as its setup and its template", () => {
     expect(help("  local name = \"\"")).toBe("a component keeps a value of its own, on each instance, with own name = ...");
     expect(help("  own a = 1, b = 2")).toBe("a setup says one thing on each line, each own value and import on a line of its own, and what props(...) takes is inside its parentheses");
     expect(help("  props(\n    slot: Id,\n    name: Text\n  )")).toBe("it read");
+    // Two own values, each on its line: the second was read as the currency of the first's amount.
+    expect(help("  own a = 1\n  own m = 2")).toBe("it read");
   });
 
   test("s-if, s-else-if, and s-else side by side are one if", () => {

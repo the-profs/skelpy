@@ -1353,6 +1353,8 @@ class Parser {
     const span = this.peek().span;
     const name = this.qname();
     let arg: SType | undefined;
+    // `List<Order>`, as TypeScript writes it, said only that an `=` was expected.
+    if (this.isSym("<")) fail(this.peek().span, `a kind takes what it holds in brackets, not in < >`, `${name}[${this.peekAt(1).k === "id" ? (this.peekAt(1) as { s: string }).s : "..."}]`);
     if (this.isSym("[")) {
       this.eatSym("[");
       arg = this.type();
@@ -1505,7 +1507,8 @@ class Parser {
       const word = this.peek();
       const after = this.peekAt(1);
       const stops = new Set(["(", "=", "<-", ".", "{"]);
-      if (word.k === "id" && /^[a-z]{3}$/.test(word.s) && !NOT_CURRENCIES.has(word.s) && !(after.k === "sym" && stops.has(after.s))) {
+      // The currency is on the amount's line: a word on the next starts what follows, `own a = 1` then `own b = 2`.
+      if (word.k === "id" && /^[a-z]{3}$/.test(word.s) && !NOT_CURRENCIES.has(word.s) && word.span.line === t.span.line && !(after.k === "sym" && stops.has(after.s))) {
         this.i++;
         return { k: "money", cents: t.n, cur: word.s.toUpperCase(), span: t.span };
       }
