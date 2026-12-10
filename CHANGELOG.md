@@ -378,7 +378,9 @@ What a program written for 0.2.0 may need to change:
 - First public release. The stock example is a standalone server for Windows, Linux, and macOS. Those binaries are the example, not the `skelpy` command.
 - One program for the screen and the server: `shared`, `effect`, `allow`, screens, views, the append-only log, and `skelpy dev`.
 
-[Unreleased]: https://github.com/the-profs/skelpy/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/the-profs/skelpy/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/the-profs/skelpy/releases/tag/v0.4.0
+[0.3.0]: https://github.com/the-profs/skelpy/releases/tag/v0.3.0
 [0.2.0]: https://github.com/the-profs/skelpy/releases/tag/v0.2.0
 [0.1.1]: https://github.com/the-profs/skelpy/releases/tag/v0.1.1
 [0.1.0]: https://github.com/the-profs/skelpy/releases/tag/v0.1.0

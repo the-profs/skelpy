@@ -25,6 +25,7 @@ function rules(version: string): string {
 - One effect changes one row. A change of two rows is a message: \`after 0.ms other(x) key k then done(k) else undo(k)\`.
 - A program with screens is a folder: \`sky.json\` names its entry, the \`.sky\` files hold the data and the effects, and each screen or component is a \`.skyview\`, a \`<skelpy setup>\` and an HTML \`<template>\` (the reference's section on views).
 - A screen shows rows only through a \`flow\` and a \`view\`. A personal value reaches only the window of its person.
+- A program used by many companies keeps them apart with \`tenant Company members Member\`: the compiler adds to each row the company it belongs to and fills it, and an effect and a window read their company's rows only. Do not add a company field or filter by company by hand (the reference's section on organisations).
 - Write tests in the program, \`test "..." { ... }\`, and run them: the MCP tool \`test\`, or \`skelpy test <file.sky>\`.
 - Show the person what changed in the rules, not the code: the MCP tool \`map\` with \`diff_from\`, or \`skelpy map <file.sky> --diff <old.sky>\`. They review who may call each effect, what it changes, and who sees what.
 - To know what a screen receives and may call, ask, do not guess: the MCP tool \`surface\`, or \`skelpy surface <file.sky> <Screen>\`; and \`why\`, or \`skelpy why\`, for how a value reaches a screen or which events made it.`;

@@ -1,6 +1,6 @@
 # Personal data, provable
 
-Status: built, as [roadmap](../roadmap.md) 4.4 says: the key for each person, `forget`, `skelpy person`, purpose, the record of processing, and retention.
+Status: built, released in 0.4.0, as [roadmap](../roadmap.md) 4.4 says: the key for each person, `forget`, `skelpy person`, purpose, the record of processing, and retention.
 
 A program already says whose each personal value is, `personal note of owner: Text`, and the compiler follows the mark wherever the value goes. Purpose and retention are written in the same place, on the field, so they are checked where the data is and not in a policy beside the code.
 

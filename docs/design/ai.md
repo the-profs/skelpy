@@ -1,6 +1,6 @@
 # Design: a language an AI writes and a person reads
 
-Status: `skelpy mcp`, `skelpy map`, `skelpy check --json`, fixes and pages of the mistakes (`check --fix`, `skelpy explain`), and `skelpy agents` are built. The rest of the proposals of [research, part two](../research.md#part-two-when-an-ai-writes-the-program) are not yet.
+Status: built in part, released in 0.4.0: `skelpy mcp`, `skelpy map`, `skelpy check --json`, fixes and pages of the mistakes (`check --fix`, `skelpy explain`), and `skelpy agents`. The rest of the proposals of [research, part two](../research.md#part-two-when-an-ai-writes-the-program) are not yet.
 
 ## The problem
 

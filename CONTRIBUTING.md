@@ -1,6 +1,6 @@
 # Contributing
 
-Skelpy is early. A useful change is small, has a test, and leaves `examples/stock.sky` working in two windows.
+Skelpy is early. A useful change is small, has a test, and leaves `examples/stock/stock.sky` working in two windows.
 
 ## Setup
 
@@ -9,13 +9,14 @@ Skelpy is early. A useful change is small, has a test, and leaves `examples/stoc
 ```sh
 bun test
 bun install && bun run types
-bun bench/commit.ts
-bun bench/personal.ts
-bun src/serve/cli.ts dev examples/stock.sky
-bun src/serve/cli.ts test examples/stock.sky
+bun run bench
+bun src/serve/cli.ts dev examples/stock/stock.sky
+bun src/serve/cli.ts test
 ```
 
-`bun test` is the interpreter suite. `bun run types` checks the types of the source and the tests; it is the only step that installs anything, the types of Bun and the compiler, and CI runs it. `skelpy test` runs the `test` blocks inside a program. `bench/commit.ts` fails when a commit gets slower as the log grows. `bench/personal.ts` fails when a commit, a drop, or a forget with `personal` fields gets slower as the state grows. `bench/fanout.ts` fails when a row update reaches 300 windows more slowly as the collection grows. `bench/mine.ts` fails when a commit reaches 300 windows that each show their own rows, as `where id == caller` does, more slowly as the collection grows. `bench/disk.ts` attaches a log on a real file and fails when commits that share an `fsync` are slower than commits that wait alone, or when the log does not give back every commit. `bench/open.ts` writes logs of 8000 and 32000 events on a real file and fails when an event costs more to open in the long one than twice what it costs in the short one, or when a log does not give back what was written. CI runs all six on Linux, and `bun scripts/release.ts --host` builds the command and the stock server for this system and starts them, as the release does. `bun run verify` runs, on Linux, macOS, or Windows, the suite, the program tests, the benchmarks, the release build and, when Playwright is installed, the five browser checks: `scripts/browser.ts`, `scripts/field.ts`, `scripts/tls.ts` (which needs `openssl`), `projects/booking/browser.ts`, and `scripts/keys.ts`, which moves a list and a dialog by the keyboard.
+`bun test` is the suite of the language. It also checks that the documents name what is there: each link and each path they name, each command and flag of `skelpy` in the reference, each project in its list, each bench and each check in a browser in CI, and each design's status against the roadmap. `bun run types` checks the types of the source and the tests; it is the only step that installs anything, the types of Bun and the compiler, and CI runs it. `skelpy test` with no file runs the `test` blocks of every program under `examples/` and `projects/`.
+
+`bun run bench` runs each file of `bench/`, and CI runs each on Linux: each fails when something it measures gets slower as what it measures grows, and says what it measured in its first lines. `bun scripts/release.ts --host` builds the command and the stock server for this system and starts them, as the release does. `bun run verify` runs, on Linux, macOS, or Windows, the suite, the program tests, the benchmarks, the release build and, when Playwright is installed, each check in a real browser: each script of `scripts/` that opens one, `scripts/tls.ts` among them, which needs `openssl`, and the `browser.ts` of each project.
 
 ## Changes
 
@@ -25,12 +26,11 @@ bun src/serve/cli.ts test examples/stock.sky
 - Keywords stay the closed list in [docs/reference.md](docs/reference.md). A package adds names.
 - Keep pull requests focused. One behavior, one review.
 - A change that a user can see gets a line under `Unreleased` in [CHANGELOG.md](CHANGELOG.md). The version in `package.json` changes when that section becomes a release, not before.
+- A change writes again, in the same commit, every document it makes wrong: the [reference](docs/reference.md), the [guide](docs/guide.md), the [mistakes](docs/errors.md), the [limits](docs/limits.md) and the [open problems](docs/issues.md), the [roadmap](docs/roadmap.md), the designs in `docs/design/`, and the READMEs of the repository and of each project. A limit that is lifted is deleted from the limits, and one that is found is written there.
 
 ## Commits
 
-[Conventional Commits](https://www.conventionalcommits.org/): `feat`, `fix`, `docs`, `test`, `refactor`, `chore`.
-
-The subject says why.
+The subject says what the change does, in a plain sentence, as the log of `main` reads: "Keep organisations apart (roadmap 5.1)". The body says why, and what it found on the way.
 
 ## Reporting a bug
 

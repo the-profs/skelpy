@@ -1,6 +1,6 @@
 # Design: where the log is kept
 
-Status: measured on 2026-12-06; SQLite meets the gate (see "The measurement") and is the store. Checkpoints are built, with the four steps of the plan: a `forget` reads and writes back only the events that hold the person.
+Status: built, released in 0.4.0. Measured on 2026-12-06; SQLite meets the gate (see "The measurement") and is the store. Checkpoints are built, with the four steps of the plan: a `forget` reads and writes back only the events that hold the person.
 
 ## What is decided, and what is open
 

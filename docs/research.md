@@ -76,7 +76,7 @@ Each one: the problem today, what Skelpy would do, an example, and why only a la
 
 **B2. Tests that try every failure.**
 *Today:* rare bugs, a message delivered twice or a crash between two writes, are found in production.
-*Skelpy:* `skelpy test --simulate` runs the tests thousands of times with messages delayed, duplicated, dropped, and reordered, crashes between commits, and clocks that jump, and gives back the one seed that breaks a rule, to replay. Rules are written in the program: `invariant stock >= 0`.
+*Skelpy:* `skelpy test --simulate` runs the tests thousands of times with messages delayed, duplicated, and reordered, the server stopped and started again between commits, and the clock moving on, and gives back the one seed that breaks a rule, to replay. Rules are written in the program: `invariant stock >= 0`. A network that loses messages comes with many machines ([roadmap](roadmap.md) 5.3).
 *Only Skelpy:* this needs control of time, network, and randomness, which the runtime has and a Node or Python application does not.
 
 ### Group C. Running in the real world

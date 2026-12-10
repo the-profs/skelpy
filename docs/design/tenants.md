@@ -1,6 +1,6 @@
 # Organisations kept apart
 
-Status: built on `main`, for [roadmap](../roadmap.md) 5.1. The choices below were made with the owner on 10 December 2026: a person may belong to more than one organisation, a row's organisation is a field the compiler adds and fills, and an effect crosses organisations only when it says so. [What building it changed](#what-building-it-changed) says where the program that was built differs from the design, and why.
+Status: built on `main`, not released yet, for [roadmap](../roadmap.md) 5.1. The choices below were made with the owner on 10 December 2026: a person may belong to more than one organisation, a row's organisation is a field the compiler adds and fills, and an effect crosses organisations only when it says so. [What building it changed](#what-building-it-changed) says where the program that was built differs from the design, and why.
 
 ## The problem
 
