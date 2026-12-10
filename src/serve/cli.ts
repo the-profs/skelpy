@@ -444,11 +444,16 @@ const COMMANDS: Record<string, Command> = {
         report(err, file, source);
       }
       // The entry first, then each module in the order it is read, each after what it imports.
+      // A view names the program's file by its name, which is the module "" once read.
+      const entryName = basename(file).replace(/\.sky$/, "");
       for (const unit of [...units].sort((x, y) => (x.path === "" ? -1 : y.path === "" ? 1 : 0))) {
-        console.log(unit.path === "" ? basename(file) : `${unit.path.split(".").join("/")}.sky`);
+        console.log(unit.file ?? (unit.path === "" ? basename(file) : `${unit.path.split(".").join("/")}.sky`));
         for (const item of unit.items) {
-          if (item.k === "import") console.log(`  ${item.exported ? "export import" : "import"} ${item.module}${item.as ? ` as ${item.as}` : ""}${item.names ? ` { ${item.names.map((n) => (n.as === n.name ? n.name : `${n.name} as ${n.as}`)).join(", ")} }` : ""}`);
           if (item.k === "use") console.log(`  use ${item.package} (package)`);
+          if (item.k !== "import") continue;
+          const module = item.module === "" ? entryName : item.module;
+          const as = item.as && item.as !== module.split(".").at(-1) ? ` as ${item.as}` : "";
+          console.log(`  ${item.exported ? "export import" : "import"} ${module}${as}${item.names ? ` { ${item.names.map((n) => (n.as === n.name ? n.name : `${n.name} as ${n.as}`)).join(", ")} }` : ""}`);
         }
       }
     },

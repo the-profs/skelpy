@@ -1,14 +1,15 @@
 // What the second audit found in the work after it, each as it was reproduced.
 import { describe, expect, test } from "bun:test";
-import { folders } from "./helpers.ts";
+import { folders, serveMoved } from "./helpers.ts";
 import { mistakesOf } from "./helpers.ts";
 import { existsSync, statSync, writeFileSync } from "fs";
 import { join } from "path";
 import { attachLog } from "../src/log/disk.ts";
 import { instantOf, nextAt } from "../src/runtime/calendar.ts";
-import { load, World } from "../src/runtime/world.ts";
+import { World } from "../src/runtime/world.ts";
+import { elements, load } from "./helpers.ts";
 import { simulate } from "../src/runtime/simulate.ts";
-import { serveProgram } from "../src/serve/http.ts";
+
 import { decode, encode } from "../src/value/codec.ts";
 import { field, rec, show, vint, vtext, type Value } from "../src/value/value.ts";
 
@@ -19,7 +20,7 @@ describe("a window is told only what is its own", () => {
     const dir = folder();
     const file = join(dir, "app.sky");
     writeFileSync(file, `effect dump() {\n  allow anyone\n  tell download "mine.txt"("anna's diary")\n}\nscreen Page { text "x" }\n`);
-    const server = serveProgram(`effect dump() {\n  allow anyone\n  tell download "mine.txt"("anna's diary")\n}\nscreen Page { text "x" }\n`, { file, port: 0, hostname: "127.0.0.1" });
+    const server = serveMoved(`effect dump() {\n  allow anyone\n  tell download "mine.txt"("anna's diary")\n}\n`, { file, port: 0, hostname: "127.0.0.1" });
     const got: Record<string, string[]> = { anna: [], bob: [] };
     const open = (who: string) =>
       new Promise<WebSocket>((resolve) => {
@@ -69,7 +70,7 @@ describe("a stopped server and a refused log let go of the log", () => {
     const file = join(dir, "app.sky");
     const source = `shared n = 0\nevery 1.s { tick() }\neffect tick() {\n  allow caller == clock\n  n <- n + 1\n}\nscreen Page { text "{n}" }\n`;
     writeFileSync(file, source);
-    const server = serveProgram(source, { file, port: 0, hostname: "127.0.0.1" });
+    const server = serveMoved(source, { file, port: 0, hostname: "127.0.0.1" });
     await Bun.sleep(1200);
     server.stop(true);
     const size = existsSync(`${file}.log`) ? statSync(`${file}.log`).size : 0;
@@ -179,7 +180,7 @@ describe("the tools act where they are told", () => {
   test("copy counts events, and help after -- is an argument", () => {
     const dir = folder();
     const sky = join(dir, "app.sky");
-    writeFileSync(sky, `shared n = 0\neffect add(k: Int) {\n  allow caller == operator\n  n <- n + k\n}\nscreen Page { text "{n}" }\n`);
+    writeFileSync(sky, `shared n = 0\neffect add(k: Int) {\n  allow caller == operator\n  n <- n + k\n}\n`);
     run(["call", "add", sky, "1"], dir);
     run(["call", "add", sky, "2"], dir);
     expect(run(["copy", sky, join(dir, "copy.log")], dir).out).toContain(", 2 events,");
@@ -199,7 +200,7 @@ describe("the tools act where they are told", () => {
     bWorld.call("bump", "anna", []);
     bWorld.flush?.();
     bWorld.closeLog?.();
-    const server = serveProgram(source, { file: a, port: 0, hostname: "127.0.0.1" });
+    const server = serveMoved(source, { file: a, port: 0, hostname: "127.0.0.1" });
     try {
       expect(() => copyLog(join(dir, "b.sky.log"), `${a}.log`)).toThrow(/is the log that process/);
     } finally {
@@ -242,13 +243,13 @@ describe("the last three small problems", () => {
   test("a mistake in a hole with escaped quotes is at its column, and a form's block may end an effect", () => {
     let error: Error | undefined;
     try {
-      load(`screen Page { text "{\\"a\\" + zz}" }`);
+      load(`pure p() -> Text { "{\\"a\\" + zz}" }`);
     } catch (err) {
       error = err as Error;
     }
     expect(error?.message).toBe("1:30: unknown name zz");
-    expect(() => load(`screen Page {\n  local name = "x"\n  text "{name + \\"!\\"}"\n}\n`)).not.toThrow();
-    expect(() => load(`record R {\n  id: Id\n  n: Int\n}\nshared rs: List[R] = []\neffect many() -> Int locks rs {\n  allow anyone\n  count(rs) { r in r.n > 0 }\n}\nscreen Page { text "x" }\n`)).not.toThrow();
+    expect(() => load(`pure p(name: Text) -> Text { "{name + \\"!\\"}" }\n`)).not.toThrow();
+    expect(() => load(`record R {\n  id: Id\n  n: Int\n}\nshared rs: List[R] = []\neffect many() -> Int locks rs {\n  allow anyone\n  count(rs) { r in r.n > 0 }\n}\n`)).not.toThrow();
   });
 });
 
@@ -465,10 +466,10 @@ describe("what reading the code against its rules turned up", () => {
   test("an action given to a component names the screen's names, and not the component's", () => {
     const source = `shared saved = ""\neffect save(t: Text) {\n  allow anyone\n  saved <- t\n}\ncomponent Field(label: Text, act: Action) {\n  button "{label}" -> act()\n}\nscreen Page {\n  local label = "typed"\n  Field("Name", { save(label) })\n  text "{saved}"\n}\n`;
     const prog = load(source);
-    const placed = prog.screens.get("Page")!.ui[0]!;
-    const button = placed.k === "given" ? placed.children[0]! : placed;
+    const button = elements(prog.screens.get("Page")!.ui).find((el) => el.tag === "button")!;
     // The button sent save("Name"): the component's own label took the place of the screen's.
-    expect(button.k === "button" && button.action.k === "call" && button.action.args[0]).toMatchObject({ k: "name", n: "label" });
+    const action = button.on[0]!.action;
+    expect(action.k === "call" && action.args[0]).toMatchObject({ k: "name", n: "label" });
   });
 });
 
@@ -541,7 +542,6 @@ effect buy() {
   }
   stock <- stock - 1
 }
-screen Shop { text "{stock}" }
 `;
 
   test("stock = 0 on a test's first lines is what the test starts from, and a restart keeps it", () => {
@@ -554,7 +554,7 @@ screen Shop { text "{stock}" }
   test("a test does not write the state, nor say where it starts after a call", () => {
     // `stock <- 0` in a test changed what the next line read, and a server that started again from its log lost it.
     expect(mistakesOf(() => load(`${shop}test "t" {\n  stock <- 0\n}\n`))[0]?.reason).toBe("a test does not write stock: an effect does");
-    expect(mistakesOf(() => load(`${shop}test "t" {\n  session anna\n  buy() as anna\n  stock = 0\n}\n`))[0]?.reason).toBe("stock = sets what the test starts from, and line 12 has already called an effect");
+    expect(mistakesOf(() => load(`${shop}test "t" {\n  session anna\n  buy() as anna\n  stock = 0\n}\n`))[0]?.reason).toBe("stock = sets what the test starts from, and line 11 has already called an effect");
   });
 
   test("a screen says what it keeps and who may open it in any order, and nothing after what it shows", () => {

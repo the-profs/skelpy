@@ -27,8 +27,6 @@ export type ViewHost = {
   valueAt(expr: Value | undefined, el: HTMLElement): Value;
   // A local of the window set, as an input sets it: the server is told.
   setLocal(name: string, value: Value): void;
-  // A node of the old kinds, made or filled.
-  old(node: Value, there: HTMLElement | undefined): HTMLElement;
   // An element that is the window of a flow.
   scroll(el: HTMLElement, flow: string): void;
   repaint(): void;
@@ -56,17 +54,6 @@ const opened: HTMLDialogElement[] = [];
 const openers = new WeakMap<Element, Element | null>();
 
 let host: ViewHost;
-
-// Whether a screen's tree is a view's, which this module draws, and not one of nodes.
-export function isView(nodes: Value[]): boolean {
-  return nodes.some((node) => {
-    const kind = textField(node, "k");
-    if (kind === "el" || kind === "given") return true;
-    if (kind === "if") return isView(listOf(node, "then")) || isView(listOf(node, "else"));
-    if (kind === "for") return isView(listOf(node, "children"));
-    return false;
-  });
-}
 
 export function drawView(root: HTMLElement, nodes: Value[], with_: ViewHost) {
   host = with_;
@@ -132,13 +119,6 @@ function gather(nodes: Value[], prefix: string, before: Map<string, Node>, now: 
       rows(node, key, before, now, order, svg);
     } else if (kind === "given") {
       instance(node, key, before, now, order, svg);
-    } else {
-      // A node of the old kinds, from a component of a module, is one element of its own.
-      const at = `${key}~${kind}`;
-      const there = before.get(at);
-      const el = host.old(node, there instanceof HTMLElement ? there : undefined);
-      now.set(at, el);
-      order.push(el);
     }
   });
 }

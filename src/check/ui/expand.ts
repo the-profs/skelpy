@@ -148,7 +148,6 @@ function substUi(node: Ui, subst: Subst): Ui {
   }
   mapUiExprs(node, (e) => substExpr(e, subst));
   if (node.k === "for" && key) node.key = substExpr(key, inner);
-  if (node.k === "button") node.action = ownAction(node.action, subst);
   if (node.k === "component") for (const arg of node.args) if (arg.action) arg.action = ownAction(arg.action, subst);
   if (node.k === "el") {
     for (const on of node.on) on.action = ownAction(on.action, subst);

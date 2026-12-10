@@ -19,10 +19,8 @@ export function fixProgram(path: string): { made: Made[]; ok: boolean; notes: st
   const dir = dirname(resolve(path));
   const entry = basename(path);
   const made: Made[] = [];
-  // The mistakes first, then the screens moved, then what the move left: an import only the screens used. A program
-  // with a mistake left is not moved, since what its screens name may not be what it means.
-  const first = rounds(path, dir, entry, made);
-  if (!first.ok) return { ...first, notes: [] };
+  // The screens of nodes moved first, since a program that has them does not compile, then the sure edits: an import
+  // only the screens used, and the program's own mistakes.
   const notes = moveScreens(dir, entry, made);
   const done = rounds(path, dir, entry, made);
   return { ...done, notes };
@@ -60,7 +58,7 @@ function moveScreens(dir: string, entry: string, made: Made[]): string[] {
 
 function moveable(source: string, tree: ReturnType<typeof diskTree>, entry: string): boolean {
   try {
-    return programUnits(source, tree, entry).units.some((unit) => unit.items.some((item) => (item.k === "screen" || item.k === "component") && !("markup" in item && item.markup)));
+    return programUnits(source, tree, entry).units.some((unit) => unit.items.some((item) => item.k === "old-screen" || item.k === "old-component"));
   } catch {
     return false;
   }

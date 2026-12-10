@@ -1,7 +1,8 @@
 // Invariants and `skelpy test --simulate` (roadmap 2.4): the rules of the state, checked after each line of a test,
 // and each test run again with what a server meets between its lines, by seed.
 import { describe, expect, test } from "bun:test";
-import { load, World } from "../src/runtime/world.ts";
+import { World } from "../src/runtime/world.ts";
+import { load } from "./helpers.ts";
 import { simulate, simulateTest } from "../src/runtime/simulate.ts";
 import { diffMaps, mapText, programMap } from "../src/tools/map.ts";
 
@@ -115,8 +116,8 @@ const mended = program("held.state != Held");
 
 describe("invariants", () => {
   test("hold after each line of a test, and a line that breaks one fails the test", () => {
-    const failures = new World(load(`shared stock = 1\ninvariant stock >= 0\neffect buy() {\n  allow anyone\n  stock <- stock - 1\n}\nscreen Page {\n  text "{stock}"\n}\ntest "two" {\n  session anna\n  buy() as anna\n  buy() as anna\n}\n`)).runTests();
-    expect(failures).toEqual(["two: invariant stock >= 0 does not hold, after line 13"]);
+    const failures = new World(load(`shared stock = 1\ninvariant stock >= 0\neffect buy() {\n  allow anyone\n  stock <- stock - 1\n}\ntest "two" {\n  session anna\n  buy() as anna\n  buy() as anna\n}\n`)).runTests();
+    expect(failures).toEqual(["two: invariant stock >= 0 does not hold, after line 10"]);
   });
 
   test("are in the map, and a change to them is in its diff", () => {

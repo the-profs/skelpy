@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { load } from "../src/runtime/world.ts";
+import { load, mistakesOf, programOf } from "./helpers.ts";
 
 const program = (body: string, head = "") => `
   shared n = 1
@@ -86,7 +86,11 @@ describe("a name means one thing", () => {
     refused(`shared n = 1\nshared n = 2\nscreen Page { text "x" }`, /n is already declared as a shared/);
     refused(program("effect e() {\n allow anyone\n n <- 1\n }\neffect e() {\n allow anyone\n n <- 2\n }"), /e is already declared as a effect/);
     refused(program("pure f() -> Int { 1 }\neffect f() {\n allow anyone\n n <- 1\n }"), /f is already declared as a pure/);
-    refused(`shared n = 1\nscreen S { text "a" }\nscreen S { text "b" }`, /S is already declared as a screen/);
+    // A screen is named by its file, so two of one name are two files in two folders.
+    const view = (text: string) => `<skelpy setup screen>\n</skelpy>\n\n<template>\n  <p>${text}</p>\n</template>\n`;
+    const twins = mistakesOf(() => programOf({ "sky.json": `{ "name": "app", "version": "0.1.0", "main": "app.sky" }`, "app.sky": "shared S = 1\n", "S.skyview": view("a"), "ui/S.skyview": view("b") })).map((one) => one.reason);
+    expect(twins).toContain("S is a view of S.skyview too, and a screen or a component has one name in the program");
+    expect(twins).toContain("S is a name of the program's entry too");
     refused(program("record n { x: Int }"), /n is already declared as a shared/);
     refused(`enum E { A B }\nrecord A { x: Int }\nshared n = 1\nscreen Page { text "x" }`, /A is already declared as a tag/);
   });

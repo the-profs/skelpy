@@ -7,10 +7,14 @@ import { mkdtempSync, rmSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { attachLog } from "../src/log/disk.ts";
-import { load, World } from "../src/runtime/world.ts";
+import { World } from "../src/runtime/world.ts";
+import { program } from "./program.ts";
+
+// What its screen shows.
+const VIEW = `<p>{app.stock}</p>`;
 
 const source = `
-  shared stock = 0
+  export shared stock = 0
   effect restock() {
     allow anyone
     stock <- stock + 1
@@ -19,11 +23,10 @@ const source = `
     allow anyone
     stock
   }
-  screen Page { text "{stock}" }
 `;
 const dir = mkdtempSync(join(tmpdir(), "skelpy-bench-"));
 const path = join(dir, "bench.sky.log");
-const world = new World(load(source));
+const world = new World(program(source, VIEW));
 attachLog(world, path);
 
 const alone = 100;
@@ -54,7 +57,7 @@ const reading = (performance.now() - start) / alone;
 const wrote = world.log.length - events;
 
 world.closeLog?.();
-const again = new World(load(source));
+const again = new World(program(source, VIEW));
 attachLog(again, path);
 const kept = again.read("stock");
 again.closeLog?.();

@@ -11,8 +11,12 @@ import { tmpdir } from "os";
 import { join } from "path";
 import { attachLog, replaceFile } from "../src/log/disk.ts";
 import { scanFrames } from "../src/log/log.ts";
-import { load, World } from "../src/runtime/world.ts";
+import { World } from "../src/runtime/world.ts";
+import { program } from "./program.ts";
 import { vint, vtext } from "../src/value/value.ts";
+
+// What its screen shows.
+const VIEW = `<p>orders</p>`;
 
 const source = `
   record Order {
@@ -27,7 +31,6 @@ const source = `
     let id = Id.new()
     orders[id] <- Order { id: id, owner: caller, qty: qty, note: note }
   }
-  screen Page { text "orders" }
 `;
 const events = Number(process.env.EVENTS ?? 32000);
 const alone = 100;
@@ -41,7 +44,7 @@ let failed = false;
 // The frames of a real log: what each medium stores.
 const logPath = join(dir, "source.sky.log");
 {
-  const world = new World(load(source));
+  const world = new World(program(source, VIEW));
   // The file of 0.3, whose frames are then stored in each medium.
   attachLog(world, logPath, { store: "file" });
   for (let i = 1; i <= events; i++) {

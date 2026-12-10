@@ -2,6 +2,7 @@ import type { SExpr } from "../../syntax/expr.ts";
 import { evalExpr, type Env } from "../../eval/eval.ts";
 import type { Item } from "../../syntax/parser.ts";
 import type { Ui } from "../../syntax/ui.ts";
+import { innerUis } from "../../check/walk.ts";
 import { equal, isTruthy, NONE, rec, vint, type Value } from "../../value/value.ts";
 
 export type SessionState = {
@@ -22,6 +23,7 @@ export type SessionState = {
 
 export type ScreenItem = Item & { k: "screen" };
 
+// The local whose `if` shows a dialog of the screen, which `back` sets to false before it goes back.
 export function layerLocal(ui: Ui[]): string | null {
   const walk = (nodes: Ui[], flag: string | null): string | null => {
     for (const node of nodes) {
@@ -33,9 +35,10 @@ export function layerLocal(ui: Ui[]): string | null {
         if (other) return other;
         continue;
       }
-      if (node.k === "layer") return flag;
-      if (node.k === "column" || node.k === "row" || node.k === "scroll" || node.k === "table" || node.k === "cell" || node.k === "form") {
-        const found = walk(node.children, flag);
+      // A dialog shown by a local is closed by `back`, which sets that local to false.
+      if (node.k === "el" && node.tag === "dialog") return flag;
+      for (const inner of innerUis(node)) {
+        const found = walk(inner, flag);
         if (found) return found;
       }
     }

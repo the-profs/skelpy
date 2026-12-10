@@ -15,6 +15,12 @@ function mistakes(files: Record<string, string>): string[] {
   return mistakesOf(() => programOf(files)).map((one) => `${one.span.file ?? "app.sky"}:${one.span.line}: ${one.reason}`);
 }
 
+// A program whose entry is app.sky, with a screen Home written as a view: the lines of its setup, and the root of its
+// template, which is on line 6 when the setup has one line.
+function home(setup: string, root: string, entry = ""): Record<string, string> {
+  return { "sky.json": `{ "name": "app", "version": "0.1.0", "main": "app.sky" }`, "app.sky": entry, "Home.skyview": `<skelpy setup screen home>\n${setup}\n</skelpy>\n\n<template>\n  ${root}\n</template>\n` };
+}
+
 const orders = `export record Order {
   id: Id
   qty: Int
@@ -32,17 +38,13 @@ pure double(n: Int) -> Int { n * 2 }
 
 export pure placed() -> Int { count(orders) { o in o.qty > 0 } }
 
-export screen Detail(id: Id) {
-  text "order"
-}
-
 export pure label() -> Text { "orders" }
 `;
 
 describe("a program in many files", () => {
   test("a screen does not read a collection, even through a pure of another file", () => {
-    const found = mistakes({ "app.sky": `import orders\n\nscreen Home {\n  text "{orders.placed()}"\n}\n`, "orders.sky": orders });
-    expect(found).toEqual(["app.sky:4: orders.placed reads orders.orders, a collection, and a screen reads its rows through a flow"]);
+    const found = mistakes({ ...home("  import orders", "<p>{orders.placed()}</p>"), "orders.sky": orders });
+    expect(found).toEqual(["Home.skyview:6: orders.placed reads orders.orders, a collection, and a screen reads its rows through a flow"]);
   });
 
   test("a module's exports are reached through its name, or brought in by name", () => {
@@ -79,10 +81,11 @@ describe("a program in many files", () => {
   });
 
   test("a private declaration is not reached from another file", () => {
-    const reached = mistakes({ "app.sky": `import orders\n\nscreen Home {\n  text "{orders.double(2)}"\n}\n`, "orders.sky": orders });
-    expect(reached).toEqual(["app.sky:4: double is private to orders.sky"]);
-    const brought = mistakes({ "app.sky": `import orders { double }\n\nscreen Home {\n  text "{double(2)}"\n}\n`, "orders.sky": orders });
-    expect(brought[0]).toBe("app.sky:1: double is private to orders.sky");
+    const reached = mistakes({ ...home("  import orders", "<p>{orders.double(2)}</p>"), "orders.sky": orders });
+    expect(reached).toEqual(["Home.skyview:6: double is private to orders.sky"]);
+    const brought = mistakes({ ...home("  import orders { double }", "<p>{double(2)}</p>"), "orders.sky": orders });
+    expect(brought[0]).toBe("Home.skyview:2: double is private to orders.sky");
+    expect(mistakes({ "app.sky": `import orders { double }\n\nexport pure twice() -> Int { double(2) }\n`, "orders.sky": orders })[0]).toBe("app.sky:1: double is private to orders.sky");
   });
 
   test("only a module's own effects write its state", () => {
@@ -132,9 +135,10 @@ describe("a program in many files", () => {
   });
 
   test("an import or a name that nothing uses does not compile", () => {
-    expect(mistakes({ "app.sky": `import orders\n\nscreen Home {\n  text "x"\n}\n`, "orders.sky": orders })).toEqual(["app.sky:1: nothing in this file uses orders"]);
-    const name = mistakes({ "app.sky": `import orders { Order, place }\n\nscreen Home {\n  button "buy" -> place(1)\n}\n`, "orders.sky": orders });
-    expect(name).toEqual(["app.sky:1: nothing in this file uses Order from orders"]);
+    expect(mistakes({ "app.sky": `import orders\n\nshared n = 0\n`, "orders.sky": orders })).toEqual(["app.sky:1: nothing in this file uses orders"]);
+    expect(mistakes({ ...home("  import orders", "<p>x</p>"), "orders.sky": orders })).toEqual(["Home.skyview:2: nothing in this file uses orders"]);
+    const name = mistakes({ ...home("  import orders { Order, place }", `<button type="button" @click="place(1)">buy</button>`), "orders.sky": orders });
+    expect(name).toEqual(["Home.skyview:2: nothing in this file uses Order from orders"]);
   });
 
   test("names that clash, files that are missing, and the entry imported are refused where they are written", () => {
@@ -154,12 +158,15 @@ describe("a program in many files", () => {
     expect(found[0]).toMatch(/^orders\.sky:14: cannot \* Int and Bool/);
   });
 
-  test("a screen of a module is opened by its module's name", () => {
-    const world = new World(program({ "app.sky": `import orders\n\nscreen Home {\n  button "open" -> go orders.Detail(caller)\n}\n`, "orders.sky": orders }));
-    // A window opens on the first screen of the entry, though the module's comes first in what is read.
+  test("a screen in a folder is opened by its own name", () => {
+    const world = new World(program({
+      ...home("  import orders.Detail", `<button type="button" @click="go Detail(caller)">open</button>`),
+      "orders/Detail.skyview": `<skelpy setup screen>\n  params(id: Id)\n</skelpy>\n\n<template>\n  <p>order</p>\n</template>\n`,
+    }));
+    // A window opens on the screen that says home, though the other comes first in the folder.
     expect(world.screen).toBe("Home");
     world.session("anna");
-    expect(world.go("anna", "orders.Detail", [world.session("anna")])).toBe(true);
+    expect(world.go("anna", "Detail", [world.session("anna")])).toBe(true);
   });
 
   test("the files of a program are the entry's imports, in the order that each comes after what it imports", () => {
@@ -333,13 +340,17 @@ describe("was: what the log knew", () => {
   });
 
   test("a screen renamed while it is served keeps the windows that were on it", () => {
-    const app = (name: string, was = "") => `shared n = 0\nscreen ${name}${was} {\n  text "{n}"\n}\n`;
-    const world = new World(program({ "app.sky": app("Home") }));
+    const app = (name: string, was = "") => ({
+      "sky.json": `{ "name": "app", "version": "0.1.0", "main": "app.sky" }`,
+      "app.sky": "export shared n = 0\n",
+      [`${name}.skyview`]: `<skelpy setup screen home>\n  import app\n${was ? `  was ${was}\n` : ""}</skelpy>\n\n<template>\n  <p>{app.n}</p>\n</template>\n`,
+    });
+    const world = new World(program(app("Home")));
     world.session("anna");
     expect(world.screenName("anna")).toBe("Home");
-    world.reload(program({ "app.sky": app("Start", " was Home") }));
+    world.reload(program(app("Start", "Home")));
     expect(world.screenName("anna")).toBe("Start");
-    expect(mistakes({ "app.sky": app("Start", " was Start") })[0]).toBe("app.sky:2: Start is its own name, and was names one the log knew before");
+    expect(mistakes(app("Start", "Start"))[0]).toBe("Start.skyview:3: Start is its own name, and was names one the log knew before");
   });
 
   test("a renamed record keeps its migrations, which name it as the log knew it", () => {
@@ -377,7 +388,8 @@ describe("the program's manifest", () => {
       require("fs").writeFileSync(require("path").join(dir, name), text);
     };
     write("sky.json", JSON.stringify({ name: "shop", version: "1.0.0", main: "shop.sky" }));
-    write("shop.sky", `import orders\n\nscreen Home {\n  button "buy" -> orders.place(1)\n}\n\ntest "one order" {\n  orders.place(2)\n  expect orders.total == 1\n}\n`);
+    write("Home.skyview", `<skelpy setup screen home>\n  import orders\n</skelpy>\n\n<template>\n  <button type="button" @click="orders.place(1)">buy</button>\n</template>\n`);
+    write("shop.sky", `import orders\n\ntest "one order" {\n  orders.place(2)\n  expect orders.total == 1\n}\n`);
     write("orders.sky", `export shared total = 0\n\nexport effect place(qty: Int) {\n  allow anyone\n  total <- total + 1\n}\n`);
     return { dir, write };
   };
@@ -419,14 +431,14 @@ describe("the program's manifest", () => {
     const { dir, write } = shop();
     write("orders.sky", `import money { cents }\n\nexport shared total = 0\n\nexport effect place(qty: Int) {\n  allow anyone\n  total <- total + cents(qty)\n}\n`);
     write("money.sky", `export pure cents(n: Int) -> Int { n }\n`);
-    expect(run(["graph", dir], dir).out).toBe("shop.sky\n  import orders\nmoney.sky\norders.sky\n  import money { cents }\n");
+    expect(run(["graph", dir], dir).out).toBe("shop.sky\n  import orders\nmoney.sky\norders.sky\n  import money { cents }\nHome.skyview\n  import orders\n");
   });
 });
 
 describe("tags of a module", () => {
   test("two files may have tags of one name; a tag is reached as its module's, and shown as its own name", () => {
     const prog = program({
-      "app.sky": `import orders { Status }\nimport tickets\n\nshared shown = Open\nshared other = tickets.Open\n\nscreen Home {\n  text "{shown} {other}"\n}\n\ntest "tags" {\n  expect shown == Open\n  expect other == tickets.Open\n}\n`,
+      "app.sky": `import orders { Status }\nimport tickets\n\nshared shown = Open\nshared other = tickets.Open\n\ntest "tags" {\n  expect shown == Open\n  expect other == tickets.Open\n}\n`,
       "orders.sky": `export enum Status { Open, Paid }\n`,
       "tickets.sky": `export enum State { Open, Closed }\n`,
     });
@@ -437,16 +449,16 @@ describe("tags of a module", () => {
   });
 
   test("an enum brought next to a tag of the same name is refused, and its module reaches it", () => {
-    const found = mistakes({ "app.sky": `import orders { Status }\nimport tickets { State }\n\nshared a = Open\n\npure k(s: State) -> Int { 1 }\n\nscreen Home {\n  text "{a}"\n}\n`, "orders.sky": `export enum Status { Open, Paid }\n`, "tickets.sky": `export enum State { Open, Closed }\n` });
+    const found = mistakes({ "app.sky": `import orders { Status }\nimport tickets { State }\n\nshared a = Open\n\npure k(s: State) -> Int { 1 }\n`, "orders.sky": `export enum Status { Open, Paid }\n`, "tickets.sky": `export enum State { Open, Closed }\n` });
     expect(found).toContain("app.sky:2: the tag Open of State is already a name of this file");
   });
 
   test("an enum moved to a module with was keeps the tags the log holds", () => {
-    const one = `enum Status { Open, Paid }\n\nshared state = Open\n\neffect pay() {\n  allow anyone\n  state <- Paid\n}\n\nscreen Home {\n  text "{state}"\n}\n`;
+    const one = `enum Status { Open, Paid }\n\nshared state = Open\n\neffect pay() {\n  allow anyone\n  state <- Paid\n}\n`;
     const before = new World(program({ "app.sky": one }));
     before.call("pay", "anna", []);
     const after = new World(program({
-      "app.sky": `import orders\n\nscreen Home {\n  text "{orders.state}"\n}\n`,
+      ...home("  import orders", "<p>{orders.state}</p>"),
       "orders.sky": `export enum Status was Status { Open, Paid }\n\nexport shared state = Open was state\n\nexport effect pay() was pay {\n  allow anyone\n  state <- Paid\n}\n`,
     }));
     after.loadLog(before.exportLog());
@@ -456,21 +468,25 @@ describe("tags of a module", () => {
 
 describe("skelpy move", () => {
   const { moveDeclaration } = require("../src/tools/move.ts") as typeof import("../src/tools/move.ts");
-  const one = `// The shop.\n\nrecord Order {\n  id: Id\n  qty: Int\n}\n\nshared orders: List[Order] = []\nshared placed = 0\n\n// Places an order.\neffect buy(qty: Int) {\n  allow anyone\n  let id = Id.new()\n  orders[id] <- Order { id: id, qty: qty }\n  placed <- placed + 1\n}\n\npure doubled(n: Int) -> Int { n * 2 }\n\nscreen Home {\n  text "{placed} {doubled(placed)}"\n  button "buy" -> buy(1)\n}\n\ntest "a buy" {\n  session anna\n  buy(2) as anna\n  expect placed == 1\n}\n`;
+  const one = `// The shop.\n\nrecord Order {\n  id: Id\n  qty: Int\n}\n\nshared orders: List[Order] = []\nexport shared placed = 0\n\n// Places an order.\nexport effect buy(qty: Int) {\n  allow anyone\n  let id = Id.new()\n  orders[id] <- Order { id: id, qty: qty }\n  placed <- placed + 1\n}\n\nexport pure doubled(n: Int) -> Int { n * 2 }\n\ntest "a buy" {\n  session anna\n  buy(2) as anna\n  expect placed == 1\n}\n`;
+  // The shop with its screen, which names what the program's file exports through its name.
+  const shop = home("  import app", `<main>\n    <p>{app.placed} {app.doubled(app.placed)}</p>\n    <button type="button" @click="app.buy(1)">buy</button>\n  </main>`, one);
   const after = (files: Record<string, string>, from: string, to: string) => {
     const moved = moveDeclaration(mapTree(new Map(Object.entries(files))), "app.sky", from, to);
     return { ...files, ...Object.fromEntries(moved.files) };
   };
 
   test("moves declarations to a new module, with was, and the program reads its log", () => {
-    const before = new World(program({ "app.sky": one }));
+    const before = new World(program(shop));
     before.call("buy", "anna", [vint(2n)]);
-    const files = after({ "app.sky": one }, "Order,orders,placed,buy", "orders");
+    const files = after(shop, "Order,orders,placed,buy", "orders");
     expect(files["orders.sky"]).toContain("export effect buy(qty: Int) was buy {");
     expect(files["orders.sky"]).toContain("shared orders: List[Order] = [] was orders");
     expect(files["orders.sky"]).toContain("// Places an order.\nexport effect buy");
     expect(files["app.sky"]).toStartWith("import orders { placed, buy }\n");
     expect(files["app.sky"]).toContain("// The shop.");
+    expect(files["Home.skyview"]).toStartWith("<skelpy setup screen home>\n  import app\n  import orders\n</skelpy>");
+    expect(files["Home.skyview"]).toContain(`<p>{orders.placed} {app.doubled(orders.placed)}</p>\n    <button type="button" @click="orders.buy(1)">`);
     const moved = new World(program(files));
     moved.loadLog(before.exportLog());
     expect(moved.read("orders.placed")).toEqual(vint(1n));
@@ -481,26 +497,28 @@ describe("skelpy move", () => {
   test("rewrites the files that name what moved, through its names or through its module", () => {
     const shop = `export pure tax(n: Int) -> Int { n / 5 }\n\nexport pure fee(n: Int) -> Int { 2 }\n`;
     const files = {
-      "app.sky": `import shop\nimport bill\n\nscreen Home {\n  text "{shop.tax(10)} {shop.fee(1)} {bill.total(10)}"\n}\n`,
+      ...home("  import shop\n  import bill", "<p>{shop.tax(10)} {shop.fee(1)} {bill.total(10)}</p>", `import shop\n\ntest "a tax" {\n  expect shop.tax(10) == 2\n}\n`),
       "bill.sky": `import shop { tax }\n\nexport pure total(n: Int) -> Int { n + tax(n) }\n`,
       "shop.sky": shop,
     };
     const next = after(files, "shop.tax", "money");
     expect(next["money.sky"]).toBe("export pure tax(n: Int) -> Int { n / 5 }\n");
     expect(next["bill.sky"]).toBe("import money { tax }\n\nexport pure total(n: Int) -> Int { n + tax(n) }\n");
-    expect(next["app.sky"]).toContain('text "{money.tax(10)} {shop.fee(1)} {bill.total(10)}"');
-    expect(next["app.sky"]).toContain("import money");
+    expect(next["Home.skyview"]).toContain("<p>{money.tax(10)} {shop.fee(1)} {bill.total(10)}</p>");
+    expect(next["Home.skyview"]).toContain("  import money\n");
+    // The program's file named only tax of shop, so it imports money in its place.
+    expect(next["app.sky"]).toBe(`import money\n\ntest "a tax" {\n  expect money.tax(10) == 2\n}\n`);
     expect(next["shop.sky"]).toBe("export pure fee(n: Int) -> Int { 2 }\n");
     expect(() => program(next)).not.toThrow();
   });
 
   test("writes nothing when the program would not compile after it, and says why", () => {
     // `buy` writes state that would stay behind, which only the effects of its own module write.
-    expect(() => after({ "app.sky": one }, "Order,orders,buy", "orders")).toThrow(/would not compile, so nothing was written:\napp\.sky|names placed of the program's own file/);
-    const files = { "app.sky": `import shop\n\nscreen Home {\n  text "{shop.rate()}"\n}\n`, "shop.sky": `export pure rate() -> Int { base() }\n\npure base() -> Int { 1 }\n` };
+    expect(() => after(shop, "Order,orders,buy", "orders")).toThrow(/would not compile, so nothing was written:\napp\.sky|names placed of the program's own file/);
+    const files = { ...home("  import shop", "<p>{shop.rate()}</p>"), "shop.sky": `export pure rate() -> Int { base() }\n\npure base() -> Int { 1 }\n` };
     expect(() => after(files, "shop.rate", "money")).toThrow(/names base, private to shop\.sky; export it, or move it too/);
-    expect(() => after({ "app.sky": one }, "doubled", "nothing.doubled")).not.toThrow();
-    expect(() => after({ "app.sky": one }, "Nope", "orders")).toThrow(/app\.sky has no declaration Nope/);
+    expect(() => after(shop, "doubled", "nothing.doubled")).not.toThrow();
+    expect(() => after(shop, "Nope", "orders")).toThrow(/app\.sky has no declaration Nope/);
   });
 });
 
@@ -564,7 +582,7 @@ describe("tests of a program in modules", () => {
   const shop = `export enum State { Open Paid }\n\nexport record Order {\n  id: Id\n  state: State\n}\n\nexport shared orders: List[Order] = []\n\nexport effect place() -> Id {\n  allow caller == operator\n  let id = Id.new()\n  orders[id] <- Order { id: id, state: Open }\n  id\n}\n`;
 
   test("a test calls another module's effect with as, names its tags, and its file repeats the imports it needs", () => {
-    const app = `import shop\n\nscreen Home {\n  text "x"\n}\n`;
+    const app = "";
     const tests = `import shop\n\ntest "an order is open" {\n  let id = shop.place() as operator\n  expect shop.orders[id].state is shop.Open\n}\n`;
     expect(tested({ "app.sky": app, "app.test.sky": tests, "shop.sky": shop })).toEqual([]);
     const wrong = tests.replace("is shop.Open", "is shop.Paid");
@@ -573,7 +591,7 @@ describe("tests of a program in modules", () => {
 
   test("a test gives a connection a database of SQLite, made by the statements beside it, and removes it after", () => {
     const store = `export secret db = sqlite(env("STORE_DB"))\n\nexport record Sale {\n  id: Int\n}\n\nexport effect sell(db: secret, id: Int) {\n  allow anyone\n  after 0.ms db.exec("insert into sales (id) values ($1)", id) key id else lost(id)\n}\n\neffect lost(id: Int) {\n  allow caller == clock\n}\n\nexport effect sales(db: secret) -> List[Sale] {\n  allow caller == operator\n  db.query[Sale]("select id from sales order by id")\n}\n`;
-    const app = `import store\n\nscreen Home {\n  text "x"\n}\n\ntest "two sales" {\n  database store.db from "db/schema.sql"\n  session anna\n  store.sell(1) as anna\n  store.sell(2) as anna\n  let listed = store.sales() as operator\n  expect count(listed) { s in true } == 2\n}\n\ntest "a database of its own for each test" {\n  database store.db "create table sales (id integer primary key)"\n  let listed = store.sales() as operator\n  expect count(listed) { s in true } == 0\n}\n`;
+    const app = `import store\n\ntest "two sales" {\n  database store.db from "db/schema.sql"\n  session anna\n  store.sell(1) as anna\n  store.sell(2) as anna\n  let listed = store.sales() as operator\n  expect count(listed) { s in true } == 2\n}\n\ntest "a database of its own for each test" {\n  database store.db "create table sales (id integer primary key)"\n  let listed = store.sales() as operator\n  expect count(listed) { s in true } == 0\n}\n`;
     const files = { "app.sky": app, "store.sky": store, "db/schema.sql": "create table sales (id integer primary key);\n" };
     const before = readdirSync(tmpdir()).filter((name) => name.startsWith("skelpy-test-db-")).length;
     expect(tested(files)).toEqual([]);
@@ -589,6 +607,6 @@ describe("tests of a program in modules", () => {
     const bare = new World(resolveProgram(files["app.sky"], mapTree(new Map(Object.entries(files))), "app.sky"));
     bare.call("store.sell", "anna", [vint(1n)]);
     expect(bare.logs).toContain("store.db: STORE_DB is not set, so the database is not reached");
-    expect(mistakes({ "app.sky": `shared n = 0\neffect e() {\n  allow anyone\n  database n "x"\n}\nscreen Home {\n  text "{n}"\n}\n` })[0]).toContain("database cannot be in an effect");
+    expect(mistakes({ "app.sky": `shared n = 0\neffect e() {\n  allow anyone\n  database n "x"\n}\n` })[0]).toContain("database cannot be in an effect");
   });
 });

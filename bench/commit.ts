@@ -1,21 +1,24 @@
 // Commit cost at a short log and at a long one. It exits with 1 when the long log is slower
 // by more than `limit` times, which is how a commit that walks the whole log shows up.
-import { load, World } from "../src/runtime/world.ts";
+import { World } from "../src/runtime/world.ts";
+import { program } from "./program.ts";
+
+// What its screen shows.
+const VIEW = `<p>{app.stock}</p>`;
 
 const source = `
-  shared stock = 0
+  export shared stock = 0
   effect restock() {
     allow anyone
     stock <- stock + 1
   }
-  screen Page { text "{stock}" }
 `;
 const short = 200;
 const long = 6400;
 const sample = 101;
 const limit = 4;
 
-const world = new World(load(source));
+const world = new World(program(source, VIEW));
 
 function grow(events: number) {
   while (world.seq < BigInt(events)) world.call("restock", "anna", []);

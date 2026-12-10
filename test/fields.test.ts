@@ -1,7 +1,7 @@
 // `skelpy map` says who sees each field of each record, and through what (roadmap 4.2): a view, the flows and
 // screens that show it, a total, a copy read from a replica, a message.
 import { describe, expect, test } from "bun:test";
-import { load } from "../src/runtime/world.ts";
+import { load } from "./helpers.ts";
 import { diffMaps, fieldLine, programMap } from "../src/tools/map.ts";
 
 const shop = (view: string, extra = "") => `record Product {

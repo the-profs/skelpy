@@ -4,7 +4,6 @@ import type { Program } from "../src/check/program.ts";
 import type { Ui } from "../src/syntax/ui.ts";
 import { parseView } from "../src/syntax/view.ts";
 import { innerUis } from "../src/check/walk.ts";
-import { isView } from "../src/client/view.ts";
 import { textField } from "../src/client/fields.ts";
 import { uiValue } from "../src/wire/wire.ts";
 import { field, type Value } from "../src/value/value.ts";
@@ -311,7 +310,6 @@ describe("what a window is sent of a view", () => {
 
   test("an element with its tag, its attributes, and its events; an instance only with its own values", () => {
     const nodes = sent({ "Home.skyview": home('<main><Card title="a" @close="back" /></main>', withCard) });
-    expect(isView(nodes)).toBe(true);
     expect(kinds(nodes).filter((kind) => kind !== "text")).toEqual(["el", "given", "el", "el", "el", "if", "el", "el"]);
     const panel = '<skelpy setup>\n  props(label: Text)\n</skelpy>\n<template>\n  <section>{label}</section>\n</template>\n';
     // A component without own values is sent as its nodes.
@@ -328,10 +326,6 @@ describe("what a window is sent of a view", () => {
     expect(textField(field(input, "model"), "kind")).toBe("Int");
   });
 
-  test("a screen of nodes is not a view", () => {
-    const value = uiValue(programOf({ "app.sky": "screen Home {\n  text \"x\"\n}\n" }).screens.get("Home")!.ui);
-    expect(isView(value.t === "list" ? value.xs : [])).toBe(false);
-  });
 
 });
 

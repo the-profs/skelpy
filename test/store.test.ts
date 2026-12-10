@@ -6,7 +6,8 @@ import { join } from "path";
 import { attachLog, copyLog, keysPath, readLogBytes, storeOf } from "../src/log/disk.ts";
 import { fileKeys } from "../src/log/keys.ts";
 import { isSqliteFile, writeSqliteLog } from "../src/log/sqlite.ts";
-import { load, World } from "../src/runtime/world.ts";
+import { World } from "../src/runtime/world.ts";
+import { load } from "./helpers.ts";
 import { idKey, seededIds, vint, vtext, type Value } from "../src/value/value.ts";
 
 const folder = folders("store");

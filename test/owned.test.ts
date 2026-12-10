@@ -1,7 +1,8 @@
 // `note to author` in a view (roadmap 3.8): the field reaches the window of the person the row names, and every
 // other window receives it empty.
 import { describe, expect, test } from "bun:test";
-import { load, World } from "../src/runtime/world.ts";
+import { World } from "../src/runtime/world.ts";
+import { load } from "./helpers.ts";
 import { field, show, vtext, type Value } from "../src/value/value.ts";
 import { mapText, programMap } from "../src/tools/map.ts";
 import { mistakesOf } from "./helpers.ts";
@@ -45,7 +46,7 @@ const row = `view PostRow(Post) {
   note to author
 }`;
 
-const messages = (view: string, extra = "") => mistakesOf(() => load(board(view, extra))).map((mistake) => mistake.message.replace(/^\d+:\d+: /, ""));
+const messages = (view: string, extra = "") => mistakesOf(() => load(board(view, extra))).map((mistake) => mistake.message.replace(/^([^:\s]+:)?\d+:\d+: /, ""));
 
 const notes = (world: World, who: string): string[] => {
   const env = field(world.snapshot(who, true), "env")!;

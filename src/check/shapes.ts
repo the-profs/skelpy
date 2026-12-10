@@ -192,7 +192,6 @@ function inputNames(prog: Program): Set<string> {
   const names = new Set<string>();
   const walk = (ui: Ui[]) => {
     for (const node of ui) {
-      if (node.k === "input") names.add(node.name);
       if (node.k === "el" && node.model) names.add(node.model.name);
       if ("children" in node) walk(node.children as Ui[]);
       if (node.k === "if") {

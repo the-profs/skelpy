@@ -1,7 +1,8 @@
 // Connections to databases (docs/design/databases.md): a query names the kind of its rows, every row is checked
 // against it, and a call that waits for a database is run again once the rows are there.
 import { afterAll, describe, expect, test } from "bun:test";
-import { load, World } from "../src/runtime/world.ts";
+import { World } from "../src/runtime/world.ts";
+import { load, writeMoved } from "./helpers.ts";
 import { field, show, vint, vtext, type Value } from "../src/value/value.ts";
 import { WriteError, type Row } from "../src/db/driver.ts";
 
@@ -669,13 +670,12 @@ screen Page { text "{done}" }
 
   test("skelpy check --db asks SQLite about each statement", async () => {
     const { dir } = setup();
-    const { writeFileSync } = await import("fs");
     const path = join(dir, "app.sky");
-    writeFileSync(path, source);
+    writeMoved(path, source);
     const ok = Bun.spawnSync(["bun", "src/serve/cli.ts", "check", path, "--db"]);
     expect(ok.stdout.toString()).toContain("shop: 4 statements, ok");
     expect(ok.exitCode).toBe(0);
-    writeFileSync(path, source.replace("price_cents as price", "price_cent as price"));
+    writeMoved(path, source.replace("price_cents as price", "price_cent as price"));
     const bad = Bun.spawnSync(["bun", "src/serve/cli.ts", "check", path, "--db"]);
     expect(bad.stderr.toString()).toContain("no such column: price_cent");
     expect(bad.exitCode).toBe(1);
@@ -785,17 +785,17 @@ screen Page { text "{done}" }
   });
 
   test("skelpy check --db asks MySQL about each statement", async () => {
-    const { mkdtempSync, rmSync, writeFileSync } = await import("fs");
+    const { mkdtempSync, rmSync } = await import("fs");
     const { join } = await import("path");
     const { tmpdir } = await import("os");
     const dir = mkdtempSync(join(tmpdir(), "skelpy-mysql-"));
     const path = join(dir, "app.sky");
     try {
-      writeFileSync(path, source);
+      writeMoved(path, source);
       const good = Bun.spawnSync(["bun", "src/serve/cli.ts", "check", path, "--db"], { env: { ...process.env } });
       expect(good.stderr.toString()).toBe("");
       expect(good.stdout.toString()).toContain("shop: 3 statements, ok");
-      writeFileSync(path, source.replace("price_cents as price, size, fresh, added, note, stock from items_" + suffix + " order", "price_cents as price, size, fresh, added, note as stock, nope from items_" + suffix + " order"));
+      writeMoved(path, source.replace("price_cents as price, size, fresh, added, note, stock from items_" + suffix + " order", "price_cents as price, size, fresh, added, note as stock, nope from items_" + suffix + " order"));
       const bad = Bun.spawnSync(["bun", "src/serve/cli.ts", "check", path, "--db"], { env: { ...process.env } });
       expect(bad.stderr.toString()).toContain("Unknown column 'nope'");
       expect(bad.exitCode).toBe(1);

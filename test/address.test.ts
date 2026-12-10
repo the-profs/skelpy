@@ -3,9 +3,10 @@
 import { describe, expect, test } from "bun:test";
 import { Address } from "../src/client/address.ts";
 import { placeOfPath, screenPath } from "../src/runtime/session/address.ts";
-import { load, World } from "../src/runtime/world.ts";
+import { World } from "../src/runtime/world.ts";
+import { load, serveMoved } from "./helpers.ts";
 import { mistakesOf, programOf } from "./helpers.ts";
-import { serveProgram } from "../src/serve/http.ts";
+
 import { decode, encode } from "../src/value/codec.ts";
 import { field, rec, show, vint, vtext, type Value } from "../src/value/value.ts";
 
@@ -84,14 +85,16 @@ describe("a screen's address", () => {
     ]) expect(placeOfPath(prog, bad)).toBeNull();
   });
 
-  test("of a screen of a module has the module's path before it", () => {
+  test("of a screen in a folder is its own name, as a screen has one name in the program", () => {
     const prog = programOf({
-      "app.sky": `import orders\n\nscreen Home {\n  button "open" -> go orders.Detail(3)\n}\n`,
-      "orders.sky": `export screen Detail(n: Int) {\n  text "{n}"\n}\n`,
+      "sky.json": `{ "name": "app", "version": "0.1.0", "main": "app.sky" }`,
+      "app.sky": "",
+      "Home.skyview": `<skelpy setup screen home>\n  import orders.Detail\n</skelpy>\n\n<template>\n  <button type="button" @click="go Detail(3)">open</button>\n</template>\n`,
+      "orders/Detail.skyview": `<skelpy setup screen>\n  params(n: Int)\n</skelpy>\n\n<template>\n  <p>{n}</p>\n</template>\n`,
     });
-    const detail = prog.screens.get("orders.Detail")!;
-    expect(screenPath(prog, detail, [vint(3)])).toBe("/orders/Detail/3");
-    expect(placeOfPath(prog, "/orders/Detail/3")!.screen.name).toBe("orders.Detail");
+    const detail = prog.screens.get("Detail")!;
+    expect(screenPath(prog, detail, [vint(3)])).toBe("/Detail/3");
+    expect(placeOfPath(prog, "/Detail/3")!.screen.name).toBe("Detail");
   });
 
   test("holds only what an address can, nothing that is a person's, and no path of the server", () => {
@@ -99,8 +102,10 @@ describe("a screen's address", () => {
     expect(mistakes(`screen Page(xs: List[Int]) { text "x" }\n`)[0]).toContain("takes xs: List[Int], and");
     expect(mistakes(`screen Page(o: Option[Id]) { text "x" }\n`)[0]).toContain("takes o: Option[Id], and");
     expect(mistakes(`screen Page(who: Id, personal name of who: Text) { text "x" }\n`)).toEqual(["screen Page takes name as personal, and a screen's address is kept in the browser's history"]);
-    const reserved = mistakesOf(() => programOf({ "app.sky": `import account\n\nscreen Home {\n  button "me" -> go account.Me()\n}\n`, "account.sky": `export screen Me {\n  text "me"\n}\n` })).map((item) => item.reason);
-    expect(reserved).toEqual(["the address of screen account.Me starts with /account, which is the server's own"]);
+    // A screen in a folder named as a path of the server is at its own name, which starts with a capital letter.
+    const me = programOf({ "sky.json": `{ "name": "app", "version": "0.1.0", "main": "app.sky" }`, "app.sky": "", "account/Me.skyview": `<skelpy setup screen home>\n</skelpy>\n\n<template>\n  <p>me</p>\n</template>\n` });
+    expect(placeOfPath(me, "/account")).toBeNull();
+    expect(placeOfPath(me, "/Me")!.screen.name).toBe("Me");
   });
 });
 
@@ -235,7 +240,7 @@ describe("the browser's history", () => {
 
 describe("a server", () => {
   test("opens the address a window says hello with, and answers a visit the screen refuses with restore", async () => {
-    const server = serveProgram(source, { port: 0, hostname: "127.0.0.1" });
+    const server = serveMoved(source, { port: 0, hostname: "127.0.0.1" });
     const got: Value[] = [];
     try {
       const ws = await new Promise<WebSocket>((resolve) => {
@@ -269,7 +274,7 @@ describe("a server", () => {
   });
 
   test("gives the page at a screen's address", async () => {
-    const server = serveProgram(source, { port: 0, hostname: "127.0.0.1" });
+    const server = serveMoved(source, { port: 0, hostname: "127.0.0.1" });
     try {
       const res = await fetch(`http://127.0.0.1:${server.port}/Chat/a%20b`);
       expect(res.status).toBe(200);

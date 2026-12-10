@@ -2,12 +2,13 @@
 import { describe, expect, test } from "bun:test";
 import { CompileError } from "../src/errors/errors.ts";
 import { KINDS, kindOf } from "../src/errors/kinds.ts";
-import { load } from "../src/runtime/world.ts";
-import { mistakesOf, programOf, viewProgram } from "./helpers.ts";
+import { load as loadAsWritten } from "../src/runtime/world.ts";
+import { load, mistakesOf, programOf, viewProgram } from "./helpers.ts";
 
 const pages = await Bun.file(new URL("../docs/errors.md", import.meta.url)).text();
 const sections = pages.split(/^(?=## )/m).slice(1).map((part) => ({ code: /^## (\S+)/.exec(part)![1]!, text: part }));
-const mistakesIn = (source: string): CompileError[] => mistakesOf(() => load(source));
+// A page's block is read as it is written: one with the nodes of before 3.9 is not moved first.
+const mistakesIn = (source: string): CompileError[] => mistakesOf(() => loadAsWritten(source));
 
 function viewMistakes(block: string): CompileError[] {
   return mistakesOf(() => programOf(viewProgram(block)));
@@ -132,7 +133,7 @@ describe("skelpy check --fix, --json, and explain", () => {
       expect(text).toContain("  stok <- stok - 1\r\n  orders.place(2)\r\n");
       expect(readFileSync(join(dir, "orders.sky"), "utf8")).toContain("Order { id: id, qty: qty }");
       // What is not sure is left, and said.
-      writeFileSync(join(dir, "app.sky"), "shared n = 0\neffect bump() {\n  n <- n + 1\n}\nscreen Page {\n  text \"{n}\"\n}\n");
+      writeFileSync(join(dir, "app.sky"), "shared n = 0\neffect bump() {\n  n <- n + 1\n}\n");
       const left = cli(["check", "app.sky", "--fix"], dir);
       expect(left.out).toContain("nothing the compiler is sure how to mend");
       expect(left.err).toContain("see: skelpy explain no-allow");
@@ -147,8 +148,8 @@ describe("skelpy check --fix, --json, and explain", () => {
     try {
       writeFileSync(join(dir, "app.sky"), "import shop\nscreen Page {\n  button \"x\" -> shop.buy()\n}\n");
       writeFileSync(join(dir, "shop.sky"), "export shared n = 0\nexport effect buy() {\n  allow anyone\n  after 1.min admited()\n}\neffect admitted() {\n  allow caller == clock\n  n <- n + 1\n}\n");
-      // The program compiles once mended, so its screen is moved to a view.
-      expect(cli(["check", "app.sky", "--fix"], dir).out).toBe("shop.sky:4:15: `admited` to `admitted`\nPage.skyview:1:1: a screen or a component written as a view\napp.sky:1:1: its screens and components moved to views\nsky.json:1:1: written for the views\nskelpy.css:1:1: written for the views\napp.sky:1:1: take away `import shop`\napp.sky: ok (1 screen, 2 effects)\n");
+      // Its screen is moved to a view first, which imports shop in its place, and then the slip is mended.
+      expect(cli(["check", "app.sky", "--fix"], dir).out).toBe("Page.skyview:1:1: a screen or a component written as a view\napp.sky:1:1: its screens and components moved to views\nsky.json:1:1: written for the views\nskelpy.css:1:1: written for the views\nshop.sky:4:15: `admited` to `admitted`\napp.sky: ok (1 screen, 2 effects)\n");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

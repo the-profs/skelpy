@@ -9,7 +9,7 @@ import { fail, type Span } from "../errors/errors.ts";
 import { rememberSource } from "../errors/render.ts";
 import { replaceFile } from "../log/disk.ts";
 import { parseIcon, parseView } from "../syntax/view.ts";
-import type { Param, SType } from "../syntax/expr.ts";
+import { showParam, showType } from "../syntax/show.ts";
 import { EXPORTABLE, parse, type Item, type Stmt } from "../syntax/parser.ts";
 import { readSource } from "../syntax/source.ts";
 import skelpyManifest from "../../package.json";
@@ -48,6 +48,9 @@ const HASH = /^[0-9a-f]{64}$/;
 // The most a package may hold, from a folder or from the network.
 const FILES_MAX = 64;
 const FILE_BYTES = 1 << 20;
+// The files of a package that hold code: its modules and its components.
+const CODE = [".sky", ".skyview"];
+
 // The largest file a view imports: a picture, a font, or a stylesheet.
 export const ASSET_BYTES = 8 << 20;
 const MANIFEST_BYTES = 64 << 10;
@@ -79,11 +82,12 @@ function isPackageManifest(manifest: Manifest): boolean {
   }
 }
 
-// A file of a package is a `.sky` file beside its manifest, or its one `.css` file. It is not a path, and not a name
-// that Windows keeps for a device, such as `con.sky`.
-export function packageFileError(name: unknown, ends: string): string | null {
-  if (typeof name !== "string" || name === "" || name.length > 128 || name !== basename(name) || name.includes("\\") || name.startsWith(".") || !name.endsWith(ends) || name.includes("\0")) {
-    return `${JSON.stringify(name)} is not a file of a package: a name that ends in ${ends} and is not a path`;
+// A file of a package is a `.sky` or a `.skyview` file beside its manifest, or its one `.css` file. It is not a path,
+// and not a name that Windows keeps for a device, such as `con.sky`.
+export function packageFileError(name: unknown, ends: string | string[]): string | null {
+  const endings = typeof ends === "string" ? [ends] : ends;
+  if (typeof name !== "string" || name === "" || name.length > 128 || name !== basename(name) || name.includes("\\") || name.startsWith(".") || !endings.some((end) => name.endsWith(end)) || name.includes("\0")) {
+    return `${JSON.stringify(name)} is not a file of a package: a name that ends in ${endings.join(" or ")} and is not a path`;
   }
   if (DEVICE.test(name.split(".")[0]!.toLowerCase())) return `${name} is not a file of a package: ${name.split(".")[0]} is a device on Windows`;
   return null;
@@ -127,7 +131,7 @@ export function checkManifest(value: unknown, app = false): Manifest {
     if (!Array.isArray(m.files) || m.files.length === 0 || m.files.length > FILES_MAX) bad(`files is not a list of 1 to ${FILES_MAX} names`);
     const seen = new Set<string>();
     for (const file of m.files as unknown[]) {
-      const wrong = packageFileError(file, ".sky");
+      const wrong = packageFileError(file, CODE);
       if (wrong) bad(wrong);
       // Two names that differ only in case are one file on macOS and Windows.
       if (seen.has((file as string).toLowerCase())) bad(`${file} is listed twice, in some case`);
@@ -256,8 +260,8 @@ function packageContents(tree: Tree, dir: string, label: string): Contents {
   if (text === null) throw new Error(`${label} has no sky.json`);
   if (text.length > MANIFEST_BYTES) throw new Error(`${label}/sky.json is larger than ${MANIFEST_BYTES} bytes`);
   const manifest = checkManifest(parseJson(text, `${label}/sky.json`));
-  const names = manifest.files ?? tree.list(dir).filter((name) => name.endsWith(".sky") && !packageFileError(name, ".sky")).sort();
-  if (names.length === 0) throw new Error(`${label} has no .sky file`);
+  const names = manifest.files ?? tree.list(dir).filter((name) => !packageFileError(name, CODE)).sort();
+  if (names.length === 0) throw new Error(`${label} has no .sky or .skyview file`);
   if (names.length > FILES_MAX) throw new Error(`${label} has more than ${FILES_MAX} files`);
   const lower = new Set<string>();
   for (const name of names) {
@@ -268,7 +272,7 @@ function packageContents(tree: Tree, dir: string, label: string): Contents {
   for (const name of [...names, ...(manifest.style ? [manifest.style] : [])]) {
     const body = tree.read(at(name));
     if (body === null) throw new Error(`${label}/${name} is missing`);
-    files.push({ name, text: name.endsWith(".sky") ? readSource(body) : body });
+    files.push({ name, text: name.endsWith(".css") ? body : readSource(body) });
   }
   return { manifest, files };
 }
@@ -336,6 +340,7 @@ function lockedPackage(tree: Tree, lock: ReturnType<typeof checkLock>, name: str
 // The files of a package, as modules of the program that uses it. Its front is `lib.sky`, or its one file, and is the
 // module named as the package, `shop`; each other file is a module of it, `shop.rounding` for `rounding.sky`, which
 // the package's own files import as `import rounding`. They come in an order where each is after what it imports.
+// Each `.skyview` is a component the package gives, `PriceTag.skyview` used as `use shop.PriceTag`, after the modules.
 export function packageUnits(name: string, files: File[], span: Span, folder = `packages/${name}`, internal: string[] = []): Unit[] {
   const sky = files.filter((file) => file.name.endsWith(".sky"));
   const stems = new Map<string, { file: string; items: Item[] }>();
@@ -346,8 +351,8 @@ export function packageUnits(name: string, files: File[], span: Span, folder = `
     assertPackage(items);
     stems.set(file.name.slice(0, -4), { file: label, items });
   }
-  const front = stems.has("lib") ? "lib" : stems.size === 1 ? [...stems.keys()][0]! : null;
-  if (front === null) fail(span, `${name} has several files and no lib.sky, which is the front of a package`);
+  const front = stems.has("lib") ? "lib" : stems.size <= 1 ? ([...stems.keys()][0] ?? null) : null;
+  if (front === null && stems.size > 0) fail(span, `${name} has several files and no lib.sky, which is the front of a package`);
   const pathOf = (stem: string) => (stem === front ? name : `${name}.${stem}`);
   for (const file of internal) {
     const stem = file.slice(0, -4);
@@ -371,7 +376,25 @@ export function packageUnits(name: string, files: File[], span: Span, folder = `
     order.push(stem);
   };
   for (const stem of [...stems.keys()].sort()) if (!state.has(stem)) visit(stem, [stem]);
-  return order.map((stem) => ({ path: pathOf(stem), items: stems.get(stem)!.items, file: stems.get(stem)!.file, ...(internal.includes(`${stem}.sky`) ? { internal: true } : {}) }));
+  const modules: Unit[] = order.map((stem) => ({ path: pathOf(stem), items: stems.get(stem)!.items, file: stems.get(stem)!.file, ...(internal.includes(`${stem}.sky`) ? { internal: true } : {}) }));
+  const views: Unit[] = [];
+  for (const file of files.filter((one) => one.name.endsWith(".skyview"))) {
+    const label = `${folder}/${file.name}`;
+    rememberSource(label, file.text);
+    const items = parseView(file.text, label);
+    for (const item of items) {
+      if (item.k === "screen") fail(item.span, `${item.name} is a screen, and a package gives components: a screen is a program's`, "<skelpy setup> without screen");
+      if (item.k === "asset" || item.k === "sheet" || item.k === "texts") fail(item.span, "a view of a package takes its look from the package's style, which its sky.json names", "remove it, and put its CSS in the package's style");
+      if (item.k === "component") item.exported = true;
+      if (item.k !== "import") continue;
+      // A view of a package imports the package's files by their names, as its modules do, and its other views too.
+      if (stems.has(item.module)) item.module = pathOf(item.module);
+      else if (files.some((one) => one.name === `${item.module}.skyview`)) item.module = `${name}.${item.module}`;
+      else fail(item.span, `${item.module} is not a file of ${name}`, "a package imports the files beside its sky.json, by their names");
+    }
+    views.push({ path: `${name}.${file.name.slice(0, -".skyview".length)}`, items, file: label, view: true, pkg: name });
+  }
+  return [...modules, ...views];
 }
 
 // The files of a program: its entry, then each module it imports, read from the program's folder. `entry` is the
@@ -753,7 +776,8 @@ export function resolveProgram(source: string, dir: string | Tree, entry = "", t
       const style = contents.manifest.style ? contents.files.find((file) => file.name === contents.manifest.style) : undefined;
       if (style) styles.set(pkg, style.text);
       // What a program took from a package before 0.4 was named in its log by the name it took it under.
-      impliedWas(given.find((one) => one.path === pkg)!, uses);
+      const front = given.find((one) => one.path === pkg);
+      if (front) impliedWas(front, uses);
       read.set(pkg, "done");
     };
     for (const unit of units) unit.items = resolveUses(unit.items, null);
@@ -811,7 +835,7 @@ async function fetchUrl(url: string): Promise<{ contents: Contents; source: stri
   const files: File[] = [];
   for (const name of new Set([...names, ...(manifest.style ? [manifest.style] : [])])) {
     const text = await fetchText(`${root}/${encodeURIComponent(name)}`, FILE_BYTES);
-    files.push({ name, text: name.endsWith(".sky") ? readSource(text) : text });
+    files.push({ name, text: name.endsWith(".css") ? text : readSource(text) });
   }
   return { contents: { manifest, files }, source: root };
 }
@@ -1099,7 +1123,8 @@ export function publishPackage(dir: string) {
   const next: ExportSig[] = [];
   for (const unit of units) {
     if (unit.internal) continue;
-    const prefix = unit.path === manifest.name ? "" : `${unit.path.slice(manifest.name.length + 1)}.`;
+    // A component is named by its file, which is its name.
+    const prefix = unit.path === manifest.name || unit.view ? "" : `${unit.path.slice(manifest.name.length + 1)}.`;
     for (const sig of signaturesOf(unit.items.map((item) => structuredClone(item)))) next.push({ ...sig, name: `${prefix}${sig.name}` });
   }
   compile("", linkModules(units), true);
@@ -1124,13 +1149,13 @@ export function signaturesOf(items: Item[]): ExportSig[] {
 export function signatureOf(item: Item): string {
   switch (item.k) {
     case "pure":
-      return `pure ${item.name}(${item.params.map(paramSig).join(", ")}) -> ${typeSig(item.ret)}`;
+      return `pure ${item.name}(${item.params.map(showParam).join(", ")}) -> ${showType(item.ret)}`;
     case "effect":
-      return `effect ${item.name}(${item.params.map(paramSig).join(", ")})${item.ret ? ` -> ${typeSig(item.ret)}` : ""}`;
+      return `effect ${item.name}(${item.params.map(showParam).join(", ")})${item.ret ? ` -> ${showType(item.ret)}` : ""}`;
     case "component":
-      return `component ${item.name}(${item.params.map(paramSig).join(", ")})`;
+      return `component ${item.name}(${item.params.map(showParam).join(", ")})`;
     case "record":
-      return `record ${item.name} { ${item.fields.map((field) => `${field.personal ? `personal ${field.name} of ${field.personal}` : field.name}: ${typeSig(field.type)}`).join(", ")} }`;
+      return `record ${item.name} { ${item.fields.map((field) => `${field.personal ? `personal ${field.name} of ${field.personal}` : field.name}: ${showType(field.type)}`).join(", ")} }`;
     case "enum":
       return `enum ${item.name} { ${item.tags.join(", ")} }`;
     case "view":
@@ -1141,14 +1166,6 @@ export function signatureOf(item: Item): string {
   }
 }
 
-function paramSig(param: Param): string {
-  const name = param.personal ? `personal ${param.name} of ${param.personal}` : param.name;
-  return `${param.secret ? "secret " : ""}${name}: ${typeSig(param.type)}`;
-}
-
-function typeSig(type: SType): string {
-  return type.arg ? `${type.name}[${typeSig(type.arg)}]` : type.name;
-}
 
 // ---- linking
 
@@ -1172,6 +1189,9 @@ function assertPackage(items: Item[]) {
   for (const item of items) {
     if (item.k === "shared" || item.k === "screen" || item.k === "secret" || item.k === "flow" || item.k === "gate" || item.k === "every") {
       fail(item.span, `a package cannot declare ${item.k}`);
+    }
+    if (item.k === "old-component" || item.k === "old-screen") {
+      fail(item.span, `${item.k === "old-screen" ? "screen" : "component"} ${item.name} is written with the nodes of Skelpy, and a component of a package is a .skyview file beside its sky.json`, `write it as ${item.name}.skyview, and give its look in the package's style`);
     }
     if (isExported(item) && !EXPORTABLE.has(item.k)) fail(item.span, `${item.k} cannot be exported`);
   }

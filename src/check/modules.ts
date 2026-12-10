@@ -16,7 +16,8 @@ import { innerBlocks, innerUis, mapChildExprs, mapStmtExprs, mapUiExprs } from "
 // `file` is where it is read from, for what is said about it: `orders.sky`, or `packages/shop/lib.sky` for a package's.
 // `internal` is a module of a package that only the package's own files import.
 // `view` is a `.skyview` file, whose screen or component is one name of the whole program (docs/design/views.md).
-export type Unit = { path: string; items: Item[]; file?: string; internal?: boolean; view?: boolean };
+// A view of a package, `pkg`, gives a component named by its package, as the package's modules name what they give.
+export type Unit = { path: string; items: Item[]; file?: string; internal?: boolean; view?: boolean; pkg?: string };
 
 // What a name of a file stands for: a declaration of some module.
 // A tag says the enum it is of, `of`.
@@ -42,7 +43,7 @@ function declared(unit: Unit): Map<string, Decl> {
     if (STORED_FREE.has(item.k) || !("name" in item)) continue;
     const exported = "exported" in item && item.exported === true;
     // The screen or the component of a view is named as the program's entry names its own.
-    const module = unit.view && (item.k === "screen" || item.k === "component") ? "" : unit.path;
+    const module = unit.view && (item.k === "screen" || item.k === "component") ? (unit.pkg ?? "") : unit.path;
     own.set(item.name, { module, name: item.name, kind: item.k, exported });
     if (item.k === "enum") for (const tag of item.tags) own.set(tag, { module: unit.path, name: tag, kind: "tag", exported, tag: true, of: item.name });
   }
@@ -63,12 +64,13 @@ export function linkModules(units: Unit[]): Item[] {
   for (const unit of viewUnits) {
     const item = unit.items.find((item) => item.k === "screen" || item.k === "component")!;
     const decl = owns.get(unit.path)!.get(item.name)!;
-    const twin = viewUnits.find((other) => other !== unit && other.path.split(".").at(-1) === item.name);
+    views.set(unit.path, decl);
+    if (unit.pkg) continue;
+    const twin = viewUnits.find((other) => other !== unit && !other.pkg && other.path.split(".").at(-1) === item.name);
     if (twin && twin.path < unit.path) err(item.span, `${item.name} is a view of ${files.get(twin.path)} too, and a screen or a component has one name in the program`, "rename one of the files");
     else if (owns.get("")?.has(item.name)) err(item.span, `${item.name} is a name of the program's entry too`, "rename the file, or the declaration");
-    views.set(unit.path, decl);
   }
-  const viewNames = new Map([...views].map(([path, decl]) => [decl.name, path]));
+  const viewNames = new Map([...views].filter(([path]) => !viewUnits.find((unit) => unit.path === path)!.pkg).map(([path, decl]) => [decl.name, path]));
   const addresses = new Map(viewUnits.flatMap((unit) => unit.items.flatMap((item) => (item.k === "asset" && item.address ? [[canonical(unit.path, item.name), item.address] as const] : []))));
   const homes = viewUnits.flatMap((unit) => unit.items.filter((item): item is Item & { k: "screen" } => item.k === "screen" && item.home === true));
   for (const extra of homes.slice(1)) err(extra.span, `${homes[0]!.name} is the program's home already`, "say home of one screen");
@@ -117,7 +119,7 @@ export function linkModules(units: Unit[]): Item[] {
       const folder = unit.path.split(".").slice(0, -1).join(".");
       for (const other of viewUnits) {
         const decl = views.get(other.path)!;
-        if (other === unit || other.path.split(".").slice(0, -1).join(".") !== folder || names.has(decl.name)) continue;
+        if (other === unit || other.pkg !== unit.pkg || other.path.split(".").slice(0, -1).join(".") !== folder || names.has(decl.name)) continue;
         names.set(decl.name, decl);
         origin.set(decl.name, null);
       }
@@ -143,7 +145,7 @@ export function linkModules(units: Unit[]): Item[] {
           if (!decl) {
             const hidden = owns.get(from.module)?.has(wanted.name);
             const near = hidden ? {} : slip(from.span, wanted.name, theirs.keys());
-            err(from.span, hidden ? `${wanted.name} is private to ${fileOf(from.module)}` : `${from.module} has no ${wanted.name}`, hidden ? `export it from ${fileOf(from.module)}` : near.help, near.replace);
+            err(from.span, hidden ? `${wanted.name} is private to ${fileOf(from.module)}` : `${from.module === "" ? fileOf("") : from.module} has no ${wanted.name}`, hidden ? `export it from ${fileOf(from.module)}` : near.help, near.replace);
             continue;
           }
           bring(wanted.as, decl, from);
@@ -174,7 +176,7 @@ export function linkModules(units: Unit[]): Item[] {
 
     const usedFrom = new Set<string>();
     const usedAlias = new Set<string>();
-    const resolver = new Resolver(unit.path, names, aliases, exports, owns, origin, usedFrom, usedAlias, err, tagOf, unit.view === true, viewNames, addresses, texts);
+    const resolver = new Resolver(unit.path, names, aliases, exports, owns, origin, usedFrom, usedAlias, err, tagOf, unit.view === true, viewNames, addresses, texts, unit.pkg);
     // The entry's declarations come first, so its first screen is the one a window opens on, unless a view says that
     // its screen is.
     const resolved = unit.items.filter((item) => item.k !== "import").map((item) => resolver.item(item));
@@ -246,6 +248,8 @@ class Resolver {
     private readonly addresses = new Map<string, string>(),
     // The texts of each language the file reads as `t`, when it reads some.
     private readonly texts?: Item & { k: "texts" },
+    // The package whose view this is, which names its component.
+    private readonly pkg?: string,
   ) {}
 
   private note(local: string) {
@@ -273,7 +277,7 @@ class Resolver {
       else {
         // A slip of the keys in the member: `orders.plce` for `orders.place`.
         const near = slip(span, member, this.exports.get(target.path)?.keys() ?? []);
-        this.err(span, `${target.path} has no ${member}`, near.help, near.replace);
+        this.err(span, `${target.path === "" ? alias : target.path} has no ${member}`, near.help, near.replace);
       }
       return member;
     }
@@ -381,7 +385,7 @@ class Resolver {
         item.body = this.stmts(item.body);
         return item;
       case "component":
-        item.name = canonical(this.view ? "" : this.module, item.name);
+        item.name = canonical(this.view ? (this.pkg ?? "") : this.module, item.name);
         this.params(item.params);
         if (item.own) item.own = this.stmts(item.own);
         item.ui = this.uis(item.ui);
@@ -408,6 +412,8 @@ class Resolver {
       case "import":
       case "sheet":
       case "texts":
+      case "old-screen":
+      case "old-component":
         return item;
       case "asset":
         item.name = canonical(this.module, item.name);
@@ -545,9 +551,6 @@ class Resolver {
       if (a.k === "call" || a.k === "go") a.name = this.ref(a.name, a.span);
     };
     switch (node.k) {
-      case "button":
-        action(node.action);
-        break;
       case "for": {
         // `for entry in row.entries`, with `row` the row of a `for` above, walks a field and not a flow of a module.
         const root = node.flow.split(".")[0]!;
@@ -559,10 +562,6 @@ class Resolver {
       case "component":
         node.name = this.ref(node.name, node.span);
         for (const arg of node.args) if (arg.action) action(arg.action);
-        break;
-      case "input":
-        if (node.check) node.check = this.ref(node.check, node.span);
-        for (const call of [node.call, node.else]) if (call) call.name = this.ref(call.name, node.span);
         break;
       case "el":
         for (const on of node.on) action(on.action);

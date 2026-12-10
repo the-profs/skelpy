@@ -2,9 +2,13 @@
 // once, with a promise, isolates the runtime: the call that suspends, the rows checked against their record, and the
 // run again. With SKELPY_TEST_POSTGRES set, the same calls are made against that PostgreSQL. It exits with 1 when the
 // runtime's part of a call that waits is more than `limit` times the call that does not wait.
-import { load, World } from "../src/runtime/world.ts";
+import { World } from "../src/runtime/world.ts";
+import { program } from "./program.ts";
 import { vint, type Value } from "../src/value/value.ts";
 import type { Driver, Row } from "../src/db/driver.ts";
+
+// What its screen shows.
+const VIEW = `<p>{app.visits}</p>`;
 
 const source = `
   record Product {
@@ -14,7 +18,7 @@ const source = `
     note: Option[Text]
   }
   secret shop = postgres(env("SKELPY_TEST_POSTGRES"))
-  shared visits = 0
+  export shared visits = 0
   effect find(shop: secret, id: Int) -> Option[Product] {
     allow anyone
     shop.one[Product]("select id, name, price_cents as price, note from bench_products where id = $1", id)
@@ -35,7 +39,6 @@ const source = `
   effect unsold(id: Int) {
     allow caller == clock
   }
-  screen Page { text "{visits}" }
 `;
 const calls = 2000;
 const limit = 6;
@@ -52,7 +55,7 @@ async function timed(run: () => Promise<unknown>): Promise<number> {
   return performance.now() - start;
 }
 
-const world = new World(load(source));
+const world = new World(program(source, VIEW));
 world.useDriver("shop", instant);
 const plain = (await timed(async () => {
   for (let i = 0; i < calls; i++) world.call("visit", "anna", []);
@@ -73,7 +76,7 @@ const writing = (await timed(async () => {
 // Writes that wait in the outbox, as when a database was down: each message delivered walks the outbox once, so
 // draining n of them grows as n², and not faster.
 async function drain(n: number): Promise<number> {
-  const queue = new World(load(source));
+  const queue = new World(program(source, VIEW));
   queue.useDriver("shop", { read: () => [], writers: 8, exec: () => new Promise((resolve) => setTimeout(() => resolve("done"), 0)) });
   return timed(async () => {
     for (let i = 0; i < n; i++) queue.call("sell", "anna", [vint(BigInt(i))]);
@@ -104,7 +107,7 @@ console.log(`${calls} such calls at once: ${together.toFixed(0)} ms`);
     for (let n = 1; n <= 1000; n++) insert.run(n, `item ${n}`, n * 10);
   })();
   db.close();
-  const local = new World(load(source.replace('postgres(env("SKELPY_TEST_POSTGRES"))', 'sqlite("shop.db")')));
+  const local = new World(program(source.replace('postgres(env("SKELPY_TEST_POSTGRES"))', 'sqlite("shop.db")'), VIEW));
   local.dataDir = dir;
   local.session("anna");
   local.call("find", "anna", [vint(1n)]);
@@ -126,7 +129,7 @@ if (url) {
   await admin.unsafe("drop table if exists bench_products");
   await admin.unsafe("create table bench_products (id bigint primary key, name text not null, price_cents bigint not null, note text)");
   await admin.unsafe("insert into bench_products select n, 'item ' || n, n * 10, null from generate_series(1, 1000) as n");
-  const real = new World(load(source));
+  const real = new World(program(source, VIEW));
   real.useDriver("shop", postgresDriver(url));
   await real.callAndWait("find", "anna", [vint(1n)]);
   const one = (await timed(async () => {

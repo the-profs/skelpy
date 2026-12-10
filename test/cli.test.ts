@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { folders } from "./helpers.ts";
+import { folders, writeMoved } from "./helpers.ts";
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from "fs";
 import { join } from "path";
 import manifest from "../package.json";
@@ -45,7 +45,7 @@ describe("the command line says what it does not know", () => {
 
   test("test with no file runs every program under the folder, and says when there is none", () => {
     const dir = folder();
-    writeFileSync(join(dir, "a.sky"), PROGRAM);
+    writeMoved(join(dir, "a.sky"), PROGRAM);
     mkdirSync(join(dir, "packages", "shop"), { recursive: true });
     writeFileSync(join(dir, "packages", "shop", "lib.sky"), "this is not a program\n");
     const ran = run(["test"], dir);
@@ -61,7 +61,7 @@ describe("the command line acts where it is told", () => {
   test("a copy goes into a folder, is read back, and never replaces a program", () => {
     const dir = folder();
     const sky = join(dir, "app.sky");
-    writeFileSync(sky, PROGRAM);
+    writeMoved(sky, PROGRAM);
     expect(run(["call", "add", sky, "3"], dir).out).toBe("ok\n");
     mkdirSync(join(dir, "backups"));
     const copied = run(["copy", sky, join(dir, "backups")], dir);
@@ -76,7 +76,7 @@ describe("the command line acts where it is told", () => {
   test("call prints what the effect gave back, as the next call takes it", () => {
     const dir = folder();
     const sky = join(dir, "app.sky");
-    writeFileSync(sky, `record Room {\n  id: Id\n  seats: Int\n}\nshared rooms: List[Room] = []\neffect open(seats: Int) -> Id {\n  allow caller == operator\n  let id = Id.new()\n  rooms[id] <- Room { id: id, seats: seats }\n  id\n}\neffect grow(id: Id, n: Int) -> Int {\n  allow caller == operator\n  if rooms[id] is some(found) {\n    rooms[id].seats <- found.seats + n\n  }\n  n\n}\nscreen Home {\n  text "x"\n}\n`);
+    writeMoved(sky, `record Room {\n  id: Id\n  seats: Int\n}\nshared rooms: List[Room] = []\neffect open(seats: Int) -> Id {\n  allow caller == operator\n  let id = Id.new()\n  rooms[id] <- Room { id: id, seats: seats }\n  id\n}\neffect grow(id: Id, n: Int) -> Int {\n  allow caller == operator\n  if rooms[id] is some(found) {\n    rooms[id].seats <- found.seats + n\n  }\n  n\n}\nscreen Home {\n  text "x"\n}\n`);
     const opened = run(["call", "open", sky, "4"], dir).out.split("\n");
     expect(opened[0]).toBe("ok");
     expect(opened[1]).toMatch(/^[0-9a-f]{32}$/);
@@ -100,11 +100,16 @@ describe("the command line acts where it is told", () => {
   test("dev answers this machine only unless it is given an address", async () => {
     const dir = folder();
     const sky = join(dir, "app.sky");
-    writeFileSync(sky, PROGRAM);
+    writeMoved(sky, PROGRAM);
     const proc = Bun.spawn([process.execPath, CLI, "dev", sky, "--port", "0"], { cwd: dir, stdout: "pipe", stderr: "pipe" });
     const reader = proc.stdout.getReader();
     let text = "";
-    while (!text.includes("\n")) text += new TextDecoder().decode((await reader.read()).value);
+    // A server that does not start ends what it writes, so the test does not wait for it.
+    while (!text.includes("\n")) {
+      const read = await reader.read();
+      if (read.done) break;
+      text += new TextDecoder().decode(read.value);
+    }
     proc.kill();
     await proc.exited;
     expect(text).toContain("this machine only");

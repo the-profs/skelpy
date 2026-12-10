@@ -155,11 +155,11 @@ function onMessage(host: LiveHost, msg: Value, send: (value: Value) => void) {
     const arg = textField(msg, "arg");
     if (op === "focus") {
       // Looked up by comparing, so a name with a quote in it is a name and not a selector.
-      const el = [...document.querySelectorAll<HTMLElement>("[data-name]")].find((item) => item.dataset.name === arg) ?? modelled(arg);
+      const el = modelled(arg);
       el?.focus();
     }
     if (op === "scroll") {
-      const el = document.querySelector(".scroll") ?? scrolled();
+      const el = scrolled();
       if (el instanceof HTMLElement) el.scrollTop = arg === "bottom" ? el.scrollHeight : 0;
     }
     if (op === "download") {

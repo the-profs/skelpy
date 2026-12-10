@@ -3,9 +3,13 @@
 // is paid once per session. It must depend on the rows of the person and not on the rows of the
 // collection: the same commit is measured with a small and a large collection, and this fails when the
 // large one is slower than `limit` times the small one.
-import { load, World } from "../src/runtime/world.ts";
+import { World } from "../src/runtime/world.ts";
+import { program } from "./program.ts";
 import { encode } from "../src/value/codec.ts";
 import { vtext } from "../src/value/value.ts";
+
+// What its screen shows.
+const VIEW = `<p s-for="c in app.mine key c.id">{c.label} {c.n}</p>`;
 
 const source = `
   record Item {
@@ -20,7 +24,7 @@ const source = `
     n
   }
   shared items = []
-  flow mine(items) as Card limit 1 where id == caller
+  export flow mine(items) as Card limit 1 where id == caller
   effect add(label: Text) {
     allow anyone
     items[caller] <- Item { id: caller, label: label, n: 0 }
@@ -31,11 +35,6 @@ const source = `
       items[caller].n <- held.n + 1
     }
   }
-  screen Page sees Card {
-    for c in mine key c.id {
-      text "{c.label} {c.n}"
-    }
-  }
 `;
 const sessions = 300;
 const small = 500;
@@ -44,7 +43,7 @@ const sample = 21;
 const limit = 4;
 
 function cost(rows: number): number {
-  const world = new World(load(source));
+  const world = new World(program(source, VIEW));
   for (let i = 0; i < rows; i++) if (!world.call("add", `row${i}`, [vtext(`label ${i}`)]).ok) throw new Error("add failed");
   const names = Array.from({ length: sessions }, (_, i) => `row${rows - 1 - i}`);
   for (const name of names) {

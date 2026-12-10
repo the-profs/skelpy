@@ -2,8 +2,9 @@ import { describe, expect, test } from "bun:test";
 import { CompileError, CompileErrors } from "../src/errors/errors.ts";
 import { renderErrors } from "../src/errors/render.ts";
 import { nearest } from "../src/errors/suggest.ts";
-import { load, World } from "../src/runtime/world.ts";
-import { field, vint, vtext } from "../src/value/value.ts";
+import { World } from "../src/runtime/world.ts";
+import { load, mistakesOf, programOf, viewProgram } from "./helpers.ts";
+import { vint, vtext } from "../src/value/value.ts";
 
 const program = `record Item { id: Id, label: Text, n: Int }
 shared items = []
@@ -90,21 +91,23 @@ describe("a mistake is placed where it is written", () => {
   };
 
   test("a mistake in a hole of a text is at its place in the file", () => {
-    const error = failure(`screen Page {\n  text "here: {presence.nothing}"\n}\n`);
-    expect([error.span.line, error.span.col]).toEqual([2, 25]);
-    const preview = failure(`screen Page {\n  column {\n    text "then {preview hal()}"\n  }\n}\n`);
-    expect(preview.span.line).toBe(3);
+    const view = (template: string) => mistakesOf(() => programOf(viewProgram(`<skelpy setup screen home>\n</skelpy>\n\n<template>\n${template}\n</template>\n`)))[0]!;
+    const error = view(`  <p>here: {presence.nothing}</p>`);
+    expect([error.span.file, error.span.line, error.span.col]).toEqual(["Home.skyview", 5, 22]);
+    const preview = view(`  <div>\n    <p>then {preview hal()}</p>\n  </div>`);
+    expect([preview.span.line, preview.span.col]).toEqual([6, 14]);
+    const inModule = failure(`pure p() -> Text {\n  "here: {nothing}"\n}\n`);
+    expect([inModule.span.line, inModule.span.col]).toEqual([2, 11]);
   });
 
   test("a brace is written \\{, a hole is closed, and a hole is only in a text that is a value", () => {
-    expect(failure(`screen Page { text "{n" }`).reason).toContain("is not closed");
-    expect(failure(`screen Page { text "n}" }`).reason).toContain("closes nothing");
-    const world = new World(load(`screen Page { text "a \\{b\\} c" }`));
-    const ui = field(world.snapshot("anna"), "ui");
-    expect(JSON.stringify(ui)).toContain("a {b} c");
+    expect(failure(`pure p() -> Text { "{n" }`).reason).toContain("is not closed");
+    expect(failure(`pure p() -> Text { "n}" }`).reason).toContain("closes nothing");
+    const world = new World(load(`shared s = "a \\{b\\} c"`));
+    expect(world.read("s")).toEqual(vtext("a {b} c"));
     // A hole in any text that is a value is filled, and checked as any expression.
-    expect(failure(`shared n = 0\neffect e() {\n  allow anyone\n  reject "n {zzz}"\n}\nscreen Page { text "x" }`).reason).toContain("unknown name zzz");
-    expect(failure(`test "a {b}" {\n  expect true\n}\nscreen Page { text "x" }`).reason).toContain("nothing would fill it");
+    expect(failure(`shared n = 0\neffect e() {\n  allow anyone\n  reject "n {zzz}"\n}\n`).reason).toContain("unknown name zzz");
+    expect(failure(`test "a {b}" {\n  expect true\n}\n`).reason).toContain("nothing would fill it");
   });
 
   test("an escape is one the text knows", () => {

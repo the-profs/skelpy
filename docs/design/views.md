@@ -1,6 +1,6 @@
 # Design: screens and components written as markup
 
-Status: being built, as [roadmap](../roadmap.md) 3.9 says: views are read, checked, drawn, import their files, icons, and texts, work out what a screen receives from its template, and read the states of a window; the move from the old nodes is next. The surface of a screen and `derived` are roadmap 4.3.
+Status: being built, as [roadmap](../roadmap.md) 3.9 says: views are read, checked, drawn, import their files, icons, and texts, work out what a screen receives from its template, and read the states of a window; the old nodes are gone, and `check --fix` moves a screen of them to its view. The surface of a screen and `derived` are roadmap 4.3.
 
 ## The problem
 
@@ -75,7 +75,7 @@ From a screen's template, or another component's:
 - `class`, `id`, `aria-*`, `data-*`, `title`, and `style` that the component does not take as props fall through to its root. `class` and `style` are added to the root's own; any other attribute replaces the root's.
 - What is written between the tags goes to `<slot />`. `<template #actions>` fills `<slot name="actions" />`. A slot that is not filled shows what the component wrote inside it, or nothing.
 
-A tag that starts with a capital letter is a component, found as any name is, in the module or through `import`; a tag in lower case is an HTML element. A component of a package is used the same way, and brings no CSS of its own unless its package says so.
+A tag that starts with a capital letter is a component, found as any name is, in the module or through `import`; a tag in lower case is an HTML element. A component of a package is used the same way, `use shop.PriceTag`, and brings no CSS of its own but its package's one stylesheet.
 
 ## `own`: a component's own value
 
@@ -152,16 +152,16 @@ A `.skyview` imports three kinds of file in its setup, each by its path from the
   import bookings { Table, tonight }    // or some of them by name
   import ui.BookingCard                 // a component: ui/BookingCard.skyview, used as <BookingCard>
   import ui.BookingCard as Card         // used as <Card>
-  import shop.cards { PriceTag }        // a component a package exports
-  style "home.css"                      // a stylesheet of the program, or of a package: shop.cards/cards.css
+  use shop.PriceTag                     // a component a package gives, its PriceTag.skyview
+  style "home.css"                      // a stylesheet of the program
 </skelpy>
 ```
 
 - A module is imported as today, and its views, flows, effects, pures, records, and screens are reached by its name.
 - A component is imported by its file, and the name of the file is the tag: the last part, `BookingCard`, or the name `as` gives. A tag that names no component imported, and none of the same file's folder, does not compile, with the nearest name offered. Components of one folder see each other without an import, as the files of one feature are written together.
-- A stylesheet is `style "path.css"`: a file of the program, or of a package by its name. It is served from the program's address with the same rules as `app.css`, once however many views import it, in the order the views were first imported, after `app.css`. A path outside the program, an address on the network, and a file that is not there do not compile. A stylesheet is not read by the compiler; `@import` inside it reaches only what the browser allows the page, which is the program's own files.
+- A stylesheet is `style "path.css"`: a file of the program; the stylesheet of a package is served to a program that uses the package. It is served from the program's address with the same rules as `app.css`, once however many views import it, in the order the views were first imported, after `app.css`. A path outside the program, an address on the network, and a file that is not there do not compile. A stylesheet is not read by the compiler; `@import` inside it reaches only what the browser allows the page, which is the program's own files.
 - A `.sky` module never imports a `.skyview`: the data does not depend on how it is shown. A view imports views and modules. Two views may import each other, as a screen and the one it goes back to do, since a view is found by its name and not read in an order; a component that holds itself, directly or through others, does not compile.
-- A package may export components and stylesheets as it exports modules, and they are checked against its hash as its modules are.
+- A package gives components as `.skyview` files beside its `sky.json`, and they are checked against its hash as its modules are. A component of a package is named by the package, `shop.PriceTag`, so it does not meet a view of the program; its look is the package's one stylesheet, so it imports no file of its own, and a package has no screen.
 
 A view imports the files a page is made of too: pictures, icons, fonts, and the texts of each language.
 
@@ -182,8 +182,8 @@ A view imports the files a page is made of too: pictures, icons, fonts, and the 
 </template>
 ```
 
-- **A file**, `asset name = "path"`: a picture, a PDF, or any file a page shows or links, of the program or of a package. `name` is a `Text`, its address, with a hash of its bytes in it, `/assets/logo.3f2a9c.svg`, so a browser keeps it as long as the file does not change. A file that is not there does not compile, and `skelpy build` carries every file a view names into the server, as it carries `app.css`.
-- **An icon**, `import icons.Trash`: an `.svg` file is a component with no props, whose root is its `<svg>`. The attributes it is given fall through to it, so `class` colours it with `currentColor` and sizes it. A package may export a set of them. An `.svg` with a `<script>` or an attribute `on...` does not compile.
+- **A file**, `asset name = "path"`: a picture, a PDF, or any file a page shows or links, of the program. `name` is a `Text`, its address, with a hash of its bytes in it, `/assets/logo.3f2a9c.svg`, so a browser keeps it as long as the file does not change. A file that is not there does not compile, and `skelpy build` carries every file a view names into the server, as it carries `app.css`.
+- **An icon**, `import icons.Trash`: an `.svg` file is a component with no props, whose root is its `<svg>`. The attributes it is given fall through to it, so `class` colours it with `currentColor` and sizes it. A set of icons a package gives is not built yet. An `.svg` with a `<script>` or an attribute `on...` does not compile.
 - **A font**, `font "path.woff2"`: served as a file, and named in the head of every page that shows the view, so the browser loads it before the text and the text does not change its face while the page opens. The stylesheet says which elements use it, with `@font-face` naming the same file.
 - **The texts of each language**, `texts "i18n/it.json", "i18n/en.json"`: each file a map of keys to texts, with holes, `"tables_booked": "{count} tables booked"`. The view reads them as `t.tables_booked(booked)`, or `t.forget_me` for a text without holes. A key that is not in every file, a hole that is not in every language, and a value of a kind a hole cannot show do not compile. The window's language is the browser's, among those the files give, and a screen may set it by a `local` named `language`; the server sends a window the texts of its language only.
 
@@ -223,9 +223,9 @@ The program's styles are its own. `app.css` beside the program is served as toda
 
 ## What goes away
 
-The nodes `column`, `row`, `scroll`, `table`, `cell`, `layer`, `form`, `text`, `button`, and `input`, and the looks `gap`, `ink`, `paper`, `pad`, `radius`, `size`, `cap`, `grow`, and `face`, with the styles of packages that give a `face`. What they did that was not a look is kept as an attribute: a window of a flow is `s-scroll`, a form that clears is `s-form`, a dialog is an element the template shows with `s-if`.
+Gone, since 3.9: the nodes `column`, `row`, `scroll`, `table`, `cell`, `layer`, `form`, `text`, `button`, and `input`, and the looks `gap`, `ink`, `paper`, `pad`, `radius`, `size`, `cap`, `grow`, and `face`, with the styles of packages that give a `face`. What they did that was not a look is kept as an attribute: a window of a flow is `s-scroll`, a form that clears is `s-form`, a dialog is an element the template shows with `s-if`.
 
-`skelpy check --fix` writes each screen and component that still has nodes into a `.skyview` of its own, a setup and a template: each node as an element with a class of its own name, `<div class="sky-column">`, and a stylesheet `skelpy.css` that gives those classes what the nodes looked like, so a program that is moved looks as it did and can then be styled as its authors want.
+A screen or a component written with them does not compile, and says so (`skelpy explain old-nodes`). `skelpy check --fix` writes each into a `.skyview` of its own, named with a capital letter for each word, a setup and a template: each node as an element with a class of its own name, `<div class="sky-column">`, and a stylesheet `skelpy.css` that gives those classes what the nodes looked like, so a program that is moved looks as it did and can then be styled as its authors want.
 
 ## What stays Skelpy's
 

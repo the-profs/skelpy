@@ -433,7 +433,7 @@ effect open(pin: secret, typed: Text) {
 
 ## screen-address
 
-A screen has an address, which the browser shows and keeps in its history: `go Detail(id)` is at `/Detail/<id>`, and a reload or a link opens it. What a screen takes is written in its address, so it takes only what an address holds: an `Id`, an `Int`, a `Text`, a `Bool`, a `Money`, or a tag of an enum. It takes nothing that is a person's or a secret, since a browser keeps its history and sends it on, and its address does not start with a path the server answers itself: `/live`, `/operator`, `/account`, `/screens`, `/styles`.
+A screen has an address, which the browser shows and keeps in its history: `go Detail(id)` is at `/Detail/<id>`, and a reload or a link opens it. What a screen takes is written in its address, so it takes only what an address holds: an `Id`, an `Int`, a `Text`, a `Bool`, a `Money`, or a tag of an enum. It takes nothing that is a person's or a secret, since a browser keeps its history and sends it on. Its address is never a path the server answers itself, since a screen's name starts with a capital letter and those paths in lower case.
 
 A screen that would take a row takes its `Id`, and finds the row in a flow it reads.
 
@@ -1168,5 +1168,45 @@ A view reads the texts of each language from the files `texts` names, each a map
 
 <template>
   <main><p>{t.booked(booked)}</p></main>
+</template>
+```
+
+## old-nodes
+
+Before 3.9 a screen and a component were written with the nodes of Skelpy, `column`, `text`, `button`, in a `.sky` file. Now a screen or a component is a `.skyview` file, HTML with holes, and its module holds the data and the rules it reads: what a window shows is written as the web writes it, and the module does not change with it. `skelpy check --fix` moves every screen and component of a program to views, with what they looked like, and says what a view cannot say as the nodes did. A component of a package is a `.skyview` beside the package's `sky.json`.
+
+```sky wrong
+shared visits = 0
+
+effect visit() {
+  allow anyone
+  visits <- visits + 1
+}
+
+screen Home {
+  text "{visits} visits"
+  button "Visit" -> visit()
+}
+```
+
+```skyview
+<!-- app.sky -->
+export shared visits = 0
+
+export effect visit() {
+  allow anyone
+  visits <- visits + 1
+}
+
+<!-- Home.skyview -->
+<skelpy setup screen home>
+  import app { visit, visits }
+</skelpy>
+
+<template>
+  <main>
+    <p>{visits} visits</p>
+    <button type="button" @click="visit()">Visit</button>
+  </main>
 </template>
 ```

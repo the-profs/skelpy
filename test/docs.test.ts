@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { load, World } from "../src/runtime/world.ts";
+import { World } from "../src/runtime/world.ts";
+import { load } from "./helpers.ts";
 import { mistakesOf, programOf, viewProgram } from "./helpers.ts";
 
 // Every `sky` block of the documents is a program that compiles, and its tests pass. A block that is part of a

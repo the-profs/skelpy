@@ -1,7 +1,8 @@
 // `reads catalog[product]` (roadmap 3.7): an effect says what it reads of a replica, a copy that may be old, and
 // which row; the map says it, and the event keeps the position of the log it read the copy at.
 import { describe, expect, test } from "bun:test";
-import { load, World } from "../src/runtime/world.ts";
+import { World } from "../src/runtime/world.ts";
+import { load } from "./helpers.ts";
 import { field, show, vid, vint, vtext } from "../src/value/value.ts";
 import { mapText, programMap } from "../src/tools/map.ts";
 import { mistakesOf } from "./helpers.ts";

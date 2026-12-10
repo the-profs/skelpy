@@ -2,9 +2,13 @@
 // see the same thing, so the time to reach 300 windows depends on the windows and not on how many rows
 // the collection holds. The same row update is measured with a small and a large collection, and this
 // fails when the large one is slower than `limit` times the small one.
-import { load, World } from "../src/runtime/world.ts";
+import { World } from "../src/runtime/world.ts";
+import { program } from "./program.ts";
 import { encode } from "../src/value/codec.ts";
 import { vtext } from "../src/value/value.ts";
+
+// What its screen shows.
+const VIEW = `<p s-for="c in app.cards key c.id">{c.label} {c.n}</p>`;
 
 const source = `
   record Item {
@@ -19,7 +23,7 @@ const source = `
     n
   }
   shared items = []
-  flow cards(items) as Card limit 100
+  export flow cards(items) as Card limit 100
   effect add(label: Text) {
     allow anyone
     items[caller] <- Item { id: caller, label: label, n: 0 }
@@ -30,11 +34,6 @@ const source = `
       items[caller].n <- held.n + 1
     }
   }
-  screen Page sees Card {
-    for c in cards key c.id {
-      text "{c.label} {c.n}"
-    }
-  }
 `;
 const sessions = 300;
 const small = 500;
@@ -43,7 +42,7 @@ const sample = 31;
 const limit = 4;
 
 function cost(rows: number): { ms: number; bytes: number } {
-  const world = new World(load(source));
+  const world = new World(program(source, VIEW));
   for (let i = 0; i < rows; i++) if (!world.call("add", `row${i}`, [vtext(`label ${i}`)]).ok) throw new Error("add failed");
   const names = Array.from({ length: sessions }, (_, i) => `window${i}`);
   for (const name of names) {
