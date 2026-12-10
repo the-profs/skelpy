@@ -45,7 +45,7 @@ Open that program in two windows and buy in one. The other one shows the new sto
 - **Your markup, your CSS.** A screen is a template of HTML with holes and a few attributes, `{seats}`, `@click`, `s-if`, `s-for`; components are used as in Vue, with typed props and slots. Skelpy passes values and states, never a look.
 - **Live by default.** Every window sees a change as soon as it commits. A list reaches a phone as a window of rows, and only the rows that changed are sent again.
 - **Privacy the compiler checks.** A person's data is a kind of value, `Personal[T]`. Wherever it goes, the compiler follows it, and stops it from going anywhere it must not. `forget caller` erases a person, from the log and from every copy of it.
-- **Rules you can read.** `skelpy map` prints the program's rules in plain words: who may call each effect, what it changes, and who sees each field. Each mistake has a page that shows it fixed.
+- **Rules you can read.** `skelpy map` prints the program's rules in plain words: who may call each effect, what it changes, and who sees each field, ending with the guarantees, where each value can go, one sentence each. Each mistake has a page that shows it fixed.
 - **A log you can replay.** Every commit is one event in a log, so you can see the state at any instant, copy the log, and restore it.
 - **Built to be written by AI too.** `skelpy mcp` serves the language, its documentation, and its checker to an AI agent.
 
