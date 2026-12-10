@@ -1,0 +1,61 @@
+# Organisations kept apart
+
+Status: designed, for [roadmap](../roadmap.md) 5.1. Not built yet. The choices below were made with the owner on 10 December 2026: a person may belong to more than one organisation, a row's organisation is a field the compiler adds and fills, and an effect crosses organisations only when it says so.
+
+## The problem
+
+Most programs that sell to companies keep each company's data apart in the same database, by a filter that every query must remember: `where company_id = ?`. One query that forgets it shows one company's data to another. That is what happened to Asana in May 2025, when an AI feature showed data across organisations to about 1,000 customers ([research](../research.md)). The rule lives in every query and in no one place, so no tool can say that it holds.
+
+Skelpy already draws boundaries that the compiler checks: an effect touches one row, a window sees only what a view lists, a person's value reaches only that person. An organisation is one more boundary, drawn the same way: once, in the program, and kept by the compiler and the server everywhere after.
+
+## The design
+
+```sky fragment
+record Company {
+  id: Id
+  name: Text
+}
+
+shared companies: List[Company] = []
+
+tenant Company members Member
+
+record Member {
+  id: Id
+  person: Id
+  role: Text
+}
+
+record Project {
+  id: Id
+  title: Text
+}
+
+shared members: List[Member] = []
+shared projects: List[Project] = []
+```
+
+**`tenant Company members Member` declares the boundary.** `Company` is a record kept in one collection, whose rows are the organisations. `Member` is the record whose rows say who belongs to one: a person is a member of an organisation when a row of `Member` in it has `person == caller`. A program has at most one tenant.
+
+**Every other row belongs to one organisation.** Each record kept in a collection, other than the tenant's own, has a field the compiler adds, named after the tenant, `company: Id`, which the program does not write. A write fills it with the organisation the effect runs in, and a row is never moved to another. The field is in the log and in every copy of a row, as any field is, so what a row belongs to can be read back; the program reads it as `project.company`, and does not set it.
+
+**A window works inside one organisation.** Its address says which, `/acme-id/Projects`, and the server checks, on every call and every screen it opens, that the caller is a member there; a window of someone who is not is refused as a window without the screen's `allow`. A person of many organisations has a window in each, and moves between them by an address, `go` to a screen of another organisation being refused unless it is one they belong to. A screen that is not inside one, the page that lists a person's organisations or makes a new one, says so: `screen Start outside tenant`. `tenant`, like `caller`, is a name an effect, a view, and a screen read: the organisation they run in.
+
+**An effect runs inside the organisation of whoever called it,** the window's, a message's sender's, or a gate's, and sees only its rows: `projects[id]` is `none` for a row of another, a `for`, a `count`, or a `sum` over a collection walks only its rows, a flow shows only its rows, and a write cannot reach another's. This is not a filter the program remembers: it is how a collection is read in a program with a tenant, so a read across two does not compile, since nothing in the language can name one. An effect that makes an organisation, `companies[id] <- Company { ... }` with a new `Id`, runs inside the one it makes, and writes its first member there.
+
+**An effect crosses organisations only when it says so.** `effect bill_all() across tenants` reads and writes the rows of every organisation, each row still in its own. Only the operator and the clock may call one (`allow caller == operator` or `== clock`), and `skelpy map` lists each, with what it reads and writes, as a review reads it. A message sent from inside an organisation runs in the same one.
+
+**What stays as it is.** A personal value belongs to a person, and `forget` clears it in every organisation, as before. A database a program connects to is the program's to keep apart: a query names `tenant` as any value. The one-row transaction is unchanged: a row is in one organisation, so a transaction is too.
+
+## What was weighed
+
+- *A person in one organisation only.* Simpler, and wrong for a consultant, an accountant, or anyone who works for more than one client; and it would put the organisation in the person, where a second device and `forget` would have to carry it.
+- *A field the program writes, `company: Id`.* Visible in the code, and one more thing to remember on every record and every write, which is the mistake this step is there to remove. The field the compiler adds is visible where it matters: in the map, in the log, in a row read back.
+- *No effect across organisations.* An invoice run, a migration of everyone's rows, or a report for the operator needs one; one that says so, which only the operator or the clock calls, and which the map lists, is where a review looks.
+- *A tenant as a database of its own.* That is where a large organisation goes when it moves to a machine of its own, the domains of 5.3; inside one log, the boundary is the compiler's.
+
+## Steps
+
+1. The compiler: `tenant ... members ...`, the field it adds, `tenant` as a name, `outside tenant`, `across tenants`, and the refusals: a record written with the field, an effect across organisations not called by the operator or the clock.
+2. The runtime: each collection read and written inside the organisation of the call, the field filled, the address of a window and the check of membership on every call and screen, messages that keep their organisation.
+3. The tools: `skelpy map` with the boundary and the effects that cross it, `skelpy surface` with the organisation a screen runs in, and a project written as a user would, with two companies and a person in both, checked in a real browser.
