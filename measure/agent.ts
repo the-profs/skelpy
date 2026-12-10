@@ -61,14 +61,23 @@ export class MessagesModel implements Model {
 
   async next(system: string, messages: Message[], tools: ToolSpec[]): Promise<Turn> {
     for (let attempt = 0; ; attempt++) {
-      const res = await fetch(PROVIDERS[this.provider].url, {
-        method: "POST",
-        headers: { "x-api-key": this.key, "anthropic-version": "2023-06-01", "content-type": "application/json" },
-        body: JSON.stringify({ model: this.name, max_tokens: 16000, ...cached(system, messages), tools }),
-      });
-      // A server that is busy is asked again, a few times, later each time.
+      // A server that is busy, or a connection that is cut, is asked again, a few times, later each time: a run is
+      // the language's to win or lose, not the network's.
+      const again = async () => new Promise((done) => setTimeout(done, 2000 * 2 ** attempt));
+      let res: Response;
+      try {
+        res = await fetch(PROVIDERS[this.provider].url, {
+          method: "POST",
+          headers: { "x-api-key": this.key, "anthropic-version": "2023-06-01", "content-type": "application/json" },
+          body: JSON.stringify({ model: this.name, max_tokens: 16000, ...cached(system, messages), tools }),
+        });
+      } catch (err) {
+        if (attempt >= 5) throw err;
+        await again();
+        continue;
+      }
       if ((res.status === 429 || res.status >= 500) && attempt < 5) {
-        await new Promise((done) => setTimeout(done, 2000 * 2 ** attempt));
+        await again();
         continue;
       }
       if (!res.ok) throw new Error(`the model's API answered ${res.status}: ${(await res.text()).slice(0, 300)}`);

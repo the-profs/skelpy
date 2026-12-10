@@ -183,7 +183,7 @@ function checkSentAsPersonal(prog: Program, effect: Item & { k: "effect" }) {
           const name = [...from(arg)][0];
           if (!name || !taking[i]?.personal) return;
           const param = effect.params.find((p) => p.name === name);
-          fail(arg.span, `${name} is sent on as personal, and the log keeps it as the caller sent it, where forget cannot clear it`, `take it as personal: personal ${name} of caller: ${showType(param?.type ?? { name: "Text", span: arg.span })}`, param ? [{ span: param.span, old: name, text: `personal ${name} of caller` }] : undefined);
+          fail(arg.span, `${name} is sent on as personal, and the log keeps it as the caller sent it to ${effect.name}, where forget cannot clear it`, `take it as personal where ${effect.name} takes it: effect ${effect.name}(... personal ${name} of caller: ${showType(param?.type ?? { name: "Text", span: arg.span })} ...)`, param ? [{ span: param.span, old: name, text: `personal ${name} of caller` }] : undefined);
         });
       }
     }

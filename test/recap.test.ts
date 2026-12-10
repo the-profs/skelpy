@@ -528,7 +528,9 @@ screen Page { text "x" }
   test("sent on to a personal parameter, it is refused, and the parameter is mended", () => {
     const program = `effect keep(personal t of caller: Text) {\n  allow anyone\n}\neffect add(text: Text) {\n  allow anyone\n  keep(text)\n}\nscreen Page { text "x" }\n`;
     const [mistake] = mistakesOf(() => load(program));
-    expect(mistake?.reason).toBe("text is sent on as personal, and the log keeps it as the caller sent it, where forget cannot clear it");
+    expect(mistake?.reason).toBe("text is sent on as personal, and the log keeps it as the caller sent it to add, where forget cannot clear it");
+    // Where to mend it is the parameter of add, which an agent of the measure looked for at the line it is sent on.
+    expect(mistake?.help).toBe("take it as personal where add takes it: effect add(... personal text of caller: Text ...)");
     expect(mistake?.replace).toEqual([{ span: expect.anything(), old: "text", text: "personal text of caller" }]);
   });
 });
