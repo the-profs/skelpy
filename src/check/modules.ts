@@ -145,7 +145,7 @@ export function linkModules(units: Unit[]): Item[] {
           if (!decl) {
             const hidden = owns.get(from.module)?.has(wanted.name);
             const near = hidden ? {} : slip(from.span, wanted.name, theirs.keys());
-            err(from.span, hidden ? `${wanted.name} is private to ${fileOf(from.module)}` : `${from.module === "" ? fileOf("") : from.module} has no ${wanted.name}`, hidden ? `export it from ${fileOf(from.module)}` : near.help, near.replace);
+            err(from.span, hidden ? `${wanted.name} is private to ${fileOf(from.module)}` : `${from.module === "" ? fileOf("") : from.module} has no ${wanted.name}`, hidden ? exportHelp(owns.get(from.module)!.get(wanted.name)!) : near.help, near.replace);
             continue;
           }
           bring(wanted.as, decl, from);
@@ -221,6 +221,12 @@ export function linkModules(units: Unit[]): Item[] {
   return out;
 }
 
+// How a private declaration is made one another file may read: `export` before it, written out.
+function exportHelp(decl: Decl): string {
+  const what = decl.tag ? `enum ${decl.of}` : `${decl.kind} ${decl.name}`;
+  return `write export before it in ${fileOf(decl.module)}, export ${what}: another file reads only what a file exports`;
+}
+
 // The file of each module, where it is not the module's path: a package's.
 const files = new Map<string, string>();
 
@@ -274,7 +280,7 @@ class Resolver {
     const decl = this.exports.get(target.path)?.get(member);
     if (!decl) {
       const hidden = this.owns.get(target.path)?.has(member);
-      if (hidden) this.err(span, `${member} is private to ${fileOf(target.path)}`, `export it from ${fileOf(target.path)}`);
+      if (hidden) this.err(span, `${member} is private to ${fileOf(target.path)}`, exportHelp(this.owns.get(target.path)!.get(member)!));
       else {
         // A slip of the keys in the member: `orders.plce` for `orders.place`.
         const near = slip(span, member, this.exports.get(target.path)?.keys() ?? []);

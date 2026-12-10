@@ -1,6 +1,6 @@
 # Design: screens and components written as markup
 
-Status: being built, as [roadmap](../roadmap.md) 3.9 says: views are read, checked, drawn, import their files, icons, and texts, work out what a screen receives from its template, and read the states of a window; the old nodes are gone, and `check --fix` moves a screen of them to its view. The surface of a screen and `derived` are roadmap 4.3.
+Status: built, as [roadmap](../roadmap.md) 3.9 says: views are read, checked, drawn, import their files, icons, and texts, work out what a screen receives from its template, and read the states of a window; the old nodes are gone, and `check --fix` moves a screen of them to its view. The surface of a screen and `derived` are roadmap 4.3.
 
 ## The problem
 

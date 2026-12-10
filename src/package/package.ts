@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "fs";
-import { basename, isAbsolute, join, resolve } from "path";
+import { basename, dirname, isAbsolute, join, resolve } from "path";
 import { compile } from "../check/compile.ts";
 import { linkModules, type Unit } from "../check/modules.ts";
 import type { Program } from "../check/program.ts";
@@ -663,8 +663,10 @@ export function checkSkelpyVersion(tree: Tree, running = runningVersion) {
   }
 }
 
-// The `.sky` file of a program given by its folder: the `main` of its sky.json.
+// The `.sky` file of a program given by its folder, its sky.json, or one of its views: the `main` of its sky.json.
 export function entryOf(path: string): string {
+  // The manifest or a view of a program names the program of its folder, as agents of the measure gave them.
+  if ((basename(path) === "sky.json" || path.endsWith(".skyview")) && existsSync(path) && statSync(path).isFile()) return entryOf(dirname(path));
   if (!existsSync(path) || !statSync(path).isDirectory()) return path;
   const manifestPath = join(path, "sky.json");
   if (!existsSync(manifestPath)) throw new Error(`${path} is a folder without sky.json: give the program's .sky file, or write "main" in its sky.json`);

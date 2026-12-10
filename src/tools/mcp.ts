@@ -6,7 +6,7 @@
 // It speaks the revision of 2026-07-28, which is stateless: each request says its version in `_meta`, and
 // `server/discover` says what the server is. It answers `initialize` too, so a client of an earlier revision is
 // served as that revision asks (docs/design/ai.md).
-import { existsSync, readFileSync, statSync } from "fs";
+import { existsSync, readFileSync } from "fs";
 import { basename, dirname, isAbsolute, relative, resolve } from "path";
 import reference from "../../docs/reference.md" with { type: "text" };
 import guide from "../../docs/guide.md" with { type: "text" };
@@ -73,7 +73,7 @@ export function sectionsOf(): Section[] {
 
 type Tool = { name: string; title: string; description: string; inputSchema: Json; outputSchema?: Json; annotations?: Json };
 
-const PATH = { type: "string", description: "The program's .sky file, or its folder with a sky.json that names it; relative to the folder the server runs in, and inside it." };
+const PATH = { type: "string", description: "The program's .sky file, or its folder with a sky.json that names it, that sky.json, or one of its views; relative to the folder the server runs in, and inside it." };
 
 export const TOOLS: Tool[] = [
   {
@@ -244,13 +244,12 @@ export class McpServer {
   // A path the agent gave, inside the folder the server runs in, and never outside it. A file checked from the text
   // given with it need not be on disk yet: its folder is where what it imports is looked for.
   private inside(given: Json | undefined, fromText = false): string {
-    if (typeof given !== "string" || given === "") throw new ToolError("path is the program's .sky file or its folder");
+    if (typeof given !== "string" || given === "") throw new ToolError("path is the program's .sky file, its folder, its sky.json, or one of its views");
     const path = resolve(this.root, given);
     const rel = relative(this.root, path);
     if (rel.startsWith("..") || isAbsolute(rel)) throw new ToolError(`${given} is outside ${this.root}, the folder this server reads`);
     if (fromText && !existsSync(path) && path.endsWith(".sky") && existsSync(dirname(path))) return path;
     if (!existsSync(path)) throw new ToolError(`no file or folder ${given}`);
-    if (!statSync(path).isDirectory()) return path;
     try {
       return entryOf(path);
     } catch (err) {

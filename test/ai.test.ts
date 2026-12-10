@@ -103,6 +103,8 @@ describe("skelpy mcp", () => {
     const dir = folder(files());
     const server = new McpServer(dir, "0.4.0");
     const ok = await call(server, "check", { path: "shop.sky" });
+    // The manifest or a view names the program of its folder, as agents gave them in the measure.
+    for (const path of ["sky.json", "Page.skyview", "."]) expect((await call(server, "check", { path })).structuredContent).toEqual(ok.structuredContent);
     expect(ok.structuredContent).toEqual({ ok: true, errors: [] });
     const bad = await call(server, "check", { path: "shop.sky", source: shop.replace("stock <- stock - 1", "stok <- stock - 1") });
     expect(bad.isError).toBe(false);
