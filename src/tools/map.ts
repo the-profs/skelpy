@@ -52,6 +52,8 @@ export type ProgramMap = {
   connections: string[];
   // The rules of the state, as they are written: what the tests and a simulation check after each step.
   invariants: string[];
+  // What the compiler enforces, each a sentence a reviewer reads and `--diff` compares: where each value can go.
+  guarantees: string[];
 };
 
 
@@ -188,7 +190,56 @@ export function programMap(prog: Program): ProgramMap {
   for (const effect of effects) effect.from.sort();
   const views: ViewMap[] = [...prog.views.values()].map((view) => ({ name: view.name, of: view.of, fields: viewFields(view), allow: view.allow ? showExpr(view.allow) : "anyone" }));
   const invariants = prog.invariants.map((rule) => rule.text);
-  return { effects, state, records, fields: fieldMaps(prog), screens, flows, views, clock, gates, connections, invariants };
+  return { effects, state, records, fields: fieldMaps(prog), screens, flows, views, clock, gates, connections, invariants, guarantees: guaranteesOf(prog, screens) };
+}
+
+// Where each value of the program can go, as the compiler enforces it: each field of a record, through which views
+// and to whom, or nowhere; each shared value, to which screens, or none; each secret, to no window. A sentence changes
+// only when where a value can go changes, so `--diff` shows a review exactly that.
+function guaranteesOf(prog: Program, screens: ScreenMap[]): string[] {
+  const out: string[] = [];
+  const to = (allow: SExpr | null) => (!allow || (allow.k === "name" && allow.n === "anyone") ? "anyone" : `whoever ${showExpr(allow)} lets in`);
+  // The rows a flow gives, as a way a field reaches a window: a view no flow shows reaches none.
+  const rowsOf = (view: string) => [...prog.flows.values()].filter((flow) => flow.view === view).map((flow) => `flow ${flow.name}${flow.where ? ` (rows where ${showExpr(flow.where)})` : ""}`);
+  for (const record of prog.records.values()) {
+    for (const item of record.fields) {
+      // Who reads the field, and through what.
+      const ways = new Map<string, Set<string>>();
+      const way = (reader: string, through: string) => ways.set(reader, (ways.get(reader) ?? new Set()).add(through));
+      for (const view of prog.views.values()) {
+        if (view.of !== record.name || !view.fields.includes(item.name)) continue;
+        const owner = view.owned.find((one) => one.name === item.name)?.to ?? item.personal;
+        for (const rows of rowsOf(view.name)) way(owner ? `the person ${owner} names` : to(view.allow), rows);
+      }
+      for (const view of prog.views.values()) {
+        for (const lookup of view.lookups) {
+          if (replicaRecord(prog, lookup.replica) !== record.name || lookup.field !== item.name) continue;
+          for (const rows of rowsOf(view.name)) way(to(view.allow), `a copy in ${rows}`);
+        }
+      }
+      for (const total of prog.totals.values()) {
+        const flow = prog.flows.get(total.flow);
+        const view = flow ? prog.views.get(flow.view) : undefined;
+        if (!flow || view?.of !== record.name) continue;
+        let read = false;
+        walkExpr(total.expr.body, (e) => {
+          if (e.k === "field" && e.a.k === "name" && e.a.n === total.expr.item && e.name === item.name) read = true;
+        });
+        if (read) way(to(view.allow), `the ${total.expr.agg} of flow ${flow.name}, and not row by row`);
+      }
+      for (const message of prog.messages.values()) if (message.of === record.name && message.fields.includes(item.name)) way("the effect message " + message.name + " goes to", "the message");
+      const readers = [...ways].sort(([a], [b]) => a.localeCompare(b)).map(([reader, through]) => (reader.startsWith("the effect") ? reader : `${reader}, through ${[...through].sort().join(", ")}`));
+      const reaches = readers.length ? `reaches ${readers.join("; ")}, and no one else` : "reaches no window and no other effect";
+      out.push(`${record.name}.${item.name}${item.personal ? ` is personal data of ${item.personal}, which forget clears; it` : ""} ${reaches}`);
+    }
+  }
+  for (const shared of prog.shared.values()) {
+    if (shared.type?.name === "List" || shared.init.k === "list") continue;
+    const shownOn = screens.filter((screen) => screen.shows.includes(shared.name)).map((screen) => screen.name);
+    out.push(shownOn.length ? `${shared.name} reaches the windows of ${shownOn.join(", ")}, and no other` : `${shared.name} reaches no window`);
+  }
+  for (const secret of prog.secrets) out.push(`secret ${secret.name} reaches no window and no log`);
+  return out;
 }
 
 // Who sees each field of each record, and through what: a view, and the flows and screens that show it; a total a
@@ -334,6 +385,7 @@ export function mapText(map: ProgramMap): string {
   if (map.gates.length) out.push("", "Gates", ...map.gates.map((line) => `- ${line}`));
   if (map.connections.length) out.push("", "Databases", ...map.connections.map((line) => `- ${line}`));
   if (map.invariants.length) out.push("", "Invariants", ...map.invariants.map((line) => `- ${line}`));
+  if (map.guarantees.length) out.push("", "Guarantees", ...map.guarantees.map((line) => `- ${line}`));
   return out.join("\n");
 }
 
@@ -378,5 +430,6 @@ export function diffMaps(before: ProgramMap, after: ProgramMap): string[] {
   lists("gate", before.gates, after.gates);
   lists("database", before.connections, after.connections);
   lists("invariant", before.invariants ?? [], after.invariants ?? []);
+  lists("guarantee", before.guarantees ?? [], after.guarantees ?? []);
   return out;
 }

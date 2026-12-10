@@ -197,6 +197,13 @@ describe("skelpy map", () => {
       "~ field Order.total: seen + anyone, through view Mine and flow mine on Page",
       "~ field Order.total: seen - anyone, through view Mine and flow mine, rows where id == caller on Page",
       "~ flow mine: where was id == caller, is every row",
+      // Every row of mine now reaches anyone: where those fields go changed, and the review sees it.
+      "+ guarantee Order.id reaches anyone, through flow mine, and no one else",
+      "+ guarantee Order.note is personal data of id, which forget clears; it reaches the person id names, through flow mine, and no one else",
+      "+ guarantee Order.total reaches anyone, through flow mine, and no one else",
+      "- guarantee Order.id reaches anyone, through flow mine (rows where id == caller), and no one else",
+      "- guarantee Order.note is personal data of id, which forget clears; it reaches the person id names, through flow mine (rows where id == caller), and no one else",
+      "- guarantee Order.total reaches anyone, through flow mine (rows where id == caller), and no one else",
     ]);
     expect(diffMaps(map, map)).toEqual([]);
   });

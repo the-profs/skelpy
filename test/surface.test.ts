@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { World } from "../src/runtime/world.ts";
 import { screenSurface, surfacesOf, surfaceText } from "../src/tools/surface.ts";
 import { whyHistory, whyReaches } from "../src/tools/why.ts";
+import { diffMaps, mapText, programMap } from "../src/tools/map.ts";
 import { field, idKey, show, vint, vtext, type Value } from "../src/value/value.ts";
 import { programOf } from "./helpers.ts";
 
@@ -179,5 +180,26 @@ describe("the cause of a patch, under skelpy dev", () => {
     built.session("anna");
     built.call("buy", "anna", [vint(1), vtext("x")]);
     expect(cause(built, "anna")).toBe("none");
+  });
+});
+
+describe("the guarantees of a program", () => {
+  test("say where each value can go, in sentences, and a change to them is in the diff", () => {
+    const map = programMap(programOf(shop, "shop.sky"));
+    expect(map.guarantees).toEqual([
+      "Order.id reaches anyone, through flow mine (rows where owner == caller), and no one else",
+      "Order.owner reaches no window and no other effect",
+      "Order.qty reaches anyone, through flow mine (rows where owner == caller), and no one else",
+      "Order.note is personal data of owner, which forget clears; it reaches the person owner names, through flow mine (rows where owner == caller), and no one else",
+      "stock reaches the windows of Home, and no other",
+      "secret_code reaches no window",
+    ]);
+    expect(mapText(map)).toContain("\nGuarantees\n- Order.id reaches anyone");
+    // A view that shows one more field widens where it goes, and a review sees that line.
+    const wider = programMap(programOf({ ...shop, "shop.sky": shop["shop.sky"].replace("  qty\n  note\n}", "  qty\n  note\n  owner\n}") }, "shop.sky"));
+    expect(diffMaps(map, wider).filter((line) => line.includes("guarantee"))).toEqual([
+      "+ guarantee Order.owner reaches anyone, through flow mine (rows where owner == caller), and no one else",
+      "- guarantee Order.owner reaches no window and no other effect",
+    ]);
   });
 });
