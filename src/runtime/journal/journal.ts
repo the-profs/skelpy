@@ -591,7 +591,11 @@ function migrateValue(prog: Program, value: Value, schema: Record<string, number
     const env = new Map<string, Value>();
     for (const [key, fieldValue] of current.f) env.set(key, reveal(fieldValue) ?? NONE);
     const next = evalExpr(step.body, env, { recordVersion: () => step.to });
-    current = next.t === "rec" ? { ...next, type, ver: step.to } : current;
+    // The organisation a row belongs to, which the compiler adds to it, goes from the row before to the row after,
+    // unless the step says it, as for rows written before the program had a tenant.
+    const kept = prog.tenant ? current.f.find(([key]) => key === prog.tenant!.field) : undefined;
+    const carried = next.t === "rec" && kept && !next.f.some(([key]) => key === prog.tenant!.field) ? { ...next, f: [...next.f, kept] } : next;
+    current = carried.t === "rec" ? { ...carried, type, ver: step.to } : current;
     version = step.to;
   }
   return current;

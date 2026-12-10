@@ -285,6 +285,8 @@ class Checker {
   private asserting = false;
   // Where a name the program does not declare is a field of an older record, and is not an error.
   private open = false;
+  // Whether the last step of a migration is checked, which may leave out the field the compiler adds.
+  private migrating = false;
   private shared = new Map<string, Ty>();
   private rows = new Map<string, Ty>();
   private results = new Map<string, Ty>();
@@ -609,11 +611,13 @@ class Checker {
       const input = this.stepBefore(item);
       const was = this.open;
       this.open = input === null;
+      this.migrating = true;
       try {
         const got = this.expr(item.body, new Map(input ?? []));
         if (!fits(got, { k: "rec", name: item.record })) this.err(item.body.span, `a migration of ${item.record} makes ${item.record}, found ${show(got)}`);
       } finally {
         this.open = was;
+        this.migrating = false;
       }
       return;
     }
@@ -1318,7 +1322,8 @@ class Checker {
       const want = this.declared(declared.type);
       if (!fits(got, want)) this.err(field.value.span, `${field.name} of ${e.name} is ${show(want)}, found ${show(got)}`);
     }
-    const missing = record.fields.filter((field) => !seen.has(field.name)).map((field) => field.name);
+    // A migration carries the field the compiler adds, the organisation of a row, from the row before (journal.ts).
+    const missing = record.fields.filter((field) => !seen.has(field.name) && !(field.implicit && this.migrating)).map((field) => field.name);
     if (missing.length) this.err(e.span, `${e.name} needs ${missing.join(", ")}`);
     return { k: "rec", name: e.name };
   }

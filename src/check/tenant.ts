@@ -186,9 +186,6 @@ export function settleTenant(prog: Program, items: Item[]) {
       if (e.k === "call") needsPlace(e.name, e.in, e.span);
     });
   }
-  for (const migrate of prog.migrates) {
-    if (rowRecord(migrate.record)) err(migrate.span, `a migration of ${migrate.record} in a program with a tenant is not built yet`, "see docs/limits.md");
-  }
   if (errors.length) throw errors.length === 1 ? errors[0]! : new CompileErrors(errors);
 }
 
