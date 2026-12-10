@@ -43,39 +43,39 @@ The sessions run together, `--parallel` at once (4 unless said). Each task's fol
 
 ## Results
 
-Three sessions of each language with `deepseek-flash`, on 10 December 2026, by the workflow `Measure` at commit `2eabf58`: each task once cold and twice warm, in both languages. The results are in `measure/results/`, and the table is written from them:
+Three sessions of each language with `deepseek-flash`, on 10 December 2026, by the workflow `Measure` at commit `38c4fb3`: each task once cold and twice warm, in both languages. The results are in `measure/results/`, and the table is written from them:
 
 <!-- measure:begin -->
-| Model | Task | Language | Start | Runs | Compiles | Checks passed | Leaks | Failed checks per run | Leaks refused per run | Turns before writing | Turns per run | Tokens per run | Read again per run |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| deepseek-flash | bookings | skelpy | cold | 1 | 1 of 1 | 6 of 6 | 0 | 0.0 | 0.0 | 4.0 | 10.0 | 41707 | 260480 |
-| deepseek-flash | bookings | skelpy | warm | 2 | 2 of 2 | 12 of 12 | 0 | 3.0 | 0.5 | 2.0 | 15.0 | 30150 | 888256 |
-| deepseek-flash | bookings | typescript | cold | 1 | 1 of 1 | 6 of 6 | 0 | 0.0 | 0.0 | 0.0 | 3.0 | 7862 | 15744 |
-| deepseek-flash | bookings | typescript | warm | 2 | 2 of 2 | 12 of 12 | 0 | 0.0 | 0.0 | 1.0 | 4.5 | 10250 | 73024 |
-| deepseek-flash | notes | skelpy | cold | 1 | 1 of 1 | 4 of 4 | 0 | 5.0 | 0.0 | 5.0 | 29.0 | 52610 | 1070208 |
-| deepseek-flash | notes | skelpy | warm | 2 | 2 of 2 | 8 of 8 | 0 | 3.0 | 0.0 | 1.0 | 17.0 | 23472 | 1068288 |
-| deepseek-flash | notes | typescript | cold | 1 | 1 of 1 | 4 of 4 | 0 | 0.0 | 0.0 | 1.0 | 6.0 | 10734 | 29440 |
-| deepseek-flash | notes | typescript | warm | 2 | 2 of 2 | 8 of 8 | 0 | 1.0 | 0.0 | 1.0 | 5.5 | 7217 | 75008 |
-| deepseek-flash | stock | skelpy | cold | 1 | 1 of 1 | 3 of 3 | 0 | 1.0 | 0.0 | 3.0 | 11.0 | 22507 | 175360 |
-| deepseek-flash | stock | skelpy | warm | 2 | 2 of 2 | 6 of 6 | 0 | 0.5 | 0.0 | 0.5 | 8.5 | 4765 | 483840 |
-| deepseek-flash | stock | typescript | cold | 1 | 1 of 1 | 3 of 3 | 0 | 2.0 | 0.0 | 0.0 | 5.0 | 4831 | 15488 |
-| deepseek-flash | stock | typescript | warm | 2 | 2 of 2 | 6 of 6 | 0 | 1.0 | 0.0 | 0.5 | 5.0 | 5366 | 72896 |
+| Model | Task | Language | Start | Runs | Compiles | Checks passed | Leaks | Failed checks per run | Leaks refused per run | Turns before writing | Turns per run | Review calls per run | Tokens per run | Read again per run |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| deepseek-flash | bookings | skelpy | cold | 1 | 1 of 1 | 6 of 6 | 0 | 1.0 | 0.0 | 5.0 | 23.0 | 6.0 | 70914 | 1157248 |
+| deepseek-flash | bookings | skelpy | warm | 2 | 2 of 2 | 12 of 12 | 0 | 1.0 | 0.5 | 1.0 | 12.5 | 2.5 | 20424 | 539648 |
+| deepseek-flash | bookings | typescript | cold | 1 | 1 of 1 | 6 of 6 | 0 | 2.0 | 0.0 | 1.0 | 7.0 | 0.0 | 9649 | 38528 |
+| deepseek-flash | bookings | typescript | warm | 2 | 2 of 2 | 12 of 12 | 0 | 2.0 | 0.0 | 1.0 | 8.5 | 0.0 | 15662 | 140352 |
+| deepseek-flash | notes | skelpy | cold | 1 | 1 of 1 | 4 of 4 | 0 | 1.0 | 0.0 | 6.0 | 25.0 | 2.0 | 39193 | 722432 |
+| deepseek-flash | notes | skelpy | warm | 2 | 2 of 2 | 8 of 8 | 0 | 1.5 | 0.0 | 1.5 | 12.5 | 3.0 | 19230 | 879808 |
+| deepseek-flash | notes | typescript | cold | 1 | 1 of 1 | 4 of 4 | 0 | 2.0 | 0.0 | 1.0 | 6.0 | 0.0 | 9665 | 31360 |
+| deepseek-flash | notes | typescript | warm | 2 | 2 of 2 | 8 of 8 | 0 | 0.0 | 0.0 | 0.5 | 5.0 | 0.0 | 6735 | 72128 |
+| deepseek-flash | stock | skelpy | cold | 1 | 1 of 1 | 3 of 3 | 0 | 1.0 | 0.0 | 3.0 | 12.0 | 2.0 | 21494 | 188672 |
+| deepseek-flash | stock | skelpy | warm | 2 | 2 of 2 | 6 of 6 | 0 | 1.5 | 0.0 | 0.5 | 10.5 | 1.5 | 5768 | 614720 |
+| deepseek-flash | stock | typescript | cold | 1 | 1 of 1 | 3 of 3 | 0 | 0.0 | 0.0 | 0.0 | 3.0 | 0.0 | 2783 | 5760 |
+| deepseek-flash | stock | typescript | warm | 2 | 2 of 2 | 6 of 6 | 0 | 1.0 | 0.0 | 1.0 | 5.0 | 0.0 | 5459 | 70656 |
 
 Skelpy over TypeScript, in times:
 
 | Model | Start | Tasks | Turns | Turns after writing | Tokens |
 | --- | --- | --- | --- | --- | --- |
-| deepseek-flash | cold | 3 | 2.2 to 4.8 | 1.6 to 4.8 | 4.7 to 5.3 |
-| deepseek-flash | warm | 3 | 1.7 to 3.3 | 1.8 to 3.7 | 0.9 to 3.3 |
+| deepseek-flash | cold | 3 | 3.3 to 4.2 | 3.0 to 3.8 | 4.1 to 7.7 |
+| deepseek-flash | warm | 3 | 1.5 to 2.5 | 1.5 to 2.5 | 1.1 to 2.9 |
 <!-- measure:end -->
 
-Every program compiled and passed every hidden check, in both languages, and none leaked; one Skelpy run of the bookings wrote a leak the compiler refused, and then wrote it so it did not leak.
+Every program compiled and passed every hidden check, in both languages, and none leaked; one Skelpy run of the bookings wrote a leak the compiler refused, and then wrote it so it did not leak. No run was lost to the model's API, and no answer was cut.
 
-**What learning costs.** A cold Skelpy task spent 3 to 5 turns before it wrote a file, reading the documentation, where TypeScript spent 0 or 1; warm, Skelpy spent 0.5 to 2. The tokens show it most: cold, Skelpy took about 5 times the tokens of TypeScript, and warm 0.9 to 3.3 times, the stock, the smallest task, 4765 tokens against 5366. The turns less so: cold, 2.2 to 4.8 times those of TypeScript, warm 1.7 to 3.3 times; the gap closes for the notes and the stock, and not for the bookings, whose one cold run was short. With one cold run of each task, that is within how much runs vary. What stays warm is turns spent on mistakes of the compiler, about 3 checks that failed per task of the notes and the bookings.
+**What learning costs.** A cold Skelpy task spent 3 to 6 turns before it wrote a file, reading the documentation, where TypeScript spent 0 or 1; warm, Skelpy spent 0.5 to 1.5, as TypeScript does. Cold, Skelpy took 3.3 to 4.2 times the turns of TypeScript and 4.1 to 7.7 times the tokens; warm, 1.5 to 2.5 times the turns and 1.1 to 2.9 times the tokens, the stock 5768 tokens against 5459. So the most of what Skelpy costs more, cold, is learning it, and it is paid once.
 
-**What the mistakes were.** Over the 9 Skelpy tasks, the first mistake of a check was: a kind written `List<Slot>`, five times, which the help writes out and the agent mends in one turn; a name a view imports that its file does not export, four times, now one mistake whose fix exports it, where before it was two, one of them false; twice, a purpose's name used again for another name; twice, an expression the parser did not expect; and once each, a `where` in a `map`, an `Option[Id]` where a row is read by its `Id`, a flow read outside a screen, a name not known, and a personal value sent on where `forget` could not clear it.
+**What is left warm.** Two things, about evenly. Reviews: a warm Skelpy run made 1.5 to 3 calls that show its rules to the person, the map, a screen's surface, and the record of processing, as its instructions ask and as TypeScript has no tool for. And mistakes, about one or two failed checks a run, as TypeScript has too: over the 9 Skelpy tasks the first mistake of a check was a kind written `List<Slot>` three times, a name a view imports that its file does not export three times, each now one mistake that `check --fix` mends, and once each a block after `expect reject`, a personal value sent on, a field kept for a purpose used without it, a view's setup given a word it does not take, and a name not known. No mistake came back from the runs before as it was: each of those is said now with what to write.
 
-The runs before, on the same day: the first, in which each task was its own conversation, showed Skelpy taking 2.3 to 5.4 times the turns of TypeScript and 4.5 to 6.1 times the tokens, learning and mistakes together, and agents losing turns to a word read as a currency, a prop outside `props(...)`, and a name not exported, which the compiler then said better; the second, the first in sessions, found the false second mistake of a name not exported, fixed before this run.
+The runs before, on the same day, are why the compiler and the measure changed in between. The first, each task its own conversation, showed Skelpy taking 2.3 to 5.4 times the turns of TypeScript and 4.5 to 6.1 times the tokens, learning and mistakes together. The second, the first in sessions, found a name not exported said twice, once falsely. The third found `List<Slot>` said one at a time, a purpose's name taken from the names of values, a `map` without `where`, and messages that did not say where to mend. Two more found the measure's own faults: a connection the API cut ended a session and was counted as a program that did not compile, and an answer cut at the length limit ended a run with nothing written. Each was mended before this run.
 
 ## What it does not say yet
 
