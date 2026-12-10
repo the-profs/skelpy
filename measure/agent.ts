@@ -238,6 +238,8 @@ export type Run = {
   // The kinds of the mistakes its checks found, by how many times each: what the language made hard for the model.
   kinds: Record<string, number>;
   tokens: Tokens;
+  // How many of its answers were cut at the length limit.
+  cut?: number;
   seconds: number;
   finished: boolean;
   compiles: boolean;
@@ -302,10 +304,19 @@ export async function runSession(tasks: Task[], language: Language, model: Model
         const turn = await model.next(system, messages, tools.specs);
         run.turns++;
         run.tokens = add(run.tokens, turn.tokens);
-        messages.push({ role: "assistant", content: turn.content });
+        // An answer is never empty in the conversation, which the API refuses: one cut before it said anything says so.
+        messages.push({ role: "assistant", content: turn.content.length ? turn.content : [{ type: "text", text: "(cut)" }] });
         const calls = turn.content.filter((block): block is Extract<Block, { type: "tool_use" }> => block.type === "tool_use");
         wrote ||= calls.some((call) => call.name === "write_file");
         if (!wrote) run.before = { turns: run.before.turns + 1, tokens: add(run.before.tokens, turn.tokens) };
+        // An answer cut at the length limit is not the end of the run: the model is told, and goes on in the next
+        // turn. A call in it is not run, since what came after it was cut.
+        if (turn.stop === "max_tokens") {
+          run.cut = (run.cut ?? 0) + 1;
+          const said = "Your answer was cut at the length limit before it was whole. Write less at once: one file, or one call, at a time.";
+          messages.push({ role: "user", content: [...calls.map((call): Block => ({ type: "tool_result", tool_use_id: call.id, content: said, is_error: true })), { type: "text", text: said }] });
+          continue;
+        }
         if (calls.length === 0) {
           run.finished = turn.stop === "end_turn";
           break;
