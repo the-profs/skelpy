@@ -282,12 +282,23 @@ function checkSecrets(prog: Program) {
   }
 }
 
+// An effect outside any organisation that makes one writes the organisation and its first rows, each new: they are
+// the one organisation's, which nothing else reaches before the call commits (check/tenant.ts says each row is of
+// the organisation made). So they are one transaction, as a row is.
+function makesOrganisation(prog: Program, effect: Item & { k: "effect" }, identities: Set<string>): boolean {
+  const tenant = prog.tenant;
+  if (!tenant || effect.place !== "outside") return false;
+  const rows = [...identities].map((key) => ({ collection: key.slice(0, key.indexOf("\0")), who: key.slice(key.indexOf("\0") + 1) }));
+  if (!rows.every((row) => row.who.startsWith("fresh:"))) return false;
+  return rows.filter((row) => row.collection === tenant.collection).length === 1 && rows.every((row) => row.collection === tenant.collection || tenant.scoped.has(row.collection));
+}
+
 function checkEffects(prog: Program) {
   for (const effect of prog.effects.values()) {
     const first = effect.body[0];
     if (!first || first.k !== "allow") fail(effect.span, `effect ${effect.name} must start with allow`);
     const found = analyzeEffect(prog, effect);
-    if (found.identities.size > 1) {
+    if (found.identities.size > 1 && !makesOrganisation(prog, effect, found.identities)) {
       const shown = [...found.identities].sort().map(showIdentity).join(" and ");
       fail(effect.span, `effect ${effect.name} touches ${shown}`);
     }

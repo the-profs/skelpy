@@ -1,5 +1,5 @@
-// Projects of companies, each kept apart from the others. A person makes a company, and is its first member; a
-// member adds a person to it by the number that person reads on their page; a person may be in several companies,
+// Projects of companies, each kept apart from the others. A person makes a company, is its first member, and works
+// in it at once; a member adds a person to it by the number that person reads on their page; a person may be in several companies,
 // and works in one at a time, which the address of the window names.
 
 record Company {
@@ -59,8 +59,11 @@ effect open_company(name: Text) -> Id outside tenant {
   }
   let id = Id.new()
   companies[id] <- Company { id: id, name: name }
-  after 0.ms join(caller)
+  // The company and its first member are made together: both are the new company's, which no one else reaches yet.
+  let member = Id.new()
+  members[member] <- Member { id: member, person: caller, company: id }
   after 0.ms copy_name(name)
+  tell go Projects() in id
   id
 }
 

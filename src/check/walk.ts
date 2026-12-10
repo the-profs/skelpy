@@ -222,6 +222,7 @@ export function mapStmtExprs(stmt: Stmt, fn: (e: SExpr) => SExpr) {
       return;
     case "tell":
       stmt.args = mapAll(stmt.args, fn);
+      if (stmt.in) stmt.in = fn(stmt.in);
       return;
     case "stop":
       stmt.args = mapAll(stmt.args, fn);

@@ -68,7 +68,8 @@ export function settleTenant(prog: Program, items: Item[]) {
   const rowRecord = (name: string) => [...tenant.scoped.values()].includes(name);
 
   // A record an effect makes of an organisation's rows says nothing of the organisation: `tenant` fills it. One made
-  // across organisations says which, since no one call is in one.
+  // across organisations says which, since no one call is in one, and so does one made outside any, of the
+  // organisation the effect makes.
   const fill = (e: SExpr, across: boolean, where: string): SExpr => {
     const inner = mapChildExprs(e, (child) => fill(child, across, where));
     if (inner.k !== "record" || !rowRecord(inner.name)) return inner;
@@ -88,7 +89,7 @@ export function settleTenant(prog: Program, items: Item[]) {
   for (const effect of prog.effects.values()) {
     if (effect.name === "forget") continue;
     const where = effect.place === "across" ? "across tenants" : effect.place === "outside" ? "outside any organisation" : "";
-    fillStmts(effect.body, effect.place === "across", where || "inside one");
+    fillStmts(effect.body, effect.place !== undefined, where || "inside one");
     // What each place may touch: inside one, its rows and its own organisation, and no value of the whole program.
     const writes = new Set<string>();
     const reads = new Set<string>();
@@ -105,12 +106,23 @@ export function settleTenant(prog: Program, items: Item[]) {
         if (!isRow(name) && !tenant.organisations.has(name)) err(effect.span, `effect ${effect.name} runs inside an organisation, and writes ${name}, which is the whole program's`, `effect ${effect.name}(...) across tenants, or outside tenant, if that is where it runs`);
       }
     }
-    // Outside any, it touches no organisation's rows. One that makes an organisation writes its first member by a
-    // message, which runs inside the organisation made.
+    // Outside any, it reads no organisation's rows. One that makes an organisation writes its first rows with it, its
+    // first member among them, each new and saying it is of the organisation made: all of them are that
+    // organisation's, which no one else reaches before the call commits, so they are one transaction (rule 1).
     if (effect.place === "outside") {
-      for (const name of new Set([...reads, ...writes])) {
-        if (isRow(name)) err(effect.span, `effect ${effect.name} runs outside any organisation, and ${writes.has(name) ? "writes" : "reads"} ${name}, whose rows are an organisation's`, `make the organisation here, and send a message to an effect that runs inside it`);
+      for (const name of reads) {
+        if (isRow(name)) err(effect.span, `effect ${effect.name} runs outside any organisation, and reads ${name}, whose rows are an organisation's`, `read it in an effect that runs inside the organisation`);
       }
+      const made = new Set<string>();
+      eachStmt(effect.body, (stmt) => {
+        const step = stmt.k === "write" ? stmt.path.steps[0] : undefined;
+        if (stmt.k === "write" && stmt.path.root === tenant.collection && step?.k === "index" && step.i.k === "name") made.add(step.i.n);
+      });
+      walkStmts(effect.body, (e) => {
+        if (e.k !== "record" || !rowRecord(e.name)) return;
+        const given = e.fields.find((one) => one.name === tenant.field)?.value;
+        if (given && !(given.k === "name" && made.has(given.n))) err(given.span, `a row made outside any organisation is of the organisation the effect makes, and ${tenant.field} names another`, made.size ? `${tenant.field}: ${[...made][0]}` : `make the organisation here: ${lower(tenant.collection)}[id] <- ${tenant.record} { id: id, ... }`);
+      });
     }
     if (effect.place === "across") {
       const allow = effect.body.find((stmt) => stmt.k === "allow");
@@ -217,13 +229,15 @@ export function checkTenantScreens(prog: Program) {
       walkStmts([...screen.locals, ...screen.presence, ...(screen.own ?? [])], tenantRead);
       if (screen.allow) walkExpr(screen.allow, tenantRead);
     }
-    // A window is told to a screen of an organisation by an effect that runs inside it, in the one it is in.
+    // A window is told to a screen of an organisation in the one it is in, by an effect inside it; an effect outside
+    // any, or across them, says which, as the one it made. A screen outside any is in none.
     for (const effect of prog.effects.values()) {
-      if (!effect.place) continue;
       eachStmt(effect.body, (stmt) => {
         if (stmt.k !== "tell" || stmt.op !== "go") return;
         const target = prog.screens.get(stmt.arg);
-        if (target && !target.outside) err(stmt.span, `effect ${effect.name} runs ${effect.place === "across" ? "across tenants" : "outside any organisation"}, and screen ${target.name} is of one`, "go to it from a screen that lists the person's organisations: go Projects() in m.company");
+        if (!target) return;
+        if (stmt.in && target.outside) err(stmt.in.span, `screen ${target.name} is outside any organisation, and go names one`, `tell go ${target.name}(...)`);
+        if (!stmt.in && !target.outside && effect.place) err(stmt.span, `effect ${effect.name} runs ${effect.place === "across" ? "across tenants" : "outside any organisation"}, and screen ${target.name} is of one, so the go says which`, `tell go ${target.name}(...) in id`);
       });
     }
   }

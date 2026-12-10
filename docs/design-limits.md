@@ -18,6 +18,7 @@ Each rule says what it forbids, why, and what would break if it were lifted. If 
 *Forbids:* an effect that reads or writes two rows (two identities) does not compile. A transfer from one row to another, or a call to an effect that touches a second row, is a crossing and is written as one.
 *Why:* a row is the unit that has one log and one commit. The guarantee "one event, or nothing" is simple enough to state, test, and keep.
 *If lifted:* a transaction would span rows, so rows could not be moved to separate machines, and the guarantee would need locks or two-phase commit.
+*One case is one transaction of several rows:* in a program that keeps organisations apart, an effect `outside tenant` that makes an organisation writes it with its first rows, each with a new `Id` and saying it is of that organisation. They are all the new organisation's, which nothing else reaches before the call commits, so nothing waits on them and they stay together wherever the organisation is placed. Without it, the person who makes an organisation is not its member until a message is taken, and cannot work in it at once.
 
 **2. A crossing is a later effect, and delivery is at least once.**
 *Forbids:* pretending that two rows commit together. The first effect commits its own writes and the message. A later effect applies the result. The key and a hash of the arguments make it run once. The same key with other arguments fails and runs `else`.

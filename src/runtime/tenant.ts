@@ -50,9 +50,10 @@ const views = new WeakMap<readonly Value[], Map<string, Value>>();
 
 // What a call in this place wrote of a collection, put back among the rows it did not see: each row it changed or
 // made where it is, or at the end, and each it dropped gone, with the places of the rows carried, as a write of
-// the program carries them. `before` is the collection as the call read it. A reason when it wrote a row that is
-// not its own to write, which the call is refused for.
-export function mergeInto(tenant: Tenant, name: string, whole: Value, before: Value, after: Value, place: Place): Value | string {
+// the program carries them. `before` is the collection as the call read it, and `fresh` the organisations a call
+// outside any makes, whose first rows it writes with them. A reason when it wrote a row that is not its own to
+// write, which the call is refused for.
+export function mergeInto(tenant: Tenant, name: string, whole: Value, before: Value, after: Value, place: Place, fresh: Value[]): Value | string {
   if (!kept(tenant, name) || place.k === "across") return after;
   const read = listOf(before);
   const wrote = listOf(after);
@@ -75,7 +76,7 @@ export function mergeInto(tenant: Tenant, name: string, whole: Value, before: Va
     if (kept0.has(row)) continue;
     // A row made inside an organisation is its own, which the compiler filled; outside any, only an organisation.
     if (place.k === "inside" && !belongs(tenant, name, row, place.id)) return `a row of ${name} that is not this organisation's`;
-    if (place.k === "outside" && !tenant.organisations.has(name)) return `a row of ${name}, which is an organisation's, outside any`;
+    if (place.k === "outside" && !tenant.organisations.has(name) && !fresh.some((id) => belongs(tenant, name, row, id))) return `a row of ${name} of an organisation the call did not make`;
     const found = at(row);
     if (found >= 0 && (place.k === "outside" || !belongs(tenant, name, xs[found]!, place.id))) return `${name} has a row of that Id in another organisation`;
     const next = xs.slice();
