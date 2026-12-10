@@ -11,9 +11,11 @@ export type Fix = { title: string; edits: Edit[] };
 
 const WORD = /[A-Za-z0-9_]/;
 
-// Where `old` stands on the line as a whole word: at the column, or else once after it, and not twice.
+// Where `old` stands on the line as a whole word: at the column, or else once after it, and not twice. A sign, as
+// the `<` of `List<Order>`, stands where it is, whatever is next to it.
 function wordAt(line: string, col: number, old: string): number | null {
-  const whole = (at: number) => line.startsWith(old, at) && !WORD.test(line[at - 1] ?? "") && !WORD.test(line[at + old.length] ?? "");
+  const edge = (at: number, inner: string) => !WORD.test(inner) || !WORD.test(line[at] ?? "");
+  const whole = (at: number) => line.startsWith(old, at) && edge(at - 1, old[0]!) && edge(at + old.length, old.at(-1)!);
   if (whole(col - 1)) return col - 1;
   const found: number[] = [];
   for (let at = line.indexOf(old, col - 1); at >= 0; at = line.indexOf(old, at + 1)) if (whole(at)) found.push(at);

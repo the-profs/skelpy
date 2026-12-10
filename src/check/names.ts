@@ -76,7 +76,15 @@ function declare(items: Item[]): Map<string, Declared> {
     globals.set(name, { kind, span });
   };
   const tests = new Map<string, Span>();
+  // A purpose is read only after `for`, so its name is apart from the names of values.
+  const purposes = new Map<string, Span>();
   for (const item of items) {
+    if (item.k === "purpose") {
+      const first = purposes.get(item.name);
+      if (first) fail(item.span, `${item.name} is already declared as a purpose`, `the first one is on line ${first.line}`);
+      purposes.set(item.name, item.span);
+      continue;
+    }
     if (item.k === "use" || item.k === "import" || item.k === "migrate" || item.k === "every" || item.k === "invariant" || item.k === "sheet" || item.k === "texts") continue;
     if (item.k === "test") {
       const first = tests.get(item.name);

@@ -32,6 +32,12 @@ export function canonical(module: string, name: string): string {
   return module ? `${module}.${name}` : name;
 }
 
+// A purpose is read only after `for`, so its name is apart from the names of values: `purpose notes` and `shared
+// notes` are two names. Its key in a file's names is this.
+function forKey(name: string): string {
+  return `for ${name}`;
+}
+
 function full(decl: Decl): string {
   return canonical(decl.module, decl.name);
 }
@@ -45,7 +51,7 @@ function declared(unit: Unit): Map<string, Decl> {
     const exported = "exported" in item && item.exported === true;
     // The screen or the component of a view is named as the program's entry names its own.
     const module = unit.view && (item.k === "screen" || item.k === "component") ? (unit.pkg ?? "") : unit.path;
-    own.set(item.name, { module, name: item.name, kind: item.k, exported, span: item.span });
+    own.set(item.k === "purpose" ? forKey(item.name) : item.name, { module, name: item.name, kind: item.k, exported, span: item.span });
     if (item.k === "enum") for (const tag of item.tags) own.set(tag, { module: unit.path, name: tag, kind: "tag", exported, tag: true, of: item.name });
   }
   return own;
@@ -144,16 +150,18 @@ export function linkModules(units: Unit[]): Item[] {
       if (!theirs) continue;
       if (from.names) {
         for (const wanted of from.names) {
-          const decl = theirs.get(wanted.name);
-          if (!decl) {
-            const hidden = owns.get(from.module)?.has(wanted.name);
+          // A name brings what it names among the values, and the purpose of that name.
+          const found = [theirs.get(wanted.name), theirs.get(forKey(wanted.name))].filter((decl): decl is Decl => decl !== undefined);
+          if (!found.length) {
+            const key = owns.get(from.module)?.has(wanted.name) ? wanted.name : forKey(wanted.name);
+            const hidden = owns.get(from.module)?.has(key);
             const near = hidden ? {} : slip(from.span, wanted.name, theirs.keys());
-            err(from.span, hidden ? `${wanted.name} is private to ${fileOf(from.module)}` : `${from.module === "" ? fileOf("") : from.module} has no ${wanted.name}`, hidden ? exportHelp(owns.get(from.module)!.get(wanted.name)!) : near.help, hidden ? exportEdit(owns.get(from.module)!.get(wanted.name)!) : near.replace);
+            err(from.span, hidden ? `${wanted.name} is private to ${fileOf(from.module)}` : `${from.module === "" ? fileOf("") : from.module} has no ${wanted.name}`, hidden ? exportHelp(owns.get(from.module)!.get(key)!) : near.help, hidden ? exportEdit(owns.get(from.module)!.get(key)!) : near.replace);
             // It is not brought in, so the file's uses of it are not counted, and are not said to be none.
             failed.add(wanted.as);
             continue;
           }
-          bring(wanted.as, decl, from);
+          for (const decl of found) bring(decl.kind === "purpose" ? forKey(wanted.as) : wanted.as, decl, from);
         }
       } else {
         const alias = from.as ?? from.module.split(".").at(-1)!;
@@ -199,8 +207,10 @@ export function linkModules(units: Unit[]): Item[] {
       }
       for (const wanted of from.names) {
         usedFrom.add(wanted.as);
-        const decl = names.get(wanted.as);
-        if (decl) mine.set(wanted.as, decl);
+        for (const key of [wanted.as, forKey(wanted.as)]) {
+          const decl = names.get(key);
+          if (decl) mine.set(key, decl);
+        }
       }
     }
     exports.set(unit.path, mine);
@@ -210,7 +220,7 @@ export function linkModules(units: Unit[]): Item[] {
       // `use shop.ui {}` takes a package for its style alone.
       if (from.names && from.names.length === 0 && from.use) continue;
       if (from.names) {
-        const unused = from.names.filter((wanted) => !usedFrom.has(wanted.as) && !failed.has(wanted.as)).map((wanted) => wanted.as);
+        const unused = from.names.filter((wanted) => !usedFrom.has(wanted.as) && !usedFrom.has(forKey(wanted.as)) && !failed.has(wanted.as)).map((wanted) => wanted.as);
         const word = from.use ? "use" : "import";
         // The program's file, which a view imports by its name, is named as the other messages name it.
         const source = from.module === "" ? fileOf("") : from.module;
@@ -328,6 +338,27 @@ class Resolver {
     return name;
   }
 
+  // A purpose, by its name in this file or as `module.name`.
+  private purposeRef(name: string, span: Span): string {
+    const dot = name.indexOf(".");
+    if (dot < 0) {
+      const decl = this.names.get(forKey(name));
+      if (!decl) return name;
+      this.note(forKey(name));
+      return full(decl);
+    }
+    const alias = name.slice(0, dot);
+    const target = this.aliases.get(alias);
+    const decl = target ? this.exports.get(target.path)?.get(forKey(name.slice(dot + 1))) : undefined;
+    if (target) this.usedAlias.add(alias);
+    if (!target || !decl) {
+      this.err(span, target ? `${target.path} exports no purpose ${name.slice(dot + 1)}` : `${alias} is not a module this file imports`, target ? undefined : `import ${alias}`);
+      return name;
+    }
+    this.usedAlias.add(alias);
+    return full(decl);
+  }
+
   private type(t: SType): SType {
     t.name = this.ref(t.name, t.span);
     if (t.arg) this.type(t.arg);
@@ -354,7 +385,7 @@ class Resolver {
         item.name = canonical(this.module, item.name);
         for (const field of item.fields) {
           this.type(field.type);
-          if (field.purposes) field.purposes = field.purposes.map((name) => this.ref(name, field.span ?? item.span));
+          if (field.purposes) field.purposes = field.purposes.map((name) => this.purposeRef(name, field.span ?? item.span));
         }
         return item;
       case "migrate":
@@ -367,11 +398,11 @@ class Resolver {
         item.of = this.ref(item.of, item.span);
         if (item.k === "view") for (const lookup of item.lookups) lookup.replica = this.ref(lookup.replica, lookup.span);
         if (item.allow) item.allow = this.expr(item.allow);
-        if (item.purposes) item.purposes = item.purposes.map((name) => this.ref(name, item.span));
+        if (item.purposes) item.purposes = item.purposes.map((name) => this.purposeRef(name, item.span));
         return item;
       case "pure":
         item.name = canonical(this.module, item.name);
-        if (item.purposes) item.purposes = item.purposes.map((name) => this.ref(name, item.span));
+        if (item.purposes) item.purposes = item.purposes.map((name) => this.purposeRef(name, item.span));
         this.params(item.params);
         this.type(item.ret);
         item.body = this.expr(item.body);
@@ -381,7 +412,7 @@ class Resolver {
         this.params(item.params);
         if (item.ret) this.type(item.ret);
         item.locks = item.locks.map((name) => this.ref(name, item.span));
-        if (item.purposes) item.purposes = item.purposes.map((name) => this.ref(name, item.span));
+        if (item.purposes) item.purposes = item.purposes.map((name) => this.purposeRef(name, item.span));
         for (const read of item.reads) {
           read.name = this.ref(read.name, read.span);
           if (read.key) read.key = this.expr(read.key);
@@ -565,7 +596,7 @@ class Resolver {
           return { k: "call", name, args: e.args.map((arg) => this.expr(arg)), ...(e.as !== undefined ? { as: e.as } : {}), span: e.span };
         }
         if (e.kind) this.type(e.kind);
-        if (e.purpose) e.purpose = { ...e.purpose, name: this.ref(e.purpose.name, e.purpose.span) };
+        if (e.purpose) e.purpose = { ...e.purpose, name: this.purposeRef(e.purpose.name, e.purpose.span) };
         break;
       case "is":
         if (e.pattern.k === "tag") e.pattern.name = this.ref(e.pattern.name, e.span);

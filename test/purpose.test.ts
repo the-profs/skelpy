@@ -193,3 +193,41 @@ effect bump(id: Id) {
     expect(programMap(prog).guarantees).toContain("Ticket.note is personal data of owner, kept for support for 2 days, which forget clears; it reaches no window and no other effect");
   });
 });
+
+describe("the name of a purpose", () => {
+  test("is apart from the names of values, since it is read only after for", () => {
+    const source = `purpose notes "Keeping a person's notes"
+purpose support "Answering a person's questions"
+
+record Note {
+  id: Id
+  owner: Id
+  personal text of owner: Text for notes, support
+}
+
+shared notes: List[Note] = []
+
+effect write(personal text of caller: Text, notes_id: Id) for notes {
+  allow anyone
+  notes[notes_id] <- Note { id: notes_id, owner: caller, text: text }
+}
+
+effect rename(support: Int) {
+  allow anyone
+}
+`;
+    expect(reasons(source)).toEqual([]);
+    expect(reasons(`${source}\npurpose notes "Again"\n`)).toEqual(["21: notes is already declared as a purpose"]);
+  });
+
+  test("is imported by its name, and reached through its module", () => {
+    const files = (use: string, field: string) => ({
+      "sky.json": `{ "name": "app", "version": "0.1.0", "main": "app.sky" }`,
+      "app.sky": `${use}\n\nrecord Ticket {\n  id: Id\n  owner: Id\n  personal note of owner: Text for ${field}\n}\n\nshared support = 0\n`,
+      "desk.sky": `export purpose support "Answering"\n`,
+    });
+    expect(mistakesOf(() => programOf(files("import desk { support }", "support")))).toEqual([]);
+    expect(mistakesOf(() => programOf(files("import desk", "desk.support")))).toEqual([]);
+    expect(mistakesOf(() => programOf(files("import desk", "desk.nope"))).map((one) => one.reason)).toEqual(["desk exports no purpose nope"]);
+  });
+});

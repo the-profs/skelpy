@@ -974,6 +974,35 @@ export effect add(a: Int, b: Int) {
 </template>
 ```
 
+## syntax
+
+The text is not read as Skelpy at this place: the mistake says what was expected there and what was found. What other languages write differently is said by name: a kind holds what it holds in brackets, `List[Order]`, and not in `< >`, which `skelpy check --fix` mends, every one at once; a pure, and a hole of a view, is one expression, with no `let`, so a part of it is named by `if ... is some(found)` or by another pure; and `expect reject "..."` and `expect failure ...` say how the call on the line before them ended, and take no block.
+
+```sky wrong
+record Order {
+  id: Id
+  total: Int
+}
+
+shared orders: List<Order> = []
+
+pure doubled(n: Int) -> Int {
+  let twice = n * 2
+  twice
+}
+```
+
+```sky
+record Order {
+  id: Id
+  total: Int
+}
+
+shared orders: List[Order] = []
+
+pure doubled(n: Int) -> Int { n * 2 }
+```
+
 ## keyword
 
 A word of the language is not a name. The words are listed in the reference, under Keywords.

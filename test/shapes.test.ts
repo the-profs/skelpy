@@ -1,6 +1,17 @@
 import { describe, expect, test } from "bun:test";
 import { World } from "../src/runtime/world.ts";
-import { load } from "./helpers.ts";
+import { load, mistakesOf } from "./helpers.ts";
+import { diagnosticsOf } from "../src/tools/diagnostics.ts";
+import { applyEdits } from "../src/errors/fix.ts";
+
+const mistake = (run: () => unknown): unknown => {
+  try {
+    run();
+  } catch (err) {
+    return err;
+  }
+  return null;
+};
 import { field, vid, vint, vtext, show, type Value } from "../src/value/value.ts";
 
 const refused = (source: string, message: RegExp) => expect(() => load(source)).toThrow(message);
@@ -173,7 +184,7 @@ describe("every name a program runs is one it has", () => {
 
   test("a method is one of a closed list, a flow is read by a screen, and focus names an input", () => {
     expect(wrong(`pure f(a: Text) -> Int { a.size() }\nscreen Page { text "x" }`)).toContain("Text has no method size");
-    expect(wrong(`record R {\n id: Id\n}\nview V(R) {\n allow anyone\n id\n}\nshared rs: List[R] = []\nshared n = 0\nflow all(rs) as V limit 5\neffect e() {\n allow anyone\n n <- fold(all, 0) { acc, r in acc + 1 }\n}\nscreen Page sees V { text "x" }`)).toContain("all is a flow, which a screen reads");
+    expect(wrong(`record R {\n id: Id\n}\nview V(R) {\n allow anyone\n id\n}\nshared rs: List[R] = []\nshared n = 0\nflow all(rs) as V limit 5\neffect e() {\n allow anyone\n n <- fold(all, 0) { acc, r in acc + 1 }\n}\nscreen Page sees V { text "x" }`)).toContain("all is a flow, which a screen's template reads");
     expect(wrong(`${base}effect e() {\n allow anyone\n tell focus "serch"\n}\nscreen Page {\n local search = ""\n input search\n}`)).toContain("no screen has an input named serch");
   });
 });
@@ -307,6 +318,15 @@ describe("money is in one currency", () => {
     } catch (err) {
       expect((err as { help?: string }).help).toBe("List[Int]");
     }
+    // Each is read past, so all are said at once, each with the fix the agents of the measure mended by hand.
+    const source = `record Slot {\n  id: Id\n  tags: List<Text>\n}\nshared slots: List<Slot> = []\nshared n: Option<List<Int>> = none\n`;
+    const all = diagnosticsOf(mistake(() => load(source)), "app.sky", source)!;
+    expect(all.map((one) => `${one.line}:${one.col} ${one.help}`)).toEqual(["3:13 List[Text]", "5:19 List[Slot]", "6:17 Option[List[Int]]", "6:22 List[Int]"]);
+    let text = source;
+    for (const one of [...all].reverse()) text = applyEdits(text, one.fix!.edits).text;
+    expect(text).toContain("tags: List[Text]");
+    expect(text).toContain("shared n: Option[List[Int]] = none");
+    expect(() => load(text)).not.toThrow();
   });
 
   const wrong = (src: string) => {
@@ -322,5 +342,23 @@ describe("money is in one currency", () => {
     expect(wrong(`effect pay(m: Money[euro]) {\n allow anyone\n}\nscreen Page { text "x" }`)).toContain("euro is not a currency");
     expect(wrong(`shared total = 0 eur\neffect e() {\n allow anyone\n total <- 5 usd\n}\nscreen Page { text "x" }`)).not.toBe("");
     expect(wrong(`record S {\n id: Id\n total: Int\n}\nrecord B {\n id: Id\n total: Money[eur]\n}\nshared half = 0\nshared ss: List[S] = []\neffect e(id: Id) {\n allow anyone\n if ss[id] is some(s) {\n half <- s.total / 2\n }\n}\nscreen Page { text "x" }`)).toBe("");
+  });
+});
+
+describe("what agents of the measure wrote, said so they mend it at once", () => {
+  const said = (src: string) => mistakesOf(() => load(src)).map((one) => `${one.span.line}: ${one.reason} | ${one.help ?? ""}`);
+
+  test("a block after expect reject", () => {
+    const src = `shared n = 0\neffect add(k: Int) {\n  allow anyone\n  if k < 1 {\n    reject "too few"\n  }\n  n <- n + k\n}\ntest "few" {\n  expect reject "too few" {\n    add(0)\n  }\n}\n`;
+    expect(said(src)).toEqual(['10: expect reject "too few" says how the call on the line before it ended, and takes no block | call it on its own line, then expect reject "too few" on the next']);
+  });
+
+  test("a let in a pure", () => {
+    expect(said(`pure twice(n: Int) -> Int {\n  let t = n * 2\n  t\n}\n`)[0]).toStartWith("2: a let is a line of an effect or a test, and a pure or a hole of a view is one expression |");
+  });
+
+  test("a row read by an Id that may be missing", () => {
+    const src = `record Note {\n  id: Id\n  body: Text\n}\nshared notes: List[Note] = []\neffect see(ids: List[Id]) -> Text locks notes {\n  allow anyone\n  if notes[ids[0]] is some(found) {\n    found.body\n  } else {\n    ""\n  }\n}\n`;
+    expect(said(src)).toEqual(["8: notes is read by the id of a row, an Id, and this is Option[Id] | it may be missing: name it first, if ids[0] is some(id) { ... rows[id] ... }"]);
   });
 });

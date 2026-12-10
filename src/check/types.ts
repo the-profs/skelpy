@@ -1132,7 +1132,7 @@ class Checker {
     }
     if (this.prog.secrets.some((secret) => secret.name === e.n)) return SECRET;
     if (this.prog.flows.has(e.n)) {
-      this.err(e.span, `${e.n} is a flow, which a screen reads`, `read the collection ${this.prog.flows.get(e.n)!.collection} here`);
+      this.err(e.span, `${e.n} is a flow, which a screen's template reads`, `read it in the template, first(${e.n}) { r in ... }; an effect or a pure of the program reads the collection ${this.prog.flows.get(e.n)!.collection}, and a pure of a view is given the rows it reads`);
       return { k: "list", of: ANY };
     }
     if (this.open) return ANY;
@@ -1175,7 +1175,9 @@ class Checker {
       return ANY;
     }
     if (t.of.k === "rec" || (t.of.k === "any" && shared)) {
-      if (!(key.k === "any" || key.k === "id")) this.err(span, `${shared ?? "a list of rows"} is read by the id of a row, an Id, and this is ${show(key)}`, "positions move when a row is added or dropped; find the row by its id");
+      // An `Option[Id]`, as `ids[0]`, is an Id that may be missing: it is named first, and the row read by the name.
+      const help = key.k === "opt" && (key.of.k === "id" || key.of.k === "any") ? "it may be missing: name it first, if ids[0] is some(id) { ... rows[id] ... }" : "positions move when a row is added or dropped; find the row by its id";
+      if (!(key.k === "any" || key.k === "id")) this.err(span, `${shared ?? "a list of rows"} is read by the id of a row, an Id, and this is ${show(key)}`, help);
     } else if (shared) {
       this.err(span, `${shared} is shared, and a position in it moves when someone else writes it`, "keep the values as rows with an id, and find one by its id");
     } else if (t.of.k !== "any" && !(key.k === "any" || key.k === "int")) {
