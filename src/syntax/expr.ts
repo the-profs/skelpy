@@ -40,6 +40,9 @@ export type SExpr = {
   // as `pending` is.
   | { k: "offline" }
   | { k: "forgotten"; subject: SExpr }
+  // `who in row.members as (Owner, Editor)`. The compiler (check/relation.ts) writes `rows`, the name of the
+  // collection of the relation's rows, which is what it reads, and `by`, the field of those rows that names the row.
+  | { k: "related"; who: SExpr; row: SExpr; relation: string; roles?: string[]; rows?: SExpr; by?: string }
   // `sum` and `count` are a map that the language adds up: `sum(rows, 0 eur) { r in r.total }`, `count(rows) { r in r.open }`.
   // `first(rows) { r in cond } by field`: the row that holds, with the smallest field, or the first in order.
   // `where` keeps the rows an aggregate reads: `sum(orders) { o in o.total where o.paid }`.

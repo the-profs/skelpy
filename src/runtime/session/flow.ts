@@ -1,5 +1,5 @@
 import type { Program, Total } from "../../check/program.ts";
-import { conjuncts, eachUi, freeNames } from "../../check/walk.ts";
+import { conjuncts, eachUi, freeNames, walkExpr } from "../../check/walk.ts";
 import type { Ui } from "../../syntax/ui.ts";
 import { rowDelta } from "../../value/delta.ts";
 import { evalExpr, type Env } from "../../eval/eval.ts";
@@ -153,6 +153,9 @@ function windowKey(prog: Program, cache: FlowCache, flow: Item & { k: "flow" }, 
   }
   for (const name of flowNames(prog, cache, flow)) {
     if (flow.params.some((param) => param.name === name)) continue;
+    // The rows of a relation are the same for every window while the log stays where it is, and the stamp of a window
+    // kept past a commit says what of them it read (`relationStamps`).
+    if (relationRows(prog, flow).has(name)) continue;
     if (name !== "caller" && fields?.has(name)) continue;
     if (!fields && name !== "caller") return null;
     const printed = fingerprint(env.get(name));
@@ -180,7 +183,50 @@ function windowStamp(prog: Program, flow: Item & { k: "flow" }, env: Env): strin
   } catch {
     return null;
   }
-  return print === null ? null : rowsStamp(coll.xs, plan.field, print);
+  const stamp = print === null ? null : rowsStamp(coll.xs, plan.field, print);
+  const ties = relationStamps(prog, flow, env);
+  return stamp === null || ties === null ? null : `${stamp}${ties}`;
+}
+
+// The relations a flow's condition reads, by the collection of their rows.
+const relationReads = new WeakMap<object, Map<string, SExpr & { k: "related" }>>();
+
+function relationRows(prog: Program, flow: Item & { k: "flow" }): Map<string, SExpr & { k: "related" }> {
+  let found = relationReads.get(flow);
+  if (!found) {
+    found = new Map();
+    for (const condition of [rowCondition(prog, flow), rowCondition(prog, flow, true)]) {
+      if (condition) walkExpr(condition, (e) => {
+        if (e.k === "related" && e.rows?.k === "name") found!.set(e.rows.n, e);
+      });
+    }
+    relationReads.set(flow, found);
+  }
+  return found;
+}
+
+// What the rows of each relation the condition reads that tie the window's person are at: a window found among them
+// is right while no row that ties that person comes, goes, or is written. Null when one is read for someone the row
+// names, which every row of the relation may change.
+function relationStamps(prog: Program, flow: Item & { k: "flow" }, env: Env): string | null {
+  let out = "";
+  const fields = rowFields(prog, flow);
+  for (const [name, e] of relationRows(prog, flow)) {
+    if (freeNames(e.who).some((one) => one !== "caller" && !flow.params.some((param) => param.name === one) && (!fields || fields.has(one)))) return null;
+    const rows = env.get(name);
+    let print: string | null;
+    try {
+      print = fingerprint(reveal(evalExpr(e.who, env)));
+    } catch {
+      return null;
+    }
+    if (rows?.t !== "list" || print === null) return null;
+    rowsWith(rows.xs, "person", print);
+    const stamp = rowsStamp(rows.xs, "person", print);
+    if (stamp === null) return null;
+    out += `\0${name}:${stamp}`;
+  }
+  return out;
 }
 
 // How a `where` that holds `field == something` finds its rows without reading the others. `probe` is
@@ -370,15 +416,19 @@ function copied(replica: Value | undefined, key: Value | undefined, name: string
   return value.t === "some" || value.t === "none" ? value : { t: "some", v: value };
 }
 
-// What a flow's rows are made from: its collection, and each replica its view reads a row of. A change to any of
-// them is a change to what its windows hold.
+// What a flow's rows are made from: its collection, each replica its view reads a row of, and what else of the
+// shared state its condition reads, the rows of a relation its view's allow reads. A change to any of them is a change
+// to what its windows hold.
 const sources = new WeakMap<object, string[]>();
 
 function flowSources(prog: Program, flow: Item & { k: "flow" }): string[] {
   let found = sources.get(flow);
   if (!found) {
     const view = prog.views.get(flow.view);
-    found = [flow.collection, ...(view?.lookups.map((lookup) => lookup.replica) ?? [])];
+    const fields = rowFields(prog, flow);
+    const conditions = [rowCondition(prog, flow), rowCondition(prog, flow, true)].filter((one): one is SExpr => one !== null);
+    const read = conditions.flatMap((one) => freeNames(one)).filter((name) => prog.shared.has(name) && !fields?.has(name));
+    found = [...new Set([flow.collection, ...(view?.lookups.map((lookup) => lookup.replica) ?? []), ...read])];
     sources.set(flow, found);
   }
   return found;

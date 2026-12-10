@@ -119,6 +119,8 @@ export function exprValue(e: SExpr): Value {
       return rec({ k: vtext("phrase"), set: vtext(e.set), key: vtext(e.key), args: { t: "list", xs: e.args.map(exprValue) } });
     case "forgotten":
       return rec({ k: vtext("forgotten"), subject: exprValue(e.subject) });
+    case "related":
+      return rec({ k: vtext("related"), who: exprValue(e.who), row: exprValue(e.row), relation: vtext(e.relation), ...(e.roles ? { roles: { t: "list", xs: e.roles.map(vtext) } } : {}) });
     case "list":
       return rec({ k: vtext("list"), xs: { t: "list", xs: e.xs.map(exprValue) } });
     case "unop":

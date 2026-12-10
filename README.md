@@ -224,6 +224,7 @@ Screens
 | --- | --- |
 | **Databases** | PostgreSQL, MySQL, and SQLite. A query waits outside the transaction, and a write goes through an outbox, delivered once by its key. `skelpy check --db` asks the database about every statement before the program runs. |
 | **Organisations kept apart** | `tenant Company members Member`: every row belongs to one company, an effect and a window read only their company's rows, and what would cross from one company to another does not compile. |
+| **Permissions as relationships** | `relation members of Project in memberships by project`, and `allow caller in project.members as Owner` in an effect, a view, or a screen: who may do what is a row of data, and a window is sent the rows of its person's projects. |
 | **Messages between effects** | `after 0.ms take(line.product, line.qty) key line.id then done(id) else undo(id)` is a step that runs once, survives a restart, and says what follows. A bounded `for` sends one message for each line. |
 | **Durable log** | Every commit is an event in a SQLite log, synced before the answer is sent. `skelpy dev --at <instant>` shows the state as it was then. `skelpy copy` and `skelpy restore` back the log up and put it back. |
 | **Slow networks** | `skelpy dev --slow` shows what a phone on a weak connection would wait for. Each patch shows its size. |
@@ -282,7 +283,7 @@ bun src/serve/cli.ts dev examples/bistro/bistro.sky
 
 ## Status
 
-The latest release is [0.4.0](https://github.com/the-profs/skelpy/releases/tag/v0.4.0): screens and components written as views, with widgets in a sandboxed frame; personal data sealed with a key for each person, kept for a purpose and for a time, exported by `skelpy person`, and sent to a model or a service only for a purpose and only where `forget` reaches; the record of processing; what a window receives and why, with `skelpy surface` and `skelpy why`; screens the keyboard reaches; and the measure of an agent writing Skelpy against TypeScript. On `main` after it: organisations kept apart. The [changelog](CHANGELOG.md) lists it all.
+The latest release is [0.4.0](https://github.com/the-profs/skelpy/releases/tag/v0.4.0): screens and components written as views, with widgets in a sandboxed frame; personal data sealed with a key for each person, kept for a purpose and for a time, exported by `skelpy person`, and sent to a model or a service only for a purpose and only where `forget` reaches; the record of processing; what a window receives and why, with `skelpy surface` and `skelpy why`; screens the keyboard reaches; and the measure of an agent writing Skelpy against TypeScript. On `main` after it: organisations kept apart, and permissions as relationships. The [changelog](CHANGELOG.md) lists it all.
 
 Skelpy suits applications where people share live data: bookings, orders, classes, shared lists, back offices. It is a poor fit for a brochure site, a batch job with no interface, or an app that is mostly local animation with no shared data.
 

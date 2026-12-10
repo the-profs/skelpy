@@ -1,3 +1,4 @@
+import { showExpr } from "../../syntax/show.ts";
 import { fail } from "../../errors/errors.ts";
 import type { SExpr } from "../../syntax/expr.ts";
 import type { Ui } from "../../syntax/ui.ts";
@@ -32,6 +33,9 @@ export function checkScreen(prog: Program, screen: Item & { k: "screen" }) {
     }
     // A window is never sent a collection, only the rows a flow gives it, so a screen that reads one directly or
     // through a pure would read nothing there.
+    if (e.k === "related") {
+      fail(e.span, `${showExpr(e)} reads the rows of ${e.rows?.k === "name" ? e.rows.n : "a relation"}, which a window is not sent`, "say it in the screen's allow, which the server checks, or in the allow of a view");
+    }
     if (e.k === "name" && !own.has(e.n) && isCollection(prog, e.n)) {
       fail(e.span, `${e.n} is a collection, and a screen reads its rows through a flow`, `flow ... (${e.n}) of a view, or a total that an effect keeps in a shared value`);
     }

@@ -1,6 +1,6 @@
 # Permissions as relationships
 
-Status: designed, for [roadmap](../roadmap.md) 5.2. Not built yet. The choices below were made with the owner on 10 December 2026: a relation is a collection of rows the compiler indexes, a person's value shown to a relation of its row is said in a view that names a purpose, and a relation crosses organisations only when it says so.
+Status: built in part, on main and not released yet: relations, read in effects, views, and screens (step 1 below). A person's value shown to a relation and relations across organisations are designed. For [roadmap](../roadmap.md) 5.2. The choices below were made with the owner on 10 December 2026: a relation is a collection of rows the compiler indexes, a person's value shown to a relation of its row is said in a view that names a purpose, and a relation crosses organisations only when it says so.
 
 ## What a program cannot say today
 
@@ -9,11 +9,7 @@ Status: designed, for [roadmap](../roadmap.md) 5.2. Not built yet. The choices b
 ## A relation
 
 ```sky
-enum Role {
-  owner
-  editor
-  reader
-}
+enum Role { Owner Editor Reader }
 
 record Membership {
   id: Id
@@ -29,15 +25,15 @@ relation members of Project in memberships by project
 
 `relation members of Project in memberships by project` says that a row of `memberships` ties its `person` to the `Project` its `project` names. The collection is one collection of records with a field `person: Id` and the field it names, an `Id`; a field `role` of an enum, when it has one, is the role. It is data: a person is made a member by writing a row, and stops being one when the row is dropped, by the effects the program has for it, under their own `allow`.
 
-`who in row.members` is a `Bool`: whether a row of the relation ties `who` to the row, where `row` is the row or its `Id`, so `project.members` reads the same when `project` is a field that names a project. `as owner`, or `as (owner, editor)`, asks for the role too. The server finds the rows of one project by an index of `project`, which it carries from one write to the next, so the test costs the members of that project and not every membership.
+`who in row.members` is a `Bool`: whether a row of the relation ties `who` to the row, where `row` is the row or its `Id`, so `project.members` reads the same when `project` is a field that names a project. `as Owner`, or `as (Owner, Editor)`, asks for the role too, a tag of the enum of the rows' `role`. The server finds the rows of one project by an index of `project`, which it carries from one write to the next, so the test costs the members of that project and not every membership.
 
 ## Where it is checked
 
 Where `allow` is checked today, and nowhere new:
 
-- An effect: `allow caller in projects[id].members as (owner, editor)`, with `is some` first as for any row: `allow projects[id] is some(p) and caller in p.members as owner`.
+- An effect: `allow caller in id.members as (Owner, Editor)`, or of a row it reads, `allow projects[id] is some(p) and caller in p.members as Owner`. It reads the relation's rows whole, as a `count` reads a collection, so the effect `locks memberships`: what it decides is decided on the rows as they are, and a membership is not written while it runs. An effect that makes a row writes its first ties with it, each with a new `Id` and naming it, in one transaction, as an organisation is made with its first member ([rule 1](../design-limits.md#transactions)): a row's ties are kept with it.
 - A view: `view Doc(Document) { allow caller in project.members ... }`. A flow of it sends a window the rows its person is a member of the project of, and only those, as a view's `allow` does today; the flow is worked out again when a membership comes or goes.
-- A screen: `allow caller in project.members` in its setup, with `project` a parameter.
+- A screen: `allow caller in project.members` in its setup, with `project` a parameter, checked when a window opens it; what it shows after comes through its flows. Its markup does not read a relation, whose rows a window is not sent.
 
 The roadmap wrote `view Doc to project.members`. A view says who reads it in `allow`, so a relation is read there too, and there is one way to say it.
 
@@ -71,6 +67,6 @@ The rows of a relation are an organisation's, as every row of a program with a t
 
 ## What is built, in order
 
-1. Relations: the declaration, `in row.members` and `as`, checked in effects, views, and screens, the index, the flows worked out again when a relation's rows change; `skelpy map`, `surface`, and `why` saying them.
+1. Relations: the declaration, `in row.members` and `as`, checked in effects, views, and screens, the index, the flows worked out again when a relation's rows change; `skelpy map`, `surface`, and `why` saying them. Built.
 2. A person's value shown to a relation of its row, in a view that says a purpose, with the record of processing and `why`; `projects/courses`, where the teacher sees the names and the marks of the class.
 3. Relations across organisations: guests.

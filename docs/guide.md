@@ -250,6 +250,16 @@ tenant Company members Member
 
 A window works in one company, which its address names, `/<company>/Projects`, and a person opens it only as a member. The home screen says `outside tenant`: it lists the companies a person belongs to, through a flow of the members, and opens one with `go Projects() in m.company`. An effect that makes a company says `outside tenant` too, writes its first member with it, `company: id`, and moves the window in with `tell go Projects() in id`. The operator's or the clock's work over every company says `across tenants`. The [reference](reference.md#organisations) has the rules, and `skelpy map` prints where each effect runs.
 
+## Relations
+
+A project its members work on, a document only they read, an owner who invites the others: who may do what is a row of data, kept in a collection, and a relation says what it ties.
+
+```sky fragment
+relation members of Project in memberships by project
+```
+
+A row of `memberships` ties its `person` to the project its `project` names, with its `role`, `Owner`, `Editor`, or `Reader`. `allow caller in project.members as Owner` lets only an owner call `invite`, which writes a membership; `view Doc(Document) { allow caller in project.members ... }` sends each window the documents of its own projects, and sends them again when the person is invited or leaves. An effect that reads a relation `locks memberships`, as one that counts a collection does, and `open_project` writes the project with its owner's membership in one call. The [reference](reference.md#relations) has the rules.
+
 ## What gets committed
 
 The log is append-only. A successful effect adds one event. A call of another effect stays in that same event: a `reject` anywhere in the chain appends nothing. A write of a row records that row, not the rest of the collection. Commits that are ready in the same turn share one `fsync`, and the acknowledgement is sent after it. Compaction rewrites the file, and so does `forget`, because both change bytes that were already written. The folded state, the patches, and `skelpy dev --at` read that log. The device does not download it.

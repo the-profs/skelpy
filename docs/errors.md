@@ -299,7 +299,7 @@ effect undo(who: Id) {
 
 ## must-lock
 
-An effect that walks every row of a collection, with `count`, `sum`, `fold`, or `map`, or writes the collection whole, says so with `locks` in its header: it then holds the whole collection, and no other call changes it meanwhile.
+An effect that walks every row of a collection, with `count`, `sum`, `fold`, or `map`, reads the rows of a relation, `caller in project.members`, or writes the collection whole, says so with `locks` in its header: it then holds the whole collection, and no other call changes it meanwhile.
 
 ```sky wrong
 record Seat {

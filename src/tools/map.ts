@@ -224,14 +224,20 @@ export function programMap(prog: Program): ProgramMap {
   for (const effect of effects) effect.from.sort();
   const views: ViewMap[] = [...prog.views.values()].map((view) => ({ name: view.name, of: view.of, fields: viewFields(view), allow: view.allow ? showExpr(view.allow) : "anyone" }));
   const invariants = prog.invariants.map((rule) => rule.text);
-  return { effects, state, records, fields: fieldMaps(prog), screens, flows, views, clock, gates, connections, invariants, guarantees: guaranteesOf(prog, screens) };
+  return { effects, state, records, fields: fieldMaps(prog), screens, flows, views, clock, gates, connections, invariants, guarantees: guaranteesOf(prog, screens, state) };
 }
 
 // Where each value of the program can go, as the compiler enforces it: each field of a record, through which views
 // and to whom, or nowhere; each shared value, to which screens, or none; each secret, to no window. A sentence changes
 // only when where a value can go changes, so `--diff` shows a review exactly that.
-function guaranteesOf(prog: Program, screens: ScreenMap[]): string[] {
+function guaranteesOf(prog: Program, screens: ScreenMap[], state: StateMap[]): string[] {
   const out: string[] = [...tenantGuarantees(prog)];
+  // Who a relation lets in changes as its rows do, so a review reads which effects write them.
+  for (const relation of prog.relations.values()) {
+    const by = state.find((one) => one.name === relation.collection)?.changedBy ?? [];
+    const role = relation.role ? ", with its role" : "";
+    out.push(`relation ${relation.name} ties a person to a ${relation.record} by a row of ${relation.collection} that names it by ${relation.by}${role}; ${by.length ? `it changes as ${by.join(", ")} write ${relation.collection}` : `no effect writes ${relation.collection}`}`);
+  }
   for (const record of prog.records.values()) {
     for (const item of record.fields) {
       const readers = readersOf(prog, record, item);

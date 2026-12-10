@@ -128,7 +128,18 @@ function flowText(prog: Program, flow: Item & { k: "flow" }): string {
   const kept = keptText(prog, flow.collection);
   const own = flow.where ? showExpr(flow.where) : null;
   const rows = kept ? (own ? `${kept}, where ${own}` : kept) : own ? `rows where ${own}` : "every row";
-  return `rows of ${flow.collection} through view ${view.name}: ${[...fields, ...copies].join(", ")}; open ${openTo(view.allow)}; ${rows}, at most ${flow.limit}, kept current`;
+  const ties = relationsIn(view.allow);
+  const again = ties.length ? `, and found again when the rows of ${ties.join(", ")} that tie the window's person change` : "";
+  return `rows of ${flow.collection} through view ${view.name}: ${[...fields, ...copies].join(", ")}; open ${openTo(view.allow)}; ${rows}, at most ${flow.limit}, kept current${again}`;
+}
+
+// The collections of the relations a condition reads (check/relation.ts).
+function relationsIn(expr: SExpr | null | undefined): string[] {
+  const found = new Set<string>();
+  if (expr) walkExpr(expr, (e) => {
+    if (e.k === "related" && e.rows?.k === "name") found.add(e.rows.n);
+  });
+  return [...found].sort();
 }
 
 function pureText(prog: Program, name: string): string {

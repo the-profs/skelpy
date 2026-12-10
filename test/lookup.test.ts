@@ -3,7 +3,7 @@
 import { describe, expect, test } from "bun:test";
 import { World } from "../src/runtime/world.ts";
 import { load } from "./helpers.ts";
-import { field, show, vid, vint, type Value } from "../src/value/value.ts";
+import { field, show, vid, vint, vtext, type Value } from "../src/value/value.ts";
 import { mapText, programMap } from "../src/tools/map.ts";
 import { mistakesOf } from "./helpers.ts";
 
@@ -138,5 +138,52 @@ screen Both sees ProductCard {
     expect(messages(row, rows)).toContain("catalog is a replica of products, and it is not compared with it");
     // The fields of the line itself are not the copy.
     expect(messages(row, screen.replace("line.price is some(price) and price == product.price", "line.product == product.id"))).toEqual([]);
+  });
+});
+
+// What a flow's rows are made from includes what its view's `allow` reads, as a copy its view reads is: a window is
+// sent the flow again when either changes, though no row of the collection did.
+describe("a flow follows what its view's allow reads", () => {
+  test("a shared value the allow reads, changed alone, sends the flow again", () => {
+    const world = new World(load(`record Post {
+  id: Id
+  title: Text
+}
+
+shared posts: List[Post] = []
+shared open_board = false
+
+view PostRow(Post) {
+  allow open_board
+  id
+  title
+}
+
+flow all_posts(posts) as PostRow limit 20
+
+effect post(title: Text) {
+  allow anyone
+  let id = Id.new()
+  posts[id] <- Post { id: id, title: title }
+}
+
+effect open_up() {
+  allow anyone
+  open_board <- true
+}
+
+screen Board {
+  for p in all_posts key p.id {
+    text "{p.title}"
+  }
+}
+`));
+    world.session("anna");
+    world.call("post", "anna", [vtext("first")]);
+    world.snapshot("anna", true);
+    world.call("open_up", "anna");
+    const changed = field(world.snapshot("anna", false), "changed");
+    const rows = changed ? field(changed, "all_posts") : undefined;
+    expect(rows).toBeDefined();
   });
 });

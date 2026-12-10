@@ -53,7 +53,7 @@ Each one: the problem today, what Skelpy would do, an example, and why only a la
 
 **A4. Permissions as relationships.**
 *Today:* "members of a project see its documents" is code repeated in every endpoint, or a separate service like OpenFGA that the code must remember to ask.
-*Skelpy:* `allow caller in project.members` and `view Doc to project.members`, with roles as data, checked by the compiler where today `allow` and views are checked.
+*Skelpy:* `relation members of Project in memberships by project`, and `allow caller in project.members as Owner` in an effect, a view, and a screen, with roles as data, checked by the compiler where `allow` is checked; a view's sends each window the rows of its person's projects ([design](design/relations.md)).
 *Only Skelpy:* the rule is in the same place as the data and the screen, so it cannot be forgotten.
 
 **A5. Screens accessible by construction.**

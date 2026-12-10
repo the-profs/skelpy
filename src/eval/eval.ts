@@ -1,6 +1,6 @@
 import { mentionsField } from "../check/walk.ts";
 import type { SExpr, SType } from "../syntax/expr.ts";
-import { rowAt } from "../value/rows.ts";
+import { fingerprint, rowAt, rowsWith } from "../value/rows.ts";
 import { equal, field, fitsInt, idOfHex, isTruthy, rec, reveal, shortId, show, vint, vbool, vtext, NONE, type Value } from "../value/value.ts";
 
 export type Env = Map<string, Value>;
@@ -62,6 +62,8 @@ export function evalExpr(e: SExpr, env: Env, hooks?: EvalHooks): Value {
     }
     case "forgotten":
       return vbool(hooks?.forgotten?.(evalExpr(e.subject, env, hooks)) ?? false);
+    case "related":
+      return vbool(related(e, env, hooks));
     case "bool":
       return vbool(e.v);
     case "money":
@@ -268,6 +270,27 @@ export function evalExpr(e: SExpr, env: Env, hooks?: EvalHooks): Value {
 // names are there for the rest of an `and` and for the block that the condition guards, so
 // `orders[id] is some(held) and held.owner == caller` reads `held` only when there is a row. The right
 // side of an `and` is not read when the left side does not hold.
+// Whether a row of the relation ties the person to the row: the rows of the relation are found by the row's Id, from
+// an index of the field that names it, so the test reads the rows of that one row.
+function related(e: SExpr & { k: "related" }, env: Env, hooks?: EvalHooks): boolean {
+  if (!e.rows || !e.by) throw new Error(`relation ${e.relation} is not settled`);
+  const rows = evalExpr(e.rows, env, hooks);
+  const who = reveal(evalExpr(e.who, env, hooks));
+  const given = reveal(evalExpr(e.row, env, hooks));
+  const row = given?.t === "rec" ? reveal(field(given, "id")) : given;
+  if (rows.t !== "list" || !who || !row) return false;
+  const print = fingerprint(row);
+  const found = print === null ? rows.xs : rowsWith(rows.xs, e.by, print);
+  return found.some((tie) => {
+    const by = reveal(field(tie, e.by!));
+    const person = reveal(field(tie, "person"));
+    if (!by || !person || !equal(by, row) || !equal(person, who)) return false;
+    if (!e.roles) return true;
+    const role = reveal(field(tie, "role"));
+    return role?.t === "tag" && e.roles.includes(role.name);
+  });
+}
+
 export function evalBound(e: SExpr, env: Env, hooks?: EvalHooks): { value: Value; binds: [string, Value][] } {
   if (e.k === "is" && e.pattern.k === "some" && e.pattern.name) {
     const subject = evalExpr(e.a, env, hooks);

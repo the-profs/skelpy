@@ -4,7 +4,9 @@
 import { showExpr } from "../syntax/show.ts";
 import type { Program } from "../check/program.ts";
 import type { Ui } from "../syntax/ui.ts";
-import { eachUi } from "../check/walk.ts";
+import { eachUi, walkExpr } from "../check/walk.ts";
+import type { Relation } from "../check/relation.ts";
+import type { SExpr } from "../syntax/expr.ts";
 import type { Event } from "../log/log.ts";
 import { equal, field, idKey, show, type Value } from "../value/value.ts";
 import { openTo, screenSurface } from "./surface.ts";
@@ -55,10 +57,23 @@ function rowReaches(prog: Program, row: Ui & { k: "for" }, fields: string[], ope
   }
   if (!view.fields.includes(name)) return [...out, `view ${view.name} does not show ${name}, so no window receives it`];
   out.push(`view ${view.name} shows ${name}, and is open ${to}`);
+  for (const relation of relationsOf(prog, view.allow)) {
+    out.push(`${relation.name.slice(relation.name.lastIndexOf(".") + 1)} is a relation: a row of ${relation.collection} ties the person to the ${relation.record} its ${relation.by} names, and the window receives the row again when such a row comes or goes`);
+  }
   const owner = view.owned.find((one) => one.name === name)?.to ?? record?.fields.find((one) => one.name === name)?.personal;
   if (owner) out.push(`${name} is personal data of ${owner}: only the window of the person ${owner} names receives it, and every other receives it sealed`);
   out.push(open);
   return out;
+}
+
+// The relations a condition reads, each once.
+function relationsOf(prog: Program, expr: SExpr | null): Relation[] {
+  const found = new Map<string, Relation>();
+  if (expr) walkExpr(expr, (e) => {
+    const relation = e.k === "related" ? prog.relations.get(e.relation) : undefined;
+    if (relation) found.set(relation.name, relation);
+  });
+  return [...found.values()];
 }
 
 // What the log says made a value: each event that changed it, who called it, when, and from what to what. A caller
