@@ -141,8 +141,10 @@ export function orphaned(tenant: Tenant, shared: Map<string, Value>): Value[] {
   for (const name of [...tenant.organisations, ...tenant.scoped.keys()]) {
     if (name === tenant.collection) continue;
     for (const row of listOf(shared.get(name))) {
+      // A row that names no organisation, as one written before the program had a tenant and not given one by a
+      // migration, is of none that was taken away.
       const id = organisationOf(tenant, name, row);
-      if (id && !there.has(idKey(id))) found.set(idKey(id), id);
+      if (id?.t === "id" && !there.has(idKey(id))) found.set(idKey(id), id);
     }
   }
   return [...found.values()];

@@ -423,6 +423,44 @@ test "two orgs are kept apart" {
     }
   });
 
+  test("a migration of an organisation's rows keeps the organisation of each", () => {
+    const dir = mkdtempSync(join(tmpdir(), "skelpy-tenant-"));
+    const path = join(dir, "app.sky.log");
+    const opened: World[] = [];
+    const open = (source: string, views = screens) => {
+      opened.at(-1)?.closeLog?.();
+      const world = new World(programOf(files(source, views)));
+      attachLog(world, path);
+      opened.push(world);
+      return world;
+    };
+    try {
+      const first = open(app);
+      first.session("anna");
+      const made = first.call("open_org", "anna", [vtext("Alpha")]);
+      if (!made.ok) throw new Error("not made");
+      expect(first.call("add_item", "anna", [vtext("first")]).ok).toBe(true);
+      first.flush?.();
+      // The record of an organisation's rows changes, and its migration says nothing of the organisation.
+      const renamed = app
+        .replace("record Item {\n  id: Id\n  title: Text\n}", "record Item {\n  id: Id\n  label: Text\n}\n\nmigrate Item 1 -> 2 {\n  Item { id: id, label: title }\n}")
+        .replaceAll("title: title", "label: title")
+        .replaceAll('title: "stamped', 'label: "stamped')
+        .replaceAll("p.title", "p.label")
+        .replaceAll("items[id].title", "items[id].label")
+        .replace("  title\n}", "  label\n}")
+        .replace("sort title", "sort label");
+      const again = open(renamed, { ...screens, "Items.skyview": screens["Items.skyview"].replace("{p.title}", "{p.label}") });
+      const items = again.read("items");
+      const row = items?.t === "list" ? items.xs[0]! : vtext("");
+      expect(show(field(row, "label")!)).toBe("first");
+      expect(show(field(row, "org")!)).toBe(show(made.result));
+    } finally {
+      for (const world of opened) world.closeLog?.();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   for (const every of [1000, 1]) {
     test(`a job keeps the organisation of the call that sent it, through a restart${every === 1 ? " from a checkpoint" : ""}`, () => {
       const dir = mkdtempSync(join(tmpdir(), "skelpy-tenant-"));
