@@ -121,24 +121,32 @@ export function reconnectView(host: SurfaceHost, session: string, cursor: bigint
   return projectSnapshot(host, session, false);
 }
 
-export function publishSession(host: SurfaceHost, session: string) {
+// What a window changed of its own, a value it keeps or where it scrolled: its flows and totals worked out again,
+// whole, for its next patch alone. They are the window's, and never what changed for the others, which is the
+// program's state (`lastChanged`).
+export function publishSession(host: SurfaceHost, session: string, own: Record<string, Value> = {}) {
   const screen = host.screenFor(session);
   const env = visibleEnv(host, session, screen);
   applyFlows(host, env, screen, session);
-  const changed: Record<string, Value> = {};
+  const changed = Object.assign((host.patches.extra[session] ??= {}), own);
   for (const flow of host.prog.flows.values()) {
-    if (env.has(flow.name)) changed[flow.name] = flowPatch(host.flow, session, flow.name, env.get(flow.name)!);
+    if (env.has(flow.name)) changed[flow.name] = wholeWindow(host, session, flow.name, env.get(flow.name)!);
   }
   for (const total of totalsOf(host.prog, screen)) changed[total.name] = env.get(total.name)!;
-  host.lastChanged = changed;
-  noteSession(host, session, "");
+  noteSession(host, session, "", changed);
 }
 
-export function noteSession(host: SurfaceHost, session: string, effect: string) {
-  const fields = Object.keys(host.lastChanged).filter((name) => !host.prog.flows.has(name) && !collectionName(host.prog, name));
-  const flows = Object.keys(host.lastChanged).filter((name) => host.prog.flows.has(name));
+// A flow sent whole, which the window takes in place of what it holds; the next patch is a change from it.
+function wholeWindow(host: SurfaceHost, session: string, name: string, value: Value): Value {
+  host.flow.seen.set(`${session}\0${name}`, value);
+  return value;
+}
+
+export function noteSession(host: SurfaceHost, session: string, effect: string, changes: Record<string, Value> = host.lastChanged) {
+  const fields = Object.keys(changes).filter((name) => !host.prog.flows.has(name) && !collectionName(host.prog, name));
+  const flows = Object.keys(changes).filter((name) => host.prog.flows.has(name));
   for (const flow of host.prog.flows.values()) {
-    if (flowChanged(host.prog, flow, host.lastChanged) && !flows.includes(flow.name)) flows.push(flow.name);
+    if (flowChanged(host.prog, flow, changes) && !flows.includes(flow.name)) flows.push(flow.name);
   }
   host.lastFields = fields;
   host.lastFlows = flows;
@@ -307,10 +315,14 @@ function visibleEnv(host: SurfaceHost, session: string, screen: ScreenItem, with
 }
 
 function clientChanges(host: SurfaceHost, session: string, env: Env): Record<string, Value> {
-  const changed: Record<string, Value> = { ...(host.patches.extra[session] ?? {}) };
+  const own = host.patches.extra[session] ?? {};
+  const changed: Record<string, Value> = { ...own };
   delete host.patches.extra[session];
   const screen = host.screenFor(session);
   for (const [name, value] of Object.entries(host.lastChanged)) {
+    // What changed for every window is the program's state, and presence, which each window works out as its own. A
+    // value a window keeps, and a flow, are its own, and never taken from what another window changed.
+    if (name !== "presence" && !host.prog.shared.has(name) && !host.hasPresence(session, name)) continue;
     const next = name === "presence" && env.has("presence")
       ? env.get("presence")!
       : host.hasPresence(session, name) && env.has(name)
@@ -321,7 +333,8 @@ function clientChanges(host: SurfaceHost, session: string, env: Env): Record<str
   }
   for (const flow of host.prog.flows.values()) {
     if (flowChanged(host.prog, flow, host.lastChanged) && env.has(flow.name)) {
-      changed[flow.name] = flowPatch(host.flow, session, flow.name, env.get(flow.name)!);
+      // A flow the window is sent whole already is sent whole again, as it is now.
+      changed[flow.name] = flow.name in own ? wholeWindow(host, session, flow.name, env.get(flow.name)!) : flowPatch(host.flow, session, flow.name, env.get(flow.name)!);
     }
   }
   for (const total of totalsOf(host.prog, screen)) {
