@@ -32,4 +32,4 @@ Skelpy already knows whose each value is (`personal`), what each field is kept f
 
 ## What it does not do
 
-The program's word that a system keeps nothing, or that its delete deletes everything, is not checked. A model is asked one prompt, with no conversation and no tools. An answer is read as a record whose fields a row holds, or a list of them: one with records inside is not read yet.
+The program's word that a system keeps nothing, or that its delete deletes everything, is not checked. A model is asked one prompt, with no conversation and no tools. An answer is read from JSON only: XML, a form, or a stream of events is not.

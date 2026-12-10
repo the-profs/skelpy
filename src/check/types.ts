@@ -1370,11 +1370,12 @@ class Checker {
   // never run; it holds what it was given, so it is a person's when what was sent is (expr, by its marks).
   private outsideCall(e: SExpr & { k: "method" }, secret: { name: string; source: string }, args: Ty[]): Ty {
     const name = secret.name;
-    // `crm.get[Order](path)` reads the answer as JSON, a record whose fields are those a row holds, or a list of them.
+    // `crm.get[Order](path)` reads the answer as JSON as the kind it names: a record, a list, an Option, or a value,
+    // with records and lists inside.
     const answer = (): Ty => {
       if (!e.kind) return TEXT;
-      if (e.kind.name === "List" && e.kind.arg) return { k: "list", of: this.queryRow(e.kind.arg, "an answer") };
-      return this.queryRow(e.kind, "an answer");
+      this.answerKind(e.kind, new Set());
+      return this.declared(e.kind);
     };
     if (secret.source === "model") {
       if (e.name !== "ask") this.err(e.span, `${name} is a model, and a model is asked: ${name}.ask(prompt)`);
@@ -1390,12 +1391,26 @@ class Checker {
     return answer();
   }
 
-  // The kind of a query's rows: a record whose fields a column can hold, each an Int, a Text, a Bool, an amount, an
-  // Id, a Time, a tag of an enum, or an Option of one. Each row is checked against it when it comes.
-  private queryRow(kind: SType, what = "the rows of a query"): Ty {
+  // A kind an answer of JSON is read as: what a value holds, a record of such kinds, or a list or an Option of one.
+  private answerKind(kind: SType, seen: Set<string>): void {
+    if ((kind.name === "Option" || kind.name === "List") && kind.arg) return this.answerKind(kind.arg, seen);
+    if (["Int", "Text", "Bool", "Money", "Id", "Time"].includes(kind.name) || this.prog.enums.has(kind.name)) return;
     const record = this.prog.records.get(kind.name);
     if (!record) {
-      this.err(kind.span, `${what === "an answer" ? "an answer is read as a record, or a list of them" : `${what} are read as a record`}, and ${kind.name} is not one`);
+      this.err(kind.span, `an answer is read as a record, a list, an Option, or a value, and ${kind.name} is not one`);
+      return;
+    }
+    if (seen.has(record.name)) return;
+    seen.add(record.name);
+    for (const field of record.fields) this.answerKind(field.type, seen);
+  }
+
+  // The kind of a query's rows: a record whose fields a column can hold, each an Int, a Text, a Bool, an amount, an
+  // Id, a Time, a tag of an enum, or an Option of one. Each row is checked against it when it comes.
+  private queryRow(kind: SType): Ty {
+    const record = this.prog.records.get(kind.name);
+    if (!record) {
+      this.err(kind.span, `the rows of a query are read as a record, and ${kind.name} is not one`);
       return ANY;
     }
     const column = (type: SType): boolean => {

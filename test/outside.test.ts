@@ -213,6 +213,40 @@ effect status() -> Text {
     expect(world.logs.at(-1)).toContain("crm: the service answered 503");
   });
 
+  test("an answer is read with records and lists inside, and the kind of each field is checked", async () => {
+    const world = make(`record Item {
+  name: Text
+  qty: Int
+}
+
+record Order {
+  id: Id
+  items: List[Item]
+  note: Option[Text]
+  total: Money[eur]
+}
+
+effect order() -> Order {
+  allow anyone
+  crm.get[Order]("/orders/1")
+}
+
+effect count() -> Int {
+  allow anyone
+  crm.get[Int]("/count")
+}`);
+    const id = "0123456789abcdef0123456789abcdef";
+    world.useClient("crm", async (call) => ("path" in call && call.path === "/count" ? "3" : JSON.stringify({ id, items: [{ name: "pen", qty: 2 }, { name: "ink", qty: 1 }], note: null, total: { amount: "4.20", currency: "EUR" } })));
+    const read = (await world.callAndWait("order", "anna", [])).result!;
+    expect(listOf(field(read, "items")).map((item) => [field(item, "name"), field(item, "qty")])).toEqual([[vtext("pen"), { t: "int", n: 2n }], [vtext("ink"), { t: "int", n: 1n }]]);
+    expect([field(read, "note"), field(read, "total")]).toEqual([{ t: "none" }, { t: "money", cents: 420n, cur: "EUR" }]);
+    expect(idKey(field(read, "id")!)).toBe(id);
+    expect((await world.callAndWait("count", "anna", [])).result).toEqual({ t: "int", n: 3n });
+    world.useClient("crm", async () => JSON.stringify({ id, items: [{ name: "pen", qty: 2, colour: "red" }], total: 5 }));
+    expect(await world.callAndWait("order", "anna", [])).toEqual({ ok: false, failure: "unavailable" });
+    expect(world.logs.at(-1)).toContain("crm: item 1 of items of the answer of crm has colour, which is not a field of Item");
+  });
+
   test("a model asked and a path read are asked again when the other system was busy, and a post is not", async () => {
     const real = globalThis.fetch;
     const statuses = [503, 429, 200];
