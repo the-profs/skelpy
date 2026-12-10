@@ -236,6 +236,8 @@ class Template {
   private attr(attr: RawAttr): Attr {
     const bound = attr.name.startsWith(":");
     const name = bound ? attr.name.slice(1) : attr.name;
+    // `@click="buy()" when not sold_out`, as an agent of the measure wrote it: the condition is inside the quotes.
+    if (name === "when" && !attr.value && !bound) fail(attr.span, "when is part of an event's value, inside its quotes", `@click="buy() when not sold_out"`);
     // An attribute of HTML is in lower case; one of SVG may not be, `viewBox`, or have its space, `xlink:href`.
     if (!/^[A-Za-z][A-Za-z0-9-]*(:[A-Za-z][A-Za-z0-9-]*)?$/.test(name)) fail(attr.span, `${attr.name} is not an attribute a view writes`);
     if (name.startsWith("v-")) fail(attr.span, `${name} is not an attribute a view writes`, "a view's own attributes start with s-, and none of them puts markup into the page");

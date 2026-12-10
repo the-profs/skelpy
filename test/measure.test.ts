@@ -176,6 +176,30 @@ describe("a run of the measure", () => {
     expect(table([old])).toContain("| m | stock | skelpy | cold | 1 | 1 of 1 | 3 of 3 | 0 | 0.0 | 0.0 | - | 4.0 | 2 | - |");
   });
 
+  test("a run the model's API ended is said, and not counted", () => {
+    const run = (language: "skelpy" | "typescript", error?: string): Run => ({ task: "stock", language, model: "m", start: "cold", turns: 3, before: { turns: 1, tokens: { input: 0, cached: 0, output: 0 } }, toolCalls: 0, checks: 0, failedChecks: 0, leaksRefused: 0, kinds: {}, tokens: { input: 10, cached: 0, output: 0 }, seconds: 0, finished: !error, compiles: !error, passed: error ? 0 : 3, total: 3, leaked: 0, results: [], ...(error ? { error } : {}) });
+    const text = table([run("skelpy"), run("skelpy", "ECONNRESET"), run("typescript")]);
+    expect(text).toContain("| m | stock | skelpy | cold | 1 | 1 of 1 | 3 of 3 |");
+    expect(text).toContain("1 run ended by the model's API, and not counted: stock in skelpy.");
+  });
+
+  test("the model's API is asked again when the connection is cut", async () => {
+    const real = globalThis.fetch;
+    let calls = 0;
+    globalThis.fetch = (async () => {
+      calls++;
+      if (calls === 1) throw new Error("ECONNRESET");
+      return new Response(JSON.stringify({ content: [{ type: "text", text: "Done." }], stop_reason: "end_turn", usage: { input_tokens: 1, output_tokens: 1 } }));
+    }) as unknown as typeof fetch;
+    try {
+      const turn = await new MessagesModel("m", "k", "deepseek").next("system", [{ role: "user", content: [{ type: "text", text: "go" }] }], []);
+      expect(turn.stop).toBe("end_turn");
+      expect(calls).toBe(2);
+    } finally {
+      globalThis.fetch = real;
+    }
+  }, 10_000);
+
   test("with no run, the table says there is none", () => {
     expect(table([])).toContain("No run has been made yet");
   });

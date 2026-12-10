@@ -538,3 +538,9 @@ describe("a derived value", () => {
     expect(mistakes({ "Home.skyview": home(`  <p>{name}</p>`, `${plain}  derived name = "x"\n`) })[0]).toBe("Home.skyview:3: name is already made here, and a derived value of that name would hide it");
   });
 });
+
+describe("what agents of the measure wrote in a view", () => {
+  test("a when outside an event's quotes is said to go inside them", () => {
+    expect(mistakes({ "Home.skyview": home(`  <main><button @click="book()" when not ready>Save</button></main>`, withApp) }).join("\n")).toContain("when is part of an event's value, inside its quotes");
+  });
+});
