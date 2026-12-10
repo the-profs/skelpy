@@ -3,15 +3,19 @@ import { conjuncts, eachUi, freeNames } from "../../check/walk.ts";
 import type { Ui } from "../../syntax/ui.ts";
 import { rowDelta } from "../../value/delta.ts";
 import { evalExpr, type Env } from "../../eval/eval.ts";
+import { keptTo, sameOrganisation } from "../tenant.ts";
 import type { SExpr } from "../../syntax/expr.ts";
 import type { Item } from "../../syntax/parser.ts";
-import { fingerprint, rowAt, rowsWith } from "../../value/rows.ts";
+import { fingerprint, rowAt, rowsStamp, rowsWith } from "../../value/rows.ts";
 import { field, isTruthy, rec, reveal, show, NONE, type Value } from "../../value/value.ts";
 
 export type FlowCache = {
   on: boolean;
   seq: bigint;
   windows: Map<string, { value: Value; start: number }>;
+  // Windows kept past a commit, by the same key, with what the rows they were found among were at (`rowsStamp`): a
+  // commit to the rows of one organisation, or one person, leaves the windows of the others as they were.
+  lasting: Map<string, { value: Value; start: number; stamp: string }>;
   applied: Map<string, number>;
   names: Map<string, string[]>;
   calls: Map<string, Map<string, SExpr[]>>;
@@ -26,6 +30,7 @@ export function createFlowCache(): FlowCache {
     on: false,
     seq: -1n,
     windows: new Map(),
+    lasting: new Map(),
     applied: new Map(),
     names: new Map(),
     calls: new Map(),
@@ -51,23 +56,32 @@ export function screenCalls(cache: FlowCache, screen: Item & { k: "screen" }): M
 }
 
 // What a row must meet to be in a window: the flow's `where`, and the `allow` of its view, which says who may
-// see the row. They are one condition, so the plan, the cache, and the window all read the same thing.
-const conditions = new WeakMap<object, SExpr | null>();
+// see the row. They are one condition, so the plan, the cache, and the window all read the same thing. In a program
+// with a tenant, a window reads the rows of its organisation only, or, on a screen outside any, `outside`, those
+// runtime/tenant.ts says.
+const conditions = [new WeakMap<object, SExpr | null>(), new WeakMap<object, SExpr | null>()];
 
-export function rowCondition(prog: Program, flow: Item & { k: "flow" }): SExpr | null {
-  if (conditions.has(flow)) return conditions.get(flow)!;
+export function rowCondition(prog: Program, flow: Item & { k: "flow" }, outside = false): SExpr | null {
+  const kept = conditions[outside ? 1 : 0]!;
+  if (kept.has(flow)) return kept.get(flow)!;
   const allow = prog.views.get(flow.view)?.allow ?? null;
   const open = !allow || (allow.k === "name" && allow.n === "anyone");
-  const found = open ? flow.where : flow.where ? { k: "binop" as const, op: "and", a: flow.where, b: allow, span: flow.span } : allow;
-  conditions.set(flow, found);
+  const parts = [keptTo(prog, flow.collection, flow.span, outside), flow.where, open ? null : allow].filter((part): part is SExpr => part !== null);
+  const found = parts.length ? parts.reduce((a, b) => ({ k: "binop" as const, op: "and", a, b, span: flow.span })) : null;
+  kept.set(flow, found);
   return found;
+}
+
+// Whether a window's names are those of a screen outside any organisation: its `tenant` is none.
+function outsideOf(prog: Program, env: Env): boolean {
+  return !!prog.tenant && env.get("tenant")?.t === "none";
 }
 
 export function flowNames(prog: Program, cache: FlowCache, flow: Item & { k: "flow" }): string[] {
   const found = cache.names.get(flow.name);
   if (found) return found;
-  const condition = rowCondition(prog, flow);
-  const names = condition ? [...new Set(freeNames(condition))] : [];
+  const conditions = [rowCondition(prog, flow), rowCondition(prog, flow, true)].filter((one): one is SExpr => one !== null);
+  const names = [...new Set(conditions.flatMap((one) => freeNames(one)))];
   cache.names.set(flow.name, names);
   return names;
 }
@@ -100,9 +114,24 @@ export function cachedWindow(
       cache.applied.set(flow.name, hit.start);
       return hit.value;
     }
+    const stamp = windowStamp(prog, flow, env);
+    const kept = stamp === null ? undefined : cache.lasting.get(cacheKey);
+    if (kept && kept.stamp === stamp) {
+      cache.windows.set(cacheKey, kept);
+      cache.applied.set(flow.name, kept.start);
+      return kept.value;
+    }
   }
   const value = computeWindow(prog, cache, flow, env, offset, cap);
-  if (cacheKey) cache.windows.set(cacheKey, { value, start: cache.applied.get(flow.name) ?? offset ?? 0 });
+  if (cacheKey) {
+    const found = { value, start: cache.applied.get(flow.name) ?? offset ?? 0 };
+    cache.windows.set(cacheKey, found);
+    const stamp = windowStamp(prog, flow, env);
+    if (stamp !== null) {
+      if (cache.lasting.size >= LASTING) cache.lasting.clear();
+      cache.lasting.set(cacheKey, { ...found, stamp });
+    }
+  }
   return value;
 }
 
@@ -135,27 +164,46 @@ function windowKey(prog: Program, cache: FlowCache, flow: Item & { k: "flow" }, 
 
 // Below this many rows a pass over the list is cheaper than an index.
 const INDEXED = 64;
+// The windows kept past a commit, at most; past it they are found again.
+const LASTING = 10000;
+
+// What the rows a window is found among are at, when the flow finds them by a field equal to a value of the window
+// and its view reads no copy, which changes apart: null when it cannot say, and the window is found again.
+function windowStamp(prog: Program, flow: Item & { k: "flow" }, env: Env): string | null {
+  const coll = env.get(flow.collection);
+  if (coll?.t !== "list" || coll.xs.length < INDEXED || prog.views.get(flow.view)?.lookups.length) return null;
+  const plan = planFor(prog, flow, outsideOf(prog, env));
+  if (!plan) return null;
+  let print: string | null;
+  try {
+    print = fingerprint(evalExpr(plan.probe, env));
+  } catch {
+    return null;
+  }
+  return print === null ? null : rowsStamp(coll.xs, plan.field, print);
+}
 
 // How a `where` that holds `field == something` finds its rows without reading the others. `probe` is
 // what the field must equal and depends on the caller, the parameters and the shared state, never on the
 // row, so it has one value for a window. The rows found are still tested against the whole `where`.
 type Plan = { field: string; probe: SExpr };
 
-const plans = new WeakMap<object, Plan | null>();
+const plans = [new WeakMap<object, Plan | null>(), new WeakMap<object, Plan | null>()];
 
 // A name stands for the row's field when the row has it, except `caller` and the parameters, which the
 // row never shadows. So `field` is a name that is one of the record's fields and not one of those, and
 // `probe` mentions no such name either.
-function planFor(prog: Program, flow: Item & { k: "flow" }): Plan | null {
-  if (plans.has(flow)) return plans.get(flow)!;
-  const found = makePlan(prog, flow);
-  plans.set(flow, found);
+function planFor(prog: Program, flow: Item & { k: "flow" }, outside: boolean): Plan | null {
+  const kept = plans[outside ? 1 : 0]!;
+  if (kept.has(flow)) return kept.get(flow)!;
+  const found = makePlan(prog, flow, outside);
+  kept.set(flow, found);
   return found;
 }
 
-function makePlan(prog: Program, flow: Item & { k: "flow" }): Plan | null {
+function makePlan(prog: Program, flow: Item & { k: "flow" }, outside: boolean): Plan | null {
   const fields = rowFields(prog, flow);
-  const condition = rowCondition(prog, flow);
+  const condition = rowCondition(prog, flow, outside);
   if (!condition || !fields) return null;
   const free = (name: string) => name !== "caller" && !flow.params.some((p) => p.name === name);
   const ofRow = (name: string) => free(name) && fields.has(name);
@@ -174,7 +222,7 @@ function makePlan(prog: Program, flow: Item & { k: "flow" }): Plan | null {
 // The rows the window may hold, in the order of the list, or null when every row must be read.
 function candidates(prog: Program, flow: Item & { k: "flow" }, rows: readonly Value[], env: Env): Value[] | null {
   if (rows.length < INDEXED) return null;
-  const plan = planFor(prog, flow);
+  const plan = planFor(prog, flow, outsideOf(prog, env));
   if (!plan) return null;
   let print: string | null;
   try {
@@ -199,7 +247,7 @@ function computeWindow(prog: Program, cache: FlowCache, flow: Item & { k: "flow"
   const last = Math.max(0, xs.length - take);
   const start = offset === null ? (flow.fromEnd ? last : 0) : Math.min(Math.max(0, offset), last);
   cache.applied.set(flow.name, start);
-  xs = xs.slice(start, start + take).map((row) => project(prog, flow.view, row, env));
+  xs = xs.slice(start, start + take).map((row) => project(prog, flow, row, env));
   return { t: "list", xs };
 }
 
@@ -222,7 +270,7 @@ export function cachedTotal(prog: Program, cache: FlowCache, logSeq: bigint, tot
   // since each row it walks copies the scope.
   const view = prog.views.get(flow.view);
   const found = rowsOf(prog, flow, env);
-  const rows = view?.lookups.length ? found.map((row) => project(prog, flow.view, row, env)) : found;
+  const rows = view?.lookups.length ? found.map((row) => project(prog, flow, row, env)) : found;
   const scope: Env = new Map();
   for (const name of freeNames(total.expr)) {
     const value = env.get(name);
@@ -262,7 +310,7 @@ export function totalsOf(prog: Program, screen: Item & { k: "screen" }): Total[]
 function rowsOf(prog: Program, flow: Item & { k: "flow" }, env: Env): Value[] {
   const coll = env.get(flow.collection);
   const rows = coll?.t === "list" ? coll.xs : [];
-  const where = rowCondition(prog, flow);
+  const where = rowCondition(prog, flow, outsideOf(prog, env));
   // One scope serves every row: a row sets its fields, and puts back what they shadowed after.
   const scope = new Map(env);
   const passes = (row: Value): boolean => {
@@ -291,13 +339,17 @@ function rowsOf(prog: Program, flow: Item & { k: "flow" }, env: Env): Value[] {
 
 // A row reaches a window as its view: the fields that the view lists, and no other, and those it reads from a row of
 // a replica, as an Option, since the copy may have no such row.
-function project(prog: Program, viewName: string, row: Value, env: Env): Value {
-  const view = prog.views.get(viewName);
+function project(prog: Program, flow: Item & { k: "flow" }, row: Value, env: Env): Value {
+  const view = prog.views.get(flow.view);
   if (!view || row.t !== "rec") return rec({});
   const allowed = new Set(view.fields);
   // A personal field keeps its mark here, and the surface seals it for every window but its subject's.
   const shown = row.f.filter(([key]) => allowed.has(key));
-  for (const lookup of view.lookups) shown.push([lookup.name, copied(env.get(lookup.replica), field(row, lookup.key), lookup.field)]);
+  for (const lookup of view.lookups) {
+    // A copy of an organisation's rows gives the row of the same organisation only (runtime/tenant.ts).
+    const same = (found: Value) => !prog.tenant || sameOrganisation(prog.tenant, flow.collection, row, lookup.replica, found);
+    shown.push([lookup.name, copied(env.get(lookup.replica), field(row, lookup.key), lookup.field, same)]);
+  }
   // A field that reaches only its owner is marked as the owner's, as a personal value is, and the surface seals it
   // for every other window, which reads it as none.
   for (const owned of view.owned) {
@@ -310,10 +362,10 @@ function project(prog: Program, viewName: string, row: Value, env: Env): Value {
   return rec(Object.fromEntries(shown));
 }
 
-function copied(replica: Value | undefined, key: Value | undefined, name: string): Value {
+function copied(replica: Value | undefined, key: Value | undefined, name: string, same: (found: Value) => boolean): Value {
   if (replica?.t !== "list" || !key) return NONE;
   const found = replica.xs[rowAt(replica.xs, key, true)];
-  const value = found?.t === "rec" ? field(found, name) : undefined;
+  const value = found?.t === "rec" && same(found) ? field(found, name) : undefined;
   if (!value) return NONE;
   return value.t === "some" || value.t === "none" ? value : { t: "some", v: value };
 }

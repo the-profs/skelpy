@@ -24,7 +24,11 @@ export function mapChildExprs(e: SExpr, fn: (child: SExpr) => SExpr): SExpr {
       const i = fn(e.i);
       return a === e.a && i === e.i ? e : { ...e, a, i };
     }
-    case "call":
+    case "call": {
+      const args = mapAll(e.args, fn);
+      const place = e.in && fn(e.in);
+      return args === e.args && place === e.in ? e : { ...e, args, ...(place ? { in: place } : {}) };
+    }
     case "preview":
     case "phrase": {
       const args = mapAll(e.args, fn);
@@ -33,7 +37,8 @@ export function mapChildExprs(e: SExpr, fn: (child: SExpr) => SExpr): SExpr {
     case "method": {
       const recv = fn(e.recv);
       const args = mapAll(e.args, fn);
-      return recv === e.recv && args === e.args ? e : { ...e, recv, args };
+      const place = e.in && fn(e.in);
+      return recv === e.recv && args === e.args && place === e.in ? e : { ...e, recv, args, ...(place ? { in: place } : {}) };
     }
     case "list": {
       const xs = mapAll(e.xs, fn);
@@ -212,8 +217,13 @@ export function mapStmtExprs(stmt: Stmt, fn: (e: SExpr) => SExpr) {
       if (stmt.k === "write") stmt.expr = fn(stmt.expr);
       return;
     case "call":
-    case "stop":
+      stmt.args = mapAll(stmt.args, fn);
+      if (stmt.in) stmt.in = fn(stmt.in);
+      return;
     case "tell":
+      stmt.args = mapAll(stmt.args, fn);
+      return;
+    case "stop":
       stmt.args = mapAll(stmt.args, fn);
       return;
     case "after":
@@ -278,6 +288,7 @@ export function uiActions(node: Ui): Action[] {
 
 export function mapActionExprs(action: Action, fn: (e: SExpr) => SExpr) {
   if (action.k === "call" || action.k === "go") action.args = mapAll(action.args, fn);
+  if (action.k === "go" && action.in) action.in = fn(action.in);
   if (action.k === "assign") action.expr = fn(action.expr);
 }
 

@@ -2,6 +2,7 @@
 // "The surface of a screen"). Each name the screen reads and where it lives, what of it is a person's, what is a
 // copy that may be old; each pure the window runs; each effect it may call, who may, and what that changes; and the
 // screens it opens. A person, an auditor, or an agent reads what a window receives here, and not in the code.
+import { keptText, membersText, oneOf } from "./organisations.ts";
 import { showExpr, showType } from "../syntax/show.ts";
 import type { Program } from "../check/program.ts";
 import type { SExpr } from "../syntax/expr.ts";
@@ -77,7 +78,7 @@ export function screenSurface(prog: Program, name: string, map: ProgramMap = pro
   return {
     screen: name,
     address: addressText(prog, screen),
-    allow: openTo(screen.allow),
+    allow: membersText(prog, screen) ? `to ${membersText(prog, screen)}${screen.allow ? `, ${openTo(screen.allow)}` : ""}` : openTo(screen.allow),
     reads,
     runs: [...runs].sort().map((pure) => pureText(prog, pure)),
     calls: [...calls].sort().flatMap((call) => map.effects.filter((effect) => effect.name === call)),
@@ -102,7 +103,8 @@ export function openTo(allow: SExpr | null | undefined): string {
 // `/Seats/<room>`, or `/` for the home screen when it takes nothing.
 function addressText(prog: Program, screen: Item & { k: "screen" }): string {
   if (screen.params.length === 0 && [...prog.screens.values()][0] === screen) return "/";
-  return `/${[screen.name, ...screen.params.map((param) => `<${param.name}>`)].join("/")}`;
+  const organisation = membersText(prog, screen) ? [`<${oneOf(prog)}>`] : [];
+  return `/${[...organisation, screen.name, ...screen.params.map((param) => `<${param.name}>`)].join("/")}`;
 }
 
 function sharedText(map: ProgramMap, name: string, fields: Set<string> | null): string {
@@ -123,7 +125,9 @@ function flowText(prog: Program, flow: Item & { k: "flow" }): string {
     return owner ? `${field} (personal data of ${owner}, to that person only)` : field;
   });
   const copies = view.lookups.map((lookup) => `${lookup.name} (a copy read from ${lookup.replica}, which may be old)`);
-  const rows = flow.where ? `rows where ${showExpr(flow.where)}` : "every row";
+  const kept = keptText(prog, flow.collection);
+  const own = flow.where ? showExpr(flow.where) : null;
+  const rows = kept ? (own ? `${kept}, where ${own}` : kept) : own ? `rows where ${own}` : "every row";
   return `rows of ${flow.collection} through view ${view.name}: ${[...fields, ...copies].join(", ")}; open ${openTo(view.allow)}; ${rows}, at most ${flow.limit}, kept current`;
 }
 

@@ -1,6 +1,6 @@
 # Organisations kept apart
 
-Status: designed, for [roadmap](../roadmap.md) 5.1. Not built yet. The choices below were made with the owner on 10 December 2026: a person may belong to more than one organisation, a row's organisation is a field the compiler adds and fills, and an effect crosses organisations only when it says so.
+Status: built on `main`, for [roadmap](../roadmap.md) 5.1. The choices below were made with the owner on 10 December 2026: a person may belong to more than one organisation, a row's organisation is a field the compiler adds and fills, and an effect crosses organisations only when it says so. [What building it changed](#what-building-it-changed) says where the program that was built differs from the design, and why.
 
 ## The problem
 
@@ -59,3 +59,16 @@ shared projects: List[Project] = []
 1. The compiler: `tenant ... members ...`, the field it adds, `tenant` as a name, `outside tenant`, `across tenants`, and the refusals: a record written with the field, an effect across organisations not called by the operator or the clock.
 2. The runtime: each collection read and written inside the organisation of the call, the field filled, the address of a window and the check of membership on every call and screen, messages that keep their organisation.
 3. The tools: `skelpy map` with the boundary and the effects that cross it, `skelpy surface` with the organisation a screen runs in, and a project written as a user would, with two companies and a person in both, checked in a real browser.
+
+All three are built: `src/check/tenant.ts`, `src/runtime/tenant.ts`, `src/tools/organisations.ts`, and [`projects/teams`](../../projects/teams).
+
+## What building it changed
+
+- **The first member is a message.** An effect writes one row, so an effect that makes an organisation does not also write its first member: it says `outside tenant`, touches no organisation's rows, and the messages it sends run inside the organisation it made. `open_company` sends `join(caller)`, which writes the member there. Until it is taken the person is not yet a member, so the window does not move into the organisation from the effect: the home screen lists it a moment later, from the members that name the person.
+- **A gate may cross organisations,** as the operator and the clock may: a gate is a system the operator connected, and what it sends is checked by the effect it calls. `every` and a gate run effects outside any organisation or across them, since no one call of theirs is in one.
+- **A message keeps its organisation,** through a restart: a message and a job of `after` carry the organisation of the call that sent it, in the log and in a checkpoint, and run in it. An effect across organisations sends none to an effect of one, which would not know which.
+- **A copy of the organisations is kept as they are.** A replica of the companies is read inside a company as that company only, so the page of a person's companies shows each one's name from a copy without showing the others'.
+- **A screen outside any organisation** says so in its setup, `outside tenant`, and the home screen is one, since a window opens at `/` in none. There a flow of the members reads the rows that name the caller, and of every other organisation's collection none; a `go` into an organisation names it, `go Projects() in m.company`, and the server checks the person is a member. A window goes from a screen of an organisation to another of the same one by `go`, and an effect tells a window to go to a screen of an organisation only from inside it.
+- **A test and the operator name the organisation:** `add_project("x") as anna in acme` in a test, and `skelpy call add_project app.sky x --in <company>` for the operator, which a stamp of `--remote` signs with the call. A call in an organisation that is not there is refused.
+- **What it costs.** A call reads the rows of its organisation through an index the server carries from one write to the next, and puts back what it wrote with the places of the rows carried, so it costs the rows of its organisation and the copy of the list that any write makes. A window of an organisation is not worked out again after a commit that did not touch its rows, which serves a window of one person's rows too. `bench/tenant.ts` measures a call among 20,000 rows of 100 organisations, each with a window, against the same program without a tenant.
+- **Not built yet:** a migration of a record of an organisation's rows, which does not compile in a program with a tenant; and an organisation dropped with its rows: an effect of it may drop its row, and its rows stay, which no call reaches since the organisation is not there. A person leaves an organisation when an effect of it drops their member row.

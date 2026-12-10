@@ -23,7 +23,7 @@ import { postgresDriver } from "../db/postgres.ts";
 import { sqliteDriver } from "../db/sqlite.ts";
 import { mysqlDriver } from "../db/mysql.ts";
 import { encode } from "../value/codec.ts";
-import { rec, vint, vtext, type Value } from "../value/value.ts";
+import { rec, setField, vint, vtext, type Value } from "../value/value.ts";
 import { operatorText } from "../runtime/call/admit.ts";
 import { World } from "../runtime/world.ts";
 import { renderErrors } from "../errors/render.ts";
@@ -619,7 +619,10 @@ const COMMANDS: Record<string, Command> = {
     min: 2,
     max: Infinity,
     help: "call an effect as the operator, on the log or through the server that holds it",
-    flags: { "--remote": { kind: "url", value: "<url>", help: "send the call to a server, signed with SKELPY_OPERATOR_KEY" } },
+    flags: {
+      "--remote": { kind: "url", value: "<url>", help: "send the call to a server, signed with SKELPY_OPERATOR_KEY" },
+      "--in": { kind: "text", value: "<id>", help: "the organisation the call runs in, in a program with a tenant" },
+    },
     run: call,
   },
   operator: {
@@ -726,6 +729,11 @@ async function call(a: Parsed) {
     throw new Error(`${sky} has no effect ${effect}${near ? `; did you mean ${near}?` : ""}`);
   }
   const args = callArgs(effect, decl.params, values);
+  const within = a.flags.get("--in");
+  const tenant = typeof within === "string" ? idFromHex(within) : undefined;
+  if (tenant && !program.tenant) throw new Usage(`--in names an organisation, and ${sky} keeps none apart`);
+  if (program.tenant && !decl.place && !tenant && effect !== "forget") throw new Usage(`${effect} runs inside an organisation, so the call says which: --in <id>`);
+  const asked = rec({ effect: vtext(effect), args: { t: "list", xs: args }, ...(tenant ? { in: tenant } : {}) });
   // `--remote <url>` sends the call, signed with the operator's key, to a server that may be on another machine.
   const remote = a.flags.get("--remote");
   if (typeof remote === "string") {
@@ -733,21 +741,21 @@ async function call(a: Parsed) {
     if (secret === "") throw new Usage("skelpy call --remote signs with SKELPY_OPERATOR_KEY, and it is not set");
     const nonce = crypto.randomUUID();
     const time = BigInt(Date.now());
-    const signature = createHmac("sha256", secret).update(operatorText(effect, args, time, nonce)).digest("hex");
+    const signature = createHmac("sha256", secret).update(operatorText(effect, args, time, nonce, tenant)).digest("hex");
     const stamp = rec({ key: vtext(process.env.SKELPY_OPERATOR_KEY_ID ?? "operator"), nonce: vtext(nonce), time: vint(time), signature: vtext(signature) });
-    const res = await fetch(new URL("/operator", remote), { method: "POST", body: encode(rec({ effect: vtext(effect), args: { t: "list", xs: args }, stamp })) });
+    const res = await fetch(new URL("/operator", remote), { method: "POST", body: encode(setField(asked, "stamp", stamp)) });
     if (!res.ok) throw new Error(`the server refused: ${res.status}`);
     answered((await res.json()) as { ok: boolean; failure?: string; reject?: string; result?: string }, "ok");
   }
   const logPath = `${sky}.log`;
-  const served = await askServer(logPath, rec({ effect: vtext(effect), args: { t: "list", xs: args } }));
+  const served = await askServer(logPath, asked);
   if (served) answered(served, "ok");
   const world = new World(program);
   world.dataDir = dirname(resolve(logPath));
   const cut = attachLog(world, logPath);
   world.startClock(() => BigInt(Date.now()));
   if (cut) console.error(logCutLine(cut));
-  const outcome = await world.callAndWait(effect, "operator", args, world.operatorId);
+  const outcome = await world.inTenant(tenant, () => world.callAndWait(effect, "operator", args, world.operatorId));
   // The writes to a database that the call sent are answered before the command lets go of the connections; one
   // that is not answered in time stays in the outbox, and the server sends it when it starts.
   await world.writesSettled(10_000);

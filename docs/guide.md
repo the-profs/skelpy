@@ -238,6 +238,18 @@ effect ask(course: Id, teacher: Id, student: Id, personal name of student: Text)
 
 The log keeps a person's values sealed with a key of theirs, in a file beside it, `<file.sky>.log.keys`, and `forget` deletes that key. So a copy of the log made with `skelpy copy`, or a backup of the disk, holds nothing of a forgotten person that anyone can read, and it is not rewritten. Back up the file of keys apart from the log: without it, the log has no one's personal values.
 
+## Organisations
+
+A program used by many companies keeps each company's data apart with one line:
+
+```sky fragment
+tenant Company members Member
+```
+
+`Company` is the record of the companies and `Member` the record of who belongs to one, with `person: Id`. Every other record of a collection gets a field `company`, which the server fills: `add_project` writes `Project { id: id, title: title }`, and the row belongs to the company the call runs in. An effect reads the rows of that company only and writes nothing of the whole program, so a mistake in a `where` cannot show one company another's projects: the server never gave the effect, or the window, those rows.
+
+A window works in one company, which its address names, `/<company>/Projects`, and a person opens it only as a member. The home screen says `outside tenant`: it lists the companies a person belongs to, through a flow of the members, and opens one with `go Projects() in m.company`. An effect that makes a company says `outside tenant` too, and sends its first member a message, which runs inside the company it made. The operator's or the clock's work over every company says `across tenants`. The [reference](reference.md#organisations) has the rules, and `skelpy map` prints where each effect runs.
+
 ## What gets committed
 
 The log is append-only. A successful effect adds one event. A call of another effect stays in that same event: a `reject` anywhere in the chain appends nothing. A write of a row records that row, not the rest of the collection. Commits that are ready in the same turn share one `fsync`, and the acknowledgement is sent after it. Compaction rewrites the file, and so does `forget`, because both change bytes that were already written. The folded state, the patches, and `skelpy dev --at` read that log. The device does not download it.

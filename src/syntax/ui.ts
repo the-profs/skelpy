@@ -4,7 +4,8 @@ import type { Param, SExpr, SType } from "./expr.ts";
 export type Action =
   | { k: "call"; name: string; args: SExpr[]; span: Span }
   | { k: "assign"; name: string; expr: SExpr; span: Span }
-  | { k: "go"; name: string; args: SExpr[]; span: Span }
+  // `in`: the organisation a screen of one opens in, `go Projects() in m.company`, in a program with a tenant.
+  | { k: "go"; name: string; args: SExpr[]; in?: SExpr; span: Span }
   | { k: "back"; span: Span };
 
 export type CallRef = { name: string; args: SExpr[] };

@@ -4,6 +4,20 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 
 ## [Unreleased]
 
+### Added
+
+- Organisations kept apart (roadmap 5.1, [design](docs/design/tenants.md)): `tenant Company members Member`. Each row of every other collection belongs to one company, by a field `company` the compiler adds and fills, which the program reads and does not write. An effect runs inside the company of its call and reads and writes its rows only; one that says `outside tenant` touches no company's rows and may make one, and the messages it sends run in the company it made; one that says `across tenants` reads and writes every company, and is the operator's, the clock's, or a gate's. A message and a job keep the company of the call that sent them, through a restart. A window works in one company, which its address names first, `/<company>/Projects`, and which its person must be a member of; its flows read that company's rows only. A screen that says `outside tenant`, the home screen among them, lists the companies a person belongs to and opens one with `go Projects() in m.company`. A test names the company of a call, `add_project("x") as anna in acme`, and the operator too, `skelpy call add_project app.sky x --in <company>`, signed with the call by `--remote`. What would cross from one company to another does not compile (`skelpy explain tenant`); `skelpy map` says where each effect runs, which rows each flow reads, and what keeps the companies apart among its guarantees, and `skelpy surface` the company a screen is in. [`projects/teams`](projects/teams) is a program of companies with a person in two, checked in three browsers, and `bench/tenant.ts` measures a call among many companies.
+- `Id.parse(text)` reads an identity from its 32 hex digits, as a page shows `caller`, and gives `none` for anything else.
+
+### Changed
+
+- `tenant` is a name the language makes in a program with a tenant, as `caller` is, and a program does not declare it.
+- A window of a flow that finds its rows by a field equal to a value of the window, as `where owner == caller` or a company's rows, is kept past a commit that did not touch those rows, and not worked out again: a commit to 300 windows of one row each costs half what it did (`bench/mine.ts`).
+
+### Fixed
+
+- A method `Id` does not have, as `Id.make()`, compiled and failed when it ran; it does not compile now.
+
 ## [0.4.0] - 2026-12-10
 
 ### Added

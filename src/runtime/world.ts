@@ -12,6 +12,8 @@ import { clientOf, ServiceError, type Client, type OutsideSecret } from "../outs
 const ERASE = ".forget";
 import { jsonOf } from "../value/json.ts";
 import { answerValue } from "../outside/answer.ts";
+import { isMember, made, mergeInto, viewOf, type Place } from "./tenant.ts";
+import { rowAt } from "../value/rows.ts";
 import { postgresDriver } from "../db/postgres.ts";
 import { sqliteDriver, testDatabase } from "../db/sqlite.ts";
 import { mysqlDriver } from "../db/mysql.ts";
@@ -185,6 +187,10 @@ export class World {
   // Under `skelpy dev`, a patch says its cause (roadmap 4.3): who called the effect that made it, and what each value
   // it changed was before. A built server sends none of it.
   causes = false;
+  // Where the call being run is among the organisations, in a program with a tenant (runtime/tenant.ts); and the one a
+  // message, a job, or a test gives the calls it makes, over a window's.
+  private place: Place | null = null;
+  private givenTenant: Value | null | undefined = undefined;
   // Under `skelpy dev`, a window checks what a person reads and reaches on its page and says what fails, which the
   // server log says once each (client/access.ts). A built server asks no window for it.
   audits = false;
@@ -473,17 +479,22 @@ export class World {
     return screen.presence.some((item) => item.k === "presence" && item.name === name);
   }
 
-  go(session: string, screen: string, args = this.screenArgs, push = true): boolean {
+  // `tenant`, in a program with a tenant: the organisation a screen of one is in, which a window going from one of its
+  // screens to another keeps; a screen outside any is in none.
+  go(session: string, screen: string, args = this.screenArgs, push = true, tenant?: Value): boolean {
     const next = this.prog.screens.get(screen);
     if (!next) return false;
     this.session(session);
     const state = this.sessions.get(session)!;
-    if (!this.screenAllowed(session, next, args)) return false;
+    const into = this.tenantOf(next, tenant ?? state.tenant);
+    if (into === false || !this.screenAllowed(session, next, args, into)) return false;
     // The same screen with other arguments is another place, which `back` comes back to.
-    const same = state.screen === screen && state.args.length === args.length && state.args.every((arg, i) => equal(arg, args[i]!));
-    if (push && !same) state.stack.push({ screen: state.screen, args: state.args });
+    const same = state.screen === screen && state.args.length === args.length && state.args.every((arg, i) => equal(arg, args[i]!)) && equal(state.tenant ?? NONE, into ?? NONE);
+    if (push && !same) state.stack.push({ screen: state.screen, args: state.args, ...(state.tenant ? { tenant: state.tenant } : {}) });
     state.screen = screen;
     state.args = args;
+    if (into) state.tenant = into;
+    else delete state.tenant;
     this.screen = screen;
     this.screenArgs = args;
     this.resetSurface(state, next);
@@ -505,9 +516,9 @@ export class World {
     const prev = state.stack.at(-1);
     if (!prev) return false;
     const dest = this.prog.screens.get(prev.screen);
-    if (!dest || !this.screenAllowed(session, dest, prev.args)) return false;
+    if (!dest || !this.screenAllowed(session, dest, prev.args, prev.tenant)) return false;
     state.stack.pop();
-    return this.go(session, prev.screen, prev.args, false);
+    return this.go(session, prev.screen, prev.args, false, prev.tenant);
   }
 
   // A window that opens an address, as a link, a reload, or the browser's back and forward do: the screen it names,
@@ -525,12 +536,12 @@ export class World {
       }
     }
     const place = placeOfPath(this.prog, path);
-    if (!place || !this.screenAllowed(session, place.screen, place.args)) return false;
+    if (!place || !this.screenAllowed(session, place.screen, place.args, place.tenant)) return false;
     const behind = trail.slice(-TRAIL_MAX).flatMap((step) => {
       const found = placeOfPath(this.prog, step);
-      return found ? [{ screen: found.screen.name, args: found.args }] : [];
+      return found ? [{ screen: found.screen.name, args: found.args, ...(found.tenant ? { tenant: found.tenant } : {}) }] : [];
     });
-    if (!this.go(session, place.screen.name, place.args, false)) return false;
+    if (!this.go(session, place.screen.name, place.args, false, place.tenant)) return false;
     state.stack = behind;
     return true;
   }
@@ -538,7 +549,7 @@ export class World {
   // The address of the screen a window is on.
   pathOf(session: string): string {
     const state = this.sessions.get(session);
-    return state ? pathAt(this.prog, state.screen, state.args) : "/";
+    return state ? pathAt(this.prog, state.screen, state.args, state.tenant) : "/";
   }
 
   pin(key: string) {
@@ -657,21 +668,30 @@ export class World {
     if (live && this.liveStale(as, live)) return { ok: true, result: NONE };
     if (live) this.noteLive(as, live.field, live.gen);
     const outer = this.turnTime === null;
+    const place = this.placeAmong(fn, as, caller);
+    if (typeof place === "string") {
+      if (place) this.serverLog(place);
+      return { ok: false, failure: "forbidden" };
+    }
     if (outer) this.turnTime = this.nextStamp();
+    const placed = this.place;
+    this.place = place;
     let outcome: Outcome;
     try {
       outcome = this.run(effect, as, args, caller, callerId, fn, memoKey, callId, stamp, live, mode);
     } finally {
       if (outer) this.turnTime = null;
+      this.place = placed;
     }
     if (outcome.suspend) {
-      // The call is run again as it was made, the run of a daily job included.
+      // The call is run again as it was made, the run of a daily job and the organisation included.
       const every = this.runningEvery;
+      const tenant = place?.k === "inside" ? place.id : this.givenTenant;
       const again = () => {
         const previous = this.runningEvery;
         this.runningEvery = every;
         try {
-          return this.call(effect, as, given, callerId, callId, stamp, live, mode);
+          return this.inTenant(tenant, () => this.call(effect, as, given, callerId, callId, stamp, live, mode));
         } finally {
           this.runningEvery = previous;
         }
@@ -679,6 +699,33 @@ export class World {
       return this.resumeLater(outcome.suspend, again, this.queryCache ?? new Map());
     }
     return outcome;
+  }
+
+  // Where a call runs among the organisations: inside the one a message, a job, or a test gives it, or the caller's
+  // window works in, for an effect of one, of which a person must be a member; outside any, or across them, for an
+  // effect that says so. A reason, for the server log, when it cannot run; none for a person who is not a member, who
+  // is refused as an `allow` refuses, which the log does not note.
+  private placeAmong(fn: Item & { k: "effect" }, as: string, caller: Value): Place | null | string {
+    if (!this.prog.tenant || fn.name === "forget") return null;
+    if (fn.place === "outside") return { k: "outside" };
+    if (fn.place === "across") return { k: "across" };
+    const id = this.givenTenant !== undefined ? this.givenTenant : this.place?.k === "inside" ? this.place.id : (this.sessions.get(as)?.tenant ?? null);
+    if (!id) return `${fn.name} runs inside an organisation, and the call names none`;
+    if (rowAt(listOf(this.shared.get(this.prog.tenant.collection)), id) < 0) return `${fn.name} runs inside an organisation, and the call names one there is not`;
+    const person = !equal(caller, this.clockId) && !equal(caller, this.operatorId) && !this.prog.gates.some((gate) => equal(caller, this.gateIds.get(gate.name) ?? NONE));
+    if (person && !isMember(this.prog, this.shared, id, caller)) return "";
+    return { k: "inside", id };
+  }
+
+  // A call made in an organisation, as a message, a job, or a test makes it: `id` is null for none.
+  inTenant<T>(id: Value | null | undefined, run: () => T): T {
+    const before = this.givenTenant;
+    this.givenTenant = id;
+    try {
+      return run();
+    } finally {
+      this.givenTenant = before;
+    }
   }
 
   // The time the next event gets: the clock's, or just after the last event when the clock is behind it.
@@ -742,6 +789,7 @@ export class World {
       try {
         runStmts(this.stmtHost(), fn.body.filter((s) => s.k !== "allow"), env, writes, as);
         result = this.effectResult;
+        this.putBack(writes);
       } catch (err) {
         if (err instanceof Suspend) return { ok: false, waiting: true, suspend: err };
         if (err instanceof Reject) return this.remember(memoKey, { ok: false, reject: err.text });
@@ -752,9 +800,9 @@ export class World {
         this.serverLog(err instanceof Error ? err.message : String(err));
         return { ok: false, reject: "unavailable" };
       }
-      const schedule = [...this.turnSchedule];
+      const schedule = this.stamped([...this.turnSchedule], writes);
       // The `then` of the message this call takes goes first in its intention.
-      if (turn.then) schedule.unshift(turn.then);
+      if (turn.then) schedule.unshift(...this.stamped([turn.then], writes));
       if (this.runningEvery !== null && idKey(caller) === idKey(this.clockId)) schedule.push(everyMark(this.runningEvery));
       const forgets = [...this.turnForgets];
       const readList: Value = {
@@ -1091,7 +1139,7 @@ export class World {
   }
 
   verifyStamp(effect: string, args: Value[], stamp: { key: string; nonce: string; time: bigint; signature: string }): boolean {
-    return verifyOperator(this.operatorKeys, this.nonces, this.clock?.() ?? this.time, this.startedAt, this.operatorWindow, effect, args, stamp);
+    return verifyOperator(this.operatorKeys, this.nonces, this.clock?.() ?? this.time, this.startedAt, this.operatorWindow, effect, args, stamp, this.givenTenant ?? undefined);
   }
 
   reload(prog: Program) {
@@ -1439,13 +1487,14 @@ export class World {
     for (const [name, value] of this.secrets) env.set(name, value);
   }
 
-  private invoke(stmt: { name: string; args: SExpr[]; as?: string }, env: Env, session: string): Value {
+  private invoke(stmt: { name: string; args: SExpr[]; as?: string; in?: SExpr }, env: Env, session: string): Value {
     const as = stmt.as ?? this.forcedAs ?? ([...this.sessions.keys()].at(-1) ?? session);
     if (stmt.as) this.session(stmt.as);
     const args = stmt.args.map((arg) => this.ev(arg, env));
     // In a test block `as operator` is the operator, the same name the program reads in `allow`.
     const caller = stmt.as === "operator" ? this.operatorId : stmt.as ? undefined : this.forcedCaller;
-    const outcome = this.call(stmt.name, as, args, caller);
+    const place = stmt.in ? this.ev(stmt.in, env) : undefined;
+    const outcome = this.inTenant(place, () => this.call(stmt.name, as, args, caller));
     this.lastOutcome = outcome;
     if (outcome.ok) this.sync(env);
     return outcome.ok ? outcome.result : NONE;
@@ -1463,7 +1512,7 @@ export class World {
     const due = this.pending.filter((job) => job.at <= this.time && !this.inFlight.has(job));
     for (const job of due) {
       const before = this.seq;
-      const outcome = this.call(job.name, "clock", job.args, this.clockId);
+      const outcome = this.inTenant(job.tenant ?? null, () => this.call(job.name, "clock", job.args, this.clockId));
       if (outcome.ok === false && outcome.until) {
         this.inFlight.add(job);
         void outcome.until.then((final) => {
@@ -1535,7 +1584,48 @@ export class World {
     const env = this.visibleShared();
     env.set("caller", caller);
     this.bindRuntime(env);
+    this.scoped(env);
     return env;
+  }
+
+  // The collections of an organisation as the call reads them, in its place: only its rows inside one, none outside
+  // any. What the call wrote itself is read as it wrote it.
+  private scoped(env: Env) {
+    const tenant = this.prog.tenant;
+    const place = this.place;
+    if (!tenant || !place) return;
+    if (place.k === "inside") env.set("tenant", place.id);
+    for (const name of [...tenant.organisations, ...tenant.scoped.keys()]) {
+      if (this.draft?.has(name)) continue;
+      const value = env.get(name);
+      if (value) env.set(name, viewOf(tenant, name, value, place));
+    }
+  }
+
+  // The messages a call sends, each with the organisation it runs in: the call's own inside one, and the one it made
+  // outside any, so the effect that writes its first member runs in it. Across them, a message runs in none.
+  private stamped(ops: Value[], writes: [string, Value][]): Value[] {
+    const tenant = this.prog.tenant;
+    const place = this.place;
+    if (!tenant || !place) return ops;
+    const fresh = place.k === "outside" ? made(tenant, writes, this.shared.get(tenant.collection)) : [];
+    const id = place.k === "inside" ? place.id : fresh.length === 1 ? fresh[0]! : null;
+    if (!id) return ops;
+    return ops.map((op) => (op.t === "rec" && (textOf(op, "op") === "after" || textOf(op, "op") === "then") ? { ...op, f: [...op.f.filter(([key]) => key !== "tenant"), ["tenant", id] as [string, Value]] } : op));
+  }
+
+  // What a call wrote of the collections of an organisation, put back among the rows it did not see. One that wrote a
+  // row that is not its own is refused, and the server log says which.
+  private putBack(writes: [string, Value][]) {
+    const tenant = this.prog.tenant;
+    const place = this.place;
+    if (!tenant || !place) return;
+    for (const item of writes) {
+      const whole = this.shared.get(item[0]) ?? { t: "list" as const, xs: [] };
+      const merged = mergeInto(tenant, item[0], whole, viewOf(tenant, item[0], whole, place), item[1], place);
+      if (typeof merged === "string") throw new Halt("forbidden", `${merged}, which the call does not write`);
+      item[1] = merged;
+    }
   }
 
   private visibleShared(): Env {
@@ -1565,8 +1655,23 @@ export class World {
     if (state && state.mode !== "suspended") state.mode = "caught_up";
   }
 
-  private screenAllowed(session: string, screen: Item & { k: "screen" }, args: Value[]): boolean {
-    return allowScreen(this.sessions, session, screen, args, this.visibleShared(), (env) => this.bindRuntime(env), (expr, env) => this.ev(expr, env));
+  // Whether a window may be at a screen: in a program with a tenant, a screen of an organisation is open to its
+  // members only; then the screen's allow, which reads `tenant` as the window's organisation.
+  private screenAllowed(session: string, screen: Item & { k: "screen" }, args: Value[], tenant = this.sessions.get(session)?.tenant): boolean {
+    const into = this.tenantOf(screen, tenant);
+    if (into === false) return false;
+    if (into && !isMember(this.prog, this.shared, into, this.sessions.get(session)?.id ?? NONE)) return false;
+    return allowScreen(this.sessions, session, screen, args, this.visibleShared(), (env) => {
+      this.bindRuntime(env);
+      if (into) env.set("tenant", into);
+    }, (expr, env) => this.ev(expr, env));
+  }
+
+  // The organisation a window at a screen is in: none for a screen outside any, or of a program without a tenant;
+  // false for a screen of one when the window names none.
+  private tenantOf(screen: Item & { k: "screen" }, tenant: Value | undefined): Value | undefined | false {
+    if (!this.prog.tenant || screen.outside) return undefined;
+    return tenant ?? false;
   }
 
   private resetSurface(state: SessionState, screen: Item & { k: "screen" }) {
@@ -1776,6 +1881,7 @@ export class World {
   private sync(env: Env) {
     for (const [name, value] of this.shared) env.set(name, value);
     if (this.draft) for (const [name, value] of this.draft) env.set(name, value);
+    this.scoped(env);
   }
 
   // The arguments a caller sent, with each secret parameter given the secret it names, in its place.
@@ -2190,13 +2296,13 @@ export class World {
     const result = this.guard(() => {
       this.lastCrossing = job;
       const gate = `${CROSS}${job.key}\0${intent}\0${job.ord}`;
-      const ran = this.runCrossing(job.name, job.args, gate, job.thenName ? job : undefined);
+      const ran = this.runCrossing(job, job.name, job.args, gate, job.thenName ? job : undefined);
       if (ran !== "refused") return ran === "done" ? "done" : "held";
       if (job.kind === "then") {
         this.serverLog(`${job.name} refused what followed ${job.source}, and is not sent again`);
         return "done";
       }
-      const undone = job.elseName ? this.runCrossing(job.elseName, job.elseArgs, gate) : "refused";
+      const undone = job.elseName ? this.runCrossing(job, job.elseName, job.elseArgs, gate) : "refused";
       if (undone !== "refused") return undone === "done" ? "done" : "held";
       return "retry";
     });
@@ -2231,7 +2337,7 @@ export class World {
     if (job.ord !== (this.nextOrd.get(intent) ?? 0)) return "held";
     const result = this.guard(() => {
       this.lastCrossing = job;
-      const undone = job.elseName ? this.runCrossing(job.elseName, job.elseArgs, CROSS + mark) : "refused";
+      const undone = job.elseName ? this.runCrossing(job, job.elseName, job.elseArgs, CROSS + mark) : "refused";
       if (undone !== "refused") return undone === "done" ? "done" : "held";
       return "retry";
     });
@@ -2346,7 +2452,7 @@ export class World {
       if (listed.ord !== head) return "held";
       this.outbox = this.outbox.filter((item) => item !== listed);
       this.lastCrossing = listed;
-      const undone = listed.elseName ? this.runCrossing(listed.elseName, listed.elseArgs, CROSS + mark) : "refused";
+      const undone = listed.elseName ? this.runCrossing(listed, listed.elseName, listed.elseArgs, CROSS + mark) : "refused";
       if (undone === "done") return "done";
       if (undone === "later") {
         this.outbox.push(listed);
@@ -2363,7 +2469,7 @@ export class World {
     this.outbox = this.outbox.filter((item) => item !== listed);
     this.lastCrossing = listed;
     if (listed.exec) return this.receiveWrite(listed, listed.exec);
-    const ran = this.runCrossing(listed.name, listed.args, undefined, listed.thenName ? listed : undefined);
+    const ran = this.runCrossing(listed, listed.name, listed.args, undefined, listed.thenName ? listed : undefined);
     if (ran === "done") return "done";
     if (ran === "later") {
       this.outbox.push(listed);
@@ -2375,7 +2481,7 @@ export class World {
       this.serverLog(`${listed.name} refused what followed ${listed.source}, and is not sent again`);
       return this.acknowledge(listed) ? "done" : this.retryLater(listed);
     }
-    const undone = listed.elseName ? this.runCrossing(listed.elseName, listed.elseArgs) : "refused";
+    const undone = listed.elseName ? this.runCrossing(listed, listed.elseName, listed.elseArgs) : "refused";
     if (undone === "done") return "done";
     if (undone === "later") {
       this.outbox.push(listed);
@@ -2426,7 +2532,7 @@ export class World {
     }
     if (state.answer === "done") {
       if (!job.thenName) return this.acknowledge(job) ? "done" : keep();
-      const ran = this.runCrossing(job.thenName, job.thenArgs);
+      const ran = this.runCrossing(job, job.thenName, job.thenArgs);
       if (ran === "done") return "done";
       if (ran === "later") return keep();
       // The write is in the database, so it is not sent again: the message is done, and the server log says that
@@ -2437,7 +2543,7 @@ export class World {
     this.serverLog(state.answer === "conflict"
       ? `${exec.db}: the key ${job.key.slice(job.key.indexOf("|") + 1)} was written before with another statement or other values, so this one is not`
       : `${exec.db}: ${state.error!.message}`);
-    const undone = job.elseName ? this.runCrossing(job.elseName, job.elseArgs) : "refused";
+    const undone = job.elseName ? this.runCrossing(job, job.elseName, job.elseArgs) : "refused";
     if (undone === "done") return "done";
     if (undone === "later") return keep();
     return this.retryLater(job);
@@ -2568,11 +2674,12 @@ export class World {
 
   // Whether the effect of a message took it, refused it, or could not run now because what it needs is held. Only
   // a refusal sends it to its `else`: a message that could not run yet is not one that failed.
-  private runCrossing(name: string, args: Value[], gate?: string, then?: Crossing): "done" | "refused" | "later" {
+  // It runs in the organisation of the call that sent it.
+  private runCrossing(job: Crossing, name: string, args: Value[], gate?: string, then?: Crossing): "done" | "refused" | "later" {
     const before = this.seq;
     this.forcedGateKey = gate ?? CROSS + (this.lastCrossing?.key ?? "");
     this.forcedThen = then ? this.thenOp(then) : null;
-    const outcome = this.call(name, "clock", args, this.clockId);
+    const outcome = this.inTenant(job.tenant ?? null, () => this.call(name, "clock", args, this.clockId));
     this.forcedGateKey = "";
     this.forcedThen = null;
     if (outcome.ok && this.seq > before) return "done";
@@ -2590,6 +2697,7 @@ export class World {
       key: vtext(`${job.thenName}|${job.key}`),
       hash: vtext(this.hashArgs(job.thenArgs)),
       from: vtext(this.worldId),
+      ...(job.tenant ? { tenant: job.tenant } : {}),
     });
   }
 

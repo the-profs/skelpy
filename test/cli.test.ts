@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { folders, writeMoved } from "./helpers.ts";
-import { existsSync, mkdirSync, readdirSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "fs";
 import { join } from "path";
 import manifest from "../package.json";
 
@@ -81,6 +81,22 @@ describe("the command line acts where it is told", () => {
     expect(opened[0]).toBe("ok");
     expect(opened[1]).toMatch(/^[0-9a-f]{32}$/);
     expect(run(["call", "grow", sky, opened[1]!, "2"], dir).out).toBe("ok\n2\n");
+  });
+
+  test("call names the organisation an effect of one runs in", () => {
+    const dir = folder();
+    const project = join(import.meta.dir, "../projects/teams");
+    for (const name of ["sky.json", "teams.sky", "Start.skyview", "Projects.skyview", "teams.css"]) writeFileSync(join(dir, name), readFileSync(join(project, name)));
+    const sky = join(dir, "teams.sky");
+    const unnamed = run(["call", "add_project", sky, "Rockets"], dir);
+    expect(unnamed.code).toBe(2);
+    expect(unnamed.err).toContain("add_project runs inside an organisation, so the call says which: --in <id>");
+    const made = run(["call", "open_company", sky, "Acme"], dir).out.split("\n");
+    expect(made[0]).toBe("ok");
+    expect(run(["call", "add_project", sky, "Rockets", "--in", made[1]!], dir).out.split("\n")[0]).toBe("ok");
+    const nowhere = run(["call", "add_project", sky, "Rockets", "--in", "0".repeat(32)], dir);
+    expect(nowhere.code).toBe(1);
+    expect(nowhere.err).toContain("forbidden");
   });
 
   test("add installs into the nearest program above", () => {

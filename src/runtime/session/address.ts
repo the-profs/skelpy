@@ -4,7 +4,9 @@
 // the path, written by its kind: an Id as its 32 hex digits, as `skelpy call` prints it; an Int in digits; a Money
 // in its minor units; a Bool as true or false; a tag by its name; a Text as it is, with what a path cannot hold
 // escaped. The compiler lets a screen take only these kinds. An address is read back with the program's types, and
-// one that does not read as a screen of the program, with its arguments of their kinds, opens nothing.
+// one that does not read as a screen of the program, with its arguments of their kinds, opens nothing. In a program
+// with a tenant, a screen of an organisation is at the organisation's Id first, `/<id>/Projects`, and one that says
+// `outside tenant` has none.
 import type { Program } from "../../check/program.ts";
 import type { SType } from "../../syntax/expr.ts";
 import { fitsInt, idKey, idOfHex, reveal, show, vint, vtext, type Value } from "../../value/value.ts";
@@ -20,15 +22,16 @@ export function homeOf(prog: Program): ScreenItem | undefined {
 }
 
 // The address of a window at a screen of the program, by its name, and `/` for one the program does not have.
-export function pathAt(prog: Program, name: string, args: Value[]): string {
+export function pathAt(prog: Program, name: string, args: Value[], tenant?: Value): string {
   const screen = prog.screens.get(name);
-  return screen ? screenPath(prog, screen, args) : "/";
+  return screen ? screenPath(prog, screen, args, tenant) : "/";
 }
 
-export function screenPath(prog: Program, screen: ScreenItem, args: Value[]): string {
+export function screenPath(prog: Program, screen: ScreenItem, args: Value[], tenant?: Value): string {
   if (!screen.params.length && homeOf(prog) === screen) return "/";
   const parts = screen.name.split(".").map(encodeURIComponent);
   screen.params.forEach((_, i) => parts.push(encodeURIComponent(argPart(reveal(args[i])))));
+  if (prog.tenant && !screen.outside && tenant?.t === "id") parts.unshift(idKey(tenant));
   return `/${parts.join("/")}`;
 }
 
@@ -46,7 +49,8 @@ function argPart(value: Value | undefined): string {
   }
 }
 
-export type Place = { screen: ScreenItem; args: Value[] };
+// `tenant`: the organisation the address names, for a screen of one.
+export type Place = { screen: ScreenItem; args: Value[]; tenant?: Value };
 
 // The screen and arguments an address names, or null for one that names none of this program.
 export function placeOfPath(prog: Program, path: string): Place | null {
@@ -63,18 +67,22 @@ export function placeOfPath(prog: Program, path: string): Place | null {
       return null;
     }
   }
+  // The organisation first, for a screen of one; a screen outside any has none.
+  const tenant = prog.tenant && parts.length > 1 ? idOfHex(parts[0]!) : null;
+  if (tenant) parts.shift();
   // A module's name has dots where its path has slashes; the screen is the one whose name the first parts make and
   // whose arguments are the rest.
   for (let cut = 1; cut <= parts.length; cut++) {
     const screen = prog.screens.get(parts.slice(0, cut).join("."));
     if (!screen || screen.params.length !== parts.length - cut) continue;
+    if (prog.tenant && !screen.outside !== !!tenant) return null;
     const args: Value[] = [];
     for (let i = 0; i < screen.params.length; i++) {
       const value = readPart(prog, screen.params[i]!.type, parts[cut + i]!);
       if (!value) return null;
       args.push(value);
     }
-    return { screen, args };
+    return { screen, args, ...(tenant ? { tenant } : {}) };
   }
   return null;
 }

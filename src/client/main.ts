@@ -331,7 +331,8 @@ function sendAction(action: Value | undefined, el?: HTMLElement, onOk?: () => vo
     return;
   }
   if (kind === "go") {
-    sender(rec({ k: vtext("go"), name: vtext(textField(action, "name")), args: evalArgs(action, el) }));
+    const place = field(action, "in");
+    sender(rec({ k: vtext("go"), name: vtext(textField(action, "name")), args: evalArgs(action, el), ...(place ? { in: evalAt(place, el) } : {}) }));
     return;
   }
   if (kind === "call") sendCall(action, "", 0n, el, onOk, onDone);

@@ -1,0 +1,24 @@
+<skelpy setup screen home>
+  outside tenant
+  style "teams.css"
+  local name = ""
+</skelpy>
+
+<template>
+  <main class="page">
+    <h1>Your companies</h1>
+    <p class="number">Your number: <code>{caller}</code></p>
+    <ul class="list">
+      <li s-for="m in mine key m.id">
+        <span s-if="m.company_name is some(named)">{named}</span>
+        <span s-else>A new company</span>
+        <button type="button" @click="go Projects() in m.company">open</button>
+      </li>
+    </ul>
+    <p s-if="count(mine) { m in true } == 0">You are in no company yet.</p>
+    <form class="row" s-form>
+      <label>New company <input s-model="name" /></label>
+      <button type="button" @click="open_company(name)">make</button>
+    </form>
+  </main>
+</template>

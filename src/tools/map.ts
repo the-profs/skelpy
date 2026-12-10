@@ -2,6 +2,7 @@
 // it changes, what it schedules, what it reads from a database and writes to one; which effects change each piece
 // of state and which screens show it; whose personal data each field is. A person who reads the logic of a program
 // and not its code reads this, and `diffMaps` says what a change to the program changed in it.
+import { keptText, membersText, placeText, tenantGuarantees } from "./organisations.ts";
 import { showDuration, showType, showExpr } from "../syntax/show.ts";
 import type { Program } from "../check/program.ts";
 import type { Action, Ui } from "../syntax/ui.ts";
@@ -30,6 +31,8 @@ export type EffectMap = {
   declassifies: boolean;
   // Who runs it besides a window: a screen's button or input, the clock, a gate, another effect.
   from: string[];
+  // In a program with a tenant, where it runs: inside the organisation of the call, outside any, or across them.
+  place?: string;
 };
 
 export type StateMap = { name: string; type: string; changedBy: string[]; shownOn: string[] };
@@ -142,6 +145,7 @@ function effectMap(prog: Program, effect: Item & { k: "effect" }): EffectMap {
     params: effect.params.filter((param) => !param.secret).map((param) => `${param.personal ? `personal ${param.name} of ${param.personal}` : param.name}: ${showType(param.type)}`),
     ...(effect.ret ? { result: showType(effect.ret) } : {}),
     allow: allow && allow.k === "allow" ? showExpr(allow.expr) : "nobody",
+    ...(prog.tenant ? { place: placeText(prog, effect.place) } : {}),
     changes: [...changes].sort(),
     calls: [...calls].sort(),
     schedules,
@@ -171,7 +175,9 @@ export function programMap(prog: Program): ProgramMap {
     eachUi(screen.ui, (node) => {
       if (node.k === "widget") runs.add(`${node.name.slice(node.name.lastIndexOf(".") + 1)}, ${prog.widgets.get(node.name)?.path ?? node.address}`);
     });
-    return { name: screen.name, allow: screen.allow ? showExpr(screen.allow) : "anyone", ...(runs.size ? { runs: [...runs].sort() } : {}), shows: [...new Set([...(reads ? reads.keys() : []), ...[...prog.totals.values()].filter((total) => total.screen === screen.name).map((total) => `the ${total.expr.agg} of ${total.flow}`)])].sort(), calls };
+    const members = membersText(prog, screen);
+    const allow = screen.allow ? showExpr(screen.allow) : null;
+    return { name: screen.name, allow: members ? (allow ? `${members}, when ${allow}` : members) : (allow ?? "anyone"), ...(runs.size ? { runs: [...runs].sort() } : {}), shows: [...new Set([...(reads ? reads.keys() : []), ...[...prog.totals.values()].filter((total) => total.screen === screen.name).map((total) => `the ${total.expr.agg} of ${total.flow}`)])].sort(), calls };
   });
   for (const effect of effects) {
     for (const call of effect.calls) from(call, `effect ${effect.name}`);
@@ -206,7 +212,11 @@ export function programMap(prog: Program): ProgramMap {
       ...[...prog.flows.values()].filter((flow) => flow.collection === shared.name && screen.shows.includes(flow.name)).map((flow) => `${screen.name}, through ${flow.name}`),
     ]),
   }));
-  const flows: FlowMap[] = [...prog.flows.values()].map((flow) => ({ name: flow.name, of: flow.collection, view: flow.view, where: flow.where ? showExpr(flow.where) : "every row" }));
+  const flows: FlowMap[] = [...prog.flows.values()].map((flow) => {
+    const kept = keptText(prog, flow.collection);
+    const own = flow.where ? showExpr(flow.where) : null;
+    return { name: flow.name, of: flow.collection, view: flow.view, where: kept ? (own ? `${kept}, and ${own}` : kept) : (own ?? "every row") };
+  });
   const records: RecordMap[] = [...prog.records.values()]
     .map((record) => ({ name: record.name, personal: record.fields.filter((field) => field.personal).map((field) => `${field.name} of ${field.personal}`) }))
     .filter((record) => record.personal.length > 0);
@@ -221,7 +231,7 @@ export function programMap(prog: Program): ProgramMap {
 // and to whom, or nowhere; each shared value, to which screens, or none; each secret, to no window. A sentence changes
 // only when where a value can go changes, so `--diff` shows a review exactly that.
 function guaranteesOf(prog: Program, screens: ScreenMap[]): string[] {
-  const out: string[] = [];
+  const out: string[] = [...tenantGuarantees(prog)];
   for (const record of prog.records.values()) {
     for (const item of record.fields) {
       const readers = readersOf(prog, record, item);
@@ -379,6 +389,7 @@ export function mapText(map: ProgramMap): string {
   for (const effect of map.effects) {
     out.push(`- ${effect.name}(${effect.params.join(", ")})${effect.result ? ` -> ${effect.result}` : ""}`);
     out.push(`  allowed when: ${effect.allow}`);
+    if (effect.place) out.push(`  runs: ${effect.place}`);
     out.push(...list("run by", effect.from.length ? effect.from : ["a window or skelpy call"]));
     out.push(...list("changes", effect.changes));
     out.push(...list("calls", effect.calls));

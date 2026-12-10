@@ -1,3 +1,4 @@
+import { checkTenantScreens, settleTenant } from "./tenant.ts";
 import { checkPurposes } from "./purpose.ts";
 import { CompileError, CompileErrors, fail, type Span } from "../errors/errors.ts";
 import { parse, type Item, type Stmt } from "../syntax/parser.ts";
@@ -62,6 +63,8 @@ export function compile(source: string, items: Item[], linked = false): Program 
   settle();
   items = [...items, operatorForget()];
   const prog = indexItems(items);
+  attempt(() => settleTenant(prog, items));
+  settle();
   for (const item of [...prog.screens.values(), ...prog.components.values()]) attempt(() => derive(item));
   settle();
   attempt(() => checkComponents(prog));
@@ -90,6 +93,7 @@ export function compile(source: string, items: Item[], linked = false): Program 
   for (const view of prog.views.values()) attempt(() => checkOwned(prog, view));
   for (const screen of prog.screens.values()) attempt(() => checkScreen(prog, screen));
   for (const screen of prog.screens.values()) attempt(() => checkMarkup(screen));
+  attempt(() => checkTenantScreens(prog));
   attempt(() => checkMigrates(prog));
   for (const flow of prog.flows.values()) attempt(() => checkFlow(flow, prog));
   for (const item of items) attempt(() => walkItem(item, (e) => checkValueExpr(e, prog)));

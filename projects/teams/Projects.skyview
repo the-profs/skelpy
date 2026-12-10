@@ -1,0 +1,29 @@
+<skelpy setup screen>
+  style "teams.css"
+  local title = ""
+  local number = ""
+</skelpy>
+
+<template>
+  <main class="page">
+    <button type="button" class="back" @click="go Start()">your companies</button>
+    <h1 s-for="c in here key c.id">{c.name}</h1>
+    <ul class="list">
+      <li s-for="p in all_projects key p.id">
+        <span>{p.title}</span>
+        <span s-if="p.done" class="done">done</span>
+        <button s-else type="button" @click="finish(p.id)">finish</button>
+      </li>
+    </ul>
+    <form class="row" s-form>
+      <label>New project <input s-model="title" /></label>
+      <button type="button" @click="add_project(title)">add</button>
+    </form>
+    <p>{count(mine) { m in true }} members</p>
+    <form class="row" s-form>
+      <label>Number of a person <input s-model="number" /></label>
+      <button type="button" @click="add_member(number)">add member</button>
+    </form>
+    <p s-if="refusal add_member is some(why)" class="refused">{why}</p>
+  </main>
+</template>

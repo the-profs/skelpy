@@ -26,7 +26,7 @@ type Decl = { module: string; name: string; kind: string; exported: boolean; tag
 
 type ImportItem = Item & { k: "import" };
 
-const STORED_FREE = new Set(["test", "migrate", "every", "use", "import", "invariant", "sheet", "texts"]);
+const STORED_FREE = new Set(["test", "migrate", "every", "use", "import", "invariant", "sheet", "texts", "tenant"]);
 
 export function canonical(module: string, name: string): string {
   return module ? `${module}.${name}` : name;
@@ -58,6 +58,8 @@ function declared(unit: Unit): Map<string, Decl> {
 }
 
 export function linkModules(units: Unit[]): Item[] {
+  // A program that keeps organisations apart binds `tenant` in every file.
+  const keptApart = units.some((unit) => unit.items.some((item) => item.k === "tenant"));
   files.clear();
   for (const unit of units) if (unit.file) files.set(unit.path, unit.file);
   const errors: CompileError[] = [];
@@ -180,7 +182,7 @@ export function linkModules(units: Unit[]): Item[] {
     // And the state of its window as `offline`.
     if (unit.view) outside.set("offline", "state of the window");
     try {
-      checkNames(unit.items.filter((item) => item.k !== "import"), outside);
+      checkNames(unit.items.filter((item) => item.k !== "import"), outside, keptApart);
     } catch (caught) {
       if (caught instanceof CompileErrors) errors.push(...caught.all);
       else if (caught instanceof CompileError) errors.push(caught);
@@ -478,6 +480,10 @@ class Resolver {
       case "purpose":
         item.name = canonical(this.module, item.name);
         return item;
+      case "tenant":
+        item.record = this.ref(item.record, item.span);
+        item.members = this.ref(item.members, item.span);
+        return item;
       case "widget":
         item.name = canonical(this.module, item.name);
         for (const param of [...item.props, ...item.events.flatMap((event) => event.params)]) this.type(param.type);
@@ -597,7 +603,7 @@ class Resolver {
         // `orders.place(3)` is a call of the exported effect `place` of the module `orders`.
         if (e.recv.k === "name" && this.isModule(e.recv.n)) {
           const name = this.through(e.recv.n, e.name, e.span) ?? e.name;
-          return { k: "call", name, args: e.args.map((arg) => this.expr(arg)), ...(e.as !== undefined ? { as: e.as } : {}), span: e.span };
+          return { k: "call", name, args: e.args.map((arg) => this.expr(arg)), ...(e.as !== undefined ? { as: e.as } : {}), ...(e.in ? { in: this.expr(e.in) } : {}), span: e.span };
         }
         if (e.kind) this.type(e.kind);
         if (e.purpose) e.purpose = { ...e.purpose, name: this.purposeRef(e.purpose.name, e.purpose.span) };

@@ -82,7 +82,7 @@ export function projectSnapshot(host: SurfaceHost, session: string, full = true)
     // Under `skelpy dev` the window checks its page and says what fails.
     if (host.audits) body.audit = { t: "bool", v: true };
     // Where the window is, for the browser to show and keep in its history.
-    body.path = vtext(pathAt(host.prog, screen.name, state.args));
+    body.path = vtext(pathAt(host.prog, screen.name, state.args, state.tenant));
     body.env = rec(Object.fromEntries([...env].flatMap(([key, value]) => {
       const shown = shownValue(host.prog, screen, key, value, state.id);
       return shown ? [[key, shown]] : [];
@@ -281,6 +281,8 @@ function visibleEnv(host: SurfaceHost, session: string, screen: ScreenItem, with
     // Bound after what the window keeps, so a window name never covers it.
     env.set("caller", state.id);
   }
+  // The window's organisation, which its flows read the rows of: none on a screen outside any.
+  if (host.prog.tenant) env.set("tenant", state?.tenant ?? NONE);
   for (const local of screen.locals) {
     if (local.k === "local" && !env.has(local.name)) env.set(local.name, evalExpr(local.expr, env));
   }

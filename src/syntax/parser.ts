@@ -20,7 +20,7 @@ export type Stmt =
   // `files` are the parameters whose values the write puts in a personal field, written by the checker: the log
   // keeps them as the person's whose field it is, so `forget` clears them there too.
   | { k: "write"; path: Path; expr: SExpr; files?: string[]; span: Span }
-  | { k: "call"; name: string; args: SExpr[]; as?: string; span: Span }
+  | { k: "call"; name: string; args: SExpr[]; as?: string; in?: SExpr; span: Span }
   | { k: "session"; name: string; span: Span }
   | { k: "close"; name: string; span: Span }
   // `database shop "create table ..."` or `database shop from "shop.sql"` in a test: the connection is a new database
@@ -61,7 +61,9 @@ export type Lookup = { name: string; replica: string; key: string; field: string
 export type Owned = { name: string; to: string; span: Span };
 
 // A field of a record: whose it is, when it is a person's, what it is kept for, and how long, in ms.
-export type Field = { name: string; type: SType; personal?: string; purposes?: string[]; keep?: number; span?: Span };
+// `implicit`: a field the compiler adds, the organisation a row belongs to (check/tenant.ts), which the program reads
+// and does not write.
+export type Field = { name: string; type: SType; personal?: string; purposes?: string[]; keep?: number; implicit?: true; span?: Span };
 
 export type Item =
   | { k: "shared"; name: string; type?: SType; init: SExpr; replicaOf?: string; was?: Was; span: Span }
@@ -73,10 +75,14 @@ export type Item =
   | { k: "message"; name: string; of: string; fields: string[]; allow: SExpr | null; purposes?: string[]; span: Span }
   | { k: "pure"; name: string; params: Param[]; ret: SType; body: SExpr; purposes?: string[]; span: Span }
   // `reads catalog[product]` says that the effect reads a row of a replica, which may be old, and which row.
-  | { k: "effect"; name: string; params: Param[]; ret?: SType; locks: string[]; reads: Read[]; body: Stmt[]; was?: Was; purposes?: string[]; span: Span }
+  // `place`, in a program with a tenant: `outside` runs in no organisation, and may make one; `across` reads and
+  // writes the rows of every one (docs/design/tenants.md). Without it, an effect runs inside the caller's.
+  | { k: "effect"; name: string; params: Param[]; ret?: SType; locks: string[]; reads: Read[]; body: Stmt[]; was?: Was; purposes?: string[]; place?: "outside" | "across"; span: Span }
+  // `tenant Company members Member`: the organisations a program keeps apart, and who belongs to one.
+  | { k: "tenant"; record: string; members: string; span: Span }
   // `own` are a view's own values, on the device (docs/design/views.md); `home` is the view of a screen that opens at `/`.
   // `markup` is a screen of a `.skyview`, which does not write `sees`: it sees the views of the flows it reads.
-  | { k: "screen"; name: string; params: Param[]; sees: string[]; allow: SExpr | null; locals: Stmt[]; presence: Stmt[]; own?: Stmt[]; ui: Ui[]; home?: true; was?: Was; span: Span }
+  | { k: "screen"; name: string; params: Param[]; sees: string[]; allow: SExpr | null; locals: Stmt[]; presence: Stmt[]; own?: Stmt[]; ui: Ui[]; home?: true; was?: Was; outside?: true; span: Span }
   // `sort field desc` orders from the largest; `limit 50 from end` shows the last rows of that order, as a chat does.
   | { k: "flow"; name: string; collection: string; params: Param[]; view: string; limit: number; fromEnd?: boolean; where: SExpr | null; sort: string | null; desc?: boolean; span: Span }
   | { k: "enum"; name: string; tags: string[]; was?: Was; span: Span }
@@ -260,6 +266,7 @@ class Parser {
     const presence: Stmt[] = [];
     const own: Stmt[] = [];
     let was: Was | undefined;
+    let outside = false;
     const where = view.screen ? "a screen's setup" : "a component's setup";
     while (!this.eof()) {
       const t = this.peek();
@@ -286,6 +293,11 @@ class Parser {
         own.push({ k: "derived", name, expr: this.expr(), span: t.span });
       } else if (view.screen && t.k === "kw" && t.s === "sees") {
         fail(t.span, `screen ${view.name} does not write sees: what it reads is worked out from its template, and a view's allow says who may read it`, "remove the line");
+      } else if (view.screen && t.k === "id" && t.s === "outside" && this.isIdAt(1, "tenant")) {
+        // `outside tenant`: a screen of no organisation, as the page that lists a person's or makes one.
+        if (outside) fail(t.span, `screen ${view.name} says outside tenant once`);
+        this.i += 2;
+        outside = true;
       } else if (view.screen && t.k === "kw" && t.s === "allow") {
         if (allow) fail(t.span, `screen ${view.name} says allow once`);
         this.eatKw("allow");
@@ -329,13 +341,13 @@ class Parser {
         const model = ["effect", "shared", "record", "view", "flow", "enum", "message", "secret", "gate", "replica", "every", "test", "migrate", "screen", "component"].includes(word);
         fail(
           t.span,
-          model ? `${where} does not hold ${/^[aeiou]/.test(word) ? "an" : "a"} ${word}: it belongs to a .sky module` : `${where} holds imports, ${view.screen ? "params(...), allow, local, presence, derived, was" : "props(...), derived"}, own values, pures, assets, styles, fonts, and texts, and not ${word}`,
+          model ? `${where} does not hold ${/^[aeiou]/.test(word) ? "an" : "a"} ${word}: it belongs to a .sky module` : `${where} holds imports, ${view.screen ? "params(...), allow, outside tenant, local, presence, derived, was" : "props(...), derived"}, own values, pures, assets, styles, fonts, and texts, and not ${word}`,
           model ? `declare it in a .sky module, and import that module here` : this.setupHelp(word, view.screen),
         );
       }
     }
     const ui: Ui[] = [];
-    if (view.screen) items.push({ k: "screen", name: view.name, params: params ?? [], sees, allow, locals, presence, own, ui, ...(was ? { was } : {}), span: view.span });
+    if (view.screen) items.push({ k: "screen", name: view.name, params: params ?? [], sees, allow, locals, presence, own, ui, ...(was ? { was } : {}), ...(outside ? { outside: true as const } : {}), span: view.span });
     else items.push({ k: "component", name: view.name, params: params ?? [], own, ui, span: view.span });
     return items;
   }
@@ -420,6 +432,14 @@ class Parser {
     if (t.k === "kw" && t.s === "component") return this.component();
     if (t.k === "kw" && t.s === "use") return this.useItem();
     if (t.k === "kw" && t.s === "test") return this.test();
+    // `tenant Company members Member`: a word only where an item starts.
+    if (t.k === "id" && t.s === "tenant" && this.peekAt(1).k === "id" && this.peekAt(1).span.line === t.span.line && /^[A-Z]/.test((this.peekAt(1) as { s: string }).s)) {
+      this.i++;
+      const record = this.qname();
+      if (!this.isId("members")) fail(this.peek().span, "a tenant names the record of who belongs to one", `tenant ${record} members Member`);
+      this.i++;
+      return { k: "tenant", record, members: this.qname(), span: t.span };
+    }
     if (t.k === "id" && t.s === "purpose" && this.peekAt(1).span.line === t.span.line) {
       this.i++;
       const name = this.eatId();
@@ -771,8 +791,15 @@ class Parser {
     const locks: string[] = [];
     const reads: Read[] = [];
     let purposes: string[] | undefined;
-    // What the effect holds, what it reads that may be old, and what it uses a person's data for, in any order.
-    while (this.isId("locks") || this.isId("reads") || this.isKw("for")) {
+    let place: "outside" | "across" | undefined;
+    // What the effect holds, what it reads that may be old, what it uses a person's data for, and where it runs among
+    // the organisations, in any order.
+    while (this.isId("locks") || this.isId("reads") || this.isKw("for") || this.isId("outside") || this.isId("across")) {
+      if (this.isId("outside") || this.isId("across")) {
+        if (place) fail(this.peek().span, "an effect says once where it runs among the organisations");
+        place = this.tenantPlace();
+        continue;
+      }
       if (this.isKw("for")) {
         if (purposes) fail(this.peek().span, "an effect says for once, with every purpose it uses a person's data for");
         purposes = this.purposes();
@@ -802,7 +829,17 @@ class Parser {
     } finally {
       this.secretParams = outer;
     }
-    return { k: "effect", name, params, ...(ret ? { ret } : {}), locks, reads, body, ...(was ? { was } : {}), ...(purposes ? { purposes } : {}), span };
+    return { k: "effect", name, params, ...(ret ? { ret } : {}), locks, reads, body, ...(was ? { was } : {}), ...(purposes ? { purposes } : {}), ...(place ? { place } : {}), span };
+  }
+
+  // `outside tenant` or `across tenants`.
+  private tenantPlace(): "outside" | "across" {
+    const at = this.peek().span;
+    const word = this.eatId();
+    const next = this.isId("tenant") || this.isId("tenants") ? this.eatId() : "";
+    if (word === "outside" && next === "tenant") return "outside";
+    if (word === "across" && next === "tenants") return "across";
+    fail(at, `${word} ${next} is not where an effect runs`, "outside tenant, or across tenants");
   }
 
   private screen(): Item {
@@ -1093,16 +1130,18 @@ class Parser {
       if (this.isSym("(") && (path.steps.length === 0 || qualified)) {
         const args = this.args();
         let as: string | undefined;
+        let place: SExpr | undefined;
         if (this.isKw("as")) {
           this.eatKw("as");
           as = this.eatId();
+          place = this.organisation();
         }
         // `count(rows) { r in ... }` is a form of an expression, and the line is a result, not a call.
         const form = ["fold", "map", "sum", "count", "mean"].includes(path.root) && this.isSym("{");
         const name = [path.root, ...path.steps.map((step) => (step.k === "field" ? step.name : ""))].join(".");
         // `helper.ask(prompt) for support` sends to another system, and is an expression.
         const purpose = this.isKw("for") && this.peek().span.line === this.peekAt(-1).span.line;
-        if (!form && !purpose && (as !== undefined || !this.continuesExpr())) return { k: "call", name, args, as, span: path.span };
+        if (!form && !purpose && (as !== undefined || !this.continuesExpr())) return { k: "call", name, args, as, ...(place ? { in: place } : {}), span: path.span };
       }
       this.i = start;
     }
@@ -1332,7 +1371,8 @@ class Parser {
       const span = this.eatKw("go").span;
       const name = this.qname();
       const args = this.isSym("(") ? this.args() : [];
-      return { k: "go", name, args, span };
+      const place = this.organisation();
+      return { k: "go", name, args, ...(place ? { in: place } : {}), span };
     }
     const path = this.path();
     if (this.isSym("=") && path.steps.length === 0) {
@@ -1425,6 +1465,14 @@ class Parser {
     } finally {
       this.noRecord = was;
     }
+  }
+
+  // `add(x) as anna in acme`: in a test, the organisation a call runs in; `go Projects() in id`, the one a screen
+  // opens in.
+  private organisation(): SExpr | undefined {
+    if (!this.isKw("in")) return undefined;
+    this.eatKw("in");
+    return this.postfix();
   }
 
   private args(): SExpr[] {
@@ -1564,11 +1612,13 @@ class Parser {
           continue;
         }
         let as: string | undefined;
+        let place: SExpr | undefined;
         if (this.isKw("as")) {
           this.eatKw("as");
           as = this.eatId();
+          place = this.organisation();
         }
-        e = deeper({ k: "call", name: e.n, args, as, span: e.span }, ...args);
+        e = deeper({ k: "call", name: e.n, args, as, ...(place ? { in: place } : {}), span: e.span }, ...args, ...(place ? [place] : []));
         continue;
       }
       if (this.isSym(".")) {
@@ -1581,9 +1631,11 @@ class Parser {
         if (this.isSym("(")) {
           const args = this.args();
           let as: string | undefined;
+          let place: SExpr | undefined;
           if (this.isKw("as")) {
             this.eatKw("as");
             as = this.eatId();
+            place = this.organisation();
           }
           // `helper.ask(prompt) for support`: what the call sends a person's data for, on the line of the call.
           let purpose: { name: string; span: Span } | undefined;
@@ -1592,7 +1644,7 @@ class Parser {
             const span = this.peek().span;
             purpose = { name: this.eatId(), span };
           }
-          e = deeper({ k: "method", recv: e, name, args, ...(kind ? { kind } : {}), ...(as !== undefined ? { as } : {}), ...(purpose ? { purpose } : {}), span: e.span }, e, ...args);
+          e = deeper({ k: "method", recv: e, name, args, ...(kind ? { kind } : {}), ...(as !== undefined ? { as } : {}), ...(place ? { in: place } : {}), ...(purpose ? { purpose } : {}), span: e.span }, e, ...args, ...(place ? [place] : []));
         } else if (kind) fail(at, `${name}[${kind.name}] is a query, and is called with its SQL`, `${name}[${kind.name}]("select ...")`);
         else e = deeper({ k: "field", a: e, name, at, span: e.span }, e);
         continue;
@@ -2017,6 +2069,12 @@ class Parser {
   private symAt(n: number, s: string): boolean {
     const t = this.peekAt(n);
     return t.k === "sym" && t.s === s;
+  }
+
+  // Whether the token n ahead is the name s.
+  private isIdAt(n: number, s: string): boolean {
+    const t = this.peekAt(n);
+    return t.k === "id" && t.s === s;
   }
 
   private eatKw(s: string): Tok & { k: "kw" } {

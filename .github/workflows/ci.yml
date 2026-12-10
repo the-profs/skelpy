@@ -131,6 +131,8 @@ jobs:
         run: bun bench/fanout.ts
       - name: Commit cost with a window for each person
         run: bun bench/mine.ts
+      - name: A call in an organisation among many
+        run: bun bench/tenant.ts
       - name: Commit cost with the disk
         run: bun bench/disk.ts
       - name: Opening a log on disk
@@ -181,6 +183,8 @@ jobs:
         run: bun projects/booking/browser.ts
       - name: Courses project, a teacher and two students
         run: bun projects/courses/browser.ts
+      - name: Teams project, two companies and a person in both
+        run: bun projects/teams/browser.ts
       - name: Notes example, the keyboard and a dialog
         run: bun scripts/keys.ts
       - name: A program written as views
