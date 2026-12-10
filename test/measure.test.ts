@@ -176,6 +176,26 @@ describe("a run of the measure", () => {
     expect(table([old])).toContain("| m | stock | skelpy | cold | 1 | 1 of 1 | 3 of 3 | 0 | 0.0 | 0.0 | - | 4.0 | 2 | - |");
   });
 
+  test("an answer cut at the length limit is said to the model, which goes on", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "skelpy-measure-cut-"));
+    dirs.push(dir, `${dir}.transcript.json`);
+    const seen: Message[][] = [];
+    let step = 0;
+    const model: Model = {
+      name: "scripted",
+      async next(_system, messages) {
+        seen.push(messages.map((message) => ({ ...message, content: [...message.content] })));
+        step++;
+        if (step === 1) return { content: [], stop: "max_tokens", tokens: { input: 1, cached: 0, output: 1 } };
+        return { content: [{ type: "text", text: "Done." }], stop: "end_turn", tokens: { input: 1, cached: 0, output: 1 } };
+      },
+    };
+    const [run] = await runSession([task("stock")], "skelpy", model, [dir]);
+    expect(run).toMatchObject({ turns: 2, cut: 1, finished: true });
+    expect((seen[1]!.at(-1)!.content[0] as { text: string }).text).toStartWith("Your answer was cut at the length limit");
+    expect(seen[1]!.at(-2)!.content).toEqual([{ type: "text", text: "(cut)" }]);
+  });
+
   test("a run the model's API ended is said, and not counted", () => {
     const run = (language: "skelpy" | "typescript", error?: string): Run => ({ task: "stock", language, model: "m", start: "cold", turns: 3, before: { turns: 1, tokens: { input: 0, cached: 0, output: 0 } }, toolCalls: 0, checks: 0, failedChecks: 0, leaksRefused: 0, kinds: {}, tokens: { input: 10, cached: 0, output: 0 }, seconds: 0, finished: !error, compiles: !error, passed: error ? 0 : 3, total: 3, leaked: 0, results: [], ...(error ? { error } : {}) });
     const text = table([run("skelpy"), run("skelpy", "ECONNRESET"), run("typescript")]);
