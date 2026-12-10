@@ -78,7 +78,7 @@ Measured by `bench/commit.ts`, `bench/personal.ts`, `bench/fanout.ts`, and `benc
 - A screen's address holds the screen and its arguments, and not what the window keeps: a reload, a link, or the browser's back gives the screen its `local` values as they start, and an open `layer` closed.
 - A module named `live`, `operator`, `account`, `screens`, or `styles` cannot have a screen, since its address would start with a path the server answers itself. The module is renamed.
 - A screen that takes something has no address at `/`: it is at `/Name/...` even when it is the first screen, and `/` opens it only when it takes nothing.
-- A device that was linked stays linked until the person signs the other devices out. There is no list of them: `/account` signs all the others out at once and says how many it signed out.
+- `/account` lists a person's devices by a short name made from the hash of each device's cookie, with when this server last saw each, which it keeps in memory: a device not seen since the server started says so. A device has no name the person gives it.
 
 ## Where it runs
 

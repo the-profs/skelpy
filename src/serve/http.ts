@@ -126,7 +126,8 @@ ${links}
 }
 
 // What `/account` shows, for the person who is on this device: a code that makes another device the same person,
-// a place to type such a code, and a way to cut the other devices off. It is the server's, not the program's.
+// a place to type such a code, and the person's devices, each signed out on its own or all the others at once. It
+// is the server's, not the program's.
 export function accountPage(): string {
   return `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>This device</title>
 <style>
@@ -144,7 +145,9 @@ export function accountPage(): string {
 <p id="code" aria-live="polite"></p>
 <h2>Be a person you already are</h2>
 <form id="join"><label for="typed">Code from the other device</label><br><input id="typed" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="14"> <button>Use it</button></form>
-<h2>Cut the other devices off</h2>
+<h2>Your devices</h2>
+<p>Each device that is you, with when this server last saw it. Sign out one you do not know, or lost.</p>
+<ul id="devices"></ul>
 <button id="others">Sign out the other devices</button>
 <p role="status" id="note"></p>
 <p><a href="/">Back</a></p>
@@ -165,9 +168,31 @@ document.getElementById("join").onsubmit = async (ev) => {
   if (!res.ok) return note("That code is not valid. It may have been used, or it ran out.");
   location.href = "/";
 };
+const when = (ms) => (ms === null ? "not seen since the server started" : "seen " + new Date(ms).toLocaleString());
+const list = async () => {
+  const { devices } = await (await post("${ROUTES.account}/devices")).json();
+  const ul = document.getElementById("devices");
+  ul.replaceChildren(...devices.map((d) => {
+    const li = document.createElement("li");
+    li.append((d.current ? "This device" : "Device " + d.device.slice(0, 4).toUpperCase() + "-" + d.device.slice(4, 8).toUpperCase()) + ", " + when(d.seen) + " ");
+    if (!d.current) {
+      const out = document.createElement("button");
+      out.textContent = "Sign out";
+      out.onclick = async () => {
+        const { gone } = await (await post("${ROUTES.account}/others", { device: d.device })).json();
+        note(gone === 1 ? "That device was signed out." : "That device was signed out already.");
+        list();
+      };
+      li.append(out);
+    }
+    return li;
+  }));
+};
+list();
 document.getElementById("others").onclick = async () => {
   const { gone } = await (await post("${ROUTES.account}/others")).json();
   note(gone === 0 ? "There were no other devices." : gone === 1 ? "One other device was signed out." : gone + " other devices were signed out.");
+  list();
 };
 </script>`;
 }
@@ -390,8 +415,11 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
           if (!joined) return new Response("no such code", { status: 404 });
           return new Response("joined", { headers: { "set-cookie": sessionCookie(joined.token, secureOf(req)), "cache-control": "no-store" } });
         }
+        if (url.pathname === `${ROUTES.account}/devices`) return Response.json({ devices: world.devices(token.value) }, { headers: { "cache-control": "no-store" } });
         if (url.pathname === `${ROUTES.account}/others`) {
-          const gone = world.signOutOthers(token.value);
+          // One device the list names, or every other one.
+          const body = (await req.json().catch(() => ({}))) as { device?: unknown };
+          const gone = world.signOutOthers(token.value, typeof body.device === "string" ? body.device : undefined);
           // A window of a device that was signed out is closed now, and comes back as a stranger.
           for (const [client, who] of sessions) {
             const held = world.tokens.get(who);
@@ -432,7 +460,10 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
         const name = `window-${++n}`;
         sessions.set(ws, name);
         const token = (ws.data as { token?: string } | undefined)?.token;
-        if (token) world.bind(name, token);
+        if (token) {
+          world.bind(name, token);
+          world.seen(token);
+        }
       },
       close(ws) {
         const name = sessions.get(ws);
