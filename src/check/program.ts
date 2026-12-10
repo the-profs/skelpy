@@ -41,6 +41,8 @@ export type Program = {
   everies: Array<Item & { k: "every" }>;
   gates: Array<Item & { k: "gate" }>;
   secrets: Array<Item & { k: "secret" }>;
+  // What a person's data is kept for, by name (docs/design/personal.md).
+  purposes: Map<string, Item & { k: "purpose" }>;
   components: Map<string, Item & { k: "component" }>;
   version: Map<string, number>;
   tests: Array<Item & { k: "test" }>;

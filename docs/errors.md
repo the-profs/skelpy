@@ -1210,3 +1210,43 @@ export effect visit() {
   </main>
 </template>
 ```
+
+## purpose
+
+A person's field may say what it is kept for, `personal note of owner: Text for support`, after a `purpose` that says it in a sentence, `purpose support "Answering a person's questions about their order"`. Then every effect, pure, view, and message that reads the field, writes it, or shows or sends it says `for` one of those purposes, after its parameters or its name. One that says no purpose, or another, does not compile: the field is used only for what it was given for, and the record of processing says so. Say the purpose where the use is what it is for; when it is not, the use is what to change. A purpose that no field is kept for does not compile either.
+
+```sky wrong
+purpose support "Answering a person's questions about their order"
+
+record Ticket {
+  id: Id
+  owner: Id
+  personal note of owner: Text for support
+}
+
+shared tickets: List[Ticket] = []
+
+effect open(personal note of caller: Text) {
+  allow anyone
+  let id = Id.new()
+  tickets[id] <- Ticket { id: id, owner: caller, note: note }
+}
+```
+
+```sky
+purpose support "Answering a person's questions about their order"
+
+record Ticket {
+  id: Id
+  owner: Id
+  personal note of owner: Text for support
+}
+
+shared tickets: List[Ticket] = []
+
+effect open(personal note of caller: Text) for support {
+  allow anyone
+  let id = Id.new()
+  tickets[id] <- Ticket { id: id, owner: caller, note: note }
+}
+```

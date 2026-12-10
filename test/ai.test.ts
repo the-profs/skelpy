@@ -78,7 +78,7 @@ describe("skelpy mcp", () => {
     expect(init.protocolVersion).toBe("2025-06-18");
     expect(await old.answer({ jsonrpc: "2.0", method: "notifications/initialized" })).toBeNull();
     const tools = (await old.answer({ jsonrpc: "2.0", id: 3, method: "tools/list" }))!.result as { tools: { name: string }[] };
-    expect(tools.tools.map((tool) => tool.name)).toEqual(["list_sections", "get_documentation", "check", "test", "map", "surface", "why"]);
+    expect(tools.tools.map((tool) => tool.name)).toEqual(["list_sections", "get_documentation", "check", "test", "map", "surface", "processing", "why"]);
     const wrong = await rpc(server, "tools/list", { _meta: { "io.modelcontextprotocol/protocolVersion": "1999-01-01" } });
     expect(wrong!.error).toMatchObject({ code: -32022, data: { requested: "1999-01-01" } });
     expect((await rpc(server, "nothing/here"))!.error!.code).toBe(-32601);

@@ -1,3 +1,4 @@
+import { checkPurposes } from "./purpose.ts";
 import { CompileError, CompileErrors, fail, type Span } from "../errors/errors.ts";
 import { parse, type Item, type Stmt } from "../syntax/parser.ts";
 import { analyzeEffect, showIdentity } from "./effect/effects.ts";
@@ -99,6 +100,8 @@ export function compile(source: string, items: Item[], linked = false): Program 
   settle();
   // What is personal is known by the kinds, so it is checked once the kinds are known.
   checkPersonal(prog);
+  // A field's record is known once the kinds are, and with it what each use of a field is kept for.
+  checkPurposes(prog);
   return prog;
 }
 
@@ -144,6 +147,7 @@ function indexItems(items: Item[]): Program {
     everies: [],
     gates: [],
     secrets: [],
+    purposes: new Map(),
     components: new Map(),
     version: new Map(),
     tests: [],
@@ -187,6 +191,7 @@ function indexItems(items: Item[]): Program {
     if (item.k === "every") prog.everies.push(item);
     if (item.k === "gate") prog.gates.push(item);
     if (item.k === "secret") prog.secrets.push(item);
+    if (item.k === "purpose") prog.purposes.set(item.name, item);
     if (item.k === "component") prog.components.set(item.name, item);
     if (item.k === "test") prog.tests.push(item);
     if (item.k === "invariant") prog.invariants.push(item);
