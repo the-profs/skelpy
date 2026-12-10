@@ -41,7 +41,7 @@ export type Stmt =
   | { k: "forget"; subject: SExpr; span: Span }
   // `after 0.ms shop.exec("insert ...", a) key k then done(k) else failed(k)` is a write to a database, sent after the
   // commit: `exec` names the connection, a secret parameter of the effect, and the first argument is the statement.
-  | { k: "after"; ms: number; name: string; args: SExpr[]; key?: SExpr; exec?: { conn: string }; then?: { name: string; args: SExpr[] }; compensate?: { name: string; args: SExpr[] }; span: Span }
+  | { k: "after"; ms: number; name: string; args: SExpr[]; in?: SExpr; key?: SExpr; exec?: { conn: string }; then?: { name: string; args: SExpr[] }; compensate?: { name: string; args: SExpr[] }; span: Span }
   | { k: "stop"; name: string; args: SExpr[]; span: Span }
   | { k: "drop"; path: Path; span: Span }
   | { k: "at"; ms: number; body: Stmt[]; span: Span }
@@ -985,6 +985,8 @@ class Parser {
       const ms = this.duration();
       const name = this.qname();
       const args = this.args();
+      // `in org`: the organisation the message runs in, said by an effect across them.
+      const place = this.organisation();
       const dot = name.indexOf(".");
       const exec = dot > 0 && name.slice(dot + 1) === "exec" && this.secretParams.has(name.slice(0, dot)) ? { conn: name.slice(0, dot) } : undefined;
       const key = this.isWord("key") ? (this.i++, this.expr()) : undefined;
@@ -992,7 +994,7 @@ class Parser {
       const compensate = this.isKw("else")
         ? (this.eatKw("else"), { name: this.qname(), args: this.args() })
         : undefined;
-      return { k: "after", ms, name, args, ...(key ? { key } : {}), ...(exec ? { exec } : {}), ...(then ? { then } : {}), ...(compensate ? { compensate } : {}), span };
+      return { k: "after", ms, name, args, ...(place ? { in: place } : {}), ...(key ? { key } : {}), ...(exec ? { exec } : {}), ...(then ? { then } : {}), ...(compensate ? { compensate } : {}), span };
     }
     if (t.k === "kw" && t.s === "stop") {
       const span = this.eatKw("stop").span;
@@ -1469,7 +1471,7 @@ class Parser {
   }
 
   // `add(x) as anna in acme`: in a test, the organisation a call runs in; `go Projects() in id`, the one a screen
-  // opens in.
+  // opens in; `after 0.ms remind() in org`, the one a message runs in.
   private organisation(): SExpr | undefined {
     if (!this.isKw("in")) return undefined;
     this.eatKw("in");

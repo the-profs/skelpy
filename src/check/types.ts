@@ -734,6 +734,7 @@ class Checker {
         this.callStmt(stmt, scope);
         return;
       case "after":
+        this.organisation(stmt.in, scope);
         this.after(stmt, scope);
         return;
       case "stop":

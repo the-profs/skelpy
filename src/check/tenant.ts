@@ -138,10 +138,17 @@ export function settleTenant(prog: Program, items: Item[]) {
     };
     eachStmt(effect.body, (stmt) => {
       if (stmt.k === "call") called(stmt.name, stmt.span);
-      if (stmt.k === "after" && !stmt.exec && effect.place === "across") {
-        for (const target of [stmt.name, stmt.then?.name, stmt.compensate?.name]) {
-          if (target && prog.effects.has(target) && !placeOf(target)) err(stmt.span, `effect ${effect.name} works across organisations, and ${target} runs inside one, which the message does not name`, `write the rows of each organisation here, with ${tenant.field}: id`);
-        }
+      if (stmt.k !== "after") return;
+      // A message runs in the organisation of the call that sent it, or of the one it made; one sent across them names
+      // the one it runs in, which only the operator, the clock, and a gate choose.
+      if (stmt.in) {
+        if (effect.place !== "across") err(stmt.in.span, `effect ${effect.name} runs ${where || "inside an organisation"}, and its messages run ${effect.place === "outside" ? "in the organisation it makes" : "in its own"}, so a message names no other`, `after 0.ms ${stmt.name}(...)`);
+        else if (stmt.exec || (prog.effects.has(stmt.name) && placeOf(stmt.name))) err(stmt.in.span, `${stmt.name} runs in no one organisation, so the message names none`, `after 0.ms ${stmt.name}(...)`);
+        return;
+      }
+      if (stmt.exec || effect.place !== "across") return;
+      for (const target of [stmt.name, stmt.then?.name, stmt.compensate?.name]) {
+        if (target && prog.effects.has(target) && !placeOf(target)) err(stmt.span, `effect ${effect.name} works across organisations, and ${target} runs inside one, which the message does not name`, `after 0.ms ${stmt.name}(...) in id`);
       }
     });
     walkStmts(effect.body, (e) => {
