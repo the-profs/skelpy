@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+import { SERVICE_MS } from "../outside/outside.ts";
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "fs";
 import { basename, dirname, isAbsolute, join, resolve } from "path";
 import { createHmac } from "crypto";
@@ -767,15 +768,28 @@ async function forget(hex: string, sky: string) {
   const id = idFromHex(hex);
   const program = compiled(sky, await programText(sky));
   const logPath = `${sky}.log`;
-  const served = await askServer(logPath, rec({ effect: vtext("forget"), args: { t: "list", xs: [id] } }));
-  if (served) answered(served, "forgotten");
+  const served = (await askServer(logPath, rec({ effect: vtext("forget"), args: { t: "list", xs: [id] } }))) as (Parameters<typeof answered>[0] & { erasing?: string[] }) | null;
+  if (served) answered(served, forgottenText(served.erasing ?? []));
   const world = new World(program);
   const cut = attachLog(world, logPath);
   world.startClock(() => BigInt(Date.now()));
   if (cut) console.error(logCutLine(cut));
   const outcome = world.call("forget", "operator", [id], world.operatorId);
+  // A service that deletes a person is asked now; a person is forgotten once each has said it did.
+  if (outcome.ok && world.erasing(id).length) {
+    world.deliverCrossings();
+    await world.writesSettled(SERVICE_MS + 1000);
+    world.deliverCrossings();
+  }
   world.flush?.();
-  answered({ ok: outcome.ok, failure: outcome.failure, reject: outcome.reject }, "forgotten");
+  answered({ ok: outcome.ok, failure: outcome.failure, reject: outcome.reject }, forgottenText(outcome.ok ? world.erasing(id) : []));
+}
+
+// What `forget` says: forgotten, or forgotten here with the services that have not yet deleted the person.
+function forgottenText(waiting: string[]): string {
+  if (!waiting.length) return "forgotten";
+  const one = waiting.length === 1;
+  return `forgotten here; ${waiting.join(" and ")} ${one ? "has" : "have"} not yet said ${one ? "it" : "they"} deleted the person, and the server asks again until ${one ? "it does" : "they do"}`;
 }
 
 // The operator in a window. A code lives in the server that runs, so `link` asks it; `unlink` asks it too, or, when

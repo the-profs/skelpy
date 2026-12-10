@@ -3,10 +3,10 @@
 // query does; what comes back is a text, a person's when what went was.
 import { afterAll, describe, expect, test } from "bun:test";
 import { load, World } from "../src/runtime/world.ts";
-import { pathOf } from "../src/outside/outside.ts";
+import { clientOf, pathOf, ServiceError } from "../src/outside/outside.ts";
 import { processingOf, processingText } from "../src/tools/processing.ts";
 import { mapText, programMap } from "../src/tools/map.ts";
-import { field, listOf, vtext, type Value } from "../src/value/value.ts";
+import { field, idKey, listOf, vtext, type Value } from "../src/value/value.ts";
 import { mistakesOf } from "./helpers.ts";
 
 // A desk whose notes are kept for support and cards for billing; `body` is the effect that asks the model.
@@ -166,29 +166,74 @@ describe("a call to another system, run", () => {
     expect(asked).toEqual([{ method: "ask", prompt: "Say hello about cats" }]);
   });
 
-  test("a service is sent a value as JSON, and a failure fails the call with its reason in the server log", async () => {
-    const world = make(`effect send(title: Text) -> Text {
-  allow anyone
-  crm.post("/tickets", Shown { title: title, count: 2 })
-}
-
-record Shown {
+  test("a service is sent a value as JSON, its answer is read as a record, and a failure fails the call", async () => {
+    const world = make(`record Shown {
   title: Text
   count: Int
+  price: Money[eur]
+  at: Option[Id]
+}
+
+effect send(title: Text) -> Text {
+  allow anyone
+  crm.post("/tickets/1", Shown { title: title, count: 2, price: 1250 eur, at: none })
+}
+
+effect read() -> Shown {
+  allow anyone
+  crm.get[Shown]("/tickets/1")
+}
+
+effect all() -> List[Shown] {
+  allow anyone
+  crm.get[List[Shown]]("/tickets")
 }
 
 effect status() -> Text {
   allow anyone
   crm.get("/status")
 }`);
-    expect(world.call("send", "anna", [vtext("Late")])).toMatchObject({ ok: true, result: { t: "text", s: 'POST /tickets {"count":2,"title":"Late"}' } });
-    expect(world.call("status", "anna", [])).toMatchObject({ ok: true, result: { t: "text", s: "GET /status" } });
+    // The stand-in keeps what is posted to a path, and gives it back to a get of it, read as the record it was.
+    expect(world.call("send", "anna", [vtext("Late")])).toMatchObject({ ok: true, result: { t: "text", s: '{"at":null,"count":2,"price":{"amount":"12.50","currency":"EUR"},"title":"Late"}' } });
+    const read = world.call("read", "anna", []).result!;
+    expect([field(read, "title"), field(read, "count"), field(read, "price"), field(read, "at")]).toEqual([vtext("Late"), { t: "int", n: 2n }, { t: "money", cents: 1250n, cur: "EUR" }, { t: "none" }]);
+    // A path nothing was posted to is a 404, and an answer that is not the kind asked for fails the call too.
+    expect(world.call("status", "anna", [])).toEqual({ ok: false, failure: "unavailable" });
+    expect(world.logs.at(-1)).toContain("crm: the service answered 404");
+    world.useClient("crm", async () => '[{"title":"A","count":1,"price":{"amount":"1","currency":"EUR"}},{"title":"B","count":true,"price":5}]');
+    expect(await world.callAndWait("all", "anna", [])).toEqual({ ok: false, failure: "unavailable" });
+    expect(world.logs.at(-1)).toContain("crm: count of item 2 of the answer of crm is a boolean");
+    world.useClient("crm", async () => '[{"title":"A","count":1,"price":{"amount":"1","currency":"EUR"}},{"title":"B","count":2,"price":5}]');
+    const all = listOf((await world.callAndWait("all", "anna", [])).result);
+    expect(all.map((row) => [field(row, "title"), field(row, "price")])).toEqual([[vtext("A"), { t: "money", cents: 100n, cur: "EUR" }], [vtext("B"), { t: "money", cents: 5n, cur: "EUR" }]]);
     world.useClient("crm", async () => {
       throw new Error("the service answered 503");
     });
     expect(await world.callAndWait("status", "anna", [])).toEqual({ ok: false, failure: "unavailable" });
     expect(world.logs.at(-1)).toContain("crm: the service answered 503");
   });
+
+  test("a model asked and a path read are asked again when the other system was busy, and a post is not", async () => {
+    const real = globalThis.fetch;
+    const statuses = [503, 429, 200];
+    let calls = 0;
+    globalThis.fetch = (async () => {
+      calls++;
+      const status = statuses.shift() ?? 503;
+      return new Response(status === 200 ? "fine" : "busy", { status });
+    }) as unknown as typeof fetch;
+    try {
+      const crm = clientOf({ name: "crm", source: "http", address: "https://crm.example.com", env: "CRM_TOKEN" }, "token");
+      expect(await crm({ method: "get", path: "/status" })).toBe("fine");
+      expect(calls).toBe(3);
+      calls = 0;
+      statuses.push(503);
+      await expect(crm({ method: "post", path: "/tickets", body: {} })).rejects.toThrow("the service answered 503");
+      expect(calls).toBe(1);
+    } finally {
+      globalThis.fetch = real;
+    }
+  }, 10_000);
 
   test("a path stays under the service's address", () => {
     expect(pathOf("https://crm.example.com/api", "/tickets/1")).toBe("https://crm.example.com/api/tickets/1");
@@ -223,5 +268,68 @@ describe("a field sent to another system", () => {
 }`));
     expect(programMap(prog).guarantees).toContain("Ticket.note is personal data of owner, kept for support, which forget clears; it reaches helper, a model at memory://helper, which keeps nothing of it, as the program says, through effect check, for support, and no one else");
     expect(programMap(prog).guarantees).toContain("check sends Ticket.note to helper, a model at memory://helper, which keeps nothing of it, as the program says, for support");
+  });
+});
+
+describe("a service that deletes a person on request", () => {
+  const program = (secret: string) => `purpose support "Answering a person's questions"
+
+record Ticket {
+  id: Id
+  owner: Id
+  personal note of owner: Text for support
+}
+
+shared tickets: List[Ticket] = []
+${secret}
+
+effect file(personal note of caller: Text) for support {
+  allow anyone
+  let said = crm.post("/tickets", note) for support
+}
+`;
+  const forgetting = 'secret crm = http("memory://crm") forget "/people/{id}"';
+
+  test("may be sent a person's data, and the path holds the person's Id once", () => {
+    expect(reasons(program(forgetting))).toEqual([]);
+    expect(reasons(program('secret crm = http("memory://crm")'))).toEqual(["14: crm.post(...) sends a person's data to crm, which may keep it where forget does not reach"]);
+    expect(reasons(program('secret crm = http("memory://crm") forget "/people"'))).toEqual(["10: the path where a service deletes a person starts with / and holds {id} once, where the person's Id goes"]);
+    expect(reasons(program('secret crm = model("memory://crm") forget "/people/{id}"').replace(/crm\.post\("\/tickets", note\)/, "crm.ask(note)"))).toEqual(["10: a model forgets nothing on request: it is sent a person's data only if it keeps nothing"]);
+  });
+
+  test("is asked to delete the person when they are forgotten, and they are forgotten once it says it did", async () => {
+    const world = new World(load(program(forgetting)));
+    const anna = world.session("anna");
+    expect(world.call("file", "anna", [vtext("my phone is 555")])).toMatchObject({ ok: true });
+    // The first delete fails as a service that is busy, and is tried again; the person is not forgotten until then.
+    const asked: string[] = [];
+    let busy = true;
+    world.useClient("crm", async (call) => {
+      asked.push(`${call.method} ${"path" in call ? call.path : ""}`);
+      if (busy) {
+        busy = false;
+        throw new ServiceError(503);
+      }
+      return "";
+    });
+    expect(world.call("forget", "operator", [anna], world.operatorId).ok).toBe(true);
+    expect(world.erasing(anna)).toEqual(["crm"]);
+    expect(world.forgotten(anna)).toBe(false);
+    for (let i = 0; i < 20 && world.erasing(anna).length; i++) {
+      world.advance(60_000);
+      await new Promise((done) => setTimeout(done, 5));
+      world.advance(1);
+    }
+    expect(asked.length).toBe(2);
+    expect(asked[0]).toBe(`delete /people/${idKey(anna)}`);
+    expect(world.erasing(anna)).toEqual([]);
+    expect(world.forgotten(anna)).toBe(true);
+    expect(world.logs.some((line) => line.includes("crm: the service answered 503"))).toBe(true);
+  });
+
+  test("the map and the record of processing say how it forgets", () => {
+    const prog = load(program(forgetting));
+    expect(processingText(processingOf(prog))).toContain("sent to crm, a service at memory://crm, by file, which deletes a person's data when forget asks it, at /people/{id}");
+    expect(mapText(programMap(prog))).toContain("crm, a service at memory://crm, which deletes a person's data when forget asks it, at /people/{id}");
   });
 });

@@ -6,8 +6,12 @@ import { FLOW_CAP, type Program, type QueueNeed } from "../check/program.ts";
 import { assertSchema, schemaHeader, type SchemaHeader } from "../check/schema.ts";
 import { runQuery, type Database } from "./query.ts";
 import { QUERY_ROWS, RowError, rowValue, Suspend, WriteError, type CellMode, type Driver, type Row, type Waited, type Written } from "../db/driver.ts";
-import { clientOf, type Client, type OutsideSecret } from "../outside/outside.ts";
+import { clientOf, ServiceError, type Client, type OutsideSecret } from "../outside/outside.ts";
+
+// The name of the write a forget sends to a service that deletes a person: `crm.forget`.
+const ERASE = ".forget";
 import { jsonOf } from "../value/json.ts";
+import { answerValue } from "../outside/answer.ts";
 import { postgresDriver } from "../db/postgres.ts";
 import { sqliteDriver, testDatabase } from "../db/sqlite.ts";
 import { mysqlDriver } from "../db/mysql.ts";
@@ -29,7 +33,7 @@ function memoryRows(list: Value): Row[] {
 import { argumentError, windowValueError } from "../value/kind.ts";
 import { encode } from "../value/codec.ts";
 import { evalBound, evalExpr, type Env, type EvalHooks } from "../eval/eval.ts";
-import type { SExpr } from "../syntax/expr.ts";
+import type { SExpr, SType } from "../syntax/expr.ts";
 import { parse, type Item, type Stmt } from "../syntax/parser.ts";
 import { CROSS, applySchedule, argsHash, callKey, conflictMark, foldCrossings, foreignDeliveries, rowPatch, textOf, touches, type Crossing, type Delivery, type Event, type PendingJob } from "../log/log.ts";
 import { clearEnded, DAY, indexMarks, personalSubjects, sealAgainst, unindexMarks } from "../value/personal.ts";
@@ -770,7 +774,7 @@ export class World {
         const added = schedule.filter((op) => textOf(op, "op") === "after").length;
         if (this.pending.filter((job) => job.owner === owner).length + added > this.afterQuota) return { ok: false, failure: "quota" };
         if (forgets.length) {
-          for (const id of forgets) for (const op of deletionOps(id, this.deliveries, this.worldId, this.time)) schedule.push(op);
+          for (const id of forgets) for (const op of [...deletionOps(id, this.deliveries, this.worldId, this.time), ...this.erasureOps(id)]) schedule.push(op);
         }
         const final = new Map<string, Value>();
         for (const [name, value] of writes) final.set(name, value);
@@ -1151,7 +1155,7 @@ export class World {
         this.aggregates.set(expr, { collection: expr.k === "map" && expr.list.k === "name" ? expr.list.n : "", rows: counted.map((row) => this.hashArgs([row])) });
       },
       query: (recv, sql, params, read) => this.query(recv, sql, params, read),
-      outside: (recv, method, args) => this.outside(recv, method, args),
+      outside: (recv, method, args, kind) => this.outside(recv, method, args, kind),
       verify: (recv, text) => this.verifySecret(recv, text),
       isMessage: (name) => this.prog.messages.has(name),
       message: (name, args, env) => this.projectMessage(name, args, env),
@@ -1604,7 +1608,7 @@ export class World {
   // A call to a model or a service: what it is sent, a person's values open since the program says what for, and
   // the text it answers. A client that waits suspends the call, as a query does, and the call is run again with the
   // answer; it is asked once for a run of the call however often the call is run again.
-  private outside(recv: Value, method: string, args: Value[]): Value {
+  private outside(recv: Value, method: string, args: Value[], kind?: SType): Value {
     if (recv.t !== "tag" || !recv.name.startsWith("secret:")) throw new Error(`${method} needs a secret`);
     const name = recv.name.slice("secret:".length);
     const secret = this.prog.secrets.find((item) => item.name === name);
@@ -1623,7 +1627,7 @@ export class World {
     const key = `${name}\0${JSON.stringify(asked)}`;
     const cached = this.queryCache?.get(key);
     if (cached instanceof Error) throw new Halt("unavailable", `${name}: ${cached.message}`);
-    if (typeof cached === "string") return vtext(cached);
+    if (typeof cached === "string") return this.answerOf(name, cached, kind);
     let answer: string | Promise<string>;
     try {
       answer = this.client(secret as OutsideSecret)(asked);
@@ -1631,7 +1635,19 @@ export class World {
       throw new Halt("unavailable", `${name}: ${err instanceof Error ? err.message : String(err)}`);
     }
     if (answer instanceof Promise) throw new Suspend(key, answer);
-    return vtext(answer);
+    return this.answerOf(name, answer, kind);
+  }
+
+  // An answer as the call reads it: its text, or the kind it names, checked; one that is not fails the call, and the
+  // server log says why.
+  private answerOf(name: string, text: string, kind?: SType): Value {
+    if (!kind) return vtext(text);
+    try {
+      return answerValue(this.prog, kind, text, `the answer of ${name}`);
+    } catch (err) {
+      if (err instanceof RowError) throw new Halt("unavailable", `${name}: ${err.message}`);
+      throw err;
+    }
   }
 
   private clients = new Map<string, Client>();
@@ -2419,6 +2435,7 @@ export class World {
       return state;
     };
     const secret = this.prog.secrets.find((item) => item.name === exec.db);
+    if (secret?.source === "http" && job.name === `${secret.name}${ERASE}`) return this.sendErase(job, secret as OutsideSecret, exec.sql, settle);
     if (!secret || !isDatabase(secret.source)) return settle({ error: new WriteError(`${exec.db} is not a connection of this program`, false) });
     if (this.down.has(exec.db) || this.secretMaterial.get(exec.db) === "down") return settle({ error: new WriteError(`connection ${exec.db} is down`, true) });
     // A person forgotten before the write was sent is not written to the database: the write is refused, and `else`
@@ -2451,6 +2468,32 @@ export class World {
       (err: unknown) => void (state.error = err instanceof WriteError ? err : new WriteError(err instanceof Error ? err.message : String(err), true)),
     ).then(() => {
       this.writesOut.set(exec.db, (this.writesOut.get(exec.db) ?? 1) - 1);
+      if (this.autoDeliver) this.deliverCrossings();
+      this.wake?.();
+    });
+    return state;
+  }
+
+  // A delete a forget asked of a service, as a write to a database: done when the service says so, tried again when it
+  // may answer later, and said in the server log when it refuses, and tried again then too, since the person is not
+  // forgotten until it is done.
+  private sendErase(job: Crossing, secret: OutsideSecret, path: string, settle: (state: { answer?: Written; error?: WriteError }) => { answer?: Written; error?: WriteError }) {
+    if (this.down.has(secret.name)) return settle({ error: new WriteError(`${secret.name} is down`, true) });
+    let asked: string | Promise<string>;
+    try {
+      asked = this.client(secret)({ method: "delete", path });
+    } catch (err) {
+      return settle({ error: new WriteError(err instanceof Error ? err.message : String(err), true) });
+    }
+    if (!(asked instanceof Promise)) return settle({ answer: "done" });
+    const state: { answer?: Written; error?: WriteError } = {};
+    this.written.set(job.key, state);
+    this.writesOut.set(secret.name, (this.writesOut.get(secret.name) ?? 0) + 1);
+    void asked.then(
+      () => void (state.answer = "done"),
+      (err: unknown) => void (state.error = new WriteError(err instanceof Error ? err.message : String(err), !(err instanceof ServiceError) || err.retry)),
+    ).then(() => {
+      this.writesOut.set(secret.name, (this.writesOut.get(secret.name) ?? 1) - 1);
       if (this.autoDeliver) this.deliverCrossings();
       this.wake?.();
     });
@@ -2623,7 +2666,37 @@ export class World {
   forgotten(id: Value): boolean {
     const key = idKey(id);
     if (!this.forgetDone.has(key) || (this.personalIndex.get(key)?.size ?? 0) !== 0) return false;
+    if (this.erasing(id).length) return false;
     return !this.outbox.some((job) => job.kind === "forget" && job.args.some((arg) => arg.t === "id" && idKey(arg) === key));
+  }
+
+  // The services that have not yet said they deleted a person `forget` asked them to.
+  erasing(id: Value): string[] {
+    const key = idKey(id);
+    return this.outbox.filter((job) => job.exec && job.name === `${job.exec.db}${ERASE}` && job.args.some((arg) => arg.t === "id" && idKey(arg) === key)).map((job) => job.exec!.db);
+  }
+
+  // What a forget asks of each service the program sends a person's data to and that deletes a person on request: a
+  // delete at its path, sent as a write to a database is, by its key, once the forget is on disk, tried again until
+  // the service says it is done. Until then the person is not forgotten.
+  private erasureOps(id: Value): Value[] {
+    const hex = idKey(id);
+    return this.prog.secrets.filter((secret) => secret.forgetPath !== undefined && this.prog.sends.some((send) => send.system === secret.name)).map((secret) => {
+      const path = vtext(secret.forgetPath!.replace("{id}", hex));
+      return rec({
+        op: vtext("after"),
+        name: vtext(`${secret.name}${ERASE}`),
+        args: { t: "list", xs: [id] },
+        at: vint(this.time),
+        db: vtext(secret.name),
+        sql: path,
+        key: vtext(`${secret.name}${ERASE}|${hex}`),
+        hash: vtext(this.hashArgs([path, id])),
+        from: vtext(this.worldId),
+        undo: vtext(""),
+        undoArgs: { t: "list", xs: [] },
+      });
+    });
   }
 
   domains(id: Value): string[] {

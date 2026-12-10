@@ -1370,10 +1370,16 @@ class Checker {
   // never run; it holds what it was given, so it is a person's when what was sent is (expr, by its marks).
   private outsideCall(e: SExpr & { k: "method" }, secret: { name: string; source: string }, args: Ty[]): Ty {
     const name = secret.name;
+    // `crm.get[Order](path)` reads the answer as JSON, a record whose fields are those a row holds, or a list of them.
+    const answer = (): Ty => {
+      if (!e.kind) return TEXT;
+      if (e.kind.name === "List" && e.kind.arg) return { k: "list", of: this.queryRow(e.kind.arg, "an answer") };
+      return this.queryRow(e.kind, "an answer");
+    };
     if (secret.source === "model") {
       if (e.name !== "ask") this.err(e.span, `${name} is a model, and a model is asked: ${name}.ask(prompt)`);
       else if (args.length !== 1 || !fits(args[0]!, TEXT)) this.err(e.span, "ask takes the Text the model is asked", `${name}.ask("Summarize: {text}")`);
-      return TEXT;
+      return answer();
     }
     if (e.name === "get") {
       if (args.length !== 1 || !fits(args[0]!, TEXT)) this.err(e.span, "get takes the path asked for, a Text", `${name}.get("/orders/{id}")`);
@@ -1381,15 +1387,15 @@ class Checker {
       if (args.length !== 2 || !fits(args[0]!, TEXT)) this.err(e.span, "post takes the path and the value it sends", `${name}.post("/tickets", ticket)`);
       else if (args[1]!.k === "secret") this.err(e.args[1]!.span, "a secret is never sent");
     } else this.err(e.span, `${name} is a service over HTTP, and is asked by get or post`, `${name}.get("/path") or ${name}.post("/path", value)`);
-    return TEXT;
+    return answer();
   }
 
   // The kind of a query's rows: a record whose fields a column can hold, each an Int, a Text, a Bool, an amount, an
   // Id, a Time, a tag of an enum, or an Option of one. Each row is checked against it when it comes.
-  private queryRow(kind: SType): Ty {
+  private queryRow(kind: SType, what = "the rows of a query"): Ty {
     const record = this.prog.records.get(kind.name);
     if (!record) {
-      this.err(kind.span, `the rows of a query are read as a record, and ${kind.name} is not one`);
+      this.err(kind.span, `${what === "an answer" ? "an answer is read as a record, or a list of them" : `${what} are read as a record`}, and ${kind.name} is not one`);
       return ANY;
     }
     const column = (type: SType): boolean => {

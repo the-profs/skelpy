@@ -107,9 +107,10 @@ export type Item =
   // database written in the program, which holds no password.
   // A model or a service over HTTP has its address in the program, which the record of processing names as who
   // receives what it is sent, and its key, `env`, in the environment; `model` is the model the address is asked for.
-  // `keepsNothing` is the program's word that the system keeps nothing of what it is sent, without which it is sent
-  // nothing of a person's, since forget could not clear it there.
-  | { k: "secret"; name: string; env: string; source: "env" | "connect" | "postgres" | "mysql" | "sqlite" | "model" | "http"; file?: string; address?: string; model?: string; keepsNothing?: boolean; was?: Was; span: Span }
+  // `keepsNothing` is the program's word that the system keeps nothing of what it is sent; `forgetPath`, of a service,
+  // the path where it deletes a person, `/people/{id}`, which `forget` asks. Without one of them it is sent nothing of
+  // a person's, since forget could not clear it there.
+  | { k: "secret"; name: string; env: string; source: "env" | "connect" | "postgres" | "mysql" | "sqlite" | "model" | "http"; file?: string; address?: string; model?: string; keepsNothing?: boolean; forgetPath?: string; was?: Was; span: Span }
   | { k: "gate"; name: string; secret: string; key: string; calls: { name: string; params: Param[] }[]; was?: Was; span: Span }
   // `invariant stock >= 0`: a rule of the state that holds after every commit, checked by the tests and by
   // `skelpy test --simulate`. `text` is how it is written, to say which one broke.
@@ -1569,8 +1570,9 @@ class Parser {
         this.eatSym(".");
         const at = this.peek().span;
         const name = this.eatId();
-        // `db.query[Product](...)` and `db.one[Product](...)` name the kind of the rows a query gives.
-        const kind = (name === "query" || name === "one") && this.isSym("[") ? this.queryKind() : undefined;
+        // `db.query[Product](...)` and `db.one[Product](...)` name the kind of the rows a query gives, and
+        // `crm.get[Order](...)` the kind a service's answer is read as.
+        const kind = ["query", "one", "get", "post", "ask"].includes(name) && this.isSym("[") ? this.queryKind() : undefined;
         if (this.isSym("(")) {
           const args = this.args();
           let as: string | undefined;
@@ -1805,13 +1807,26 @@ class Parser {
     }
     this.eatSym(")");
     let keepsNothing = false;
+    let forgetPath: string | undefined;
     if (this.isId("keeps") && this.peek().span.line === this.peekAt(-1).span.line) {
       this.i++;
       if (!this.isId("nothing")) fail(this.peek().span, "a model or a service keeps nothing of what it is sent, or the program does not say it", `secret ${name} = ${source}(...) keeps nothing`);
       this.i++;
       keepsNothing = true;
+    } else if (this.isKw("forget") && this.peek().span.line === this.peekAt(-1).span.line) {
+      // `forget "/people/{id}"`: the path of the service where a person is deleted, the person's Id in it.
+      const at = this.eatKw("forget").span;
+      if (source !== "http") fail(at, "a model forgets nothing on request: it is sent a person's data only if it keeps nothing", `secret ${name} = model(...) keeps nothing`);
+      // A text whose one hole is the person's Id, which forget fills.
+      const t = this.peek();
+      if (t.k !== "str") fail(t.span, "expected a string");
+      this.i++;
+      const holes = t.parts.filter((part) => part.k === "hole");
+      const path = t.parts.map((part) => (part.k === "hole" ? `{${part.src.trim()}}` : part.s)).join("");
+      if (!path.startsWith("/") || holes.length !== 1 || path.split("{id}").length !== 2 || /[?#]/.test(path)) fail(at, "the path where a service deletes a person starts with / and holds {id} once, where the person's Id goes", `secret ${name} = http(...) forget "/people/{id}"`);
+      forgetPath = path;
     }
-    return { k: "secret", name, env, source, address, ...(model !== undefined ? { model } : {}), ...(keepsNothing ? { keepsNothing } : {}), ...this.wasOf(), span };
+    return { k: "secret", name, env, source, address, ...(model !== undefined ? { model } : {}), ...(keepsNothing ? { keepsNothing } : {}), ...(forgetPath !== undefined ? { forgetPath } : {}), ...this.wasOf(), span };
   }
 
   private gateItem(): Item {
