@@ -15,8 +15,11 @@ import { entryOf, resolveProgram } from "../package/package.ts";
 import { readSource } from "../syntax/source.ts";
 import { renderErrors } from "../errors/render.ts";
 import { World } from "../runtime/world.ts";
+import { readLogBytes } from "../log/disk.ts";
 import { diagnosticsOf } from "./diagnostics.ts";
 import { diffMaps, fieldLine, mapText, programMap } from "./map.ts";
+import { surfacesOf, surfaceText, type Surface } from "./surface.ts";
+import { whyHistory, whyReaches } from "./why.ts";
 
 export const MODERN = "2026-07-28";
 const LEGACY = ["2025-11-25", "2025-06-18", "2025-03-26"];
@@ -141,6 +144,20 @@ export const TOOLS: Tool[] = [
     title: "Map a program's rules",
     description: "The rules of a program in its own words: who may call each effect, what it changes, what it schedules, what it reads from and writes to a database; which effects change each piece of state and which screens show it; whose personal data each field is, and who sees each field and through what. With diff_from, only what changed from that version: show it to the person, who reviews the logic there. With field, only who sees that field.",
     inputSchema: { type: "object", properties: { path: PATH, diff_from: { ...PATH, description: "Another version of the program, to say what changed from it." }, field: { type: "string", description: "A field written Record.field, to say only who sees it and through what." } }, required: ["path"], additionalProperties: false },
+    annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
+  },
+  {
+    name: "surface",
+    title: "What a screen receives",
+    description: "The contract of a screen, which no one writes: each name it reads and where it lives (on the server and kept current, a flow and its view, the address, the window, presence, the device only, a text, the window's state), what of it is a person's and what is a copy that may be old; each pure the window runs; each effect it may call, who may, and what that changes; and the screens it opens. Without screen, every screen.",
+    inputSchema: { type: "object", properties: { path: PATH, screen: { type: "string", description: "The name of a screen, its file's name: Home for Home.skyview." } }, required: ["path"], additionalProperties: false },
+    annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
+  },
+  {
+    name: "why",
+    title: "Why a value is what it is",
+    description: "With screen: through which flow, view, and allow a name the screen reads reaches its window, and what of it is a person's, as `o.note` for a row o of a for. Without: which events of the program's log changed a value, `stock`, `orders[<id>]`, or `orders[<id>].qty`, who called them, and when; a person's value is never printed.",
+    inputSchema: { type: "object", properties: { path: PATH, name: { type: "string", description: "What the screen reads, `o.note`, or a value of the program, `orders[<id>].qty`." }, screen: { type: "string", description: "The screen that reads it." } }, required: ["path", "name"], additionalProperties: false },
     annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
   },
 ];
@@ -320,6 +337,33 @@ export class McpServer {
           return [changes.length ? changes.join("\n") : "no change to the rules", { changes }];
         }
         return [mapText(map), map as unknown as Json];
+      }
+      case "why": {
+        const file = this.inside(args.path);
+        const prog = this.compiled(file);
+        const name = String(args.name ?? "");
+        let lines: string[];
+        try {
+          if (typeof args.screen === "string") lines = whyReaches(prog, args.screen, name);
+          else {
+            const world = new World(prog);
+            if (existsSync(`${file}.log`)) world.loadLog(readLogBytes(`${file}.log`));
+            lines = whyHistory(prog, world.log, name, world.named);
+          }
+        } catch (err) {
+          throw new ToolError(err instanceof Error ? err.message : String(err));
+        }
+        return [lines.join("\n"), { lines }];
+      }
+      case "surface": {
+        const prog = this.compiled(this.inside(args.path));
+        let surfaces: Surface[];
+        try {
+          surfaces = surfacesOf(prog, typeof args.screen === "string" ? args.screen : undefined);
+        } catch (err) {
+          throw new ToolError(err instanceof Error ? err.message : String(err));
+        }
+        return [surfaces.map(surfaceText).join("\n\n"), (typeof args.screen === "string" ? surfaces[0] : { screens: surfaces }) as unknown as Json];
       }
       default:
         throw new RpcError(PARAMS, `Unknown tool: ${name}`);
