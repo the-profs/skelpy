@@ -207,8 +207,10 @@ export function linkModules(units: Unit[]): Item[] {
       if (from.names) {
         const unused = from.names.filter((wanted) => !usedFrom.has(wanted.as)).map((wanted) => wanted.as);
         const word = from.use ? "use" : "import";
-        if (unused.length === from.names.length) err(from.span, `nothing in this file uses what it ${from.use ? "takes" : "imports"} from ${from.module}`, `remove the ${word}`, from.exported ? undefined : [{ span: from.span, line: true }]);
-        else if (unused.length > 0) err(from.span, `nothing in this file uses ${unused.join(", ")} from ${from.module}`, `remove ${unused.length === 1 ? "it" : "them"} from the ${word}`);
+        // The program's file, which a view imports by its name, is named as the other messages name it.
+        const source = from.module === "" ? fileOf("") : from.module;
+        if (unused.length === from.names.length) err(from.span, `nothing in this file uses what it ${from.use ? "takes" : "imports"} from ${source}`, `remove the ${word}`, from.exported ? undefined : [{ span: from.span, line: true }]);
+        else if (unused.length > 0) err(from.span, `nothing in this file uses ${unused.join(", ")} from ${source}`, `remove ${unused.length === 1 ? "it" : "them"} from the ${word}`);
       } else {
         const alias = from.as ?? from.module.split(".").at(-1)!;
         if (!usedAlias.has(alias)) err(from.span, `nothing in this file uses ${alias}`, `remove the ${from.use ? "use" : "import"}`, from.exported ? undefined : [{ span: from.span, line: true }]);
@@ -218,7 +220,6 @@ export function linkModules(units: Unit[]): Item[] {
   if (errors.length > 0) throw errors.length === 1 ? errors[0]! : new CompileErrors(errors);
   return out;
 }
-
 
 // The file of each module, where it is not the module's path: a package's.
 const files = new Map<string, string>();

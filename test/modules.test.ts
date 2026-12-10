@@ -139,6 +139,9 @@ describe("a program in many files", () => {
     expect(mistakes({ ...home("  import orders", "<p>x</p>"), "orders.sky": orders })).toEqual(["Home.skyview:2: nothing in this file uses orders"]);
     const name = mistakes({ ...home("  import orders { Order, place }", `<button type="button" @click="place(1)">buy</button>`), "orders.sky": orders });
     expect(name).toEqual(["Home.skyview:2: nothing in this file uses Order from orders"]);
+    // The program's file, which a view imports by its name, is named as every other message names it.
+    expect(mistakes(home("  import app { n, m }", "<p>{n}</p>", "export shared n = 0\nexport shared m = 0\n"))).toEqual(["Home.skyview:2: nothing in this file uses m from the program's file"]);
+    expect(mistakes(home("  import app { m }", "<p>x</p>", "export shared m = 0\n"))).toEqual(["Home.skyview:2: nothing in this file uses what it imports from the program's file"]);
   });
 
   test("names that clash, files that are missing, and the entry imported are refused where they are written", () => {

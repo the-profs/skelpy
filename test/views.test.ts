@@ -3,6 +3,7 @@ import { describe, expect, test } from "bun:test";
 import type { Program } from "../src/check/program.ts";
 import type { Ui } from "../src/syntax/ui.ts";
 import { parseView } from "../src/syntax/view.ts";
+import type { CompileError } from "../src/errors/errors.ts";
 import { innerUis } from "../src/check/walk.ts";
 import { textField } from "../src/client/fields.ts";
 import { uiValue } from "../src/wire/wire.ts";
@@ -109,6 +110,24 @@ describe("a view is read as its setup and its template", () => {
     expect(component.own?.map((own) => own.k === "own" && own.name)).toEqual(["open"]);
     const root = component.ui[0]!;
     expect(root.k === "el" && root.tag).toBe("article");
+  });
+
+  test("a setup that does not read says what it probably meant", () => {
+    const help = (line: string, screen = false) => {
+      try {
+        parseView(`<skelpy setup${screen ? " screen" : ""}>\n${line}\n</skelpy>\n\n<template>\n  <p>x</p>\n</template>\n`, "Card.skyview");
+      } catch (err) {
+        return (err as CompileError).help;
+      }
+      return "it read";
+    };
+    // What agents wrote in the measure: a prop outside props(...), a value held without own, two on one line.
+    expect(help("  name: Text")).toBe("a prop is written inside props(...), with the others: props(name: Text, ...), which may run over several lines");
+    expect(help("  name = \"\"")).toBe("own name = ...");
+    expect(help("  name = \"\"", true)).toBe("local name = ...");
+    expect(help("  local name = \"\"")).toBe("a component keeps a value of its own, on each instance, with own name = ...");
+    expect(help("  own a = 1, b = 2")).toBe("a setup says one thing on each line, each own value and import on a line of its own, and what props(...) takes is inside its parentheses");
+    expect(help("  props(\n    slot: Id,\n    name: Text\n  )")).toBe("it read");
   });
 
   test("s-if, s-else-if, and s-else side by side are one if", () => {
