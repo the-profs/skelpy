@@ -99,7 +99,7 @@ What no framework can give, because only a compiler that knows who may see each 
 
 ## Phase 5. Organisations, relationships, and many domains
 
-**5.1 Organisations kept apart (A3).** `tenant Company` declares the boundary: every row belongs to one, an effect and a view run inside one, and a read across two does not compile. *Why:* one missing filter shows one company's data to another (the Asana case in the research).
+**5.1 Organisations kept apart (A3).** Designed ([tenants](design/tenants.md)), with a person in more than one organisation, a field the compiler adds to each row, and effects across organisations only where they say so. `tenant Company` declares the boundary: every row belongs to one, an effect and a view run inside one, and a read across two does not compile. *Why:* one missing filter shows one company's data to another (the Asana case in the research).
 
 **5.2 Permissions as relationships (A4).** `allow caller in project.members` and `view Doc to project.members`, with roles as data, checked where `allow` and views are checked today. A personal field shown to a relation of its row for a reason, as the names and marks of a class to its teacher, which `projects/courses` cannot show today.
 
