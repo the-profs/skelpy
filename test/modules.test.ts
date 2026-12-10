@@ -1,6 +1,8 @@
 // A program in many files: docs/design/modules.md.
 import { describe, expect, test } from "bun:test";
-import { readdirSync } from "fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { join } from "path";
+import { fixProgram } from "../src/tools/fix.ts";
 import { tmpdir } from "os";
 import { mapTree, programUnits, resolveProgram } from "../src/package/package.ts";
 import { World } from "../src/runtime/world.ts";
@@ -89,6 +91,19 @@ describe("a program in many files", () => {
     // The help writes the export out, as agents of the measure needed it: every run read a private name from a view.
     const help = mistakesOf(() => program({ ...home("  import app { stock }", "<p>{stock}</p>", "shared stock = 5\n") }))[0]!.help;
     expect(help).toBe("write export before it in the program's file, export shared stock: another file reads only what a file exports");
+  });
+
+  test("a private name a view imports is one mistake, whose fix exports it in the file that declares it", () => {
+    const files = home("  import app { stock, buy }", '<button @click="buy()">Buy {stock}</button>', "shared stock = 5\n\nexport effect buy() {\n  allow anyone\n  stock <- stock - 1\n}\n");
+    // The view uses stock, which it could not import: it is not also said to be unused.
+    const errors = mistakesOf(() => program(files));
+    expect(errors.map((one) => `${one.span.file ?? "app.sky"}:${one.span.line}: ${one.reason}`)).toEqual(["Home.skyview:2: stock is private to the program's file"]);
+    const dir = mkdtempSync(join(tmpdir(), "skelpy-export-"));
+    for (const [name, text] of Object.entries(files)) writeFileSync(join(dir, name), text);
+    const fixed = fixProgram(join(dir, "app.sky"));
+    expect(fixed).toMatchObject({ ok: true, made: [{ file: "app.sky", line: 1, title: "`shared` to `export shared` in app.sky" }] });
+    expect(readFileSync(join(dir, "app.sky"), "utf8")).toStartWith("export shared stock = 5\n");
+    rmSync(dir, { recursive: true, force: true });
   });
 
   test("only a module's own effects write its state", () => {

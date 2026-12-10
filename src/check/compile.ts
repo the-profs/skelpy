@@ -9,7 +9,7 @@ import { checkLookups, checkReads } from "./effect/replica.ts";
 import { checkMigrates } from "./schema.ts";
 import { innerBlocks, walkItem, walkStmts } from "./walk.ts";
 import { checkComponents, derive, expandUi } from "./ui/expand.ts";
-import { checkValueExpr, isConnection } from "./expr.ts";
+import { checkValueExpr, isDatabase, waitsOn } from "./expr.ts";
 import { checkPure, propagateServerPures } from "./pure.ts";
 import { checkFlow, checkScreen } from "./ui/screen.ts";
 import { checkMarkup } from "./ui/markup.ts";
@@ -148,6 +148,7 @@ function indexItems(items: Item[]): Program {
     gates: [],
     secrets: [],
     purposes: new Map(),
+    sends: [],
     components: new Map(),
     version: new Map(),
     tests: [],
@@ -229,18 +230,21 @@ function checkRecords(prog: Program) {
 // type keeps it from being stored or shown (types.ts). And a query waits on something outside, so an effect
 // that queries does not also hold a transaction on shared state.
 function checkSecrets(prog: Program) {
-  const waiting = new Set<string>();
+  // Each effect that waits, and what it waits for, said in its errors.
+  const waiting = new Map<string, string>();
   for (const effect of prog.effects.values()) {
     for (const param of effect.params) {
       if (param.secret && !prog.secrets.some((secret) => secret.name === param.name)) {
         fail(param.span, `${param.name} is not a declared secret`, `declare it: secret ${param.name} = env("NAME") or connect("memory://${param.name}")`);
       }
     }
-    let queries: Span | null = null;
+    const waits: { on: string; database: boolean }[] = [];
     let writes: Span | null = null;
     walkStmts(effect.body, (e) => {
-      if (e.k === "method" && (e.name === "query" || e.name === "one") && isConnection(prog, e.recv)) queries ??= e.span;
+      const on = waitsOn(prog, e);
+      if (on) waits.push({ on: on.name, database: isDatabase(on.source) });
     });
+    const queries = waits[0];
     const visit = (stmts: Stmt[]) => {
       for (const stmt of stmts) {
         if (stmt.k === "write" || stmt.k === "drop") writes ??= stmt.span;
@@ -248,8 +252,8 @@ function checkSecrets(prog: Program) {
       }
     };
     visit(effect.body);
-    if (queries && writes) fail(writes, `effect ${effect.name} queries a secret and writes shared state`, "a call that waits does not hold a transaction: write in another effect, run with after");
-    if (queries) waiting.add(effect.name);
+    if (queries && writes) fail(writes, `effect ${effect.name} ${queries.database ? "queries a secret" : `waits for ${queries.on}`} and writes shared state`, "a call that waits does not hold a transaction: write in another effect, run with after");
+    if (queries) waiting.set(effect.name, queries.database ? "a database" : queries.on);
   }
   // A call that waits for a database is run again once its rows are there. What runs it must be able to wait for it:
   // a window, the operator, the clock. Inside another effect's transaction, in a message that is delivered once by
@@ -257,10 +261,10 @@ function checkSecrets(prog: Program) {
   for (const effect of prog.effects.values()) {
     const visit = (stmts: Stmt[]) => {
       for (const stmt of stmts) {
-        if (stmt.k === "call" && waiting.has(stmt.name)) fail(stmt.span, `${stmt.name} waits for a database, and an effect does not call it`, `run it with after, or call it from a window`);
+        if (stmt.k === "call" && waiting.has(stmt.name)) fail(stmt.span, `${stmt.name} waits for ${waiting.get(stmt.name)}, and an effect does not call it`, `run it with after, or call it from a window`);
         const waits = stmt.k === "after" && stmt.key ? [stmt.exec ? "" : stmt.name, stmt.then?.name ?? "", stmt.compensate?.name ?? ""].find((name) => waiting.has(name)) : undefined;
         if (waits) {
-          fail(stmt.span, `${waits} waits for a database, and a message with a key does not run it`, "send the message to an effect that does not query, and query from a window or with after without a key");
+          fail(stmt.span, `${waits} waits for ${waiting.get(waits)}, and a message with a key does not run it`, "send the message to an effect that does not wait, and wait from a window or with after without a key");
         }
         for (const block of innerBlocks(stmt)) visit(block);
       }
@@ -268,7 +272,7 @@ function checkSecrets(prog: Program) {
     visit(effect.body);
   }
   for (const gate of prog.gates) {
-    for (const call of gate.calls) if (waiting.has(call.name)) fail(gate.span, `${call.name} waits for a database, and a gate does not run it`, "let the gate's effect run it with after");
+    for (const call of gate.calls) if (waiting.has(call.name)) fail(gate.span, `${call.name} waits for ${waiting.get(call.name)}, and a gate does not run it`, "let the gate's effect run it with after");
   }
 }
 

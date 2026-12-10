@@ -21,7 +21,8 @@ export type SExpr = {
   | { k: "preview"; name: string; args: SExpr[] }
   // `kind` is the record a query's rows are read as: `db.query[Product](...)`.
   // `as` follows a call of another module's effect in a test, `let id = orders.place(3) as operator`.
-  | { k: "method"; recv: SExpr; name: string; args: SExpr[]; kind?: SType; as?: string }
+  // `purpose` is what a call to another system sends a person's data for: `helper.ask(prompt) for support`.
+  | { k: "method"; recv: SExpr; name: string; args: SExpr[]; kind?: SType; as?: string; purpose?: { name: string; span: Span } }
   | { k: "list"; xs: SExpr[] }
   | { k: "none" }
   | { k: "some"; value: SExpr }

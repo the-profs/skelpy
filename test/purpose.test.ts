@@ -94,6 +94,7 @@ describe("the record of processing", () => {
         data: [{ field: "Ticket.note", whose: "the person owner names", kept: "until forget", receivedBy: ["the effect message Escalate goes to", "the person owner names, through flow mine (rows where owner == caller)"] }],
         usedBy: ["effect open", "effect amend", "pure short", "view Mine", "message Escalate"],
         writes: [],
+        sentTo: [],
       },
     ]);
     expect(record.unstated).toEqual([{ field: "Ticket.phone", whose: "the person owner names", kept: "until forget", receivedBy: [] }]);

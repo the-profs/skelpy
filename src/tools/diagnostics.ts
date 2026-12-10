@@ -16,7 +16,7 @@ export function diagnosticsOf(err: unknown, file: string, source: string | null 
   const lines = source === null ? null : source.split("\n");
   return all.map((item) => {
     const kind = kindOf(item.reason);
-    const fix = fixOf(item, linesOf(item, lines));
+    const fix = fixOf(item, (other) => linesOf(other, lines), file);
     return {
       file: item.span.file ?? file,
       line: item.span.line,

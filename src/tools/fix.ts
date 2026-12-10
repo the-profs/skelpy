@@ -84,14 +84,17 @@ function rounds(path: string, dir: string, entry: string, made: Made[]): { made:
       // The modules could not all be read; the entry is still the program's.
     }
     const byFile = new Map<string, { edits: Edit[]; titles: Map<Edit, string> }>();
+    // An edit is in its mistake's file, or in the file it names, where a name is declared; a fix is made whole or not
+    // at all, so one with an edit in a file that is not the program's is left.
     for (const error of errors) {
-      if (!error.fix || !mine.has(error.file)) continue;
-      const one = byFile.get(error.file) ?? { edits: [] as Edit[], titles: new Map<Edit, string>() };
+      if (!error.fix || !error.fix.edits.every((edit) => mine.has(edit.file ?? error.file))) continue;
       for (const edit of error.fix.edits) {
+        const file = edit.file ?? error.file;
+        const one = byFile.get(file) ?? { edits: [] as Edit[], titles: new Map<Edit, string>() };
         one.edits.push(edit);
         one.titles.set(edit, error.fix.title);
+        byFile.set(file, one);
       }
-      byFile.set(error.file, one);
     }
     if (byFile.size === 0) return { made, ok: false };
     let changed = false;

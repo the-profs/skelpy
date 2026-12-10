@@ -4,8 +4,9 @@
 import { CompileError, type Replace } from "./errors.ts";
 
 // Lines and columns count from 1, as a mistake's place does; a column counts the characters of the line. The end is
-// the first character after what is replaced: an edit that adds nothing removes the text between.
-export type Edit = { line: number; col: number; endLine: number; endCol: number; text: string };
+// the first character after what is replaced: an edit that adds nothing removes the text between. `file` is the file
+// of the program an edit is in, when it is not the mistake's own: an import mended where the name is declared.
+export type Edit = { line: number; col: number; endLine: number; endCol: number; text: string; file?: string };
 export type Fix = { title: string; edits: Edit[] };
 
 const WORD = /[A-Za-z0-9_]/;
@@ -19,9 +20,9 @@ function wordAt(line: string, col: number, old: string): number | null {
   return found.length === 1 ? found[0]! : null;
 }
 
-function editOf(replace: Replace, lines: string[]): { edit: Edit; title: string } | null {
-  const line = lines[replace.span.line - 1];
-  if (line === undefined) return null;
+function editOf(replace: Replace, lines: string[] | null, file: string | undefined): { edit: Edit; title: string } | null {
+  const line = lines?.[replace.span.line - 1];
+  if (!lines || line === undefined) return null;
   if ("line" in replace) {
     // An import or a use that is whole on its line, and nothing else there.
     const rest = line.slice(replace.span.col - 1);
@@ -36,15 +37,19 @@ function editOf(replace: Replace, lines: string[]): { edit: Edit; title: string 
   for (const choice of [{ old: replace.old, text: replace.text }, ...(replace.short ? [replace.short] : [])]) {
     const at = wordAt(line, replace.span.col, choice.old);
     if (at === null) continue;
-    return { edit: { line: replace.span.line, col: at + 1, endLine: replace.span.line, endCol: at + 1 + choice.old.length, text: choice.text }, title: `\`${choice.old}\` to \`${choice.text}\`` };
+    return { edit: { line: replace.span.line, col: at + 1, endLine: replace.span.line, endCol: at + 1 + choice.old.length, text: choice.text, ...(file !== undefined ? { file } : {}) }, title: `\`${choice.old}\` to \`${choice.text}\`${file !== undefined ? ` in ${file}` : ""}` };
   }
   return null;
 }
 
-// The fix of one mistake, when every edit it asks for holds in the file; null otherwise.
-export function fixOf(error: CompileError, lines: string[] | null): Fix | null {
-  if (!error.replace?.length || !lines) return null;
-  const made = error.replace.map((replace) => editOf(replace, lines));
+// The fix of one mistake, when every edit it asks for holds in its file; null otherwise. `linesOf` gives the lines of
+// a file of the program by the name its spans carry, the entry's for none; `entry` is the entry's name.
+export function fixOf(error: CompileError, linesOf: (file: string | undefined) => string[] | null, entry: string): Fix | null {
+  if (!error.replace?.length) return null;
+  const made = error.replace.map((replace) => {
+    const file = replace.span.file;
+    return editOf(replace, linesOf(file), file === error.span.file ? undefined : file ?? entry);
+  });
   if (made.some((item) => item === null)) return null;
   return { title: made.map((item) => item!.title).join(", "), edits: made.map((item) => item!.edit) };
 }

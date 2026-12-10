@@ -25,6 +25,8 @@ export type QueueNeed = {
   param?: string;
 };
 
+export type Send = { effect: string; system: string; purpose: string; fields: string[] };
+
 export type Program = {
   items: Item[];
   shared: Map<string, Item & { k: "shared" }>;
@@ -43,6 +45,9 @@ export type Program = {
   secrets: Array<Item & { k: "secret" }>;
   // What a person's data is kept for, by name (docs/design/personal.md).
   purposes: Map<string, Item & { k: "purpose" }>;
+  // Each call that sends a person's data to another system, a model, a service, or a database a query asks: the
+  // effect, the secret it goes through, what for, and the personal fields it was made from, `Record.field`.
+  sends: Send[];
   components: Map<string, Item & { k: "component" }>;
   version: Map<string, number>;
   tests: Array<Item & { k: "test" }>;

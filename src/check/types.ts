@@ -1363,6 +1363,25 @@ class Checker {
     return this.declared(pure.ret);
   }
 
+  // A call to a model, `helper.ask(prompt)`, or to a service over HTTP, `crm.get(path)` and `crm.post(path, value)`,
+  // which the value is sent to as JSON. Each answers a Text, which is what the other system said, shown as text and
+  // never run; it holds what it was given, so it is a person's when what was sent is (expr, by its marks).
+  private outsideCall(e: SExpr & { k: "method" }, secret: { name: string; source: string }, args: Ty[]): Ty {
+    const name = secret.name;
+    if (secret.source === "model") {
+      if (e.name !== "ask") this.err(e.span, `${name} is a model, and a model is asked: ${name}.ask(prompt)`);
+      else if (args.length !== 1 || !fits(args[0]!, TEXT)) this.err(e.span, "ask takes the Text the model is asked", `${name}.ask("Summarize: {text}")`);
+      return TEXT;
+    }
+    if (e.name === "get") {
+      if (args.length !== 1 || !fits(args[0]!, TEXT)) this.err(e.span, "get takes the path asked for, a Text", `${name}.get("/orders/{id}")`);
+    } else if (e.name === "post") {
+      if (args.length !== 2 || !fits(args[0]!, TEXT)) this.err(e.span, "post takes the path and the value it sends", `${name}.post("/tickets", ticket)`);
+      else if (args[1]!.k === "secret") this.err(e.args[1]!.span, "a secret is never sent");
+    } else this.err(e.span, `${name} is a service over HTTP, and is asked by get or post`, `${name}.get("/path") or ${name}.post("/path", value)`);
+    return TEXT;
+  }
+
   // The kind of a query's rows: a record whose fields a column can hold, each an Int, a Text, a Bool, an amount, an
   // Id, a Time, a tag of an enum, or an Option of one. Each row is checked against it when it comes.
   private queryRow(kind: SType): Ty {
@@ -1402,6 +1421,8 @@ class Checker {
       this.sqlParams(e.args.slice(1), scope);
     }
     const args = recv.k === "secret" && (e.name === "query" || e.name === "one") ? [] : e.args.map((arg) => this.expr(arg, scope));
+    const outside = recv.k === "secret" && e.recv.k === "name" ? this.prog.secrets.find((item) => item.name === (e.recv as { n: string }).n && (item.source === "model" || item.source === "http")) : undefined;
+    if (outside) return this.outsideCall(e, outside, args);
     if (recv.k === "secret") {
       if (e.name === "exec") {
         this.err(e.span, "a write to a database is a message, sent once the event is on disk, and not a value", `after 0.ms ${e.recv.k === "name" ? e.recv.n : "db"}.exec("insert ...", x) key x else failed(x)`);

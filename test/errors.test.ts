@@ -90,8 +90,8 @@ describe("a fix the compiler is sure of", () => {
   test("an edit is given only where the file holds what the compiler expects", () => {
     const err = firstError(program("stock <- stokc - 1")) as CompileError;
     // The same mistake against another text of the file: the word is not there, so there is no edit.
-    expect(fixOf(err, program("stock <- stock - 1").split("\n"))).toBeNull();
-    expect(fixOf(err, null)).toBeNull();
+    expect(fixOf(err, () => program("stock <- stock - 1").split("\n"), "app.sky")).toBeNull();
+    expect(fixOf(err, () => null, "app.sky")).toBeNull();
   });
 
   test("edits that overlap are not both made", () => {

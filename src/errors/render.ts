@@ -19,8 +19,8 @@ export function rememberSource(file: string, text: string) {
 }
 
 // The lines of the file a mistake is in: the program's own, or a file of a module or a package that was read.
-export function linesOf(error: CompileError, programLines: string[] | null): string[] | null {
-  return error.span.file ? packageSources.get(error.span.file) ?? null : programLines;
+export function linesOf(file: string | undefined, programLines: string[] | null): string[] | null {
+  return file ? packageSources.get(file) ?? null : programLines;
 }
 
 // Where a person reads the page of a kind of mistake: `skelpy explain` on the command line, the documentation an
@@ -30,7 +30,7 @@ const COMMAND: Pointers = { see: (kind) => `skelpy explain ${kind}`, fix: "skelp
 
 function one(error: CompileError, programFile: string, programLines: string[] | null, pointers: Pointers): string {
   const file = error.span.file ?? programFile;
-  const lines = linesOf(error, programLines);
+  const lines = linesOf(error.span.file, programLines);
   const pad = " ".repeat(String(error.span.line).length);
   const out = [`error: ${error.reason}`, `${pad}--> ${file}:${error.span.line}:${error.span.col}`];
   const text = lines?.[error.span.line - 1];
@@ -40,7 +40,7 @@ function one(error: CompileError, programFile: string, programLines: string[] | 
     out.push(`${pad} |`, `${error.span.line} | ${shown}`, `${pad} | ${" ".repeat(Math.max(0, error.span.col - 1))}${"^".repeat(Math.max(1, word))}`);
     if (error.help) out.push(`${pad} = help: ${error.help}`);
   } else if (error.help) out.push(`${pad} = help: ${error.help}`);
-  const fix = fixOf(error, lines);
+  const fix = fixOf(error, (other) => linesOf(other, programLines), programFile);
   if (fix) out.push(`${pad} = fix: ${fix.title}; ${pointers.fix}`);
   const kind = kindOf(error.reason);
   if (kind) out.push(`${pad} = see: ${pointers.see(kind)}`);

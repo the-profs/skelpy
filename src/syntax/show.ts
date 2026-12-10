@@ -42,7 +42,7 @@ export function showExpr(expr: SExpr): string {
     case "preview":
       return `${expr.k === "preview" ? "preview " : ""}${expr.name}(${expr.args.map(showExpr).join(", ")})`;
     case "method":
-      return `${operand(expr.recv)}.${expr.name}${expr.kind ? `[${expr.kind.name}]` : ""}(${expr.args.map(showExpr).join(", ")})`;
+      return `${operand(expr.recv)}.${expr.name}${expr.kind ? `[${expr.kind.name}]` : ""}(${expr.args.map(showExpr).join(", ")})${expr.purpose ? ` for ${expr.purpose.name}` : ""}`;
     case "is":
       return `${operand(expr.a)} is ${expr.pattern.k === "some" ? (expr.pattern.name ? `some(${expr.pattern.name})` : "some") : expr.pattern.k === "tag" ? expr.pattern.name : "none"}`;
     case "list":

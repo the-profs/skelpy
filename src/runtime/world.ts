@@ -5,7 +5,9 @@ import { personalAccess } from "../check/personal.ts";
 import { FLOW_CAP, type Program, type QueueNeed } from "../check/program.ts";
 import { assertSchema, schemaHeader, type SchemaHeader } from "../check/schema.ts";
 import { runQuery, type Database } from "./query.ts";
-import { QUERY_ROWS, RowError, rowValue, Suspend, WriteError, type CellMode, type Driver, type Row, type Written } from "../db/driver.ts";
+import { QUERY_ROWS, RowError, rowValue, Suspend, WriteError, type CellMode, type Driver, type Row, type Waited, type Written } from "../db/driver.ts";
+import { clientOf, type Client, type OutsideSecret } from "../outside/outside.ts";
+import { jsonOf } from "../value/json.ts";
 import { postgresDriver } from "../db/postgres.ts";
 import { sqliteDriver, testDatabase } from "../db/sqlite.ts";
 import { mysqlDriver } from "../db/mysql.ts";
@@ -1149,6 +1151,7 @@ export class World {
         this.aggregates.set(expr, { collection: expr.k === "map" && expr.list.k === "name" ? expr.list.n : "", rows: counted.map((row) => this.hashArgs([row])) });
       },
       query: (recv, sql, params, read) => this.query(recv, sql, params, read),
+      outside: (recv, method, args) => this.outside(recv, method, args),
       verify: (recv, text) => this.verifySecret(recv, text),
       isMessage: (name) => this.prog.messages.has(name),
       message: (name, args, env) => this.projectMessage(name, args, env),
@@ -1585,7 +1588,7 @@ export class World {
     const key = `${name}\0${sql}\0${Buffer.from(encode({ t: "list", xs: params })).toString("hex")}`;
     const cached = this.queryCache?.get(key);
     if (cached instanceof Error) throw new Halt("unavailable", `${name}: ${cached.message}`);
-    if (cached) return this.checkedRows(name, read!, cached, this.drivers.get(name)?.cells);
+    if (Array.isArray(cached)) return this.checkedRows(name, read!, cached, this.drivers.get(name)?.cells);
     const driver = this.driver(name, secret);
     let asked: Row[] | Promise<Row[]>;
     try {
@@ -1596,6 +1599,56 @@ export class World {
     }
     if (asked instanceof Promise) throw new Suspend(key, asked);
     return this.checkedRows(name, read!, asked, driver.cells);
+  }
+
+  // A call to a model or a service: what it is sent, a person's values open since the program says what for, and
+  // the text it answers. A client that waits suspends the call, as a query does, and the call is run again with the
+  // answer; it is asked once for a run of the call however often the call is run again.
+  private outside(recv: Value, method: string, args: Value[]): Value {
+    if (recv.t !== "tag" || !recv.name.startsWith("secret:")) throw new Error(`${method} needs a secret`);
+    const name = recv.name.slice("secret:".length);
+    const secret = this.prog.secrets.find((item) => item.name === name);
+    if (!secret || (secret.source !== "model" && secret.source !== "http")) throw new Error(`${name} is not a model or a service`);
+    if (this.down.has(name)) throw new Halt("unavailable", `${name} is down`);
+    const open = (value: Value): unknown => jsonOf(value, (personal) => {
+      if (personal.t !== "personal") throw new Error("a sealed value is not sent");
+      return open(personal.v);
+    });
+    const text = (value: Value) => {
+      const plain = open(value);
+      if (typeof plain !== "string") throw new Error(`${method} takes a Text`);
+      return plain;
+    };
+    const asked: Parameters<Client>[0] = method === "ask" ? { method, prompt: text(args[0]!) } : method === "get" ? { method, path: text(args[0]!) } : { method: "post", path: text(args[0]!), body: open(args[1]!) };
+    const key = `${name}\0${JSON.stringify(asked)}`;
+    const cached = this.queryCache?.get(key);
+    if (cached instanceof Error) throw new Halt("unavailable", `${name}: ${cached.message}`);
+    if (typeof cached === "string") return vtext(cached);
+    let answer: string | Promise<string>;
+    try {
+      answer = this.client(secret as OutsideSecret)(asked);
+    } catch (err) {
+      throw new Halt("unavailable", `${name}: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    if (answer instanceof Promise) throw new Suspend(key, answer);
+    return vtext(answer);
+  }
+
+  private clients = new Map<string, Client>();
+
+  // The client of a model or a service, made when it is first asked, with its key from the environment.
+  private client(secret: OutsideSecret): Client {
+    let client = this.clients.get(secret.name);
+    if (!client) {
+      client = clientOf(secret, this.secretMaterial.get(secret.name) ?? "");
+      this.clients.set(secret.name, client);
+    }
+    return client;
+  }
+
+  // The client a model or a service uses, given by a test or a tool instead of the one its address names.
+  useClient(name: string, client: Client) {
+    this.clients.set(name, client);
   }
 
   // The rows a query gave, each checked against the record it names, and no more than a query gives.
@@ -1614,7 +1667,7 @@ export class World {
   }
 
   private drivers = new Map<string, Driver>();
-  private queryCache: Map<string, Row[] | Error> | null = null;
+  private queryCache: Map<string, Waited | Error> | null = null;
 
   // The driver of a database, made when it is first asked. The address is the secret's, from the environment, or
   // the path of an SQLite file, beside the program's data.
@@ -1653,9 +1706,9 @@ export class World {
 
   // A call that waits for rows: it is run again from its start once they are there, with every row it has read so
   // far, until it ends. `until` is its outcome.
-  private resumeLater(suspend: Suspend, again: () => Outcome, cache: Map<string, Row[] | Error>): Outcome {
+  private resumeLater(suspend: Suspend, again: () => Outcome, cache: Map<string, Waited | Error>): Outcome {
     if (cache.size >= QUERY_WAITS) return { ok: false, failure: "busy" };
-    const until = suspend.rows
+    const until = suspend.answer
       .then((rows) => void cache.set(suspend.key, rows), (err: unknown) => void cache.set(suspend.key, err instanceof Error ? err : new Error(String(err))))
       .then((): Outcome | Promise<Outcome> => {
         const previous = this.queryCache;

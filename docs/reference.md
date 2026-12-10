@@ -99,7 +99,7 @@ A log has one writer, which holds `<file.sky>.log.lock`. While `dev` or a built 
 
 `shared` `local` `presence` `secret` `pure` `effect` `view` `message` `screen` `sees` `flow` `if` `else` `for` `in` `preview` `tell` `live` `test` `expect` `history` `session` `close` `as` `not` `and` `or` `true` `false` `allow` `anyone` `reject` `record` `let` `drop` `export` `use` `component` `forgotten` `failure` `enum` `migrate` `personal` `none` `some` `is` `after` `stop` `every` `gate` `forget` `declassify` `replica` `go` `back` `pending`
 
-These are the only words a program cannot use as a name; one written where a name goes is refused as a word of the language. Other words are words only where a form puts them, and names everywhere else: the nodes of a screen written before 3.9 (`column`, `row`, `text`, `button`, `input`, `scroll`, `table`, `cell`, `layer`) and the options of its input (`label`, `check`, `hint`, `placeholder`), which `skelpy check --fix` reads to move it to a view, `key`, `limit`, `where`, `sort`, and `locks` in their forms, `at` before a duration and after the duration of `every`, `import` where an item starts, `was` after a `shared`, a record's or an enum's name, or an effect's header, and `queue` before `name full`, `purpose` where an item starts, and `keep` after a field's kind. `fold`, `map`, `sum`, and `count` are forms of an expression, and no pure takes their names. So `record Line { text: Text, key: Text, limit: Int }` compiles. A name that something is bound to, as in `is some(found)`, is not a keyword.
+These are the only words a program cannot use as a name; one written where a name goes is refused as a word of the language. Other words are words only where a form puts them, and names everywhere else: the nodes of a screen written before 3.9 (`column`, `row`, `text`, `button`, `input`, `scroll`, `table`, `cell`, `layer`) and the options of its input (`label`, `check`, `hint`, `placeholder`), which `skelpy check --fix` reads to move it to a view, `key`, `limit`, `where`, `sort`, and `locks` in their forms, `at` before a duration and after the duration of `every`, `import` where an item starts, `was` after a `shared`, a record's or an enum's name, or an effect's header, and `queue` before `name full`, `purpose` where an item starts, `keep` after a field's kind, and `keeps nothing` after the address of a model or a service. `fold`, `map`, `sum`, and `count` are forms of an expression, and no pure takes their names. So `record Line { text: Text, key: Text, limit: Int }` compiles. A name that something is bound to, as in `is some(found)`, is not a keyword.
 
 After `tell`, the gestures are `focus`, `scroll`, `go`, `back`, and `download`, and no others. `go` takes a screen: `tell go Detail(id)`. `scroll` takes `"top"` or `"bottom"`, `focus` the name of an input, `back` nothing, and `download` the name of the file and the text that it holds: `tell download "report.csv"(text)`.
 
@@ -215,7 +215,7 @@ test "name" {
 
 `invariant count(slots) { s in s.seats_left < 0 } == 0` is a rule of the state: a `Bool` that reads the shared state and the pures, and not `caller`, `now`, or an effect. Every test checks each invariant after each of its lines, and says which one broke after which line; `skelpy test --simulate` checks them after each step. A server does not check them. `invariant` is a word only where an item starts.
 
-`purpose support "Answering a person's questions about their order"` declares what a person's data may be kept for, with the sentence the record of processing says ([design](design/personal.md)). A personal field says the purposes it is kept for after its kind, `personal note of owner: Text for support`, or `for support, billing`. Then every effect, pure, view, and message that uses the field says `for` one of them: an effect and a pure after their parameters and the kind of their result, a view and a message after their record, `view Mine(Ticket) for support`. Reading the field, writing it in a record or a row, and a view or a message that lists it are uses; a declaration that says none of its purposes, or another, does not compile, and each answers for its own uses, so a pure that reads the field says it, and an effect that calls the pure does not. A purpose that no field is kept for does not compile, a purpose on a field that is no person's does not, and a field without one is free. `forget`, a test, a migration, and an invariant are not uses. `purpose` is a word only where an item starts, and a module exports a purpose as it exports a record. `keep 2.years` after a personal field's kind, before or after its purposes, says how long a value of it is kept after it is written, in `day`s, `days`, `year`s, or `years`: the server clears it at the end of that day, in the state, which a window shows forgotten, and in the log, by an event of the clock, `keep`; and it deletes that day's key of the person, kept beside their key, which sealed the value, so a copy or a backup of the log made before cannot open it either. A row written again keeps the day its value is cleared after, and a value copied from it keeps it too. `forget` deletes a person's keys for each day with their key. A field without `keep` is kept until `forget`, and `keep` on a field that is no person's does not compile.
+`purpose support "Answering a person's questions about their order"` declares what a person's data may be kept for, with the sentence the record of processing says ([design](design/personal.md)). A personal field says the purposes it is kept for after its kind, `personal note of owner: Text for support`, or `for support, billing`. Then every effect, pure, view, and message that uses the field says `for` one of them: an effect and a pure after their parameters and the kind of their result, a view and a message after their record, `view Mine(Ticket) for support`. Reading the field, writing it in a record or a row, and a view or a message that lists it are uses; a declaration that says none of its purposes, or another, does not compile, and each answers for its own uses, so a pure that reads the field says it, and an effect that calls the pure does not. A purpose that no field is kept for does not compile, a purpose on a field that is no person's does not, and a field without one is free. `forget`, a test, a migration, and an invariant are not uses. `purpose` is a word only where an item starts, and a module exports a purpose as it exports a record. `keep 2.years` after a personal field's kind, before or after its purposes, says how long a value of it is kept after it is written, in `day`s, `days`, `year`s, or `years`: the server clears it at the end of that day, in the state, which a window shows forgotten, and in the log, by an event of the clock, `keep`; and it deletes that day's key of the person, kept beside their key, which sealed the value, so a copy or a backup of the log made before cannot open it either. A row written again keeps the day its value is cleared after, and a value copied from it keeps it too. `forget` deletes a person's keys for each day with their key. A field without `keep` is kept until `forget`, and `keep` on a field that is no person's does not compile. A person's data goes to another system, a model, a service, or a database a query asks, only by a call that says one of these purposes, as [Models and services](#models-and-services) says.
 
 A `flow` names a collection, the view it sends, and how many rows at most; then `where`, the rows it keeps, and `sort`, a field of the view, from the smallest or with `desc` from the largest, in either order and each once: `flow class(enrolments) as ClassRow limit 100 where teacher == caller sort turn`. Rows of the same value keep the collection's order. `limit 50 from end` shows the last 50 rows of that order, as a chat shows its last messages, and goes on showing the last as rows come, until the window scrolls; without it, a window shows the first. Neither `where` nor `sort` reads a personal field: which rows a window gets, and their order, would tell it something of a value that is sealed for it. `locks rows` is written in an effect's header, `effect promote(id: Id) locks rows {`.
 
@@ -331,6 +331,48 @@ effect synced(order: Id) {
 - a value of another kind than the database asks for, and a statement that asks for more values than it is given.
 
 A connection whose address is not set is said, and counts as a mistake, since it was not checked. MySQL says the name, kind, and nullability of each column, and not the kind of each value. SQLite says less: the names of the columns, the kinds their table declares, and how many values a statement asks for.
+
+## Models and services
+
+A program asks a model, or a service over HTTP, as it queries a database: from an effect that waits, writes no shared state, and gives what it read to an effect it runs with `after` ([design](design/outside.md)).
+
+```sky
+purpose support "Answering a person's questions about their order"
+
+record Answer {
+  id: Id
+  owner: Id
+  personal text of owner: Text for support
+}
+
+shared answers: List[Answer] = []
+secret helper = model("memory://helper") keeps nothing
+secret crm = http("memory://crm") keeps nothing
+
+effect ask_help(personal question of caller: Text) for support {
+  allow anyone
+  let said = helper.ask("Answer in two lines: {question}") for support
+  after 0.ms answered(caller, said)
+}
+
+effect answered(who: Id, personal text of who: Text) for support {
+  allow caller == clock
+  answers[who] <- Answer { id: who, owner: who, text: text }
+}
+
+effect status() -> Text {
+  allow anyone
+  crm.get("/status")
+}
+```
+
+- `secret helper = model("https://api.anthropic.com/v1/messages", "claude-haiku-5-5", env("HELPER_KEY"))` is a model asked through the Messages API, which Anthropic and DeepSeek speak, at that address, for that model, with the key read from the environment. `secret crm = http("https://crm.example.com/api", env("CRM_TOKEN"))` is a service, sent the key as `Authorization: Bearer`. The address is a literal of the program, `https` or `http` on this machine, without a password, `?`, or `#`, so the record of processing names who receives what is sent; the key is never in the program. `model("memory://helper")` and `http("memory://crm")` are the stand-ins of tests, with no key: a model answers the prompt it was asked, and a service the request it was sent, `GET /status` or `POST /tickets {"title":"Late"}`, so a test reads what went out.
+- `helper.ask(prompt)` gives the `Text` the model answers, of at most 2048 tokens. `crm.get(path)` and `crm.post(path, value)` give the `Text` of the service's answer; `post` sends the value as JSON, as `skelpy person` writes it: a number, a text, a `Bool`, an amount as its amount and currency, an `Id` as its hex digits, a tag as its name, a record as an object, a list as an array, and none as null. A path starts with `/` and stays under the service's address. What comes back is text, shown as text and never run.
+- A call waits as a query does: it is run again from its start with the answer, and each is asked once for a run of the call. An answer over 64 KiB, a model that does not answer in 60 s or a service in 10 s, a status of 400 or more, and a redirect fail the call with `unavailable`, and the server log says why, without what the other system said, which may hold what it was sent. A key that is not set fails it too.
+- A person's data goes to another system only by a call that says what for, after the call: `helper.ask(prompt) for support`. The purpose is one the effect says, and one of every field what is sent was made from, through every `let` and `pure`; a row sent whole is all of its person's fields. A call that sends nothing of a person's says no purpose. A query of a database is such a call too, `shop.one[Row]("select ... where email = $1", email) for support`; it only reads what it is sent.
+- `forget` could not reach a copy another system keeps, so a model or a service is sent a person's data only when the program says it keeps nothing of what it is sent: `keeps nothing` after its address. That is the program's word, and the record of processing says it as such. The stand-in runs a query that names no kind as it is, so a person's data goes only to a query that names the kind of its rows.
+- What a model answers about a person's data is that person's: the answer of a call is personal when what it was sent is, and is filed under its person as any personal value is, by an effect whose parameter is `personal ... of` that person. A `let` made from one person's values, as `said` above, is that person's.
+- `skelpy map` lists what each effect sends to each system and what for, and its guarantees say which fields reach which system; `skelpy processing` names each system a purpose sends to, by which effect.
 
 ## Modules
 

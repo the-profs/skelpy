@@ -5,6 +5,7 @@ import type { Program, QueueNeed } from "./program.ts";
 import type { Ty } from "./types.ts";
 import { anyStmt, childExprs, conjuncts, eachStmt, freeNames, innerBlocks, mentionsField, walkExpr, walkStmts } from "./walk.ts";
 import { showExpr, showType } from "../syntax/show.ts";
+import { pureReads } from "./pure.ts";
 
 // What is personal is a field of a record, and a value of a record that holds one carries it. The type checker
 // writes on each field it reads the record it is read from, so this pass runs after it and asks the record.
@@ -190,13 +191,14 @@ function checkSentAsPersonal(prog: Program, effect: Item & { k: "effect" }) {
 }
 
 // Whose a personal value is, as an expression of the effect that holds it: a parameter `personal note of who`
-// is `who`'s (`caller` for `of caller`), and a personal field of a row, `held.name`, is the row's subject,
-// `held.owner`. Null when it cannot be said.
-function subjectOf(prog: Program, effect: Item & { k: "effect" }, arg: SExpr): SExpr | null {
+// is `who`'s (`caller` for `of caller`), a personal field of a row, `held.name`, is the row's subject,
+// `held.owner`, and a `let` made from the values of one person, as the answer of a model asked about them, is that
+// person's. Null when it cannot be said.
+function subjectOf(prog: Program, effect: Item & { k: "effect" }, arg: SExpr, seen = new Set<string>()): SExpr | null {
   if (arg.k === "name") {
     const param = effect.params.find((p) => p.name === arg.n && p.personal);
-    if (!param?.personal) return null;
-    return { k: "name", n: param.personal, span: arg.span };
+    if (param?.personal) return { k: "name", n: param.personal, span: arg.span };
+    return letSubject(prog, effect, arg.n, seen);
   }
   if (arg.k === "field" && arg.rec) {
     const field = prog.records.get(arg.rec)?.fields.find((f) => f.name === arg.name);
@@ -204,6 +206,34 @@ function subjectOf(prog: Program, effect: Item & { k: "effect" }, arg: SExpr): S
     return { ...arg, name: field.personal };
   }
   return null;
+}
+
+// The person a `let` is made from: every personal value it reads is that one person's. A name made twice, a value
+// of someone the effect cannot name, or a pure that reads the state or is given a row that holds a person's value,
+// and the person is not known.
+function letSubject(prog: Program, effect: Item & { k: "effect" }, name: string, seen: Set<string>): SExpr | null {
+  if (seen.has(name)) return null;
+  const lets: SExpr[] = [];
+  eachStmt(effect.body, (stmt) => {
+    if (stmt.k === "let" && stmt.name === name) lets.push(stmt.expr);
+  });
+  if (lets.length !== 1) return null;
+  const inner = new Set([...seen, name]);
+  const subjects = new Map<string, SExpr>();
+  let unknown = false;
+  walkExpr(lets[0]!, (e) => {
+    if ((e.k === "call" || e.k === "preview") && prog.pures.has(e.name)) {
+      if (pureReads(prog, e.name).size || e.args.some((given) => carriesPersonal(prog, prog.types.get(given)))) unknown = true;
+      return;
+    }
+    const personal = (e.k === "name" && prog.types.get(e)?.personal) || (e.k === "field" && e.rec && personalOf(prog, e.rec, e.name));
+    if (!personal) return;
+    const subject = subjectOf(prog, effect, e, inner);
+    if (!subject) unknown = true;
+    else subjects.set(showExpr(subject), subject);
+  });
+  if (unknown || subjects.size !== 1) return null;
+  return [...subjects.values()][0]!;
 }
 
 // Whether the effect called files the value under the person it belongs to: its parameter in that place is
