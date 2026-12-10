@@ -4,7 +4,8 @@
 // there, and not what it is. Read from the log and its keys, so it is what the server would hold after a restart.
 import type { Program } from "../check/program.ts";
 import type { Event } from "../log/log.ts";
-import { equal, idKey, listOf, show, type Value } from "../value/value.ts";
+import { jsonOf } from "../value/json.ts";
+import { equal, idKey, listOf, NONE, type Value } from "../value/value.ts";
 
 export type Held = { where: string; value: unknown };
 export type Call = { seq: string; time: string; effect: string; args: Record<string, unknown> };
@@ -57,36 +58,9 @@ function names(value: Value, id: Value): boolean {
 }
 
 // A value as JSON: a person's own as it is, another person's said to be there and not what it is.
-export function json(value: Value, id: Value): unknown {
-  switch (value.t) {
-    case "int":
-      return Number.isSafeInteger(Number(value.n)) ? Number(value.n) : String(value.n);
-    case "text":
-      return value.s;
-    case "bool":
-      return value.v;
-    case "money": {
-      const [currency, amount] = show(value).split(" ");
-      return { amount, currency };
-    }
-    case "id":
-      return idKey(value);
-    case "list":
-      return value.xs.map((inner) => json(inner, id));
-    case "rec":
-      return Object.fromEntries(value.f.map(([key, inner]) => [key, json(inner, id)]));
-    case "none":
-      return null;
-    case "some":
-      return json(value.v, id);
-    case "personal":
-      return equal(value.subject, id) ? json(value.v, id) : "another person's value";
-    case "locked":
-    case "sealed":
-      return equal("subject" in value ? value.subject : { t: "none" }, id) ? "sealed, and its key is gone" : "another person's value";
-    case "forgotten":
-      return "forgotten";
-    case "tag":
-      return value.name;
-  }
+function json(value: Value, id: Value): unknown {
+  return jsonOf(value, (personal) => {
+    if (personal.t === "personal") return equal(personal.subject, id) ? json(personal.v, id) : "another person's value";
+    return equal("subject" in personal ? personal.subject : NONE, id) ? "sealed, and its key is gone" : "another person's value";
+  });
 }

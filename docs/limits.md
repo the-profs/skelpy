@@ -40,9 +40,12 @@ Measured by `bench/commit.ts`, `bench/personal.ts`, `bench/fanout.ts`, and `benc
 - A copy on another log is deleted only after that log confirms. A node that never answers leaves `forgotten` false.
 - A personal value reaches only the window of its subject. A program cannot say yet that a field is shown to someone else for a reason, as the names and marks of a class to its teacher: in `projects/courses` the teacher's window receives them sealed. To be lifted by [roadmap](roadmap.md) 5.2, a view shown to a relation of the row.
 - A flow neither filters nor sorts by a personal field, also when every row it keeps is the caller's own: a person's own rows, sorted by their own names, are sorted on the device.
-- A personal value goes to another effect only as itself, a parameter or a field of a row: through a `let`, the compiler no longer knows whose it is, and refuses it.
+- A personal value goes to another effect as itself, a parameter or a field of a row, or as a `let` made from the values of one person, as a model's answer about them. A `let` made from two people's values, or from a pure that reads the state or is given a row, is no one's the compiler can name, and is refused where it would be filed.
+- A model or a service is sent a person's data only when the program says it keeps nothing of what it is sent, which is the program's word and is not checked. A service that forgets a person on request, as a CRM would, is to come; until then one that stores what it is sent is sent nothing of a person's.
 
 ## The language
+
+- A model is asked one prompt through the Messages API, and answers text: no conversation, no tools, no streaming, and no other protocol yet. A service is asked by `GET` and `POST` with JSON, and answers text, which the program reads as text: there is no JSON reader yet. A call that fails is not tried again by the server; whoever called tries again.
 
 - A program reads and writes PostgreSQL, MySQL, and SQLite, and `skelpy check --db` checks their statements. MongoDB is to come: see [databases](design/databases.md).
 - A `DATETIME` of MySQL has no zone and is not read as a `Time`; a `TIMESTAMP` is. A key of a write to MySQL is at most 760 characters.

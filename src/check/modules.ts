@@ -21,7 +21,8 @@ export type Unit = { path: string; items: Item[]; file?: string; internal?: bool
 
 // What a name of a file stands for: a declaration of some module.
 // A tag says the enum it is of, `of`.
-type Decl = { module: string; name: string; kind: string; exported: boolean; tag?: boolean; of?: string };
+// `span` is where the declaration is named, in its file.
+type Decl = { module: string; name: string; kind: string; exported: boolean; tag?: boolean; of?: string; span?: Span };
 
 type ImportItem = Item & { k: "import" };
 
@@ -44,7 +45,7 @@ function declared(unit: Unit): Map<string, Decl> {
     const exported = "exported" in item && item.exported === true;
     // The screen or the component of a view is named as the program's entry names its own.
     const module = unit.view && (item.k === "screen" || item.k === "component") ? (unit.pkg ?? "") : unit.path;
-    own.set(item.name, { module, name: item.name, kind: item.k, exported });
+    own.set(item.name, { module, name: item.name, kind: item.k, exported, span: item.span });
     if (item.k === "enum") for (const tag of item.tags) own.set(tag, { module: unit.path, name: tag, kind: "tag", exported, tag: true, of: item.name });
   }
   return own;
@@ -124,6 +125,8 @@ export function linkModules(units: Unit[]): Item[] {
         origin.set(decl.name, null);
       }
     }
+    // The names an import asked for and did not get: each has its mistake already.
+    const failed = new Set<string>();
     for (const from of imports) {
       const view = views.get(from.module);
       if (view) {
@@ -145,7 +148,9 @@ export function linkModules(units: Unit[]): Item[] {
           if (!decl) {
             const hidden = owns.get(from.module)?.has(wanted.name);
             const near = hidden ? {} : slip(from.span, wanted.name, theirs.keys());
-            err(from.span, hidden ? `${wanted.name} is private to ${fileOf(from.module)}` : `${from.module === "" ? fileOf("") : from.module} has no ${wanted.name}`, hidden ? exportHelp(owns.get(from.module)!.get(wanted.name)!) : near.help, near.replace);
+            err(from.span, hidden ? `${wanted.name} is private to ${fileOf(from.module)}` : `${from.module === "" ? fileOf("") : from.module} has no ${wanted.name}`, hidden ? exportHelp(owns.get(from.module)!.get(wanted.name)!) : near.help, hidden ? exportEdit(owns.get(from.module)!.get(wanted.name)!) : near.replace);
+            // It is not brought in, so the file's uses of it are not counted, and are not said to be none.
+            failed.add(wanted.as);
             continue;
           }
           bring(wanted.as, decl, from);
@@ -205,7 +210,7 @@ export function linkModules(units: Unit[]): Item[] {
       // `use shop.ui {}` takes a package for its style alone.
       if (from.names && from.names.length === 0 && from.use) continue;
       if (from.names) {
-        const unused = from.names.filter((wanted) => !usedFrom.has(wanted.as)).map((wanted) => wanted.as);
+        const unused = from.names.filter((wanted) => !usedFrom.has(wanted.as) && !failed.has(wanted.as)).map((wanted) => wanted.as);
         const word = from.use ? "use" : "import";
         // The program's file, which a view imports by its name, is named as the other messages name it.
         const source = from.module === "" ? fileOf("") : from.module;
@@ -226,6 +231,16 @@ function exportHelp(decl: Decl): string {
   const what = decl.tag ? `enum ${decl.of}` : `${decl.kind} ${decl.name}`;
   return `write export before it in ${fileOf(decl.module)}, export ${what}: another file reads only what a file exports`;
 }
+
+// The edit that exports a declaration: `export` before the word that starts it, on the line where it is named. A tag
+// is exported with its enum, whose line is not known here, and is mended by hand.
+function exportEdit(decl: Decl): Replace[] | undefined {
+  if (decl.tag || !decl.span || !EXPORT_WORDS.has(decl.kind)) return undefined;
+  return [{ span: { ...decl.span, col: 1 }, old: decl.kind, text: `export ${decl.kind}` }];
+}
+
+// The declarations whose kind is the word that starts them.
+const EXPORT_WORDS = new Set(["effect", "pure", "record", "enum", "shared", "view", "message", "flow", "purpose", "component"]);
 
 // The file of each module, where it is not the module's path: a package's.
 const files = new Map<string, string>();
@@ -550,6 +565,7 @@ class Resolver {
           return { k: "call", name, args: e.args.map((arg) => this.expr(arg)), ...(e.as !== undefined ? { as: e.as } : {}), span: e.span };
         }
         if (e.kind) this.type(e.kind);
+        if (e.purpose) e.purpose = { ...e.purpose, name: this.ref(e.purpose.name, e.purpose.span) };
         break;
       case "is":
         if (e.pattern.k === "tag") e.pattern.name = this.ref(e.pattern.name, e.span);

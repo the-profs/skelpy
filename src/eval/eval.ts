@@ -23,6 +23,8 @@ export type EvalHooks = {
   // `kind` is the record a query's rows are read as, and `one` says it gives one row or none.
   query?: (recv: Value, sql: string, params: Value[], read?: { kind: string; one: boolean }) => Value;
   verify?: (recv: Value, text: string) => boolean;
+  // A call to a model or a service: `helper.ask(prompt)`, `crm.get(path)`, `crm.post(path, value)`.
+  outside?: (recv: Value, method: string, args: Value[]) => Value;
   pure?: (name: string, args: Value[], env: Env) => Value | undefined;
   isMessage?: (name: string) => boolean;
   message?: (name: string, args: Value[], env: Env) => Value;
@@ -203,6 +205,13 @@ export function evalExpr(e: SExpr, env: Env, hooks?: EvalHooks): Value {
         const params = e.args.slice(1).map((arg) => evalExpr(arg, env, hooks));
         if (!hooks?.query) throw new Error("query is only available on the server");
         return hooks.query(recv, sql.s, params, e.kind ? { kind: e.kind.name, one: e.name === "one" } : undefined);
+      }
+      if ((e.name === "ask" || e.name === "get" || e.name === "post") && e.recv.k === "name") {
+        const recv = evalExpr(e.recv, env, hooks);
+        if (recv.t === "tag" && recv.name.startsWith("secret:")) {
+          if (!hooks?.outside) throw new Error(`${e.name} is only available on the server`);
+          return hooks.outside(recv, e.name, e.args.map((arg) => evalExpr(arg, env, hooks)));
+        }
       }
       if (e.name === "verify" && e.args.length === 1) {
         const recv = evalExpr(e.recv, env, hooks);

@@ -40,7 +40,7 @@ Each rule says what it forbids, why, and what would break if it were lifted. If 
 *If lifted:* every program would need to filter its own output, and one forgotten line would leak.
 
 **6. A `secret` is never stored, shown, or sent.**
-*Forbids:* writing a secret, or anything made from it, into the state or the log; comparing or combining it with anything but by `verify`; a screen that reads it; a caller that chooses which secret an effect gets; and an effect that queries a secret and writes shared state.
+*Forbids:* writing a secret, or anything made from it, into the state or the log; comparing or combining it with anything but by `verify`; a screen that reads it; a caller that chooses which secret an effect gets; and an effect that queries a secret, or asks a model or a service, and writes shared state.
 
 **7. A `personal` value always belongs to someone, and it is fenced.**
 *Forbids:* a `personal` value without a subject, one that carries another person's subject, one that leaves through a view that does not list it, one that a caller files as someone else's other than by writing it into that person's row, where the effect's `allow` lets it write, and an `allow` that reads one. An argument a write puts in a personal field is kept in the log as the person's whose field it is, so `forget` clears it there too; one sent on to a personal parameter of another effect is taken as personal where it is sent. A field is personal as its record declares it, and a value of a record that holds one carries it: comparing two such values reads what is personal in them. A window receives a person's value only when it is that person's; every other window receives it sealed, in a flow, a shared value, or a record inside one.
@@ -79,7 +79,7 @@ Each rule says what it forbids, why, and what would break if it were lifted. If 
 **14. `forget` is a promise about every copy.**
 *Forbids:* a design in which a person is forgotten on the log and kept somewhere else the program put them. A copy on another log is deleted when that log confirms, and `forgotten` stays false until it has.
 *Why:* a right to be forgotten that stops at one file is not one.
-*Note:* every personal value in the log is sealed with its subject's key, kept beside the log and not in it, and `forget` deletes the key, so a copy made by `skelpy copy` or any backup of the log holds nothing of that person once they are forgotten. What remains is in [limits.md](limits.md). A field kept for a purpose is used only by what says that purpose, so what a person's data is used for is in the program and not beside it ([personal](design/personal.md)).
+*Note:* every personal value in the log is sealed with its subject's key, kept beside the log and not in it, and `forget` deletes the key, so a copy made by `skelpy copy` or any backup of the log holds nothing of that person once they are forgotten. What remains is in [limits.md](limits.md). A field kept for a purpose is used only by what says that purpose, so what a person's data is used for is in the program and not beside it ([personal](design/personal.md)). A model or a service is sent a person's data only when the program says it keeps nothing of it, and a query sends it only to a connection that reads ([outside](design/outside.md)).
 
 ## Values
 

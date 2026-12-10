@@ -47,11 +47,15 @@ export const DONE_TABLE = "skelpy_done";
 // The most rows a query gives. A query that would give more fails, so a screen cannot pull a whole table by mistake.
 export const QUERY_ROWS = 1000;
 
-// An effect that asked for rows that are not there yet. The call is run again, from its start, once they are: an
-// effect that queries writes no shared state, so running it again changes nothing but what it reads.
+// What a call waits for: the rows of a query, or the text another system answers.
+export type Waited = Row[] | string;
+
+// An effect that asked for rows, or for an answer of a model or a service, that are not there yet. The call is run
+// again, from its start, once they are: an effect that waits writes no shared state, so running it again changes
+// nothing but what it reads.
 export class Suspend extends Error {
-  constructor(readonly key: string, readonly rows: Promise<Row[]>) {
-    super("waiting for a database");
+  constructor(readonly key: string, readonly answer: Promise<Waited>) {
+    super("waiting on the outside");
   }
 }
 

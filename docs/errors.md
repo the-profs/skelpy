@@ -1250,3 +1250,109 @@ effect open(personal note of caller: Text) for support {
   tickets[id] <- Ticket { id: id, owner: caller, note: note }
 }
 ```
+
+A person's data goes to another system, a model, a service over HTTP, or a database a query asks, only by a call that says what for, after the call: `helper.ask(prompt) for support`. The purpose is one the effect says, and one of every field what is sent was made from, through every `let` and `pure`; a row sent whole is all of its person's fields. A call that sends nothing of a person's says no purpose.
+
+```sky wrong
+purpose support "Answering a person's questions about their order"
+
+record Ticket {
+  id: Id
+  owner: Id
+  personal note of owner: Text for support
+}
+
+shared tickets: List[Ticket] = []
+secret helper = model("memory://helper") keeps nothing
+
+effect open(personal note of caller: Text) for support {
+  allow anyone
+  let id = Id.new()
+  tickets[id] <- Ticket { id: id, owner: caller, note: note }
+}
+
+effect suggest(personal question of caller: Text) -> Int for support {
+  allow anyone
+  let said = helper.ask("Answer briefly: {question}")
+  0
+}
+```
+
+```sky
+purpose support "Answering a person's questions about their order"
+
+record Ticket {
+  id: Id
+  owner: Id
+  personal note of owner: Text for support
+}
+
+shared tickets: List[Ticket] = []
+secret helper = model("memory://helper") keeps nothing
+
+effect open(personal note of caller: Text) for support {
+  allow anyone
+  let id = Id.new()
+  tickets[id] <- Ticket { id: id, owner: caller, note: note }
+}
+
+effect suggest(personal question of caller: Text) -> Int for support {
+  allow anyone
+  let said = helper.ask("Answer briefly: {question}") for support
+  0
+}
+```
+
+## kept-elsewhere
+
+`forget` clears every copy of a person's data the program makes, and could not reach one another system keeps. So a model or a service is sent a person's data only when the program says it keeps nothing of what it is sent: `secret helper = model(...) keeps nothing`. That is the program's word, which the record of processing states as such: say it only when the system keeps nothing, as a model under an agreement that it keeps no request, and otherwise send it nothing of a person's. A query of a database only reads what it is sent; the stand-in of tests runs a query that names no kind as it is, an insert too, so a person's data goes only to a query that names the kind of its rows.
+
+```sky wrong
+purpose support "Answering a person's questions about their order"
+
+record Ticket {
+  id: Id
+  owner: Id
+  personal note of owner: Text for support
+}
+
+shared tickets: List[Ticket] = []
+secret helper = model("memory://helper")
+
+effect open(personal note of caller: Text) for support {
+  allow anyone
+  let id = Id.new()
+  tickets[id] <- Ticket { id: id, owner: caller, note: note }
+}
+
+effect suggest(personal question of caller: Text) -> Int for support {
+  allow anyone
+  let said = helper.ask("Answer briefly: {question}") for support
+  0
+}
+```
+
+```sky
+purpose support "Answering a person's questions about their order"
+
+record Ticket {
+  id: Id
+  owner: Id
+  personal note of owner: Text for support
+}
+
+shared tickets: List[Ticket] = []
+secret helper = model("memory://helper") keeps nothing
+
+effect open(personal note of caller: Text) for support {
+  allow anyone
+  let id = Id.new()
+  tickets[id] <- Ticket { id: id, owner: caller, note: note }
+}
+
+effect suggest(personal question of caller: Text) -> Int for support {
+  allow anyone
+  let said = helper.ask("Answer briefly: {question}") for support
+  0
+}
+```

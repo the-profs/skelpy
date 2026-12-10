@@ -31,6 +31,21 @@ export function isConnection(prog: Program, recv: SExpr): boolean {
   return !!secret && isDatabase(secret.source);
 }
 
+// A secret that is another system the program sends to: a model, `model(...)`, or a service over HTTP, `http(...)`.
+export function isOutside(source: string): boolean {
+  return source === "model" || source === "http";
+}
+
+// The secret a call goes outside through and waits for: a query of a database, or a call to a model or a service.
+export function waitsOn(prog: Program, e: SExpr): (Program["secrets"][number]) | undefined {
+  if (e.k !== "method" || e.recv.k !== "name") return undefined;
+  const name = e.recv.n;
+  const secret = prog.secrets.find((item) => item.name === name);
+  if (!secret) return undefined;
+  if (isDatabase(secret.source)) return e.name === "query" || e.name === "one" ? secret : undefined;
+  return isOutside(secret.source) ? secret : undefined;
+}
+
 export function checkValueExpr(e: SExpr, prog: Program) {
   if (e.k === "text" && Buffer.byteLength(e.s) > 4096) fail(e.span, "text is over the byte ceiling");
   if (e.k === "binop" && (e.op === "==" || e.op === "!=") && (isOptionExpr(e.a) || isOptionExpr(e.b))) {

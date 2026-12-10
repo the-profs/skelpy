@@ -1,0 +1,34 @@
+# Design: models and services a program sends to
+
+Status: built, as [roadmap](../roadmap.md) 4.5 says. The reference is in [Models and services](../reference.md#models-and-services).
+
+## The problem
+
+A program of today asks a model to summarize a ticket, or sends an order to a service over HTTP, and a person's data goes with it. 22% of what employees paste into generative AI holds personal or payment data ([research](../research.md)). Nothing in a program says that it happens, what it is for, or that the other system keeps nothing; the record of processing that article 30 of the GDPR asks for is written by hand, beside the code, and drifts from it.
+
+Skelpy already knows whose each value is (`personal`), what each field is kept for (`purpose`, [personal](personal.md)), and how a call waits on something outside without holding a transaction (a query of a database, [databases](databases.md)). A model and a service are the same shape.
+
+## The design
+
+**A system is a secret.** `secret helper = model("https://api.anthropic.com/v1/messages", "claude-haiku-5-5", env("HELPER_KEY"))` and `secret crm = http("https://crm.example.com/api", env("CRM_TOKEN"))`. The address is a literal, so the program says who receives what it sends and the record of processing can name it; the key is read from the environment, as a database's password is. A model is asked through the Messages API, which Anthropic and DeepSeek both speak; another protocol is another source, later. `memory://name` is the stand-in of tests, as `connect("memory://...")` is for a database: it answers what it was sent, so a test reads what went out.
+
+**A call waits as a query does.** `helper.ask(prompt)`, `crm.get(path)`, `crm.post(path, value)` each give a `Text`. The effect that makes one writes no shared state, is run again with the answer when it comes, and gives what it read to an effect it runs with `after`; another effect does not call it, a message with a key does not run it, and a gate does not. The rules are the database's, and the errors say what the effect waits for. A bound for each wait: 60 s for a model, 10 s for a service, 64 KiB for an answer, 2048 tokens for a model's; a redirect is refused, since it could take the key elsewhere.
+
+**What comes back is text.** Shown as text and never run, as every value of a template is. It is a person's when what was sent is: the marks of the type checker that make a value personal flow from the arguments of a call to its answer, as they flow through every other expression. So a model's summary of Anna's note is Anna's, and is filed only under Anna, by an effect whose parameter is `personal text of who`. To let that compile, a `let` made from the values of one person is that person's; a `let` made from two persons', or from a pure that reads the state, is no one's that the checker can name, and is refused where it would be filed.
+
+**A person's data leaves only for a purpose.** `helper.ask(prompt) for support`. The purpose is one the effect says, and one of every field the value sent was made from: the checker follows the value back through every `let`, the item of a `for`, and the body of every pure it went through, and a record sent whole is all of its person's fields. A call that sends nothing of a person's says no purpose, so a purpose on a call is never noise. A query is a call to another system too, and is held to the same rule.
+
+**Only to a system that keeps nothing.** `forget` is a promise about every copy (design-limits rule 14), and the program cannot reach into another system to clear one. So a model or a service is sent a person's data only when the program says that it keeps nothing of what it is sent: `secret helper = model(...) keeps nothing`. The language cannot check another company's servers; what it can do is make the program say it, in one place, where a review and the record of processing read it as the program's word. A query only reads what it is sent: the connections of PostgreSQL, MySQL, and SQLite are read-only, and the stand-in runs a query that names no kind as it is, an insert too, so a person's data goes only to a query that names its kind.
+
+**Who receives it is in the tools.** `skelpy map` lists for each effect what it sends to which system and what for, and its guarantees name the system among those a field reaches. `skelpy processing` lists, under each purpose, each system it sends to and by which effect.
+
+## What was weighed
+
+- *A statement, `send note to helper for support`*, as the roadmap first wrote it. A call that gives an answer is an expression, and its purpose belongs on it; a statement would need a second form for the answer.
+- *A purpose taken from the effect alone.* An effect `for support, billing` would then send a field kept for billing to a model for support. The purpose of the call is checked against each field the value came from.
+- *A service that forgets on request*, `http(...) forget "/people/{id}"`, with `forget` delivering a delete and `forgotten` false until it is confirmed, as rule 14 allows for another log. It is the right answer for a service that stores, as a CRM does, and is a later step; until then such a service is sent nothing of a person's.
+- *An answer that is not personal.* The answer of a model asked about a person holds what it was told, so it is that person's; a rule that made it no one's would let it reach any window.
+
+## What it does not do
+
+The program's word that a system keeps nothing is not checked. A model is asked one prompt, with no conversation and no tools. A service answers text, which the program reads as text: it has no JSON reader yet.

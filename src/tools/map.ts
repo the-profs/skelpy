@@ -9,6 +9,7 @@ import type { SExpr } from "../syntax/expr.ts";
 import type { Field, Item, Stmt } from "../syntax/parser.ts";
 import { eachUi, innerBlocks, walkExpr, walkStmts } from "../check/walk.ts";
 import { replicaRecord } from "../check/effect/replica.ts";
+import { isDatabase, waitsOn } from "../check/expr.ts";
 
 export type EffectMap = {
   name: string;
@@ -23,6 +24,8 @@ export type EffectMap = {
   copies: string[];
   reads: string[];
   writes: string[];
+  // The models and services it asks, each with what of a person's it sends them and what for.
+  sends: string[];
   forgets: boolean;
   declassifies: boolean;
   // Who runs it besides a window: a screen's button or input, the clock, a gate, another effect.
@@ -79,13 +82,26 @@ function screenCalls(ui: Ui[]): string[] {
   return [...new Set(out)];
 }
 
-function effectMap(effect: Item & { k: "effect" }): EffectMap {
+// Another system as the record of processing and the map name it: a model or a service by its address, a database
+// by what it is and where its address is read.
+export function systemText(prog: Program, name: string): string {
+  const secret = prog.secrets.find((item) => item.name === name);
+  if (!secret) return name;
+  const keeps = secret.keepsNothing ? ", which keeps nothing of it, as the program says" : "";
+  if (secret.source === "model") return `${name}, a model at ${secret.address}${keeps}`;
+  if (secret.source === "http") return `${name}, a service at ${secret.address}${keeps}`;
+  const where = secret.source === "connect" ? secret.env : secret.file ?? `the address in ${secret.env}`;
+  return `${name}, a database of ${secret.source === "connect" ? "memory" : secret.source} at ${where}`;
+}
+
+function effectMap(prog: Program, effect: Item & { k: "effect" }): EffectMap {
   const allow = effect.body.find((stmt) => stmt.k === "allow");
   const changes = new Set<string>();
   const calls = new Set<string>();
   const schedules: string[] = [];
   const reads: string[] = [];
   const writes: string[] = [];
+  const sends: string[] = [];
   let forgets = false;
   // A message sent in a `for` is said with the list it is sent for, and how many at most.
   const visit = (stmts: Stmt[], each = "") => {
@@ -115,8 +131,10 @@ function effectMap(effect: Item & { k: "effect" }): EffectMap {
     if (e.k === "declassify") declassifies = true;
     if (e.k === "method" && (e.name === "query" || e.name === "one") && e.recv.k === "name") {
       const sql = e.args[0];
-      reads.push(`${e.recv.n}: ${sql?.k === "text" ? sql.s.trim().replace(/\s+/g, " ") : "?"}`);
+      reads.push(`${e.recv.n}: ${sql?.k === "text" ? sql.s.trim().replace(/\s+/g, " ") : "?"}${e.purpose ? `, a person's data for ${e.purpose.name}` : ""}`);
     }
+    const on = e.k === "method" ? waitsOn(prog, e) : undefined;
+    if (e.k === "method" && on && !isDatabase(on.source)) sends.push(`${systemText(prog, on.name)}: ${e.name}${e.purpose ? `, a person's data for ${e.purpose.name}` : ", nothing of a person's"}`);
   });
   return {
     name: effect.name,
@@ -129,6 +147,7 @@ function effectMap(effect: Item & { k: "effect" }): EffectMap {
     copies: effect.reads.map((read) => (read.key ? `${read.name}[${showExpr(read.key)}]` : read.name)),
     reads,
     writes,
+    sends,
     forgets,
     declassifies,
     from: [],
@@ -137,7 +156,7 @@ function effectMap(effect: Item & { k: "effect" }): EffectMap {
 
 export function programMap(prog: Program): ProgramMap {
   // The built-in `forget` is the language's, and is said once with what it does, not as an effect of the program.
-  const effects = [...prog.effects.values()].filter((effect) => effect.name !== "forget").map(effectMap);
+  const effects = [...prog.effects.values()].filter((effect) => effect.name !== "forget").map((effect) => effectMap(prog, effect));
   const byName = new Map(effects.map((effect) => [effect.name, effect]));
   const from = (name: string, who: string) => {
     const found = byName.get(name);
@@ -211,6 +230,11 @@ function guaranteesOf(prog: Program, screens: ScreenMap[]): string[] {
     const shownOn = screens.filter((screen) => screen.shows.includes(shared.name)).map((screen) => screen.name);
     out.push(shownOn.length ? `${shared.name} reaches the windows of ${shownOn.join(", ")}, and no other` : `${shared.name} reaches no window`);
   }
+  // What goes to another system leaves the server: forget does not clear it there.
+  for (const send of prog.sends) {
+    const what = send.fields.length ? send.fields.join(", ") : "a person's data it is given";
+    out.push(`${send.effect} sends ${what} to ${systemText(prog, send.system)}, for ${send.purpose}`);
+  }
   for (const secret of prog.secrets) out.push(`secret ${secret.name} reaches no window and no log`);
   return out;
 }
@@ -245,6 +269,7 @@ export function readersOf(prog: Program, record: Item & { k: "record" }, item: F
     if (read) way(to(view.allow), `the ${total.expr.agg} of flow ${flow.name}, and not row by row`);
   }
   for (const message of prog.messages.values()) if (message.of === record.name && message.fields.includes(item.name)) way(`the effect message ${message.name} goes to`, "the message");
+  for (const send of prog.sends) if (send.fields.includes(`${record.name}.${item.name}`)) way(systemText(prog, send.system), `effect ${send.effect}, for ${send.purpose}`);
   return [...ways].sort(([a], [b]) => a.localeCompare(b)).map(([reader, through]) => (reader.startsWith("the effect") ? reader : `${reader}, through ${[...through].sort().join(", ")}`));
 }
 
@@ -355,6 +380,7 @@ export function mapText(map: ProgramMap): string {
     out.push(...list("reads a copy that may be old", effect.copies));
     out.push(...list("reads from a database", effect.reads));
     out.push(...list("writes to a database", effect.writes));
+    out.push(...list("sends to another system", effect.sends ?? []));
     if (effect.forgets) out.push("  forgets a person");
     if (effect.declassifies) out.push("  declassifies a value");
     if (!effect.changes.length && !effect.schedules.length && !effect.writes.length && !effect.forgets && !effect.calls.length) out.push("  changes nothing");
@@ -421,7 +447,7 @@ export function diffMaps(before: ProgramMap, after: ProgramMap): string[] {
     }
     for (const name of old.keys()) if (!now.has(name)) out.push(`- ${kind} ${name}`);
   };
-  compare("effect", before.effects, after.effects, ["allow", "params", "result", "from", "changes", "calls", "schedules", "copies", "reads", "writes", "forgets", "declassifies"]);
+  compare("effect", before.effects, after.effects, ["allow", "params", "result", "from", "changes", "calls", "schedules", "copies", "reads", "writes", "sends", "forgets", "declassifies"]);
   compare("state", before.state, after.state, ["type", "changedBy", "shownOn"]);
   compare("record", before.records, after.records, ["personal"]);
   compare("field", before.fields ?? [], after.fields ?? [], ["personal", "seen"]);

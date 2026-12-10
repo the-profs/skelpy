@@ -105,7 +105,11 @@ export type Item =
   // `postgres` is a connection whose address is in the environment variable `env`.
   // `env` is the variable that holds the secret, or the address of `connect`. `file` is the path of an SQLite
   // database written in the program, which holds no password.
-  | { k: "secret"; name: string; env: string; source: "env" | "connect" | "postgres" | "mysql" | "sqlite"; file?: string; was?: Was; span: Span }
+  // A model or a service over HTTP has its address in the program, which the record of processing names as who
+  // receives what it is sent, and its key, `env`, in the environment; `model` is the model the address is asked for.
+  // `keepsNothing` is the program's word that the system keeps nothing of what it is sent, without which it is sent
+  // nothing of a person's, since forget could not clear it there.
+  | { k: "secret"; name: string; env: string; source: "env" | "connect" | "postgres" | "mysql" | "sqlite" | "model" | "http"; file?: string; address?: string; model?: string; keepsNothing?: boolean; was?: Was; span: Span }
   | { k: "gate"; name: string; secret: string; key: string; calls: { name: string; params: Param[] }[]; was?: Was; span: Span }
   // `invariant stock >= 0`: a rule of the state that holds after every commit, checked by the tests and by
   // `skelpy test --simulate`. `text` is how it is written, to say which one broke.
@@ -1057,7 +1061,9 @@ class Parser {
         // `count(rows) { r in ... }` is a form of an expression, and the line is a result, not a call.
         const form = ["fold", "map", "sum", "count", "mean"].includes(path.root) && this.isSym("{");
         const name = [path.root, ...path.steps.map((step) => (step.k === "field" ? step.name : ""))].join(".");
-        if (!form && (as !== undefined || !this.continuesExpr())) return { k: "call", name, args, as, span: path.span };
+        // `helper.ask(prompt) for support` sends to another system, and is an expression.
+        const purpose = this.isKw("for") && this.peek().span.line === this.peekAt(-1).span.line;
+        if (!form && !purpose && (as !== undefined || !this.continuesExpr())) return { k: "call", name, args, as, span: path.span };
       }
       this.i = start;
     }
@@ -1532,7 +1538,14 @@ class Parser {
             this.eatKw("as");
             as = this.eatId();
           }
-          e = deeper({ k: "method", recv: e, name, args, ...(kind ? { kind } : {}), ...(as !== undefined ? { as } : {}), span: e.span }, e, ...args);
+          // `helper.ask(prompt) for support`: what the call sends a person's data for, on the line of the call.
+          let purpose: { name: string; span: Span } | undefined;
+          if (this.isKw("for") && this.peek().span.line === this.peekAt(-1).span.line && this.peekAt(1).k === "id") {
+            this.eatKw("for");
+            const span = this.peek().span;
+            purpose = { name: this.eatId(), span };
+          }
+          e = deeper({ k: "method", recv: e, name, args, ...(kind ? { kind } : {}), ...(as !== undefined ? { as } : {}), ...(purpose ? { purpose } : {}), span: e.span }, e, ...args);
         } else if (kind) fail(at, `${name}[${kind.name}] is a query, and is called with its SQL`, `${name}[${kind.name}]("select ...")`);
         else e = deeper({ k: "field", a: e, name, at, span: e.span }, e);
         continue;
@@ -1673,8 +1686,9 @@ class Parser {
     const name = this.eatId();
     this.eatSym("=");
     const source = this.eatId();
-    if (source !== "env" && source !== "connect" && source !== "postgres" && source !== "mysql" && source !== "sqlite") fail(span, "expected env, connect, postgres, mysql, or sqlite");
+    if (source !== "env" && source !== "connect" && source !== "postgres" && source !== "mysql" && source !== "sqlite" && source !== "model" && source !== "http") fail(span, "expected env, connect, postgres, mysql, sqlite, model, or http");
     this.eatSym("(");
+    if (source === "model" || source === "http") return this.outsideSecret(name, source, span);
     // A file of SQLite has no password, so its path may be written in the program, beside the program, or be read
     // from the environment.
     if (source === "sqlite" && !this.isId("env")) {
@@ -1709,6 +1723,53 @@ class Parser {
       fail(span, `${env} is not reached: the only connection is memory://, which keeps its rows in memory until the server stops`, `secret ${name} = connect("memory://${name}")`);
     }
     return { k: "secret", name, env, source, ...this.wasOf(), span };
+  }
+
+  // `model("https://api.anthropic.com/v1/messages", "claude-haiku-5-5", env("HELPER_KEY"))` and
+  // `http("https://crm.example.com", env("CRM_TOKEN"))`, or `model("memory://helper")` and `http("memory://crm")`, the
+  // stand-ins of tests, which answer at once with what they were sent. The address is a literal, so the record of
+  // processing names who receives what is sent; the key comes from the environment, as a database's password does.
+  private outsideSecret(name: string, source: "model" | "http", span: Span): Item {
+    const at = this.peek().span;
+    const address = this.eatStr();
+    const memory = address === `memory://${name}`;
+    const example = source === "model" ? `secret ${name} = model("https://api.anthropic.com/v1/messages", "<model>", env("${name.toUpperCase()}_KEY"))` : `secret ${name} = http("https://...", env("${name.toUpperCase()}_TOKEN"))`;
+    if (!memory) {
+      let url: URL | undefined;
+      try {
+        url = new URL(address);
+      } catch {
+        // Said below.
+      }
+      const local = url?.hostname === "localhost" || url?.hostname === "127.0.0.1" || url?.hostname === "[::1]";
+      if (!url || !(url.protocol === "https:" || (url.protocol === "http:" && local))) fail(at, `${address} is not an address of ${source === "model" ? "a model" : "a service"}: it is https, or http on this machine, or memory://${name} in tests`, example);
+      if (url.username || url.password) fail(at, "an address holds no password: the key is read from the environment", example);
+      if (url.search || url.hash) fail(at, "the address of a service is where its paths start, without ? or #", example);
+    }
+    let model: string | undefined;
+    if (source === "model" && !memory) {
+      this.eatSym(",");
+      model = this.eatStr();
+      if (model === "") fail(at, "a model is named, as its address knows it", example);
+    }
+    let env = "";
+    if (!memory || this.isSym(",")) {
+      this.eatSym(",");
+      if (!this.isId("env")) fail(this.peek().span, "a key is read from the environment", example);
+      this.i++;
+      this.eatSym("(");
+      env = this.eatStr();
+      this.eatSym(")");
+    }
+    this.eatSym(")");
+    let keepsNothing = false;
+    if (this.isId("keeps") && this.peek().span.line === this.peekAt(-1).span.line) {
+      this.i++;
+      if (!this.isId("nothing")) fail(this.peek().span, "a model or a service keeps nothing of what it is sent, or the program does not say it", `secret ${name} = ${source}(...) keeps nothing`);
+      this.i++;
+      keepsNothing = true;
+    }
+    return { k: "secret", name, env, source, address, ...(model !== undefined ? { model } : {}), ...(keepsNothing ? { keepsNothing } : {}), ...this.wasOf(), span };
   }
 
   private gateItem(): Item {
