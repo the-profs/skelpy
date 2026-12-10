@@ -24,6 +24,13 @@ on:
       language:
         description: One language only (skelpy, typescript), or empty for both
         default: ""
+      parallel:
+        description: Sessions at once
+        default: "4"
+      alone:
+        description: Each task in a conversation of its own, cold every time, rather than sessions
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -47,10 +54,13 @@ jobs:
           RUNS: ${{ inputs.runs }}
           TASK: ${{ inputs.task }}
           LANGUAGE: ${{ inputs.language }}
+          PARALLEL: ${{ inputs.parallel }}
+          ALONE: ${{ inputs.alone }}
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
         run: |
-          args=(--provider "$PROVIDER" --model "$MODEL" --runs "$RUNS")
+          args=(--provider "$PROVIDER" --model "$MODEL" --runs "$RUNS" --parallel "$PARALLEL")
+          if [ "$ALONE" = "true" ]; then args+=(--alone); fi
           if [ -n "$TASK" ]; then args+=(--task "$TASK"); fi
           if [ -n "$LANGUAGE" ]; then args+=(--language "$LANGUAGE"); fi
           bun measure/run.ts "${args[@]}"

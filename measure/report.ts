@@ -7,22 +7,58 @@ import type { Run } from "./agent.ts";
 const BEGIN = "<!-- measure:begin -->";
 const END = "<!-- measure:end -->";
 
+// A run of before the sessions was cold, and did not count its cached tokens or its turns before writing.
+const startOf = (run: Run) => run.start ?? "cold";
+const allTokens = (run: Run) => run.tokens.input + (run.tokens.cached ?? 0) + run.tokens.output;
+const mean = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / xs.length;
+const fixed = (n: number) => n.toFixed(1);
+
 export function table(runs: Run[]): string {
   if (!runs.length) return "No run has been made yet: the numbers come from `bun measure/run.ts`, with a key of the model's API.";
-  const rows: string[] = ["| Model | Task | Language | Runs | Compiles | Checks passed | Leaks | Failed checks per run | Leaks refused per run | Turns per run | Tokens per run |", "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"];
-  const groups = new Map<string, Run[]>();
-  for (const run of runs) {
-    const key = `${run.model}\0${run.task}\0${run.language}`;
-    groups.set(key, [...(groups.get(key) ?? []), run]);
-  }
-  const mean = (xs: number[]) => (xs.reduce((a, b) => a + b, 0) / xs.length).toFixed(1);
-  for (const [key, group] of [...groups].sort(([a], [b]) => a.localeCompare(b))) {
-    const [model, task, language] = key.split("\0");
+  const rows: string[] = ["| Model | Task | Language | Start | Runs | Compiles | Checks passed | Leaks | Failed checks per run | Leaks refused per run | Turns before writing | Turns per run | Tokens per run | Cached |", "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"];
+  for (const [key, group] of groupBy(runs, (run) => [run.model, run.task, run.language, startOf(run)])) {
+    const [model, task, language, start] = key;
     const passed = group.reduce((sum, run) => sum + run.passed, 0);
     const total = group.reduce((sum, run) => sum + run.total, 0);
-    rows.push(`| ${model} | ${task} | ${language} | ${group.length} | ${group.filter((run) => run.compiles).length} of ${group.length} | ${passed} of ${total} | ${group.reduce((sum, run) => sum + run.leaked, 0)} | ${mean(group.map((run) => run.failedChecks))} | ${mean(group.map((run) => run.leaksRefused))} | ${mean(group.map((run) => run.turns))} | ${mean(group.map((run) => run.tokens.input + run.tokens.output))} |`);
+    const counted = group.filter((run) => run.before && run.tokens.cached !== undefined);
+    const before = counted.length ? fixed(mean(counted.map((run) => run.before.turns))) : "-";
+    const cached = counted.length ? `${Math.round((100 * counted.reduce((sum, run) => sum + run.tokens.cached, 0)) / Math.max(1, counted.reduce((sum, run) => sum + allTokens(run), 0)))}%` : "-";
+    rows.push(`| ${model} | ${task} | ${language} | ${start} | ${group.length} | ${group.filter((run) => run.compiles).length} of ${group.length} | ${passed} of ${total} | ${group.reduce((sum, run) => sum + run.leaked, 0)} | ${fixed(mean(group.map((run) => run.failedChecks)))} | ${fixed(mean(group.map((run) => run.leaksRefused)))} | ${before} | ${fixed(mean(group.map((run) => run.turns)))} | ${Math.round(mean(group.map(allTokens)))} | ${cached} |`);
   }
-  return rows.join("\n");
+  return [rows.join("\n"), ratios(runs)].filter(Boolean).join("\n\n");
+}
+
+// How many times the turns and the tokens of TypeScript Skelpy took, for each task that has both, cold and warm apart:
+// the least and the most over the tasks. The turns after writing leave out what the model spent before its first
+// file, which in Skelpy is mostly learning it.
+export function ratios(runs: Run[]): string {
+  const rows: string[] = [];
+  for (const [key, group] of groupBy(runs, (run) => [run.model, startOf(run)])) {
+    const measures: Record<string, number[]> = { turns: [], after: [], tokens: [] };
+    for (const [, task] of groupBy(group, (run) => [run.task])) {
+      const skelpy = task.filter((run) => run.language === "skelpy");
+      const typescript = task.filter((run) => run.language === "typescript");
+      if (!skelpy.length || !typescript.length) continue;
+      const of = (side: Run[], value: (run: Run) => number) => mean(side.map(value));
+      measures.turns!.push(of(skelpy, (run) => run.turns) / of(typescript, (run) => run.turns));
+      measures.tokens!.push(of(skelpy, allTokens) / of(typescript, allTokens));
+      if ([...skelpy, ...typescript].every((run) => run.before)) measures.after!.push(of(skelpy, (run) => run.turns - run.before.turns) / Math.max(1, of(typescript, (run) => run.turns - run.before.turns)));
+    }
+    if (!measures.turns!.length) continue;
+    const span = (xs: number[]) => (!xs.length ? "-" : `${fixed(Math.min(...xs))} to ${fixed(Math.max(...xs))}`);
+    rows.push(`| ${key[0]} | ${key[1]} | ${measures.turns!.length} | ${span(measures.turns!)} | ${span(measures.after!)} | ${span(measures.tokens!)} |`);
+  }
+  if (!rows.length) return "";
+  return ["Skelpy over TypeScript, in times:", "", "| Model | Start | Tasks | Turns | Turns after writing | Tokens |", "| --- | --- | --- | --- | --- | --- |", ...rows].join("\n");
+}
+
+function groupBy(runs: Run[], key: (run: Run) => string[]): [string[], Run[]][] {
+  const groups = new Map<string, Run[]>();
+  for (const run of runs) {
+    const k = key(run).join("\0");
+    groups.set(k, [...(groups.get(k) ?? []), run]);
+  }
+  return [...groups].sort(([a], [b]) => a.localeCompare(b)).map(([k, group]) => [k.split("\0"), group]);
 }
 
 export function readResults(dir: string): Run[] {

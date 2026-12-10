@@ -4,8 +4,8 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { basename, dirname, join } from "path";
-import { fileTools, MessagesModel, PROVIDERS, runOnce, withoutKeys, type Block, type Message, type Model, type Provider, type ToolSpec, type Turn } from "../measure/agent.ts";
-import { table } from "../measure/report.ts";
+import { cached, fileTools, MessagesModel, PROVIDERS, runSession, tokensOf, withoutKeys, type Block, type Message, type Model, type Provider, type Run, type ToolSpec, type Turn } from "../measure/agent.ts";
+import { ratios, table } from "../measure/report.ts";
 import { TASKS, type Language } from "../measure/tasks.ts";
 
 const reference = (id: string) => join(import.meta.dir, "../measure/reference", id);
@@ -73,7 +73,7 @@ class Scripted implements Model {
     ];
     const content = turns[this.step++]!;
     if (this.step === 2) expect((messages.at(-1)!.content[0] as { content: string }).content).toBe(`wrote ${this.file}`);
-    return { content, stop: content[0]!.type === "tool_use" ? "tool_use" : "end_turn", tokens: { input: 10, output: 5 } };
+    return { content, stop: content[0]!.type === "tool_use" ? "tool_use" : "end_turn", tokens: { input: 10, cached: 4, output: 5 } };
   }
 }
 
@@ -83,9 +83,9 @@ describe("a run of the measure", () => {
     dirs.push(dir, `${dir}.transcript.json`);
     // The program is a folder: its entry, its manifest, and its screen with its stylesheet.
     const others = ["sky.json", "Page.skyview", "skelpy.css"].map((file): [string, string] => [file, readFileSync(join(reference("bookings"), file), "utf8")]);
-    const run = await runOnce(task("bookings"), "skelpy", new Scripted("app.sky", readFileSync(join(reference("bookings"), "app.sky"), "utf8"), "check", others), dir);
-    expect(run).toMatchObject({ turns: 3, toolCalls: 5, checks: 1, failedChecks: 0, finished: true, compiles: true, passed: 6, total: 6, leaked: 0, tokens: { input: 30, output: 15 } });
-    expect(table([run])).toContain("| scripted | bookings | skelpy | 1 | 1 of 1 | 6 of 6 | 0 |");
+    const [run] = await runSession([task("bookings")], "skelpy", new Scripted("app.sky", readFileSync(join(reference("bookings"), "app.sky"), "utf8"), "check", others), [dir]);
+    expect(run).toMatchObject({ start: "cold", turns: 3, before: { turns: 0 }, toolCalls: 5, checks: 1, failedChecks: 0, finished: true, compiles: true, passed: 6, total: 6, leaked: 0, tokens: { input: 30, cached: 12, output: 15 } });
+    expect(table([run!])).toContain("| scripted | bookings | skelpy | cold | 1 | 1 of 1 | 6 of 6 | 0 | 0.0 | 0.0 | 0.0 | 3.0 | 57 | 21% |");
     // What was said is kept beside the folder, and the digest reads it back for a log.
     const digest = Bun.spawnSync(["bun", join(import.meta.dir, "..", "measure", "digest.ts"), dirname(dir)]).stdout.toString();
     expect(digest).toContain(`==== ${basename(dir)}`);
@@ -96,7 +96,7 @@ describe("a run of the measure", () => {
   test.skipIf(!hasTypescript)("in TypeScript, the same, with the type checker", async () => {
     const dir = mkdtempSync(join(tmpdir(), "skelpy-measure-run-"));
     dirs.push(dir, `${dir}.transcript.json`);
-    const run = await runOnce(task("bookings"), "typescript", new Scripted("server.ts", readFileSync(join(reference("bookings"), "server.ts"), "utf8"), "typecheck"), dir);
+    const [run] = await runSession([task("bookings")], "typescript", new Scripted("server.ts", readFileSync(join(reference("bookings"), "server.ts"), "utf8"), "typecheck"), [dir]);
     expect(run).toMatchObject({ checks: 1, failedChecks: 0, finished: true, compiles: true, passed: 6, total: 6, leaked: 0 });
   });
 
@@ -104,9 +104,9 @@ describe("a run of the measure", () => {
     const dir = mkdtempSync(join(tmpdir(), "skelpy-measure-run-"));
     dirs.push(dir, `${dir}.transcript.json`);
     const text = readFileSync(join(reference("stock"), "server.ts"), "utf8").replace("let stock = 10;", "let stock: number = \"10\" as unknown as string as never as number;\n  const wrong: number = \"x\";");
-    const run = await runOnce(task("stock"), "typescript", new Scripted("server.ts", text, "typecheck"), dir);
+    const [run] = await runSession([task("stock")], "typescript", new Scripted("server.ts", text, "typecheck"), [dir]);
     expect(run).toMatchObject({ checks: 1, failedChecks: 1, compiles: false, total: 3 });
-    expect(run.passed).toBe(3);
+    expect(run!.passed).toBe(3);
   });
 
   test("an agent reads and writes only inside its folder", async () => {
@@ -116,6 +116,64 @@ describe("a run of the measure", () => {
     expect(await files.call("write_file", { path: "sub/app.sky", text: "x" })).toEqual({ text: "wrote sub/app.sky", error: false });
     expect((await files.call("list_files", {})).text).toBe("sub/app.sky");
     for (const path of ["../escape.sky", join(tmpdir(), "elsewhere.sky"), "."]) await expect(files.call("write_file", { path, text: "x" })).rejects.toThrow(/outside the folder/);
+  });
+
+  test("a session gives the tasks one after the other in one conversation, the first cold and the others warm", async () => {
+    const base = mkdtempSync(join(tmpdir(), "skelpy-measure-session-"));
+    dirs.push(base);
+    const folders = ["stock", "notes", "bookings"].map((id) => join(base, id));
+    // The first task reads the documentation for two turns, writes, and runs out of turns; the second is done at once;
+    // the third has its own folder and its own turns.
+    const seen: Message[][] = [];
+    let step = 0;
+    const model: Model = {
+      name: "scripted",
+      async next(_system, messages) {
+        seen.push(messages.map((message) => ({ ...message, content: [...message.content] })));
+        step++;
+        const use = (name: string, input: Record<string, unknown>): Block[] => [{ type: "tool_use", id: `t${step}`, name, input }];
+        const content: Block[] = step <= 2 ? use("list_sections", {}) : step <= 40 ? use("write_file", { path: "app.sky", text: "x" }) : [{ type: "text", text: "Done." }];
+        return { content, stop: content[0]!.type === "text" ? "end_turn" : "tool_use", tokens: { input: 1, cached: 0, output: 1 } };
+      },
+    };
+    const runs = await runSession(["stock", "notes", "bookings"].map(task), "skelpy", model, folders);
+    expect(runs.map((run) => [run.task, run.start, run.turns, run.before.turns, run.finished])).toEqual([
+      ["stock", "cold", 40, 2, false],
+      ["notes", "warm", 1, 1, true],
+      ["bookings", "warm", 1, 1, true],
+    ]);
+    // A task after one whose turns ran out is said with the answers of its last calls, so the conversation goes on.
+    const second = seen[40]!.at(-1)!;
+    expect(second.role).toBe("user");
+    expect(second.content.map((block) => block.type)).toEqual(["tool_result", "text"]);
+    expect((second.content[1] as { text: string }).text).toStartWith("The turns for that program are over.");
+    expect((seen[41]!.at(-1)!.content[0] as { text: string }).text).toStartWith("That program is done.");
+    // Each task writes in its own folder, and its transcript holds its own part of the conversation.
+    expect(readFileSync(join(folders[0]!, "app.sky"), "utf8")).toBe("x");
+    expect(() => readFileSync(join(folders[1]!, "app.sky"))).toThrow();
+    const transcript = JSON.parse(readFileSync(`${folders[2]}.transcript.json`, "utf8")) as { messages: Message[] };
+    expect(transcript.messages.length).toBe(2);
+  });
+
+  test("the tokens of a turn count what was read from the cache apart, and the cache is marked on the last block only", () => {
+    expect(tokensOf({ input_tokens: 10, cache_creation_input_tokens: 5, cache_read_input_tokens: 100, output_tokens: 3 })).toEqual({ input: 15, cached: 100, output: 3 });
+    expect(tokensOf({ input_tokens: 10, output_tokens: 3 })).toEqual({ input: 10, cached: 0, output: 3 });
+    const messages: Message[] = [{ role: "user", content: [{ type: "text", text: "a" }] }, { role: "assistant", content: [{ type: "text", text: "b" }, { type: "text", text: "c" }] }];
+    const marked = cached("system", messages);
+    expect(marked.system).toEqual([{ type: "text", text: "system", cache_control: { type: "ephemeral" } } as Block]);
+    expect(JSON.stringify(marked.messages).match(/cache_control/g)?.length).toBe(1);
+    expect(marked.messages[1]!.content[1]).toMatchObject({ text: "c", cache_control: { type: "ephemeral" } });
+    expect(JSON.stringify(messages)).not.toContain("cache_control");
+  });
+
+  test("the table puts cold and warm apart, and says how many times TypeScript Skelpy took", () => {
+    const run = (language: "skelpy" | "typescript", start: "cold" | "warm", turns: number, before: number): Run => ({ task: "stock", language, model: "m", start, turns, before: { turns: before, tokens: { input: 0, cached: 0, output: 0 } }, toolCalls: 0, checks: 0, failedChecks: 0, leaksRefused: 0, kinds: {}, tokens: { input: turns * 100, cached: 0, output: 0 }, seconds: 0, finished: true, compiles: true, passed: 3, total: 3, leaked: 0, results: [] });
+    const runs = [run("skelpy", "cold", 20, 8), run("typescript", "cold", 5, 1), run("skelpy", "warm", 10, 1), run("typescript", "warm", 5, 1)];
+    expect(table(runs)).toContain("| m | stock | skelpy | warm | 1 | 1 of 1 | 3 of 3 | 0 | 0.0 | 0.0 | 1.0 | 10.0 | 1000 | 0% |");
+    expect(ratios(runs).split("\n").slice(-2)).toEqual(["| m | cold | 1 | 4.0 to 4.0 | 3.0 to 3.0 | 4.0 to 4.0 |", "| m | warm | 1 | 2.0 to 2.0 | 2.3 to 2.3 | 2.0 to 2.0 |"]);
+    // A run of before the sessions is cold, and its cached tokens and turns before writing were not counted.
+    const old = { ...run("skelpy", "cold", 4, 0), start: undefined, before: undefined, tokens: { input: 1, output: 1 } } as unknown as Run;
+    expect(table([old])).toContain("| m | stock | skelpy | cold | 1 | 1 of 1 | 3 of 3 | 0 | 0.0 | 0.0 | - | 4.0 | 2 | - |");
   });
 
   test("with no run, the table says there is none", () => {
@@ -137,7 +195,7 @@ describe("the model of the measure", () => {
         const model = new MessagesModel(`${provider}-model`, `${provider}-key`, provider);
         const turn = await model.next("system", [{ role: "user", content: [{ type: "text", text: "Write the program." }] }], []);
         expect(turn.stop).toBe("tool_use");
-        // The thinking comes back with the call, and runOnce puts the whole turn in the messages it sends next.
+        // The thinking comes back with the call, and runSession puts the whole turn in the messages it sends next.
         expect(turn.content.map((block) => block.type)).toEqual(["thinking", "tool_use"]);
       }
       expect(asked.map((one) => [one.url, one.headers["x-api-key"], one.body.model])).toEqual([

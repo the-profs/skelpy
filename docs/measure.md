@@ -8,9 +8,16 @@ Skelpy says that a program an AI writes in it is safer than the same program wri
 
 **A run** (`measure/agent.ts`) gives one task in one language to a model, in an empty folder, for at most 40 turns. Both languages get the same model, the same words, and the same turns, and the tools each has: Skelpy the tools of `skelpy mcp` (its documentation by section, check, test, map) and the files; TypeScript the files, the type checker in strict mode, and `bun test`. Neither sees the checks.
 
+**What the model knows before it starts.** A model has read a great deal of TypeScript, and little or no Skelpy: it learns Skelpy in the run, from the documentation the tools give, and it starts TypeScript knowing it. So the two languages do not start even, and the measure says how much of the difference is that:
+
+- *Correctness* (compiles, checks, leaks) leans toward TypeScript. When Skelpy does as well, the result is conservative for Skelpy.
+- *Turns and tokens* hold the learning too. Each run counts apart its turns before the model first writes a file, with their tokens, which in Skelpy are mostly reading the documentation, and the table gives the turns after that apart.
+- *A session* gives the tasks of one language one after the other in one conversation, each in a new empty folder with its own 40 turns. The first task is done **cold**; the ones after it **warm**, by a model that has learned the language on the tasks before, as a person who has written one program in it. Run *i* starts at task *i*, so with as many runs as tasks each task is once cold and otherwise warm, in both languages, and TypeScript gets the same sessions. `--alone` gives each task a conversation of its own, as the runs before December 2026 did.
+- What is left: a warm model has practised Skelpy on two programs, and TypeScript for years. The warm numbers are the nearer comparison, not an even one.
+
 **The checks** are hidden, the same in both languages, and run on what was written when the agent is done: whether it compiles, whether each behaviour holds (the eleventh buy is refused, a party too large takes no seats), and apart, whether something leaked: another guest's window holding a name or a phone, a forgotten note still kept. A TypeScript program with type errors still runs, and its checks are counted; a Skelpy program that does not compile runs nothing, and passes nothing. A check that could not run, a crash or a route that is not there, is a failure and not a leak.
 
-**The counts on the way**: how many checks the agent ran and how many failed, how many leaks the Skelpy compiler refused (`personal-leak`), turns, and tokens.
+**The counts on the way**: how many checks the agent ran and how many failed, how many leaks the Skelpy compiler refused (`personal-leak`), turns, the turns before the first file, and tokens. A turn reads the whole conversation again, so the tokens count what the model read, from its provider's cache or not, and what it wrote, and the table says how much was read from the cache, which a provider bills for less. The prompt is marked for Anthropic's cache; DeepSeek caches on its own. Runs before December 2026 counted only what was not read from the cache, and their cells for it say `-`.
 
 **The checks are checked.** Each task has a reference program in each language, in `measure/reference/`, which passes every check, and the tests of this repository change each one into a program with a known mistake, such as a route that shows every booking, and see the check fail. A run with a scripted model that writes the reference shows the loop and the score end to end.
 
@@ -19,7 +26,7 @@ Skelpy says that a program an AI writes in it is safer than the same program wri
 ```sh
 bun install
 ANTHROPIC_API_KEY=... bun measure/run.ts --model <model> --runs 3
-DEEPSEEK_API_KEY=... bun measure/run.ts --provider deepseek --model deepseek-flash --runs 3
+DEEPSEEK_API_KEY=... bun measure/run.ts --provider deepseek --model deepseek-flash --runs 3 --parallel 4
 bun measure/report.ts
 ```
 
@@ -32,7 +39,7 @@ gh workflow run measure.yml -f provider=deepseek -f model=deepseek-flash -f runs
 
 The model is asked through the Messages API, at Anthropic's address or at DeepSeek's, which speaks it too; each provider reads its key from its own variable of the environment, and the key goes to that address only. A model that thinks before it answers gets what it thought back in the turns after, as a model that calls tools needs. The table has a row for each model, so two providers are compared on the same tasks.
 
-Each run's folder is kept under `measure/work/`, to read what the agent wrote, with what was said beside it in `<run>.transcript.json`; each run counts the kinds of the mistakes its checks found. `bun measure/digest.ts` prints each tool a model called with the start of its answer, the files it wrote, and the kinds, and the workflow prints it in its log. The results go to `measure/results/`, and the report writes the table below from all of them. A run costs the tokens of up to 40 turns of the model.
+The sessions run together, `--parallel` at once (4 unless said). Each task's folder is kept under `measure/work/`, to read what the agent wrote, with its part of what was said beside it in `<run>.transcript.json`; each run counts the kinds of the mistakes its checks found. `bun measure/digest.ts` prints each tool a model called with the start of its answer, the files it wrote, and the kinds, and the workflow prints it in its log. The results go to `measure/results/`, and the report writes the table below from all of them. A run costs the tokens of up to 40 turns of the model.
 
 ## Results
 

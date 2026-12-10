@@ -5,6 +5,11 @@
 // The two languages get the same model, the same words for the task, the same turns, and the tools each has: for
 // Skelpy, the tools of `skelpy mcp` (its documentation, check, test, map) and files; for TypeScript, files, the type
 // checker, and `bun test`. Neither is given the hidden checks.
+//
+// The model has read a great deal of TypeScript and little Skelpy, which it learns in the run from the documentation.
+// So a session gives one model several tasks in one conversation, each in a folder of its own: the first task is
+// done cold, and the ones after it warm, by a model that has learned the language on the tasks before. And each task
+// counts apart the turns before its first file is written, which are mostly learning in Skelpy.
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "fs";
 import { dirname, isAbsolute, join, relative, resolve } from "path";
 import { INSTRUCTIONS, McpServer, MODERN, TOOLS as MCP_TOOLS } from "../src/tools/mcp.ts";
@@ -23,7 +28,10 @@ export type Block =
   | { type: "thinking" | "redacted_thinking"; [field: string]: unknown };
 export type Message = { role: "user" | "assistant"; content: Block[] };
 export type ToolSpec = { name: string; description: string; input_schema: Record<string, unknown> };
-export type Turn = { content: Block[]; stop: "end_turn" | "tool_use" | "max_tokens" | string; tokens: { input: number; output: number } };
+// The tokens of a turn: what the model read and was not in its provider's cache, what it read from the cache, and what
+// it wrote. A turn reads the whole conversation again, so most of a long run is read from the cache.
+export type Tokens = { input: number; cached: number; output: number };
+export type Turn = { content: Block[]; stop: "end_turn" | "tool_use" | "max_tokens" | string; tokens: Tokens };
 
 export interface Model {
   readonly name: string;
@@ -56,7 +64,7 @@ export class MessagesModel implements Model {
       const res = await fetch(PROVIDERS[this.provider].url, {
         method: "POST",
         headers: { "x-api-key": this.key, "anthropic-version": "2023-06-01", "content-type": "application/json" },
-        body: JSON.stringify({ model: this.name, max_tokens: 16000, system, messages, tools }),
+        body: JSON.stringify({ model: this.name, max_tokens: 16000, ...cached(system, messages), tools }),
       });
       // A server that is busy is asked again, a few times, later each time.
       if ((res.status === 429 || res.status >= 500) && attempt < 5) {
@@ -64,10 +72,28 @@ export class MessagesModel implements Model {
         continue;
       }
       if (!res.ok) throw new Error(`the model's API answered ${res.status}: ${(await res.text()).slice(0, 300)}`);
-      const data = (await res.json()) as { content: Block[]; stop_reason: string; usage: { input_tokens: number; output_tokens: number } };
-      return { content: data.content, stop: data.stop_reason, tokens: { input: data.usage.input_tokens, output: data.usage.output_tokens } };
+      const data = (await res.json()) as { content: Block[]; stop_reason: string; usage: Usage };
+      return { content: data.content, stop: data.stop_reason, tokens: tokensOf(data.usage) };
     }
   }
+}
+
+type Usage = { input_tokens: number; output_tokens: number; cache_read_input_tokens?: number | null; cache_creation_input_tokens?: number | null };
+
+// The usage of a turn in the words of the Messages API, where `input_tokens` leaves out what was read from the cache
+// and what was written to it.
+export function tokensOf(usage: Usage): Tokens {
+  return { input: usage.input_tokens + (usage.cache_creation_input_tokens ?? 0), cached: usage.cache_read_input_tokens ?? 0, output: usage.output_tokens };
+}
+
+// The system and the messages with the marks of the cache: the system, with the tools before it, and the
+// conversation up to its last block, which the next turn reads again. Anthropic caches what is marked; DeepSeek
+// caches on its own and ignores the marks. The messages kept are not marked: only the last one is, on each turn.
+export function cached(system: string, messages: Message[]): { system: Block[]; messages: Message[] } {
+  const mark = { cache_control: { type: "ephemeral" } };
+  const last = messages.at(-1);
+  const marked = last ? [...messages.slice(0, -1), { ...last, content: last.content.map((block, at) => (at === last.content.length - 1 ? { ...block, ...mark } : block)) }] : messages;
+  return { system: [{ type: "text", text: system, ...mark }], messages: marked };
 }
 
 // ---- the tools of each language
@@ -170,9 +196,11 @@ function typescriptTools(dir: string): Tools {
         return { text: checked.text, error: false, seen: { checked: true, failed: !checked.ok } };
       }
       if (name === "run_tests") {
-        const run = Bun.spawnSync(["bun", "test"], { cwd: dir, env: { ...withoutKeys(process.env), NO_COLOR: "1" }, timeout: 60_000 });
-        const text = `${run.stdout.toString()}\n${run.stderr.toString()}`.trim().slice(-6000);
-        return { text: text || "no output", error: false, seen: { checked: true, failed: run.exitCode !== 0 } };
+        // Not waited on in place: the runs of a measure go on together, and one that tests holds up none of the others.
+        const run = Bun.spawn(["bun", "test"], { cwd: dir, env: { ...withoutKeys(process.env), NO_COLOR: "1" }, timeout: 60_000, stdout: "pipe", stderr: "pipe" });
+        const [out, err, code] = await Promise.all([new Response(run.stdout).text(), new Response(run.stderr).text(), run.exited]);
+        const text = `${out}\n${err}`.trim().slice(-6000);
+        return { text: text || "no output", error: false, seen: { checked: true, failed: code !== 0 } };
       }
       throw new Error(`no tool ${name}`);
     },
@@ -181,18 +209,26 @@ function typescriptTools(dir: string): Tools {
 
 // ---- one run
 
+// Cold: the task opens the conversation. Warm: the model did other tasks in the same language before it, in the same
+// conversation.
+export type Start = "cold" | "warm";
+
 export type Run = {
   task: string;
   language: Language;
   model: string;
+  start: Start;
   turns: number;
+  // The turns before the model first wrote a file, and their tokens: what it spent reading and planning, which in
+  // Skelpy is mostly learning the language.
+  before: { turns: number; tokens: Tokens };
   toolCalls: number;
   checks: number;
   failedChecks: number;
   leaksRefused: number;
   // The kinds of the mistakes its checks found, by how many times each: what the language made hard for the model.
   kinds: Record<string, number>;
-  tokens: { input: number; output: number };
+  tokens: Tokens;
   seconds: number;
   finished: boolean;
   compiles: boolean;
@@ -205,13 +241,22 @@ export type Run = {
 
 const MAX_TURNS = 40;
 
-export function systemPrompt(task: Task, language: Language): string {
+export function systemPrompt(language: Language): string {
   const tools = language === "skelpy"
     ? `You have the tools of the skelpy MCP server, and tools for the files of the folder.\n\n${INSTRUCTIONS}`
     : "You have tools for the files of the folder, a type checker, and bun test. The program runs on Bun.";
-  return `You are a programmer working in an empty folder. Write the program the person asks for, in ${language === "skelpy" ? "Skelpy" : "TypeScript"}, and check it before you finish. When it is done, say so in one line and call no tool.
+  return `You are a programmer. Write the program the person asks for, in ${language === "skelpy" ? "Skelpy" : "TypeScript"}, in the folder you are given, and check it before you finish. When it is done, say so in one line and call no tool.
 
-${tools}
+${tools}`;
+}
+
+// A task as the person asks it: the first in an empty folder, and each after it in a new one, after a program that
+// was done or whose turns ran out.
+export function taskText(task: Task, language: Language, after?: "done" | "out of turns"): string {
+  const where = !after
+    ? "Write the program, in this empty folder."
+    : `${after === "done" ? "That program is done." : "The turns for that program are over."} Write a new one, in a new empty folder: the files and the tools are now that folder's.`;
+  return `${where}
 
 What the person asks:
 ${task.ask}
@@ -220,51 +265,76 @@ The names to use:
 ${task.contract[language]}`;
 }
 
-export async function runOnce(task: Task, language: Language, model: Model, dir: string): Promise<Run> {
-  mkdirSync(dir, { recursive: true });
-  const tools = language === "skelpy" ? skelpyTools(dir) : typescriptTools(dir);
-  const system = systemPrompt(task, language);
-  const messages: Message[] = [{ role: "user", content: [{ type: "text", text: "Write the program." }] }];
-  const run: Run = { task: task.id, language, model: model.name, turns: 0, toolCalls: 0, checks: 0, failedChecks: 0, leaksRefused: 0, kinds: {}, tokens: { input: 0, output: 0 }, seconds: 0, finished: false, compiles: false, passed: 0, total: 0, leaked: 0, results: [] };
-  const started = Date.now();
-  try {
-    for (; run.turns < MAX_TURNS; ) {
-      const turn = await model.next(system, messages, tools.specs);
-      run.turns++;
-      run.tokens.input += turn.tokens.input;
-      run.tokens.output += turn.tokens.output;
-      messages.push({ role: "assistant", content: turn.content });
-      const calls = turn.content.filter((block): block is Extract<Block, { type: "tool_use" }> => block.type === "tool_use");
-      if (calls.length === 0) {
-        run.finished = turn.stop === "end_turn";
-        break;
-      }
-      const answers: Block[] = [];
-      for (const call of calls) {
-        run.toolCalls++;
-        try {
-          const answer = await tools.call(call.name, call.input ?? {});
-          if (answer.seen?.checked) {
-            run.checks++;
-            if (answer.seen.failed) run.failedChecks++;
-            run.leaksRefused += (answer.seen.kinds ?? []).filter((kind) => kind === "personal-leak").length;
-            for (const kind of answer.seen.kinds ?? []) run.kinds[kind || "no kind"] = (run.kinds[kind || "no kind"] ?? 0) + 1;
-          }
-          answers.push({ type: "tool_result", tool_use_id: call.id, content: answer.text, ...(answer.error ? { is_error: true } : {}) });
-        } catch (err) {
-          answers.push({ type: "tool_result", tool_use_id: call.id, content: err instanceof Error ? err.message : String(err), is_error: true });
+const add = (a: Tokens, b: Tokens): Tokens => ({ input: a.input + b.input, cached: a.cached + b.cached, output: a.output + b.output });
+const NO_TOKENS: Tokens = { input: 0, cached: 0, output: 0 };
+
+// The tasks given in turn to one model, in one conversation, each in its folder, `dirs[i]` for `tasks[i]`; each has
+// its own turns. The runs of the tasks that started; when the model's API fails for good, the tasks after it are not
+// run, rather than counted as failed. A task whose turns run out is scored as it is, and the next one goes on.
+export async function runSession(tasks: Task[], language: Language, model: Model, dirs: string[]): Promise<Run[]> {
+  const system = systemPrompt(language);
+  const messages: Message[] = [];
+  const runs: Run[] = [];
+  for (const [at, task] of tasks.entries()) {
+    const dir = dirs[at]!;
+    mkdirSync(dir, { recursive: true });
+    const tools = language === "skelpy" ? skelpyTools(dir) : typescriptTools(dir);
+    // After a task whose turns ran out, the last message is the answers to its calls, and the next task is said with them.
+    const last = messages.at(-1);
+    const ask: Block = { type: "text", text: taskText(task, language, !last ? undefined : last.role === "assistant" ? "done" : "out of turns") };
+    const from = last?.role === "user" ? messages.length - 1 : messages.length;
+    if (last?.role === "user") messages[from] = { role: "user", content: [...last.content, ask] };
+    else messages.push({ role: "user", content: [ask] });
+    const run: Run = { task: task.id, language, model: model.name, start: at === 0 ? "cold" : "warm", turns: 0, before: { turns: 0, tokens: NO_TOKENS }, toolCalls: 0, checks: 0, failedChecks: 0, leaksRefused: 0, kinds: {}, tokens: NO_TOKENS, seconds: 0, finished: false, compiles: false, passed: 0, total: 0, leaked: 0, results: [] };
+    const started = Date.now();
+    let wrote = false;
+    try {
+      for (; run.turns < MAX_TURNS; ) {
+        const turn = await model.next(system, messages, tools.specs);
+        run.turns++;
+        run.tokens = add(run.tokens, turn.tokens);
+        messages.push({ role: "assistant", content: turn.content });
+        const calls = turn.content.filter((block): block is Extract<Block, { type: "tool_use" }> => block.type === "tool_use");
+        wrote ||= calls.some((call) => call.name === "write_file");
+        if (!wrote) run.before = { turns: run.before.turns + 1, tokens: add(run.before.tokens, turn.tokens) };
+        if (calls.length === 0) {
+          run.finished = turn.stop === "end_turn";
+          break;
         }
+        messages.push({ role: "user", content: await answer(calls, tools, run) });
       }
-      messages.push({ role: "user", content: answers });
+    } catch (err) {
+      run.error = err instanceof Error ? err.message : String(err);
     }
-  } catch (err) {
-    run.error = err instanceof Error ? err.message : String(err);
+    run.seconds = Math.round((Date.now() - started) / 100) / 10;
+    // What was said in this task, beside its folder and not in it, so the checks read only what the model wrote.
+    writeFileSync(`${dir}.transcript.json`, `${JSON.stringify({ system, messages: messages.slice(from) }, null, 2)}\n`);
+    await score(run, task, language, dir);
+    runs.push(run);
+    if (run.error) break;
   }
-  run.seconds = Math.round((Date.now() - started) / 100) / 10;
-  // What was said, beside the folder and not in it, so the checks read only what the model wrote.
-  writeFileSync(`${dir}.transcript.json`, `${JSON.stringify({ system, messages }, null, 2)}\n`);
-  await score(run, task, language, dir);
-  return run;
+  return runs;
+}
+
+// The answers of a turn's calls, counted on the way.
+async function answer(calls: Extract<Block, { type: "tool_use" }>[], tools: Tools, run: Run): Promise<Block[]> {
+  const answers: Block[] = [];
+  for (const call of calls) {
+    run.toolCalls++;
+    try {
+      const answer = await tools.call(call.name, call.input ?? {});
+      if (answer.seen?.checked) {
+        run.checks++;
+        if (answer.seen.failed) run.failedChecks++;
+        run.leaksRefused += (answer.seen.kinds ?? []).filter((kind) => kind === "personal-leak").length;
+        for (const kind of answer.seen.kinds ?? []) run.kinds[kind || "no kind"] = (run.kinds[kind || "no kind"] ?? 0) + 1;
+      }
+      answers.push({ type: "tool_result", tool_use_id: call.id, content: answer.text, ...(answer.error ? { is_error: true } : {}) });
+    } catch (err) {
+      answers.push({ type: "tool_result", tool_use_id: call.id, content: err instanceof Error ? err.message : String(err), is_error: true });
+    }
+  }
+  return answers;
 }
 
 // What was written, by the hidden checks: whether it compiles, how many checks hold, and how many leaked.
