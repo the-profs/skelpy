@@ -1,7 +1,8 @@
 // What a call that waits for a database costs the server, beside what the database costs. A driver that answers at
 // once, with a promise, isolates the runtime: the call that suspends, the rows checked against their record, and the
 // run again. With SKELPY_TEST_POSTGRES set, the same calls are made against that PostgreSQL. It exits with 1 when the
-// runtime's part of a call that waits is more than `limit` times the call that does not wait.
+// runtime's part of a call that waits is more than `limit` times the call that does not wait, and when a queue of
+// writes four times as long takes more than eight times as long to drain.
 import { World } from "../src/runtime/world.ts";
 import { program } from "./program.ts";
 import { vint, type Value } from "../src/value/value.ts";
@@ -73,8 +74,8 @@ const writing = (await timed(async () => {
     while (world.seq < before + 2n) await Promise.resolve();
   }
 })) / calls;
-// Writes that wait in the outbox, as when a database was down: each message delivered walks the outbox once, so
-// draining n of them grows as n², and not faster.
+// Writes that wait in the outbox, as when a database was down: a pass reads the writes the database can take now,
+// and not the whole queue, so draining n of them grows as n.
 async function drain(n: number): Promise<number> {
   const queue = new World(program(source, VIEW));
   queue.useDriver("shop", { read: () => [], writers: 8, exec: () => new Promise((resolve) => setTimeout(() => resolve("done"), 0)) });
@@ -153,8 +154,9 @@ if (url) {
   await admin.close();
 }
 
-if (large > small * 32) {
-  console.error("a queue of writes drains slower than n²");
+// Four times the writes take about four times as long; as n² they would take sixteen.
+if (large > small * 8) {
+  console.error("a queue of writes drains slower than its length grows");
   process.exit(1);
 }
 if (writing > plain * limit) {

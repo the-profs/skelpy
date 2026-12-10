@@ -389,10 +389,10 @@ describe("nested expressions", () => {
     const world = new World(load(ok));
     expect(world.call("ask", "anna", [vtext("Anna")]).ok).toBe(true);
     // The message holds the name marked as Anna's, so forget finds it before it is delivered.
-    const held = world.outbox[0]!.args[1]!;
+    const held = world.outbox.toArray()[0]!.args[1]!;
     expect(held.t).toBe("personal");
     expect(world.call("forget_me", "anna", []).ok).toBe(true);
-    expect(JSON.stringify(world.outbox[0]?.args ?? [], (_, v) => (typeof v === "bigint" ? String(v) : v))).not.toContain("Anna");
+    expect(JSON.stringify(world.outbox.toArray()[0]?.args ?? [], (_, v) => (typeof v === "bigint" ? String(v) : v))).not.toContain("Anna");
     // Delivered, it is filed as hers.
     const other = new World(load(ok));
     other.call("ask", "anna", [vtext("Anna")]);
@@ -2826,10 +2826,10 @@ describe("crossings", () => {
     `));
     world.autoDeliver = false;
     world.call("send", "anna", [vtext("a"), vtext("b")]);
-    expect(world.step(1)).toBe("held");
+    expect(world.step(world.outbox.toArray()[1]!)).toBe("held");
     expect(world.read("second")).toEqual(vint(0));
-    expect(world.step(0)).toBe("done");
-    expect(world.step(0)).toBe("done");
+    expect(world.step(world.outbox.toArray()[0]!)).toBe("done");
+    expect(world.step(world.outbox.toArray()[0]!)).toBe("done");
     expect(world.read("first")).toEqual(vint(1));
     expect(world.read("second")).toEqual(vint(1));
   });
@@ -2937,7 +2937,7 @@ describe("crossings", () => {
     world.autoDeliver = true;
     world.advance(60_000);
     expect(world.read("credit")).toEqual(vint(0));
-    expect(world.outbox).toHaveLength(0);
+    expect(world.outbox.size).toBe(0);
   });
 });
 
@@ -3142,11 +3142,11 @@ describe("forget across copies", () => {
     const anna = world.session("anna");
     expect(world.domains(anna).length).toBeGreaterThan(1);
     expect(world.forgotten(anna)).toBe(false);
-    expect(shows(world.outbox[0]?.args[1], "marked")).toBe(true);
+    expect(shows(world.outbox.toArray()[0]?.args[1], "marked")).toBe(true);
     expect(world.call("forget_me", "anna").ok).toBe(true);
     expect(world.forgotten(anna)).toBe(true);
     expect(world.domains(anna)).toEqual([]);
-    expect(shows(world.outbox[0]?.args[1], "marked")).toBe(false);
+    expect(shows(world.outbox.toArray()[0]?.args[1], "marked")).toBe(false);
     expect(world.deliverCrossings()).toBe(1);
     const slips = world.read("slips");
     const row = slips?.t === "list" ? slips.xs.find((item) => equal(reveal(field(item, "id")) ?? { t: "none" }, anna)) : undefined;
@@ -3333,7 +3333,7 @@ describe("forget across copies", () => {
     expect(resumed.miss()).toBe("drop");
     expect(resumed.forgotten(anna)).toBe(false);
     expect(shows(receiver.read("slips"), "marked")).toBe(true);
-    const job = resumed.outbox[0]!;
+    const job = resumed.outbox.toArray()[0]!;
     const before = receiver.log.length;
     expect(receiver.accept(job)).toBe("done");
     expect(shows(receiver.read("slips"), "marked")).toBe(false);
@@ -3395,14 +3395,14 @@ describe("two logs", () => {
     receiver.autoDeliver = false;
     expect(crashed.read("debit")).toEqual(vint(1));
     expect(crashed.read("credit")).toEqual(vint(0));
-    const job = crashed.outbox[0]!;
+    const job = crashed.outbox.toArray()[0]!;
     expect(receiver.accept(job)).toBe("done");
     expect(receiver.accept(job)).toBe("duplicate");
     expect(receiver.read("credit")).toEqual(vint(1));
     expect(receiver.read("debit")).toEqual(vint(0));
     expect(crashed.hand(receiver)).toBe("duplicate");
     expect(crashed.read("credit")).toEqual(vint(0));
-    expect(crashed.outbox).toHaveLength(0);
+    expect(crashed.outbox.size).toBe(0);
   });
 
   test("a dropped message waits on the sender", () => {
@@ -3455,7 +3455,7 @@ describe("two logs", () => {
     sender.autoDeliver = false;
     receiver.autoDeliver = false;
     sender.call("send", "anna", [vtext("a"), vtext("b")]);
-    expect(receiver.accept(sender.outbox[1]!)).toBe("held");
+    expect(receiver.accept(sender.outbox.toArray()[1]!)).toBe("held");
     expect(receiver.read("second")).toEqual(vint(0));
     expect(sender.hand(receiver)).toBe("done");
     expect(receiver.read("first")).toEqual(vint(1));
@@ -4812,9 +4812,9 @@ describe("crossing keys are scoped to the effect they call", () => {
     const old = new World(load(source));
     old.autoDeliver = false;
     old.loadLog(sender.exportLog());
-    expect(old.outbox.map((job) => job.key.startsWith("d:"))).toEqual([true]);
+    expect(old.outbox.toArray().map((job) => job.key.startsWith("d:"))).toEqual([true]);
     expect(old.deliverCrossings()).toBeGreaterThan(0);
-    expect(old.outbox).toHaveLength(0);
+    expect(old.outbox.size).toBe(0);
     expect(old.read("taken")).toEqual(vint(1));
     expect(old.read("confirmed")).toEqual(vint(1));
   });
