@@ -50,6 +50,23 @@ describe("a window is told only what is its own", () => {
     }
   });
 
+  test("what one window sets, and its own rows, do not reach another window", () => {
+    const world = new World(load(`record Note {\n  id: Id\n  owner: Id\n  body: Text\n}\nshared notes: List[Note] = []\nview Mine(Note) {\n  allow anyone\n  id\n  body\n}\nflow mine(notes) as Mine limit 10 where owner == caller\neffect add(body: Text) {\n  allow anyone\n  let id = Id.new()\n  notes[id] <- Note { id: id, owner: caller, body: body }\n}\nscreen Page {\n  local draft = ""\n  for n in mine {\n    text "{n.body}"\n  }\n  text "{draft}"\n}\n`));
+    world.session("A");
+    world.session("B");
+    world.snapshot("A", true);
+    world.snapshot("B", true);
+    world.call("add", "A", [vtext("secret of A")]);
+    world.snapshot("A", false);
+    world.snapshot("B", false);
+    // A types; the server tells A, and a patch for B that follows, with no commit between, holds nothing of A's.
+    world.setLocal("A", "draft", vtext("typed by A"));
+    expect(show(world.snapshot("A", false))).toContain("typed by A");
+    const told = show(world.snapshot("B", false));
+    expect(told).not.toContain("secret of A");
+    expect(told).not.toContain("typed by A");
+  });
+
   test("a layer that back closed in one window is not closed in another", () => {
     const world = new World(load(`screen Page {\n  local open = false\n  local name = ""\n  if open { layer { text "box" } }\n  text "{name}"\n}\n`));
     world.session("A");
@@ -59,8 +76,9 @@ describe("a window is told only what is its own", () => {
     expect(world.back("A")).toBe(true);
     world.snapshot("A", true);
     world.setLocal("B", "name", { t: "text", s: "x" });
+    // B is told what it set itself, and not that A's layer closed.
     const changed = field(world.snapshot("B", false), "changed");
-    expect(show(changed!)).not.toContain("open");
+    expect(show(field(changed!, "open") ?? { t: "bool", v: true })).toBe("true");
   });
 });
 

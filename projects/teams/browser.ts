@@ -27,7 +27,12 @@ try {
     await page.getByRole("button", { name: "make" }).click();
   };
   const enter = async (page: Page, name: string) => {
-    await page.locator("li", { hasText: name }).getByRole("button", { name: "open" }).click({ timeout: 5000 });
+    const row = page.locator("li", { hasText: name });
+    if (!(await row.first().waitFor({ timeout: 5000 }).then(() => true, () => false))) {
+      console.log(`no row of ${name} on ${page.url()}: ${await page.locator("main").innerText()}`);
+      return false;
+    }
+    await row.getByRole("button", { name: "open" }).click();
     return heading(page, name);
   };
   const add = async (page: Page, title: string) => {

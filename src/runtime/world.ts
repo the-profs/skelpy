@@ -614,6 +614,7 @@ export class World {
     this.session(session);
     const state = this.sessions.get(session)!;
     state.scroll.set(flow, Math.max(0, Math.floor(offset)));
+    this.lastChanged = {};
     publishSession(this.surface(), session);
     const applied = this.flow.applied.get(flow);
     if (applied !== undefined) state.scroll.set(flow, applied);
@@ -1357,11 +1358,10 @@ export class World {
     if (!this.prog.windows.get(state.screen)?.has(name)) return;
     if (state.presence.has(name)) state.presence.set(name, value);
     else state.locals.set(name, value);
-    this.lastChanged = { [name]: value };
-    publishSession(this.surface(), session);
-    this.lastChanged = { ...this.lastChanged, [name]: value };
-    if (state.presence.has(name)) this.lastChanged.presence = rec({ count: vint(0) });
-    noteSession(this.surface(), session, "");
+    // Nothing of the program's state changed: the window is sent what it set, and what its screen works out from it,
+    // and the others on its screen work out a presence for themselves.
+    this.lastChanged = state.presence.has(name) ? { [name]: value, presence: rec({ count: vint(0) }) } : {};
+    publishSession(this.surface(), session, { [name]: value });
   }
 
   runTests(): string[] {
