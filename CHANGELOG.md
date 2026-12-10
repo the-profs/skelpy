@@ -4,6 +4,8 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-10
+
 ### Added
 
 - A widget, code that Skelpy does not write (roadmap 3.10): `import widget Chart from "widgets/chart.js" { points: List[Point]  on pick(day: Int) }` in a view's setup, used as `<Chart :points="all_points" @pick="note(day)" />`, with its props and its events checked where it is used. It runs in a sandboxed frame whose origin is no one's and which may load nothing and reach no address, so it reads nothing of the page, its cookies, or its storage, and reaches no server; it is given its props as JSON and gives its events by a message, whose values the page checks for their kinds. `skelpy map` says which screens run one. `scripts/widget.ts` checks it in three browsers.

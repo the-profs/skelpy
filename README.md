@@ -280,7 +280,7 @@ bun src/serve/cli.ts dev examples/bistro/bistro.sky
 
 ## Status
 
-The latest release is [0.3.0](https://github.com/the-profs/skelpy/releases/tag/v0.3.0). `main` is ahead of it: the `Personal[T]` and `Replica[T]` kinds, totals of a flow, fields only their owner sees, `mean`, bounded `for`, and the URL for each screen are listed under Unreleased in the [changelog](CHANGELOG.md) and will be in the next release.
+The latest release is [0.4.0](https://github.com/the-profs/skelpy/releases/tag/v0.4.0): screens and components written as views, with widgets in a sandboxed frame; personal data sealed with a key for each person, kept for a purpose and for a time, exported by `skelpy person`, and sent to a model or a service only for a purpose and only where `forget` reaches; the record of processing; what a window receives and why, with `skelpy surface` and `skelpy why`; screens the keyboard reaches; and the measure of an agent writing Skelpy against TypeScript. The [changelog](CHANGELOG.md) lists it all.
 
 Skelpy suits applications where people share live data: bookings, orders, classes, shared lists, back offices. It is a poor fit for a brochure site, a batch job with no interface, or an app that is mostly local animation with no shared data.
 
