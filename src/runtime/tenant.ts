@@ -124,6 +124,47 @@ export function sameOrganisation(tenant: Tenant, source: string, row: Value, rep
   return !!theirs && !!ours && equal(theirs, ours);
 }
 
+// The organisations a write took away: those of the list before that the list after does not hold.
+export function closedBy(before: Value | undefined, after: Value | undefined): Value[] {
+  const there = new Set(listOf(after).flatMap((row) => (field(row, "id") ? [idKey(field(row, "id")!)] : [])));
+  return listOf(before).flatMap((row) => {
+    const id = field(row, "id");
+    return id && !there.has(idKey(id)) ? [id] : [];
+  });
+}
+
+// The organisations whose rows stay when they are not there, as after a log was read: each value of the field rows
+// belong by that no organisation is.
+export function orphaned(tenant: Tenant, shared: Map<string, Value>): Value[] {
+  const there = new Set(listOf(shared.get(tenant.collection)).flatMap((row) => (field(row, "id") ? [idKey(field(row, "id")!)] : [])));
+  const found = new Map<string, Value>();
+  for (const name of [...tenant.organisations, ...tenant.scoped.keys()]) {
+    if (name === tenant.collection) continue;
+    for (const row of listOf(shared.get(name))) {
+      const id = organisationOf(tenant, name, row);
+      if (id && !there.has(idKey(id))) found.set(idKey(id), id);
+    }
+  }
+  return [...found.values()];
+}
+
+// At most `room` rows of an organisation that is not there, taken out of the collections that hold them: the
+// collections as they are after, for those that change. One event of the clock clears so many, so a commit stays
+// bounded however many rows the organisation had (rule 18).
+export function clearClosed(tenant: Tenant, shared: Map<string, Value>, id: Value, room: number): Map<string, Value> {
+  const after = new Map<string, Value>();
+  for (const name of [...tenant.organisations, ...tenant.scoped.keys()]) {
+    if (name === tenant.collection || room <= 0) continue;
+    const value = shared.get(name);
+    if (value?.t !== "list") continue;
+    const gone = new Set(listOf(viewOf(tenant, name, value, { k: "inside", id })).slice(0, room));
+    if (!gone.size) continue;
+    room -= gone.size;
+    after.set(name, { t: "list", xs: value.xs.filter((row) => !gone.has(row)) });
+  }
+  return after;
+}
+
 // Whether a person belongs to an organisation: a row of the members in it names them.
 export function isMember(prog: Program, shared: Map<string, Value>, id: Value, person: Value): boolean {
   const tenant = prog.tenant!;

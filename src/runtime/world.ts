@@ -12,7 +12,7 @@ import { clientOf, ServiceError, type Client, type OutsideSecret } from "../outs
 const ERASE = ".forget";
 import { jsonOf } from "../value/json.ts";
 import { answerValue } from "../outside/answer.ts";
-import { isMember, made, mergeInto, viewOf, type Place } from "./tenant.ts";
+import { clearClosed, closedBy, isMember, made, mergeInto, orphaned, viewOf, type Place } from "./tenant.ts";
 import { rowAt } from "../value/rows.ts";
 import { postgresDriver } from "../db/postgres.ts";
 import { sqliteDriver, testDatabase } from "../db/sqlite.ts";
@@ -21,6 +21,9 @@ import { isDatabase } from "../check/expr.ts";
 
 // How many queries one call may wait for, one after another, before it is refused.
 const QUERY_WAITS = 32;
+// The rows of an organisation taken away that one event of the clock clears, so the event stays under the bound of a
+// commit (rule 18).
+const CLOSE_ROWS = 500;
 
 // Whether a value holds what a forget cleared.
 function holdsForgotten(value: Value): boolean {
@@ -2144,6 +2147,8 @@ export class World {
     for (const job of this.outbox) consider(job.at);
     // A program that keeps a person's value for a time clears it when its day ends, so the clock wakes then.
     if (this.keeps) consider(((this.time / DAY) + 1n) * DAY);
+    // The rows of an organisation taken away are cleared at once, a bounded number at each wake.
+    if (this.closing?.size) consider(this.time);
     return due;
   }
 
@@ -2157,54 +2162,85 @@ export class World {
   private clearKept() {
     if (!this.keeps) return;
     const now = this.time;
+    const after = new Map<string, Value>();
+    for (const [name, before] of this.shared) {
+      const cleared = clearEnded(before, now);
+      if (cleared !== before) after.set(name, cleared);
+    }
+    // After the log says it, so a crash between the two leaves a key whose values the log has already cleared.
+    if (!after.size || this.clockEvent("keep", [vint(now)], after)) this.keys.expire(now);
+  }
+
+  // The organisations taken away whose rows are still there, by the idKey of each: found once from the state, and
+  // then from each write that takes one away (noteEvent).
+  private closing: Map<string, Value> | null = null;
+
+  // The rows of an organisation that is not there are cleared by the clock, as events `close` of at most CLOSE_ROWS
+  // rows each, one after the other, until none is left; a window that was in it goes to the first screen.
+  private clearClosed() {
+    const tenant = this.prog.tenant;
+    if (!tenant) return;
+    this.closing ??= new Map(orphaned(tenant, this.shared).map((id) => [idKey(id), id]));
+    for (const [key, id] of this.closing) {
+      for (const [name, state] of this.sessions) {
+        if (state.tenant && idKey(state.tenant) === key) this.go(name, this.homeScreen().name, [], false);
+      }
+      const after = clearClosed(tenant, this.shared, id, CLOSE_ROWS);
+      if (!after.size) {
+        this.closing.delete(key);
+        continue;
+      }
+      if (!this.clockEvent("close", [id], after)) return;
+    }
+  }
+
+  // One event of the clock that writes `after`, as `keep` and `close` are: false when it could not be written, and
+  // nothing changed.
+  private clockEvent(name: string, args: Value[], after: Map<string, Value>): boolean {
     const logged: Record<string, Value> = {};
     const changed: Record<string, Value> = {};
     const rewritten: { name: string; before: Value; after: Value; rows: Value | null }[] = [];
-    for (const [name, before] of this.shared) {
-      const after = clearEnded(before, now);
-      if (after === before) continue;
-      const rows = rowPatch(before, after);
-      logged[name] = rows ?? rec({ before, after });
-      changed[name] = after;
-      rewritten.push({ name, before, after, rows });
+    for (const [shared, value] of after) {
+      const before = this.shared.get(shared) ?? NONE;
+      const rows = rowPatch(before, value);
+      logged[shared] = rows ?? rec({ before, after: value });
+      changed[shared] = value;
+      rewritten.push({ name: shared, before, after: value, rows });
     }
-    if (rewritten.length) {
-      const seen = this.seq;
-      this.seq += 1n;
-      const event: Event = {
-        seq: this.seq,
-        time: now,
-        caller: this.clockId,
-        name: "keep",
-        args: { t: "list", xs: [vint(now)] },
-        result: NONE,
-        reads: { t: "list", xs: [] },
-        writes: rec(logged),
-        schema: Object.fromEntries(this.prog.version),
-        schedule: { t: "list", xs: [] },
-        gateKey: "",
-        declassify: NONE,
-        next: this.nextId,
-        call: "",
-      };
-      for (const item of rewritten) this.shared.set(item.name, item.after);
-      this.log.push(event);
-      try {
-        this.saved(event);
-      } catch (err) {
-        this.log.pop();
-        this.seq = seen;
-        for (const item of rewritten) this.shared.set(item.name, item.before);
-        this.serverLog(err instanceof Error ? err.message : String(err));
-        return;
-      }
-      this.noteEvent(event, rewritten);
-      this.lastChanged = changed;
-      this.lastCause = { caller: null, before: {} };
-      noteSession(this.surface(), "clock", "keep");
+    const seen = this.seq;
+    this.seq += 1n;
+    const event: Event = {
+      seq: this.seq,
+      time: this.time,
+      caller: this.clockId,
+      name,
+      args: { t: "list", xs: args },
+      result: NONE,
+      reads: { t: "list", xs: [] },
+      writes: rec(logged),
+      schema: Object.fromEntries(this.prog.version),
+      schedule: { t: "list", xs: [] },
+      gateKey: "",
+      declassify: NONE,
+      next: this.nextId,
+      call: "",
+    };
+    for (const item of rewritten) this.shared.set(item.name, item.after);
+    this.log.push(event);
+    try {
+      this.saved(event);
+    } catch (err) {
+      this.log.pop();
+      this.seq = seen;
+      for (const item of rewritten) this.shared.set(item.name, item.before);
+      this.serverLog(err instanceof Error ? err.message : String(err));
+      return false;
     }
-    // After the log says it, so a crash between the two leaves a key whose values the log has already cleared.
-    this.keys.expire(now);
+    this.noteEvent(event, rewritten);
+    this.lastChanged = this.carrying ? { ...this.lastChanged, ...changed } : changed;
+    this.lastCause = { caller: null, before: {} };
+    noteSession(this.surface(), "clock", name);
+    return true;
   }
 
   // The clock has reached `now`: what fell due runs, each as one event of the clock.
@@ -2224,6 +2260,7 @@ export class World {
       this.time += BigInt(ms);
       this.fireDue();
       this.clearKept();
+      this.clearClosed();
       if (this.autoDeliver) this.deliverCrossings();
     } finally {
       this.turnWrites = writes;
@@ -2732,6 +2769,11 @@ export class World {
 
   private noteEvent(event: Event, rewritten?: { name: string; before: Value; after: Value; rows: Value | null }[]) {
     this.noteHistory(event);
+    // An organisation the event took away has its rows cleared by the clock.
+    const tenant = this.prog.tenant;
+    const organisations = tenant && rewritten?.find((write) => write.name === tenant.collection);
+    if (organisations && this.closing) for (const id of closedBy(organisations.before, organisations.after)) this.closing.set(idKey(id), id);
+    else if (organisations) this.closing = null;
     // The server's own box, after the event it just committed.
     this.outbox = foldCrossings([event], this.outbox, this.doneCross, this.crossHash, true);
     if (event.gateKey.startsWith(CROSS)) this.gateKeys.add(event.gateKey);

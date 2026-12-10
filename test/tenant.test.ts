@@ -114,6 +114,16 @@ effect stamp(name: Text) {
   items[id] <- Item { id: id, title: "stamped {name}" }
 }
 
+effect close_mine() locks orgs {
+  allow anyone
+  drop orgs[tenant]
+}
+
+effect sweep_org(id: Id) across tenants locks orgs {
+  allow caller == operator
+  drop orgs[id]
+}
+
 effect sweep(id: Id) across tenants {
   allow caller == operator
   items[id].title <- "swept"
@@ -350,6 +360,67 @@ test "two orgs are kept apart" {
     // Across them, the operator's effect reads and writes every one.
     expect(world.call("sweep", "operator", [made_first.ok ? made_first.result : vtext("")], world.operatorId).ok).toBe(true);
     expect(rows(world, "anna", "all_items").map((row) => show(field(row, "title")!))).toEqual(['swept']);
+  });
+
+  test("an organisation taken away takes its rows, a bounded number at each event of the clock", () => {
+    const world = new World(programOf(files(app)));
+    world.session("anna");
+    world.session("bruno");
+    const alpha = world.call("open_org", "anna", [vtext("Alpha")]);
+    const beta = world.call("open_org", "bruno", [vtext("Beta")]);
+    if (!alpha.ok || !beta.ok) throw new Error("not made");
+    world.advance(1);
+    for (let i = 0; i < 1200; i++) if (!world.call("add_item", "anna", [vtext(`a${i}`)]).ok) throw new Error("not added");
+    expect(world.call("add_item", "bruno", [vtext("kept")]).ok).toBe(true);
+    const count = () => {
+      const items = world.read("items");
+      return items?.t === "list" ? items.xs.length : 0;
+    };
+    expect(count()).toBe(1201);
+    // Anna closes her organisation from inside it; her window leaves it, and the clock clears its rows.
+    expect(world.call("close_mine", "anna").ok).toBe(true);
+    // Each wake of the clock clears one event's worth, so calls go on between them.
+    world.advance(1);
+    expect(count()).toBe(703);
+    for (let i = 0; i < 5; i++) world.advance(1);
+    expect(count()).toBe(1);
+    expect(world.log.filter((event) => event.name === "close").length).toBe(3);
+    expect(world.screenName("anna")).toBe("Start");
+    const members = world.read("members");
+    expect(members?.t === "list" ? members.xs.map((row) => show(field(row, "org")!)) : []).toEqual([show(beta.result)]);
+    // A call in it is refused, as in an organisation that is not there.
+    expect(world.inTenant(alpha.result, () => world.call("add_item", "operator", [vtext("late")], world.operatorId)).ok).toBe(false);
+  });
+
+  test("the rows of an organisation taken away are cleared after a restart too", () => {
+    const dir = mkdtempSync(join(tmpdir(), "skelpy-tenant-"));
+    const path = join(dir, "app.sky.log");
+    const opened: World[] = [];
+    const open = () => {
+      opened.at(-1)?.closeLog?.();
+      const world = new World(programOf(files(app)));
+      attachLog(world, path);
+      opened.push(world);
+      return world;
+    };
+    try {
+      const first = open();
+      first.session("anna");
+      if (!first.call("open_org", "anna", [vtext("Alpha")]).ok) throw new Error("not made");
+      for (let i = 0; i < 3; i++) first.call("add_item", "anna", [vtext(`a${i}`)]);
+      // The organisation is taken away by the operator, across them, and the server stops before its clock runs.
+      const orgs = first.read("orgs");
+      const id = orgs?.t === "list" ? field(orgs.xs[0]!, "id")! : vtext("");
+      expect(first.call("sweep_org", "operator", [id], first.operatorId).ok).toBe(true);
+      first.flush?.();
+      const again = open();
+      again.advance(1);
+      const items = again.read("items");
+      expect(items?.t === "list" ? items.xs.length : -1).toBe(0);
+    } finally {
+      for (const world of opened) world.closeLog?.();
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   for (const every of [1000, 1]) {
