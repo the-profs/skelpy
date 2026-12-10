@@ -1,9 +1,11 @@
 // `skelpy move orders.place billing.place`: a declaration moved to another module, with every file that names it
 // rewritten, and the `was` that keeps the log readable written on it. Nothing is written until the program, as it
 // would be after the move, compiles and its tests compile; an import that the move made and nothing uses is taken
-// away, as the compiler says. See docs/design/modules.md.
+// away, as the compiler says. A view that names them is rewritten as a module is, in its setup and its template.
+// See docs/design/modules.md.
 import { lex, type Tok } from "../syntax/lexer.ts";
 import { parse, type Item } from "../syntax/parser.ts";
+import { parseView, viewCode } from "../syntax/view.ts";
 import { CompileError, CompileErrors } from "../errors/errors.ts";
 import { programUnits, resolveProgram, type Tree } from "../package/package.ts";
 
@@ -26,8 +28,18 @@ function split(name: string): { module: string; name: string } {
   return dot < 0 ? { module: "", name } : { module: name.slice(0, dot), name: name.slice(dot + 1) };
 }
 
-// Every token of a text, those inside the holes of its strings too, each with its place in the text.
-function tokens(text: string): Tok[] {
+function isView(file: string): boolean {
+  return file.endsWith(".skyview");
+}
+
+// The declarations of a file: a module's, or a view's setup.
+function itemsOf(text: string, file: string): Item[] {
+  return isView(file) ? parseView(text, file) : parse(text, file);
+}
+
+// Every token of a file, those inside the holes of its strings too, each with its place in the text: of a module, the
+// whole text; of a view, the code of its setup and of its template, where each piece is written.
+function tokens(text: string, file = ""): Tok[] {
   const out: Tok[] = [];
   const walk = (list: Tok[]) => {
     for (const tok of list) {
@@ -36,7 +48,8 @@ function tokens(text: string): Tok[] {
       if (tok.k === "str") for (const part of tok.parts) if (part.k === "hole") walk(lex(part.src, undefined, part.span));
     }
   };
-  walk(lex(text));
+  if (isView(file)) for (const piece of viewCode(text, file)) walk(lex(piece.src, undefined, piece.at));
+  else walk(lex(text));
   return out;
 }
 
@@ -122,11 +135,16 @@ function importRange(text: string, toks: Tok[], item: ImportItem): { from: numbe
   return { from: at(toks[start]!), to: at(last) + lastText };
 }
 
-// Where a new import goes: after the last import or use of the file, or at its top.
-function addImports(text: string, items: Item[], adds: string[]): string {
+// Where a new import goes: after the last import or use of the file, or at its top; in a view, inside its setup.
+function addImports(text: string, items: Item[], adds: string[], file = ""): string {
   if (adds.length === 0) return text;
   const lines = text.split("\n");
   const heads = items.filter((item) => item.k === "import" || item.k === "use");
+  if (isView(file)) adds = adds.map((add) => `  ${add}`);
+  if (heads.length === 0 && isView(file)) {
+    lines.splice(lines.findIndex((line) => /^\s*<skelpy\b/.test(line)) + 1, 0, ...adds);
+    return lines.join("\n");
+  }
   if (heads.length === 0) return `${adds.join("\n")}\n\n${text}`;
   const after = Math.max(...heads.map((item) => item.span.line));
   // An import may take more than one line: the new ones go after the line that closes it.
@@ -180,22 +198,26 @@ export function moveDeclaration(tree: Tree, entry: string, from: string, to: str
   const created: string[] = [];
   const said: string[] = [];
   const neededBy = new Set<string>();
+  // A view names the program's own file by its name, as it imports any module.
+  const entryName = entry.replace(/\.sky$/, "").split("/").join(".");
+  const moduleOf = (file: string, module: string) => (isView(file) && module === entryName ? "" : module);
+  const written = (file: string, module: string) => (isView(file) && module === "" ? entryName : module);
   for (const [file, text] of texts) {
-    if (file === oldFile || file === newFile) continue;
-    const fileItems = parse(text, file);
-    const toks = tokens(text);
+    if (file === oldFile || file === newFile || !(file.endsWith(".sky") || isView(file))) continue;
+    const fileItems = itemsOf(text, file);
+    const toks = tokens(text, file);
     const edits: Edit[] = [];
     const adds: string[] = [];
-    for (const imp of fileItems.filter((one): one is ImportItem => one.k === "import" && one.module === oldModule)) {
+    for (const imp of fileItems.filter((one): one is ImportItem => one.k === "import" && moduleOf(file, one.module) === oldModule)) {
       if (imp.names) {
         const taken = imp.names.filter((n) => names.includes(n.name));
         if (taken.length === 0) continue;
         const left = imp.names.filter((n) => !names.includes(n.name));
-        edits.push({ ...importRange(text, toks, imp), text: left.length ? importText({ ...imp, names: left }) : "" });
-        adds.push(importText({ module: nowModule, names: taken }));
+        edits.push({ ...lineOf(text, file, importRange(text, toks, imp), left.length > 0), text: left.length ? importText({ ...imp, names: left }) : "" });
+        adds.push(importText({ module: written(file, nowModule), names: taken }));
         for (const n of taken) neededBy.add(n.name);
       } else {
-        const alias = imp.as ?? oldModule.split(".").at(-1)!;
+        const alias = imp.as ?? imp.module.split(".").at(-1)!;
         const starts = offsets(text);
         let uses = 0;
         let others = 0;
@@ -211,16 +233,17 @@ export function moveDeclaration(tree: Tree, entry: string, from: string, to: str
           uses++;
           neededBy.add(b.s);
           const at = starts[a.span.line - 1]! + a.span.col - 1;
+          if (text.slice(at, at + alias.length) !== alias) throw new MoveError(`${file}:${a.span.line}: ${alias}.${b.s} is not where it was read; rename it by hand`);
           edits.push({ from: at, to: at + alias.length, text: newAlias });
         }
         if (uses === 0) continue;
-        if (!fileItems.some((one) => one.k === "import" && one.module === nowModule && !one.names && (one.as ?? newAlias) === newAlias)) adds.push(importText({ module: nowModule }));
-        if (others === 0) edits.push({ ...importRange(text, toks, imp), text: "" });
+        if (!fileItems.some((one) => one.k === "import" && moduleOf(file, one.module) === nowModule && !one.names && (one.as ?? newAlias) === newAlias)) adds.push(importText({ module: written(file, nowModule) }));
+        if (others === 0) edits.push({ ...lineOf(text, file, importRange(text, toks, imp), false), text: "" });
       }
     }
     if (edits.length || adds.length) {
       const next = apply(text, edits).replace(/\n{3,}/g, "\n\n").replace(/^\n+/, "");
-      changed.set(file, addImports(next, parse(next, file), adds));
+      changed.set(file, addImports(next, itemsOf(next, file), adds, file));
       said.push(`${file}: names them in ${newFile}`);
     }
   }
@@ -323,16 +346,25 @@ export function moveDeclaration(tree: Tree, entry: string, from: string, to: str
 
 // An import the compiler says nothing uses, or the names of it that nothing uses, taken away.
 function dropUnused(text: string, file: string, error: CompileError): string {
-  const items = parse(text, file);
+  const items = itemsOf(text, file);
   const imp = items.find((one): one is ImportItem => one.k === "import" && one.span.line === error.span.line && one.span.col === error.span.col);
   if (!imp) return text;
-  const toks = tokens(text);
+  const toks = tokens(text, file);
   const range = importRange(text, toks, imp);
   const listed = /^nothing in this file uses (.+) from /.exec(error.reason);
-  if (!imp.names || !listed || error.reason.startsWith("nothing in this file uses what")) return apply(text, [{ ...range, text: "" }]).replace(/^\n+/, "").replace(/\n{3,}/g, "\n\n");
+  if (!imp.names || !listed || error.reason.startsWith("nothing in this file uses what")) return apply(text, [{ ...lineOf(text, file, range, false), text: "" }]).replace(/^\n+/, "").replace(/\n{3,}/g, "\n\n");
   const unused = new Set(listed[1]!.split(", "));
   const left = imp.names.filter((n) => !unused.has(n.as));
-  return apply(text, [{ ...range, text: left.length ? importText({ ...imp, names: left }) : "" }]).replace(/\n{3,}/g, "\n\n");
+  return apply(text, [{ ...lineOf(text, file, range, left.length > 0), text: left.length ? importText({ ...imp, names: left }) : "" }]).replace(/\n{3,}/g, "\n\n");
+}
+
+// An import taken away from a view takes its line with it, which its setup indents; one written again keeps it.
+function lineOf(text: string, file: string, range: { from: number; to: number }, kept: boolean): { from: number; to: number } {
+  if (kept || !isView(file)) return range;
+  const start = text.lastIndexOf("\n", range.from - 1) + 1;
+  const end = text.indexOf("\n", range.to);
+  if (text.slice(start, range.from).trim() || text.slice(range.to, end < 0 ? text.length : end).trim()) return range;
+  return { from: start, to: end < 0 ? text.length : end + 1 };
 }
 
 // The program's files as they would be, over the folder as it is.

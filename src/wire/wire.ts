@@ -33,107 +33,46 @@ function partsValue(parts: Array<{ k: "lit"; s: string } | { k: "expr"; e: SExpr
   return { t: "list", xs: parts.map((p) => (p.k === "lit" ? rec({ k: vtext("lit"), s: vtext(p.s) }) : rec({ k: vtext("expr"), e: exprValue(p.e) }))) };
 }
 
+// A node of a screen as the window reads it.
 export function oneUi(node: Ui): Value {
-  return faced(node, nodeBody(node));
-}
-
-export function faced(node: Ui, fields: Record<string, Value>): Value {
-  const look = node.look;
-  if (!look) return rec(fields);
-  const face: Record<string, Value> = {};
-  if (look.ink) face.ink = vtext(look.ink);
-  if (look.paper) face.paper = vtext(look.paper);
-  if (look.pad !== undefined) face.pad = vint(look.pad);
-  if (look.radius !== undefined) face.radius = vint(look.radius);
-  if (look.size !== undefined) face.size = vint(look.size);
-  if (look.cap !== undefined) face.cap = vint(look.cap);
-  if (look.grow !== undefined) face.grow = vint(look.grow);
-  if (look.face) face.face = vtext(look.face);
-  if (!Object.keys(face).length) return rec(fields);
-  return rec({ ...fields, look: rec(face) });
-}
-
-export function nodeBody(node: Ui): Record<string, Value> {
-  if (node.k === "column" || node.k === "row") {
-    return { k: vtext(node.k), gap: vint(node.gap), children: uiValue(node.children) };
+  switch (node.k) {
+    case "text":
+      return rec({ k: vtext("text"), parts: partsValue(node.parts) });
+    case "if":
+      return rec({ k: vtext("if"), cond: exprValue(node.cond), then: uiValue(node.then), else: uiValue(node.else) });
+    case "for":
+      return rec({
+        k: vtext("for"),
+        item: vtext(node.item),
+        flow: vtext(node.flow),
+        args: { t: "list", xs: node.args.map(exprValue) },
+        key: node.key ? exprValue(node.key) : NONE,
+        source: node.source ? exprValue(node.source) : NONE,
+        children: uiValue(node.children),
+      });
+    case "el":
+      return rec({
+        k: vtext("el"),
+        tag: vtext(node.tag),
+        attrs: { t: "list", xs: node.attrs.map((attr) => rec({ name: vtext(attr.name), parts: partsValue(attr.parts), bound: { t: "bool", v: attr.bound === true } })) },
+        on: { t: "list", xs: node.on.map((on) => rec({ event: vtext(on.event), action: actionValue(on.action), ...(on.when ? { when: exprValue(on.when) } : {}) })) },
+        model: node.model ? rec({ name: vtext(node.model.name), kind: vtext(node.model.kind ?? "Text") }) : NONE,
+        scroll: vtext(node.scroll ?? ""),
+        form: { t: "bool", v: node.form === true },
+        live: vint(node.liveMs ?? 0),
+        resets: { t: "list", xs: (node.resets ?? []).map((reset) => rec({ name: vtext(reset.name), init: exprValue(reset.init) })) },
+        children: uiValue(node.children),
+      });
+    case "given":
+      return rec({
+        k: vtext("given"),
+        owns: { t: "list", xs: node.owns.map((own) => rec({ name: vtext(own.name), init: exprValue(own.expr) })) },
+        children: uiValue(node.children),
+      });
+    default:
+      // A component and a slot are put in their place by the compiler, and never reach a window.
+      return rec({ k: vtext(node.k) });
   }
-  if (node.k === "scroll" || node.k === "table" || node.k === "cell" || node.k === "layer") {
-    return { k: vtext(node.k), children: uiValue(node.children) };
-  }
-  if (node.k === "form") {
-    // What each input is cleared to when a call of the form commits.
-    const resets = (node.resets ?? []).map((reset) => rec({ name: vtext(reset.name), init: exprValue(reset.init) }));
-    return { k: vtext("form"), children: uiValue(node.children), resets: { t: "list", xs: resets } };
-  }
-  if (node.k === "text") {
-    return {
-      k: vtext("text"),
-      parts: {
-        t: "list",
-        xs: node.parts.map((p) =>
-          p.k === "lit" ? rec({ k: vtext("lit"), s: vtext(p.s) }) : rec({ k: vtext("expr"), e: exprValue(p.e) }),
-        ),
-      },
-    };
-  }
-  if (node.k === "button") {
-    return {
-      k: vtext("button"),
-      label: vtext(node.label),
-      parts: { t: "list", xs: node.parts.map((p) => (p.k === "lit" ? rec({ k: vtext("lit"), s: vtext(p.s) }) : rec({ k: vtext("expr"), e: exprValue(p.e) }))) },
-      action: actionValue(node.action),
-    };
-  }
-  if (node.k === "if") {
-    return { k: vtext("if"), cond: exprValue(node.cond), then: uiValue(node.then), else: uiValue(node.else) };
-  }
-  if (node.k === "for") {
-    return {
-      k: vtext("for"),
-      item: vtext(node.item),
-      flow: vtext(node.flow),
-      args: { t: "list", xs: node.args.map(exprValue) },
-      key: node.key ? exprValue(node.key) : NONE,
-      source: node.source ? exprValue(node.source) : NONE,
-      children: uiValue(node.children),
-    };
-  }
-  if (node.k === "el") {
-    return {
-      k: vtext("el"),
-      tag: vtext(node.tag),
-      attrs: { t: "list", xs: node.attrs.map((attr) => rec({ name: vtext(attr.name), parts: partsValue(attr.parts), bound: { t: "bool", v: attr.bound === true } })) },
-      on: { t: "list", xs: node.on.map((on) => rec({ event: vtext(on.event), action: actionValue(on.action), ...(on.when ? { when: exprValue(on.when) } : {}) })) },
-      model: node.model ? rec({ name: vtext(node.model.name), kind: vtext(node.model.kind ?? "Text") }) : NONE,
-      scroll: vtext(node.scroll ?? ""),
-      form: { t: "bool", v: node.form === true },
-      live: vint(node.liveMs ?? 0),
-      resets: { t: "list", xs: (node.resets ?? []).map((reset) => rec({ name: vtext(reset.name), init: exprValue(reset.init) })) },
-      children: uiValue(node.children),
-    };
-  }
-  if (node.k === "given") {
-    return {
-      k: vtext("given"),
-      owns: { t: "list", xs: node.owns.map((own) => rec({ name: vtext(own.name), init: exprValue(own.expr) })) },
-      children: uiValue(node.children),
-    };
-  }
-  if (node.k !== "input") return { k: vtext(node.k) };
-  const callOf = (call: { name: string; args: SExpr[] } | null) =>
-    call ? rec({ k: vtext("call"), name: vtext(call.name), args: { t: "list", xs: call.args.map(exprValue) } }) : NONE;
-  return {
-    k: vtext("input"),
-    name: vtext(node.name),
-    live: vint(node.liveMs),
-    check: vtext(node.check ?? ""),
-    hint: vtext(node.hint ?? ""),
-    placeholder: vtext(node.placeholder ?? ""),
-    label: vtext(node.label ?? ""),
-    call: callOf(node.call),
-    else: callOf(node.else),
-    kind: vtext(node.kind ?? "Text"),
-  };
 }
 
 export function actionValue(a: { k: string; name?: string; args?: SExpr[]; expr?: SExpr }): Value {

@@ -3,7 +3,8 @@
 // already has: elements, texts with holes, and `if` and `for` for `s-if` and `s-for`. Every expression is read from
 // its place in the file, so a mistake in it names that place.
 import { fail, type Span } from "../errors/errors.ts";
-import { parseActionAt, parseConditionAt, parseExprAt, parseForAt, parseOnAt, parseSetup, type Item } from "./parser.ts";
+import * as parser from "./parser.ts";
+import type { Item } from "./parser.ts";
 import { readSource } from "./source.ts";
 import type { SExpr } from "./expr.ts";
 import type { Action, Attr, On, Parts, Ui } from "./ui.ts";
@@ -16,6 +17,34 @@ const FORBIDDEN = new Set(["script", "style", "iframe", "object", "embed", "base
 const EVENTS = new Set(["click", "submit", "input", "change", "enter", "cancel"]);
 // The attributes whose value is an address, which is a page's own, or of the web, and never code.
 const ADDRESSES = new Set(["href", "xlink:href", "src", "action", "formaction", "poster", "cite", "srcset"]);
+
+// The code of a view as it is read, each piece with its place in the file, while `viewCode` asks for it: `skelpy move`
+// renames what a view names with them, as it does in a module.
+let pieces: { src: string; at: Span }[] | null = null;
+
+function recorded<T>(read: (source: string, file: string, at: Span) => T): (source: string, file: string, at: Span) => T {
+  return (source, file, at) => {
+    pieces?.push({ src: source, at });
+    return read(source, file, at);
+  };
+}
+
+const parseExprAt = recorded(parser.parseExprAt);
+const parseConditionAt = recorded(parser.parseConditionAt);
+const parseActionAt = recorded(parser.parseActionAt);
+const parseOnAt = recorded(parser.parseOnAt);
+const parseForAt = recorded(parser.parseForAt);
+
+// Every piece of code a view holds, its setup and what its template binds, each with its place in the file.
+export function viewCode(text: string, file: string): { src: string; at: Span }[] {
+  pieces = [];
+  try {
+    parseView(text, file);
+    return pieces;
+  } finally {
+    pieces = null;
+  }
+}
 
 type Raw = { tag: string; attrs: RawAttr[]; children: RawNode[]; span: Span };
 type RawAttr = { name: string; value: string | null; span: Span; valueAt: Span };
@@ -37,7 +66,8 @@ export function parseView(text: string, file: string): Item[] {
   const screen = words.includes("screen");
   if (words.includes("home") && !screen) fail(setup.span, "home is said of a screen: <skelpy setup screen home>");
   if (!/^[A-Z][A-Za-z0-9]*$/.test(name)) fail({ line: 1, col: 1, file }, `${name} is not the name of a screen or a component: it starts with a capital letter, as a tag that uses it does`);
-  const items = parseSetup(setup.body, file, setup.bodyAt, { name, screen, span: { line: 1, col: 1, file } });
+  pieces?.push({ src: setup.body, at: setup.bodyAt });
+  const items = parser.parseSetup(setup.body, file, setup.bodyAt, { name, screen, span: { line: 1, col: 1, file } });
   const view = items.at(-1) as Item & { k: "screen" | "component" };
   const roots = template.children.filter((node) => node.k === "el");
   if (roots.length !== 1 || template.children.some((node) => node.k === "text" && node.s.trim())) {

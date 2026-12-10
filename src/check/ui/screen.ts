@@ -1,4 +1,4 @@
-import { fail, type Span } from "../../errors/errors.ts";
+import { fail } from "../../errors/errors.ts";
 import type { SExpr } from "../../syntax/expr.ts";
 import type { Ui } from "../../syntax/ui.ts";
 import type { Item } from "../../syntax/parser.ts";
@@ -9,7 +9,7 @@ import { reachablePures } from "../effect/effects.ts";
 import { pureReads } from "../pure.ts";
 
 export function checkScreen(prog: Program, screen: Item & { k: "screen" }) {
-  if (screen.markup) screen.sees = seenViews(prog, screen);
+  screen.sees = seenViews(prog, screen);
   const hidden = hiddenFields(screen, prog);
   // A bare name that the screen binds itself is not a read of a hidden field.
   const own = new Set<string>([...screen.params.map((p) => p.name), ...[...screen.locals, ...screen.presence, ...(screen.own ?? [])].flatMap((s) => (s.k === "local" || s.k === "presence" || s.k === "own" ? [s.name] : []))]);
@@ -24,14 +24,12 @@ export function checkScreen(prog: Program, screen: Item & { k: "screen" }) {
   // A total is the server's, so the flow it counts is not sent for it.
   totals(prog, screen, own, window);
   prog.reads.set(screen.name, screenReads(prog, screen));
-  checkInputs(screen.ui, prog);
   walkUi(screen.ui, (e) => {
     rejectIdNew(e);
     if ((e.k === "field" || (e.k === "name" && !own.has(e.n))) && hidden.has(e.k === "field" ? e.name : e.n)) {
       const shown = e.k === "field" ? e.name : e.n;
       fail(e.span, `${shown} is not in the views this screen sees`);
     }
-    if (e.k === "name" && !own.has(e.n) && prog.flows.has(e.n)) seen(screen, prog.flows.get(e.n)!, e.span);
     // A window is never sent a collection, only the rows a flow gives it, so a screen that reads one directly or
     // through a pure would read nothing there.
     if (e.k === "name" && !own.has(e.n) && isCollection(prog, e.n)) {
@@ -130,12 +128,11 @@ function checkFors(ui: Ui[], prog: Program, screen: Item & { k: "screen" }) {
       fail(node.span, `unknown flow ${node.flow}`);
     }
     if (node.args.length !== flow.params.length) fail(node.span, `flow ${flow.name} takes ${flow.params.length} arguments`);
-    seen(screen, flow, node.span);
   });
 }
 
-// The views a screen of a `.skyview` sees: those of the flows its template reads, in a `for`, a total, or a name. The
-// template says what it reads, and a view's `allow` says who may read it, so `sees` is not written.
+// The views a screen sees: those of the flows its template reads, in a `for`, a total, or a name. The template says
+// what it reads, and a view's `allow` says who may read it, so `sees` is not written.
 function seenViews(prog: Program, screen: Item & { k: "screen" }): string[] {
   const out = new Set<string>();
   const bound = new Set<string>([...screen.params.map((p) => p.name), ...[...screen.locals, ...screen.presence].flatMap((s) => (s.k === "local" || s.k === "presence" ? [s.name] : []))]);
@@ -148,30 +145,13 @@ function seenViews(prog: Program, screen: Item & { k: "screen" }): string[] {
   return [...out];
 }
 
-// A screen sees a flow's rows only through a view that it names in `sees`.
-function seen(screen: Item & { k: "screen" }, flow: Item & { k: "flow" }, span: Span) {
-  if (!screen.sees.includes(flow.view)) {
-    fail(span, `screen ${screen.name} reads flow ${flow.name}, whose view ${flow.view} it does not see`, `screen ${screen.name} sees ${[...screen.sees, flow.view].join(", ")}`);
-  }
-}
-
 function presenceRoot(expr: SExpr): boolean {
   if (expr.k === "name") return expr.n === "presence";
   if (expr.k === "field") return presenceRoot(expr.a);
   return false;
 }
 
-function checkInputs(ui: Ui[], prog: Program) {
-  eachUi(ui, (node) => {
-    if (node.k === "input" && node.check) {
-      if (!prog.pures.has(node.check)) fail(node.span, `unknown pure ${node.check}`);
-      if (prog.pureKind.get(node.check) === "server") fail(node.span, `check ${node.check} reads data the screen does not have`);
-      // The pure is asked about what has been typed, so it takes that text, or nothing.
-      const pure = prog.pures.get(node.check)!;
-      if (pure.params.length > 1 || (pure.params[0] && pure.params[0].type.name !== "Text")) fail(node.span, `check ${node.check} takes the Text that was typed, or nothing`);
-    }
-  });
-}
+
 
 function hiddenFields(screen: Item & { k: "screen" }, prog: Program): Set<string> {
   const hidden = new Set<string>();
@@ -179,7 +159,6 @@ function hiddenFields(screen: Item & { k: "screen" }, prog: Program): Set<string
   const allowed = new Set<string>();
   for (const see of screen.sees) {
     const view = prog.views.get(see);
-    if (!view && prog.messages.has(see)) fail(screen.span, `${see} is a message, not a view`);
     if (!view) fail(screen.span, `unknown view ${see}`);
     for (const f of view.fields) allowed.add(f);
     const rec = prog.records.get(view.of);
@@ -205,7 +184,6 @@ function totals(prog: Program, screen: Item & { k: "screen" }, own: Set<string>,
   const total = (e: SExpr): SExpr => {
     if (e.k === "map" && (e.agg === "sum" || e.agg === "count" || e.agg === "mean") && e.list.k === "name" && !own.has(e.list.n) && prog.flows.has(e.list.n)) {
       const flow = prog.flows.get(e.list.n)!;
-      seen(screen, flow, e.list.span);
       checkTotal(prog, flow, e, window);
       const name = `${flow.name}#${screen.name}.${++count}`;
       prog.totals.set(name, { name, screen: screen.name, flow: flow.name, expr: e });

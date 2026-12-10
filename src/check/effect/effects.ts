@@ -4,7 +4,7 @@ import type { Item, Stmt } from "../../syntax/parser.ts";
 import { personalLocks } from "../personal.ts";
 import type { Program, QueueNeed } from "../program.ts";
 import { pureReads } from "../pure.ts";
-import { childExprs, eachUi, innerBlocks, mapStmtExprs, walkExpr, walkUi } from "../walk.ts";
+import { childExprs, innerBlocks, mapStmtExprs, walkExpr, walkUi } from "../walk.ts";
 
 type Origin = "param" | "fresh" | "other";
 
@@ -23,9 +23,6 @@ export function reachablePures(prog: Program, screen: Item & { k: "screen" }): s
   walkUi(screen.ui, (e) => {
     if ((e.k === "preview" || e.k === "call") && prog.pures.has(e.name)) consider(e.name);
     if (e.k === "name" && prog.pures.has(e.n)) consider(e.n);
-  });
-  eachUi(screen.ui, (node) => {
-    if (node.k === "input" && node.check) consider(node.check);
   });
   return [...names];
 }

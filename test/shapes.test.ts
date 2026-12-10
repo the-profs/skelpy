@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { load, World } from "../src/runtime/world.ts";
+import { World } from "../src/runtime/world.ts";
+import { load } from "./helpers.ts";
 import { field, vid, vint, vtext, show, type Value } from "../src/value/value.ts";
 
 const refused = (source: string, message: RegExp) => expect(() => load(source)).toThrow(message);

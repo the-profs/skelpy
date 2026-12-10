@@ -4,8 +4,9 @@ import { tmpdir } from "os";
 import { join } from "path";
 import { attachLog } from "../src/log/disk.ts";
 import { typedCode } from "../src/runtime/call/admit.ts";
-import { load, World } from "../src/runtime/world.ts";
-import { loopback, serveProgram, sessionCookie } from "../src/serve/http.ts";
+import { World } from "../src/runtime/world.ts";
+import { load, serveMoved } from "./helpers.ts";
+import { loopback, sessionCookie } from "../src/serve/http.ts";
 import { vtext, type Value } from "../src/value/value.ts";
 
 const source = `
@@ -185,7 +186,7 @@ describe("and it is still so after a restart", () => {
 
 describe("the page and its routes", () => {
   async function serve<T>(use: (base: string) => Promise<T>): Promise<T> {
-    const server = serveProgram(source, { embedded: true, runtime: "/* the client */", port: 0 });
+    const server = serveMoved(source, { embedded: true, runtime: "/* the client */", port: 0 });
     try {
       return await use(`http://localhost:${server.port}`);
     } finally {
@@ -256,7 +257,7 @@ describe("the cookie", () => {
     const warned: string[] = [];
     const previous = console.warn;
     console.warn = (line: string) => warned.push(line);
-    const server = serveProgram(source, { embedded: true, runtime: "/* the client */", port: 0, trustProxy: true });
+    const server = serveMoved(source, { embedded: true, runtime: "/* the client */", port: 0, trustProxy: true });
     try {
       const res = await fetch(`http://localhost:${server.port}/account`);
       const cookie = res.headers.get("set-cookie") ?? "";
@@ -275,7 +276,7 @@ describe("the cookie", () => {
   });
 
   test("a window whose first request is the socket is given its cookie on the upgrade", async () => {
-    const server = serveProgram(source, { embedded: true, runtime: "/* the client */", port: 0 });
+    const server = serveMoved(source, { embedded: true, runtime: "/* the client */", port: 0 });
     try {
       let answer = "";
       const socket = await Bun.connect({

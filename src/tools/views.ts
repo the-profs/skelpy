@@ -6,14 +6,14 @@
 // What a view cannot say as the nodes did is said in `notes`, by its place, and not left out in silence.
 import type { SExpr } from "../syntax/expr.ts";
 import type { Item, Stmt } from "../syntax/parser.ts";
-import { showExpr, showType } from "../syntax/show.ts";
-import type { Action, Look, Ui } from "../syntax/ui.ts";
+import { showExpr, showParam } from "../syntax/show.ts";
+import type { Action, Look, OldUi } from "../syntax/ui.ts";
 import { programUnits, type Tree } from "../package/package.ts";
 import type { Unit } from "../check/modules.ts";
 
 export type Moved = { files: Map<string, string>; notes: string[] };
 
-type Drawn = Item & ({ k: "screen" } | { k: "component" });
+type Drawn = Item & ({ k: "old-screen" } | { k: "old-component" });
 
 // The stylesheet that gives the classes of the old nodes what the nodes looked like.
 export const SKELPY_CSS = `/* What the nodes of Skelpy looked like, for the views moved from them. A view's own CSS may replace any of it. */
@@ -53,10 +53,21 @@ export function moveToViews(tree: Tree, entry: string, name: string): Moved {
   const drawnUnits = units.filter((unit) => !unit.view && !unit.internal && unit.items.some(isDrawn));
   if (drawnUnits.length === 0) return { files, notes };
   const entryName = entry.replace(/\.sky$/, "").split("/").join(".");
-  const components = new Map<string, { unit: Unit; item: Item & { k: "component" } }>();
-  for (const unit of units) for (const item of unit.items) if (item.k === "component") components.set(qualified(unit.path, item.name), { unit, item });
+  const components = new Map<string, { unit: Unit; item: Item & { k: "old-component" } }>();
+  for (const unit of units) for (const item of unit.items) if (item.k === "old-component") components.set(qualified(unit.path, item.name), { unit, item });
+  // A view is named by its file, as its tag is, with a capital letter: `price_tag` is the view PriceTag. Two that
+  // would be one name are said before anything is written.
+  const named = new Map<string, string>();
+  for (const unit of drawnUnits) {
+    for (const item of unit.items) {
+      if (!isDrawn(item)) continue;
+      const before = named.get(viewName(item.name));
+      if (before) throw new Error(`${before} and ${qualified(unit.path, item.name)} would both be the view ${viewName(item.name)}; rename one of them first`);
+      named.set(viewName(item.name), qualified(unit.path, item.name));
+    }
+  }
   // The first screen of the entry is the one at `/`.
-  const home = units.find((unit) => unit.path === "")?.items.find((item) => item.k === "screen");
+  const home = units.find((unit) => unit.path === "")?.items.find((item) => item.k === "old-screen");
   for (const unit of drawnUnits) {
     const file = unit.path === "" ? entry : `${unit.path.split(".").join("/")}.sky`;
     const text = unit.path === "" ? source : tree.read(file)!;
@@ -68,12 +79,20 @@ export function moveToViews(tree: Tree, entry: string, name: string): Moved {
     for (const item of unit.items) {
       if (!isDrawn(item)) continue;
       cut.push(itemLines(lines, unit.items, item));
-      const writer = new Writer(unit, moduleName, components, notes, file);
+      const writer = new Writer(unit, moduleName, components, notes, file, units);
       const view = writer.view(item, item === home);
       for (const used of writer.exported) exported.add(used);
-      files.set(`${folder}${item.name}.skyview`, view);
+      files.set(`${folder}${viewName(item.name)}.skyview`, view);
     }
-    // The module without its screens and components, and with what the views read of it exported.
+    // The module without its screens and components and the imports only they used, and with what the views read of
+    // it exported.
+    for (const item of unit.items) {
+      const left = leftImport(item, unit.items, lines, cut, units);
+      if (left === undefined) continue;
+      const range = importLines(lines, item);
+      cut.push(left === null ? range : { ...range, first: range.first + 1 });
+      if (left !== null) lines[range.first] = left;
+    }
     const kept: string[] = [];
     lines.forEach((line, index) => {
       if (cut.some((range) => index >= range.first && index <= range.last)) return;
@@ -87,8 +106,71 @@ export function moveToViews(tree: Tree, entry: string, name: string): Moved {
   return { files, notes };
 }
 
+// An import of a module that only its screens and components used: `null` when nothing left in the file names what it
+// brings, the import written again with only the names still used when some are, and `undefined` when it stays as it
+// is. What is left is read as words, outside comments, so an import is never taken from code that names it; one that
+// a word in a text names and no code uses stays, and the check says so. An enum imported by name is used by its tags too.
+function leftImport(item: Item, items: Item[], lines: string[], cut: { first: number; last: number }[], units: Unit[]): string | null | undefined {
+  if ((item.k !== "import" && item.k !== "use") || (item.k === "import" && item.exported)) return undefined;
+  if (item.names && item.names.length === 0) return undefined;
+  const own = importLines(lines, item);
+  const imports = items.filter((one) => one.k === "import" || one.k === "use").map((one) => importLines(lines, one));
+  const words = new Set<string>();
+  lines.forEach((line, index) => {
+    if ([...imports, ...cut].some((range) => index >= range.first && index <= range.last)) return;
+    for (const word of line.replace(/\/\/.*$/, "").match(/[A-Za-z_][A-Za-z0-9_]*/g) ?? []) words.add(word);
+  });
+  const from = item.k === "import" ? item.module : item.package;
+  if (!item.names) return words.has(item.as ?? from.split(".").at(-1)!) ? undefined : null;
+  const tags = (name: string) => units.find((unit) => unit.path === from)?.items.find((one): one is Item & { k: "enum" } => one.k === "enum" && one.name === name)?.tags ?? [];
+  const used = item.names.filter((wanted) => words.has(wanted.as) || tags(wanted.name).some((tag) => words.has(tag)));
+  if (used.length === item.names.length) return undefined;
+  if (used.length === 0) return null;
+  const indent = lines[own.first]!.match(/^\s*/)![0];
+  return `${indent}${item.k} ${from} { ${used.map((wanted) => (wanted.as === wanted.name ? wanted.name : `${wanted.name} as ${wanted.as}`)).join(", ")} }`;
+}
+
+// The lines an import is written on: one, or until the brace that closes its names.
+function importLines(lines: string[], item: Item): { first: number; last: number } {
+  const first = item.span.line - 1;
+  let last = first;
+  if (lines[first]!.includes("{")) while (last < lines.length - 1 && !lines[last]!.includes("}")) last++;
+  return { first, last };
+}
+
+// The flow whose rows a scroll holds: the first `for` over a flow inside it, through a table or a column.
+function windowOf(ui: OldUi[]): string | undefined {
+  for (const node of ui) {
+    if (node.k === "for") {
+      if (!node.source) return node.flow;
+      continue;
+    }
+    const inner = node.k === "if" ? windowOf([...node.then, ...node.else]) : "children" in node ? windowOf(node.children) : undefined;
+    if (inner) return inner;
+  }
+  return undefined;
+}
+
+// The inputs of a screen, wherever they are in it.
+function inputsOf(ui: OldUi[]): Array<OldUi & { k: "input" }> {
+  return ui.flatMap((node) => {
+    if (node.k === "input") return [node];
+    if (node.k === "if") return [...inputsOf(node.then), ...inputsOf(node.else)];
+    return "children" in node ? inputsOf(node.children) : [];
+  });
+}
+
+// The name of the view a screen or a component becomes: its words, each with a capital letter.
+function viewName(name: string): string {
+  return name
+    .split("_")
+    .filter((word) => word !== "")
+    .map((word) => word[0]!.toUpperCase() + word.slice(1))
+    .join("");
+}
+
 function isDrawn(item: Item): item is Drawn {
-  return (item.k === "screen" || item.k === "component") && !("markup" in item && item.markup);
+  return item.k === "old-screen" || item.k === "old-component";
 }
 
 function qualified(module: string, name: string): string {
@@ -123,37 +205,49 @@ class Writer {
   constructor(
     private readonly unit: Unit,
     private readonly moduleName: string,
-    private readonly components: Map<string, { unit: Unit; item: Item & { k: "component" } }>,
+    private readonly components: Map<string, { unit: Unit; item: Item & { k: "old-component" } }>,
     private readonly notes: string[],
     private readonly file: string,
+    private readonly units: Unit[],
   ) {
     this.own = new Set(unit.items.flatMap((item) => ("name" in item && !isDrawn(item) ? [(item as { name: string }).name] : [])));
   }
 
   view(item: Drawn, home: boolean): string {
+    // An action a component is given is an event of its tag, `@more`, whose prop is `on_more`: known before its body
+    // calls it.
+    if (item.k === "old-component") for (const param of item.params) if (param.type.name === "Action" && !param.name.startsWith("on_")) this.events.set(param.name, `on_${param.name}`);
     const body = item.ui.map((node) => this.node(node, "    ", false)).join("\n");
-    const root = item.k === "screen" ? `  <main class="sky-page">\n${body}\n  </main>` : item.ui.length === 1 && single(item.ui[0]!) ? body.replace(/^ {2}/gm, "") : `  <div class="sky-contents">\n${body}\n  </div>`;
+    const root = item.k === "old-screen" ? `  <main class="sky-page">\n${body}\n  </main>` : item.ui.length === 1 && single(item.ui[0]!) ? body.replace(/^ {2}/gm, "") : `  <div class="sky-contents">\n${body}\n  </div>`;
     const setup: string[] = [];
     const head: string[] = [];
-    if (item.k === "screen") {
-      if (item.params.length) head.push(`  params(${item.params.map((param) => `${param.name}: ${showType(param.type)}`).join(", ")})`);
+    if (item.k === "old-screen") {
+      if (item.params.length) head.push(`  params(${item.params.map(showParam).join(", ")})`);
       if (item.allow) head.push(`  allow ${this.expr(item.allow)}`);
       for (const stmt of [...item.locals, ...item.presence]) head.push(`  ${this.stmt(stmt)}`);
-      if (item.was) this.note(item, `screen ${item.name} was renamed from ${item.was.map((one) => one.name).join(", ")}, which a view does not say: an address of the old name is not opened`);
+      // An input held a local of its own name, which a view says.
+      const declared = new Set([...item.params.map((param) => param.name), ...[...item.locals, ...item.presence].flatMap((stmt) => ("name" in stmt ? [(stmt as { name: string }).name] : []))]);
+      for (const input of inputsOf(item.ui)) {
+        if (declared.has(input.name)) continue;
+        declared.add(input.name);
+        head.push(`  local ${input.name} = ${input.kind === "Int" ? "0" : '""'}`);
+      }
+      // A screen whose name changes, as one of a module does, keeps the windows open on it by the name the log knew.
+      const before = qualified(this.unit.path, item.name);
+      const was = [...(item.was ?? []).map((one) => one.name), ...(viewName(item.name) !== before ? [before] : [])];
+      if (was.length) head.push(`  was ${was.join(", ")}`);
     } else {
-      // An action a component is given is an event of its tag, `@more`, whose prop is `on_more`.
-      for (const param of item.params) if (param.type.name === "Action" && !param.name.startsWith("on_")) this.events.set(param.name, `on_${param.name}`);
-      if (item.params.length) head.push(`  props(${item.params.map((param) => `${this.events.get(param.name) ?? param.name}: ${showType(param.type)}`).join(", ")})`);
+      if (item.params.length) head.push(`  props(${item.params.map((param) => showParam({ ...param, name: this.events.get(param.name) ?? param.name })).join(", ")})`);
       for (const param of item.params) this.type(param.type);
     }
-    if (item.k === "screen") for (const param of item.params) this.type(param.type);
+    if (item.k === "old-screen") for (const param of item.params) this.type(param.type);
     for (const [module, names] of this.imports) setup.push(names ? `  import ${module} { ${[...names].sort().join(", ")} }` : `  import ${module}`);
     for (const line of this.uses_) setup.push(`  ${line}`);
     for (const [pkg, names] of this.usedNames) setup.push(`  use ${pkg} { ${[...names].sort().join(", ")} }`);
     for (const view of [...this.views].sort()) setup.push(`  import ${view}`);
     setup.push(`  style "skelpy.css"`);
     setup.push(...head);
-    const open = item.k === "screen" ? `<skelpy setup screen${home ? " home" : ""}>` : "<skelpy setup>";
+    const open = item.k === "old-screen" ? `<skelpy setup screen${home ? " home" : ""}>` : "<skelpy setup>";
     return `${open}\n${setup.join("\n")}\n</skelpy>\n\n<template>\n${root}\n</template>\n`;
   }
 
@@ -162,7 +256,7 @@ class Writer {
   }
 
   private stmt(stmt: Stmt): string {
-    if (stmt.k === "local" || stmt.k === "presence") return `${stmt.k} ${stmt.name} = ${this.expr(stmt.expr)}`;
+    if (stmt.k === "local" || stmt.k === "presence") return `${stmt.k} ${stmt.name} = ${this.expr(stmt.expr)}${stmt.k === "presence" && stmt.across ? " across" : ""}`;
     return "";
   }
 
@@ -219,6 +313,26 @@ class Writer {
     }
   }
 
+  // Whether the pure a check names takes a parameter, found as the module finds it: its own, imported by name, or
+  // through its module.
+  private takesText(name: string): boolean {
+    const dot = name.lastIndexOf(".");
+    let module = this.unit.path;
+    let member = name;
+    if (dot >= 0) {
+      const alias = name.slice(0, dot);
+      member = name.slice(dot + 1);
+      module = this.unit.items.flatMap((item) => (item.k === "import" && !item.names && (item.as ?? item.module.split(".").at(-1)) === alias ? [item.module] : []))[0] ?? alias;
+    } else if (!this.own.has(name)) {
+      for (const item of this.unit.items) {
+        const found = item.k === "import" ? item.names?.find((one) => one.as === name) : undefined;
+        if (found && item.k === "import") [module, member] = [item.module, found.name];
+      }
+    }
+    const pure = this.units.find((unit) => unit.path === module)?.items.find((item): item is Item & { k: "pure" } => item.k === "pure" && item.name === member);
+    return pure ? pure.params.length > 0 : true;
+  }
+
   private importName(module: string, name: string) {
     const names = this.imports.get(module);
     if (names === null) return;
@@ -247,9 +361,9 @@ class Writer {
   // view imported by its file.
   private screenTag(name: string): string {
     const dot = name.lastIndexOf(".");
-    if (dot < 0) return name;
+    if (dot < 0) return viewName(name);
     const alias = name.slice(0, dot);
-    const member = name.slice(dot + 1);
+    const member = viewName(name.slice(dot + 1));
     const module = this.unit.items.find((item): item is Item & { k: "import" } => item.k === "import" && !item.names && (item.as ?? item.module.split(".").at(-1)) === alias)?.module ?? alias;
     this.views.add(`${module}.${member}`);
     return member;
@@ -267,8 +381,8 @@ class Writer {
     return (style.length ? ` style="${style.join("; ")}"` : "") + (look?.face ? ` data-face="${look.face}"` : "");
   }
 
-  private node(node: Ui, pad: string, inTable: boolean): string {
-    const inner = (nodes: Ui[], table = inTable) => nodes.map((child) => this.node(child, `${pad}  `, table)).join("\n");
+  private node(node: OldUi, pad: string, inTable: boolean): string {
+    const inner = (nodes: OldUi[], table = inTable) => nodes.map((child) => this.node(child, `${pad}  `, table)).join("\n");
     const gap = "gap" in node && node.gap > 0 ? [`--gap: ${node.gap}px`] : [];
     switch (node.k) {
       case "column":
@@ -277,7 +391,7 @@ class Writer {
         if (inTable) return `${pad}<tr${this.look(node.look)}>\n${inner(node.children, true)}\n${pad}</tr>`;
         return `${pad}<div class="sky-row"${this.look(node.look, gap)}>\n${inner(node.children, false)}\n${pad}</div>`;
       case "scroll": {
-        const flow = node.children.find((child): child is Ui & { k: "for" } => child.k === "for" && !child.source)?.flow;
+        const flow = windowOf(node.children);
         return `${pad}<div class="sky-scroll"${flow ? ` s-scroll="${flow}"` : ""}${this.look(node.look)}>\n${inner(node.children)}\n${pad}</div>`;
       }
       case "table":
@@ -328,7 +442,7 @@ class Writer {
     }
   }
 
-  private component(node: Ui & { k: "component" }): string {
+  private component(node: OldUi & { k: "component" }): string {
     const tag = this.screenTag(node.name);
     const used = this.components.get(node.name.includes(".") ? node.name : qualified(this.unit.path, node.name))?.item;
     const attrs: string[] = [];
@@ -340,17 +454,19 @@ class Writer {
     return `<${tag}${attrs.join("")}${this.look(node.look)} />`;
   }
 
-  private input(node: Ui & { k: "input" }, pad: string): string {
+  private input(node: OldUi & { k: "input" }, pad: string): string {
     // The call is sent with Enter, or as it is typed after the pause of `live`; with a check, only when what is typed
     // passes it.
     const live = node.liveMs > 0 ? ` s-live="${node.liveMs}.ms"` : "";
-    const guard = node.check ? ` when ${node.check}(${node.name})` : "";
+    // A check takes the text that was typed, or nothing.
+    const checked = node.check ? `${node.check}(${this.takesText(node.check) ? node.name : ""})` : "";
+    const guard = node.check ? ` when ${checked}` : "";
     const call = node.call ? ` @${node.liveMs > 0 ? "input" : "enter"}=${q(this.action({ k: "call", name: node.call.name, args: node.call.args, span: node.span }) + guard)}` : "";
     if (node.else) this.note(node, `the input ${node.name} called ${node.else.name} when what is typed stops passing its check, which a view does not do`);
     const holder = node.placeholder ? ` placeholder="${escape(node.placeholder)}"` : "";
     const named = node.label ? "" : ` aria-label="${escape(node.name)}"`;
     // What is typed and refused by its check is said under the input, tied to it, and marks it.
-    const refused = `${node.name} != "" and not ${node.check}(${node.name})`;
+    const refused = `${node.name} != "" and not ${checked}`;
     const marked = node.check ? ` :aria-invalid=${q(refused)} aria-describedby="hint-${node.name}"` : "";
     const input = `<input s-model="${node.name}"${holder}${named}${marked}${live}${call}${node.kind === "Int" ? ' inputmode="numeric"' : ""}${this.look(node.look)} />`;
     const hint = node.check
@@ -370,9 +486,9 @@ class Writer {
 }
 
 // The buttons that are their form's submit, found while the form is written.
-const submitting = new WeakSet<Ui>();
+const submitting = new WeakSet<OldUi>();
 
-function firstCall(nodes: Ui[]): (Ui & { k: "button" }) | undefined {
+function firstCall(nodes: OldUi[]): (OldUi & { k: "button" }) | undefined {
   for (const node of nodes) {
     if (node.k === "button" && node.action.k === "call") return node;
     if (node.k === "component" || node.k === "form") continue;
@@ -384,7 +500,7 @@ function firstCall(nodes: Ui[]): (Ui & { k: "button" }) | undefined {
 }
 
 // Whether a node is written as one element, which a component's root may be.
-function single(node: Ui): boolean {
+function single(node: OldUi): boolean {
   return !["if", "for", "component"].includes(node.k) && !(node.k === "input");
 }
 

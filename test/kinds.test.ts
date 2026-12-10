@@ -1,7 +1,7 @@
 // Personal[T] and Replica[T] are kinds the type checker carries (roadmap 4.1): what is made from a person's value is
 // theirs, through a let, an item, a pure declared anywhere, and a pure's parameter that says it.
 import { describe, expect, test } from "bun:test";
-import { load } from "../src/runtime/world.ts";
+import { load } from "./helpers.ts";
 import { mistakesOf } from "./helpers.ts";
 
 const base = `record Guest {

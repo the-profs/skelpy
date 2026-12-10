@@ -1,7 +1,8 @@
 // A bounded `for` in an effect (roadmap 3.6): each item of a list the effect holds, at most a limit of them, sends
 // a message or writes the row the effect writes anyway.
 import { describe, expect, test } from "bun:test";
-import { load, World } from "../src/runtime/world.ts";
+import { World } from "../src/runtime/world.ts";
+import { load } from "./helpers.ts";
 import { simulate } from "../src/runtime/simulate.ts";
 import { show, vint, type Value } from "../src/value/value.ts";
 import { mapText, programMap } from "../src/tools/map.ts";

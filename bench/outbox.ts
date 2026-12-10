@@ -1,7 +1,11 @@
 // The cost of a commit that sends messages, with few messages waiting and with many. It exits with 1 when the many
 // make it slower by more than `limit` times, which is how a commit that reads every waiting message shows up: an
 // effect with a `for` sends a message for each item, and the box holds every caller's.
-import { load, World } from "../src/runtime/world.ts";
+import { World } from "../src/runtime/world.ts";
+import { program } from "./program.ts";
+
+// What its screen shows.
+const VIEW = `<p>x</p>`;
 
 const source = `
   record Line {
@@ -35,12 +39,11 @@ const source = `
   effect short(who: Id) {
     allow caller == clock
   }
-  screen Page { text "x" }
 `;
 const sample = 101;
 const limit = 4;
 
-const world = new World(load(source));
+const world = new World(program(source, VIEW));
 world.autoDeliver = false;
 let people = 0;
 

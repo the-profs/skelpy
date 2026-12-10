@@ -2,8 +2,12 @@
 // the rows it wrote and reads no other row, so the cost stays nearly flat as the state grows. A
 // commit that walks the state is linear in it and scores about 20 here. A drop and a forget are measured too: a forget clears one person
 // where the marks are, and a ratio is taken for it too. This fails above `limit`.
-import { load, World } from "../src/runtime/world.ts";
+import { World } from "../src/runtime/world.ts";
+import { program } from "./program.ts";
 import { vtext } from "../src/value/value.ts";
+
+// What its screen shows.
+const VIEW = `<p>x</p>`;
 
 const source = `
   record Customer {
@@ -24,7 +28,6 @@ const source = `
     allow anyone
     forget caller
   }
-  screen Page { text "x" }
 `;
 const small = 400;
 const large = 8000;
@@ -33,7 +36,7 @@ const limit = 8;
 // A forget copies the log and the list that holds the person, so it keeps a slope that a commit does not.
 const forgetLimit = 12;
 
-const world = new World(load(source));
+const world = new World(program(source, VIEW));
 let joined = 0;
 
 function grow(rows: number) {
@@ -63,7 +66,7 @@ const ratio = late / Math.max(early, 0.005);
 // A row dropped and written again, at a small and a large state. The places of the other rows move up by
 // one, and the list says so without a pass over it, so this stays flat. A pass over the list scores about 20.
 function dropCost(rows: number): number {
-  const many = new World(load(source));
+  const many = new World(program(source, VIEW));
   for (let i = 0; i < rows; i++) if (!many.call("join", `user${i}`, [vtext(`name${i}`)]).ok) throw new Error("join failed");
   const times: number[] = [];
   for (let i = 0; i < sample; i++) {
@@ -79,7 +82,7 @@ function dropCost(rows: number): number {
 // A forget at a small and a large state. A forget that rebuilds every mark, or reads the whole log,
 // takes time in proportion to the state and scores about 15 here.
 function forgetCost(rows: number): number {
-  const many = new World(load(source));
+  const many = new World(program(source, VIEW));
   for (let i = 0; i < rows; i++) if (!many.call("join", `user${i}`, [vtext(`name${i}`)]).ok) throw new Error("join failed");
   const times: number[] = [];
   for (let i = 0; i < sample; i++) {

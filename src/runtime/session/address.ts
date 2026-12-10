@@ -1,6 +1,6 @@
 // The address of a screen: the path a browser shows and keeps in its history, so a link opens the screen, a reload
-// stays on it, and the browser's back goes where the window was. `go Chat(id)` is at `/Chat/<id>`, a screen of a
-// module at `/orders/Detail/<id>`, and the first screen, when it takes nothing, at `/`. Each argument is one part of
+// stays on it, and the browser's back goes where the window was. `go Chat(id)` is at `/Chat/<id>`, by the name of the
+// screen's file wherever its folder is, and the home screen, when it takes nothing, at `/`. Each argument is one part of
 // the path, written by its kind: an Id as its 32 hex digits, as `skelpy call` prints it; an Int in digits; a Money
 // in its minor units; a Bool as true or false; a tag by its name; a Text as it is, with what a path cannot hold
 // escaped. The compiler lets a screen take only these kinds. An address is read back with the program's types, and
@@ -8,19 +8,13 @@
 import type { Program } from "../../check/program.ts";
 import type { SType } from "../../syntax/expr.ts";
 import { fitsInt, idKey, idOfHex, reveal, show, vint, vtext, type Value } from "../../value/value.ts";
-import { ADDRESS_MAX, ROUTES } from "../../wire/wire.ts";
+import { ADDRESS_MAX } from "../../wire/wire.ts";
 import type { ScreenItem } from "./presence.ts";
 
 // The kinds a screen's address holds, and so the kinds a screen may take.
 export const ADDRESS_KINDS = ["Id", "Int", "Text", "Bool", "Money"];
 
-// The path of the server's own that a screen's address would start with, or null when it starts with none.
-export function serverPathOf(screen: string): string | null {
-  const first = `/${screen.split(".")[0]}`;
-  return Object.values(ROUTES).find((path) => path === first) ?? null;
-}
-
-// The first screen, which a window opens on: the entry file's first.
+// The home screen, which a window opens on: the one that says home, which the compiler puts first.
 export function homeOf(prog: Program): ScreenItem | undefined {
   return prog.screens.values().next().value;
 }

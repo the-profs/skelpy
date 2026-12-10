@@ -116,35 +116,8 @@ export function pageHtml(sheets: StyleSheet[] = [], views: { sheets: string[]; f
   return `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>skelpy</title>${fonts}
 <style>
 @layer skelpy {
-  body:not(.view) { font: 16px/1.4 system-ui, sans-serif; margin: 2rem; color: var(--ink, inherit); background: var(--paper, transparent); }
-  body:not(.view) #app, body:not(.view) #app * { box-sizing: border-box; }
-  body:not(.view) :is(p, button, input) { margin: 0; }
-  body.view:not(.slow) #note { display: none; }
-  .column, .row, .scroll { display: flex; flex-wrap: wrap; width: 100%; gap: var(--gap, 0px); }
-  .column { flex-direction: column; align-items: stretch; }
-  .row { align-items: center; }
-  .scroll { overflow: auto; max-height: 70vh; touch-action: pan-y; }
-  body:not(.view) :is(button, input) { font: inherit; }
-  body:not(.view) button { cursor: pointer; text-align: center; border: var(--line, revert-layer); }
-  body:not(.view) input { width: 100%; }
-  body:not(.view) table { border-collapse: separate; border-spacing: 0 8px; width: 100%; }
-  .layer { position: fixed; inset: 10vh 10vw auto; background: var(--paper, #fff); border: 1px solid #ccc; padding: 1rem; z-index: 2; }
-  .field { display: flex; flex-direction: column; gap: 0.2rem; }
-  .label { font-size: 0.9em; color: #555; }
-  .hint { color: #a33; font-size: 0.9em; }
   #note { color: #666; }
-  #app [style*="--ink"] { color: var(--ink); }
-  #app [style*="--paper"] { background: var(--paper); }
-  #app [style*="--pad"] { padding: var(--pad); }
-  #app [style*="--radius"] { border-radius: var(--radius); }
-  #app [style*="--size"] { font-size: var(--size); }
-  #app [style*="--cap"] { max-width: var(--cap); }
-  #app [style*="--grow"] { flex-grow: var(--grow); }
-  #app [style*="--line"] { border: var(--line); }
-  @media (max-width: 640px) {
-    .row { flex-direction: column; }
-    body:not(.view) :is(tr, td) { display: block; }
-  }
+  body:not(.slow) #note { display: none; }
 }
 </style>
 ${links}

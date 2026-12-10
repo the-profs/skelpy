@@ -7,8 +7,12 @@ import { mkdtempSync, rmSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { attachLog } from "../src/log/disk.ts";
-import { load, World } from "../src/runtime/world.ts";
+import { World } from "../src/runtime/world.ts";
+import { program } from "./program.ts";
 import { vint, vtext } from "../src/value/value.ts";
+
+// What its screen shows.
+const VIEW = `<p>{app.total}</p>`;
 
 const source = `
   record Order {
@@ -18,14 +22,13 @@ const source = `
     personal note of owner: Text
   }
   shared orders: List[Order] = []
-  shared total = 0
+  export shared total = 0
   effect place(qty: Int, personal note of caller: Text) {
     allow anyone
     let id = Id.new()
     orders[id] <- Order { id: id, owner: caller, qty: qty, note: note }
     total <- total + qty
   }
-  screen Page { text "{total}" }
 `;
 const sizes = [8000, 32000];
 const opens = 5;
@@ -37,7 +40,7 @@ let failed = false;
 
 for (const events of sizes) {
   const path = join(dir, `open-${events}.sky.log`);
-  const writer = new World(load(source));
+  const writer = new World(program(source, VIEW));
   attachLog(writer, path);
   let total = 0n;
   for (let i = 1; i <= events; i++) {
@@ -51,7 +54,7 @@ for (const events of sizes) {
 
   const times: number[] = [];
   for (let k = 0; k < opens; k++) {
-    const world = new World(load(source));
+    const world = new World(program(source, VIEW));
     Bun.gc(true);
     const start = performance.now();
     attachLog(world, path);

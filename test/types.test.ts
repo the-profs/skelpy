@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { CompileError } from "../src/errors/errors.ts";
-import { load, World } from "../src/runtime/world.ts";
+import { World } from "../src/runtime/world.ts";
+import { load } from "./helpers.ts";
 import { vint } from "../src/value/value.ts";
 
 // A program with an Item record, a collection of them, and a screen, to which a test adds what it checks.

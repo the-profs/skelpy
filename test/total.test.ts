@@ -1,7 +1,8 @@
 // A total of a flow on a screen (roadmap 3.8): the server works out a sum, a count, or a mean over every row of the
 // flow the window may see, and the window receives the one value and none of the rows.
 import { describe, expect, test } from "bun:test";
-import { load, World } from "../src/runtime/world.ts";
+import { World } from "../src/runtime/world.ts";
+import { load } from "./helpers.ts";
 import { field, show, vbool, vid, vint, type Value } from "../src/value/value.ts";
 import { mapText, programMap } from "../src/tools/map.ts";
 import { mistakesOf } from "./helpers.ts";
@@ -47,7 +48,7 @@ const counts = `screen Page sees OrderRow, MyOrder {
   text "{count(mine) { o in true }} mine"
 }`;
 
-const messages = (screen: string, extra = "") => mistakesOf(() => load(shop(screen, extra))).map((mistake) => mistake.message.replace(/^\d+:\d+: /, ""));
+const messages = (screen: string, extra = "") => mistakesOf(() => load(shop(screen, extra))).map((mistake) => mistake.message.replace(/^([^:\s]+:)?\d+:\d+: /, ""));
 
 const env = (world: World, who: string): Value => field(world.snapshot(who, true), "env")!;
 const named = (value: Value, prefix: string) => (value.t === "rec" ? value.f.filter(([key]) => key.startsWith(prefix)).map(([, v]) => show(v)) : []);
@@ -99,7 +100,8 @@ describe("a total of a flow on a screen", () => {
     expect(messages(`screen Page sees OrderRow {\n  text "{count(recent) { o in o.owner == caller }}"\n}`)).toEqual(["owner is not in view OrderRow, and a count of recent reads what the view shows"]);
     expect(messages(`screen Page sees OrderRow {\n  text "{count(recent) { o in o == o }}"\n}`)).toContain("a count of recent reads the fields of o, and not the whole row");
     expect(messages(`screen Page sees OrderRow {\n  for p in recent key p.id {\n    text "{count(recent) { o in o.total > p.total }}"\n  }\n}`)).toEqual(["a count of recent is worked out on the server for the window, and p is not the window's"]);
-    expect(messages(`screen Page sees MyOrder {\n  text "{count(recent) { o in true }}"\n}`)).toEqual(["screen Page reads flow recent, whose view OrderRow it does not see"]);
+    // The views a screen sees are those of the flows it reads.
+    expect(messages(`screen Page {\n  text "{count(recent) { o in true }}"\n}`)).toEqual([]);
     // A local of the window is the window's.
     expect(messages(`screen Page sees OrderRow {\n  local least = 10\n  text "{count(recent) { o in o.total >= least }}"\n}`)).toEqual([]);
   });

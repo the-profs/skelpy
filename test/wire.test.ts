@@ -1,9 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import { CompileError } from "../src/errors/errors.ts";
 import { evalHole } from "../src/eval/eval.ts";
-import { load } from "../src/runtime/world.ts";
+import { elements, load } from "./helpers.ts";
+import type { Ui } from "../src/syntax/ui.ts";
 import { equal, vtext, type Value } from "../src/value/value.ts";
 import { exprValue, valueToExpr } from "../src/wire/wire.ts";
+import { mapTree } from "../src/package/package.ts";
+import { moveToViews } from "../src/tools/views.ts";
 
 // What a pure computes on a screen is what the client computes from the wire, so what the wire
 // carries must evaluate the same as what the server holds.
@@ -43,29 +46,25 @@ describe("an input says what it is, and what is typed is checked", () => {
 
   test("a label comes with the input to the window, in any order with the rest", () => {
     const prog = load(screen(`label "Word" check ok hint "needs ab" placeholder "type"`));
-    const input = [...prog.screens.values()][0]!.ui[0]!;
-    expect(input.k === "input" && input.label).toBe("Word");
+    const label = (ui: Ui[]) => JSON.stringify(elements(ui).find((el) => el.tag === "label"));
+    expect(label([...prog.screens.values()][0]!.ui)).toContain('"Word"');
     const other = load(screen(`placeholder "type" check ok hint "needs ab" label "Word"`));
-    const again = [...other.screens.values()][0]!.ui[0]!;
-    expect(again.k === "input" && again.label).toBe("Word");
+    expect(label([...other.screens.values()][0]!.ui)).toContain('"Word"');
   });
 
   test("a record may keep a field called label", () => {
     expect(() => load(`record Item { id: Id, label: Text }\nshared items: List[Item] = []\nscreen Page { text "x" }`)).not.toThrow();
   });
 
-  test("a check takes the Text that was typed, or nothing", () => {
+  test("a check takes the Text that was typed, or nothing, and is moved to a guard that calls it so", () => {
+    const moved = (source: string) => moveToViews(mapTree(new Map([["app.sky", source]])), "app.sky", "app").files.get("Page.skyview")!;
     expect(() => load(screen(`check ok`))).not.toThrow();
     expect(() => load(screen(`check ok`, `pure ok() -> Bool { true }`))).not.toThrow();
+    // A guard is a condition, so a check of another kind does not compile there.
     for (const pure of [`pure ok(n: Int) -> Bool { true }`, `pure ok(a: Text, b: Text) -> Bool { true }`]) {
-      let error: unknown;
-      try {
-        load(screen(`check ok`, pure));
-      } catch (e) {
-        error = e;
-      }
-      expect(error).toBeInstanceOf(CompileError);
-      expect((error as CompileError).message).toMatch(/takes the Text that was typed, or nothing/);
+      expect(() => load(screen(`check ok`, pure))).toThrow(CompileError);
     }
+    expect(moved(screen(`check ok`))).toContain(`:aria-invalid='word != "" and not ok(word)'`);
+    expect(moved(screen(`check ok`, `pure ok() -> Bool { true }`))).toContain(`:aria-invalid='word != "" and not ok()'`);
   });
 });

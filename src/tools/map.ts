@@ -72,9 +72,7 @@ function screenCalls(ui: Ui[]): string[] {
     if (a.k === "call") out.push(a.name);
   };
   eachUi(ui, (node) => {
-    if (node.k === "button") action(node.action);
     if (node.k === "el") for (const on of node.on) action(on.action);
-    if (node.k === "input") for (const call of [node.call, node.else]) if (call) out.push(call.name);
   });
   return [...new Set(out)];
 }

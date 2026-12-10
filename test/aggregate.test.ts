@@ -1,6 +1,7 @@
 // `mean`, and `where` in a sum, a count, and a mean (roadmap 3.8).
 import { describe, expect, test } from "bun:test";
-import { load, World } from "../src/runtime/world.ts";
+import { World } from "../src/runtime/world.ts";
+import { load } from "./helpers.ts";
 import { evalExpr } from "../src/eval/eval.ts";
 import { parse } from "../src/syntax/parser.ts";
 import { field, show, vbool, vint } from "../src/value/value.ts";

@@ -9,16 +9,19 @@ import { isDelta, applyDelta } from "../src/value/delta.ts";
 import { evalHole } from "../src/eval/eval.ts";
 import { CompileError } from "../src/errors/errors.ts";
 import { direction, pointerGestures, rowIndex } from "../src/client/gestures.ts";
-import { addPackage, addPackageUrl, createPackage, diskTree, publishPackage, resolveProgram } from "../src/package/package.ts";
+import { addPackage, addPackageUrl, createPackage, diskTree, mapTree, publishPackage, resolveProgram } from "../src/package/package.ts";
+import { moveToViews } from "../src/tools/views.ts";
+import type { Program } from "../src/check/program.ts";
 import { attachLog, copyLog, keysPath, logCutLine, openLog, readLogBytes, replaceFile, trimFile } from "../src/log/disk.ts";
 import { fileKeys } from "../src/log/keys.ts";
-import { load, World } from "../src/runtime/world.ts";
+import { World } from "../src/runtime/world.ts";
+import { elements, load, serveMoved } from "./helpers.ts";
 
 // An example of the repository, a folder with its views, compiled as `skelpy dev` compiles it.
 function example(name: string) {
   return resolveProgram(readFileSync(`examples/${name}/${name}.sky`, "utf8"), `examples/${name}`, `${name}.sky`);
 }
-import { serveProgram, sessionCookie, slowLink, styleSheets, thin, writeScreens } from "../src/serve/http.ts";
+import { sessionCookie, slowLink, styleSheets, thin, writeScreens } from "../src/serve/http.ts";
 import { applyRowPatch, eventValue, RowFold } from "../src/log/log.ts";
 import { carryRows, fingerprint, hasTwins, lookupStats, placeStats, rowAt, rowsWith, rowsWritten, sameRow } from "../src/value/rows.ts";
 import { callArgs } from "../src/serve/args.ts";
@@ -201,7 +204,11 @@ describe("nested expressions", () => {
     const source = `
       record Order { id: Id, total: Money[eur], internal_cost: Money[eur] }
       view Register(Order) { allow anyone, id, total }
-      screen Page sees Register { text "{if true { internal_cost } else { total }}" }
+      shared orders: List[Order] = []
+      flow rows(orders) as Register limit 10
+      screen Page {
+        for o in rows key o.id { text "{if true { o.internal_cost } else { o.total }}" }
+      }
     `;
     expect(() => load(source)).toThrow(/internal_cost is not in the views this screen sees/);
   });
@@ -603,8 +610,8 @@ describe("flow and navigation", () => {
     `;
     const world = new World(load(source));
     const screen = [...world.prog.screens.values()][0]!;
-    const input = screen.ui.find((n) => n.k === "input");
-    expect(input && input.k === "input" && input.liveMs).toBe(300);
+    const input = elements(screen.ui).find((el) => el.tag === "input");
+    expect(input?.liveMs).toBe(300);
   });
 
   test("reject and expect failure work", () => {
@@ -1302,7 +1309,7 @@ describe("disk log", () => {
     console.warn = (line?: unknown) => {
       warnings.push(String(line));
     };
-    const server = serveProgram(source, { file: sky, port: 0 });
+    const server = serveMoved(source, { file: sky, port: 0 });
     console.warn = previous;
     server.stop(true);
     const line = warnings.find((item) => item.startsWith("log:"));
@@ -1401,8 +1408,9 @@ describe("packages", () => {
     expect(existsSync(join(created, "sky.toml"))).toBe(false);
     writeFileSync(
       join(created, "lib.sky"),
-      `export pure format(value: Money[eur]) -> Text {\n  "price"\n}\nexport component Price(value: Money[eur]) {\n  text "{value}"\n}\n`,
+      `export pure format(value: Money[eur]) -> Text {\n  "price"\n}\n`,
     );
+    writeFileSync(join(created, "Price.skyview"), "<skelpy setup>\n  props(value: Money[eur])\n</skelpy>\n\n<template>\n  <span>{value}</span>\n</template>\n");
     const app = join(root, "app");
     mkdirSync(app);
     const added = addPackage(app, created);
@@ -1411,22 +1419,27 @@ describe("packages", () => {
     expect(appManifest.require["shop.price"]).toBe("0.1.0");
     expect(lock.packages["shop.price"]?.hash).toBe(added.hash);
     expect(JSON.stringify(lock).includes("\\\\")).toBe(false);
-    const source = `use shop.price { format, Price }\nscreen Page {\n  Price(1 eur)\n  text "{format(1 eur)}"\n}\n`;
-    const program = resolveProgram(source, app);
+    writeFileSync(join(app, "sky.json"), JSON.stringify({ ...appManifest, main: "app.sky" }));
+    writeFileSync(join(app, "Page.skyview"), `<skelpy setup screen home>\n  use shop.price.Price\n  use shop.price { format }\n</skelpy>\n\n<template>\n  <main>\n    <Price :value="1 eur" />\n    <p>{format(1 eur)}</p>\n  </main>\n</template>\n`);
+    const source = "";
+    const program = resolveProgram(source, app, "app.sky");
     expect(program.pures.has("shop.price.format")).toBe(true);
-    const screen = [...program.screens.values()][0]!;
+    const main = [...program.screens.values()][0]!.ui[0]!;
     // The component is put in its place, with what it was given.
-    expect(screen.ui[0]?.k).toBe("given");
-    expect(screen.ui[0]?.k === "given" && screen.ui[0].children[0]?.k).toBe("text");
+    const given = main.k === "el" ? main.children[0] : undefined;
+    expect(given?.k).toBe("given");
+    expect(given?.k === "given" && given.children[0]?.k).toBe("el");
     writeFileSync(join(app, "packages", "shop.price", "lib.sky"), "export pure format(value: Money[eur]) -> Text { \"other\" }\n");
-    expect(() => resolveProgram(source, app)).toThrow();
+    expect(() => resolveProgram(source, app, "app.sky")).toThrow();
     publishPackage(created);
     const signed = readFileSync(join(created, "lib.sky"), "utf8");
-    writeFileSync(join(created, "lib.sky"), `export pure format(value: Money[eur]) -> Text {\n  "price"\n}\n`);
+    // A component taken away breaks those who use it.
+    rmSync(join(created, "Price.skyview"));
     writeFileSync(join(created, "sky.json"), JSON.stringify({ name: "shop.price", version: "0.1.1" }));
     expect(() => publishPackage(created)).toThrow();
     writeFileSync(join(created, "sky.json"), JSON.stringify({ name: "shop.price", version: "0.2.0" }));
     writeFileSync(join(created, "lib.sky"), `${signed}\nexport pure extra() -> Int { 1 }\n`);
+    writeFileSync(join(created, "Price.skyview"), "<skelpy setup>\n  props(value: Money[eur])\n</skelpy>\n\n<template>\n  <span>{value}</span>\n</template>\n");
     expect(publishPackage(created).some((item) => item.name === "extra")).toBe(true);
   });
 
@@ -1719,9 +1732,7 @@ describe("the rest of v1", () => {
     `;
     const world = new World(load(source));
     const screen = [...world.prog.screens.values()][0]!;
-    expect(screen.ui.some((node) => node.k === "scroll")).toBe(true);
-    const input = screen.ui.find((node) => node.k === "scroll");
-    expect(input && input.k === "scroll").toBe(true);
+    expect(elements(screen.ui).some((el) => el.scroll === "rows")).toBe(true);
     world.call("shut", "anna");
     expect(world.sessions.get("anna")!.locals.get("open")).toEqual({ t: "bool", v: false });
     expect(world.sessions.get("anna")!.screen).toBe("Page");
@@ -1756,16 +1767,17 @@ describe("the rest of v1", () => {
         input q check shown hint "required" live 300.ms -> search() else search()
         text "{stock}"
       }
-      pure shown() -> Int { 1 }
+      pure shown() -> Bool { true }
       pure hidden() -> Int { 2 }
     `;
     expect(() => load(`secret db = connect("x")\neffect bad(id: Id) {\n allow anyone\n id <- db.query("select " + id)\n}\nscreen Page { text "x" }`)).toThrow(CompileError);
     expect(() => load(`shared orders = []\nflow rows(orders) limit 101\nscreen Page { text "x" }`)).toThrow(CompileError);
     const world = new World(load(source));
-    const input = [...world.prog.screens.values()][0]!.ui.find((node) => node.k === "input");
-    expect(input && input.k === "input" && input.check).toBe("shown");
-    expect(input && input.k === "input" && input.hint).toBe("required");
-    expect(input && input.k === "input" && input.else?.name).toBe("search");
+    // The input's check is the condition its call waits on, and its hint a text shown while it does not hold.
+    const ui = [...world.prog.screens.values()][0]!.ui;
+    const input = elements(ui).find((el) => el.tag === "input")!;
+    expect(input.on[0]?.when && JSON.stringify(input.on[0].when)).toContain('"shown"');
+    expect(JSON.stringify(ui, (_k, v) => (typeof v === "bigint" ? String(v) : v))).toContain('"required"');
     world.noteLive("anna", "q", 2n);
     expect(world.call("search", "anna", [], undefined, undefined, undefined, { field: "q", gen: 1n }).ok).toBe(true);
     expect(world.log).toHaveLength(0);
@@ -1920,9 +1932,9 @@ describe("the rest of v1", () => {
     writeScreens(dir, world);
     const page = decode(new Uint8Array(readFileSync(join(dir, "Page.bin"))));
     const detail = decode(new Uint8Array(readFileSync(join(dir, "Detail.bin"))));
-    expect(JSON.stringify(page)).toContain("alpha");
-    expect(JSON.stringify(page)).not.toContain("beta");
-    expect(JSON.stringify(detail)).toContain("beta");
+    expect(show(page)).toContain("alpha");
+    expect(show(page)).not.toContain("beta");
+    expect(show(detail)).toContain("beta");
     expect(sessionCookie("tok")).toBe("skelpy=tok; HttpOnly; Secure; SameSite=Lax; Path=/");
     expect(slowLink).toEqual({ latencyMs: 300, bandBytes: 256, tickMs: 250 });
     const slowWorld = new World(load(`shared stock = 1\nscreen Page {\n presence typing = false\n text "{stock}"\n}\n`));
@@ -2034,7 +2046,7 @@ describe("presence and session", () => {
 });
 
 describe("look", () => {
-  test("a package chooses the ink and the runtime only carries it", () => {
+  test("a look of the nodes is moved to a style of its element, and an action given to a component to its event", () => {
     const source = `
       export component Open(on_press: Action) {
         button "open" paper "#112233" ink "#F7F1E6" radius 12 -> on_press()
@@ -2047,16 +2059,14 @@ describe("look", () => {
       }
       screen Detail { text "there" }
     `;
+    const files = moveToViews(mapTree(new Map([["app.sky", source]])), "app.sky", "app").files;
+    expect(files.get("Page.skyview")).toContain(`<div class="sky-column" style="background: #F3EFE6; border: 0; padding: 8px">\n      <p style="color: #241C15; font-size: 28px">Hello</p>\n      <Open @press="go Detail" />`);
+    expect(files.get("Open.skyview")).toContain(`<button type="button" @click="on_press()" style="color: #F7F1E6; background: #112233; border: 0; border-radius: 12px">open</button>`);
+    // The window is given the element and its style, and the button the screen's action.
     const world = new World(load(source));
-    const ui = field(world.snapshot("anna"), "ui");
-    const column = ui?.t === "list" ? ui.xs[0] : undefined;
-    const paper = column ? field(field(column, "look"), "paper") : undefined;
-    expect(paper).toEqual(vtext("#F3EFE6"));
-    const children = column ? field(column, "children") : undefined;
-    const button = children?.t === "list" ? children.xs[1] : undefined;
-    expect(field(field(button, "look"), "paper")).toEqual(vtext("#112233"));
-    expect(field(field(button, "action"), "k")).toEqual(vtext("go"));
-    expect(field(field(button, "action"), "name")).toEqual(vtext("Detail"));
+    const page = show(field(world.snapshot("anna"), "ui")!);
+    expect(page).toContain("background: #F3EFE6");
+    expect(page).toContain("k: go, name: Detail");
     expect(() => load(`screen Page { text "x" ink "red" }`)).toThrow(/#RRGGBB/);
   });
 });
@@ -2185,11 +2195,9 @@ describe("flow window", () => {
 });
 
 describe("face", () => {
-  test("a face is a name on the node and a stylesheet is served beside the program", () => {
-    const world = new World(load(`screen Page { text "hi" face "ticket" }`));
-    const ui = field(world.snapshot("anna"), "ui");
-    const text = ui?.t === "list" ? ui.xs[0] : undefined;
-    expect(field(field(text, "look"), "face")).toEqual(vtext("ticket"));
+  test("a face is moved to a name its element keeps, and a stylesheet is served beside the program", () => {
+    const moved = moveToViews(mapTree(new Map([["app.sky", `screen Page { text "hi" face "ticket" }`]])), "app.sky", "app").files;
+    expect(moved.get("Page.skyview")).toContain(`<p data-face="ticket">hi</p>`);
     expect(() => load(`screen Page { text "hi" face "red;" }`)).toThrow(/face is a name/);
     const dir = mkdtempSync(join(tmpdir(), "skelpy-style-"));
     writeFileSync(join(dir, "app.css"), `[data-face="ticket"] { color: #112233; }\n`);
@@ -2198,13 +2206,13 @@ describe("face", () => {
     writeFileSync(join(source, "lib.sky"), "export pure tag() -> Text { \"card\" }\n");
     writeFileSync(join(source, "ui.css"), `[data-face="card"] { }\n`);
     addPackage(dir, source);
-    const used = resolveProgram(`use shop.ui {}\nscreen Page { text "x" }`, dir);
+    const used = resolveProgram(`use shop.ui {}\n`, dir);
     const sheets = styleSheets(diskTree(dir), used);
     expect(sheets.map((sheet) => sheet.href)).toEqual(["/app.css", "/styles/shop.ui"]);
     // What is served is what was checked: a change to the file after the program was read is not served.
     writeFileSync(join(dir, "packages", "shop.ui", "ui.css"), "body { display: none }\n");
     expect(styleSheets(diskTree(dir), used).find((sheet) => sheet.href === "/styles/shop.ui")?.text).toBe(`[data-face="card"] { }\n`);
-    expect(styleSheets(diskTree(dir), load(`screen Page { text "x" }`)).map((sheet) => sheet.href)).toEqual(["/app.css"]);
+    expect(styleSheets(diskTree(dir), load(`shared n = 0`)).map((sheet) => sheet.href)).toEqual(["/app.css"]);
   });
 });
 
@@ -2279,11 +2287,6 @@ describe("crossings", () => {
       }
       screen Page { text "x" }
     `;
-    expect(() => load(`
-      record Order { id: Id hidden: Text }
-      message Credit(Order) { allow anyone id }
-      screen Page sees Credit { text "x" }
-    `)).toThrow(/message, not a view/);
     expect(() => load(`
       record Order { id: Id }
       shared orders = []
@@ -4819,7 +4822,7 @@ describe("crossing keys are scoped to the effect they call", () => {
 
 describe("a server built into one file", () => {
   test("it serves the client it was built with, and reads no file beside it", async () => {
-    const server = serveProgram(await Bun.file("examples/stock/stock.sky").text(), { embedded: true, runtime: "/* the client */", port: 0 });
+    const server = serveMoved(await Bun.file("examples/stock/stock.sky").text(), { embedded: true, runtime: "/* the client */", port: 0, tree: diskTree("examples/stock"), entry: "stock.sky" });
     try {
       const res = await fetch(`http://localhost:${server.port}/runtime.js`);
       expect(res.status).toBe(200);
@@ -5014,21 +5017,16 @@ describe("forms (roadmap 3.4)", () => {
     const world = new World(load(program(form)));
     world.session("anna");
     const sent = show(world.snapshot("anna", true));
-    expect(sent).toContain("k: form");
+    expect(sent).toContain("form: true, k: el");
     expect(sent).toContain("resets: [{ init: { k: text, s:  }, name: title }, { init: { k: int, n: 1 }, name: qty }]");
     expect(sent).toContain("kind: Int");
     expect(sent).toContain("k: refusal, name: add_item");
   });
 
-  test("a typed input holds its kind, and a number in a text input is said", () => {
-    expect(() => load(program(`  input title: Int`))).toThrow(/title is Text, and input title: Int holds an Int/);
-    expect(() => load(program(`  input qty`))).toThrow(/qty is Int, and an input holds Text/);
-    try {
-      load(program(`  input qty`));
-    } catch (err) {
-      expect((err as CompileError).help).toBe("input qty: Int");
-    }
-    expect(() => load(program(`  input qty: Money`))).toThrow(/an input reads a Text, or an Int with input qty: Int, and not Money/);
+  test("an input holds the kind of what it binds: a Text, or an Int", () => {
+    const kinds = (prog: Program) => elements([...prog.screens.values()][0]!.ui).flatMap((el) => (el.model ? [`${el.model.name}: ${el.model.kind ?? "Text"}`] : []));
+    expect(kinds(load(program(`  input title\n  input qty`)))).toEqual(["title: Text", "qty: Int"]);
+    expect(() => load(program(`  local price = 1 eur\n  input price`))).toThrow(/price is Money\[eur\], and an input holds Text or an Int/);
   });
 
   test("refusal names an effect, is read on a screen, and is a word only before a name", () => {

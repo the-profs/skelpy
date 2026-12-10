@@ -4,7 +4,7 @@ import { folders } from "./helpers.ts";
 import { join } from "path";
 import { McpServer, MODERN, sectionsOf, TOOLS } from "../src/tools/mcp.ts";
 import { diffMaps, mapText, programMap } from "../src/tools/map.ts";
-import { load } from "../src/runtime/world.ts";
+import { programOf } from "./helpers.ts";
 
 const folder = folders("ai");
 
@@ -14,15 +14,15 @@ const shop = `record Order {
   total: Money[eur]
 }
 shared orders: List[Order] = []
-shared stock = 5
+export shared stock = 5
 view Mine(Order) {
   allow anyone
   id
   note
   total
 }
-flow mine(orders) as Mine limit 10 where id == caller
-effect buy(personal note of caller: Text, total: Money[eur]) {
+export flow mine(orders) as Mine limit 10 where id == caller
+export effect buy(personal note of caller: Text, total: Money[eur]) {
   allow stock > 0
   stock <- stock - 1
   orders[caller] <- Order { id: caller, note: note, total: total }
@@ -31,19 +31,27 @@ effect restock(n: Int) {
   allow caller == operator
   stock <- stock + n
 }
-screen Page sees Mine {
-  text "{stock} left"
-  button "Buy" -> buy("", 10 eur)
-  for order in mine key order.id {
-    text "{order.total}"
-  }
-}
 test "a sale" {
   session anna
   buy("hi", 10 eur) as anna
   expect stock == 4
 }
 `;
+
+// The shop's screen, and the folder of the program.
+const page = `<skelpy setup screen home>
+  import shop { buy, mine, stock }
+</skelpy>
+
+<template>
+  <main>
+    <p>{stock} left</p>
+    <button type="button" @click="buy('', 10 eur)">Buy</button>
+    <p s-for="order in mine key order.id">{order.total}</p>
+  </main>
+</template>
+`;
+const files = (source = shop) => ({ "sky.json": `{ "name": "shop", "version": "0.1.0", "main": "shop.sky" }`, "shop.sky": source, "Page.skyview": page });
 
 const meta = { _meta: { "io.modelcontextprotocol/protocolVersion": MODERN } };
 const rpc = (server: McpServer, method: string, params: Record<string, unknown> = {}, id: number = 1) => server.answer({ jsonrpc: "2.0", id, method, params: { ...meta, ...params } });
@@ -92,7 +100,7 @@ describe("skelpy mcp", () => {
   });
 
   test("checks a program, from disk or from the text it is given, and says each mistake with its place", async () => {
-    const dir = folder({ "shop.sky": shop });
+    const dir = folder(files());
     const server = new McpServer(dir, "0.4.0");
     const ok = await call(server, "check", { path: "shop.sky" });
     expect(ok.structuredContent).toEqual({ ok: true, errors: [] });
@@ -112,17 +120,19 @@ describe("skelpy mcp", () => {
     expect(bad.content[0]!.text).toContain("see: get_documentation errors/unknown-name");
     const page = await call(server, "get_documentation", { sections: ["errors/unknown-name"] });
     expect(page.content[0]!.text).toStartWith("## unknown-name");
-    // A text checked as a file not written yet, as an agent tries a small program: it said there was no such file.
-    const draft = await call(server, "check", { path: "draft.sky", source: "shared n = 0\nscreen Desk {\n  text \"{n}\"\n}\n" });
+    // A text checked as a file not written yet, as an agent tries a small program in a folder of its own: it said
+    // there was no such file.
+    const drafts = new McpServer(folder({}), "0.4.0");
+    const draft = await call(drafts, "check", { path: "draft.sky", source: "shared n = 0\n" });
     expect(draft.structuredContent).toEqual({ ok: true, errors: [] });
-    expect((await call(server, "check", { path: "draft.sky" })).content[0]!.text).toBe("no file or folder draft.sky");
+    expect((await call(drafts, "check", { path: "draft.sky" })).content[0]!.text).toBe("no file or folder draft.sky");
     const outside = await call(server, "check", { path: "../../etc/passwd" });
     expect(outside.isError).toBe(true);
     expect(outside.content[0]!.text).toContain("outside");
   });
 
   test("runs the tests, and maps the rules and what changed in them", async () => {
-    const dir = folder({ "shop.sky": shop, "before.sky": shop.replace("allow caller == operator", "allow anyone") });
+    const dir = folder({ ...files(), "before.sky": shop.replace("allow caller == operator", "allow anyone") });
     const server = new McpServer(dir, "0.4.0");
     const tested = await call(server, "test", { path: "shop.sky" });
     expect(tested.structuredContent).toEqual({ ok: true, tests: 1, failures: [] });
@@ -143,7 +153,7 @@ describe("skelpy mcp", () => {
 });
 
 describe("skelpy map", () => {
-  const map = programMap(load(shop));
+  const map = programMap(programOf(files()));
 
   test("says who may call each effect, what it changes, who runs it, and what is personal", () => {
     const text = mapText(map);
@@ -155,7 +165,7 @@ describe("skelpy map", () => {
   });
 
   test("a change to the rules is one line for each thing that changed", () => {
-    const after = programMap(load(shop.replace("allow stock > 0", "allow anyone").replace(" where id == caller", "")));
+    const after = programMap(programOf(files(shop.replace("allow stock > 0", "allow anyone").replace(" where id == caller", ""))));
     expect(diffMaps(map, after)).toEqual([
       "~ effect buy: allow was stock > 0, is anyone",
       // Who sees each field the flow shows changed with it, and the review says so field by field.
@@ -173,7 +183,7 @@ describe("skelpy map", () => {
 
 describe("skelpy check --json", () => {
   test("gives every mistake as data, and exits 1", () => {
-    const dir = folder({ "bad.sky": "shared n = 0\neffect b() {\n  allow anyone\n  m <- 1\n  k <- 2\n}\nscreen Page { text \"x\" }\n" });
+    const dir = folder({ "bad.sky": "shared n = 0\neffect b() {\n  allow anyone\n  m <- 1\n  k <- 2\n}\n" });
     const run = Bun.spawnSync(["bun", "src/serve/cli.ts", "check", join(dir, "bad.sky"), "--json"]);
     const out = JSON.parse(run.stdout.toString());
     expect(out.ok).toBe(false);

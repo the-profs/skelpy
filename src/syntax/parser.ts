@@ -5,7 +5,7 @@ export { PREC } from "./prec.ts";
 import { CompileError, fail, type Span } from "../errors/errors.ts";
 import type { Param, Path, Pattern, SExpr, SType } from "./expr.ts";
 import { lex, UI_WORDS, type Tok } from "./lexer.ts";
-import type { Action, Look, Ui } from "./ui.ts";
+import type { Action, Look, OldUi, Ui } from "./ui.ts";
 
 // A replica an effect reads, and the row when it reads one: `reads catalog[product]`.
 export type Read = { name: string; key?: SExpr; span: Span };
@@ -69,12 +69,16 @@ export type Item =
   | { k: "effect"; name: string; params: Param[]; ret?: SType; locks: string[]; reads: Read[]; body: Stmt[]; was?: Was; span: Span }
   // `own` are a view's own values, on the device (docs/design/views.md); `home` is the view of a screen that opens at `/`.
   // `markup` is a screen of a `.skyview`, which does not write `sees`: it sees the views of the flows it reads.
-  | { k: "screen"; name: string; params: Param[]; sees: string[]; allow: SExpr | null; locals: Stmt[]; presence: Stmt[]; own?: Stmt[]; ui: Ui[]; home?: true; markup?: true; was?: Was; span: Span }
+  | { k: "screen"; name: string; params: Param[]; sees: string[]; allow: SExpr | null; locals: Stmt[]; presence: Stmt[]; own?: Stmt[]; ui: Ui[]; home?: true; was?: Was; span: Span }
   // `sort field desc` orders from the largest; `limit 50 from end` shows the last rows of that order, as a chat does.
   | { k: "flow"; name: string; collection: string; params: Param[]; view: string; limit: number; fromEnd?: boolean; where: SExpr | null; sort: string | null; desc?: boolean; span: Span }
   | { k: "enum"; name: string; tags: string[]; was?: Was; span: Span }
   | { k: "test"; name: string; body: Stmt[]; span: Span }
-  | { k: "component"; name: string; params: Param[]; own?: Stmt[]; ui: Ui[]; span: Span }
+  | { k: "component"; name: string; params: Param[]; own?: Stmt[]; ui: Ui[]; exported?: boolean; span: Span }
+  // A screen or a component of a `.sky` file, written with the nodes of Skelpy before 3.9: read so that
+  // `skelpy check --fix` moves it to a view, and refused by the compiler.
+  | { k: "old-screen"; name: string; params: Param[]; sees: string[]; allow: SExpr | null; locals: Stmt[]; presence: Stmt[]; ui: OldUi[]; was?: Was; exported?: boolean; span: Span }
+  | { k: "old-component"; name: string; params: Param[]; ui: OldUi[]; exported?: boolean; span: Span }
   // What a view imports of the files of a page (docs/design/views.md): `asset logo = "img/logo.svg"`, a file whose
   // address `logo` is, and `style "home.css"` and `font "fonts/Inter.woff2"`, which the page loads. `address` is
   // written when the file is read, with a hash of its bytes in it.
@@ -108,11 +112,12 @@ const NOT_CURRENCIES = new Set(["was"]);
 
 // What a package gives a program: kinds that are named and stand on their own. State, screens, secrets, and what
 // runs on a schedule belong to the program, and a flow reads a collection that only a program has.
+// A screen and a component of nodes are read with `export` so that `skelpy check --fix` can move them to views.
 export const EXPORTABLE: ReadonlySet<Item["k"]> = new Set(["record", "enum", "view", "message", "pure", "effect", "component"]);
 
 // What a file of a program may give the other files: every declaration with a name. A test, a migration, a
 // schedule, and an import are not reached by name.
-export const MODULE_EXPORTABLE: ReadonlySet<Item["k"]> = new Set([...EXPORTABLE, "shared", "screen", "flow", "secret", "gate"]);
+export const MODULE_EXPORTABLE: ReadonlySet<Item["k"]> = new Set([...EXPORTABLE, "shared", "flow", "secret", "gate", "old-screen", "old-component"]);
 
 export function parse(source: string, file?: string): Item[] {
   return new Parser(lex(readSource(source), file)).program();
@@ -214,6 +219,7 @@ class Parser {
     const locals: Stmt[] = [];
     const presence: Stmt[] = [];
     const own: Stmt[] = [];
+    let was: Was | undefined;
     const where = view.screen ? "a screen's setup" : "a component's setup";
     while (!this.eof()) {
       const t = this.peek();
@@ -237,6 +243,10 @@ class Parser {
         if (allow) fail(t.span, `screen ${view.name} says allow once`);
         this.eatKw("allow");
         allow = this.expr();
+      } else if (view.screen && t.k === "id" && t.s === "was") {
+        // `was Home`: the names a screen had before its file was renamed, so a window open on one stays on it.
+        if (was) fail(t.span, `screen ${view.name} says was once, with every name it had`);
+        was = this.was();
       } else if (view.screen && t.k === "kw" && t.s === "local") {
         this.eatKw("local");
         const name = this.eatId();
@@ -272,13 +282,13 @@ class Parser {
         const model = ["effect", "shared", "record", "view", "flow", "enum", "message", "secret", "gate", "replica", "every", "test", "migrate", "screen", "component"].includes(word);
         fail(
           t.span,
-          model ? `${where} does not hold ${/^[aeiou]/.test(word) ? "an" : "a"} ${word}: it belongs to a .sky module` : `${where} holds imports, ${view.screen ? "params(...), allow, local, presence" : "props(...)"}, own values, pures, assets, styles, fonts, and texts, and not ${word}`,
+          model ? `${where} does not hold ${/^[aeiou]/.test(word) ? "an" : "a"} ${word}: it belongs to a .sky module` : `${where} holds imports, ${view.screen ? "params(...), allow, local, presence, was" : "props(...)"}, own values, pures, assets, styles, fonts, and texts, and not ${word}`,
           model ? `declare it in a .sky module, and import that module here` : undefined,
         );
       }
     }
     const ui: Ui[] = [];
-    if (view.screen) items.push({ k: "screen", name: view.name, params: params ?? [], sees, allow, locals, presence, own, ui, markup: true, span: view.span });
+    if (view.screen) items.push({ k: "screen", name: view.name, params: params ?? [], sees, allow, locals, presence, own, ui, ...(was ? { was } : {}), span: view.span });
     else items.push({ k: "component", name: view.name, params: params ?? [], own, ui, span: view.span });
     return items;
   }
@@ -325,7 +335,7 @@ class Parser {
       const span = this.eatKw("export").span;
       if (this.isId("import")) return { ...(this.importItem() as Item & { k: "import" }), exported: true };
       const item = this.one();
-      if (!MODULE_EXPORTABLE.has(item.k)) fail(span, `${item.k} cannot be exported`, `a file exports a declaration with a name: ${[...MODULE_EXPORTABLE].join(", ")}`);
+      if (!MODULE_EXPORTABLE.has(item.k)) fail(span, `${item.k} cannot be exported`, `a file exports a declaration with a name: ${[...MODULE_EXPORTABLE].filter((kind) => !kind.startsWith("old-")).join(", ")}`);
       return { ...item, exported: true } as Item;
     }
     return this.one();
@@ -367,10 +377,10 @@ class Parser {
     const name = this.eatId();
     const params = this.params();
     this.eatSym("{");
-    const ui: Ui[] = [];
+    const ui: OldUi[] = [];
     while (!this.isSym("}")) ui.push(this.ui());
     this.eatSym("}");
-    return { k: "component", name, params, ui, span };
+    return { k: "old-component", name, params, ui, span };
   }
 
   private useItem(): Item {
@@ -735,7 +745,7 @@ class Parser {
         presence.push({ k: "presence", name: n, expr, span: s, ...(across ? { across: true } : {}) });
       }
     }
-    const ui: Ui[] = [];
+    const ui: OldUi[] = [];
     while (!this.isSym("}")) {
       const t = this.peek();
       if (t.k === "kw" && (t.s === "local" || t.s === "presence" || t.s === "allow")) {
@@ -744,7 +754,7 @@ class Parser {
       ui.push(this.ui());
     }
     this.eatSym("}");
-    return { k: "screen", name, params, sees, allow, locals, presence, ui, ...(was ? { was } : {}), span };
+    return { k: "old-screen", name, params, sees, allow, locals, presence, ui, ...(was ? { was } : {}), span };
   }
 
   private flow(): Item {
@@ -993,7 +1003,7 @@ class Parser {
     return t.k === "id" && UI_WORDS.has(t.s) && !(next.k === "sym" && next.s === "(") ? t.s : null;
   }
 
-  private ui(): Ui {
+  private ui(): OldUi {
     const t = this.peek();
     const word = this.uiWord();
     if (word) this.i++;
@@ -1091,10 +1101,10 @@ class Parser {
       const span = this.eatKw("if").span;
       const cond = this.condition();
       this.eatSym("{");
-      const then: Ui[] = [];
+      const then: OldUi[] = [];
       while (!this.isSym("}")) then.push(this.ui());
       this.eatSym("}");
-      let els: Ui[] = [];
+      let els: OldUi[] = [];
       if (this.isKw("else")) {
         this.eatKw("else");
         if (this.isKw("if")) els = [this.enter(() => this.ui())];
@@ -1112,7 +1122,7 @@ class Parser {
       this.eatKw("in");
       const { flow, source, args, key } = this.forSource(span);
       this.eatSym("{");
-      const children: Ui[] = [];
+      const children: OldUi[] = [];
       while (!this.isSym("}")) children.push(this.ui());
       this.eatSym("}");
       return { k: "for", item, flow, source, args, key, children, span };
@@ -1186,13 +1196,13 @@ class Parser {
     look[name] = n;
   }
 
-  private uiBlock(): Ui[] {
+  private uiBlock(): OldUi[] {
     return this.enter(() => this.uiBlockIn());
   }
 
-  private uiBlockIn(): Ui[] {
+  private uiBlockIn(): OldUi[] {
     this.eatSym("{");
-    const children: Ui[] = [];
+    const children: OldUi[] = [];
     while (!this.isSym("}")) children.push(this.ui());
     this.eatSym("}");
     return children;

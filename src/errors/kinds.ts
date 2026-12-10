@@ -5,7 +5,7 @@ export type Kind = { code: string; pattern: RegExp };
 
 export const KINDS: Kind[] = [
   { code: "keyword", pattern: /is a word of the language, and not a name/ },
-  { code: "screen-address", pattern: /a screen's address |, which is the server's own$/ },
+  { code: "screen-address", pattern: /a screen's address / },
   { code: "bounded-for", pattern: /^a for (in an effect says|writes the same row|inside a for|walks a list)|^a message sent in a for|cannot be in a for$|of a for is from 1 to / },
   { code: "replica-kind", pattern: / is a replica of \S+, and it is not (compared|combined) with it$|^a copy that may be old is not (compared|combined|written)|^a replica of \S+ is not written into |, a copy that may be old$|, and Replica\[\.\.\.\] is the kind of a parameter$/ },
   { code: "replica-read", pattern: /, a copy that may be old, and does not say it$| is not a replica: an effect reads it as it is now$|^reads \S+\[\.\.\.\] names its row by | says it reads \S+, and does not read it$/ },
@@ -15,6 +15,7 @@ export const KINDS: Kind[] = [
   { code: "view-markup", pattern: /^a view does not hold <| runs code, and a view acts by |is an address of the web, mailto:, or a path|is not an attribute a view writes|^<\/\S+> closes <|^<[^>]+> is not closed|^a <template> holds one element|follows an element with s-if|is not an event of a view|^s-live says how long|^s-model is of an input|^a screen is given nothing to show, and has no <slot>|^a text between single quotes|is not a character|^a view holds |^the block of Skelpy in a view|is not the name of a screen or a component|^an animation does not set an address|^an icon is one <svg> element/ },
   { code: "view-import", pattern: /^\S+ is the view \S+, which this file does not import$|is a view, and a module does not import one|^\S+ is a view of \S+ too|is a view of no program|^a view is imported whole/ },
   { code: "view-texts", pattern: /^\S+ is in \S+ and not in \S+$|^\S+ has the hole \{\S+\} in |is not a key a view reads as t\.|has a brace that is not a hole|is not a map of keys to texts|^\S+\.json is not JSON|^\S+ has no text \S+$|^t\.\S+ has (no hole|the holes? )|is not named by its language|says texts once/ },
+  { code: "old-nodes", pattern: / is written with the nodes of Skelpy, and a / },
   { code: "screen-reader", pattern: /, which a screen reader says|says nothing to a screen reader/ },
   { code: "test-state", pattern: /^a test does not write |sets what the test starts from, and line / },
   { code: "unused-import", pattern: /^nothing in this file uses / },
@@ -27,7 +28,7 @@ export const KINDS: Kind[] = [
   { code: "must-lock", pattern: /^effect \S+ must lock / },
   { code: "crossing", pattern: /^a crossing (key|names)|^then follows a message|names a key, so it is done once/ },
   { code: "screen-reads-collection", pattern: /a collection, and a screen reads its rows through a flow|is a field of a row, and a for in a screen walks a flow/ },
-  { code: "not-in-view", pattern: / is not in view |is not in the views this screen sees|whose view \S+ it does not see/ },
+  { code: "not-in-view", pattern: / is not in view |is not in the views this screen sees/ },
   { code: "option-not-tested", pattern: / may be missing|^an Option is tested|^== is not defined on Option|, found Option\[/ },
   { code: "secret", pattern: /^a secret (cannot|is never|is not)|is a secret, and a screen cannot read it/ },
   { code: "effect-in-place", pattern: / is an effect, and | waits for a database, and | is a pure, and / },

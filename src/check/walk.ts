@@ -1,6 +1,6 @@
 import type { SExpr } from "../syntax/expr.ts";
 import type { Item, Stmt } from "../syntax/parser.ts";
-import { isBox, type Action, type Ui } from "../syntax/ui.ts";
+import type { Action, Ui } from "../syntax/ui.ts";
 
 // The children of an expression, each replaced by what `fn` makes of it: the one place that knows where an
 // expression holds others. A node whose children all come back the same is returned itself, so a walk that only
@@ -233,10 +233,6 @@ export function mapUiExprs(node: Ui, fn: (e: SExpr) => SExpr) {
     case "text":
       for (const part of node.parts) if (part.k === "expr") part.e = fn(part.e);
       return;
-    case "button":
-      for (const part of node.parts) if (part.k === "expr") part.e = fn(part.e);
-      mapActionExprs(node.action, fn);
-      return;
     case "if":
       node.cond = fn(node.cond);
       return;
@@ -259,9 +255,6 @@ export function mapUiExprs(node: Ui, fn: (e: SExpr) => SExpr) {
         if (on.when) on.when = fn(on.when);
       }
       return;
-    case "input":
-      for (const call of [node.call, node.else]) if (call) call.args = mapAll(call.args, fn);
-      return;
     case "given":
       for (const prop of node.props) prop.expr = fn(prop.expr);
       for (const own of node.owns) own.expr = fn(own.expr);
@@ -276,10 +269,10 @@ export function mapActionExprs(action: Action, fn: (e: SExpr) => SExpr) {
   if (action.k === "assign") action.expr = fn(action.expr);
 }
 
-// The nodes a node of a screen holds: a box's, a `for`'s, an element's, a slot's, and a component's put in its place, the two branches of an
-// `if`, and what a component is given for its slots.
+// The nodes a node of a screen holds: a `for`'s, an element's, a slot's, and a component's put in its place, the two
+// branches of an `if`, and what a component is given for its slots.
 export function innerUis(node: Ui): Ui[][] {
-  if (isBox(node) || node.k === "for" || node.k === "el" || node.k === "slot" || node.k === "given") return [node.children];
+  if (node.k === "for" || node.k === "el" || node.k === "slot" || node.k === "given") return [node.children];
   if (node.k === "if") return [node.then, node.else];
   if (node.k === "component") return (node.slots ?? []).map((slot) => slot.children);
   return [];

@@ -5,8 +5,9 @@ import { join } from "path";
 import { attachLog, keysPath, readLogBytes, type StoreKind } from "../src/log/disk.ts";
 import { argsHash, frame, LOG_FORMAT } from "../src/log/log.ts";
 import { fileKeys } from "../src/log/keys.ts";
-import { load, World } from "../src/runtime/world.ts";
-import { serveProgram } from "../src/serve/http.ts";
+import { World } from "../src/runtime/world.ts";
+import { load, serveMoved } from "./helpers.ts";
+
 import { decode, encode } from "../src/value/codec.ts";
 import { field, idKey, NONE, rec, seededIds, vint, vtext, type Value } from "../src/value/value.ts";
 
@@ -412,7 +413,7 @@ describe("a running server keeps time", () => {
     const source = `shared ticks = 0\neffect tick() {\n allow caller == clock\n ticks <- ticks + 1\n}\nevery 1.s { tick() }\nscreen Page { text "{ticks}" }\n`;
     await Bun.write(file, source);
     const started = BigInt(Date.now());
-    const server = serveProgram(source, { file, port: 0 });
+    const server = serveMoved(source, { file, port: 0 });
     // The first tick is awaited as it lands in the log, and not for a fixed time, so a slow machine only waits longer.
     const log = `${file}.log`;
     const size = () => (existsSync(log) ? statSync(log).size : 0);
@@ -560,7 +561,7 @@ describe("skelpy forget", () => {
   test("forgets a person in the log on disk, and refuses what is not an Id", () => {
     const dir = mkdtempSync(join(tmpdir(), "skelpy-forget-"));
     const sky = join(dir, "app.sky");
-    const source = `record Member {\n id: Id\n personal name of id: Text\n}\nshared members: List[Member] = []\neffect join(personal name of caller: Text) {\n allow anyone\n members[caller] <- Member { id: caller, name: name }\n}\nscreen Page { text "x" }\n`;
+    const source = `record Member {\n id: Id\n personal name of id: Text\n}\nshared members: List[Member] = []\neffect join(personal name of caller: Text) {\n allow anyone\n members[caller] <- Member { id: caller, name: name }\n}\n`;
     writeFileSync(sky, source);
     const w = new World(load(source));
     attachLog(w, `${sky}.log`);
@@ -590,7 +591,7 @@ describe("a log has one writer", () => {
     const sky = join(dir, "app.sky");
     const source = `shared n = 0\neffect add(k: Int) {\n allow anyone\n n <- n + k\n}\nscreen Page { text "{n}" }\n`;
     writeFileSync(sky, source);
-    const server = serveProgram(source, { file: sky, port: 0 });
+    const server = serveMoved(source, { file: sky, port: 0 });
     try {
       expect(() => attachLog(new World(load(source)), `${sky}.log`)).toThrow(/is open in process/);
       const cli = (...args: string[]) => Bun.spawn([process.execPath, join(import.meta.dir, "../src/serve/cli.ts"), ...args], { stdout: "pipe", stderr: "pipe" });
@@ -710,7 +711,7 @@ describe("an operator acts on a server from elsewhere", () => {
     const source = `shared n = 0\neffect add(k: Int) {\n allow caller == operator\n n <- n + k\n}\nscreen Page { text "{n}" }\n`;
     writeFileSync(sky, source);
     writeFileSync(join(dir, "sky.operator.json"), JSON.stringify({ keys: [{ id: "op", secret: "s3cret", active: true }] }));
-    const server = serveProgram(source, { file: sky, port: 0 });
+    const server = serveMoved(source, { file: sky, port: 0 });
     try {
       const run = (env: Record<string, string>, ...args: string[]) => Bun.spawn([process.execPath, join(import.meta.dir, "../src/serve/cli.ts"), ...args], { env: { ...process.env, ...env }, stdout: "pipe", stderr: "pipe" });
       const good = run({ SKELPY_OPERATOR_KEY: "s3cret", SKELPY_OPERATOR_KEY_ID: "op" }, "call", "add", sky, "5", "--remote", `http://localhost:${server.port}`);

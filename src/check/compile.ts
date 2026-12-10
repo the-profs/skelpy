@@ -53,6 +53,12 @@ export function compile(source: string, items: Item[], linked = false): Program 
   };
 
   if (!linked) items = linkModules([{ path: "", items }]);
+  // A screen or a component of a `.sky` file is written with the nodes of before 3.9, which a view replaces.
+  for (const item of items) {
+    if (item.k !== "old-screen" && item.k !== "old-component") continue;
+    found.push(new CompileError(`${item.k === "old-screen" ? "screen" : "component"} ${item.name} is written with the nodes of Skelpy, and a screen or a component is a .skyview file`, item.span, "skelpy check --fix moves it to a view, with what it looked like"));
+  }
+  settle();
   items = [...items, operatorForget()];
   const prog = indexItems(items);
   attempt(() => checkComponents(prog));

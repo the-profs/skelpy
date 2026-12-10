@@ -6,7 +6,8 @@ import { dirname, join } from "path";
 import { addPackage, addPackageSpec, addPackageUrl, checkManifest, createPackage, mapTree, packageNameError, publishPackage, resolveProgram } from "../src/package/package.ts";
 import { collectProgram } from "../src/serve/bundle.ts";
 import { EXPORTABLE } from "../src/syntax/parser.ts";
-import { load, World } from "../src/runtime/world.ts";
+import { World } from "../src/runtime/world.ts";
+import { load } from "./helpers.ts";
 
 const folder = folders("pkg");
 
@@ -53,7 +54,7 @@ describe("a package cannot write outside the folder of the program", () => {
     writeFileSync(join(local, "sky.json"), JSON.stringify({ name: "a/b", version: "1.0.0" }));
     expect(() => addPackage(app, local)).toThrow(/not a package name/);
     writeFileSync(join(app, "sky.lock.json"), JSON.stringify({ packages: {} }));
-    expect(() => resolveProgram(`use ..{ hello }\nscreen Page { text "x" }`, app)).toThrow();
+    expect(() => resolveProgram(`use ..{ hello }`, app)).toThrow();
   });
 
   test("a style is a css file of the package, and a version is major.minor.patch", () => {
@@ -94,7 +95,7 @@ describe("a package that is installed again holds its new files only", () => {
     second.stop(true);
     expect(readdirSync(join(app, "packages", "shop.two")).sort()).toEqual(["lib.sky", "sky.json"]);
     expect(readFileSync(join(app, "packages", "shop.two", "lib.sky"), "utf8")).toContain("two");
-    const program = `use shop.two { hello }\nscreen Page { text "{hello()}" }`;
+    const program = `use shop.two { hello }\nexport pure page() -> Text { "{hello()}" }`;
     expect(() => resolveProgram(program, app)).not.toThrow();
   });
 });
@@ -116,7 +117,7 @@ describe("installing decides before it writes", () => {
     expect(() => addPackage(app, local("shop", "1.0.0", { "lib.sky": lib("changed") }))).toThrow(/a published version does not change/);
     expect(["sky.json", "sky.lock.json", "packages/shop/lib.sky"].map((path) => readFileSync(join(app, path), "utf8"))).toEqual(before);
     expect(readdirSync(join(app, "packages"))).toEqual(["shop"]);
-    expect(() => resolveProgram(`use shop { hello }\nscreen Page { text "{hello()}" }`, app)).not.toThrow();
+    expect(() => resolveProgram(`use shop { hello }\nexport pure page() -> Text { "{hello()}" }`, app)).not.toThrow();
     // The same files again are the same version, and installing them again is allowed.
     expect(() => addPackage(app, local("shop", "1.0.0", { "lib.sky": lib("one") }))).not.toThrow();
   });
@@ -155,7 +156,7 @@ describe("what a package is", () => {
     const a = addPackage(plain, local("shop", "1.0.0", { "lib.sky": lib("one") }));
     const b = addPackage(windows, local("shop", "1.0.0", { "lib.sky": `﻿${lib("one").replaceAll("\n", "\r\n")}` }));
     expect(b.hash).toBe(a.hash);
-    expect(() => resolveProgram(`use shop { hello }\nscreen Page { text "{hello()}" }`, windows)).not.toThrow();
+    expect(() => resolveProgram(`use shop { hello }\nexport pure page() -> Text { "{hello()}" }`, windows)).not.toThrow();
   });
 
   test("the manifest is in the hash", () => {
@@ -163,13 +164,13 @@ describe("what a package is", () => {
     addPackage(app, local("shop", "1.0.0", { "lib.sky": lib("one"), "ui.css": "p {}\n" }, { style: "ui.css" }));
     // The style is a file the manifest names; naming another file is a change of the manifest, and of the package.
     writeFileSync(join(app, "packages/shop/sky.json"), JSON.stringify({ name: "shop", version: "1.0.0" }));
-    expect(() => resolveProgram(`use shop { hello }\nscreen Page { text "x" }`, app)).toThrow(/does not match/);
+    expect(() => resolveProgram(`use shop { hello }`, app)).toThrow(/does not match/);
   });
 
   test("a mistake in a package names the file of the package", () => {
     const app = folder();
     addPackage(app, local("shop", "1.0.0", { "lib.sky": "export pure hello() -> Int {\n  \"text\"\n}\n" }));
-    expect(() => resolveProgram(`use shop { hello }\nscreen Page { text "{hello()}" }`, app)).toThrow(/^packages\/shop\/lib\.sky:2:3: shop.hello returns Int/);
+    expect(() => resolveProgram(`use shop { hello }\nexport pure page() -> Text { "{hello()}" }`, app)).toThrow(/^packages\/shop\/lib\.sky:2:3: shop.hello returns Int/);
   });
 
   test("a lock written before the hash covered the manifest is still read, and is rewritten by the next add", () => {
@@ -179,7 +180,7 @@ describe("what a package is", () => {
     writeFileSync(join(app, "packages/shop/lib.sky"), lib("one"));
     const old = createHash("sha256").update("lib.sky\0").update(lib("one")).update("\0").digest("hex");
     writeFileSync(join(app, "sky.lock.json"), JSON.stringify({ packages: { shop: { version: "1.0.0", hash: old, path: "." } } }));
-    const program = `use shop { hello }\nscreen Page { text "{hello()}" }`;
+    const program = `use shop { hello }\nexport pure page() -> Text { "{hello()}" }`;
     expect(() => resolveProgram(program, app)).not.toThrow();
     addPackage(app, local("tools", "1.0.0", { "lib.sky": "export pure two() -> Int { 2 }\n" }));
     expect(JSON.parse(readFileSync(join(app, "sky.lock.json"), "utf8")).format).toBe(2);
@@ -212,15 +213,15 @@ describe("what a package gives", () => {
   test("as names what a package gives in one file, and the package keeps its own names", () => {
     const app = folder();
     addPackage(app, local("shop", "1.0.0", { "lib.sky": "export pure base() -> Int { 2 }\nexport pure twice() -> Int { base() * 2 }\nexport record Item { id: Id }\npure helper() -> Int { 3 }\nexport pure three() -> Int { helper() }\n" }));
-    const prog = resolveProgram(`use shop { base as unit, twice, three }\npure base() -> Int { 100 }\nscreen Page { text "{twice()} {unit()} {base()} {three()}" }`, app);
+    const prog = resolveProgram(`use shop { base as unit, twice, three }\npure base() -> Int { 100 }\nexport pure page() -> Text { "{twice()} {unit()} {base()} {three()}" }`, app);
     // What a package declares is named by the package, so the program's base and the package's are two.
-    expect([...prog.pures.keys()].sort()).toEqual(["base", "shop.base", "shop.helper", "shop.three", "shop.twice"]);
+    expect([...prog.pures.keys()].sort()).toEqual(["base", "page", "shop.base", "shop.helper", "shop.three", "shop.twice"]);
     expect(JSON.stringify(prog.pures.get("shop.twice")?.body, (_, v) => (typeof v === "bigint" ? String(v) : v))).toContain('"name":"shop.base"');
     // A record is named in one file as the file likes; a private pure of the package serves its exports.
-    expect(() => resolveProgram(`use shop { Item as Thing }\npure blank(t: Thing) -> Int { 1 }\nscreen Page { text "x" }`, app)).not.toThrow();
+    expect(() => resolveProgram(`use shop { Item as Thing }\npure blank(t: Thing) -> Int { 1 }`, app)).not.toThrow();
     // The whole package, through its name.
-    expect(() => resolveProgram(`use shop as s\nscreen Page { text "{s.twice()}" }`, app)).not.toThrow();
-    expect(() => resolveProgram(`use shop\nscreen Page { text "{shop.helper()}" }`, app)).toThrow(/helper is private to packages\/shop\/lib\.sky/);
+    expect(() => resolveProgram(`use shop as s\nexport pure page() -> Text { "{s.twice()}" }`, app)).not.toThrow();
+    expect(() => resolveProgram(`use shop\nexport pure page() -> Text { "{shop.helper()}" }`, app)).toThrow(/helper is private to packages\/shop\/lib\.sky/);
   });
 
   test("publish signs every kind a package can export, and refuses a package that does not compile", () => {
@@ -232,13 +233,14 @@ describe("what a package gives", () => {
         "export message Note(Customer) {\n  allow anyone\n  id\n}",
         "export pure one() -> Int { 1 }",
         "export effect touch() -> Int {\n  allow anyone\n  1\n}",
-        "export component Label(t: Text) { text \"{t}\" }",
       ].join("\n") + "\n",
+      "Label.skyview": "<skelpy setup>\n  props(t: Text)\n</skelpy>\n\n<template>\n  <span>{t}</span>\n</template>\n",
     });
     const signed = publishPackage(dir);
     expect(new Set(signed.map((item) => item.kind))).toEqual(new Set(EXPORTABLE));
     expect(signed.find((item) => item.name === "touch")?.signature).toBe("effect touch() -> Int");
     expect(signed.find((item) => item.name === "Customer")?.signature).toContain("personal name of id: Text");
+    expect(signed.find((item) => item.name === "Label")?.signature).toBe("component Label(t: Text)");
     // Removing an enum is a change of what the package gives, so it is not a patch.
     writeFileSync(join(dir, "lib.sky"), readFileSync(join(dir, "lib.sky"), "utf8").replace("export enum Size { Small, Large }\n", ""));
     writeFileSync(join(dir, "sky.json"), JSON.stringify({ name: "shop", version: "1.0.1" }));
@@ -257,9 +259,9 @@ describe("a package made of files", () => {
       "lib.sky": "import rounding { round }\n\nexport pure euros(cents: Int) -> Int { round(cents) / 100 }\n",
       "rounding.sky": "export pure round(cents: Int) -> Int { cents - cents % 100 + half() }\n\npure half() -> Int { 0 }\n",
     }));
-    const prog = resolveProgram(`use money { euros }\nuse money.rounding as r\n\nscreen Page {\n  text "{euros(250)} {r.round(250)}"\n}\n`, app);
-    expect([...prog.pures.keys()].sort()).toEqual(["money.euros", "money.rounding.half", "money.rounding.round"]);
-    expect(() => resolveProgram(`use money.nowhere as n\nscreen Page { text "{n.x()}" }`, app)).toThrow(/money has no file nowhere\.sky/);
+    const prog = resolveProgram(`use money { euros }\nuse money.rounding as r\n\nexport pure page() -> Text { "{euros(250)} {r.round(250)}" }\n`, app);
+    expect([...prog.pures.keys()].sort()).toEqual(["money.euros", "money.rounding.half", "money.rounding.round", "page"]);
+    expect(() => resolveProgram(`use money.nowhere as n\nexport pure page() -> Text { "{n.x()}" }`, app)).toThrow(/money has no file nowhere\.sky/);
   });
 
   test("a file the manifest says is internal is the package's own: its files import it, and a program does not use it", () => {
@@ -271,8 +273,8 @@ describe("a package made of files", () => {
     const manifest = JSON.parse(readFileSync(join(dir, "sky.json"), "utf8"));
     writeFileSync(join(dir, "sky.json"), JSON.stringify({ ...manifest, internal: ["rounding.sky"] }));
     addPackage(app, dir);
-    expect(resolveProgram(`use money { euros }\n\nscreen Page {\n  text "{euros(250)}"\n}\n`, app).pures.has("money.euros")).toBe(true);
-    expect(() => resolveProgram(`use money.rounding as r\n\nscreen Page {\n  text "{r.round(250)}"\n}\n`, app)).toThrow(/money\.rounding is internal to the package money/);
+    expect(resolveProgram(`use money { euros }\n\nexport pure page() -> Text { "{euros(250)}" }\n`, app).pures.has("money.euros")).toBe(true);
+    expect(() => resolveProgram(`use money.rounding as r\n\nexport pure page() -> Text { "{r.round(250)}" }\n`, app)).toThrow(/money\.rounding is internal to the package money/);
     expect(() => checkManifest({ name: "money", version: "1.0.0", internal: ["lib.sky"] })).toThrow(/lib\.sky is the front of the package/);
     expect(() => checkManifest({ name: "money", version: "1.0.0", files: ["lib.sky"], internal: ["other.sky"] })).toThrow(/other\.sky is internal and not one of the files/);
     expect(() => checkManifest({ name: "money", version: "1.0.0", internal: ["../x.sky"] })).toThrow(/is not a file of a package/);
@@ -313,9 +315,9 @@ describe("a package made of files", () => {
     const app = folder();
     addPackage(app, local("counter", "1.0.0", { "lib.sky": "export effect touch() -> Int {\n  allow anyone\n  1\n}\n" }));
     // In 0.3 the package's effect was linked into the program under the name the program took it by.
-    const before = new World(load(`shared n = 0\neffect touch() -> Int {\n  allow anyone\n  1\n}\nscreen Page { text "x" }\n`));
+    const before = new World(load(`shared n = 0\neffect touch() -> Int {\n  allow anyone\n  1\n}\n`));
     before.call("touch", "anna", []);
-    const after = new World(resolveProgram(`use counter { touch }\nshared n = 0\nscreen Page {\n  button "t" -> touch()\n}\n`, app));
+    const after = new World(resolveProgram(`use counter { touch }\nshared n = 0\neffect poke() {\n  allow anyone\n  after 0.ms touch()\n}\n`, app));
     after.loadLog(before.exportLog());
     expect(after.log[0]!.name).toBe("counter.touch");
   });
@@ -331,9 +333,9 @@ describe("a package required by its path", () => {
     writeFileSync(join(common, "sky.json"), JSON.stringify({ name: "common", version: "0.1.0" }));
     writeFileSync(join(common, "lib.sky"), "export pure greet() -> Text { \"hi\" }\n");
     writeFileSync(join(app, "sky.json"), JSON.stringify({ name: "shop", version: "1.0.0", main: "app.sky", require: { common: { path: "../common" } } }));
-    const source = `use common { greet }\n\nscreen Page {\n  text "{greet()}"\n}\n`;
+    const source = `use common { greet }\n\nexport pure page() -> Text { "{greet()}" }\n`;
     writeFileSync(join(app, "app.sky"), source);
-    expect([...resolveProgram(source, app).pures.keys()]).toEqual(["common.greet"]);
+    expect([...resolveProgram(source, app).pures.keys()]).toEqual(["page", "common.greet"]);
     // A change in the folder is the program's next version: there is no hash to refuse it.
     writeFileSync(join(common, "lib.sky"), "export pure greet() -> Text { \"hello\" }\n");
     expect(() => resolveProgram(source, app)).not.toThrow();
@@ -367,9 +369,9 @@ describe("a package that uses another", () => {
     const lock = JSON.parse(readFileSync(join(app, "sky.lock.json"), "utf8"));
     expect(Object.keys(lock.packages).sort()).toEqual(["money", "shop"]);
     expect(JSON.parse(readFileSync(join(app, "sky.json"), "utf8")).require).toEqual({ shop: "1.0.0" });
-    const prog = resolveProgram(`use shop { price }\n\nscreen Page {\n  text "{price(250)}"\n}\n`, app);
-    expect([...prog.pures.keys()].sort()).toEqual(["money.euros", "shop.price"]);
-    expect(() => resolveProgram(`use money { euros }\n\nscreen Page {\n  text "{euros(250)}"\n}\n`, app)).toThrow(/money is not required by sky\.json/);
+    const prog = resolveProgram(`use shop { price }\n\nexport pure page() -> Text { "{price(250)}" }\n`, app);
+    expect([...prog.pures.keys()].sort()).toEqual(["money.euros", "page", "shop.price"]);
+    expect(() => resolveProgram(`use money { euros }\n\nexport pure page() -> Text { "{euros(250)}" }\n`, app)).toThrow(/money is not required by sky\.json/);
   });
 
   test("refuses a version of another major, and a use its manifest does not require", async () => {
@@ -389,12 +391,50 @@ describe("a package that uses another", () => {
       { name: "money", version: "1.2.0", done: "installed" },
       { name: "shop", version: "1.0.0", done: "installed" },
     ]);
-    expect(() => resolveProgram(`use shop { price }\n\nscreen Page {\n  text "{price(250)}"\n}\n`, app)).not.toThrow();
+    expect(() => resolveProgram(`use shop { price }\n\nexport pure page() -> Text { "{price(250)}" }\n`, app)).not.toThrow();
     expect((await installLocked(app, reg)).map((one) => one.done)).toEqual(["kept", "kept"]);
     // The registry's copy changed under the same version: nothing is installed.
     rmSync(join(app, "packages"), { recursive: true, force: true });
     writeFileSync(join(reg, "money", "lib.sky"), "export pure euros(cents: Int) -> Int { 0 }\n");
     await expect(installLocked(app, reg)).rejects.toThrow(/money 1\.2\.0 does not match the hash in sky\.lock\.json/);
     expect(existsSync(join(app, "packages", "shop"))).toBe(false);
+  });
+});
+
+describe("a component a package gives", () => {
+  // A program in a folder with a screen Home, which uses the package's components, and the package beside it.
+  const shopWith = (files: Record<string, string>, home: string) => {
+    const root = folder();
+    const ui = join(root, "ui");
+    const app = join(root, "app");
+    mkdirSync(ui);
+    mkdirSync(app);
+    writeFileSync(join(ui, "sky.json"), JSON.stringify({ name: "ui", version: "1.0.0", style: "ui.css" }));
+    writeFileSync(join(ui, "ui.css"), ".tag { color: teal; }\n");
+    for (const [file, text] of Object.entries(files)) writeFileSync(join(ui, file), text);
+    writeFileSync(join(app, "sky.json"), JSON.stringify({ name: "app", version: "1.0.0", main: "app.sky", require: { ui: { path: "../ui" } } }));
+    writeFileSync(join(app, "app.sky"), "");
+    writeFileSync(join(app, "Home.skyview"), home);
+    return app;
+  };
+  const tag = "<skelpy setup>\n  props(t: Text)\n</skelpy>\n\n<template>\n  <span class=\"tag\">{t}</span>\n</template>\n";
+
+  test("is a .skyview beside its sky.json, used by its name, and keeps the package's name beside the program's own", () => {
+    const app = shopWith({ "Tag.skyview": tag }, "<skelpy setup screen home>\n  use ui.Tag as Chip\n</skelpy>\n\n<template>\n  <main>\n    <Chip t=\"x\" />\n    <Chip :t=\"'y'\" />\n    <Tag />\n  </main>\n</template>\n");
+    // The program may have a component of the same name, which its folder sees: the package's is ui.Tag, used here
+    // under another name.
+    writeFileSync(join(app, "Tag.skyview"), "<skelpy setup>\n</skelpy>\n\n<template>\n  <b>mine</b>\n</template>\n");
+    const prog = resolveProgram("", app, "app.sky");
+    expect([...prog.components.keys()].sort()).toEqual(["Tag", "ui.Tag"]);
+    expect(prog.styles.get("ui")).toContain("teal");
+  });
+
+  test("is a component and not a screen, takes its look from the package's style, and is not imported by a module", () => {
+    const use = "<skelpy setup screen home>\n  use ui.Tag\n</skelpy>\n\n<template>\n  <Tag t=\"x\" />\n</template>\n";
+    expect(() => resolveProgram("", shopWith({ "Tag.skyview": tag.replace("<skelpy setup>", "<skelpy setup screen>").replace("  props(t: Text)\n", "  params(t: Text)\n") }, use), "app.sky")).toThrow(/Tag is a screen, and a package gives components/);
+    expect(() => resolveProgram("", shopWith({ "Tag.skyview": tag.replace("  props(t: Text)\n", "  props(t: Text)\n  style \"tag.css\"\n") }, use), "app.sky")).toThrow(/a view of a package takes its look from the package's style/);
+    const app = shopWith({ "Tag.skyview": tag }, use);
+    expect(() => resolveProgram("use ui.Tag\n", app, "app.sky")).toThrow(/is a view, and a module does not import one/);
+    expect(() => resolveProgram("", shopWith({ "lib.sky": "export component Old(t: Text) { text \"{t}\" }\n" }, "<skelpy setup screen home>\n  use ui { Old }\n</skelpy>\n\n<template>\n  <Old t=\"x\" />\n</template>\n"), "app.sky")).toThrow(/a component of a package is a \.skyview file beside its sky\.json/);
   });
 });

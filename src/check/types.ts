@@ -21,27 +21,26 @@ import { replicaRecord } from "./effect/replica.ts";
 import { anyStmt, childExprs, innerBlocks, innerUis, walkUi } from "./walk.ts";
 import { pureReads } from "./pure.ts";
 import { carriesPersonal, personalAccess } from "./personal.ts";
-import { ADDRESS_KINDS, serverPathOf } from "../runtime/session/address.ts";
+import { ADDRESS_KINDS } from "../runtime/session/address.ts";
 import { showExpr, showType } from "../syntax/show.ts";
 
 // Each form learns what its inputs are cleared to when its call commits: the value each one's local, or own value,
-// starts with. A form is a `form` node, or an element with `s-form`.
-function formResets(ui: Ui[], locals: Stmt[], form: (Ui & { k: "form" | "el" }) | null = null, owns: ReadonlyMap<string, SExpr> = new Map()) {
+// starts with. A form is an element with `s-form`.
+function formResets(ui: Ui[], locals: Stmt[], form: (Ui & { k: "el" }) | null = null, owns: ReadonlyMap<string, SExpr> = new Map()) {
   for (const node of ui) {
-    if (node.k === "form" || (node.k === "el" && node.form)) {
+    if (node.k === "el" && node.form) {
       node.resets = [];
-      if (node.k === "el" && node.model) reset(node, node.model.name, locals, owns);
+      if (node.model) reset(node, node.model.name, locals, owns);
       formResets(node.children, locals, node, owns);
       continue;
     }
-    if (node.k === "input" && form) reset(form, node.name, locals, owns);
     if (node.k === "el" && node.model && form) reset(form, node.model.name, locals, owns);
     const inside = node.k === "given" ? new Map([...owns, ...node.owns.map((own) => [own.name, own.expr] as const)]) : owns;
     for (const inner of innerUis(node)) formResets(inner, locals, form, inside);
   }
 }
 
-function reset(form: Ui & { k: "form" | "el" }, name: string, locals: Stmt[], owns: ReadonlyMap<string, SExpr>) {
+function reset(form: Ui & { k: "el" }, name: string, locals: Stmt[], owns: ReadonlyMap<string, SExpr>) {
   const local = locals.find((stmt) => stmt.k === "local" && stmt.name === name);
   const init = local?.k === "local" ? local.expr : owns.get(name);
   if (init && !form.resets!.some((one) => one.name === name)) form.resets!.push({ name, init });
@@ -1486,13 +1485,9 @@ class Checker {
   }
 
   // A screen has an address, which a browser shows and keeps: what it takes is written there, so it takes only what
-  // an address holds and nothing that is a person's, and the address is not one the server answers itself.
+  // an address holds and nothing that is a person's. The address is never one the server answers itself: a screen is
+  // named by its file, with a capital letter, and every path of the server starts in lower case.
   private address(screen: Item & { k: "screen" }) {
-    const taken = serverPathOf(screen.name);
-    if (taken) {
-      const what = screen.name.includes(".") ? `the module ${taken.slice(1)}` : "the screen";
-      this.err(screen.span, `the address of screen ${screen.name} starts with ${taken}, which is the server's own`, `rename ${what}`);
-    }
     for (const param of screen.params) {
       if (param.personal !== undefined || param.secret) {
         this.err(param.span, `screen ${screen.name} takes ${param.name} as ${param.secret ? "a secret" : "personal"}, and a screen's address is kept in the browser's history`, "take the Id of the row it is in, and read it on the screen");
@@ -1507,22 +1502,8 @@ class Checker {
   private ui(nodes: Ui[], scope: Scope) {
     for (const node of nodes) {
       switch (node.k) {
-        case "column":
-        case "row":
-        case "scroll":
-        case "table":
-        case "cell":
-        case "layer":
-        case "form":
-          this.ui(node.children, scope);
-          break;
         case "text":
           for (const part of node.parts) if (part.k === "expr") this.shown(part.e, scope);
-          break;
-        case "button":
-          // A label's holes are shown as a text's are.
-          for (const part of node.parts) if (part.k === "expr") this.shown(part.e, scope);
-          this.action(node.action, scope);
           break;
         case "if": {
           this.condition(node.cond, scope);
@@ -1547,15 +1528,6 @@ class Checker {
           inner.set(node.item, item);
           if (node.key) this.expr(node.key, inner);
           this.ui(node.children, inner);
-          break;
-        }
-        case "input": {
-          const bound = scope.get(node.name);
-          const holds = node.kind === "Int" ? INT : TEXT;
-          if (bound && !fits(bound, holds)) {
-            this.err(node.span, `${node.name} is ${show(bound)}, and ${node.kind === "Int" ? `input ${node.name}: Int holds an Int` : "an input holds Text"}`, bound.k === "int" && !node.kind ? `input ${node.name}: Int` : undefined);
-          }
-          for (const call of [node.call, node.else]) if (call) this.callEffect(call.name, call.args, scope, node.span, "an input");
           break;
         }
         case "el": {

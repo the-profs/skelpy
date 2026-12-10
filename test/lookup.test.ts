@@ -1,7 +1,8 @@
 // A field of a view read from a row of a replica (roadmap 3.7): `price = catalog[product].price`. A window is sent
 // it beside the row, as an Option, and is sent it again when the copy moves.
 import { describe, expect, test } from "bun:test";
-import { load, World } from "../src/runtime/world.ts";
+import { World } from "../src/runtime/world.ts";
+import { load } from "./helpers.ts";
 import { field, show, vid, vint, type Value } from "../src/value/value.ts";
 import { mapText, programMap } from "../src/tools/map.ts";
 import { mistakesOf } from "./helpers.ts";
@@ -67,7 +68,7 @@ const row = `view LineRow(Line) {
   price = catalog[product].price
 }`;
 
-const messages = (view: string, extra = "") => mistakesOf(() => load(shop(view, extra))).map((mistake) => mistake.message.replace(/^\d+:\d+: /, ""));
+const messages = (view: string, extra = "") => mistakesOf(() => load(shop(view, extra))).map((mistake) => mistake.message.replace(/^([^:\s]+:)?\d+:\d+: /, ""));
 
 const rows = (world: World, who: string): Value[] => {
   const env = field(world.snapshot(who, true), "env")!;

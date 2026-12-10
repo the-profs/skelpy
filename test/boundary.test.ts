@@ -3,8 +3,9 @@ import { mkdtempSync, rmSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { attachLog } from "../src/log/disk.ts";
-import { load, World } from "../src/runtime/world.ts";
-import { addressOf, portOf, sameOrigin, serveProgram } from "../src/serve/http.ts";
+import { World } from "../src/runtime/world.ts";
+import { load, serveMoved } from "./helpers.ts";
+import { addressOf, portOf, sameOrigin } from "../src/serve/http.ts";
 import { encode } from "../src/value/codec.ts";
 import { kindError } from "../src/value/kind.ts";
 import { field, rec, vid, vint, vtext, type Value } from "../src/value/value.ts";
@@ -212,7 +213,7 @@ describe("the server reads who is asking from the socket", () => {
 
 describe("the routes and the socket answer a bad request with a refusal", () => {
   async function serve<T>(use: (base: string, port: number) => Promise<T>): Promise<T> {
-    const server = serveProgram(source, { embedded: true, runtime: "/* the client */", port: 0 });
+    const server = serveMoved(source, { embedded: true, runtime: "/* the client */", port: 0 });
     try {
       return await use(`http://localhost:${portOf(server)}`, portOf(server));
     } finally {
@@ -302,7 +303,7 @@ describe("a window sets only what its screen keeps", () => {
   });
 
   test("the socket closes on an assign of a name the screen does not keep", async () => {
-    const server = serveProgram(program, { embedded: true, runtime: "/* the client */", port: 0 });
+    const server = serveMoved(program, { embedded: true, runtime: "/* the client */", port: 0 });
     try {
       const base = `http://localhost:${server.port}`;
       const socket = await new Promise<WebSocket>((resolve, reject) => {
@@ -330,7 +331,7 @@ describe("a window sets only what its screen keeps", () => {
       }
     };
     expect(wrong(`screen Page {\n presence caller = 0\n text "x"\n}`)).toContain("caller is the identity");
-    expect(wrong(`shared n = 0\nscreen Page {\n presence n = 0\n text "x"\n}`)).toContain("already a shared");
+    expect(wrong(`shared n = 0\nscreen Page {\n presence n = 0\n text "x"\n}`)).toContain("presence cannot use a shared name");
     expect(wrong(`screen Page {\n local x = 0\n presence x = 0\n text "x"\n}`)).toContain("already made here");
     expect(wrong(`effect e() {\n allow anyone\n x = 5\n}\nscreen Page {\n local x = "a"\n text "{x}"\n}`)).toContain("x is Text on screen Page, found Int");
   });
@@ -403,7 +404,8 @@ describe("a row reaches a window only through a view that allows it", () => {
     expect(wrong(`${base}view V(G) {\n id\n}\nflow f(gs) as V limit 10\nscreen Page sees V { text "x" }`)).toContain("view V must allow");
     expect(wrong(`${base}view V(H) {\n allow anyone\n id\n}\nscreen Page { text "x" }`)).toContain("unknown record H");
     expect(wrong(`${base}view V(G) {\n allow anyone\n nope\n}\nscreen Page { text "x" }`)).toContain("nope is not a field of G");
-    expect(wrong(`${base}view V(G) {\n allow anyone\n id\n}\nflow f(gs) as V limit 10\nscreen Page {\n for g in f key g.id { text "{g.id}" }\n}`)).toContain("does not see");
+    // What a screen reads of a flow is worked out from its template: it does not say sees.
+    expect(wrong(`${base}view V(G) {\n allow anyone\n id\n}\nflow f(gs) as V limit 10\nscreen Page {\n for g in f key g.id { text "{g.id}" }\n}`)).toBe("");
   });
 });
 
@@ -806,7 +808,7 @@ describe("the operator", () => {
     const dir = mkdtempSync(join(tmpdir(), "skelpy-op-"));
     const file = join(dir, "app.sky");
     writeFileSync(file, source);
-    const server = serveProgram(source, { file, port: 0, hostname: "127.0.0.1" });
+    const server = serveMoved(source, { file, port: 0, hostname: "127.0.0.1" });
     try {
       const fake = rec({ key: vtext("x"), nonce: vtext("y"), time: vint(1n), signature: vtext("z") });
       const stolen = join(dir, "stolen.log");
@@ -826,8 +828,7 @@ describe("the operator", () => {
     const { join } = await import("path");
     const { tmpdir } = await import("os");
     const { attachLog } = await import("../src/log/disk.ts");
-    const { load, World } = await import("../src/runtime/world.ts");
-    const program = `shared n = 0\neffect bump() {\n  allow caller == operator\n  n <- n + 1\n}\nscreen Home {\n  text "{n}"\n}\n`;
+    const program = `shared n = 0\neffect bump() {\n  allow caller == operator\n  n <- n + 1\n}\n`;
     const dir = mkdtempSync(join(tmpdir(), "skelpy-op-"));
     const path = join(dir, "app.sky.log");
     try {
