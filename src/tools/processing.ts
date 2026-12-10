@@ -4,6 +4,7 @@
 // each is kept. The personal fields kept for no stated purpose are said apart, and where all of it is kept at the end.
 import type { Program } from "../check/program.ts";
 import type { Field, Item } from "../syntax/parser.ts";
+import { showDuration } from "../syntax/show.ts";
 import { programMap, readersOf } from "./map.ts";
 
 export type Kept = { field: string; whose: string; kept: string; receivedBy: string[] };
@@ -15,7 +16,7 @@ export function processingOf(prog: Program): Processing {
   const kept = (record: Item & { k: "record" }, field: Field): Kept => ({
     field: `${record.name}.${field.name}`,
     whose: `the person ${field.personal} names`,
-    kept: field.keep !== undefined ? `${days(field.keep)} after it is written, or until forget` : "until forget",
+    kept: field.keep !== undefined ? `${showDuration(field.keep)} after it is written, or until forget` : "until forget",
     receivedBy: readersOf(prog, record, field),
   });
   const personal = [...prog.records.values()].flatMap((record) => record.fields.filter((field) => field.personal).map((field) => ({ record, field })));
@@ -36,13 +37,6 @@ export function processingOf(prog: Program): Processing {
     where: "the program's log, on its server, each personal value sealed with a key of its person kept apart from the log, so a copy or a backup of the log cannot open it once the key is deleted",
     rights: "skelpy person <id> exports what is held about a person; skelpy forget <id>, or forget in the program, deletes their key and clears their values",
   };
-}
-
-function days(ms: number): string {
-  const day = 86_400_000;
-  if (ms % (365 * day) === 0) return `${ms / (365 * day)} year${ms === 365 * day ? "" : "s"}`;
-  if (ms % day === 0) return `${ms / day} day${ms === day ? "" : "s"}`;
-  return `${ms} ms`;
 }
 
 // The record as a person reads it.

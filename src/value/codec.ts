@@ -15,6 +15,9 @@ const T_FORGOTTEN = 11;
 const T_TYPED = 12;
 const T_SEALED = 13;
 const T_LOCKED = 14;
+// A person's value that the program keeps for a time, and the end of the day it is cleared after.
+const T_PERSONAL_UNTIL = 15;
+const T_LOCKED_UNTIL = 16;
 
 // Bytes that this module allocates itself, and so never a view of a shared buffer, which a socket or a response takes.
 export type Bytes = Uint8Array<ArrayBuffer>;
@@ -134,7 +137,8 @@ function writeOne(v: Value, parts: Uint8Array[]) {
       }
       return;
     case "personal":
-      parts.push(new Uint8Array([T_PERSONAL]));
+      parts.push(new Uint8Array([v.until === undefined ? T_PERSONAL : T_PERSONAL_UNTIL]));
+      if (v.until !== undefined) parts.push(i64(v.until));
       write(v.subject, parts);
       write(v.v, parts);
       return;
@@ -145,7 +149,8 @@ function writeOne(v: Value, parts: Uint8Array[]) {
       parts.push(new Uint8Array([T_SEALED]));
       return;
     case "locked":
-      parts.push(new Uint8Array([T_LOCKED]));
+      parts.push(new Uint8Array([v.until === undefined ? T_LOCKED : T_LOCKED_UNTIL]));
+      if (v.until !== undefined) parts.push(i64(v.until));
       write(v.subject, parts);
       parts.push(u32(v.box.length));
       parts.push(v.box);
@@ -196,17 +201,23 @@ function read(r: { buf: Uint8Array; i: number }): Value {
     }
     case T_PERSONAL:
       return { t: "personal", subject: read(r), v: read(r) };
+    case T_PERSONAL_UNTIL: {
+      const until = readI64(r);
+      return { t: "personal", subject: read(r), v: read(r), until };
+    }
     case T_FORGOTTEN:
       return { t: "forgotten" };
     case T_SEALED:
       return { t: "sealed" };
-    case T_LOCKED: {
+    case T_LOCKED:
+    case T_LOCKED_UNTIL: {
+      const until = tag === T_LOCKED_UNTIL ? readI64(r) : undefined;
       const subject = read(r);
       const n = readU32(r);
       need(r, n);
       const box = r.buf.slice(r.i, r.i + n);
       r.i += n;
-      return { t: "locked", subject, box };
+      return { t: "locked", subject, box, ...(until !== undefined ? { until } : {}) };
     }
     case T_TAG:
       return { t: "tag", name: readText(r) };

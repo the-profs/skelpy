@@ -31,7 +31,6 @@ export function checkPurposes(prog: Program) {
       for (const name of field.purposes ?? []) used.add(name);
       if (!field.personal && field.purposes) err(span, `${record.name}.${field.name} is no person's, and only a person's data is kept for a purpose`, `personal ${field.name} of <the field that names the person>`);
       if (!field.personal && field.keep !== undefined) err(span, `${record.name}.${field.name} is no person's, and only a person's data is cleared after a time`, "remove keep, or say whose it is");
-      else if (field.keep !== undefined) err(span, `${record.name}.${field.name} says keep, and clearing a person's value on time is not built yet`, "remove keep: until it is, a value is kept until forget, as roadmap 4.4 says");
     }
   }
   const users: User[] = [...prog.effects.values(), ...prog.pures.values(), ...prog.views.values(), ...prog.messages.values()];

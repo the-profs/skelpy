@@ -1,8 +1,15 @@
 import { describe, expect, test } from "bun:test";
-import { load } from "../src/runtime/world.ts";
+import { join } from "path";
+import { readFileSync } from "fs";
+import { load, World } from "../src/runtime/world.ts";
+import { attachLog, copyLog, keysPath, readLogBytes } from "../src/log/disk.ts";
+import { fileKeys, keyOf, memoryKeys } from "../src/log/keys.ts";
+import { field, listOf, vtext, type Value } from "../src/value/value.ts";
 import { processingOf, processingText } from "../src/tools/processing.ts";
 import { programMap } from "../src/tools/map.ts";
-import { mistakesOf, programOf } from "./helpers.ts";
+import { folders, mistakesOf, programOf } from "./helpers.ts";
+
+const folder = folders("purpose");
 
 // A desk: a ticket's note is kept for support, its phone for no stated purpose; `uses` is what each declaration says.
 const desk = (uses: { open?: string; view?: string; pure?: string; message?: string; extra?: string } = {}) => `purpose support "Answering a person's questions about their order"
@@ -98,7 +105,90 @@ describe("the record of processing", () => {
     expect(processingText(processingOf(load("shared n = 0\n")))).toContain("The program keeps no personal data.");
   });
 
-  test("keep is refused until clearing on time is built", () => {
-    expect(reasons(desk().replace("Text for support\n", "Text keep 2.years for support\n"))).toEqual(["6: Ticket.note says keep, and clearing a person's value on time is not built yet"]);
+});
+
+describe("a person's value kept for a time", () => {
+  const kept = `purpose support "Answering a person's questions about their order"
+
+record Ticket {
+  id: Id
+  owner: Id
+  turn: Int
+  personal note of owner: Text keep 2.days for support
+  personal phone of owner: Text
+}
+
+shared tickets: List[Ticket] = []
+
+effect open(personal note of caller: Text, personal phone of caller: Text) for support {
+  allow anyone
+  tickets[caller] <- Ticket { id: caller, owner: caller, turn: 0, note: note, phone: phone }
+}
+
+effect bump(id: Id) {
+  allow anyone
+  if tickets[id] is some(t) {
+    tickets[id].turn <- t.turn + 1
+  }
+}
+`;
+  const DAY = 86_400_000;
+  const noteOf = (world: { read(name: string): Value | undefined }) => {
+    const row = listOf(world.read("tickets"))[0]!;
+    return field(row, "note")!;
+  };
+
+  test("is cleared when the day after it ends, in the state, in the log, and in a copy made before", () => {
+    const dir = folder();
+    const path = join(dir, "desk.sky.log");
+    const world = new World(load(kept));
+    attachLog(world, path);
+    const anna = world.session("anna");
+    world.call("open", "anna", [vtext("call me"), vtext("555")]);
+    const note = noteOf(world);
+    expect(note.t === "personal" && note.until).toBe(((world.time + 2n * BigInt(DAY) + BigInt(DAY) - 1n) / BigInt(DAY)) * BigInt(DAY));
+    // A row written again keeps the day its value is cleared after.
+    world.advance(DAY);
+    world.call("bump", "anna", [anna]);
+    expect(noteOf(world)).toEqual(note.t === "personal" ? { ...note } : note);
+    world.flush?.();
+    const before = join(dir, "before.log");
+    copyLog(path, before);
+    expect(world.nextDue()).not.toBeNull();
+    world.advance(2 * DAY);
+    expect(noteOf(world)).toEqual({ t: "forgotten" });
+    // What is not kept for a time stays, and the clearing is an event of the clock.
+    expect(field(listOf(world.read("tickets"))[0]!, "phone")).toMatchObject({ t: "personal", v: vtext("555") });
+    expect(world.log.at(-1)!.name).toBe("keep");
+    world.flush?.();
+    world.closeLog?.();
+    // The log read again, and the copy made before the day ended, hold it forgotten: its key is gone.
+    for (const file of [path, before]) {
+      const again = new World(load(kept));
+      again.keys = fileKeys(keysPath(path));
+      again.loadLog(readLogBytes(file));
+      expect(noteOf(again)).toEqual({ t: "forgotten" });
+      expect(field(listOf(again.read("tickets"))[0]!, "phone")).toMatchObject({ t: "personal", v: vtext("555") });
+      again.keys.close();
+    }
+    // The value is in no file as it was written.
+    for (const file of [path, before]) expect(readFileSync(file).includes(Buffer.from("call me"))).toBe(false);
+  });
+
+  test("goes with its person when they are forgotten", () => {
+    const keys = memoryKeys();
+    keys.make("ab");
+    keys.make(keyOf("ab", 10n));
+    keys.make(keyOf("cd", 10n));
+    keys.drop(["ab"]);
+    expect([keys.get("ab"), keys.get(keyOf("ab", 10n)), keys.get(keyOf("cd", 10n))].map((key) => key === undefined)).toEqual([true, true, false]);
+    expect(keys.expire(9n)).toEqual([]);
+    expect(keys.expire(10n)).toEqual([keyOf("cd", 10n)]);
+  });
+
+  test("is said in the record of processing and the map", () => {
+    const prog = load(kept);
+    expect(processingOf(prog).purposes[0]!.data[0]!.kept).toBe("2 days after it is written, or until forget");
+    expect(programMap(prog).guarantees).toContain("Ticket.note is personal data of owner, kept for support for 2 days, which forget clears; it reaches no window and no other effect");
   });
 });

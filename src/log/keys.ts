@@ -20,8 +20,12 @@ export type KeyStore = {
   // A forget of these people is about to be written as the event `seq`: said on disk first, so that a crash between
   // the log and the keys leaves the keys of a forget that is in the log to be deleted when the log is opened.
   plan(subjects: string[], seq: bigint): void;
-  // The keys of people who were forgotten, deleted, on disk before it returns.
+  // The keys of people who were forgotten, deleted, on disk before it returns: each person's key and each key of
+  // theirs for a day, `<subject>@<end of day>`, which seals a value the program keeps until then.
   drop(subjects: string[]): void;
+  // The keys for days that have ended by `now`, deleted, on disk before it returns: every value sealed with one is
+  // cleared at once, in the log and in every copy of it. The keys it deleted are returned.
+  expire(now: bigint): string[];
   // A forget that was not written: its people keep their keys.
   cancel(subjects: string[]): void;
   // The forgets said and not yet done, each with the event it was to be.
@@ -52,6 +56,23 @@ function sealings(keys: () => KeyStore) {
   };
 }
 
+// The key a value is sealed with: its person's, or, for a value the program keeps for a time, its person's key for
+// the day it is cleared after.
+export function keyOf(subject: string, until: bigint | undefined): string {
+  return until === undefined ? subject : `${subject}@${until}`;
+}
+
+// The keys a forget of these people deletes: each one's key and each key of theirs for a day.
+function withDays(subjects: string[], held: Iterable<string>): string[] {
+  const people = new Set(subjects);
+  return [...subjects, ...[...held].filter((key) => key.includes("@") && people.has(key.slice(0, key.indexOf("@"))))];
+}
+
+// The keys for days that have ended by `now`.
+function ended(held: Iterable<string>, now: bigint): string[] {
+  return [...held].filter((key) => key.includes("@") && BigInt(key.slice(key.indexOf("@") + 1)) <= now);
+}
+
 // The keys of a world that keeps no log: they live as long as it does.
 export function memoryKeys(): KeyStore {
   const keys = new Map<string, string>();
@@ -74,11 +95,18 @@ export function memoryKeys(): KeyStore {
       for (const subject of subjects) plans.set(subject, seq);
     },
     drop(subjects) {
-      for (const subject of subjects) {
+      const gone = withDays(subjects, keys.keys());
+      for (const subject of gone) {
         keys.delete(subject);
         plans.delete(subject);
       }
-      derived.forget(subjects);
+      derived.forget(gone);
+    },
+    expire(now) {
+      const gone = ended(keys.keys(), now);
+      for (const key of gone) keys.delete(key);
+      derived.forget(gone);
+      return gone;
     },
     cancel(subjects) {
       for (const subject of subjects) plans.delete(subject);
@@ -142,14 +170,27 @@ export function fileKeys(path: string): KeyStore {
       })();
     },
     drop(subjects) {
+      const gone = withDays(subjects, cache.keys());
       db.transaction(() => {
-        for (const subject of subjects) {
+        for (const subject of gone) {
           remove.run(subject);
           unplan.run(subject);
         }
       })();
-      for (const subject of subjects) cache.delete(subject);
-      derived.forget(subjects);
+      for (const subject of gone) cache.delete(subject);
+      derived.forget(gone);
+    },
+    expire(now) {
+      // A key made and not yet on disk is written first, so it is not written again after it is deleted.
+      sync();
+      const gone = ended(cache.keys(), now);
+      if (!gone.length) return gone;
+      db.transaction(() => {
+        for (const key of gone) remove.run(key);
+      })();
+      for (const key of gone) cache.delete(key);
+      derived.forget(gone);
+      return gone;
     },
     cancel(subjects) {
       db.transaction(() => {
@@ -173,11 +214,12 @@ export function lockPersonal(value: Value, keys: KeyStore): Value {
   if (value.t === "personal") {
     const subject = value.subject.t === "id" ? idKey(value.subject) : null;
     if (subject === null) return value;
+    const key = keyOf(subject, value.until);
     const iv = randomBytes(12);
-    const cipher = createCipheriv("aes-256-gcm", keys.sealing(subject, true)!, iv);
-    cipher.setAAD(Buffer.from(subject));
+    const cipher = createCipheriv("aes-256-gcm", keys.sealing(key, true)!, iv);
+    cipher.setAAD(Buffer.from(key));
     const sealed = Buffer.concat([cipher.update(encode(value.v)), cipher.final()]);
-    return { t: "locked", subject: value.subject, box: new Uint8Array(Buffer.concat([iv, cipher.getAuthTag(), sealed])) };
+    return { t: "locked", subject: value.subject, box: new Uint8Array(Buffer.concat([iv, cipher.getAuthTag(), sealed])), ...(value.until !== undefined ? { until: value.until } : {}) };
   }
   return mapChanged(value, (child) => lockPersonal(child, keys));
 }
@@ -186,7 +228,7 @@ export function lockPersonal(value: Value, keys: KeyStore): Value {
 // forgotten.
 export function unlockPersonal(value: Value, keys: KeyStore): Value {
   if (value.t === "locked") {
-    const subject = value.subject.t === "id" ? idKey(value.subject) : null;
+    const subject = value.subject.t === "id" ? keyOf(idKey(value.subject), value.until) : null;
     // The key of a person as AES-256 takes it is not the one that seals their values in a hash.
     const key = subject === null ? undefined : keys.sealing(subject, false);
     if (!key || value.box.length < 28) return { t: "forgotten" };
@@ -196,7 +238,7 @@ export function unlockPersonal(value: Value, keys: KeyStore): Value {
       decipher.setAAD(Buffer.from(subject!));
       decipher.setAuthTag(box.subarray(12, 28));
       const opened = Buffer.concat([decipher.update(box.subarray(28)), decipher.final()]);
-      return { t: "personal", subject: value.subject, v: decode(new Uint8Array(opened)) };
+      return { t: "personal", subject: value.subject, v: decode(new Uint8Array(opened)), ...(value.until !== undefined ? { until: value.until } : {}) };
     } catch {
       // A box that does not open with the key it names was not written by this log.
       throw new Error("a person's value in the log does not open with their key");
