@@ -92,6 +92,7 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 ### Fixed
 
 - A word of three letters on the line after an amount was read as its currency: `let one = 1` and then `one` was the amount 1 ONE, so the effect gave nothing, and two `own` values on two lines did not compile, which cost agents of the measure most of their turns. A currency is on its amount's line.
+- A command or the MCP `check` given a program's `sky.json` or one of its views read it as a `.sky` file, and said `unexpected {`: it checks the program of that folder. A name another file reads and its file does not export says how, `write export before it in orders.sky, export effect place`, where it said only to export it.
 - A kind written as TypeScript writes it, `List<Slot>`, says that a kind takes what it holds in brackets, `List[Slot]`, where it said only that an `=` was expected.
 - An amount of money in a failed `expect` and in `skelpy map` was written `75 EUR`, which does not read back as a program; it is `75 eur`, as a program writes it.
 

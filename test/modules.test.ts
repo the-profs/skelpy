@@ -86,6 +86,9 @@ describe("a program in many files", () => {
     const brought = mistakes({ ...home("  import orders { double }", "<p>{double(2)}</p>"), "orders.sky": orders });
     expect(brought[0]).toBe("Home.skyview:2: double is private to orders.sky");
     expect(mistakes({ "app.sky": `import orders { double }\n\nexport pure twice() -> Int { double(2) }\n`, "orders.sky": orders })[0]).toBe("app.sky:1: double is private to orders.sky");
+    // The help writes the export out, as agents of the measure needed it: every run read a private name from a view.
+    const help = mistakesOf(() => program({ ...home("  import app { stock }", "<p>{stock}</p>", "shared stock = 5\n") }))[0]!.help;
+    expect(help).toBe("write export before it in the program's file, export shared stock: another file reads only what a file exports");
   });
 
   test("only a module's own effects write its state", () => {
