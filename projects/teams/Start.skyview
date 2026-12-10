@@ -8,7 +8,7 @@
   <main class="page">
     <h1>Your companies</h1>
     <p class="number">Your number: <code>{caller}</code></p>
-    <ul class="list">
+    <ul class="list" role="list">
       <li s-for="m in mine key m.id">
         <span s-if="m.company_name is some(named)">{named}</span>
         <span s-else>A new company</span>

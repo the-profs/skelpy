@@ -8,7 +8,7 @@
   <main class="page">
     <button type="button" class="back" @click="go Start()">your companies</button>
     <h1 s-for="c in here key c.id">{c.name}</h1>
-    <ul class="list">
+    <ul class="list" role="list">
       <li s-for="p in all_projects key p.id">
         <span>{p.title}</span>
         <span s-if="p.done" class="done">done</span>

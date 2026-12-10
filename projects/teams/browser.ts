@@ -27,7 +27,7 @@ try {
     await page.getByRole("button", { name: "make" }).click();
   };
   const enter = async (page: Page, name: string) => {
-    await page.getByRole("listitem").filter({ hasText: name }).getByRole("button", { name: "open" }).click();
+    await page.locator("li", { hasText: name }).getByRole("button", { name: "open" }).click({ timeout: 5000 });
     return heading(page, name);
   };
   const add = async (page: Page, title: string) => {
@@ -58,7 +58,9 @@ try {
   await bruno.getByLabel("Number of a person").fill(number);
   await bruno.getByRole("button", { name: "add member" }).click();
   report.check("Globex has two members", await shows(bruno, "2 members"));
-  report.check("Anna is in both companies without a reload", (await shows(anna, "Acme")) && (await shows(anna, "Globex")));
+  const both = (await shows(anna, "Acme")) && (await shows(anna, "Globex"));
+  report.check("Anna is in both companies without a reload", both);
+  if (!both) console.log(`Anna's page: ${await anna.locator("main").innerText()}`);
 
   report.check("Anna works in Globex", await enter(anna, "Globex"));
   report.check("in Globex Anna sees its project", await shows(anna, "Lasers"));
