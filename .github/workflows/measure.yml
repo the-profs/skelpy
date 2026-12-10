@@ -67,6 +67,11 @@ jobs:
       - name: Table
         if: always()
         run: bun measure/report.ts
+      # The results as data, in the log, which is read where the artifact cannot be downloaded: they are what
+      # measure/results/ keeps, and the table is written from them.
+      - name: Results
+        if: always()
+        run: cat measure/results/*.json || true
       # What each run did, in the log: the folders of the runs are in the artifact too, but a log can be read where
       # an artifact cannot be downloaded.
       - name: Digest

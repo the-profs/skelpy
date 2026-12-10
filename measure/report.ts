@@ -9,21 +9,23 @@ const END = "<!-- measure:end -->";
 
 // A run of before the sessions was cold, and did not count its cached tokens or its turns before writing.
 const startOf = (run: Run) => run.start ?? "cold";
-const allTokens = (run: Run) => run.tokens.input + (run.tokens.cached ?? 0) + run.tokens.output;
+// The tokens a task added: what the model read that was not in its provider's cache, and what it wrote. What it read
+// again from the cache is the conversation before, which a warm task carries whole, and is counted apart.
+const newTokens = (run: Run) => run.tokens.input + run.tokens.output;
 const mean = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / xs.length;
 const fixed = (n: number) => n.toFixed(1);
 
 export function table(runs: Run[]): string {
   if (!runs.length) return "No run has been made yet: the numbers come from `bun measure/run.ts`, with a key of the model's API.";
-  const rows: string[] = ["| Model | Task | Language | Start | Runs | Compiles | Checks passed | Leaks | Failed checks per run | Leaks refused per run | Turns before writing | Turns per run | Tokens per run | Cached |", "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"];
+  const rows: string[] = ["| Model | Task | Language | Start | Runs | Compiles | Checks passed | Leaks | Failed checks per run | Leaks refused per run | Turns before writing | Turns per run | Tokens per run | Read again per run |", "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"];
   for (const [key, group] of groupBy(runs, (run) => [run.model, run.task, run.language, startOf(run)])) {
     const [model, task, language, start] = key;
     const passed = group.reduce((sum, run) => sum + run.passed, 0);
     const total = group.reduce((sum, run) => sum + run.total, 0);
     const counted = group.filter((run) => run.before && run.tokens.cached !== undefined);
     const before = counted.length ? fixed(mean(counted.map((run) => run.before.turns))) : "-";
-    const cached = counted.length ? `${Math.round((100 * counted.reduce((sum, run) => sum + run.tokens.cached, 0)) / Math.max(1, counted.reduce((sum, run) => sum + allTokens(run), 0)))}%` : "-";
-    rows.push(`| ${model} | ${task} | ${language} | ${start} | ${group.length} | ${group.filter((run) => run.compiles).length} of ${group.length} | ${passed} of ${total} | ${group.reduce((sum, run) => sum + run.leaked, 0)} | ${fixed(mean(group.map((run) => run.failedChecks)))} | ${fixed(mean(group.map((run) => run.leaksRefused)))} | ${before} | ${fixed(mean(group.map((run) => run.turns)))} | ${Math.round(mean(group.map(allTokens)))} | ${cached} |`);
+    const cached = counted.length ? String(Math.round(mean(counted.map((run) => run.tokens.cached)))) : "-";
+    rows.push(`| ${model} | ${task} | ${language} | ${start} | ${group.length} | ${group.filter((run) => run.compiles).length} of ${group.length} | ${passed} of ${total} | ${group.reduce((sum, run) => sum + run.leaked, 0)} | ${fixed(mean(group.map((run) => run.failedChecks)))} | ${fixed(mean(group.map((run) => run.leaksRefused)))} | ${before} | ${fixed(mean(group.map((run) => run.turns)))} | ${Math.round(mean(group.map(newTokens)))} | ${cached} |`);
   }
   return [rows.join("\n"), ratios(runs)].filter(Boolean).join("\n\n");
 }
@@ -41,7 +43,7 @@ export function ratios(runs: Run[]): string {
       if (!skelpy.length || !typescript.length) continue;
       const of = (side: Run[], value: (run: Run) => number) => mean(side.map(value));
       measures.turns!.push(of(skelpy, (run) => run.turns) / of(typescript, (run) => run.turns));
-      measures.tokens!.push(of(skelpy, allTokens) / of(typescript, allTokens));
+      measures.tokens!.push(of(skelpy, newTokens) / of(typescript, newTokens));
       if ([...skelpy, ...typescript].every((run) => run.before)) measures.after!.push(of(skelpy, (run) => run.turns - run.before.turns) / Math.max(1, of(typescript, (run) => run.turns - run.before.turns)));
     }
     if (!measures.turns!.length) continue;
