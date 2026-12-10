@@ -18,6 +18,7 @@ skelpy test [file.sky | folder] [--simulate [--runs <n>] [--seed <seed>]]
 skelpy graph <file.sky | folder>
 skelpy build <file.sky> [--host] [--runtime <folder>]
 skelpy call <effect> <file.sky> [arguments...] [--remote <url>]
+skelpy person <id-hex> <file.sky>
 skelpy forget <id-hex> <file.sky>
 skelpy operator <link | unlink> <file.sky>
 skelpy copy <file.sky> <dest>
@@ -58,6 +59,8 @@ A built server keeps its log beside itself, `<name>.sky.log`, or in the folder g
 `call` runs an effect as the operator. The words after the file are its arguments, one word for each parameter: `Text` as it is, `Int` and `Money` as whole numbers (`Money` in minor units), `Id` as 32 hex digits. After `ok`, what the effect gave back is printed on a line of its own in the same form, so `course=$(skelpy call open_course app.sky "Spanish A1" ... | tail -1)` keeps it for the next call. `skelpy call open_slot projects/booking/booking.sky 19:00 4` opens a slot. A trimmed log prints a line on standard error and leaves `ok` on standard output. `--remote <url>` sends the call to the server at that address, on another machine too, signed with `SKELPY_OPERATOR_KEY` under the id `SKELPY_OPERATOR_KEY_ID`: the signature covers the effect, its arguments, the time, and a word used once. The server takes it when its `sky.operator.json` (beside the program for `dev`, beside the log for a built server) holds that key, active, the stamp is within five minutes of its clock and not before it started, and the word is new.
 
 `forget` forgets the person with that Id, given as 32 hex digits, as the `forget` statement does, and rewrites the log without their values. It runs the effect `forget` that every program has and that only the operator may run, which is, as if the program said it:
+
+`person` prints as JSON everything the program holds about the person with that Id, for them to read and to take elsewhere (GDPR articles 15 and 20): `values`, each value that holds something of theirs, a row whole with where it is, `tickets[<id>]`; `rows`, each row that names them by their Id and holds nothing of theirs; and `calls`, each call they made, its number, its time, the effect, and what it was given by the names of its parameters. Another person's value in any of these is `"another person's value"`, and not what it is. It reads the log with the keys beside it, as the server would after a restart, and `forgotten` says whether `forget` has run for them, after which their values are `"forgotten"`.
 
 ```sky fragment
 effect forget(subject: Id) {
