@@ -68,7 +68,6 @@ Measured by `bench/commit.ts`, `bench/personal.ts`, `bench/fanout.ts`, and `benc
 ## Organisations
 
 - A migration of a record whose rows are an organisation's does not compile in a program with a tenant; it is to come.
-- An organisation dropped leaves its rows: an effect of it may drop its own row, and its rows stay, in the log and the state, where no call reaches them, since a call in an organisation that is not there is refused. Dropping an organisation with its rows is to come.
 - A window of an organisation works its flows out over the rows of that organisation, through an index of the field each row belongs by, and keeps them past a commit that did not touch them. A call copies the collection it writes, as every write does, so a call costs the copy of the list besides the rows of its organisation: 0.4 to 0.8 ms among 20,000 rows of 100 organisations, against 0.4 ms without a tenant, on a laptop (`bench/tenant.ts` measures it with a window in each).
 
 ## People
