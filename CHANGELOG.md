@@ -91,6 +91,8 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 
 ### Fixed
 
+- A word of three letters on the line after an amount was read as its currency: `let one = 1` and then `one` was the amount 1 ONE, so the effect gave nothing, and two `own` values on two lines did not compile, which cost agents of the measure most of their turns. A currency is on its amount's line.
+- A kind written as TypeScript writes it, `List<Slot>`, says that a kind takes what it holds in brackets, `List[Slot]`, where it said only that an `=` was expected.
 - An amount of money in a failed `expect` and in `skelpy map` was written `75 EUR`, which does not read back as a program; it is `75 eur`, as a program writes it.
 
 - What a component is given is checked against the kind of its prop: `Tag(label: 1)` for `component Tag(label: Text)` compiled, and showed `1`; it now does not compile, where it is given. A mistake inside a component used in many places is said once.
