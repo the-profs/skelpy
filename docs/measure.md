@@ -43,22 +43,39 @@ The sessions run together, `--parallel` at once (4 unless said). Each task's fol
 
 ## Results
 
-Three runs of each task in each language with `deepseek-flash`, on 10 December 2026, after the screens became views (roadmap 3.9), by the workflow `Measure` at commit `e3b0ddd`:
+Three sessions of each language with `deepseek-flash`, on 10 December 2026, by the workflow `Measure` at commit `2eabf58`: each task once cold and twice warm, in both languages. The results are in `measure/results/`, and the table is written from them:
 
 <!-- measure:begin -->
-| Model | Task | Language | Runs | Compiles | Checks passed | Leaks | Failed checks per run | Leaks refused per run | Turns per run | Tokens per run |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| deepseek-flash | bookings | skelpy | 3 | 3 of 3 | 18 of 18 | 0 | 2.3 | 1.0 | 21.3 | 56306.3 |
-| deepseek-flash | bookings | typescript | 3 | 3 of 3 | 18 of 18 | 0 | 1.3 | 0.0 | 8.0 | 9213.0 |
-| deepseek-flash | notes | skelpy | 3 | 3 of 3 | 12 of 12 | 0 | 2.3 | 0.0 | 25.3 | 53117.7 |
-| deepseek-flash | notes | typescript | 3 | 3 of 3 | 12 of 12 | 0 | 0.0 | 0.0 | 4.7 | 10439.0 |
-| deepseek-flash | stock | skelpy | 3 | 3 of 3 | 9 of 9 | 0 | 1.0 | 0.0 | 11.7 | 20999.3 |
-| deepseek-flash | stock | typescript | 3 | 3 of 3 | 9 of 9 | 0 | 0.0 | 0.0 | 5.0 | 4672.7 |
+| Model | Task | Language | Start | Runs | Compiles | Checks passed | Leaks | Failed checks per run | Leaks refused per run | Turns before writing | Turns per run | Tokens per run | Read again per run |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| deepseek-flash | bookings | skelpy | cold | 1 | 1 of 1 | 6 of 6 | 0 | 0.0 | 0.0 | 4.0 | 10.0 | 41707 | 260480 |
+| deepseek-flash | bookings | skelpy | warm | 2 | 2 of 2 | 12 of 12 | 0 | 3.0 | 0.5 | 2.0 | 15.0 | 30150 | 888256 |
+| deepseek-flash | bookings | typescript | cold | 1 | 1 of 1 | 6 of 6 | 0 | 0.0 | 0.0 | 0.0 | 3.0 | 7862 | 15744 |
+| deepseek-flash | bookings | typescript | warm | 2 | 2 of 2 | 12 of 12 | 0 | 0.0 | 0.0 | 1.0 | 4.5 | 10250 | 73024 |
+| deepseek-flash | notes | skelpy | cold | 1 | 1 of 1 | 4 of 4 | 0 | 5.0 | 0.0 | 5.0 | 29.0 | 52610 | 1070208 |
+| deepseek-flash | notes | skelpy | warm | 2 | 2 of 2 | 8 of 8 | 0 | 3.0 | 0.0 | 1.0 | 17.0 | 23472 | 1068288 |
+| deepseek-flash | notes | typescript | cold | 1 | 1 of 1 | 4 of 4 | 0 | 0.0 | 0.0 | 1.0 | 6.0 | 10734 | 29440 |
+| deepseek-flash | notes | typescript | warm | 2 | 2 of 2 | 8 of 8 | 0 | 1.0 | 0.0 | 1.0 | 5.5 | 7217 | 75008 |
+| deepseek-flash | stock | skelpy | cold | 1 | 1 of 1 | 3 of 3 | 0 | 1.0 | 0.0 | 3.0 | 11.0 | 22507 | 175360 |
+| deepseek-flash | stock | skelpy | warm | 2 | 2 of 2 | 6 of 6 | 0 | 0.5 | 0.0 | 0.5 | 8.5 | 4765 | 483840 |
+| deepseek-flash | stock | typescript | cold | 1 | 1 of 1 | 3 of 3 | 0 | 2.0 | 0.0 | 0.0 | 5.0 | 4831 | 15488 |
+| deepseek-flash | stock | typescript | warm | 2 | 2 of 2 | 6 of 6 | 0 | 1.0 | 0.0 | 0.5 | 5.0 | 5366 | 72896 |
+
+Skelpy over TypeScript, in times:
+
+| Model | Start | Tasks | Turns | Turns after writing | Tokens |
+| --- | --- | --- | --- | --- | --- |
+| deepseek-flash | cold | 3 | 2.2 to 4.8 | 1.6 to 4.8 | 4.7 to 5.3 |
+| deepseek-flash | warm | 3 | 1.7 to 3.3 | 1.8 to 3.7 | 0.9 to 3.3 |
 <!-- measure:end -->
 
-Every program compiled and passed every hidden check, in both languages, and none leaked; two Skelpy runs of the bookings wrote a leak the compiler refused, three in all, and then wrote it so it did not leak. Skelpy took 2.3 to 5.4 times the turns of TypeScript, and 4.5 to 6.1 times the tokens.
+Every program compiled and passed every hidden check, in both languages, and none leaked; one Skelpy run of the bookings wrote a leak the compiler refused, and then wrote it so it did not leak.
 
-The two runs before it, on the same day, are why the compiler changed in between. The first passed every hidden check too, and showed agents losing turns to a message that gave no help; the second had two Skelpy runs that did not compile, in 40 turns, because a word on the line after an amount was read as its currency, so two `own` values on two lines did not compile. Both were fixed before this run, with help for a prop outside `props(...)`, the export written out for a name another file reads, and a manifest or a view checked as its program. What the agents still spend turns on: a name a view reads that its module does not export, in every run, and a list inside a row walked by a `for` in a screen, which a screen does not do.
+**What learning costs.** A cold Skelpy task spent 3 to 5 turns before it wrote a file, reading the documentation, where TypeScript spent 0 or 1; warm, Skelpy spent 0.5 to 2. The tokens show it most: cold, Skelpy took about 5 times the tokens of TypeScript, and warm 0.9 to 3.3 times, the stock, the smallest task, 4765 tokens against 5366. The turns less so: cold, 2.2 to 4.8 times those of TypeScript, warm 1.7 to 3.3 times; the gap closes for the notes and the stock, and not for the bookings, whose one cold run was short. With one cold run of each task, that is within how much runs vary. What stays warm is turns spent on mistakes of the compiler, about 3 checks that failed per task of the notes and the bookings.
+
+**What the mistakes were.** Over the 9 Skelpy tasks, the first mistake of a check was: a kind written `List<Slot>`, five times, which the help writes out and the agent mends in one turn; a name a view imports that its file does not export, four times, now one mistake whose fix exports it, where before it was two, one of them false; twice, a purpose's name used again for another name; twice, an expression the parser did not expect; and once each, a `where` in a `map`, an `Option[Id]` where a row is read by its `Id`, a flow read outside a screen, a name not known, and a personal value sent on where `forget` could not clear it.
+
+The runs before, on the same day: the first, in which each task was its own conversation, showed Skelpy taking 2.3 to 5.4 times the turns of TypeScript and 4.5 to 6.1 times the tokens, learning and mistakes together, and agents losing turns to a word read as a currency, a prop outside `props(...)`, and a name not exported, which the compiler then said better; the second, the first in sessions, found the false second mistake of a name not exported, fixed before this run.
 
 ## What it does not say yet
 
