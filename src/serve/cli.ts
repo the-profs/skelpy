@@ -15,6 +15,7 @@ import { diffMaps, fieldLine, mapText, programMap } from "../tools/map.ts";
 import { surfacesOf, surfaceText } from "../tools/surface.ts";
 import { whyHistory, whyReaches } from "../tools/why.ts";
 import { exportPerson } from "../tools/person.ts";
+import { processingOf, processingText } from "../tools/processing.ts";
 import { serveMcp } from "../tools/mcp.ts";
 import { moveDeclaration, MoveError } from "../tools/move.ts";
 import { postgresDriver } from "../db/postgres.ts";
@@ -443,6 +444,18 @@ const COMMANDS: Record<string, Command> = {
       const prog = compiled(file, await programText(file));
       const surfaces = surfacesOf(prog, a.pos[1]);
       console.log(a.flags.has("--json") ? JSON.stringify(a.pos[1] ? surfaces[0] : surfaces, null, 2) : surfaces.map(surfaceText).join("\n\n"));
+    },
+  },
+  processing: {
+    args: "<file.sky | folder>",
+    min: 1,
+    max: 1,
+    help: "print the record of processing (GDPR article 30): each purpose, the personal data kept for it, who receives it, and how long it is kept",
+    flags: { "--json": { kind: "switch", help: "print the record as JSON" } },
+    async run(a) {
+      const file = entryOf(a.pos[0]!);
+      const record = processingOf(compiled(file, await programText(file)));
+      console.log(a.flags.has("--json") ? JSON.stringify(record, null, 2) : processingText(record));
     },
   },
   why: {

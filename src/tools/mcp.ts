@@ -20,6 +20,7 @@ import { diagnosticsOf } from "./diagnostics.ts";
 import { diffMaps, fieldLine, mapText, programMap } from "./map.ts";
 import { surfacesOf, surfaceText, type Surface } from "./surface.ts";
 import { whyHistory, whyReaches } from "./why.ts";
+import { processingOf, processingText } from "./processing.ts";
 
 export const MODERN = "2026-07-28";
 const LEGACY = ["2025-11-25", "2025-06-18", "2025-03-26"];
@@ -151,6 +152,13 @@ export const TOOLS: Tool[] = [
     title: "What a screen receives",
     description: "The contract of a screen, which no one writes: each name it reads and where it lives (on the server and kept current, a flow and its view, the address, the window, presence, the device only, a text, the window's state), what of it is a person's and what is a copy that may be old; each pure the window runs; each effect it may call, who may, and what that changes; and the screens it opens. Without screen, every screen.",
     inputSchema: { type: "object", properties: { path: PATH, screen: { type: "string", description: "The name of a screen, its file's name: Home for Home.skyview." } }, required: ["path"], additionalProperties: false },
+    annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
+  },
+  {
+    name: "processing",
+    title: "The record of processing",
+    description: "The record of processing that article 30 of the GDPR asks for, from the program alone: each purpose and what it is for, the personal fields kept for it and whose, who receives them, the declarations that use them, the databases they are written to, and how long each is kept; the personal fields kept for no stated purpose; where it is all kept.",
+    inputSchema: { type: "object", properties: { path: PATH }, required: ["path"], additionalProperties: false },
     annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
   },
   {
@@ -337,6 +345,10 @@ export class McpServer {
           return [changes.length ? changes.join("\n") : "no change to the rules", { changes }];
         }
         return [mapText(map), map as unknown as Json];
+      }
+      case "processing": {
+        const record = processingOf(this.compiled(this.inside(args.path)));
+        return [processingText(record), record as unknown as Json];
       }
       case "why": {
         const file = this.inside(args.path);

@@ -264,6 +264,7 @@ bun src/serve/cli.ts dev examples/bistro/bistro.sky
 | `skelpy explain <kind>` | Print the page of a kind of mistake, with the program fixed |
 | `skelpy build <file.sky>` | Write a standalone server for each system under `dist/` |
 | `skelpy person <id> <file.sky>` | Print as JSON everything held about one person |
+| `skelpy processing <file.sky>` | Print the record of processing (GDPR article 30) |
 | `skelpy forget <id> <file.sky>` | Clear everything personal about one person |
 | `skelpy mcp` | Serve the language to an AI agent |
 

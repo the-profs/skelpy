@@ -6,7 +6,7 @@ import { showType, showExpr } from "../syntax/show.ts";
 import type { Program } from "../check/program.ts";
 import type { Action, Ui } from "../syntax/ui.ts";
 import type { SExpr } from "../syntax/expr.ts";
-import type { Item, Stmt } from "../syntax/parser.ts";
+import type { Field, Item, Stmt } from "../syntax/parser.ts";
 import { eachUi, innerBlocks, walkExpr, walkStmts } from "../check/walk.ts";
 import { replicaRecord } from "../check/effect/replica.ts";
 
@@ -198,39 +198,12 @@ export function programMap(prog: Program): ProgramMap {
 // only when where a value can go changes, so `--diff` shows a review exactly that.
 function guaranteesOf(prog: Program, screens: ScreenMap[]): string[] {
   const out: string[] = [];
-  const to = (allow: SExpr | null) => (!allow || (allow.k === "name" && allow.n === "anyone") ? "anyone" : `whoever ${showExpr(allow)} lets in`);
-  // The rows a flow gives, as a way a field reaches a window: a view no flow shows reaches none.
-  const rowsOf = (view: string) => [...prog.flows.values()].filter((flow) => flow.view === view).map((flow) => `flow ${flow.name}${flow.where ? ` (rows where ${showExpr(flow.where)})` : ""}`);
   for (const record of prog.records.values()) {
     for (const item of record.fields) {
-      // Who reads the field, and through what.
-      const ways = new Map<string, Set<string>>();
-      const way = (reader: string, through: string) => ways.set(reader, (ways.get(reader) ?? new Set()).add(through));
-      for (const view of prog.views.values()) {
-        if (view.of !== record.name || !view.fields.includes(item.name)) continue;
-        const owner = view.owned.find((one) => one.name === item.name)?.to ?? item.personal;
-        for (const rows of rowsOf(view.name)) way(owner ? `the person ${owner} names` : to(view.allow), rows);
-      }
-      for (const view of prog.views.values()) {
-        for (const lookup of view.lookups) {
-          if (replicaRecord(prog, lookup.replica) !== record.name || lookup.field !== item.name) continue;
-          for (const rows of rowsOf(view.name)) way(to(view.allow), `a copy in ${rows}`);
-        }
-      }
-      for (const total of prog.totals.values()) {
-        const flow = prog.flows.get(total.flow);
-        const view = flow ? prog.views.get(flow.view) : undefined;
-        if (!flow || view?.of !== record.name) continue;
-        let read = false;
-        walkExpr(total.expr.body, (e) => {
-          if (e.k === "field" && e.a.k === "name" && e.a.n === total.expr.item && e.name === item.name) read = true;
-        });
-        if (read) way(to(view.allow), `the ${total.expr.agg} of flow ${flow.name}, and not row by row`);
-      }
-      for (const message of prog.messages.values()) if (message.of === record.name && message.fields.includes(item.name)) way("the effect message " + message.name + " goes to", "the message");
-      const readers = [...ways].sort(([a], [b]) => a.localeCompare(b)).map(([reader, through]) => (reader.startsWith("the effect") ? reader : `${reader}, through ${[...through].sort().join(", ")}`));
+      const readers = readersOf(prog, record, item);
       const reaches = readers.length ? `reaches ${readers.join("; ")}, and no one else` : "reaches no window and no other effect";
-      out.push(`${record.name}.${item.name}${item.personal ? ` is personal data of ${item.personal}, which forget clears; it` : ""} ${reaches}`);
+      const kept = item.purposes ? `, kept for ${item.purposes.join(", ")}` : "";
+      out.push(`${record.name}.${item.name}${item.personal ? ` is personal data of ${item.personal}${kept}, which forget clears; it` : ""} ${reaches}`);
     }
   }
   for (const shared of prog.shared.values()) {
@@ -240,6 +213,39 @@ function guaranteesOf(prog: Program, screens: ScreenMap[]): string[] {
   }
   for (const secret of prog.secrets) out.push(`secret ${secret.name} reaches no window and no log`);
   return out;
+}
+
+// Who receives a field of a record, and through what, as the compiler enforces it: each view's readers through each
+// flow of it, a copy a view reads from a replica, a total, and the effect a message goes to. A view no flow shows
+// reaches no one. The record of processing names the same recipients.
+export function readersOf(prog: Program, record: Item & { k: "record" }, item: Field): string[] {
+  const to = (allow: SExpr | null) => (!allow || (allow.k === "name" && allow.n === "anyone") ? "anyone" : `whoever ${showExpr(allow)} lets in`);
+  const rowsOf = (view: string) => [...prog.flows.values()].filter((flow) => flow.view === view).map((flow) => `flow ${flow.name}${flow.where ? ` (rows where ${showExpr(flow.where)})` : ""}`);
+  const ways = new Map<string, Set<string>>();
+  const way = (reader: string, through: string) => ways.set(reader, (ways.get(reader) ?? new Set()).add(through));
+  for (const view of prog.views.values()) {
+    if (view.of !== record.name || !view.fields.includes(item.name)) continue;
+    const owner = view.owned.find((one) => one.name === item.name)?.to ?? item.personal;
+    for (const rows of rowsOf(view.name)) way(owner ? `the person ${owner} names` : to(view.allow), rows);
+  }
+  for (const view of prog.views.values()) {
+    for (const lookup of view.lookups) {
+      if (replicaRecord(prog, lookup.replica) !== record.name || lookup.field !== item.name) continue;
+      for (const rows of rowsOf(view.name)) way(to(view.allow), `a copy in ${rows}`);
+    }
+  }
+  for (const total of prog.totals.values()) {
+    const flow = prog.flows.get(total.flow);
+    const view = flow ? prog.views.get(flow.view) : undefined;
+    if (!flow || view?.of !== record.name) continue;
+    let read = false;
+    walkExpr(total.expr.body, (e) => {
+      if (e.k === "field" && e.a.k === "name" && e.a.n === total.expr.item && e.name === item.name) read = true;
+    });
+    if (read) way(to(view.allow), `the ${total.expr.agg} of flow ${flow.name}, and not row by row`);
+  }
+  for (const message of prog.messages.values()) if (message.of === record.name && message.fields.includes(item.name)) way(`the effect message ${message.name} goes to`, "the message");
+  return [...ways].sort(([a], [b]) => a.localeCompare(b)).map(([reader, through]) => (reader.startsWith("the effect") ? reader : `${reader}, through ${[...through].sort().join(", ")}`));
 }
 
 // Who sees each field of each record, and through what: a view, and the flows and screens that show it; a total a

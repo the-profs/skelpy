@@ -337,7 +337,10 @@ class Resolver {
         return item;
       case "record":
         item.name = canonical(this.module, item.name);
-        for (const field of item.fields) this.type(field.type);
+        for (const field of item.fields) {
+          this.type(field.type);
+          if (field.purposes) field.purposes = field.purposes.map((name) => this.ref(name, field.span ?? item.span));
+        }
         return item;
       case "migrate":
         item.record = this.ref(item.record, item.span);
@@ -349,9 +352,11 @@ class Resolver {
         item.of = this.ref(item.of, item.span);
         if (item.k === "view") for (const lookup of item.lookups) lookup.replica = this.ref(lookup.replica, lookup.span);
         if (item.allow) item.allow = this.expr(item.allow);
+        if (item.purposes) item.purposes = item.purposes.map((name) => this.ref(name, item.span));
         return item;
       case "pure":
         item.name = canonical(this.module, item.name);
+        if (item.purposes) item.purposes = item.purposes.map((name) => this.ref(name, item.span));
         this.params(item.params);
         this.type(item.ret);
         item.body = this.expr(item.body);
@@ -361,6 +366,7 @@ class Resolver {
         this.params(item.params);
         if (item.ret) this.type(item.ret);
         item.locks = item.locks.map((name) => this.ref(name, item.span));
+        if (item.purposes) item.purposes = item.purposes.map((name) => this.ref(name, item.span));
         for (const read of item.reads) {
           read.name = this.ref(read.name, read.span);
           if (read.key) read.key = this.expr(read.key);
@@ -423,6 +429,7 @@ class Resolver {
       case "old-component":
         return item;
       case "asset":
+      case "purpose":
         item.name = canonical(this.module, item.name);
         return item;
     }

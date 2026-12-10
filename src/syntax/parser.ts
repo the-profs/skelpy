@@ -60,15 +60,20 @@ export type Lookup = { name: string; replica: string; key: string; field: string
 // A field of a view that reaches only the window of a person the row names: `note to author`.
 export type Owned = { name: string; to: string; span: Span };
 
+// A field of a record: whose it is, when it is a person's, what it is kept for, and how long, in ms.
+export type Field = { name: string; type: SType; personal?: string; purposes?: string[]; keep?: number; span?: Span };
+
 export type Item =
   | { k: "shared"; name: string; type?: SType; init: SExpr; replicaOf?: string; was?: Was; span: Span }
-  | { k: "record"; name: string; fields: { name: string; type: SType; personal?: string }[]; was?: Was; span: Span }
+  | { k: "record"; name: string; fields: Field[]; was?: Was; span: Span }
+  // What a person's data is kept for, with the sentence the record of processing says (docs/design/personal.md).
+  | { k: "purpose"; name: string; text: string; span: Span }
   | { k: "migrate"; record: string; from: number; to: number; body: SExpr; span: Span }
-  | { k: "view"; name: string; of: string; fields: string[]; lookups: Lookup[]; owned: Owned[]; allow: SExpr | null; span: Span }
-  | { k: "message"; name: string; of: string; fields: string[]; allow: SExpr | null; span: Span }
-  | { k: "pure"; name: string; params: Param[]; ret: SType; body: SExpr; span: Span }
+  | { k: "view"; name: string; of: string; fields: string[]; lookups: Lookup[]; owned: Owned[]; allow: SExpr | null; purposes?: string[]; span: Span }
+  | { k: "message"; name: string; of: string; fields: string[]; allow: SExpr | null; purposes?: string[]; span: Span }
+  | { k: "pure"; name: string; params: Param[]; ret: SType; body: SExpr; purposes?: string[]; span: Span }
   // `reads catalog[product]` says that the effect reads a row of a replica, which may be old, and which row.
-  | { k: "effect"; name: string; params: Param[]; ret?: SType; locks: string[]; reads: Read[]; body: Stmt[]; was?: Was; span: Span }
+  | { k: "effect"; name: string; params: Param[]; ret?: SType; locks: string[]; reads: Read[]; body: Stmt[]; was?: Was; purposes?: string[]; span: Span }
   // `own` are a view's own values, on the device (docs/design/views.md); `home` is the view of a screen that opens at `/`.
   // `markup` is a screen of a `.skyview`, which does not write `sees`: it sees the views of the flows it reads.
   | { k: "screen"; name: string; params: Param[]; sees: string[]; allow: SExpr | null; locals: Stmt[]; presence: Stmt[]; own?: Stmt[]; ui: Ui[]; home?: true; was?: Was; span: Span }
@@ -106,7 +111,7 @@ export type Item =
   // `skelpy test --simulate`. `text` is how it is written, to say which one broke.
   | { k: "invariant"; expr: SExpr; text: string; span: Span };
 
-const UNITS = new Set(["ms", "min", "day", "s"]);
+const UNITS = new Set(["ms", "min", "day", "s", "days", "year", "years"]);
 
 // Three letters after an amount are its currency, `5 eur`, except the words that may follow a value in a form:
 // `shared n = 0 was old_n`.
@@ -119,7 +124,7 @@ export const EXPORTABLE: ReadonlySet<Item["k"]> = new Set(["record", "enum", "vi
 
 // What a file of a program may give the other files: every declaration with a name. A test, a migration, a
 // schedule, and an import are not reached by name.
-export const MODULE_EXPORTABLE: ReadonlySet<Item["k"]> = new Set([...EXPORTABLE, "shared", "flow", "secret", "gate", "old-screen", "old-component"]);
+export const MODULE_EXPORTABLE: ReadonlySet<Item["k"]> = new Set([...EXPORTABLE, "shared", "flow", "secret", "gate", "purpose", "old-screen", "old-component"]);
 
 export function parse(source: string, file?: string): Item[] {
   return new Parser(lex(readSource(source), file)).program();
@@ -381,6 +386,14 @@ class Parser {
     if (t.k === "kw" && t.s === "component") return this.component();
     if (t.k === "kw" && t.s === "use") return this.useItem();
     if (t.k === "kw" && t.s === "test") return this.test();
+    if (t.k === "id" && t.s === "purpose" && this.peekAt(1).span.line === t.span.line) {
+      this.i++;
+      const name = this.eatId();
+      const text = this.peek();
+      if (text.k !== "str" || text.parts.some((part) => part.k === "hole")) fail(text.span, `purpose ${name} says what it is in a text, as the record of processing says it`, `purpose ${name} "Answering a person's questions"`);
+      this.i++;
+      return { k: "purpose", name, text: text.parts.map((part) => (part.k === "lit" ? part.s : "")).join(""), span: t.span };
+    }
     // `import` and `invariant` are words only where an item starts, so a field or a parameter may still take the name.
     if (t.k === "id" && t.s === "import") return this.importItem();
     if (t.k === "id" && t.s === "invariant" && this.peekAt(1).span.line === t.span.line) {
@@ -550,6 +563,17 @@ class Parser {
     return { name, subject: this.eatBinder() };
   }
 
+  // `for support, billing`: the purposes a declaration uses a person's data for.
+  private purposes(): string[] {
+    this.eatKw("for");
+    const out = [this.qname()];
+    while (this.isSym(",")) {
+      this.eatSym(",");
+      out.push(this.qname());
+    }
+    return out;
+  }
+
   private migrate(): Item {
     const span = this.eatKw("migrate").span;
     const record = this.qname();
@@ -586,15 +610,29 @@ class Parser {
     const name = this.eatId();
     const was = this.was();
     this.eatSym("{");
-    const fields: { name: string; type: SType; personal?: string }[] = [];
+    const fields: Field[] = [];
     while (!this.isSym("}")) {
       if (this.isSym(",")) {
         this.i++;
         continue;
       }
+      const at = this.peek().span;
       const mark = this.personalMark();
       this.eatSym(":");
-      fields.push({ name: mark.name, type: this.type(), personal: mark.subject });
+      const field: Field = { name: mark.name, type: this.type(), personal: mark.subject, span: at };
+      // `keep 2.years` and `for support`, on the field's line, in either order.
+      while ((this.isId("keep") || this.isKw("for")) && this.peek().span.line === at.line) {
+        if (this.isKw("for")) {
+          if (field.purposes) fail(this.peek().span, `${field.name} says for once, with every purpose it is kept for`);
+          field.purposes = this.purposes();
+          continue;
+        }
+        const keep = this.peek().span;
+        this.i++;
+        if (field.keep !== undefined) fail(keep, `${field.name} says keep once`);
+        field.keep = this.duration();
+      }
+      fields.push(field);
     }
     this.eatSym("}");
     return { k: "record", name, fields, ...(was ? { was } : {}), span };
@@ -607,6 +645,7 @@ class Parser {
     this.eatSym("(");
     const of = this.qname();
     this.eatSym(")");
+    const purposes = this.isKw("for") ? this.purposes() : undefined;
     this.eatSym("{");
     let allow: SExpr | null = null;
     if (this.isKw("allow")) {
@@ -622,7 +661,7 @@ class Parser {
       fields.push(this.eatId());
     }
     this.eatSym("}");
-    return { k: "message", name, of, fields, allow, span };
+    return { k: "message", name, of, fields, allow, ...(purposes ? { purposes } : {}), span };
   }
 
   private view(): Item {
@@ -632,6 +671,7 @@ class Parser {
     this.eatSym("(");
     const of = this.qname();
     this.eatSym(")");
+    const purposes = this.isKw("for") ? this.purposes() : undefined;
     this.eatSym("{");
     let allow: SExpr | null = null;
     if (this.isKw("allow")) {
@@ -667,7 +707,7 @@ class Parser {
       lookups.push({ name: field, replica, key, field: this.eatId(), span: at });
     }
     this.eatSym("}");
-    return { k: "view", name, of, fields, lookups, owned, allow, span };
+    return { k: "view", name, of, fields, lookups, owned, allow, ...(purposes ? { purposes } : {}), span };
   }
 
   private pure(): Item {
@@ -677,10 +717,11 @@ class Parser {
     const params = this.params();
     this.eatSym("->");
     const ret = this.type();
+    const purposes = this.isKw("for") ? this.purposes() : undefined;
     this.eatSym("{");
     const body = this.expr();
     this.eatSym("}");
-    return { k: "pure", name, params, ret, body, span };
+    return { k: "pure", name, params, ret, body, ...(purposes ? { purposes } : {}), span };
   }
 
   private effect(): Item {
@@ -695,8 +736,14 @@ class Parser {
     }
     const locks: string[] = [];
     const reads: Read[] = [];
-    // What the effect holds and what it reads that may be old, in any order, each named once a word.
-    while (this.isId("locks") || this.isId("reads")) {
+    let purposes: string[] | undefined;
+    // What the effect holds, what it reads that may be old, and what it uses a person's data for, in any order.
+    while (this.isId("locks") || this.isId("reads") || this.isKw("for")) {
+      if (this.isKw("for")) {
+        if (purposes) fail(this.peek().span, "an effect says for once, with every purpose it uses a person's data for");
+        purposes = this.purposes();
+        continue;
+      }
       const word = this.eatId();
       if (word === "locks") {
         locks.push(this.qname());
@@ -721,7 +768,7 @@ class Parser {
     } finally {
       this.secretParams = outer;
     }
-    return { k: "effect", name, params, ...(ret ? { ret } : {}), locks, reads, body, ...(was ? { was } : {}), span };
+    return { k: "effect", name, params, ...(ret ? { ret } : {}), locks, reads, body, ...(was ? { was } : {}), ...(purposes ? { purposes } : {}), span };
   }
 
   private screen(): Item {
@@ -1759,6 +1806,7 @@ class Parser {
     if (unit === "ms") return v;
     if (unit === "s") return v * 1000;
     if (unit === "min") return v * 60_000;
+    if (unit === "year" || unit === "years") return v * 365 * 86_400_000;
     return v * 86_400_000;
   }
 
