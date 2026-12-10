@@ -10,6 +10,7 @@ import type { SExpr } from "../syntax/expr.ts";
 import type { Field, Item, Stmt } from "../syntax/parser.ts";
 import { eachUi, innerBlocks, uiActions, walkExpr, walkStmts } from "../check/walk.ts";
 import { replicaRecord } from "../check/effect/replica.ts";
+import { showOwned } from "../check/personal.ts";
 import { isDatabase, waitsOn } from "../check/expr.ts";
 
 export type EffectMap = {
@@ -271,8 +272,7 @@ export function readersOf(prog: Program, record: Item & { k: "record" }, item: F
   const way = (reader: string, through: string) => ways.set(reader, (ways.get(reader) ?? new Set()).add(through));
   for (const view of prog.views.values()) {
     if (view.of !== record.name || !view.fields.includes(item.name)) continue;
-    const owner = view.owned.find((one) => one.name === item.name)?.to ?? item.personal;
-    for (const rows of rowsOf(view.name)) way(owner ? `the person ${owner} names` : to(view.allow), rows);
+    for (const rows of rowsOf(view.name)) for (const reader of fieldReaders(prog, view, item)) way(reader ?? to(view.allow), rows);
   }
   for (const view of prog.views.values()) {
     for (const lookup of view.lookups) {
@@ -295,6 +295,31 @@ export function readersOf(prog: Program, record: Item & { k: "record" }, item: F
   return [...ways].sort(([a], [b]) => a.localeCompare(b)).map(([reader, through]) => (reader.startsWith("the effect") ? reader : `${reader}, through ${[...through].sort().join(", ")}`));
 }
 
+// Whom a field of a view reaches besides whoever its `allow` lets in: the person whose it is, or whom the view gives
+// it to, and the people a relation the view names ties to its row; null for whoever the allow lets in.
+export function fieldReaders(prog: Program, view: Item & { k: "view" }, item: Field): (string | null)[] {
+  const owner = fieldOwner(view, item);
+  const tied = tiedReaders(prog, view, item);
+  const out = [...(owner ? [`the person ${owner} names`] : []), ...(tied ? [tied] : [])];
+  return out.length ? out : [null];
+}
+
+// The person a field is of, or whom a view gives it to.
+export function fieldOwner(view: Item & { k: "view" }, item: Field): string | undefined {
+  const owned = view.owned.find((one) => one.name === item.name);
+  return item.personal ?? (owned && !owned.relation ? owned.to : undefined);
+}
+
+// Whom a view shows a person's value to besides that person, or a field to by a relation of its row: `the person
+// teacher names`, or `the people teachers ties to the Course course names`.
+export function tiedReaders(prog: Program, view: Item & { k: "view" }, item: Field): string | undefined {
+  const owned = view.owned.find((one) => one.name === item.name);
+  if (!owned) return undefined;
+  if (!owned.relation) return item.personal ? `the person ${owned.to} names` : undefined;
+  const relation = prog.relations.get(owned.relation);
+  return `the people ${owned.relation.slice(owned.relation.lastIndexOf(".") + 1)} ties to the ${relation?.record ?? "row"} ${owned.to} names`;
+}
+
 // Who sees each field of each record, and through what: a view, and the flows and screens that show it; a total a
 // screen receives; a view that reads it from a replica; a message that carries it out of the module.
 function fieldMaps(prog: Program): FieldMap[] {
@@ -312,13 +337,14 @@ function fieldMaps(prog: Program): FieldMap[] {
   for (const view of prog.views.values()) {
     const record = prog.records.get(view.of);
     if (!record) continue;
-    const owners = new Map(view.owned.map((item) => [item.name, item.to]));
     const to = who(view.allow);
     const flows = [...prog.flows.values()].filter((flow) => flow.view === view.name);
     const where = (field: string, through: string) => {
-      const owner = owners.get(field) ?? record.fields.find((item) => item.name === field)?.personal;
-      // A field that is a person's, or that a view gives only to its owner, reaches only the window of that person.
-      const reader = owner ? `only the person ${owner} names` : to;
+      // A field that is a person's, or that a view gives only to its owner, reaches only the window of that person,
+      // and of the people a relation the view names ties to its row.
+      const found = record.fields.find((item) => item.name === field);
+      const readers = found ? fieldReaders(prog, view, found) : [null];
+      const reader = readers.includes(null) ? to : `only ${readers.join(" and ")}`;
       if (!flows.length) return [`${reader}, through ${through}, which no flow shows`];
       return flows.map((flow) => {
         const screens = shownOn(flow.name);
@@ -382,7 +408,7 @@ function list(label: string, items: string[]): string[] {
 // The fields of a view as it is written: one that reaches only its owner says whose, and one read from a replica
 // says which.
 function viewFields(view: Item & { k: "view" }): string[] {
-  const owners = new Map(view.owned.map((item) => [item.name, item.to]));
+  const owners = new Map(view.owned.map((item) => [item.name, showOwned(item)]));
   const shown = view.fields.map((name) => (owners.has(name) ? `${name} to ${owners.get(name)}` : name));
   const copied = view.lookups.map((lookup) => `${lookup.name} = ${lookup.replica}[${lookup.key}].${lookup.field}, a copy that may be old`);
   return [...shown, ...copied];

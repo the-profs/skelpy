@@ -9,7 +9,9 @@ export type Value =
   | { t: "none" }
   | { t: "some"; v: Value }
   // `until`, of a field the program keeps for a time: the end of the day after which it is cleared, in ms.
-  | { t: "personal"; subject: Value; v: Value; until?: bigint }
+  // `readers` are the people besides the subject a view shows it to, by a relation of its row, which a window is
+  // not sent (value/personal.ts `forViewer`).
+  | { t: "personal"; subject: Value; v: Value; until?: bigint; readers?: Value[] }
   | { t: "forgotten" }
   // Someone else's `personal` value, as a window that is not theirs receives it. Only the surface makes it.
   | { t: "sealed" }

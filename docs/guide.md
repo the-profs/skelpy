@@ -229,10 +229,23 @@ A personal value goes to another effect, in a call or a message, only to be file
 // catalog.sky
 effect enrol(course: Id, personal name of caller: Text) { ... after 0.ms enrolments.ask(course, found.teacher, caller, name) key attempt else not_enrolled(attempt) }
 // enrolments.sky
-effect ask(course: Id, teacher: Id, student: Id, personal name of student: Text) locks enrolments { allow caller == clock ... }
+effect ask(course: Id, teacher: Id, student: Id, personal name of student: Text) for teaching locks enrolments { allow caller == clock ... }
 ```
 
 `ask` takes `name` as `student`'s, and the message gives `caller` for `student`: the compiler checks that the person matches. The message holds the name marked as that person's, so a `forget` before it is delivered clears it there too.
+
+A person's value reaches that person's window, and every other window receives it sealed, unless a view shows it to someone for a reason. The teacher reads the names and the marks of the class, for teaching it:
+
+```sky fragment
+view ClassRow(Enrolment) for teaching {
+  allow anyone
+  id
+  name to teacher
+  mark to teacher
+}
+```
+
+`teaching` is a purpose the name and the mark are kept for, and `skelpy processing` names the teacher among who receives them. `name to course.teachers` shows it to the people a [relation](#relations) ties to the course instead.
 
 `forget` removes that person's marked values. What is read of one afterwards is the empty value of its kind, `""`, `0`, `0 eur`, `false`, `none`, or `[]`, so a count or a sum of what is left no longer counts it. It rewrites them in the log, in the live state, in a message that has not been delivered yet, and in the checkpoints this process holds. The event that records the deletion does not contain the deleted values. A copy already committed on another log receives a deletion. `forgotten caller` is true only when the local index is empty and every delivered copy has been confirmed deleted. Until the acknowledgement, `forgotten` is false, even when the text on this log is already gone. A node that never answers leaves `forgotten` false.
 

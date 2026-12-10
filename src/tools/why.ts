@@ -9,6 +9,7 @@ import type { Relation } from "../check/relation.ts";
 import type { SExpr } from "../syntax/expr.ts";
 import type { Event } from "../log/log.ts";
 import { equal, field, idKey, show, type Value } from "../value/value.ts";
+import { fieldOwner, tiedReaders } from "./map.ts";
 import { openTo, screenSurface } from "./surface.ts";
 
 // The name of the program a person writes, `stock`, as the program holds it: itself, or a module's, `shop.stock`.
@@ -60,8 +61,11 @@ function rowReaches(prog: Program, row: Ui & { k: "for" }, fields: string[], ope
   for (const relation of relationsOf(prog, view.allow)) {
     out.push(`${relation.name.slice(relation.name.lastIndexOf(".") + 1)} is a relation: a row of ${relation.collection} ties the person to the ${relation.record} its ${relation.by} names, and the window receives the row again when such a row comes or goes`);
   }
-  const owner = view.owned.find((one) => one.name === name)?.to ?? record?.fields.find((one) => one.name === name)?.personal;
-  if (owner) out.push(`${name} is personal data of ${owner}: only the window of the person ${owner} names receives it, and every other receives it sealed`);
+  const found = record?.fields.find((one) => one.name === name);
+  const owner = found ? fieldOwner(view, found) : undefined;
+  const tied = found ? tiedReaders(prog, view, found) : undefined;
+  if (owner) out.push(`${name} is personal data of ${owner}: only the window of the person ${owner} names${tied ? `, and those of ${tied}, receive` : " receives"} it, and every other receives it sealed`);
+  else if (tied) out.push(`only the windows of ${tied} receive ${name}, and every other receives it sealed`);
   out.push(open);
   return out;
 }

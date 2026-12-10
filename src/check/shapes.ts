@@ -69,7 +69,7 @@ export function checkShapes(prog: Program) {
     if (item.k === "invariant") noEffectCall(prog, item.expr, "an invariant reads the state and does not change it");
     // A new identity is made by an effect, which the log keeps; what is read again at each start cannot make one.
     if (item.k === "shared" || item.k === "view" || item.k === "message" || item.k === "flow" || item.k === "migrate" || item.k === "invariant") {
-      walkItem(item, (root) => walkExpr(root, rejectIdNew));
+      walkItem(item, rejectIdNew);
     }
     // Why a call was refused is the window's: a screen reads it, as it reads what is pending.
     if (item.k !== "screen" && item.k !== "component") {

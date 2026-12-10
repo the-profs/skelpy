@@ -5033,5 +5033,7 @@ describe("forms (roadmap 3.4)", () => {
     expect(() => load(program(`  if refusal add_iten is some(why) {\n    text "{why}"\n  }`))).toThrow(/unknown effect add_iten/);
     expect(() => load(program(`  text "x"`, `shared last = ""\neffect note() {\n  allow anyone\n  if refusal add_item is some(why) {\n    last <- why\n  }\n}`))).toThrow(/refusal add_item is what a window was told, and a screen reads it/);
     expect(() => load(program(`  text "{refusal}"`, `shared refusal = 2`))).not.toThrow();
+    // Inside a condition too, and not only as the whole of it.
+    expect(() => load(program(`  text "x"`, `pure quiet() -> Bool { true and refusal add_item is none }`))).toThrow(/refusal add_item is what a window was told, and a screen reads it/);
   });
 });

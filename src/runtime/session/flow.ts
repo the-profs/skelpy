@@ -7,7 +7,7 @@ import { keptTo, sameOrganisation } from "../tenant.ts";
 import type { SExpr } from "../../syntax/expr.ts";
 import type { Item } from "../../syntax/parser.ts";
 import { fingerprint, rowAt, rowsStamp, rowsWith } from "../../value/rows.ts";
-import { field, isTruthy, rec, reveal, show, NONE, type Value } from "../../value/value.ts";
+import { equal, field, isTruthy, rec, reveal, show, NONE, type Value } from "../../value/value.ts";
 
 export type FlowCache = {
   on: boolean;
@@ -171,10 +171,12 @@ const INDEXED = 64;
 const LASTING = 10000;
 
 // What the rows a window is found among are at, when the flow finds them by a field equal to a value of the window
-// and its view reads no copy, which changes apart: null when it cannot say, and the window is found again.
+// and its view reads no copy and shows no field to a relation, which change apart: null when it cannot say, and the
+// window is found again.
 function windowStamp(prog: Program, flow: Item & { k: "flow" }, env: Env): string | null {
   const coll = env.get(flow.collection);
-  if (coll?.t !== "list" || coll.xs.length < INDEXED || prog.views.get(flow.view)?.lookups.length) return null;
+  const view = prog.views.get(flow.view);
+  if (coll?.t !== "list" || coll.xs.length < INDEXED || view?.lookups.length || view?.owned.some((owned) => owned.relation)) return null;
   const plan = planFor(prog, flow, outsideOf(prog, env));
   if (!plan) return null;
   let print: string | null;
@@ -397,15 +399,43 @@ function project(prog: Program, flow: Item & { k: "flow" }, row: Value, env: Env
     shown.push([lookup.name, copied(env.get(lookup.replica), field(row, lookup.key), lookup.field, same)]);
   }
   // A field that reaches only its owner is marked as the owner's, as a personal value is, and the surface seals it
-  // for every other window, which reads it as none.
+  // for every other window, which reads it as none. One shown to the people a relation ties to a row of the record
+  // is marked with them too, `readers`, and a person's value keeps its subject.
   for (const owned of view.owned) {
     const at = shown.findIndex(([key]) => key === owned.name);
-    const subject = reveal(field(row, owned.to));
-    if (at < 0 || !subject) continue;
+    if (at < 0) continue;
     const value = shown[at]![1];
-    shown[at] = [owned.name, { t: "personal", subject, v: value.t === "some" || value.t === "none" ? value : { t: "some", v: value } }];
+    if (owned.relation) {
+      const readers = tiedTo(prog, owned.relation, field(row, owned.to), env);
+      shown[at] = [owned.name, value.t === "personal" ? { ...value, readers } : value.t === "sealed" || value.t === "forgotten" ? value : { t: "personal", subject: NONE, v: optionOf(value), readers }];
+      continue;
+    }
+    const subject = reveal(field(row, owned.to));
+    if (!subject) continue;
+    // A person's value keeps its subject, and the person the field names reads it too.
+    shown[at] = [owned.name, value.t === "personal" ? { ...value, readers: [subject] } : value.t === "sealed" || value.t === "forgotten" ? value : { t: "personal", subject, v: optionOf(value) }];
   }
   return rec(Object.fromEntries(shown));
+}
+
+function optionOf(value: Value): Value {
+  return value.t === "some" || value.t === "none" ? value : { t: "some", v: value };
+}
+
+// The people a relation ties to the row an Id names, from an index of the field that names it.
+function tiedTo(prog: Program, name: string, id: Value | undefined, env: Env): Value[] {
+  const relation = prog.relations.get(name);
+  const rows = relation ? env.get(relation.collection) : undefined;
+  const row = reveal(id);
+  const print = fingerprint(row);
+  if (!relation || rows?.t !== "list" || !row || print === null) return [];
+  const out: Value[] = [];
+  for (const tie of rowsWith(rows.xs, relation.by, print)) {
+    const by = reveal(field(tie, relation.by));
+    const person = reveal(field(tie, "person"));
+    if (by && person && equal(by, row)) out.push(person);
+  }
+  return out;
 }
 
 function copied(replica: Value | undefined, key: Value | undefined, name: string, same: (found: Value) => boolean): Value {
@@ -416,8 +446,8 @@ function copied(replica: Value | undefined, key: Value | undefined, name: string
   return value.t === "some" || value.t === "none" ? value : { t: "some", v: value };
 }
 
-// What a flow's rows are made from: its collection, each replica its view reads a row of, and what else of the
-// shared state its condition reads, the rows of a relation its view's allow reads. A change to any of them is a change
+// What a flow's rows are made from: its collection, each replica its view reads a row of, what else of the shared
+// state its condition reads, the rows of a relation its view's allow reads, and those of a relation it shows a field to. A change to any of them is a change
 // to what its windows hold.
 const sources = new WeakMap<object, string[]>();
 
@@ -428,7 +458,8 @@ function flowSources(prog: Program, flow: Item & { k: "flow" }): string[] {
     const fields = rowFields(prog, flow);
     const conditions = [rowCondition(prog, flow), rowCondition(prog, flow, true)].filter((one): one is SExpr => one !== null);
     const read = conditions.flatMap((one) => freeNames(one)).filter((name) => prog.shared.has(name) && !fields?.has(name));
-    found = [...new Set([flow.collection, ...(view?.lookups.map((lookup) => lookup.replica) ?? []), ...read])];
+    const shownTo = (view?.owned ?? []).flatMap((owned) => (owned.relation ? [prog.relations.get(owned.relation)?.collection ?? ""] : []));
+    found = [...new Set([flow.collection, ...(view?.lookups.map((lookup) => lookup.replica) ?? []), ...read, ...shownTo])];
     sources.set(flow, found);
   }
   return found;

@@ -44,7 +44,7 @@ catalog.enrol  ->  enrolments.ask  ->  seats.take  then enrolments.admitted  -> 
 
 **A withdrawal passes the seat on.** `withdraw` locks the enrolments, since it changes two of them: the student's, and that of the first who waits, `first(enrolments) { e in ... } by turn`. The seat does not go back to the course and come out again; with nobody waiting, a job of the clock gives it back.
 
-**Personal data.** The name and the mark are `personal ... of student`. The name travels in the message from `catalog` to `enrolments` marked as the student's, so a `forget` before it arrives clears it there. The student sees their own name and mark. The teacher sees their class, without names or marks: a personal value reaches only its subject (see below). The registry receives `Id`s only; the compiler refuses a personal value in a write to a database.
+**Personal data.** The name and the mark are `personal ... of student`. The name travels in the message from `catalog` to `enrolments` marked as the student's, so a `forget` before it arrives clears it there. The student sees their own name and mark. The teacher sees the names and the marks of their class: `ClassRow` says `for teaching`, a purpose the name and the mark are kept for, and lists them `name to teacher` and `mark to teacher`, so the teacher's window receives them and every other student's receives them sealed. `skelpy processing` names the teacher among who receives them. The registry receives `Id`s only; the compiler refuses a personal value in a write to a database.
 
 **Who may do what.** `open_course` and `add_seats` are the office's, `allow caller == operator`. `mark` is the teacher's: `allow enrolments[id] is some(held) and held.teacher == caller`. A student withdraws only their own place.
 
@@ -55,7 +55,7 @@ bun src/serve/cli.ts test projects/courses/courses.sky
 bun projects/courses/browser.ts
 ```
 
-Each test gives the registry a new database of SQLite made from `registry.sql`, with `database enrolments.registry from "registry.sql"`, and reads it back through `enrolments.registrations`. The browser check opens a teacher and two students: the office opens the course with the teacher's number, one student is admitted and the other waits, the first withdraws and the seat passes to the second in his window, the teacher marks him and he sees it, and no window holds a name that is not its own.
+Each test gives the registry a new database of SQLite made from `registry.sql`, with `database enrolments.registry from "registry.sql"`, and reads it back through `enrolments.registrations`. The browser check opens a teacher and two students: the office opens the course with the teacher's number, one student is admitted and the other waits, the first withdraws and the seat passes to the second in his window, the teacher sees the class by name and marks him, he sees his mark, and no student's window holds another student's name.
 
 ## What writing it turned up
 
@@ -80,11 +80,10 @@ Each of these was fixed, with a test, and is in the [changelog](../../CHANGELOG.
 
 Writing `then` turned up one more, older than this program: an effect renamed with `was` took again a message it had already taken.
 
-Taken up since: the first who waits was found with two folds and a placeholder `Id`; `first(enrolments) { e in ... } by turn` finds it now (roadmap 3.2). The screen listed the seats left apart from the courses' titles; a view of the seats reads each title from a copy of the catalog now, `title = catalog.course_titles[id].title` (3.7). A personal value passed through a `let` was refused in a message; a `let` made from one person's values is that person's now (4.5).
+Taken up since: the first who waits was found with two folds and a placeholder `Id`; `first(enrolments) { e in ... } by turn` finds it now (roadmap 3.2). The screen listed the seats left apart from the courses' titles; a view of the seats reads each title from a copy of the catalog now, `title = catalog.course_titles[id].title` (3.7). A personal value passed through a `let` was refused in a message; a `let` made from one person's values is that person's now (4.5). The teacher saw the class without names or marks, since a person's value reached only its subject; a view that says a purpose shows them to the teacher now (5.2).
 
 These are not built yet, and are written as [known limits](../../docs/limits.md), each with the step of the roadmap that takes it up:
 
-- The teacher cannot see the names or the marks of the class: a personal value reaches only its subject (5.2).
 - The teacher is written into each enrolment: `my_class` chooses its rows by the enrolment's own fields, and a flow does not choose them by a copy, so the class of a teacher is known only so. A change of teacher, which the program has no effect for, would not follow.
 - The teacher reads their number on the screen and gives it to the office: a person has no name the office can give (5.2, 3.1).
 - `then` cannot carry what the effect it follows gave back.

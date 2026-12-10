@@ -1,7 +1,10 @@
 // A student's place in a course. An enrolment asks the seats for one: it is admitted when a seat was taken,
 // and waits when none was left. A student who withdraws passes the seat to the first who waits.
-// The teacher of the course marks the students admitted; a mark, like a name, is the student's own.
+// The teacher of the course marks the students admitted; a mark, like a name, is the student's own, and the teacher
+// reads both, for teaching the class.
 import seats
+
+export purpose teaching "Teaching a course: the names and the marks of its students, for the student and the course's teacher"
 
 export secret registry = sqlite(env("COURSES_DB"))
 
@@ -14,12 +17,12 @@ export record Enrolment {
   student: Id
   state: State
   turn: Int
-  personal name of student: Text
-  personal mark of student: Option[Int]
+  personal name of student: Text for teaching
+  personal mark of student: Option[Int] for teaching
   registered: Bool
 }
 
-export view MyCourse(Enrolment) {
+export view MyCourse(Enrolment) for teaching {
   allow anyone
   id
   course
@@ -28,14 +31,15 @@ export view MyCourse(Enrolment) {
   mark
 }
 
-export view ClassRow(Enrolment) {
+// The teacher's class: the names and the marks reach the teacher too, and every other window receives them sealed.
+export view ClassRow(Enrolment) for teaching {
   allow anyone
   id
   course
   turn
   state
-  name
-  mark
+  name to teacher
+  mark to teacher
 }
 
 export shared enrolments: List[Enrolment] = []
@@ -44,7 +48,7 @@ export flow mine(enrolments) as MyCourse limit 20 where student == caller
 export flow my_class(enrolments) as ClassRow limit 100 sort turn where teacher == caller
 
 // The catalog sends this with the course's teacher, which it read from the course.
-export effect ask(course: Id, teacher: Id, student: Id, personal name of student: Text) locks enrolments {
+export effect ask(course: Id, teacher: Id, student: Id, personal name of student: Text) for teaching locks enrolments {
   allow caller == clock
   let held = count(enrolments) { e in e.course == course and e.student == student and e.state != Withdrawn }
   if held > 0 {
@@ -114,7 +118,7 @@ export effect withdraw(registry: secret, id: Id) locks enrolments {
 }
 
 // The teacher of the course marks a student admitted to it, from 1 to 10.
-export effect mark(id: Id, grade: Int) {
+export effect mark(id: Id, grade: Int) for teaching {
   allow enrolments[id] is some(held) and held.teacher == caller
   if grade < 1 or grade > 10 {
     reject "a mark is from 1 to 10"

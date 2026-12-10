@@ -1,10 +1,10 @@
 # Permissions as relationships
 
-Status: built in part, on main and not released yet: relations, read in effects, views, and screens (step 1 below). A person's value shown to a relation and relations across organisations are designed. For [roadmap](../roadmap.md) 5.2. The choices below were made with the owner on 10 December 2026: a relation is a collection of rows the compiler indexes, a person's value shown to a relation of its row is said in a view that names a purpose, and a relation crosses organisations only when it says so.
+Status: built in part, on main and not released yet: relations, read in effects, views, and screens, and a person's value shown to a relation of its row or to the person a field names (steps 1 and 2 below). Relations across organisations are designed. For [roadmap](../roadmap.md) 5.2. The choices below were made with the owner on 10 December 2026: a relation is a collection of rows the compiler indexes, a person's value shown to a relation of its row is said in a view that names a purpose, and a relation crosses organisations only when it says so.
 
 ## What a program cannot say today
 
-`allow` reads the row and the caller: `allow orders[id] is some(held) and held.owner == caller` lets the owner of an order cancel it. A project with members, a document its project's members may read, a course whose teacher sees the class, an editor and a reader of the same project: each needs a person tied to a row by a row of another collection, and a role among them. A program writes it today with a `for` over the members in every effect and a flow with a `where` that reads `caller` and nothing else, and it cannot write the view of the documents of a project its window may read at all. And a person's value reaches only its subject (rule 3 of the [design limits](../design-limits.md)), so the teacher of a course sees the class without names or marks ([`projects/courses`](../../projects/courses)).
+`allow` reads the row and the caller: `allow orders[id] is some(held) and held.owner == caller` lets the owner of an order cancel it. A project with members, a document its project's members may read, a course whose teacher sees the class, an editor and a reader of the same project: each needs a person tied to a row by a row of another collection, and a role among them. A program writes it today with a `for` over the members in every effect and a flow with a `where` that reads `caller` and nothing else, and it cannot write the view of the documents of a project its window may read at all. And a person's value reached only its subject (rule 7 of the [design limits](../design-limits.md), changed by this design), so the teacher of a course saw the class without names or marks ([`projects/courses`](../../projects/courses)).
 
 ## A relation
 
@@ -68,5 +68,5 @@ The rows of a relation are an organisation's, as every row of a program with a t
 ## What is built, in order
 
 1. Relations: the declaration, `in row.members` and `as`, checked in effects, views, and screens, the index, the flows worked out again when a relation's rows change; `skelpy map`, `surface`, and `why` saying them. Built.
-2. A person's value shown to a relation of its row, in a view that says a purpose, with the record of processing and `why`; `projects/courses`, where the teacher sees the names and the marks of the class.
+2. A person's value shown to a relation of its row, in a view that says a purpose, with the record of processing and `why`; `projects/courses`, where the teacher sees the names and the marks of the class. Built: `projects/courses` writes the teacher in each enrolment, so it shows them `to teacher`.
 3. Relations across organisations: guests.

@@ -127,21 +127,22 @@ export function childExprs(e: SExpr): SExpr[] {
   return out;
 }
 
+// Each expression of an item, and everything inside each, as `walkStmts` and `walkUi` read a body and a screen.
 export function walkItem(item: Item, fn: (e: SExpr) => void) {
-  if (item.k === "shared") fn(item.init);
-  if (item.k === "pure") fn(item.body);
-  if (item.k === "view" && item.allow) fn(item.allow);
-  if (item.k === "message" && item.allow) fn(item.allow);
-  if (item.k === "flow" && item.where) fn(item.where);
-  if (item.k === "migrate") fn(item.body);
-  if (item.k === "invariant") fn(item.expr);
+  if (item.k === "shared") walkExpr(item.init, fn);
+  if (item.k === "pure") walkExpr(item.body, fn);
+  if (item.k === "view" && item.allow) walkExpr(item.allow, fn);
+  if (item.k === "message" && item.allow) walkExpr(item.allow, fn);
+  if (item.k === "flow" && item.where) walkExpr(item.where, fn);
+  if (item.k === "migrate") walkExpr(item.body, fn);
+  if (item.k === "invariant") walkExpr(item.expr, fn);
   if (item.k === "effect") {
     for (const read of item.reads) if (read.key) walkExpr(read.key, fn);
     walkStmts(item.body, fn);
   }
   if (item.k === "test") walkStmts(item.body, fn);
   if (item.k === "screen") {
-    if (item.allow) fn(item.allow);
+    if (item.allow) walkExpr(item.allow, fn);
     walkStmts([...item.locals, ...item.presence, ...(item.own ?? [])], fn);
     walkUi(item.ui, fn);
   }
