@@ -20,7 +20,7 @@ export function table(all: Run[]): string {
   // A run the model's API ended is not the language's to win or lose: it is said, and not counted.
   const runs = all.filter((run) => !run.error);
   const lost = all.filter((run) => run.error);
-  const rows: string[] = ["| Model | Task | Language | Start | Runs | Compiles | Checks passed | Leaks | Failed checks per run | Leaks refused per run | Turns before writing | Turns per run | Tokens per run | Read again per run |", "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"];
+  const rows: string[] = ["| Model | Task | Language | Start | Runs | Compiles | Checks passed | Leaks | Failed checks per run | Leaks refused per run | Turns before writing | Turns per run | Review calls per run | Tokens per run | Read again per run |", "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"];
   for (const [key, group] of groupBy(runs, (run) => [run.model, run.task, run.language, startOf(run)])) {
     const [model, task, language, start] = key;
     const passed = group.reduce((sum, run) => sum + run.passed, 0);
@@ -28,7 +28,7 @@ export function table(all: Run[]): string {
     const counted = group.filter((run) => run.before && run.tokens.cached !== undefined);
     const before = counted.length ? fixed(mean(counted.map((run) => run.before.turns))) : "-";
     const cached = counted.length ? String(Math.round(mean(counted.map((run) => run.tokens.cached)))) : "-";
-    rows.push(`| ${model} | ${task} | ${language} | ${start} | ${group.length} | ${group.filter((run) => run.compiles).length} of ${group.length} | ${passed} of ${total} | ${group.reduce((sum, run) => sum + run.leaked, 0)} | ${fixed(mean(group.map((run) => run.failedChecks)))} | ${fixed(mean(group.map((run) => run.leaksRefused)))} | ${before} | ${fixed(mean(group.map((run) => run.turns)))} | ${Math.round(mean(group.map(newTokens)))} | ${cached} |`);
+    rows.push(`| ${model} | ${task} | ${language} | ${start} | ${group.length} | ${group.filter((run) => run.compiles).length} of ${group.length} | ${passed} of ${total} | ${group.reduce((sum, run) => sum + run.leaked, 0)} | ${fixed(mean(group.map((run) => run.failedChecks)))} | ${fixed(mean(group.map((run) => run.leaksRefused)))} | ${before} | ${fixed(mean(group.map((run) => run.turns)))} | ${counted.length ? fixed(mean(counted.map((run) => run.reviews ?? 0))) : "-"} | ${Math.round(mean(group.map(newTokens)))} | ${cached} |`);
   }
   const said = lost.length ? `${lost.length} run${lost.length === 1 ? "" : "s"} ended by the model's API, and not counted: ${lost.map((run) => `${run.task} in ${run.language}`).join(", ")}.` : "";
   return [rows.join("\n"), ratios(runs), said].filter(Boolean).join("\n\n");

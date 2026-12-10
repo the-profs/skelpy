@@ -240,6 +240,9 @@ export type Run = {
   tokens: Tokens;
   // How many of its answers were cut at the length limit.
   cut?: number;
+  // How many calls showed the program's rules for a person to review, as Skelpy's instructions ask at the end: the
+  // map, a screen's surface, the record of processing, why a value reaches a screen. TypeScript has none.
+  reviews?: number;
   seconds: number;
   finished: boolean;
   compiles: boolean;
@@ -336,11 +339,14 @@ export async function runSession(tasks: Task[], language: Language, model: Model
   return runs;
 }
 
+const REVIEWS = new Set(["map", "surface", "processing", "why"]);
+
 // The answers of a turn's calls, counted on the way.
 async function answer(calls: Extract<Block, { type: "tool_use" }>[], tools: Tools, run: Run): Promise<Block[]> {
   const answers: Block[] = [];
   for (const call of calls) {
     run.toolCalls++;
+    if (REVIEWS.has(call.name)) run.reviews = (run.reviews ?? 0) + 1;
     try {
       const answer = await tools.call(call.name, call.input ?? {});
       if (answer.seen?.checked) {

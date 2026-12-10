@@ -85,7 +85,7 @@ describe("a run of the measure", () => {
     const others = ["sky.json", "Page.skyview", "skelpy.css"].map((file): [string, string] => [file, readFileSync(join(reference("bookings"), file), "utf8")]);
     const [run] = await runSession([task("bookings")], "skelpy", new Scripted("app.sky", readFileSync(join(reference("bookings"), "app.sky"), "utf8"), "check", others), [dir]);
     expect(run).toMatchObject({ start: "cold", turns: 3, before: { turns: 0 }, toolCalls: 5, checks: 1, failedChecks: 0, finished: true, compiles: true, passed: 6, total: 6, leaked: 0, tokens: { input: 30, cached: 12, output: 15 } });
-    expect(table([run!])).toContain("| scripted | bookings | skelpy | cold | 1 | 1 of 1 | 6 of 6 | 0 | 0.0 | 0.0 | 0.0 | 3.0 | 45 | 12 |");
+    expect(table([run!])).toContain("| scripted | bookings | skelpy | cold | 1 | 1 of 1 | 6 of 6 | 0 | 0.0 | 0.0 | 0.0 | 3.0 | 0.0 | 45 | 12 |");
     // What was said is kept beside the folder, and the digest reads it back for a log.
     const digest = Bun.spawnSync(["bun", join(import.meta.dir, "..", "measure", "digest.ts"), dirname(dir)]).stdout.toString();
     expect(digest).toContain(`==== ${basename(dir)}`);
@@ -169,11 +169,11 @@ describe("a run of the measure", () => {
   test("the table puts cold and warm apart, and says how many times TypeScript Skelpy took", () => {
     const run = (language: "skelpy" | "typescript", start: "cold" | "warm", turns: number, before: number): Run => ({ task: "stock", language, model: "m", start, turns, before: { turns: before, tokens: { input: 0, cached: 0, output: 0 } }, toolCalls: 0, checks: 0, failedChecks: 0, leaksRefused: 0, kinds: {}, tokens: { input: turns * 100, cached: 0, output: 0 }, seconds: 0, finished: true, compiles: true, passed: 3, total: 3, leaked: 0, results: [] });
     const runs = [run("skelpy", "cold", 20, 8), run("typescript", "cold", 5, 1), run("skelpy", "warm", 10, 1), run("typescript", "warm", 5, 1)];
-    expect(table(runs)).toContain("| m | stock | skelpy | warm | 1 | 1 of 1 | 3 of 3 | 0 | 0.0 | 0.0 | 1.0 | 10.0 | 1000 | 0 |");
+    expect(table(runs)).toContain("| m | stock | skelpy | warm | 1 | 1 of 1 | 3 of 3 | 0 | 0.0 | 0.0 | 1.0 | 10.0 | 0.0 | 1000 | 0 |");
     expect(ratios(runs).split("\n").slice(-2)).toEqual(["| m | cold | 1 | 4.0 to 4.0 | 3.0 to 3.0 | 4.0 to 4.0 |", "| m | warm | 1 | 2.0 to 2.0 | 2.3 to 2.3 | 2.0 to 2.0 |"]);
     // A run of before the sessions is cold, and its cached tokens and turns before writing were not counted.
     const old = { ...run("skelpy", "cold", 4, 0), start: undefined, before: undefined, tokens: { input: 1, output: 1 } } as unknown as Run;
-    expect(table([old])).toContain("| m | stock | skelpy | cold | 1 | 1 of 1 | 3 of 3 | 0 | 0.0 | 0.0 | - | 4.0 | 2 | - |");
+    expect(table([old])).toContain("| m | stock | skelpy | cold | 1 | 1 of 1 | 3 of 3 | 0 | 0.0 | 0.0 | - | 4.0 | - | 2 | - |");
   });
 
   test("an answer cut at the length limit is said to the model, which goes on", async () => {
