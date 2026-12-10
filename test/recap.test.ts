@@ -608,3 +608,25 @@ test "what forget leaves" {
     expect(new World(load(source)).runTests()).toEqual([]);
   });
 });
+
+describe("an argument kept in the log as one person's", () => {
+  test("is not written into the personal fields of two people", () => {
+    const program = (fields: string) => `record Pair {
+  id: Id
+  guest: Id
+  host: Id
+  personal guest_note of guest: Text
+  personal host_note of host: Text
+}
+shared pairs: List[Pair] = []
+effect pair(id: Id, other: Id, note: Text) {
+  allow caller == operator
+  pairs[id] <- Pair { id: id, ${fields} }
+}
+`;
+    expect(mistakesOf(() => load(program("guest: caller, host: other, guest_note: note, host_note: note"))).map((one) => one.reason)).toEqual(["note is written into the personal fields of two people, caller and other, and the log would keep it as one of theirs"]);
+    // One person named twice is one person.
+    expect(mistakesOf(() => load(program("guest: other, host: other, guest_note: note, host_note: note")))).toEqual([]);
+    expect(mistakesOf(() => load(program('guest: caller, host: other, guest_note: note, host_note: ""')))).toEqual([]);
+  });
+});

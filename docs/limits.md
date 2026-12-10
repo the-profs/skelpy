@@ -69,7 +69,6 @@ Measured by `bench/commit.ts`, `bench/personal.ts`, `bench/fanout.ts`, and `benc
 - A person is a cookie, and a second device is linked to it at `/account` with a code. A person who loses every device they were signed in on is a new person: there is no email or password, and no way back in. A program that needs that builds it with a `secret` and an effect.
 - A person has no name that the operator can give: a teacher in `projects/courses` reads their number on the screen, `{caller}`, and the office opens the course with it. Roles as data are [roadmap](roadmap.md) 5.2, and a short form of an `Id` 3.1.
 - Why a window's call was refused, `refusal name`, is kept by the window, as `pending` is: a reload, or a move to another screen, forgets it.
-- An argument written into the personal fields of two people in one call is kept in the log as the first one's: a `forget` of the second clears it from the row, and not from the log.
 - A `for` in an effect is not in another `for`, and does not call an effect: a call runs in the same commit, once. A list of lists is walked by a message for each outer item.
 - A screen's address holds the screen and its arguments, and not what the window keeps: a reload, a link, or the browser's back gives the screen its `local` values as they start, and an open `layer` closed.
 - A module named `live`, `operator`, `account`, `screens`, or `styles` cannot have a screen, since its address would start with a path the server answers itself. The module is renamed.

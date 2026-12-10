@@ -4,7 +4,7 @@ import type { Item, Stmt } from "../syntax/parser.ts";
 import type { Program, QueueNeed } from "./program.ts";
 import type { Ty } from "./types.ts";
 import { anyStmt, childExprs, conjuncts, eachStmt, freeNames, innerBlocks, mentionsField, walkExpr, walkStmts } from "./walk.ts";
-import { showExpr, showType } from "../syntax/show.ts";
+import { showExpr, showPath, showType } from "../syntax/show.ts";
 import { pureReads } from "./pure.ts";
 
 // What is personal is a field of a record, and a value of a record that holds one carries it. The type checker
@@ -140,25 +140,40 @@ function checkSentAsPersonal(prog: Program, effect: Item & { k: "effect" }) {
   const params = new Set(effect.params.filter((p) => !p.personal && !p.secret).map((p) => p.name));
   // The parameters each name is made from, and those a `let` puts in a personal field of a record it makes.
   const origins = new Map<string, Set<string>>();
-  const flows = new Map<string, Set<string>>();
+  // The parameters a `let` puts in a personal field of a record it makes, each with whose field: `Booking.guest`, the
+  // person the field `guest` of a Booking names. One row is one person's for each such field.
+  const flows = new Map<string, Map<string, Set<string>>>();
   for (const name of params) origins.set(name, new Set([name]));
   const from = (e: SExpr): Set<string> => new Set(freeNames(e).flatMap((name) => [...(origins.get(name) ?? [])]));
-  // The parameters that reach a personal field of a record made in `e`, or of a value a `let` made so.
-  const personalFlow = (e: SExpr): Set<string> => {
-    const out = new Set<string>();
-    const add = (more: Iterable<string>) => {
-      for (const name of more) out.add(name);
+  // The parameters that reach a personal field of a record made in `e`, or of a value a `let` made so, each with the
+  // people whose fields it reaches.
+  const personalFlow = (e: SExpr): Map<string, Set<string>> => {
+    const out = new Map<string, Set<string>>();
+    const add = (name: string, whose: Iterable<string>) => {
+      const known = out.get(name) ?? new Set<string>();
+      for (const one of whose) known.add(one);
+      out.set(name, known);
+    };
+    const merge = (more: Map<string, Set<string>>) => {
+      for (const [name, whose] of more) add(name, whose);
     };
     if (e.k === "record") {
       const record = prog.records.get(e.name);
       for (const field of e.fields) {
         const personal = record?.fields.find((item) => item.name === field.name)?.personal;
-        add(personal ? from(field.value) : personalFlow(field.value));
+        // The person is the value given to the field that names them, `caller` or `guest`, when the record says it.
+        const who = e.fields.find((item) => item.name === personal)?.value;
+        if (personal) for (const name of from(field.value)) add(name, [who ? showExpr(who) : `${e.name}.${personal}`]);
+        else merge(personalFlow(field.value));
       }
-    } else if (e.k === "name") add(flows.get(e.n) ?? []);
-    else if (e.k === "list" || e.k === "some" || e.k === "if") for (const child of childExprs(e)) add(personalFlow(child));
+    } else if (e.k === "name") merge(flows.get(e.n) ?? new Map());
+    else if (e.k === "list" || e.k === "some" || e.k === "if") for (const child of childExprs(e)) merge(personalFlow(child));
     return out;
   };
+  // Whose personal fields each parameter is written into, over the whole effect: the log keeps an argument as one
+  // person's, so one written as two people's would be kept as the first one's, and a forget of the second would
+  // leave it in the log.
+  const filed = new Map<string, { whose: Set<string>; span: SExpr["span"] }>();
   eachStmt(effect.body, (stmt) => {
     if (stmt.k === "for") {
       const made = from(stmt.list);
@@ -172,8 +187,15 @@ function checkSentAsPersonal(prog: Program, effect: Item & { k: "effect" }) {
     }
     if (stmt.k === "write") {
       const last = stmt.path.steps.at(-1);
-      const files = last?.k === "field" && personalOf(prog, last.rec, last.name) ? from(stmt.expr) : personalFlow(stmt.expr);
-      if (files.size) stmt.files = [...files];
+      const subject = last?.k === "field" && last.rec ? prog.records.get(last.rec)?.fields.find((item) => item.name === last.name)?.personal : undefined;
+      const row = { ...stmt.path, steps: stmt.path.steps.slice(0, -1) };
+      const files = subject ? new Map([...from(stmt.expr)].map((name) => [name, new Set([`${showPath(row)}.${subject}`])])) : personalFlow(stmt.expr);
+      if (files.size) stmt.files = [...files.keys()];
+      for (const [name, whose] of files) {
+        const known = filed.get(name) ?? { whose: new Set<string>(), span: stmt.expr.span };
+        for (const one of whose) known.whose.add(one);
+        filed.set(name, known);
+      }
     }
     if (stmt.k === "after" || stmt.k === "call") {
       const sends: [string, SExpr[]][] = stmt.k === "call" ? [[stmt.name, stmt.args]] : [[stmt.exec ? "" : stmt.name, stmt.args], ...(stmt.then ? [[stmt.then.name, stmt.then.args] as [string, SExpr[]]] : []), ...(stmt.compensate ? [[stmt.compensate.name, stmt.compensate.args] as [string, SExpr[]]] : [])];
@@ -188,6 +210,10 @@ function checkSentAsPersonal(prog: Program, effect: Item & { k: "effect" }) {
       }
     }
   });
+  for (const [name, { whose, span }] of filed) {
+    if (whose.size < 2) continue;
+    fail(span, `${name} is written into the personal fields of two people, ${[...whose].sort().join(" and ")}, and the log would keep it as one of theirs`, `take one value for each, or take ${name} as personal of the one it is: personal ${name} of caller`);
+  }
 }
 
 // Whose a personal value is, as an expression of the effect that holds it: a parameter `personal note of who`
