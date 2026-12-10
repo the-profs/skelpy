@@ -104,6 +104,10 @@ export class World {
   tells: { op: string; arg: string; args: Value[]; who?: string }[] = [];
   lastOutcome: Outcome = { ok: true, result: NONE };
   readonly clockId = vid(0);
+  // The callers the program names: the clock, the operator, and each gate, by name.
+  get named(): Map<string, Value> {
+    return this.flow.identities;
+  }
   readonly operatorId: Value = operatorId();
   declassifyMin = 5;
   declassifyEvery = 60_000;

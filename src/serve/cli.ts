@@ -11,6 +11,8 @@ import { writeSqliteLog } from "../log/sqlite.ts";
 import { problemsOf, statementsOf } from "../db/check.ts";
 import { diagnosticsOf } from "../tools/diagnostics.ts";
 import { diffMaps, fieldLine, mapText, programMap } from "../tools/map.ts";
+import { surfacesOf, surfaceText } from "../tools/surface.ts";
+import { whyHistory, whyReaches } from "../tools/why.ts";
 import { serveMcp } from "../tools/mcp.ts";
 import { moveDeclaration, MoveError } from "../tools/move.ts";
 import { postgresDriver } from "../db/postgres.ts";
@@ -426,6 +428,39 @@ const COMMANDS: Record<string, Command> = {
         return;
       }
       console.log(a.flags.has("--json") ? JSON.stringify(map, null, 2) : mapText(map));
+    },
+  },
+  surface: {
+    args: "<file.sky | folder> [Screen]",
+    min: 1,
+    max: 2,
+    help: "print what a screen receives and may do: each name it reads and where it lives, each effect it may call and what that changes",
+    flags: { "--json": { kind: "switch", help: "print the surface as JSON" } },
+    async run(a) {
+      const file = entryOf(a.pos[0]!);
+      const prog = compiled(file, await programText(file));
+      const surfaces = surfacesOf(prog, a.pos[1]);
+      console.log(a.flags.has("--json") ? JSON.stringify(a.pos[1] ? surfaces[0] : surfaces, null, 2) : surfaces.map(surfaceText).join("\n\n"));
+    },
+  },
+  why: {
+    args: "<file.sky | folder> [Screen] <name>",
+    min: 2,
+    max: 3,
+    help: "say why a value is what it is: with a screen, through which flow, view, and allow it reaches the screen; without, which events of the log changed it, who called them, and when",
+    flags: {},
+    async run(a) {
+      const file = entryOf(a.pos[0]!);
+      const prog = compiled(file, await programText(file));
+      if (a.pos.length === 3) {
+        console.log(whyReaches(prog, a.pos[1]!, a.pos[2]!).join("\n"));
+        return;
+      }
+      const logPath = `${file}.log`;
+      if (!existsSync(logPath)) throw new Error(`${logPath} is not there: the program has no events yet`);
+      const world = new World(prog);
+      world.loadLog(readLogBytes(logPath));
+      console.log(whyHistory(prog, world.log, a.pos[1]!, world.named).join("\n"));
     },
   },
   graph: {

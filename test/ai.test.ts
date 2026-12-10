@@ -5,6 +5,9 @@ import { join } from "path";
 import { McpServer, MODERN, sectionsOf, TOOLS } from "../src/tools/mcp.ts";
 import { diffMaps, mapText, programMap } from "../src/tools/map.ts";
 import { programOf } from "./helpers.ts";
+import { writeFileSync } from "fs";
+import { World } from "../src/runtime/world.ts";
+import { vint } from "../src/value/value.ts";
 
 const folder = folders("ai");
 
@@ -75,7 +78,7 @@ describe("skelpy mcp", () => {
     expect(init.protocolVersion).toBe("2025-06-18");
     expect(await old.answer({ jsonrpc: "2.0", method: "notifications/initialized" })).toBeNull();
     const tools = (await old.answer({ jsonrpc: "2.0", id: 3, method: "tools/list" }))!.result as { tools: { name: string }[] };
-    expect(tools.tools.map((tool) => tool.name)).toEqual(["list_sections", "get_documentation", "check", "test", "map"]);
+    expect(tools.tools.map((tool) => tool.name)).toEqual(["list_sections", "get_documentation", "check", "test", "map", "surface", "why"]);
     const wrong = await rpc(server, "tools/list", { _meta: { "io.modelcontextprotocol/protocolVersion": "1999-01-01" } });
     expect(wrong!.error).toMatchObject({ code: -32022, data: { requested: "1999-01-01" } });
     expect((await rpc(server, "nothing/here"))!.error!.code).toBe(-32601);
@@ -144,6 +147,22 @@ describe("skelpy mcp", () => {
     expect(changed.content[0]!.text).toBe("~ effect restock: allow was anyone, is caller == operator");
     const broken = folder({ "x.sky": "shared n = \n" });
     expect((await call(new McpServer(broken, "0.4.0"), "test", { path: "x.sky" })).isError).toBe(true);
+  });
+
+  test("says what a screen receives, and why a value is what it is", async () => {
+    const dir = folder(files());
+    const server = new McpServer(dir, "0.4.0");
+    const surface = await call(server, "surface", { path: ".", screen: "Page" });
+    expect(surface.content[0]!.text).toContain("- stock: on the server, of kind Int; the window receives it whole, kept current, changed by buy, restock");
+    expect((surface.structuredContent as { screen: string }).screen).toBe("Page");
+    expect((await call(server, "surface", { path: ".", screen: "Nope" })).content[0]!.text).toBe("no screen is named Nope; the screens are Page");
+    const reaches = await call(server, "why", { path: ".", screen: "Page", name: "order.total" });
+    expect(reaches.content[0]!.text).toStartWith("order is a row of flow mine: the rows of orders where id == caller");
+    // The log of the program, once the operator has restocked.
+    const world = new World(programOf(files()));
+    world.call("restock", "operator", [vint(2)], world.operatorId);
+    writeFileSync(join(dir, "shop.sky.log"), world.exportLog());
+    expect((await call(server, "why", { path: ".", name: "stock" })).content[0]!.text).toMatch(/^#1 \S+ restock, called by the operator: 5 -> 7$/);
   });
 
   test("every tool says its input as a JSON Schema, and the names are as the protocol asks", () => {

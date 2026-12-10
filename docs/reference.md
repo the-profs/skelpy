@@ -9,6 +9,8 @@ skelpy dev <file.sky> [--port <port>] [--host <address>] [--slow] [--at <instant
 skelpy check <file.sky> [--db] [--json] [--fix]
 skelpy explain [name]
 skelpy map <file.sky> [--json] [--diff <file.sky>] [--field <Record.field>]
+skelpy surface <file.sky> [Screen] [--json]
+skelpy why <file.sky> [Screen] <name>
 skelpy move <from> <to> <file.sky | folder>
 skelpy mcp [folder]
 skelpy agents [folder] [--check]
@@ -36,6 +38,10 @@ Where a command takes `<file.sky>`, it also takes the program's folder when the 
 `explain` prints the page of a kind of mistake: what it means, why the language refuses it, and a program with the mistake and mended. With no name it lists them.
 
 `map` prints the rules of a program in its own words, computed from it: for each effect, who may call it, who runs it, what it changes, schedules, reads from a database, and writes to one; for each piece of state, the effects that change it and the screens that show it; the flows, the views, the personal fields, the clock, the gates, the databases, and the invariants. For each field of each record it says who sees it and through what: a view and the flows and screens that show it, only the person a personal field or a field `to` a person names, a total a screen receives, a view that reads it from a replica, and a message that carries it to another effect; a field nothing shows says that no window sees it. `--field Booking.note` prints that one line. `--diff old.sky` says only what changed from that version, one line for each, a change to who sees a field among them, for a person who reviews a change by its logic. `--json` prints either as data.
+
+`surface` prints what a screen receives and may do, which no one writes and the compiler knows: its address and who may open it; each name it reads and where that lives, on the server and kept current, a flow with its view, which rows, how many, and which of its fields are a person's or a copy that may be old, a total, the address, the window (`local`), presence, the device only (`own`), a text of the window's language, or the state of a call; each pure the window runs and what of the server's state it reads; each effect it may call, who may, and what it changes, forgets, calls, schedules, and writes; and the screens it opens. A value only an `allow` compares with is not there, as no window receives it. Without a screen it prints every screen, and `--json` prints it as data.
+
+`why` says why a value is what it is. With a screen, `skelpy why shop.sky Home o.note` says through which flow, view, and `allow` a name the screen reads reaches the window, and that a person's field reaches only that person's window and every other sealed. Without one, `skelpy why shop.sky orders[<id>].qty` reads the program's log and prints each event that changed the value, `stock`, a row `orders[<id>]`, or a field of it, with its number, its time, the effect, its caller, the clock, the operator, or a gate by name, and from what to what; a person's value is said to have changed, and not printed.
 
 `mcp` serves the language to an AI agent over the Model Context Protocol, on standard input and output (docs/design/ai.md). It gives the reference, the guide, and the pages of the mistakes of this version by section, and checks, tests, and maps the programs under the folder, and nothing outside it; a mistake comes with its kind and, when the compiler is sure, its edits. It speaks the revision of 2026-07-28 and answers `initialize` from a client of 2025. An agent is told to start it with `{ "mcpServers": { "skelpy": { "command": "skelpy", "args": ["mcp"] } } }`.
 

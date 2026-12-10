@@ -258,6 +258,8 @@ bun src/serve/cli.ts dev examples/bistro/bistro.sky
 | `skelpy check <file.sky>` | Compile and list every mistake; `--db` asks the databases too, `--fix` applies the sure edits |
 | `skelpy test [file.sky \| folder]` | Run the tests; `--simulate` runs them with a network that misbehaves |
 | `skelpy map <file.sky>` | Print the program's rules in plain words; `--field Record.field` says who sees one field, `--diff old.sky` what changed |
+| `skelpy surface <file.sky> [Screen]` | Print what a screen receives and may call, and where each value lives |
+| `skelpy why <file.sky> [Screen] <name>` | Say how a value reaches a screen, or which events of the log made it |
 | `skelpy explain <kind>` | Print the page of a kind of mistake, with the program fixed |
 | `skelpy build <file.sky>` | Write a standalone server for each system under `dist/` |
 | `skelpy forget <id> <file.sky>` | Clear everything personal about one person |
