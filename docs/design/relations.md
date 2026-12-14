@@ -1,6 +1,6 @@
 # Permissions as relationships
 
-Status: built, on main and not released yet: relations, read in effects, views, and screens, a person's value shown to a relation of its row or to the person a field names, and relations across organisations (the three steps below). For [roadmap](../roadmap.md) 5.2. The choices below were made with the owner on 10 December 2026: a relation is a collection of rows the compiler indexes, a person's value shown to a relation of its row is said in a view that names a purpose, and a relation crosses organisations only when it says so.
+Status: built, released in 0.5.0: relations, read in effects, views, and screens, a person's value shown to a relation of its row or to the person a field names, and relations across organisations (the three steps below). For [roadmap](../roadmap.md) 5.2. The choices below were made with the owner on 10 December 2026: a relation is a collection of rows the compiler indexes, a person's value shown to a relation of its row is said in a view that names a purpose, and a relation crosses organisations only when it says so.
 
 ## What a program cannot say today
 
