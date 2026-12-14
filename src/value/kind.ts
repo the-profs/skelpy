@@ -45,6 +45,8 @@ export function kindError(prog: Program, value: Value, type: SType): string | nu
   // A personal value is of the kind of what it holds. The server decides whose it is.
   if (value.t === "personal") return kindError(prog, value.v, type);
   if (value.t === "forgotten") return null;
+  // A person's value read without their key, as a log is read by a tool, was of its kind when the server sealed it.
+  if (value.t === "sealed") return null;
   switch (type.name) {
     case "Int":
     case "Time":

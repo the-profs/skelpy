@@ -41,19 +41,28 @@ export function schemaHeader(prog: Program): SchemaHeader {
   return { records };
 }
 
-export function assertSchema(prog: Program, prior: SchemaHeader) {
+// Each record of the log the program cannot read as it was written, one line each: one it no longer has, at its
+// version or later, unless it retired it; or one whose migrations or fields changed at the same version.
+export function schemaProblems(prog: Program, prior: SchemaHeader): string[] {
   const header = schemaHeader(prog);
+  const problems: string[] = [];
   for (const record of prior.records) {
+    if (prog.retired.has(record.name)) continue;
     const current = header.records.find((item) => item.name === record.name);
-    if (!current || current.version < record.version) throw new Error(`schema header does not match: missing ${record.name} version ${record.version}`);
-    if (current.version === record.version && !sameMigrations(prog, current.name, record.hash)) throw new Error(`schema header does not match: ${record.name}`);
-    if (current.version === record.version && record.fields && record.fields.join("\n") !== current.fields!.join("\n")) {
+    if (!current) {
+      problems.push(`schema header does not match: missing ${record.name} version ${record.version}: the log holds record ${record.name}, which the program no longer has; declare it, name it with was, or give it up with retired ${record.name}`);
+      continue;
+    }
+    if (current.version < record.version) problems.push(`schema header does not match: missing ${record.name} version ${record.version}: the program has ${record.name} at version ${current.version}`);
+    else if (current.version === record.version && !sameMigrations(prog, current.name, record.hash)) problems.push(`schema header does not match: ${record.name}`);
+    else if (current.version === record.version && record.fields && record.fields.join("\n") !== current.fields!.join("\n")) {
       const added = current.fields!.filter((field) => !record.fields!.includes(field));
       const removed = record.fields.filter((field) => !current.fields!.includes(field));
       const said = [added.length ? `adds ${added.join(", ")}` : "", removed.length ? `removes ${removed.join(", ")}` : ""].filter(Boolean).join(" and ");
-      throw new Error(`record ${record.name} ${said || "changes its fields"} without a migration, and the log holds rows of it as they were: write migrate ${record.name} ${record.version} -> ${record.version + 1} { ${record.name} { ... } }`);
+      problems.push(`record ${record.name} ${said || "changes its fields"} without a migration, and the log holds rows of it as they were: write migrate ${record.name} ${record.version} -> ${record.version + 1} { ${record.name} { ... } }`);
     }
   }
+  return problems;
 }
 
 // The hash of a record's migrations, so a log is not opened by a program whose migrations of it say something else.

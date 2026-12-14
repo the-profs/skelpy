@@ -472,6 +472,8 @@ class Resolver {
         return item;
       case "use":
       case "import":
+      // A retired name is the log's, as `was` names it, and not a name of this file.
+      case "retired":
       case "sheet":
       case "texts":
       case "old-screen":

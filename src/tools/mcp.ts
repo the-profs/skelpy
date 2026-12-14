@@ -365,8 +365,7 @@ export class McpServer {
         try {
           if (typeof args.screen === "string") lines = whyReaches(prog, args.screen, name);
           else {
-            const world = new World(prog);
-            if (existsSync(`${file}.log`)) world.loadLog(readLogBytes(`${file}.log`));
+            const world = existsSync(`${file}.log`) ? World.reading(prog, readLogBytes(`${file}.log`)) : new World(prog);
             lines = whyHistory(prog, world.log, name, world.named);
           }
         } catch (err) {
