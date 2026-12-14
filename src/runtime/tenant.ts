@@ -100,7 +100,7 @@ export function made(tenant: Tenant, writes: [string, Value][], before: Value | 
 
 // Which rows of a collection a window's flow reads, besides its own `where`: those of the window's organisation,
 // `tenant`. On a screen outside any, `outside`, none, but the rows of the members that name the caller, so a person
-// sees the organisations they belong to and picks one. Null for a collection of the whole program. Each is a field
+// sees the organisations they belong to and picks one, and those of a relation across organisations that name them. Null for a collection of the whole program. Each is a field
 // equal to a value of the window, which a flow finds its rows by without reading the others.
 export function keptTo(prog: Program, collection: string, span: Span, outside: boolean): SExpr | null {
   const tenant = prog.tenant;
@@ -108,7 +108,9 @@ export function keptTo(prog: Program, collection: string, span: Span, outside: b
   const name = (n: string): SExpr => ({ k: "name", n, span });
   const is = (a: string, b: string): SExpr => ({ k: "binop", op: "==", a: name(a), b: name(b), span });
   if (!outside) return is(tenant.organisations.has(collection) ? "id" : tenant.field, "tenant");
-  return collection === tenant.membersCollection ? is("person", "caller") : { k: "bool", v: false, span };
+  // A relation across organisations is read so too: a guest finds there what is shared with them, in any.
+  const guests = [...prog.relations.values()].some((relation) => relation.across && relation.collection === collection);
+  return collection === tenant.membersCollection || guests ? is("person", "caller") : { k: "bool", v: false, span };
 }
 
 // The organisation a row of a collection is of: its own Id, for one of the organisations.
@@ -167,8 +169,11 @@ export function clearClosed(tenant: Tenant, shared: Map<string, Value>, id: Valu
   return after;
 }
 
-// Whether a person belongs to an organisation: a row of the members in it names them.
+// Whether a person belongs to an organisation: a row of the members in it names them, found by the index of `person`,
+// so the test reads that person's memberships and not every organisation's.
 export function isMember(prog: Program, shared: Map<string, Value>, id: Value, person: Value): boolean {
   const tenant = prog.tenant!;
-  return listOf(shared.get(tenant.membersCollection)).some((row) => equal(field(row, tenant.field) ?? { t: "none" }, id) && equal(field(row, "person") ?? { t: "none" }, person));
+  const rows = listOf(shared.get(tenant.membersCollection));
+  const print = fingerprint(person);
+  return (print === null ? rows : rowsWith(rows, "person", print)).some((row) => equal(field(row, tenant.field) ?? { t: "none" }, id) && equal(field(row, "person") ?? { t: "none" }, person));
 }

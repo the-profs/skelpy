@@ -8,7 +8,7 @@ import { mapText, programMap } from "../src/tools/map.ts";
 import { surfacesOf } from "../src/tools/surface.ts";
 import { whyReaches } from "../src/tools/why.ts";
 import { field, show, vint, vtext, type Value } from "../src/value/value.ts";
-import { load, mistakesOf } from "./helpers.ts";
+import { load, mistakesOf, programOf } from "./helpers.ts";
 
 const head = `enum Role { Owner Editor Reader }
 
@@ -403,5 +403,221 @@ describe("a person's value shown to a relation of its row", () => {
     expect(said(shown.replace("name to group.leaders", "name to group.owners"))).toContain("owners is not a relation");
     expect(said(shown.replace("name to group.leaders", "name to member"))).toContain("name is personal, and reaches only the window of member already");
     expect(said(`${shown}\nflow by_remark(entries) as EntryRow limit 50 sort remark\n`)).toContain("remark reaches only the window of group.leaders, and which rows a window gets, and their order, would tell the others something of it");
+  });
+});
+
+// A relation across organisations ties a person of another organisation, a guest, to a row of this one: the guest
+// opens a screen, is sent the rows, and calls an effect, each whose allow reads it, and nothing else.
+const guests = `record Org {
+  id: Id
+  name: Text
+}
+
+record Member {
+  id: Id
+  person: Id
+}
+
+record Project {
+  id: Id
+  title: Text
+}
+
+record Share {
+  id: Id
+  project: Id
+  person: Id
+}
+
+record Doc {
+  id: Id
+  project: Id
+  title: Text
+}
+
+record Note {
+  id: Id
+  title: Text
+}
+
+shared orgs: List[Org] = []
+shared members: List[Member] = []
+shared projects: List[Project] = []
+shared shares: List[Share] = []
+shared docs: List[Doc] = []
+shared notes: List[Note] = []
+
+tenant Org members Member
+
+relation guests of Project in shares by project across tenants
+
+view ShareRow(Share) {
+  allow anyone
+  id
+  project
+  org
+}
+
+view DocRow(Doc) {
+  allow anyone or caller in project.guests
+  id
+  project
+  title
+}
+
+view NoteRow(Note) {
+  allow anyone
+  id
+  title
+}
+
+flow shared_with_me(shares) as ShareRow limit 20
+flow project_docs(docs, p: Id) as DocRow limit 50 where project == p sort title
+flow all_notes(notes) as NoteRow limit 20
+
+effect open_org(name: Text) -> Id outside tenant {
+  allow anyone
+  let id = Id.new()
+  orgs[id] <- Org { id: id, name: name }
+  let member = Id.new()
+  members[member] <- Member { id: member, person: caller, org: id }
+  id
+}
+
+effect add_project(title: Text) -> Id {
+  allow anyone
+  let id = Id.new()
+  projects[id] <- Project { id: id, title: title }
+  id
+}
+
+effect share(project: Id, person: Id) -> Id {
+  allow anyone
+  let id = Id.new()
+  shares[id] <- Share { id: id, project: project, person: person }
+  id
+}
+
+effect write(project: Id, title: Text) -> Id locks shares {
+  allow anyone or caller in project.guests
+  let id = Id.new()
+  docs[id] <- Doc { id: id, project: project, title: title }
+  id
+}
+
+effect add_note(title: Text) -> Id {
+  allow anyone
+  let id = Id.new()
+  notes[id] <- Note { id: id, title: title }
+  id
+}
+`;
+
+const guestScreens = {
+  "Start.skyview": `<skelpy setup screen home>
+  outside tenant
+</skelpy>
+
+<template>
+  <main>
+    <div class="sky-contents" s-for="s in shared_with_me key s.id">
+      <button type="button" @click="go Room(s.project) in s.org">open</button>
+    </div>
+  </main>
+</template>
+`,
+  "Room.skyview": `<skelpy setup screen>
+  params(project: Id)
+  allow anyone or caller in project.guests
+</skelpy>
+
+<template>
+  <main>
+    <div class="sky-contents" s-for="d in project_docs(project) key d.id">
+      <p>{d.title}</p>
+    </div>
+    <div class="sky-contents" s-for="n in all_notes key n.id">
+      <p>{n.title}</p>
+    </div>
+    <p>{count(all_notes) { n in true }} notes</p>
+  </main>
+</template>
+`,
+  "Notes.skyview": `<skelpy setup screen>
+</skelpy>
+
+<template>
+  <main>
+    <div class="sky-contents" s-for="n in all_notes key n.id">
+      <p>{n.title}</p>
+    </div>
+  </main>
+</template>
+`,
+};
+
+const guestFiles = (source: string) => ({ "sky.json": '{ "name": "app", "version": "0.1.0", "main": "app.sky" }', "app.sky": source, ...guestScreens });
+
+describe("a guest of another organisation", () => {
+  const listed = (world: World, who: string, name: string): string[] => {
+    const rows = field(field(world.snapshot(who, true), "env")!, name);
+    return rows?.t === "list" ? rows.xs.map((row: Value) => show(field(row, "title") ?? field(row, "project")!)) : [];
+  };
+
+  test("opens what is shared with them, is sent its rows and nothing else, and calls what a relation lets them", () => {
+    const world = new World(programOf(guestFiles(guests)));
+    world.session("anna");
+    const bruno = world.session("bruno");
+    const acme = world.call("open_org", "anna", [vtext("Acme")]);
+    const other = world.call("open_org", "bruno", [vtext("Other")]);
+    if (!acme.ok || !other.ok) throw new Error("not made");
+    const project = world.inTenant(acme.result, () => world.call("add_project", "anna", [vtext("Plan")]));
+    const hidden = world.inTenant(acme.result, () => world.call("add_project", "anna", [vtext("Hidden")]));
+    if (!project.ok || !hidden.ok) throw new Error("not made");
+    world.inTenant(acme.result, () => world.call("write", "anna", [project.result, vtext("brief")]));
+    world.inTenant(acme.result, () => world.call("write", "anna", [hidden.result, vtext("secret")]));
+    world.inTenant(acme.result, () => world.call("add_note", "anna", [vtext("members only")]));
+
+    // Before it is shared, bruno is no one in Acme.
+    expect(world.go("bruno", "Room", [project.result], true, acme.result)).toBe(false);
+    expect(world.inTenant(acme.result, () => world.call("write", "bruno", [project.result, vtext("mine")])).ok).toBe(false);
+
+    expect(world.inTenant(acme.result, () => world.call("share", "anna", [project.result, bruno])).ok).toBe(true);
+    // His home lists what is shared with him, in any organisation.
+    expect(world.go("bruno", "Start", [])).toBe(true);
+    expect(listed(world, "bruno", "shared_with_me")).toHaveLength(1);
+    // He opens the room of the project shared with him, and not of another, nor a screen of members.
+    expect(world.go("bruno", "Room", [hidden.result], true, acme.result)).toBe(false);
+    expect(world.go("bruno", "Notes", [], true, acme.result)).toBe(false);
+    expect(world.go("bruno", "Room", [project.result], true, acme.result)).toBe(true);
+    expect(listed(world, "bruno", "project_docs")).toEqual(["brief"]);
+    // A flow whose view lets in members alone is empty for him, and so is a total of it.
+    expect(listed(world, "bruno", "all_notes")).toEqual([]);
+    const total = [...world.prog.totals.values()].find((one) => one.screen === "Room")!;
+    expect(show(field(field(world.snapshot("bruno", true), "env")!, total.name)!)).toBe("0");
+    expect(JSON.stringify(world.snapshot("bruno", true), (_, v) => (typeof v === "bigint" ? String(v) : v))).not.toContain("members only");
+    // He writes where the relation lets him, and nowhere else.
+    expect(world.inTenant(acme.result, () => world.call("write", "bruno", [project.result, vtext("notes")])).ok).toBe(true);
+    expect(world.inTenant(acme.result, () => world.call("write", "bruno", [hidden.result, vtext("no")])).ok).toBe(false);
+    expect(world.inTenant(acme.result, () => world.call("add_note", "bruno", [vtext("no")])).ok).toBe(false);
+    expect(world.inTenant(acme.result, () => world.call("share", "bruno", [hidden.result, bruno])).ok).toBe(false);
+    // Anna, a member, still sees it all.
+    expect(world.go("anna", "Room", [project.result], true, acme.result)).toBe(true);
+    expect(listed(world, "anna", "project_docs")).toEqual(["brief", "notes"]);
+    expect(listed(world, "anna", "all_notes")).toEqual(["members only"]);
+    expect(show(field(field(world.snapshot("anna", true), "env")!, total.name)!)).toBe("1");
+  });
+
+  test("the map and the surface say what lets a guest in", () => {
+    const surface = surfacesOf(programOf(guestFiles(guests)), "Room")[0]!;
+    expect(surface.allow).toBe("to a member of the org the window is in, or a person of another org its allow lets in by a relation across them, when anyone or caller in project.guests");
+    expect(surface.reads.find((one) => one.name === "all_notes")!.says).toEndWith("; a guest's window is sent none of them");
+    expect(mapText(programMap(programOf(guestFiles(guests))))).toContain("a person of another org is let into this one by guests alone: they open the screens Room, are sent the rows of the views DocRow and of no other, and call the effects write, each when its allow holds");
+  });
+
+  test("what does not compile", () => {
+    const wrong = (source: string) => mistakesOf(() => programOf(guestFiles(source))).map((mistake) => mistake.reason);
+    expect(wrong(guests)).toEqual([]);
+    expect(wrong(guests.replace("relation guests of Project in shares by project across tenants", "relation guests of Project in orgs by name across tenants"))).toContain("orgs is not kept by an organisation, and a relation across organisations ties a guest to a row of one");
   });
 });

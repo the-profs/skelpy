@@ -1,6 +1,6 @@
 # Permissions as relationships
 
-Status: built in part, on main and not released yet: relations, read in effects, views, and screens, and a person's value shown to a relation of its row or to the person a field names (steps 1 and 2 below). Relations across organisations are designed. For [roadmap](../roadmap.md) 5.2. The choices below were made with the owner on 10 December 2026: a relation is a collection of rows the compiler indexes, a person's value shown to a relation of its row is said in a view that names a purpose, and a relation crosses organisations only when it says so.
+Status: built, on main and not released yet: relations, read in effects, views, and screens, a person's value shown to a relation of its row or to the person a field names, and relations across organisations (the three steps below). For [roadmap](../roadmap.md) 5.2. The choices below were made with the owner on 10 December 2026: a relation is a collection of rows the compiler indexes, a person's value shown to a relation of its row is said in a view that names a purpose, and a relation crosses organisations only when it says so.
 
 ## What a program cannot say today
 
@@ -63,10 +63,10 @@ view ClassRow(Enrolment) for teaching {
 
 ## With a tenant
 
-The rows of a relation are an organisation's, as every row of a program with a tenant, so `caller in project.members` reads the memberships of the organisation the call runs in. A relation that says `across tenants`, `relation guests of Project in shares by project across tenants`, ties a person of any organisation to a row of this one: a guest, who is not a member of it. A guest opens a screen of the organisation only when the screen's `allow` reads such a relation; on it, a flow sends the guest only the rows of a view whose `allow` reads such a relation, and every other flow is empty for them; and a guest calls only an effect whose `allow` reads such a relation. What a guest sees and does is what a relation across organisations allows, and nothing that allows anyone.
+The rows of a relation are an organisation's, as every row of a program with a tenant, so `caller in project.members` reads the memberships of the organisation the call runs in. A relation that says `across tenants`, `relation guests of Project in shares by project across tenants`, ties a person of any organisation to a row of this one: a guest, who is not a member of it. A guest opens a screen of the organisation only when the screen's `allow` reads such a relation; on it, a flow sends the guest only the rows of a view whose `allow` reads such a relation, and every other flow is empty for them; and a guest calls only an effect whose `allow` reads such a relation. What a guest sees and does is what a relation across organisations allows, and nothing that allows anyone: inside an organisation `anyone` is anyone who belongs to it, so a guest reads it false, and `allow anyone or caller in project.guests` lets in the members and the project's guests. A screen outside any organisation reads the rows of such a relation that name the caller, in every organisation, so a guest finds what is shared with them. `skelpy map` lists, with what keeps the organisations apart, the screens, the views, and the effects a guest is let into.
 
 ## What is built, in order
 
 1. Relations: the declaration, `in row.members` and `as`, checked in effects, views, and screens, the index, the flows worked out again when a relation's rows change; `skelpy map`, `surface`, and `why` saying them. Built.
 2. A person's value shown to a relation of its row, in a view that says a purpose, with the record of processing and `why`; `projects/courses`, where the teacher sees the names and the marks of the class. Built: `projects/courses` writes the teacher in each enrolment, so it shows them `to teacher`.
-3. Relations across organisations: guests.
+3. Relations across organisations: guests. Built.

@@ -7,10 +7,11 @@
 // a collection. The kinds are checked with the others (check/types.ts).
 
 import { CompileError, CompileErrors, type Span } from "../errors/errors.ts";
+import type { SExpr } from "../syntax/expr.ts";
 import type { Item } from "../syntax/parser.ts";
 
 import type { Program } from "./program.ts";
-import { eachStmt, walkItem } from "./walk.ts";
+import { eachStmt, walkExpr, walkItem } from "./walk.ts";
 
 export type Relation = {
   name: string;
@@ -20,6 +21,8 @@ export type Relation = {
   collection: string;
   by: string;
   role?: string;
+  // `across tenants`: it ties a person of any organisation, or of none, to a row of this one, a guest.
+  across?: true;
   span: Span;
 };
 
@@ -52,11 +55,10 @@ export function settleRelations(prog: Program, items: Item[]) {
     for (const field of [fieldOf("person"), fieldOf(item.by), role]) {
       if (field?.personal) err(field.span ?? item.span, `${field.name} is personal, and who may read a row is not a person's to forget`, `keep ${field.name} a field that is not personal`);
     }
-    if (item.across) {
-      err(item.span, prog.tenant ? "a relation across organisations is designed and not built yet" : "across tenants is for a program that keeps organisations apart", prog.tenant ? "docs/design/relations.md says what it will be" : "remove across tenants");
-    }
+    if (item.across && !prog.tenant) err(item.span, "across tenants is for a program that keeps organisations apart", "remove across tenants");
+    else if (item.across && !prog.tenant!.scoped.has(item.collection)) err(item.span, `${item.collection} is not kept by an organisation, and a relation across organisations ties a guest to a row of one`, `keep ${item.collection} a collection of an organisation's rows`);
     if (prog.relations.has(item.name)) continue;
-    prog.relations.set(item.name, { name: item.name, record: item.record, collection: item.collection, by: item.by, ...(role ? { role: "role" } : {}), span: item.span });
+    prog.relations.set(item.name, { name: item.name, record: item.record, collection: item.collection, by: item.by, ...(role ? { role: "role" } : {}), ...(item.across ? { across: true as const } : {}), span: item.span });
   }
 
   // `p.members` names a relation of its file, or of another by its last part when one relation has it.
@@ -114,4 +116,21 @@ export function makesWithTies(prog: Program, effect: Item & { k: "effect" }, ide
     if (!(given?.k === "name" && `fresh:${given.n}` === row.who)) named = false;
   });
   return named;
+}
+
+// Whether a condition reads a relation across organisations: a screen, a view, or an effect whose `allow` does is
+// what lets a guest in, a person who is not a member of the organisation (docs/design/relations.md). Each still
+// holds only when its `allow` does.
+export function readsGuests(prog: Program, expr: SExpr | null | undefined): boolean {
+  let found = false;
+  if (expr) walkExpr(expr, (e) => {
+    if (e.k === "related" && prog.relations.get(e.relation)?.across) found = true;
+  });
+  return found;
+}
+
+// The `allow` of an effect, which its body starts with.
+export function allowOf(effect: Item & { k: "effect" }): SExpr | null {
+  const first = effect.body[0];
+  return first?.k === "allow" ? first.expr : null;
 }

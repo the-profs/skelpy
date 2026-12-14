@@ -70,7 +70,8 @@ export function evalExpr(e: SExpr, env: Env, hooks?: EvalHooks): Value {
       return { t: "money", cents: e.cents, cur: e.cur };
     case "name": {
       hooks?.onRead?.(e.n);
-      if (e.n === "anyone") return vbool(true);
+      // Inside an organisation, anyone is anyone who belongs to it, so a guest's call or window reads it false.
+      if (e.n === "anyone") return env.get("anyone") ?? vbool(true);
       const v = env.get(e.n);
       if (v) return v;
       // A tag is a name in capitals, `Paid`, or a module's, `orders.Paid`.
