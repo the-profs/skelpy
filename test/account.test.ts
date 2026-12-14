@@ -237,6 +237,22 @@ describe("the page and its routes", () => {
     });
   });
 
+  test("a body larger than its route takes is refused before it is read, and a window's frame too", async () => {
+    await serve(async (base) => {
+      const big = new Uint8Array((1 << 20) + 1);
+      expect((await fetch(`${base}/operator`, { method: "POST", body: big })).status).toBe(413);
+      // A code is a few bytes: a body of more is read as none.
+      const join = await fetch(`${base}/account/join`, { method: "POST", headers: same(base), body: JSON.stringify({ code: "x".repeat(8000) }) });
+      expect(join.status).toBe(404);
+      const host = base.replace("http://", "ws://");
+      const ws = new WebSocket(`${host}/live`, { headers: { origin: base } } as unknown as string[]);
+      await new Promise((resolve) => ws.addEventListener("open", resolve));
+      const closed = new Promise<number>((resolve) => ws.addEventListener("close", (event) => resolve(event.code)));
+      ws.send(new Uint8Array((1 << 20) + 1));
+      expect(await closed).toBe(1009);
+    });
+  });
+
   test("a device that was never opened has nobody to link", async () => {
     await serve(async (base) => {
       const res = await fetch(`${base}/account/link`, { method: "POST", headers: { ...same(base), cookie: "skelpy=nothing-yet" } });
