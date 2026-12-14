@@ -9,7 +9,7 @@ import { placeOf, placeText } from "../src/check/place.ts";
 import { nodeOf, parseNodes, Placed, rowDomain, signedBy, signMessage } from "../src/runtime/cluster.ts";
 import { SimNetwork } from "../src/runtime/network.ts";
 import { World } from "../src/runtime/world.ts";
-import { clusterOf, clusterRoute, devicesElsewhere, toNode, forwardCall, joinAt, misplaced, placedOf, resolveAccount, signOutEverywhere, startSender } from "../src/serve/cluster.ts";
+import { answerMs, clusterOf, clusterRoute, devicesElsewhere, toNode, forwardCall, joinAt, misplaced, placedOf, resolveAccount, signOutEverywhere, startSender } from "../src/serve/cluster.ts";
 import { tokenKey } from "../src/runtime/call/admit.ts";
 import { field, listOf, randomId, seededIds, show, vint, vtext, type Value } from "../src/value/value.ts";
 import { load, programOf } from "./helpers.ts";
@@ -412,6 +412,14 @@ describe("two nodes over HTTP", () => {
       const stranger = await fetch(`${nodes[1]!.url}/cluster/accept`, { method: "POST", headers: { "x-skelpy-node": "z", "x-skelpy-signature": signMessage(key, "z", text) }, body });
       expect(stranger.status).toBe(403);
       expect(balanceIn(b, to.result)).toBe(125);
+      // A request has a time to be answered in, after which the other node is taken as not answering.
+      let signal: AbortSignal | null | undefined;
+      await toNode({ self: "a", nodes, key }, "b", "/cluster/presence", { t: "list", xs: [] }, ((url: string | URL, init?: RequestInit) => {
+        signal = init?.signal;
+        return fetch(url, init);
+      }) as typeof fetch);
+      expect(signal?.aborted).toBe(false);
+      expect(answerMs("/cluster/call")).toBeGreaterThan(answerMs("/cluster/copy"));
       // A request taken once is not taken again, nor one signed long ago.
       let caught: { url: string; init: RequestInit } | null = null;
       const catcher = ((url: string | URL, init?: RequestInit) => {
