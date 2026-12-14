@@ -46,8 +46,6 @@ export type LiveHost = {
   useSend(send: (value: Value) => void): void;
 };
 
-const cursorKey = "skelpy.seq";
-
 export function attachSocket(host: LiveHost) {
   let ws: WebSocket;
   const send = (value: Value) => {
@@ -131,10 +129,7 @@ function onMessage(host: LiveHost, msg: Value, send: (value: Value) => void) {
   }
   if (kind === "snap" || kind === "patch") {
     const next = field(msg, "seq");
-    if (next?.t === "int") {
-      host.set({ seq: next.n });
-      localStorage.setItem(cursorKey, String(next.n));
-    }
+    if (next?.t === "int") host.set({ seq: next.n });
     const slow = field(msg, "slow");
     host.set({ slowMode: slow?.t === "bool" && slow.v });
     host.rememberCost(msg);

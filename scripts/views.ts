@@ -2,8 +2,9 @@
 // Skelpy's around them, a form with s-form is cleared when its call commits, each row of a component keeps its own
 // value and loses it when it goes, an input bound to an Int says when it does not hold one, an icon is drawn as SVG,
 // each window reads the texts of its browser's language, an address that is code is not set, a second window sees
-// the rows and not the first one's own values, a row a sort moves keeps the focus, and a refusal, a call on its way,
-// and the loss of the server are names a template reads.
+// the rows and not the first one's own values, a row a sort moves keeps the focus, a browser that keeps nothing for
+// the page draws it the same, and a refusal, a call on its way, and the loss of the server are names a template
+// reads.
 // It needs Playwright with a browser (BROWSER=chromium, firefox, or webkit); without it the script says so and exits
 // with 0.
 import type { Page } from "playwright";
@@ -95,6 +96,12 @@ try {
   const held: { release?: () => void } = {};
   const nina = await (await browser.newContext()).newPage();
   nina.on("pageerror", (err) => problems.push(`nina: ${err.message}`));
+  // A browser that keeps nothing for the page, as in some private windows: the window works the same.
+  await nina.addInitScript(() => {
+    Storage.prototype.setItem = () => {
+      throw new DOMException("the page may keep nothing", "SecurityError");
+    };
+  });
   await nina.routeWebSocket(/\/live$/, (socket) => {
     const server = socket.connectToServer();
     const adds = new Set<string>();
