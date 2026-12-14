@@ -245,6 +245,68 @@ effect open_org(name: Text) -> Id outside tenant {
     expect(world.inTenant(org.result, () => world.call("invite", "anna", [alpha.result, bruno, { t: "tag", name: "Reader" }])).ok).toBe(true);
   });
 
+  test("a window in an organisation reads the relation's rows of that organisation, and none another wrote", () => {
+    const source = `${program.slice(0, program.indexOf("screen Docs"))}
+record Org {
+  id: Id
+  name: Text
+}
+
+record Member {
+  id: Id
+  person: Id
+}
+
+shared orgs: List[Org] = []
+shared org_members: List[Member] = []
+
+tenant Org members Member
+
+effect open_org(name: Text) -> Id outside tenant {
+  allow anyone
+  let id = Id.new()
+  orgs[id] <- Org { id: id, name: name }
+  let member = Id.new()
+  org_members[member] <- Member { id: member, person: caller, org: id }
+  id
+}
+
+effect add_member(person: Id) {
+  allow anyone
+  let id = Id.new()
+  org_members[id] <- Member { id: id, person: person }
+}
+
+effect self_join(project: Id) {
+  allow anyone
+  let tie = Id.new()
+  memberships[tie] <- Membership { id: tie, project: project, person: caller, role: Reader }
+}
+`;
+    const prog = programOf({
+      "sky.json": '{ "name": "app", "version": "0.1.0", "main": "app.sky" }',
+      "app.sky": source,
+      "Home.skyview": "<skelpy setup screen home>\n  outside tenant\n</skelpy>\n\n<template>\n  <p>home</p>\n</template>\n",
+      "Docs.skyview": '<skelpy setup screen>\n</skelpy>\n\n<template>\n  <p s-for="d in all_docs key d.id">{d.title}</p>\n</template>\n',
+    });
+    const world = new World(prog);
+    world.session("anna");
+    const bruno = world.session("bruno");
+    const acme = world.call("open_org", "anna", [vtext("Acme")]);
+    const other = world.call("open_org", "bruno", [vtext("Other")]);
+    if (!acme.ok || !other.ok) throw new Error("not made");
+    const alpha = world.inTenant(acme.result, () => world.call("open_project", "anna", [vtext("Alpha")]));
+    if (!alpha.ok) throw new Error("not made");
+    world.inTenant(acme.result, () => world.call("write", "anna", [alpha.result, vtext("secret plan")]));
+    // Bruno belongs to Acme, but not to its project, and writes a membership of it in his own organisation.
+    expect(world.inTenant(acme.result, () => world.call("add_member", "anna", [bruno])).ok).toBe(true);
+    expect(world.inTenant(other.result, () => world.call("self_join", "bruno", [alpha.result])).ok).toBe(true);
+    expect(world.go("bruno", "Docs", [], true, acme.result)).toBe(true);
+    expect(JSON.stringify(world.snapshot("bruno", true), (_, v) => (typeof v === "bigint" ? String(v) : v))).not.toContain("secret plan");
+    // Nor does an effect in Acme let him in by it.
+    expect(world.inTenant(acme.result, () => world.call("write", "bruno", [alpha.result, vtext("mine")])).ok).toBe(false);
+  });
+
   test("it reads as it is written", () => {
     const prog = load(program);
     const allow = (effect: string) => {

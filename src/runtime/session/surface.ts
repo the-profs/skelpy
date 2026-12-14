@@ -6,7 +6,7 @@ import { evalExpr, type Env } from "../../eval/eval.ts";
 import { exprValue, uiValue } from "../../wire/wire.ts";
 import { rec, vint, vtext, NONE, type Value } from "../../value/value.ts";
 import { forViewer, holdsPersonal } from "../../value/personal.ts";
-import { cachedTotal, cachedWindow, flowChanged, flowNames, flowPatch, rowFields, screenCalls, totalsOf, type FlowCache } from "./flow.ts";
+import { cachedTotal, cachedWindow, flowChanged, flowNames, flowPatch, rowCondition, rowFields, screenCalls, totalsOf, type FlowCache } from "./flow.ts";
 import { freeNames } from "../../check/walk.ts";
 import { readsGuests } from "../../check/relation.ts";
 import type { Item } from "../../syntax/parser.ts";
@@ -43,6 +43,8 @@ export type SurfaceHost = {
   screenAllowed(session: string, screen: ScreenItem, args: Value[]): boolean;
   // Whether the window is a guest's, in an organisation its person is not a member of.
   guest(session: string): boolean;
+  // The collections of an organisation as a window in it reads them: its rows alone.
+  scopeTo(env: Env, tenant: Value | null, names: Iterable<string>): void;
   callerForgotten(session: string): boolean;
   openEffects(session: string): string[];
   patchesSince(seq: bigint): Record<string, Value>;
@@ -298,6 +300,7 @@ function visibleEnv(host: SurfaceHost, session: string, screen: ScreenItem, with
   }
   // The window's organisation, which its flows read the rows of: none on a screen outside any.
   if (host.prog.tenant) env.set("tenant", state?.tenant ?? NONE);
+  host.scopeTo(env, state?.tenant ?? null, conditionReads(host.prog, screen));
   // Inside an organisation, anyone is anyone who belongs to it: a guest's window reads it false.
   if (host.prog.tenant && host.guest(session)) env.set("anyone", { t: "bool", v: false });
   for (const local of screen.locals) {
@@ -351,6 +354,26 @@ function clientChanges(host: SurfaceHost, session: string, env: Env): Record<str
     if (flowChanged(host.prog, flow, host.lastChanged) || freeNames(total.expr).some((name) => host.lastChanged[name] !== undefined)) changed[total.name] = env.get(total.name)!;
   }
   return changed;
+}
+
+// The shared names the conditions of a screen's flows read, a view's allow, a flow's where, or a relation, which a
+// window in an organisation reads of its organisation alone.
+const readsOfConditions = new WeakMap<object, Set<string>>();
+
+function conditionReads(prog: Program, screen: ScreenItem): Set<string> {
+  let found = readsOfConditions.get(screen);
+  if (!found) {
+    found = new Set();
+    const reads = prog.reads.get(screen.name);
+    for (const flow of prog.flows.values()) {
+      if (!reads?.has(flow.name)) continue;
+      for (const condition of [rowCondition(prog, flow), rowCondition(prog, flow, true)]) {
+        if (condition) for (const name of freeNames(condition)) if (prog.shared.has(name)) found.add(name);
+      }
+    }
+    readsOfConditions.set(screen, found);
+  }
+  return found;
 }
 
 function applyFlows(host: SurfaceHost, env: Env, screen: ScreenItem, session: string) {

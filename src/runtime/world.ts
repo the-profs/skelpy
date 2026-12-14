@@ -49,6 +49,7 @@ import { accountId, CODE_LIFE_MS, CODES_PER_PERSON, codeKey, JOIN_FAILURES, JOIN
 import { deliverReady, headCrossing, readyHeads } from "./journal/crossing.ts";
 import { domainOf, groupDomain, nodeOf, type Placed } from "./cluster.ts";
 import { placeOf } from "../check/place.ts";
+import { freeNames } from "../check/walk.ts";
 import { createFlowCache } from "./session/flow.ts";
 import { renameAnswered, renameCrossKey, renameEvent, renameGateKey, renameHeader, renameValue } from "../log/rename.ts";
 import { checkpointValue, type CheckpointData } from "./journal/checkpoint.ts";
@@ -2106,8 +2107,22 @@ export class World {
     return allowScreen(this.sessions, session, screen, args, this.visibleShared(), (env) => {
       this.bindRuntime(env);
       if (into) env.set("tenant", into);
+      if (screen.allow) this.scopeTo(env, into || null, freeNames(screen.allow));
       if (guest) env.set("anyone", vbool(false));
     }, (expr, env) => this.ev(expr, env));
+  }
+
+  // The collections of an organisation as a window in it reads them in a condition: its rows alone, as an effect
+  // reads them, so a relation, a row, or a count a view's or a screen's allow reads is of the window's organisation.
+  // `names` are the ones read so; the rows of a flow are its organisation's by its own condition (runtime/tenant.ts
+  // `keptTo`). A window outside any reads them as they are, through the flows that say which of their rows it sees.
+  scopeTo(env: Env, tenant: Value | null, names: Iterable<string>) {
+    const kept = this.prog.tenant;
+    if (!kept || !tenant) return;
+    for (const name of names) {
+      const value = env.get(name);
+      if (value && (kept.organisations.has(name) || kept.scoped.has(name))) env.set(name, viewOf(kept, name, value, { k: "inside", id: tenant }));
+    }
   }
 
   // The members of the organisations as a window of this node sees them.
@@ -3596,6 +3611,7 @@ export class World {
       screenFor: (session) => w.screenFor(session),
       screenAllowed: (session, screen, args) => w.screenAllowed(session, screen, args),
       guest: (session) => w.guest(session),
+      scopeTo: (env, tenant, names) => w.scopeTo(env, tenant, names),
       callerForgotten: (session) => w.callerForgotten(session),
       openEffects: (session) => w.openEffects(session),
       patchesSince: (seq) => w.patchesSince(seq),
