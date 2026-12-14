@@ -4,7 +4,11 @@ import { describe, expect, test } from "bun:test";
 import { createHmac } from "crypto";
 import { World } from "../src/runtime/world.ts";
 import { vint } from "../src/value/value.ts";
-import { load, serveMoved } from "./helpers.ts";
+import { readFileSync, writeFileSync } from "fs";
+import { join } from "path";
+import { folders, load, serveMoved } from "./helpers.ts";
+
+const folder = folders("security");
 
 describe("a running server", () => {
   test("says in its log a call that allow refused, the first of a minute at once and the others counted", () => {
@@ -55,5 +59,77 @@ effect paid(cents: Int) {
     } finally {
       server.stop(true);
     }
+  });
+});
+
+describe("skelpy security", () => {
+  const CLI = join(import.meta.dir, "../src/serve/cli.ts");
+  const program = `secret hook = env("SKELPY_TEST_HOOK")
+gate payments secret hook key event: Text {
+  paid(cents: Int)
+}
+record Note {
+  id: Id
+  author: Id
+  personal text of author: Text
+}
+shared notes: List[Note] = []
+shared total = 0
+invariant total >= 0
+effect paid(cents: Int) {
+  allow caller == payments
+  total <- total + cents
+}
+effect write(personal text of caller: Text) {
+  allow anyone
+  let id = Id.new()
+  notes[id] <- Note { id: id, author: caller, text: text }
+}
+test "a payment adds" {
+  gate payments key "e1" { paid(5) }
+  expect total == 5
+}
+`;
+  const run = (dir: string, args: string[]) => {
+    const proc = Bun.spawnSync([process.execPath, CLI, "security", ".", ...args], { cwd: dir, stdout: "pipe", stderr: "pipe" });
+    return { code: proc.exitCode, out: new TextDecoder().decode(proc.stdout), err: new TextDecoder().decode(proc.stderr) };
+  };
+
+  test("writes the report and the bill of materials from the program, and says what the manufacturer has still to give", () => {
+    const dir = folder({ "sky.json": `{ "name": "notes", "version": "1.2.0", "main": "app.sky" }`, "app.sky": program });
+    const done = run(dir, ["--runs", "20"]);
+    expect(done.code).toBe(0);
+    const text = readFileSync(join(dir, "security", "security.md"), "utf8");
+    expect(text).toStartWith("# Security of notes 1.2.0");
+    // The attack surface holds the gate, and the risk assessment names what this program opens to anyone.
+    expect(text).toContain("`/gates/payments`: a gate, a door for another system, which calls paid as payments once for each key, signed with the secret hook");
+    expect(text).toContain("Effects open to anyone that change something, which the manufacturer confirms are meant so: write.");
+    expect(text).toContain("Personal fields kept for no stated purpose, which the manufacturer justifies or gives one: Note.text.");
+    expect(text).toContain("  - a payment adds: held in 20 runs");
+    expect(text).toContain("- where a vulnerability is reported (security.contact), Annex I, Part II, 6");
+    const sbom = JSON.parse(readFileSync(join(dir, "security", "sbom.cdx.json"), "utf8"));
+    expect(sbom.bomFormat).toBe("CycloneDX");
+    expect(sbom.metadata.component).toMatchObject({ name: "notes", version: "1.2.0" });
+    expect(sbom.components.map((one: { name: string }) => one.name)).toEqual(["skelpy", "bun"]);
+    expect(sbom.services[0].name).toBe("hook");
+    // The same program makes the same file.
+    run(dir, ["--runs", "20"]);
+    expect(JSON.parse(readFileSync(join(dir, "security", "sbom.cdx.json"), "utf8")).serialNumber).toBe(sbom.serialNumber);
+    // --check fails while something is missing, and passes once the manifest says it.
+    const missing = run(dir, ["--check", "--runs", "5"]);
+    expect(missing.code).toBe(1);
+    expect(missing.err).toContain("missing: the manufacturer, its name and its address");
+    writeFileSync(join(dir, "sky.json"), JSON.stringify({ name: "notes", version: "1.2.0", main: "app.sky", security: { manufacturer: "Bottega Srl, Bologna", purpose: "Notes of a shop", contact: "security@bottega.example", disclosure: "https://bottega.example/security", support: "2031-12-31" } }));
+    expect(run(dir, ["--check", "--runs", "5"]).code).toBe(0);
+    const json = JSON.parse(run(dir, ["--json", "--runs", "5"]).out);
+    expect(json.missing).toEqual([]);
+    expect(json.sbom.metadata.component.supplier).toEqual({ name: "Bottega Srl, Bologna" });
+  });
+
+  test("a manifest whose security is not texts is refused", () => {
+    const dir = folder({ "sky.json": JSON.stringify({ name: "notes", version: "1.2.0", main: "app.sky", security: { support: "soon" } }), "app.sky": program });
+    const done = run(dir, ["--check"]);
+    expect(done.code).not.toBe(0);
+    expect(done.err).toContain('security.support "soon" is not a day, as 2031-12-31');
   });
 });

@@ -29,7 +29,16 @@ export type Manifest = {
   // A program's: its entry file, and the oldest skelpy that runs it, `>=0.4.0`.
   main?: string;
   skelpy?: string;
+  // A program's: what its manufacturer says of it for its security report, which the program cannot know
+  // (docs/design/security.md).
+  security?: Security;
 };
+
+// Each a text the report copies, and none checked against the world: who makes the program, what it is for, where a
+// vulnerability is reported, the policy for disclosing one, the last day security updates are given, and the
+// standards applied.
+export type Security = { manufacturer?: string; purpose?: string; contact?: string; disclosure?: string; support?: string; standards?: string[] };
+const SECURITY_TEXTS = ["manufacturer", "purpose", "contact", "disclosure", "support"] as const;
 
 // The lock says, for each package a program uses, the version it was installed at and the hash of what was
 // installed. A version that is in the lock is a promise: the same version with other files is refused.
@@ -159,6 +168,18 @@ export function checkManifest(value: unknown, app = false): Manifest {
   }
   if (app && m.skelpy !== undefined && (typeof m.skelpy !== "string" || !/^(>=)?\d{1,6}\.\d{1,6}\.\d{1,6}$/.test(m.skelpy))) {
     bad(`skelpy ${JSON.stringify(m.skelpy)} is not a version, as >=0.4.0`);
+  }
+  if (app && m.security !== undefined) {
+    const said = m.security;
+    if (typeof said !== "object" || said === null || Array.isArray(said)) bad("security is not an object");
+    const fields = said as Record<string, unknown>;
+    for (const key of Object.keys(fields)) {
+      if (key === "standards") {
+        if (!Array.isArray(fields.standards) || fields.standards.some((one) => typeof one !== "string" || one === "")) bad("security.standards is not a list of texts");
+      } else if (!(SECURITY_TEXTS as readonly string[]).includes(key)) bad(`security.${key} is not one of ${[...SECURITY_TEXTS, "standards"].join(", ")}`);
+      else if (typeof fields[key] !== "string" || fields[key] === "") bad(`security.${key} is not a text`);
+    }
+    if (typeof fields.support === "string" && !/^\d{4}-\d{2}-\d{2}$/.test(fields.support)) bad(`security.support ${JSON.stringify(fields.support)} is not a day, as 2031-12-31`);
   }
   return m as unknown as Manifest;
 }
