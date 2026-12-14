@@ -2063,6 +2063,14 @@ export class World {
     this.copies.set(node, held);
     this.copyGen += 1n;
     this.lastChanged = this.carrying ? { ...this.lastChanged, ...changed } : changed;
+    // A window here in an organisation the other node took away goes home, as one on that node does.
+    const tenant = this.prog.tenant;
+    if (tenant && changed[tenant.collection]) {
+      const seen = listOf(this.visibleShared().get(tenant.collection));
+      for (const [name, state] of this.sessions) {
+        if (!state.remote && state.tenant && rowAt(seen, state.tenant) < 0) this.go(name, this.homeScreen().name, [], false);
+      }
+    }
     return held.seq;
   }
 
@@ -2091,7 +2099,9 @@ export class World {
   private screenAllowed(session: string, screen: Item & { k: "screen" }, args: Value[], tenant = this.sessions.get(session)?.tenant): boolean {
     const into = this.tenantOf(screen, tenant);
     if (into === false) return false;
-    const guest = !!into && !isMember(this.prog, this.shared, into, this.sessions.get(session)?.id ?? NONE);
+    // A window decides by the members as the node's windows see them: on a node of a cluster, an organisation's
+    // members are on its node, and the others read their copy.
+    const guest = !!into && !isMember(this.prog, this.seenMembers(), into, this.sessions.get(session)?.id ?? NONE);
     if (guest && !readsGuests(this.prog, screen.allow)) return false;
     return allowScreen(this.sessions, session, screen, args, this.visibleShared(), (env) => {
       this.bindRuntime(env);
@@ -2100,11 +2110,16 @@ export class World {
     }, (expr, env) => this.ev(expr, env));
   }
 
+  // The members of the organisations as a window of this node sees them.
+  private seenMembers(): Map<string, Value> {
+    return this.placed && this.copies.size ? this.visibleShared() : this.shared;
+  }
+
   // Whether a window is a guest's: in an organisation its person is not a member of, let in by a relation across
   // organisations. Its flows send what a relation across organisations lets it see, and nothing else.
   private guest(session: string): boolean {
     const state = this.sessions.get(session);
-    return !!this.prog.tenant && !!state?.tenant && !isMember(this.prog, this.shared, state.tenant, state.id);
+    return !!this.prog.tenant && !!state?.tenant && !isMember(this.prog, this.seenMembers(), state.tenant, state.id);
   }
 
   // The organisation a window at a screen is in: none for a screen outside any, or of a program without a tenant;
