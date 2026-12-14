@@ -82,12 +82,13 @@ function relationsOf(prog: Program, expr: SExpr | null): Relation[] {
 
 // What the log says made a value: each event that changed it, who called it, when, and from what to what. A caller
 // the program names, the clock, the operator, or a gate, is said by its name.
-export function whyHistory(prog: Program, events: Event[], path: string, named: Map<string, Value> = new Map()): string[] {
-  const names = new Map([...named].map(([name, id]) => [idKey(id), `the ${name}`]));
+// A value of the program as a person writes it, `stock`, `orders[<id>]`, or `orders[<id>].qty`: the stored name, the
+// row by the hex of its id, and the fields inside. `config.fee` is a field of a shared record when `config` is the
+// shared name.
+export function valuePath(prog: Program, path: string): { name: string; id?: string; fields: string[] } {
   const parsed = /^([A-Za-z_][\w.]*?)(?:\[([0-9a-f]{32})\])?((?:\.[A-Za-z_]\w*)*)$/.exec(path);
   if (!parsed) throw new Error(`${path} is not a value of the program: write stock, orders[<id>], or orders[<id>].qty`);
   let [, written, id, rest] = parsed as unknown as [string, string, string | undefined, string];
-  // `config.fee` is a field of a shared record when `config` is the shared name.
   let name = declared(prog.shared.keys(), written);
   while (!name && written.includes(".") && !id) {
     rest = `${written.slice(written.lastIndexOf("."))}${rest}`;
@@ -95,7 +96,12 @@ export function whyHistory(prog: Program, events: Event[], path: string, named: 
     name = declared(prog.shared.keys(), written);
   }
   if (!name) throw new Error(`the program holds no ${written}; what it holds is ${[...prog.shared.keys()].join(", ")}`);
-  const fields = rest.split(".").filter((one) => one !== "");
+  return { name, ...(id ? { id } : {}), fields: rest.split(".").filter((one) => one !== "") };
+}
+
+export function whyHistory(prog: Program, events: Event[], path: string, named: Map<string, Value> = new Map()): string[] {
+  const names = new Map([...named].map(([name, id]) => [idKey(id), `the ${name}`]));
+  const { name, id, fields } = valuePath(prog, path);
   const personal = isPersonal(prog, name, fields);
   const old = new Set([name, ...[...prog.renames].filter(([, now]) => now === name).map(([was]) => was)]);
   const out: string[] = [];
@@ -108,8 +114,8 @@ export function whyHistory(prog: Program, events: Event[], path: string, named: 
       const changes = id === undefined ? rowChanges(written) : [{ row: "", ...(rowChange(written, id) ?? { before: undefined, after: undefined }) }];
       for (const change of changes) {
         if (!change.before || !change.after) continue;
-        const before = at(change.before, fields);
-        const after = at(change.after, fields);
+        const before = fieldsAt(change.before, fields);
+        const after = fieldsAt(change.after, fields);
         if (equal(before, after)) continue;
         const values = personal || hasPersonal(before) || hasPersonal(after) ? "changed it, a person's value, which is not printed" : `${shown(before)} -> ${shown(after)}`;
         out.push(`#${event.seq} ${new Date(Number(event.time)).toISOString()} ${event.name}, called by ${names.get(idKey(event.caller)) ?? idKey(event.caller)}: ${change.row ? `${name}[${change.row}] ` : ""}${values}`);
@@ -144,7 +150,7 @@ function rowChange(written: Value, id: string): { before: Value; after: Value } 
   return null;
 }
 
-function at(value: Value, fields: string[]): Value {
+export function fieldsAt(value: Value, fields: string[]): Value {
   let out = value;
   for (const name of fields) {
     const inner = out.t === "some" ? out.v : out;

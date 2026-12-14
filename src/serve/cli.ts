@@ -396,15 +396,19 @@ const COMMANDS: Record<string, Command> = {
     args: "[folder]",
     min: 0,
     max: 1,
-    help: "serve the language to an AI agent over MCP, on standard input and output: its documentation, and check, test, and map of the programs under the folder",
-    flags: {},
+    help: "serve the language to an AI agent over MCP, on standard input and output: its documentation, and check, test, and map of the programs under the folder, and what their running servers hold",
+    flags: { "--remote": { kind: "url", value: "<url>", help: "read the server at that address, signed with SKELPY_OPERATOR_KEY, in place of the one on this machine" } },
     async run(a) {
       const root = resolve(a.pos[0] ?? ".");
       if (!existsSync(root) || !statSync(root).isDirectory()) throw new Error(`no folder ${root}`);
+      const remoteUrl = a.flags.get("--remote");
+      const key = process.env.SKELPY_OPERATOR_KEY ?? "";
+      if (typeof remoteUrl === "string" && key === "") throw new Usage("skelpy mcp --remote signs with SKELPY_OPERATOR_KEY, and it is not set");
+      const remote = typeof remoteUrl === "string" ? { remote: remoteUrl, key, keyId: process.env.SKELPY_OPERATOR_KEY_ID ?? "operator" } : null;
       // Standard output carries the protocol and nothing else: anything a program or skelpy would print goes to
       // standard error.
       console.log = (...items: unknown[]) => console.error(...items);
-      await serveMcp(root, manifest.version, Bun.stdin.stream() as unknown as AsyncIterable<Uint8Array>, (line) => process.stdout.write(`${line}\n`));
+      await serveMcp(root, manifest.version, Bun.stdin.stream() as unknown as AsyncIterable<Uint8Array>, (line) => process.stdout.write(`${line}\n`), remote);
     },
   },
   move: {
