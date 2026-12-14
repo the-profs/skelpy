@@ -66,12 +66,12 @@ Measured by `bench/commit.ts`, `bench/personal.ts`, `bench/fanout.ts`, and `benc
 
 ## Organisations
 
-- A call reads the rows of its organisation through an index, and a window of an organisation is worked out again only after a commit that touched its rows; but a call copies the whole collection it writes, of every organisation, as every write does. Among 20,000 rows of 100 organisations with a window in each, a call and the patches of every window take about 12 ms on a laptop, less than the same program without a tenant (`bench/tenant.ts`, which fails past three times). An organisation on a machine of its own is roadmap 5.3.
+- A call reads the rows of its organisation through an index, and a window of an organisation is worked out again only after a commit that touched its rows; but a call copies the whole collection it writes, of every organisation, as every write does. Among 20,000 rows of 100 organisations with a window in each, a call and the patches of every window take about 12 ms on a laptop, less than the same program without a tenant (`bench/tenant.ts`, which fails past three times). On many nodes an organisation is one domain, with all its rows on one node ([Many nodes](reference.md#many-nodes)), so a node copies only the organisations it holds.
 
 ## People
 
 - A person is a cookie, and a second device is linked to it at `/account` with a code. A person who loses every device they were signed in on is a new person: there is no email or password, and no way back in. A program that needs that builds it with a `secret` and an effect.
-- A person has no name that the operator can give: a teacher in `projects/courses` reads their number on the screen, `{caller}`, and the office opens the course with it. A short form, `caller.short()`, is for reading and does not name a person; roles as data are [roadmap](roadmap.md) 5.2.
+- A person has no name that the operator can give: a teacher in `projects/courses` reads their number on the screen, `{caller}`, and the office opens the course with it. A short form, `caller.short()`, is for reading and does not name a person; a role is data, the row of a [relation](reference.md#relations) that ties a person to a row.
 - Why a window's call was refused, `refusal name`, is kept by the window, as `pending` is: a reload, or a move to another screen, forgets it.
 - A `for` in an effect is not in another `for`, and does not call an effect: a call runs in the same commit, once. A list of lists is walked by a message for each outer item.
 - A screen's address holds the screen and its arguments, and not what the window keeps: a reload, a link, or the browser's back gives the screen its `local` values as they start, and an open `layer` closed.
