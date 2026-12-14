@@ -2,11 +2,19 @@
 // Skelpy's around them, a form with s-form is cleared when its call commits, each row of a component keeps its own
 // value and loses it when it goes, an input bound to an Int says when it does not hold one, an icon is drawn as SVG,
 // each window reads the texts of its browser's language, an address that is code is not set, a second window sees
-// the rows and not the first one's own values, and a refusal and the loss of the server are names a template reads.
+// the rows and not the first one's own values, a refusal, a call on its way, and the loss of the server are names a
+// template reads.
 // It needs Playwright with a browser (BROWSER=chromium, firefox, or webkit); without it the script says so and exits
 // with 0.
 import type { Page } from "playwright";
+import { decode } from "../src/value/codec.ts";
+import { field } from "../src/value/value.ts";
 import { loadBrowser, reporter, startDev } from "./lib/dev.ts";
+
+const text = (value: ReturnType<typeof decode>, name: string) => {
+  const found = field(value, name);
+  return found?.t === "text" ? found.s : "";
+};
 
 const engine = await loadBrowser();
 const report = reporter();
@@ -82,6 +90,36 @@ try {
   await anna.getByLabel("Stars").fill("1");
   await anna.getByRole("button", { name: "Add" }).click();
   report.check("a refusal is a name a template reads", await until(async () => (await anna.getByRole("alert").textContent()) === "a note has a text"));
+  // A window whose answer to its call of add is held back on the way, while a call of another effect is answered:
+  // `pending app.add` holds until add's own answer comes.
+  const held: { release?: () => void } = {};
+  const nina = await (await browser.newContext()).newPage();
+  nina.on("pageerror", (err) => problems.push(`nina: ${err.message}`));
+  await nina.routeWebSocket(/\/live$/, (socket) => {
+    const server = socket.connectToServer();
+    const adds = new Set<string>();
+    socket.onMessage((data) => {
+      const sent = decode(new Uint8Array(data as Buffer));
+      if (text(sent, "k") === "call" && text(sent, "name").endsWith("add")) adds.add(text(sent, "id"));
+      server.send(data);
+    });
+    server.onMessage((data) => {
+      const said = decode(new Uint8Array(data as Buffer));
+      if (text(said, "k") === "ok" && adds.has(text(said, "id")) && !held.release) held.release = () => socket.send(data);
+      else socket.send(data);
+    });
+  });
+  await nina.goto(dev.url);
+  await nina.locator("main.page").waitFor({ timeout: 5000 });
+  await nina.getByLabel("Text").fill("third");
+  await nina.getByRole("button", { name: "Add" }).click();
+  await until(async () => held.release !== undefined);
+  await nina.getByRole("button", { name: "Star" }).first().click();
+  await until(async () => (await nina.getByRole("button", { name: "first" }).count()) === 1 && (await luigi.locator("ul.notes > li").count()) === 3);
+  await new Promise((done) => setTimeout(done, 300));
+  const busy = await nina.getByRole("button", { name: "Add" }).getAttribute("aria-busy");
+  held.release?.();
+  report.check("pending of an effect holds while its call is on its way, though a call of another is answered", busy === "true" && (await until(async () => (await nina.getByRole("button", { name: "Add" }).getAttribute("aria-busy")) === "false")));
   report.check("the console stays clean", problems.length === 0);
   if (problems.length) console.log(problems.join("\n"));
   dev.stop();
