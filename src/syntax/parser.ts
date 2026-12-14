@@ -72,6 +72,8 @@ export type Item =
   | { k: "record"; name: string; fields: Field[]; was?: Was; span: Span }
   // What a person's data is kept for, with the sentence the record of processing says (docs/design/personal.md).
   | { k: "purpose"; name: string; text: string; span: Span }
+  // Names the log knows and the program gives up on purpose: a stored name, or a record, as the log names it.
+  | { k: "retired"; names: { name: string; span: Span }[]; span: Span }
   | { k: "migrate"; record: string; from: number; to: number; body: SExpr; span: Span }
   | { k: "view"; name: string; of: string; fields: string[]; lookups: Lookup[]; owned: Owned[]; allow: SExpr | null; purposes?: string[]; span: Span }
   | { k: "message"; name: string; of: string; fields: string[]; allow: SExpr | null; purposes?: string[]; span: Span }
@@ -460,6 +462,16 @@ class Parser {
       const across = this.isId("across") && this.isIdAt(1, "tenants");
       if (across) this.i += 2;
       return { k: "relation", name, record, collection, by, ...(across ? { across: true as const } : {}), span: t.span };
+    }
+    // `retired orders, Order`: what the log holds under these names is given up, its history kept.
+    if (t.k === "id" && t.s === "retired" && this.peekAt(1).span.line === t.span.line) {
+      this.i++;
+      const names: { name: string; span: Span }[] = [];
+      do {
+        const at = this.peek().span;
+        names.push({ name: this.qname(), span: at });
+      } while (this.isSym(",") && (this.eatSym(","), true));
+      return { k: "retired", names, span: t.span };
     }
     if (t.k === "id" && t.s === "purpose" && this.peekAt(1).span.line === t.span.line) {
       this.i++;

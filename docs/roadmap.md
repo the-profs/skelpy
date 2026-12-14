@@ -167,7 +167,7 @@ This is not absolute consistency at an unbounded scale. The absolute consistency
 
 ## Phase 6. Running in the real world
 
-**6.1 Updates without downtime (C3).** A new version is checked against the log before it starts, and open windows are told what changed.
+**6.1 Updates without downtime (C3).** Built in part on `main` ([updates](design/updates.md)): the check of a new version against the log, `skelpy check --log`, with `retired` for a name given up on purpose. A new version is checked against the log before it starts, takes over from the running one on the same address, and open windows are brought to it where they are.
 
 **6.2 A security report from the program (C4).** The surface and the guarantees of 4.3, with the gates, the secrets, and what crosses to other systems, written as the documentation the Cyber Resilience Act asks for.
 

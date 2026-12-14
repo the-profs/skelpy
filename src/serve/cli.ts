@@ -291,6 +291,7 @@ const COMMANDS: Record<string, Command> = {
       "--db": { kind: "switch", help: "ask each database the program connects to about each of its statements; the address is read from the environment, as the server reads it" },
       "--json": { kind: "switch", help: "print the mistakes as JSON, each with its file, line, column, reason, help, kind, and the edits that mend it when the compiler is sure of them" },
       "--fix": { kind: "switch", help: "make the edits the compiler is sure of in the program's files, say each, and check again" },
+      "--log": { kind: "text", value: "<file.log>", help: "read that log, also while a server holds it, and say what of it the program would lose, as a new version is checked before it takes over" },
     },
     async run(a) {
       const file = entryOf(a.pos[0]!);
@@ -316,6 +317,18 @@ const COMMANDS: Record<string, Command> = {
       const prog = compiled(file, await programText(file));
       const count = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
       console.log(`${file}: ok (${count(prog.screens.size, "screen")}, ${count(prog.effects.size - 1, "effect")})`);
+      const log = a.flags.get("--log");
+      if (typeof log === "string") {
+        if (!existsSync(log)) throw new Usage(`${log} is not there`);
+        // Read as a server opens it, without its lock and without running what waits in it: what it refuses, this says.
+        try {
+          const read = World.reading(prog, readLogBytes(log));
+          console.log(`${log}: the program reads it whole (${count(read.log.length, "event")})`);
+        } catch (err) {
+          for (const line of (err instanceof Error ? err.message : String(err)).split("\n")) console.error(`${log}: ${line}`);
+          process.exit(1);
+        }
+      }
       if (!a.flags.has("--db")) return;
       const problems = await checkDatabases(prog, file);
       process.exit(problems ? 1 : 0);
@@ -490,8 +503,7 @@ const COMMANDS: Record<string, Command> = {
       }
       const logPath = `${file}.log`;
       if (!existsSync(logPath)) throw new Error(`${logPath} is not there: the program has no events yet`);
-      const world = new World(prog);
-      world.loadLog(readLogBytes(logPath));
+      const world = World.reading(prog, readLogBytes(logPath));
       console.log(whyHistory(prog, world.log, a.pos[1]!, world.named).join("\n"));
     },
   },
@@ -665,10 +677,9 @@ const COMMANDS: Record<string, Command> = {
       const sky = entryOf(a.pos[1]!);
       const prog = compiled(sky, await programText(sky));
       const logPath = `${sky}.log`;
-      const world = new World(prog);
       // Read as the server would read it after a restart, with the keys that open the person's values.
-      if (existsSync(keysPath(logPath))) world.keys = fileKeys(keysPath(logPath));
-      if (existsSync(logPath)) world.loadLog(readLogBytes(logPath));
+      const keys = existsSync(keysPath(logPath)) ? fileKeys(keysPath(logPath)) : undefined;
+      const world = existsSync(logPath) ? World.reading(prog, readLogBytes(logPath), keys) : new World(prog);
       const held = exportPerson(prog, world.shared, world.log, id, world.forgotten(id));
       world.keys.close();
       console.log(JSON.stringify(held, null, 2));
@@ -848,8 +859,7 @@ async function copy(sky: string, dest: string) {
   const served = await askServer(`${sky}.log`, rec({ op: vtext("copy"), dest: vtext(resolve(dest)) }));
   if (served && !served.ok) throw new Error(served.failure ?? "the copy failed");
   const copied = served ? { bytes: served.bytes ?? 0, path: served.path ?? dest } : copyLog(`${sky}.log`, dest);
-  const check = new World(program);
-  check.loadLog(readLogBytes(copied.path));
+  const check = World.reading(program, readLogBytes(copied.path));
   console.log(`copied ${copied.bytes} bytes, ${check.log.length} events, to ${copied.path}`);
   // The copy holds each person's values sealed; the keys that open them are not in it.
   if (existsSync(keysPath(`${sky}.log`))) console.log(`the keys of its people stay in ${keysPath(`${sky}.log`)}: back that file up apart`);
@@ -865,8 +875,7 @@ async function restore(copyPath: string, sky: string) {
   const release = lockLog(logPath);
   try {
     const bytes = readLogBytes(copyPath);
-    const check = new World(program);
-    check.loadLog(bytes);
+    const check = World.reading(program, bytes);
     // The log goes back in SQLite, whatever form the copy is in.
     writeSqliteLog(logPath, bytes);
     console.log(`restored ${check.log.length} events`);

@@ -89,7 +89,7 @@ function declare(items: Item[]): Map<string, Declared> {
       purposes.set(item.name, item.span);
       continue;
     }
-    if (item.k === "use" || item.k === "import" || item.k === "migrate" || item.k === "every" || item.k === "invariant" || item.k === "sheet" || item.k === "texts" || item.k === "tenant") continue;
+    if (item.k === "use" || item.k === "import" || item.k === "migrate" || item.k === "every" || item.k === "invariant" || item.k === "sheet" || item.k === "texts" || item.k === "tenant" || item.k === "retired") continue;
     if (item.k === "test") {
       const first = tests.get(item.name);
       if (first) fail(item.span, `a test named "${item.name}" is already on line ${first.line}`);

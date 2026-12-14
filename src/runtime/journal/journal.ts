@@ -2,7 +2,8 @@ import { Outbox } from "../../log/outbox.ts";
 import { nextAt } from "../calendar.ts";
 import { randomBytes } from "crypto";
 import type { Program } from "../../check/program.ts";
-import { assertSchema, type SchemaHeader } from "../../check/schema.ts";
+import { schemaProblems, type SchemaHeader } from "../../check/schema.ts";
+import { lostByProgram } from "./kept.ts";
 import { encode } from "../../value/codec.ts";
 import { evalExpr } from "../../eval/eval.ts";
 import type { SExpr } from "../../syntax/expr.ts";
@@ -129,7 +130,8 @@ export function ingestLog(state: Journal, bytes: Uint8Array, hooks: { reindex():
   // What the log holds under a name that a declaration now gives with `was` is read under the new one.
   const renames = state.prog.renames;
   const header = renameHeader(renames, readHeader(root));
-  assertSchema(state.prog, header);
+  const unread = schemaProblems(state.prog, header);
+  if (unread.length) throw new Error(unread.join("\n"));
   state.salt = saltOf(root) ?? null;
   const embedded = field(root, "events");
   const embeddedEvents = embedded?.t === "list" ? embedded.xs : [];
@@ -241,6 +243,9 @@ export function ingestLog(state: Journal, bytes: Uint8Array, hooks: { reindex():
     ...(job.exec ? { exec: { ...job.exec, db: rename(job.exec.db) } } : {}),
   }));
   state.outbox = foldCrossings(state.log, outbox, state.doneCross, state.crossHash);
+  // What the log holds that the program would lose is refused before anything runs.
+  const gone = lostByProgram(state.prog, state);
+  if (gone.length) throw new Error(gone.join("\n"));
   const forgotten = field(root, "forgotten");
   for (const item of start?.forgetDone ?? []) state.forgetDone.add(item);
   if (forgotten?.t === "list") {
@@ -377,11 +382,13 @@ export function foldShared(state: Journal, until: bigint | null, from?: Map<stri
   const shared = new Map<string, Value>();
   const folds = new Map<string, RowFold>();
   for (const item of state.prog.shared.values()) shared.set(item.name, state.starts.get(item.name) ?? evalExpr(item.init, new Map()));
-  for (const [name, value] of from ?? []) shared.set(name, value);
+  // A name the program gave up with `retired` is read by nothing: its history stays in the log.
+  const retired = state.prog.retired;
+  for (const [name, value] of from ?? []) if (!retired.has(name)) shared.set(name, value);
   for (const event of state.log) {
     if (until !== null && event.time > until) break;
     if (event.writes.t !== "rec") continue;
-    for (const [name, value] of event.writes.f) applyLogged(shared, folds, name, value, state.prog, event.schema);
+    for (const [name, value] of event.writes.f) if (!retired.has(name)) applyLogged(shared, folds, name, value, state.prog, event.schema);
   }
   for (const [name, fold] of folds) shared.set(name, fold.finish());
   return shared;

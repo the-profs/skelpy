@@ -4,6 +4,18 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 
 ## [Unreleased]
 
+### Added
+
+- `skelpy check app.sky --log shop.sky.log` reads a log, also while a server holds it, and says what of it the program would lose, as a new version is checked before it takes the place of the running one (roadmap 6.1, [design](docs/design/updates.md)). `retired orders, Order` gives up on purpose a stored name or a record the log holds: what the log holds under it is read by nothing, and its history stays.
+
+### Changed
+
+- A server does not open a log of which the program would lose something, and says each thing at once with its fix: a stored name or a record the program neither declares nor names with `was`, unless it is `retired`; a message, a job, an `else`, or a `then` waiting for an effect the program no longer has, or that no longer takes what it was sent; a write waiting for a connection the program no longer has. A stored name the program dropped was read by nothing, without a word, and a message for an effect it dropped was never delivered. A program that dropped a name on purpose says `retired` with it.
+
+### Fixed
+
+- `skelpy why`, `person`, `copy`, `restore`, and the `why` of `skelpy mcp` read a log in a world that delivered what was due in it, as a write to a database, when they only meant to look. They run nothing of a log now.
+
 ## [0.5.0] - 2026-12-14
 
 ### Added

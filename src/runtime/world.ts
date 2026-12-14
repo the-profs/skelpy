@@ -3,7 +3,7 @@ import { createHash, createHmac, timingSafeEqual } from "crypto";
 import { compile } from "../check/compile.ts";
 import { personalAccess } from "../check/personal.ts";
 import { FLOW_CAP, type Program, type QueueNeed } from "../check/program.ts";
-import { assertSchema, schemaHeader, type SchemaHeader } from "../check/schema.ts";
+import { schemaHeader, schemaProblems, type SchemaHeader } from "../check/schema.ts";
 import { runQuery, type Database } from "./query.ts";
 import { QUERY_ROWS, RowError, rowValue, Suspend, WriteError, type CellMode, type Driver, type Row, type Waited, type Written } from "../db/driver.ts";
 import { clientOf, ServiceError, type Client, type OutsideSecret } from "../outside/outside.ts";
@@ -282,7 +282,8 @@ export class World {
   constructor(readonly prog: Program, prior?: SchemaHeader, options: { ids?: (n: number) => Value; node?: Placed } = {}) {
     if (options.ids) this.idSource = options.ids;
     this.placed = options.node ?? null;
-    if (prior) assertSchema(prog, renameHeader(prog.renames, prior));
+    const unread = prior ? schemaProblems(prog, renameHeader(prog.renames, prior)) : [];
+    if (unread.length) throw new Error(unread.join("\n"));
     this.header = schemaHeader(prog);
     for (const gate of prog.gates) this.gateIds.set(gate.name, this.newId());
     this.flow.identities = new Map([["clock", this.clockId], ["operator", this.operatorId], ...this.gateIds]);
@@ -2459,6 +2460,17 @@ export class World {
   }
 
   logCut: { bytes: number; events: number } | null = null;
+
+  // A world that reads a log and runs nothing of it, for a tool that looks: what waits in the log is not delivered,
+  // so a message, a write to a database, or a call of a service is not made by reading. With the log's keys, a
+  // person's values are open in it.
+  static reading(prog: Program, bytes: Uint8Array, keys?: KeyStore): World {
+    const world = new World(prog);
+    world.autoDeliver = false;
+    if (keys) world.keys = keys;
+    world.loadLog(bytes);
+    return world;
+  }
 
   loadLog(bytes: Uint8Array): number {
     this.base = null;

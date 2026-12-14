@@ -1,0 +1,44 @@
+# Updates without downtime
+
+Status: built in part, on main and not released yet: the check (step 1 below). For [roadmap](../roadmap.md) 6.1 (C3 in the [research](../research.md)). The choices below were made with the owner on 14 December 2026: a new version takes over from the running one between two processes, on the same address; the check refuses anything that would lose data; a window on a screen that changed is brought to the new one where it is; and one server comes first, the nodes of a cluster after.
+
+## What happens today
+
+A new version is a new program, or a new binary of it. To run it, the operator stops the server and starts the new one. The new one reads the log when it starts, and only then says what it cannot read: a record whose fields changed without a `migrate`, or one the program no longer has. By then the old server is gone, and the program is down until the operator starts the old one again. Some things it does not say at all: a stored name the program no longer declares is left in the log and read by nothing, so its rows are lost to the program without a word; a message waiting for an effect the program dropped is never delivered. Every window loses its socket, comes back to a page that may not be the program's any more, and keeps the views of the old version until it is reloaded.
+
+## The check
+
+`skelpy check app.sky --log shop.sky.log` reads the log, also while a server holds it, and says what the program would lose of it, each with its place and the fix. It changes nothing, and it is what a new version runs before it takes over. It refuses:
+
+- A record whose fields changed without a `migrate`, or a record the log holds rows of that the program no longer declares, as opening the log refuses today.
+- A stored name, a `shared`, a `replica`, or a relation's collection, that the log holds and the program neither declares nor names with `was`. A name dropped on purpose is said so in the program, `retired orders`, so the loss is written where it is reviewed; its history stays in the log, and nothing reads it.
+- A message, a job of `after` or `every`, or an `else`, waiting in the log for an effect the program no longer has, or whose parameters are no longer the ones it was sent with.
+- A write waiting for a connection the program no longer has, under its name or a `was`.
+
+A program that only adds, or moves with `was`, passes. The check is the same one the server runs when it opens the log, so what passes the check opens.
+
+## Taking over
+
+A built server, or `skelpy dev` with `--take-over`, started on a log another server holds, takes over from it instead of stopping:
+
+1. It reads the lock of the log, which says the process, its port, and its token, and runs the check against the log. A program that fails it stops here, says why, and the running server never knew it came.
+2. It listens on the same port, beside the old one (both may on Linux; elsewhere it listens once the old one has let go, so a window waits a moment, as when its connection drops). What it is sent waits until it has the log.
+3. It asks the old server, on the operator's route signed with the token, to hand the log over. The old one takes no new call, answers the calls in flight, waits for the disk, lets go of the log, and says so.
+4. The new one opens the log, as a server that starts does. If it cannot, it says so, and the old one opens the log again and goes on: a failed update leaves the old version running.
+5. Once the new one has the log, the old one closes its windows' sockets, saying that the server restarts, and stops. Each window connects again, to the new one.
+
+A call a window made during the hand-over is answered by the new server: the window sends it again with its id, as it does after any lost connection, and a call that committed before is not run twice.
+
+## The windows
+
+A window says, when it connects, which version of the program and of the page it was drawn with. A window of the same version is brought up to date with a patch, as today. A window of another version is sent its screen whole, with the new views, and the values it had set there are put back, each where the new screen keeps one of its kind; a value the new screen does not keep is dropped. A window whose screen the new version no longer has, or no longer lets it open, goes to the first screen, and says that the program changed. A page whose runtime, stylesheets, or fonts changed is loaded again by the window itself, keeping in the browser's session the address and the values it had set, which it gives the new page.
+
+## Many nodes
+
+A cluster is updated node by node, after this, with its own design: two versions of a program then run side by side for a while, and what one sends the other must mean the same to both.
+
+## What is built, in order
+
+1. The check: `skelpy check --log`, the rules above, `retired`, and the same check when a server opens its log. Built.
+2. Taking over: the hand-over between two servers on one log and one port, and a failed update that leaves the old one running; checked by starting a server, a window, and a second version in CI.
+3. The windows: the version a window was drawn with, a screen brought to the new version where it is, and a page loaded again when its runtime changed; checked in three browsers.

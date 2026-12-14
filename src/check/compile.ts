@@ -71,6 +71,7 @@ export function compile(source: string, items: Item[], linked = false): Program 
   settle();
   attempt(() => checkComponents(prog));
   attempt(() => checkWas(prog));
+  attempt(() => checkRetired(prog));
   settle();
   for (const screen of prog.screens.values()) {
     attempt(() => {
@@ -136,6 +137,22 @@ function checkWas(prog: Program) {
   }
 }
 
+// `retired` names what the log knew and the program gave up: not a name of the program now, nor one a `was` reads
+// as one, and each once.
+function checkRetired(prog: Program) {
+  const current = new Set(prog.items.flatMap((item) => ("name" in item && item.k !== "test" && item.k !== "every" ? [item.name] : [])));
+  for (const item of prog.items) {
+    if (item.k !== "retired") continue;
+    for (const { name, span } of item.names) {
+      if (current.has(name)) fail(span, `${name} is a name of the program, and retired names one the program gave up`, `remove ${name} from retired, or the declaration of ${name}`);
+      const now = prog.renames.get(name);
+      if (now) fail(span, `${name} is read as ${now}, by its was`, `remove ${name} from retired, or from the was of ${now}`);
+      if (prog.retired.has(name)) fail(span, `${name} is already retired`);
+      prog.retired.add(name);
+    }
+  }
+}
+
 function indexItems(items: Item[]): Program {
   const prog: Program = {
     items,
@@ -163,6 +180,7 @@ function indexItems(items: Item[]): Program {
     invariants: [],
     pureKind: new Map(),
     renames: new Map(),
+    retired: new Set(),
     windows: new Map(),
     reads: new Map(),
     totals: new Map(),
