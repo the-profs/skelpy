@@ -1,6 +1,6 @@
 # An agent on a running server
 
-Status: designed, not built. For [roadmap](../roadmap.md) 6.3 (AI5 in the [research](../research.md)). The choices below were made with the owner on 14 December 2026: `skelpy mcp` reaches a running server on the same machine with the token of its log's lock, and on another with an operator's key, as `skelpy call --remote` does; an agent reads the state, the events, `why`, the server's log, and the windows, and never a person's value in clear; and it changes the state only by calling an effect as the operator or by `forget`, each confirmed by a person, through the protocol's request for input, before it runs.
+Status: built in part, on main and not released yet: the reads (step 1 below). For [roadmap](../roadmap.md) 6.3 (AI5 in the [research](../research.md)). The choices below were made with the owner on 14 December 2026: `skelpy mcp` reaches a running server on the same machine with the token of its log's lock, and on another with an operator's key, as `skelpy call --remote` does; an agent reads the state, the events, `why`, the server's log, and the windows, and never a person's value in clear; and it changes the state only by calling an effect as the operator or by `forget`, each confirmed by a person, through the protocol's request for input, before it runs.
 
 ## Why
 
@@ -32,6 +32,6 @@ A client that does not say it can ask the person for input is given no tool that
 
 ## What is built, in order
 
-1. The reads: the route of the server that answers them, on this machine and signed from another; `server_state`, `server_events`, `server_log`, `server_windows`, and `why` from the running server; a person's value never in clear.
+1. The reads: the route of the server that answers them, on this machine and signed from another; `server_state`, `server_events`, `server_log`, `server_windows`, and `why` from the running server; a person's value never in clear. Built: a read is asked on `/operator` as `{ "read", "args" }`, and a stamp signs `read:<name>` and its arguments, a name no effect can have.
 2. The changes: `server_call` and `server_forget`, confirmed through the request for input, with the state signed, short-lived, and used once; no change for a client that cannot ask.
 3. The skill and `AGENTS.md` that `skelpy agents` writes, saying how to work on a running program; and a client in the tests that answers the requests for input, yes and no.

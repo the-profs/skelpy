@@ -17,6 +17,7 @@ import { renderErrors } from "../errors/render.ts";
 import { World } from "../runtime/world.ts";
 import { readLogBytes } from "../log/disk.ts";
 import { programReport, securityText } from "./security.ts";
+import { askRunning, type Read, type Running } from "./operate.ts";
 import { diagnosticsOf } from "./diagnostics.ts";
 import { diffMaps, fieldLine, mapText, programMap } from "./map.ts";
 import { surfacesOf, surfaceText, type Surface } from "./surface.ts";
@@ -170,6 +171,34 @@ export const TOOLS: Tool[] = [
     annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
   },
   {
+    name: "server_state",
+    title: "A value of the running server",
+    description: "A value the running server holds now, `stock`, a row `orders[<id>]`, or a field `orders[<id>].qty`, as JSON; a person's value is said as \"a person's value\". The server holding the program's log on this machine, or the one `skelpy mcp --remote` names.",
+    inputSchema: { type: "object", properties: { path: PATH, name: { type: "string", description: "The value: `stock`, `orders[<id>]`, or `orders[<id>].qty`." } }, required: ["path", "name"], additionalProperties: false },
+    annotations: { readOnlyHint: true, idempotentHint: false, openWorldHint: false },
+  },
+  {
+    name: "server_events",
+    title: "The last events of the running server",
+    description: "The last events the running server committed, or those after a number: each its number, its time, the effect, who called it (the clock, the operator, a gate, or the short form of a person's Id), and the stored names it changed. No value is given: why says how one changed.",
+    inputSchema: { type: "object", properties: { path: PATH, after: { type: "integer", minimum: 0, description: "Only the events after this number." }, limit: { type: "integer", minimum: 1, maximum: 100, description: "At most this many; 20." } }, required: ["path"], additionalProperties: false },
+    annotations: { readOnlyHint: true, idempotentHint: false, openWorldHint: false },
+  },
+  {
+    name: "server_log",
+    title: "The log of the running server",
+    description: "The last lines the running server wrote to its log: a call its allow refused, a message not delivered, a system that does not answer, a damaged log.",
+    inputSchema: { type: "object", properties: { path: PATH, limit: { type: "integer", minimum: 1, maximum: 100, description: "At most this many lines; 20." } }, required: ["path"], additionalProperties: false },
+    annotations: { readOnlyHint: true, idempotentHint: false, openWorldHint: false },
+  },
+  {
+    name: "server_windows",
+    title: "The windows of the running server",
+    description: "How many windows are open on each screen of the running server, here and on the other nodes of its cluster.",
+    inputSchema: { type: "object", properties: { path: PATH }, required: ["path"], additionalProperties: false },
+    annotations: { readOnlyHint: true, idempotentHint: false, openWorldHint: false },
+  },
+  {
     name: "why",
     title: "Why a value is what it is",
     description: "With screen: through which flow, view, and allow a name the screen reads reaches its window, and what of it is a person's, as `o.note` for a row o of a for. Without: which events of the program's log changed a value, `stock`, `orders[<id>]`, or `orders[<id>].qty`, who called them, and when; a person's value is never printed.",
@@ -192,7 +221,25 @@ const PROMPTS = [
 export class McpServer {
   private legacy: string | null = null;
 
-  constructor(readonly root: string, readonly version: string) {}
+  // `remote`, a server on another machine, asked with the operator's key, in place of the one on this machine.
+  constructor(readonly root: string, readonly version: string, readonly remote: Running | null = null) {}
+
+  // The running server of a program: the one `remote` names, or the one that holds its log here.
+  private running(file: string): Running {
+    return this.remote ?? { log: `${file}.log` };
+  }
+
+  // A read of the running server, or a mistake that says there is none.
+  private async readServer(file: string, read: Read, args: string[]): Promise<unknown> {
+    let answer: unknown;
+    try {
+      answer = await askRunning(this.running(file), read, args);
+    } catch (err) {
+      throw new ToolError(err instanceof Error ? err.message : String(err));
+    }
+    if (answer === null) throw new ToolError(`no server holds ${relative(this.root, file)}.log on this machine: start it, or give skelpy mcp --remote`);
+    return answer;
+  }
 
   async answer(message: unknown): Promise<Reply | null> {
     if (typeof message !== "object" || message === null || Array.isArray(message)) return this.fail(null, new RpcError(INVALID, "a request is a JSON object"));
@@ -371,13 +418,37 @@ export class McpServer {
         const { report, sbom } = programReport(file, this.compiled(file, true), runs);
         return [securityText(report), { report, sbom } as unknown as Json];
       }
+      case "server_state": {
+        const answer = (await this.readServer(this.inside(args.path), "state", [String(args.name ?? "")])) as { found: boolean; value?: Json };
+        return [answer.found ? JSON.stringify(answer.value, null, 2) : `no row ${String(args.name)}`, answer as unknown as Json];
+      }
+      case "server_events": {
+        const after = typeof args.after === "number" ? String(args.after) : "";
+        const events = (await this.readServer(this.inside(args.path), "events", [after, String(typeof args.limit === "number" ? args.limit : 20)])) as { seq: number; time: string; effect: string; by: string; changed: string[] }[];
+        const text = events.map((one) => `#${one.seq} ${one.time} ${one.effect}, called by ${one.by}${one.changed.length ? `: ${one.changed.join(", ")}` : ""}`).join("\n");
+        return [text || "no event", { events } as unknown as Json];
+      }
+      case "server_log": {
+        const lines = (await this.readServer(this.inside(args.path), "logs", [String(typeof args.limit === "number" ? args.limit : 20)])) as string[];
+        return [lines.join("\n") || "nothing in the log", { lines }];
+      }
+      case "server_windows": {
+        const screens = (await this.readServer(this.inside(args.path), "windows", [])) as Record<string, { here: number; elsewhere: number }>;
+        const text = Object.entries(screens).map(([screen, n]) => `${screen}: ${n.here} here${n.elsewhere ? `, ${n.elsewhere} on other nodes` : ""}`).join("\n");
+        return [text || "no window is open", { screens } as unknown as Json];
+      }
       case "why": {
         const file = this.inside(args.path);
         const prog = this.compiled(file);
         const name = String(args.name ?? "");
         let lines: string[];
+        // A value of a running server is told from its history as it is now.
+        const live = typeof args.screen === "string" ? null : await askRunning(this.running(file), "why", [name]).catch((err: Error) => {
+          throw new ToolError(err.message);
+        });
         try {
           if (typeof args.screen === "string") lines = whyReaches(prog, args.screen, name);
+          else if (live !== null) lines = live as string[];
           else {
             const world = existsSync(`${file}.log`) ? World.reading(prog, readLogBytes(`${file}.log`)) : new World(prog);
             lines = whyHistory(prog, world.log, name, world.named);
@@ -427,8 +498,8 @@ function firstLine(text: string): string {
 
 // The protocol on standard input and output: one JSON message on each line. What is not a reply goes to standard
 // error, so standard output holds only the protocol.
-export async function serveMcp(root: string, version: string, input: AsyncIterable<Uint8Array>, write: (line: string) => void): Promise<void> {
-  const server = new McpServer(root, version);
+export async function serveMcp(root: string, version: string, input: AsyncIterable<Uint8Array>, write: (line: string) => void, remote: Running | null = null): Promise<void> {
+  const server = new McpServer(root, version, remote);
   const decoder = new TextDecoder();
   let buffered = "";
   const handle = async (line: string) => {

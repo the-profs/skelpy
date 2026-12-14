@@ -2561,6 +2561,12 @@ export class World {
     return end;
   }
 
+  // Every event, the ones before a checkpoint read from the store, for what looks at the history and changes nothing,
+  // as `why` asked of a running server; the world keeps holding only what it held.
+  history(): Event[] {
+    return this.base ? [...this.base.all(), ...this.log] : this.log;
+  }
+
   // The whole history in memory, for what reads all of it: a forget, writing the log whole, the state at an instant.
   private materialize() {
     if (!this.base) return;

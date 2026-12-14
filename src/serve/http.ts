@@ -15,6 +15,7 @@ import { ROUTES } from "../wire/wire.ts";
 import { browserRuntime } from "./browser-runtime.ts";
 import { GATE_BYTES, newToken, tokenKey } from "../runtime/call/admit.ts";
 import { resultText } from "./args.ts";
+import { READS, readArgs, readName, readRunning, type Read } from "../tools/operate.ts";
 import { ACCOUNT_BYTES, OPERATOR_BYTES, readBody, WINDOW_FRAME_BYTES } from "./body.ts";
 import type { LiveCall, Outcome } from "../runtime/call/outcome.ts";
 import { CLUSTER_BYTES, clusterOf, clusterRoute, devicesElsewhere, forwardCall, joinAt, misplaced, placedOf, resolveAccount, signOutEverywhere, startSender, type Cluster } from "./cluster.ts";
@@ -482,6 +483,20 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
         const loopback = peer === "127.0.0.1" || peer === "::1" || peer === "::ffff:127.0.0.1";
         const local = !!logPath && loopback && req.headers.get("x-skelpy-operator") === operatorToken;
         if (!signed && !local) return new Response("forbidden", { status: 403 });
+        // A read of an agent (tools/operate.ts): on this machine with the token, and from another with a stamp that
+        // signs the read and its arguments, as a call's signs the effect.
+        const read = asked.t === "rec" ? field(asked, "read") : undefined;
+        if (read !== undefined) {
+          const which = read.t === "text" && (READS as readonly string[]).includes(read.s) ? (read.s as Read) : null;
+          const words = readArgs(asked);
+          if (!which || !words) return Response.json({ ok: false, failure: "a read is one of " + READS.join(", ") + ", with texts for its arguments" }, { status: 400 });
+          if (!local && !world.verifyStamp(readName(which), words.map(vtext), signed!)) return new Response("forbidden", { status: 403 });
+          try {
+            return Response.json({ ok: true, value: readRunning(world, which, words) });
+          } catch (err) {
+            return Response.json({ ok: false, failure: err instanceof Error ? err.message : String(err) }, { status: 400 });
+          }
+        }
         const op = asked.t === "rec" ? field(asked, "op") : undefined;
         // What is not a call of an effect, a copy of the log or a code for the operator's window, is asked only from
         // this machine, with the token in the log's lock. A stamp signs an effect and its arguments, and is checked
