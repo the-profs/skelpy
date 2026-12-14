@@ -546,14 +546,23 @@ export class World {
 
   // A window that closes is gone: what the server kept for it goes too. A window that comes back is a new one
   // and gets a snapshot. A window that is only hidden is suspended, and keeps its place.
-  close(name: string) {
+  // A window that closes ends what it was typing: a call it held back for a newer key commits, as it would have a
+  // moment later, and lets go of the queue it held. Whether one did, so the other windows are told.
+  close(name: string): boolean {
+    const before = this.log.length;
+    for (const [key, flight] of [...this.flights]) {
+      if (!key.startsWith(`${name}\0`)) continue;
+      this.flights.delete(key);
+      flight.finish();
+    }
     this.present.delete(name);
     this.sessions.delete(name);
     this.tokens.delete(name);
     const prefix = `${name}\0`;
-    for (const map of [this.liveGen, this.flights, this.flow.seen] as Map<string, unknown>[]) {
+    for (const map of [this.liveGen, this.flow.seen] as Map<string, unknown>[]) {
       for (const key of map.keys()) if (key.startsWith(prefix)) map.delete(key);
     }
+    return this.log.length !== before;
   }
 
   suspend(name: string) {
@@ -1875,19 +1884,21 @@ export class World {
     return [...this.prog.shared.values()].filter((shared) => shared.replicaOf).map((shared) => shared.name);
   }
 
-  // A name as a window reads it on a node: a collection is this node's rows and the rows of the others' copies; a
-  // value another node holds is its copy.
+  // A name as a window reads it on a node: a collection is the rows of every node, this node's and the others'
+  // copies, node by node in the order of their names, so a window at any node lists them in the same order; a value
+  // another node holds is its copy.
   private withCopies(name: string, own: Value): Value {
     if (!this.copies.size) return own;
     const kept = this.merged.get(name);
     if (kept && kept.own === own && kept.gen === this.copyGen) return kept.value;
     let value = own;
+    const self = this.placed!.self;
     const nodes = [...this.copies.keys()].sort();
     if (own.t === "list") {
-      const xs = [...own.xs];
-      for (const node of nodes) {
-        const copy = this.copies.get(node)!.values.get(name);
-        if (copy?.t === "list") xs.push(...copy.xs);
+      const xs: Value[] = [];
+      for (const node of [...nodes, self].sort()) {
+        const rows = node === self ? own : this.copies.get(node)!.values.get(name);
+        if (rows?.t === "list") xs.push(...rows.xs);
       }
       value = { t: "list", xs };
     } else {

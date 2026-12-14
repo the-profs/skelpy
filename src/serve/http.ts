@@ -513,12 +513,24 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
       },
       close(ws) {
         const name = sessions.get(ws);
-        if (name) world.close(name);
+        const screen = name ? world.screenName(name) : "";
+        const committed = name ? world.close(name) : false;
         const held = ws.data as { token?: string; address?: string } | undefined;
         if (held?.token !== undefined && held.address !== undefined) world.leave(held.address, held.token);
         sessions.delete(ws);
         lanes.delete(ws);
-        broadcast(true);
+        // What its last call committed goes to the windows once it is on disk, and then the windows on its screen see
+        // it go.
+        const gone = () => {
+          if (!name || !showsPresence(screen)) return;
+          world.presenceMoved(name, screen);
+          broadcast(false, screen);
+        };
+        if (!committed) return gone();
+        void (world.afterCommit?.() ?? Promise.resolve()).then(() => {
+          broadcast(false);
+          gone();
+        });
       },
       message(ws, data) {
         const name = sessions.get(ws);

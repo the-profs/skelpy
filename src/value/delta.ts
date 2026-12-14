@@ -22,11 +22,18 @@ export function rowDelta(prev: Value | undefined, next: Value): Value {
     if (!old || !equal(old, row)) upsert.push(row);
   }
   for (const key of previous.keys()) if (!current.has(key)) drop.push(vtext(key));
+  // The rows a window keeps stay where they were and a new one goes last; when the list holds them in another order,
+  // as a row put among the others, the delta says the order too.
+  const keys = [...current.keys()];
+  const kept = [...previous.keys()].filter((key) => current.has(key));
+  const added = keys.filter((key) => !previous.has(key));
+  const moved = [...kept, ...added].some((key, at) => key !== keys[at]);
   return {
     t: "rec",
     f: [
       ["drop", { t: "list", xs: drop }],
       ["k", vtext("delta")],
+      ...(moved ? [["order", { t: "list", xs: keys.map(vtext) }] as [string, Value]] : []),
       ["upsert", { t: "list", xs: upsert }],
     ],
   };
@@ -42,6 +49,11 @@ export function applyDelta(current: Value | undefined, delta: Value): Value {
     const index = kept.findIndex((item) => rowKey(item) === key);
     if (index >= 0) kept[index] = row;
     else kept.push(row);
+  }
+  const order = field(delta, "order");
+  if (order?.t === "list") {
+    const at = new Map(order.xs.map((key, index) => [key.t === "text" ? key.s : "", index]));
+    kept.sort((a, b) => (at.get(rowKey(a)) ?? Infinity) - (at.get(rowKey(b)) ?? Infinity));
   }
   return { t: "list", xs: kept };
 }

@@ -11,7 +11,7 @@ import { SimNetwork } from "../src/runtime/network.ts";
 import { World } from "../src/runtime/world.ts";
 import { clusterOf, clusterRoute, devicesElsewhere, toNode, forwardCall, joinAt, misplaced, placedOf, resolveAccount, signOutEverywhere, startSender } from "../src/serve/cluster.ts";
 import { tokenKey } from "../src/runtime/call/admit.ts";
-import { field, randomId, seededIds, show, vint, vtext, type Value } from "../src/value/value.ts";
+import { field, listOf, randomId, seededIds, show, vint, vtext, type Value } from "../src/value/value.ts";
 import { load, programOf } from "./helpers.ts";
 
 const bank = `record Account {
@@ -276,6 +276,10 @@ describe("what a window of a node reads, and where a call runs", () => {
     const both = [show(one.result), show(two.result)].sort();
     expect(ids(net.node("a").readSeen("accounts"))).toEqual(both);
     expect(ids(net.node("b").readSeen("accounts"))).toEqual(both);
+    // And in the same order at each node, node a's rows first.
+    const order = (node: string) => listOf(net.node(node).readSeen("accounts")).map((row) => show(field(row, "id")!));
+    expect(order("b")).toEqual([show(one.result), show(two.result)]);
+    expect(order("a")).toEqual(order("b"));
     // What an effect reads, and what the node holds, is its own.
     expect(ids(net.node("a").read("accounts"))).toEqual([show(one.result)]);
     // A node started again has no copy, and is sent all of it.
