@@ -25,6 +25,9 @@
     <ul s-if="listed" class="notes">
       <Item s-for="n in app.all key n.id" :text="n.text" :stars="n.stars" @star="app.star(n.id)" class="note" />
     </ul>
+    <ol class="ranked">
+      <li s-for="n in app.ranked key n.id"><button type="button" @click="app.star(n.id)">Rank {n.text}</button></li>
+    </ol>
     <a :href="link">elsewhere</a>
   </main>
 </template>

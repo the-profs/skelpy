@@ -15,6 +15,8 @@ export view Row(Note) {
 shared notes: List[Note] = []
 
 export flow all(notes) as Row limit 20
+// The notes with the fewest stars first: a star moves its note down.
+export flow ranked(notes) as Row limit 20 sort stars
 
 export effect add(text: Text, stars: Int) {
   allow anyone
