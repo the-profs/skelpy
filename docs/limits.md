@@ -12,7 +12,7 @@
 
 ## One machine, one log
 
-- All commits of a program go through one log, one after the other. A second machine is not part of a release. `skelpy copy` makes a file, not a replica.
+- All commits of a program go through one log, one after the other, unless it runs on many nodes, which is on `main` and not in a release ([Many nodes](reference.md#many-nodes)). There a node hands a message to the node of its effect's domain, but a window sees only the rows of its own node, and a call of a domain another node holds is refused there, not sent on; a `forget` clears the rows of one node. All three are the next steps of roadmap 5.3. `skelpy copy` makes a file, not a replica.
 - Commits that are ready at the same time share one `fsync`. `bench/disk.ts` measures it with a log on disk, in SQLite: a commit that waits for its own sync took about 1.9 ms, and one that shared a transaction with 49 others about 0.16 ms. `bench/store.ts` compares the same events in the file of 0.3 and in SQLite. The figures depend on the disk. CI holds only that sharing is not slower, and that the log gives back every commit.
 
 ## Cost of a commit

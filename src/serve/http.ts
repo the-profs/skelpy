@@ -13,6 +13,7 @@ import { ROUTES } from "../wire/wire.ts";
 import { browserRuntime } from "./browser-runtime.ts";
 import { newToken } from "../runtime/call/admit.ts";
 import { resultText } from "./args.ts";
+import { acceptRoute, CLUSTER_ROUTE, clusterOf, misplaced, placedOf, startSender, type Cluster } from "./cluster.ts";
 
 const LATENCY_MS = 300;
 const BAND_BYTES = 256;
@@ -199,6 +200,8 @@ document.getElementById("others").onclick = async () => {
 
 export type ServeOptions = {
   file?: string;
+  // The cluster this server is a node of; read from the environment when it is not given, none when null.
+  cluster?: Cluster | null;
   // The files of the program, when they are not the folder of `file`: what a built server carries.
   tree?: Tree;
   // Where the log is. `dev` keeps it beside the file; a built server says where.
@@ -257,7 +260,11 @@ export function serveProgram(source: string, opts: ServeOptions = {}) {
   const file = opts.file;
   const tree = opts.tree ?? diskTree(file ? dirname(resolve(file)) : process.cwd());
   const entry = opts.entry ?? (file ? basename(file) : "");
-  const world = new World(resolveProgram(source, tree, entry));
+  const prog = resolveProgram(source, tree, entry);
+  const cluster = opts.cluster !== undefined ? opts.cluster : clusterOf(process.env);
+  const world = new World(prog, undefined, cluster ? { node: placedOf(prog, cluster) } : {});
+  // What the program starts with, to tell a value this node holds from one another node holds.
+  const initial = new Map([...prog.shared.keys()].map((name) => [name, world.read(name)!] as const));
   world.slow = opts.slow ?? false;
   // A built server is embedded, and says no cause: what a patch says of who called is for the one who writes.
   world.causes = !opts.embedded;
@@ -273,13 +280,21 @@ export function serveProgram(source: string, opts: ServeOptions = {}) {
     const cut = attachLog(world, logPath);
     if (cut) console.warn(logCutLine(cut));
   }
+  const away = misplaced(world, initial);
+  if (away) {
+    world.closeLog?.();
+    throw new Error(`${away}: a node does not move rows, so give it the list of nodes the log was written with`);
+  }
   if (world.at !== null) world.folded(world.at);
   // A world that is looked at as it was at an instant is not running, so its clock does not start.
   else world.startClock(() => BigInt(Date.now()));
-  const server = listen(world, source, { ...opts, tree }, logPath);
+  const server = listen(world, source, { ...opts, tree, cluster }, logPath);
+  // A node hands its messages to the nodes of their effects' domains.
+  const sender = cluster && world.at === null ? startSender(world, cluster) : null;
   // A server that stops lets go of its log, so the next one may open it.
   const stop = server.stop.bind(server);
   server.stop = ((closeActive?: boolean) => {
+    sender?.stop();
     world.closeLog?.();
     void world.closeDatabases();
     return stop(closeActive);
@@ -325,6 +340,7 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
     ...(opts.hostname ? { hostname: opts.hostname } : {}),
     async fetch(req, srv) {
       const url = new URL(req.url);
+      if (opts.cluster && url.pathname === CLUSTER_ROUTE) return acceptRoute(world, opts.cluster, req);
       if (url.pathname === ROUTES.live) {
         if (!sameOrigin(req.headers.get("origin"), req.headers.get("host"))) return new Response("origin", { status: 403 });
         const token = cookieToken(req, secureOf(req));

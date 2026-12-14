@@ -64,8 +64,8 @@ export function analyzeEffect(
   subst = new Map<string, string>(),
   stack = new Set<string>(),
   top = effect.name,
-): { needs: QueueNeed[]; missing: { name: string; span: Span }[]; identities: Set<string> } {
-  if (stack.has(effect.name)) return { needs: [], missing: [], identities: new Set() };
+): { needs: QueueNeed[]; missing: { name: string; span: Span }[]; identities: Set<string>; whole: Set<string> } {
+  if (stack.has(effect.name)) return { needs: [], missing: [], identities: new Set(), whole: new Set() };
   const here = new Set(stack);
   here.add(effect.name);
   const params = new Set(effect.params.map((p) => p.name));
@@ -73,6 +73,9 @@ export function analyzeEffect(
   const scalars = new Set<string>();
   const rows = new Map<string, string>();
   const identities = new Set<string>();
+  // What the effect and the effects it calls touch whole, the scalars and the collections they lock: where its domain
+  // is placed follows from them and from its rows (check/place.ts).
+  const whole = new Set<string>(effect.locks);
   const missing: { name: string; span: Span }[] = [];
   const seenMissing = new Set<string>();
 
@@ -102,6 +105,7 @@ export function analyzeEffect(
     });
     const found = analyzeEffect(prog, callee, bound, here, top);
     for (const id of found.identities) identities.add(id);
+    for (const name of found.whole) whole.add(name);
   };
 
   const demand = (name: string, span: Span) => {
@@ -187,7 +191,8 @@ export function analyzeEffect(
     }
     needs.push({ level: 3, key: `3:${collection}:${param}`, name: collection, mode: "exclusive", param });
   }
-  return { needs, missing, identities };
+  for (const name of scalars) whole.add(name);
+  return { needs, missing, identities, whole };
 }
 
 function originOf(e: SExpr, origin: Map<string, Origin>): Origin {

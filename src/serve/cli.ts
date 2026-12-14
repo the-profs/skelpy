@@ -31,6 +31,8 @@ import { nearest } from "../errors/suggest.ts";
 import { callArgs, resultText } from "./args.ts";
 import { fixProgram } from "../tools/fix.ts";
 import { simulate, simulateTest } from "../runtime/simulate.ts";
+import { groupDomain, nodeOf, parseNodes } from "../runtime/cluster.ts";
+import { placeText } from "../check/place.ts";
 import { writeAgents } from "../tools/agents.ts";
 import { errorPages, errorsIntro } from "../tools/pages.ts";
 import { bundleRuntime, pageHtml, serveProgram, writeScreens } from "./http.ts";
@@ -457,6 +459,20 @@ const COMMANDS: Record<string, Command> = {
       const file = entryOf(a.pos[0]!);
       const record = processingOf(compiled(file, await programText(file)));
       console.log(a.flags.has("--json") ? JSON.stringify(record, null, 2) : processingText(record));
+    },
+  },
+  place: {
+    args: "<file.sky | folder>",
+    min: 1,
+    max: 1,
+    help: "print where each domain of a program runs on many nodes: what stays together, what is spread by row, and why",
+    flags: { "--nodes": { kind: "text", value: "<a,b,c>", help: "the names of the nodes, to say the node of each group" } },
+    async run(a) {
+      const file = entryOf(a.pos[0]!);
+      const prog = compiled(file, await programText(file));
+      const given = a.flags.get("--nodes");
+      const nodes = typeof given === "string" ? parseNodes(given).map((node) => node.name) : null;
+      console.log(placeText(prog, nodes ? (group) => nodeOf(nodes, groupDomain(group)) : undefined));
     },
   },
   why: {

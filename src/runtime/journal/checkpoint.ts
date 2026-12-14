@@ -61,7 +61,8 @@ function jobOf(v: Value): PendingJob {
   return { name: textOf(field(v, "name")), args: valuesOf(field(v, "args")), at: intOf(field(v, "at")), ...(owner?.t === "text" ? { owner: owner.s } : {}), ...(tenant ? { tenant } : {}) };
 }
 
-function crossing(c: Crossing): Value {
+// A message as a value: in a checkpoint, and from one node of a cluster to another.
+export function crossingValue(c: Crossing): Value {
   return rec({
     intent: vint(c.intent),
     ord: vint(BigInt(c.ord)),
@@ -83,7 +84,7 @@ function crossing(c: Crossing): Value {
   });
 }
 
-function crossingOf(v: Value): Crossing {
+export function crossingOfValue(v: Value): Crossing {
   const kind = textOf(field(v, "kind"));
   return {
     intent: intOf(field(v, "intent")),
@@ -119,7 +120,7 @@ export function checkpointValue(d: CheckpointData): Value {
     gates: pairs(d.gateIds, (v) => v),
     forgotten: texts(d.forgetDone),
     pending: { t: "list", xs: d.pending.map(job) },
-    outbox: { t: "list", xs: d.outbox.map(crossing) },
+    outbox: { t: "list", xs: d.outbox.map(crossingValue) },
     crossHash: pairs(d.crossHash, vtext),
     gateKeys: texts(d.gateKeys),
     nextOrd: pairs(d.nextOrd, (n) => vint(BigInt(n))),
@@ -145,7 +146,7 @@ export function checkpointOf(v: Value): CheckpointData {
     legacyKeys: unpair(field(v, "keys"), textOf),
     forgetDone: textsOf(field(v, "forgotten")),
     pending: valuesOf(field(v, "pending")).map(jobOf),
-    outbox: valuesOf(field(v, "outbox")).map(crossingOf),
+    outbox: valuesOf(field(v, "outbox")).map(crossingOfValue),
     crossHash: unpair(field(v, "crossHash"), textOf),
     gateKeys: textsOf(field(v, "gateKeys")),
     nextOrd: unpair(field(v, "nextOrd"), (x) => Number(intOf(x))),

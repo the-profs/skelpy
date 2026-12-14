@@ -46,7 +46,8 @@ import { CROSS, applySchedule, argsHash, callKey, conflictMark, foldCrossings, f
 import { clearEnded, DAY, indexMarks, personalSubjects, sealAgainst, unindexMarks } from "../value/personal.ts";
 import { anyValue, equal, field, idKey, isTruthy, randomId, rec, reveal, vbool, vid, vint, vtext, NONE, listOf, type Value } from "../value/value.ts";
 import { accountId, CODE_LIFE_MS, CODES_PER_PERSON, codeKey, JOIN_FAILURES, JOIN_WINDOW_MS, newCode, newToken, hasRoom, openGate, take, tokenKey, verifyOperator, type Bucket } from "./call/admit.ts";
-import { deliverReady, headCrossing } from "./journal/crossing.ts";
+import { deliverReady, headCrossing, readyHeads } from "./journal/crossing.ts";
+import type { Placed } from "./cluster.ts";
 import { createFlowCache } from "./session/flow.ts";
 import { renameAnswered, renameCrossKey, renameEvent, renameGateKey, renameHeader, renameValue } from "../log/rename.ts";
 import { checkpointValue, type CheckpointData } from "./journal/checkpoint.ts";
@@ -258,14 +259,22 @@ export class World {
   // Where new identities come from: the system's randomness, or a seed's for a simulation.
   private idSource: (n: number) => Value = randomId;
 
+  // On a node of a cluster, a new Id is drawn until it falls on this node, so a row made with it is made where it
+  // stays (runtime/cluster.ts); about as many draws as there are nodes.
   newId(): Value {
-    return this.idSource(this.nextId++);
+    for (;;) {
+      const id = this.idSource(this.nextId++);
+      if (!this.placed || this.placed.holds(id)) return id;
+    }
   }
 
   readonly header: SchemaHeader;
+  // The node this world is, in a cluster: null for a server alone.
+  readonly placed: Placed | null;
 
-  constructor(readonly prog: Program, prior?: SchemaHeader, options: { ids?: (n: number) => Value } = {}) {
+  constructor(readonly prog: Program, prior?: SchemaHeader, options: { ids?: (n: number) => Value; node?: Placed } = {}) {
     if (options.ids) this.idSource = options.ids;
+    this.placed = options.node ?? null;
     if (prior) assertSchema(prog, renameHeader(prog.renames, prior));
     this.header = schemaHeader(prog);
     for (const gate of prog.gates) this.gateIds.set(gate.name, this.newId());
@@ -699,6 +708,12 @@ export class World {
     if (typeof place === "string") {
       if (place) this.serverLog(place);
       return { ok: false, failure: "forbidden" };
+    }
+    // On a node of a cluster, a call runs where its domain is; this node does not write another's rows.
+    const node = this.placed?.nodeOfCall(effect, args, caller, place?.k === "inside" ? place.id : null);
+    if (node && node !== this.placed!.self) {
+      this.serverLog(`${effect} runs on node ${node}, where its domain is`);
+      return { ok: false, failure: "elsewhere" };
     }
     if (outer) this.turnTime = this.nextStamp();
     const placed = this.place;
@@ -2338,7 +2353,7 @@ export class World {
           // many as their database takes now, the earliest: the others wait without a step, so a pass reads what it
           // can send and not the whole queue, which drains in a time that grows as its length.
           const ready: Crossing[] = [];
-          const due = (job: Crossing) => job.at <= this.time && !skip.has(job.intent);
+          const due = (job: Crossing) => job.at <= this.time && !skip.has(job.intent) && this.isHere(job);
           for (const group of this.outbox.headGroups()) {
             const heads = this.outbox.headsOf(group);
             if (group === "") {
@@ -2391,10 +2406,40 @@ export class World {
     // A write to a database goes to the database, and not to another server.
     const job = headCrossing(this.outbox.heads(), this.time, (item) => item.kind !== "exec");
     if (!job) return "later";
-    const group = job.kind === "forget" ? `${job.from || this.worldId}:forget:${job.key}` : `${job.from || this.worldId}:${job.intent}`;
-    const result = other.accept(job, group);
+    return this.handJob(job, other);
+  }
+
+  // A message given to another world, which takes it once: what it answers is what the network carried back, and
+  // a message it took, or had taken, is done here.
+  handJob(job: Crossing, other: { accept(job: Crossing, group?: string): string }): string {
+    return this.settleHanded(job, other.accept(job, this.handGroup(job)));
+  }
+
+  // The intention a message keeps on the other world: the sender's, so its messages are taken in the order sent.
+  handGroup(job: Crossing): string {
+    return job.kind === "forget" ? `${job.from || this.worldId}:forget:${job.key}` : `${job.from || this.worldId}:${job.intent}`;
+  }
+
+  // What the other world answered a message handed to it: one it took, or had taken, is done here.
+  settleHanded(job: Crossing, result: string): string {
     if (result === "done" || result === "duplicate") this.acknowledge(job);
     return result;
+  }
+
+  // Whether a message's effect runs on this node: always, on a server alone.
+  private isHere(job: Crossing): boolean {
+    return !this.placed || this.placed.nodeOfJob(job, this.clockId) === this.placed.self;
+  }
+
+  // The messages first of their intention, due, whose effect runs on another node, with that node's name.
+  remoteHeads(): { job: Crossing; node: string }[] {
+    if (!this.placed) return [];
+    const out: { job: Crossing; node: string }[] = [];
+    for (const job of readyHeads(this.outbox.heads(), this.time)) {
+      const node = this.placed.nodeOfJob(job, this.clockId);
+      if (node !== this.placed.self) out.push({ job, node });
+    }
+    return out;
   }
 
   accept(job: Crossing, group?: string): string {
