@@ -35,13 +35,15 @@ try {
   const browser = await engine.launch();
   const page: Page = await (await browser.newContext()).newPage();
   page.on("pageerror", (err) => problems.push(err.message));
-  let loads = 0;
-  page.on("load", () => loads++);
   await page.goto(`http://localhost:${port}/`);
   await page.locator("h1").waitFor({ timeout: 5000 });
   await page.getByRole("button", { name: "Keep" }).click();
   await page.getByLabel("Note").fill("half a thought");
   await page.locator("p.said", { hasText: "half a thought" }).waitFor({ timeout: 5000 });
+  // A mark on the page that a page loaded again does not have.
+  const mark = () => page.evaluate(() => ((window as unknown as { marked?: boolean }).marked = true));
+  const marked = () => page.evaluate(() => (window as unknown as { marked?: boolean }).marked === true);
+  await mark();
   const shows = (selector: string, text: string) => page.locator(selector, { hasText: text }).waitFor({ timeout: 8000 }).then(() => true, () => false);
 
   // A version that would lose the count is refused, and the window stays as it was.
@@ -58,7 +60,7 @@ try {
     files["Home.skyview"] = files["Home.skyview"]!.replace("    <h1>Notes</h1>\n", "    <h1>Notes</h1>\n    <p class=\"new\">A new version</p>\n");
   });
   servers.push(await takeOver(second.source, { file: second.file, log, port, hostname: "127.0.0.1", replaced: () => {} }));
-  report.check("the window is sent the new view without loading the page again", (await shows("p.new", "A new version")) && loads === 1);
+  report.check("the window is sent the new view without loading the page again", (await shows("p.new", "A new version")) && (await marked()));
   report.check("what was typed stays, in the input and in the server", (await page.getByLabel("Note").inputValue()) === "half a thought" && (await shows("p.said", "half a thought")));
   report.check("and what the old version kept is the new one's", await shows("p.kept", "1 kept"));
 
@@ -68,7 +70,7 @@ try {
   });
   writeFileSync(join(work, "third", "third.css"), "p.new { font-weight: bold; }\n");
   servers.push(await takeOver(third.source, { file: third.file, log, port, hostname: "127.0.0.1", replaced: () => {} }));
-  report.check("a window whose page changed loads it again", (await shows("p.new", "A third version")) && loads === 2);
+  report.check("a window whose page changed loads it again", (await shows("p.new", "A third version")) && !(await marked()));
   report.check("and keeps what was typed", (await page.getByLabel("Note").inputValue()) === "half a thought" && (await shows("p.said", "half a thought")));
   report.check("the console stays clean", problems.length === 0);
   for (const problem of problems) console.log(`  ${problem}`);
