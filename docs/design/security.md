@@ -1,6 +1,6 @@
 # A security report from the program
 
-Status: designed, not built. For [roadmap](../roadmap.md) 6.2 (C4 in the [research](../research.md)). The choices below were made with the owner on 14 December 2026: the report is a document to read and a software bill of materials in CycloneDX, from one command; what the program cannot know is written in its `sky.json`, and the report names what is missing and never makes it up; and the report runs the program's tests and their simulation, and gives what they found as its evidence.
+Status: built in part, on main and not released yet: the report, the manifest, and the evidence (steps 1 and 2 below). For [roadmap](../roadmap.md) 6.2 (C4 in the [research](../research.md)). The choices below were made with the owner on 14 December 2026: the report is a document to read and a software bill of materials in CycloneDX, from one command; what the program cannot know is written in its `sky.json`, and the report names what is missing and never makes it up; and the report runs the program's tests and their simulation, and gives what they found as its evidence.
 
 ## Why
 
@@ -53,6 +53,6 @@ CycloneDX 1.6, JSON: the program as the component it describes, with its version
 
 ## What is built, in order
 
-1. The report from the program: the product, the design, the attack surface, the risk assessment, and the bill of materials, written by `skelpy security`.
-2. The manifest's `security`, what is missing, the tests and their simulation as evidence, and `--check`.
+1. The report from the program: the product, the design, the attack surface, the risk assessment, and the bill of materials, written by `skelpy security`. Built.
+2. The manifest's `security`, what is missing, the tests and their simulation as evidence, and `--check`. Built. Writing it found that a gate could not be reached over HTTP, and that a call `allow` refused was said nowhere; both are fixed.
 3. The report through `skelpy mcp`, and the projects' own reports, kept in CI.

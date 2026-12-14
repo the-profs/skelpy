@@ -3,7 +3,9 @@ import { SERVICE_MS } from "../outside/outside.ts";
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "fs";
 import { basename, dirname, isAbsolute, join, resolve } from "path";
 import { createHmac } from "crypto";
-import { addPackageSpec, createPackage, diskTree, installLocked, entryOf, majorOf, mapTree, programUnits, publishPackage, resolveProgram } from "../package/package.ts";
+import { addPackageSpec, checkLock, checkManifest, createPackage, diskTree, installLocked, entryOf, majorOf, mapTree, programUnits, publishPackage, resolveProgram } from "../package/package.ts";
+import { showExpr } from "../syntax/show.ts";
+import { sbomOf, securityReport, securityText } from "../tools/security.ts";
 import { readSource } from "../syntax/source.ts";
 import { carriedBy, collectProgram, ENTRY, payload } from "./bundle.ts";
 import manifest from "../../package.json";
@@ -335,6 +337,64 @@ const COMMANDS: Record<string, Command> = {
       if (!a.flags.has("--db")) return;
       const problems = await checkDatabases(prog, file);
       process.exit(problems ? 1 : 0);
+    },
+  },
+  security: {
+    args: "<file.sky | folder>",
+    min: 1,
+    max: 1,
+    help: "write the program's security report, as the Cyber Resilience Act asks a product's technical documentation, and its software bill of materials in CycloneDX, running its tests and their simulation as evidence",
+    flags: {
+      "--out": { kind: "text", value: "<folder>", help: "where to write security.md and sbom.cdx.json; security/ beside the program" },
+      "--json": { kind: "switch", help: "print the report as JSON, with the bill of materials, and write nothing" },
+      "--check": { kind: "switch", help: "write nothing, and exit 1 when the manufacturer has something still to give, or a test fails" },
+      "--runs": { kind: "count", value: "<n>", help: "how many times each test runs under the simulation; 1000" },
+    },
+    async run(a) {
+      const file = entryOf(a.pos[0]!);
+      const dir = dirname(resolve(file));
+      const prog = compiled(file, await programText(file), true);
+      const manifestPath = join(dir, "sky.json");
+      const manifestJson = existsSync(manifestPath) ? checkManifest(JSON.parse(readFileSync(manifestPath, "utf8")), true) : null;
+      const lockPath = join(dir, "sky.lock.json");
+      const lock = existsSync(lockPath) ? checkLock(JSON.parse(readFileSync(lockPath, "utf8"))) : null;
+      const product = {
+        name: manifestJson?.name ?? basename(file).replace(/\.sky$/, ""),
+        version: manifestJson?.version ?? "0.0.0",
+        skelpy: manifest.version,
+        runtime: Bun.version,
+        security: manifestJson?.security ?? {},
+      };
+      // The evidence: each test run once, and then under the simulation, which a report holds as it found it.
+      const runs = Number(a.flags.get("--runs") ?? 1000);
+      const evidence = {
+        tests: prog.tests.map((test) => test.name),
+        failures: new World(prog).runTests(),
+        runs,
+        simulated: simulate(prog, runs),
+        invariants: prog.invariants.map((rule) => showExpr(rule.expr)),
+      };
+      const world = new World(prog);
+      const limits = { socketsPerAddress: world.socketsPerAddress, socketsPerPerson: world.socketsPerPerson, newPeoplePerHour: world.addressQuota, callsPerHour: world.callQuota, bytesPerHour: world.byteQuota, jobsWaiting: world.afterQuota };
+      const report = securityReport(prog, product, limits, evidence);
+      const sbom = sbomOf(prog, product, lock && lock.format === 2 ? lock : null, (path) => (existsSync(join(dir, path)) ? new Uint8Array(readFileSync(join(dir, path))) : null));
+      const failing = report.missing.length > 0 || evidence.simulated.some((one) => one.broken);
+      if (a.flags.has("--json")) {
+        console.log(JSON.stringify({ ...report, sbom }, null, 2));
+        process.exit(0);
+      }
+      if (a.flags.has("--check")) {
+        for (const line of report.missing) console.error(`missing: ${line}`);
+        for (const one of evidence.simulated) if (one.broken) console.error(`broken: ${one.test}, seed ${one.broken.seed}: ${one.broken.reason}`);
+        if (!failing) console.log(`${file}: the security report has all it asks for`);
+        process.exit(failing ? 1 : 0);
+      }
+      const out = typeof a.flags.get("--out") === "string" ? resolve(a.flags.get("--out") as string) : join(dir, "security");
+      mkdirSync(out, { recursive: true });
+      writeFileSync(join(out, "security.md"), securityText(report));
+      writeFileSync(join(out, "sbom.cdx.json"), `${JSON.stringify(sbom, null, 2)}\n`);
+      console.log(`wrote ${join(out, "security.md")} and ${join(out, "sbom.cdx.json")}`);
+      if (report.missing.length) console.log(`the manufacturer has still to give: ${report.missing.length} thing${report.missing.length === 1 ? "" : "s"}, listed at the end`);
     },
   },
   agents: {
