@@ -94,9 +94,26 @@ function place(parent: HTMLElement, nodes: Value[]) {
       if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
     }
   }
+  // An element moved among the others loses the focus in a browser; what had it, as an input of a row a sort moved
+  // while it is typed into, has it again, where the text was selected.
+  const focused = document.activeElement;
+  const range = focused instanceof HTMLInputElement || focused instanceof HTMLTextAreaElement ? selectionOf(focused) : null;
   order.forEach((node, index) => {
     if (parent.childNodes[index] !== node) parent.insertBefore(node, parent.childNodes[index] ?? null);
   });
+  if (focused instanceof HTMLElement && focused !== document.activeElement && focused.isConnected && parent.contains(focused)) {
+    focused.focus({ preventScroll: true });
+    if (range) (focused as HTMLInputElement).setSelectionRange(range[0], range[1], range[2]);
+  }
+}
+
+// Where the text of an input is selected, for one whose kind has a selection.
+function selectionOf(el: HTMLInputElement | HTMLTextAreaElement): [number, number, "forward" | "backward" | "none"] | null {
+  try {
+    return el.selectionStart === null || el.selectionEnd === null ? null : [el.selectionStart, el.selectionEnd, el.selectionDirection ?? "none"];
+  } catch {
+    return null;
+  }
 }
 
 // The DOM nodes `nodes` draw under one parent: an `if`, a `for`, and an instance draw their nodes in its place.

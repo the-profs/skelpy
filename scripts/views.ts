@@ -2,8 +2,8 @@
 // Skelpy's around them, a form with s-form is cleared when its call commits, each row of a component keeps its own
 // value and loses it when it goes, an input bound to an Int says when it does not hold one, an icon is drawn as SVG,
 // each window reads the texts of its browser's language, an address that is code is not set, a second window sees
-// the rows and not the first one's own values, a refusal, a call on its way, and the loss of the server are names a
-// template reads.
+// the rows and not the first one's own values, a row a sort moves keeps the focus, and a refusal, a call on its way,
+// and the loss of the server are names a template reads.
 // It needs Playwright with a browser (BROWSER=chromium, firefox, or webkit); without it the script says so and exits
 // with 0.
 import type { Page } from "playwright";
@@ -64,10 +64,10 @@ try {
   // Under skelpy dev each patch says why it came, and another window is not told who.
   report.check("a patch says its cause in the console of each window", await until(async () => causes.some((line) => line.startsWith("anna: skelpy: add, called by you")) && causes.some((line) => line.startsWith("luigi: skelpy: add, called by another person"))));
 
-  await anna.getByRole("button", { name: "first" }).click();
+  await anna.getByRole("button", { name: "first", exact: true }).click();
   report.check("an own value belongs to one row", await until(async () => (await anna.locator("li[data-open]").count()) === 1 && (await anna.getByText("1 stars").count()) === 1));
   report.check("another window does not have it", (await luigi.locator("li[data-open]").count()) === 0);
-  await anna.getByRole("button", { name: "Star" }).first().click();
+  await anna.getByRole("button", { name: "Star", exact: true }).first().click();
   report.check("an action a component was given is the screen's", await until(async () => (await anna.getByText("2 stars").count()) === 1));
   report.check("a row that stays keeps its own value while the data changes", (await anna.locator("li[data-open]").count()) === 1);
 
@@ -114,12 +114,21 @@ try {
   await nina.getByLabel("Text").fill("third");
   await nina.getByRole("button", { name: "Add" }).click();
   await until(async () => held.release !== undefined);
-  await nina.getByRole("button", { name: "Star" }).first().click();
-  await until(async () => (await nina.getByRole("button", { name: "first" }).count()) === 1 && (await luigi.locator("ul.notes > li").count()) === 3);
+  await nina.getByRole("button", { name: "Star", exact: true }).first().click();
+  await until(async () => (await nina.getByRole("button", { name: "first", exact: true }).count()) === 1 && (await luigi.locator("ul.notes > li").count()) === 3);
   await new Promise((done) => setTimeout(done, 300));
   const busy = await nina.getByRole("button", { name: "Add" }).getAttribute("aria-busy");
   held.release?.();
   report.check("pending of an effect holds while its call is on its way, though a call of another is answered", busy === "true" && (await until(async () => (await nina.getByRole("button", { name: "Add" }).getAttribute("aria-busy")) === "false")));
+  // Another window stars the note first in a sorted list, which moves it down: the note after it comes up, and the
+  // focus stays on its button.
+  const at = async (page: Page) => page.locator("ol.ranked > li").evaluateAll((items) => items.map((item) => item.textContent ?? ""));
+  const [top, next] = await at(luigi);
+  const rank = luigi.getByRole("button", { name: next!, exact: true });
+  await rank.focus();
+  await anna.getByRole("button", { name: top!, exact: true }).click();
+  const moved = await until(async () => (await at(luigi))[0] === next);
+  report.check("a row a sort moves keeps the focus where it was", moved && (await rank.evaluate((el) => el === document.activeElement)));
   report.check("the console stays clean", problems.length === 0);
   if (problems.length) console.log(problems.join("\n"));
   dev.stop();
