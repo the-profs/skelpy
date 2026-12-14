@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { reconnectDelay, socketUrl } from "../src/client/net.ts";
+import { ownNewer, reconnectDelay, socketUrl } from "../src/client/net.ts";
+import type { Value } from "../src/value/value.ts";
 
 describe("the address of a window and its wait", () => {
   test("a page on https opens wss, and a page on http opens ws", () => {
@@ -17,5 +18,21 @@ describe("the address of a window and its wait", () => {
   test("windows that fail together do not come back together", () => {
     const delays = new Set(Array.from({ length: 20 }, () => reconnectDelay(3, false)));
     expect(delays.size).toBeGreaterThan(5);
+  });
+});
+
+describe("a value the window set", () => {
+  const text = (s: string): Value => ({ t: "text", s });
+  test("a patch with a value older than the window's own is not taken, and the patch of its last one is", () => {
+    const unanswered = new Map<string, Value[]>([["draft", [text("a"), text("ab"), text("abc")]]]);
+    expect(ownNewer(unanswered, "draft", text("a"))).toBe(true);
+    // Said again, as when another patch carries what the server holds, it is still older.
+    expect(ownNewer(unanswered, "draft", text("a"))).toBe(true);
+    expect(ownNewer(unanswered, "draft", text("abc"))).toBe(false);
+    expect(unanswered.has("draft")).toBe(false);
+  });
+
+  test("a value the window did not set is taken as the server says it", () => {
+    expect(ownNewer(new Map(), "open", { t: "bool", v: false })).toBe(false);
   });
 });

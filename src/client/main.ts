@@ -47,6 +47,8 @@ function within<T>(binding: Binding, paint: () => T): T {
 
 const cost = { bytes: 0n, fields: "", flows: "", effects: "", cause: "" };
 const pending: Pending[] = [];
+// The values the window set and the server has not answered yet, for each name, oldest first.
+const unanswered = new Map<string, Value[]>();
 let openEffects = new Set<string>();
 let callerForgotten = false;
 let offline = false;
@@ -68,6 +70,7 @@ attachSocket({
     pures,
     openEffects,
     pending,
+    unanswered,
     inflight,
     dirty,
     arrived,
@@ -336,13 +339,18 @@ function sendAction(action: Value | undefined, el?: HTMLElement, onOk?: () => vo
     return;
   }
   if (kind === "call") sendCall(action, "", 0n, el, onOk, onDone);
-  if (kind === "assign") {
-    const name = textField(action, "name");
-    const value = evalAt(field(action, "expr"), el);
-    env.set(name, value);
-    sender(rec({ k: vtext("assign"), name: vtext(name), value }));
-    paintNow();
-  }
+  if (kind === "assign") assign(textField(action, "name"), evalAt(field(action, "expr"), el));
+}
+
+// A value the window sets is shown at once, and is the window's until the server answers it: what the server says
+// of the value before then is older, and is not taken (client/socket.ts).
+function assign(name: string, value: Value) {
+  env.set(name, value);
+  const sent = unanswered.get(name) ?? [];
+  sent.push(value);
+  unanswered.set(name, sent);
+  sender(rec({ k: vtext("assign"), name: vtext(name), value }));
+  paintNow();
 }
 
 // What a view asks of the window: its names, and its actions.
@@ -368,12 +376,8 @@ const viewHost: ViewHost = {
     }
   },
   valueAt: (expr, el) => evalAt(expr, el),
-  setLocal(name, value) {
-    env.set(name, value);
-    sender(rec({ k: vtext("assign"), name: vtext(name), value }));
-    // What is typed is shown at once, as the key is pressed.
-    paintNow();
-  },
+  // What is typed is shown at once, as the key is pressed.
+  setLocal: (name, value) => assign(name, value),
   scroll: (el, flow) => bindDrag(el, flow),
   repaint: () => schedulePaint(),
 };
