@@ -448,6 +448,14 @@ describe("two nodes over HTTP", () => {
       expect(show(field(row!, "balance")!)).toBe("70");
       const refused = await forwardCall(b, { self: "b", nodes, key }, "a", "send", b.session("bruno"), [from.result, to.result, vint(5n)], undefined, null);
       expect(refused.ok).toBe(false);
+      // A call sent on while a call at a holds the account's place in the queue waits there, and is answered when it
+      // runs.
+      expect(a.call("send", "anna", [from.result, to.result, vint(1n)], undefined, "held", undefined, { field: "q", gen: 1n }, { park: true }).parked).toBe(true);
+      const behind = forwardCall(b, { self: "b", nodes, key }, "a", "send", anna, [from.result, to.result, vint(5n)], undefined, null);
+      await Bun.sleep(50);
+      a.finishFlight("anna", "q");
+      expect((await behind).ok).toBe(true);
+      expect(balanceIn(a, from.result)).toBe(64);
     } finally {
       for (const sender of senders) sender.stop();
       for (const server of servers) server.stop(true);

@@ -82,6 +82,8 @@ type Waiter = {
   callId?: string;
   stamp?: { key: string; nonce: string; time: bigint; signature: string };
   live?: LiveCall;
+  // The organisation the call was made in, when it named one, which it runs in when its turn comes.
+  tenant?: Value | null;
   at: bigint;
   wall: number;
   resolve?: (outcome: Outcome) => void;
@@ -919,7 +921,7 @@ export class World {
       if (slot === "wait" && equal(caller, this.clockId)) return { ok: false, failure: "busy" };
       if (slot === "wait") {
         // It is called again later as the caller sent it, so without the secrets the server gives.
-        this.waiters.push({ effect, as, args: args.filter((_, i) => !fn.params[i]?.secret), callerId, callId, stamp, live, at: this.time, wall: Date.now() });
+        this.waiters.push({ effect, as, args: args.filter((_, i) => !fn.params[i]?.secret), callerId, callId, stamp, live, tenant: this.givenTenant, at: this.time, wall: Date.now() });
         return { ok: false, waiting: true };
       }
       if (!slot) return { ok: false, failure: "busy" };
@@ -1484,7 +1486,7 @@ export class World {
         job.resolve?.(outcome);
         continue;
       }
-      const outcome = this.call(job.effect, job.as, job.args, job.callerId, job.callId, job.stamp, job.live);
+      const outcome = this.inTenant(job.tenant, () => this.call(job.effect, job.as, job.args, job.callerId, job.callId, job.stamp, job.live));
       this.lastOutcome = outcome;
       job.resolve?.(outcome);
     }
@@ -2309,9 +2311,16 @@ export class World {
   }
 
   // A call that may wait for a database, and its outcome once it ends.
-  async callAndWait(effect: string, as: string, args: Value[] = [], callerId?: Value): Promise<Outcome> {
-    const outcome = this.call(effect, as, args, callerId);
-    return outcome.ok === false && outcome.until ? outcome.until : outcome;
+  callAndWait(effect: string, as: string, args: Value[] = [], callerId?: Value): Promise<Outcome> {
+    return this.ended(this.call(effect, as, args, callerId));
+  }
+
+  // The outcome of a call once it ends: one that waits for a database, or for the queue another call holds, ends
+  // later, and is not refused for it. Asked right after the call, so a call waiting for the queue is the last waiter.
+  ended(outcome: Outcome): Promise<Outcome> {
+    if (outcome.ok === false && outcome.until) return outcome.until;
+    if (outcome.waiting) return this.takeWait();
+    return Promise.resolve(outcome);
   }
 
   // Lets go of the connections to databases, as a server that stops does.

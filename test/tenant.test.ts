@@ -362,6 +362,25 @@ test "two orgs are kept apart" {
     expect(rows(world, "anna", "all_items").map((row) => show(field(row, "title")!))).toEqual(['swept']);
   });
 
+  test("a call made in an organisation that waits for the queue runs in it when its turn comes", async () => {
+    const world = new World(programOf(files(app)));
+    world.session("anna");
+    const alpha = world.call("open_org", "anna", [vtext("Alpha")]);
+    if (!alpha.ok) throw new Error("not made");
+    world.advance(1);
+    const item = world.call("add_item", "anna", [vtext("first")]);
+    if (!item.ok) throw new Error("not made");
+    // Anna's window holds the item's place in the queue with a title it is typing, and the operator's rename of it in
+    // Alpha waits behind it.
+    expect(world.call("rename", "anna", [item.result, vtext("typed")], undefined, "typed", undefined, { field: "q", gen: 1n }, { park: true }).parked).toBe(true);
+    const waiting = world.inTenant(alpha.result, () => world.call("rename", "operator", [item.result, vtext("queued")], world.operatorId));
+    expect(waiting.waiting).toBe(true);
+    const ended = world.ended(waiting);
+    world.finishFlight("anna", "q");
+    expect((await ended).ok).toBe(true);
+    expect(rows(world, "anna", "all_items").map((row) => show(field(row, "title")!))).toEqual(["queued"]);
+  });
+
   test("an organisation taken away takes its rows, a bounded number at each event of the clock", () => {
     const world = new World(programOf(files(app)));
     world.session("anna");

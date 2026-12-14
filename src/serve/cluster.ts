@@ -222,11 +222,9 @@ export async function clusterRoute(world: World, cluster: Cluster, req: Request,
       const callId = field(value, "callId");
       const tenant = field(value, "tenant");
       if (effect?.t !== "text" || !caller || args?.t !== "list") return new Response("", { status: 400 });
-      let { outcome, seq } = world.callFrom(effect.s, caller, args.xs, callId?.t === "text" && callId.s ? callId.s : undefined, tenant && tenant.t !== "none" ? tenant : null);
-      if (outcome.ok === false && outcome.until) {
-        outcome = await outcome.until;
-        seq = world.seq;
-      }
+      const called = world.callFrom(effect.s, caller, args.xs, callId?.t === "text" && callId.s ? callId.s : undefined, tenant && tenant.t !== "none" ? tenant : null);
+      const outcome = await world.ended(called.outcome);
+      const seq = outcome === called.outcome ? called.seq : world.seq;
       if (world.afterCommit) await world.afterCommit();
       told();
       return new Response(encode(rec({
