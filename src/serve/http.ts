@@ -15,7 +15,7 @@ import { ROUTES } from "../wire/wire.ts";
 import { browserRuntime } from "./browser-runtime.ts";
 import { newToken, tokenKey } from "../runtime/call/admit.ts";
 import { resultText } from "./args.ts";
-import { readBody } from "./body.ts";
+import { ACCOUNT_BYTES, OPERATOR_BYTES, readBody, WINDOW_FRAME_BYTES } from "./body.ts";
 import type { LiveCall, Outcome } from "../runtime/call/outcome.ts";
 import { CLUSTER_BYTES, clusterOf, clusterRoute, devicesElsewhere, forwardCall, joinAt, misplaced, placedOf, resolveAccount, signOutEverywhere, startSender, type Cluster } from "./cluster.ts";
 
@@ -1176,13 +1176,6 @@ export function thin(world: World, value: Value): Value {
   };
 }
 
-// The token of a request's cookie, or a new one, made by `fresh`: on a node of a cluster, one whose account is on it.
-// The most a request's body may hold on each route, before it is decoded or its sender known: what the operator
-// sends, a call with its arguments; what /account takes, a code or a device.
-const OPERATOR_BYTES = 1 << 20;
-const ACCOUNT_BYTES = 4 << 10;
-const WINDOW_FRAME_BYTES = 1 << 20;
-
 async function readJson(req: Request): Promise<unknown> {
   const bytes = await readBody(req, ACCOUNT_BYTES);
   if (!bytes) return {};
@@ -1193,6 +1186,7 @@ async function readJson(req: Request): Promise<unknown> {
   }
 }
 
+// The token of a request's cookie, or a new one, made by `fresh`: on a node of a cluster, one whose account is on it.
 function cookieToken(req: Request, secure: boolean, fresh: () => string = newToken): { value: string; fresh: boolean; header: string } {
   const jar = req.headers.get("cookie") ?? "";
   const found = jar.split(";").map((part) => part.trim()).find((part) => part.startsWith("skelpy="));

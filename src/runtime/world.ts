@@ -44,7 +44,7 @@ import type { SExpr, SType } from "../syntax/expr.ts";
 import { parse, type Item, type Stmt } from "../syntax/parser.ts";
 import { CROSS, applySchedule, argsHash, callKey, conflictMark, foldCrossings, foreignDeliveries, rowPatch, textOf, touches, type Crossing, type Delivery, type Event, type PendingJob } from "../log/log.ts";
 import { clearEnded, DAY, indexMarks, personalSubjects, redactValue, sealAgainst, unindexMarks } from "../value/personal.ts";
-import { anyValue, equal, field, idKey, isTruthy, randomId, rec, reveal, vbool, vid, vint, vtext, NONE, listOf, type Value } from "../value/value.ts";
+import { anyValue, equal, field, idKey, shortId, isTruthy, randomId, rec, reveal, vbool, vid, vint, vtext, NONE, listOf, type Value } from "../value/value.ts";
 import { accountId, CODE_LIFE_MS, CODES_PER_PERSON, codeKey, JOIN_FAILURES, JOIN_WINDOW_MS, newCode, newToken, hasRoom, openGate, take, tokenKey, verifyOperator, type Bucket } from "./call/admit.ts";
 import { deliverReady, headCrossing, readyHeads } from "./journal/crossing.ts";
 import { domainOf, groupDomain, nodeOf, type Placed } from "./cluster.ts";
@@ -909,6 +909,7 @@ export class World {
     fn.params.forEach((p, i) => env.set(p.name, args[i] ?? NONE));
     const allow = fn.body.find((s) => s.k === "allow");
     if (!allow || allow.k !== "allow" || !isTruthy(this.ev(allow.expr, env))) {
+      this.refusedCall(effect, caller);
       return this.remember(memoKey, { ok: false, failure: "forbidden" });
     }
     const needs = resolveQueueNeeds(this.prog, effect, fn.params.map((p) => p.name), args, caller);
@@ -934,7 +935,10 @@ export class World {
       const turn = this.pushTurn();
       restoreTurn = turn.restore;
       const tellsBefore = this.tells.length;
-      if (!isTruthy(this.ev(allow.expr, env))) return this.remember(memoKey, { ok: false, failure: "forbidden" });
+      if (!isTruthy(this.ev(allow.expr, env))) {
+        this.refusedCall(effect, caller);
+        return this.remember(memoKey, { ok: false, failure: "forbidden" });
+      }
       const writes: [string, Value][] = [];
       this.turnWrites = writes;
       this.draft = new Map();
@@ -2388,6 +2392,24 @@ export class World {
     const a = createHash("sha256").update(material).digest();
     const b = createHash("sha256").update(text).digest();
     return timingSafeEqual(a, b);
+  }
+
+  // A call its `allow` refused, which the log of a running server says, as attempted unauthorised access is reported
+  // (Annex I, 2(d), of the Cyber Resilience Act): the first of each effect in a minute at once, with who called, and the
+  // others of that minute counted, said with the next one after it, so many refusals do not fill the log.
+  private refusals = new Map<string, { since: number; count: number; callers: Set<string> }>();
+  private refusedCall(effect: string, caller: Value) {
+    if (!this.clock) return;
+    const now = Date.now();
+    const kept = this.refusals.get(effect);
+    if (kept && now - kept.since < 60_000) {
+      kept.count++;
+      kept.callers.add(idKey(caller));
+      return;
+    }
+    if (kept && kept.count > 0) this.serverLog(`refused ${effect} ${kept.count} more time${kept.count === 1 ? "" : "s"} in the minute after, by ${kept.callers.size} caller${kept.callers.size === 1 ? "" : "s"}`);
+    this.refusals.set(effect, { since: now, count: 0, callers: new Set() });
+    this.serverLog(`refused ${effect}: its allow does not hold for ${caller.t === "id" ? shortId(caller) : "the caller"}`);
   }
 
   // The lines kept for tests and `/account` are the last thousand; every line still goes to standard error.
