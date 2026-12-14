@@ -1,5 +1,12 @@
 {
   "name": "booking",
   "version": "0.1.0",
-  "main": "booking.sky"
+  "main": "booking.sky",
+  "security": {
+    "manufacturer": "The Skelpy project, https://github.com/the-profs/skelpy",
+    "purpose": "Evening bookings for a restaurant: guests ask for a table, the staff confirm, and a deposit is published (an example program of Skelpy)",
+    "contact": "https://github.com/the-profs/skelpy/security/advisories/new",
+    "disclosure": "https://github.com/the-profs/skelpy/blob/main/SECURITY.md",
+    "support": "2027-12-31"
+  }
 }

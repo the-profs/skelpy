@@ -61,6 +61,8 @@ jobs:
         run: bun src/serve/cli.ts test . --simulate --runs 500
       - name: Each test of each program on three nodes, 300 seeds
         run: bun src/serve/cli.ts test . --simulate --nodes 3 --runs 300
+      - name: The security report of each project has all it asks for
+        run: for project in projects/*/; do bun src/serve/cli.ts security "$project" --check --runs 200 || exit 1; done
 
   # The connections to PostgreSQL, against a real one. A service runs only on Linux, so this is a job of its own.
   postgres:

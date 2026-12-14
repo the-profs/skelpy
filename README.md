@@ -268,6 +268,7 @@ bun src/serve/cli.ts dev examples/bistro/bistro.sky
 | `skelpy build <file.sky>` | Write a standalone server for each system under `dist/` |
 | `skelpy person <id> <file.sky>` | Print as JSON everything held about one person |
 | `skelpy processing <file.sky>` | Print the record of processing (GDPR article 30) |
+| `skelpy security <file.sky>` | Write the security report the Cyber Resilience Act asks for, and the software bill of materials |
 | `skelpy forget <id> <file.sky>` | Clear everything personal about one person |
 | `skelpy mcp` | Serve the language to an AI agent |
 
