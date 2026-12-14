@@ -48,6 +48,8 @@ const cost = { bytes: 0n, fields: "", flows: "", effects: "", cause: "" };
 const pending: Pending[] = [];
 // The values the window set and the server has not answered yet, for each name, oldest first.
 const unanswered = new Map<string, Value[]>();
+// The last value the window set of each name at the place it is.
+const kept = new Map<string, Value>();
 let openEffects = new Set<string>();
 let callerForgotten = false;
 let offline = false;
@@ -70,6 +72,7 @@ attachSocket({
     openEffects,
     pending,
     unanswered,
+    kept,
     dirty,
     arrived,
     audits,
@@ -350,6 +353,7 @@ function assign(name: string, value: Value) {
   const sent = unanswered.get(name) ?? [];
   sent.push(value);
   unanswered.set(name, sent);
+  kept.set(name, value);
   sender(rec({ k: vtext("assign"), name: vtext(name), value }));
   paintNow();
 }
