@@ -5,7 +5,7 @@ import { join } from "path";
 import { McpServer, MODERN, sectionsOf, TOOLS } from "../src/tools/mcp.ts";
 import { diffMaps, mapText, programMap } from "../src/tools/map.ts";
 import { programOf } from "./helpers.ts";
-import { writeFileSync } from "fs";
+import { existsSync, symlinkSync, writeFileSync } from "fs";
 import { World } from "../src/runtime/world.ts";
 import { vint } from "../src/value/value.ts";
 
@@ -134,6 +134,19 @@ describe("skelpy mcp", () => {
     const outside = await call(server, "check", { path: "../../etc/passwd" });
     expect(outside.isError).toBe(true);
     expect(outside.content[0]!.text).toContain("outside");
+    // A link inside the folder to a file outside it is outside too, and a file whose name starts with two dots is in.
+    const away = folder({ "secret.sky": "shared n = 0\n" });
+    // Windows makes a link only for an administrator or in developer mode.
+    let linked = true;
+    try {
+      symlinkSync(join(away, "secret.sky"), join(dir, "linked.sky"));
+    } catch {
+      linked = process.platform !== "win32";
+    }
+    expect(linked).toBe(true);
+    if (existsSync(join(dir, "linked.sky"))) expect((await call(server, "check", { path: "linked.sky" })).content[0]!.text).toContain("outside");
+    writeFileSync(join(dir, "..dots.sky"), "shared n = 0\n");
+    expect((await call(server, "check", { path: "..dots.sky" })).content[0]!.text).not.toContain("outside");
   });
 
   test("runs the tests, and maps the rules and what changed in them", async () => {
