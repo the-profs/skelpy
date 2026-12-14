@@ -60,11 +60,13 @@ try {
   // A live input at node b types into each counter, a call at each key, the ones of node a's counter sent there:
   // what was typed last is what both windows show.
   const typed = "abcdefghij";
-  // Each counter in turn, the input cleared first, since the inputs share the screen's one local.
+  // Each counter in turn, the input cleared first, since the inputs share the screen's one local; and the next only
+  // once this one's label shows, since an `@input` sends the local as it is when it runs, `s-live` after the key.
   const rows = await second.locator("li").all();
   for (const row of rows) {
     await row.locator("input.label").fill("");
     await row.locator("input.label").pressSequentially(typed, { delay: 5 });
+    await row.locator(".shown", { hasText: typed }).waitFor({ timeout: 5000 }).catch(() => {});
   }
   const labels = (page: Page) =>
     page.waitForFunction((typed) => [...document.querySelectorAll(".shown")].every((one) => one.textContent === typed), typed, { timeout: 5000 }).then(() => true, () => false);
