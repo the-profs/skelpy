@@ -764,16 +764,31 @@ export class World {
     if (applied !== undefined) state.scroll.set(flow, applied);
   }
 
-  deliver(gate: string, key: string, body: string, signature: string): Outcome {
+  // A message of another system through a gate (admit.ts `openGate`): it runs as the gate, once for each key, which
+  // the event that commits it keeps, so a message sent again, as a sender does when it heard no answer, changes
+  // nothing. A key whose call was refused, or did not run, may be sent again.
+  deliver(gate: string, body: string, signature: string): Outcome & { duplicate?: boolean; why?: string } {
     const found = this.prog.gates.find((item) => item.name === gate);
-    const opened = openGate(found, found ? (this.secretMaterial.get(found.secret) ?? "") : "", key, body, signature);
+    const opened = openGate(found, found ? (this.secretMaterial.get(found.secret) ?? "") : "", body, signature);
     if (!opened.ok) {
       if (opened.log) this.serverLog(opened.log);
-      if (opened.reject) return { ok: false, reject: opened.reject };
-      return { ok: false, failure: opened.failure };
+      return { ok: false, failure: opened.failure, ...(opened.why ? { why: opened.why } : {}) };
     }
-    const caller = this.gateIds.get(gate) ?? this.clockId;
-    return this.call(opened.effect, gate, opened.args, caller, opened.callId);
+    const token = `${gate}\0${opened.key}`;
+    if (this.gateKeys.has(token)) return { ok: true, result: NONE, duplicate: true };
+    const before = this.seq;
+    this.turnGateKey = token;
+    let outcome: Outcome;
+    try {
+      outcome = this.call(opened.effect, gate, opened.args, this.gateIds.get(gate) ?? this.clockId);
+    } finally {
+      this.turnGateKey = "";
+    }
+    if (this.seq > before) {
+      this.gateKeys.add(token);
+      this.gateSeen.set(token, this.time);
+    }
+    return outcome;
   }
 
   call(
@@ -923,7 +938,8 @@ export class World {
     try {
       const slot = acquireSlots(this.slots, needs, { cap: this.queueCap, depth: this.depth, time: this.time, forced: this.forcedFull });
       // The clock does not queue behind a window: what it runs is tried again by the clock, as it was scheduled.
-      if (slot === "wait" && equal(caller, this.clockId)) return { ok: false, failure: "busy" };
+      // Nor a gate: its sender sends again, and the key it gave would not be kept with a call run later.
+      if (slot === "wait" && (equal(caller, this.clockId) || this.prog.gates.some((gate) => equal(caller, this.gateIds.get(gate.name) ?? NONE)))) return { ok: false, failure: "busy" };
       if (slot === "wait") {
         // It is called again later as the caller sent it, so without the secrets the server gives.
         this.waiters.push({ effect, as, args: args.filter((_, i) => !fn.params[i]?.secret), callerId, callId, stamp, live, tenant: this.givenTenant, at: this.time, wall: Date.now() });

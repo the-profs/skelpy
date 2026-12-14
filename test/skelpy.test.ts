@@ -1835,14 +1835,24 @@ describe("the rest of v1", () => {
       screen Page { text "{stock}" }
     `;
     const world = new World(load(source));
-    const body = "evt";
+    const body = JSON.stringify({ key: "evt", call: "settled", args: ["ch_1"] });
     const signature = createHmac("sha256", "sek").update(body).digest("hex");
-    expect(world.deliver("stripe", "evt", body, "nope").failure).toBe("forbidden");
+    expect(world.deliver("stripe", body, "0".repeat(64)).failure).toBe("forbidden");
+    expect(world.deliver("stripe", body, "nope").failure).toBe("forbidden");
     expect(world.log).toHaveLength(0);
-    expect(world.deliver("stripe", "evt", body, signature).ok).toBe(true);
+    expect(world.deliver("stripe", body, signature).ok).toBe(true);
     expect(equal(world.read("paid")!, vint(1))).toBe(true);
-    expect(world.deliver("stripe", "evt", body, signature).ok).toBe(true);
+    // Sent again, it is the one taken, and runs no more.
+    expect(world.deliver("stripe", body, signature).duplicate).toBe(true);
     expect(equal(world.read("paid")!, vint(1))).toBe(true);
+    // A body that does not say a call the gate lists, or its arguments, is refused, and says why.
+    const wrong = (message: unknown) => {
+      const text = JSON.stringify(message);
+      return world.deliver("stripe", text, createHmac("sha256", "sek").update(text).digest("hex"));
+    };
+    expect(wrong({ key: "e2", call: "buy", args: [] }).why).toBe("call is one of settled");
+    expect(wrong({ key: "e2", call: "settled", args: [] }).why).toBe("settled takes 1 arguments, 0 given");
+    expect(wrong({ call: "settled", args: ["x"] }).why).toBe("key is a text of 1 to 256 characters");
     world.pin("0:stock");
     expect(world.call("buy", "anna").waiting).toBe(true);
     expect(world.log.filter((event) => event.name === "buy")).toHaveLength(0);

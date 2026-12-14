@@ -17,6 +17,7 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 
 ### Fixed
 
+- A gate could not be reached: the server answered no route for it, so another system had no way in, and only the first effect a gate listed could be called. It is served at `POST /gates/<gate>`, with a body of JSON that says the key, the call, and its arguments, signed whole, so a key cannot be changed without the secret; the signature is compared in a time that does not depend on how much of it matches; any effect the gate lists may be called; and a gate does not wait in the queue behind a window, so a call it is answered `busy` for is sent again, with its key, and not run later without it.
 - An element that a paint took away while it had the focus, as an input a new screen replaced while it was typed into, said what it held as it lost the focus, which drew the page again inside the paint, and the paint then failed to take away what was already gone. What an element says while a paint runs is drawn after it.
 - A log of SQLite that a server had opened and written no event to yet was said to be "a database that holds no log" by `skelpy why`, `person`, `copy`, and `restore`; it is read as a log with nothing in it.
 - `skelpy why`, `person`, `copy`, `restore`, and the `why` of `skelpy mcp` read a log in a world that delivered what was due in it, as a write to a database, when they only meant to look. They run nothing of a log now.

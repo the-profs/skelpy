@@ -13,7 +13,7 @@ import { encode, decode } from "../value/codec.ts";
 import { field, NONE, rec, setField, vtext, type Value } from "../value/value.ts";
 import { ROUTES } from "../wire/wire.ts";
 import { browserRuntime } from "./browser-runtime.ts";
-import { newToken, tokenKey } from "../runtime/call/admit.ts";
+import { GATE_BYTES, newToken, tokenKey } from "../runtime/call/admit.ts";
 import { resultText } from "./args.ts";
 import { ACCOUNT_BYTES, OPERATOR_BYTES, readBody, WINDOW_FRAME_BYTES } from "./body.ts";
 import type { LiveCall, Outcome } from "../runtime/call/outcome.ts";
@@ -431,6 +431,27 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
           told: () => void (world.afterCommit?.() ?? Promise.resolve()).then(() => broadcast(false)),
           signedOut: closeSignedOut,
         });
+      }
+      // A message of another system through a gate: signed with the gate's secret, run once for each key, and answered
+      // so its sender knows whether to send it again: 200 when it ran, was taken before, or was refused for good;
+      // 403 when it is not signed so; 400 when it does not say what to call; 503 when it may be sent again later.
+      if (url.pathname.startsWith(`${ROUTES.gates}/`) && req.method === "POST") {
+        if (opts.cluster) return Response.json({ ok: false, failure: "a gate is not served on a node of a cluster yet" }, { status: 501 });
+        const bytes = await readBody(req, GATE_BYTES);
+        if (!bytes) return new Response("too large", { status: 413 });
+        const gate = decoded(url.pathname.slice(ROUTES.gates.length + 1));
+        const before = world.log.length;
+        const outcome = await world.ended(world.deliver(gate ?? "", new TextDecoder().decode(bytes), req.headers.get("x-skelpy-signature") ?? ""));
+        if (world.log.length !== before) {
+          await world.afterCommit?.();
+          broadcast(false);
+        }
+        const status = outcome.ok || outcome.reject ? 200 : outcome.failure === "forbidden" ? 403 : outcome.failure === "unavailable" ? 400 : 503;
+        const said = outcome as { duplicate?: boolean; why?: string };
+        return Response.json(
+          outcome.ok ? { ok: true, ...(said.duplicate ? { duplicate: true } : { result: resultText(outcome.result) }) } : { ok: false, ...(outcome.reject ? { reject: outcome.reject } : outcome.failure === "forbidden" ? {} : { failure: said.why ?? outcome.failure }) },
+          { status, ...(status === 503 ? { headers: { "retry-after": "1" } } : {}) },
+        );
       }
       if (url.pathname === ROUTES.live) {
         if (!sameOrigin(req.headers.get("origin"), req.headers.get("host"))) return new Response("origin", { status: 403 });
