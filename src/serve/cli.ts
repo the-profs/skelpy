@@ -2,7 +2,6 @@
 import { SERVICE_MS } from "../outside/outside.ts";
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "fs";
 import { basename, dirname, isAbsolute, join, resolve } from "path";
-import { createHmac } from "crypto";
 import { addPackageSpec, checkLock, checkManifest, createPackage, diskTree, installLocked, entryOf, majorOf, mapTree, programUnits, publishPackage, resolveProgram } from "../package/package.ts";
 import { showExpr } from "../syntax/show.ts";
 import { programReport, securityText } from "../tools/security.ts";
@@ -25,12 +24,12 @@ import { postgresDriver } from "../db/postgres.ts";
 import { sqliteDriver } from "../db/sqlite.ts";
 import { mysqlDriver } from "../db/mysql.ts";
 import { encode } from "../value/codec.ts";
-import { rec, setField, vint, vtext, type Value } from "../value/value.ts";
-import { operatorText } from "../runtime/call/admit.ts";
+import { rec, vtext } from "../value/value.ts";
 import { World } from "../runtime/world.ts";
 import { renderErrors } from "../errors/render.ts";
 import { nearest } from "../errors/suggest.ts";
-import { callArgs, resultText } from "./args.ts";
+import { CallMistake, forgottenText, idFromHex, operatorCall, resultText, type OperatorCall } from "./args.ts";
+import { askOperator } from "../tools/operate.ts";
 import { fixProgram } from "../tools/fix.ts";
 import { simulate, simulateClusterTest, simulateTest } from "../runtime/simulate.ts";
 import { groupDomain, nodeOf, parseNodes } from "../runtime/cluster.ts";
@@ -143,17 +142,8 @@ function compiled(path: string, source: string, tests = false): ReturnType<typeo
   }
 }
 
-// A log has one writer. When a server holds it, a command asks that server, and does not open the file behind
-// its back; when a command holds it, another one waits for it to finish.
-async function askServer(logPath: string, asked: Value): Promise<{ ok: boolean; failure?: string; reject?: string; result?: string; bytes?: number; path?: string } | null> {
-  const holder = logHolder(logPath);
-  if (!holder) return null;
-  if (!holder.port || !holder.token) throw new Error(`${logPath} is open in process ${holder.pid}; try again when it is done`);
-  const res = await fetch(`http://127.0.0.1:${holder.port}/operator`, { method: "POST", headers: { "x-skelpy-operator": holder.token }, body: encode(asked) });
-  if (!res.ok) throw new Error(`the server in process ${holder.pid} refused: ${res.status}`);
-  return (await res.json()) as { ok: boolean; failure?: string; reject?: string; result?: string; bytes?: number; path?: string };
-}
-
+// What a command says of a call's outcome, and its exit code. A log has one writer: when a server holds it, a command
+// asks that server (askOperator), and does not open the file behind its back.
 function answered(outcome: { ok: boolean; failure?: string; reject?: string; result?: string }, done: string): never {
   if (!outcome.ok) {
     console.error(outcome.failure ?? outcome.reject ?? "failed");
@@ -798,32 +788,23 @@ async function call(a: Parsed) {
   const [effect, given, ...values] = a.pos as [string, string, ...string[]];
   const sky = entryOf(given);
   const program = compiled(sky, await programText(sky));
-  const decl = program.effects.get(effect);
-  if (!decl) {
-    const near = nearest(effect, program.effects.keys());
-    throw new Error(`${sky} has no effect ${effect}${near ? `; did you mean ${near}?` : ""}`);
-  }
-  const args = callArgs(effect, decl.params, values);
   const within = a.flags.get("--in");
-  const tenant = typeof within === "string" ? idFromHex(within) : undefined;
-  if (tenant && !program.tenant) throw new Usage(`--in names an organisation, and ${sky} keeps none apart`);
-  if (program.tenant && !decl.place && !tenant && effect !== "forget") throw new Usage(`${effect} runs inside an organisation, so the call says which: --in <id>`);
-  const asked = rec({ effect: vtext(effect), args: { t: "list", xs: args }, ...(tenant ? { in: tenant } : {}) });
+  let called: OperatorCall;
+  try {
+    called = operatorCall(program, sky, effect, values, typeof within === "string" ? within : undefined);
+  } catch (err) {
+    throw err instanceof CallMistake && err.usage ? new Usage(err.message) : err;
+  }
+  const { args, tenant, asked } = called;
   // `--remote <url>` sends the call, signed with the operator's key, to a server that may be on another machine.
   const remote = a.flags.get("--remote");
   if (typeof remote === "string") {
     const secret = process.env.SKELPY_OPERATOR_KEY ?? "";
     if (secret === "") throw new Usage("skelpy call --remote signs with SKELPY_OPERATOR_KEY, and it is not set");
-    const nonce = crypto.randomUUID();
-    const time = BigInt(Date.now());
-    const signature = createHmac("sha256", secret).update(operatorText(effect, args, time, nonce, tenant)).digest("hex");
-    const stamp = rec({ key: vtext(process.env.SKELPY_OPERATOR_KEY_ID ?? "operator"), nonce: vtext(nonce), time: vint(time), signature: vtext(signature) });
-    const res = await fetch(new URL("/operator", remote), { method: "POST", body: encode(setField(asked, "stamp", stamp)) });
-    if (!res.ok) throw new Error(`the server refused: ${res.status}`);
-    answered((await res.json()) as { ok: boolean; failure?: string; reject?: string; result?: string }, "ok");
+    answered((await askOperator({ remote, key: secret, keyId: process.env.SKELPY_OPERATOR_KEY_ID ?? "operator" }, asked, { name: effect, args, tenant }))!, "ok");
   }
   const logPath = `${sky}.log`;
-  const served = await askServer(logPath, asked);
+  const served = await askOperator({ log: logPath }, asked);
   if (served) answered(served, "ok");
   const world = new World(program);
   world.dataDir = dirname(resolve(logPath));
@@ -839,19 +820,11 @@ async function call(a: Parsed) {
   answered(outcome.ok ? { ok: true, result: resultText(outcome.result) } : { ok: false, failure: outcome.failure, reject: outcome.reject }, "ok");
 }
 
-// A person is named by the 32 hex digits of their Id, and nothing near it: a wrong one would be someone else.
-function idFromHex(hex: string): Value {
-  if (!/^[0-9a-fA-F]{32}$/.test(hex)) throw new Error(`${hex} is not an Id, which is 32 hex digits`);
-  const bytes = new Uint8Array(16);
-  for (let i = 0; i < 16; i++) bytes[i] = Number.parseInt(hex.slice(i * 2, i * 2 + 2), 16);
-  return { t: "id", b: bytes };
-}
-
 async function forget(hex: string, sky: string) {
   const id = idFromHex(hex);
   const program = compiled(sky, await programText(sky));
   const logPath = `${sky}.log`;
-  const served = (await askServer(logPath, rec({ effect: vtext("forget"), args: { t: "list", xs: [id] } }))) as (Parameters<typeof answered>[0] & { erasing?: string[] }) | null;
+  const served = await askOperator({ log: logPath }, rec({ effect: vtext("forget"), args: { t: "list", xs: [id] } }));
   if (served) answered(served, forgottenText(served.erasing ?? []));
   const world = new World(program);
   const cut = attachLog(world, logPath);
@@ -868,19 +841,12 @@ async function forget(hex: string, sky: string) {
   answered({ ok: outcome.ok, failure: outcome.failure, reject: outcome.reject }, forgottenText(outcome.ok ? world.erasing(id) : []));
 }
 
-// What `forget` says: forgotten, or forgotten here with the services that have not yet deleted the person.
-function forgottenText(waiting: string[]): string {
-  if (!waiting.length) return "forgotten";
-  const one = waiting.length === 1;
-  return `forgotten here; ${waiting.join(" and ")} ${one ? "has" : "have"} not yet said ${one ? "it" : "they"} deleted the person, and the server asks again until ${one ? "it does" : "they do"}`;
-}
-
 // The operator in a window. A code lives in the server that runs, so `link` asks it; `unlink` asks it too, or, when
 // no server runs, signs the operator's windows out of the log itself.
 async function operator(what: "link" | "unlink", sky: string) {
   const program = compiled(sky, await programText(sky));
   const logPath = `${sky}.log`;
-  const served = (await askServer(logPath, rec({ op: vtext(`operator-${what}`) }))) as unknown as { ok: boolean; code?: string; minutes?: number; gone?: number } | null;
+  const served = await askOperator({ log: logPath }, rec({ op: vtext(`operator-${what}`) }));
   if (what === "link") {
     if (!served) throw new Error(`no server runs ${sky}: the code is held by the server, so start it first`);
     console.log(`${served.code}\nGive it at /account in the window that is to be the operator, within ${served.minutes} minutes. It works once.`);
@@ -900,7 +866,7 @@ async function operator(what: "link" | "unlink", sky: string) {
 // A copy is read back by the program before the command says it is done, so a copy that would not load is known now.
 async function copy(sky: string, dest: string) {
   const program = compiled(sky, await programText(sky));
-  const served = await askServer(`${sky}.log`, rec({ op: vtext("copy"), dest: vtext(resolve(dest)) }));
+  const served = await askOperator({ log: `${sky}.log` }, rec({ op: vtext("copy"), dest: vtext(resolve(dest)) }));
   if (served && !served.ok) throw new Error(served.failure ?? "the copy failed");
   const copied = served ? { bytes: served.bytes ?? 0, path: served.path ?? dest } : copyLog(`${sky}.log`, dest);
   const check = World.reading(program, readLogBytes(copied.path));

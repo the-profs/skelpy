@@ -415,25 +415,29 @@ function viewFields(view: Item & { k: "view" }): string[] {
 }
 
 // The map as a person reads it.
+// One effect as the map says it: its header, then who may call it and what it does, each line indented.
+export function effectText(effect: EffectMap): string[] {
+  const out = [`- ${effect.name}(${effect.params.join(", ")})${effect.result ? ` -> ${effect.result}` : ""}`];
+  out.push(`  allowed when: ${effect.allow}`);
+  if (effect.place) out.push(`  runs: ${effect.place}`);
+  out.push(...list("run by", effect.from.length ? effect.from : ["a window or skelpy call"]));
+  out.push(...list("changes", effect.changes));
+  out.push(...list("calls", effect.calls));
+  out.push(...list("schedules", effect.schedules));
+  out.push(...list("reads a copy that may be old", effect.copies));
+  out.push(...list("reads from a database", effect.reads));
+  out.push(...list("writes to a database", effect.writes));
+  out.push(...list("sends to another system", effect.sends ?? []));
+  if (effect.forgets) out.push("  forgets a person");
+  if (effect.declassifies) out.push("  declassifies a value");
+  if (!effect.changes.length && !effect.schedules.length && !effect.writes.length && !effect.forgets && !effect.calls.length) out.push("  changes nothing");
+  return out;
+}
+
 export function mapText(map: ProgramMap): string {
   const out: string[] = [];
   out.push("Effects");
-  for (const effect of map.effects) {
-    out.push(`- ${effect.name}(${effect.params.join(", ")})${effect.result ? ` -> ${effect.result}` : ""}`);
-    out.push(`  allowed when: ${effect.allow}`);
-    if (effect.place) out.push(`  runs: ${effect.place}`);
-    out.push(...list("run by", effect.from.length ? effect.from : ["a window or skelpy call"]));
-    out.push(...list("changes", effect.changes));
-    out.push(...list("calls", effect.calls));
-    out.push(...list("schedules", effect.schedules));
-    out.push(...list("reads a copy that may be old", effect.copies));
-    out.push(...list("reads from a database", effect.reads));
-    out.push(...list("writes to a database", effect.writes));
-    out.push(...list("sends to another system", effect.sends ?? []));
-    if (effect.forgets) out.push("  forgets a person");
-    if (effect.declassifies) out.push("  declassifies a value");
-    if (!effect.changes.length && !effect.schedules.length && !effect.writes.length && !effect.forgets && !effect.calls.length) out.push("  changes nothing");
-  }
+  for (const effect of map.effects) out.push(...effectText(effect));
   out.push("", "State");
   for (const item of map.state) {
     out.push(`- ${item.name}: ${item.type}`);

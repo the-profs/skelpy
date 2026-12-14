@@ -3520,7 +3520,7 @@ export class World {
   // the service says it is done. Until then the person is not forgotten.
   private erasureOps(id: Value): Value[] {
     const hex = idKey(id);
-    return this.prog.secrets.filter((secret) => secret.forgetPath !== undefined && this.prog.sends.some((send) => send.system === secret.name)).map((secret) => {
+    return erasingServices(this.prog).map((secret) => {
       const path = vtext(secret.forgetPath!.replace("{id}", hex));
       return rec({
         op: vtext("after"),
@@ -3815,4 +3815,10 @@ export function load(source: string): Program {
 
 export function runSource(source: string): string[] {
   return new World(load(source)).runTests();
+}
+
+// The services a forget asks to delete a person: those the program sends a person's data to and that say the path
+// where they delete one.
+export function erasingServices(prog: Program) {
+  return prog.secrets.filter((secret) => secret.forgetPath !== undefined && prog.sends.some((send) => send.system === secret.name));
 }
