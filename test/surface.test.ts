@@ -155,6 +155,11 @@ describe("why a value is what it is", () => {
     expect(whyHistory(prog, world.log, `orders[${id}].qty`)[0]).toEndWith(": nothing -> 2");
     expect(whyHistory(prog, world.log, `orders[${id}].note`)[0]).toEndWith("changed it, a person's value, which is not printed");
     expect(whyHistory(prog, world.log, `orders[${id}]`)[0]).toEndWith("changed it, a person's value, which is not printed");
+    // A collection asked for whole: each row an event wrote, by its row.
+    const orders = whyHistory(prog, world.log, "orders");
+    expect(orders).toHaveLength(2);
+    expect(orders[0]).toContain(`buy, called by ${idKey(anna)}: orders[`);
+    expect(orders[0]).toEndWith("changed it, a person's value, which is not printed");
     expect(whyHistory(prog, world.log, "secret_code")).toEqual(["no event of the log changed secret_code"]);
     expect(() => whyHistory(prog, world.log, "nothing_here")).toThrow("the program holds no nothing_here");
   });

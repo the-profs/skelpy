@@ -103,13 +103,17 @@ export function whyHistory(prog: Program, events: Event[], path: string, named: 
     if (event.writes.t !== "rec") continue;
     for (const [key, written] of event.writes.f) {
       if (!old.has(key)) continue;
-      const change = id === undefined ? changeOf(written) : rowChange(written, id);
-      if (!change) continue;
-      const before = at(change.before, fields);
-      const after = at(change.after, fields);
-      if (equal(before, after)) continue;
-      const values = personal || hasPersonal(before) || hasPersonal(after) ? "changed it, a person's value, which is not printed" : `${shown(before)} -> ${shown(after)}`;
-      out.push(`#${event.seq} ${new Date(Number(event.time)).toISOString()} ${event.name}, called by ${names.get(idKey(event.caller)) ?? idKey(event.caller)}: ${values}`);
+      // A collection asked for whole is changed by an event that wrote it whole, or by each row it wrote, said by its
+      // row.
+      const changes = id === undefined ? rowChanges(written) : [{ row: "", ...(rowChange(written, id) ?? { before: undefined, after: undefined }) }];
+      for (const change of changes) {
+        if (!change.before || !change.after) continue;
+        const before = at(change.before, fields);
+        const after = at(change.after, fields);
+        if (equal(before, after)) continue;
+        const values = personal || hasPersonal(before) || hasPersonal(after) ? "changed it, a person's value, which is not printed" : `${shown(before)} -> ${shown(after)}`;
+        out.push(`#${event.seq} ${new Date(Number(event.time)).toISOString()} ${event.name}, called by ${names.get(idKey(event.caller)) ?? idKey(event.caller)}: ${change.row ? `${name}[${change.row}] ` : ""}${values}`);
+      }
     }
   }
   return out.length ? out : [`no event of the log changed ${path}`];
@@ -119,6 +123,14 @@ function changeOf(written: Value): { before: Value; after: Value } | null {
   const before = field(written, "before");
   const after = field(written, "after");
   return before && after ? { before, after } : null;
+}
+
+// What an event wrote of a value asked for whole: the value written whole, or each row of a collection it wrote, by
+// the hex of its id.
+function rowChanges(written: Value): { row: string; before?: Value; after?: Value }[] {
+  const rows = field(written, "rows");
+  if (rows?.t !== "list") return [{ row: "", ...(changeOf(written) ?? {}) }];
+  return rows.xs.map((patch) => ({ row: idKey(field(patch, "id")!), before: field(patch, "before"), after: field(patch, "after") }));
 }
 
 // The change to one row of a collection, by the hex of its id, in what an event wrote.

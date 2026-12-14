@@ -11,6 +11,7 @@ skelpy explain [name]
 skelpy map <file.sky> [--json] [--diff <file.sky>] [--field <Record.field>]
 skelpy surface <file.sky> [Screen] [--json]
 skelpy why <file.sky> [Screen] <name>
+skelpy place <file.sky> [--nodes <a,b,c>]
 skelpy move <from> <to> <file.sky | folder>
 skelpy mcp [folder]
 skelpy agents [folder] [--check]
@@ -43,7 +44,9 @@ Where a command takes `<file.sky>`, it also takes the program's folder when the 
 
 `surface` prints what a screen receives and may do, which no one writes and the compiler knows: its address and who may open it; each name it reads and where that lives, on the server and kept current, a flow with its view, which rows, how many, and which of its fields are a person's or a copy that may be old, a total, the address, the window (`local`), presence, the device only (`own`), a text of the window's language, or the state of a call; each pure the window runs and what of the server's state it reads; each effect it may call, who may, and what it changes, forgets, calls, schedules, and writes; and the screens it opens. A value only an `allow` compares with is not there, as no window receives it. Without a screen it prints every screen, and `--json` prints it as data.
 
-`why` says why a value is what it is. With a screen, `skelpy why shop.sky Home o.note` says through which flow, view, and `allow` a name the screen reads reaches the window, and that a person's field reaches only that person's window, and the windows a view shows it to, and every other sealed. Without one, `skelpy why shop.sky orders[<id>].qty` reads the program's log and prints each event that changed the value, `stock`, a row `orders[<id>]`, or a field of it, with its number, its time, the effect, its caller, the clock, the operator, or a gate by name, and from what to what; a person's value is said to have changed, and not printed.
+`why` says why a value is what it is. With a screen, `skelpy why shop.sky Home o.note` says through which flow, view, and `allow` a name the screen reads reaches the window, and that a person's field reaches only that person's window, and the windows a view shows it to, and every other sealed. Without one, `skelpy why shop.sky orders[<id>].qty` reads the program's log and prints each event that changed the value, `stock`, a row `orders[<id>]`, or a field of it, or a collection, each row an event wrote said by its row, with its number, its time, the effect, its caller, the clock, the operator, or a gate by name, and from what to what; a person's value is said to have changed, and not printed.
+
+`place` prints where each domain of the program runs on many nodes ([Many nodes](#many-nodes)): for each shared name, the group it is kept in, and with `--nodes a,b,c` the node of that group; spread by row; with its organisation; or, a replica, on every node; and why. What cannot be placed is said, an effect that keeps an organisation's rows with a value of the whole program.
 
 `mcp` serves the language to an AI agent over the Model Context Protocol, on standard input and output (docs/design/ai.md). It gives the reference, the guide, and the pages of the mistakes of this version by section, and checks, tests, and maps the programs under the folder, and nothing outside it; a mistake comes with its kind and, when the compiler is sure, its edits. It speaks the revision of 2026-07-28 and answers `initialize` from a client of 2025. An agent is told to start it with `{ "mcpServers": { "skelpy": { "command": "skelpy", "args": ["mcp"] } } }`.
 
@@ -682,6 +685,16 @@ The log keeps the fields of each record at its version. A program whose record h
 Each frame after the root is summed with a salt that the root holds, new each time the log is written whole, so the bytes of a frame that a person typed into a text are never taken for a frame of the log. A log of format 2 has no salt and is read as it was written.
 
 A frame that a crash cut short was never acknowledged. It is trimmed when the log is read, said in one line, and its bytes are kept nowhere. A frame that does not sum with a whole frame after it is damage and not a crash, and the log is refused as it is, untouched; so is a log whose first frame does not sum, since that frame says how the others are summed. A person whose values enter the hash of a crossing has a key in the log, and those values enter it sealed by that key; `forget` deletes the key with the values, so no hash in the log can be matched to what was forgotten.
+
+## Many nodes
+
+A program may run on many servers, its nodes, each with its own log ([design](design/domains.md); the windows of a node, and calls routed to another, are the next step of roadmap 5.3). Where each domain runs follows from the program and the list of nodes, the same on every node:
+
+- A scalar is one domain. A collection is spread by row, each row on the node its `Id` falls on by rendezvous hashing, unless an effect keeps it in one transaction with something else: one that locks it, that writes one of its rows with a scalar, or that makes a row with its first ties. Those names are one group, one domain, on the node its name falls on. In a program that keeps organisations apart, an organisation is one domain with every row of it. A replica is kept on every node. `skelpy place` prints it.
+- A row is made on the node that makes it: an `Id` made by `Id.new()` is drawn until it falls there.
+- A call runs on the node of its domain, which its arguments name: `send(from, ...)` on the node of `from`. A node refuses a call of a domain another node holds, and says on which. A call that touches only rows it makes runs where it is called.
+- A message whose effect's domain is on another node is handed there, at `POST /cluster/accept`, signed with an HMAC of the body under the key of the cluster and the sending node's name; a message not so signed is refused with nothing said of why. The sender keeps it until the other node took it, or had taken it before, by its key; a duplicate there appends nothing, a message of an intention waits until the one before it was taken, and a node that does not answer is tried again, longer each time up to 10 s.
+- The operator gives the list in `SKELPY_NODES`, `a=https://one.example:8080,b=https://two.example:8080`, the node a server is in `SKELPY_NODE`, and the key, at least 32 characters, in `SKELPY_CLUSTER_KEY`. A node's address is https, or on this machine. A node does not open a log that holds a row or a value the list places on another node: a list changed under a log is a move, which a node does not make.
 
 ## Crossing
 
