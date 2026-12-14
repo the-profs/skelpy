@@ -273,6 +273,31 @@ describe("a server", () => {
     }
   });
 
+  test("keeps what a window that connects again had set where it was, and nothing its screen does not keep", async () => {
+    const server = serveMoved(source, { port: 0, hostname: "127.0.0.1" });
+    try {
+      const hello = async (kept: Record<string, Value>) => {
+        const got: Value[] = [];
+        const ws = await new Promise<WebSocket>((resolve) => {
+          const socket = new WebSocket(`ws://127.0.0.1:${server.port}/live`, { headers: { origin: `http://127.0.0.1:${server.port}`, cookie: "skelpy=anna-token" } } as never);
+          socket.binaryType = "arraybuffer";
+          socket.onmessage = (ev) => got.push(decode(new Uint8Array(ev.data as ArrayBuffer)));
+          socket.onopen = () => resolve(socket);
+        });
+        ws.send(encode(rec({ k: vtext("hello"), seq: vint(0), base: { t: "bool", v: false }, path: vtext("/Box"), trail: { t: "list", xs: [] }, kept: rec(kept) })));
+        for (let i = 0; i < 80 && !got.length; i++) await Bun.sleep(25);
+        ws.close();
+        const env = field(got[0]!, "env");
+        return env ? field(env, "open") : undefined;
+      };
+      expect(await hello({ open: { t: "bool", v: true }, nothing: vint(5) })).toEqual({ t: "bool", v: true });
+      // A value not of its kind is left out, and the window opens as it starts.
+      expect(await hello({ open: vint(1) })).toEqual({ t: "bool", v: false });
+    } finally {
+      server.stop(true);
+    }
+  });
+
   test("gives the page at a screen's address", async () => {
     const server = serveMoved(source, { port: 0, hostname: "127.0.0.1" });
     try {

@@ -566,6 +566,10 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
           // screen if not, and then has nothing on screen to bring up to date.
           const path = field(msg, "path");
           const opened = path?.t === "text" ? world.visit(name, path.s, trailOf(msg)) : true;
+          // What the window had set there, when it opens where it was: it connects again, and its inputs still hold it.
+          // A value its screen does not keep, or not of its kind, is left out.
+          const kept = field(msg, "kept");
+          if (opened && kept?.t === "rec") for (const [local, value] of kept.f) if (!world.windowValueError(name, local, value)) world.setLocal(name, local, value);
           send(ws, base && cursor > 0n && opened ? world.reconnect(name, cursor) : navigated(world.snapshot(name, true), "replace"));
           world.markCaughtUp(name);
           flushTells();

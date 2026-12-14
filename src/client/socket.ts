@@ -26,6 +26,8 @@ export type Page = {
   pending: Pending[];
   // The values the window set and the server has not answered yet, for each name, oldest first.
   unanswered: Map<string, Value[]>;
+  // The last value the window set of each name at the place it is, which it gives a server it connects to again.
+  kept: Map<string, Value>;
   dirty: Set<string>;
   // The window came to another place, by `go`, `back`, a link, or the browser's history: the next paint puts the
   // focus at its start.
@@ -73,7 +75,8 @@ export function attachSocket(host: LiveHost) {
       // The address too, so a reload, a link, or a server started again opens the screen the window is at.
       const at = address!.hello();
       // And the languages its browser prefers, for the texts of its views.
-      send(rec({ k: vtext("hello"), seq: vint(page.seq), base: { t: "bool", v: page.hasView }, path: vtext(at.path), trail: texts(at.trail), languages: texts([...navigator.languages]) }));
+      // And what it set there, so a server it lost and found again holds what its inputs hold.
+      send(rec({ k: vtext("hello"), seq: vint(page.seq), base: { t: "bool", v: page.hasView }, path: vtext(at.path), trail: texts(at.trail), languages: texts([...navigator.languages]), kept: rec(Object.fromEntries(page.kept)) }));
       for (const call of page.pending) host.dispatch(call);
     };
     ws.onmessage = (ev) => onMessage(host, decode(new Uint8Array(ev.data as ArrayBuffer)), send);
@@ -112,7 +115,11 @@ function onMessage(host: LiveHost, msg: Value, send: (value: Value) => void) {
     const screen = textField(msg, "screen");
     const path = textField(msg, "path");
     // The first screen is where the page loaded, and the browser puts the focus there itself.
-    if (shownPath && (path || screen) !== shownPath) host.set({ arrived: true });
+    if (shownPath && (path || screen) !== shownPath) {
+      host.set({ arrived: true });
+      // At another place the window's values start again.
+      page.kept.clear();
+    }
     shownScreen = screen;
     shownPath = path || screen;
     if (path) address?.arrived(path, textField(msg, "nav"));
