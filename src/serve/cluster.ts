@@ -11,6 +11,7 @@ import { decode, encode } from "../value/codec.ts";
 import { codeKey, newToken, tokenKey } from "../runtime/call/admit.ts";
 import { field, NONE, rec, vbool, vint, vtext, type Value } from "../value/value.ts";
 import type { Outcome } from "../runtime/call/outcome.ts";
+import { readBody } from "./body.ts";
 
 // The routes of one node of a cluster to another.
 export const CLUSTER_ROUTES = {
@@ -88,6 +89,9 @@ export function misplaced(world: World, initial: Map<string, Value>): string | n
 // refused, and one seen before within it is too, so a request caught on the way cannot be sent again.
 export const CLUSTER_SKEW_MS = 5 * 60_000;
 
+// The most a request between nodes may hold: a node's copy of its whole state, to a node that holds none.
+export const CLUSTER_BYTES = 256 << 20;
+
 // The single-use words of the requests each node took, with when each may be forgotten.
 const usedWords = new WeakMap<Cluster, Map<string, number>>();
 
@@ -118,7 +122,8 @@ async function fromNode(cluster: Cluster, req: Request, now = Date.now()): Promi
   const signature = req.headers.get("x-skelpy-signature") ?? "";
   const time = req.headers.get("x-skelpy-time") ?? "";
   const word = req.headers.get("x-skelpy-word") ?? "";
-  const body = new Uint8Array(await req.arrayBuffer());
+  const body = await readBody(req, CLUSTER_BYTES);
+  if (!body) return new Response("", { status: 413 });
   const text = signedText(new URL(req.url).pathname, time, word, body);
   const at = Number(time);
   if (!cluster.nodes.some((node) => node.name === from && node.name !== cluster.self) || !signedBy(cluster.key, from, text, signature)) return new Response("", { status: 403 });

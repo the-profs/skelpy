@@ -13,7 +13,8 @@ import { ROUTES } from "../wire/wire.ts";
 import { browserRuntime } from "./browser-runtime.ts";
 import { newToken, tokenKey } from "../runtime/call/admit.ts";
 import { resultText } from "./args.ts";
-import { clusterOf, clusterRoute, devicesElsewhere, forwardCall, joinAt, misplaced, placedOf, resolveAccount, signOutEverywhere, startSender, type Cluster } from "./cluster.ts";
+import { readBody } from "./body.ts";
+import { CLUSTER_BYTES, clusterOf, clusterRoute, devicesElsewhere, forwardCall, joinAt, misplaced, placedOf, resolveAccount, signOutEverywhere, startSender, type Cluster } from "./cluster.ts";
 
 const LATENCY_MS = 300;
 const BAND_BYTES = 256;
@@ -336,6 +337,8 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
   // What a socket carries from its upgrade: the cookie's token and the address it came from.
   const server = Bun.serve<{ token: string; address: string }>({
     port: opts.port ?? 4173,
+    // Each route reads its body by its own limit (`readBody`); this is the largest, a node's copy of its state.
+    maxRequestBodySize: CLUSTER_BYTES,
     // `dev` answers this machine only, unless it is told an address; a built server is for a network.
     ...(opts.hostname ? { hostname: opts.hostname } : {}),
     async fetch(req, srv) {
@@ -363,8 +366,10 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
       }
       if (url.pathname === ROUTES.operator && req.method === "POST") {
         let asked: Value;
+        const bytes = await readBody(req, OPERATOR_BYTES);
+        if (!bytes) return new Response("too large", { status: 413 });
         try {
-          asked = decode(new Uint8Array(await req.arrayBuffer()));
+          asked = decode(bytes);
         } catch {
           return new Response("bad request", { status: 400 });
         }
@@ -439,7 +444,7 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
           return code ? Response.json({ code, minutes: 5 }) : new Response("open the app first", { status: 409 });
         }
         if (url.pathname === `${ROUTES.account}/join`) {
-          const body = (await req.json().catch(() => ({}))) as { code?: unknown };
+          const body = await readJson(req) as { code?: unknown };
           const code = typeof body.code === "string" ? body.code : "";
           const joined = opts.cluster ? await joinAt(world, opts.cluster, code, address) : world.join(code, address);
           if (joined === "unreachable") return new Response("the node of this code does not answer", { status: 503 });
@@ -454,7 +459,7 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
         }
         if (url.pathname === `${ROUTES.account}/others`) {
           // One device the list names, or every other one.
-          const body = (await req.json().catch(() => ({}))) as { device?: unknown };
+          const body = await readJson(req) as { device?: unknown };
           const device = typeof body.device === "string" ? body.device : undefined;
           const person = world.personOf(token.value);
           const gone = opts.cluster && person ? await signOutEverywhere(world, opts.cluster, person, tokenKey(token.value), device, closeSignedOut) : world.signOutOthers(token.value, device);
@@ -491,6 +496,9 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
       return new Response(pageHtml(sheets(), world.prog), { headers });
     },
     websocket: {
+      // A window sends calls, values it keeps, and where it is, each a few kilobytes at most: a frame larger is not
+      // from a window of this program, and closes it before it is read.
+      maxPayloadLength: WINDOW_FRAME_BYTES,
       open(ws) {
         const name = `window-${++n}`;
         sessions.set(ws, name);
@@ -917,6 +925,22 @@ export function thin(world: World, value: Value): Value {
 }
 
 // The token of a request's cookie, or a new one, made by `fresh`: on a node of a cluster, one whose account is on it.
+// The most a request's body may hold on each route, before it is decoded or its sender known: what the operator
+// sends, a call with its arguments; what /account takes, a code or a device.
+const OPERATOR_BYTES = 1 << 20;
+const ACCOUNT_BYTES = 4 << 10;
+const WINDOW_FRAME_BYTES = 1 << 20;
+
+async function readJson(req: Request): Promise<unknown> {
+  const bytes = await readBody(req, ACCOUNT_BYTES);
+  if (!bytes) return {};
+  try {
+    return JSON.parse(Buffer.from(bytes).toString("utf8"));
+  } catch {
+    return {};
+  }
+}
+
 function cookieToken(req: Request, secure: boolean, fresh: () => string = newToken): { value: string; fresh: boolean; header: string } {
   const jar = req.headers.get("cookie") ?? "";
   const found = jar.split(";").map((part) => part.trim()).find((part) => part.startsWith("skelpy="));
