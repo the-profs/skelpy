@@ -189,6 +189,8 @@ jobs:
         run: bun scripts/keys.ts
       - name: One person on two devices, at /account
         run: bun scripts/account.ts
+      - name: Two nodes of a cluster, a window on each
+        run: bun scripts/nodes.ts
       - name: A program written as views
         run: bun scripts/views.ts
       - name: Contrast, a focus that shows, and the focus on a screen the window comes to

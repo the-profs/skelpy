@@ -17,6 +17,8 @@ import { languagesOf, saidOf, textsValue } from "./texts.ts";
 export type SurfaceHost = {
   readonly prog: Program;
   readonly seq: bigint;
+  // Changes when a window's view of the state may: a commit, or, on a node of a cluster, a copy of another node.
+  readonly viewSeq: bigint;
   readonly screen: string;
   readonly screenArgs: Value[];
   readonly slow: boolean;
@@ -262,6 +264,7 @@ function patchShell(host: SurfaceHost) {
   return cachedShell(
     host.patches,
     host.flow.on,
+    host.viewSeq,
     host.seq,
     host.lastFields,
     host.lastFlows,
@@ -370,10 +373,10 @@ function applyFlows(host: SurfaceHost, env: Env, screen: ScreenItem, session: st
       const arg = args?.[i];
       if (arg) scope.set(param.name, evalExpr(arg, env));
     });
-    const window = cachedWindow(host.prog, host.flow, host.seq, flow, scope, host.sessions.get(session)?.scroll.get(flow.name) ?? null, host.flowCap);
+    const window = cachedWindow(host.prog, host.flow, host.viewSeq, flow, scope, host.sessions.get(session)?.scroll.get(flow.name) ?? null, host.flowCap);
     env.set(flow.name, forViewer(window, host.sessions.get(session)?.id));
   }
-  for (const total of totalsOf(host.prog, screen)) env.set(total.name, cachedTotal(host.prog, host.flow, host.seq, total, env, shut(host.prog.flows.get(total.flow)!)));
+  for (const total of totalsOf(host.prog, screen)) env.set(total.name, cachedTotal(host.prog, host.flow, host.viewSeq, total, env, shut(host.prog.flows.get(total.flow)!)));
 }
 
 function purePayload(host: SurfaceHost, screen: ScreenItem): Value {

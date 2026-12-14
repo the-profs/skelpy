@@ -13,7 +13,7 @@ import { ROUTES } from "../wire/wire.ts";
 import { browserRuntime } from "./browser-runtime.ts";
 import { newToken } from "../runtime/call/admit.ts";
 import { resultText } from "./args.ts";
-import { acceptRoute, CLUSTER_ROUTE, clusterOf, misplaced, placedOf, startSender, type Cluster } from "./cluster.ts";
+import { clusterOf, clusterRoute, forwardCall, misplaced, placedOf, startSender, type Cluster } from "./cluster.ts";
 
 const LATENCY_MS = 300;
 const BAND_BYTES = 256;
@@ -340,7 +340,9 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
     ...(opts.hostname ? { hostname: opts.hostname } : {}),
     async fetch(req, srv) {
       const url = new URL(req.url);
-      if (opts.cluster && url.pathname === CLUSTER_ROUTE) return acceptRoute(world, opts.cluster, req);
+      // What another node of the cluster sends: a message, a copy of its state, or a call of a domain this one holds.
+      // The windows here are told what it changed.
+      if (opts.cluster && url.pathname.startsWith("/cluster/")) return clusterRoute(world, opts.cluster, req, () => void (world.afterCommit?.() ?? Promise.resolve()).then(() => broadcast(false)));
       if (url.pathname === ROUTES.live) {
         if (!sameOrigin(req.headers.get("origin"), req.headers.get("host"))) return new Response("origin", { status: 403 });
         const token = cookieToken(req, secureOf(req));
@@ -399,7 +401,13 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
         const before = world.log.length;
         // The organisation the call runs in, in a program with a tenant, which a stamp signs too.
         const place = field(asked, "in");
-        const first = world.inTenant(place?.t === "id" ? place : undefined, () => world.call(effect.s, "operator", args.xs, world.operatorId, undefined, signed ?? undefined));
+        // On a node of a cluster, a call of a domain another node holds runs there: sent on when it came from this
+        // machine, and otherwise answered with the node, which a signed call is sent to.
+        const node = opts.cluster ? world.inTenant(place?.t === "id" ? place : undefined, () => world.routeOf(effect.s, "operator", args.xs, world.operatorId)) : null;
+        if (node && opts.cluster && !local) return Response.json({ ok: false, failure: `elsewhere: ${effect.s} runs on node ${node}` });
+        const first = node && opts.cluster
+          ? await forwardCall(world, opts.cluster, node, effect.s, world.operatorId, args.xs, undefined, place?.t === "id" ? place : null)
+          : world.inTenant(place?.t === "id" ? place : undefined, () => world.call(effect.s, "operator", args.xs, world.operatorId, undefined, signed ?? undefined));
         const outcome = first.ok === false && first.until ? await first.until : first;
         if (world.log.length !== before) {
           await world.afterCommit?.();
@@ -584,7 +592,11 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
           void (async () => {
             if (live) world.noteLive(name, fieldName, gen);
             const before = world.log.length;
-            const outcome = world.call(effect, name, args, undefined, id, undefined, live, live ? { park: true } : { keep: true });
+            // On a node of a cluster, a call of a domain another node holds runs there, as this person.
+            const node = opts.cluster ? world.routeOf(effect, name, args) : null;
+            const outcome = node && opts.cluster
+              ? await forwardCall(world, opts.cluster, node, effect, world.session(name), args, id, world.tenantOfSession(name))
+              : world.call(effect, name, args, undefined, id, undefined, live, live ? { park: true } : { keep: true });
             if (world.afterCommit) await world.afterCommit();
             const finish = (done: typeof outcome) => {
               if (world.log.length !== before) broadcast(false);

@@ -47,7 +47,8 @@ import { clearEnded, DAY, indexMarks, personalSubjects, sealAgainst, unindexMark
 import { anyValue, equal, field, idKey, isTruthy, randomId, rec, reveal, vbool, vid, vint, vtext, NONE, listOf, type Value } from "../value/value.ts";
 import { accountId, CODE_LIFE_MS, CODES_PER_PERSON, codeKey, JOIN_FAILURES, JOIN_WINDOW_MS, newCode, newToken, hasRoom, openGate, take, tokenKey, verifyOperator, type Bucket } from "./call/admit.ts";
 import { deliverReady, headCrossing, readyHeads } from "./journal/crossing.ts";
-import type { Placed } from "./cluster.ts";
+import { groupDomain, nodeOf, type Placed } from "./cluster.ts";
+import { placeOf } from "../check/place.ts";
 import { createFlowCache } from "./session/flow.ts";
 import { renameAnswered, renameCrossKey, renameEvent, renameGateKey, renameHeader, renameValue } from "../log/rename.ts";
 import { checkpointValue, type CheckpointData } from "./journal/checkpoint.ts";
@@ -1639,7 +1640,9 @@ export class World {
   // The names an effect reads: shared state, then the names the language binds, so nothing covers them.
   // What a window keeps is not among them: an effect does not read a `local` or a `presence`.
   private env(caller: Value): Env {
-    const env = this.visibleShared();
+    const env = this.ownShared();
+    // A replica is a copy that may be old: on a node, the copy of the node that holds it.
+    if (this.placed) for (const name of this.replicas()) env.set(name, this.withCopies(name, env.get(name)!));
     env.set("caller", caller);
     this.bindRuntime(env);
     this.scoped(env);
@@ -1694,12 +1697,161 @@ export class World {
     }
   }
 
-  private visibleShared(): Env {
+  // The state this node holds, with what the call now running wrote: what an effect reads.
+  private ownShared(): Env {
     const env: Env = new Map();
     const state = this.at === null ? this.shared : this.folded(this.at);
     for (const [name, value] of state) env.set(name, value);
     if (this.at === null && this.draft) for (const [name, value] of this.draft) env.set(name, value);
     return env;
+  }
+
+  // What a window reads: on a node, what it holds and the copy of what the other nodes hold, which may be a moment
+  // old (docs/design/domains.md).
+  private visibleShared(): Env {
+    const env = this.ownShared();
+    if (!this.placed || !this.copies.size || this.at !== null) return env;
+    for (const [name, value] of env) env.set(name, this.withCopies(name, value));
+    return env;
+  }
+
+  // ---- the copy of the other nodes
+
+  // For each other node, what of its state this node last received, and the number of its last commit in it.
+  private copies = new Map<string, { seq: bigint; values: Map<string, Value> }>();
+  // Changes when a copy does, so a window worked out from the copy is worked out again.
+  private copyGen = 0n;
+  private merged = new Map<string, { own: Value; gen: bigint; value: Value }>();
+
+  private replicas(): string[] {
+    return [...this.prog.shared.values()].filter((shared) => shared.replicaOf).map((shared) => shared.name);
+  }
+
+  // A name as a window reads it on a node: a collection is this node's rows and the rows of the others' copies; a
+  // value another node holds is its copy.
+  private withCopies(name: string, own: Value): Value {
+    if (!this.copies.size) return own;
+    const kept = this.merged.get(name);
+    if (kept && kept.own === own && kept.gen === this.copyGen) return kept.value;
+    let value = own;
+    const nodes = [...this.copies.keys()].sort();
+    if (own.t === "list") {
+      const xs = [...own.xs];
+      for (const node of nodes) {
+        const copy = this.copies.get(node)!.values.get(name);
+        if (copy?.t === "list") xs.push(...copy.xs);
+      }
+      value = { t: "list", xs };
+    } else {
+      for (const node of nodes) {
+        const copy = this.copies.get(node)!.values.get(name);
+        if (copy) value = copy;
+      }
+    }
+    this.merged.set(name, { own, gen: this.copyGen, value });
+    return value;
+  }
+
+  // The number of the last commit of a node that this node's copy holds: 0 when it holds none.
+  copySeq(node: string): bigint {
+    return this.copies.get(node)?.seq ?? 0n;
+  }
+
+  // Changes whenever a window's view of the state may have changed: a commit here, or a copy that came.
+  get viewSeq(): bigint {
+    return (this.seq << 32n) + this.copyGen;
+  }
+
+  // What this node holds, for the copy of another node that has its commits up to `since`: the rows and the values
+  // the commits after it wrote, each as it is now, or, when the copy holds nothing or the commits are not all in
+  // memory, all of it. Null when the other node is up to date.
+  copyFor(since: bigint): Value | null {
+    if (!this.placed || since >= this.seq) return null;
+    const plan = placeOf(this.prog);
+    const holds = (name: string) => {
+      const place = plan.names.get(name);
+      return place?.k === "row" || place?.k === "org" || (place?.k === "group" && nodeOf(this.placed!.names, groupDomain(place.name)) === this.placed!.self);
+    };
+    const first = this.log[0]?.seq ?? this.seq + 1n;
+    const whole = since === 0n || first > since + 1n;
+    const values: [string, Value][] = [];
+    const rows: Value[] = [];
+    if (whole) {
+      for (const [name, value] of this.shared) if (holds(name)) values.push([name, value]);
+    } else {
+      const names = new Set<string>();
+      const ids = new Map<string, Value[]>();
+      for (const event of this.log) {
+        if (event.seq <= since || event.writes.t !== "rec") continue;
+        for (const [name, written] of event.writes.f) {
+          if (!holds(name)) continue;
+          const patched = field(written, "rows");
+          if (patched?.t === "list" && plan.names.get(name)?.k !== "group") {
+            const list = ids.get(name) ?? [];
+            for (const patch of patched.xs) list.push(field(patch, "id")!);
+            ids.set(name, list);
+          } else names.add(name);
+        }
+      }
+      for (const name of names) values.push([name, this.shared.get(name)!]);
+      for (const [name, list] of ids) {
+        if (names.has(name)) continue;
+        const current = this.shared.get(name);
+        const xs = current?.t === "list" ? current.xs : [];
+        const seen = new Set<string>();
+        for (const id of list) {
+          if (seen.has(idKey(id))) continue;
+          seen.add(idKey(id));
+          const at = rowAt(xs, id);
+          rows.push(rec({ name: vtext(name), id, row: at < 0 ? NONE : { t: "some", v: xs[at]! } }));
+        }
+      }
+    }
+    return rec({ since: vint(since), seq: vint(this.seq), whole: vbool(whole), values: rec(Object.fromEntries(values)), rows: { t: "list", xs: rows } });
+  }
+
+  // A copy another node sent: kept when it follows the one this node holds, or when it is whole; one made for a copy
+  // this node does not hold, as after it started again, is not, and the answer tells the other node what it holds.
+  // The windows are told what changed. The answer is the number of the commit the copy now holds.
+  applyCopy(node: string, copy: Value): bigint {
+    if (!this.placed || node === this.placed.self || !this.placed.names.includes(node)) return 0n;
+    const seq = field(copy, "seq");
+    const since = field(copy, "since");
+    const whole = field(copy, "whole");
+    const values = field(copy, "values");
+    const rows = field(copy, "rows");
+    if (seq?.t !== "int" || whole?.t !== "bool" || values?.t !== "rec" || rows?.t !== "list") return this.copySeq(node);
+    const held = this.copies.get(node) ?? { seq: 0n, values: new Map<string, Value>() };
+    if (seq.n <= held.seq) return held.seq;
+    if (!whole.v && (since?.t !== "int" || since.n !== held.seq)) return held.seq;
+    if (whole.v) held.values = new Map();
+    const changed: Record<string, Value> = {};
+    for (const [name, value] of values.f) {
+      if (!this.prog.shared.has(name)) continue;
+      held.values.set(name, value);
+      changed[name] = value;
+    }
+    for (const patch of rows.xs) {
+      const name = field(patch, "name");
+      const id = field(patch, "id");
+      const row = field(patch, "row");
+      if (name?.t !== "text" || !id || !row || !this.prog.shared.has(name.s)) continue;
+      const list = held.values.get(name.s);
+      const xs = list?.t === "list" ? [...list.xs] : [];
+      const at = rowAt(xs, id);
+      if (row.t === "some") {
+        if (at < 0) xs.push(row.v);
+        else xs[at] = row.v;
+      } else if (at >= 0) xs.splice(at, 1);
+      const value: Value = { t: "list", xs };
+      held.values.set(name.s, value);
+      changed[name.s] = value;
+    }
+    held.seq = seq.n;
+    this.copies.set(node, held);
+    this.copyGen += 1n;
+    this.lastChanged = this.carrying ? { ...this.lastChanged, ...changed } : changed;
+    return held.seq;
   }
 
   arrive(name: string, cursor: bigint) {
@@ -2426,6 +2578,27 @@ export class World {
     return result;
   }
 
+  // The organisation a window is in: none outside any.
+  tenantOfSession(as: string): Value | null {
+    return this.sessions.get(as)?.tenant ?? null;
+  }
+
+  // The node a call of a window or of the operator runs on, its domain's: null when it runs here.
+  routeOf(effect: string, as: string, args: Value[], callerId?: Value): string | null {
+    if (!this.placed || !this.prog.effects.has(effect)) return null;
+    const caller = callerId ?? this.session(as);
+    const tenant = this.givenTenant ?? this.tenantOfSession(as);
+    const node = this.placed.nodeOfCall(effect, args, caller, tenant);
+    return node === this.placed.self ? null : node;
+  }
+
+  // A call another node sent here, its domain's: run as the person who made it, in the organisation it was made in,
+  // and answered with the number of the commit it made, so the other node waits for its copy before it says done.
+  callFrom(effect: string, caller: Value, args: Value[], callId: string | undefined, tenant: Value | null): { outcome: Outcome; seq: bigint } {
+    const outcome = this.inTenant(tenant, () => this.call(effect, `@${idKey(caller)}`, args, caller, callId));
+    return { outcome, seq: this.seq };
+  }
+
   // Whether a message's effect runs on this node: always, on a server alone.
   private isHere(job: Crossing): boolean {
     return !this.placed || this.placed.nodeOfJob(job, this.clockId) === this.placed.self;
@@ -3037,7 +3210,13 @@ export class World {
     return patchesAfter(this.journal(), seq);
   }
 
+  // A value as this node holds it.
   read(name: string): Value | undefined {
+    return this.ownShared().get(name);
+  }
+
+  // A value as a window of this node reads it, with the copy of the other nodes.
+  readSeen(name: string): Value | undefined {
     return this.visibleShared().get(name);
   }
 
@@ -3123,6 +3302,7 @@ export class World {
       get screen() { return w.screen; },
       get screenArgs() { return w.screenArgs; },
       get slow() { return w.slow; },
+      get viewSeq() { return w.viewSeq; },
       get flowCap() { return w.flowCap; },
       get lastPatchBytes() { return w.lastPatchBytes; },
       set lastPatchBytes(value) { w.lastPatchBytes = value; },

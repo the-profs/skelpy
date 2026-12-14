@@ -54,9 +54,11 @@ export function scrollKey(scroll: Map<string, number>): string {
     .join(",");
 }
 
+// `key` says when the shell is the same: a commit, or a copy of another node, changes it; `seq` is the log's.
 export function cachedShell(
   cache: PatchCache,
   fresh: boolean,
+  key: bigint,
   seq: bigint,
   fields: string[],
   flows: string[],
@@ -64,8 +66,8 @@ export function cachedShell(
   slow: boolean,
   bytes: number,
 ): FrameShell {
-  if (fresh && cache.frameShell && cache.frameSeq === seq) return cache.frameShell;
-  cache.frameSeq = seq;
+  if (fresh && cache.frameShell && cache.frameSeq === key) return cache.frameShell;
+  cache.frameSeq = key;
   cache.frameShell = {
     fields: { t: "list", xs: fields.map((name) => vtext(name)) },
     flows: { t: "list", xs: flows.map((name) => vtext(name)) },
