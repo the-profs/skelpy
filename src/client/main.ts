@@ -113,8 +113,21 @@ function schedulePaint() {
   else requestAnimationFrame(run);
 }
 
-// The screen drawn now: the view whole, changing only what differs on the page.
+// The screen drawn now: the view whole, changing only what differs on the page. An element the paint takes away may
+// say something as it goes, as an input that loses the focus says what it holds, and what it says is drawn after this
+// paint, never inside it.
+let painting = false;
 function paintNow() {
+  if (painting) return schedulePaint();
+  painting = true;
+  try {
+    drawNow();
+  } finally {
+    painting = false;
+  }
+}
+
+function drawNow() {
   const started = performance.now();
   document.body.classList.toggle("slow", slowMode);
   drawView(app as HTMLElement, ui, viewHost);

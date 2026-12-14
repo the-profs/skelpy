@@ -1,0 +1,8 @@
+// The program of scripts/update.ts, the first version: a note a window types, and a count of the notes kept. The
+// script writes the versions after it.
+export shared kept = 0
+
+export effect keep() {
+  allow anyone
+  kept <- kept + 1
+}

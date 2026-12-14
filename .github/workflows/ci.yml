@@ -193,6 +193,8 @@ jobs:
         run: bun scripts/account.ts
       - name: Two nodes of a cluster, a window on each
         run: bun scripts/nodes.ts
+      - name: A new version that takes over, a window on it
+        run: bun scripts/update.ts
       - name: A program written as views
         run: bun scripts/views.ts
       - name: Contrast, a focus that shows, and the focus on a screen the window comes to
