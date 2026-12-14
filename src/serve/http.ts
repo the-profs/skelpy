@@ -14,6 +14,7 @@ import { browserRuntime } from "./browser-runtime.ts";
 import { newToken, tokenKey } from "../runtime/call/admit.ts";
 import { resultText } from "./args.ts";
 import { readBody } from "./body.ts";
+import type { LiveCall, Outcome } from "../runtime/call/outcome.ts";
 import { CLUSTER_BYTES, clusterOf, clusterRoute, devicesElsewhere, forwardCall, joinAt, misplaced, placedOf, resolveAccount, signOutEverywhere, startSender, type Cluster } from "./cluster.ts";
 
 const LATENCY_MS = 300;
@@ -333,6 +334,8 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
   let n = 0;
   const runtime = opts.embedded ? (opts.runtime ?? embeddedRuntime()) : "";
   const lanes = new Map<object, { chunks: Uint8Array[]; readyAt: number }>();
+  // The calls each window has sent to other nodes, the last of them, which the next one waits for.
+  const forwarding = new Map<string, Promise<Outcome>>();
 
   // What a socket carries from its upgrade: the cookie's token and the address it came from.
   const server = Bun.serve<{ token: string; address: string }>({
@@ -614,7 +617,7 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
             // On a node of a cluster, a call of a domain another node holds runs there, as this person.
             const node = opts.cluster ? world.routeOf(effect, name, args) : null;
             const outcome = node && opts.cluster
-              ? await forwardCall(world, opts.cluster, node, effect, world.session(name), args, id, world.tenantOfSession(name))
+              ? await forwardInOrder(node, opts.cluster, effect, name, args, id, live)
               : world.call(effect, name, args, undefined, id, undefined, live, live ? { park: true } : { keep: true });
             if (world.afterCommit) await world.afterCommit();
             const finish = (done: typeof outcome) => {
@@ -863,6 +866,23 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
     if (told.length === 0) return;
     world.presenceMoved(name, ...told);
     for (const screen of told) broadcast(false, screen);
+  }
+
+  // A call sent to the node of its domain. A window's calls go one after another, each once the one before it is
+  // answered, so they run in the order the window made them, as on a server alone; and a call of a live input that
+  // the input has since sent a later value for is not sent, as a server alone takes only the last.
+  function forwardInOrder(node: string, cluster: Cluster, effect: string, name: string, args: Value[], id: string | undefined, live: LiveCall | undefined): Promise<Outcome> {
+    const before = forwarding.get(name);
+    const run = (async (): Promise<Outcome> => {
+      if (before) await before.catch(() => undefined);
+      if (live && world.liveStale(name, live)) return { ok: true, result: NONE };
+      return forwardCall(world, cluster, node, effect, world.session(name), args, id, world.tenantOfSession(name));
+    })();
+    forwarding.set(name, run);
+    void run.finally(() => {
+      if (forwarding.get(name) === run) forwarding.delete(name);
+    });
+    return run;
   }
 
   // The windows of devices that are not their person any more, signed out here or, by the hash of their tokens, on

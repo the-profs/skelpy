@@ -2,7 +2,8 @@
 // two of them, and later the third: a counter added at each node shows in both windows, through the copy each node keeps of the other; a bump
 // of every counter from the second window runs each on the node that holds it, and both windows show it; and the
 // person of the first window, opened at the second node in the same browser, is the same person there, who bumps
-// as theirs the counter they added.
+// as theirs the counter they added; and what is typed quickly into an input whose `@input` runs on either node is
+// kept whole, its last key last.
 // It needs Playwright with a browser (BROWSER=chromium, firefox, or webkit), which is not a dependency of this repository.
 import type { Page } from "playwright";
 import { loadBrowser, reporter, startDev, type Dev } from "./lib/dev.ts";
@@ -56,6 +57,19 @@ try {
   for (const button of await again.getByRole("button", { name: "Mine" }).all()) await button.click();
   report.check("the person of node a's window, at node b, bumps as theirs the counter they added", await shows(again, ["1", "11"]));
   report.check("and node a's window shows it", await shows(first, ["1", "11"]));
+  // A live input at node b types into each counter, a call at each key, the ones of node a's counter sent there:
+  // what was typed last is what both windows show.
+  const typed = "abcdefghij";
+  // Each counter in turn, the input cleared first, since the inputs share the screen's one local.
+  const rows = await second.locator("li").all();
+  for (const row of rows) {
+    await row.locator("input.label").fill("");
+    await row.locator("input.label").pressSequentially(typed, { delay: 5 });
+  }
+  const labels = (page: Page) =>
+    page.waitForFunction((typed) => [...document.querySelectorAll(".shown")].every((one) => one.textContent === typed), typed, { timeout: 5000 }).then(() => true, () => false);
+  const kept = (await labels(second)) && (await labels(first));
+  report.check(`what a live input typed last is kept at the node of each counter, though the keys went over the network: ${(await second.locator(".shown").allTextContents()).join("|")} / ${(await first.locator(".shown").allTextContents()).join("|")}`, kept);
   // A third window, at node c, which holds no counter of its own: it sees both, and the others count it.
   const third = await open("c", nodes[2]!.url);
   report.check("the window of node c shows both counters", await shows(third, ["1", "11"]));

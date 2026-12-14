@@ -2155,7 +2155,7 @@ export class World {
     for (const flow of this.prog.flows.values()) state.scroll.set(flow.name, offset);
   }
 
-  private liveStale(session: string, live: LiveCall): boolean {
+  liveStale(session: string, live: LiveCall): boolean {
     const cur = this.liveGen.get(`${session}\0${live.field}`) ?? 0n;
     return live.gen < cur;
   }

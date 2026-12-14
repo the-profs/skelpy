@@ -4,7 +4,7 @@ import type { Env, PureRef } from "../eval/eval.ts";
 import { field, rec, vint, vtext, listOf, type Value } from "../value/value.ts";
 import { valueToExpr } from "../wire/wire.ts";
 import { textField } from "./fields.ts";
-import { reconnectDelay, socketUrl } from "./net.ts";
+import { ownNewer, reconnectDelay, socketUrl } from "./net.ts";
 import { Address } from "./address.ts";
 import { modelled, scrolled } from "./view.ts";
 
@@ -24,6 +24,8 @@ export type Page = {
   pures: Map<string, PureRef>;
   openEffects: Set<string>;
   pending: Pending[];
+  // The values the window set and the server has not answered yet, for each name, oldest first.
+  unanswered: Map<string, Value[]>;
   inflight: Set<string>;
   dirty: Set<string>;
   // The window came to another place, by `go`, `back`, a link, or the browser's history: the next paint puts the
@@ -67,6 +69,8 @@ export function attachSocket(host: LiveHost) {
       failures = 0;
       host.set({ offline: false });
       const page = host.page();
+      // What the window set on the socket that closed was taken or lost there; the snapshot says which.
+      page.unanswered.clear();
       // The address too, so a reload, a link, or a server started again opens the screen the window is at.
       const at = address!.hello();
       // And the languages its browser prefers, for the texts of its views.
@@ -130,6 +134,8 @@ function onMessage(host: LiveHost, msg: Value, send: (value: Value) => void) {
     host.rememberCost(msg);
     if (kind === "snap") {
       if (field(msg, "audit")?.t === "bool") host.set({ audits: true });
+      // A snapshot is the window's values whole, as at a new place, where it set nothing yet.
+      host.page().unanswered.clear();
       host.set({
         env: envFrom(field(msg, "env")),
         ui: listOf(field(msg, "ui")),
@@ -140,6 +146,7 @@ function onMessage(host: LiveHost, msg: Value, send: (value: Value) => void) {
     } else {
       const changed = field(msg, "changed");
       if (changed?.t === "rec") for (const [key, val] of changed.f) {
+        if (ownNewer(host.page().unanswered, key, val)) continue;
         put(host.page().env, key, val);
         host.page().dirty.add(key);
       }
