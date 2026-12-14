@@ -12,6 +12,7 @@ import { codeKey, newToken, tokenKey } from "../runtime/call/admit.ts";
 import { field, NONE, rec, vbool, vint, vtext, type Value } from "../value/value.ts";
 import type { Outcome } from "../runtime/call/outcome.ts";
 import { readBody } from "./body.ts";
+import { MODEL_MS } from "../outside/outside.ts";
 
 // The routes of one node of a cluster to another.
 export const CLUSTER_ROUTES = {
@@ -136,6 +137,14 @@ async function fromNode(cluster: Cluster, req: Request, now = Date.now()): Promi
 }
 
 // A request to another node, signed, over its time, a word used once, its path, and its body.
+// How long a node waits for another's answer before it takes the other as not answering, as when it is down: a call
+// there may wait for a model, so it waits twice as long as a model is given; anything else, 30 s, a copy whole
+// included. A node that takes a request and never answers then holds nothing up for good: a window's calls, which go
+// one after another, or the copies and messages the sender sends it.
+export function answerMs(path: string): number {
+  return path === CLUSTER_ROUTES.call ? 2 * MODEL_MS : 30_000;
+}
+
 export async function toNode(cluster: Cluster, node: string, path: string, value: Value, fetcher: typeof fetch = fetch): Promise<Response> {
   const url = cluster.nodes.find((one) => one.name === node)?.url;
   if (!url) throw new Error(`node ${node} is not in the list of nodes`);
@@ -152,6 +161,7 @@ export async function toNode(cluster: Cluster, node: string, path: string, value
       "content-type": "application/octet-stream",
     },
     body,
+    signal: AbortSignal.timeout(answerMs(path)),
   });
   if (!res.ok) throw new Error(`node ${node} answered ${res.status}`);
   return res;
