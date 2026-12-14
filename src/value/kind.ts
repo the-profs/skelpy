@@ -1,7 +1,7 @@
 import type { Program } from "../check/program.ts";
 import type { Ty } from "../check/types.ts";
 import type { SType } from "../syntax/expr.ts";
-import { anyValue, fitsInt, type Value } from "./value.ts";
+import { anyValue, fitsInt, idOfHex, vint, vtext, type Value } from "./value.ts";
 
 // What a value is, said the way a program says it: `Int`, `Money[eur]`, `List[Id]`, `Slot`. It is the
 // runtime side of what the checker holds at compile time, for what comes from outside the program.
@@ -171,4 +171,31 @@ export function windowValueError(prog: Program, value: Value, ty: Ty): string | 
   if (!type) return null;
   if (type.name === "a tag") return value.t === "tag" ? null : `${kindName(value)} where a tag is asked for`;
   return kindError(prog, value, type);
+}
+
+// Words read as an effect's arguments, one word each, by the kind of each parameter: `Text` as it is, `Int` and
+// `Money` as whole numbers (`Money` in minor units), `Id` as 32 hex digits. What `skelpy call` is given on its command
+// line, and a gate in its message. What does not read is said, for the one who sent it.
+export function wordsArgs(effect: string, all: { name: string; type: SType; secret?: boolean }[], words: string[]): Value[] | string {
+  const params = all.filter((param) => !param.secret);
+  if (words.length !== params.length) return `${effect} takes ${params.length} arguments, ${words.length} given`;
+  const out: Value[] = [];
+  for (let i = 0; i < params.length; i++) {
+    const param = params[i]!;
+    const word = words[i]!;
+    const bad = (why: string) => `${param.name} is ${param.type.name}: ${why}`;
+    if (param.type.name === "Text") out.push(vtext(word));
+    else if (param.type.name === "Int") {
+      if (!/^-?\d+$/.test(word)) return bad(`"${word}" is not a whole number`);
+      out.push(vint(BigInt(word)));
+    } else if (param.type.name === "Money") {
+      if (!/^-?\d+$/.test(word)) return bad(`"${word}" is not a whole number of minor units`);
+      out.push({ t: "money", cents: BigInt(word), cur: (param.type.arg?.name ?? "eur").toUpperCase() });
+    } else if (param.type.name === "Id") {
+      const id = idOfHex(word);
+      if (!id) return bad(`"${word}" is not 32 hex digits`);
+      out.push(id);
+    } else return bad("it cannot be given as a word");
+  }
+  return out;
 }

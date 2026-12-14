@@ -1,6 +1,8 @@
 import { createHash, createHmac, timingSafeEqual } from "crypto";
 import { encode } from "../../value/codec.ts";
-import { hexOf, idKey, vint, vtext, type Value } from "../../value/value.ts";
+import { wordsArgs } from "../../value/kind.ts";
+import type { SType } from "../../syntax/expr.ts";
+import { hexOf, idKey, type Value } from "../../value/value.ts";
 
 // What the log keeps of a token. The token is what a window holds in its cookie and proves who it is, so it is
 // not written down: a copy of the log must not be a way in.
@@ -80,43 +82,42 @@ export function verifyOperator(
 }
 
 export type OpenGate =
-  | { ok: true; effect: string; args: Value[]; callId: string }
-  | { ok: false; failure?: string; reject?: string; log?: string };
+  | { ok: true; effect: string; args: Value[]; key: string }
+  | { ok: false; failure: "forbidden" | "unavailable"; log?: string; why?: string };
 
+// The most a gate's message holds: a key, the effect it calls, and its arguments.
+export const GATE_BYTES = 64 << 10;
+const GATE_KEY_MAX = 256;
+
+// A message of another system through a gate, `POST /gates/<gate>`: its body, JSON, `{ "key": "evt_1", "call":
+// "paid", "args": ["..."] }`, signed whole with an HMAC-SHA256 under the gate's secret, in hex, which is compared in a
+// time that does not depend on how much of it matches. The call is one the gate lists, and its arguments are read
+// by their kinds, as `skelpy call` reads its words. A message not signed so is refused with nothing said of why.
 export function openGate(
-  gate: { name: string; secret: string; calls: { name: string; params: { type: { name: string } }[] }[] } | undefined,
+  gate: { name: string; secret: string; calls: { name: string; params: { name: string; type: SType; secret?: boolean }[] }[] } | undefined,
   material: string,
-  key: string,
   body: string,
   signature: string,
 ): OpenGate {
-  if (!gate) return { ok: false, failure: "unavailable" };
-  if (!material) return { ok: false, reject: "unavailable", log: `gate ${gate.name}: missing secret ${gate.secret}` };
-  const expected = createHmac("sha256", material).update(body).digest("hex");
-  if (expected !== signature) return { ok: false, failure: "forbidden" };
-  const call = gate.calls[0];
-  if (!call) return { ok: false, failure: "unavailable" };
-  const args = decodeGate(call.params, body);
-  if (!args) return { ok: false, failure: "unavailable" };
-  return { ok: true, effect: call.name, args, callId: `gate:${gate.name}:${key}` };
-}
-
-function decodeGate(params: { type: { name: string } }[], body: string): Value[] | null {
-  const param = params[0];
-  if (!param) return body.length === 0 ? [] : null;
-  if (params.length !== 1) return null;
-  if (param.type.name === "Text") return [vtext(body)];
-  if (param.type.name === "Int") {
-    if (!/^-?\d+$/.test(body)) return null;
-    return [vint(BigInt(body))];
+  if (!gate) return { ok: false, failure: "unavailable", why: "no such gate" };
+  if (!material) return { ok: false, failure: "unavailable", log: `gate ${gate.name}: missing secret ${gate.secret}`, why: "the gate is closed" };
+  const expected = createHmac("sha256", material).update(body).digest();
+  const given = /^[0-9a-f]{64}$/i.test(signature) ? Buffer.from(signature, "hex") : null;
+  if (!given || !timingSafeEqual(expected, given)) return { ok: false, failure: "forbidden" };
+  let message: unknown;
+  try {
+    message = JSON.parse(body);
+  } catch {
+    return { ok: false, failure: "unavailable", why: "the body is not JSON" };
   }
-  if (param.type.name === "Id") {
-    if (!/^[0-9a-fA-F]{32}$/.test(body)) return null;
-    const bytes = new Uint8Array(16);
-    for (let i = 0; i < 16; i++) bytes[i] = Number.parseInt(body.slice(i * 2, i * 2 + 2), 16);
-    return [{ t: "id", b: bytes }];
-  }
-  return null;
+  const { key, call, args } = (message ?? {}) as { key?: unknown; call?: unknown; args?: unknown };
+  if (typeof key !== "string" || key === "" || key.length > GATE_KEY_MAX) return { ok: false, failure: "unavailable", why: `key is a text of 1 to ${GATE_KEY_MAX} characters` };
+  const listed = gate.calls.find((one) => one.name === call);
+  if (!listed) return { ok: false, failure: "unavailable", why: `call is one of ${gate.calls.map((one) => one.name).join(", ")}` };
+  if (!Array.isArray(args) || args.some((arg) => typeof arg !== "string")) return { ok: false, failure: "unavailable", why: "args is a list of texts, one for each argument" };
+  const read = wordsArgs(listed.name, listed.params, args as string[]);
+  if (typeof read === "string") return { ok: false, failure: "unavailable", why: read };
+  return { ok: true, effect: listed.name, args: read, key };
 }
 
 // A token is 128 random bits, and what a window holds in its cookie.

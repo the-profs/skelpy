@@ -250,16 +250,18 @@ describe("was: what the log knew", () => {
   test("a gate renamed keeps its identity, and a message it took is not run again", () => {
     process.env.SKELPY_TEST_GATE = "whsec";
     const gate = (name: string, was = "") => `secret hook = env("SKELPY_TEST_GATE")\ngate ${name} secret hook key event: Text${was} {\n  paid(event: Text)\n}\nshared n = 0\neffect paid(event: Text) {\n  allow caller == ${name}\n  n <- n + 1\n}\nscreen Home {\n  text "{n}"\n}\n`;
+    const message = (key: string, event: string) => JSON.stringify({ key, call: "paid", args: [event] });
     const sign = (body: string) => require("crypto").createHmac("sha256", "whsec").update(body).digest("hex");
+    const send = (world: World, gate: string, key: string, event: string) => world.deliver(gate, message(key, event), sign(message(key, event)));
     const before = new World(program({ "app.sky": gate("stripe") }));
-    expect(before.deliver("stripe", "evt_1", "a", sign("a")).ok).toBe(true);
+    expect(send(before, "stripe", "evt_1", "a").ok).toBe(true);
     const after = new World(program({ "app.sky": gate("payments", " was stripe") }));
     after.loadLog(before.exportLog());
     expect(after.gateIds.get("payments")).toEqual(before.gateIds.get("stripe"));
     // The same message, sent again to the gate under its new name, is the one it took.
-    expect(after.deliver("payments", "evt_1", "a", sign("a")).ok).toBe(true);
+    expect(send(after, "payments", "evt_1", "a").duplicate).toBe(true);
     expect(after.read("n")).toEqual(vint(1n));
-    expect(after.deliver("payments", "evt_2", "b", sign("b")).ok).toBe(true);
+    expect(send(after, "payments", "evt_2", "b").ok).toBe(true);
     expect(after.read("n")).toEqual(vint(2n));
   });
 
