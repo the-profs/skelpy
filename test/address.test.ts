@@ -278,7 +278,12 @@ describe("a server", () => {
     try {
       const res = await fetch(`http://127.0.0.1:${server.port}/Chat/a%20b`);
       expect(res.status).toBe(200);
-      expect(res.headers.get("content-type")).toBe("text/html");
+      expect(res.headers.get("content-type")).toBe("text/html; charset=utf-8");
+      // No other site draws it in a frame of its own, where a click meant for that site would press a button here.
+      expect(res.headers.get("content-security-policy")).toBe("frame-ancestors 'none'");
+      expect(res.headers.get("x-frame-options")).toBe("DENY");
+      const account = await fetch(`http://127.0.0.1:${server.port}/account`);
+      expect(account.headers.get("x-frame-options")).toBe("DENY");
     } finally {
       server.stop(true);
     }
