@@ -29,7 +29,8 @@ function rules(version: string): string {
 - Who may work on a row is a row of data: \`relation members of Project in memberships by project\`, and \`allow caller in project.members as Owner\` in an effect, a view, or a screen. An effect that reads it \`locks memberships\`. Do not repeat the membership test as a \`where\` or a \`for\`. A person of another organisation is a guest of a relation \`across tenants\`, let in only where an \`allow\` reads it (the reference's section on relations).
 - Write tests in the program, \`test "..." { ... }\`, and run them: the MCP tool \`test\`, or \`skelpy test <file.sky>\`.
 - Show the person what changed in the rules, not the code: the MCP tool \`map\` with \`diff_from\`, or \`skelpy map <file.sky> --diff <old.sky>\`. They review who may call each effect, what it changes, and who sees what.
-- To know what a screen receives and may call, ask, do not guess: the MCP tool \`surface\`, or \`skelpy surface <file.sky> <Screen>\`; and \`why\`, or \`skelpy why\`, for how a value reaches a screen or which events made it.`;
+- To know what a screen receives and may call, ask, do not guess: the MCP tool \`surface\`, or \`skelpy surface <file.sky> <Screen>\`; and \`why\`, or \`skelpy why\`, for how a value reaches a screen or which events made it.
+- A program that runs is read through its server, never by opening its log: the MCP tools \`server_state\`, \`server_events\`, \`server_log\`, \`server_windows\`, and \`why\`. Its state changes only by an effect it has, with \`server_call\`, or by \`server_forget\`: the person is shown what the call does and says yes first. When they say no, stop; do not reach the same change another way. When no effect does what is needed, change the program, not its data.`;
 }
 
 function agentsSection(version: string): string {
@@ -65,6 +66,18 @@ ${rules(version)}
 5. Give the person the map of what changed in the rules.
 
 Without the MCP server, the same is on the command line: \`skelpy check --json\`, \`skelpy check --fix\`, \`skelpy explain <kind>\`, \`skelpy test\`, \`skelpy map --diff\`.
+
+## On a program that runs
+
+The MCP server asks the server that holds the program's log on this machine, or the one \`skelpy mcp --remote <url>\` names, with the operator's key.
+
+1. Read before you act: \`server_events\` and \`server_log\` for what happened, \`server_state\` for a value or a row as it is now, \`why\` for the events that made it, \`server_windows\` for who is on which screen. A person's value is never shown to you, and you do not need it.
+2. Tell the person what you found, and which change would mend it.
+3. A change of the state is a call of an effect the program has, \`server_call\`, as the operator; \`map\` says which effect changes what, and who may call it. A person is forgotten with \`server_forget\`. Each first asks the person, with what it will do; it runs only on their yes, once. Do not call it again after a no.
+4. Read again, \`server_events\` and \`server_state\`, to see what the call did.
+5. When no effect does it, the program changes: write the effect, check, test, and show the map; then \`skelpy check <file.sky> --log <file.sky>.log\` says whether the new version keeps all the log holds, and \`skelpy dev <file.sky> --take-over\`, or the built server with \`--take-over\`, takes the place of the one that runs without stopping it.
+
+Without the MCP server, the same is on the command line, run by the operator: \`skelpy why\`, \`skelpy call\`, \`skelpy forget\`.
 `;
 }
 
