@@ -1,10 +1,11 @@
 // An agent on a running server (roadmap 6.3, docs/design/operate.md): `skelpy mcp` reads what the server holds now,
 // on this machine with the token of its log's lock and from another signed with an operator's key, and never a
-// person's value in clear.
+// person's value in clear; and it changes the state only once a person has said yes.
 import { describe, expect, test } from "bun:test";
 import { createHmac } from "crypto";
 import { join } from "path";
 import { operatorText } from "../src/runtime/call/admit.ts";
+import { Confirmations } from "../src/tools/confirm.ts";
 import { McpServer } from "../src/tools/mcp.ts";
 import { readName } from "../src/tools/operate.ts";
 import { serveProgram } from "../src/serve/http.ts";
@@ -91,5 +92,114 @@ describe("an agent reads a running server", () => {
     } finally {
       server.stop(true);
     }
+  });
+});
+
+type Result = { resultType?: string; content: { text: string }[]; structuredContent?: Record<string, unknown>; isError: boolean; inputRequests?: { confirm: { method: string; params: { mode: string; message: string; requestedSchema: unknown } } }; requestState?: string };
+
+// A client of 2026-07-28 that can ask a person, or not, and sends a tool's call again with the person's answer.
+async function change(server: McpServer, name: string, args: Record<string, unknown>, again?: { state: string; answer: unknown }, asking = true) {
+  const capabilities = asking ? { elicitation: { form: {} } } : {};
+  const reply = (await server.answer({
+    jsonrpc: "2.0",
+    id: 2,
+    method: "tools/call",
+    params: {
+      name,
+      arguments: args,
+      ...(again ? { requestState: again.state, inputResponses: { confirm: again.answer } } : {}),
+      _meta: { "io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientInfo": { name: "test", version: "1" }, "io.modelcontextprotocol/clientCapabilities": capabilities },
+    },
+  })) as unknown as { result?: Result; error?: { code: number; message: string } };
+  return reply;
+}
+
+const YES = { action: "accept", content: { confirm: true } };
+
+describe("an agent changes a running server only once a person says yes", () => {
+  test("a call and a forget are asked first, run on a yes, and never on a no or twice", async () => {
+    const dir = folder({ "app.sky": program, "sky.operator.json": JSON.stringify({ keys: [{ id: "agent", secret: "agent-secret", active: true }] }) });
+    const file = join(dir, "app.sky");
+    const local = new McpServer(dir, "0.5.0");
+    // No server: nobody is asked about a call that cannot run.
+    expect((await change(local, "server_call", { path: "app.sky", effect: "write", args: ["hello"] })).result!.content[0]!.text).toContain("no server holds app.sky.log");
+    const server = serveProgram(program, { file, port: 0, hostname: "127.0.0.1" });
+    try {
+      const events = async () => ((await call(local, "server_events", { path: "app.sky" })).structuredContent!.events as unknown[]).length;
+      // A client that cannot ask a person is told so, and nothing runs.
+      const unasked = (await change(local, "server_call", { path: "app.sky", effect: "write", args: ["hello"] }, undefined, false)).result!;
+      expect(unasked.isError).toBe(true);
+      expect(unasked.content[0]!.text).toContain("does not say it can ask a person");
+      // A mistake in the call is said before anyone is asked.
+      expect((await change(local, "server_call", { path: "app.sky", effect: "wirte", args: [] })).result!.content[0]!.text).toContain("did you mean write?");
+      expect((await change(local, "server_call", { path: "app.sky", effect: "forget", args: [] })).result!.content[0]!.text).toContain("server_forget");
+      // The question: what the call does, in the words of map, and one yes; nothing has run.
+      const args = { path: "app.sky", effect: "write", args: ["hello"] };
+      const asked = (await change(local, "server_call", args)).result!;
+      expect(asked.resultType).toBe("input_required");
+      expect(asked.inputRequests!.confirm.method).toBe("elicitation/create");
+      expect(asked.inputRequests!.confirm.params.mode).toBe("form");
+      expect(asked.inputRequests!.confirm.params.message).toBe(`Run write(text = "hello") as the operator on the server of app.sky on this machine?\n- write(personal text of caller: Text) -> Id\n  allowed when: anyone\n  run by: a window or skelpy call\n  changes: kept; notes (a row)`);
+      expect(await events()).toBe(0);
+      // A no runs nothing, and a dismissed question neither.
+      const no = (await change(local, "server_call", args, { state: asked.requestState!, answer: { action: "decline" } })).result!;
+      expect(no.content[0]!.text).toBe("the person did not say yes (they declined): nothing ran");
+      expect(no.structuredContent).toEqual({ ran: false, answer: "decline" });
+      const unchecked = (await change(local, "server_call", args)).result!;
+      expect((await change(local, "server_call", args, { state: unchecked.requestState!, answer: { action: "accept", content: { confirm: false } } })).result!.structuredContent).toEqual({ ran: false, answer: "decline" });
+      expect(await events()).toBe(0);
+      // A yes runs it once.
+      const again = (await change(local, "server_call", args)).result!;
+      const yes = (await change(local, "server_call", args, { state: again.requestState!, answer: YES })).result!;
+      expect(yes.isError).toBe(false);
+      expect(yes.content[0]!.text).toMatch(/^ok\n[0-9a-f]{32}$/);
+      expect(await events()).toBe(1);
+      expect((await change(local, "server_call", args, { state: again.requestState!, answer: YES })).result!.content[0]!.text).toContain("given once");
+      expect(await events()).toBe(1);
+      // A state the server did not give, or gave for another call, is refused; one with no answer is asked again.
+      const other = (await change(local, "server_call", { ...args, args: ["other"] })).result!;
+      expect((await change(local, "server_call", args, { state: other.requestState!, answer: YES })).error!.code).toBe(-32602);
+      expect((await change(local, "server_call", args, { state: `${other.requestState!.split(".")[0]}.forged`, answer: YES })).error!.code).toBe(-32602);
+      expect((await change(local, "server_call", args, { state: other.requestState!, answer: undefined })).result!.resultType).toBe("input_required");
+      expect(await events()).toBe(1);
+      // The operator may call an effect only the operator may; its own allow still decides.
+      const id = yes.content[0]!.text.split("\n")[1]!;
+      const star = { path: "app.sky", effect: "star", args: [id] };
+      const starred = (await change(local, "server_call", star, { state: (await change(local, "server_call", star)).result!.requestState!, answer: YES })).result!;
+      expect(starred.content[0]!.text).toBe("ok");
+      expect((await call(local, "server_state", { path: "app.sky", name: `notes[${id}].stars` })).structuredContent!.value).toBe(1);
+      // A forget says what it clears and that it cannot be undone.
+      const person = "ab".repeat(16);
+      const forget = { path: "app.sky", person };
+      const question = (await change(local, "server_forget", forget)).result!;
+      expect(question.inputRequests!.confirm.params.message).toBe(`Forget the person ${person} on the server of app.sky on this machine? It cannot be undone.\nTheir values are cleared from the state and the log, and their keys deleted: Note.text of author.`);
+      expect((await change(local, "server_forget", forget, { state: question.requestState!, answer: YES })).result!.content[0]!.text).toBe("forgotten");
+      expect((await call(local, "server_events", { path: "app.sky" })).content[0]!.text).toMatch(/forget, called by the operator$/m);
+      // From another machine, the call is signed with the operator's key once the person said yes.
+      const remote = new McpServer(dir, "0.5.0", { remote: `http://127.0.0.1:${server.port}`, key: "agent-secret", keyId: "agent" });
+      const far = (await change(remote, "server_call", args)).result!;
+      expect(far.inputRequests!.confirm.params.message).toStartWith(`Run write(text = "hello") as the operator on the server at http://127.0.0.1:${server.port}?`);
+      expect((await change(remote, "server_call", args, { state: far.requestState!, answer: YES })).result!.content[0]!.text).toMatch(/^ok\n/);
+      // A state of one process is not taken by another.
+      expect((await change(local, "server_call", args, { state: far.requestState!, answer: YES })).error!.code).toBe(-32602);
+    } finally {
+      server.stop(true);
+    }
+  });
+
+  test("a yes is taken once, for the call it was given for, within five minutes, and for what the person was shown", () => {
+    let now = 1_000_000;
+    const states = new Confirmations(() => now);
+    const state = states.issue("call", "shown");
+    expect(states.redeem(state, "another call", "shown")).toEqual({ ok: false, why: "other" });
+    expect(states.redeem(state, "call", "shown differently")).toEqual({ ok: false, why: "changed" });
+    expect(states.redeem(state.replace(/.$/, (c) => (c === "A" ? "B" : "A")), "call", "shown")).toEqual({ ok: false, why: "forged" });
+    expect(states.redeem("nothing", "call", "shown")).toEqual({ ok: false, why: "forged" });
+    expect(new Confirmations(() => now).redeem(state, "call", "shown")).toEqual({ ok: false, why: "forged" });
+    expect(states.redeem(state, "call", "shown")).toEqual({ ok: true });
+    expect(states.redeem(state, "call", "shown")).toEqual({ ok: false, why: "used" });
+    const late = states.issue("call", "shown");
+    now += 5 * 60_000 + 1;
+    expect(states.redeem(late, "call", "shown")).toEqual({ ok: false, why: "stale" });
   });
 });

@@ -14,12 +14,16 @@ import { errorPages } from "./pages.ts";
 import { entryOf, resolveProgram } from "../package/package.ts";
 import { readSource } from "../syntax/source.ts";
 import { renderErrors } from "../errors/render.ts";
-import { World } from "../runtime/world.ts";
+import { erasingServices, World } from "../runtime/world.ts";
+import { rec, vtext, type Value } from "../value/value.ts";
 import { readLogBytes } from "../log/disk.ts";
 import { programReport, securityText } from "./security.ts";
-import { askRunning, type Read, type Running } from "./operate.ts";
+import { askOperator, askRunning, type OperatorAnswer, type Read, type Running, type Signed } from "./operate.ts";
+import { callKey, Confirmations } from "./confirm.ts";
+import { CallMistake, forgottenText, idFromHex, operatorCall } from "../serve/args.ts";
+import { logHolder } from "../log/disk.ts";
 import { diagnosticsOf } from "./diagnostics.ts";
-import { diffMaps, fieldLine, mapText, programMap } from "./map.ts";
+import { diffMaps, effectText, fieldLine, mapText, programMap } from "./map.ts";
 import { surfacesOf, surfaceText, type Surface } from "./surface.ts";
 import { whyHistory, whyReaches } from "./why.ts";
 import { processingOf, processingText } from "./processing.ts";
@@ -199,6 +203,20 @@ export const TOOLS: Tool[] = [
     annotations: { readOnlyHint: true, idempotentHint: false, openWorldHint: false },
   },
   {
+    name: "server_call",
+    title: "Call an effect on the running server",
+    description: "Call an effect of the program on its running server, as the operator, as skelpy call does: its arguments are words, one for each parameter, an Id as 32 hex digits; `in` names the organisation it runs in, in a program with a tenant. Nothing runs until a person says yes: the client is asked to show them what the call does, in the words of map, and the call runs only on their yes. A client that cannot ask a person (elicitation in form mode, MCP 2026-07-28) is told so, and nothing runs.",
+    inputSchema: { type: "object", properties: { path: PATH, effect: { type: "string" }, args: { type: "array", items: { type: "string" }, description: "One word for each parameter, as skelpy call takes them." }, in: { type: "string", description: "The organisation's Id, 32 hex digits." } }, required: ["path", "effect"], additionalProperties: false },
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
+  },
+  {
+    name: "server_forget",
+    title: "Forget a person on the running server",
+    description: "Forget a person on the running server, as skelpy forget does: their values are cleared from the state and the log, their keys deleted, and the services that delete a person asked to. It cannot be undone. Nothing runs until a person says yes, as for server_call.",
+    inputSchema: { type: "object", properties: { path: PATH, person: { type: "string", description: "The person's Id, 32 hex digits." } }, required: ["path", "person"], additionalProperties: false },
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
+  },
+  {
     name: "why",
     title: "Why a value is what it is",
     description: "With screen: through which flow, view, and allow a name the screen reads reaches its window, and what of it is a person's, as `o.note` for a row o of a for. Without: which events of the program's log changed a value, `stock`, `orders[<id>]`, or `orders[<id>].qty`, who called them, and when; a person's value is never printed.",
@@ -220,9 +238,13 @@ const PROMPTS = [
 // notification; the stream around it is in `serveMcp`.
 export class McpServer {
   private legacy: string | null = null;
+  // What a person said yes to, and the states given with each question.
+  private readonly confirmations: Confirmations;
 
   // `remote`, a server on another machine, asked with the operator's key, in place of the one on this machine.
-  constructor(readonly root: string, readonly version: string, readonly remote: Running | null = null) {}
+  constructor(readonly root: string, readonly version: string, readonly remote: Running | null = null, now: () => number = Date.now) {
+    this.confirmations = new Confirmations(now);
+  }
 
   // The running server of a program: the one `remote` names, or the one that holds its log here.
   private running(file: string): Running {
@@ -289,8 +311,11 @@ export class McpServer {
         return done({ supportedVersions: SUPPORTED, capabilities: this.capabilities(), instructions: INSTRUCTIONS }, true);
       case "tools/list":
         return done({ tools: TOOLS as unknown as Json[] }, true);
-      case "tools/call":
-        return done(await this.call(params));
+      case "tools/call": {
+        const result = await this.call(params, asked === MODERN && canAsk(meta));
+        // A question for the person is not a result: it carries its own type, and is never cached.
+        return result.resultType === "input_required" ? { ...result, _meta: { "io.modelcontextprotocol/serverInfo": serverInfo(this.version) } } : done(result);
+      }
       case "resources/list":
         return done({ resources: sectionsOf().map((section) => ({ uri: `skelpy://docs/${section.id}`, name: section.id, title: section.title, mimeType: "text/markdown" })) }, true);
       case "resources/templates/list":
@@ -344,12 +369,18 @@ export class McpServer {
     }
   }
 
-  private async call(params: { [key: string]: Json }): Promise<{ [key: string]: Json }> {
+  private async call(params: { [key: string]: Json }, asking: boolean): Promise<{ [key: string]: Json }> {
     const name = params.name;
     const args = params.arguments && typeof params.arguments === "object" && !Array.isArray(params.arguments) ? params.arguments : {};
     const tool = TOOLS.find((item) => item.name === name);
     if (!tool) throw new RpcError(PARAMS, `Unknown tool: ${String(name)}`);
     try {
+      if (tool.name === "server_call" || tool.name === "server_forget") {
+        const changed = await this.change(tool.name, args, params, asking);
+        if (!Array.isArray(changed)) return changed;
+        const [text, structured] = changed;
+        return { content: [{ type: "text", text }], structuredContent: structured, isError: false };
+      }
       const [text, structured] = await this.run(tool.name, args);
       return { content: [{ type: "text", text }], ...(structured !== undefined ? { structuredContent: structured } : {}), isError: false };
     } catch (err) {
@@ -357,6 +388,91 @@ export class McpServer {
       if (err instanceof ToolError) return { content: [{ type: "text", text: err.message }], isError: true };
       throw err;
     }
+  }
+
+  // A change of the running server: the person is asked first, and the call runs on their yes (docs/design/operate.md).
+  // The answer is the question, or what the call did.
+  private async change(name: "server_call" | "server_forget", args: { [key: string]: Json }, params: { [key: string]: Json }, asking: boolean): Promise<{ [key: string]: Json } | [string, Json]> {
+    const file = this.inside(args.path);
+    const prog = this.compiled(file);
+    const where = relative(this.root, file);
+    const running = this.running(file);
+    const server = "log" in running ? `the server of ${where} on this machine` : `the server at ${running.remote}`;
+    let asked: Value;
+    let signs: Signed;
+    let seen: string;
+    try {
+      if (name === "server_forget") {
+        const person = typeof args.person === "string" ? args.person : "";
+        const id = idFromHex(person);
+        asked = rec({ effect: vtext("forget"), args: { t: "list", xs: [id] } });
+        signs = { name: "forget", args: [id] };
+        const kept = programMap(prog).records.flatMap((record) => record.personal.map((field) => `${record.name}.${field}`));
+        const services = erasingServices(prog).map((secret) => secret.name);
+        seen = [
+          `Forget the person ${person.toLowerCase()} on ${server}? It cannot be undone.`,
+          `Their values are cleared from the state and the log, and their keys deleted${kept.length ? `: ${kept.join(", ")}` : ""}.`,
+          ...(services.length ? [`${services.join(" and ")} ${services.length === 1 ? "is" : "are"} asked to delete them.`] : []),
+        ].join("\n");
+      } else {
+        const effect = typeof args.effect === "string" ? args.effect : "";
+        if (effect === "forget") throw new ToolError("a person is forgotten with server_forget");
+        const words = Array.isArray(args.args) ? args.args : [];
+        if (words.some((word) => typeof word !== "string")) throw new ToolError("args are words, one for each parameter, as skelpy call takes them");
+        const called = operatorCall(prog, where, effect, words as string[], typeof args.in === "string" ? args.in : undefined);
+        asked = called.asked;
+        signs = { name: effect, args: called.args, tenant: called.tenant };
+        const params = prog.effects.get(effect)!.params.filter((param) => !param.secret);
+        const given = params.map((param, i) => `${param.name} = ${JSON.stringify(words[i])}`).join(", ");
+        const described = programMap(prog).effects.find((item) => item.name === effect);
+        seen = [`Run ${effect}(${given}) as the operator on ${server}${called.tenant ? `, in the organisation ${String(args.in).toLowerCase()}` : ""}?`, ...(described ? effectText(described) : [])].join("\n");
+      }
+    } catch (err) {
+      if (err instanceof ToolError) throw err;
+      if (err instanceof CallMistake || err instanceof Error) throw new ToolError(err.message);
+      throw err;
+    }
+    // No server, no question: the person is not asked about a call that cannot run.
+    if ("log" in running && !logHolder(running.log)) throw new ToolError(`no server holds ${where}.log on this machine: start it, or give skelpy mcp --remote`);
+    if (!asking) throw new ToolError("this client does not say it can ask a person for a yes (elicitation in form mode, MCP 2026-07-28), so nothing runs: the operator can run it with skelpy call or skelpy forget");
+    const key = callKey(name, args);
+    const question = (): { [key: string]: Json } => ({
+      resultType: "input_required",
+      inputRequests: {
+        confirm: {
+          method: "elicitation/create",
+          params: { mode: "form", message: seen, requestedSchema: { type: "object", properties: { confirm: { type: "boolean", title: "Yes, do it", description: "Runs it on the server now." } }, required: ["confirm"] } },
+        },
+      },
+      requestState: this.confirmations.issue(key, seen),
+    });
+    const state = params.requestState;
+    const responses = params.inputResponses;
+    const answer = responses && typeof responses === "object" && !Array.isArray(responses) ? responses.confirm : undefined;
+    // Asked first, and again when the answer is missing, too old, or was given to something the call no longer says.
+    if (typeof state !== "string" || !answer || typeof answer !== "object" || Array.isArray(answer)) return question();
+    const redeemed = this.confirmations.redeem(state, key, seen);
+    if (!redeemed.ok) {
+      if (redeemed.why === "stale" || redeemed.why === "changed") return question();
+      if (redeemed.why === "used") throw new ToolError("this yes was given once and has run: nothing runs again; call the tool again to ask the person again");
+      throw new RpcError(PARAMS, "requestState is not one this server gave for this call");
+    }
+    const content = answer.content && typeof answer.content === "object" && !Array.isArray(answer.content) ? answer.content : {};
+    if (answer.action !== "accept" || content.confirm !== true) {
+      const said = answer.action === "decline" || answer.action === "cancel" ? answer.action : "decline";
+      return [`the person did not say yes (${said === "cancel" ? "they dismissed the question" : "they declined"}): nothing ran`, { ran: false, answer: said }];
+    }
+    let outcome: OperatorAnswer | null;
+    try {
+      outcome = await askOperator(running, asked, signs, CHANGE_MS);
+    } catch (err) {
+      if (err instanceof Error && err.name === "TimeoutError") throw new ToolError(`${server} did not answer in ${CHANGE_MS / 1000} s: the call may have run, and server_events says whether it did`);
+      throw new ToolError(err instanceof Error ? err.message : String(err));
+    }
+    if (outcome === null) throw new ToolError(`no server holds ${where}.log on this machine any more: nothing ran`);
+    if (!outcome.ok) throw new ToolError(outcome.reject ?? outcome.failure ?? "refused");
+    if (name === "server_forget") return [forgottenText(outcome.erasing ?? []), { ran: true, waiting: outcome.erasing ?? [] }];
+    return [outcome.result ? `ok\n${outcome.result}` : "ok", { ran: true, ...(outcome.result ? { result: outcome.result } : {}) }];
   }
 
   private async run(name: string, args: { [key: string]: Json }): Promise<[string, Json | undefined]> {
@@ -487,6 +603,19 @@ export class McpServer {
 }
 
 class ToolError extends Error {}
+
+// How long a change waits for the server.
+const CHANGE_MS = 60_000;
+
+// A client that can ask a person for a yes: it says elicitation in its capabilities, in form mode or with no mode named.
+function canAsk(meta: Json | undefined): boolean {
+  if (!meta || typeof meta !== "object" || Array.isArray(meta)) return false;
+  const capabilities = meta["io.modelcontextprotocol/clientCapabilities"];
+  if (!capabilities || typeof capabilities !== "object" || Array.isArray(capabilities)) return false;
+  const elicitation = capabilities.elicitation;
+  if (!elicitation || typeof elicitation !== "object" || Array.isArray(elicitation)) return false;
+  return "form" in elicitation || !("url" in elicitation);
+}
 
 // An agent reads a page through get_documentation, and makes a fix from the edits check gives.
 const AGENT = { see: (kind: string) => `get_documentation errors/${kind}`, fix: "check gives the edits" };
