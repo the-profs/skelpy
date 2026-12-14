@@ -356,8 +356,8 @@ function clientChanges(host: SurfaceHost, session: string, env: Env): Record<str
   return changed;
 }
 
-// The shared names the conditions of a screen's flows read, a view's allow, a flow's where, or a relation, which a
-// window in an organisation reads of its organisation alone.
+// The shared names the conditions of a screen's flows read, a view's allow, a flow's where, or a relation, and the
+// rows of a relation a view shows a field to, which a window in an organisation reads of its organisation alone.
 const readsOfConditions = new WeakMap<object, Set<string>>();
 
 function conditionReads(prog: Program, screen: ScreenItem): Set<string> {
@@ -369,6 +369,11 @@ function conditionReads(prog: Program, screen: ScreenItem): Set<string> {
       if (!reads?.has(flow.name)) continue;
       for (const condition of [rowCondition(prog, flow), rowCondition(prog, flow, true)]) {
         if (condition) for (const name of freeNames(condition)) if (prog.shared.has(name)) found.add(name);
+      }
+      // And the rows of a relation its view shows a field to, which say who receives it.
+      for (const owned of prog.views.get(flow.view)?.owned ?? []) {
+        const relation = owned.relation ? prog.relations.get(owned.relation) : undefined;
+        if (relation) found.add(relation.collection);
       }
     }
     readsOfConditions.set(screen, found);
