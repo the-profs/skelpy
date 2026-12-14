@@ -169,10 +169,16 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: 1.4.5
+      # A download of the browser that hangs is tried again, at most three times five minutes, and does not hold the
+      # job until GitHub ends it.
       - name: Install Playwright and the browser
         run: |
           npm install --no-save playwright@1.63.0
-          npx playwright install --with-deps ${{ matrix.engine }}
+          for try in 1 2 3; do
+            timeout 300 npx playwright install --with-deps ${{ matrix.engine }} && exit 0
+            echo "the install of ${{ matrix.engine }} did not end, try $try"
+          done
+          exit 1
       - name: Stock example, two windows
         run: bun scripts/browser.ts
       - name: Signup example, a label and a hint
