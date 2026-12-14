@@ -4,6 +4,8 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-14
+
 ### Added
 
 - Relations (roadmap 5.2, [design](docs/design/relations.md)): `relation members of Project in memberships by project` says that a row of `memberships` ties its `person` to the project its `project` names, with its `role` when it has one. `caller in project.members as Owner`, of a row or its `Id`, is read where `allow` is: an effect that reads one `locks` the relation's rows, a view's sends a window the rows of its person's projects and sends them again when a membership of that person comes or goes, and a screen's is checked when a window opens it. An effect that makes a row writes its first ties with it, each naming it, in one transaction, so the person who opens a project is its owner at once. The server finds a row's ties by an index, and a window kept past a commit is found again when its person's ties change. `skelpy map`, `surface`, and `why` say what each relation ties and which effects write it.
@@ -405,7 +407,8 @@ What a program written for 0.2.0 may need to change:
 - First public release. The stock example is a standalone server for Windows, Linux, and macOS. Those binaries are the example, not the `skelpy` command.
 - One program for the screen and the server: `shared`, `effect`, `allow`, screens, views, the append-only log, and `skelpy dev`.
 
-[Unreleased]: https://github.com/the-profs/skelpy/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/the-profs/skelpy/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/the-profs/skelpy/releases/tag/v0.5.0
 [0.4.0]: https://github.com/the-profs/skelpy/releases/tag/v0.4.0
 [0.3.0]: https://github.com/the-profs/skelpy/releases/tag/v0.3.0
 [0.2.0]: https://github.com/the-profs/skelpy/releases/tag/v0.2.0
