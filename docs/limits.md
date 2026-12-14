@@ -83,7 +83,7 @@ Measured by `bench/commit.ts`, `bench/personal.ts`, `bench/fanout.ts`, and `benc
 ## Where it runs
 
 - Bun 1.4.5 or later. CI pins 1.4.5 on Linux, Windows, and macOS.
-- `skelpy test --simulate` runs one server: a message is delayed, reordered, delivered twice, or held across a stop of the server, and never lost by a network, since a sender keeps it until it is taken. Many machines (roadmap 5.3) will add a network that loses messages and a domain that does not answer. A simulation of a test that gives a database of SQLite makes the database again for each run, so it costs about 7 ms a run, where one without costs about 1 ms. CI runs each test of each program 500 times.
+- `skelpy test --simulate` runs one server: a message is delayed, reordered, delivered twice, or held across a stop of the server, and never lost by a network, since a sender keeps it until it is taken. With `--nodes` it runs a cluster, whose network loses, repeats, and reorders what goes between the nodes, and leaves a node without answer for a while ([reference](reference.md#commands)); a node is never taken over by another, as none is on a real cluster. A simulation of a test that gives a database of SQLite makes the database again for each run, so it costs about 7 ms a run, where one without costs about 1 ms. CI runs each test of each program 500 times.
 - The browser client is checked on Chromium, Firefox, and WebKit, on Linux: each check in `scripts/` and each project's `browser.ts` runs in CI in the three, and `bun run verify` runs them where Playwright is installed. A phone or a tablet is not checked.
 
 ## Packages
