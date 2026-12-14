@@ -22,8 +22,9 @@ export type ViewHost = {
   // The bindings an element was drawn inside, kept for its actions.
   capture(el: HTMLElement): void;
   captured(el: HTMLElement): Binding[];
-  // An action, as a button does it: `onOk` runs when a call commits, and `onDone` when it is answered.
-  act(action: Value | undefined, el: HTMLElement, onOk?: () => void, onDone?: () => void): void;
+  // An action, as a button does it: `onOk` runs when a call commits, and `onDone` when it is answered. A call of an
+  // input as it is typed names the input, `live`, so a newer one of the same input overtakes it.
+  act(action: Value | undefined, el: HTMLElement, onOk?: () => void, onDone?: () => void, live?: string): void;
   // An action of a widget's event, with the names its values are bound to besides the element's own.
   actWith(action: Value | undefined, el: HTMLElement, bound: Binding[]): void;
   // An expression evaluated as an action reads it, with the bindings the element was drawn inside.
@@ -45,6 +46,9 @@ const SCHEME = /^\s*[A-Za-z][A-Za-z0-9+.-]*:/;
 // For each element, the nodes it holds by their key; for each, the spec it was drawn from, and the attributes set.
 const held = new WeakMap<Node, Map<string, Node>>();
 const specOf = new WeakMap<HTMLElement, Value>();
+// Each input whose `@input` was made, by a name of its own, for its calls as it is typed.
+const typedInto = new WeakMap<HTMLElement, string>();
+let inputs = 0;
 const attrsOf = new WeakMap<HTMLElement, Set<string>>();
 // The own values of the instances on the page, by the key of each, and those this paint drew.
 const owns = new Map<string, Value>();
@@ -372,7 +376,10 @@ function fire(el: HTMLElement, event: string, ev: Event) {
     );
     return;
   }
-  host.act(action, el);
+  if (event !== "input") return host.act(action, el);
+  let live = typedInto.get(el);
+  if (!live) typedInto.set(el, (live = `input-${++inputs}`));
+  host.act(action, el, undefined, undefined, live);
 }
 
 function formOf(el: HTMLElement): HTMLElement | null {

@@ -326,7 +326,10 @@ const windowHooks: WindowHooks = {
   offline: () => offline,
 };
 
-function sendAction(action: Value | undefined, el?: HTMLElement, onOk?: () => void, onDone?: () => void) {
+// The calls of inputs as they are typed, counted: of two calls of one input, the later has the greater number.
+let typed = 0n;
+
+function sendAction(action: Value | undefined, el?: HTMLElement, onOk?: () => void, onDone?: () => void, live?: string) {
   if (!action) return;
   const kind = textField(action, "k");
   if (kind === "back") {
@@ -338,7 +341,7 @@ function sendAction(action: Value | undefined, el?: HTMLElement, onOk?: () => vo
     sender(rec({ k: vtext("go"), name: vtext(textField(action, "name")), args: evalArgs(action, el), ...(place ? { in: evalAt(place, el) } : {}) }));
     return;
   }
-  if (kind === "call") sendCall(action, "", 0n, el, onOk, onDone);
+  if (kind === "call") sendCall(action, live ?? "", live ? ++typed : 0n, el, onOk, onDone);
   if (kind === "assign") assign(textField(action, "name"), evalAt(field(action, "expr"), el));
 }
 
@@ -364,7 +367,7 @@ const viewHost: ViewHost = {
     else captured.delete(el);
   },
   captured: (el) => captured.get(el) ?? [],
-  act: (action, el, onOk, onDone) => sendAction(action, el, onOk, onDone),
+  act: (action, el, onOk, onDone, live) => sendAction(action, el, onOk, onDone, live),
   actWith(action, el, bound) {
     const kept = captured.get(el);
     captured.set(el, [...(kept ?? []), ...bound]);

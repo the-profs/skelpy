@@ -5,7 +5,7 @@ import { closeSync, existsSync, fsyncSync, ftruncateSync, mkdirSync, mkdtempSync
 import { tmpdir } from "os";
 import { basename, join } from "path";
 import { encode, decode, sharingEncode } from "../src/value/codec.ts";
-import { isDelta, applyDelta } from "../src/value/delta.ts";
+import { isDelta, applyDelta, rowDelta } from "../src/value/delta.ts";
 import { evalHole } from "../src/eval/eval.ts";
 import { CompileError } from "../src/errors/errors.ts";
 import { direction, pointerGestures, rowIndex } from "../src/client/gestures.ts";
@@ -1900,6 +1900,13 @@ describe("the rest of v1", () => {
     expect(world.finishFlight("anna", "q").ok).toBe(true);
     expect(world.log).toHaveLength(2);
     expect(equal(world.read("stock")!, vint(3))).toBe(true);
+    // A window that closes while its call is held back commits it, and the queue is free.
+    world.call("buy", "anna", [], undefined, "last", undefined, { field: "q", gen: 2n }, { park: true });
+    expect(world.close("anna")).toBe(true);
+    expect(world.log).toHaveLength(3);
+    expect(world.call("buy", "luigi", [], undefined, "after").ok).toBe(true);
+    expect(equal(world.read("stock")!, vint(1))).toBe(true);
+    expect(world.close("luigi")).toBe(false);
   });
 
   test("patches name the changed row, screens travel apart, and a registry is fetched", async () => {
@@ -1928,6 +1935,15 @@ describe("the rest of v1", () => {
       const merged = applyDelta({ t: "list", xs: [rec({ id: vint(1), total: vint(5) }), rec({ id: vint(2), total: vint(8) })] }, rows);
       expect(merged.t === "list" && field(merged.xs[0]!, "total")).toEqual(vint(9));
     }
+    // A row put among the others, or rows in another order, come to the window where the list holds them.
+    const row = (id: bigint) => rec({ id: vint(id), total: vint(id) });
+    const three = { t: "list" as const, xs: [row(1n), row(3n)] };
+    const ids = (list: Value) => (list.t === "list" ? list.xs.map((one) => field(one, "id")) : []);
+    for (const next of [[row(1n), row(2n), row(3n)], [row(3n), row(1n)], [row(1n), row(3n), row(4n)]]) {
+      const after = { t: "list" as const, xs: next };
+      expect(ids(applyDelta(three, rowDelta(three, after)))).toEqual(ids(after));
+    }
+    expect(field(rowDelta(three, { t: "list", xs: [row(1n), row(3n), row(4n)] }), "order")).toBeUndefined();
     const dir = mkdtempSync(join(tmpdir(), "skelpy-screens-"));
     writeScreens(dir, world);
     const page = decode(new Uint8Array(readFileSync(join(dir, "Page.bin"))));
