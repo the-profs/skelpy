@@ -24,7 +24,6 @@ let status = "";
 let queued = false;
 let structural = true;
 const dirty = new Set<string>();
-const inflight = new Set<string>();
 // The names an element was drawn inside, the rows of its `for` and what its `if` found, and its own values, kept for
 // the ones it was made inside, so its actions read them when it is acted on.
 const captured = new WeakMap<HTMLElement, Binding[]>();
@@ -71,7 +70,6 @@ attachSocket({
     openEffects,
     pending,
     unanswered,
-    inflight,
     dirty,
     arrived,
     audits,
@@ -321,7 +319,7 @@ function evalEncoded(v: Value | undefined): Value {
 // What only the window knows, read by any expression of a screen: a call of an effect on its way, the caller
 // forgotten, and the server lost.
 const windowHooks: WindowHooks = {
-  pending: (name) => inflight.has(name) || openEffects.has(name),
+  pending: (name) => pending.some((item) => item.name === name) || openEffects.has(name),
   forgotten: (id) => callerForgotten && equal(id, env.get("caller") ?? NONE),
   offline: () => offline,
 };
@@ -398,7 +396,6 @@ function sendCall(action: Value | undefined, fieldName: string, gen: bigint, el?
   }
   const item: Pending = { id: crypto.randomUUID(), name, args: evalArgs(action, el), field: fieldName, gen, ...(onOk ? { onOk } : {}), ...(onDone ? { onDone } : {}) };
   pending.push(item);
-  inflight.add(name);
   dirty.add(`pending:${name}`);
   dispatch(item);
   schedulePaint();

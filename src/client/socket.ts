@@ -26,7 +26,6 @@ export type Page = {
   pending: Pending[];
   // The values the window set and the server has not answered yet, for each name, oldest first.
   unanswered: Map<string, Value[]>;
-  inflight: Set<string>;
   dirty: Set<string>;
   // The window came to another place, by `go`, `back`, a link, or the browser's history: the next paint puts the
   // focus at its start.
@@ -207,12 +206,12 @@ function onMessage(host: LiveHost, msg: Value, send: (value: Value) => void) {
       if (done) {
         page.env.set(`refusal:${done.name}`, kind === "fail" ? { t: "some", v: { t: "text", s: textField(msg, "failure") } } : { t: "none" });
         page.dirty.add(`refusal:${done.name}`);
+        // `pending` of the effect holds while another call of it is still on its way.
+        page.dirty.add(`pending:${done.name}`);
       }
     }
-    else if (!id) page.pending.splice(0);
+    else if (!id) for (const done of page.pending.splice(0)) page.dirty.add(`pending:${done.name}`);
     host.set({ status: kind === "fail" ? textField(msg, "failure") : "" });
-    for (const name of page.inflight) page.dirty.add(`pending:${name}`);
-    page.inflight.clear();
     host.schedulePaint();
   }
 }
