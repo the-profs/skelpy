@@ -92,6 +92,17 @@ const ASSET_TYPES: Record<string, string> = {
 
 // A file of a view is kept by the browser as long as its address, which changes with its bytes. Opened on its own,
 // as a picture of SVG may be, it runs nothing: it is a file of the page, and not a page.
+// A page of the server, the program's or `/account`: never kept by a cache, never drawn inside another site's frame,
+// where a click meant for that site could press a button of this one, and never read as another kind.
+const PAGE_HEADERS: Readonly<Record<string, string>> = {
+  "content-type": "text/html; charset=utf-8",
+  "cache-control": "no-store",
+  "content-security-policy": "frame-ancestors 'none'",
+  "x-frame-options": "DENY",
+  "x-content-type-options": "nosniff",
+  "referrer-policy": "same-origin",
+};
+
 function assetHeaders(path: string): Record<string, string> {
   return {
     "content-type": ASSET_TYPES[path.slice(path.lastIndexOf(".")).toLowerCase()] ?? "application/octet-stream",
@@ -431,7 +442,7 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
       }
       if (url.pathname === ROUTES.account && req.method === "GET") {
         const token = cookieToken(req, secureOf(req), () => world.freshToken());
-        const headers: Record<string, string> = { "content-type": "text/html", "cache-control": "no-store" };
+        const headers: Record<string, string> = { ...PAGE_HEADERS };
         if (token.fresh) headers["set-cookie"] = token.header;
         return new Response(accountPage(), { headers });
       }
@@ -493,7 +504,7 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
         return new Response(encode(world.screenPayload(name)), { headers: { "content-type": "application/octet-stream" } });
       }
       const token = cookieToken(req, secureOf(req), () => world.freshToken());
-      const headers: Record<string, string> = { "content-type": "text/html", "cache-control": "no-store" };
+      const headers: Record<string, string> = { ...PAGE_HEADERS };
       if (token.fresh) headers["set-cookie"] = token.header;
       return new Response(pageHtml(sheets(), world.prog), { headers });
     },
