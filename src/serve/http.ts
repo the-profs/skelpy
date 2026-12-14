@@ -1,7 +1,8 @@
+import type { ServerWebSocket } from "bun";
 import { createHash } from "crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, watch, writeFileSync } from "fs";
 import { basename, dirname, join, resolve } from "path";
-import { announceLog, attachLog, copyLog, logCutLine } from "../log/disk.ts";
+import { announceLog, attachLog, copyLog, logCutLine, logHolder, readLogBytes } from "../log/disk.ts";
 import { checkManifest, diskTree, programUnits, resolveProgram, type Tree } from "../package/package.ts";
 import type { Program } from "../check/program.ts";
 import { walkItem } from "../check/walk.ts";
@@ -235,6 +236,8 @@ export type ServeOptions = {
   // The address of a caller is the address of its socket. Behind a proxy that this server trusts, it is the last
   // address the proxy wrote into `x-forwarded-for`. Also set by `SKELPY_TRUST_PROXY=1`.
   trustProxy?: boolean;
+  // What a server does once a new version took its log over; it ends the process when not given.
+  replaced?: () => void;
 };
 
 // A page may ask only for what its own site serves, so a request that names another origin, or none, is refused.
@@ -270,6 +273,55 @@ function decoded(text: string): string | null {
 const presenceShown = new WeakMap<object, boolean>();
 
 export function serveProgram(source: string, opts: ServeOptions = {}) {
+  const ready = prepare(source, opts);
+  attach(ready);
+  return start(ready);
+}
+
+// A new version that takes the place of the server that holds the log (docs/design/updates.md): checked against the
+// log as it is, given the log by the old one once that one has answered what it was asked, and on the same port. A
+// version that would lose something of the log stops before the old one knows of it, and one that cannot open the
+// log gives it back, so the old one goes on. With no server holding the log, it starts as any server does.
+export async function takeOver(source: string, opts: ServeOptions = {}): Promise<ReturnType<typeof serveProgram>> {
+  const ready = prepare(source, opts);
+  const holder = ready.logPath ? logHolder(ready.logPath) : null;
+  if (!holder || !ready.logPath) {
+    attach(ready);
+    return start(ready);
+  }
+  const logPath = ready.logPath;
+  if (ready.cluster) throw new Error("a node of a cluster does not take over another's log yet: its nodes are updated one by one, stopped and started");
+  if (!holder.control || !holder.token || !holder.port) throw new Error(`${logPath} is held by process ${holder.pid}, which was started by a version of skelpy that does not hand its log over: stop it, and start this one`);
+  if ((opts.port ?? 4173) !== holder.port) throw new Error(`the server that holds ${logPath} listens on port ${holder.port}: take over on that port`);
+  // What the log holds that this version would lose, said before anything is asked of the old one.
+  World.reading(ready.prog, readLogBytes(logPath));
+  const ask = async (step: "let-go" | "resume" | "done") => {
+    let res: Response;
+    try {
+      res = await fetch(`http://127.0.0.1:${holder.control}/${step}`, { method: "POST", headers: { "x-skelpy-operator": holder.token! }, signal: AbortSignal.timeout(HAND_OVER_MS) });
+    } catch {
+      throw new Error(`process ${holder.pid}, which holds ${logPath}, did not answer`);
+    }
+    if (!res.ok) throw new Error(`process ${holder.pid}, which holds ${logPath}, did not ${step === "let-go" ? "let go of it" : step}: ${await res.text()}`);
+  };
+  await ask("let-go");
+  try {
+    attach(ready);
+  } catch (err) {
+    await ask("resume");
+    throw err;
+  }
+  await ask("done");
+  return start(ready);
+}
+
+// How long a server that hands its log over waits for its calls to end, and the new one for its answer.
+const HAND_OVER_MS = 30_000;
+
+type Ready = { world: World; prog: Program; source: string; opts: ServeOptions; tree: Tree; cluster: Cluster | null; logPath?: string; initial: Map<string, Value> };
+
+// A program made ready to serve: compiled, its world made, and what it reads beside it; its log not opened yet.
+function prepare(source: string, opts: ServeOptions): Ready {
   const file = opts.file;
   const tree = opts.tree ?? diskTree(file ? dirname(resolve(file)) : process.cwd());
   const entry = opts.entry ?? (file ? basename(file) : "");
@@ -289,6 +341,11 @@ export function serveProgram(source: string, opts: ServeOptions = {}) {
   world.dataDir = logPath ? dirname(resolve(logPath)) : file ? dirname(resolve(file)) : process.cwd();
   const keysPath = opts.operatorKeys ?? (file ? join(dirname(resolve(file)), "sky.operator.json") : logPath ? join(dirname(logPath), "sky.operator.json") : undefined);
   if (keysPath && existsSync(keysPath)) world.operatorKeys = (JSON.parse(readFileSync(keysPath, "utf8")) as { keys?: typeof world.operatorKeys }).keys ?? [];
+  return { world, prog, source, opts, tree, cluster, ...(logPath ? { logPath } : {}), initial };
+}
+
+// The log opened, and a node's rows checked against the list of nodes.
+function attach({ world, logPath, initial }: Ready) {
   if (logPath) {
     const cut = attachLog(world, logPath);
     if (cut) console.warn(logCutLine(cut));
@@ -298,6 +355,9 @@ export function serveProgram(source: string, opts: ServeOptions = {}) {
     world.closeLog?.();
     throw new Error(`${away}: a node does not move rows, so give it the list of nodes the log was written with`);
   }
+}
+
+function start({ world, source, opts, tree, cluster, logPath }: Ready) {
   if (world.at !== null) world.folded(world.at);
   // A world that is looked at as it was at an instant is not running, so its clock does not start.
   else world.startClock(() => BigInt(Date.now()));
@@ -348,6 +408,11 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
   // The calls each window has sent to other nodes, the last of them, which the next one waits for.
   const forwarding = new Map<string, Promise<Outcome>>();
 
+  // The log handed to a new version (docs/design/updates.md): while this server decides, what comes is held, and a
+  // call already running ends first. `done` sends what was held to the new one; `resume` lets this one go on.
+  let handing: { decided: Promise<"done" | "resume">; decide(how: "done" | "resume"): void; queued: [ServerWebSocket<{ token: string; address: string }>, Buffer | string][] } | null = null;
+  let running = 0;
+
   // What a socket carries from its upgrade: the cookie's token and the address it came from.
   const server = Bun.serve<{ token: string; address: string }>({
     port: opts.port ?? 4173,
@@ -356,6 +421,7 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
     // `dev` answers this machine only, unless it is told an address; a built server is for a network.
     ...(opts.hostname ? { hostname: opts.hostname } : {}),
     async fetch(req, srv) {
+      if (handing && (await handing.decided) === "done") return passOn(req);
       const url = new URL(req.url);
       // What another node of the cluster sends: a message, a copy of its state, or a call of a domain this one holds.
       // The windows here are told what it changed.
@@ -543,6 +609,18 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
         });
       },
       message(ws, data) {
+        if (handing) {
+          handing.queued.push([ws, data]);
+          return;
+        }
+        receive(ws, data);
+      },
+    },
+  });
+
+  function receive(ws: ServerWebSocket<{ token: string; address: string }>, data: Buffer | string) {
+    {
+      {
         const name = sessions.get(ws);
         if (!name || typeof data === "string") return;
         let msg: Value;
@@ -637,6 +715,8 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
           const live = fieldName ? { field: fieldName, gen } : undefined;
           const screenBefore = world.screenName(name);
           const placeBefore = world.placeOf(name);
+          // A call running is counted, so a server that hands its log over lets it end first.
+          running++;
           void (async () => {
             if (live) world.noteLive(name, fieldName, gen);
             const before = world.log.length;
@@ -686,7 +766,7 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
                 void world.afterCommit?.().then(() => broadcast(false));
               }, 0);
             }
-          })();
+          })().finally(() => running--);
           return;
         }
         if (kind === "assign") {
@@ -705,9 +785,9 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
           if (world.hasPresence(name, fieldName)) broadcast(false, world.screenName(name));
           else send(ws, world.snapshot(name, false));
         }
-      },
-    },
-  });
+      }
+    }
+  }
 
   const where = !opts.hostname || opts.hostname === "0.0.0.0" || opts.hostname === "::"
     ? `http://localhost:${server.port} and every address of this machine`
@@ -731,7 +811,102 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
       void (world.afterCommit?.() ?? Promise.resolve()).then(() => broadcast(false));
     });
   };
-  if (logPath) announceLog(logPath, portOf(server), operatorToken);
+  // Where this server listens, for what it sends on to the new version: its own address, or this machine's when it
+  // listens on every one.
+  const port = portOf(server);
+  const reachAt = !opts.hostname || opts.hostname === "0.0.0.0" || opts.hostname === "::" ? "127.0.0.1" : opts.hostname.includes(":") ? `[${opts.hostname}]` : opts.hostname;
+  let passing = 0;
+  // The loopback port on which a new version asks this server for its log, with the token of the lock.
+  const control = logPath && world.at === null
+    ? Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (req) => handOver(req) })
+    : null;
+  if (logPath) announceLog(logPath, portOf(server), operatorToken, control?.port);
+
+  // The steps of handing the log over, each asked by the new version: `let-go`, once the calls running have ended and
+  // the log is on disk, closes it; `resume` opens it again, when the new one could not, and this one goes on; `done`
+  // stops listening, sends what was held to the new one, closes the windows so they connect to it, and ends.
+  async function handOver(req: Request): Promise<Response> {
+    if (req.method !== "POST" || req.headers.get("x-skelpy-operator") !== operatorToken) return new Response("forbidden", { status: 403 });
+    const step = new URL(req.url).pathname.slice(1);
+    if (step === "let-go") {
+      if (handing) return new Response("already handing over", { status: 409 });
+      let decide: (how: "done" | "resume") => void = () => {};
+      const decided = new Promise<"done" | "resume">((resolve) => (decide = resolve));
+      handing = { decided, decide, queued: [] };
+      clearTimeout(timer);
+      world.clock = null;
+      const until = Date.now() + HAND_OVER_MS;
+      while (running > 0 && Date.now() < until) await Bun.sleep(5);
+      // What a call that just ended let go of may commit on the next turn.
+      await Bun.sleep(5);
+      if (running > 0) {
+        resume();
+        return new Response("its calls did not end", { status: 409 });
+      }
+      await world.afterCommit?.();
+      world.flush?.();
+      world.closeLog?.();
+      // Closed once: a server stopped after it handed the log over does not close it again.
+      world.closeLog = null;
+      return new Response("ok");
+    }
+    if (!handing) return new Response("not handing over", { status: 409 });
+    if (step === "resume") {
+      attachLog(world, logPath!);
+      announceLog(logPath!, port, operatorToken, control?.port);
+      resume();
+      return new Response("ok");
+    }
+    if (step === "done") {
+      const was = handing;
+      stopListening(false);
+      control?.stop(false);
+      was.decide("done");
+      // Each window connects again, to the new version, and sends again what it had not been answered.
+      for (const ws of sessions.keys()) (ws as { close(code?: number, reason?: string): void }).close(1012, "the server restarts");
+      // It ends once what it held has been sent on, and a moment after, so a reply on its way leaves.
+      void (async () => {
+        await Bun.sleep(200);
+        while (passing > 0) await Bun.sleep(20);
+        (opts.replaced ?? (() => process.exit(0)))();
+      })();
+      return new Response("ok");
+    }
+    return new Response("no such step", { status: 404 });
+  }
+
+  // A server that took its log back goes on: its clock, what was held, and the messages its windows sent meanwhile.
+  function resume() {
+    const was = handing!;
+    handing = null;
+    world.startClock(() => BigInt(Date.now()));
+    arm();
+    was.decide("resume");
+    for (const [ws, data] of was.queued) receive(ws, data);
+  }
+
+  // What came while this server handed its log over, sent to the new one on the same port. A window's socket is
+  // told to connect again; it does, to the new one.
+  async function passOn(req: Request): Promise<Response> {
+    if (req.headers.get("upgrade")?.toLowerCase() === "websocket") return new Response("the server restarts", { status: 503, headers: { "retry-after": "1" } });
+    passing++;
+    try {
+      const url = new URL(req.url);
+      const body = req.method === "GET" || req.method === "HEAD" ? undefined : await req.arrayBuffer();
+      const until = Date.now() + 5000;
+      for (;;) {
+        try {
+          return await fetch(`http://${reachAt}:${port}${url.pathname}${url.search}`, { method: req.method, headers: req.headers, ...(body ? { body } : {}), redirect: "manual" });
+        } catch {
+          // The new one listens a moment after this one stopped.
+          if (Date.now() > until) return new Response("the server restarts", { status: 503, headers: { "retry-after": "1" } });
+          await Bun.sleep(10);
+        }
+      }
+    } finally {
+      passing--;
+    }
+  }
   // A server that stops stops its clock and its slow lane, so nothing it scheduled writes after it let go of the log.
   // On a node of a cluster, the windows of a node gone quiet leave the presence of the windows here.
   const quiet = opts.cluster
@@ -747,6 +922,7 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
     clearTimeout(timer);
     clearInterval(slowLane);
     clearInterval(quiet);
+    control?.stop(true);
     world.clock = null;
     world.wake = null;
     return stopListening(closeActive);

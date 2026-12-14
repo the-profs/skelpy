@@ -127,10 +127,13 @@ function fill(db: Database, bytes: Uint8Array) {
 }
 
 // The log at a path as the bytes the journal reads, whichever form it is kept in; null when there is none.
+// A log kept in SQLite, as its bytes: none when the database is not a log, and nothing in them when it is a log that
+// nothing has been written to yet, as the log of a server that has had no event.
 export function readSqliteLog(path: string): Uint8Array | null {
   const db = new Database(path, { readonly: true });
   try {
-    return asBytes(db);
+    if (!db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'root'").get()) return null;
+    return asBytes(db) ?? new Uint8Array();
   } finally {
     db.close(true);
   }

@@ -5,7 +5,10 @@ import { describe, expect, test } from "bun:test";
 import { join } from "path";
 import { writeFileSync } from "fs";
 import { World } from "../src/runtime/world.ts";
-import { vint } from "../src/value/value.ts";
+import { decode, encode } from "../src/value/codec.ts";
+import { field, rec, vint, vtext, type Value } from "../src/value/value.ts";
+import { logHolder, readLogBytes } from "../src/log/disk.ts";
+import { serveProgram, takeOver } from "../src/serve/http.ts";
 import { folders, load, mistakesOf } from "./helpers.ts";
 
 const CLI = join(import.meta.dir, "../src/serve/cli.ts");
@@ -158,4 +161,117 @@ describe("skelpy check --log", () => {
     expect(lost.err).toContain("app.sky.log: the log holds count, which the program no longer declares");
     expect(run(["check", "app.sky", "--log", "none.log"]).code).toBe(2);
   });
+});
+
+describe("a new version that takes over", () => {
+  const first = `shared n = 0
+
+effect add(k: Int) {
+  allow anyone
+  n <- n + k
+}
+`;
+  const second = `${first}\nshared notes = ""\n`;
+
+  // A window of a server: what it was sent, and a way to say something and wait for the answer.
+  async function window(port: number) {
+    const got: Value[] = [];
+    let closed: number | null = null;
+    const ws = await new Promise<WebSocket>((resolve, reject) => {
+      const socket = new WebSocket(`ws://127.0.0.1:${port}/live`, { headers: { origin: `http://127.0.0.1:${port}`, cookie: "skelpy=anna-token" } } as never);
+      socket.binaryType = "arraybuffer";
+      socket.onmessage = (ev) => got.push(decode(new Uint8Array(ev.data as ArrayBuffer)));
+      socket.onclose = (ev) => (closed = ev.code);
+      socket.onopen = () => resolve(socket);
+      socket.onerror = () => reject(new Error("no socket"));
+    });
+    const say = (fields: Record<string, Value>) => ws.send(encode(rec(fields)));
+    const answer = async (id: string) => {
+      for (let i = 0; i < 200; i++) {
+        const found = got.find((msg) => field(msg, "id")?.t === "text" && (field(msg, "id") as { s: string }).s === id);
+        if (found) return found;
+        await Bun.sleep(10);
+      }
+      return null;
+    };
+    say({ k: vtext("hello"), seq: vint(0n), base: { t: "bool", v: false } });
+    const add = async (id: string, k: bigint) => {
+      say({ k: vtext("call"), id: vtext(id), name: vtext("add"), args: { t: "list", xs: [vint(k)] }, field: vtext(""), gen: vint(0n) });
+      return answer(id);
+    };
+    return { ws, add, answer, closed: () => closed };
+  }
+
+  test("takes the log and the port, and the windows come to it; one that would lose something, or a refused hand-over, leaves the old one going", async () => {
+    const dir = folder({ "app.sky": first });
+    const file = join(dir, "app.sky");
+    let replaced = false;
+    const old = serveProgram(first, { file, port: 0, hostname: "127.0.0.1", replaced: () => (replaced = true) });
+    const port = old.port!;
+    let next: ReturnType<typeof serveProgram> | null = null;
+    try {
+      const anna = await window(port);
+      expect(field((await anna.add("one", 2n))!, "k")).toEqual(vtext("ok"));
+      // A version that would lose n stops before the old one is asked anything.
+      await expect(takeOver(`effect add(k: Int) {\n  allow anyone\n}\n`, { file, port, hostname: "127.0.0.1" })).rejects.toThrow("the log holds n, which the program no longer declares");
+      // Asked for the log and then given it back, the old one goes on, and answers what came meanwhile.
+      const holder = logHolder(`${file}.log`)!;
+      const step = (name: string) => fetch(`http://127.0.0.1:${holder.control}/${name}`, { method: "POST", headers: { "x-skelpy-operator": holder.token! } });
+      expect((await step("let-go")).status).toBe(200);
+      const held = anna.add("two", 3n);
+      await Bun.sleep(50);
+      expect((await step("resume")).status).toBe(200);
+      expect(field((await held)!, "k")).toEqual(vtext("ok"));
+      // And taken over, the log and the port are the new version's, and the window is told to connect again.
+      next = await takeOver(second, { file, port, hostname: "127.0.0.1" });
+      for (let i = 0; i < 100 && anna.closed() === null; i++) await Bun.sleep(10);
+      expect(anna.closed()).toBe(1012);
+      for (let i = 0; i < 100 && !replaced; i++) await Bun.sleep(10);
+      expect(replaced).toBe(true);
+      const again = await window(port);
+      expect(field((await again.add("three", 4n))!, "k")).toEqual(vtext("ok"));
+      // What the old version wrote is the new one's.
+      const page = await fetch(`http://127.0.0.1:${port}/`);
+      expect(page.status).toBe(200);
+      expect(logHolder(`${file}.log`)!.control).not.toBe(holder.control);
+      const read = World.reading(load(second), readLogBytes(`${file}.log`));
+      expect(read.read("n")).toEqual(vint(9n));
+      again.ws.close();
+    } finally {
+      next?.stop(true);
+      old.stop(true);
+    }
+  });
+});
+
+describe("skelpy dev --take-over", () => {
+  test("a second process takes the place of the first, which ends", async () => {
+    const dir = folder({ "app.sky": `shared n = 0\n\neffect add(k: Int) {\n  allow anyone\n  n <- n + k\n}\n` });
+    const port = String(20000 + Math.floor(Math.random() * 20000));
+    const started = (args: string[]) => {
+      const proc = Bun.spawn([process.execPath, CLI, "dev", "app.sky", "--port", port, ...args], { cwd: dir, stdout: "pipe", stderr: "pipe" });
+      const seen = (async () => {
+        let out = "";
+        const decoder = new TextDecoder();
+        for await (const chunk of proc.stdout) {
+          out += decoder.decode(chunk);
+          if (out.includes(`localhost:${port}`)) return true;
+        }
+        return false;
+      })();
+      return { proc, seen };
+    };
+    const old = started([]);
+    let next: ReturnType<typeof started> | null = null;
+    try {
+      expect(await old.seen).toBe(true);
+      next = started(["--take-over"]);
+      expect(await next.seen).toBe(true);
+      expect(await old.proc.exited).toBe(0);
+      expect((await fetch(`http://127.0.0.1:${port}/`)).status).toBe(200);
+    } finally {
+      old.proc.kill();
+      next?.proc.kill();
+    }
+  }, 30000);
 });

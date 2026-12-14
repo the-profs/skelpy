@@ -1,6 +1,6 @@
 # Updates without downtime
 
-Status: built in part, on main and not released yet: the check (step 1 below). For [roadmap](../roadmap.md) 6.1 (C3 in the [research](../research.md)). The choices below were made with the owner on 14 December 2026: a new version takes over from the running one between two processes, on the same address; the check refuses anything that would lose data; a window on a screen that changed is brought to the new one where it is; and one server comes first, the nodes of a cluster after.
+Status: built in part, on main and not released yet: the check and taking over (steps 1 and 2 below). For [roadmap](../roadmap.md) 6.1 (C3 in the [research](../research.md)). The choices below were made with the owner on 14 December 2026: a new version takes over from the running one between two processes, on the same address; the check refuses anything that would lose data; a window on a screen that changed is brought to the new one where it is; and one server comes first, the nodes of a cluster after.
 
 ## What happens today
 
@@ -22,10 +22,9 @@ A program that only adds, or moves with `was`, passes. The check is the same one
 A built server, or `skelpy dev` with `--take-over`, started on a log another server holds, takes over from it instead of stopping:
 
 1. It reads the lock of the log, which says the process, its port, and its token, and runs the check against the log. A program that fails it stops here, says why, and the running server never knew it came.
-2. It listens on the same port, beside the old one (both may on Linux; elsewhere it listens once the old one has let go, so a window waits a moment, as when its connection drops). What it is sent waits until it has the log.
-3. It asks the old server, on the operator's route signed with the token, to hand the log over. The old one takes no new call, answers the calls in flight, waits for the disk, lets go of the log, and says so.
-4. The new one opens the log, as a server that starts does. If it cannot, it says so, and the old one opens the log again and goes on: a failed update leaves the old version running.
-5. Once the new one has the log, the old one closes its windows' sockets, saying that the server restarts, and stops. Each window connects again, to the new one.
+2. It asks the old server, on a loopback port that server wrote in the lock with its token, to let go of the log. The old one takes no new call and holds what comes, lets the calls it runs end, waits for the disk, closes the log, and says so.
+3. The new one opens the log, as a server that starts does. If it cannot, it gives the log back, and the old one opens it again and goes on with what it held: a failed update leaves the old version running.
+4. Once the new one has the log, the old one stops listening, and the new one listens on the same port. The old one sends what it held to the new one, closes its windows' sockets, saying that the server restarts, and ends. Each window connects again, to the new one.
 
 A call a window made during the hand-over is answered by the new server: the window sends it again with its id, as it does after any lost connection, and a call that committed before is not run twice.
 
@@ -40,5 +39,5 @@ A cluster is updated node by node, after this, with its own design: two versions
 ## What is built, in order
 
 1. The check: `skelpy check --log`, the rules above, `retired`, and the same check when a server opens its log. Built.
-2. Taking over: the hand-over between two servers on one log and one port, and a failed update that leaves the old one running; checked by starting a server, a window, and a second version in CI.
+2. Taking over: the hand-over between two servers on one log and one port, and a failed update that leaves the old one running; checked by starting a server, a window, and a second version in CI. Built, with one change to the plan: the two do not listen side by side, since a port shared so would also let two programs share one by mistake. The old one stops listening once the new one has the log, and the new one listens at once after, so the port is free for about a millisecond, in which a new connection is refused and a window tries again; what reached the old one while it decided is sent on to the new one.
 3. The windows: the version a window was drawn with, a screen brought to the new version where it is, and a page loaded again when its runtime changed; checked in three browsers.
