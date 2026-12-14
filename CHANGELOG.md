@@ -6,6 +6,7 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 
 ### Added
 
+- A new version takes the place of the one that runs without the program going down (roadmap 6.1): `skelpy dev app.sky --take-over`, or a built server started with `--take-over`, on the same log and port. It is checked against the log first, and stops there if it would lose something of it; then the old server lets the calls it runs end, holds what comes, and closes the log, the new one opens it, and the old one sends on what it held, tells its windows to connect again, and ends. A new version that cannot open the log gives it back, and the old one goes on.
 - `skelpy check app.sky --log shop.sky.log` reads a log, also while a server holds it, and says what of it the program would lose, as a new version is checked before it takes the place of the running one (roadmap 6.1, [design](docs/design/updates.md)). `retired orders, Order` gives up on purpose a stored name or a record the log holds: what the log holds under it is read by nothing, and its history stays.
 
 ### Changed
@@ -14,6 +15,7 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 
 ### Fixed
 
+- A log of SQLite that a server had opened and written no event to yet was said to be "a database that holds no log" by `skelpy why`, `person`, `copy`, and `restore`; it is read as a log with nothing in it.
 - `skelpy why`, `person`, `copy`, `restore`, and the `why` of `skelpy mcp` read a log in a world that delivered what was due in it, as a write to a database, when they only meant to look. They run nothing of a log now.
 
 ## [0.5.0] - 2026-12-14

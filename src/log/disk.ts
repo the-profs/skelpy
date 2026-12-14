@@ -360,7 +360,8 @@ export function trimFile(path: string, end: number) {
 // A log has one writer. The writer holds `<log>.lock`, made only if it is not there, which says its process and,
 // for a server, the loopback port and the token of its operator route. Another process that wants the log finds the
 // server there and asks it, and a lock whose process is gone is taken over.
-export type LogHolder = { pid: number; port?: number; token?: string };
+// `control` is the loopback port on which the server hands its log to a new version (docs/design/updates.md).
+export type LogHolder = { pid: number; port?: number; token?: string; control?: number };
 
 const held = new Set<string>();
 let signals = false;
@@ -434,6 +435,6 @@ export function lockLog(logPath: string): () => void {
 }
 
 // A server says where its operator route is, for the commands that run while it does.
-export function announceLog(logPath: string, port: number, token: string) {
-  writeFileSync(`${logPath}.lock`, JSON.stringify({ pid: process.pid, port, token }), { mode: 0o600 });
+export function announceLog(logPath: string, port: number, token: string, control?: number) {
+  writeFileSync(`${logPath}.lock`, JSON.stringify({ pid: process.pid, port, token, ...(control ? { control } : {}) }), { mode: 0o600 });
 }

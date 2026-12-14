@@ -35,7 +35,7 @@ import { groupDomain, nodeOf, parseNodes } from "../runtime/cluster.ts";
 import { placeText } from "../check/place.ts";
 import { writeAgents } from "../tools/agents.ts";
 import { errorPages, errorsIntro } from "../tools/pages.ts";
-import { bundleRuntime, pageHtml, serveProgram, writeScreens } from "./http.ts";
+import { bundleRuntime, pageHtml, serveProgram, takeOver, writeScreens } from "./http.ts";
 
 // The commit a release was built from, written into the command when it is built (`--define`).
 declare const SKELPY_COMMIT: string | undefined;
@@ -261,6 +261,7 @@ const COMMANDS: Record<string, Command> = {
       "--host": { kind: "text", value: "<address>", help: "the address to listen on: 0.0.0.0 for every one; this machine only when not given" },
       "--slow": { kind: "switch", help: "send as a slow network would" },
       "--at": { kind: "instant", value: "<instant>", help: "show the state as it was at that instant, read only" },
+      "--take-over": { kind: "switch", help: "take the place of the server that holds the log, once this version is checked against it" },
     },
     async run(a) {
       const file = entryOf(a.pos[0]!);
@@ -269,13 +270,15 @@ const COMMANDS: Record<string, Command> = {
       const at = a.flags.get("--at");
       const host = a.flags.get("--host");
       try {
-        serveProgram(source, {
+        const opts = {
           file,
           slow: a.flags.has("--slow"),
           at: typeof at === "string" ? BigInt(Date.parse(at)) : null,
           port,
           hostname: typeof host === "string" ? host : "127.0.0.1",
-        });
+        };
+        if (a.flags.has("--take-over")) await takeOver(source, opts);
+        else serveProgram(source, opts);
       } catch (err) {
         report(err, file, source);
       }
@@ -961,6 +964,7 @@ const SERVER: Command = {
     "--data": { kind: "text", value: "<folder>", help: "where the log is; SKELPY_DATA, or beside the server" },
     "--port": PORT,
     "--host": { kind: "text", value: "<address>", help: "the address to listen on; every one when not given" },
+    "--take-over": { kind: "switch", help: "take the place of the server that holds the log, once this version is checked against it" },
     "--version": { kind: "switch", help: "say the program and the version of skelpy" },
     "--help": { kind: "switch", help: "say this" },
   },
@@ -981,7 +985,7 @@ async function serveCarried(carried: NonNullable<ReturnType<typeof carriedBy>>, 
   const data = typeof given === "string" ? given : process.env.SKELPY_DATA ?? dirname(process.execPath);
   const host = a.flags.get("--host");
   mkdirSync(data, { recursive: true });
-  serveProgram(carried.files.get(ENTRY) ?? "", {
+  const opts = {
     embedded: true,
     entry: ENTRY,
     runtime: carried.runtime,
@@ -989,7 +993,14 @@ async function serveCarried(carried: NonNullable<ReturnType<typeof carriedBy>>, 
     log: join(data, `${carried.name}.sky.log`),
     port: portOf(a),
     ...(typeof host === "string" ? { hostname: host } : {}),
-  });
+  };
+  try {
+    if (a.flags.has("--take-over")) await takeOver(carried.files.get(ENTRY) ?? "", opts);
+    else serveProgram(carried.files.get(ENTRY) ?? "", opts);
+  } catch (err) {
+    console.error(err instanceof Error ? err.message : String(err));
+    process.exit(1);
+  }
   // The server runs until it is stopped.
   await new Promise(() => {});
 }
