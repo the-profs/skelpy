@@ -729,10 +729,20 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
   };
   if (logPath) announceLog(logPath, portOf(server), operatorToken);
   // A server that stops stops its clock and its slow lane, so nothing it scheduled writes after it let go of the log.
+  // On a node of a cluster, the windows of a node gone quiet leave the presence of the windows here.
+  const quiet = opts.cluster
+    ? setInterval(() => {
+        const screens = world.expirePresence();
+        if (screens.length === 0) return;
+        world.presenceMoved("", ...screens);
+        for (const screen of screens) broadcast(false, screen);
+      }, 5000)
+    : undefined;
   const stopListening = server.stop.bind(server);
   server.stop = ((closeActive?: boolean) => {
     clearTimeout(timer);
     clearInterval(slowLane);
+    clearInterval(quiet);
     world.clock = null;
     world.wake = null;
     return stopListening(closeActive);
