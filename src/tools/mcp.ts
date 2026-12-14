@@ -6,8 +6,8 @@
 // It speaks the revision of 2026-07-28, which is stateless: each request says its version in `_meta`, and
 // `server/discover` says what the server is. It answers `initialize` too, so a client of an earlier revision is
 // served as that revision asks (docs/design/ai.md).
-import { existsSync, readFileSync } from "fs";
-import { basename, dirname, isAbsolute, relative, resolve } from "path";
+import { existsSync, readFileSync, realpathSync } from "fs";
+import { basename, dirname, isAbsolute, relative, resolve, sep } from "path";
 import reference from "../../docs/reference.md" with { type: "text" };
 import guide from "../../docs/guide.md" with { type: "text" };
 import { errorPages } from "./pages.ts";
@@ -271,8 +271,15 @@ export class McpServer {
   private inside(given: Json | undefined, fromText = false): string {
     if (typeof given !== "string" || given === "") throw new ToolError("path is the program's .sky file, its folder, its sky.json, or one of its views");
     const path = resolve(this.root, given);
-    const rel = relative(this.root, path);
-    if (rel.startsWith("..") || isAbsolute(rel)) throw new ToolError(`${given} is outside ${this.root}, the folder this server reads`);
+    // Where it is once its links are followed, or, for a file not written yet, its folder's, so a link inside the
+    // folder does not lead out of it.
+    const real = (at: string) => (existsSync(at) ? realpathSync(at) : resolve(realpathSync(dirname(at)), basename(at)));
+    const outside = (at: string) => {
+      const rel = relative(realpathSync(this.root), at);
+      return rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel);
+    };
+    const fromRoot = relative(this.root, path);
+    if (fromRoot === ".." || fromRoot.startsWith(`..${sep}`) || isAbsolute(fromRoot) || (existsSync(dirname(path)) && outside(real(path)))) throw new ToolError(`${given} is outside ${this.root}, the folder this server reads`);
     if (fromText && !existsSync(path) && path.endsWith(".sky") && existsSync(dirname(path))) return path;
     if (!existsSync(path)) throw new ToolError(`no file or folder ${given}`);
     try {
