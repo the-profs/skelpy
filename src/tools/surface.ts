@@ -9,6 +9,7 @@ import type { SExpr } from "../syntax/expr.ts";
 import type { Item } from "../syntax/parser.ts";
 import { eachUi, uiActions, walkExpr, walkUi } from "../check/walk.ts";
 import { showMarked } from "../check/types.ts";
+import { readsGuests } from "../check/relation.ts";
 import { fieldOwner, programMap, tiedReaders, type EffectMap, type ProgramMap } from "./map.ts";
 
 // Where a value a screen reads lives, and so how it reaches the window.
@@ -37,7 +38,9 @@ export function screenSurface(prog: Program, name: string, map: ProgramMap = pro
   for (const param of screen.params) reached({ name: param.name, lives: "address", says: `from the address, of kind ${showType(param.type)}, which the screen's allow checks again` });
   for (const [server, fields] of prog.reads.get(name) ?? []) {
     const flow = prog.flows.get(server);
-    if (flow) reached({ name: server, lives: "flow", says: flowText(prog, flow) });
+    // On a screen a guest may open, a flow whose view lets in members alone sends a guest's window nothing.
+    const shut = flow && prog.tenant && readsGuests(prog, screen.allow) && !readsGuests(prog, prog.views.get(flow.view)?.allow);
+    if (flow) reached({ name: server, lives: "flow", says: `${flowText(prog, flow)}${shut ? "; a guest's window is sent none of them" : ""}` });
     else if (prog.shared.has(server)) reached({ name: server, lives: "server", says: sharedText(map, server, fields) });
   }
   for (const total of prog.totals.values()) {

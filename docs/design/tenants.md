@@ -51,6 +51,7 @@ shared projects: List[Project] = []
 
 - *A person in one organisation only.* Simpler, and wrong for a consultant, an accountant, or anyone who works for more than one client; and it would put the organisation in the person, where a second device and `forget` would have to carry it.
 - *A field the program writes, `company: Id`.* Visible in the code, and one more thing to remember on every record and every write, which is the mistake this step is there to remove. The field the compiler adds is visible where it matters: in the map, in the log, in a row read back.
+- *No one but a member inside an organisation.* A project shared with someone of another company needs a guest; a relation that says `across tenants` is one, and lets a guest into only what its `allow` reads it in ([relations](relations.md)).
 - *No effect across organisations.* An invoice run, a migration of everyone's rows, or a report for the operator needs one; one that says so, which only the operator or the clock calls, and which the map lists, is where a review looks.
 - *A tenant as a database of its own.* That is where a large organisation goes when it moves to a machine of its own, the domains of 5.3; inside one log, the boundary is the compiler's.
 

@@ -8,6 +8,7 @@ import { rec, vint, vtext, NONE, type Value } from "../../value/value.ts";
 import { forViewer, holdsPersonal } from "../../value/personal.ts";
 import { cachedTotal, cachedWindow, flowChanged, flowNames, flowPatch, rowFields, screenCalls, totalsOf, type FlowCache } from "./flow.ts";
 import { freeNames } from "../../check/walk.ts";
+import { readsGuests } from "../../check/relation.ts";
 import type { Item } from "../../syntax/parser.ts";
 import { cachedEnvelope, cachedShell, scrollKey, type PatchCache } from "./patch.ts";
 import { presenceList, shownPresence, type ScreenItem, type SessionState } from "./presence.ts";
@@ -38,6 +39,8 @@ export type SurfaceHost = {
   hasPresence(session: string, name: string): boolean;
   screenFor(session: string): ScreenItem;
   screenAllowed(session: string, screen: ScreenItem, args: Value[]): boolean;
+  // Whether the window is a guest's, in an organisation its person is not a member of.
+  guest(session: string): boolean;
   callerForgotten(session: string): boolean;
   openEffects(session: string): string[];
   patchesSince(seq: bigint): Record<string, Value>;
@@ -50,7 +53,8 @@ export function projectSnapshot(host: SurfaceHost, session: string, full = true)
   // A window whose language changed is sent its texts, which no other window shares.
   const chosen = languagesOf(host.prog, state);
   const speaking = host.prog.texts.size > 0 && (full || saidOf(chosen) !== state.said);
-  if (!full && !speaking && host.flow.on && canSharePatch(host, screen)) {
+  // A guest's window is sent less than the members', so it never takes their patch.
+  if (!full && !speaking && host.flow.on && !(host.prog.tenant && host.guest(session)) && canSharePatch(host, screen)) {
     const shared = sharedPatch(host, session, screen, state);
     if (shared) {
       state.cursor = host.seq;
@@ -291,6 +295,8 @@ function visibleEnv(host: SurfaceHost, session: string, screen: ScreenItem, with
   }
   // The window's organisation, which its flows read the rows of: none on a screen outside any.
   if (host.prog.tenant) env.set("tenant", state?.tenant ?? NONE);
+  // Inside an organisation, anyone is anyone who belongs to it: a guest's window reads it false.
+  if (host.prog.tenant && host.guest(session)) env.set("anyone", { t: "bool", v: false });
   for (const local of screen.locals) {
     if (local.k === "local" && !env.has(local.name)) env.set(local.name, evalExpr(local.expr, env));
   }
@@ -347,10 +353,18 @@ function clientChanges(host: SurfaceHost, session: string, env: Env): Record<str
 function applyFlows(host: SurfaceHost, env: Env, screen: ScreenItem, session: string) {
   const calls = screenCalls(host.flow, screen);
   const reads = host.prog.reads.get(screen.name);
+  // A guest's window is sent the rows of a view whose allow reads a relation across organisations, and of every
+  // other flow none, and a total of none.
+  const guest = host.prog.tenant && host.guest(session);
+  const shut = (flow: Item & { k: "flow" }) => guest && !readsGuests(host.prog, host.prog.views.get(flow.view)?.allow);
   for (const flow of host.prog.flows.values()) {
     const args = calls.get(flow.name);
     if (!reads?.has(flow.name)) continue;
     if (flow.params.length > 0 && !args) continue;
+    if (shut(flow)) {
+      env.set(flow.name, { t: "list", xs: [] });
+      continue;
+    }
     const scope = new Map(env);
     flow.params.forEach((param, i) => {
       const arg = args?.[i];
@@ -359,7 +373,7 @@ function applyFlows(host: SurfaceHost, env: Env, screen: ScreenItem, session: st
     const window = cachedWindow(host.prog, host.flow, host.seq, flow, scope, host.sessions.get(session)?.scroll.get(flow.name) ?? null, host.flowCap);
     env.set(flow.name, forViewer(window, host.sessions.get(session)?.id));
   }
-  for (const total of totalsOf(host.prog, screen)) env.set(total.name, cachedTotal(host.prog, host.flow, host.seq, total, env));
+  for (const total of totalsOf(host.prog, screen)) env.set(total.name, cachedTotal(host.prog, host.flow, host.seq, total, env, shut(host.prog.flows.get(total.flow)!)));
 }
 
 function purePayload(host: SurfaceHost, screen: ScreenItem): Value {

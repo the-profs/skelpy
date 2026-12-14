@@ -2,6 +2,7 @@
 // the surface of a screen, and the guarantees each read them from here.
 import type { Program } from "../check/program.ts";
 import type { Item } from "../syntax/parser.ts";
+import { allowOf, readsGuests } from "../check/relation.ts";
 
 // The organisation in a sentence: `company`, after the record of the organisations.
 export function oneOf(prog: Program): string {
@@ -30,7 +31,9 @@ export function keptText(prog: Program, collection: string): string | null {
 // Who opens a screen of an organisation, before its own allow; null for a screen outside any, or of a program
 // without a tenant.
 export function membersText(prog: Program, screen: Item & { k: "screen" }): string | null {
-  return prog.tenant && !screen.outside ? `a member of the ${oneOf(prog)} the window is in` : null;
+  if (!prog.tenant || screen.outside) return null;
+  const guest = readsGuests(prog, screen.allow) ? `, or a person of another ${oneOf(prog)} its allow lets in by a relation across them` : "";
+  return `a member of the ${oneOf(prog)} the window is in${guest}`;
 }
 
 // What keeps the organisations apart, as sentences a reviewer reads and `--diff` compares.
@@ -42,9 +45,19 @@ export function tenantGuarantees(prog: Program): string[] {
   const named = (place: "outside" | "across") => effects.filter((effect) => effect.place === place).map((effect) => effect.name);
   const across = named("across");
   const outside = named("outside");
-  return [
+  const out = [
     `each row of ${[...tenant.scoped.keys()].sort().join(", ")} is one ${one}'s, by ${tenant.field}, which the server fills; an effect reads and writes the rows of the ${one} of its call, whose members alone call it`,
     `a window sees the rows of the ${one} it is in, which its address names and its person belongs to`,
     `across every ${one}: ${across.length ? across.join(", ") : "nothing"}; outside any: ${outside.length ? outside.join(", ") : "nothing"}`,
   ];
+  // A guest, who is not a member, is let in only where a relation across organisations is read.
+  const relations = [...prog.relations.values()].filter((relation) => relation.across).map((relation) => relation.name);
+  if (relations.length) {
+    const screens = [...prog.screens.values()].filter((screen) => readsGuests(prog, screen.allow)).map((screen) => screen.name);
+    const views = [...prog.views.values()].filter((view) => readsGuests(prog, view.allow)).map((view) => view.name);
+    const calls = effects.filter((effect) => readsGuests(prog, allowOf(effect))).map((effect) => effect.name);
+    const list = (names: string[]) => (names.length ? names.join(", ") : "none");
+    out.push(`a person of another ${one} is let into this one by ${relations.join(", ")} alone: they open the screens ${list(screens)}, are sent the rows of the views ${list(views)} and of no other, and call the effects ${list(calls)}, each when its allow holds`);
+  }
+  return out;
 }

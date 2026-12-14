@@ -13,6 +13,7 @@ const ERASE = ".forget";
 import { jsonOf } from "../value/json.ts";
 import { answerValue } from "../outside/answer.ts";
 import { Outbox } from "../log/outbox.ts";
+import { allowOf, readsGuests } from "../check/relation.ts";
 import { clearClosed, closedBy, isMember, made, mergeInto, orphaned, viewOf, type Place } from "./tenant.ts";
 import { rowAt } from "../value/rows.ts";
 import { postgresDriver } from "../db/postgres.ts";
@@ -43,7 +44,7 @@ import type { SExpr, SType } from "../syntax/expr.ts";
 import { parse, type Item, type Stmt } from "../syntax/parser.ts";
 import { CROSS, applySchedule, argsHash, callKey, conflictMark, foldCrossings, foreignDeliveries, rowPatch, textOf, touches, type Crossing, type Delivery, type Event, type PendingJob } from "../log/log.ts";
 import { clearEnded, DAY, indexMarks, personalSubjects, sealAgainst, unindexMarks } from "../value/personal.ts";
-import { anyValue, equal, field, idKey, isTruthy, randomId, rec, reveal, vid, vint, vtext, NONE, listOf, type Value } from "../value/value.ts";
+import { anyValue, equal, field, idKey, isTruthy, randomId, rec, reveal, vbool, vid, vint, vtext, NONE, listOf, type Value } from "../value/value.ts";
 import { accountId, CODE_LIFE_MS, CODES_PER_PERSON, codeKey, JOIN_FAILURES, JOIN_WINDOW_MS, newCode, newToken, hasRoom, openGate, take, tokenKey, verifyOperator, type Bucket } from "./call/admit.ts";
 import { deliverReady, headCrossing } from "./journal/crossing.ts";
 import { createFlowCache } from "./session/flow.ts";
@@ -738,8 +739,10 @@ export class World {
     const id = this.givenTenant !== undefined ? this.givenTenant : this.place?.k === "inside" ? this.place.id : (this.sessions.get(as)?.tenant ?? null);
     if (!id) return `${fn.name} runs inside an organisation, and the call names none`;
     if (rowAt(listOf(this.shared.get(this.prog.tenant.collection)), id) < 0) return `${fn.name} runs inside an organisation, and the call names one there is not`;
-    const person = !equal(caller, this.clockId) && !equal(caller, this.operatorId) && !this.prog.gates.some((gate) => equal(caller, this.gateIds.get(gate.name) ?? NONE));
-    if (person && !isMember(this.prog, this.shared, id, caller)) return "";
+    const person = this.isPerson(caller);
+    // A person who is not a member calls only an effect whose allow reads a relation across organisations, a guest's,
+    // which then decides as it does for anyone.
+    if (person && !isMember(this.prog, this.shared, id, caller) && !readsGuests(this.prog, allowOf(fn))) return "";
     return { k: "inside", id };
   }
 
@@ -1625,7 +1628,13 @@ export class World {
     env.set("caller", caller);
     this.bindRuntime(env);
     this.scoped(env);
+    if (this.place?.k === "inside" && this.isPerson(caller) && !isMember(this.prog, this.shared, this.place.id, caller)) env.set("anyone", vbool(false));
     return env;
+  }
+
+  // Whether a caller is a person, and not the clock, the operator, or a gate.
+  private isPerson(caller: Value): boolean {
+    return !equal(caller, this.clockId) && !equal(caller, this.operatorId) && !this.prog.gates.some((gate) => equal(caller, this.gateIds.get(gate.name) ?? NONE));
   }
 
   // The collections of an organisation as the call reads them, in its place: only its rows inside one, none outside
@@ -1698,15 +1707,25 @@ export class World {
   }
 
   // Whether a window may be at a screen: in a program with a tenant, a screen of an organisation is open to its
-  // members only; then the screen's allow, which reads `tenant` as the window's organisation.
+  // members, and to a guest when its allow reads a relation across organisations; then the screen's allow, which
+  // reads `tenant` as the window's organisation.
   private screenAllowed(session: string, screen: Item & { k: "screen" }, args: Value[], tenant = this.sessions.get(session)?.tenant): boolean {
     const into = this.tenantOf(screen, tenant);
     if (into === false) return false;
-    if (into && !isMember(this.prog, this.shared, into, this.sessions.get(session)?.id ?? NONE)) return false;
+    const guest = !!into && !isMember(this.prog, this.shared, into, this.sessions.get(session)?.id ?? NONE);
+    if (guest && !readsGuests(this.prog, screen.allow)) return false;
     return allowScreen(this.sessions, session, screen, args, this.visibleShared(), (env) => {
       this.bindRuntime(env);
       if (into) env.set("tenant", into);
+      if (guest) env.set("anyone", vbool(false));
     }, (expr, env) => this.ev(expr, env));
+  }
+
+  // Whether a window is a guest's: in an organisation its person is not a member of, let in by a relation across
+  // organisations. Its flows send what a relation across organisations lets it see, and nothing else.
+  private guest(session: string): boolean {
+    const state = this.sessions.get(session);
+    return !!this.prog.tenant && !!state?.tenant && !isMember(this.prog, this.shared, state.tenant, state.id);
   }
 
   // The organisation a window at a screen is in: none for a screen outside any, or of a program without a tenant;
@@ -3083,6 +3102,7 @@ export class World {
       hasPresence: (session, name) => w.hasPresence(session, name),
       screenFor: (session) => w.screenFor(session),
       screenAllowed: (session, screen, args) => w.screenAllowed(session, screen, args),
+      guest: (session) => w.guest(session),
       callerForgotten: (session) => w.callerForgotten(session),
       openEffects: (session) => w.openEffects(session),
       patchesSince: (seq) => w.patchesSince(seq),

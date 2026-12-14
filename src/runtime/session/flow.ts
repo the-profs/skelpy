@@ -301,10 +301,11 @@ function computeWindow(prog: Program, cache: FlowCache, flow: Item & { k: "flow"
 
 // A total of a flow for a window: its expression over every row of the flow the window may see, each as the view
 // shows it. Kept, as a window is, until the log moves.
-export function cachedTotal(prog: Program, cache: FlowCache, logSeq: bigint, total: Total, env: Env): Value {
+// `none` is a total over no rows, a guest's of a flow it is sent none of.
+export function cachedTotal(prog: Program, cache: FlowCache, logSeq: bigint, total: Total, env: Env, none = false): Value {
   const flow = prog.flows.get(total.flow)!;
   env = new Map([...env, ...cache.identities]);
-  const key = cache.on ? totalKey(prog, cache, total, flow, env) : null;
+  const key = cache.on && !none ? totalKey(prog, cache, total, flow, env) : null;
   if (key) {
     if (cache.seq !== logSeq) {
       cache.windows.clear();
@@ -317,7 +318,7 @@ export function cachedTotal(prog: Program, cache: FlowCache, logSeq: bigint, tot
   // from a replica, which only the view's row holds. The total is worked out in a scope of the names it reads only,
   // since each row it walks copies the scope.
   const view = prog.views.get(flow.view);
-  const found = rowsOf(prog, flow, env);
+  const found = none ? [] : rowsOf(prog, flow, env);
   const rows = view?.lookups.length ? found.map((row) => project(prog, flow, row, env)) : found;
   const scope: Env = new Map();
   for (const name of freeNames(total.expr)) {
