@@ -448,6 +448,65 @@ describe("a person's value shown to a relation of its row", () => {
     expect(seen(world, "dario")).toEqual(["Anna | 8 | some(steady)", "Bruno | 0 | some()"]);
   });
 
+  test("in a program that keeps organisations apart, a lead written in another organisation receives nothing", () => {
+    const source = `${shown.slice(0, shown.indexOf("screen Entries"))}
+record Org {
+  id: Id
+  name: Text
+}
+
+record Member {
+  id: Id
+  person: Id
+}
+
+shared orgs: List[Org] = []
+shared org_members: List[Member] = []
+
+tenant Org members Member
+
+effect open_org(name: Text) -> Id outside tenant {
+  allow anyone
+  let id = Id.new()
+  orgs[id] <- Org { id: id, name: name }
+  let member = Id.new()
+  org_members[member] <- Member { id: member, person: caller, org: id }
+  id
+}
+
+effect add_member(person: Id) {
+  allow anyone
+  let id = Id.new()
+  org_members[id] <- Member { id: id, person: person }
+}
+
+effect self_lead(group: Id) {
+  allow anyone
+  let lead = Id.new()
+  leads[lead] <- Lead { id: lead, group: group, person: caller }
+}
+`.replace("allow caller in group.leaders or member == caller", "allow anyone");
+    const prog = programOf({
+      "sky.json": '{ "name": "app", "version": "0.1.0", "main": "app.sky" }',
+      "app.sky": source,
+      "Home.skyview": "<skelpy setup screen home>\n  outside tenant\n</skelpy>\n\n<template>\n  <p>home</p>\n</template>\n",
+      "Entries.skyview": '<skelpy setup screen>\n</skelpy>\n\n<template>\n  <p s-for="e in group_entries key e.id">{e.name}</p>\n</template>\n',
+    });
+    const world = new World(prog);
+    world.session("anna");
+    const bruno = world.session("bruno");
+    const acme = world.call("open_org", "anna", [vtext("Acme")]);
+    const other = world.call("open_org", "bruno", [vtext("Other")]);
+    if (!acme.ok || !other.ok) throw new Error("not made");
+    const group = world.inTenant(acme.result, () => world.call("open_group", "anna", [vtext("Evening")]));
+    if (!group.ok) throw new Error("not made");
+    world.inTenant(acme.result, () => world.call("join", "anna", [group.result, vtext("Annabel")]));
+    world.inTenant(acme.result, () => world.call("add_member", "anna", [bruno]));
+    expect(world.inTenant(other.result, () => world.call("self_lead", "bruno", [group.result])).ok).toBe(true);
+    expect(world.go("bruno", "Entries", [], true, acme.result)).toBe(true);
+    expect(JSON.stringify(world.snapshot("bruno", true), (_, v) => (typeof v === "bigint" ? String(v) : v))).not.toContain("Annabel");
+  });
+
   test("the record of processing and the map name the relation among who receives it", () => {
     const prog = load(shown);
     const text = mapText(programMap(prog));
