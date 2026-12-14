@@ -2,7 +2,7 @@ import type { Env, FoldStat } from "../../eval/eval.ts";
 import type { SExpr } from "../../syntax/expr.ts";
 import { crossingText, type Event } from "../../log/log.ts";
 import type { Item, Stmt } from "../../syntax/parser.ts";
-import type { SessionState } from "../session/presence.ts";
+import { lastWindow, type SessionState } from "../session/presence.ts";
 import type { Program } from "../../check/program.ts";
 import { carryRows, hasTwins, rowAt, sameRow } from "../../value/rows.ts";
 import { personalSubjects, sealValue } from "../../value/personal.ts";
@@ -317,7 +317,7 @@ export function runStmts(host: StmtHost, body: Stmt[], env: Env, writes: [string
     }
     if (stmt.k === "tell") {
       const told = stmt.args.map((arg) => host.ev(arg, env));
-      const who = session === "test" ? ([...host.sessions.keys()].at(-1) ?? "test") : session;
+      const who = session === "test" ? (lastWindow(host.sessions) ?? "test") : session;
       // What a window is told happens when the effect commits, and not at all when it does not (world.ts).
       // A go into an organisation the call names, as one it made, is checked when the call commits, once the
       // window's person is a member of it.

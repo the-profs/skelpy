@@ -69,8 +69,9 @@ export function domainOf(route: Route | undefined, args: Value[], caller: Value,
     }
     case "caller":
       return rowDomain(caller);
+    // An organisation is on the node its Id falls on, where the call that made it ran.
     case "org":
-      return tenant ? `org:${idKey(tenant)}` : null;
+      return tenant ? rowDomain(tenant) : null;
     case "here":
       return null;
   }
@@ -96,9 +97,11 @@ export class Placed {
     return domain === null ? this.self : nodeOf(this.names, domain);
   }
 
-  // The node of a message: its effect's, which the clock calls, or, for a write to a database or a forget, this one.
+  // The node of a message: its effect's, which the clock calls; a forget's, the node it is for; a write to a
+  // database, this one.
   nodeOfJob(job: Crossing, clock: Value): string {
-    if (job.kind === "exec" || job.kind === "forget") return this.self;
+    if (job.kind === "forget") return job.node ?? this.self;
+    if (job.kind === "exec") return this.self;
     return this.nodeOfCall(job.name, job.args, clock, job.tenant ?? null);
   }
 

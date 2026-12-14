@@ -7,16 +7,25 @@
 import type { Program } from "../check/program.ts";
 import type { Crossing } from "../log/log.ts";
 import type { Value } from "../value/value.ts";
+import { encode } from "../value/codec.ts";
 import type { Outcome } from "./call/outcome.ts";
 import { Placed } from "./cluster.ts";
 import { World } from "./world.ts";
 
-export type Fault = "deliver" | "twice" | "lose" | "lose answer" | "restart" | "copy" | "lose copy";
+export type Fault = "deliver" | "twice" | "lose" | "lose answer" | "restart" | "copy" | "lose copy" | "local" | "silent";
 
 export class SimNetwork {
   readonly nodes = new Map<string, World>();
   readonly trace: string[] = [];
   private readonly names: string[];
+  // The people of the nodes, each the same person at every node, as a person is whose account every node finds.
+  readonly people = new Map<string, Value>();
+  // The nodes that do not answer now: what is sent to them, or from them, is lost until they answer again.
+  readonly silent = new Set<string>();
+  // The node the last call routed over this network ran on.
+  ranOn: string | null = null;
+  // What each node last said of its windows to each other node, by `from>to`.
+  private presenceSent = new Map<string, string>();
 
   constructor(
     readonly prog: Program,
@@ -28,8 +37,25 @@ export class SimNetwork {
     for (const name of names) this.nodes.set(name, this.start(name));
   }
 
+  // A node's world: its own messages wait to be delivered by a step, as another node's do, and a call of a test made
+  // there reaches the node of its domain over this network, which a window waits for when it does not answer.
   private start(name: string): World {
-    return new World(this.prog, undefined, { node: new Placed(this.prog, name, this.names), ...(this.ids ? { ids: this.ids(name) } : {}) });
+    return this.hook(name, new World(this.prog, undefined, { node: new Placed(this.prog, name, this.names), ...(this.ids ? { ids: this.ids(name) } : {}) }));
+  }
+
+  private hook(name: string, world: World): World {
+    world.autoDeliver = false;
+    // The nodes reach the same databases, as servers of one program do.
+    const first = this.nodes.get(this.names[0]!);
+    if (first && first !== world) world.shareOutside(first);
+    world.people = this.people;
+    world.router = (node, effect, caller, args, tenant) => {
+      const { outcome } = this.node(node).callFrom(effect, caller, args, undefined, tenant);
+      this.ranOn = node;
+      this.trace.push(`call ${effect} from ${name} on ${node}: ${outcome.ok ? "ok" : (outcome.failure ?? outcome.reject)}`);
+      return outcome;
+    };
+    return world;
   }
 
   node(name: string): World {
@@ -38,10 +64,9 @@ export class SimNetwork {
 
   // A node stopped and started again from its log, as after a crash between two commits.
   restart(name: string) {
-    const old = this.node(name);
-    const world = this.start(name);
-    world.loadLog(old.exportLog());
-    this.nodes.set(name, world);
+    this.nodes.set(name, this.hook(name, this.node(name).restarted()));
+    // A node started again knows nothing of the other nodes' windows, and is told again.
+    for (const key of [...this.presenceSent.keys()]) if (key.endsWith(`>${name}`)) this.presenceSent.delete(key);
     this.trace.push(`restart ${name}`);
   }
 
@@ -50,20 +75,39 @@ export class SimNetwork {
   call(node: string, effect: string, as: string, args: Value[] = []): Outcome {
     const here = this.node(node);
     const to = here.routeOf(effect, as, args);
-    if (!to) return here.call(effect, as, args);
-    const { outcome } = this.node(to).callFrom(effect, here.session(as), args, undefined, null);
-    this.trace.push(`call ${effect} from ${node} on ${to}: ${outcome.ok ? "ok" : (outcome.failure ?? outcome.reject)}`);
-    return outcome;
+    return to ? here.router!(to, effect, here.session(as), args, here.tenantOfSession(as)) : here.call(effect, as, args);
   }
 
-  // The copies a node has not had of another node's commits, each pair once.
-  stale(): { from: string; to: string }[] {
-    const out: { from: string; to: string }[] = [];
-    for (const [from, world] of this.nodes) for (const to of this.nodes.keys()) if (to !== from && this.node(to).copySeq(from) < world.seq) out.push({ from, to });
+  // The messages first of their intention whose effect runs on the node that sent them.
+  private local(): { node: string; job: Crossing }[] {
+    const out: { node: string; job: Crossing }[] = [];
+    for (const [node, world] of this.nodes) for (const job of world.localHeads()) out.push({ node, job });
     return out;
   }
 
+  // The copies a node has not had of another node's commits, each pair once.
+  // The copies, of state or of windows, a node has not had of another node, each pair once.
+  stale(): { from: string; to: string }[] {
+    const out: { from: string; to: string }[] = [];
+    for (const [from, world] of this.nodes) {
+      const windows = this.windowsOf(from);
+      for (const to of this.nodes.keys()) {
+        if (to !== from && (this.node(to).copySeq(from) < world.seq || this.presenceSent.get(`${from}>${to}`) !== windows)) out.push({ from, to });
+      }
+    }
+    return out;
+  }
+
+  private windowsOf(node: string): string {
+    return Buffer.from(encode(this.node(node).presenceSummary())).toString("base64");
+  }
+
   private copy(from: string, to: string): string {
+    const windows = this.windowsOf(from);
+    if (this.presenceSent.get(`${from}>${to}`) !== windows) {
+      this.node(to).applyPresence(from, this.node(from).presenceSummary());
+      this.presenceSent.set(`${from}>${to}`, windows);
+    }
     const copy = this.node(from).copyFor(this.node(to).copySeq(from));
     return copy ? `${this.node(to).applyCopy(from, copy)}` : "up to date";
   }
@@ -76,10 +120,36 @@ export class SimNetwork {
   }
 
   // One step of the network: a message waiting, chosen by the seed, meets one fault, or none. False when none waits.
-  step(faults: Fault[] = ["deliver", "twice", "lose", "lose answer", "restart", "copy", "lose copy"]): boolean {
-    const waiting = this.pending();
-    const stale = this.stale();
-    if (!waiting.length && !stale.length) return false;
+  step(faults: Fault[] = ["deliver", "twice", "lose", "lose answer", "restart", "copy", "lose copy", "local", "silent"]): boolean {
+    // A node that stops answering, or one that answers again.
+    if (faults.includes("silent") && this.roll() < 0.05) {
+      const node = this.names[Math.floor(this.roll() * this.names.length)]!;
+      if (this.silent.has(node)) this.silent.delete(node);
+      else this.silent.add(node);
+      this.trace.push(`${node} ${this.silent.has(node) ? "stops answering" : "answers again"}`);
+      return true;
+    }
+    const local = faults.includes("local") ? this.local() : [];
+    const deliverLocal = () => {
+      const { node, job } = local[Math.floor(this.roll() * local.length)]!;
+      this.trace.push(`deliver ${job.name} (${job.key}) at ${node}: ${this.node(node).step(job)}`);
+      return true;
+    };
+    if (local.length && this.roll() < 0.4) return deliverLocal();
+    const reachable = (from: string, to: string) => !this.silent.has(from) && !this.silent.has(to);
+    const waiting = this.pending().filter(({ from, to }) => reachable(from, to));
+    const stale = this.stale().filter(({ from, to }) => reachable(from, to));
+    if (!waiting.length && !stale.length) {
+      if (local.length) return deliverLocal();
+      if (this.silent.size && (this.pending().length || this.stale().length)) {
+        // What waits is for a node that does not answer: it answers again, as a node that came back.
+        const node = [...this.silent][0]!;
+        this.silent.delete(node);
+        this.trace.push(`${node} answers again`);
+        return true;
+      }
+      return false;
+    }
     const copying = faults.filter((one) => one === "copy" || one === "lose copy");
     if (stale.length && copying.length && (!waiting.length || this.roll() < 0.5)) {
       const { from, to } = stale[Math.floor(this.roll() * stale.length)]!;
@@ -87,8 +157,9 @@ export class SimNetwork {
       this.trace.push(fault === "copy" ? `copy ${from} to ${to}: ${this.copy(from, to)}` : `lose the copy of ${from} to ${to}`);
       return true;
     }
-    if (!waiting.length) return false;
-    faults = faults.filter((one) => one !== "copy" && one !== "lose copy");
+    if (!waiting.length) return local.length ? deliverLocal() : false;
+    faults = faults.filter((one) => one === "deliver" || one === "twice" || one === "lose" || one === "lose answer" || one === "restart");
+    if (!faults.length) return local.length ? deliverLocal() : false;
     const { from, to, job } = waiting[Math.floor(this.roll() * waiting.length)]!;
     const fault = faults[Math.floor(this.roll() * faults.length)]!;
     const sender = this.node(from);
@@ -119,8 +190,10 @@ export class SimNetwork {
   // Every message delivered, with no fault, until none waits; at most so many steps, for a program whose messages
   // never end.
   settle(limit = 10_000): number {
+    this.silent.clear();
     let steps = 0;
-    while (steps < limit && this.step(["deliver", "copy"])) steps++;
+    while (steps < limit && this.step(["deliver", "copy", "local"])) steps++;
+    if (steps >= limit) throw new Error(`the messages did not end after ${limit} steps`);
     return steps;
   }
 }

@@ -43,11 +43,11 @@ import { evalBound, evalExpr, type Env, type EvalHooks } from "../eval/eval.ts";
 import type { SExpr, SType } from "../syntax/expr.ts";
 import { parse, type Item, type Stmt } from "../syntax/parser.ts";
 import { CROSS, applySchedule, argsHash, callKey, conflictMark, foldCrossings, foreignDeliveries, rowPatch, textOf, touches, type Crossing, type Delivery, type Event, type PendingJob } from "../log/log.ts";
-import { clearEnded, DAY, indexMarks, personalSubjects, sealAgainst, unindexMarks } from "../value/personal.ts";
+import { clearEnded, DAY, indexMarks, personalSubjects, redactValue, sealAgainst, unindexMarks } from "../value/personal.ts";
 import { anyValue, equal, field, idKey, isTruthy, randomId, rec, reveal, vbool, vid, vint, vtext, NONE, listOf, type Value } from "../value/value.ts";
 import { accountId, CODE_LIFE_MS, CODES_PER_PERSON, codeKey, JOIN_FAILURES, JOIN_WINDOW_MS, newCode, newToken, hasRoom, openGate, take, tokenKey, verifyOperator, type Bucket } from "./call/admit.ts";
 import { deliverReady, headCrossing, readyHeads } from "./journal/crossing.ts";
-import { groupDomain, nodeOf, type Placed } from "./cluster.ts";
+import { domainOf, groupDomain, nodeOf, type Placed } from "./cluster.ts";
 import { placeOf } from "../check/place.ts";
 import { createFlowCache } from "./session/flow.ts";
 import { renameAnswered, renameCrossKey, renameEvent, renameGateKey, renameHeader, renameValue } from "../log/rename.ts";
@@ -58,7 +58,7 @@ import { type CallMode, type LiveCall, type Outcome, type Stamp } from "./call/o
 import { createPatchCache, fanout as runFanout } from "./session/patch.ts";
 import { homeOf, pathAt, placeOfPath } from "./session/address.ts";
 import { TRAIL_MAX } from "../wire/wire.ts";
-import { layerLocal, openSession, resetSurface as fillSurface, screenAllowed as allowScreen, type SessionState } from "./session/presence.ts";
+import { lastWindow, layerLocal, openSession, resetSurface as fillSurface, screenAllowed as allowScreen, type SessionState } from "./session/presence.ts";
 import { acquireSlots, pinSlot, releaseSlots, resolveQueueNeeds, touchSlots, unpinSlot, waitExpired, type Slot } from "./call/queue.ts";
 import { Halt, Reject, runStmts, type StmtHost } from "./call/stmt.ts";
 import { noteSession, projectSnapshot, publishSession, reconnectView, screenDocument, type SurfaceHost } from "./session/surface.ts";
@@ -307,14 +307,76 @@ export class World {
   }
 
   session(name: string, id?: Value): Value {
-    return openSession(this.sessions, this.present, name, id, this.homeScreen(), this.visibleShared(), () => this.newId());
+    const known = id ?? this.people?.get(name);
+    const made = openSession(this.sessions, this.present, name, known, this.homeScreen(), this.visibleShared(), () => this.newId(), !this.callerOnly(name));
+    this.people?.set(name, made);
+    return made;
   }
 
+  // A name a call is made as that is no window: the clock, the operator, a gate, or a call another node sent.
+  private callerOnly(name: string): boolean {
+    return name === "clock" || name === "operator" || name.startsWith("@") || this.prog.gates.some((gate) => gate.name === name);
+  }
+
+  // The people of a test run on many nodes, each the same person on every node.
+  people: Map<string, Value> | null = null;
+  // On a node of a test run on many nodes: how a test's call of a domain another node holds reaches it.
+  router: ((node: string, effect: string, caller: Value, args: Value[], tenant: Value | null) => Outcome) | null = null;
+
+  // The person of a device. On a node of a cluster, a device's account is on the node its token's hash falls on
+  // (docs/design/domains.md): one this node does not hold is the one the server asked that node for when the window
+  // came (`knowAccount`).
   account(token: string): Value {
-    return accountId(this.accounts, token, () => this.newId(), (key, id) => {
+    const key = tokenKey(token);
+    if (this.accountHome(key) !== null) {
+      const known = this.remoteAccounts.get(key);
+      if (!known) throw new Error("the account of this device is on another node, which was not asked");
+      return known;
+    }
+    return this.accountOfKey(key);
+  }
+
+  // On the node a device's account is on: its person, made when the device is new.
+  accountOfKey(key: string): Value {
+    return accountId(this.accounts, key, () => this.newId(), (made, id) => {
       if (this.rewrite || !this.headed) this.materialize();
-      persistAccount(this.journal(), key, id, { append: this.append, store: this.store });
+      persistAccount(this.journal(), made, id, { append: this.append, store: this.store });
     });
+  }
+
+  // ---- accounts on many nodes
+
+  // The people of devices whose accounts are on other nodes, as those nodes said when the windows came.
+  private remoteAccounts = new Map<string, Value>();
+
+  private idOfKey(key: string): Value | undefined {
+    return this.accounts.get(key) ?? this.remoteAccounts.get(key);
+  }
+
+  // The node a device's account, or a code of /account, is on, by the hash of its token or code: null when this one.
+  accountHome(key: string): string | null {
+    if (!this.placed) return null;
+    const node = nodeOf(this.placed.names, `account:${key}`);
+    return node === this.placed.self ? null : node;
+  }
+
+  knowAccount(token: string, id: Value) {
+    this.remoteAccounts.set(tokenKey(token), id);
+  }
+
+  // A token for a new device, whose account is on this node.
+  freshToken(): string {
+    for (;;) {
+      const token = newToken();
+      if (this.accountHome(tokenKey(token)) === null) return token;
+    }
+  }
+
+  private freshCode(): string {
+    for (;;) {
+      const code = newCode();
+      if (this.accountHome(codeKey(code)) === null) return code;
+    }
   }
 
   // ---- one person on more than one device
@@ -327,13 +389,13 @@ export class World {
   // A code that a second device gives to `join` to be the same person as the one who holds `token`. Null when
   // that token is not a person yet: a window that has not been opened has nobody to link.
   linkCode(token: string): string | null {
-    const id = this.accounts.get(tokenKey(token));
+    const id = this.idOfKey(tokenKey(token));
     if (!id) return null;
     const now = this.now();
     for (const [key, link] of this.links) if (link.expires <= now) this.links.delete(key);
     const mine = [...this.links].filter(([, link]) => equal(link.id, id));
     while (mine.length >= CODES_PER_PERSON) this.links.delete(mine.shift()![0]);
-    const code = newCode();
+    const code = this.freshCode();
     this.links.set(codeKey(code), { id, expires: now + CODE_LIFE_MS });
     return code;
   }
@@ -346,21 +408,35 @@ export class World {
     for (const [key, link] of this.links) if (link.expires <= now) this.links.delete(key);
     const mine = [...this.links].filter(([, link]) => equal(link.id, this.operatorId));
     while (mine.length >= CODES_PER_PERSON) this.links.delete(mine.shift()![0]);
-    const code = newCode();
+    const code = this.freshCode();
     this.links.set(codeKey(code), { id: this.operatorId, expires: now + CODE_LIFE_MS });
     return code;
   }
 
   // Every window that is the operator stops being it, and the codes not yet given are void. The count is how many were.
   unlinkOperator(): number {
-    let gone = 0;
-    for (const [key, id] of [...this.accounts]) {
-      if (!equal(id, this.operatorId)) continue;
-      this.accounts.delete(key);
-      gone++;
+    return this.signOut(this.operatorId).length;
+  }
+
+  // Every device of a person stops being them, but the one `keep` names, or only the one `only` names; the codes not
+  // yet given go too when every other device does. The answer is the hashes of the tokens of the devices that went,
+  // of this node's accounts and of those it knew from other nodes, whose windows are closed. On a node of a cluster,
+  // each node is asked.
+  signOut(id: Value, keep?: string, only?: string): string[] {
+    const gone: string[] = [];
+    let own = 0;
+    for (const map of [this.accounts, this.remoteAccounts]) {
+      for (const [key, other] of [...map]) {
+        if (key === keep || !equal(other, id) || (only !== undefined && key !== only)) continue;
+        map.delete(key);
+        this.seenAt.delete(key);
+        gone.push(key);
+        if (map === this.accounts) own++;
+      }
     }
-    for (const [key, link] of [...this.links]) if (equal(link.id, this.operatorId)) this.links.delete(key);
-    if (gone > 0) {
+    if (only === undefined) for (const [key, link] of [...this.links]) if (equal(link.id, id)) this.links.delete(key);
+    if (own > 0) {
+      // A person who left is not something that an appended frame can say, so the log is written whole.
       this.rewrite = true;
       this.saved();
     }
@@ -369,7 +445,7 @@ export class World {
 
   // Whether the window that holds `token` is the operator.
   isOperator(token: string): boolean {
-    const id = this.accounts.get(tokenKey(token));
+    const id = this.idOfKey(tokenKey(token));
     return !!id && equal(id, this.operatorId);
   }
 
@@ -377,6 +453,13 @@ export class World {
   // keeps giving codes that are not there is told to wait: the code is 50 bits and lives five minutes, and this
   // keeps a guess from being worth the time.
   join(code: string, address: string): { token: string } | "busy" | null {
+    const id = this.takeCode(code, address);
+    return id === null || id === "busy" ? id : this.newDevice(id);
+  }
+
+  // On the node a code is on: the person it was made for, once; null when it is not there, and busy when the address
+  // has given too many that were not.
+  takeCode(code: string, address: string): Value | "busy" | null {
     const now = this.now();
     const failed = this.joinFailures.get(address);
     if (failed && now - failed.since >= JOIN_WINDOW_MS) this.joinFailures.delete(address);
@@ -389,17 +472,27 @@ export class World {
       return null;
     }
     this.links.delete(key);
-    const token = newToken();
+    return link.id;
+  }
+
+  // A new device of a person, whose account is on this node.
+  newDevice(id: Value): { token: string } {
+    const token = this.freshToken();
     const hashed = tokenKey(token);
-    this.accounts.set(hashed, link.id);
+    this.accounts.set(hashed, id);
     if (this.rewrite || !this.headed) this.materialize();
-    persistAccount(this.journal(), hashed, link.id, { append: this.append, store: this.store });
+    persistAccount(this.journal(), hashed, id, { append: this.append, store: this.store });
     return { token };
+  }
+
+  // The person of a device, as this node knows it: null when none.
+  personOf(token: string): Value | null {
+    return this.idOfKey(tokenKey(token)) ?? null;
   }
 
   // The token of a window that was a person and is not now.
   signedOut(token: string): boolean {
-    return !this.accounts.has(tokenKey(token));
+    return !this.idOfKey(tokenKey(token));
   }
 
   // When each device was last seen by this server, by the hash of its token, in the wall clock: not in the log, so a
@@ -408,41 +501,40 @@ export class World {
 
   seen(token: string) {
     const key = tokenKey(token);
-    if (this.accounts.has(key)) this.seenAt.set(key, this.now());
+    if (this.idOfKey(key)) this.seenAt.set(key, this.now());
   }
 
   // The devices of the person who holds `token`: each by the hash of its token, which names it and lets no one in,
   // whether it is this one, and when this server last saw it.
-  devices(token: string): { device: string; current: boolean; seen: number | null }[] {
+  // On a node of a cluster, `others` are what the other nodes said of the person's devices (`devicesOf`).
+  devices(token: string, others: { device: string; seen: number | null }[] = []): { device: string; current: boolean; seen: number | null }[] {
     const mine = tokenKey(token);
-    const id = this.accounts.get(mine);
+    const id = this.idOfKey(mine);
     if (!id) return [];
-    return [...this.accounts]
-      .filter(([, other]) => equal(other, id))
-      .map(([key]) => ({ device: key, current: key === mine, seen: this.seenAt.get(key) ?? null }))
+    const seen = new Map<string, number | null>();
+    for (const { device, seen: at } of [...this.devicesOf(id), ...others]) {
+      const before = seen.get(device) ?? null;
+      seen.set(device, at === null ? before : before === null ? at : Math.max(before, at));
+    }
+    return [...seen]
+      .map(([device, at]) => ({ device, current: device === mine, seen: at }))
       .sort((a, b) => Number(b.current) - Number(a.current) || (b.seen ?? 0) - (a.seen ?? 0));
+  }
+
+  // The devices of a person this node holds or has seen, each with when this node last saw it.
+  devicesOf(id: Value): { device: string; seen: number | null }[] {
+    const keys = new Set<string>();
+    for (const [key, other] of this.accounts) if (equal(other, id)) keys.add(key);
+    for (const [key, other] of this.remoteAccounts) if (equal(other, id) && this.seenAt.has(key)) keys.add(key);
+    return [...keys].map((device) => ({ device, seen: this.seenAt.get(device) ?? null }));
   }
 
   // Every other device of the person who holds `token` stops being them, or the one `device` names. The count is how
   // many were.
   signOutOthers(token: string, device?: string): number {
     const mine = tokenKey(token);
-    const id = this.accounts.get(mine);
-    if (!id) return 0;
-    let gone = 0;
-    for (const [key, other] of [...this.accounts]) {
-      if (key === mine || !equal(other, id) || (device !== undefined && key !== device)) continue;
-      this.accounts.delete(key);
-      this.seenAt.delete(key);
-      gone++;
-    }
-    if (device === undefined) for (const [key, link] of [...this.links]) if (equal(link.id, id)) this.links.delete(key);
-    if (gone > 0) {
-      // A person who left is not something that an appended frame can say, so the log is written whole.
-      this.rewrite = true;
-      this.saved();
-    }
-    return gone;
+    const id = this.idOfKey(mine);
+    return id ? this.signOut(id, mine, device).length : 0;
   }
 
   bind(name: string, token: string): Value {
@@ -711,7 +803,7 @@ export class World {
       return { ok: false, failure: "forbidden" };
     }
     // On a node of a cluster, a call runs where its domain is; this node does not write another's rows.
-    const node = this.placed?.nodeOfCall(effect, args, caller, place?.k === "inside" ? place.id : null);
+    const node = this.placed?.nodeOfCall(effect, given, caller, place?.k === "inside" ? place.id : null);
     if (node && node !== this.placed!.self) {
       this.serverLog(`${effect} runs on node ${node}, where its domain is`);
       return { ok: false, failure: "elsewhere" };
@@ -882,7 +974,12 @@ export class World {
         const added = schedule.filter((op) => textOf(op, "op") === "after").length;
         if (this.pending.filter((job) => job.owner === owner).length + added > this.afterQuota) return { ok: false, failure: "quota" };
         if (forgets.length) {
-          for (const id of forgets) for (const op of [...deletionOps(id, this.deliveries, this.worldId, this.time), ...this.erasureOps(id)]) schedule.push(op);
+          // On a node of a cluster, every other node may hold something of the person, and is asked to delete it; a
+          // server alone asks each log it handed a copy to.
+          for (const id of forgets) {
+            const asked = this.placed ? this.placed.names.filter((node) => node !== this.placed!.self).map((node) => forgetOp(id, `f:${idKey(id)}:node:${node}`, this.worldId, this.time, node)) : deletionOps(id, this.deliveries, this.worldId, this.time);
+            for (const op of [...asked, ...this.erasureOps(id)]) schedule.push(op);
+          }
         }
         const final = new Map<string, Value>();
         for (const [name, value] of writes) final.set(name, value);
@@ -1169,7 +1266,7 @@ export class World {
     const from = `a:${address}`;
     if ((this.sockets.get(from) ?? 0) >= this.socketsPerAddress) return false;
     if ((this.sockets.get(person) ?? 0) >= this.socketsPerPerson) return false;
-    if (!this.accounts.has(tokenKey(token)) && !take(this.addresses, address, 1, this.addressQuota, this.quotaNow())) return false;
+    if (!this.idOfKey(tokenKey(token)) && !take(this.addresses, address, 1, this.addressQuota, this.quotaNow())) return false;
     this.sockets.set(from, (this.sockets.get(from) ?? 0) + 1);
     this.sockets.set(person, (this.sockets.get(person) ?? 0) + 1);
     return true;
@@ -1490,12 +1587,16 @@ export class World {
     runStmts(this.stmtHost(), [stmt], env, [], "test");
   }
 
-  // The first invariant that does not hold of the state now, said as it is written; null when they all hold.
-  brokenInvariant(): string | null {
+  // The first invariant that does not hold of the state now, said as it is written; null when they all hold. `seen`
+  // reads it as this node's windows do, with the other nodes' copies, for a test run on many nodes once every copy
+  // came.
+  brokenInvariant(seen = false): string | null {
     for (const rule of this.prog.invariants) {
       let held: Value;
       try {
-        held = this.ev(rule.expr, this.env(NONE));
+        const env = this.env(NONE);
+        if (seen) for (const [name, value] of this.visibleShared()) env.set(name, value);
+        held = this.ev(rule.expr, env);
       } catch (err) {
         return `invariant ${rule.text} could not be read: ${err instanceof Error ? err.message : String(err)}`;
       }
@@ -1504,22 +1605,28 @@ export class World {
     return null;
   }
 
+  // What is outside the program and not in a log, its databases and the writes they took, taken from another world:
+  // one started again, or another node of a test on many nodes, which reaches the same databases.
+  shareOutside(other: World) {
+    this.databases = other.databases;
+    this.memoryDone = other.memoryDone;
+    this.drivers = other.drivers;
+    this.testDatabases = other.testDatabases;
+  }
+
   // The same program, started again from this one's log, as a server that stopped and started: what was in memory
   // and not in the log is gone, and the outbox and the jobs are read back from the log. What is outside the
   // program stays: its databases, and the windows of a test, which are its people.
   restarted(): World {
-    const next = new World(this.prog, undefined, { ids: this.idSource });
+    const next = new World(this.prog, undefined, { ids: this.idSource, ...(this.placed ? { node: this.placed } : {}) });
     // The keys are not in the log, and stay where they are kept, as they do for a server that starts again.
     next.keys = this.keys;
     next.autoDeliver = this.autoDeliver;
     next.starts = this.starts;
     next.loadLog(this.exportLog());
-    next.databases = this.databases;
-    next.memoryDone = this.memoryDone;
-    next.drivers = this.drivers;
-    next.testDatabases = this.testDatabases;
+    next.shareOutside(this);
     next.dataDir = this.dataDir;
-    for (const [name, state] of this.sessions) next.session(name, state.id);
+    for (const [name, state] of this.sessions) if (!state.remote) next.session(name, state.id);
     // The people of a test were given their identities in memory, and keep them: no identity is handed out twice.
     next.nextId = Math.max(next.nextId, this.nextId);
     next.lastOutcome = this.lastOutcome;
@@ -1535,13 +1642,14 @@ export class World {
   }
 
   private invoke(stmt: { name: string; args: SExpr[]; as?: string; in?: SExpr }, env: Env, session: string): Value {
-    const as = stmt.as ?? this.forcedAs ?? ([...this.sessions.keys()].at(-1) ?? session);
+    const as = stmt.as ?? this.forcedAs ?? lastWindow(this.sessions) ?? session;
     if (stmt.as) this.session(stmt.as);
     const args = stmt.args.map((arg) => this.ev(arg, env));
     // In a test block `as operator` is the operator, the same name the program reads in `allow`.
     const caller = stmt.as === "operator" ? this.operatorId : stmt.as ? undefined : this.forcedCaller;
     const place = stmt.in ? this.ev(stmt.in, env) : undefined;
-    const outcome = this.inTenant(place, () => this.call(stmt.name, as, args, caller));
+    const node = this.router ? this.inTenant(place, () => this.routeOf(stmt.name, as, args, caller)) : null;
+    const outcome = node && this.router ? this.router(node, stmt.name, caller ?? this.session(as), args, place ?? this.tenantOfSession(as)) : this.inTenant(place, () => this.call(stmt.name, as, args, caller));
     this.lastOutcome = outcome;
     if (outcome.ok) this.sync(env);
     return outcome.ok ? outcome.result : NONE;
@@ -1570,6 +1678,12 @@ export class World {
   private fireJobs() {
     const due = this.pending.filter((job) => job.at <= this.time && !this.inFlight.has(job));
     for (const job of due) {
+      // On a node of a cluster, a job whose domain is another node's is sent there as a message.
+      const node = this.placed?.nodeOfCall(job.name, job.args, this.clockId, job.tenant ?? null);
+      if (node && node !== this.placed!.self) {
+        this.sendJob(job);
+        continue;
+      }
       const before = this.seq;
       const outcome = this.inTenant(job.tenant ?? null, () => this.call(job.name, "clock", job.args, this.clockId));
       if (outcome.ok === false && outcome.until) {
@@ -1608,6 +1722,12 @@ export class World {
       while (job.at <= this.time) {
         const env = this.env(this.clockId);
         const args = job.args.map((arg) => this.ev(arg, env));
+        // On a node of a cluster, a job of `every` runs on one node: its domain's, or for one that touches none, the
+        // node its name falls on.
+        if (!this.everyHere(job, args)) {
+          job.at = job.daily ? nextEvery(job, job.at) : job.at + BigInt(job.ms);
+          continue;
+        }
         if (!job.daily) {
           // A call that waits for a database ends on its own, and the next period is not held for it.
           const outcome = this.call(job.name, "clock", args, this.clockId);
@@ -1635,6 +1755,33 @@ export class World {
         job.at = nextEvery(job, job.at);
       }
     }
+  }
+
+  // A job of `after` without a key, due here, whose domain is another node's: this node stops it and sends it there
+  // as a message with a key of its own, by one event, so it is sent once and runs once there.
+  private sendJob(job: PendingJob) {
+    const stop = rec({ op: vtext("stop"), name: vtext(job.name), args: { t: "list", xs: job.args } });
+    const sent = rec({
+      op: vtext("after"),
+      name: vtext(job.name),
+      args: { t: "list", xs: job.args },
+      at: vint(this.time),
+      key: vtext(`job|${this.seq + 1n}|${job.name}`),
+      hash: vtext(this.hashArgs(job.args)),
+      from: vtext(this.worldId),
+      undo: vtext(""),
+      undoArgs: { t: "list", xs: [] },
+      ...(job.tenant ? { tenant: job.tenant } : {}),
+    });
+    const subjects: Value[] = [];
+    for (const arg of job.args) personalSubjects(arg, subjects);
+    if (this.markEvent("sent", subjects, "", [stop, sent])) this.pending = applySchedule([stop], this.pending);
+  }
+
+  private everyHere(job: EveryJob, args: Value[]): boolean {
+    if (!this.placed) return true;
+    const domain = domainOf(placeOf(this.prog).routes.get(job.name), args, this.clockId, null);
+    return nodeOf(this.placed.names, domain ?? groupDomain(`every:${job.daily?.key ?? job.name}`)) === this.placed.self;
   }
 
   // The names an effect reads: shared state, then the names the language binds, so nothing covers them.
@@ -1752,6 +1899,69 @@ export class World {
     return value;
   }
 
+  private forgetInCopies(id: Value) {
+    if (!this.copies.size) return;
+    for (const held of this.copies.values()) for (const [name, value] of held.values) held.values.set(name, redactValue(value, id));
+    this.copyGen += 1n;
+  }
+
+  // The windows of this node that are present, as another node shows them in its `presence`: each with its person,
+  // its place, and what it says there.
+  presenceSummary(): Value {
+    const xs: Value[] = [];
+    for (const name of [...this.present].sort()) {
+      const state = this.sessions.get(name);
+      if (!state || state.remote) continue;
+      xs.push(rec({
+        name: vtext(name),
+        id: state.id,
+        screen: vtext(state.screen),
+        args: { t: "list", xs: state.args },
+        tenant: state.tenant ?? NONE,
+        presence: rec(Object.fromEntries(state.presence)),
+      }));
+    }
+    return { t: "list", xs };
+  }
+
+  // What another node said of its windows: they are here, for `presence`, in place of what it said before, and the
+  // windows here are told.
+  applyPresence(node: string, summary: Value) {
+    if (!this.placed || node === this.placed.self || !this.placed.names.includes(node) || summary.t !== "list") return;
+    const prefix = `@${node}/`;
+    for (const name of [...this.sessions.keys()]) {
+      if (!name.startsWith(prefix)) continue;
+      this.sessions.delete(name);
+      this.present.delete(name);
+    }
+    for (const window of summary.xs) {
+      const name = field(window, "name");
+      const id = field(window, "id");
+      const screen = field(window, "screen");
+      const args = field(window, "args");
+      const tenant = field(window, "tenant");
+      const presence = field(window, "presence");
+      if (name?.t !== "text" || !id || screen?.t !== "text" || args?.t !== "list" || presence?.t !== "rec" || !this.prog.screens.has(screen.s)) continue;
+      const phantom = `${prefix}${name.s}`;
+      this.sessions.set(phantom, {
+        id,
+        locals: new Map(),
+        presence: new Map(presence.f),
+        cursor: 0n,
+        screen: screen.s,
+        args: args.xs,
+        ...(tenant && tenant.t !== "none" ? { tenant } : {}),
+        stack: [],
+        scroll: new Map(),
+        mode: "connected",
+        remote: node,
+      });
+      this.present.add(phantom);
+    }
+    this.copyGen += 1n;
+    this.lastChanged = { ...this.lastChanged, presence: rec({ count: vint(0) }) };
+  }
+
   // The number of the last commit of a node that this node's copy holds: 0 when it holds none.
   copySeq(node: string): bigint {
     return this.copies.get(node)?.seq ?? 0n;
@@ -1773,7 +1983,9 @@ export class World {
       return place?.k === "row" || place?.k === "org" || (place?.k === "group" && nodeOf(this.placed!.names, groupDomain(place.name)) === this.placed!.self);
     };
     const first = this.log[0]?.seq ?? this.seq + 1n;
-    const whole = since === 0n || first > since + 1n;
+    // A forget clears what it clears without saying each row, so a copy after one is all of it.
+    const forgot = (event: Event) => event.name === "forget" || listOf(event.schedule).some((op) => textOf(op, "op") === "forget");
+    const whole = since === 0n || first > since + 1n || this.log.some((event) => event.seq > since && forgot(event));
     const values: [string, Value][] = [];
     const rows: Value[] = [];
     if (whole) {
@@ -2106,9 +2318,13 @@ export class World {
     console.error(detail);
   }
 
+  // A test reads the state: on a node of a test run on many nodes, as its windows see it, with the others' copies.
   private sync(env: Env) {
-    for (const [name, value] of this.shared) env.set(name, value);
-    if (this.draft) for (const [name, value] of this.draft) env.set(name, value);
+    if (this.placed) for (const [name, value] of this.visibleShared()) env.set(name, value);
+    else {
+      for (const [name, value] of this.shared) env.set(name, value);
+      if (this.draft) for (const [name, value] of this.draft) env.set(name, value);
+    }
     this.scoped(env);
   }
 
@@ -2395,7 +2611,7 @@ export class World {
     this.closing ??= new Map(orphaned(tenant, this.shared).map((id) => [idKey(id), id]));
     for (const [key, id] of this.closing) {
       for (const [name, state] of this.sessions) {
-        if (state.tenant && idKey(state.tenant) === key) this.go(name, this.homeScreen().name, [], false);
+        if (!state.remote && state.tenant && idKey(state.tenant) === key) this.go(name, this.homeScreen().name, [], false);
       }
       const after = clearClosed(tenant, this.shared, id, CLOSE_ROWS);
       if (!after.size) {
@@ -2604,6 +2820,11 @@ export class World {
     return !this.placed || this.placed.nodeOfJob(job, this.clockId) === this.placed.self;
   }
 
+  // The messages first of their intention, due, whose effect runs on this node.
+  localHeads(): Crossing[] {
+    return readyHeads(this.outbox.heads(), this.time, (job) => job.kind !== "forget" && this.isHere(job));
+  }
+
   // The messages first of their intention, due, whose effect runs on another node, with that node's name.
   remoteHeads(): { job: Crossing; node: string }[] {
     if (!this.placed) return [];
@@ -2630,7 +2851,7 @@ export class World {
         this.serverLog(`${job.name} refused what followed ${job.source}, and is not sent again`);
         return "done";
       }
-      const undone = job.elseName ? this.runCrossing(job, job.elseName, job.elseArgs, gate) : "refused";
+      const undone = this.runFollow(job, job.elseName, job.elseArgs, "else", gate);
       if (undone !== "refused") return undone === "done" ? "done" : "held";
       return "retry";
     });
@@ -2646,6 +2867,9 @@ export class World {
     if (!subject) return "retry";
     const ok = this.guard(() => this.commitDeletion(subject, CROSS + job.key));
     if (!ok) return "retry";
+    // What the copy of the other nodes holds of the person goes too: the node that asked holds nothing of them now,
+    // and the others are asked as this one was.
+    this.forgetInCopies(subject);
     this.nextOrd.set(intent, job.ord + 1);
     return "done";
   }
@@ -2665,7 +2889,7 @@ export class World {
     if (job.ord !== (this.nextOrd.get(intent) ?? 0)) return "held";
     const result = this.guard(() => {
       this.lastCrossing = job;
-      const undone = job.elseName ? this.runCrossing(job, job.elseName, job.elseArgs, CROSS + mark) : "refused";
+      const undone = this.runFollow(job, job.elseName, job.elseArgs, "else", CROSS + mark);
       if (undone !== "refused") return undone === "done" ? "done" : "held";
       return "retry";
     });
@@ -2678,19 +2902,48 @@ export class World {
     if (this.doneCross.has(job.key)) return true;
     const subjects: Value[] = [];
     if (job.kind !== "forget") for (const arg of [...job.args, ...job.elseArgs, ...job.thenArgs]) personalSubjects(arg, subjects);
+    return this.markEvent("ack", subjects, CROSS + job.key, []);
+  }
+
+  // The `else` of a message its effect refused, or the `then` of a write to a database: run here, or, on a node of a
+  // cluster where its domain is another node's, sent there as a message of its own by the event that marks the first
+  // one done, so it runs where it may.
+  private runFollow(job: Crossing, name: string, args: Value[], tag: "else" | "then", gate?: string): "done" | "refused" | "later" {
+    if (!name) return "refused";
+    const node = this.placed?.nodeOfCall(name, args, this.clockId, job.tenant ?? null);
+    if (!node || node === this.placed!.self) return this.runCrossing(job, name, args, gate);
+    const subjects: Value[] = [];
+    for (const arg of args) personalSubjects(arg, subjects);
+    const sent = rec({
+      op: vtext("after"),
+      name: vtext(name),
+      args: { t: "list", xs: args },
+      at: vint(this.time),
+      key: vtext(`${tag}|${job.key}`),
+      hash: vtext(this.hashArgs(args)),
+      from: vtext(this.worldId),
+      undo: vtext(""),
+      undoArgs: { t: "list", xs: [] },
+      ...(job.tenant ? { tenant: job.tenant } : {}),
+    });
+    return this.markEvent(tag, subjects, gate ?? CROSS + job.key, [sent]) ? "done" : "later";
+  }
+
+  // An event the clock commits that changes no value: it marks a message done by its key, and sends what it holds.
+  private markEvent(name: string, subjects: Value[], gateKey: string, schedule: Value[]): boolean {
     this.seq += 1n;
     const event: Event = {
       seq: this.seq,
       time: this.time,
       caller: this.clockId,
-      name: "ack",
+      name,
       args: { t: "list", xs: subjects },
       result: NONE,
       reads: { t: "list", xs: [] },
       writes: rec({}),
       schema: Object.fromEntries(this.prog.version),
-      schedule: { t: "list", xs: [] },
-      gateKey: CROSS + job.key,
+      schedule: { t: "list", xs: schedule },
+      gateKey,
       declassify: NONE,
       next: this.nextId,
       call: "",
@@ -2779,7 +3032,7 @@ export class World {
       if (this.outbox.head(job.intent) !== listed) return "held";
       this.outbox.delete(listed);
       this.lastCrossing = listed;
-      const undone = listed.elseName ? this.runCrossing(listed, listed.elseName, listed.elseArgs, CROSS + mark) : "refused";
+      const undone = this.runFollow(listed, listed.elseName, listed.elseArgs, "else", CROSS + mark);
       if (undone === "done") return "done";
       if (undone === "later") {
         this.outbox.add(listed);
@@ -2807,7 +3060,7 @@ export class World {
       this.serverLog(`${listed.name} refused what followed ${listed.source}, and is not sent again`);
       return this.acknowledge(listed) ? "done" : this.retryLater(listed);
     }
-    const undone = listed.elseName ? this.runCrossing(listed, listed.elseName, listed.elseArgs) : "refused";
+    const undone = this.runFollow(listed, listed.elseName, listed.elseArgs, "else");
     if (undone === "done") return "done";
     if (undone === "later") {
       this.outbox.add(listed);
@@ -2858,7 +3111,7 @@ export class World {
     }
     if (state.answer === "done") {
       if (!job.thenName) return this.acknowledge(job) ? "done" : keep();
-      const ran = this.runCrossing(job, job.thenName, job.thenArgs);
+      const ran = this.runFollow(job, job.thenName, job.thenArgs, "then");
       if (ran === "done") return "done";
       if (ran === "later") return keep();
       // The write is in the database, so it is not sent again: the message is done, and the server log says that
@@ -2869,7 +3122,7 @@ export class World {
     this.serverLog(state.answer === "conflict"
       ? `${exec.db}: the key ${job.key.slice(job.key.indexOf("|") + 1)} was written before with another statement or other values, so this one is not`
       : `${exec.db}: ${state.error!.message}`);
-    const undone = job.elseName ? this.runCrossing(job, job.elseName, job.elseArgs) : "refused";
+    const undone = this.runFollow(job, job.elseName, job.elseArgs, "else");
     if (undone === "done") return "done";
     if (undone === "later") return keep();
     return this.retryLater(job);
@@ -3393,26 +3646,25 @@ export class World {
 
 function deletionOps(id: Value, deliveries: { key: string; subjects: string[] }[], from: string, time: bigint): Value[] {
   const key = idKey(id);
-  const seen = new Set<string>();
-  const ops: Value[] = [];
-  for (const delivery of deliveries) {
-    if (!delivery.subjects.includes(key)) continue;
-    const mark = `f:${key}:${delivery.key}`;
-    if (seen.has(mark)) continue;
-    seen.add(mark);
-    ops.push(rec({
-      op: vtext("forget"),
-      name: vtext("forget"),
-      args: { t: "list", xs: [id] },
-      at: vint(time),
-      key: vtext(mark),
-      hash: vtext(argsHash([id])),
-      from: vtext(from),
-      undo: vtext(""),
-      undoArgs: { t: "list", xs: [] },
-    }));
-  }
-  return ops;
+  const marks = new Set<string>();
+  for (const delivery of deliveries) if (delivery.subjects.includes(key)) marks.add(`f:${key}:${delivery.key}`);
+  return [...marks].map((mark) => forgetOp(id, mark, from, time));
+}
+
+// A forget sent to another log, by its key; on a cluster, to the node it names.
+function forgetOp(id: Value, key: string, from: string, time: bigint, node?: string): Value {
+  return rec({
+    op: vtext("forget"),
+    name: vtext("forget"),
+    args: { t: "list", xs: [id] },
+    at: vint(time),
+    key: vtext(key),
+    hash: vtext(argsHash([id])),
+    from: vtext(from),
+    undo: vtext(""),
+    undoArgs: { t: "list", xs: [] },
+    ...(node ? { node: vtext(node) } : {}),
+  });
 }
 
 function operatorId(): Value {

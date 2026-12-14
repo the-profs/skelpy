@@ -3,11 +3,13 @@
 
 <template>
   <main>
+    <p class="here">{presence.count} here</p>
     <button type="button" @click="add_counter()">Add</button>
     <ul>
       <li s-for="c in all_counters key c.id">
         <span class="n">{c.n}</span>
         <button type="button" @click="bump(c.id)">Bump</button>
+        <button type="button" @click="bump_mine(c.id)">Mine</button>
       </li>
     </ul>
   </main>

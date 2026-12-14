@@ -15,7 +15,8 @@ import { analyzeEffect } from "./effect/effects.ts";
 // replica is placed as any name, and read on every node from the copy each node keeps of the others.
 export type Placement = { k: "group"; name: string } | { k: "row" } | { k: "org" };
 
-// How the domain of a call follows from its arguments: a group's; the row a parameter names, or the caller; the
+// How the domain of a call follows from its arguments: a group's; the row an argument names, by its place among the
+// arguments a call gives, which secrets are not, or the caller; the
 // organisation of the call; or none, as a call that touches only rows it makes, which runs where it is called.
 export type Route = { k: "group"; name: string } | { k: "row"; param: number } | { k: "caller" } | { k: "org" } | { k: "here" };
 
@@ -121,7 +122,8 @@ function makePlan(prog: Program): Plan {
     }
     const row = [...identities].find((key) => rows.includes(key.slice(0, key.indexOf("\0"))));
     const token = row?.slice(row.indexOf("\0") + 1) ?? "";
-    const param = token.startsWith("param:") ? effect.params.findIndex((one) => one.name === token.slice("param:".length)) : -1;
+    // The place of the parameter among the arguments a call gives, which a secret is not one of.
+    const param = token.startsWith("param:") ? effect.params.filter((one) => !one.secret).findIndex((one) => one.name === token.slice("param:".length)) : -1;
     routes.set(effect.name, param >= 0 ? { k: "row", param } : token === "caller" ? { k: "caller" } : { k: "here" });
   }
   return { names, groups, why, routes, problems };

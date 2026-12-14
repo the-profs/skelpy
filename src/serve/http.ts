@@ -11,9 +11,9 @@ import { encode, decode } from "../value/codec.ts";
 import { field, NONE, rec, setField, vtext, type Value } from "../value/value.ts";
 import { ROUTES } from "../wire/wire.ts";
 import { browserRuntime } from "./browser-runtime.ts";
-import { newToken } from "../runtime/call/admit.ts";
+import { newToken, tokenKey } from "../runtime/call/admit.ts";
 import { resultText } from "./args.ts";
-import { clusterOf, clusterRoute, forwardCall, misplaced, placedOf, startSender, type Cluster } from "./cluster.ts";
+import { clusterOf, clusterRoute, devicesElsewhere, forwardCall, joinAt, misplaced, placedOf, resolveAccount, signOutEverywhere, startSender, type Cluster } from "./cluster.ts";
 
 const LATENCY_MS = 300;
 const BAND_BYTES = 256;
@@ -342,11 +342,19 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
       const url = new URL(req.url);
       // What another node of the cluster sends: a message, a copy of its state, or a call of a domain this one holds.
       // The windows here are told what it changed.
-      if (opts.cluster && url.pathname.startsWith("/cluster/")) return clusterRoute(world, opts.cluster, req, () => void (world.afterCommit?.() ?? Promise.resolve()).then(() => broadcast(false)));
+      if (opts.cluster && url.pathname.startsWith("/cluster/")) {
+        return clusterRoute(world, opts.cluster, req, {
+          told: () => void (world.afterCommit?.() ?? Promise.resolve()).then(() => broadcast(false)),
+          signedOut: closeSignedOut,
+        });
+      }
       if (url.pathname === ROUTES.live) {
         if (!sameOrigin(req.headers.get("origin"), req.headers.get("host"))) return new Response("origin", { status: 403 });
-        const token = cookieToken(req, secureOf(req));
+        const token = cookieToken(req, secureOf(req), () => world.freshToken());
         const address = addressOf(req, srv.requestIP(req)?.address ?? null, trustProxy);
+        // On a node of a cluster, a device whose account another node holds is that node's person: asked now, and
+        // when that node does not answer, the window waits and comes again.
+        if (opts.cluster && !token.fresh && !(await resolveAccount(world, opts.cluster, token.value))) return new Response("the node of this account does not answer", { status: 503 });
         if (!world.admit(address, token.value)) return new Response("quota", { status: 429 });
         // A window whose first request is the socket keeps its identity from the answer to the upgrade.
         if (srv.upgrade(req, { data: { token: token.value, address }, ...(token.fresh ? { headers: { "set-cookie": token.header } } : {}) })) return undefined;
@@ -374,12 +382,9 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
         if (op !== undefined && !local) return new Response("forbidden", { status: 403 });
         if (op?.t === "text" && op.s === "operator-link") return Response.json({ ok: true, code: world.operatorCode(), minutes: 5 });
         if (op?.t === "text" && op.s === "operator-unlink") {
-          const gone = world.unlinkOperator();
+          const gone = opts.cluster ? await signOutEverywhere(world, opts.cluster, world.operatorId, undefined, undefined, closeSignedOut) : world.unlinkOperator();
           // A window that was the operator is closed now, and comes back as a stranger.
-          for (const [client, who] of sessions) {
-            const held = world.tokens.get(who);
-            if (held && world.signedOut(held)) (client as { close(): void }).close();
-          }
+          closeSignedOut([]);
           await world.afterCommit?.();
           return Response.json({ ok: true, gone });
         }
@@ -418,7 +423,7 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
         return Response.json({ ok: outcome.ok, failure: outcome.failure, reject: outcome.reject, ...(outcome.ok ? { result: resultText(outcome.result) } : {}), ...(erasing.length ? { erasing } : {}) });
       }
       if (url.pathname === ROUTES.account && req.method === "GET") {
-        const token = cookieToken(req, secureOf(req));
+        const token = cookieToken(req, secureOf(req), () => world.freshToken());
         const headers: Record<string, string> = { "content-type": "text/html", "cache-control": "no-store" };
         if (token.fresh) headers["set-cookie"] = token.header;
         return new Response(accountPage(), { headers });
@@ -426,29 +431,35 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
       if (url.pathname.startsWith(`${ROUTES.account}/`) && req.method === "POST") {
         const host = req.headers.get("host");
         if (!sameOrigin(req.headers.get("origin"), host)) return new Response("origin", { status: 403 });
-        const token = cookieToken(req, secureOf(req));
+        const token = cookieToken(req, secureOf(req), () => world.freshToken());
         const address = addressOf(req, srv.requestIP(req)?.address ?? null, trustProxy);
+        if (opts.cluster && !token.fresh && !(await resolveAccount(world, opts.cluster, token.value))) return new Response("the node of this account does not answer", { status: 503 });
         if (url.pathname === `${ROUTES.account}/link`) {
           const code = world.linkCode(token.value);
           return code ? Response.json({ code, minutes: 5 }) : new Response("open the app first", { status: 409 });
         }
         if (url.pathname === `${ROUTES.account}/join`) {
           const body = (await req.json().catch(() => ({}))) as { code?: unknown };
-          const joined = world.join(typeof body.code === "string" ? body.code : "", address);
+          const code = typeof body.code === "string" ? body.code : "";
+          const joined = opts.cluster ? await joinAt(world, opts.cluster, code, address) : world.join(code, address);
+          if (joined === "unreachable") return new Response("the node of this code does not answer", { status: 503 });
           if (joined === "busy") return new Response("wait", { status: 429 });
           if (!joined) return new Response("no such code", { status: 404 });
           return new Response("joined", { headers: { "set-cookie": sessionCookie(joined.token, secureOf(req)), "cache-control": "no-store" } });
         }
-        if (url.pathname === `${ROUTES.account}/devices`) return Response.json({ devices: world.devices(token.value) }, { headers: { "cache-control": "no-store" } });
+        if (url.pathname === `${ROUTES.account}/devices`) {
+          const person = world.personOf(token.value);
+          const others = opts.cluster && person ? await devicesElsewhere(world, opts.cluster, person) : [];
+          return Response.json({ devices: world.devices(token.value, others) }, { headers: { "cache-control": "no-store" } });
+        }
         if (url.pathname === `${ROUTES.account}/others`) {
           // One device the list names, or every other one.
           const body = (await req.json().catch(() => ({}))) as { device?: unknown };
-          const gone = world.signOutOthers(token.value, typeof body.device === "string" ? body.device : undefined);
+          const device = typeof body.device === "string" ? body.device : undefined;
+          const person = world.personOf(token.value);
+          const gone = opts.cluster && person ? await signOutEverywhere(world, opts.cluster, person, tokenKey(token.value), device, closeSignedOut) : world.signOutOthers(token.value, device);
           // A window of a device that was signed out is closed now, and comes back as a stranger.
-          for (const [client, who] of sessions) {
-            const held = world.tokens.get(who);
-            if (held && world.signedOut(held)) (client as { close(): void }).close();
-          }
+          closeSignedOut([]);
           return Response.json({ gone });
         }
         return new Response("not found", { status: 404 });
@@ -474,7 +485,7 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
         if (!world.prog.screens.has(name)) return new Response("no such screen", { status: 404 });
         return new Response(encode(world.screenPayload(name)), { headers: { "content-type": "application/octet-stream" } });
       }
-      const token = cookieToken(req, secureOf(req));
+      const token = cookieToken(req, secureOf(req), () => world.freshToken());
       const headers: Record<string, string> = { "content-type": "text/html", "cache-control": "no-store" };
       if (token.fresh) headers["set-cookie"] = token.header;
       return new Response(pageHtml(sheets(), world.prog), { headers });
@@ -511,7 +522,7 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
         }
         if (msg.t !== "rec") return;
         const kind = text(msg, "k");
-        if (!world.tokens.has(name)) world.bind(name, newToken());
+        if (!world.tokens.has(name)) world.bind(name, world.freshToken());
         if (kind === "hello") {
           const cursor = int(msg, "seq");
           const base = bool(msg, "base");
@@ -846,6 +857,16 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
     for (const screen of told) broadcast(false, screen);
   }
 
+  // The windows of devices that are not their person any more, signed out here or, by the hash of their tokens, on
+  // another node: closed, and they come back as strangers.
+  function closeSignedOut(keys: string[]) {
+    const gone = new Set(keys);
+    for (const [client, who] of sessions) {
+      const held = world.tokens.get(who);
+      if (held && (gone.has(tokenKey(held)) || world.signedOut(held))) (client as { close(): void }).close();
+    }
+  }
+
   function broadcast(full: boolean, onlyScreen?: string) {
     arm();
     world.fanout(() => {
@@ -895,12 +916,13 @@ export function thin(world: World, value: Value): Value {
   };
 }
 
-function cookieToken(req: Request, secure: boolean): { value: string; fresh: boolean; header: string } {
+// The token of a request's cookie, or a new one, made by `fresh`: on a node of a cluster, one whose account is on it.
+function cookieToken(req: Request, secure: boolean, fresh: () => string = newToken): { value: string; fresh: boolean; header: string } {
   const jar = req.headers.get("cookie") ?? "";
   const found = jar.split(";").map((part) => part.trim()).find((part) => part.startsWith("skelpy="));
   const value0 = found ? decoded(found.slice("skelpy=".length)) : null;
   if (found && value0) return { value: value0, fresh: false, header: "" };
-  const value = newToken();
+  const value = fresh();
   return { value, fresh: true, header: sessionCookie(value, secure) };
 }
 

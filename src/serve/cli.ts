@@ -30,7 +30,7 @@ import { renderErrors } from "../errors/render.ts";
 import { nearest } from "../errors/suggest.ts";
 import { callArgs, resultText } from "./args.ts";
 import { fixProgram } from "../tools/fix.ts";
-import { simulate, simulateTest } from "../runtime/simulate.ts";
+import { simulate, simulateClusterTest, simulateTest } from "../runtime/simulate.ts";
 import { groupDomain, nodeOf, parseNodes } from "../runtime/cluster.ts";
 import { placeText } from "../check/place.ts";
 import { writeAgents } from "../tools/agents.ts";
@@ -534,11 +534,12 @@ const COMMANDS: Record<string, Command> = {
       "--simulate": { kind: "switch", help: "run each test many times, with messages delayed, reordered, and delivered twice, the clock moving, and the server stopping between commits; say the seed that breaks a rule" },
       "--runs": { kind: "count", value: "<n>", help: "how many times each test runs under --simulate; 1000" },
       "--seed": { kind: "count", value: "<seed>", help: "under --simulate, run this seed alone and say each of its steps" },
+      "--nodes": { kind: "count", value: "<n>", help: "under --simulate, run each test on n nodes of a cluster, with a network that loses, repeats, and goes silent; 1" },
     },
     async run(a) {
       const target = a.pos[0] ?? ".";
       const simulating = a.flags.has("--simulate");
-      if (!simulating && (a.flags.has("--runs") || a.flags.has("--seed"))) throw new Usage("--runs and --seed are for --simulate");
+      if (!simulating && (a.flags.has("--runs") || a.flags.has("--seed") || a.flags.has("--nodes"))) throw new Usage("--runs, --seed, and --nodes are for --simulate");
       if (!existsSync(target)) throw new Error(`no file or folder ${target}`);
       // A folder with a sky.json that names its main is one program; any other folder holds programs.
       const one = statSync(target).isDirectory() && existsSync(join(target, "sky.json")) && entryOf(target);
@@ -709,10 +710,13 @@ const COMMANDS: Record<string, Command> = {
 // a rule is said with the steps that led there, and the command that replays it.
 function simulated(path: string, prog: ReturnType<typeof resolveProgram>, a: Parsed): number {
   const seed = a.flags.get("--seed");
+  const nodes = Number(a.flags.get("--nodes") ?? "1");
+  if (nodes < 1 || nodes > 26) throw new Usage("--nodes is from 1 to 26");
+  const on = nodes > 1 ? ` --nodes ${nodes}` : "";
   let broken = 0;
   if (typeof seed === "string") {
     for (const test of prog.tests) {
-      const found = simulateTest(prog, test, Number(seed));
+      const found = nodes > 1 ? simulateClusterTest(prog, test, Number(seed), nodes) : simulateTest(prog, test, Number(seed));
       if (!found) {
         console.log(`${path}: "${test.name}" holds with seed ${seed}`);
         continue;
@@ -723,14 +727,14 @@ function simulated(path: string, prog: ReturnType<typeof resolveProgram>, a: Par
     return broken;
   }
   const runs = Number(a.flags.get("--runs") ?? "1000");
-  for (const result of simulate(prog, runs)) {
+  for (const result of simulate(prog, runs, 1, nodes)) {
     if (!result.broken) {
       console.log(`${path}: "${result.test}" holds in ${result.runs} runs`);
       continue;
     }
     broken++;
     const steps = result.broken.trace.slice(-12);
-    console.error(`${path}: "${result.test}" breaks with seed ${result.broken.seed}: ${result.broken.reason}\n  the last steps:\n${steps.map((step) => `    ${step}`).join("\n")}\n  replay it: skelpy test ${path} --simulate --seed ${result.broken.seed}`);
+    console.error(`${path}: "${result.test}" breaks with seed ${result.broken.seed}: ${result.broken.reason}\n  the last steps:\n${steps.map((step) => `    ${step}`).join("\n")}\n  replay it: skelpy test ${path} --simulate${on} --seed ${result.broken.seed}`);
   }
   return broken;
 }
