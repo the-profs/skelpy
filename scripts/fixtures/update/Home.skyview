@@ -1,0 +1,14 @@
+<skelpy setup screen home>
+  import app
+  local draft = ""
+</skelpy>
+
+<template>
+  <main>
+    <h1>Notes</h1>
+    <label>Note <input s-model="draft" /></label>
+    <p class="said">{draft}</p>
+    <p class="kept">{app.kept} kept</p>
+    <button type="button" @click="app.keep()">Keep</button>
+  </main>
+</template>

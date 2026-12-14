@@ -1,4 +1,5 @@
 import type { ServerWebSocket } from "bun";
+import manifest from "../../package.json";
 import { createHash } from "crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, watch, writeFileSync } from "fs";
 import { basename, dirname, join, resolve } from "path";
@@ -635,6 +636,13 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
         const kind = text(msg, "k");
         if (!world.tokens.has(name)) world.bind(name, world.freshToken());
         if (kind === "hello") {
+          // A page of another version, its runtime or its look, is loaded again by the window, which keeps what it
+          // had set for the new page (docs/design/updates.md).
+          const pageSaid = text(msg, "page");
+          if (pageSaid && pageSaid !== pageVersion()) {
+            send(ws, rec({ k: vtext("reload") }));
+            return;
+          }
           const cursor = int(msg, "seq");
           const base = bool(msg, "base");
           world.arrive(name, cursor);
@@ -648,7 +656,11 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
           // A value its screen does not keep, or not of its kind, is left out.
           const kept = field(msg, "kept");
           if (opened && kept?.t === "rec") for (const [local, value] of kept.f) if (!world.windowValueError(name, local, value)) world.setLocal(name, local, value);
-          send(ws, base && cursor > 0n && opened ? world.reconnect(name, cursor) : navigated(world.snapshot(name, true), "replace"));
+          // A window drawn with another version of the program is sent its screen whole, with the new views; one of
+          // this version is brought up to date with what changed since it was last sent.
+          const drawn = text(msg, "drawn");
+          const same = !drawn || drawn === programVersion(world);
+          send(ws, base && cursor > 0n && opened && same ? world.reconnect(name, cursor) : versioned(navigated(world.snapshot(name, true), "replace")));
           world.markCaughtUp(name);
           flushTells();
           arrived(name);
@@ -816,6 +828,14 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
   const port = portOf(server);
   const reachAt = !opts.hostname || opts.hostname === "0.0.0.0" || opts.hostname === "::" ? "127.0.0.1" : opts.hostname.includes(":") ? `[${opts.hostname}]` : opts.hostname;
   let passing = 0;
+  // What a window was drawn with, which it says when it connects again: the version of the page, its runtime and its
+  // look, and of the program's screens.
+  let page: { prog: Program; version: string } | null = null;
+  const pageVersion = () => {
+    if (page?.prog !== world.prog) page = { prog: world.prog, version: digest(`${manifest.version}\0${opts.embedded ? runtime : ""}\0${pageHtml(sheets(), world.prog)}`) };
+    return page.version;
+  };
+  const versioned = (snapshot: Value): Value => (snapshot.t === "rec" ? setField(setField(snapshot, "page", vtext(pageVersion())), "drawn", vtext(programVersion(world))) : snapshot);
   // The loopback port on which a new version asks this server for its log, with the token of the lock.
   const control = logPath && world.at === null
     ? Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (req) => handOver(req) })
@@ -1211,6 +1231,23 @@ export function portOf(server: { port?: number }): number {
 
 // A snapshot with how the window moved, for its browser's history: `push` an address after the one it is at,
 // `back` to the one before, `restore` the one it left by a back that was refused, or `replace` the one it is at.
+// The version of a program's screens, as a window draws them: what each screen is and runs on the device. Kept for
+// each program, so `dev`'s reload makes a new one.
+const programVersions = new WeakMap<Program, string>();
+function programVersion(world: World): string {
+  let version = programVersions.get(world.prog);
+  if (!version) {
+    const screens = [...world.prog.screens.keys()].sort().map((name) => encode(world.screenPayload(name)));
+    version = digest(screens.map((bytes) => Buffer.from(bytes).toString("base64")).join("\0"));
+    programVersions.set(world.prog, version);
+  }
+  return version;
+}
+
+function digest(text: string): string {
+  return createHash("sha256").update(text).digest("hex").slice(0, 16);
+}
+
 function navigated(snapshot: Value, how: "push" | "back" | "restore" | "replace"): Value {
   return snapshot.t === "rec" && field(snapshot, "k")?.t === "text" ? setField(snapshot, "nav", vtext(how)) : snapshot;
 }

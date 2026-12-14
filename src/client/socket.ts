@@ -46,7 +46,16 @@ export type LiveHost = {
   useSend(send: (value: Value) => void): void;
 };
 
+// What the window was drawn with, the version of its page and of the program's screens, as the server said; it says
+// them when it connects again, so a server of another version sends it the new screen, or has it load the page again.
+let drawn = "";
+let pageVersion = "";
+// Where a page loaded again by a new version keeps, for the new page, what the window had set.
+const KEPT_KEY = "skelpy.kept";
+
 export function attachSocket(host: LiveHost) {
+  // A page loaded again by a new version starts with what the window had set before.
+  for (const [name, value] of takeKept()) host.page().kept.set(name, value);
   let ws: WebSocket;
   const send = (value: Value) => {
     if (ws && ws.readyState === WebSocket.OPEN) ws.send(encode(value));
@@ -74,7 +83,7 @@ export function attachSocket(host: LiveHost) {
       const at = address!.hello();
       // And the languages its browser prefers, for the texts of its views.
       // And what it set there, so a server it lost and found again holds what its inputs hold.
-      send(rec({ k: vtext("hello"), seq: vint(page.seq), base: { t: "bool", v: page.hasView }, path: vtext(at.path), trail: texts(at.trail), languages: texts([...navigator.languages]), kept: rec(Object.fromEntries(page.kept)) }));
+      send(rec({ k: vtext("hello"), seq: vint(page.seq), base: { t: "bool", v: page.hasView }, path: vtext(at.path), trail: texts(at.trail), languages: texts([...navigator.languages]), kept: rec(Object.fromEntries(page.kept)), drawn: vtext(drawn), page: vtext(pageVersion) }));
       for (const call of page.pending) host.dispatch(call);
     };
     ws.onmessage = (ev) => onMessage(host, decode(new Uint8Array(ev.data as ArrayBuffer)), send);
@@ -102,6 +111,31 @@ let shownScreen = "";
 let shownPath = "";
 let address: Address | undefined;
 
+// What the window had set, kept in the browser's session for the page that loads next; a browser that keeps nothing
+// loses it, and the page starts as a new one does.
+function keepForReload(kept: Map<string, Value>) {
+  try {
+    const bytes = encode(rec(Object.fromEntries(kept)));
+    let text = "";
+    for (const byte of bytes) text += String.fromCharCode(byte);
+    sessionStorage.setItem(KEPT_KEY, btoa(text));
+  } catch {
+    // Nothing is kept.
+  }
+}
+
+function takeKept(): [string, Value][] {
+  try {
+    const held = sessionStorage.getItem(KEPT_KEY);
+    sessionStorage.removeItem(KEPT_KEY);
+    if (!held) return [];
+    const value = decode(Uint8Array.from(atob(held), (c) => c.charCodeAt(0)));
+    return value.t === "rec" ? value.f : [];
+  } catch {
+    return [];
+  }
+}
+
 function texts(items: string[]): Value {
   return { t: "list", xs: items.map(vtext) };
 }
@@ -109,7 +143,14 @@ function texts(items: string[]): Value {
 function onMessage(host: LiveHost, msg: Value, send: (value: Value) => void) {
   const kind = textField(msg, "k");
   const page = host.page();
+  if (kind === "reload") {
+    keepForReload(page.kept);
+    location.reload();
+    return;
+  }
   if (kind === "snap") {
+    if (textField(msg, "drawn")) drawn = textField(msg, "drawn");
+    if (textField(msg, "page")) pageVersion = textField(msg, "page");
     const screen = textField(msg, "screen");
     const path = textField(msg, "path");
     // The first screen is where the page loaded, and the browser puts the focus there itself.

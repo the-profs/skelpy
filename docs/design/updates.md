@@ -1,6 +1,6 @@
 # Updates without downtime
 
-Status: built in part, on main and not released yet: the check and taking over (steps 1 and 2 below). For [roadmap](../roadmap.md) 6.1 (C3 in the [research](../research.md)). The choices below were made with the owner on 14 December 2026: a new version takes over from the running one between two processes, on the same address; the check refuses anything that would lose data; a window on a screen that changed is brought to the new one where it is; and one server comes first, the nodes of a cluster after.
+Status: built, on main and not released yet: the check, taking over, and the windows (the three steps below). For [roadmap](../roadmap.md) 6.1 (C3 in the [research](../research.md)). The choices below were made with the owner on 14 December 2026: a new version takes over from the running one between two processes, on the same address; the check refuses anything that would lose data; a window on a screen that changed is brought to the new one where it is; and one server comes first, the nodes of a cluster after.
 
 ## What happens today
 
@@ -30,7 +30,7 @@ A call a window made during the hand-over is answered by the new server: the win
 
 ## The windows
 
-A window says, when it connects, which version of the program and of the page it was drawn with. A window of the same version is brought up to date with a patch, as today. A window of another version is sent its screen whole, with the new views, and the values it had set there are put back, each where the new screen keeps one of its kind; a value the new screen does not keep is dropped. A window whose screen the new version no longer has, or no longer lets it open, goes to the first screen, and says that the program changed. A page whose runtime, stylesheets, or fonts changed is loaded again by the window itself, keeping in the browser's session the address and the values it had set, which it gives the new page.
+A window says, when it connects, which version of the program and of the page it was drawn with. A window of the same version is brought up to date with a patch, as today. A window of another version is sent its screen whole, with the new views, and the values it had set there are put back, each where the new screen keeps one of its kind; a value the new screen does not keep is dropped. A window whose screen the new version no longer has, or no longer lets it open, goes to the first screen, as at an address that names no screen, and the address bar says so. A page whose runtime, stylesheets, or fonts changed is loaded again by the window itself, keeping in the browser's session the address and the values it had set, which it gives the new page.
 
 ## Many nodes
 
@@ -40,4 +40,4 @@ A cluster is updated node by node, after this, with its own design: two versions
 
 1. The check: `skelpy check --log`, the rules above, `retired`, and the same check when a server opens its log. Built.
 2. Taking over: the hand-over between two servers on one log and one port, and a failed update that leaves the old one running; checked by starting a server, a window, and a second version in CI. Built, with one change to the plan: the two do not listen side by side, since a port shared so would also let two programs share one by mistake. The old one stops listening once the new one has the log, and the new one listens at once after, so the port is free for about a millisecond, in which a new connection is refused and a window tries again; what reached the old one while it decided is sent on to the new one.
-3. The windows: the version a window was drawn with, a screen brought to the new version where it is, and a page loaded again when its runtime changed; checked in three browsers.
+3. The windows: the version a window was drawn with, a screen brought to the new version where it is, and a page loaded again when its runtime changed; checked in three browsers. Built: `scripts/update.ts`.

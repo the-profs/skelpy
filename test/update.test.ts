@@ -9,7 +9,7 @@ import { decode, encode } from "../src/value/codec.ts";
 import { field, rec, vint, vtext, type Value } from "../src/value/value.ts";
 import { logHolder, readLogBytes } from "../src/log/disk.ts";
 import { serveProgram, takeOver } from "../src/serve/http.ts";
-import { folders, load, mistakesOf } from "./helpers.ts";
+import { folders, load, mistakesOf, serveMoved } from "./helpers.ts";
 
 const CLI = join(import.meta.dir, "../src/serve/cli.ts");
 const folder = folders("update");
@@ -277,4 +277,39 @@ describe("skelpy dev --take-over", () => {
       await next?.proc.exited;
     }
   }, 30000);
+});
+
+describe("a window drawn with another version", () => {
+  test("is sent its screen whole, and one of another page is told to load it again", async () => {
+    const server = serveMoved(`shared n = 0\neffect add() {\n  allow anyone\n  n <- n + 1\n}\nscreen Page {\n  text "{n}"\n}\n`, { port: 0, hostname: "127.0.0.1" });
+    try {
+      const hello = async (fields: Record<string, Value>, call = false) => {
+        const got: Value[] = [];
+        const ws = await new Promise<WebSocket>((resolve) => {
+          const socket = new WebSocket(`ws://127.0.0.1:${server.port}/live`, { headers: { origin: `http://127.0.0.1:${server.port}`, cookie: "skelpy=anna-token" } } as never);
+          socket.binaryType = "arraybuffer";
+          socket.onmessage = (ev) => got.push(decode(new Uint8Array(ev.data as ArrayBuffer)));
+          socket.onopen = () => resolve(socket);
+        });
+        ws.send(encode(rec({ k: vtext("hello"), base: { t: "bool", v: true }, ...fields })));
+        // A call, so the server has an event a window connecting again is brought up to date from.
+        if (call) ws.send(encode(rec({ k: vtext("call"), id: vtext("one"), name: vtext("add"), args: { t: "list", xs: [] }, field: vtext(""), gen: vint(0n) })));
+        for (let i = 0; i < 80 && got.length < (call ? 3 : 1); i++) await Bun.sleep(25);
+        ws.close();
+        return got[0]!;
+      };
+      const first = await hello({ seq: vint(0n) }, true);
+      const text = (msg: Value, name: string) => (field(msg, name) as { s: string } | undefined)?.s ?? "";
+      expect(text(first, "k")).toBe("snap");
+      const drawn = text(first, "drawn");
+      const page = text(first, "page");
+      expect(drawn).not.toBe("");
+      // The same version is brought up to date; another is sent its screen whole; another page is loaded again.
+      expect(text(await hello({ seq: vint(1n), drawn: vtext(drawn), page: vtext(page) }), "k")).toBe("patch");
+      expect(text(await hello({ seq: vint(1n), drawn: vtext("another"), page: vtext(page) }), "k")).toBe("snap");
+      expect(text(await hello({ seq: vint(1n), drawn: vtext(drawn), page: vtext("another") }), "k")).toBe("reload");
+    } finally {
+      server.stop(true);
+    }
+  });
 });
