@@ -1,5 +1,12 @@
 {
   "name": "teams",
   "version": "0.1.0",
-  "main": "teams.sky"
+  "main": "teams.sky",
+  "security": {
+    "manufacturer": "The Skelpy project, https://github.com/the-profs/skelpy",
+    "purpose": "Projects of companies kept apart, a person working in more than one (an example program of Skelpy)",
+    "contact": "https://github.com/the-profs/skelpy/security/advisories/new",
+    "disclosure": "https://github.com/the-profs/skelpy/blob/main/SECURITY.md",
+    "support": "2027-12-31"
+  }
 }

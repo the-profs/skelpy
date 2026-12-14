@@ -16,6 +16,7 @@ import { readSource } from "../syntax/source.ts";
 import { renderErrors } from "../errors/render.ts";
 import { World } from "../runtime/world.ts";
 import { readLogBytes } from "../log/disk.ts";
+import { programReport, securityText } from "./security.ts";
 import { diagnosticsOf } from "./diagnostics.ts";
 import { diffMaps, fieldLine, mapText, programMap } from "./map.ts";
 import { surfacesOf, surfaceText, type Surface } from "./surface.ts";
@@ -159,6 +160,13 @@ export const TOOLS: Tool[] = [
     title: "The record of processing",
     description: "The record of processing that article 30 of the GDPR asks for, from the program alone: each purpose and what it is for, the personal fields kept for it and whose, who receives them, the declarations that use them, the databases they are written to, and how long each is kept; the personal fields kept for no stated purpose; where it is all kept.",
     inputSchema: { type: "object", properties: { path: PATH }, required: ["path"], additionalProperties: false },
+    annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
+  },
+  {
+    name: "security",
+    title: "The security report",
+    description: "The program's security report, as the Cyber Resilience Act asks a product's technical documentation (Annex VII), as far as the program says it: the product, its architecture, its attack surface (every route, gate, other system, and widget), what each screen receives, a risk assessment against each requirement of Annex I that says who answers for it, naming the effects open to anyone that change something and the personal fields kept for no purpose, and its tests run once and under the simulation; with its software bill of materials in CycloneDX, and what the manufacturer has still to give in sky.json. Show the person what is missing and what it names: it is evidence, not a declaration of conformity.",
+    inputSchema: { type: "object", properties: { path: PATH, runs: { type: "integer", minimum: 1, maximum: 10000, description: "How many times each test runs under the simulation; 100." } }, required: ["path"], additionalProperties: false },
     annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
   },
   {
@@ -356,6 +364,12 @@ export class McpServer {
       case "processing": {
         const record = processingOf(this.compiled(this.inside(args.path)));
         return [processingText(record), record as unknown as Json];
+      }
+      case "security": {
+        const file = this.inside(args.path);
+        const runs = typeof args.runs === "number" && Number.isInteger(args.runs) && args.runs >= 1 && args.runs <= 10000 ? args.runs : 100;
+        const { report, sbom } = programReport(file, this.compiled(file, true), runs);
+        return [securityText(report), { report, sbom } as unknown as Json];
       }
       case "why": {
         const file = this.inside(args.path);

@@ -5,7 +5,14 @@
 // read from the manifest, and what is missing is said, never made up. It is evidence for the manufacturer, not a
 // declaration that the program conforms.
 import { createHash } from "crypto";
+import { existsSync, readFileSync } from "fs";
+import { basename, dirname, join, resolve } from "path";
+import manifestOfSkelpy from "../../package.json";
 import type { Program } from "../check/program.ts";
+import { showExpr } from "../syntax/show.ts";
+import { World } from "../runtime/world.ts";
+import { simulate } from "../runtime/simulate.ts";
+import { checkLock, checkManifest } from "../package/package.ts";
 import { placeText } from "../check/place.ts";
 import type { Lock, Security } from "../package/package.ts";
 import type { Simulated } from "../runtime/simulate.ts";
@@ -315,4 +322,29 @@ function bytes(n: number): string {
 
 function count(n: number, word: string): string {
   return `${n} ${word}${n === 1 ? "" : "s"}`;
+}
+
+// The report and the bill of materials of a program, at the path of its entry: what its manifest and its lock say
+// beside it, the server's limits as its world has them, and its tests run once and `runs` times under the
+// simulation as the evidence. What `skelpy security` writes and `skelpy mcp` answers.
+export function programReport(file: string, prog: Program, runs: number): { report: SecurityReport; sbom: Record<string, unknown>; broken: Simulated[] } {
+  const dir = dirname(resolve(file));
+  const manifestPath = join(dir, "sky.json");
+  const manifest = existsSync(manifestPath) ? checkManifest(JSON.parse(readFileSync(manifestPath, "utf8")), true) : null;
+  const lockPath = join(dir, "sky.lock.json");
+  const lock = existsSync(lockPath) ? checkLock(JSON.parse(readFileSync(lockPath, "utf8"))) : null;
+  const product: Product = {
+    name: manifest?.name ?? basename(file).replace(/\.sky$/, ""),
+    version: manifest?.version ?? "0.0.0",
+    skelpy: manifestOfSkelpy.version,
+    runtime: Bun.version,
+    security: manifest?.security ?? {},
+  };
+  const simulated = simulate(prog, runs);
+  const evidence: Evidence = { tests: prog.tests.map((test) => test.name), failures: new World(prog).runTests(), runs, simulated, invariants: prog.invariants.map((rule) => showExpr(rule.expr)) };
+  const world = new World(prog);
+  const limits: Limits = { socketsPerAddress: world.socketsPerAddress, socketsPerPerson: world.socketsPerPerson, newPeoplePerHour: world.addressQuota, callsPerHour: world.callQuota, bytesPerHour: world.byteQuota, jobsWaiting: world.afterQuota };
+  const report = securityReport(prog, product, limits, evidence);
+  const sbom = sbomOf(prog, product, lock && lock.format === 2 ? lock : null, (path) => (existsSync(join(dir, path)) ? new Uint8Array(readFileSync(join(dir, path))) : null));
+  return { report, sbom, broken: simulated.filter((one) => one.broken) };
 }

@@ -78,7 +78,7 @@ describe("skelpy mcp", () => {
     expect(init.protocolVersion).toBe("2025-06-18");
     expect(await old.answer({ jsonrpc: "2.0", method: "notifications/initialized" })).toBeNull();
     const tools = (await old.answer({ jsonrpc: "2.0", id: 3, method: "tools/list" }))!.result as { tools: { name: string }[] };
-    expect(tools.tools.map((tool) => tool.name)).toEqual(["list_sections", "get_documentation", "check", "test", "map", "surface", "processing", "why"]);
+    expect(tools.tools.map((tool) => tool.name)).toEqual(["list_sections", "get_documentation", "check", "test", "map", "surface", "processing", "security", "why"]);
     const wrong = await rpc(server, "tools/list", { _meta: { "io.modelcontextprotocol/protocolVersion": "1999-01-01" } });
     expect(wrong!.error).toMatchObject({ code: -32022, data: { requested: "1999-01-01" } });
     expect((await rpc(server, "nothing/here"))!.error!.code).toBe(-32601);
@@ -160,6 +160,16 @@ describe("skelpy mcp", () => {
     expect(changed.content[0]!.text).toBe("~ effect restock: allow was anyone, is caller == operator");
     const broken = folder({ "x.sky": "shared n = \n" });
     expect((await call(new McpServer(broken, "0.4.0"), "test", { path: "x.sky" })).isError).toBe(true);
+  });
+
+  test("writes the security report, with its bill of materials", async () => {
+    const server = new McpServer(folder(files()), "0.4.0");
+    const done = await call(server, "security", { path: ".", runs: 3 });
+    expect(done.isError).toBe(false);
+    expect(done.content[0]!.text).toContain("## 3. Cybersecurity risk assessment");
+    const said = done.structuredContent as { report: { missing: string[] }; sbom: { bomFormat: string } };
+    expect(said.sbom.bomFormat).toBe("CycloneDX");
+    expect(said.report.missing[0]).toStartWith("the manufacturer");
   });
 
   test("says what a screen receives, and why a value is what it is", async () => {
