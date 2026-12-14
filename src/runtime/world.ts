@@ -74,6 +74,9 @@ const WINDOW_VALUE_MAX = 64 * 1024;
 
 const memoKeyFor = callKey;
 
+// How long a node's word on its windows holds, three times how often it says it (serve/cluster.ts).
+const PRESENCE_SAID_MS = 30_000;
+
 type Waiter = {
   effect: string;
   as: string;
@@ -1940,14 +1943,11 @@ export class World {
 
   // What another node said of its windows: they are here, for `presence`, in place of what it said before, and the
   // windows here are told.
-  applyPresence(node: string, summary: Value) {
+  applyPresence(node: string, summary: Value, now = Date.now()) {
     if (!this.placed || node === this.placed.self || !this.placed.names.includes(node) || summary.t !== "list") return;
+    this.presenceSaid.set(node, now);
+    this.dropPresence(node);
     const prefix = `@${node}/`;
-    for (const name of [...this.sessions.keys()]) {
-      if (!name.startsWith(prefix)) continue;
-      this.sessions.delete(name);
-      this.present.delete(name);
-    }
     for (const window of summary.xs) {
       const name = field(window, "name");
       const id = field(window, "id");
@@ -1974,6 +1974,34 @@ export class World {
     }
     this.copyGen += 1n;
     this.lastChanged = { ...this.lastChanged, presence: rec({ count: vint(0) }) };
+  }
+
+  // When each other node last said which of its windows are present.
+  private presenceSaid = new Map<string, number>();
+
+  // The windows of another node, as it said them, gone from here: the screens they were on.
+  private dropPresence(node: string): string[] {
+    const prefix = `@${node}/`;
+    const screens = new Set<string>();
+    for (const [name, state] of [...this.sessions]) {
+      if (!name.startsWith(prefix)) continue;
+      screens.add(state.screen);
+      this.sessions.delete(name);
+      this.present.delete(name);
+    }
+    return [...screens];
+  }
+
+  // A node says its windows at least every ten seconds; one that has not for thirty is down, or cut off from this
+  // one, and its windows are no longer counted here. The screens whose presence changed, for their windows to be told.
+  expirePresence(now = Date.now()): string[] {
+    const screens = new Set<string>();
+    for (const [node, at] of [...this.presenceSaid]) {
+      if (now - at < PRESENCE_SAID_MS) continue;
+      this.presenceSaid.delete(node);
+      for (const screen of this.dropPresence(node)) screens.add(screen);
+    }
+    return [...screens];
   }
 
   // The number of the last commit of a node that this node's copy holds: 0 when it holds none.

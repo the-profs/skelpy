@@ -289,6 +289,19 @@ describe("what a window of a node reads, and where a call runs", () => {
     expect(ids(net.node("b").readSeen("accounts"))).toEqual(both);
   });
 
+  test("the windows of a node that stopped saying them leave the others' presence", () => {
+    const net = new SimNetwork(load(`${bank}\nscreen Page { text "{presence.count} here" }\n`), ["a", "b"]);
+    net.node("b").session("bruno");
+    net.settle();
+    const a = net.node("a");
+    const remote = () => [...a.sessions.keys()].filter((name) => name.startsWith("@b/"));
+    expect(remote()).toHaveLength(1);
+    // Said again within thirty seconds, they stay; past it, they go, and their screen is told.
+    expect(a.expirePresence(Date.now() + 10_000)).toEqual([]);
+    expect(a.expirePresence(Date.now() + 40_000)).toHaveLength(1);
+    expect(remote()).toHaveLength(0);
+  });
+
   test("a call made at one node runs on the node of its domain, and the window of the first sees it once the copy comes", () => {
     const net = new SimNetwork(load(bank), ["a", "b"]);
     const from = net.node("a").call("open_account", "anna");
