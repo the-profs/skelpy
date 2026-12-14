@@ -8,7 +8,7 @@ import { groupDomain, nodeOf, parseNodes, Placed, signedBy, signMessage, type No
 import { crossingOfValue, crossingValue } from "../runtime/journal/checkpoint.ts";
 import type { World } from "../runtime/world.ts";
 import { decode, encode } from "../value/codec.ts";
-import { codeKey, tokenKey } from "../runtime/call/admit.ts";
+import { codeKey, newToken, tokenKey } from "../runtime/call/admit.ts";
 import { field, NONE, rec, vbool, vint, vtext, type Value } from "../value/value.ts";
 import type { Outcome } from "../runtime/call/outcome.ts";
 
@@ -67,10 +67,12 @@ export function misplaced(world: World, initial: Map<string, Value>): string | n
   for (const [name, place] of plan.names) {
     const value = world.read(name);
     if (!value) continue;
-    if (place.k === "row" && value.t === "list") {
+    // A row is placed by its Id, and a row of an organisation by the organisation's.
+    const by = place.k === "row" ? "id" : place.k === "org" ? (world.prog.tenant!.organisations.has(name) ? "id" : world.prog.tenant!.field) : null;
+    if (by && value.t === "list") {
       const away = value.xs.find((row) => {
-        const id = field(row, "id");
-        return id ? !placed.holds(id) : false;
+        const id = field(row, by);
+        return id && id.t !== "none" ? !placed.holds(id) : false;
       });
       if (away) return `the log holds a row of ${name} that the list of nodes places on another node`;
     }
@@ -82,15 +84,45 @@ export function misplaced(world: World, initial: Map<string, Value>): string | n
   return null;
 }
 
+// How far apart the clocks of two nodes may be, and how long a request is taken: one older, or from later, is
+// refused, and one seen before within it is too, so a request caught on the way cannot be sent again.
+export const CLUSTER_SKEW_MS = 5 * 60_000;
+
+// The single-use words of the requests each node took, with when each may be forgotten.
+const usedWords = new WeakMap<Cluster, Map<string, number>>();
+
+function freshWord(cluster: Cluster, word: string, now: number): boolean {
+  let used = usedWords.get(cluster);
+  if (!used) usedWords.set(cluster, (used = new Map()));
+  for (const [seen, until] of used) {
+    if (until > now) break;
+    used.delete(seen);
+  }
+  if (used.has(word)) return false;
+  used.set(word, now + 2 * CLUSTER_SKEW_MS);
+  return true;
+}
+
+// What a request between nodes signs: the sending node's name, its time, a word used once, its route, and its body,
+// so a signature for one route opens no other and a request is taken once.
+function signedText(path: string, time: string, word: string, body: Uint8Array): string {
+  return `${path}\0${time}\0${word}\0${Buffer.from(body).toString("base64")}`;
+}
+
 // A request of another node of the cluster: signed with the key by the node it names, which is in the list and not
-// this one, or refused, with nothing said of why. The body is the value it carries.
-async function fromNode(cluster: Cluster, req: Request): Promise<{ from: string; value: Value } | Response> {
+// this one, within the time two clocks may differ, with a word not used before; or refused, with nothing said of
+// why. The body is the value it carries.
+async function fromNode(cluster: Cluster, req: Request, now = Date.now()): Promise<{ from: string; value: Value } | Response> {
   if (req.method !== "POST") return new Response("", { status: 405 });
   const from = req.headers.get("x-skelpy-node") ?? "";
   const signature = req.headers.get("x-skelpy-signature") ?? "";
+  const time = req.headers.get("x-skelpy-time") ?? "";
+  const word = req.headers.get("x-skelpy-word") ?? "";
   const body = new Uint8Array(await req.arrayBuffer());
-  const text = `${new URL(req.url).pathname}\0${Buffer.from(body).toString("base64")}`;
+  const text = signedText(new URL(req.url).pathname, time, word, body);
+  const at = Number(time);
   if (!cluster.nodes.some((node) => node.name === from && node.name !== cluster.self) || !signedBy(cluster.key, from, text, signature)) return new Response("", { status: 403 });
+  if (!Number.isFinite(at) || Math.abs(now - at) > CLUSTER_SKEW_MS || !/^[0-9a-f]{32}$/.test(word) || !freshWord(cluster, `${from}\0${word}`, now)) return new Response("", { status: 403 });
   try {
     return { from, value: decode(body) };
   } catch {
@@ -98,15 +130,22 @@ async function fromNode(cluster: Cluster, req: Request): Promise<{ from: string;
   }
 }
 
-// A request to another node, signed, over its path and its body, so a signature for one route does not open another.
+// A request to another node, signed, over its time, a word used once, its path, and its body.
 export async function toNode(cluster: Cluster, node: string, path: string, value: Value, fetcher: typeof fetch = fetch): Promise<Response> {
   const url = cluster.nodes.find((one) => one.name === node)?.url;
   if (!url) throw new Error(`node ${node} is not in the list of nodes`);
   const body = encode(value);
-  const text = `${path}\0${Buffer.from(body).toString("base64")}`;
+  const time = String(Date.now());
+  const word = newToken();
   const res = await fetcher(new URL(path, url), {
     method: "POST",
-    headers: { "x-skelpy-node": cluster.self, "x-skelpy-signature": signMessage(cluster.key, cluster.self, text), "content-type": "application/octet-stream" },
+    headers: {
+      "x-skelpy-node": cluster.self,
+      "x-skelpy-time": time,
+      "x-skelpy-word": word,
+      "x-skelpy-signature": signMessage(cluster.key, cluster.self, signedText(path, time, word, body)),
+      "content-type": "application/octet-stream",
+    },
     body,
   });
   if (!res.ok) throw new Error(`node ${node} answered ${res.status}`);

@@ -2,13 +2,14 @@
 // handed to the node of its effect's domain over a network that delays, duplicates, loses, reorders, and restarts.
 import { describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
+import { encode } from "../src/value/codec.ts";
 import { tmpdir } from "os";
 import { dirname, join } from "path";
 import { placeOf, placeText } from "../src/check/place.ts";
 import { nodeOf, parseNodes, Placed, rowDomain, signedBy, signMessage } from "../src/runtime/cluster.ts";
 import { SimNetwork } from "../src/runtime/network.ts";
 import { World } from "../src/runtime/world.ts";
-import { clusterOf, clusterRoute, devicesElsewhere, forwardCall, joinAt, misplaced, placedOf, resolveAccount, signOutEverywhere, startSender } from "../src/serve/cluster.ts";
+import { clusterOf, clusterRoute, devicesElsewhere, toNode, forwardCall, joinAt, misplaced, placedOf, resolveAccount, signOutEverywhere, startSender } from "../src/serve/cluster.ts";
 import { tokenKey } from "../src/runtime/call/admit.ts";
 import { field, randomId, seededIds, show, vint, vtext, type Value } from "../src/value/value.ts";
 import { load, programOf } from "./helpers.ts";
@@ -407,6 +408,24 @@ describe("two nodes over HTTP", () => {
       const stranger = await fetch(`${nodes[1]!.url}/cluster/accept`, { method: "POST", headers: { "x-skelpy-node": "z", "x-skelpy-signature": signMessage(key, "z", text) }, body });
       expect(stranger.status).toBe(403);
       expect(balanceIn(b, to.result)).toBe(125);
+      // A request taken once is not taken again, nor one signed long ago.
+      let caught: { url: string; init: RequestInit } | null = null;
+      const catcher = ((url: string | URL, init?: RequestInit) => {
+        caught = { url: String(url), init: init! };
+        return fetch(url, init);
+      }) as typeof fetch;
+      await toNode({ self: "a", nodes, key }, "b", "/cluster/presence", { t: "list", xs: [] }, catcher);
+      const again = await fetch(caught!.url, caught!.init);
+      expect(again.status).toBe(403);
+      const old = String(Date.now() - 10 * 60_000);
+      const word = "0".repeat(32);
+      const oldBody = encode({ t: "list", xs: [] });
+      const stale = await fetch(`${nodes[1]!.url}/cluster/presence`, {
+        method: "POST",
+        headers: { "x-skelpy-node": "a", "x-skelpy-time": old, "x-skelpy-word": word, "x-skelpy-signature": signMessage(key, "a", `/cluster/presence\0${old}\0${word}\0${Buffer.from(oldBody).toString("base64")}`) },
+        body: oldBody,
+      });
+      expect(stale.status).toBe(403);
       // A signature for one route does not open another.
       const moved = await fetch(`${nodes[1]!.url}/cluster/call`, { method: "POST", headers: { "x-skelpy-node": "a", "x-skelpy-signature": signMessage(key, "a", text) }, body });
       expect(moved.status).toBe(403);
@@ -452,6 +471,46 @@ describe("two nodes over HTTP", () => {
     const initial = new Map([...prog.shared.keys()].map((name) => [name, world.read(name)!] as const));
     world.loadLog(alone.exportLog());
     expect(misplaced(world, initial)).toBe("the log holds a row of accounts that the list of nodes places on another node");
+  });
+
+  test("nor one that holds an organisation another node holds", () => {
+    const prog = programOf({
+      "sky.json": '{ "name": "app", "version": "0.1.0", "main": "app.sky" }',
+      "app.sky": `record Org {
+  id: Id
+  name: Text
+}
+
+record Member {
+  id: Id
+  person: Id
+}
+
+shared orgs: List[Org] = []
+shared members: List[Member] = []
+
+tenant Org members Member
+
+effect open_org(name: Text) -> Id outside tenant {
+  allow anyone
+  let id = Id.new()
+  orgs[id] <- Org { id: id, name: name }
+  let member = Id.new()
+  members[member] <- Member { id: member, person: caller, org: id }
+  id
+}
+`,
+      "Home.skyview": "<skelpy setup screen home>\n  outside tenant\n</skelpy>\n\n<template>\n  <p>home</p>\n</template>\n",
+    });
+    const alone = new World(prog);
+    for (let i = 0; i < 20; i++) {
+      const made = alone.call("open_org", "anna", [vtext(`org ${i}`)]);
+      if (made.ok && nodeOf(["a", "b"], rowDomain(made.result)) === "b") break;
+    }
+    const world = new World(prog, undefined, { node: new Placed(prog, "a", ["a", "b"]) });
+    const initial = new Map([...prog.shared.keys()].map((name) => [name, world.read(name)!] as const));
+    world.loadLog(alone.exportLog());
+    expect(misplaced(world, initial)).toMatch(/^the log holds a row of (orgs|members) that the list of nodes places on another node$/);
   });
 });
 
@@ -617,5 +676,56 @@ effect forget_me() {
       expect({ seed, forgotten: net.node("a").forgotten(anna) }).toEqual({ seed, forgotten: true });
       for (const node of ["a", "b", "c"]) expect({ seed, node, holds: holds(net.node(node), "secret") }).toEqual({ seed, node, holds: false });
     }
+  });
+});
+
+describe("organisations on many nodes", () => {
+  test("a member opens the screens of an organisation another node holds", () => {
+    const prog = programOf({
+      "sky.json": '{ "name": "app", "version": "0.1.0", "main": "app.sky" }',
+      "app.sky": `record Org {
+  id: Id
+  name: Text
+}
+
+record Member {
+  id: Id
+  person: Id
+}
+
+shared orgs: List[Org] = []
+shared members: List[Member] = []
+
+tenant Org members Member
+
+effect open_org(name: Text) -> Id outside tenant {
+  allow anyone
+  let id = Id.new()
+  orgs[id] <- Org { id: id, name: name }
+  let member = Id.new()
+  members[member] <- Member { id: member, person: caller, org: id }
+  id
+}
+
+effect close_org() locks orgs {
+  allow anyone
+  drop orgs[tenant]
+}
+`,
+      "Home.skyview": "<skelpy setup screen home>\n  outside tenant\n</skelpy>\n\n<template>\n  <p>home</p>\n</template>\n",
+      "Room.skyview": "<skelpy setup screen>\n</skelpy>\n\n<template>\n  <p>room</p>\n</template>\n",
+    });
+    const net = new SimNetwork(prog, ["a", "b"]);
+    const org = net.node("a").call("open_org", "anna", [vtext("Acme")]);
+    if (!org.ok) throw new Error("not made");
+    net.node("b").session("bruno");
+    net.settle();
+    // Anna's window at node b, whose copy holds a's members.
+    expect(net.node("b").go("anna", "Room", [], true, org.result)).toBe(true);
+    expect(net.node("b").go("bruno", "Room", [], true, org.result)).toBe(false);
+    // The organisation taken away at its node, Anna's window at node b goes home once the copy comes.
+    expect(net.call("b", "close_org", "anna").ok).toBe(true);
+    net.settle();
+    expect(net.node("b").screenName("anna")).toBe("Home");
   });
 });
