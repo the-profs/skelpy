@@ -203,3 +203,51 @@ describe("an agent changes a running server only once a person says yes", () => 
     expect(states.redeem(late, "call", "shown")).toEqual({ ok: false, why: "stale" });
   });
 });
+
+describe("skelpy mcp, a process, on a running server", () => {
+  test("a client asks the person, and the call runs on their yes", async () => {
+    const dir = folder({ "app.sky": program });
+    const file = join(dir, "app.sky");
+    const server = serveProgram(program, { file, port: 0, hostname: "127.0.0.1" });
+    const mcp = Bun.spawn(["bun", join(import.meta.dir, "../src/serve/cli.ts"), "mcp", dir], { stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+    try {
+      const lines = mcp.stdout.pipeThrough(new TextDecoderStream()).getReader();
+      let buffered = "";
+      const next = async (): Promise<{ id: number; result?: Result; error?: unknown }> => {
+        while (!buffered.includes("\n")) {
+          const { value, done } = await lines.read();
+          if (done) throw new Error("skelpy mcp ended");
+          buffered += value;
+        }
+        const at = buffered.indexOf("\n");
+        const line = buffered.slice(0, at);
+        buffered = buffered.slice(at + 1);
+        return JSON.parse(line);
+      };
+      const meta = { "io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientInfo": { name: "test", version: "1" }, "io.modelcontextprotocol/clientCapabilities": { elicitation: {} } };
+      const send = (id: number, params: Record<string, unknown>) => {
+        mcp.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id, method: "tools/call", params: { ...params, _meta: meta } })}\n`);
+        mcp.stdin.flush();
+      };
+      const args = { path: "app.sky", effect: "write", args: ["from a process"] };
+      // The client is the person's: it shows the question, and here the person says no, then yes.
+      send(1, { name: "server_call", arguments: args });
+      const first = (await next()).result!;
+      expect(first.resultType).toBe("input_required");
+      send(2, { name: "server_call", arguments: args, requestState: first.requestState, inputResponses: { confirm: { action: "cancel" } } });
+      expect((await next()).result!.structuredContent).toEqual({ ran: false, answer: "cancel" });
+      send(3, { name: "server_call", arguments: args });
+      const second = (await next()).result!;
+      send(4, { name: "server_call", arguments: args, requestState: second.requestState, inputResponses: { confirm: YES } });
+      const ran = await next();
+      expect(ran.id).toBe(4);
+      expect(ran.result!.content[0]!.text).toMatch(/^ok\n[0-9a-f]{32}$/);
+      send(5, { name: "server_state", arguments: { path: "app.sky", name: "kept" } });
+      expect((await next()).result!.structuredContent).toEqual({ path: "kept", found: true, value: 1 });
+    } finally {
+      mcp.kill();
+      await mcp.exited;
+      server.stop(true);
+    }
+  });
+});

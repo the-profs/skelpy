@@ -232,7 +232,7 @@ Screens
 | **Addresses** | Each screen has its own URL, so the browser's back button and a reload work. |
 | **Modules and packages** | `use` another file. `skelpy add` installs a package, which is signed and checked against its hash. `skelpy move` moves a declaration and rewrites every file that names it. |
 | **One file to ship** | `skelpy build` writes a standalone server for Windows, Linux, and macOS, which needs nothing else installed. |
-| **AI agents** | `skelpy mcp` gives an agent the documentation and `check`, `test`, and `map`. `skelpy agents` writes `.mcp.json`, a section of `AGENTS.md`, and an Agent Skill into a project. |
+| **AI agents** | `skelpy mcp` gives an agent the documentation and `check`, `test`, and `map`, reads a running server, and changes it once a person says yes. `skelpy agents` writes `.mcp.json`, a section of `AGENTS.md`, and an Agent Skill into a project. |
 
 ## Get started
 

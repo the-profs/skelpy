@@ -268,6 +268,13 @@ describe("skelpy agents", () => {
     // The sections it names are sections of this version's documentation.
     const ids = new Set(sectionsOf().map((section) => section.id));
     for (const id of skill.match(/`((?:reference|guide)\/[a-z-]+)`/g) ?? []) expect(ids.has(id.slice(1, -1))).toBe(true);
+    // The tools it names are tools of the server, and so are those the server's instructions name.
+    const { TOOLS, INSTRUCTIONS } = require("../src/tools/mcp.ts") as typeof import("../src/tools/mcp.ts");
+    const tools = new Set(TOOLS.map((tool) => tool.name));
+    const named = [...(skill.match(/`(server_[a-z]+)`/g) ?? []).map((name) => name.slice(1, -1)), ...(INSTRUCTIONS.match(/\bserver_[a-z]+/g) ?? [])];
+    expect(named).toContain("server_call");
+    for (const name of named) expect(tools.has(name)).toBe(true);
+    expect(skill).toContain("## On a program that runs");
 
     // Run again, nothing changes; after an update, --check says what is stale and writes nothing.
     expect(writeAgents(dir, "0.4.0").map((one) => one.done)).toEqual(["current", "current", "current", "current"]);
