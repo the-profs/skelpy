@@ -418,10 +418,9 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
         // machine, and otherwise answered with the node, which a signed call is sent to.
         const node = opts.cluster ? world.inTenant(place?.t === "id" ? place : undefined, () => world.routeOf(effect.s, "operator", args.xs, world.operatorId)) : null;
         if (node && opts.cluster && !local) return Response.json({ ok: false, failure: `elsewhere: ${effect.s} runs on node ${node}` });
-        const first = node && opts.cluster
+        const outcome = node && opts.cluster
           ? await forwardCall(world, opts.cluster, node, effect.s, world.operatorId, args.xs, undefined, place?.t === "id" ? place : null)
-          : world.inTenant(place?.t === "id" ? place : undefined, () => world.call(effect.s, "operator", args.xs, world.operatorId, undefined, signed ?? undefined));
-        const outcome = first.ok === false && first.until ? await first.until : first;
+          : await world.ended(world.inTenant(place?.t === "id" ? place : undefined, () => world.call(effect.s, "operator", args.xs, world.operatorId, undefined, signed ?? undefined)));
         if (world.log.length !== before) {
           await world.afterCommit?.();
           broadcast(false);
