@@ -8,10 +8,11 @@ import { groupDomain, nodeOf, parseNodes, Placed, signedBy, signMessage, type No
 import { crossingOfValue, crossingValue } from "../runtime/journal/checkpoint.ts";
 import type { World } from "../runtime/world.ts";
 import { decode, encode } from "../value/codec.ts";
-import { field, rec, vtext, type Value } from "../value/value.ts";
-import type { Crossing } from "../log/log.ts";
+import { field, NONE, rec, vbool, vint, vtext, type Value } from "../value/value.ts";
+import type { Outcome } from "../runtime/call/outcome.ts";
 
-export const CLUSTER_ROUTE = "/cluster/accept";
+// The routes of one node of a cluster to another.
+export const CLUSTER_ROUTES = { accept: "/cluster/accept", copy: "/cluster/copy", call: "/cluster/call" } as const;
 
 export type Cluster = { self: string; nodes: Node[]; key: string };
 
@@ -67,55 +68,126 @@ export function misplaced(world: World, initial: Map<string, Value>): string | n
   return null;
 }
 
-// A message another node hands this one: signed with the key of the cluster by the node it names, or refused, with
-// nothing said of why. The answer is what this node did with it: done, duplicate, held, or retry.
-export async function acceptRoute(world: World, cluster: Cluster, req: Request): Promise<Response> {
+// A request of another node of the cluster: signed with the key by the node it names, which is in the list and not
+// this one, or refused, with nothing said of why. The body is the value it carries.
+async function fromNode(cluster: Cluster, req: Request): Promise<{ from: string; value: Value } | Response> {
   if (req.method !== "POST") return new Response("", { status: 405 });
   const from = req.headers.get("x-skelpy-node") ?? "";
   const signature = req.headers.get("x-skelpy-signature") ?? "";
   const body = new Uint8Array(await req.arrayBuffer());
-  const text = Buffer.from(body).toString("base64");
+  const text = `${new URL(req.url).pathname}\0${Buffer.from(body).toString("base64")}`;
   if (!cluster.nodes.some((node) => node.name === from && node.name !== cluster.self) || !signedBy(cluster.key, from, text, signature)) return new Response("", { status: 403 });
-  let job: Crossing;
-  let group: string;
   try {
-    const value = decode(body);
-    job = crossingOfValue(field(value, "job")!);
-    const named = field(value, "group");
-    group = named?.t === "text" ? named.s : "";
+    return { from, value: decode(body) };
   } catch {
     return new Response("", { status: 400 });
   }
-  if (!group) return new Response("", { status: 400 });
-  return new Response(world.accept(job, group));
 }
 
-// The loop that hands this node's messages to the nodes of their effects' domains: each first of its intention, one
-// at a time, the answer settled here. A node that does not answer is tried again, longer each time, up to 10 s.
+// A request to another node, signed, over its path and its body, so a signature for one route does not open another.
+export async function toNode(cluster: Cluster, node: string, path: string, value: Value, fetcher: typeof fetch = fetch): Promise<Response> {
+  const url = cluster.nodes.find((one) => one.name === node)?.url;
+  if (!url) throw new Error(`node ${node} is not in the list of nodes`);
+  const body = encode(value);
+  const text = `${path}\0${Buffer.from(body).toString("base64")}`;
+  const res = await fetcher(new URL(path, url), {
+    method: "POST",
+    headers: { "x-skelpy-node": cluster.self, "x-skelpy-signature": signMessage(cluster.key, cluster.self, text), "content-type": "application/octet-stream" },
+    body,
+  });
+  if (!res.ok) throw new Error(`node ${node} answered ${res.status}`);
+  return res;
+}
+
+// What another node sends: a message it hands this one, answered with what this node did with it, done,
+// duplicate, held, or retry; a copy of its state, answered with the number of its commit this node's copy holds; or
+// a call of a domain this node holds, run as the person who made it and answered with its outcome and the number of
+// the commit it made.
+export async function clusterRoute(world: World, cluster: Cluster, req: Request, told: () => void): Promise<Response> {
+  const path = new URL(req.url).pathname;
+  const got = await fromNode(cluster, req);
+  if (got instanceof Response) return got;
+  const { from, value } = got;
+  try {
+    if (path === CLUSTER_ROUTES.accept) {
+      const named = field(value, "group");
+      const group = named?.t === "text" ? named.s : "";
+      if (!group) return new Response("", { status: 400 });
+      const result = world.accept(crossingOfValue(field(value, "job")!), group);
+      told();
+      return new Response(result);
+    }
+    if (path === CLUSTER_ROUTES.copy) {
+      const seq = world.applyCopy(from, value);
+      told();
+      return new Response(String(seq));
+    }
+    if (path === CLUSTER_ROUTES.call) {
+      const effect = field(value, "effect");
+      const caller = field(value, "caller");
+      const args = field(value, "args");
+      const callId = field(value, "callId");
+      const tenant = field(value, "tenant");
+      if (effect?.t !== "text" || !caller || args?.t !== "list") return new Response("", { status: 400 });
+      let { outcome, seq } = world.callFrom(effect.s, caller, args.xs, callId?.t === "text" && callId.s ? callId.s : undefined, tenant && tenant.t !== "none" ? tenant : null);
+      if (outcome.ok === false && outcome.until) {
+        outcome = await outcome.until;
+        seq = world.seq;
+      }
+      if (world.afterCommit) await world.afterCommit();
+      told();
+      return new Response(encode(rec({
+        ok: vbool(outcome.ok),
+        failure: vtext(outcome.failure ?? ""),
+        reject: vtext(outcome.reject ?? ""),
+        result: outcome.ok ? outcome.result : NONE,
+        seq: vint(seq),
+      })));
+    }
+  } catch {
+    return new Response("", { status: 400 });
+  }
+  return new Response("", { status: 404 });
+}
+
+// A call this node routes to the node of its domain: the outcome there, once this node's copy holds the commit it
+// made, so the window that made it sees what it did, or after two seconds, when the copy is late.
+export async function forwardCall(world: World, cluster: Cluster, node: string, effect: string, caller: Value, args: Value[], callId: string | undefined, tenant: Value | null, fetcher: typeof fetch = fetch): Promise<Outcome> {
+  let answer: Value;
+  try {
+    const res = await toNode(cluster, node, CLUSTER_ROUTES.call, rec({ effect: vtext(effect), caller, args: { t: "list", xs: args }, callId: vtext(callId ?? ""), tenant: tenant ?? NONE }), fetcher);
+    answer = decode(new Uint8Array(await res.arrayBuffer()));
+  } catch {
+    world.serverLog(`node ${node}, where ${effect} runs, did not answer`);
+    return { ok: false, failure: "unavailable" };
+  }
+  const seq = field(answer, "seq");
+  for (let i = 0; i < 100 && seq?.t === "int" && world.copySeq(node) < seq.n; i++) await Bun.sleep(20);
+  const ok = field(answer, "ok");
+  if (ok?.t === "bool" && ok.v) return { ok: true, result: field(answer, "result") ?? NONE };
+  const failure = field(answer, "failure");
+  const reject = field(answer, "reject");
+  return { ok: false, ...(failure?.t === "text" && failure.s ? { failure: failure.s } : {}), ...(reject?.t === "text" && reject.s ? { reject: reject.s } : {}) };
+}
+
+// The loop that hands this node's messages to the nodes of their effects' domains, each first of its intention, one
+// at a time, and its copy to every other node after each commit. A node that does not answer is tried again, longer
+// each time, up to 10 s.
 export function startSender(world: World, cluster: Cluster, fetcher: typeof fetch = fetch): { stop(): void; kick(): void } {
-  const urls = new Map(cluster.nodes.map((node) => [node.name, node.url]));
   const flying = new Set<string>();
   const waitUntil = new Map<string, number>();
   const backoff = new Map<string, number>();
+  // What each other node's copy of this one holds, as it last said.
+  const theirs = new Map<string, bigint>();
   let stopped = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
 
-  const send = async (job: Crossing, node: string) => {
-    const id = `${job.intent}:${job.ord}:${job.key}`;
+  const attempt = async (id: string, node: string, run: () => Promise<void>) => {
     if (flying.has(id) || (waitUntil.get(node) ?? 0) > Date.now()) return;
     flying.add(id);
     try {
-      const body = encode(rec({ group: vtext(world.handGroup(job)), job: crossingValue(job) }));
-      const text = Buffer.from(body).toString("base64");
-      const res = await fetcher(new URL(CLUSTER_ROUTE, urls.get(node)!), {
-        method: "POST",
-        headers: { "x-skelpy-node": cluster.self, "x-skelpy-signature": signMessage(cluster.key, cluster.self, text), "content-type": "application/octet-stream" },
-        body,
-      });
-      if (!res.ok) throw new Error(`node ${node} answered ${res.status}`);
-      const result = await res.text();
+      await run();
       backoff.delete(node);
-      world.settleHanded(job, result);
     } catch {
       const wait = Math.min(10_000, (backoff.get(node) ?? 100) * 2);
       backoff.set(node, wait);
@@ -127,8 +199,22 @@ export function startSender(world: World, cluster: Cluster, fetcher: typeof fetc
 
   const pass = () => {
     if (stopped) return;
-    for (const { job, node } of world.remoteHeads()) void send(job, node);
-    timer = setTimeout(pass, 200);
+    for (const { job, node } of world.remoteHeads()) {
+      void attempt(`job:${job.intent}:${job.ord}:${job.key}`, node, async () => {
+        const res = await toNode(cluster, node, CLUSTER_ROUTES.accept, rec({ group: vtext(world.handGroup(job)), job: crossingValue(job) }), fetcher);
+        world.settleHanded(job, await res.text());
+      });
+    }
+    for (const node of cluster.nodes) {
+      if (node.name === cluster.self) continue;
+      const copy = world.copyFor(theirs.get(node.name) ?? 0n);
+      if (!copy) continue;
+      void attempt(`copy:${node.name}`, node.name, async () => {
+        const res = await toNode(cluster, node.name, CLUSTER_ROUTES.copy, copy, fetcher);
+        theirs.set(node.name, BigInt(await res.text()));
+      });
+    }
+    timer = setTimeout(pass, 100);
   };
   pass();
   return {

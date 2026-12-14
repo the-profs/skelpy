@@ -1,0 +1,14 @@
+<skelpy setup screen home>
+</skelpy>
+
+<template>
+  <main>
+    <button type="button" @click="add_counter()">Add</button>
+    <ul>
+      <li s-for="c in all_counters key c.id">
+        <span class="n">{c.n}</span>
+        <button type="button" @click="bump(c.id)">Bump</button>
+      </li>
+    </ul>
+  </main>
+</template>

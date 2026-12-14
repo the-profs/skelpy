@@ -1,0 +1,30 @@
+// Counters spread over the nodes of a cluster by their Id (scripts/nodes.ts): each window lists every counter, its
+// node's and the copy of the other's, and a bump of one runs on the node that holds it.
+record Counter {
+  id: Id
+  n: Int
+}
+
+shared counters: List[Counter] = []
+
+view CounterRow(Counter) {
+  allow anyone
+  id
+  n
+}
+
+flow all_counters(counters) as CounterRow limit 50
+
+effect add_counter() -> Id {
+  allow anyone
+  let id = Id.new()
+  counters[id] <- Counter { id: id, n: 0 }
+  id
+}
+
+effect bump(id: Id) {
+  allow anyone
+  if counters[id] is some(c) {
+    counters[id].n <- c.n + 1
+  }
+}

@@ -1,6 +1,6 @@
 # Many domains on many machines
 
-Status: built in part, on main and not released yet: the plan, `skelpy place`, and a message handed to the node of its domain, in one process over a network that loses, duplicates, reorders, and restarts, and between two processes over HTTP (step 1 below). For [roadmap](../roadmap.md) 5.3. The choices below were made with the owner on 14 December 2026: the rows of a collection are spread over the machines by a hash of their `Id`, with what must stay together kept together; the operator gives the list of machines, and they talk over HTTPS, each message signed with a key of the cluster; and each machine keeps a copy of the rows of the others, which its windows read. The domains themselves, their delivery, and `forget` across logs are in the roadmap, and built for one process since 0.3.0: this is where each domain runs.
+Status: built in part, on main and not released yet: the plan, `skelpy place`, a message handed to the node of its domain, calls routed to the node of their domain, and the copy of the other nodes' rows that windows read, in one process over a network that loses, duplicates, reorders, and restarts, and between two processes over HTTP and in a browser (steps 1 and 2 below). For [roadmap](../roadmap.md) 5.3. The choices below were made with the owner on 14 December 2026: the rows of a collection are spread over the machines by a hash of their `Id`, with what must stay together kept together; the operator gives the list of machines, and they talk over HTTPS, each message signed with a key of the cluster; and each machine keeps a copy of the rows of the others, which its windows read. The domains themselves, their delivery, and `forget` across logs are in the roadmap, and built for one process since 0.3.0: this is where each domain runs.
 
 ## What a machine holds
 
@@ -11,6 +11,7 @@ The program says what must stay together, and the compiler reads it:
 - A scalar, `stock`, is one domain.
 - A collection is spread by row: each row is placed by its `Id`.
 - Except what an effect keeps in one transaction with something else. An effect that reads a collection whole, with `locks`, or reads a relation, keeps that collection in one domain. An effect that writes one row with a scalar keeps the collection with the scalar. An effect that makes a row with its first ties keeps the row's collection with the relation's. Each of these joins two names into one group, and a group is one domain, placed by its name.
+- A replica is placed as any name, and every node reads it from its copy, which may be old, as a replica is.
 - In a program that keeps organisations apart, an organisation is one domain with every row of it: its rows are placed by their organisation, a `locks` reads the rows of one organisation, and so are the effects that make one with its first rows.
 
 The rows of a collection that nothing joins are placed one by one, by a hash of the row's `Id` and of each node's name, the node with the highest hash holding it (rendezvous hashing). A hot collection is spread over every node, and a node added moves only the rows it now wins. An `Id` made by `Id.new()` for a row of such a collection is drawn until it falls on the node that makes it, so the effect that makes a row runs where the row will be, and nothing moves after.
@@ -34,7 +35,7 @@ A window is on one node. Each node keeps a copy of the rows of the others, sent 
 ## What is built, in order
 
 1. The plan: the groups from the program, the hash, `skelpy place`; a message handed to the node of its domain over a network that delays, duplicates, drops, and reorders, in one process; two processes on one machine that hand each other a message over HTTP, signed, in CI. Built.
-2. Calls routed to the node of their domain, and the copy of the other nodes' rows that windows read.
-3. `forget` and `forgotten` across nodes, a node that does not answer in `skelpy test --simulate`, and a cluster of three processes in CI.
+2. Calls routed to the node of their domain, and the copy of the other nodes' rows that windows read. Built.
+3. A person known on every node, so a browser is one person at any node; `forget` and `forgotten` across nodes, with the copies; a node that does not answer in `skelpy test --simulate`; and a cluster of three processes in CI.
 
 Not in this milestone: moving domains when the list changes, a node that takes over a dead one's domains (replication and failover).

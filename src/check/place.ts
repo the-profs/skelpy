@@ -11,9 +11,9 @@
 import type { Program } from "./program.ts";
 import { analyzeEffect } from "./effect/effects.ts";
 
-// Where a name is: in a group, one domain; spread by row, each row placed by its `Id`; with its organisation; or, a
-// replica, copied to every node.
-export type Placement = { k: "group"; name: string } | { k: "row" } | { k: "org" } | { k: "copy" };
+// Where a name is: in a group, one domain; spread by row, each row placed by its `Id`; or with its organisation. A
+// replica is placed as any name, and read on every node from the copy each node keeps of the others.
+export type Placement = { k: "group"; name: string } | { k: "row" } | { k: "org" };
 
 // How the domain of a call follows from its arguments: a group's; the row a parameter names, or the caller; the
 // organisation of the call; or none, as a call that touches only rows it makes, which runs where it is called.
@@ -63,7 +63,7 @@ function makePlan(prog: Program): Plan {
   for (const effect of prog.effects.values()) {
     const found = analyzeEffect(prog, effect);
     const rows = [...new Set([...found.identities].map((key) => key.slice(0, key.indexOf("\0"))))];
-    const names = [...new Set([...found.whole, ...rows])].filter((name) => prog.shared.has(name) && !prog.shared.get(name)!.replicaOf);
+    const names = [...new Set([...found.whole, ...rows])].filter((name) => prog.shared.has(name));
     touched.set(effect.name, { names, rows, identities: found.identities });
     for (const name of effect.locks) {
       if (byOrg(name)) continue;
@@ -89,11 +89,6 @@ function makePlan(prog: Program): Plan {
   const groups = new Map<string, string[]>();
   for (const shared of prog.shared.values()) {
     const name = shared.name;
-    if (shared.replicaOf) {
-      names.set(name, { k: "copy" });
-      why.set(name, `a copy of ${shared.replicaOf}, kept on every node`);
-      continue;
-    }
     if (byOrg(name)) {
       names.set(name, { k: "org" });
       why.set(name, "each row is its organisation's, and stays with it");
@@ -137,8 +132,9 @@ export function placeText(prog: Program, nodeOfGroup?: (group: string) => string
   const plan = placeOf(prog);
   const lines: string[] = [];
   for (const [name, place] of [...plan.names].sort(([a], [b]) => (a < b ? -1 : 1))) {
-    const where = place.k === "group" ? `group ${place.name}${nodeOfGroup ? `, on ${nodeOfGroup(place.name)}` : ""}` : place.k === "row" ? "spread by row" : place.k === "org" ? "with its organisation" : "on every node";
-    lines.push(`${name}: ${where}; ${plan.why.get(name)}`);
+    const where = place.k === "group" ? `group ${place.name}${nodeOfGroup ? `, on ${nodeOfGroup(place.name)}` : ""}` : place.k === "row" ? "spread by row" : "with its organisation";
+    const copy = prog.shared.get(name)?.replicaOf ? `; a copy of ${prog.shared.get(name)!.replicaOf}, read on every node` : "";
+    lines.push(`${name}: ${where}; ${plan.why.get(name)}${copy}`);
   }
   for (const problem of plan.problems) lines.push(`cannot be placed: ${problem}`);
   return lines.join("\n");

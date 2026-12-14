@@ -8,7 +8,7 @@ import { placeOf, placeText } from "../src/check/place.ts";
 import { nodeOf, parseNodes, Placed, rowDomain, signedBy, signMessage } from "../src/runtime/cluster.ts";
 import { SimNetwork } from "../src/runtime/network.ts";
 import { World } from "../src/runtime/world.ts";
-import { acceptRoute, clusterOf, misplaced, placedOf, startSender } from "../src/serve/cluster.ts";
+import { clusterOf, clusterRoute, forwardCall, misplaced, placedOf, startSender } from "../src/serve/cluster.ts";
 import { field, randomId, seededIds, show, vint, type Value } from "../src/value/value.ts";
 import { load, programOf } from "./helpers.ts";
 
@@ -165,13 +165,17 @@ effect add(label: Text) {
   });
 });
 
+// The balance of an account on the node that holds it.
+const balance = (net: SimNetwork, node: string, id: Value): number => balanceIn(net.node(node), id);
+
+const balanceIn = (world: World, id: Value): number => {
+  const rows = world.read("accounts");
+  const row = rows?.t === "list" ? rows.xs.find((one) => show(field(one, "id")!) === show(id)) : undefined;
+  const value = row ? field(row, "balance") : undefined;
+  return value?.t === "int" ? Number(value.n) : -1;
+};
+
 describe("a message to another node", () => {
-  const balance = (net: SimNetwork, node: string, id: Value): number => {
-    const rows = net.node(node).read("accounts");
-    const row = rows?.t === "list" ? rows.xs.find((one) => show(field(one, "id")!) === show(id)) : undefined;
-    const value = row ? field(row, "balance") : undefined;
-    return value?.t === "int" ? Number(value.n) : -1;
-  };
   const accountsOn = (net: SimNetwork, node: string) => {
     const rows = net.node(node).read("accounts");
     return rows?.t === "list" ? rows.xs.length : 0;
@@ -195,7 +199,7 @@ describe("a message to another node", () => {
     // The message waits on a for b, and b has not run it.
     expect(net.pending().map(({ from, to, job }) => `${from}>${to} ${job.name}`)).toEqual(["a>b receive"]);
     expect(balance(net, "b", to.result)).toBe(100);
-    expect(net.settle()).toBe(1);
+    net.settle();
     expect(balance(net, "a", from.result)).toBe(70);
     expect(balance(net, "b", to.result)).toBe(130);
     expect(net.pending()).toEqual([]);
@@ -245,18 +249,126 @@ describe("a message to another node", () => {
       expect({ seed, total }).toEqual({ seed, total: 100 * accounts.length });
       expect(sent).toBeGreaterThan(0);
       for (const node of ["a", "b", "c"]) expect(net.node(node).outbox.size).toBe(0);
+      // Every node's windows see every account, as it is on the node that holds it.
+      const truth = accounts.map(({ node, id }) => `${show(id)}=${balance(net, node, id)}`).sort();
+      for (const node of ["a", "b", "c"]) {
+        const seen = net.node(node).readSeen("accounts");
+        const rows = seen?.t === "list" ? seen.xs.map((row) => `${show(field(row, "id")!)}=${show(field(row, "balance")!)}`).sort() : [];
+        expect({ seed, node, rows }).toEqual({ seed, node, rows: truth });
+      }
     }
+  });
+});
+
+describe("what a window of a node reads, and where a call runs", () => {
+  const ids = (value: Value | undefined) => (value?.t === "list" ? value.xs.map((row) => show(field(row, "id")!)).sort() : []);
+
+  test("a window reads this node's rows and the copy of the others', which follows their commits", () => {
+    const net = new SimNetwork(load(bank), ["a", "b"]);
+    const one = net.node("a").call("open_account", "anna");
+    const two = net.node("b").call("open_account", "bruno");
+    if (!one.ok || !two.ok) throw new Error("not made");
+    // Before the copy, each node sees its own.
+    expect(ids(net.node("a").readSeen("accounts"))).toEqual([show(one.result)]);
+    net.settle();
+    const both = [show(one.result), show(two.result)].sort();
+    expect(ids(net.node("a").readSeen("accounts"))).toEqual(both);
+    expect(ids(net.node("b").readSeen("accounts"))).toEqual(both);
+    // What an effect reads, and what the node holds, is its own.
+    expect(ids(net.node("a").read("accounts"))).toEqual([show(one.result)]);
+    // A node started again has no copy, and is sent all of it.
+    net.restart("b");
+    expect(ids(net.node("b").readSeen("accounts"))).toEqual([show(two.result)]);
+    net.settle();
+    expect(ids(net.node("b").readSeen("accounts"))).toEqual(both);
+  });
+
+  test("a call made at one node runs on the node of its domain, and the window of the first sees it once the copy comes", () => {
+    const net = new SimNetwork(load(bank), ["a", "b"]);
+    const from = net.node("a").call("open_account", "anna");
+    const to = net.node("b").call("open_account", "bruno");
+    if (!from.ok || !to.ok) throw new Error("not made");
+    // Anna, the same person, at a window of node b.
+    net.node("b").session("anna", net.node("a").session("anna"));
+    expect(net.node("b").routeOf("send", "anna", [from.result, to.result, vint(10n)])).toBe("a");
+    expect(net.call("b", "send", "anna", [from.result, to.result, vint(10n)]).ok).toBe(true);
+    expect(balance(net, "a", from.result)).toBe(90);
+    net.settle();
+    expect(balance(net, "b", to.result)).toBe(110);
+    const seen = net.node("b").readSeen("accounts");
+    const mine = seen?.t === "list" ? seen.xs.find((row) => show(field(row, "id")!) === show(from.result)) : undefined;
+    expect(show(field(mine!, "balance")!)).toBe("90");
+    // Someone else at node b is refused on node a, by the allow of a's row.
+    expect(net.call("b", "send", "bruno", [from.result, to.result, vint(10n)]).ok).toBe(false);
+  });
+
+  test("a replica is written on the node of its group and read on every node from the copy", () => {
+    const prog = load(`${bank}
+shared fee = 5
+replica listed of fee = 5
+
+effect set_fee(n: Int) {
+  allow anyone
+  fee <- n
+}
+
+effect publish_fee() {
+  allow anyone
+  listed <- fee
+}
+
+effect charge(id: Id) reads listed {
+  allow anyone
+  if accounts[id] is some(a) {
+    accounts[id].balance <- a.balance - listed
+  }
+}
+`);
+    expect(placeOf(prog).names.get("listed")).toEqual({ k: "group", name: "fee" });
+    const net = new SimNetwork(prog, ["a", "b", "c"]);
+    const holder = nodeOf(["a", "b", "c"], "group:fee");
+    expect(net.call("a", "set_fee", "op", [vint(7n)]).ok).toBe(true);
+    expect(net.call("b", "publish_fee", "op").ok).toBe(true);
+    expect(show(net.node(holder).read("listed")!)).toBe("7");
+    // Every other node charges with the copy, once it came.
+    net.settle();
+    for (const node of ["a", "b", "c"]) {
+      const made = net.node(node).call("open_account", "anna");
+      if (!made.ok) throw new Error("not made");
+      expect(net.call(node, "charge", "anna", [made.result]).ok).toBe(true);
+      expect(balance(net, node, made.result)).toBe(93);
+    }
+  });
+
+  test("a window of a node is sent the change a copy brings, though nothing was committed there", () => {
+    const prog = programOf({
+      "sky.json": '{ "name": "app", "version": "0.1.0", "main": "app.sky" }',
+      "app.sky": `${bank}
+view AccountRow(Account) {
+  allow anyone
+  id
+  balance
+}
+
+flow all_accounts(accounts) as AccountRow limit 50
+`,
+      "Home.skyview": "<skelpy setup screen home>\n</skelpy>\n\n<template>\n  <p s-for=\"x in all_accounts key x.id\">{x.balance}</p>\n</template>\n",
+    });
+    const net = new SimNetwork(prog, ["a", "b"]);
+    net.node("b").session("watcher");
+    net.node("b").snapshot("watcher", true);
+    const made = net.node("a").call("open_account", "anna");
+    if (!made.ok) throw new Error("not made");
+    net.settle();
+    const changed = field(net.node("b").snapshot("watcher", false), "changed");
+    expect(changed && field(changed, "all_accounts")).toBeTruthy();
+    const rows = field(field(net.node("b").snapshot("watcher", true), "env")!, "all_accounts");
+    expect(rows?.t === "list" ? rows.xs.length : 0).toBe(1);
   });
 });
 
 describe("two nodes over HTTP", () => {
   const key = "a key of the cluster, long enough to sign with";
-  const read = (world: World, id: Value): number => {
-    const rows = world.read("accounts");
-    const row = rows?.t === "list" ? rows.xs.find((one) => show(field(one, "id")!) === show(id)) : undefined;
-    const value = row ? field(row, "balance") : undefined;
-    return value?.t === "int" ? Number(value.n) : -1;
-  };
 
   test("a node hands a message to the other, signed, and a message not signed with the key is refused", async () => {
     const prog = load(bank);
@@ -270,7 +382,7 @@ describe("two nodes over HTTP", () => {
       const cluster = { self: node.name, nodes, key };
       const world = new World(prog, undefined, { node: placedOf(prog, cluster) });
       worlds.set(node.name, world);
-      const server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: (req) => acceptRoute(world, cluster, req) });
+      const server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: (req) => clusterRoute(world, cluster, req, () => {}) });
       servers.push(server);
       node.url = `http://127.0.0.1:${server.port}`;
     }
@@ -282,18 +394,36 @@ describe("two nodes over HTTP", () => {
       const to = b.call("open_account", "bruno");
       if (!from.ok || !to.ok) throw new Error("not made");
       expect(a.call("send", "anna", [from.result, to.result, vint(25n)]).ok).toBe(true);
-      for (let i = 0; i < 100 && read(b, to.result) !== 125; i++) await Bun.sleep(20);
-      expect(read(b, to.result)).toBe(125);
+      for (let i = 0; i < 100 && balanceIn(b, to.result) !== 125; i++) await Bun.sleep(20);
+      expect(balanceIn(b, to.result)).toBe(125);
       for (let i = 0; i < 100 && a.outbox.size; i++) await Bun.sleep(20);
       expect(a.outbox.size).toBe(0);
       // A message signed with another key, or by a node not in the list, is refused, and changes nothing.
       const body = new Uint8Array([1, 2, 3]);
-      const text = Buffer.from(body).toString("base64");
+      const text = `/cluster/accept\0${Buffer.from(body).toString("base64")}`;
       const wrong = await fetch(`${nodes[1]!.url}/cluster/accept`, { method: "POST", headers: { "x-skelpy-node": "a", "x-skelpy-signature": signMessage("another key", "a", text) }, body });
       expect(wrong.status).toBe(403);
       const stranger = await fetch(`${nodes[1]!.url}/cluster/accept`, { method: "POST", headers: { "x-skelpy-node": "z", "x-skelpy-signature": signMessage(key, "z", text) }, body });
       expect(stranger.status).toBe(403);
-      expect(read(b, to.result)).toBe(125);
+      expect(balanceIn(b, to.result)).toBe(125);
+      // A signature for one route does not open another.
+      const moved = await fetch(`${nodes[1]!.url}/cluster/call`, { method: "POST", headers: { "x-skelpy-node": "a", "x-skelpy-signature": signMessage(key, "a", text) }, body });
+      expect(moved.status).toBe(403);
+      // Each node's copy of the other follows its commits.
+      for (let i = 0; i < 100 && b.copySeq("a") < a.seq; i++) await Bun.sleep(20);
+      const seen = b.readSeen("accounts");
+      expect(seen?.t === "list" ? seen.xs.length : 0).toBe(2);
+      // A call made at b of a's account runs on a, as the person who made it, and b's copy has its commit when b
+      // answers.
+      const anna = a.session("anna");
+      const done = await forwardCall(b, { self: "b", nodes, key }, "a", "send", anna, [from.result, to.result, vint(5n)], undefined, null);
+      expect(done.ok).toBe(true);
+      expect(balanceIn(a, from.result)).toBe(70);
+      const mine = b.readSeen("accounts");
+      const row = mine?.t === "list" ? mine.xs.find((one) => show(field(one, "id")!) === show(from.result)) : undefined;
+      expect(show(field(row!, "balance")!)).toBe("70");
+      const refused = await forwardCall(b, { self: "b", nodes, key }, "a", "send", b.session("bruno"), [from.result, to.result, vint(5n)], undefined, null);
+      expect(refused.ok).toBe(false);
     } finally {
       for (const sender of senders) sender.stop();
       for (const server of servers) server.stop(true);
@@ -325,7 +455,7 @@ describe("two nodes over HTTP", () => {
 });
 
 describe("two processes", () => {
-  test("two servers, each a node, hand each other a message over HTTP", async () => {
+  test("two servers, each a node, run a call where its domain is and hand each other a message over HTTP", async () => {
     const root = mkdtempSync(join(tmpdir(), "skelpy-cluster-"));
     const cli = join(import.meta.dir, "..", "src", "serve", "cli.ts");
     const base = 20000 + Math.floor(Math.random() * 20000);
@@ -352,13 +482,15 @@ describe("two processes", () => {
       const from = run("call", "open_account", files.a);
       const to = run("call", "open_account", files.b);
       expect(from).toMatch(/^[0-9a-f]{32}$/);
-      expect(run("call", "send", files.a, from, to, "25")).toBe("ok");
+      // Called at b, the call of a's account runs on a.
+      expect(run("call", "send", files.b, from, to, "25")).toBe("ok");
       let balance = "";
       for (let i = 0; i < 100 && !balance.includes('"balance": 125'); i++) {
         await Bun.sleep(50);
         balance = Bun.spawnSync([process.execPath, cli, "person", to, files.b], { env }).stdout.toString();
       }
       expect(balance).toContain('"balance": 125');
+      expect(Bun.spawnSync([process.execPath, cli, "person", from, files.a], { env }).stdout.toString()).toContain('"balance": 75');
     } finally {
       for (const server of servers) server.kill();
       await Promise.all(servers.map((server) => server.exited));
