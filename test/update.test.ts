@@ -270,8 +270,11 @@ describe("skelpy dev --take-over", () => {
       expect(await old.proc.exited).toBe(0);
       expect((await fetch(`http://127.0.0.1:${port}/`)).status).toBe(200);
     } finally {
+      // Ended before the folder is removed: on Windows a process holds its folder until it has.
       old.proc.kill();
       next?.proc.kill();
+      await old.proc.exited;
+      await next?.proc.exited;
     }
   }, 30000);
 });
