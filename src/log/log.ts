@@ -66,6 +66,8 @@ export type Crossing = {
   exec?: { db: string; sql: string };
   // The organisation the message runs in, in a program with a tenant.
   tenant?: Value;
+  // The node of a cluster a forget is for, which deletes what it holds of the person.
+  node?: string;
 };
 
 export type Delivery = { key: string; subjects: string[] };
@@ -582,6 +584,7 @@ export function crossingFrom(event: Event, op: Value, ord: number): Crossing {
     thenArgs: listOf(field(op, "thenArgs")),
     ...(textOf(op, "db") ? { exec: { db: textOf(op, "db"), sql: textOf(op, "sql") } } : {}),
     ...(field(op, "tenant") ? { tenant: field(op, "tenant")! } : {}),
+    ...(textOf(op, "node") ? { node: textOf(op, "node") } : {}),
   };
 }
 

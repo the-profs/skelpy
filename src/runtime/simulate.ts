@@ -6,9 +6,11 @@
 // that led there, and the same seed replays them.
 import type { Program } from "../check/program.ts";
 import type { Item, Stmt } from "../syntax/parser.ts";
+import { mapStmtExprs, walkExpr } from "../check/walk.ts";
 import { encode } from "../value/codec.ts";
 import { readyHeads } from "./journal/crossing.ts";
 import { World } from "./world.ts";
+import { SimNetwork } from "./network.ts";
 import { seededIds } from "../value/value.ts";
 
 export type Broken = { test: string; seed: number; reason: string; trace: string[] };
@@ -128,13 +130,101 @@ export function simulateTest(prog: Program, test: Item & { k: "test" }, seed: nu
   }
 }
 
+// A test run on several nodes of a cluster (docs/design/domains.md): each line runs at a node the seed chooses, as a
+// window of that node makes the call, which reaches the node of its domain; between two lines, the network carries
+// messages and copies, loses them, delivers them twice, stops a node and starts it again, and leaves a node without
+// answer for a while. Before each `expect` every message and copy arrives, and every invariant holds of what each
+// node's windows see.
+export function simulateClusterTest(prog: Program, test: Item & { k: "test" }, seed: number, count: number): Broken | null {
+  const roll = random(seed);
+  const names = Array.from({ length: count }, (_, i) => String.fromCharCode(97 + i));
+  const net = new SimNetwork(prog, names, roll, (node) => seededIds(seed * 31 + node.charCodeAt(0)));
+  const trace = net.trace;
+  const env = net.node(names[0]!).testEnv();
+  // Where the last line that called ran, and where what it called ran; and the node of each person's window.
+  let at = names[0]!;
+  let ran = at;
+  const windows = new Map<string, string>();
+  const holds = (after: string) => {
+    for (const name of names) {
+      const broken = net.node(name).brokenInvariant(true);
+      if (broken) throw new Failure(`${broken} at node ${name}, after ${after}`);
+    }
+  };
+  const between = () => {
+    const steps = Math.floor(roll() * 6);
+    for (let i = 0; i < steps; i++) {
+      if (roll() < 0.15) {
+        const ms = 1 + Math.floor(roll() * 1000);
+        for (const name of names) net.node(name).advance(ms);
+        trace.push(`the clocks move on ${ms} ms`);
+      } else net.step();
+    }
+  };
+  const settle = (after: string) => {
+    net.settle(SETTLE);
+    holds(after);
+  };
+  const run = (stmt: Stmt): void => {
+    if (stmt.k === "at") {
+      between();
+      settle(`line ${stmt.span.line}`);
+      for (const name of names) net.node(name).advance(stmt.ms);
+      trace.push(`line ${stmt.span.line}: the clocks move on ${stmt.ms} ms`);
+      for (const inner of stmt.body) run(inner);
+      return;
+    }
+    // A check of an answer reads it where the call before it was made, and a check of the state where the call ran,
+    // whose log `history` reads. A person's window stays on the node it opened at, chosen by the seed, and a line of
+    // no person runs at a node of the seed.
+    const person = personOf(stmt);
+    const chosen = () => names[Math.floor(roll() * names.length)]!;
+    const where = stmt.k === "expect" ? ran : stmt.k === "expectFailure" || stmt.k === "expectReject" ? at : person ? (windows.get(person) ?? chosen()) : chosen();
+    if (person && person !== "operator") windows.set(person, where);
+    if (stmt.k === "expect") settle(`the lines before line ${stmt.span.line}`);
+    else if (stmt.k !== "expectFailure" && stmt.k !== "expectReject") {
+      between();
+      at = where;
+    }
+    trace.push(`line ${stmt.span.line} at node ${where}`);
+    net.ranOn = null;
+    net.node(where).testLine(stmt, env);
+    if (stmt.k !== "expect" && stmt.k !== "expectFailure" && stmt.k !== "expectReject") ran = net.ranOn ?? where;
+  };
+  try {
+    for (const stmt of test.body) run(stmt);
+    settle("the last line");
+    return null;
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : String(err);
+    return { test: test.name, seed, reason, trace: [...trace] };
+  } finally {
+    for (const name of names) net.node(name).removeTestDatabases();
+  }
+}
+
+// The person a test's line is a window of: the session it opens or closes, or the one a call of it is made as.
+function personOf(stmt: Stmt): string | null {
+  if (stmt.k === "session" || stmt.k === "close") return stmt.name;
+  if (stmt.k === "call" && stmt.as) return stmt.as;
+  let found: string | null = null;
+  mapStmtExprs(stmt, (e) => {
+    walkExpr(e, (inner) => {
+      if (!found && inner.k === "call" && inner.as) found = inner.as;
+    });
+    return e;
+  });
+  return found;
+}
+
 export type Simulated = { test: string; runs: number; broken: Broken | null };
 
-// Each test, `runs` times, from the seed `from`; a test stops at the first seed that breaks it.
-export function simulate(prog: Program, runs: number, from = 1): Simulated[] {
+// Each test, `runs` times, from the seed `from`, on one server or on `nodes` nodes; a test stops at the first seed
+// that breaks it.
+export function simulate(prog: Program, runs: number, from = 1, nodes = 1): Simulated[] {
   return prog.tests.map((test) => {
     for (let i = 0; i < runs; i++) {
-      const broken = simulateTest(prog, test, from + i);
+      const broken = nodes > 1 ? simulateClusterTest(prog, test, from + i, nodes) : simulateTest(prog, test, from + i);
       if (broken) return { test: test.name, runs: i + 1, broken };
     }
     return { test: test.name, runs, broken: null };

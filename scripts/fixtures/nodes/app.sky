@@ -1,7 +1,9 @@
 // Counters spread over the nodes of a cluster by their Id (scripts/nodes.ts): each window lists every counter, its
-// node's and the copy of the other's, and a bump of one runs on the node that holds it.
+// node's and the copy of the other's, and a bump of one runs on the node that holds it. A person is the same at either
+// node, so the owner of a counter added at one may bump it as theirs from the other.
 record Counter {
   id: Id
+  owner: Id
   n: Int
 }
 
@@ -18,7 +20,7 @@ flow all_counters(counters) as CounterRow limit 50
 effect add_counter() -> Id {
   allow anyone
   let id = Id.new()
-  counters[id] <- Counter { id: id, n: 0 }
+  counters[id] <- Counter { id: id, owner: caller, n: 0 }
   id
 }
 
@@ -26,5 +28,12 @@ effect bump(id: Id) {
   allow anyone
   if counters[id] is some(c) {
     counters[id].n <- c.n + 1
+  }
+}
+
+effect bump_mine(id: Id) {
+  allow counters[id] is some(c) and c.owner == caller
+  if counters[id] is some(c) {
+    counters[id].n <- c.n + 10
   }
 }

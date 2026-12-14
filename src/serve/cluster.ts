@@ -8,11 +8,25 @@ import { groupDomain, nodeOf, parseNodes, Placed, signedBy, signMessage, type No
 import { crossingOfValue, crossingValue } from "../runtime/journal/checkpoint.ts";
 import type { World } from "../runtime/world.ts";
 import { decode, encode } from "../value/codec.ts";
+import { codeKey, tokenKey } from "../runtime/call/admit.ts";
 import { field, NONE, rec, vbool, vint, vtext, type Value } from "../value/value.ts";
 import type { Outcome } from "../runtime/call/outcome.ts";
 
 // The routes of one node of a cluster to another.
-export const CLUSTER_ROUTES = { accept: "/cluster/accept", copy: "/cluster/copy", call: "/cluster/call" } as const;
+export const CLUSTER_ROUTES = {
+  accept: "/cluster/accept",
+  copy: "/cluster/copy",
+  call: "/cluster/call",
+  account: "/cluster/account",
+  join: "/cluster/join",
+  devices: "/cluster/devices",
+  signout: "/cluster/signout",
+  presence: "/cluster/presence",
+} as const;
+
+// What a node does for the requests of the others beyond its state: tell its windows what changed, and close the
+// windows of the devices that were signed out.
+export type NodeHooks = { told(): void; signedOut(keys: string[]): void };
 
 export type Cluster = { self: string; nodes: Node[]; key: string };
 
@@ -103,12 +117,42 @@ export async function toNode(cluster: Cluster, node: string, path: string, value
 // duplicate, held, or retry; a copy of its state, answered with the number of its commit this node's copy holds; or
 // a call of a domain this node holds, run as the person who made it and answered with its outcome and the number of
 // the commit it made.
-export async function clusterRoute(world: World, cluster: Cluster, req: Request, told: () => void): Promise<Response> {
+export async function clusterRoute(world: World, cluster: Cluster, req: Request, hooks: NodeHooks): Promise<Response> {
+  const told = hooks.told;
   const path = new URL(req.url).pathname;
   const got = await fromNode(cluster, req);
   if (got instanceof Response) return got;
   const { from, value } = got;
   try {
+    // The accounts of devices, each on the node its token's hash falls on: the person of a device, made when new;
+    // the person a code of /account was made for, once; the devices of a person this node holds or saw; and the
+    // devices of a person signed out, whose windows here are closed.
+    if (path === CLUSTER_ROUTES.account) {
+      const key = field(value, "key");
+      if (key?.t !== "text" || world.accountHome(key.s) !== null) return new Response("", { status: 400 });
+      return new Response(encode(world.accountOfKey(key.s)));
+    }
+    if (path === CLUSTER_ROUTES.join) {
+      const code = field(value, "code");
+      const address = field(value, "address");
+      if (code?.t !== "text" || address?.t !== "text") return new Response("", { status: 400 });
+      const id = world.takeCode(code.s, `${from}:${address.s}`);
+      return new Response(encode(id === null ? NONE : id === "busy" ? vtext("busy") : { t: "some", v: id }));
+    }
+    if (path === CLUSTER_ROUTES.devices) {
+      const id = field(value, "id");
+      if (!id) return new Response("", { status: 400 });
+      return Response.json(world.devicesOf(id));
+    }
+    if (path === CLUSTER_ROUTES.signout) {
+      const id = field(value, "id");
+      const keep = field(value, "keep");
+      const only = field(value, "only");
+      if (!id) return new Response("", { status: 400 });
+      const gone = world.signOut(id, keep?.t === "text" ? keep.s : undefined, only?.t === "text" ? only.s : undefined);
+      hooks.signedOut(gone);
+      return Response.json(gone.length);
+    }
     if (path === CLUSTER_ROUTES.accept) {
       const named = field(value, "group");
       const group = named?.t === "text" ? named.s : "";
@@ -121,6 +165,11 @@ export async function clusterRoute(world: World, cluster: Cluster, req: Request,
       const seq = world.applyCopy(from, value);
       told();
       return new Response(String(seq));
+    }
+    if (path === CLUSTER_ROUTES.presence) {
+      world.applyPresence(from, value);
+      told();
+      return new Response("");
     }
     if (path === CLUSTER_ROUTES.call) {
       const effect = field(value, "effect");
@@ -177,8 +226,10 @@ export function startSender(world: World, cluster: Cluster, fetcher: typeof fetc
   const flying = new Set<string>();
   const waitUntil = new Map<string, number>();
   const backoff = new Map<string, number>();
-  // What each other node's copy of this one holds, as it last said.
+  // What each other node's copy of this one holds, as it last said, and what it was last told of this node's
+  // windows, with when, since a node started again knows none and is told again within ten seconds.
   const theirs = new Map<string, bigint>();
+  const told = new Map<string, { windows: string; at: number }>();
   let stopped = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
 
@@ -211,7 +262,21 @@ export function startSender(world: World, cluster: Cluster, fetcher: typeof fetc
       if (!copy) continue;
       void attempt(`copy:${node.name}`, node.name, async () => {
         const res = await toNode(cluster, node.name, CLUSTER_ROUTES.copy, copy, fetcher);
-        theirs.set(node.name, BigInt(await res.text()));
+        const held = BigInt(await res.text());
+        // A node whose copy went back started again, and knows nothing of this node's windows either.
+        if (held < (theirs.get(node.name) ?? 0n)) told.delete(node.name);
+        theirs.set(node.name, held);
+      });
+    }
+    const summary = world.presenceSummary();
+    const windows = Buffer.from(encode(summary)).toString("base64");
+    for (const node of cluster.nodes) {
+      if (node.name === cluster.self) continue;
+      const last = told.get(node.name);
+      if (last && last.windows === windows && Date.now() - last.at < 10_000) continue;
+      void attempt(`presence:${node.name}`, node.name, async () => {
+        await toNode(cluster, node.name, CLUSTER_ROUTES.presence, summary, fetcher);
+        told.set(node.name, { windows, at: Date.now() });
       });
     }
     timer = setTimeout(pass, 100);
@@ -228,4 +293,78 @@ export function startSender(world: World, cluster: Cluster, fetcher: typeof fetc
       pass();
     },
   };
+}
+
+// ---- the accounts of devices on many nodes
+
+// The person of a device whose account is on another node, asked of that node and known here from then on: false
+// when that node does not answer, and the window waits and asks again.
+export async function resolveAccount(world: World, cluster: Cluster, token: string, fetcher: typeof fetch = fetch): Promise<boolean> {
+  const key = tokenKey(token);
+  const home = world.accountHome(key);
+  if (home === null) return true;
+  try {
+    const res = await toNode(cluster, home, CLUSTER_ROUTES.account, rec({ key: vtext(key) }), fetcher);
+    world.knowAccount(token, decode(new Uint8Array(await res.arrayBuffer())));
+    return true;
+  } catch {
+    world.serverLog(`node ${home}, which holds the account of a device, did not answer`);
+    return false;
+  }
+}
+
+// A code of /account, given at this node, taken on the node it is on: the token of the new device, null when there
+// is no such code, busy when the address gave too many, or unreachable when that node does not answer.
+export async function joinAt(world: World, cluster: Cluster, code: string, address: string, fetcher: typeof fetch = fetch): Promise<{ token: string } | "busy" | "unreachable" | null> {
+  const home = world.accountHome(codeKey(code));
+  if (home === null) return world.join(code, address);
+  try {
+    const res = await toNode(cluster, home, CLUSTER_ROUTES.join, rec({ code: vtext(code), address: vtext(address) }), fetcher);
+    const answer = decode(new Uint8Array(await res.arrayBuffer()));
+    if (answer.t === "text") return "busy";
+    return answer.t === "some" ? world.newDevice(answer.v) : null;
+  } catch {
+    return "unreachable";
+  }
+}
+
+// What every other node says of a person's devices; a node that does not answer says nothing.
+export async function devicesElsewhere(world: World, cluster: Cluster, id: Value, fetcher: typeof fetch = fetch): Promise<{ device: string; seen: number | null }[]> {
+  const answers = await Promise.all(
+    cluster.nodes
+      .filter((node) => node.name !== cluster.self)
+      .map((node) =>
+        toNode(cluster, node.name, CLUSTER_ROUTES.devices, rec({ id }), fetcher).then(
+          (res) => res.json() as Promise<{ device: string; seen: number | null }[]>,
+          () => [],
+        ),
+      ),
+  );
+  return answers.flat();
+}
+
+// A person's devices signed out on every node, but the one `keep` names, or only the one `only` names. The count is
+// how many went on the nodes that answered within five seconds; a node that does not answer is asked again, after the
+// answer too, until it does, since a device it holds is still the person there.
+export async function signOutEverywhere(world: World, cluster: Cluster, id: Value, keep: string | undefined, only: string | undefined, here: (keys: string[]) => void, fetcher: typeof fetch = fetch): Promise<number> {
+  const gone = world.signOut(id, keep, only);
+  here(gone);
+  const body = rec({ id, keep: keep === undefined ? NONE : vtext(keep), only: only === undefined ? NONE : vtext(only) });
+  let count = gone.length;
+  const others = cluster.nodes.filter((node) => node.name !== cluster.self).map((node) => node.name);
+  const all = Promise.all(
+    others.map(async (node) => {
+      for (let wait = 100; ; wait = Math.min(wait * 2, 10_000)) {
+        try {
+          const res = await toNode(cluster, node, CLUSTER_ROUTES.signout, body, fetcher);
+          count += Number(await res.json());
+          return;
+        } catch {
+          await Bun.sleep(wait);
+        }
+      }
+    }),
+  );
+  await Promise.race([all, Bun.sleep(5000)]);
+  return count;
 }

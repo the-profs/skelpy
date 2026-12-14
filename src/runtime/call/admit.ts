@@ -8,8 +8,8 @@ export function tokenKey(token: string): string {
   return createHash("sha256").update(`skelpy-account\0${token}`).digest("hex");
 }
 
-export function accountId(accounts: Map<string, Value>, token: string, alloc: () => Value, made?: (key: string, id: Value) => void): Value {
-  const key = tokenKey(token);
+// The person of a device, by the hash of its token: made when the device is new.
+export function accountId(accounts: Map<string, Value>, key: string, alloc: () => Value, made?: (key: string, id: Value) => void): Value {
   let id = accounts.get(key);
   if (!id) {
     id = alloc();

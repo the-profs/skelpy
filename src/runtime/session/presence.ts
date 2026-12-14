@@ -21,9 +21,18 @@ export type SessionState = {
   // of texts, joined (runtime/session/texts.ts).
   languages?: string[];
   said?: string;
+  // A window of another node of a cluster, which that node said is here, for presence alone.
+  remote?: string;
 };
 
 export type ScreenItem = Item & { k: "screen" };
+
+// The window opened last on this node, which a test's line without `as` is: a window of another node is not one.
+export function lastWindow(sessions: Map<string, SessionState>): string | undefined {
+  let last: string | undefined;
+  for (const [name, state] of sessions) if (!state.remote) last = name;
+  return last;
+}
 
 // The local whose `if` shows a dialog of the screen, which `back` sets to false before it goes back.
 export function layerLocal(ui: Ui[]): string | null {
@@ -57,6 +66,7 @@ export function openSession(
   home: ScreenItem,
   base: Env,
   alloc: () => Value,
+  window = true,
 ): Value {
   let state = sessions.get(name);
   if (!state) {
@@ -81,7 +91,8 @@ export function openSession(
     };
     sessions.set(name, state);
   } else if (id) state.id = id;
-  if (state.mode !== "suspended") present.add(name);
+  // Only a window is present: the clock, the operator, a gate, and a call another node sent are callers, not windows.
+  if (window && state.mode !== "suspended") present.add(name);
   return state.id;
 }
 

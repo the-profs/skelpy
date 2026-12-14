@@ -1994,6 +1994,23 @@ describe("presence and session", () => {
     expect(world.isAwake("anna")).toBe(true);
   });
 
+  test("the clock and the operator, who call, are not windows that presence counts", () => {
+    const world = new World(load(`
+      shared n = 0
+      effect bump() {
+        allow anyone
+        n <- n + 1
+      }
+      screen Page {
+        text "{presence.count} here"
+      }
+    `));
+    world.session("anna");
+    expect(world.call("bump", "clock", [], world.clockId).ok).toBe(true);
+    expect(world.call("bump", "operator", [], world.operatorId).ok).toBe(true);
+    expect(field(field(field(world.snapshot("anna"), "env"), "presence"), "count")).toEqual(vint(1));
+  });
+
   test("presence is shared at the same place, and across the screen when it says so", () => {
     const world = new World(load(`
       screen Home { text "home" }

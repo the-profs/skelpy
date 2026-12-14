@@ -8,8 +8,9 @@ import { placeOf, placeText } from "../src/check/place.ts";
 import { nodeOf, parseNodes, Placed, rowDomain, signedBy, signMessage } from "../src/runtime/cluster.ts";
 import { SimNetwork } from "../src/runtime/network.ts";
 import { World } from "../src/runtime/world.ts";
-import { clusterOf, clusterRoute, forwardCall, misplaced, placedOf, startSender } from "../src/serve/cluster.ts";
-import { field, randomId, seededIds, show, vint, type Value } from "../src/value/value.ts";
+import { clusterOf, clusterRoute, devicesElsewhere, forwardCall, joinAt, misplaced, placedOf, resolveAccount, signOutEverywhere, startSender } from "../src/serve/cluster.ts";
+import { tokenKey } from "../src/runtime/call/admit.ts";
+import { field, randomId, seededIds, show, vint, vtext, type Value } from "../src/value/value.ts";
 import { load, programOf } from "./helpers.ts";
 
 const bank = `record Account {
@@ -382,7 +383,7 @@ describe("two nodes over HTTP", () => {
       const cluster = { self: node.name, nodes, key };
       const world = new World(prog, undefined, { node: placedOf(prog, cluster) });
       worlds.set(node.name, world);
-      const server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: (req) => clusterRoute(world, cluster, req, () => {}) });
+      const server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: (req) => clusterRoute(world, cluster, req, { told: () => {}, signedOut: () => {} }) });
       servers.push(server);
       node.url = `http://127.0.0.1:${server.port}`;
     }
@@ -497,4 +498,124 @@ describe("two processes", () => {
       rmSync(root, { recursive: true, force: true });
     }
   }, 30_000);
+});
+
+describe("a person on every node", () => {
+  const key = "a key of the cluster, long enough to sign with";
+
+  test("a device is the same person at any node, a code of one node links a device at another, and signing out reaches every node", async () => {
+    const prog = load(bank);
+    const servers: ReturnType<typeof Bun.serve>[] = [];
+    const worlds = new Map<string, World>();
+    const closed: string[] = [];
+    const nodes = [
+      { name: "a", url: "" },
+      { name: "b", url: "" },
+    ];
+    for (const node of nodes) {
+      const cluster = { self: node.name, nodes, key };
+      const world = new World(prog, undefined, { node: placedOf(prog, cluster) });
+      worlds.set(node.name, world);
+      const server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: (req) => clusterRoute(world, cluster, req, { told: () => {}, signedOut: (keys) => closed.push(...keys) }) });
+      servers.push(server);
+      node.url = `http://127.0.0.1:${server.port}`;
+    }
+    const at = (name: string) => ({ self: name, nodes, key });
+    try {
+      const a = worlds.get("a")!;
+      const b = worlds.get("b")!;
+      // A new device's token is made where its account will be.
+      const laptop = a.freshToken();
+      expect(a.accountHome(tokenKey(laptop))).toBeNull();
+      expect(b.accountHome(tokenKey(laptop))).toBe("a");
+      const person = a.account(laptop);
+      // At b, the same device is the same person, once b asked a.
+      expect(() => b.account(laptop)).toThrow("on another node");
+      expect(await resolveAccount(b, at("b"), laptop)).toBe(true);
+      expect(show(b.account(laptop))).toBe(show(person));
+      // A code made at a links a phone that gives it at b; the phone's account is b's.
+      const code = a.linkCode(laptop)!;
+      const phone = await joinAt(b, at("b"), code, "phone");
+      if (!phone || typeof phone === "string") throw new Error("not joined");
+      expect(b.accountHome(tokenKey(phone.token))).toBeNull();
+      expect(show(b.account(phone.token))).toBe(show(person));
+      expect(await joinAt(b, at("b"), code, "phone")).toBeNull();
+      // Each node lists both devices.
+      b.seen(laptop);
+      const listed = b.devices(phone.token, await devicesElsewhere(b, at("b"), person));
+      expect(listed.map((one) => one.device).sort()).toEqual([tokenKey(laptop), tokenKey(phone.token)].sort());
+      expect(listed[0]!.current).toBe(true);
+      // The phone signs out every other device: the laptop's account on a goes, and b forgets what a said of it.
+      expect(await signOutEverywhere(b, at("b"), person, tokenKey(phone.token), undefined, (keys) => closed.push(...keys))).toBe(2);
+      expect(a.signedOut(laptop)).toBe(true);
+      expect(b.signedOut(laptop)).toBe(true);
+      expect(b.signedOut(phone.token)).toBe(false);
+      expect(closed.filter((one) => one === tokenKey(laptop)).length).toBeGreaterThan(0);
+      // A node that does not answer: the device waits.
+      servers[0]!.stop(true);
+      const other = a.freshToken();
+      expect(await resolveAccount(b, at("b"), other)).toBe(false);
+    } finally {
+      for (const server of servers) server.stop(true);
+    }
+  });
+});
+
+describe("forget on many nodes", () => {
+  const notes = `record Note {
+  id: Id
+  author: Id
+  personal body of author: Text
+}
+
+shared notes: List[Note] = []
+
+effect write(body: Text) {
+  allow anyone
+  let id = Id.new()
+  notes[id] <- Note { id: id, author: caller, body: body }
+}
+
+effect forget_me() {
+  allow anyone
+  forget caller
+}
+`;
+  const holds = (world: World, text: string) => JSON.stringify(world.readSeen("notes"), (_, v) => (typeof v === "bigint" ? String(v) : v)).includes(text);
+
+  test("a forget at one node deletes what every node holds, and forgotten waits for each", () => {
+    const net = new SimNetwork(load(notes), ["a", "b", "c"]);
+    const anna = net.node("a").session("anna");
+    for (const node of ["b", "c"]) net.node(node).session("anna", anna);
+    for (const node of ["a", "b", "c"]) expect(net.node(node).call("write", "anna", [vtext(`secret at ${node}`)]).ok).toBe(true);
+    net.settle();
+    expect(holds(net.node("c"), "secret at a")).toBe(true);
+    expect(net.node("a").call("forget_me", "anna").ok).toBe(true);
+    expect(net.node("a").forgotten(anna)).toBe(false);
+    expect(net.node("a").outbox.toArray().filter((job) => job.kind === "forget").map((job) => job.node).sort()).toEqual(["b", "c"]);
+    net.settle();
+    expect(net.node("a").forgotten(anna)).toBe(true);
+    for (const node of ["a", "b", "c"]) expect({ node, holds: holds(net.node(node), "secret") }).toEqual({ node, holds: false });
+  });
+
+  test("over a network that loses, duplicates, reorders, and restarts, every node ends holding nothing of the person", () => {
+    for (let seed = 1; seed <= 30; seed++) {
+      let state = seed;
+      const roll = () => {
+        state = (Math.imul(state, 1103515245) + 12345) >>> 0;
+        return state / 4294967296;
+      };
+      const net = new SimNetwork(load(notes), ["a", "b", "c"], roll, (node) => seededIds(seed * 17 + node.charCodeAt(0)));
+      const anna = net.node("a").session("anna");
+      for (const node of ["b", "c"]) net.node(node).session("anna", anna);
+      for (const node of ["a", "b", "c"]) net.node(node).call("write", "anna", [vtext(`secret at ${node}`)]);
+      for (let i = 0; i < 5; i++) net.step();
+      net.node("a").call("forget_me", "anna");
+      while (net.step()) {
+        if (net.trace.length > 5000) throw new Error(`seed ${seed} does not settle`);
+      }
+      expect({ seed, forgotten: net.node("a").forgotten(anna) }).toEqual({ seed, forgotten: true });
+      for (const node of ["a", "b", "c"]) expect({ seed, node, holds: holds(net.node(node), "secret") }).toEqual({ seed, node, holds: false });
+    }
+  });
 });

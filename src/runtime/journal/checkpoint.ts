@@ -81,6 +81,7 @@ export function crossingValue(c: Crossing): Value {
     thenArgs: { t: "list", xs: c.thenArgs },
     ...(c.exec ? { db: vtext(c.exec.db), sql: vtext(c.exec.sql) } : {}),
     ...(c.tenant ? { tenant: c.tenant } : {}),
+    ...(c.node ? { node: vtext(c.node) } : {}),
   });
 }
 
@@ -104,6 +105,7 @@ export function crossingOfValue(v: Value): Crossing {
     thenArgs: valuesOf(field(v, "thenArgs")),
     ...(kind === "exec" ? { exec: { db: textOf(field(v, "db")), sql: textOf(field(v, "sql")) } } : {}),
     ...(field(v, "tenant") ? { tenant: field(v, "tenant")! } : {}),
+    ...(field(v, "node")?.t === "text" ? { node: textOf(field(v, "node")) } : {}),
   };
 }
 
