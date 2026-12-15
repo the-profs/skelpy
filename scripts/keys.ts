@@ -2,22 +2,20 @@
 // rows moves by the arrows, Page Down, Home, and End, and the dialog keeps the focus inside it, goes with Escape,
 // and gives the focus back to the button that opened it.
 // It needs Playwright with a browser (BROWSER=chromium, firefox, or webkit), which is not a dependency of this repository.
-import { readFileSync } from "fs";
-import { resolveProgram } from "../src/package/package.ts";
-import { attachLog } from "../src/log/disk.ts";
-import { World } from "../src/runtime/world.ts";
-import { vint, vtext } from "../src/value/value.ts";
-import { loadBrowser, reporter, startDev } from "./lib/dev.ts";
+import { spawnSync } from "child_process";
+import { loadBrowser, reporter, skelpyCommand, startDev } from "./lib/dev.ts";
 
 const engine = await loadBrowser();
 const report = reporter();
 const problems: string[] = [];
+// Thirty notes, written by the operator through the command, before the server starts, so the check runs on any
+// build of skelpy.
 const dev = await startDev("examples/notes/notes.sky", (copy) => {
-  const world = new World(resolveProgram(readFileSync(copy, "utf8"), copy.slice(0, copy.lastIndexOf("/"))));
-  attachLog(world, `${copy}.log`);
-  for (let n = 1; n <= 30; n++) world.call("write", "operator", [vint(BigInt(n)), vtext(`text ${n}`)], world.operatorId);
-  world.flush?.();
-  world.closeLog?.();
+  const [program, ...before] = skelpyCommand();
+  for (let n = 1; n <= 30; n++) {
+    const out = spawnSync(program!, [...before, "call", "write", copy, String(n), `text ${n}`], { encoding: "utf8" });
+    if (out.status !== 0) throw new Error(`call write ${n}: ${out.stderr}`);
+  }
 });
 
 try {

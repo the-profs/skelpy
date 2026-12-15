@@ -30,6 +30,13 @@ export async function loadBrowser() {
   }
 }
 
+// The `skelpy` a check runs: the build `SKELPY_BIN` names, as the build in Rust of the foundation roadmap, or the
+// TypeScript build of this repository. A check in a browser measures any build the same way.
+export function skelpyCommand(): string[] {
+  const bin = process.env.SKELPY_BIN;
+  return bin ? [bin] : ["bun", join(root, "src/serve/cli.ts")];
+}
+
 // `logs` is what the server wrote to its log so far.
 export type Dev = { url: string; dir: string; stop: () => void; logs: () => string };
 
@@ -41,7 +48,7 @@ export async function startDev(program: string, before: (copy: string) => void =
   if (options.folder || existsSync(join(dirname(join(root, program)), "sky.json"))) cpSync(dirname(join(root, program)), dir, { recursive: true });
   else cpSync(join(root, program), copy);
   before(copy);
-  const server = Bun.spawn(["bun", join(root, "src/serve/cli.ts"), "dev", copy], { stdout: "pipe", stderr: "pipe", env: { ...process.env, ...options.env } });
+  const server = Bun.spawn([...skelpyCommand(), "dev", copy], { stdout: "pipe", stderr: "pipe", env: { ...process.env, ...options.env } });
   let logged = "";
   void (async () => {
     const decoder = new TextDecoder();
