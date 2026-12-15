@@ -3,6 +3,7 @@
 import { describe, expect, test } from "bun:test";
 import { createHmac } from "crypto";
 import { World } from "../src/runtime/world.ts";
+import { whyHistory } from "../src/tools/why.ts";
 import { vint } from "../src/value/value.ts";
 import { readFileSync, writeFileSync } from "fs";
 import { join } from "path";
@@ -64,6 +65,21 @@ effect paid(cents: Int) {
     } finally {
       server.stop(true);
     }
+  });
+});
+
+describe("a gate's identity", () => {
+  test("is the one the log keeps, so a caller is named the gate after a restart", () => {
+    process.env.SKELPY_TEST_HOOK = "whsec_named";
+    const source = `secret hook = env("SKELPY_TEST_HOOK")\ngate payments secret hook key event: Text {\n  paid(cents: Int)\n}\nshared total = 0\neffect paid(cents: Int) {\n  allow caller == payments\n  total <- total + cents\n}\n`;
+    const first = new World(load(source));
+    const body = JSON.stringify({ key: "evt_1", call: "paid", args: ["5"] });
+    expect(first.deliver("payments", body, createHmac("sha256", "whsec_named").update(body).digest("hex")).ok).toBe(true);
+    const again = new World(load(source));
+    again.loadLog(first.exportLog());
+    expect(whyHistory(again.prog, again.log, "total", again.named)[0]).toEndWith("paid, called by the payments: 0 -> 5");
+    const read = World.reading(again.prog, first.exportLog());
+    expect(whyHistory(read.prog, read.log, "total", read.named)[0]).toEndWith("paid, called by the payments: 0 -> 5");
   });
 });
 

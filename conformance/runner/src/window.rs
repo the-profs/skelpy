@@ -19,8 +19,8 @@ impl Drop for Window {
     }
 }
 
-/// Opens a window as a new person would: the page first, for the cookie the server gives, and then the socket.
-pub fn open(base: &str) -> Result<Window, String> {
+/// The cookie the page gives a new person, as a browser gets it before it opens a window.
+pub fn new_person(base: &str) -> Result<String, String> {
     let page = http::request(
         base,
         &Http {
@@ -28,15 +28,24 @@ pub fn open(base: &str) -> Result<Window, String> {
             path: "/".to_string(),
             headers: std::collections::BTreeMap::new(),
             body: None,
+            window: None,
         },
     )?;
-    let cookie = page
+    cookie_of(&page).ok_or_else(|| "the page gave no cookie".to_string())
+}
+
+/// The cookie an answer sets, as `name=value`.
+pub fn cookie_of(answer: &http::Answer) -> Option<String> {
+    answer
         .headers
         .iter()
         .find(|(name, _)| name == "set-cookie")
         .and_then(|(_, value)| value.split(';').next())
-        .ok_or("the page gave no cookie")?
-        .to_string();
+        .map(str::to_string)
+}
+
+/// Opens a window of the person a cookie names.
+pub fn open(base: &str, cookie: &str) -> Result<Window, String> {
     let host = base.trim_start_matches("http://");
     let mut request = format!("ws://{host}/live").into_client_request().map_err(|err| err.to_string())?;
     let headers = request.headers_mut();

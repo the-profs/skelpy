@@ -21,6 +21,12 @@ pub struct Pattern {
     binds: Vec<(String, String)>,
 }
 
+/// The first text a placeholder of `kind` matches in `text`, as a step keeps it for the steps after it.
+pub fn first_of(kind: &str, text: &str) -> Option<String> {
+    let piece = kind_regex(kind)?;
+    Regex::new(piece).ok()?.find(text).map(|found| found.as_str().to_string())
+}
+
 fn kind_regex(kind: &str) -> Option<&'static str> {
     Some(match kind {
         "any" => r"(?s:.*?)",

@@ -285,8 +285,7 @@ export class World {
     const unread = prior ? schemaProblems(prog, renameHeader(prog.renames, prior)) : [];
     if (unread.length) throw new Error(unread.join("\n"));
     this.header = schemaHeader(prog);
-    for (const gate of prog.gates) this.gateIds.set(gate.name, this.newId());
-    this.flow.identities = new Map([["clock", this.clockId], ["operator", this.operatorId], ...this.gateIds]);
+    this.nameCallers();
     for (const secret of prog.secrets) {
       this.secrets.set(secret.name, { t: "tag", name: `secret:${secret.name}` });
       const material = secret.source === "connect" ? secret.env : secret.file !== undefined ? secret.file : (process.env[secret.env] ?? "");
@@ -1362,8 +1361,17 @@ export class World {
         for (const step of state.stack) step.screen = rename(step.screen);
       }
     }
+    this.nameCallers();
     this.flow.calls.clear();
     this.flow.names.clear();
+  }
+
+  // The callers the program names, by their identities now: the clock, the operator, and each gate, which a log read
+  // gives the identity it had, and a reload its new name, or one of its own when it is new. The window told who
+  // called, `skelpy why`, and the conditions of rows read them here.
+  private nameCallers() {
+    for (const gate of this.prog.gates) if (!this.gateIds.has(gate.name)) this.gateIds.set(gate.name, this.newId());
+    this.flow.identities = new Map([["clock", this.clockId], ["operator", this.operatorId], ...this.prog.gates.map((gate): [string, Value] => [gate.name, this.gateIds.get(gate.name)!])]);
   }
 
   private evBound(e: SExpr, env: Env): { value: Value; binds: [string, Value][] } {
@@ -2520,6 +2528,7 @@ export class World {
       reindex: () => this.reindex(),
       deliver: () => this.deliverCrossings(),
     });
+    this.nameCallers();
     // A call that committed before a restart is answered, and not run again, when its window sends it again.
     this.reindexCalls();
     this.released.clear();
@@ -2549,6 +2558,7 @@ export class World {
     this.baseMarks = start.marks;
     this.checkpointedAt = start.seq;
     const end = ingestLog(this.journal(), bytes, { reindex: () => this.reindex(), deliver: () => this.deliverCrossings() }, start);
+    this.nameCallers();
     this.baseAnswered = this.prog.renames.size ? new Map([...start.answered].map(([key, seq]) => [renameAnswered(this.prog.renames, key), seq])) : start.answered;
     // A name after its kind, `effect:place`, is the program's name now.
     this.baseEveryLast = new Map([...start.everyLast].map(([key, at]) => {

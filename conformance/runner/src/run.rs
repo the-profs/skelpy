@@ -1,5 +1,6 @@
 //! A step run: the command started in the case's folder, its output read while it runs, and stopped past its time.
 
+use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -16,10 +17,11 @@ pub struct Output {
     pub stderr: String,
 }
 
-/// Runs `command` with `args` in `dir`, gives it `stdin`, and stops it after `limit`.
+/// Runs `command` with `args` and the variables `env` in `dir`, gives it `stdin`, and stops it after `limit`.
 pub fn run(
     command: &[String],
     args: &[String],
+    env: &BTreeMap<String, String>,
     dir: &Path,
     stdin: Option<&str>,
     limit: Duration,
@@ -34,7 +36,7 @@ pub fn run(
             cmd.env_remove(key);
         }
     }
-    cmd.env("NO_COLOR", "1").env("TZ", "UTC");
+    cmd.env("NO_COLOR", "1").env("TZ", "UTC").envs(env);
     let mut child = cmd.spawn().map_err(|err| format!("{program}: {err}"))?;
     if let Some(text) = stdin {
         let mut input = child.stdin.take().ok_or("no standard input")?;
@@ -92,7 +94,13 @@ impl Drop for Server {
 
 /// Starts `command` with `args` in `dir` and waits, at most `limit`, for the first line of its output that holds an
 /// address; what it writes after is read and set aside, so it never waits on a full pipe.
-pub fn serve(command: &[String], args: &[String], dir: &Path, limit: Duration) -> Result<Server, String> {
+pub fn serve(
+    command: &[String],
+    args: &[String],
+    env: &BTreeMap<String, String>,
+    dir: &Path,
+    limit: Duration,
+) -> Result<Server, String> {
     use std::io::BufRead;
     let (program, before) = command.split_first().ok_or("no command to run")?;
     let mut cmd = Command::new(program);
@@ -102,7 +110,7 @@ pub fn serve(command: &[String], args: &[String], dir: &Path, limit: Duration) -
             cmd.env_remove(key);
         }
     }
-    cmd.env("NO_COLOR", "1").env("TZ", "UTC");
+    cmd.env("NO_COLOR", "1").env("TZ", "UTC").envs(env);
     let mut child = cmd.spawn().map_err(|err| format!("{program}: {err}"))?;
     let stdout = child.stdout.take().ok_or("no standard output")?;
     let stderr = child.stderr.take().ok_or("no standard error")?;

@@ -31,18 +31,26 @@ stdout_json = '{"ok": false, "errors": [{"file": "app.sky", "line": 5, "col": 10
 A step is one run of `skelpy` that ends, `run`; a window of the server, `window`, opened as a new person's, with the
 cookie the page gives, which then sends a frame, `send`, with the frame as the text of its value
 ([the bytes of a value](../docs/spec/values.md)), or is sent frames, `receive`, each said in `frames` as the text of
-its value, and `closed` the code the server closes its socket with; a server, `serve`, which says its address on its first lines and
+its value, and `closed` the code the server closes its socket with, or is closed, `close`, as a tab is, its person
+staying for the window opened again; a server, `serve`, which says its address on its first lines and
 runs until the case ends, its `stdout` being what it said up to its address; or a request to that server, `http`,
 with its `method`, `path`, `headers`, in which `{{base}}` is the server's address, as a window's origin is, and `body`, whose answer is said by its `status`, `body` or `body_json`, and
 `headers`, each a header compared, the others not. A run has:
 
-- `run`, the arguments; `cwd`, the folder of the case it runs in, as a command run in a program's folder is; `stdin`,
+- `run`, the arguments; `env`, variables of its environment, as the secret of a gate, which a server is given too;
+  `cwd`, the folder of the case it runs in, as a command run in a program's folder is; `stdin`,
   what it is given to read;
 - `exit`, its exit code, 0 when not said;
 - `stdout` or `stdout_json`, and `stderr`, what it writes; a stream a step does not name must be empty, so a case says
   all that comes out;
 - `files`, files of the folder after it, with what each holds; `absent`, files that must not be there;
-- `timeout`, in seconds, 60 when not said.
+- `timeout`, in seconds, 60 when not said;
+- `keep`, what the steps after it use of what it gave, each by a name and the kind of placeholder it is,
+  `keep = { link = "code" }`: the first such text of its output, its body, or its frames, which a step after it writes
+  `{{link}}` in its arguments, its request, or its frame.
+
+A request may say the `window` whose person sends it, with their cookie; an answer that sets another cookie, as a
+device that joins a person, gives it to them.
 
 A text may hold placeholders where a value differs from run to run: `{{id}}`, `{{int}}`, `{{time}}`, `{{short}}`,
 `{{port}}`, `{{token}}` for a token a server makes, `{{code}}` for a code that links a device or the operator, `{{text}}` for the rest of a line, `{{any}}` for anything across lines, and `{{dir}}` for the folder the
@@ -90,7 +98,8 @@ from run to run, an `Id`, a time, is written as its placeholder. A flow may say 
 an example or a project, which is copied into it first, so the case runs on the program as the repository has it.
 The flows are the command's help and `explain`; `agents`, `check --fix`, `move`, `call`, `operator`, the packages,
 `test --simulate`, and `mcp`; a server's routes, its windows, which send frames and are sent them, each said as the
-text of its value, its account, and the operator's commands that reach it; each example and project, with what every
+text of its value, its account with a device linked by its code and signed out, its gates with signed messages, and
+the operator's commands that reach it; each example and project, with what every
 tool says of it; and the logs below.
 
 ```sh
