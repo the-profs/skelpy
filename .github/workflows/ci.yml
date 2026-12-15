@@ -95,6 +95,7 @@ jobs:
 
   # The published Lark grammar, read by Lark itself, against what the grammar of the specification takes of every file
   # of the programs of the conformance suite (docs/spec/grammar.md). The tests hold the specification to the parser.
+  # Here and in gbnf, conformance/grammar/reads.py gives the files and says where a reader disagrees.
   grammar:
     name: grammar
     runs-on: ubuntu-latest
@@ -109,6 +110,33 @@ jobs:
       - name: Lark reads the cases as the grammar does
         shell: bash
         run: bun scripts/grammar.ts verdicts | "$RUNNER_TEMP/lark/bin/python" conformance/grammar/lark_reads.py
+
+  # The published GBNF grammars, read by llama.cpp's own reader of them, test-gbnf-validator, built from the release
+  # named here, against what the grammar of the specification takes of every file of the programs of the conformance
+  # suite, each with the GBNF of its kind.
+  gbnf:
+    name: gbnf
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ggml-org/llama.cpp
+          ref: 1579b02545274244eb159d204218d8dfab37baf0 # v1.1.1
+          path: llama.cpp
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.5
+      - name: Build test-gbnf-validator
+        run: |
+          cmake -S llama.cpp -B "$RUNNER_TEMP/llama" -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=OFF -DLLAMA_OPENSSL=OFF \
+            -DLLAMA_BUILD_TESTS=ON -DLLAMA_BUILD_COMMON=ON -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_TOOLS=OFF -DLLAMA_BUILD_SERVER=OFF
+          cmake --build "$RUNNER_TEMP/llama" --target test-gbnf-validator -j "$(nproc)"
+      - name: llama.cpp reads the cases as the grammar does
+        shell: bash
+        run: bun scripts/grammar.ts verdicts | python3 conformance/grammar/llama_reads.py "$RUNNER_TEMP/llama/bin/test-gbnf-validator"
 
   # The types of the source, the tests, the scripts, and the harvest of the conformance suite, which Bun runs without
   # checking. It installs what bun.lock holds, for development only: the types of Bun, the compiler, and Playwright's
