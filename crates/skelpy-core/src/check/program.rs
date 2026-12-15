@@ -3,8 +3,8 @@
 
 use super::types::Ty;
 use crate::errors::Span;
-use crate::syntax::ast::{self, Expr, Item, ItemKind};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use crate::syntax::ast::{self, Expr, Item, ItemKind, TextPart};
+use std::collections::{HashMap, HashSet};
 
 /// The ceiling of the rows a flow may send, above any limit the program declares.
 pub const FLOW_CAP: i64 = 100;
@@ -210,17 +210,8 @@ impl Eq for Ordered<String> {}
 pub struct Texts {
     /// The languages.
     pub languages: Vec<String>,
-    /// Each language's texts as their parts: a text, or the place of an argument.
-    pub table: BTreeMap<String, BTreeMap<String, Vec<TextPart>>>,
-}
-
-/// A part of a text a view reads: text, or the place of an argument.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum TextPart {
-    /// Text.
-    Lit(String),
-    /// The argument at this place.
-    Arg(usize),
+    /// Each language's texts as their parts: a text, or the place of an argument, in the order their files give them.
+    pub table: Vec<(String, Vec<(String, Vec<TextPart>)>)>,
 }
 
 /// A program as the checker knows it.

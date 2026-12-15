@@ -2,7 +2,6 @@
 //! checker writes later, as the record a field read is of, is here too, empty until it does.
 
 use crate::errors::Span;
-use std::collections::BTreeMap;
 
 /// An expression, at its place. `level` is how deep it nests, counted as it is built: 0 for a form that is not
 /// counted, which a form around it takes as 1. `id` names it among all others, so the checker keeps what it finds of
@@ -738,13 +737,34 @@ pub struct Item {
     pub exported: bool,
 }
 
-/// The texts of a view's languages, as the checker reads their files.
+/// The texts of a view's languages, as the reading of a program's files finds them: the name of the set, the files
+/// joined by `+`; the holes of each key, in the order of the first language's file; and each language's texts, as their
+/// parts, each in the order its file gives them.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TextsRead {
     /// The name of the set.
     pub set: String,
     /// The holes of each key.
-    pub holes: BTreeMap<String, Vec<String>>,
+    pub holes: Vec<(String, Vec<String>)>,
+    /// Each language's texts.
+    pub table: Vec<(String, Vec<(String, Vec<TextPart>)>)>,
+}
+
+impl TextsRead {
+    /// The holes of a key.
+    #[must_use]
+    pub fn holes_of(&self, key: &str) -> Option<&Vec<String>> {
+        self.holes.iter().find(|(one, _)| one == key).map(|(_, holes)| holes)
+    }
+}
+
+/// A part of a text a view reads: text, or the place of an argument.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TextPart {
+    /// Text.
+    Lit(String),
+    /// The argument at this place.
+    Arg(usize),
 }
 
 /// The forms of an item.

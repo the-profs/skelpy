@@ -10,7 +10,7 @@ use super::markup::check_markup;
 use super::modules::{Unit, link_modules};
 use super::payload::{check_crossings, check_payload};
 use super::personal::{check_owned, check_personal};
-use super::program::Program;
+use super::program::{Program, Texts};
 use super::pure::{check_pure, propagate_server_pures};
 use super::purpose::check_purposes;
 use super::relation::{makes_with_ties, settle_relations};
@@ -316,6 +316,11 @@ fn index_items(items: Vec<Item>) -> Result<Program> {
                     list.push(address);
                 }
             }
+        }
+        let item = &prog.items[at];
+        if let ItemKind::Texts { read: Some(read), .. } = &item.kind {
+            let languages = read.table.iter().map(|(language, _)| language.clone()).collect();
+            prog.texts.insert(read.set.clone(), Texts { languages, table: read.table.clone() });
         }
         let item = &prog.items[at];
         match &item.kind {

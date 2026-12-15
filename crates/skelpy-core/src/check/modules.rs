@@ -1039,10 +1039,10 @@ impl Resolver<'_> {
     // `t.key(...)`: a text of the files `texts` names, with an argument for each of its holes.
     fn phrase(&mut self, key: &str, args: Vec<Expr>, span: &Span) -> ExprKind {
         let (paths, read) = self.texts.expect("texts");
-        let holes = read.as_ref().and_then(|read| read.holes.get(key));
+        let holes = read.as_ref().and_then(|read| read.holes_of(key));
         match holes {
             None => {
-                let near = slip(span, key, read.iter().flat_map(|read| read.holes.keys().map(String::as_str)));
+                let near = slip(span, key, read.iter().flat_map(|read| read.holes.iter().map(|(key, _)| key.as_str())));
                 self.linker.err(span, format!("{} has no text {key}", paths[0]), near.help, near.replace);
             }
             Some(holes) if holes.len() != args.len() => {
