@@ -13,6 +13,7 @@ pub mod modules;
 pub mod names;
 pub mod payload;
 pub mod personal;
+pub mod place;
 pub mod program;
 pub mod pure;
 pub mod purpose;

@@ -1,0 +1,240 @@
+//! Where each domain of a program runs (docs/design/domains.md): what the program keeps in one transaction stays
+//! together, and the rows of a collection nothing joins are spread over the nodes by their `Id`.
+//!
+//! An effect touches one domain: one row, one row with a scalar, or what it reads whole. The names an effect touches
+//! whole, its scalars and the collections it locks, and the collections of its rows, are joined into one group when
+//! they are more than one; a group is one domain, placed by its name. A collection locked anywhere is one domain too. In
+//! a program that keeps organisations apart, an organisation is one domain with every row of it. This says where each
+//! name is, and how the domain of a call follows from its arguments; the cluster hashes a domain to a node.
+
+use super::effects::analyze_effect;
+use super::program::{Ordered, Program};
+use crate::syntax::ast::ExprKind;
+use std::collections::{BTreeSet, HashMap};
+
+/// Where a name is: in a group, one domain; spread by row, each row placed by its `Id`; or with its organisation. A
+/// replica is placed as any name, and read on every node from the copy each node keeps of the others.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Placement {
+    /// In a group, by its name.
+    Group(String),
+    /// Spread by row.
+    Row,
+    /// With its organisation.
+    Org,
+}
+
+/// How the domain of a call follows from its arguments: a group's; the row an argument names, by its place among the
+/// arguments a call gives, which secrets are not, or the caller; the organisation of the call; or none, as a call that
+/// touches only rows it makes, which runs where it is called.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Route {
+    /// A group's.
+    Group(String),
+    /// The row the argument at this place names.
+    Row(usize),
+    /// The caller's row.
+    Caller,
+    /// The organisation of the call.
+    Org,
+    /// Where it is called.
+    Here,
+}
+
+/// Where each name is, each group's names, why, how each call is routed, and what cannot be placed.
+#[derive(Clone, Debug, Default)]
+pub struct Plan {
+    /// Where each name is.
+    pub names: Ordered<Placement>,
+    /// Each group's names, sorted; a group is named by the first.
+    pub groups: Ordered<Vec<String>>,
+    /// Why each name is where it is, for `skelpy place`.
+    pub why: Ordered<String>,
+    /// How each effect's call is routed.
+    pub routes: Ordered<Route>,
+    /// What cannot be placed: an effect that keeps an organisation's rows with a value of the whole program.
+    pub problems: Vec<String>,
+}
+
+// What an effect touches: the shared names it holds whole or by row, the collections of its rows, and its rows.
+struct Touched {
+    names: Vec<String>,
+    rows: Vec<String>,
+    identities: BTreeSet<String>,
+}
+
+// The groups joined so far: each name's root, the least name of its group.
+#[derive(Default)]
+struct Groups(HashMap<String, String>);
+
+impl Groups {
+    fn find(&mut self, name: &str) -> String {
+        let mut root = name.to_string();
+        while let Some(parent) = self.0.get(&root).filter(|parent| **parent != root) {
+            root.clone_from(parent);
+        }
+        self.0.insert(name.to_string(), root.clone());
+        root
+    }
+
+    fn join(&mut self, a: &str, b: &str) {
+        let (x, y) = (self.find(a), self.find(b));
+        let (low, high) = if crate::package::js_order(&x, &y).is_le() { (x, y) } else { (y, x) };
+        if low != high {
+            self.0.insert(high, low);
+        }
+    }
+}
+
+/// The plan of a program's domains.
+#[must_use]
+#[allow(clippy::too_many_lines)]
+pub fn plan(prog: &Program) -> Plan {
+    let tenant = prog.tenant.as_ref();
+    let by_org =
+        |name: &str| tenant.is_some_and(|tenant| tenant.organisations.contains(name) || tenant.scoped.contains(name));
+    let is_list = |name: &str| prog.shared_of(name).is_some_and(|shared| matches!(shared.init.kind, ExprKind::List(_)));
+    let mut groups = Groups::default();
+    let mut why: Ordered<String> = Ordered::default();
+    let mut problems = Vec::new();
+    let mut whole: BTreeSet<String> = BTreeSet::new();
+    let mut touched: HashMap<String, Touched> = HashMap::new();
+    for name in prog.effects.keys() {
+        let effect = prog.effect(name).expect("an effect");
+        let found = analyze_effect(prog, effect);
+        let mut rows: Vec<String> = Vec::new();
+        for key in &found.identities {
+            let collection = key.split('\0').next().unwrap_or(key).to_string();
+            if !rows.contains(&collection) {
+                rows.push(collection);
+            }
+        }
+        let mut names: Vec<String> = Vec::new();
+        for one in found.whole.iter().chain(&rows) {
+            if prog.shared.contains(one) && !names.contains(one) {
+                names.push(one.clone());
+            }
+        }
+        for lock in &effect.locks {
+            if by_org(lock) {
+                continue;
+            }
+            whole.insert(lock.clone());
+            if !why.contains(lock) {
+                why.insert(lock.clone(), format!("effect {name} locks it"));
+            }
+        }
+        let orgs: Vec<&String> = names.iter().filter(|one| by_org(one)).collect();
+        let others: Vec<&String> = names.iter().filter(|one| !by_org(one)).collect();
+        touched.insert(name.to_string(), Touched { names: names.clone(), rows, identities: found.identities.clone() });
+        if !orgs.is_empty() && !others.is_empty() {
+            let list = |all: &[&String]| all.iter().map(|one| one.as_str()).collect::<Vec<_>>().join(", ");
+            problems.push(format!(
+                "effect {name} keeps {}, an organisation's, with {}, the whole program's, in one transaction",
+                list(&orgs),
+                list(&others)
+            ));
+            continue;
+        }
+        if others.len() < 2 {
+            continue;
+        }
+        for one in &others[1..] {
+            groups.join(others[0], one);
+        }
+        for one in &others {
+            if !is_list(one) {
+                continue;
+            }
+            whole.insert((*one).clone());
+            if !why.contains(one) {
+                let rest: Vec<&str> = others.iter().filter(|other| *other != one).map(|other| other.as_str()).collect();
+                why.insert((*one).clone(), format!("effect {name} keeps it with {}", rest.join(", ")));
+            }
+        }
+    }
+    let mut names: Ordered<Placement> = Ordered::default();
+    let mut grouped: Ordered<Vec<String>> = Ordered::default();
+    for name in prog.shared.keys() {
+        if by_org(name) {
+            names.insert(name, Placement::Org);
+            why.insert(name, "each row is its organisation's, and stays with it".to_string());
+            continue;
+        }
+        let collection = is_list(name);
+        // A collection joined to another name is whole, so one that is not is alone.
+        if collection && !whole.contains(name) {
+            names.insert(name, Placement::Row);
+            why.insert(name, "nothing keeps it whole, so each row is placed by its Id".to_string());
+            continue;
+        }
+        let group = groups.find(name);
+        names.insert(name, Placement::Group(group.clone()));
+        let mut members = grouped.get(&group).cloned().unwrap_or_default();
+        members.push(name.to_string());
+        members.sort_by(|a, b| crate::package::js_order(a, b));
+        grouped.insert(group, members);
+        if !why.contains(name) {
+            why.insert(
+                name,
+                if collection { "kept whole" } else { "a value of the whole program, one domain" }.to_string(),
+            );
+        }
+    }
+    let mut routes: Ordered<Route> = Ordered::default();
+    for name in prog.effects.keys() {
+        let effect = prog.effect(name).expect("an effect");
+        let Touched { names: held, rows, identities } = &touched[name];
+        if let Some(Placement::Group(group)) =
+            held.iter().filter_map(|one| names.get(one)).find(|place| matches!(place, Placement::Group(_)))
+        {
+            routes.insert(name, Route::Group(group.clone()));
+            continue;
+        }
+        if held.iter().any(|one| by_org(one)) {
+            routes.insert(name, Route::Org);
+            continue;
+        }
+        let row = identities.iter().find(|key| rows.iter().any(|one| key.split('\0').next() == Some(one.as_str())));
+        let token = row.and_then(|key| key.split_once('\0')).map_or("", |(_, who)| who);
+        // The place of the parameter among the arguments a call gives, which a secret is not one of.
+        let param = token
+            .strip_prefix("param:")
+            .and_then(|param| effect.params.iter().filter(|one| !one.secret).position(|one| one.name == param));
+        let route = match param {
+            Some(at) => Route::Row(at),
+            None if token == "caller" => Route::Caller,
+            None => Route::Here,
+        };
+        routes.insert(name, route);
+    }
+    Plan { names, groups: grouped, why, routes, problems }
+}
+
+/// The plan as `skelpy place` prints it, with the node of each group when the nodes are given.
+#[must_use]
+pub fn place_text(prog: &Program, plan: &Plan, node_of_group: Option<&dyn Fn(&str) -> String>) -> String {
+    let mut lines = Vec::new();
+    let mut sorted: Vec<(&str, &Placement)> = plan.names.iter().collect();
+    sorted.sort_by(|a, b| crate::package::js_order(a.0, b.0));
+    for (name, place) in sorted {
+        let at = match place {
+            Placement::Group(group) => format!(
+                "group {group}{}",
+                node_of_group.map(|node| format!(", on {}", node(group))).unwrap_or_default()
+            ),
+            Placement::Row => "spread by row".into(),
+            Placement::Org => "with its organisation".into(),
+        };
+        let copy = prog
+            .shared_of(name)
+            .and_then(|shared| shared.replica_of.as_ref())
+            .map(|of| format!("; a copy of {of}, read on every node"))
+            .unwrap_or_default();
+        lines.push(format!("{name}: {at}; {}{copy}", plan.why.get(name).map_or("", String::as_str)));
+    }
+    for problem in &plan.problems {
+        lines.push(format!("cannot be placed: {problem}"));
+    }
+    lines.join("\n")
+}

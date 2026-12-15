@@ -96,6 +96,20 @@ fn lines_of<'a>(source: &'a str, reading: &'a Reading) -> impl Fn(Option<&str>) 
     }
 }
 
+/// The program of a file, checked, as every command that loads one reads it: a mistake in it is shown with its line,
+/// and the command ends.
+pub fn compiled(file: &str) -> Result<Program, End> {
+    let (source, result, reading) = read_program(file).map_err(End::Failed)?;
+    match result {
+        Ok(prog) => Ok(prog),
+        Err(Failure::Said(why)) => Err(End::Failed(why)),
+        Err(Failure::Mistake(err)) => {
+            eprintln!("{}", render_errors(&err, file, &lines_of(&source, &reading), &COMMAND));
+            Err(End::Code(1))
+        }
+    }
+}
+
 /// Runs `skelpy check`.
 pub fn run(args: &Parsed) -> End {
     for flag in ["--log", "--db"] {
