@@ -1,6 +1,7 @@
 //! The one place that knows where an expression holds others, where a statement and a node of a screen hold
 //! expressions, and which hold blocks or nodes of their own: each walk of the checker reads the program through these.
 
+use crate::syntax::ast;
 use crate::syntax::ast::{Action, Expr, ExprKind, Item, ItemKind, Part, Step, Stmt, StmtKind, Ui, UiKind};
 use std::collections::BTreeSet;
 
@@ -529,14 +530,15 @@ pub fn walk_ui<'a>(ui: &'a [Ui], visit: &mut impl FnMut(&'a Expr)) {
 /// Each expression of an item, and everything inside each.
 pub fn walk_item<'a>(item: &'a Item, visit: &mut impl FnMut(&'a Expr)) {
     match &item.kind {
-        ItemKind::Shared { init, .. } => walk_expr(init, visit),
-        ItemKind::Pure { body, .. } | ItemKind::Migrate { body, .. } => walk_expr(body, visit),
-        ItemKind::View { allow: Some(allow), .. } | ItemKind::Message { allow: Some(allow), .. } => {
+        ItemKind::Shared(ast::Shared { init, .. }) => walk_expr(init, visit),
+        ItemKind::Pure(ast::Pure { body, .. }) | ItemKind::Migrate(ast::Migrate { body, .. }) => walk_expr(body, visit),
+        ItemKind::View(ast::View { allow: Some(allow), .. })
+        | ItemKind::Message(ast::Message { allow: Some(allow), .. }) => {
             walk_expr(allow, visit);
         }
-        ItemKind::Flow { where_: Some(where_), .. } => walk_expr(where_, visit),
-        ItemKind::Invariant { expr, .. } => walk_expr(expr, visit),
-        ItemKind::Effect { reads, body, .. } => {
+        ItemKind::Flow(ast::Flow { where_: Some(where_), .. }) => walk_expr(where_, visit),
+        ItemKind::Invariant(ast::Invariant { expr, .. }) => walk_expr(expr, visit),
+        ItemKind::Effect(ast::Effect { reads, body, .. }) => {
             for read in reads {
                 if let Some(key) = &read.key {
                     walk_expr(key, visit);
@@ -544,7 +546,7 @@ pub fn walk_item<'a>(item: &'a Item, visit: &mut impl FnMut(&'a Expr)) {
             }
             walk_stmts(body, visit);
         }
-        ItemKind::Test { body, .. } => walk_stmts(body, visit),
+        ItemKind::Test(ast::Test { body, .. }) => walk_stmts(body, visit),
         ItemKind::Screen(screen) => {
             if let Some(allow) = &screen.allow {
                 walk_expr(allow, visit);
@@ -554,7 +556,7 @@ pub fn walk_item<'a>(item: &'a Item, visit: &mut impl FnMut(&'a Expr)) {
             walk_stmts(&screen.own, visit);
             walk_ui(&screen.ui, visit);
         }
-        ItemKind::Component { own, .. } => walk_stmts(own, visit),
+        ItemKind::Component(ast::Component { own, .. }) => walk_stmts(own, visit),
         _ => {}
     }
 }
