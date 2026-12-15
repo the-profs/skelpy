@@ -22,7 +22,22 @@ export function rereadLark(text: string): { rules: Map<string, Node>; terminals:
     if (body[end] !== "/") throw new Error("a pattern is not closed");
     return [node, end + 1];
   });
-  return { rules, terminals };
+  // The rules named with `_` are parts of the rules that name them, put back where they are named.
+  const put = (node: Node): Node => {
+    switch (node.k) {
+      case "ref":
+        return node.name.startsWith("_") ? put(rules.get(node.name)!) : node;
+      case "seq":
+      case "alt":
+        return { k: node.k, items: node.items.map(put) };
+      case "rep":
+        return { ...node, item: put(node.item) };
+      default:
+        return node;
+    }
+  };
+  const kept = [...rules].filter(([name]) => !name.startsWith("_"));
+  return { rules: new Map(kept.map(([name, body]) => [name, put(body)])), terminals };
 }
 
 function reread(text: string, operator: string, pattern: (body: string, i: number) => [Node, number]): Map<string, Node> {
