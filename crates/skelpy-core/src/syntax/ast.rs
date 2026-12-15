@@ -747,8 +747,11 @@ pub struct TextsRead {
     /// The holes of each key.
     pub holes: Vec<(String, Vec<String>)>,
     /// Each language's texts.
-    pub table: Vec<(String, Vec<(String, Vec<TextPart>)>)>,
+    pub table: TextTable,
 }
+
+/// Each language's texts as their parts, by key, in the order their files give them.
+pub type TextTable = Vec<(String, Vec<(String, Vec<TextPart>)>)>;
 
 impl TextsRead {
     /// The holes of a key.
