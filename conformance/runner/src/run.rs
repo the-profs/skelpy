@@ -73,3 +73,70 @@ fn reader(pipe: Option<impl Read + Send + 'static>) -> thread::JoinHandle<std::i
 fn joined(handle: thread::JoinHandle<std::io::Result<String>>) -> Result<String, String> {
     handle.join().map_err(|_| "a reader stopped".to_string())?.map_err(|err| err.to_string())
 }
+
+/// A server a case started, which is stopped when the case ends.
+pub struct Server {
+    child: std::process::Child,
+    /// Its address, `http://localhost:4173`.
+    pub base: String,
+    /// What it said before its address, and the address's line.
+    pub said: String,
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// Starts `command` with `args` in `dir` and waits, at most `limit`, for the first line of its output that holds an
+/// address; what it writes after is read and set aside, so it never waits on a full pipe.
+pub fn serve(command: &[String], args: &[String], dir: &Path, limit: Duration) -> Result<Server, String> {
+    use std::io::BufRead;
+    let (program, before) = command.split_first().ok_or("no command to run")?;
+    let mut cmd = Command::new(program);
+    cmd.args(before).args(args).current_dir(dir).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    for (key, _) in std::env::vars() {
+        if key.starts_with("SKELPY_") {
+            cmd.env_remove(key);
+        }
+    }
+    cmd.env("NO_COLOR", "1").env("TZ", "UTC");
+    let mut child = cmd.spawn().map_err(|err| format!("{program}: {err}"))?;
+    let stdout = child.stdout.take().ok_or("no standard output")?;
+    let stderr = child.stderr.take().ok_or("no standard error")?;
+    thread::spawn(move || {
+        let _ = std::io::copy(&mut std::io::BufReader::new(stderr), &mut std::io::sink());
+    });
+    let (sender, receiver) = std::sync::mpsc::channel::<String>();
+    thread::spawn(move || {
+        for line in std::io::BufReader::new(stdout).lines() {
+            let Ok(line) = line else { break };
+            if sender.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    let address = regex::Regex::new(r"https?://[^\s,]+").map_err(|err| err.to_string())?;
+    let started = Instant::now();
+    let mut said = String::new();
+    loop {
+        let left = limit
+            .checked_sub(started.elapsed())
+            .ok_or_else(|| format!("it said no address in {} s:\n{said}", limit.as_secs()))?;
+        let Ok(line) = receiver.recv_timeout(left) else {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(format!("it said no address, and ended or was silent:\n{said}"));
+        };
+        said.push_str(&line);
+        said.push('\n');
+        if let Some(found) = address.find(&line) {
+            let base = found.as_str().trim_end_matches('/').to_string();
+            // What it says after its address is not read by the case, and not left to fill the pipe either.
+            thread::spawn(move || while receiver.recv().is_ok() {});
+            return Ok(Server { child, base, said });
+        }
+    }
+}

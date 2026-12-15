@@ -585,6 +585,9 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
         }
         return new Response("not found", { status: 404 });
       }
+      // What is left is read, the page, its runtime, its look, and its files: a request that would change something
+      // here is not one the server knows.
+      if (req.method !== "GET" && req.method !== "HEAD") return new Response("not allowed", { status: 405, headers: { allow: "GET, HEAD" } });
       if (url.pathname === ROUTES.runtime) {
         const js = opts.embedded ? runtime : await bundleRuntime();
         return new Response(js, { headers: { "content-type": "text/javascript", "cache-control": "no-store" } });

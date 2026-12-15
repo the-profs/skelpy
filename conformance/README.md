@@ -28,7 +28,10 @@ exit = 1
 stdout_json = '{"ok": false, "errors": [{"file": "app.sky", "line": 5, "col": 10, "reason": "cannot + Int and Text"}]}'
 ```
 
-A step is one run of `skelpy`, with:
+A step is one run of `skelpy` that ends, `run`; a server, `serve`, which says its address on its first lines and
+runs until the case ends, its `stdout` being what it said up to its address; or a request to that server, `http`,
+with its `method`, `path`, `headers`, and `body`, whose answer is said by its `status`, `body` or `body_json`, and
+`headers`, each a header compared, the others not. A run has:
 
 - `run`, the arguments; `cwd`, the folder of the case it runs in, as a command run in a program's folder is; `stdin`,
   what it is given to read;
@@ -39,7 +42,7 @@ A step is one run of `skelpy`, with:
 - `timeout`, in seconds, 60 when not said.
 
 A text may hold placeholders where a value differs from run to run: `{{id}}`, `{{int}}`, `{{time}}`, `{{short}}`,
-`{{port}}`, `{{text}}` for the rest of a line, `{{any}}` for anything across lines, and `{{dir}}` for the folder the
+`{{port}}`, `{{token}}` for a token a server makes, `{{text}}` for the rest of a line, `{{any}}` for anything across lines, and `{{dir}}` for the folder the
 case runs in. A placeholder may be named, `{{id:order}}`, and each place that names it then holds the same value. In
 JSON, a text holds them, and objects are compared whatever the order of their keys. Lines end in `\n` on every
 system. A command runs with `NO_COLOR=1` and `TZ=UTC`, and without the `SKELPY_` variables of whoever runs it.
@@ -81,8 +84,9 @@ needs, and `flow.toml`, which says what is run, as a case does, and which files 
 `case.toml` beside it, with what the TypeScript command gives at each step, run twice in two folders, so what differs
 from run to run, an `Id`, a time, is written as its placeholder. A flow may say `from`, a folder of the repository,
 an example or a project, which is copied into it first, so the case runs on the program as the repository has it.
-The flows are the command's help and `explain`; `agents`, `check --fix`, `move`, `call`, `operator`, the packages, and
-`test --simulate`; each example and project, with what every tool says of it; and the logs below.
+The flows are the command's help and `explain`; `agents`, `check --fix`, `move`, `call`, `operator`, the packages,
+`test --simulate`, and `mcp`; the routes of a server; each example and project, with what every tool says of it; and
+the logs below.
 
 ```sh
 bun conformance/harvest/flows.ts

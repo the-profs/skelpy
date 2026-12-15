@@ -229,6 +229,16 @@ describe("the routes and the socket answer a bad request with a refusal", () => 
     });
   });
 
+  test("what is only read answers a change with 405", async () => {
+    await serve(async (base) => {
+      for (const [method, path] of [["DELETE", "/"], ["POST", "/app.css"], ["PUT", "/screens/Page.bin"], ["POST", "/runtime.js"]] as const) {
+        const res = await fetch(`${base}${path}`, { method });
+        expect([method, path, res.status, res.headers.get("allow")]).toEqual([method, path, 405, "GET, HEAD"]);
+      }
+      expect((await fetch(`${base}/`, { method: "HEAD" })).status).toBe(200);
+    });
+  });
+
   test("an origin of null is 403, and a cookie that is not text is a new person", async () => {
     await serve(async (base) => {
       expect((await fetch(`${base}/account/link`, { method: "POST", headers: { origin: "null" } })).status).toBe(403);

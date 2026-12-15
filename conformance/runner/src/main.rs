@@ -10,6 +10,7 @@
 //! words that are paths from here are made absolute, since each case runs in a folder of its own.
 
 mod case;
+mod http;
 mod json;
 mod pattern;
 mod run;
@@ -82,18 +83,42 @@ fn check(folder: &Path, command: &[String], index: usize) -> Result<(), String> 
     let dir = std::env::temp_dir().join(format!("skelpy-conformance-{}-{index}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     copy(folder, &dir).map_err(|err| format!("copying the case: {err}"))?;
+    // The server a step started runs until the case ends, and is stopped then, whatever the case gave.
+    let mut server: Option<run::Server> = None;
     let result = case.steps.iter().enumerate().try_for_each(|(at, step)| {
-        one_step(step, command, &dir).map_err(|why| format!("step {} (skelpy {}): {why}", at + 1, step.run.join(" ")))
+        one_step(step, command, &dir, &mut server).map_err(|why| format!("step {} ({}): {why}", at + 1, said(step)))
     });
+    drop(server);
     let _ = std::fs::remove_dir_all(&dir);
     result.map_err(|why| format!("{}\n{why}", case.about))
 }
 
-fn one_step(step: &Step, command: &[String], dir: &Path) -> Result<(), String> {
+// A step as a person would say it.
+fn said(step: &Step) -> String {
+    if let Some(args) = &step.serve {
+        return format!("skelpy {}, serving", args.join(" "));
+    }
+    if let Some(http) = &step.http {
+        return format!("{} {}", http.method, http.path);
+    }
+    format!("skelpy {}", step.run.as_deref().unwrap_or_default().join(" "))
+}
+
+fn one_step(step: &Step, command: &[String], dir: &Path, server: &mut Option<run::Server>) -> Result<(), String> {
     let limit = Duration::from_secs(step.timeout.unwrap_or(60));
     let at = step.cwd.as_ref().map_or_else(|| dir.to_path_buf(), |cwd| dir.join(cwd));
-    let out = run::run(command, &step.run, &at, step.stdin.as_deref(), limit)?;
     let dirs = names_of(dir);
+    if let Some(args) = &step.serve {
+        let started = run::serve(command, args, &at, limit)?;
+        text("stdout", step.stdout.as_deref().unwrap_or("{{any}}"), &pattern::normalize(&started.said, &dirs))?;
+        *server = Some(started);
+        return Ok(());
+    }
+    if let Some(request) = &step.http {
+        let base = &server.as_ref().ok_or("no server is running: a serve step starts one")?.base;
+        return answered(step, &http::request(base, request)?, &dirs);
+    }
+    let out = run::run(command, step.run.as_deref().unwrap_or_default(), &at, step.stdin.as_deref(), limit)?;
     let stdout = pattern::normalize(&out.stdout, &dirs);
     let stderr = pattern::normalize(&out.stderr, &dirs);
     if out.code != Some(step.exit) {
@@ -122,6 +147,32 @@ fn one_step(step: &Step, command: &[String], dir: &Path) -> Result<(), String> {
         return Err(format!("file {name} is there, and the case says it is not"));
     }
     Ok(())
+}
+
+// What a server answered, against what the step says of it.
+fn answered(step: &Step, got: &http::Answer, dirs: &[String]) -> Result<(), String> {
+    let body = pattern::normalize(&String::from_utf8_lossy(&got.body), dirs);
+    if let Some(status) = step.status
+        && status != got.status
+    {
+        return Err(format!("status: expected {status}, got {}\n{body}", got.status));
+    }
+    for (name, expected) in &step.headers {
+        let value =
+            got.headers.iter().find(|(have, _)| have.eq_ignore_ascii_case(name)).map(|(_, value)| value.as_str());
+        let Some(value) = value else { return Err(format!("header {name}: expected {expected:?}, and there is none")) };
+        text(&format!("header {name}"), expected, value)?;
+    }
+    match (&step.body, &step.body_json) {
+        (_, Some(expected)) => {
+            let want: serde_json::Value =
+                serde_json::from_str(expected).map_err(|err| format!("body_json of the case: {err}"))?;
+            let have: serde_json::Value =
+                serde_json::from_str(&body).map_err(|err| format!("the body is not JSON ({err}):\n{body}"))?;
+            json::difference(&want, &have).map_or(Ok(()), |why| Err(format!("body: {why}")))
+        }
+        (expected, None) => text("body", expected.as_deref().unwrap_or(""), &body),
+    }
 }
 
 // The names a command may give the case's folder: as it was made, and as the system resolves it.
