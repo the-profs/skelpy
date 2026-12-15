@@ -1,0 +1,34 @@
+about = "a new server takes the place of the one that runs, on the same log and the same port: the window of the old one is closed, opens again at the new one, and finds what the old one committed"
+from = "examples/stock"
+
+[[step]]
+serve = ["dev", ".", "--port", "{{free:p}}"]
+
+[[step]]
+window = "anna"
+
+[[step]]
+send = { window = "anna", frame = '{k: "hello", seq: 0, base: false}' }
+
+[[step]]
+send = { window = "anna", frame = '{k: "call", name: "buy", args: [], id: "c1"}' }
+
+[[step]]
+serve = ["dev", ".", "--port", "{{free:p}}", "--take-over"]
+server = "next"
+
+[[step]]
+receive = "anna"
+
+[[step]]
+window = "anna"
+server = "next"
+
+[[step]]
+send = { window = "anna", frame = '{k: "hello", seq: 0, base: false}' }
+
+[[step]]
+send = { window = "anna", frame = '{k: "call", name: "buy", args: [], id: "c2"}' }
+
+[[step]]
+run = ["why", ".", "stock"]

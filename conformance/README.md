@@ -103,8 +103,8 @@ from run to run, an `Id`, a time, is written as its placeholder. A flow may say 
 an example or a project, which is copied into it first, so the case runs on the program as the repository has it.
 The flows are the command's help and `explain`; `agents`, `check --fix`, `move`, `call`, `operator`, the packages,
 `test --simulate`, and `mcp`; a server's routes, its windows, which send frames and are sent them, each said as the
-text of its value, its account with a device linked by its code and signed out, its gates with signed messages, and
-the operator's commands that reach it; each example and project, with what every
+text of its value, its account with a device linked by its code and signed out, its gates with signed messages, the
+operator's commands that reach it, a new server that takes its place, and two nodes of a cluster; each example and project, with what every
 tool says of it; and the logs below.
 
 ```sh

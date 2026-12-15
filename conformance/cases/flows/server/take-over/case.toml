@@ -1,0 +1,56 @@
+about = "a new server takes the place of the one that runs, on the same log and the same port: the window of the old one is closed, opens again at the new one, and finds what the old one committed"
+
+[[step]]
+serve = ["dev",".","--port","{{free:p}}"]
+stdout = "skelpy dev stock.sky on http://localhost:{{port}}, this machine only\n"
+
+[[step]]
+window = "anna"
+
+[[step]]
+send = { window = "anna", frame = "{k: \"hello\", seq: 0, base: false}" }
+frames = [
+  "{audit: true, bytes: 0, drawn: \"338490e22450b5a1\", effects: [], env: {caller: #{{id}}, open: false, presence: {count: 1, typing: []}, stock: 5, typing: false}, fields: [], flows: [], forgotten: false, k: \"snap\", mode: \"caught_up\", nav: \"replace\", open: [], page: \"b17b2e1798b54309\", path: \"/\", pures: [{body: {a: {k: \"name\", n: \"stock\"}, b: {k: \"int\", n: 1}, k: \"binop\", op: \"-\"}, name: \"after_buy\", params: []}], screen: \"Page\", scrolls: {}, seq: 0, slow: false, ui: [{attrs: [{bound: false, name: \"class\", parts: [{k: \"lit\", s: \"sky-page\"}]}], children: [{attrs: [{bound: false, name: \"class\", parts: [{k: \"lit\", s: \"sky-column\"}]}, {bound: false, name: \"style\", parts: [{k: \"lit\", s: \"--gap: 12px\"}]}], children: [{attrs: [{bound: false, name: \"class\", parts: [{k: \"lit\", s: \"sky-row\"}]}, {bound: false, name: \"style\", parts: [{k: \"lit\", s: \"--gap: 8px\"}]}], children: [{attrs: [{bound: false, name: \"type\", parts: [{k: \"lit\", s: \"button\"}]}], children: [{k: \"text\", parts: [{k: \"lit\", s: \"buy\"}]}], form: false, k: \"el\", live: 0, model: none, on: [{action: {args: [], k: \"call\", name: \"buy\"}, event: \"click\"}], resets: [], scroll: \"\", tag: \"button\"}, {attrs: [{bound: false, name: \"type\", parts: [{k: \"lit\", s: \"button\"}]}], children: [{k: \"text\", parts: [{k: \"lit\", s: \"details\"}]}], form: false, k: \"el\", live: 0, model: none, on: [{action: {expr: {a: {k: \"name\", n: \"open\"}, k: \"unop\", op: \"not\"}, k: \"assign\", name: \"open\"}, event: \"click\"}], resets: [], scroll: \"\", tag: \"button\"}], form: false, k: \"el\", live: 0, model: none, on: [], resets: [], scroll: \"\", tag: \"div\"}, {attrs: [], children: [{k: \"text\", parts: [{e: {k: \"name\", n: \"stock\"}, k: \"expr\"}, {k: \"lit\", s: \" left\"}]}], form: false, k: \"el\", live: 0, model: none, on: [], resets: [], scroll: \"\", tag: \"p\"}, {attrs: [], children: [{k: \"text\", parts: [{k: \"lit\", s: \"then \"}, {e: {args: [], k: \"preview\", name: \"after_buy\"}, k: \"expr\"}]}], form: false, k: \"el\", live: 0, model: none, on: [], resets: [], scroll: \"\", tag: \"p\"}, {cond: {k: \"name\", n: \"typing\"}, else: [], k: \"if\", then: [{attrs: [{bound: false, name: \"class\", parts: [{k: \"lit\", s: \"sky-contents\"}]}], children: [{attrs: [], children: [{k: \"text\", parts: [{k: \"lit\", s: \"writing\"}]}], form: false, k: \"el\", live: 0, model: none, on: [], resets: [], scroll: \"\", tag: \"p\"}], form: false, k: \"el\", live: 0, model: none, on: [], resets: [], scroll: \"\", tag: \"div\"}]}], form: false, k: \"el\", live: 0, model: none, on: [], resets: [], scroll: \"\", tag: \"div\"}], form: false, k: \"el\", live: 0, model: none, on: [], resets: [], scroll: \"\", tag: \"main\"}]}",
+  "{bytes: 0, changed: {presence: {count: 1, typing: []}, typing: false}, effects: [], fields: [], flows: [], forgotten: false, k: \"patch\", mode: \"caught_up\", open: [], screen: \"Page\", scrolls: {}, seq: 0, slow: false}",
+]
+
+[[step]]
+send = { window = "anna", frame = "{k: \"call\", name: \"buy\", args: [], id: \"c1\"}" }
+frames = [
+  "{bytes: 23, cause: {by: \"you\", changes: [{after: 4, before: 5, name: \"stock\"}], effect: \"buy\"}, changed: {stock: 4}, effects: [\"buy\"], fields: [\"stock\"], flows: [], forgotten: false, k: \"patch\", mode: \"caught_up\", open: [], screen: \"Page\", scrolls: {}, seq: 1, slow: false}",
+  "{failure: \"\", id: \"c1\", k: \"ok\"}",
+]
+
+[[step]]
+serve = ["dev",".","--port","{{free:p}}","--take-over"]
+server = "next"
+stdout = "skelpy dev stock.sky on http://localhost:{{port}}, this machine only\n"
+
+[[step]]
+receive = "anna"
+frames = [
+
+]
+closed = 1012
+
+[[step]]
+server = "next"
+window = "anna"
+
+[[step]]
+send = { window = "anna", frame = "{k: \"hello\", seq: 0, base: false}" }
+frames = [
+  "{audit: true, bytes: 0, drawn: \"338490e22450b5a1\", effects: [], env: {caller: #{{id}}, open: false, presence: {count: 1, typing: []}, stock: 4, typing: false}, fields: [], flows: [], forgotten: false, k: \"snap\", mode: \"caught_up\", nav: \"replace\", open: [], page: \"b17b2e1798b54309\", path: \"/\", pures: [{body: {a: {k: \"name\", n: \"stock\"}, b: {k: \"int\", n: 1}, k: \"binop\", op: \"-\"}, name: \"after_buy\", params: []}], screen: \"Page\", scrolls: {}, seq: 1, slow: false, ui: [{attrs: [{bound: false, name: \"class\", parts: [{k: \"lit\", s: \"sky-page\"}]}], children: [{attrs: [{bound: false, name: \"class\", parts: [{k: \"lit\", s: \"sky-column\"}]}, {bound: false, name: \"style\", parts: [{k: \"lit\", s: \"--gap: 12px\"}]}], children: [{attrs: [{bound: false, name: \"class\", parts: [{k: \"lit\", s: \"sky-row\"}]}, {bound: false, name: \"style\", parts: [{k: \"lit\", s: \"--gap: 8px\"}]}], children: [{attrs: [{bound: false, name: \"type\", parts: [{k: \"lit\", s: \"button\"}]}], children: [{k: \"text\", parts: [{k: \"lit\", s: \"buy\"}]}], form: false, k: \"el\", live: 0, model: none, on: [{action: {args: [], k: \"call\", name: \"buy\"}, event: \"click\"}], resets: [], scroll: \"\", tag: \"button\"}, {attrs: [{bound: false, name: \"type\", parts: [{k: \"lit\", s: \"button\"}]}], children: [{k: \"text\", parts: [{k: \"lit\", s: \"details\"}]}], form: false, k: \"el\", live: 0, model: none, on: [{action: {expr: {a: {k: \"name\", n: \"open\"}, k: \"unop\", op: \"not\"}, k: \"assign\", name: \"open\"}, event: \"click\"}], resets: [], scroll: \"\", tag: \"button\"}], form: false, k: \"el\", live: 0, model: none, on: [], resets: [], scroll: \"\", tag: \"div\"}, {attrs: [], children: [{k: \"text\", parts: [{e: {k: \"name\", n: \"stock\"}, k: \"expr\"}, {k: \"lit\", s: \" left\"}]}], form: false, k: \"el\", live: 0, model: none, on: [], resets: [], scroll: \"\", tag: \"p\"}, {attrs: [], children: [{k: \"text\", parts: [{k: \"lit\", s: \"then \"}, {e: {args: [], k: \"preview\", name: \"after_buy\"}, k: \"expr\"}]}], form: false, k: \"el\", live: 0, model: none, on: [], resets: [], scroll: \"\", tag: \"p\"}, {cond: {k: \"name\", n: \"typing\"}, else: [], k: \"if\", then: [{attrs: [{bound: false, name: \"class\", parts: [{k: \"lit\", s: \"sky-contents\"}]}], children: [{attrs: [], children: [{k: \"text\", parts: [{k: \"lit\", s: \"writing\"}]}], form: false, k: \"el\", live: 0, model: none, on: [], resets: [], scroll: \"\", tag: \"p\"}], form: false, k: \"el\", live: 0, model: none, on: [], resets: [], scroll: \"\", tag: \"div\"}]}], form: false, k: \"el\", live: 0, model: none, on: [], resets: [], scroll: \"\", tag: \"div\"}], form: false, k: \"el\", live: 0, model: none, on: [], resets: [], scroll: \"\", tag: \"main\"}]}",
+  "{bytes: 0, changed: {presence: {count: 1, typing: []}, typing: false}, effects: [], fields: [], flows: [], forgotten: false, k: \"patch\", mode: \"caught_up\", open: [], screen: \"Page\", scrolls: {}, seq: 1, slow: false}",
+]
+
+[[step]]
+send = { window = "anna", frame = "{k: \"call\", name: \"buy\", args: [], id: \"c2\"}" }
+frames = [
+  "{bytes: 23, cause: {by: \"you\", changes: [{after: 3, before: 4, name: \"stock\"}], effect: \"buy\"}, changed: {stock: 3}, effects: [\"buy\"], fields: [\"stock\"], flows: [], forgotten: false, k: \"patch\", mode: \"caught_up\", open: [], screen: \"Page\", scrolls: {}, seq: 2, slow: false}",
+  "{failure: \"\", id: \"c2\", k: \"ok\"}",
+]
+
+[[step]]
+run = ["why",".","stock"]
+stdout = "#1 {{time}} buy, called by {{id}}: 5 -> 4\n#2 {{time}} buy, called by {{id}}: 4 -> 3\n"
