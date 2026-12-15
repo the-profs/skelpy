@@ -229,6 +229,13 @@ describe("the views of a program", () => {
     expect(mistakes({ "ui/Loop.skyview": loop, "Home.skyview": home('<main><Loop :n="1" /></main>', "  import ui.Loop\n") }).join("\n")).toContain("component Loop holds itself: Loop -> Loop");
   });
 
+  test("the rows an aggregate of a component reads are its own, and read what it is given", () => {
+    const total = '<skelpy setup>\n  props(xs: List[Int])\n</skelpy>\n<template>\n  <p>{sum(xs) { x in x where x > 0 }}</p>\n</template>\n';
+    expect(mistakes({ "ui/Total.skyview": total, "Home.skyview": home('<main><Total :xs="[1, 2]" /></main>', "  import ui.Total\n") })).toEqual([]);
+    const stray = total.replace("x > 0", "x > limit");
+    expect(mistakes({ "ui/Total.skyview": stray, "Home.skyview": home('<main><Total :xs="[1, 2]" /></main>', "  import ui.Total\n  local limit = 0\n") }).join("\n")).toContain("component Total reads limit, which it is not given");
+  });
+
   test("views of one folder see each other without an import", () => {
     const prog = program({
       "ui/Panel.skyview": '<skelpy setup>\n  props(label: Text)\n</skelpy>\n<template>\n  <section><Card :title="label" @close="back" /></section>\n</template>\n',
