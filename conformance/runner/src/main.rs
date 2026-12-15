@@ -86,7 +86,8 @@ fn check(folder: &Path, command: &[String], index: usize) -> Result<(), String> 
     copy(folder, &dir).map_err(|err| format!("copying the case: {err}"))?;
     // The server a step started runs until the case ends, and is stopped then, whatever the case gave; so are the
     // windows of it, before it.
-    let mut held = Held { server: None, windows: HashMap::new(), cookies: HashMap::new(), kept: HashMap::new() };
+    let mut held =
+        Held { servers: HashMap::new(), windows: HashMap::new(), cookies: HashMap::new(), kept: HashMap::new() };
     let result = case.steps.iter().enumerate().try_for_each(|(at, step)| {
         one_step(step, command, &dir, &mut held).map_err(|why| format!("step {} ({}): {why}", at + 1, said(step)))
     });
@@ -102,23 +103,57 @@ struct Held {
     cookies: HashMap<String, String>,
     // What a step kept for the steps after it.
     kept: HashMap<String, String>,
-    server: Option<run::Server>,
+    // The servers the case started, by name, `main` when a step names none.
+    servers: HashMap<String, run::Server>,
 }
 
 impl Held {
-    // A text of the case with what earlier steps kept in place of their names, `{{link}}`, and the server's address
-    // in place of `{{base}}`.
-    fn filled(&self, text: &str) -> String {
+    // A text of the case with what earlier steps kept in place of their names, `{{link}}`; a server's address in
+    // place of `{{base}}`, the main one's, or `{{base:b}}`; and a port of this machine that nothing listens on, the
+    // same for each place that names it, in place of `{{free:b}}`, as the address of a node a case starts later.
+    fn filled(&mut self, text: &str) -> String {
         let mut out = text.to_string();
-        if let Some(server) = &self.server {
-            out = out.replace("{{base}}", &server.base);
+        while let Some(start) = out.find("{{free:") {
+            let Some(end) = out[start..].find("}}").map(|end| start + end) else { break };
+            let name = format!("free:{}", &out[start + 7..end]);
+            let port = self.kept.entry(name.clone()).or_insert_with(free_port).clone();
+            out.replace_range(start..end + 2, &port);
+        }
+        for (name, server) in &self.servers {
+            out = out.replace(&format!("{{{{base:{name}}}}}"), &server.base);
+            if name == MAIN {
+                out = out.replace("{{base}}", &server.base);
+            }
         }
         for (name, value) in &self.kept {
             out = out.replace(&format!("{{{{{name}}}}}"), value);
         }
         out
     }
+
+    // The address of the server a step names, or of the main one.
+    fn base(&self, step: &Step) -> Result<String, String> {
+        let name = step.server.as_deref().unwrap_or(MAIN);
+        self.servers
+            .get(name)
+            .map(|server| server.base.clone())
+            .ok_or_else(|| format!("no server {name} is running: a serve step starts one"))
+    }
 }
+
+// The server a step names when it names none.
+const MAIN: &str = "main";
+
+// A port of this machine that nothing listens on now.
+fn free_port() -> String {
+    std::net::TcpListener::bind("127.0.0.1:0")
+        .and_then(|listener| listener.local_addr())
+        .map(|address| address.port().to_string())
+        .unwrap_or_default()
+}
+
+// How long a window that drains what it is sent waits for one more frame before it stops.
+const DRAIN_QUIET: Duration = Duration::from_millis(500);
 
 // How long a window waits for each frame it is sent.
 const FRAME_WAIT: Duration = Duration::from_secs(10);
@@ -161,19 +196,18 @@ fn run_step(step: &Step, command: &[String], dir: &Path, held: &mut Held) -> Res
     let limit = Duration::from_secs(step.timeout.unwrap_or(60));
     let at = step.cwd.as_ref().map_or_else(|| dir.to_path_buf(), |cwd| dir.join(cwd));
     let dirs = names_of(dir);
+    let env: std::collections::BTreeMap<String, String> =
+        step.env.iter().map(|(name, value)| (name.clone(), held.filled(value))).collect();
     if let Some(args) = &step.serve {
         let args: Vec<String> = args.iter().map(|arg| held.filled(arg)).collect();
-        let started = run::serve(command, &args, &step.env, &at, limit)?;
+        let started = run::serve(command, &args, &env, &at, limit)?;
         let said = pattern::normalize(&started.said, &dirs);
         text("stdout", step.stdout.as_deref().unwrap_or("{{any}}"), &said)?;
-        held.server = Some(started);
+        held.servers.insert(step.server.clone().unwrap_or_else(|| MAIN.to_string()), started);
         return Ok(said);
     }
-    let base = || {
-        held.server.as_ref().map(|server| server.base.clone()).ok_or("no server is running: a serve step starts one")
-    };
     if let Some(name) = &step.window {
-        let base = base()?;
+        let base = held.base(step)?;
         let cookie = match held.cookies.get(name) {
             Some(cookie) => cookie.clone(),
             None => window::new_person(&base)?,
@@ -196,7 +230,7 @@ fn run_step(step: &Step, command: &[String], dir: &Path, held: &mut Held) -> Res
     }
     let args: Vec<String> = step.run.as_deref().unwrap_or_default().iter().map(|arg| held.filled(arg)).collect();
     let stdin = step.stdin.as_ref().map(|text| held.filled(text));
-    let out = run::run(command, &args, &step.env, &at, stdin.as_deref(), limit)?;
+    let out = run::run(command, &args, &env, &at, stdin.as_deref(), limit)?;
     let stdout = pattern::normalize(&out.stdout, &dirs);
     let stderr = pattern::normalize(&out.stderr, &dirs);
     if out.code != Some(step.exit) {
@@ -236,6 +270,10 @@ fn frames_step(step: &Step, held: &mut Held) -> Result<String, String> {
     if let Some(frame) = frame {
         open.send(value::bytes_of(&frame).map_err(|why| format!("the frame of the case: {}", why.0))?)?;
     }
+    if step.drain {
+        while open.next(DRAIN_QUIET).is_ok() {}
+        return Ok(String::new());
+    }
     let mut said = String::new();
     for (at, expected) in step.frames.iter().enumerate() {
         let bytes = open.next(FRAME_WAIT).map_err(|why| format!("frame {}: {why}", at + 1))?;
@@ -260,18 +298,11 @@ fn frames_step(step: &Step, held: &mut Held) -> Result<String, String> {
 // A request to the server, as a window's person or as no one.
 fn http_step(step: &Step, held: &mut Held, dirs: &[String]) -> Result<String, String> {
     let Some(request) = &step.http else { return Ok(String::new()) };
-    let base = held
-        .server
-        .as_ref()
-        .map(|server| server.base.clone())
-        .ok_or("no server is running: a serve step starts one")?;
-    let mut filled = case::Http {
-        method: request.method.clone(),
-        path: held.filled(&request.path),
-        headers: request.headers.iter().map(|(name, value)| (name.clone(), held.filled(value))).collect(),
-        body: request.body.as_ref().map(|body| held.filled(body)),
-        window: request.window.clone(),
-    };
+    let base = held.base(step)?;
+    let path = held.filled(&request.path);
+    let headers = request.headers.iter().map(|(name, value)| (name.clone(), held.filled(value))).collect();
+    let body = request.body.as_ref().map(|body| held.filled(body));
+    let mut filled = case::Http { method: request.method.clone(), path, headers, body, window: request.window.clone() };
     if let Some(name) = &request.window {
         let cookie =
             held.cookies.get(name).ok_or_else(|| format!("no window is named {name}: a window step opens one"))?;

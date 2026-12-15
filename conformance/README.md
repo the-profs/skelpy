@@ -31,7 +31,8 @@ stdout_json = '{"ok": false, "errors": [{"file": "app.sky", "line": 5, "col": 10
 A step is one run of `skelpy` that ends, `run`; a window of the server, `window`, opened as a new person's, with the
 cookie the page gives, which then sends a frame, `send`, with the frame as the text of its value
 ([the bytes of a value](../docs/spec/values.md)), or is sent frames, `receive`, each said in `frames` as the text of
-its value, and `closed` the code the server closes its socket with, or is closed, `close`, as a tab is, its person
+its value, and `closed` the code the server closes its socket with, or drains, `receive` with `drain = true`, what it is sent until it is sent none for half a second, set aside unread, as
+what the other nodes of a cluster say comes at no time a case can say; or is closed, `close`, as a tab is, its person
 staying for the window opened again; a server, `serve`, which says its address on its first lines and
 runs until the case ends, its `stdout` being what it said up to its address; or a request to that server, `http`,
 with its `method`, `path`, `headers`, in which `{{base}}` is the server's address, as a window's origin is, and `body`, whose answer is said by its `status`, `body` or `body_json`, and
@@ -48,6 +49,10 @@ with its `method`, `path`, `headers`, in which `{{base}}` is the server's addres
 - `keep`, what the steps after it use of what it gave, each by a name and the kind of placeholder it is,
   `keep = { link = "code" }`: the first such text of its output, its body, or its frames, which a step after it writes
   `{{link}}` in its arguments, its request, or its frame.
+
+A case may start several servers, each named by `server` on its `serve` step and on the `http` and `window` steps
+that go to it, `main` when not said; `{{base:b}}` is the address of server `b`, and `{{free:b}}` a port of the machine
+that nothing listens on, the same for each place that names it, as the address of a node a case starts later.
 
 A request may say the `window` whose person sends it, with their cookie; an answer that sets another cookie, as a
 device that joins a person, gives it to them.
