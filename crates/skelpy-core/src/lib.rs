@@ -4,6 +4,7 @@
 
 pub mod check;
 pub mod errors;
+pub mod hash;
 pub mod syntax;
 pub mod value;
 pub mod zones;
