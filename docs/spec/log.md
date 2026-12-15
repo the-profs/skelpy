@@ -1,0 +1,227 @@
+# The log
+
+Status: a specification, held by the tests and the conformance suite ([foundation roadmap](../foundation-roadmap.md),
+step A4). Every build of Skelpy reads a log that another wrote, and writes one that another reads: what is here is the
+bytes of the log in each of its forms, of its checkpoints, and of the keys kept beside it, and what each field of them
+holds. What an event does to the state, when one is written, and when a message is sent are the
+[reference](../reference.md)'s and the [design](../design/storage.md)'s; the values the log holds are written as [the
+bytes of a value](values.md) says.
+
+## Where a log is kept
+
+A program `app.sky` keeps its log in `app.sky.log`, beside it, or a built server beside itself or in its folder of data,
+in one of two forms: a database of SQLite, which a new log is made in, or the file of 0.3, which is read and written in
+its own form until it is copied. A form is told by the file's first bytes: `SQLite format 3` and a byte 0 is SQLite, and
+any other is the file. Beside the log are its keys, `app.sky.log.keys`, which a copy of the log does not take; the lock
+of its one writer, `app.sky.log.lock`; and, while SQLite holds it open, `app.sky.log-wal` and `app.sky.log-shm`.
+
+## A frame
+
+A log is frames, each a value, which is always a record:
+
+| Bytes | What |
+| --- | --- |
+| 4 | The length of the value's bytes, a `u32` |
+| the length | The bytes of the value, whose first byte is 7, a record |
+| 4 | The sum, a `u32`: the CRC-32 of the salt, then the length and the value's bytes, as they are written |
+
+Numbers are little-endian. The CRC-32 is the one of zlib and PNG: polynomial `0xEDB88320` reflected, started at
+`0xFFFFFFFF`, and its last value inverted. The salt is the root's, below, as its 16 bytes: the root itself, the first
+frame, is summed with no salt, and so is a checkpoint. Text a person typed can hold the bytes of a whole frame, but not
+one that sums right without the salt, which no window ever sees: a frame found inside a damaged one is never taken for
+the one that follows it. A frame whose first byte is not 7, whose value is not a record a log holds, or whose sum is
+wrong, is not a frame. A record the log makes, a frame and what it says of an event, has its fields in the order of
+their names, compared by their characters; a value of the program is written as it is. A field is read by its name,
+wherever it is.
+
+What a frame holds is told by the text of its field `k`:
+
+| `k` | Frame |
+| --- | --- |
+| `skelpy-log` | The root: the first frame, and only the first |
+| `account` | A person who came after the log was last written whole |
+| `key` | A person's key, in a log of format 3, which kept them in itself |
+| none | An event |
+
+## The file
+
+| Bytes | What |
+| --- | --- |
+| 4 | `SKL3`: the bytes `53 4B 4C 33` |
+| 4 | How many events the log has committed, a `u32` |
+| | The root, then each frame after it, in the order they were written |
+
+A commit appends its frames, and then the number of events, in place, and the file is made durable before the commit is
+answered. The commits of one turn are made durable together. A log written whole, as a `forget` does, is written to
+`app.sky.log.tmp`, made durable, and renamed over the log, with a new salt: frames of the old file then never sum.
+
+The file is read from its root, frame after frame. A frame that is cut short at the end is a write a crash cut, never
+answered: it is not a commit, the file is cut before it, and the server says so in its log, `log: trimmed 13 bytes, lost
+1 event`. The events lost are the frames cut, or, when more, how many the count says were committed and are not there. A
+frame that is not one, after which another one is found, is damage: the log is not read, and nothing is cut. A root that
+is not one is damage at the start.
+
+A file that begins with `SKL2`, `53 4B 4C 32`, as an earlier build wrote it, has no count: its frames follow the magic.
+One that begins with neither is values one after another, with neither length nor sum, the root first, as 0.2.0 wrote a
+log, and as a log is given whole in one value. Each is read, and one of a format before today's is written again in
+today's.
+
+## The root
+
+| Field | What |
+| --- | --- |
+| `k` | `skelpy-log` |
+| `salt` | The salt, as 32 small hex digits; empty in a log of format 2 |
+| `format` | The log's format, an `int`. A build that reads a log of a format newer than it knows stops and says which version to open it with, and does not read it as a damaged one |
+| `header` | The records of the program as the log was last written whole, each `{name, version, hash, fields}`: its name, its version, the hash of its fields and their kinds, and the names of its fields |
+| `next` | The next identity to hand out, an `int` |
+| `seq` | The number of the last event as the log was last written whole |
+| `time` | The time of that event, in milliseconds since 1970 |
+| `accounts` | The people of the devices, a record: each field is the SHA-256, as 64 small hex digits, of `skelpy-account`, a byte 0, and the device's token, and holds the person's `Id`. A log written before tokens were hashed holds tokens of 32 characters, which are hashed when it is read |
+| `gates` | Each gate's identity, by its name |
+| `events` | The events, when the log is given whole in one value, as a server gives it to the one that takes its place; empty in a log on disk |
+| `forgotten` | The people forgotten, each as the 32 small hex digits of their `Id` |
+| `keys` | In a log of format 3, the people's keys by the hex of their `Id`; in no other |
+
+## An event
+
+| Field | What |
+| --- | --- |
+| `seq` | Its number: 1 for the first event, and one more for each after it |
+| `time` | When it was committed, in milliseconds since 1970: never before the event before it |
+| `caller` | Who called, an `Id`: a person; the clock, whose sixteen bytes are 0; the operator, whose first byte is 1 and the others 0; or a gate, whose identity the root names |
+| `name` | The effect called, or what the clock did: `keep`, a person's values cleared at the end of their day; `close`, the rows of an organisation taken away; `forget`, a person forgotten; `ack`, a message marked taken; and `sent`, a job handed to the node of its domain |
+| `args` | Its arguments, a `list`, in the order of its parameters. A `secret` one is left out, and a `personal` one, or one a write put in someone's personal field, is that person's |
+| `result` | What it gave back |
+| `reads` | The replicas it read that may be old, each `{name, seq}`: the name, and the event it read them as of |
+| `writes` | What it changed: a record, each field a name of the state and how it changed, below |
+| `schema` | The version of each record when it was written, by its name |
+| `schedule` | What it sends, below, in order |
+| `gate` | Empty; the key of a gate's call; or `cross`, a byte 0, and a message's key: then, for an event that runs the message, a byte 0, the event that sent it, a byte 0, and its place among what that event sent, and for an `ack`, nothing more |
+| `declassify` | What `declassify` let out of a person's values, or none |
+| `next` | The next identity to hand out after it, so that none is handed out twice after a restart; -1 in an event written before it was kept |
+| `call` | The id the window gave the call, so that a call sent again after a restart is answered and not run again; absent when there is none |
+
+A field a build does not know is kept, and read as nothing. Of two fields with one name, the first is the one read.
+
+### A write
+
+A value of the state that is not a collection is written as `{before, after}`, the value before the event and after it.
+A collection whose rows each have an `id` is written as the rows that changed, `{k: "rows", rows}`: each is `{id,
+before, after}`, with `before` none for a row made and `after` none for a row taken away, in the order of the hex of
+their `id`. A row patch is applied to the rows as they are, each found by its `id`; a row put in the place of another
+keeps its place. A collection whose rows do not each have an `id` is written whole, as a value that is not one.
+
+### What an event sends
+
+Each item of `schedule` is a record whose `op` says what it is:
+
+| `op` | Fields |
+| --- | --- |
+| `after` | `name`, the effect; `args`; `at`, when it is due, in milliseconds since 1970; and, for a message with a key, `key`, the effect and the key the program gave it, `name\|key`; `hash`, which tells two messages with one key apart, the SHA-256, as hex, of the bytes of the list of its arguments, each person's value in them written as a text, the HMAC-SHA-256, as hex, of the bytes of the value it holds, keyed with the 64 hex digits of the person's key; `from`, the log that sent it; `undo` and `undoArgs`, its `else`; and `then` and `thenArgs`, its `then`, when it has one. A write to a database adds `db`, the connection, and `sql`, the statement. `tenant`, in a program with a tenant, is the organisation it runs in |
+| `stop` | `name` and `args`: the job of `after` without a key, of that effect with those arguments, is not run |
+| `then` | The `then` of a message the event took, as `after` with a key: `name\|` and the message's key |
+| `forget` | `name` `forget`, `args` the person's `Id`, `at`, `key`, `hash`, `from`, and `node`, on a cluster, the node it is for: a forget sent to another log |
+| `every` | `job`: the key of a job of `every` at a time of day, which this event of the clock ran |
+
+A message is settled by the event that runs it, or an `ack`: its `gate` says the message's key. A message with a key and
+other arguments than one before it of that key is a conflict, and settled under `~`, the hash, `:`, and the key.
+
+### A person's value
+
+A `personal` value is written as `locked`: whose it is, and its bytes sealed with that person's key, or their key for
+the day it is cleared after. The seal is AES-256-GCM. The key is the SHA-256 of `skelpy personal value`, a byte 0, and
+the 32 bytes of the person's key; the additional data is the text of the key's subject, below; and the sealed bytes are
+the 12 bytes of the nonce, a new one for each value, the 16 bytes of the tag, and then the bytes of the value. A value
+whose key is gone, as `forget` deletes it, is read as `forgotten`. One whose key is there and which does not open is
+damage, and the log is not read.
+
+## A person who came
+
+`{k: "account", token, id, next}`: the hash of the device's token, as the root keeps it, the person's `Id`, and the next
+identity to hand out after it. A person costs one frame, until the log is written whole and the root holds them.
+
+## SQLite
+
+The database holds the same frames, each with its sum and salt, in three tables:
+
+```sql
+CREATE TABLE root (id INTEGER PRIMARY KEY CHECK (id = 1), frame BLOB NOT NULL, committed INTEGER NOT NULL);
+CREATE TABLE frames (n INTEGER PRIMARY KEY, frame BLOB NOT NULL, seq INTEGER);
+CREATE INDEX frames_seq ON frames (seq);
+CREATE TABLE checkpoints (n INTEGER PRIMARY KEY, seq INTEGER NOT NULL, frame BLOB NOT NULL);
+```
+
+`root` holds the root's frame and how many events were committed. `frames` holds every frame after it, numbered from 1
+in the order they were written, with `seq`, the number of the event a frame holds, or null for a person who came. The
+log in the form of the file is `SKL3`, the count, the root, and the frames in order. It is kept with `journal_mode` WAL,
+`synchronous` FULL, so a commit that is answered is on disk, and `secure_delete` on, so what a `forget` clears is
+overwritten and not left in a free page. The commits of one turn are one transaction. A `forget` changes the frames of
+the events it cleared and the root in the transaction of its own commit, and empties the write-ahead log once it is on
+disk. A log written whole into a new database leaves it with `journal_mode` DELETE, its write-ahead log in it, and one
+file. A database of the first build of SQLite, whose `frames` has no `seq`, is given it, from each frame, when it is
+opened.
+
+## A checkpoint
+
+What a server works out from the events, at one event, so that opening a log reads the last checkpoint and the events
+after it, and not every event. It is kept only in SQLite, in `checkpoints`: `n` the last frame it is of, `seq` the last
+event, and `frame` one frame, summed with no salt. A checkpoint is written when the commits it is of are on disk, in a
+transaction of its own, when the log has grown by as many bytes as the last checkpoint had; the last two are kept. A
+`forget`, and a log written whole, take them all away, since they hold what was cleared. A checkpoint that cannot be
+read, or does not fit the log, is passed over, and the log is read whole: none is ever needed to be right.
+
+Its value is `{k: "checkpoint", ...}`; a map is a list of pairs, each a list of its key, a text, and its value:
+
+| Field | What |
+| --- | --- |
+| `seq`, `time`, `next` | The last event's number and time, and the next identity to hand out |
+| `events` | How many events come before it |
+| `schema` | The version of each record its values are at, a map |
+| `shared` | The value of each name of the state, a map |
+| `accounts`, `gates` | As the root's, as maps |
+| `forgotten` | The people forgotten, as the root's |
+| `pending` | The jobs of `after` without a key that wait, each `{name, args, at, owner, tenant}`: `owner` the hex of who sent it, or none |
+| `outbox` | The messages not yet settled, each `{intent, ord, source, callerKey, from, name, args, key, elseName, elseArgs, at, hash, kind, thenName, thenArgs}`, with `db` and `sql` for a write, `tenant`, and `node`: the event that sent it and its place among what it sent, the effect that sent it and its caller's hex, and `kind`, empty, `forget`, `exec`, or `then` |
+| `crossHash` | The hash of the arguments of each key of a message, a map |
+| `gateKeys` | The keys of the gates' calls already run |
+| `nextOrd` | The next place among the messages of each source, a map |
+| `released` | What each delivery let go of, a map of lists of lists of texts |
+| `deliveries` | Each message this log took from another, `{key, subjects}`, the people in its arguments by hex |
+| `marks` | Where each person's values are in the events before it, `log:<seq>` and the rows under it, a map by the hex of the person |
+| `answered` | The event that answered each call by its key, a map |
+| `everyLast` | When each job of `every` last ran, a map |
+
+## The keys
+
+`app.sky.log.keys` is a database of SQLite, readable by its owner only, with `journal_mode` DELETE, `synchronous` FULL,
+and `secure_delete` on, so a key deleted is overwritten where it was and no journal keeps it:
+
+```sql
+CREATE TABLE keys (subject TEXT PRIMARY KEY, key TEXT NOT NULL);
+CREATE TABLE forgets (subject TEXT PRIMARY KEY, seq INTEGER NOT NULL);
+```
+
+A subject is the 32 small hex digits of a person's `Id`, or, for a value the program keeps for a time, those digits,
+`@`, and the end of the day it is cleared after, in milliseconds since 1970. A key is 32 random bytes, as 64 small hex
+digits. The keys a commit needs are written before the commit is made durable, so a commit is never on disk without
+them. A `forget` writes its people in `forgets` with the event it will be, then commits, then deletes their keys, each
+for a day too, and their rows of `forgets`: a crash between the log and the keys leaves a forget in the log whose keys
+are deleted when the log is opened. At the end of a day, the clock's `keep` clears the values kept until then, and their
+keys are deleted.
+
+## The lock
+
+`app.sky.log.lock` is made only if it is not there, readable by its owner only, and holds JSON: `pid`, the process that
+writes the log, and, for a server, `port` and `token`, where its operator route answers on this machine, and `control`,
+the port on which it gives the log to a new version. Another process that wants the log asks that server; a lock whose
+process is gone is taken over.
+
+## The formats
+
+| Format | What it added |
+| --- | --- |
+| 1 | The log of 0.2.0, whose root says no format |
+| 2 | The people of the devices, the ids of calls, and the tokens hashed |
+| 3 | The salt, which makes a frame sum right in its place only; the people's keys kept in the log, and their values as they are |
+| 4 | Each person's value sealed with their key, which is kept apart, in the keys; a value kept for a time sealed with the key of its day |

@@ -25,7 +25,7 @@ The order in which [the foundation](design/foundation.md) is built: Skelpy in Ru
 | A1 | The workspace and CI | Done, 15 December 2026 |
 | A2 | The conformance runner | Done, 15 December 2026 |
 | A3 | The conformance cases | Done, 15 December 2026 |
-| A4 | The specifications | In progress: [the bytes of a value](spec/values.md), [the grammar](spec/grammar.md) |
+| A4 | The specifications | In progress: [the bytes of a value](spec/values.md), [the grammar](spec/grammar.md), [the log](spec/log.md) |
 | B1 | Values and their bytes | Not started |
 | B2 | The syntax | Not started |
 | B3 | The checker | Not started |
@@ -101,7 +101,7 @@ Each step ports what it names, with the structure of [the foundation](design/fou
 
 **B4. The evaluator and the tests.** `src/eval/`, on a virtual machine of bytecode, and the test blocks with their invariants. *Done when:* every `test` case passes, `--simulate` with every seed of the cases gives the same steps.
 
-**B5. The log.** `src/log/` and the journal of `src/runtime/journal/`: the file of 0.3, SQLite, the keys of the people, the outbox, the renames, the checkpoints, the lock, `copy`, and `restore`. *Done when:* every log of the cases opens, gives the same state, and is forgotten, copied, and restored as the TypeScript build does.
+**B5. The log.** `src/log/` and the journal of `src/runtime/journal/`: the file of 0.3, SQLite, the keys of the people, the outbox, the renames, the checkpoints, the lock, `copy`, and `restore`. *Done when:* every log of the cases opens, gives the same state, and is forgotten, copied, and restored as the TypeScript build does, and what it writes is read as [the log](spec/log.md) says by the reader of `test/log.test.ts`.
 
 **B6. The runtime.** `src/runtime/`: the state and the calls, their admission and their queue, the statements, the crossings, the sessions with their flows, patches, presence, and surfaces, organisations, the cluster and its network, the simulation, the calendar, and queries; `World` is split by these concerns. *Done when:* every case that runs a program gives the same outcomes, the same events, and the same patches.
 

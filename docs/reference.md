@@ -682,6 +682,8 @@ Its screen and a component are views beside it, `shop.sky` being the program's e
 
 ## The log
 
+The bytes of the log, in each of its forms, of its checkpoints, and of its keys are written in [its specification](spec/log.md).
+
 A new log is a SQLite database (docs/design/storage.md): its frames are rows, each with its sum, the commits of one turn are one transaction, `synchronous = FULL` makes an answered commit durable, and `forget` overwrites what it clears and empties the write-ahead log, so it is in no file. Beside it SQLite keeps `<file.sky>.log-wal` and `-shm` while it is open. A log written by 0.3 is the file described below, and it is read and written as it is; `skelpy copy` makes a copy in SQLite, and `skelpy restore` of that copy moves the program's log there.
 
 The log holds what changed. A call commits an event when it writes a value that is not the one there, schedules, forgets, declassifies, comes through a gate, hands out an identity (`Id.new()`, or the first call of a person who has none yet), or is a job of the clock, whose event says it ran so that it does not run again after a restart. A call that only reads appends nothing and waits for no write to the disk: about 0.07 ms where it was 2 ms with its sync, measured on SQLite with the end of a turn after each call.
