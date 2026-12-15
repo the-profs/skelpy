@@ -297,6 +297,7 @@ Skelpy suits applications where people share live data: bookings, orders, classe
 | [Reference](docs/reference.md) | Every form, every command, and what the server checks |
 | [Mistakes](docs/errors.md) | Each kind of mistake, with a wrong program and the program fixed |
 | [Grammar](docs/spec/grammar.md) | The grammar, written once, and published from it as GBNF and Lark for constrained decoding |
+| Specifications | [The bytes of a value](docs/spec/values.md), [the log](docs/spec/log.md), [the protocols](docs/spec/protocols.md), and [the generator of a seed](docs/spec/seed.md), which every build of Skelpy keeps |
 | [Design limits](docs/design-limits.md) | The rules the language keeps on purpose, and why |
 | [Known limits](docs/limits.md) | What is not built yet |
 | [Roadmap](docs/roadmap.md) | What comes next, phase by phase |
