@@ -14,6 +14,7 @@ pub mod payload;
 pub mod personal;
 pub mod program;
 pub mod pure;
+pub mod purpose;
 pub mod relation;
 pub mod replica;
 pub mod schema;
