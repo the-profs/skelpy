@@ -96,6 +96,58 @@ impl fmt::Display for CompileError {
 
 impl std::error::Error for CompileError {}
 
+/// The mistakes a pass finds, gathered so that one mistake does not hide the others.
+#[derive(Debug, Default)]
+pub struct Found(Vec<CompileError>);
+
+impl Found {
+    /// A mistake.
+    pub fn push(&mut self, err: CompileError) {
+        if err.all.is_empty() {
+            self.0.push(err);
+        } else {
+            self.0.extend(err.all);
+        }
+    }
+
+    /// A mistake at a place, with what to try when there is something.
+    pub fn err(&mut self, span: &Span, reason: impl Into<String>, help: Option<String>) {
+        let mut err = CompileError::new(span.clone(), reason);
+        err.help = help;
+        self.0.push(err);
+    }
+
+    /// What a check found, kept.
+    pub fn attempt(&mut self, found: Result<()>) {
+        if let Err(err) = found {
+            self.push(err);
+        }
+    }
+
+    /// Whether nothing is found yet.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Every mistake found, each once, as one: the first, holding them all.
+    ///
+    /// # Errors
+    ///
+    /// When there is one.
+    pub fn settle(&mut self) -> Result<()> {
+        if self.0.is_empty() {
+            return Ok(());
+        }
+        let mut seen = std::collections::HashSet::new();
+        let mut all: Vec<CompileError> = std::mem::take(&mut self.0)
+            .into_iter()
+            .filter(|err| seen.insert((err.span.file.clone(), err.span.line, err.span.col, err.reason.clone())))
+            .collect();
+        Err(if all.len() == 1 { all.remove(0) } else { CompileError::many(all) })
+    }
+}
+
 /// What reading a program gives, or the mistake that stops it.
 pub type Result<T> = std::result::Result<T, CompileError>;
 

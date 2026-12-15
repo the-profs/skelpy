@@ -9,5 +9,7 @@ pub mod modules;
 pub mod names;
 pub mod program;
 pub mod pure;
+pub mod relation;
+pub mod tenant;
 pub mod types;
 pub mod walk;
