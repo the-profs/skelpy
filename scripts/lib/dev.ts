@@ -50,7 +50,7 @@ export async function startDev(program: string, before: (copy: string) => void =
   before(copy);
   const server = Bun.spawn([...skelpyCommand(), "dev", copy], { stdout: "pipe", stderr: "pipe", env: { ...process.env, ...options.env } });
   let logged = "";
-  void (async () => {
+  const read = (async () => {
     const decoder = new TextDecoder();
     for await (const chunk of server.stderr) logged += decoder.decode(chunk);
   })();
@@ -69,8 +69,12 @@ export async function startDev(program: string, before: (copy: string) => void =
     rmSync(dir, { recursive: true, force: true });
   };
   if (!url) {
+    // What it said on standard error, and how it ended, say why, as a port another process took.
+    server.kill();
+    const code = await Promise.race([server.exited, Bun.sleep(2_000).then(() => "running")]);
+    await Promise.race([read, Bun.sleep(1_000)]);
     end();
-    throw new Error(`the server did not start: ${seen}`);
+    throw new Error(`the server did not start (exit ${code}): ${seen}${logged}`);
   }
   return { url, dir, stop: end, logs: () => logged };
 }
