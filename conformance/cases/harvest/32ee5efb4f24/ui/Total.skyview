@@ -1,0 +1,6 @@
+<skelpy setup>
+  props(xs: List[Int])
+</skelpy>
+<template>
+  <p>{sum(xs) { x in x where x > limit }}</p>
+</template>

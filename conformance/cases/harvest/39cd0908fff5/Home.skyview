@@ -1,0 +1,7 @@
+<skelpy setup screen>
+  import ui.Total
+</skelpy>
+
+<template>
+<main><Total :xs="[1, 2]" /></main>
+</template>

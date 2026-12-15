@@ -1,0 +1,9 @@
+<skelpy setup>
+  props(t: Text)
+  import widget Chart from "widgets/chart.js" {
+    title: Option[Text]
+  }
+</skelpy>
+<template>
+  <div><Chart :title="t" /></div>
+</template>

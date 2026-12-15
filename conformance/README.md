@@ -186,6 +186,7 @@ that ports that code, whose *Done when* waits on it. A program each test loads i
 | `update` | flows: `check --log`, a server that takes over | B6 and B8 |
 | `values` | `spec/values.json` | B1: `crates/skelpy-core/tests/bytes.rs` |
 | `views` | harvest; the checks in a browser | B9 |
+| `zones` | none: it says `crates/skelpy-core/data/zones.txt` is current | B3, by the list it holds current |
 
 The checks in a browser, in `scripts/` and each project, run whichever build `SKELPY_BIN` names, so they are cases
 of the Rust build as they are of the TypeScript one, but two: `update.ts`, which runs versions of a program in this
