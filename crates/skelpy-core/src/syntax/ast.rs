@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 /// An expression, at its place. `level` is how deep it nests, counted as it is built: 0 for a form that is not
 /// counted, which a form around it takes as 1. `id` names it among all others, so the checker keeps what it finds of
 /// it, its kind, apart from it: a copy made of it, as a component put in its place, takes new ones
-/// ([`Expr::renewed`]). Two expressions are equal when they are written alike at the same place.
+/// (`check::walk::renew`). Two expressions are equal when they are written alike at the same place.
 #[derive(Clone, Debug)]
 pub struct Expr {
     /// Where it starts.
