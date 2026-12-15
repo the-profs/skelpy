@@ -3,7 +3,7 @@
 
 use super::types::Ty;
 use crate::errors::Span;
-use crate::syntax::ast::{self, Expr, Item, ItemKind, TextPart};
+use crate::syntax::ast::{self, Expr, Item, ItemKind, TextTable};
 use std::collections::{HashMap, HashSet};
 
 /// The ceiling of the rows a flow may send, above any limit the program declares.
@@ -211,7 +211,7 @@ pub struct Texts {
     /// The languages.
     pub languages: Vec<String>,
     /// Each language's texts as their parts: a text, or the place of an argument, in the order their files give them.
-    pub table: Vec<(String, Vec<(String, Vec<TextPart>)>)>,
+    pub table: TextTable,
 }
 
 /// A program as the checker knows it.
