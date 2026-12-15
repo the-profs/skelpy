@@ -4,7 +4,7 @@
 import { existsSync, mkdtempSync, renameSync, rmSync } from "fs";
 import { tmpdir } from "os";
 import { join, resolve } from "path";
-import { benches, browserChecks } from "./lib/checks.ts";
+import { benches, browserChecks, PROGRAMS } from "./lib/checks.ts";
 
 const root = resolve(import.meta.dir, "..");
 const step = (what: string) => console.log(`\n== ${what}`);
@@ -26,7 +26,8 @@ step(`bun ${Bun.version}`);
 step("interpreter suite");
 run("test");
 step("program tests");
-run("src/serve/cli.ts", "test");
+// The folders that hold programs; conformance/cases holds programs that are wrong on purpose.
+for (const folder of PROGRAMS) run("src/serve/cli.ts", "test", folder);
 step("benchmarks");
 for (const bench of benches(root)) run(bench);
 step("release build");

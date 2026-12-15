@@ -6,7 +6,7 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync, statSync } from "fs";
 import { dirname, join, relative } from "path";
 import manifest from "../package.json";
-import { benches, browserChecks } from "../scripts/lib/checks.ts";
+import { benches, browserChecks, NOT_PROGRAMS, PROGRAMS } from "../scripts/lib/checks.ts";
 
 const root = join(import.meta.dir, "..");
 const read = (path: string) => readFileSync(join(root, path), "utf8");
@@ -136,6 +136,15 @@ describe("what runs is what the documents list", () => {
     expect(missing).toEqual([]);
   });
 
+  test("the tests of every folder of programs run in CI and in the release", () => {
+    // A folder of the repository that holds a program is one whose tests run, or one said not to hold programs.
+    const holding = readdirSync(root).filter((name) => !name.startsWith(".") && name !== "node_modules" && name !== "target" && statSync(join(root, name)).isDirectory() && skyUnder(join(root, name)));
+    expect(holding.filter((name) => !PROGRAMS.includes(name) && !NOT_PROGRAMS.includes(name))).toEqual([]);
+    const loop = `for folder in ${PROGRAMS.join(" ")}; do bun src/serve/cli.ts test $folder`;
+    expect(ci.split(loop).length - 1).toBe(3);
+    expect(read(".github/workflows/release.yml")).toContain(loop);
+  });
+
   test("each bench runs in CI", () => {
     expect(benches(root).length).toBeGreaterThan(5);
     expect(benches(root).filter((bench) => !ci.includes(`bun ${bench}`))).toEqual([]);
@@ -191,3 +200,11 @@ describe("the changelog and the version agree", () => {
     expect(released).toBe(manifest.version);
   });
 });
+
+// Whether a folder holds a `.sky` file, at any depth.
+function skyUnder(dir: string): boolean {
+  return readdirSync(dir).some((name) => {
+    const path = join(dir, name);
+    return statSync(path).isDirectory() ? name !== "node_modules" && skyUnder(path) : name.endsWith(".sky");
+  });
+}

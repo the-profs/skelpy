@@ -14,6 +14,7 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdir
 import { tmpdir } from "os";
 import { join, resolve } from "path";
 import manifest from "../package.json";
+import { PROGRAMS } from "./lib/checks.ts";
 
 const root = resolve(import.meta.dir, "..");
 process.chdir(root);
@@ -95,7 +96,7 @@ const said = output([command, "--version"]);
 if (!said.includes(manifest.version) || !said.includes(commit)) stop(`the command says "${said}", without ${manifest.version} and ${commit}`);
 console.log(said);
 // Every program of the repository, as CI runs them from source.
-run([command, "test"]);
+for (const folder of PROGRAMS) run([command, "test", folder]);
 
 const freePort = () => {
   const probe = Bun.serve({ port: 0, fetch: () => new Response("") });
