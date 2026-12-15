@@ -17,7 +17,7 @@ pub fn row_key(row: &Value) -> String {
 /// Whether a value is a delta.
 #[must_use]
 pub fn is_delta(value: &Value) -> bool {
-    matches!(value.field("k"), Some(Value::Text(k)) if k == "delta")
+    matches!(value.field("k"), Some(Value::Text(k)) if &**k == "delta")
 }
 
 /// The delta from the rows a window holds, `before`, to the rows it is to hold, `after`.
@@ -42,17 +42,19 @@ pub fn row_delta(before: Option<&Value>, after: &Value) -> Value {
         .collect();
     let mut seen = HashSet::new();
     let old_keys: Vec<String> = before.iter().map(row_key).filter(|key| seen.insert(key.clone())).collect();
-    let drop: Vec<Value> = old_keys.iter().filter(|key| !current.contains_key(*key)).map(Value::text).collect();
+    let drop: Vec<Value> =
+        old_keys.iter().filter(|key| !current.contains_key(*key)).map(|key| Value::text(key.as_str())).collect();
     // The rows a window keeps stay where they were and a new one goes last; when the list holds them in another order,
     // as a row put among the others, the delta says the order too.
     let kept = old_keys.iter().filter(|key| current.contains_key(*key));
     let added = keys.iter().filter(|key| !previous.contains_key(*key));
     let moved = kept.chain(added).zip(&keys).any(|(one, other)| one != other);
-    let mut fields = vec![("drop".to_string(), Value::List(drop.into())), ("k".to_string(), Value::text("delta"))];
+    let mut fields: Vec<(Arc<str>, Value)> =
+        vec![("drop".into(), Value::List(drop.into())), ("k".into(), Value::text("delta"))];
     if moved {
-        fields.push(("order".to_string(), Value::List(keys.iter().map(Value::text).collect())));
+        fields.push(("order".into(), Value::List(keys.iter().map(|key| Value::text(key.as_str())).collect())));
     }
-    fields.push(("upsert".to_string(), Value::List(upsert.into())));
+    fields.push(("upsert".into(), Value::List(upsert.into())));
     Value::Rec(Arc::new(Rec { fields, ty: None }))
 }
 
@@ -63,7 +65,7 @@ pub fn apply_delta(current: Option<&Value>, delta: &Value) -> Value {
         .field("drop")
         .map_or(&[][..], Value::items)
         .iter()
-        .filter_map(|item| if let Value::Text(key) = item { Some(key.as_str()) } else { None })
+        .filter_map(|item| if let Value::Text(key) = item { Some(&**key) } else { None })
         .collect();
     let mut kept: Vec<Value> = current
         .map_or(&[][..], Value::items)
@@ -82,7 +84,7 @@ pub fn apply_delta(current: Option<&Value>, delta: &Value) -> Value {
         let at: HashMap<&str, usize> = order
             .iter()
             .enumerate()
-            .map(|(index, key)| (if let Value::Text(key) = key { key.as_str() } else { "" }, index))
+            .map(|(index, key)| (if let Value::Text(key) = key { &**key } else { "" }, index))
             .collect();
         // A row the order does not name goes last, and rows keep their order among themselves.
         kept.sort_by_key(|row| at.get(row_key(row).as_str()).copied().unwrap_or(usize::MAX));

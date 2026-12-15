@@ -51,7 +51,7 @@ pub fn seal_value(value: Value, mark: &impl Fn(&str, &str) -> Mark, now: Option<
                     let Mark::Personal { subject, keep } = mark(name, key) else { return (key.clone(), inner) };
                     let whose = fields
                         .iter()
-                        .find(|(other, _)| *other == subject)
+                        .find(|(other, _)| **other == *subject)
                         .map_or(Value::None, |(_, whose)| whose.reveal().clone());
                     let kept = if let Value::Personal(personal) = field { personal.until } else { None };
                     let until = match (keep, now) {
@@ -60,9 +60,8 @@ pub fn seal_value(value: Value, mark: &impl Fn(&str, &str) -> Mark, now: Option<
                         }
                         _ => None,
                     };
-                    let personal =
-                        Personal { subject: Box::new(whose), value: Box::new(inner), until, readers: Vec::new() };
-                    (key.clone(), Value::Personal(personal))
+                    let personal = Personal { subject: whose, value: inner, until, readers: Vec::new() };
+                    (key.clone(), Value::Personal(Arc::new(personal)))
                 })
                 .collect();
             Value::Rec(Arc::new(Rec { fields: sealed, ty: Some((name.clone(), *version)) }))
@@ -75,7 +74,7 @@ pub fn seal_value(value: Value, mark: &impl Fn(&str, &str) -> Mark, now: Option<
 #[must_use]
 pub fn clear_ended(value: Value, now: i64) -> Value {
     match value {
-        Value::Personal(Personal { until: Some(day), .. }) if day <= now => Value::Forgotten,
+        Value::Personal(personal) if personal.until.is_some_and(|day| day <= now) => Value::Forgotten,
         other => other.map_children(&mut |child| clear_ended(child, now)),
     }
 }
@@ -84,7 +83,7 @@ pub fn clear_ended(value: Value, now: i64) -> Value {
 #[must_use]
 pub fn redact(value: Value, person: &Value) -> Value {
     match value {
-        Value::Personal(personal) if *personal.subject == *person => Value::Forgotten,
+        Value::Personal(personal) if personal.subject == *person => Value::Forgotten,
         other => other.map_children(&mut |child| redact(child, person)),
     }
 }
@@ -95,8 +94,8 @@ pub fn subjects(value: &Value) -> Vec<Value> {
     fn walk(value: &Value, out: &mut Vec<Value>) {
         match value {
             Value::Personal(personal) => {
-                if matches!(*personal.subject, Value::Id(_)) && !out.contains(&personal.subject) {
-                    out.push((*personal.subject).clone());
+                if matches!(personal.subject, Value::Id(_)) && !out.contains(&personal.subject) {
+                    out.push(personal.subject.clone());
                 }
                 walk(&personal.value, out);
             }
@@ -118,14 +117,17 @@ pub fn subjects(value: &Value) -> Vec<Value> {
 pub fn for_viewer(value: Value, viewer: Option<&Value>) -> Value {
     match value {
         Value::Personal(personal) => {
-            let mine = viewer.is_some_and(|viewer| *personal.subject == *viewer);
+            let mine = viewer.is_some_and(|viewer| personal.subject == *viewer);
             let reads = viewer.filter(|viewer| personal.readers.contains(viewer));
-            if mine {
-                Value::Personal(Personal { readers: Vec::new(), ..personal })
-            } else if let Some(viewer) = reads {
-                Value::Personal(Personal { readers: vec![viewer.clone()], ..personal })
-            } else {
+            // A value already as the window keeps it, with no readers or the window's alone, is the same value.
+            let readers: &[Value] = if mine { &[] } else { reads.map_or(&[], std::slice::from_ref) };
+            if !mine && reads.is_none() {
                 Value::Sealed
+            } else if personal.readers == readers {
+                Value::Personal(personal)
+            } else {
+                let personal = Arc::unwrap_or_clone(personal);
+                Value::Personal(Arc::new(Personal { readers: readers.to_vec(), ..personal }))
             }
         }
         other => other.map_children(&mut |child| for_viewer(child, viewer)),
@@ -225,7 +227,7 @@ mod tests {
         let text = sealed.items()[0].field("text").unwrap();
         let Value::Personal(personal) = text else { panic!("{text:?}") };
         assert_eq!(
-            (&*personal.subject, &*personal.value, personal.until),
+            (&personal.subject, &personal.value, personal.until),
             (&Value::Id(ANNA), &Value::text("hi"), Some(5 * DAY))
         );
         // Sealed again, it keeps its day.
@@ -239,12 +241,7 @@ mod tests {
     #[test]
     fn a_window_sees_its_person_s_values_and_no_one_else_s() {
         let personal = |readers: Vec<Value>| {
-            Value::Personal(Personal {
-                subject: Box::new(Value::Id(ANNA)),
-                value: Box::new(Value::Int(1)),
-                until: None,
-                readers,
-            })
+            Value::Personal(Arc::new(Personal { subject: Value::Id(ANNA), value: Value::Int(1), until: None, readers }))
         };
         let row = Value::List(vec![personal(vec![Value::Id(BRUNO), Value::Id([3; 16])])].into());
         assert!(holds_personal(&row));

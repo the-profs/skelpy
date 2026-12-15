@@ -33,7 +33,7 @@ pub fn json_of(value: &Value, personal: &mut impl FnMut(&Value) -> Json) -> Json
     match value {
         Value::Int(n) if n.unsigned_abs() <= SAFE.unsigned_abs() => Json::Int(*n),
         Value::Int(n) => Json::Text(n.to_string()),
-        Value::Text(text) => Json::Text(text.clone()),
+        Value::Text(text) => Json::Text(text.to_string()),
         Value::Bool(b) => Json::Bool(*b),
         Value::Money { amount, currency } => {
             // The amount with its sign, `-12.50`, and the currency alone, as a service reads them back.
@@ -41,19 +41,19 @@ pub fn json_of(value: &Value, personal: &mut impl FnMut(&Value) -> Json) -> Json
             let sign = if *amount < 0 { "-" } else { "" };
             Json::Object(vec![
                 ("amount".to_string(), Json::Text(format!("{sign}{}.{:02}", abs / 100, abs % 100))),
-                ("currency".to_string(), Json::Text(currency.clone())),
+                ("currency".to_string(), Json::Text(currency.to_string())),
             ])
         }
         Value::Id(_) => Json::Text(value.key()),
         Value::List(items) => Json::List(items.iter().map(|item| json_of(item, personal)).collect()),
         Value::Rec(rec) => {
-            Json::Object(rec.fields.iter().map(|(key, item)| (key.clone(), json_of(item, personal))).collect())
+            Json::Object(rec.fields.iter().map(|(key, item)| (key.to_string(), json_of(item, personal))).collect())
         }
         Value::None => Json::Null,
         Value::Some(inner) => json_of(inner, personal),
-        Value::Personal(_) | Value::Sealed | Value::Locked { .. } => personal(value),
+        Value::Personal(_) | Value::Sealed | Value::Locked(_) => personal(value),
         Value::Forgotten => Json::Text("forgotten".to_string()),
-        Value::Tag(name) => Json::Text(name.clone()),
+        Value::Tag(name) => Json::Text(name.to_string()),
     }
 }
 
@@ -392,7 +392,7 @@ fn quote(text: &str, out: &mut String) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::value::{Personal, Rec};
+    use crate::value::{Currency, Personal, Rec};
     use std::sync::Arc;
 
     fn plain(value: &Value) -> String {
@@ -437,7 +437,7 @@ mod tests {
         let shown = Value::Rec(Arc::new(Rec {
             fields: vec![
                 ("title".into(), Value::text("Late \"one\"\n")),
-                ("price".into(), Value::Money { amount: -1250, currency: "EUR".into() }),
+                ("price".into(), Value::Money { amount: -1250, currency: Currency::of("EUR").expect("a currency") }),
                 ("at".into(), Value::None),
                 ("big".into(), Value::Int(1 << 53)),
                 ("tag".into(), Value::Tag("orders.Paid".into())),
@@ -454,12 +454,12 @@ mod tests {
 
     #[test]
     fn a_person_s_value_is_what_the_caller_says() {
-        let personal = Value::Personal(Personal {
-            subject: Box::new(Value::Id([1; 16])),
-            value: Box::new(Value::Int(3)),
+        let personal = Value::Personal(Arc::new(Personal {
+            subject: Value::Id([1; 16]),
+            value: Value::Int(3),
             until: None,
             readers: vec![],
-        });
+        }));
         let list = Value::List(vec![personal, Value::Sealed, Value::Forgotten].into());
         assert_eq!(plain(&list), r#"["a person's value","a person's value","forgotten"]"#);
     }

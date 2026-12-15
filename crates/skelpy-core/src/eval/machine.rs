@@ -4,7 +4,7 @@
 use super::code::{Code, Func, NO_FIELD, Op};
 use super::library::{Bin, bin, checked, chosen, library, mean, order, parse_int};
 use super::rows::row_at;
-use super::{Hooks, Names, Stop};
+use super::{Global, Hooks, Names, Stop};
 use crate::text;
 use crate::value::{Rec, Value};
 use std::sync::Arc;
@@ -141,7 +141,7 @@ impl Machine {
                         }
                     }
                     Self::text_held(run, &out)?;
-                    self.stack.push(Value::Text(out));
+                    self.stack.push(Value::text(out));
                 }
                 Op::Load(slot) => {
                     let value = self.slot(base, slot).clone();
@@ -151,28 +151,30 @@ impl Machine {
                     let value = self.pop();
                     *self.slot(base, slot) = value;
                 }
-                Op::Name { name, tag } => {
-                    let name = code.strs[name as usize].as_str();
+                Op::Name { global, tag } => {
+                    let name = &*code.globals()[global as usize];
                     run.hooks.read(name);
                     // Inside an organisation, anyone is anyone who belongs to it, so a guest's call or window reads it
                     // false.
-                    let value = match run.names.value(name) {
+                    let value = match run.names.value(Global { at: global, name }) {
                         Some(value) => value.clone(),
                         None if name == "anyone" => Value::Bool(true),
-                        None if tag => Value::Tag(name.to_string()),
+                        None if tag => Value::Tag(code.globals()[global as usize].clone()),
                         None => return Err(Stop::said(format!("unknown name {name}"))),
                     };
                     self.stack.push(value);
                 }
                 Op::Pending(name) => self.stack.push(Value::Bool(run.hooks.pending(&code.strs[name as usize]))),
                 Op::Refusal(name) => {
-                    self.stack.push(run.names.value(&code.strs[name as usize]).cloned().unwrap_or(Value::None));
+                    let refusal = Global { at: name, name: &code.globals()[name as usize] };
+                    self.stack.push(run.names.value(refusal).cloned().unwrap_or(Value::None));
                 }
                 Op::Offline => self.stack.push(Value::Bool(run.hooks.offline())),
                 Op::Phrase(at) => {
                     let phrase = &code.phrases[at as usize];
                     let mut out = String::new();
-                    if let Some(Value::List(parts)) = run.names.value(&code.strs[phrase.key as usize]).cloned() {
+                    let key = Global { at: phrase.key, name: &code.globals()[phrase.key as usize] };
+                    if let Some(Value::List(parts)) = run.names.value(key).cloned() {
                         for part in parts.iter() {
                             match part {
                                 // An argument the text names and the call does not give shows nothing.
@@ -189,7 +191,7 @@ impl Machine {
                             }
                         }
                     }
-                    self.stack.push(Value::Text(out));
+                    self.stack.push(Value::text(out));
                     pc = phrase.after as usize;
                 }
                 Op::Forgotten => {
@@ -204,7 +206,7 @@ impl Machine {
                 }
                 Op::Some => {
                     let value = self.pop();
-                    self.stack.push(Value::Some(Box::new(value)));
+                    self.stack.push(Value::Some(Arc::new(value)));
                 }
                 Op::IsNone => {
                     let value = self.pop();
@@ -223,7 +225,7 @@ impl Machine {
                 Op::BindSome(slot) => {
                     let value = self.pop();
                     let held = if let Value::Some(inner) = value {
-                        *self.slot(base, slot) = *inner;
+                        *self.slot(base, slot) = Arc::unwrap_or_clone(inner);
                         true
                     } else {
                         false
@@ -264,12 +266,20 @@ impl Machine {
                 }
                 Op::Bin(op) => {
                     let b = self.pop();
-                    let a = self.pop();
-                    self.stack.push(bin(op, &a, &b)?);
+                    let top = self.stack.last_mut().expect("an operator finds its values on the stack");
+                    // Two whole numbers, the most of what a program works out, are worked out in place.
+                    if let (Value::Int(x), Value::Int(y)) = (&*top, &b)
+                        && let Some(n) = int_bin(op, *x, *y)
+                    {
+                        *top = n?;
+                        continue;
+                    }
+                    let a = std::mem::take(top);
+                    *top = bin(op, &a, &b)?;
                 }
                 Op::Server(text) => {
                     if !run.hooks.server() {
-                        return Err(Stop::said(code.strs[text as usize].clone()));
+                        return Err(Stop::said(&*code.strs[text as usize]));
                     }
                 }
                 Op::Declassify(site) => {
@@ -278,27 +288,22 @@ impl Machine {
                     self.stack.push(value);
                 }
                 Op::Field { name, blank, end } => {
-                    let name = code.strs[name as usize].as_str();
-                    let value = match self.pop() {
-                        Value::Some(inner) => *inner,
-                        other => other,
-                    };
-                    if matches!(value, Value::None) {
-                        self.stack.push(Value::None);
+                    let value = self.pop();
+                    if let Some(field) = field_of(&value, &code.strs[name as usize], blank)? {
+                        self.stack.push(field);
                         pc = end as usize;
-                        continue;
                     }
-                    let Some(field) = value.field(name).map(Value::reveal) else {
-                        return Err(Stop::said(format!("missing field {name}")));
-                    };
-                    // A forgotten value is read as the empty value of its kind, which the checker wrote: it no longer
-                    // counts.
-                    if blank && matches!(field, Value::Forgotten) {
-                        continue;
-                    }
-                    self.stack.push(field.clone());
-                    pc = end as usize;
                 }
+                Op::LocalField { slot, name, blank, end } => {
+                    // A field of a name of the frame is read where the name is kept, and only the field is copied.
+                    if let Some(field) =
+                        field_of(&self.frames[base + usize::from(slot)], &code.strs[name as usize], blank)?
+                    {
+                        self.stack.push(field);
+                        pc = end as usize;
+                    }
+                }
+                Op::Int(n) => self.stack.push(Value::Int(n)),
                 Op::Index => {
                     let key = self.pop();
                     let list = self.pop();
@@ -310,7 +315,7 @@ impl Machine {
                         Value::Int(n) => usize::try_from(*n).ok().filter(|at| *at < rows.len()),
                         _ => row_at(&rows, &key),
                     };
-                    self.stack.push(at.map_or(Value::None, |at| Value::Some(Box::new(rows[at].clone()))));
+                    self.stack.push(at.map_or(Value::None, |at| Value::Some(Arc::new(rows[at].clone()))));
                 }
                 Op::List(n) => {
                     let items = self.pop_n(n);
@@ -320,24 +325,21 @@ impl Machine {
                     let Value::Int(amount) = self.pop() else {
                         return Err(Stop::said("money suffix expects an int"));
                     };
-                    self.stack.push(Value::Money { amount, currency: code.strs[cur as usize].clone() });
+                    self.stack.push(Value::Money { amount, currency: cur });
                 }
                 Op::Record(at) => {
-                    let (name, fields) = &code.records[at as usize];
-                    let values = self.pop_n(u32::try_from(fields.len()).expect("few fields"));
-                    // A field written twice holds what it was given last.
-                    let mut written: Vec<(String, Value)> = Vec::new();
-                    for (field, value) in fields.iter().zip(values) {
-                        let field = &code.strs[*field as usize];
-                        match written.iter_mut().find(|(known, _)| known == field) {
-                            Some(held) => held.1 = value,
-                            None => written.push((field.clone(), value)),
-                        }
-                    }
-                    let name = &code.strs[*name as usize];
-                    let mut rec = Rec::sorted(written);
-                    rec.ty = Some((name.clone(), run.hooks.version(name).unwrap_or(1)));
-                    self.stack.push(Value::Rec(Arc::new(rec)));
+                    let record = &code.records[at as usize];
+                    // The fields in the order the compiler sorted them, each with the value it was given last, taken
+                    // from where it is on the stack.
+                    let first = self.stack.len() - record.given as usize;
+                    let fields = record
+                        .fields
+                        .iter()
+                        .map(|(field, given)| (field.clone(), std::mem::take(&mut self.stack[first + given])))
+                        .collect();
+                    self.stack.truncate(first);
+                    let ty = Some((record.name.clone(), run.hooks.version(&record.name).unwrap_or(1)));
+                    self.stack.push(Value::Rec(Arc::new(Rec { fields, ty })));
                 }
                 Op::IfMessage { name, other } => {
                     if !run.hooks.is_message(&code.strs[name as usize]) {
@@ -357,7 +359,7 @@ impl Machine {
                 }
                 Op::ListOf(text) => {
                     if !matches!(self.stack.last(), Some(Value::List(_))) {
-                        return Err(Stop::said(code.strs[text as usize].clone()));
+                        return Err(Stop::said(&*code.strs[text as usize]));
                     }
                 }
                 Op::Append => {
@@ -370,14 +372,17 @@ impl Machine {
                     if run.hooks.pure_depth().is_some_and(|depth| self.depth >= depth) {
                         return Err(Stop::said(format!("{} calls pures too deep", callee.name)));
                     }
-                    let args = self.pop_n(n);
-                    let inner = self.enter(callee, args);
+                    // The arguments go from the stack to the callee's frame, as its first names.
+                    let inner = self.frames.len();
+                    let given = self.stack.len() - n as usize;
+                    self.frames.extend(self.stack.drain(given..));
+                    self.frames.resize(inner + callee.slots, Value::None);
                     self.depth += 1;
                     self.exec(run, callee, inner, 0, callee.ops.len())?;
                     self.depth -= 1;
                     self.frames.truncate(inner);
                 }
-                Op::Fail(text) => return Err(Stop::said(code.strs[text as usize].clone())),
+                Op::Fail(text) => return Err(Stop::said(&*code.strs[text as usize])),
                 Op::Query { sql, read, n } => {
                     let params = self.pop_n(n);
                     let db = self.pop();
@@ -387,7 +392,7 @@ impl Machine {
                 }
                 Op::SecretOr(text) => {
                     if !matches!(self.stack.last(), Some(Value::Tag(name)) if name.starts_with("secret:")) {
-                        return Err(Stop::said(code.strs[text as usize].clone()));
+                        return Err(Stop::said(&*code.strs[text as usize]));
                     }
                 }
                 Op::Outside { method, kind, n } => {
@@ -412,11 +417,11 @@ impl Machine {
                         return Err(Stop::said("Id.parse takes a Text"));
                     };
                     let id = Value::id_of_hex(&text::trim(&given).to_lowercase());
-                    self.stack.push(id.map_or(Value::None, |id| Value::Some(Box::new(id))));
+                    self.stack.push(id.map_or(Value::None, |id| Value::Some(Arc::new(id))));
                 }
-                Op::IntGuard(text) => {
-                    if run.names.value("Int").is_some() {
-                        return Err(Stop::said(code.strs[text as usize].clone()));
+                Op::IntGuard { int, text } => {
+                    if run.names.value(Global { at: int, name: "Int" }).is_some() {
+                        return Err(Stop::said(&*code.strs[text as usize]));
                     }
                 }
                 Op::IntParse => {
@@ -427,13 +432,13 @@ impl Machine {
                 }
                 Op::Short => {
                     let short = self.pop().short().ok_or_else(|| Stop::said("short is asked of an Id"))?;
-                    self.stack.push(Value::Text(short));
+                    self.stack.push(Value::text(short));
                 }
                 Op::Library { lib, n, name } => {
                     let args: Vec<Value> = self.pop_n(u32::from(n)).iter().map(|arg| arg.reveal().clone()).collect();
                     let recv = self.pop();
                     let Some(value) = library(recv.reveal(), lib, &args)? else {
-                        return Err(Stop::said(code.strs[name as usize].clone()));
+                        return Err(Stop::said(&*code.strs[name as usize]));
                     };
                     self.stack.push(value);
                 }
@@ -443,25 +448,27 @@ impl Machine {
                     let (Value::Text(whole), Value::Text(part)) = (whole, part) else {
                         return Err(Stop::said("contains expects text"));
                     };
-                    self.stack.push(Value::Bool(whole.contains(&part)));
+                    self.stack.push(Value::Bool(whole.contains(&*part)));
                 }
                 Op::Of => {
                     let name = self.pop();
                     let recv = self.pop();
-                    let want = if let Value::Text(want) = &name { want.as_str() } else { "" };
+                    let want = if let Value::Text(want) = &name { &**want } else { "" };
                     let Some(Value::List(names)) = recv.field("names") else {
                         return Err(Stop::said("of is not a value expression"));
                     };
-                    let times = names.iter().filter(|item| matches!(item, Value::Text(text) if text == want)).count();
+                    let times =
+                        names.iter().filter(|item| matches!(item, Value::Text(text) if **text == *want)).count();
                     self.stack.push(Value::Int(i64::try_from(times).unwrap_or(i64::MAX)));
                 }
                 Op::Start(slot) => *self.slot(base, slot) = Value::Int(0),
                 Op::Next { list, at, item, exit } => {
                     let Value::Int(n) = *self.slot(base, at) else { unreachable!("a count") };
-                    let Value::List(rows) = self.slot(base, list).clone() else { unreachable!("a list walked") };
-                    match usize::try_from(n).ok().and_then(|n| rows.get(n)) {
+                    // The list is read where it is kept, and only the row is copied.
+                    let Value::List(rows) = self.slot(base, list) else { unreachable!("a list walked") };
+                    match usize::try_from(n).ok().and_then(|n| rows.get(n)).cloned() {
                         Some(row) => {
-                            *self.slot(base, item) = row.clone();
+                            *self.slot(base, item) = row;
                             *self.slot(base, at) = Value::Int(n + 1);
                         }
                         None => pc = exit as usize,
@@ -481,7 +488,7 @@ impl Machine {
                 }
                 Op::Choose { last, by } => {
                     let (rows, held) = self.gathered.pop().expect("a map gathers");
-                    let by = (by != NO_FIELD).then(|| code.strs[by as usize].as_str());
+                    let by = (by != NO_FIELD).then(|| &*code.strs[by as usize]);
                     self.stack.push(chosen(&rows, &held, last, by)?);
                 }
                 Op::Totalled(at) => {
@@ -512,6 +519,42 @@ impl Machine {
     }
 }
 
+// A field of a value, and of what an Option holds: none of none; nothing when it is forgotten and the code that
+// follows says what it reads as, which the checker wrote: a forgotten value no longer counts.
+fn field_of(value: &Value, name: &str, blank: bool) -> Result<Option<Value>, Stop> {
+    let value = match value {
+        Value::Some(inner) => inner,
+        other => other,
+    };
+    if matches!(value, Value::None) {
+        return Ok(Some(Value::None));
+    }
+    let Some(field) = value.field(name).map(Value::reveal) else {
+        return Err(Stop::said(format!("missing field {name}")));
+    };
+    if blank && matches!(field, Value::Forgotten) {
+        return Ok(None);
+    }
+    Ok(Some(field.clone()))
+}
+
+// An operator of two whole numbers, as `bin` works it out, or none for one that is not of them alone.
+fn int_bin(op: Bin, x: i64, y: i64) -> Option<Result<Value, Stop>> {
+    let held = |held: bool| Some(Ok(Value::Bool(held)));
+    match op {
+        Bin::Add => Some(checked(x.checked_add(y), "+").map(Value::Int)),
+        Bin::Sub => Some(checked(x.checked_sub(y), "-").map(Value::Int)),
+        Bin::Mul => Some(checked(x.checked_mul(y), "*").map(Value::Int)),
+        Bin::Lt => held(x < y),
+        Bin::Gt => held(x > y),
+        Bin::Le => held(x <= y),
+        Bin::Ge => held(x >= y),
+        Bin::Eq => held(x == y),
+        Bin::Ne => held(x != y),
+        _ => None,
+    }
+}
+
 // Whether a row of the relation ties the person to the row: one whose field `by` names the row, whose `person` is the
 // person, and whose role, when roles are asked, is one of them.
 fn related(relation: &super::code::RelationCode, rows: &Value, who: &Value, given: &Value) -> bool {
@@ -532,7 +575,7 @@ fn related(relation: &super::code::RelationCode, rows: &Value, who: &Value, give
             return false;
         }
         let Some(roles) = &relation.roles else { return true };
-        matches!(tie.field("role").map(Value::reveal), Some(Value::Tag(role)) if roles.contains(role))
+        matches!(tie.field("role").map(Value::reveal), Some(Value::Tag(role)) if roles.iter().any(|one| **one == **role))
     })
 }
 
@@ -545,7 +588,7 @@ mod tests {
     use crate::eval::{Hooks, NoHooks, NoNames, Stop};
     use crate::syntax::ast::{Expr, ExprKind, ItemKind};
     use crate::syntax::parser::parse;
-    use crate::value::{Rec, Value};
+    use crate::value::{Currency, Rec, Value};
     use std::collections::HashMap;
     use std::sync::Arc;
 
@@ -618,7 +661,7 @@ mod tests {
         );
         names.insert("n".into(), Value::Int(3));
         names.insert("zero".into(), Value::Int(0));
-        names.insert("refusal:place".into(), Value::Some(Box::new(Value::text("sold out"))));
+        names.insert("refusal:place".into(), Value::Some(Arc::new(Value::text("sold out"))));
         let mut code = nothing();
         let mut machine = Machine::new();
         // The second argument, which would divide by zero, is not worked out: the text does not show it.
@@ -682,7 +725,7 @@ mod tests {
         });
         let func = code.add(&preview, &[]);
         let shown = Machine::new().run(&code, func, Vec::new(), &mut NoHooks, &NoNames);
-        assert_eq!(shown, Ok(Value::Money { amount: 620, currency: "EUR".into() }));
+        assert_eq!(shown, Ok(Value::Money { amount: 620, currency: Currency::of("EUR").expect("a currency") }));
     }
 
     #[test]

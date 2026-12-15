@@ -5,7 +5,7 @@
 use super::program::Program;
 use super::types::{Ty, TyKind};
 use crate::syntax::ast::{Param, SType};
-use crate::value::Value;
+use crate::value::{Currency, Value};
 
 fn mismatch(ty: &SType, value: &Value) -> String {
     let want = ty.arg.as_ref().map_or_else(|| ty.name.clone(), |arg| format!("{}[{}]", ty.name, arg.name));
@@ -31,7 +31,7 @@ pub fn kind_error(prog: &Program, value: &Value, ty: &SType) -> Option<String> {
         "Money" => {
             let Value::Money { currency, .. } = value else { return Some(mismatch(ty, value)) };
             // A currency is written in capitals, as `1000 eur` is read, so another spelling is not one of ours.
-            return fits(ty.arg.as_ref().is_none_or(|arg| arg.name.to_uppercase() == *currency));
+            return fits(ty.arg.as_ref().is_none_or(|arg| arg.name.to_uppercase() == currency.as_str()));
         }
         "List" => {
             let Value::List(items) = value else { return Some(mismatch(ty, value)) };
@@ -53,7 +53,7 @@ pub fn kind_error(prog: &Program, value: &Value, ty: &SType) -> Option<String> {
         _ => {}
     }
     if let Some(tags) = prog.enum_of(&ty.name) {
-        return fits(matches!(value, Value::Tag(name) if tags.tags.contains(name)));
+        return fits(matches!(value, Value::Tag(name) if tags.tags.iter().any(|tag| **tag == **name)));
     }
     let record = prog.record(&ty.name);
     let message = prog.message(&ty.name);
@@ -66,7 +66,7 @@ pub fn kind_error(prog: &Program, value: &Value, ty: &SType) -> Option<String> {
     // be a row that the program reads and finds without it.
     let named = if record.is_some() { ty.name.as_str() } else { message.expect("a message").of.as_str() };
     if let Some((said, _)) = &rec.ty
-        && said != named
+        && **said != *named
     {
         return Some(format!("{said} where {} is asked for", ty.name));
     }
@@ -75,13 +75,13 @@ pub fn kind_error(prog: &Program, value: &Value, ty: &SType) -> Option<String> {
         None => message.expect("a message").fields.iter().map(String::as_str).collect(),
     };
     for name in &wanted {
-        if !rec.fields.iter().any(|(key, _)| key == name) {
+        if !rec.fields.iter().any(|(key, _)| **key == **name) {
             return Some(format!("{} has no {name}", ty.name));
         }
     }
     for (key, item) in &rec.fields {
-        let declared = source.and_then(|source| source.fields.iter().find(|field| field.name == *key));
-        let Some(declared) = declared.filter(|_| wanted.contains(&key.as_str())) else {
+        let declared = source.and_then(|source| source.fields.iter().find(|field| *field.name == **key));
+        let Some(declared) = declared.filter(|_| wanted.contains(&&**key)) else {
             return Some(format!("{key} is not a field of {}", ty.name));
         };
         if let Some(wrong) = kind_error(prog, item, &declared.ty) {
@@ -180,7 +180,7 @@ pub fn words_args(effect: &str, all: &[Param], words: &[String]) -> Result<Vec<V
     for (param, word) in params.iter().zip(words) {
         let bad = |why: String| Err(format!("{} is {}: {why}", param.name, param.ty.name));
         match param.ty.name.as_str() {
-            "Text" => out.push(Value::Text(word.clone())),
+            "Text" => out.push(Value::text(word.as_str())),
             "Int" => match word.parse::<i64>() {
                 Ok(n) if whole(word) => out.push(Value::Int(n)),
                 _ if !whole(word) => return bad(format!("\"{word}\" is not a whole number")),
@@ -189,8 +189,8 @@ pub fn words_args(effect: &str, all: &[Param], words: &[String]) -> Result<Vec<V
             },
             "Money" => match word.parse::<i64>() {
                 Ok(amount) if whole(word) => {
-                    let currency =
-                        param.ty.arg.as_ref().map_or_else(|| "EUR".to_string(), |arg| arg.name.to_uppercase());
+                    let code = param.ty.arg.as_ref().map_or_else(|| "EUR".to_string(), |arg| arg.name.to_uppercase());
+                    let currency = Currency::of(&code).expect("the checker allows a currency of three letters");
                     out.push(Value::Money { amount, currency });
                 }
                 _ if !whole(word) => return bad(format!("\"{word}\" is not a whole number of minor units")),
@@ -217,7 +217,7 @@ mod tests {
     use crate::errors::Span;
     use crate::syntax::ast::SType;
     use crate::syntax::parser::parse;
-    use crate::value::{Rec, Value};
+    use crate::value::{Currency, Rec, Value};
     use std::sync::Arc;
 
     const NOTES: &str = "record Note {\n  id: Id\n  body: Text\n}\n\nmessage Brief(Note) {\n  allow anyone\n  body\n}\n\nshared notes: List[Note] = []\n\neffect write(body: Text, n: Int, price: Money[eur]) {\n  allow anyone\n}\n";
@@ -228,8 +228,8 @@ mod tests {
 
     fn rec(fields: &[(&str, Value)], ty: Option<&str>) -> Value {
         Value::Rec(Arc::new(Rec {
-            fields: fields.iter().map(|(name, value)| ((*name).to_string(), value.clone())).collect(),
-            ty: ty.map(|ty| (ty.to_string(), 1)),
+            fields: fields.iter().map(|(name, value)| ((*name).into(), value.clone())).collect(),
+            ty: ty.map(|ty| (ty.into(), 1)),
         }))
     }
 
@@ -264,7 +264,7 @@ mod tests {
     fn a_call_from_outside_holds_what_its_effect_takes() {
         let prog = program();
         let params = &prog.effect("write").expect("an effect").params;
-        let money = |amount| Value::Money { amount, currency: "EUR".into() };
+        let money = |amount| Value::Money { amount, currency: Currency::of("EUR").expect("a currency") };
         assert_eq!(argument_error(&prog, "write", params, &[Value::text("a"), Value::Int(1), money(100)], true), None);
         assert_eq!(
             argument_error(&prog, "write", params, &[Value::text("a")], true).as_deref(),
@@ -274,7 +274,7 @@ mod tests {
             argument_error(&prog, "write", params, &[Value::Int(1), Value::Int(1), money(1)], true).as_deref(),
             Some("body of write is Int where Text is asked for")
         );
-        let usd = Value::Money { amount: 1, currency: "USD".into() };
+        let usd = Value::Money { amount: 1, currency: Currency::of("USD").expect("a currency") };
         assert_eq!(
             argument_error(&prog, "write", params, &[Value::text("a"), Value::Int(1), usd], true).as_deref(),
             Some("price of write is Money[usd] where Money[eur] is asked for")
@@ -302,7 +302,11 @@ mod tests {
         let read = words_args("write", params, &words(&["a note", "-3", "250"])).expect("they read");
         assert_eq!(
             read,
-            vec![Value::text("a note"), Value::Int(-3), Value::Money { amount: 250, currency: "EUR".into() }]
+            vec![
+                Value::text("a note"),
+                Value::Int(-3),
+                Value::Money { amount: 250, currency: Currency::of("EUR").expect("a currency") }
+            ]
         );
         assert_eq!(
             words_args("write", params, &words(&["a", "3.5", "1"])).err().as_deref(),

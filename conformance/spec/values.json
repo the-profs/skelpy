@@ -149,6 +149,10 @@
     {
       "why": "a value and bytes after it",
       "hex": "0000"
+    },
+    {
+      "why": "a currency that is not three capital letters",
+      "hex": "05e20400000000000003000000657572"
     }
   ]
 }

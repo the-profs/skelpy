@@ -3,7 +3,7 @@
 
 use super::Stop;
 use crate::text;
-use crate::value::Value;
+use crate::value::{Currency, Value};
 use std::cmp::Ordering;
 use std::sync::Arc;
 
@@ -201,7 +201,7 @@ pub(crate) fn bin(op: Bin, a: &Value, b: &Value) -> Result<Value, Stop> {
             if let Some(held) = op.order(x.cmp(y)) {
                 return Ok(Value::Bool(held));
             }
-            let currency = currency.clone();
+            let currency = *currency;
             match op {
                 Bin::Add => return Ok(Value::Money { amount: checked(x.checked_add(*y), text)?, currency }),
                 Bin::Sub => return Ok(Value::Money { amount: checked(x.checked_sub(*y), text)?, currency }),
@@ -212,12 +212,12 @@ pub(crate) fn bin(op: Bin, a: &Value, b: &Value) -> Result<Value, Stop> {
     }
     match (a, b, op) {
         (Value::Money { amount, currency }, Value::Int(n), Bin::Mul) => {
-            return Ok(Value::Money { amount: checked(amount.checked_mul(*n), text)?, currency: currency.clone() });
+            return Ok(Value::Money { amount: checked(amount.checked_mul(*n), text)?, currency: *currency });
         }
         (Value::Money { .. }, _, Bin::Div | Bin::Rem) | (_, Value::Money { .. }, Bin::Div | Bin::Rem) => {
             return Err(Stop::said("money cannot be divided"));
         }
-        (Value::Text(x), Value::Text(y), Bin::Add) => return Ok(Value::Text(format!("{x}{y}"))),
+        (Value::Text(x), Value::Text(y), Bin::Add) => return Ok(Value::text(format!("{x}{y}"))),
         (Value::List(x), Value::List(y), Bin::Add) => {
             return Ok(Value::List(x.iter().chain(y.iter()).cloned().collect()));
         }
@@ -242,10 +242,10 @@ pub(crate) fn mean(values: &[Value]) -> Result<Value, Stop> {
     let quotient = (2 * total + n).div_euclid(2 * n);
     let unit = wide(quotient, "mean")?;
     let value = match first {
-        Value::Money { currency, .. } => Value::Money { amount: unit, currency: currency.clone() },
+        Value::Money { currency, .. } => Value::Money { amount: unit, currency: *currency },
         _ => Value::Int(unit),
     };
-    Ok(Value::Some(Box::new(value)))
+    Ok(Value::Some(Arc::new(value)))
 }
 
 /// The row of `first` or `last`: of the rows whose body holds, the one with the smallest field `by` (or the largest),
@@ -272,7 +272,7 @@ pub(crate) fn chosen(rows: &[Value], held: &[Value], last: bool, by: Option<&str
             best = Some((row, key));
         }
     }
-    Ok(best.map_or(Value::None, |(row, _)| Value::Some(Box::new(row.clone()))))
+    Ok(best.map_or(Value::None, |(row, _)| Value::Some(Arc::new(row.clone()))))
 }
 
 /// The number a text writes: digits, with a minus before them, and nothing else; none for anything else, and for a
@@ -282,7 +282,7 @@ pub(crate) fn parse_int(text: &str) -> Value {
     if digits.is_empty() || digits.len() > 19 || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
         return Value::None;
     }
-    text.parse::<i64>().map_or(Value::None, |n| Value::Some(Box::new(Value::Int(n))))
+    text.parse::<i64>().map_or(Value::None, |n| Value::Some(Arc::new(Value::Int(n))))
 }
 
 /// A whole number divided, rounded as it says: `down` toward zero, `up` away from it, `half_up` to the nearer and
@@ -313,7 +313,7 @@ fn divide(n: i128, d: i128, rounding: &str) -> i128 {
 /// kind the method is of.
 pub(crate) fn library(recv: &Value, lib: Lib, args: &[Value]) -> Result<Option<Value>, Stop> {
     let text = |at: usize| match args.get(at) {
-        Some(Value::Text(text)) => Some(text.as_str()),
+        Some(Value::Text(text)) => Some(&**text),
         _ => None,
     };
     let int = |at: usize| match args.get(at) {
@@ -322,27 +322,31 @@ pub(crate) fn library(recv: &Value, lib: Lib, args: &[Value]) -> Result<Option<V
     };
     Ok(match (recv, lib) {
         (Value::Text(s), Lib::Length) => Some(Value::Int(i64::try_from(s.chars().count()).unwrap_or(i64::MAX))),
-        (Value::Text(s), Lib::Trim) => Some(Value::Text(text::trim(s).to_string())),
-        (Value::Text(s), Lib::Lower) => Some(Value::Text(s.to_lowercase())),
-        (Value::Text(s), Lib::Upper) => Some(Value::Text(s.to_uppercase())),
+        // A text without spaces at its ends is itself, and is not copied.
+        (Value::Text(s), Lib::Trim) => {
+            let trimmed = text::trim(s);
+            Some(if trimmed.len() == s.len() { Value::Text(s.clone()) } else { Value::text(trimmed) })
+        }
+        (Value::Text(s), Lib::Lower) => Some(Value::text(s.to_lowercase())),
+        (Value::Text(s), Lib::Upper) => Some(Value::text(s.to_uppercase())),
         (Value::Text(s), Lib::StartsWith) => text(0).map(|t| Value::Bool(s.starts_with(t))),
         (Value::Text(s), Lib::EndsWith) => text(0).map(|t| Value::Bool(s.ends_with(t))),
         (Value::List(items), Lib::Length) => Some(Value::Int(i64::try_from(items.len()).unwrap_or(i64::MAX))),
         (Value::List(items), Lib::First) => {
-            Some(items.first().map_or(Value::None, |item| Value::Some(Box::new(item.clone()))))
+            Some(items.first().map_or(Value::None, |item| Value::Some(Arc::new(item.clone()))))
         }
         (Value::List(items), Lib::Last) => {
-            Some(items.last().map_or(Value::None, |item| Value::Some(Box::new(item.clone()))))
+            Some(items.last().map_or(Value::None, |item| Value::Some(Arc::new(item.clone()))))
         }
         (Value::Money { amount, currency }, Lib::Percent) => match (int(0), text(1)) {
             (Some(p), Some(rounding)) => Some(Value::Money {
                 amount: wide(divide(i128::from(*amount) * i128::from(p), 100, rounding), "percent")?,
-                currency: currency.clone(),
+                currency: *currency,
             }),
             _ => None,
         },
         (Value::Money { amount, currency }, Lib::Split) => match int(0) {
-            Some(n) => Some(split(*amount, currency, n)?),
+            Some(n) => Some(split(*amount, *currency, n)?),
             None => None,
         },
         _ => None,
@@ -351,7 +355,7 @@ pub(crate) fn library(recv: &Value, lib: Lib, args: &[Value]) -> Result<Option<V
 
 // An amount in `n` parts that sum back to it: each the amount divided toward zero, and the smallest units left given
 // one each to the first parts.
-fn split(amount: i64, currency: &str, n: i64) -> Result<Value, Stop> {
+fn split(amount: i64, currency: Currency, n: i64) -> Result<Value, Stop> {
     if n < 1 {
         return Err(Stop::said("an amount is split into one part or more"));
     }
@@ -365,7 +369,7 @@ fn split(amount: i64, currency: &str, n: i64) -> Result<Value, Stop> {
         .map(|_| {
             let extra = if left == 0 { 0 } else { step };
             left -= extra;
-            Value::Money { amount: base + extra, currency: currency.to_string() }
+            Value::Money { amount: base + extra, currency }
         })
         .collect();
     Ok(Value::List(parts))
@@ -375,6 +379,7 @@ fn split(amount: i64, currency: &str, n: i64) -> Result<Value, Stop> {
 mod tests {
     use super::{Bin, bin, divide, mean, parse_int};
     use crate::value::Value;
+    use std::sync::Arc;
 
     #[test]
     fn a_number_is_rounded_as_it_says() {
@@ -389,7 +394,7 @@ mod tests {
     #[test]
     fn a_mean_is_to_the_nearest_unit_a_half_up() {
         let ints = |xs: &[i64]| xs.iter().map(|n| Value::Int(*n)).collect::<Vec<_>>();
-        let some = |n| Value::Some(Box::new(Value::Int(n)));
+        let some = |n| Value::Some(Arc::new(Value::Int(n)));
         assert_eq!(mean(&ints(&[1, 2])), Ok(some(2)));
         assert_eq!(mean(&ints(&[1, 2, 2])), Ok(some(2)));
         assert_eq!(mean(&ints(&[-1, -2])), Ok(some(-1)));
@@ -399,7 +404,7 @@ mod tests {
 
     #[test]
     fn a_number_parses_within_64_bits() {
-        assert_eq!(parse_int("-42"), Value::Some(Box::new(Value::Int(-42))));
+        assert_eq!(parse_int("-42"), Value::Some(Arc::new(Value::Int(-42))));
         assert_eq!(parse_int("9223372036854775808"), Value::None);
         assert_eq!(parse_int("+1"), Value::None);
         assert_eq!(parse_int("-"), Value::None);

@@ -11,67 +11,101 @@ use std::fmt::Write as _;
 use std::sync::Arc;
 
 /// A value. Its kinds are those of the specification; `Int` and `Money` of a program are `Int` and `Money` here.
-#[derive(Clone, Debug)]
+///
+/// A value is small, three words, and a copy of it is cheap: what it holds beyond a word or two, a text, a list, a
+/// record, a person's value, is shared by the values that hold it, as the state, a window's copy, and an event hold
+/// one list, and a change makes one of its own.
+#[derive(Clone, Debug, Default)]
 pub enum Value {
     /// Nothing: a missing value, an `Option` that is empty.
+    #[default]
     None,
     /// True or false.
     Bool(bool),
     /// A whole number of 64 bits.
     Int(i64),
     /// A text.
-    Text(String),
+    Text(Arc<str>),
     /// An `Id`: 16 bytes.
     Id([u8; 16]),
-    /// An amount in the smallest unit of its currency, and the currency's code, in capitals.
+    /// An amount in the smallest unit of its currency, and the currency.
     Money {
         /// The amount.
         amount: i64,
         /// The currency, `EUR`.
-        currency: String,
+        currency: Currency,
     },
-    /// Values in order. A list is shared by the values that hold it, as the state, a window's copy, and an event hold
-    /// one list: a copy is a count, and a change makes a list of its own.
+    /// Values in order.
     List(Arc<[Value]>),
-    /// Fields in order, with a type's name and its version or without, shared as a list is.
+    /// Fields in order, with a type's name and its version or without.
     Rec(Arc<Rec>),
     /// A tag of an enum, by its name, `Paid` or `orders.Paid`.
-    Tag(String),
+    Tag(Arc<str>),
     /// An `Option` that holds a value.
-    Some(Box<Value>),
+    Some(Arc<Value>),
     /// A person's value: whose it is, and the value itself.
-    Personal(Personal),
+    Personal(Arc<Personal>),
     /// A person's value that `forget` cleared.
     Forgotten,
     /// Someone else's person's value, as a window that is not theirs receives it.
     Sealed,
     /// A person's value as the log keeps it on disk: sealed with its subject's key.
-    Locked {
-        /// Whose it is.
-        subject: Box<Value>,
-        /// The bytes it is sealed in.
-        sealed: Vec<u8>,
-        /// For a value kept for a time, the end of the day after which it is cleared, in milliseconds since 1970.
-        until: Option<i64>,
-    },
+    Locked(Arc<Locked>),
+}
+
+/// A currency: three capital letters, `EUR`, as ISO 4217 writes one and as a program names it, `Money[eur]`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Currency([u8; 3]);
+
+impl Currency {
+    /// The currency of three capital letters, A to Z; none of any other text.
+    #[must_use]
+    pub fn of(code: &str) -> Option<Currency> {
+        let bytes: [u8; 3] = code.as_bytes().try_into().ok()?;
+        bytes.iter().all(u8::is_ascii_uppercase).then_some(Currency(bytes))
+    }
+
+    /// Its three letters.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        // Three letters A to Z are always UTF-8.
+        std::str::from_utf8(&self.0).unwrap_or_default()
+    }
+}
+
+impl std::fmt::Display for Currency {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.write_str(self.as_str())
+    }
+}
+
+/// A person's value as the log keeps it on disk.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Locked {
+    /// Whose it is.
+    pub subject: Value,
+    /// The bytes it is sealed in.
+    pub sealed: Vec<u8>,
+    /// For a value kept for a time, the end of the day after which it is cleared, in milliseconds since 1970.
+    pub until: Option<i64>,
 }
 
 /// A record: its fields in order, and its type with its version when it says one.
 #[derive(Clone, Debug, Default)]
 pub struct Rec {
     /// The fields, each a name and a value.
-    pub fields: Vec<(String, Value)>,
+    pub fields: Vec<(Arc<str>, Value)>,
     /// The record's type and its version, `Order@2`, or none.
-    pub ty: Option<(String, i64)>,
+    pub ty: Option<(Arc<str>, i64)>,
 }
 
 /// A person's value.
 #[derive(Clone, Debug)]
 pub struct Personal {
     /// Whose it is, an `Id`, or none when it was written before a subject was known.
-    pub subject: Box<Value>,
+    pub subject: Value,
     /// The value itself.
-    pub value: Box<Value>,
+    pub value: Value,
     /// For a field the program keeps for a time, the end of the day after which it is cleared, in milliseconds since
     /// 1970.
     pub until: Option<i64>,
@@ -83,7 +117,7 @@ pub struct Personal {
 impl Rec {
     /// A record without a type, its fields in the order of their names, as the log writes the records it makes.
     #[must_use]
-    pub fn sorted(mut fields: Vec<(String, Value)>) -> Rec {
+    pub fn sorted(mut fields: Vec<(Arc<str>, Value)>) -> Rec {
         fields.sort_by(|a, b| crate::text::order(&a.0, &b.0));
         Rec { fields, ty: None }
     }
@@ -91,7 +125,7 @@ impl Rec {
     /// A field, by its name: the first of that name.
     #[must_use]
     pub fn get(&self, name: &str) -> Option<&Value> {
-        self.fields.iter().find(|(key, _)| key == name).map(|(_, value)| value)
+        self.fields.iter().find(|(key, _)| **key == *name).map(|(_, value)| value)
     }
 }
 
@@ -110,9 +144,7 @@ impl PartialEq for Value {
             (Value::Personal(a), Value::Personal(b)) => {
                 a.subject == b.subject && a.value == b.value && a.until == b.until
             }
-            (Value::Locked { subject, sealed, until }, Value::Locked { subject: other, sealed: bytes, until: day }) => {
-                subject == other && sealed == bytes && until == day
-            }
+            (Value::Locked(a), Value::Locked(b)) => a == b,
             _ => false,
         }
     }
@@ -124,7 +156,7 @@ const SHORT: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 impl Value {
     /// A text.
     #[must_use]
-    pub fn text(text: impl Into<String>) -> Value {
+    pub fn text(text: impl Into<Arc<str>>) -> Value {
         Value::Text(text.into())
     }
 
@@ -174,9 +206,10 @@ impl Value {
                     ty: rec.ty,
                 }))
             }
-            Value::Some(inner) => Value::Some(Box::new(change(*inner))),
+            Value::Some(inner) => Value::Some(Arc::new(change(Arc::unwrap_or_clone(inner)))),
             Value::Personal(personal) => {
-                Value::Personal(Personal { value: Box::new(change(*personal.value)), ..personal })
+                let personal = Arc::unwrap_or_clone(personal);
+                Value::Personal(Arc::new(Personal { value: change(personal.value), ..personal }))
             }
             other => other,
         }
@@ -200,7 +233,7 @@ impl Value {
     /// Whether the value holds a record with a field of that name.
     #[must_use]
     pub fn has_field(&self, name: &str) -> bool {
-        self.any(&|item| matches!(item, Value::Rec(rec) if rec.fields.iter().any(|(key, _)| key == name)))
+        self.any(&|item| matches!(item, Value::Rec(rec) if rec.fields.iter().any(|(key, _)| **key == *name)))
     }
 
     /// An `Id` as its 32 hex digits, small: the key it is kept under, and how `skelpy call` and a screen's address
@@ -222,16 +255,16 @@ impl Value {
             Value::Text(_) => "Text".to_string(),
             Value::Bool(_) => "Bool".to_string(),
             Value::Id(_) => "Id".to_string(),
-            Value::Money { currency, .. } => format!("Money[{}]", currency.to_lowercase()),
+            Value::Money { currency, .. } => format!("Money[{}]", currency.as_str().to_ascii_lowercase()),
             Value::List(_) => "List".to_string(),
-            Value::Rec(rec) => rec.ty.as_ref().map_or_else(|| "a record".to_string(), |(name, _)| name.clone()),
-            Value::Tag(name) => name.clone(),
+            Value::Rec(rec) => rec.ty.as_ref().map_or_else(|| "a record".to_string(), |(name, _)| name.to_string()),
+            Value::Tag(name) => name.to_string(),
             Value::None => "none".to_string(),
             Value::Some(_) => "some".to_string(),
             Value::Personal(personal) => format!("personal {}", personal.value.kind_name()),
             Value::Forgotten => "forgotten".to_string(),
             Value::Sealed => "sealed".to_string(),
-            Value::Locked { .. } => "locked".to_string(),
+            Value::Locked(_) => "locked".to_string(),
         }
     }
 
@@ -247,7 +280,7 @@ impl Value {
     pub fn show(&self) -> String {
         match self {
             Value::Int(n) => n.to_string(),
-            Value::Text(text) => text.clone(),
+            Value::Text(text) => text.to_string(),
             Value::Bool(b) => b.to_string(),
             Value::Money { amount, currency } => {
                 let sign = if *amount < 0 { "-" } else { "" };
@@ -259,7 +292,7 @@ impl Value {
             Value::Some(inner) => format!("some({})", inner.show()),
             Value::Personal(personal) => personal.value.show(),
             Value::Forgotten => "forgotten".to_string(),
-            Value::Sealed | Value::Locked { .. } => String::new(),
+            Value::Sealed | Value::Locked(_) => String::new(),
             // A tag of a module, `orders.Paid`, is shown as its own name.
             Value::Tag(name) => name.rsplit('.').next().unwrap_or(name).to_string(),
             Value::List(items) => format!("[{}]", items.iter().map(Value::show).collect::<Vec<_>>().join(", ")),
@@ -326,19 +359,29 @@ mod tests {
     use super::*;
 
     fn rec(fields: &[(&str, Value)]) -> Value {
-        Value::Rec(Arc::new(Rec::sorted(
-            fields.iter().map(|(key, value)| ((*key).to_string(), value.clone())).collect(),
-        )))
+        Value::Rec(Arc::new(Rec::sorted(fields.iter().map(|(key, value)| ((*key).into(), value.clone())).collect())))
+    }
+
+    #[test]
+    fn a_value_is_three_words() {
+        // What a value holds beyond them is shared, so a list of values is a list of three words each.
+        assert!(std::mem::size_of::<Value>() <= 24);
     }
 
     #[test]
     fn a_value_is_shown_as_a_program_shows_it() {
-        assert_eq!(Value::Money { amount: -1205, currency: "EUR".into() }.show(), "-EUR 12.05");
-        assert_eq!(Value::Money { amount: i64::MIN, currency: "EUR".into() }.show(), "-EUR 92233720368547758.08");
+        assert_eq!(
+            Value::Money { amount: -1205, currency: Currency::of("EUR").expect("a currency") }.show(),
+            "-EUR 12.05"
+        );
+        assert_eq!(
+            Value::Money { amount: i64::MIN, currency: Currency::of("EUR").expect("a currency") }.show(),
+            "-EUR 92233720368547758.08"
+        );
         assert_eq!(Value::Tag("orders.Paid".into()).show(), "Paid");
         assert_eq!(rec(&[("b", Value::Int(2)), ("a", Value::text("x"))]).show(), "{ a: x, b: 2 }");
         assert_eq!(
-            Value::Some(Box::new(Value::List(vec![Value::Bool(true), Value::None].into()))).show(),
+            Value::Some(Arc::new(Value::List(vec![Value::Bool(true), Value::None].into()))).show(),
             "some([true, none])"
         );
     }
@@ -346,12 +389,12 @@ mod tests {
     #[test]
     fn a_person_s_value_is_equal_whoever_reads_it() {
         let personal = |readers| {
-            Value::Personal(Personal {
-                subject: Box::new(Value::Id([1; 16])),
-                value: Box::new(Value::text("x")),
+            Value::Personal(Arc::new(Personal {
+                subject: Value::Id([1; 16]),
+                value: Value::text("x"),
                 until: None,
                 readers,
-            })
+            }))
         };
         assert_eq!(personal(vec![]), personal(vec![Value::Id([2; 16])]));
         assert_ne!(Value::Int(7), Value::text("7"));
