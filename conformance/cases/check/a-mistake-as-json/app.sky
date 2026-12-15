@@ -1,0 +1,6 @@
+shared n = 0
+
+effect add() {
+  allow anyone
+  n <- n + "a"
+}

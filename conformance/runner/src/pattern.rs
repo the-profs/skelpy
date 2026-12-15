@@ -1,0 +1,164 @@
+//! What a case expects of a text: the text itself, with placeholders where a value differs from run to run.
+//!
+//! `{{id}}` is an `Id`, 32 hex digits; `{{int}}` a whole number; `{{time}}` an instant as ISO 8601 says it; `{{short}}`
+//! the short form of an `Id`, `7KQH-3MZP`; `{{port}}` a port; `{{text}}` the rest of a line, at least one character;
+//! `{{any}}` anything, across lines too; `{{dir}}` the folder the case runs in. A placeholder may be named,
+//! `{{id:order}}`, and every place that names it must then hold the same value.
+
+use regex::Regex;
+use std::collections::BTreeMap;
+use std::fmt::Write;
+
+/// The folder a case runs in, as it is written in what a command printed, so `{{dir}}` matches it.
+const DIR: &str = "\u{0}dir\u{0}";
+
+/// A text a case expects, ready to match.
+pub struct Pattern {
+    regex: Regex,
+    // The capture group of each named placeholder, and its name.
+    binds: Vec<(String, String)>,
+}
+
+fn kind_regex(kind: &str) -> Option<&'static str> {
+    Some(match kind {
+        "any" => r"(?s:.*?)",
+        "id" => r"[0-9a-f]{32}",
+        "int" => r"-?[0-9]+",
+        "time" => r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]+)?Z",
+        "short" => r"[0-9A-Z]{4}-[0-9A-Z]{4}",
+        "port" => r"[0-9]{1,5}",
+        "text" => r"[^\n]+?",
+        _ => return None,
+    })
+}
+
+impl Pattern {
+    /// The pattern of an expected text, or what is wrong with a placeholder in it.
+    pub fn new(expected: &str) -> Result<Pattern, String> {
+        let mut source = String::from("^");
+        let mut binds = Vec::new();
+        let mut rest = expected;
+        while let Some(start) = rest.find("{{") {
+            source.push_str(&regex::escape(&rest[..start]));
+            let after = &rest[start + 2..];
+            let end = after.find("}}").ok_or_else(|| format!("`{{{{` without `}}}}` in {expected:?}"))?;
+            let inner = &after[..end];
+            let (kind, name) = inner.split_once(':').map_or((inner, None), |(kind, name)| (kind, Some(name)));
+            if kind == "dir" {
+                source.push_str(&regex::escape(DIR));
+            } else {
+                let piece = kind_regex(kind).ok_or_else(|| format!("no placeholder {{{{{inner}}}}}"))?;
+                match name {
+                    Some(name) => {
+                        let group = format!("b{}", binds.len());
+                        let _ = write!(source, "(?P<{group}>{piece})");
+                        binds.push((group, name.to_string()));
+                    }
+                    None => source.push_str(piece),
+                }
+            }
+            rest = &after[end + 2..];
+        }
+        source.push_str(&regex::escape(rest));
+        source.push('$');
+        let regex = Regex::new(&source).map_err(|err| err.to_string())?;
+        Ok(Pattern { regex, binds })
+    }
+
+    /// Whether the text holds what the pattern says, with each name bound to one value.
+    pub fn matches(&self, got: &str) -> bool {
+        let Some(found) = self.regex.captures(got) else { return false };
+        let mut seen: BTreeMap<&str, &str> = BTreeMap::new();
+        self.binds.iter().all(|(group, name)| {
+            let value = found.name(group).map_or("", |m| m.as_str());
+            *seen.entry(name.as_str()).or_insert(value) == value
+        })
+    }
+}
+
+/// A text as a case compares it: its lines end in `\n` on every system, and the folder the case runs in is `{{dir}}`.
+pub fn normalize(text: &str, dir: &str) -> String {
+    let text = text.replace("\r\n", "\n");
+    if dir.is_empty() {
+        return text;
+    }
+    text.replace(dir, DIR).replace(&dir.replace('\\', "/"), DIR)
+}
+
+/// Where an expected text and the text a command gave part: the first line that differs, said for a person.
+pub fn first_difference(expected: &str, got: &str) -> String {
+    let wanted: Vec<&str> = expected.split('\n').collect();
+    let given: Vec<&str> = got.split('\n').collect();
+    for (at, line) in wanted.iter().enumerate() {
+        let Some(other) = given.get(at) else {
+            return format!("line {}: expected {}, got the end", at + 1, shown(line));
+        };
+        // A line that holds `{{any}}` may stand for many lines: what follows it is not compared line by line.
+        if line.contains("{{any") {
+            return format!("from line {}: expected {}, got {}", at + 1, shown(line), shown(other));
+        }
+        let same = Pattern::new(line).is_ok_and(|pattern| pattern.matches(other));
+        if !same {
+            return format!("line {}: expected {}, got {}", at + 1, shown(line), shown(other));
+        }
+    }
+    match given.get(wanted.len()) {
+        Some(more) => format!("line {}: expected the end, got {}", wanted.len() + 1, shown(more)),
+        None => "the text differs".to_string(),
+    }
+}
+
+fn shown(line: &str) -> String {
+    format!("`{}`", line.replace(DIR, "{{dir}}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_text_without_placeholders_is_itself() {
+        let pattern = Pattern::new("ok (1 effect)\n").unwrap();
+        assert!(pattern.matches("ok (1 effect)\n"));
+        assert!(!pattern.matches("ok (1 effect)"));
+        assert!(!pattern.matches("ok (2 effects)\n"));
+    }
+
+    #[test]
+    fn placeholders_match_their_kind() {
+        let pattern = Pattern::new("{{id}} at {{time}} on {{port}}, {{short}}, {{int}}").unwrap();
+        assert!(
+            pattern.matches("0123456789abcdef0123456789abcdef at 2026-12-15T01:02:03.456Z on 4173, 7KQH-3MZP, -12")
+        );
+        assert!(!pattern.matches("0123 at 2026-12-15T01:02:03Z on 4173, 7KQH-3MZP, 1"));
+    }
+
+    #[test]
+    fn a_named_placeholder_is_one_value_everywhere() {
+        let pattern = Pattern::new("{{id:a}} then {{id:a}}").unwrap();
+        let one = "0123456789abcdef0123456789abcdef";
+        let two = "ffffffffffffffffffffffffffffffff";
+        assert!(pattern.matches(&format!("{one} then {one}")));
+        assert!(!pattern.matches(&format!("{one} then {two}")));
+    }
+
+    #[test]
+    fn any_spans_lines_and_dir_is_the_case_folder() {
+        let pattern = Pattern::new("first\n{{any}}\nlast {{dir}}/app.sky").unwrap();
+        let got = normalize("first\r\na\r\nb\r\nlast C:\\tmp\\case/app.sky", "C:\\tmp\\case");
+        assert!(pattern.matches(&got));
+    }
+
+    #[test]
+    fn a_placeholder_that_is_not_one_is_said() {
+        assert!(Pattern::new("{{nope}}").is_err());
+        assert!(Pattern::new("{{id").is_err());
+    }
+
+    #[test]
+    fn the_first_difference_is_the_line_that_differs() {
+        assert_eq!(first_difference("a\nb\nc", "a\nx\nc"), "line 2: expected `b`, got `x`");
+        assert_eq!(first_difference("a\nb", "a"), "line 2: expected `b`, got the end");
+        assert_eq!(first_difference("a", "a\nb"), "line 2: expected the end, got `b`");
+    }
+}

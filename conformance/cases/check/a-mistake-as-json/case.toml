@@ -1,0 +1,6 @@
+about = "check --json gives a mistake with its file, line, column, and reason, and exits 1"
+
+[[step]]
+run = ["check", "app.sky", "--json"]
+exit = 1
+stdout_json = '{"ok": false, "errors": [{"file": "app.sky", "line": 5, "col": 10, "reason": "cannot + Int and Text"}]}'

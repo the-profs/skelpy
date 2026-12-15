@@ -49,6 +49,24 @@ jobs:
       - name: Tests
         run: cargo test --workspace
 
+  # The conformance suite against the TypeScript build: the behaviour the Rust build must keep (conformance/README.md).
+  conformance:
+    name: conformance (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.5
+      - name: Install the Rust of rust-toolchain.toml
+        run: rustup toolchain install
+      - name: The cases, against the TypeScript build
+        run: cargo run --locked -p skelpy-conformance -- conformance/cases -- bun src/serve/cli.ts
+
   # What the crates of the workspace may be: their licences, their sources, and no known vulnerability (deny.toml).
   rust-crates:
     name: rust crates

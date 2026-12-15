@@ -23,7 +23,7 @@ The order in which [the foundation](design/foundation.md) is built: Skelpy in Ru
 | Step | | Status |
 | --- | --- | --- |
 | A1 | The workspace and CI | Done, 15 December 2026 |
-| A2 | The conformance runner | Not started |
+| A2 | The conformance runner | Done, 15 December 2026 |
 | A3 | The conformance cases | Not started |
 | A4 | The specifications | Not started |
 | B1 | Values and their bytes | Not started |

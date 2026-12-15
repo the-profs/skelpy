@@ -1,0 +1,135 @@
+//! The conformance suite's runner (docs/foundation-roadmap.md, step A2). It runs each case against the `skelpy` it is
+//! given, whichever language builds it, and says each difference with the step and the line where it is:
+//!
+//! ```sh
+//! cargo run -p skelpy-conformance -- conformance/cases -- bun src/serve/cli.ts
+//! cargo run -p skelpy-conformance -- conformance/cases -- target/debug/skelpy
+//! ```
+//!
+//! What comes before `--` is the cases, folders searched for `case.toml`; what comes after is the command, whose
+//! words that are paths from here are made absolute, since each case runs in a folder of its own.
+
+mod case;
+mod json;
+mod pattern;
+mod run;
+
+use case::{Case, Step};
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::time::Duration;
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let Some(split) = args.iter().position(|arg| arg == "--") else {
+        eprintln!("usage: skelpy-conformance <cases>... -- <skelpy command>...");
+        return ExitCode::from(2);
+    };
+    let paths: Vec<PathBuf> = args[..split].iter().map(PathBuf::from).collect();
+    let command: Vec<String> = args[split + 1..].iter().map(|word| absolute(word)).collect();
+    if paths.is_empty() || command.is_empty() {
+        eprintln!("usage: skelpy-conformance <cases>... -- <skelpy command>...");
+        return ExitCode::from(2);
+    }
+    let cases = match case::find(&paths) {
+        Ok(cases) => cases,
+        Err(why) => {
+            eprintln!("skelpy-conformance: {why}");
+            return ExitCode::from(2);
+        }
+    };
+    let mut failed = 0;
+    for (index, folder) in cases.iter().enumerate() {
+        match check(folder, &command, index) {
+            Ok(()) => println!("ok   {}", folder.display()),
+            Err(why) => {
+                failed += 1;
+                println!("FAIL {}\n     {}", folder.display(), why.replace('\n', "\n     "));
+            }
+        }
+    }
+    println!("{} case{}, {failed} failed", cases.len(), if cases.len() == 1 { "" } else { "s" });
+    if failed == 0 { ExitCode::SUCCESS } else { ExitCode::FAILURE }
+}
+
+// A word of the command that names a file or a folder from here, made absolute.
+fn absolute(word: &str) -> String {
+    let path = Path::new(word);
+    if word.contains(['/', '\\'])
+        && path.exists()
+        && let Ok(full) = std::fs::canonicalize(path)
+    {
+        return full.to_string_lossy().trim_start_matches(r"\\?\").to_string();
+    }
+    word.to_string()
+}
+
+// A case run in a copy of its folder, which is removed after.
+fn check(folder: &Path, command: &[String], index: usize) -> Result<(), String> {
+    let case = Case::read(folder)?;
+    let dir = std::env::temp_dir().join(format!("skelpy-conformance-{}-{index}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    copy(folder, &dir).map_err(|err| format!("copying the case: {err}"))?;
+    let result = case.steps.iter().enumerate().try_for_each(|(at, step)| {
+        one_step(step, command, &dir).map_err(|why| format!("step {} (skelpy {}): {why}", at + 1, step.run.join(" ")))
+    });
+    let _ = std::fs::remove_dir_all(&dir);
+    result.map_err(|why| format!("{}\n{why}", case.about))
+}
+
+fn one_step(step: &Step, command: &[String], dir: &Path) -> Result<(), String> {
+    let limit = Duration::from_secs(step.timeout.unwrap_or(60));
+    let out = run::run(command, &step.run, dir, step.stdin.as_deref(), limit)?;
+    let here = dir.to_string_lossy().to_string();
+    let stdout = pattern::normalize(&out.stdout, &here);
+    let stderr = pattern::normalize(&out.stderr, &here);
+    if out.code != Some(step.exit) {
+        let got = out.code.map_or_else(|| "a stop by a signal".to_string(), |code| code.to_string());
+        return Err(format!("exit code: expected {}, got {got}\n{}", step.exit, shown_output(&stdout, &stderr)));
+    }
+    match (&step.stdout, &step.stdout_json) {
+        (_, Some(expected)) => {
+            let want: serde_json::Value =
+                serde_json::from_str(expected).map_err(|err| format!("stdout_json of the case: {err}"))?;
+            let got: serde_json::Value =
+                serde_json::from_str(&stdout).map_err(|err| format!("stdout is not JSON ({err}):\n{stdout}"))?;
+            if let Some(why) = json::difference(&want, &got) {
+                return Err(format!("stdout: {why}"));
+            }
+        }
+        (expected, None) => text("stdout", expected.as_deref().unwrap_or(""), &stdout)?,
+    }
+    text("stderr", step.stderr.as_deref().unwrap_or(""), &stderr)?;
+    for (name, expected) in &step.files {
+        let path = dir.join(name);
+        let got = std::fs::read_to_string(&path).map_err(|err| format!("file {name}: {err}"))?;
+        text(&format!("file {name}"), expected, &pattern::normalize(&got, &here))?;
+    }
+    if let Some(name) = step.absent.iter().find(|name| dir.join(name).exists()) {
+        return Err(format!("file {name} is there, and the case says it is not"));
+    }
+    Ok(())
+}
+
+fn text(what: &str, expected: &str, got: &str) -> Result<(), String> {
+    let pattern = pattern::Pattern::new(expected).map_err(|why| format!("{what} of the case: {why}"))?;
+    if pattern.matches(got) { Ok(()) } else { Err(format!("{what}: {}", pattern::first_difference(expected, got))) }
+}
+
+fn shown_output(stdout: &str, stderr: &str) -> String {
+    format!("stdout:\n{}\nstderr:\n{}", stdout.trim_end(), stderr.trim_end())
+}
+
+fn copy(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let path = entry.path();
+        if path.file_name().is_some_and(|name| name == case::FILE) {
+            continue;
+        }
+        let target = to.join(entry.file_name());
+        if path.is_dir() { copy(&path, &target)? } else { std::fs::copy(&path, &target).map(|_| ())? }
+    }
+    Ok(())
+}
