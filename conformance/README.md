@@ -79,7 +79,8 @@ and with each other.
 `.sky`, `.skyview`, and icon of them with the grammar, and with the parser, and they agree on each, but where the
 parser refuses by a rule the grammar lists as one it does not hold. `bun scripts/grammar.ts verdicts` says, for each,
 its rule and whether the grammar takes it, for another reader of the published grammars to agree with: CI gives it to
-Lark, `grammar/lark_reads.py`, which reads each file with the published Lark grammar.
+Lark, `grammar/lark_reads.py`, which reads with the published Lark grammar the files outside the harvest, every file the
+grammar refuses, and one harvested file in three.
 
 ## Harvested cases
 
