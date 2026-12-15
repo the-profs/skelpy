@@ -373,7 +373,6 @@ Brazil/DeNoronha
 Brazil/East
 Brazil/West
 CET
-CST6CDT
 Canada/Atlantic
 Canada/Central
 Canada/Eastern
@@ -387,7 +386,6 @@ Chile/EasterIsland
 Cuba
 EET
 EST
-EST5EDT
 Egypt
 Eire
 Etc/GMT
@@ -518,7 +516,6 @@ Kwajalein
 Libya
 MET
 MST
-MST7MDT
 Mexico/BajaNorte
 Mexico/BajaSur
 Mexico/General
@@ -526,7 +523,6 @@ NZ
 NZ-CHAT
 Navajo
 PRC
-PST8PDT
 Pacific/Apia
 Pacific/Auckland
 Pacific/Bougainville
