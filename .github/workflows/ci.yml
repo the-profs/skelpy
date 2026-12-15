@@ -108,7 +108,7 @@ jobs:
         run: python3 -m venv "$RUNNER_TEMP/lark" && "$RUNNER_TEMP/lark/bin/pip" install lark==1.2.2
       - name: Lark reads the cases as the grammar does
         shell: bash
-        run: bun scripts/grammar.ts verdicts | "$RUNNER_TEMP/lark/bin/python" conformance/grammar/lark.py
+        run: bun scripts/grammar.ts verdicts | "$RUNNER_TEMP/lark/bin/python" conformance/grammar/lark_reads.py
 
   # The types of the source, the tests, the scripts, and the harvest of the conformance suite, which Bun runs without
   # checking. It installs what bun.lock holds, for development only: the types of Bun, the compiler, and Playwright's

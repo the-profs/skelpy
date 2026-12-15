@@ -12,11 +12,13 @@ export function entryOf(path: string): Entry | undefined {
   return undefined;
 }
 
-export function programFiles(root: string): { path: string; entry: Entry }[] {
-  const out: { path: string; entry: Entry }[] = [];
-  for (const path of new Glob("**/*.{sky,skyview,svg}").scanSync(root)) {
-    const entry = entryOf(path.replaceAll("\\", "/"));
-    if (entry) out.push({ path: join(root, path), entry });
+// `name` is the file's path from `root`, with `/` on every system, as the compiler names a file.
+export function programFiles(root: string): { path: string; name: string; entry: Entry }[] {
+  const out: { path: string; name: string; entry: Entry }[] = [];
+  for (const found of new Glob("**/*.{sky,skyview,svg}").scanSync(root)) {
+    const name = found.replaceAll("\\", "/");
+    const entry = entryOf(name);
+    if (entry) out.push({ path: join(root, found), name, entry });
   }
   return out.sort((a, b) => a.path.localeCompare(b.path));
 }

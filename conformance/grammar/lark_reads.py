@@ -1,6 +1,7 @@
 # The published Lark grammar, read by Lark itself, against what the grammar of the specification takes: for each file
 # of the programs of the conformance suite, `bun scripts/grammar.ts verdicts` says its rule and whether the grammar
 # takes it, on standard input, and Lark must say the same. Exits 1 at the first file they disagree on, and says which.
+# It is not named lark.py, which Python would import in Lark's place.
 import sys
 from pathlib import Path
 
