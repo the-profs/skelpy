@@ -370,6 +370,26 @@ describe("a program served with its views", () => {
     }
   });
 
+  test("dev reloads when a file of the program changes, and not when one is written as it was", async () => {
+    const dir = folder({ "sky.json": manifest, "app.sky": app, "Home.skyview": home("<main>home</main>", "") });
+    const said: string[] = [];
+    const log = console.log;
+    console.log = (...args: unknown[]) => void said.push(args.join(" "));
+    const server = serveProgram(app, { file: join(dir, "app.sky"), port: 0, hostname: "127.0.0.1" });
+    try {
+      const settle = () => new Promise((done) => setTimeout(done, 400));
+      writeFileSync(join(dir, "app.sky"), app);
+      writeFileSync(join(dir, "Home.skyview"), home("<main>home</main>", ""));
+      await settle();
+      expect(said.filter((line) => line.startsWith("reloaded"))).toEqual([]);
+      writeFileSync(join(dir, "Home.skyview"), home("<main>home, again</main>", ""));
+      for (let i = 0; i < 60 && !said.some((line) => line.startsWith("reloaded")); i++) await new Promise((done) => setTimeout(done, 50));
+      expect(said.filter((line) => line.startsWith("reloaded"))).toHaveLength(1);
+    } finally {
+      console.log = log;
+      server.stop(true);
+    }
+  });
 });
 
 describe("the files a view imports", () => {

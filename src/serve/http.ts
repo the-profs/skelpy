@@ -1051,12 +1051,27 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
         }
       }
     };
+    // What the program's files hold, so a change of none of them reloads nothing: a system may say a file changed
+    // when it did not, as macOS says of files written just before they were watched.
+    const held = (paths: string[]) => {
+      const sum = createHash("sha256");
+      for (const path of [...paths].sort()) {
+        sum.update(path);
+        sum.update(existsSync(path) ? readFileSync(path) : "");
+      }
+      return sum.digest("hex");
+    };
+    let loaded = "";
     function changed() {
       clearTimeout(reloadTimer);
       reloadTimer = setTimeout(() => {
         try {
           const text = readSource(readFileSync(opts.file!, "utf8"));
-          follow(modules(text));
+          const paths = modules(text);
+          const now = held([resolve(opts.file!), ...paths]);
+          if (now === loaded) return;
+          loaded = now;
+          follow(paths);
           world.reload(resolveProgram(text, dir, basename(opts.file!)));
           broadcast(true);
           console.log(`reloaded ${opts.file}`);
@@ -1065,7 +1080,9 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
         }
       }, 100);
     }
-    follow(modules(source));
+    const first = modules(source);
+    loaded = held([resolve(opts.file!), ...first]);
+    follow(first);
     // A program with views is its folder: a view written or removed there is a change of the program too.
     let views: ReturnType<typeof watch> | undefined;
     if (existsSync(join(dir, "sky.json"))) {
