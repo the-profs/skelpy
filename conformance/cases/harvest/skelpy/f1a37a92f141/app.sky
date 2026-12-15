@@ -1,0 +1,8 @@
+
+      shared n = 0
+      effect send(intent: Text) {
+        allow anyone
+        if true { after 0.ms apply(intent) key intent }
+      }
+      effect apply(intent: Text) { allow caller == clock n <- 1 }
+    

@@ -1,0 +1,8 @@
+shared price = 900
+replica quoted of price = 900
+
+effect bargain() reads quoted {
+  allow quoted < price
+  price <- quoted
+}
+

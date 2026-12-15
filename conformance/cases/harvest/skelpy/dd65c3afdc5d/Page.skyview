@@ -1,0 +1,11 @@
+<skelpy setup screen home>
+  import app { price }
+  style "skelpy.css"
+  local n = price / 2
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <p>x</p>
+  </main>
+</template>

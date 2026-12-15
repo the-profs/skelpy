@@ -1,0 +1,10 @@
+<skelpy setup screen home>
+  import app { leak }
+  style "skelpy.css"
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <p>{preview leak()}</p>
+  </main>
+</template>

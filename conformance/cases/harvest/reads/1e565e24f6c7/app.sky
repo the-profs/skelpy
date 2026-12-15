@@ -1,0 +1,28 @@
+record Product {
+  id: Id
+  price: Int
+}
+
+record Cart {
+  id: Id
+  total: Int
+}
+
+shared products: List[Product] = []
+replica catalog of products = []
+shared carts: List[Cart] = []
+shared fee = 2
+replica quoted of fee = 2
+
+pure listed() -> Int { count(catalog) { p in true } }
+
+effect stock(id: Id, price: Int) {
+  allow anyone
+  catalog[id] <- Product { id: id, price: price }
+}
+
+effect all() reads catalog reads quoted {
+  allow anyone
+  carts[caller] <- Cart { id: caller, total: count(catalog) { p in true } + quoted }
+}
+

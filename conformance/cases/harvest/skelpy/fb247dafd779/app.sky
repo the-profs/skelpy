@@ -1,0 +1,7 @@
+
+    export shared stock = 0
+    effect restock() {
+      allow anyone
+      stock <- stock + 1
+    }
+  

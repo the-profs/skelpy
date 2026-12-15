@@ -1,0 +1,6 @@
+about = "a program test/shapes.test.ts loads: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":4,\"col\":2,\"reason\":\"a write names a row, or one field of a row\",\"help\":\"rows[id] <- row or rows[id].field <- value\"}]}\n"

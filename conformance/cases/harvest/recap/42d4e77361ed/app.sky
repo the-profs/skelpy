@@ -1,0 +1,12 @@
+record Note {
+  id: Id
+  label: Text
+  personal body of id: Text
+}
+shared notes: List[Note] = []
+pure reveal_it(n: Note) -> Text { n.body }
+pure title(n: Note) -> Text { n.label }
+effect peek(other: Id) {
+  allow anyone
+  if notes[other] is some(n) { notes[other].label <- reveal_it(n) }
+}

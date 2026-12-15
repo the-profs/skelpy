@@ -1,0 +1,30 @@
+
+      record Acct {
+        id: Id
+        bal: Int
+        undone: Int
+      }
+      shared accts: List[Acct] = []
+      effect open() {
+        allow anyone
+        accts[caller] <- Acct { id: caller, bal: 0, undone: 0 }
+      }
+      effect pay(n: Int) {
+        allow anyone
+        accts[caller].bal <- n
+        let k = Id.new()
+        after 0.ms credit(caller, n) key k else undo(caller)
+      }
+      effect credit(who: Id, n: Int) {
+        allow caller == clock
+        if accts[who] is some(a) {
+          accts[who].bal <- a.bal + n
+        }
+      }
+      effect undo(who: Id) {
+        allow caller == clock
+        if accts[who] is some(a) {
+          accts[who].undone <- a.undone + 1
+        }
+      }
+    

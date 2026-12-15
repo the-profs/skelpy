@@ -1,0 +1,10 @@
+record G {
+ id: Id
+ personal email of id: Text
+}
+shared gs: List[G] = []
+shared hits = 0
+effect probe(g: Id) {
+ allow gs[g] is some(held) and held.email.contains("@gmail")
+ hits <- hits + 1
+}

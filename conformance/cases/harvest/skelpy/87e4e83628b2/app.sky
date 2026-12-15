@@ -1,0 +1,5 @@
+shared stock = 1
+effect ping() {
+ allow caller == operator
+ stock <- 2
+}

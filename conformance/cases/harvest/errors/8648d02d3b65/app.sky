@@ -1,0 +1,10 @@
+enum State { Open Paid }
+record Order {
+  id: Id
+  state: State
+}
+shared orders: List[Order] = []
+effect pay(id: Id) {
+  allow anyone
+  orders[id] <- Order { id: id, state: Paid }
+}

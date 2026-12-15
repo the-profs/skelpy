@@ -1,0 +1,11 @@
+<skelpy setup>
+  style "skelpy.css"
+  props(amount: Money[eur], on_more: Action)
+</skelpy>
+
+<template>
+  <div class="sky-row" style="--gap: 4px">
+    <p style="color: #333333; font-size: 14px">{amount}</p>
+    <button type="button" @click="on_more()">more</button>
+  </div>
+</template>

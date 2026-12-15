@@ -1,0 +1,13 @@
+<skelpy setup screen home>
+  import app { recent }
+  style "skelpy.css"
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <p>{count(recent) { o in true }}</p>
+    <div class="sky-contents" s-for="o in recent key o.id">
+      <p>{o.total}</p>
+    </div>
+  </main>
+</template>

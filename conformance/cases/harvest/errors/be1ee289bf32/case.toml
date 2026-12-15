@@ -1,0 +1,6 @@
+about = "a program test/errors.test.ts loads: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":9,\"col\":38,\"reason\":\"unknown tag Payd\",\"help\":\"did you mean `Paid`?\",\"kind\":\"unknown-name\",\"fix\":{\"title\":\"`Payd` to `Paid`\",\"edits\":[{\"line\":9,\"col\":38,\"endLine\":9,\"endCol\":42,\"text\":\"Paid\"}]}}]}\n"

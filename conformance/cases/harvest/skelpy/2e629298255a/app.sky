@@ -1,0 +1,8 @@
+
+      shared accounts = []
+      effect transfer(from: Id, to: Id) {
+        allow anyone
+        accounts[from] <- from
+        accounts[to] <- to
+      }
+    

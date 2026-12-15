@@ -1,0 +1,13 @@
+
+    export shared n = 1
+    export pure twice(x: Int) -> Int { x * 2 }
+    pure both(x: Int) -> Int { twice(x) + twice(x) }
+    pure seen() -> Int { n }
+    pure mixed(x: Int) -> Int { twice(x) + seen() }
+    pure ping(x: Int) -> Int { pong(x) }
+pure pong(x: Int) -> Int { ping(x) }
+    effect e() {
+      allow anyone
+      n <- ping(1)
+    }
+  

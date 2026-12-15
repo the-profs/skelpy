@@ -1,0 +1,10 @@
+<skelpy setup screen home>
+  style "skelpy.css"
+  local open = false
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <p>x</p>
+  </main>
+</template>

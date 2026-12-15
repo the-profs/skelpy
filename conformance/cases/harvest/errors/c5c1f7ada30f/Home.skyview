@@ -1,0 +1,8 @@
+<skelpy setup screen>
+  texts "i18n/en.json", "i18n/it.json"
+  local booked = 3
+</skelpy>
+
+<template>
+  <main><p>{t.booked(booked)}</p></main>
+</template>

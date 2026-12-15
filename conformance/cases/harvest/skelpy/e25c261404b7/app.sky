@@ -1,0 +1,15 @@
+
+      record Item {
+        id: Id
+        label: Text
+      }
+      shared items = []
+      effect add(label: Text) {
+        allow anyone
+        items[caller] <- Item { id: caller, label: label }
+      }
+      effect leave() {
+        allow anyone
+        drop items[caller]
+      }
+    

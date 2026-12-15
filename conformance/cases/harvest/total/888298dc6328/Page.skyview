@@ -1,0 +1,11 @@
+<skelpy setup screen home>
+  import app { mine, recent }
+  style "skelpy.css"
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <p>{count(recent) { o in true }} orders, {sum(recent) { o in o.total where o.paid }} paid</p>
+    <p>{count(mine) { o in true }} mine</p>
+  </main>
+</template>

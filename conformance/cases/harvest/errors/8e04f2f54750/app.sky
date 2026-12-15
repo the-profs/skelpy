@@ -1,0 +1,11 @@
+record Order {
+  id: Id
+  total: Int
+}
+
+shared orders: List<Order> = []
+
+pure doubled(n: Int) -> Int {
+  let twice = n * 2
+  twice
+}

@@ -1,0 +1,11 @@
+record Item {
+  id: Id
+  label: Text
+}
+
+shared items: List[Item] = []
+
+effect add(text: Text) {
+  allow anyone
+  items[caller] <- Item { id: caller, lable: text }
+}

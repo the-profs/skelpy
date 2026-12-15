@@ -1,0 +1,18 @@
+
+      record R {
+        id: Id
+        n: Int
+      }
+      view V(R) {
+        allow anyone
+        id
+        n
+      }
+      shared rs: List[R] = []
+      export flow all(rs) as V limit 5
+      effect add(n: Int) {
+        allow anyone
+        let id = Id.new()
+        rs[id] <- R { id: id, n: n }
+      }
+    

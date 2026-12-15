@@ -1,0 +1,7 @@
+secret db = connect("memory://x")
+shared n = 0
+effect e() {
+ allow anyone
+ let r = db.query("select 1")
+ n <- 1
+}

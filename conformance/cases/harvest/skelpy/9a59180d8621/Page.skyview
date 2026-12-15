@@ -1,0 +1,9 @@
+<skelpy setup screen home>
+  style "skelpy.css"
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <p>{if true { Id.new() } else { 0 }}</p>
+  </main>
+</template>

@@ -1,0 +1,9 @@
+shared n = 0
+effect a() {
+ allow anyone
+ b()
+ }
+effect b() {
+ allow anyone
+ n <- 1
+ }

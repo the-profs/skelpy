@@ -1,0 +1,5 @@
+
+      record Order { id: Id, owner: Id }
+      migrate Order 1 -> 2 { Order { id: id, owner: owner } }
+      shared n = 0
+    

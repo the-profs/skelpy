@@ -1,0 +1,7 @@
+<skelpy setup screen>
+  local name = ""
+</skelpy>
+
+<template>
+<main><input aria-label="Name" s-model="name" /></main>
+</template>

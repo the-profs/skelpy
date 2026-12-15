@@ -1,0 +1,12 @@
+<skelpy setup screen home>
+  import app { orders }
+  style "skelpy.css"
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <div class="sky-contents" s-for="item in orders">
+      <p>x</p>
+    </div>
+  </main>
+</template>

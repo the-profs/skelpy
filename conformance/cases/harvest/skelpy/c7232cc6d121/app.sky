@@ -1,0 +1,8 @@
+
+    shared last = ""
+    export effect rename(next: Text) {
+      allow anyone
+      last <- next
+    }
+    pure filled(value: Text) -> Bool { value != "" }
+  

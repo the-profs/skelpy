@@ -1,0 +1,9 @@
+record Order {
+ id: Id
+ cents: Int
+}
+shared orders: List[Order] = []
+effect add(n: Int) {
+ allow anyone
+ orders[caller] <- Order { id: caller, cents: n }
+}

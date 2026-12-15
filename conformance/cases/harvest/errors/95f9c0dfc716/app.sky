@@ -1,0 +1,13 @@
+shared price = 5
+replica listed of price = 5
+shared quoted = 0
+
+effect quote(intent: Text) reads listed {
+  allow anyone
+  after 0.ms apply(listed) key intent else apply(listed)
+}
+
+effect apply(n: Replica[Int]) {
+  allow caller == clock
+  quoted <- n
+}

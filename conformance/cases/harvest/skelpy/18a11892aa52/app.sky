@@ -1,0 +1,7 @@
+
+      export shared stock = 1
+      export effect search() {
+        allow anyone
+        stock <- 2
+      }
+    

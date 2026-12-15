@@ -1,0 +1,3 @@
+import billing.internal.tax { rate }
+
+export pure gross(n: Int) -> Int { n + rate() }

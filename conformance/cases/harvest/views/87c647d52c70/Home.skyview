@@ -1,0 +1,7 @@
+<skelpy setup screen>
+  local name = ""
+</skelpy>
+
+<template>
+<main><img src="x.svg" /></main>
+</template>

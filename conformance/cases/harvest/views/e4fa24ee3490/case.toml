@@ -1,0 +1,6 @@
+about = "a program test/views.test.ts loads: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"Home.skyview\",\"line\":2,\"col\":3,\"reason\":\"Title in i18n/en.json is not a key a view reads as t.Title\",\"help\":\"a key is written in lower case, with _: tables_booked\",\"kind\":\"view-texts\"}]}\n"

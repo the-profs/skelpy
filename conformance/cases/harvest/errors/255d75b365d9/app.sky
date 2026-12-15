@@ -1,0 +1,6 @@
+shared n = 0
+
+effect go() {
+  allow anyone
+  n <- n + 1
+}

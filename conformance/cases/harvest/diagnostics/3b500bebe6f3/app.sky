@@ -1,0 +1,2 @@
+shared m = 1 eur
+pure f() -> Money[eur] { m % 2 }

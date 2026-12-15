@@ -1,0 +1,15 @@
+<skelpy setup screen home>
+  import app { rs }
+  style "skelpy.css"
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <div class="sky-contents" s-if="rs[caller] is some(r)">
+      <p>{r.n}</p>
+    </div>
+    <div class="sky-contents" s-else>
+      <p>none</p>
+    </div>
+  </main>
+</template>

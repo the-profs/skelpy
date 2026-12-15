@@ -1,0 +1,10 @@
+record A {
+ id: Id
+ owner: Text
+ bal: Int
+}
+shared accts: List[A] = []
+effect set() {
+ allow anyone
+ accts[caller].bal <- 5
+}

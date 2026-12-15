@@ -1,0 +1,18 @@
+export record Order {
+  id: Id
+  qty: Int
+}
+
+export shared orders: List[Order] = []
+
+export effect place(qty: Int) {
+  allow anyone
+  let id = Id.new()
+  orders[id] <- Order { id: id, qty: double(qty) }
+}
+
+pure double(n: Int) -> Int { n * 2 }
+
+export pure placed() -> Int { count(orders) { o in o.qty > 0 } }
+
+export pure label() -> Text { "orders" }

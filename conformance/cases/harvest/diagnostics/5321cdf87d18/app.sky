@@ -1,0 +1,5 @@
+shared n = 0
+effect bump() {
+  allow caller == operator
+  n <- n + 1
+}

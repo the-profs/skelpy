@@ -1,0 +1,9 @@
+shared n = 0
+effect two() -> Int {
+ allow anyone
+ n + 1
+}
+effect w() {
+ allow anyone
+ n <- two()
+}

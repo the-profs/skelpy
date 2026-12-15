@@ -1,0 +1,5 @@
+export shared said = ""
+export effect say(t: Text) {
+  allow anyone
+  said <- t
+}

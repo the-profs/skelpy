@@ -1,0 +1,10 @@
+export shared stock = 5
+
+export pure after_buy() -> Int {
+  stock - 1
+}
+
+export effect buy() {
+  allow anyone
+  stock <- stock - 1
+}

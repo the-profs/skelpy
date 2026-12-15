@@ -1,0 +1,19 @@
+export shared a = 0
+export shared b = 0
+effect bump() {
+  allow anyone
+  a <- a + 1
+}
+effect later() {
+  allow anyone
+  after 1.ms set_a()
+  after 1.ms set_b()
+}
+effect set_a() {
+  allow caller == clock
+  a <- 10
+}
+effect set_b() {
+  allow caller == clock
+  b <- 20
+}

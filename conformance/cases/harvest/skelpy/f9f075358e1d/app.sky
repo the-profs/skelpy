@@ -1,0 +1,6 @@
+
+      record Order { id: Id, total: Int }
+      view Shelf(Order) { allow anyone, id, total }
+      shared orders = []
+      export flow rows(orders) as Shelf limit 2
+    

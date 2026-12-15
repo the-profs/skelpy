@@ -1,0 +1,9 @@
+
+      record Order { id: Id label: Text personal note of id: Text hidden: Text }
+      shared orders = []
+      effect send(id: Id) {
+        allow anyone
+        after 0.ms take(orders[id].hidden) key "a" else take(orders[id].hidden)
+      }
+      effect take(hidden: Text) { allow caller == clock }
+    

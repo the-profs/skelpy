@@ -1,0 +1,15 @@
+<skelpy setup screen home>
+  import app { board, last }
+  style "skelpy.css"
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <div class="sky-contents" s-for="c in board key c.id">
+      <p>{c.title} {c.note}</p>
+    </div>
+    <div class="sky-contents" s-if="last is some(l)">
+      <p>{l.title} {l.note}</p>
+    </div>
+  </main>
+</template>

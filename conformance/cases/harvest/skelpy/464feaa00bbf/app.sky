@@ -1,0 +1,12 @@
+
+      shared xs = [1, 2]
+      test "forms" {
+        expect count(xs) { x in x > 0 } == 3
+      }
+      test "fold" {
+        expect fold(xs, 0) { acc, x in acc + x } == 4
+      }
+      test "sum" {
+        expect sum(xs, 0) { x in x } == 4
+      }
+    

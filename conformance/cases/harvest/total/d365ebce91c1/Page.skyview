@@ -1,0 +1,10 @@
+<skelpy setup screen home>
+  import app { recent }
+  style "skelpy.css"
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <p>{count(recent) { o in o.owner == caller }}</p>
+  </main>
+</template>

@@ -1,0 +1,9 @@
+record Member {
+ id: Id
+ personal name of id: Text
+}
+shared members: List[Member] = []
+effect join(personal name of caller: Text) {
+ allow anyone
+ members[caller] <- Member { id: caller, name: name }
+}

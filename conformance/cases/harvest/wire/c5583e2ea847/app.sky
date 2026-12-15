@@ -1,0 +1,1 @@
+pure f() -> Money[eur] { 5 eur }

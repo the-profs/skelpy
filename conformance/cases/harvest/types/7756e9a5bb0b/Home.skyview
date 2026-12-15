@@ -1,0 +1,11 @@
+<skelpy setup screen home>
+  import app { g }
+  style "skelpy.css"
+  local mine = 1
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <button type="button" @click='g("a")'>x</button>
+  </main>
+</template>

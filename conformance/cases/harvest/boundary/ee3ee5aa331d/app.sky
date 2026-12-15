@@ -1,0 +1,9 @@
+record G {
+ id: Id
+ n: Int
+}
+shared gs: List[G] = []
+view V(G) {
+ id
+}
+flow f(gs) as V limit 10

@@ -138,7 +138,9 @@ describe("what runs is what the documents list", () => {
 
   test("the tests of every folder of programs run in CI and in the release", () => {
     // A folder of the repository that holds a program is one whose tests run, or one said not to hold programs.
-    const holding = readdirSync(root).filter((name) => !name.startsWith(".") && name !== "node_modules" && name !== "target" && statSync(join(root, name)).isDirectory() && skyUnder(join(root, name)));
+    // What a build or an install writes, which git ignores, is not a folder of the repository.
+    const built = ["node_modules", "target", "dist", "release"];
+    const holding = readdirSync(root).filter((name) => !name.startsWith(".") && !built.includes(name) && statSync(join(root, name)).isDirectory() && skyUnder(join(root, name)));
     expect(holding.filter((name) => !PROGRAMS.includes(name) && !NOT_PROGRAMS.includes(name))).toEqual([]);
     const loop = `for folder in ${PROGRAMS.join(" ")}; do bun src/serve/cli.ts test $folder`;
     expect(ci.split(loop).length - 1).toBe(3);

@@ -1,0 +1,13 @@
+
+      record Box { id: Id n: Int }
+      shared boxes = []
+      effect inner(id: Id) {
+        allow anyone
+        boxes[id] <- Box { id: id, n: 1 }
+      }
+      effect outer(a: Id, b: Id) {
+        allow anyone
+        boxes[a] <- Box { id: a, n: 1 }
+        inner(b)
+      }
+    

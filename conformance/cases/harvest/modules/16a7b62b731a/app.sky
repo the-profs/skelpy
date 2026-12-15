@@ -1,0 +1,10 @@
+import orders { Status }
+import tickets
+
+shared shown = Open
+shared other = tickets.Open
+
+test "tags" {
+  expect shown == Open
+  expect other == tickets.Open
+}

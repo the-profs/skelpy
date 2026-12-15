@@ -1,0 +1,6 @@
+about = "a program test/modules.test.ts loads: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"a.sky\",\"line\":1,\"col\":1,\"reason\":\"app.sky is the program's entry, and a module does not import it\"}]}\n"

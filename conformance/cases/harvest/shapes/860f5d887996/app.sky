@@ -1,0 +1,3 @@
+shared price = 5
+replica listed of price = 5
+pure same() -> Bool { listed == price }

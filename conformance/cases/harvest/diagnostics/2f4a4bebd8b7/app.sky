@@ -1,0 +1,7 @@
+record Item { id: Id, label: Text, n: Int }
+shared items = []
+export shared count = 0
+effect f() {
+  allow anyone
+  count <- cnt
+}

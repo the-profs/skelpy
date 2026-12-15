@@ -1,0 +1,78 @@
+record Order {
+  id: Id
+  owner: Id
+  total: Money[eur]
+  paid: Bool
+}
+
+shared orders: List[Order] = []
+export shared ticks = 0
+export shared settled = 0
+shared expired = 0
+export shared revenue = 0 eur
+
+secret stripe_key = env("STRIPE_KEY")
+secret db = connect("memory://shop")
+
+gate stripe secret stripe_key key event: Text {
+  paid(id: Id)
+}
+
+every 1.day { tick() }
+
+pure total_of(xs: List[Order]) -> Money[eur] {
+  fold(xs, 0 eur) { sum, o in sum + o.total }
+}
+
+pure totals(xs: List[Order]) -> List[Money[eur]] {
+  map(xs) { o in o.total }
+}
+
+export pure size(n: Int) -> Text {
+  if n >= 100 { "large" } else if n > 10 { "medium" } else { "small" }
+}
+
+effect tick() {
+  allow caller == clock
+  ticks <- ticks + 1
+}
+
+effect order(total: Money[eur]) -> Id {
+  allow anyone
+  let id = Id.new()
+  orders[id] <- Order { id: id, owner: caller, total: total, paid: false }
+  revenue <- revenue + total
+  after 15.min expire(id)
+  id
+}
+
+effect expire(id: Id) {
+  allow caller == clock
+  if orders[id] is some(held) and not held.paid {
+    expired <- expired + 1
+  }
+}
+
+effect paid(id: Id) {
+  allow caller == stripe
+  settled <- settled + 1
+}
+
+effect lookup(id: Id) -> List {
+  allow anyone
+  db.query("select id from item where id = $1", id)
+}
+
+export effect search(q: Text) {
+  allow anyone
+}
+
+test "an order expires after fifteen minutes" {
+  session anna
+  order(5 eur) as anna
+  at 16.min {
+    expect ticks == 0
+  }
+  gate stripe key "evt_1" { paid(anna) }
+  expect settled == 1
+}

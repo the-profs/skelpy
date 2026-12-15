@@ -1,0 +1,17 @@
+
+      shared sender = 1000
+      shared receiver = 0
+      effect pay(intent: Text, amount: Int) {
+        allow anyone
+        sender <- sender - amount
+        after 0.ms credit(amount) key intent else undo(amount)
+      }
+      effect credit(amount: Int) {
+        allow caller == clock
+        receiver <- receiver + amount
+      }
+      effect undo(amount: Int) {
+        allow caller == clock
+        sender <- sender + amount
+      }
+    

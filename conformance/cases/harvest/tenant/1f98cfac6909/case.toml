@@ -1,0 +1,6 @@
+about = "a program test/tenant.test.ts loads: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":1,\"col\":8,\"reason\":\"effect make says where it runs among organisations, and the program keeps none apart\",\"help\":\"tenant Company members Member\",\"kind\":\"tenant\"}]}\n"

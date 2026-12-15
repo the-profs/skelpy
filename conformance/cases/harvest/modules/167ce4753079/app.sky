@@ -1,0 +1,6 @@
+import orders { Status }
+import tickets { State }
+
+shared a = Open
+
+pure k(s: State) -> Int { 1 }

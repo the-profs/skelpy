@@ -1,0 +1,10 @@
+record G {
+ id: Id
+ n: Int
+}
+shared gs: List[G] = []
+view V(G) {
+ allow anyone
+ id
+}
+export flow f(gs) as V limit 10

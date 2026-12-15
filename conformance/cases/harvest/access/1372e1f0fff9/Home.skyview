@@ -1,0 +1,9 @@
+<skelpy setup screen>
+  local open = false
+</skelpy>
+
+<template>
+  <main>
+    <a @click="open = true">Open</a>
+  </main>
+</template>

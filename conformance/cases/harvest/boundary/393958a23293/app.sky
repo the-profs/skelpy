@@ -1,0 +1,7 @@
+record G {
+ id: Id
+ n: Int
+}
+shared gs: List[G] = []
+flow raw(gs) limit 10
+screen Page { text "x" }

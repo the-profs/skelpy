@@ -1,0 +1,6 @@
+shared price = 5
+replica listed of price = 5
+effect e() {
+ allow listed - price == 0
+ price <- 1
+}

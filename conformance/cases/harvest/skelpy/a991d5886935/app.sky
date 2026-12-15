@@ -1,0 +1,6 @@
+
+      record Row { id: Id owner: Id n: Int }
+      shared rows: List[Row] = []
+      view Card(Row) { allow anyone id n }
+      export flow mine(rows) as Card limit 10 where owner == caller sort n
+    

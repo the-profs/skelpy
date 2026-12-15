@@ -1,0 +1,7 @@
+<skelpy setup>
+  style "skelpy.css"
+</skelpy>
+
+<template>
+  <p>{secret_local}</p>
+</template>

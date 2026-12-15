@@ -1,0 +1,6 @@
+about = "a program test/relation.test.ts loads: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":47,\"col\":16,\"reason\":\"Admin is not a role of memberships, which are the tags of Role\"}]}\n"

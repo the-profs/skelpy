@@ -1,0 +1,22 @@
+record Note {
+  id: Id
+  owner: Id
+  personal body of owner: Text
+  tag: Text
+}
+shared notes: List[Note] = []
+effect add(text: Text, tag: Text) {
+  allow anyone
+  let id = Id.new()
+  let note = Note { id: id, owner: caller, body: text.trim(), tag: tag }
+  notes[id] <- note
+}
+effect mark(id: Id, owner: Id, text: Text) {
+  allow anyone
+  notes[id] <- Note { id: id, owner: owner, body: "", tag: "" }
+  notes[id].body <- text
+}
+effect erase(who: Id) {
+  allow caller == operator
+  forget who
+}

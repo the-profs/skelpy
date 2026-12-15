@@ -1,0 +1,23 @@
+record Product {
+  id: Int
+  name: Text
+  price: Money[eur]
+  note: Option[Text]
+}
+secret shop = connect("memory://shop")
+effect add(shop: secret, id: Int, name: Text, cents: Money[eur]) {
+  allow anyone
+  shop.query("insert into products (id, name, price, note) values ($1, $2, $3, $4)", id, name, cents, none)
+}
+effect wrong(shop: secret, id: Int, cents: Int) {
+  allow anyone
+  shop.query("insert into products (id, name, price, note) values ($1, $2, $3, $4)", id, "x", cents, none)
+}
+effect find(shop: secret, id: Int) -> Option[Product] {
+  allow anyone
+  shop.one[Product]("select id, name, price, note from products where id = $1", id)
+}
+effect all(shop: secret) -> List[Product] {
+  allow anyone
+  shop.query[Product]("select id, name, price, note from products")
+}

@@ -1,0 +1,12 @@
+
+  record Note { id: Id, body: Text }
+  shared notes = []
+  effect write(body: Text) {
+    allow anyone
+    notes[caller] <- Note { id: caller, body: body }
+  }
+  effect add(body: Text) {
+    allow anyone
+    let n = Id.new()
+    notes[n] <- Note { id: n, body: body }
+  }

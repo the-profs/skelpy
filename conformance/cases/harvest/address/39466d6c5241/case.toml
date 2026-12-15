@@ -1,0 +1,6 @@
+about = "a program test/address.test.ts loads: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"Page.skyview\",\"line\":3,\"col\":14,\"reason\":\"screen Page takes xs: List[Int], and a screen's address holds only an Id, an Int, a Text, a Bool, a Money, or a tag\",\"help\":\"take the Id of the row, and read the row on the screen: xs: Id\",\"kind\":\"screen-address\"}]}\n"

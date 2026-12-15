@@ -1,0 +1,11 @@
+record Book {
+  id: Id
+  tags: List[Text]
+}
+view Card(Book) {
+  allow anyone
+  id
+  tags
+}
+shared books: List[Book] = []
+export flow all_books(books) as Card limit 10

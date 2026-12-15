@@ -24,7 +24,7 @@ const upstream = new URL(dev.url);
 const problems: string[] = [];
 let forwarded = "";
 
-type Relay = { peer: WebSocket; queue: (string | Uint8Array)[] };
+type Relay = { peer: WebSocket; queue: (string | Uint8Array<ArrayBuffer>)[] };
 const proxy = Bun.serve<{ headers: Record<string, string>; relay?: Relay }>({
   port: 0,
   tls: { key: readFileSync(join(certs, "key.pem")), cert: readFileSync(join(certs, "cert.pem")) },

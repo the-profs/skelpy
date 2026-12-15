@@ -1,0 +1,11 @@
+<skelpy setup screen home>
+  import app { a, b }
+  style "skelpy.css"
+  local draft = ""
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <p>{a} {b} {draft}</p>
+  </main>
+</template>

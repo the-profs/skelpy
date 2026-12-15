@@ -1,0 +1,7 @@
+
+      shared orders = []
+      effect set(id: Id) {
+        allow anyone
+        orders[id] <- 1
+      }
+    

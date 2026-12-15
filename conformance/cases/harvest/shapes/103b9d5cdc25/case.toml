@@ -1,0 +1,6 @@
+about = "a program test/shapes.test.ts loads: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"Page.skyview\",\"line\":8,\"col\":40,\"reason\":\"mnie is not a local or a presence of screen Page\",\"help\":\"did you mean `mine`?\"}]}\n"

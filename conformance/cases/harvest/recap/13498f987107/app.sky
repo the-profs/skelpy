@@ -1,0 +1,6 @@
+export shared n = 0
+every 1.s { tick() }
+effect tick() {
+  allow caller == clock
+  n <- n + 1
+}

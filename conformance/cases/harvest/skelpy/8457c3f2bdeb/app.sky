@@ -1,0 +1,6 @@
+
+      record Order { id: Id, internal_cost: Money[eur] }
+      view Register(Order) { allow anyone, id }
+      shared order = 1
+      export pure leak() -> Int { declassify(order.internal_cost) }
+    

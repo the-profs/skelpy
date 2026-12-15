@@ -1,0 +1,16 @@
+record Order {
+  id: Id
+  owner: Id
+  total: Int
+}
+
+shared orders: List[Order] = []
+
+view MyOrder(Order) {
+  allow owner == caller
+  id
+  total
+}
+
+export flow mine(orders) as MyOrder limit 20
+

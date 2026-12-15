@@ -1,0 +1,6 @@
+about = "a program test/ai.test.ts loads: what check says of it"
+
+[[step]]
+run = ["check","shop.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"shop.sky\",\"line\":18,\"col\":5,\"reason\":\"a personal condition cannot reject or tell\",\"kind\":\"personal-leak\"}]}\n"

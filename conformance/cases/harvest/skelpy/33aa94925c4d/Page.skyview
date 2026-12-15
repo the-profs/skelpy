@@ -1,0 +1,13 @@
+<skelpy setup screen home>
+  import app { rename }
+  style "skelpy.css"
+  local name = ""
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <label class="sky-field" s-form>
+      <input s-model="name" placeholder="Your name" aria-label="name" @enter="rename(name)" />
+    </label>
+  </main>
+</template>

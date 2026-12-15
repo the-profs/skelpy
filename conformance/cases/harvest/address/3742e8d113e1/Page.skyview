@@ -1,0 +1,11 @@
+<skelpy setup screen home>
+  import app { R }
+  style "skelpy.css"
+  params(r: R)
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <p>x</p>
+  </main>
+</template>

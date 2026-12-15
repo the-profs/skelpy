@@ -1,0 +1,9 @@
+
+      shared orders = []
+      shared payments = []
+      effect bill(id: Id) {
+        allow anyone
+        orders[id] <- id
+        payments[id] <- id
+      }
+    

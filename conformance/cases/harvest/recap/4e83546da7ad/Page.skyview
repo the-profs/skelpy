@@ -1,0 +1,14 @@
+<skelpy setup screen home>
+  import app { mine }
+  style "skelpy.css"
+  local draft = ""
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <div class="sky-contents" s-for="n in mine">
+      <p>{n.body}</p>
+    </div>
+    <p>{draft}</p>
+  </main>
+</template>

@@ -1,0 +1,25 @@
+about = "a program test/skelpy.test.ts loads: what check says of it, what map, surface, processing, and place say, and what its tests say"
+
+[[step]]
+run = ["check","app.sky","--json"]
+stdout = "{\"ok\":true,\"errors\":[]}\n"
+
+[[step]]
+run = ["map","app.sky"]
+stdout = "Effects\n- open()\n  allowed when: caller == operator\n  run by: a window or skelpy call\n  changes: opened\n\nState\n- opened: Int\n  changed by: open\n  shown on: Page\n\nScreens\n- Page, open to: anyone\n  shows: opened\n\nGuarantees\n- opened reaches the windows of Page, and no other\n"
+
+[[step]]
+run = ["surface","app.sky"]
+stdout = "Screen Page, at /, open to anyone\n\nReads\n- opened: on the server, of kind Int; the window receives it whole, kept current, changed by open\n\nCalls\n- nothing\n"
+
+[[step]]
+run = ["processing","app.sky"]
+stdout = "Record of processing (GDPR article 30), from the program\n\nThe program keeps no personal data.\n\nWhere it is kept: the program's log, on its server, each personal value sealed with a key of its person kept apart from the log, so a copy or a backup of the log cannot open it once the key is deleted.\nA person's rights: skelpy person <id> exports what is held about a person; skelpy forget <id>, or forget in the program, deletes their key and clears their values.\n"
+
+[[step]]
+run = ["place","app.sky"]
+stdout = "opened: group opened; a value of the whole program, one domain\n"
+
+[[step]]
+run = ["test","app.sky"]
+stdout = "app.sky: ok\n1 tests in 1 program\n"

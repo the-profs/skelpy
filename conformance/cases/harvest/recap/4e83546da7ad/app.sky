@@ -1,0 +1,17 @@
+record Note {
+  id: Id
+  owner: Id
+  body: Text
+}
+shared notes: List[Note] = []
+view Mine(Note) {
+  allow anyone
+  id
+  body
+}
+export flow mine(notes) as Mine limit 10 where owner == caller
+effect add(body: Text) {
+  allow anyone
+  let id = Id.new()
+  notes[id] <- Note { id: id, owner: caller, body: body }
+}

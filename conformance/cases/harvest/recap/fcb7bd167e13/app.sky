@@ -1,0 +1,5 @@
+export shared saved = ""
+export effect save(t: Text) {
+  allow anyone
+  saved <- t
+}

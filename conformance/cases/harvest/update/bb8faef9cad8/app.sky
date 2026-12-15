@@ -1,0 +1,16 @@
+record Order {
+  id: Id
+  n: Int
+}
+
+shared orders: List[Order] = []
+shared count = 0
+
+effect place(n: Int) -> Id {
+  allow anyone
+  let id = Id.new()
+  orders[id] <- Order { id: id, n: n }
+  count <- count + 1
+  id
+}
+

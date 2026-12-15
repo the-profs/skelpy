@@ -1,0 +1,6 @@
+about = "a program test/boundary.test.ts loads: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"Page.skyview\",\"line\":8,\"col\":9,\"reason\":\"api is a secret, and a screen cannot read it\",\"kind\":\"secret\"},{\"file\":\"Page.skyview\",\"line\":8,\"col\":9,\"reason\":\"a secret is never shown\",\"kind\":\"secret\"}]}\n"

@@ -1,0 +1,16 @@
+record Order {
+  id: Id
+  owner: Id
+  total: Int
+}
+
+shared orders: List[Order] = []
+
+view OrderRow(Order) {
+  allow anyone
+  id
+  total
+}
+
+export flow recent(orders) as OrderRow limit 20
+

@@ -1,0 +1,17 @@
+record Guest {
+  id: Id
+  personal name of id: Text
+  seats: Int
+}
+
+shared guests: List[Guest] = []
+shared last = ""
+
+effect copy(g: Id) {
+  allow anyone
+  if guests[g] is some(found) {
+    for word in [found.name, "x"] limit 2 {
+      last <- word
+    }
+  }
+}

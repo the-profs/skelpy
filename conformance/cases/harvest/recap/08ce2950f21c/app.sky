@@ -1,0 +1,5 @@
+shared rows: List[Int] = []
+effect e() locks rows {
+  allow anyone
+  reject "rows {rows}"
+}

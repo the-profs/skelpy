@@ -1,0 +1,13 @@
+<skelpy setup screen home>
+  outside tenant
+</skelpy>
+
+<template>
+  <main>
+    <h1>Your orgs</h1>
+    <button type="button" @click="add_item('x')">add</button>
+    <div class="sky-contents" s-for="m in mine key m.org">
+      <button type="button" @click="go Items() in m.org">open</button>
+    </div>
+  </main>
+</template>

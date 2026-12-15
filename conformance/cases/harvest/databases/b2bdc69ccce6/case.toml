@@ -1,0 +1,6 @@
+about = "a program test/databases.test.ts loads: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":35,\"col\":3,\"reason\":\"find waits for a database, and an effect does not call it\",\"help\":\"run it with after, or call it from a window\",\"kind\":\"effect-in-place\"}]}\n"

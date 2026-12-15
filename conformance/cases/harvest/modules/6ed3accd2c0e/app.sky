@@ -1,0 +1,7 @@
+import orders
+
+effect wipe(id: Id) {
+  allow anyone
+  drop orders.orders[id]
+}
+

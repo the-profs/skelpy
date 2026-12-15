@@ -1,0 +1,23 @@
+purpose support "Answering a person's questions about their order"
+
+record Ticket {
+  id: Id
+  owner: Id
+  turn: Int
+  personal note of owner: Text keep 2.days for support
+  personal phone of owner: Text
+}
+
+shared tickets: List[Ticket] = []
+
+effect open(personal note of caller: Text, personal phone of caller: Text) for support {
+  allow anyone
+  tickets[caller] <- Ticket { id: caller, owner: caller, turn: 0, note: note, phone: phone }
+}
+
+effect bump(id: Id) {
+  allow anyone
+  if tickets[id] is some(t) {
+    tickets[id].turn <- t.turn + 1
+  }
+}

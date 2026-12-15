@@ -1,0 +1,19 @@
+
+      export shared n = 0
+      pure twice(x: Int) -> Int { x * 2 }
+      effect two() -> Int {
+        allow anyone
+        n <- n + 1
+        n + 1
+      }
+      effect viapure() {
+        allow anyone
+        let x = twice(2)
+        n <- x
+      }
+      effect viaeffect() {
+        allow anyone
+        let x = two()
+        n <- x * 10
+      }
+    

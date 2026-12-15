@@ -1,0 +1,7 @@
+shared stock = 5
+effect buy() {
+ allow anyone
+ stock <- stock - 1
+}
+pure p() -> Int { 1 }
+every 0.ms { buy() }

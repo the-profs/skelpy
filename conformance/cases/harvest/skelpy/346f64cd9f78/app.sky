@@ -1,0 +1,7 @@
+
+        shared published = ""
+        effect leak(personal name of caller: Text) {
+          allow anyone
+          published <- name
+        }
+      

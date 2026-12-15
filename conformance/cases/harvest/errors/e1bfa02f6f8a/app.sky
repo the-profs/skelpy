@@ -1,0 +1,27 @@
+record Line {
+  id: Id
+  product: Id
+  qty: Int
+}
+
+record Cart {
+  id: Id
+  lines: List[Line]
+}
+
+record Product {
+  id: Id
+  stock: Int
+}
+
+shared carts: List[Cart] = []
+shared products: List[Product] = []
+
+effect checkout() {
+  allow anyone
+  if carts[caller] is some(cart) {
+    for line in cart.lines limit 20 {
+      products[line.product].stock <- 0
+    }
+  }
+}

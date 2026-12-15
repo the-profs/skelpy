@@ -1,0 +1,11 @@
+
+  export shared n = 1
+  
+  effect e() {
+ allow anyone
+ n <- 1
+ }
+effect e() {
+ allow anyone
+ n <- 2
+ }

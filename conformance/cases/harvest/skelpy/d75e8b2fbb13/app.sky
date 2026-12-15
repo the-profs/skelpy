@@ -1,0 +1,16 @@
+
+    export shared total = 0
+    effect send(n: Int) {
+      allow anyone
+      let ticket = Id.new()
+      after 0.ms apply(n) key ticket else undo(n)
+    }
+    effect apply(n: Int) {
+      allow caller == clock
+      total <- total + n
+    }
+    effect undo(n: Int) {
+      allow caller == clock
+      total <- 0
+    }
+  

@@ -1,0 +1,12 @@
+<skelpy setup screen home>
+  import shelf
+  style "skelpy.css"
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <div class="sky-contents" s-for="book in shelf.all key book.id">
+      <p>{book.title}</p>
+    </div>
+  </main>
+</template>

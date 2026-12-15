@@ -1,0 +1,5 @@
+shared out = []
+effect make(n: Int) locks out {
+  allow anyone
+  out <- 100 eur.split(n)
+}

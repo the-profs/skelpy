@@ -1,0 +1,29 @@
+
+      secret db = connect("memory://app")
+      export shared stock = 5
+      shared published = 0
+      shared orders = []
+      effect buy() {
+        allow anyone
+        stock <- stock - 1
+      }
+      effect charge(db: secret, total: Int) {
+        allow anyone
+        published <- total
+      }
+      effect hold() {
+        allow anyone
+        let id = Id.new()
+        orders[id] <- id
+        tell go Detail(id)
+        tell scroll "top"
+        tell back
+        tell download "report.txt"("the text")
+        after 1.min expire()
+        id
+      }
+      effect expire() {
+        allow caller == clock
+        stock <- 0
+      }
+    

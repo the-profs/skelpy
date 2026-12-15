@@ -1,0 +1,6 @@
+about = "a program test/skelpy.test.ts loads: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":5,\"col\":22,\"reason\":\"money cannot be divided\"},{\"file\":\"app.sky\",\"line\":5,\"col\":22,\"reason\":\"forget names a person by Id, found Money[eur]\",\"kind\":\"wrong-kind\"}]}\n"

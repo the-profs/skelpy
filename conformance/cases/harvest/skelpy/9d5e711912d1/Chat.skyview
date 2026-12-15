@@ -1,0 +1,15 @@
+<skelpy setup screen>
+  style "skelpy.css"
+  params(room: Text)
+  presence typing = false
+  presence online = false across
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <p>{presence.count} here</p>
+    <div class="sky-contents" s-for="on in presence.online">
+      <p>{on}</p>
+    </div>
+  </main>
+</template>

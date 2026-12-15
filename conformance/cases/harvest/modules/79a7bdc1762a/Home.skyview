@@ -1,0 +1,11 @@
+<skelpy setup screen home>
+  import orders
+  style "skelpy.css"
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <p>{orders.label()}</p>
+    <button type="button" @click="orders.place(3)">buy</button>
+  </main>
+</template>

@@ -1,0 +1,24 @@
+<skelpy setup screen home>
+  import app { add_item }
+  style "skelpy.css"
+  local title = ""
+  local qty = 1
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <form class="sky-form" role="form" s-form @submit="add_item(title, qty)">
+      <label class="sky-field"><span class="sky-label">Title</span>
+        <input s-model="title" />
+      </label>
+      <label class="sky-field"><span class="sky-label">Quantity</span>
+        <input s-model="qty" inputmode="numeric" />
+        <p class="sky-hint sky-invalid">a whole number</p>
+      </label>
+      <button type="submit">Open</button>
+      <div class="sky-contents" s-if="refusal add_item is some(why)">
+        <p>{why}</p>
+      </div>
+    </form>
+  </main>
+</template>

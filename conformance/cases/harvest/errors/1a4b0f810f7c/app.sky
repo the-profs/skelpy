@@ -1,0 +1,22 @@
+purpose support "Answering a person's questions about their order"
+
+record Ticket {
+  id: Id
+  owner: Id
+  personal note of owner: Text for support
+}
+
+shared tickets: List[Ticket] = []
+secret helper = model("memory://helper") keeps nothing
+
+effect open(personal note of caller: Text) for support {
+  allow anyone
+  let id = Id.new()
+  tickets[id] <- Ticket { id: id, owner: caller, note: note }
+}
+
+effect suggest(personal question of caller: Text) -> Int for support {
+  allow anyone
+  let said = helper.ask("Answer briefly: {question}")
+  0
+}

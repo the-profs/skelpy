@@ -1,0 +1,12 @@
+<skelpy setup screen home>
+  import app { save, saved }
+  style "skelpy.css"
+  local label = "typed"
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <Field :label='"Name"' @act="save(label)" />
+    <p>{saved}</p>
+  </main>
+</template>

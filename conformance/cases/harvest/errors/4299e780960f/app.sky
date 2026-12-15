@@ -1,0 +1,17 @@
+record Post {
+  id: Id
+  author: Id
+  title: Text
+  note: Text
+}
+
+shared posts: List[Post] = []
+
+view PostRow(Post) {
+  allow anyone
+  id
+  title
+  note to author
+}
+
+flow by_title(posts) as PostRow limit 20 sort title

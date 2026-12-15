@@ -1,0 +1,25 @@
+record Message {
+  id: Id
+  n: Int
+  body: Text
+}
+view Line(Message) {
+  allow anyone
+  id
+  n
+  body
+}
+shared messages: List[Message] = []
+shared said = 0
+flow recent(messages) as Line limit 3 from start sort n
+effect say(body: Text) {
+  allow anyone
+  said <- said + 1
+  let id = Id.new()
+  messages[id] <- Message { id: id, n: said, body: body }
+}
+screen Chat sees Line {
+  for m in recent key m.id {
+    text "{m.body}"
+  }
+}

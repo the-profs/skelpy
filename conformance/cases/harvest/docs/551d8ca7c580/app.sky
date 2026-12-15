@@ -1,0 +1,34 @@
+shared stock = 5
+shared orders: List[Order] = []
+
+pure after_buy() -> Int { stock - 1 }
+
+effect buy() {
+  allow anyone
+  stock <- stock - 1
+}
+
+effect place(total: Money[eur]) -> Id {
+  allow anyone
+  let id = Id.new()
+  orders[id] <- Order { id: id, total: total }
+  id
+}
+
+record Order {
+  id: Id
+  total: Money[eur]
+}
+
+view Register(Order) {
+  allow anyone
+  id
+  total
+}
+
+flow rows(orders) as Register limit 8 sort total
+
+test "name" {
+  session anna
+  expect stock == 5
+}

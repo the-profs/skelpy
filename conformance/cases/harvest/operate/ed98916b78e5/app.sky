@@ -1,0 +1,21 @@
+record Note {
+  id: Id
+  author: Id
+  personal text of author: Text
+  stars: Int
+}
+shared notes: List[Note] = []
+shared kept = 0
+effect write(personal text of caller: Text) -> Id {
+  allow anyone
+  let id = Id.new()
+  notes[id] <- Note { id: id, author: caller, text: text, stars: 0 }
+  kept <- kept + 1
+  id
+}
+effect star(id: Id) {
+  allow caller == operator
+  if notes[id] is some(note) {
+    notes[id].stars <- note.stars + 1
+  }
+}

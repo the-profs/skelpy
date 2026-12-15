@@ -1,0 +1,17 @@
+
+    enum State { Held Paid }
+    record Order {
+      id: Id
+      state: State
+    }
+    shared orders = []
+    effect pay() {
+      allow anyone
+      if orders[caller] is some(found) {
+        if found.state == Paid {
+          reject "already paid"
+        }
+      }
+      orders[caller] <- Order { id: caller, state: Paid }
+    }
+  

@@ -1,0 +1,9 @@
+record N {
+  id: Id
+  personal body of id: Text
+}
+shared ns: List[N] = []
+effect e(o: Id) {
+  allow anyone
+  if ns[o] is some(x) { reject "it says {x.body}" }
+}

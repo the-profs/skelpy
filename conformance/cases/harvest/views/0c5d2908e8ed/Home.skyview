@@ -1,0 +1,7 @@
+<skelpy setup screen>
+  import ui.Panel
+</skelpy>
+
+<template>
+<main><Panel label="x" /></main>
+</template>

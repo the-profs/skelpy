@@ -1,0 +1,20 @@
+<skelpy setup screen home>
+  import app { out }
+  style "skelpy.css"
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <div class="sky-contents" s-if='out == "a"'>
+      <p>top</p>
+    </div>
+    <div class="sky-contents" s-else>
+      <div class="sky-contents" s-if='out == "b"'>
+        <p>good</p>
+      </div>
+      <div class="sky-contents" s-else>
+        <p>{out}</p>
+      </div>
+    </div>
+  </main>
+</template>

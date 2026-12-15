@@ -1,0 +1,9 @@
+shared key = 0
+effect later() {
+  allow caller == clock
+}
+effect go_on() {
+  allow anyone
+  after 5.min later()
+  key <- 2
+}

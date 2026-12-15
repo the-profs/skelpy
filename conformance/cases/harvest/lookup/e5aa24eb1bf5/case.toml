@@ -1,0 +1,21 @@
+about = "a program test/lookup.test.ts loads: what check says of it, what map, surface, processing, and place say"
+
+[[step]]
+run = ["check","app.sky","--json"]
+stdout = "{\"ok\":true,\"errors\":[]}\n"
+
+[[step]]
+run = ["map","app.sky"]
+stdout = "Effects\n- quote(id: Id, title: Text, price: Int)\n  allowed when: anyone\n  run by: a window or skelpy call\n  changes: catalog (a row)\n- take(id: Id, product: Id, qty: Int)\n  allowed when: anyone\n  run by: a window or skelpy call\n  changes: lines (a row)\n\nState\n- products: List[Product]\n  changed by: nothing\n  shown on: Compare, through all_products\n- catalog: a list\n  changed by: quote\n  shown on: no screen\n- lines: List[Line]\n  changed by: take\n  shown on: Compare, through all_lines, Shop, through all_lines\n\nFlows\n- all_lines: rows of lines through the view LineRow, where every row\n- all_products: rows of products through the view ProductCard, where every row\n\nViews\n- ProductCard of Product: id, title, price; to anyone\n- LineRow of Line: id, product, qty, price = catalog[product].price, a copy that may be old; to anyone\n\nPersonal data\n- Product: note of id\n\nWho sees each field\n- Product.id: seen by anyone, through view ProductCard and flow all_products on Compare\n- Product.title: seen by anyone, through view ProductCard and flow all_products on Compare\n- Product.price: seen by anyone, through view LineRow as price, a copy read from catalog and flow all_lines on Compare, Shop; anyone, through view ProductCard and flow all_products on Compare\n- Product.note: personal data of id; no window sees it\n- Line.id: seen by anyone, through view LineRow and flow all_lines on Compare, Shop\n- Line.product: seen by anyone, through view LineRow and flow all_lines on Compare, Shop\n- Line.qty: seen by anyone, through view LineRow and flow all_lines on Compare, Shop\n- Line.owner: no window sees it\n\nScreens\n- Compare, open to: anyone\n  shows: all_lines; all_products\n- Shop, open to: anyone\n  shows: all_lines\n\nGuarantees\n- Product.id reaches anyone, through flow all_products, and no one else\n- Product.title reaches anyone, through flow all_products, and no one else\n- Product.price reaches anyone, through a copy in flow all_lines, flow all_products, and no one else\n- Product.note is personal data of id, which forget clears; it reaches no window and no other effect\n- Line.id reaches anyone, through flow all_lines, and no one else\n- Line.product reaches anyone, through flow all_lines, and no one else\n- Line.qty reaches anyone, through flow all_lines, and no one else\n- Line.owner reaches no window and no other effect\n"
+
+[[step]]
+run = ["surface","app.sky"]
+stdout = "Screen Compare, at /, open to anyone\n\nReads\n- all_lines: rows of lines through view LineRow: id, product, qty, price (a copy read from catalog, which may be old); open to anyone; every row, at most 50, kept current\n- all_products: rows of products through view ProductCard: id, title, price; open to anyone; every row, at most 50, kept current\n\nCalls\n- nothing\n\nScreen Shop, at /Shop, open to anyone\n\nReads\n- all_lines: rows of lines through view LineRow: id, product, qty, price (a copy read from catalog, which may be old); open to anyone; every row, at most 50, kept current\n\nCalls\n- nothing\n"
+
+[[step]]
+run = ["processing","app.sky"]
+stdout = "Record of processing (GDPR article 30), from the program\n\nKept for no stated purpose\n  - Product.note, of the person id names, kept until forget\n    received by: no one: no window receives it\n\nWhere it is kept: the program's log, on its server, each personal value sealed with a key of its person kept apart from the log, so a copy or a backup of the log cannot open it once the key is deleted.\nA person's rights: skelpy person <id> exports what is held about a person; skelpy forget <id>, or forget in the program, deletes their key and clears their values.\n"
+
+[[step]]
+run = ["place","app.sky"]
+stdout = "catalog: spread by row; nothing keeps it whole, so each row is placed by its Id; a copy of products, read on every node\nlines: spread by row; nothing keeps it whole, so each row is placed by its Id\nproducts: spread by row; nothing keeps it whole, so each row is placed by its Id\n"

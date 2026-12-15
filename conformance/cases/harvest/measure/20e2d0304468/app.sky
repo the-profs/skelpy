@@ -1,0 +1,23 @@
+export shared stock = 10
+
+export effect buy() {
+  allow anyone
+  if stock < 1 {
+    reject "sold out"
+  }
+  stock <- stock - 1
+}
+
+effect restock(n: Int) {
+  allow anyone
+  if n < 1 {
+    reject "restock at least one"
+  }
+  stock <- stock + n
+}
+
+test "the last one is sold, and no more" {
+  session anna
+  buy() as anna
+  expect stock == 9
+}

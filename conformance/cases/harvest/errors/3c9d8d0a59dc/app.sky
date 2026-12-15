@@ -1,0 +1,12 @@
+shared n = 0
+
+effect bump() {
+  allow anyone
+  n <- n + 1
+}
+
+effect twice() {
+  allow anyone
+  bump()
+  bump()
+}

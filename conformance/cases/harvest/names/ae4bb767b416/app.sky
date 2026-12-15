@@ -1,0 +1,8 @@
+
+  export shared n = 1
+  
+  effect e() {
+ allow anyone
+ let n = 5
+ n <- 2
+ }

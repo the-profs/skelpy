@@ -1,0 +1,21 @@
+about = "a program test/reads.test.ts loads: what check says of it, what map, surface, processing, and place say"
+
+[[step]]
+run = ["check","app.sky","--json"]
+stdout = "{\"ok\":true,\"errors\":[]}\n"
+
+[[step]]
+run = ["map","app.sky"]
+stdout = "Effects\n- stock(id: Id, price: Int)\n  allowed when: anyone\n  run by: a window or skelpy call\n  changes: catalog (a row)\n- add(product: Id)\n  allowed when: anyone\n  run by: a window or skelpy call\n  changes: carts (a row)\n  reads a copy that may be old: catalog[product]\n\nState\n- products: List[Product]\n  changed by: nothing\n  shown on: no screen\n- catalog: a list\n  changed by: stock\n  shown on: no screen\n- carts: List[Cart]\n  changed by: add\n  shown on: no screen\n- fee: Int\n  changed by: nothing\n  shown on: no screen\n- quoted: Int\n  changed by: nothing\n  shown on: no screen\n\nWho sees each field\n- Product.id: no window sees it\n- Product.price: no window sees it\n- Cart.id: no window sees it\n- Cart.total: no window sees it\n\nScreens\n- Page, open to: anyone\n\nGuarantees\n- Product.id reaches no window and no other effect\n- Product.price reaches no window and no other effect\n- Cart.id reaches no window and no other effect\n- Cart.total reaches no window and no other effect\n- fee reaches no window\n- quoted reaches no window\n"
+
+[[step]]
+run = ["surface","app.sky"]
+stdout = "Screen Page, at /, open to anyone\n\nReads\n\nCalls\n- nothing\n"
+
+[[step]]
+run = ["processing","app.sky"]
+stdout = "Record of processing (GDPR article 30), from the program\n\nThe program keeps no personal data.\n\nWhere it is kept: the program's log, on its server, each personal value sealed with a key of its person kept apart from the log, so a copy or a backup of the log cannot open it once the key is deleted.\nA person's rights: skelpy person <id> exports what is held about a person; skelpy forget <id>, or forget in the program, deletes their key and clears their values.\n"
+
+[[step]]
+run = ["place","app.sky"]
+stdout = "carts: spread by row; nothing keeps it whole, so each row is placed by its Id\ncatalog: spread by row; nothing keeps it whole, so each row is placed by its Id; a copy of products, read on every node\nfee: group fee; a value of the whole program, one domain\nproducts: spread by row; nothing keeps it whole, so each row is placed by its Id\nquoted: group quoted; a value of the whole program, one domain; a copy of fee, read on every node\n"

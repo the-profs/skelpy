@@ -1,0 +1,8 @@
+secret crm = connect("memory://crm")
+effect sign(crm: secret, personal email of caller: Text) {
+  allow anyone
+  after 0.ms crm.exec("insert into people (id, email) values ($1, $2)", caller, email) key caller else not_sent(caller)
+}
+effect not_sent(who: Id) {
+  allow caller == clock
+}

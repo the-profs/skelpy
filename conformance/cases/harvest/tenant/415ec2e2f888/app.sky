@@ -1,0 +1,31 @@
+record Org {
+  id: Id
+  name: Text
+}
+
+record Member {
+  id: Id
+  person: Id
+  name: Text
+}
+
+record Item {
+  id: Id
+  title: Text
+}
+
+shared orgs: List[Org] = []
+shared members: List[Member] = []
+shared items: List[Item] = []
+replica org_names of orgs = []
+
+tenant Org members Member
+
+effect make(name: Text, other: Id, person: Id) -> Id outside tenant {
+  allow anyone
+  let id = Id.new()
+  orgs[id] <- Org { id: id, name: name }
+  let m = Id.new()
+  members[m] <- Member { id: m, person: caller, name: name, org: id }
+  id
+}

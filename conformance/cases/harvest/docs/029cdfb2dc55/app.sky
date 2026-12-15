@@ -1,0 +1,6 @@
+export effect open_room(title: Text, seats: Int) {
+  allow anyone
+  if seats < 1 or seats > 40 {
+    reject "a room has 1 to 40 seats"
+  }
+}

@@ -1,0 +1,12 @@
+<skelpy setup screen home>
+  import app { refusal }
+  style "skelpy.css"
+  local title = ""
+  local qty = 1
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <p>{refusal}</p>
+  </main>
+</template>

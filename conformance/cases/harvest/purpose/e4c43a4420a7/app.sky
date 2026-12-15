@@ -1,0 +1,15 @@
+import desk
+
+purpose sales "Selling"
+
+record Lead {
+  id: Id
+  personal name of id: Text for desk.support, sales
+}
+
+shared leads: List[Lead] = []
+
+effect add(personal name of caller: Text) for sales {
+  allow anyone
+  leads[caller] <- Lead { id: caller, name: name }
+}

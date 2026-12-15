@@ -1,0 +1,16 @@
+<skelpy setup screen home>
+  style "skelpy.css"
+  local title = ""
+  local qty = 1
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <label class="sky-field">
+      <input s-model="title" aria-label="title" />
+    </label>
+    <label class="sky-field">
+      <input s-model="qty" aria-label="qty" />
+    </label>
+  </main>
+</template>

@@ -1,0 +1,6 @@
+about = "a program test/skelpy.test.ts loads: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":7,\"col\":11,\"reason\":\"a personal condition cannot reject or tell\",\"kind\":\"personal-leak\"}]}\n"

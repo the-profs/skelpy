@@ -1,0 +1,7 @@
+<skelpy setup screen home>
+  import orders
+</skelpy>
+
+<template>
+  <p>{orders.double(2)}</p>
+</template>

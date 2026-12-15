@@ -1,0 +1,12 @@
+
+      record Note { id: Id personal body of id: Text }
+      record Post { id: Id, body: Text }
+      shared notes: List[Note] = []
+      shared posts: List[Post] = []
+      effect publish(post: Id) {
+        allow anyone
+        if posts[post] is some(found) {
+          if found.body == "" { reject "empty" }
+        }
+      }
+    

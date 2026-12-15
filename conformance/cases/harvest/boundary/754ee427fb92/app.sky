@@ -1,0 +1,12 @@
+shared n = 0
+effect e() {
+ allow anyone
+ tell go Other
+ n <- n + 1
+ reject "no"
+}
+effect ok() {
+ allow anyone
+ tell go Other
+ n <- n + 1
+}

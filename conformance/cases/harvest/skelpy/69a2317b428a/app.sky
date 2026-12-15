@@ -1,0 +1,2 @@
+shared n = 0
+invariant Id.new() != Id.new()

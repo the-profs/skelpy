@@ -1,0 +1,13 @@
+<skelpy setup screen home>
+  style "skelpy.css"
+  local name = ""
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <label class="sky-field">
+      <input s-model="name" aria-label="name" />
+    </label>
+    <Hint :t='"x"' />
+  </main>
+</template>

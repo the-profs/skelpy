@@ -1,0 +1,103 @@
+record Org {
+  id: Id
+  name: Text
+}
+
+record Member {
+  id: Id
+  person: Id
+}
+
+record Project {
+  id: Id
+  title: Text
+}
+
+record Share {
+  id: Id
+  project: Id
+  person: Id
+}
+
+record Doc {
+  id: Id
+  project: Id
+  title: Text
+}
+
+record Note {
+  id: Id
+  title: Text
+}
+
+shared orgs: List[Org] = []
+shared members: List[Member] = []
+shared projects: List[Project] = []
+shared shares: List[Share] = []
+shared docs: List[Doc] = []
+shared notes: List[Note] = []
+
+tenant Org members Member
+
+relation guests of Project in orgs by name across tenants
+
+view ShareRow(Share) {
+  allow anyone
+  id
+  project
+  org
+}
+
+view DocRow(Doc) {
+  allow anyone or caller in project.guests
+  id
+  project
+  title
+}
+
+view NoteRow(Note) {
+  allow anyone
+  id
+  title
+}
+
+flow shared_with_me(shares) as ShareRow limit 20
+flow project_docs(docs, p: Id) as DocRow limit 50 where project == p sort title
+flow all_notes(notes) as NoteRow limit 20
+
+effect open_org(name: Text) -> Id outside tenant {
+  allow anyone
+  let id = Id.new()
+  orgs[id] <- Org { id: id, name: name }
+  let member = Id.new()
+  members[member] <- Member { id: member, person: caller, org: id }
+  id
+}
+
+effect add_project(title: Text) -> Id {
+  allow anyone
+  let id = Id.new()
+  projects[id] <- Project { id: id, title: title }
+  id
+}
+
+effect share(project: Id, person: Id) -> Id {
+  allow anyone
+  let id = Id.new()
+  shares[id] <- Share { id: id, project: project, person: person }
+  id
+}
+
+effect write(project: Id, title: Text) -> Id locks shares {
+  allow anyone or caller in project.guests
+  let id = Id.new()
+  docs[id] <- Doc { id: id, project: project, title: title }
+  id
+}
+
+effect add_note(title: Text) -> Id {
+  allow anyone
+  let id = Id.new()
+  notes[id] <- Note { id: id, title: title }
+  id
+}

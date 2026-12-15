@@ -1,0 +1,16 @@
+<skelpy setup screen home>
+  import app { all_copies, all_products }
+  style "skelpy.css"
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <div class="sky-contents" s-for="copy in all_copies key copy.id">
+      <div class="sky-contents" s-for="product in all_products key product.id">
+        <div class="sky-contents" s-if="copy.price == product.price">
+          <p>same</p>
+        </div>
+      </div>
+    </div>
+  </main>
+</template>

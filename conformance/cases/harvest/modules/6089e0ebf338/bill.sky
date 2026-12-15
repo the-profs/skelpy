@@ -1,0 +1,3 @@
+import money { tax }
+
+export pure total(n: Int) -> Int { n + tax(n) }

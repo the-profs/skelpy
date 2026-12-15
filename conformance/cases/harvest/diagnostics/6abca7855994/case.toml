@@ -1,0 +1,6 @@
+about = "a program test/diagnostics.test.ts loads: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":2,\"col\":8,\"reason\":\"effect bump must start with allow\",\"kind\":\"no-allow\"}]}\n"

@@ -1,0 +1,32 @@
+
+      enum OrderState { Held Paid }
+      export shared state = Held
+      shared orders = []
+      shared seen = 0
+      effect pay() {
+        allow state is Held
+        state <- Paid
+      }
+      effect put(id: Id) {
+        allow anyone
+        orders[id] <- id
+      }
+      effect take(id: Id) {
+        allow anyone
+        if orders[id] is some(order) {
+          seen <- 1
+        }
+      }
+      test "pay once" {
+        session anna
+        pay() as anna
+        expect state is Paid
+        expect orders[anna] is none
+        take(anna) as anna
+        expect seen == 0
+        put(anna) as anna
+        take(anna) as anna
+        expect seen == 1
+        expect orders[anna] is some(order)
+      }
+    

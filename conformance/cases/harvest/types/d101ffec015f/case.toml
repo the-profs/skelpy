@@ -1,0 +1,6 @@
+about = "a program test/types.test.ts loads: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":20,\"col\":24,\"reason\":\"Item has no field nope\",\"kind\":\"no-field\"}]}\n"

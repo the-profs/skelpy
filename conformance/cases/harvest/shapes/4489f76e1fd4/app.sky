@@ -1,0 +1,6 @@
+shared rows = []
+effect e() {
+ allow anyone
+ let r = 1
+ r.x <- 2
+ }

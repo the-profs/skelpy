@@ -1,0 +1,3 @@
+import orders { double }
+
+export pure twice() -> Int { double(2) }

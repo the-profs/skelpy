@@ -1,0 +1,5 @@
+shared things = []
+ effect f() { allow anyone
+ things[caller] <- 5
+ let x = things[caller].anything
+ }

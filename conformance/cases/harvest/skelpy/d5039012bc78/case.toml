@@ -1,0 +1,6 @@
+about = "a program test/skelpy.test.ts loads: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":7,\"col\":15,\"reason\":\"a replica of price is not written into price\",\"help\":\"a replica may be old; the current value is written from what is current\",\"kind\":\"replica-kind\"},{\"file\":\"app.sky\",\"line\":7,\"col\":18,\"reason\":\"price is Int, found List[Int]\",\"kind\":\"wrong-kind\"}]}\n"

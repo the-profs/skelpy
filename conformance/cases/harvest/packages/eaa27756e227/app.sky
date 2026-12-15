@@ -1,0 +1,5 @@
+shared n = 0
+effect touch() -> Int {
+  allow anyone
+  1
+}

@@ -1,0 +1,15 @@
+purpose support "Answering a person's questions"
+
+record Ticket {
+  id: Id
+  owner: Id
+  personal note of owner: Text for support
+}
+
+shared tickets: List[Ticket] = []
+secret crm = model("memory://crm") forget "/people/{id}"
+
+effect file(personal note of caller: Text) for support {
+  allow anyone
+  let said = crm.ask(note) for support
+}

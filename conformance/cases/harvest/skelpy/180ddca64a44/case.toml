@@ -1,0 +1,6 @@
+about = "a program test/skelpy.test.ts loads: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":14,\"col\":13,\"reason\":\"body is personal, and the order of the rows would tell every window something of it\",\"help\":\"sort by a field that is not personal\",\"kind\":\"personal-leak\"}]}\n"

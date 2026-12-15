@@ -1,0 +1,12 @@
+<skelpy setup screen home>
+  style "skelpy.css"
+  presence cursor = 0
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <div class="sky-contents" s-for="item in presence.cursor">
+      <p>{item}</p>
+    </div>
+  </main>
+</template>

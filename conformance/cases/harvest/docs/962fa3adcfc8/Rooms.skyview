@@ -1,0 +1,14 @@
+<skelpy setup screen>
+  import app { open_room }
+  local title = ""
+  local seats = 1
+</skelpy>
+
+<template>
+  <form s-form @submit="open_room(title, seats)">
+    <label>Title <input s-model="title" /></label>
+    <label>Seats <input s-model="seats" inputmode="numeric" /></label>
+    <button>Open</button>
+    <p s-if="refusal open_room is some(why)" role="alert">{why}</p>
+  </form>
+</template>

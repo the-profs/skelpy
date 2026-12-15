@@ -1,0 +1,6 @@
+about = "a program test/names.test.ts loads: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":6,\"col\":2,\"reason\":\"caller is the identity of whoever is calling, and a variable cannot take its name\",\"help\":\"use another name\"}]}\n"

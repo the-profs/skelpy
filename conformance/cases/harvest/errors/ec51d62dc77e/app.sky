@@ -1,0 +1,29 @@
+record Company {
+  id: Id
+  name: Text
+}
+
+record Member {
+  id: Id
+  person: Id
+}
+
+record Project {
+  id: Id
+  title: Text
+}
+
+shared companies: List[Company] = []
+shared members: List[Member] = []
+shared projects: List[Project] = []
+shared opened = 0
+
+tenant Company members Member
+
+effect add_project(title: Text) -> Id {
+  allow anyone
+  let id = Id.new()
+  projects[id] <- Project { id: id, title: title }
+  opened <- opened + 1
+  id
+}

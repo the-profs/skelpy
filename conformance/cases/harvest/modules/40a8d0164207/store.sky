@@ -1,0 +1,19 @@
+export secret db = postgres(env("STORE_DB"))
+
+export record Sale {
+  id: Int
+}
+
+export effect sell(db: secret, id: Int) {
+  allow anyone
+  after 0.ms db.exec("insert into sales (id) values ($1)", id) key id else lost(id)
+}
+
+effect lost(id: Int) {
+  allow caller == clock
+}
+
+export effect sales(db: secret) -> List[Sale] {
+  allow caller == operator
+  db.query[Sale]("select id from sales order by id")
+}

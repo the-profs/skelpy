@@ -1,0 +1,6 @@
+about = "a program test/for.test.ts loads: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":59,\"col\":5,\"reason\":\"limit 101 of a for is from 1 to 100\",\"help\":\"for line in cart.lines limit 100 { ... }\",\"kind\":\"bounded-for\"}]}\n"

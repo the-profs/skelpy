@@ -1,0 +1,9 @@
+<skelpy setup>
+  import app { say }
+  style "skelpy.css"
+  props(who: Text)
+</skelpy>
+
+<template>
+  <button type="button" @click='say("hello {who}")'>hi</button>
+</template>

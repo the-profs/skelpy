@@ -67,7 +67,16 @@ jobs:
       - name: Install the Rust of rust-toolchain.toml
         run: rustup toolchain install
       - name: The cases, against the TypeScript build
-        run: cargo run --locked -p skelpy-conformance -- conformance/cases -- bun src/serve/cli.ts
+        run: cargo run --locked --release -p skelpy-conformance -- conformance/cases -- bun src/serve/cli.ts
+      # The harvested cases are what the TypeScript build says today: made again, they are what is committed.
+      - name: The harvest is current
+        if: runner.os == 'Linux'
+        run: |
+          mkdir -p "$RUNNER_TEMP/harvest"
+          SKELPY_HARVEST="$RUNNER_TEMP/harvest" bun test --preload ./conformance/harvest/record.ts
+          bun conformance/harvest/make.ts "$RUNNER_TEMP/harvest"
+          git add -A conformance/cases/harvest
+          git diff --cached --exit-code --stat -- conformance/cases/harvest
 
   # What the crates of the workspace may be: their licences, their sources, and no known vulnerability (deny.toml).
   rust-crates:
@@ -82,8 +91,9 @@ jobs:
       - name: Check the crates
         run: cargo deny check
 
-  # The types of the source, which Bun runs without checking. The only job that installs anything, and only the
-  # types and the compiler, for development: the language itself needs nothing installed.
+  # The types of the source, the tests, the scripts, and the harvest of the conformance suite, which Bun runs without
+  # checking. It installs what bun.lock holds, for development only: the types of Bun, the compiler, and Playwright's
+  # package, whose types the scripts need; the language itself needs nothing installed.
   types:
     name: types
     runs-on: ubuntu-latest
@@ -93,7 +103,7 @@ jobs:
         with:
           bun-version: 1.4.5
       - name: Install the types and the compiler
-        run: bun install
+        run: bun install --frozen-lockfile
       - name: Check the types
         run: bun run types
       # The measure's TypeScript arm checks types with the compiler installed here, so its tests run here whole.
@@ -226,9 +236,9 @@ jobs:
       # job until GitHub ends it.
       - name: Install Playwright and the browser
         run: |
-          npm install --no-save playwright@1.63.0
+          bun install --frozen-lockfile
           for try in 1 2 3; do
-            timeout 300 npx playwright install --with-deps ${{ matrix.engine }} && exit 0
+            timeout 300 bunx playwright install --with-deps ${{ matrix.engine }} && exit 0
             echo "the install of ${{ matrix.engine }} did not end, try $try"
           done
           exit 1

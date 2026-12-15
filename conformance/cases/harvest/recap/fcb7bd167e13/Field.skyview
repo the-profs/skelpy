@@ -1,0 +1,8 @@
+<skelpy setup>
+  style "skelpy.css"
+  props(label: Text, on_act: Action)
+</skelpy>
+
+<template>
+  <button type="button" @click="on_act">{label}</button>
+</template>

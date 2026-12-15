@@ -1,0 +1,47 @@
+record Account {
+  id: Id
+  owner: Id
+  balance: Int
+}
+
+shared accounts: List[Account] = []
+shared opened = 0
+
+effect open_account() -> Id {
+  allow anyone
+  let id = Id.new()
+  accounts[id] <- Account { id: id, owner: caller, balance: 100 }
+  id
+}
+
+effect count_open() {
+  allow anyone
+  opened <- opened + 1
+}
+
+effect send(from: Id, to: Id, amount: Int) {
+  allow accounts[from] is some(a) and a.owner == caller
+  if accounts[from] is some(a) {
+    if a.balance < amount {
+      reject "not enough"
+    }
+    accounts[from].balance <- a.balance - amount
+    let k = Id.new()
+    after 0.ms receive(to, amount) key k else refund(from, amount)
+  }
+}
+
+effect receive(to: Id, amount: Int) {
+  allow caller == clock
+  if accounts[to] is some(t) {
+    accounts[to].balance <- t.balance + amount
+  }
+}
+
+effect refund(from: Id, amount: Int) {
+  allow caller == clock
+  if accounts[from] is some(a) {
+    accounts[from].balance <- a.balance + amount
+  }
+}
+

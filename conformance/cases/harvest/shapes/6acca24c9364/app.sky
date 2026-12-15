@@ -1,0 +1,6 @@
+record P { name: Text }
+shared ps = []
+effect e(i: Id) {
+ allow anyone
+ ps[i] <- P { name: "x" }
+ }

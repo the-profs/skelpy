@@ -1,0 +1,5 @@
+
+      record Order { id: Id, total: Money[eur] }
+      view Register(Order) { allow anyone, id, total }
+      export shared price = 1250 eur
+    

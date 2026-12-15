@@ -1,0 +1,14 @@
+record Note {
+  id: Id
+  body: Text
+}
+
+shared notes: List[Note] = []
+export shared written = 0
+
+effect write(body: Text) {
+  allow anyone
+  notes[caller] <- Note { id: caller, body: body }
+  written <- written + 1
+}
+

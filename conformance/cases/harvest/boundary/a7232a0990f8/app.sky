@@ -1,0 +1,26 @@
+
+    record Card {
+      id: Id
+      title: Text
+      personal note of id: Text
+    }
+    view CardView(Card) {
+      allow anyone
+      id
+      title
+      note
+    }
+    shared cards: List[Card] = []
+    export shared last: Option[Card] = none
+    export flow board(cards) as CardView limit 10
+    effect add(title: Text, personal note of caller: Text) {
+      allow anyone
+      cards[caller] <- Card { id: caller, title: title, note: note }
+    }
+    effect peek(g: Id) {
+      allow anyone
+      if cards[g] is some(held) {
+        last <- some(held)
+      }
+    }
+  

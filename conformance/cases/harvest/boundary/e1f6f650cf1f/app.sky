@@ -1,0 +1,3 @@
+effect e(nope: secret) {
+ allow anyone
+}

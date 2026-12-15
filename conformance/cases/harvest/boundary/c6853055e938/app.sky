@@ -1,0 +1,12 @@
+
+      export shared x = 0
+      export shared y = 0
+      effect bx() {
+        allow anyone
+        x <- x + 1
+      }
+      effect by() {
+        allow anyone
+        y <- y + 1
+      }
+    

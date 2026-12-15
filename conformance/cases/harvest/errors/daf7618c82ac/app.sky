@@ -1,0 +1,15 @@
+record Order {
+  id: Id
+  total: Int
+}
+
+shared orders: List[Order] = []
+
+view Card(Order) {
+  allow anyone
+  id
+  total
+}
+
+export flow all_orders(orders) as Card limit 20
+

@@ -1,0 +1,17 @@
+
+      export shared stock = 5
+      effect buy() {
+        allow anyone
+        stock <- stock - 1
+      }
+      test "a full stock queue is busy" {
+        session anna
+        queue stock full {
+          buy() as anna
+          expect failure busy
+          expect history.empty
+        }
+        buy() as anna
+        expect stock == 4
+      }
+    

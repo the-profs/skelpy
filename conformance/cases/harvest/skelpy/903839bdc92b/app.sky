@@ -1,0 +1,15 @@
+
+      shared price = 5
+      replica listed of price = 5
+      shared quotes: List[Int] = []
+      effect send(intent: Text) reads listed {
+        allow anyone
+        after 0.ms apply(listed) key intent else apply(listed)
+      }
+      effect apply(n: Replica[Int]) {
+        allow caller == clock
+        if n == price {
+          reject "same"
+        }
+      }
+    

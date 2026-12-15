@@ -1,0 +1,7 @@
+
+  export shared n = 1
+  
+  effect e(n: Int) {
+ allow anyone
+ n <- n + 1
+ }

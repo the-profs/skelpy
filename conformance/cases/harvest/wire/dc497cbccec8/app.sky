@@ -1,0 +1,2 @@
+record Item { id: Id, label: Text }
+shared items: List[Item] = []

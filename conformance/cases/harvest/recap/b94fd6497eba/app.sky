@@ -1,0 +1,13 @@
+
+      record Order {
+        id: Id
+        owner: Id
+        personal note of owner: Text
+      }
+      shared orders: List[Order] = []
+      effect place(personal note of caller: Text) {
+        allow anyone
+        let id = Id.new()
+        orders[id] <- Order { id: id, owner: caller, note: note }
+      }
+    

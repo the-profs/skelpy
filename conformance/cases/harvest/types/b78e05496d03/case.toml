@@ -1,0 +1,6 @@
+about = "a program test/types.test.ts loads: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":17,\"col\":19,\"reason\":\"unknown type Strng\",\"kind\":\"unknown-name\"},{\"file\":\"app.sky\",\"line\":17,\"col\":9,\"reason\":\"make returns a value and gives no result\"}]}\n"

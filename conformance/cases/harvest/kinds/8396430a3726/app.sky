@@ -1,0 +1,14 @@
+record Guest {
+  id: Id
+  personal name of id: Text
+  seats: Int
+}
+
+shared guests: List[Guest] = []
+shared last = ""
+
+effect copy(typed: Text) {
+  allow anyone
+  reject "{initial(typed)}"
+}
+pure initial(n: Personal[Text]) -> Text { n }

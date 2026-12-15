@@ -1,0 +1,21 @@
+
+    export shared taken = 0
+    export shared confirmed = 0
+    effect request() {
+      allow anyone
+      after 0.ms take(caller) key caller else release(caller)
+    }
+    effect take(who: Id) {
+      allow caller == clock
+      taken <- taken + 1
+      after 0.ms confirm(who) key who else release(who)
+    }
+    effect confirm(who: Id) {
+      allow caller == clock
+      confirmed <- confirmed + 1
+    }
+    effect release(who: Id) {
+      allow caller == clock
+      taken <- 0
+    }
+  

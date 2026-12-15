@@ -1,0 +1,31 @@
+record Org {
+  id: Id
+  name: Text
+}
+
+record Member {
+  id: Id
+  person: Id
+  name: Text
+}
+
+record Item {
+  id: Id
+  title: Text
+}
+
+shared orgs: List[Org] = []
+shared members: List[Member] = []
+shared items: List[Item] = []
+replica org_names of orgs = []
+
+tenant Org members Member
+
+effect target() {
+  allow caller == clock
+}
+
+effect send(org: Id)  {
+  allow caller == operator
+  after 0.ms target() in org
+}

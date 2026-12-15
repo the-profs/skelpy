@@ -1,0 +1,5 @@
+shared n = 0
+effect e() {
+  allow anyone
+  database n "x"
+}

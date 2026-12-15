@@ -1,0 +1,12 @@
+<skelpy setup screen home>
+  import app { group_entries }
+  style "skelpy.css"
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <div class="sky-contents" s-for="e in group_entries key e.id">
+      <p>{e.name}</p>
+    </div>
+  </main>
+</template>

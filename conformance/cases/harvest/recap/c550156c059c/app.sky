@@ -1,0 +1,10 @@
+record Foo {
+  id: Id
+  a: Text
+}
+shared foos: List[Foo] = []
+effect add() {
+  allow anyone
+  let id = Id.new()
+  foos[id] <- Foo { id: id, a: "1" }
+}

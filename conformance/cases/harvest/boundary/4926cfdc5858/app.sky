@@ -1,0 +1,10 @@
+record G {
+ id: Id
+ personal email of id: Text
+}
+shared gs: List[G] = []
+shared hits = 0
+view V(G) {
+ allow email == "x"
+ id
+}

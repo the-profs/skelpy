@@ -1,0 +1,15 @@
+
+      record Order {
+        id: Id
+      }
+      view Line(Order) {
+        allow anyone
+        id
+      }
+      shared orders: List[Order] = []
+      export flow rows(orders) as Line limit 1
+      effect shut() {
+        allow anyone
+        tell back
+      }
+    

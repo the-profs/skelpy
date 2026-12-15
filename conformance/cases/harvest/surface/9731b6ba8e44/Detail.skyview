@@ -1,0 +1,7 @@
+<skelpy setup screen>
+  params(n: Int)
+</skelpy>
+
+<template>
+  <p>{n}</p>
+</template>

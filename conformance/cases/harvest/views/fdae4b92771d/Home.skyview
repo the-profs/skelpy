@@ -1,0 +1,7 @@
+<skelpy setup screen>
+  local name = ""
+</skelpy>
+
+<template>
+<main><label for="n">Name</label><input id="n" s-model="name" /></main>
+</template>

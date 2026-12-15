@@ -1,0 +1,16 @@
+
+      shared n = 0
+      effect inner() {
+        allow anyone
+        n <- n + 1
+      }
+      effect outer() {
+        allow anyone
+        after 0.ms later()
+        inner()
+      }
+      effect later() {
+        allow caller == clock
+        n <- n + 10
+      }
+    

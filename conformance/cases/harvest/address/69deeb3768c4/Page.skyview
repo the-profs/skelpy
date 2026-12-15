@@ -1,0 +1,10 @@
+<skelpy setup screen home>
+  style "skelpy.css"
+  params(who: Id, personal name of who: Text)
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <p>x</p>
+  </main>
+</template>

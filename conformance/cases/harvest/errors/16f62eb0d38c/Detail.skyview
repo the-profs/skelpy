@@ -1,0 +1,10 @@
+<skelpy setup screen>
+  import app { Order }
+  params(order: Order)
+</skelpy>
+
+<template>
+  <main>
+    <p>{order.total}</p>
+  </main>
+</template>

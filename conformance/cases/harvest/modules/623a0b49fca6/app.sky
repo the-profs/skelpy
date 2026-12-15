@@ -1,0 +1,13 @@
+secret shop = connect("memory://shop")
+export shared done = 0
+effect sell(shop: secret, id: Int) {
+  allow anyone
+  after 1.min shop.exec("insert into sales (id) values ($1)", id) key id then sold(id) else lost(id)
+}
+effect sold(id: Int) {
+  allow caller == clock
+  done <- done + 1
+}
+effect lost(id: Int) {
+  allow caller == clock
+}

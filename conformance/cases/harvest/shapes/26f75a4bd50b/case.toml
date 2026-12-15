@@ -1,0 +1,6 @@
+about = "a program test/shapes.test.ts loads: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":10,\"col\":27,\"reason\":\"expect reject \\\"too few\\\" says how the call on the line before it ended, and takes no block\",\"help\":\"call it on its own line, then expect reject \\\"too few\\\" on the next\",\"kind\":\"syntax\"}]}\n"

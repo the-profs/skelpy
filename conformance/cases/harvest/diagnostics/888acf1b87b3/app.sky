@@ -1,0 +1,3 @@
+pure p() -> Text {
+  "here: {nothing}"
+}

@@ -1,0 +1,9 @@
+shared sold = 0
+effect sell(n: Int) {
+  allow anyone
+  sold <- sold + n
+}
+effect refused(n: Int) {
+  allow caller == clock
+  sold <- sold - n
+}

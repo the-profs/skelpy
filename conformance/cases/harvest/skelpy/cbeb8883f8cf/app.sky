@@ -1,0 +1,5 @@
+export shared stock = 5
+effect search() {
+ allow anyone
+ stock <- stock - 1
+}

@@ -1,0 +1,6 @@
+shared stock = 5
+
+effect restock(n: Text) {
+  allow caller == operator
+  stock <- n
+}

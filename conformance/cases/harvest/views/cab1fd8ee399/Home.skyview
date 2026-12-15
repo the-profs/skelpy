@@ -1,0 +1,8 @@
+<skelpy setup screen>
+  local n = 1
+  local t = "x"
+</skelpy>
+
+<template>
+<main><form s-form @submit="back"><label>N <input s-model="n" /></label><label>T <input s-model="t" /></label></form></main>
+</template>

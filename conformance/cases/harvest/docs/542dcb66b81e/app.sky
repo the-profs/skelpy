@@ -1,0 +1,4 @@
+record Order {
+  id: Id
+  total: Money[eur]
+}

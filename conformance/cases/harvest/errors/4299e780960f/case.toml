@@ -1,0 +1,21 @@
+about = "a program test/errors.test.ts loads: what check says of it, what map, surface, processing, and place say"
+
+[[step]]
+run = ["check","app.sky","--json"]
+stdout = "{\"ok\":true,\"errors\":[]}\n"
+
+[[step]]
+run = ["map","app.sky"]
+stdout = "Effects\n\nState\n- posts: List[Post]\n  changed by: nothing\n  shown on: no screen\n\nFlows\n- by_title: rows of posts through the view PostRow, where every row\n\nViews\n- PostRow of Post: id, title, note to author; to anyone\n\nWho sees each field\n- Post.id: seen by anyone, through view PostRow and flow by_title, which no screen shows\n- Post.author: no window sees it\n- Post.title: seen by anyone, through view PostRow and flow by_title, which no screen shows\n- Post.note: seen by only the person author names, through view PostRow and flow by_title, which no screen shows\n\nScreens\n\nGuarantees\n- Post.id reaches anyone, through flow by_title, and no one else\n- Post.author reaches no window and no other effect\n- Post.title reaches anyone, through flow by_title, and no one else\n- Post.note reaches the person author names, through flow by_title, and no one else\n"
+
+[[step]]
+run = ["surface","app.sky"]
+stdout = "\n"
+
+[[step]]
+run = ["processing","app.sky"]
+stdout = "Record of processing (GDPR article 30), from the program\n\nThe program keeps no personal data.\n\nWhere it is kept: the program's log, on its server, each personal value sealed with a key of its person kept apart from the log, so a copy or a backup of the log cannot open it once the key is deleted.\nA person's rights: skelpy person <id> exports what is held about a person; skelpy forget <id>, or forget in the program, deletes their key and clears their values.\n"
+
+[[step]]
+run = ["place","app.sky"]
+stdout = "posts: spread by row; nothing keeps it whole, so each row is placed by its Id\n"

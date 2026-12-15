@@ -1,0 +1,9 @@
+shared n = 0
+effect a() {
+ allow anyone
+ let x = b()
+ }
+effect b() {
+ allow anyone
+ a()
+ }

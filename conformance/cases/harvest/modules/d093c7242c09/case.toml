@@ -1,0 +1,6 @@
+about = "a program test/modules.test.ts loads: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"Home.skyview\",\"line\":6,\"col\":7,\"reason\":\"orders.placed reads orders.orders, a collection, and a screen reads its rows through a flow\",\"help\":\"pass the pure the rows of a flow, or keep a total that an effect writes\",\"kind\":\"screen-reads-collection\"}]}\n"

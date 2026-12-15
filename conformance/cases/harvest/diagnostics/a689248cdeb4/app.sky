@@ -1,0 +1,7 @@
+enum S { Paid Open }
+shared s = Paid
+effect e() {
+  allow anyone
+  if s == Paid {
+  }
+}

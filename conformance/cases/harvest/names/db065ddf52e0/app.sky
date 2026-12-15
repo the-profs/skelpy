@@ -1,0 +1,8 @@
+
+      secret db = connect("memory://app")
+      export shared out = 0
+      effect charge(db: secret, total: Int) {
+        allow anyone
+        out <- total
+      }
+    

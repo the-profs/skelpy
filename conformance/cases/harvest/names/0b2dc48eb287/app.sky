@@ -1,0 +1,13 @@
+
+  export shared n = 1
+  
+  effect e() {
+      allow anyone
+      if true {
+        let a = 1
+        n <- a
+      } else {
+        let a = 2
+        n <- a
+      }
+    }

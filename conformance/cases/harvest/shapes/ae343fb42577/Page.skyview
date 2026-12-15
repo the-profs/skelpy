@@ -1,0 +1,12 @@
+<skelpy setup screen home>
+  import app { n }
+  style "skelpy.css"
+  local open = false
+  presence here = false
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <p>{n}</p>
+  </main>
+</template>

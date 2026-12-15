@@ -1,0 +1,18 @@
+record Note {
+  id: Id
+  personal text of id: Text
+  tag: Text
+}
+
+shared notes: List[Note] = []
+
+effect write(personal text of caller: Text) {
+  allow anyone
+  notes[caller] <- Note { id: caller, text: text, tag: "plain" }
+}
+
+effect forget_me() {
+  allow anyone
+  forget caller
+}
+

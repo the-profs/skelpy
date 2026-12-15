@@ -1,0 +1,13 @@
+record Note {
+  id: Id
+  body: Text
+}
+shared notes: List[Note] = []
+effect see(ids: List[Id]) -> Text locks notes {
+  allow anyone
+  if notes[ids[0]] is some(found) {
+    found.body
+  } else {
+    ""
+  }
+}

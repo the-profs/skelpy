@@ -1,0 +1,10 @@
+<skelpy setup screen home>
+  import app { all_posts }
+  style "skelpy.css"
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <p>{count(all_posts) { p in p.note == some("x") }}</p>
+  </main>
+</template>

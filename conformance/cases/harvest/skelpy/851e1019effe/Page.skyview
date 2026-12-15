@@ -1,0 +1,15 @@
+<skelpy setup screen home>
+  import app { big, mine }
+  style "skelpy.css"
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <div class="sky-contents" s-for="item in big key item.id">
+      <p>{item.n}</p>
+    </div>
+    <div class="sky-contents" s-for="item in mine key item.id">
+      <p>{item.n}</p>
+    </div>
+  </main>
+</template>

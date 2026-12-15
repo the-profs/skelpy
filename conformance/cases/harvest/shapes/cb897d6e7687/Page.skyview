@@ -1,0 +1,9 @@
+<skelpy setup screen home>
+  style "skelpy.css"
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <button type="button" @click="go Nowhere">x</button>
+  </main>
+</template>

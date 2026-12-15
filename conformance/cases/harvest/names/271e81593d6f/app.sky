@@ -1,0 +1,9 @@
+
+  export shared n = 1
+  
+  test "t" {
+ session anna
+ }
+test "t" {
+ session anna
+ }

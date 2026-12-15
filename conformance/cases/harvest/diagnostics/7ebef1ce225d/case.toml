@@ -1,0 +1,6 @@
+about = "a program test/diagnostics.test.ts loads: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":2,\"col\":6,\"reason\":\"view V must allow\",\"help\":\"say who may see it: allow anyone, or allow owner == caller\",\"kind\":\"no-allow\"}]}\n"

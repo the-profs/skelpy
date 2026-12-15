@@ -1,0 +1,1 @@
+pure count(xs: List[Int]) -> Bool { true }

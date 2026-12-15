@@ -2,7 +2,8 @@
 //!
 //! `{{id}}` is an `Id`, 32 hex digits; `{{int}}` a whole number; `{{time}}` an instant as ISO 8601 says it; `{{short}}`
 //! the short form of an `Id`, `7KQH-3MZP`; `{{port}}` a port; `{{text}}` the rest of a line, at least one character;
-//! `{{any}}` anything, across lines too; `{{dir}}` the folder the case runs in. A placeholder may be named,
+//! `{{any}}` anything, across lines too; `{{dir}}` the folder the case runs in; and `{{open}}` the two braces `{{`
+//! themselves, so a text that holds them is written. A placeholder may be named,
 //! `{{id:order}}`, and every place that names it must then hold the same value.
 
 use regex::Regex;
@@ -46,6 +47,8 @@ impl Pattern {
             let (kind, name) = inner.split_once(':').map_or((inner, None), |(kind, name)| (kind, Some(name)));
             if kind == "dir" {
                 source.push_str(&regex::escape(DIR));
+            } else if kind == "open" {
+                source.push_str(&regex::escape("{{"));
             } else {
                 let piece = kind_regex(kind).ok_or_else(|| format!("no placeholder {{{{{inner}}}}}"))?;
                 match name {
@@ -147,6 +150,11 @@ mod tests {
         let pattern = Pattern::new("first\n{{any}}\nlast {{dir}}/app.sky").unwrap();
         let got = normalize("first\r\na\r\nb\r\nlast C:\\tmp\\case/app.sky", "C:\\tmp\\case");
         assert!(pattern.matches(&got));
+    }
+
+    #[test]
+    fn open_is_two_braces() {
+        assert!(Pattern::new("<p>{{open}} name }}</p>").unwrap().matches("<p>{{ name }}</p>"));
     }
 
     #[test]

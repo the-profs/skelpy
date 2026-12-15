@@ -1,0 +1,21 @@
+about = "a program test/operate.test.ts loads: what check says of it, what map, surface, processing, and place say"
+
+[[step]]
+run = ["check","app.sky","--json"]
+stdout = "{\"ok\":true,\"errors\":[]}\n"
+
+[[step]]
+run = ["map","app.sky"]
+stdout = "Effects\n- write(personal text of caller: Text) -> Id\n  allowed when: anyone\n  run by: a window or skelpy call\n  changes: kept; notes (a row)\n- star(id: Id)\n  allowed when: caller == operator\n  run by: a window or skelpy call\n  changes: notes (a row)\n\nState\n- notes: List[Note]\n  changed by: write, star\n  shown on: no screen\n- kept: Int\n  changed by: write\n  shown on: no screen\n\nPersonal data\n- Note: text of author\n\nWho sees each field\n- Note.id: no window sees it\n- Note.author: no window sees it\n- Note.text: personal data of author; no window sees it\n- Note.stars: no window sees it\n\nScreens\n\nGuarantees\n- Note.id reaches no window and no other effect\n- Note.author reaches no window and no other effect\n- Note.text is personal data of author, which forget clears; it reaches no window and no other effect\n- Note.stars reaches no window and no other effect\n- kept reaches no window\n"
+
+[[step]]
+run = ["surface","app.sky"]
+stdout = "\n"
+
+[[step]]
+run = ["processing","app.sky"]
+stdout = "Record of processing (GDPR article 30), from the program\n\nKept for no stated purpose\n  - Note.text, of the person author names, kept until forget\n    received by: no one: no window receives it\n\nWhere it is kept: the program's log, on its server, each personal value sealed with a key of its person kept apart from the log, so a copy or a backup of the log cannot open it once the key is deleted.\nA person's rights: skelpy person <id> exports what is held about a person; skelpy forget <id>, or forget in the program, deletes their key and clears their values.\n"
+
+[[step]]
+run = ["place","app.sky"]
+stdout = "kept: group kept; a value of the whole program, one domain\nnotes: group kept; effect write keeps it with kept\n"

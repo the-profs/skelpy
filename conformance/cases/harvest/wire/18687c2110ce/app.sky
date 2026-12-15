@@ -1,0 +1,1 @@
+pure f(s: Text) -> Bool { if s == "a" { true } else { false } }

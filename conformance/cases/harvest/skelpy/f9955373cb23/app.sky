@@ -1,0 +1,21 @@
+
+      record Order { id: Id, owner: Id, note: Text }
+      view Shelf(Order) { allow anyone, id }
+      export shared orders = []
+      export shared stock = 5
+      effect stamp() {
+        allow anyone
+        let id = Id.new()
+        orders[id] <- Order { id: id, owner: caller, note: "secret" }
+        id
+      }
+      effect open(id: Id) {
+        allow anyone
+        tell go Detail(id)
+      }
+      effect buygo(id: Id) {
+        allow anyone
+        stock <- stock - 1
+        tell go Detail(id)
+      }
+    

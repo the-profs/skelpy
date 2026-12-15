@@ -1,0 +1,1 @@
+pure f(a: Text) -> Int { a.size() }

@@ -1,0 +1,17 @@
+
+      export shared ticks = 0
+      shared expired = 0
+      effect tick() {
+        allow caller == clock
+        ticks <- ticks + 1
+      }
+      effect hold() {
+        allow anyone
+        after 1.ms expire()
+      }
+      effect expire() {
+        allow caller == clock
+        expired <- expired + 1
+      }
+      every 1.min { tick() }
+    

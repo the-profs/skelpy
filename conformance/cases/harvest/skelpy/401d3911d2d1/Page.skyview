@@ -1,0 +1,10 @@
+<skelpy setup screen home>
+  import app { state }
+  style "skelpy.css"
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <p>{state}</p>
+  </main>
+</template>

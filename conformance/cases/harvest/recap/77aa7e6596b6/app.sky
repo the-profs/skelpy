@@ -1,0 +1,7 @@
+shared runs = 0
+every 1.day at "3 am" in "Europe/Rome" { nightly() }
+effect nightly() {
+  allow caller == clock
+  runs <- runs + 1
+}
+screen Page { text "{runs}" }

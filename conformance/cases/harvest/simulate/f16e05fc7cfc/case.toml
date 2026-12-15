@@ -1,0 +1,25 @@
+about = "a program test/simulate.test.ts loads: what check says of it, what map, surface, processing, and place say, and what its tests say"
+
+[[step]]
+run = ["check","app.sky","--json"]
+stdout = "{\"ok\":true,\"errors\":[]}\n"
+
+[[step]]
+run = ["map","app.sky"]
+stdout = "Effects\n- open(size: Int) -> Id\n  allowed when: caller == operator\n  run by: a window or skelpy call\n  changes: pools (a row)\n- ask(pool: Id, amount: Int)\n  allowed when: anyone\n  run by: a window or skelpy call\n  changes: claims (a row)\n  schedules: take(pool, amount, caller) after 0 ms once by attempt else refuse\n- take(pool: Id, amount: Int, who: Id)\n  allowed when: caller == clock\n  run by: after, from ask\n  changes: pools (a row)\n  schedules: hold(who) after 0 ms once by grant else give_back\n- hold(who: Id)\n  allowed when: caller == clock\n  run by: after, from take\n  changes: claims (a row)\n- refuse(who: Id)\n  allowed when: caller == clock\n  run by: else, from ask\n  changes: claims (a row)\n- give_back(pool: Id, amount: Int)\n  allowed when: caller == clock\n  run by: after, from release; else, from release; else, from take\n  changes: pools (a row)\n- release()\n  allowed when: anyone\n  run by: a window or skelpy call\n  changes: claims (a row)\n  schedules: give_back(held.pool, held.amount) after 0 ms once by returned else give_back\n\nState\n- pools: List[Pool]\n  changed by: open, take, give_back\n  shown on: no screen\n- claims: List[Claim]\n  changed by: ask, hold, refuse, release\n  shown on: no screen\n\nWho sees each field\n- Pool.id: no window sees it\n- Pool.size: no window sees it\n- Pool.left: no window sees it\n- Claim.id: no window sees it\n- Claim.pool: no window sees it\n- Claim.amount: no window sees it\n- Claim.state: no window sees it\n\nScreens\n- Page, open to: anyone\n\nInvariants\n- count(pools) { s in s.left < 0 or s.left > s.size } == 0\n\nGuarantees\n- Pool.id reaches no window and no other effect\n- Pool.size reaches no window and no other effect\n- Pool.left reaches no window and no other effect\n- Claim.id reaches no window and no other effect\n- Claim.pool reaches no window and no other effect\n- Claim.amount reaches no window and no other effect\n- Claim.state reaches no window and no other effect\n"
+
+[[step]]
+run = ["surface","app.sky"]
+stdout = "Screen Page, at /, open to anyone\n\nReads\n\nCalls\n- nothing\n"
+
+[[step]]
+run = ["processing","app.sky"]
+stdout = "Record of processing (GDPR article 30), from the program\n\nThe program keeps no personal data.\n\nWhere it is kept: the program's log, on its server, each personal value sealed with a key of its person kept apart from the log, so a copy or a backup of the log cannot open it once the key is deleted.\nA person's rights: skelpy person <id> exports what is held about a person; skelpy forget <id>, or forget in the program, deletes their key and clears their values.\n"
+
+[[step]]
+run = ["place","app.sky"]
+stdout = "claims: spread by row; nothing keeps it whole, so each row is placed by its Id\npools: spread by row; nothing keeps it whole, so each row is placed by its Id\n"
+
+[[step]]
+run = ["test","app.sky"]
+stdout = "app.sky: ok\n1 tests in 1 program\n"

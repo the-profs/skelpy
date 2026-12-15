@@ -1,0 +1,11 @@
+shared n = 0
+
+effect ask() {
+  allow anyone
+  after 0.ms take() key caller
+}
+
+effect take() {
+  allow caller == clock
+  n <- n + 1
+}

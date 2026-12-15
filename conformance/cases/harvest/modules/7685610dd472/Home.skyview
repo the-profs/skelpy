@@ -1,0 +1,11 @@
+<skelpy setup screen home>
+  import app
+  import orders
+</skelpy>
+
+<template>
+  <main>
+    <p>{orders.placed} {app.doubled(orders.placed)}</p>
+    <button type="button" @click="orders.buy(1)">buy</button>
+  </main>
+</template>

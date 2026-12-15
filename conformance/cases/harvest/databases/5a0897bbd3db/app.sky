@@ -1,0 +1,21 @@
+enum Mood { Happy, Sad }
+record Item {
+  id: Int
+  name: Text
+  price: Money[eur]
+  note: Option[Text]
+  mood: Mood
+  added: Time
+}
+secret shop = postgres(env("SHOP_URL"))
+effect find(shop: secret, id: Int, mood: Mood) -> List[Item] {
+  allow anyone
+  shop.query[Item]("select id, name, price, note, mood, added from items where id = $1 and mood = $2", id, mood)
+}
+effect add(shop: secret, id: Int, when: Time) {
+  allow anyone
+  after 0.ms shop.exec("insert into items (id, added) values ($1, $2)", id, when) key id else no(id)
+}
+effect no(id: Int) {
+  allow caller == clock
+}

@@ -1,0 +1,8 @@
+<skelpy setup screen home>
+</skelpy>
+
+<template>
+  <div>
+    <p>then {preview hal()}</p>
+  </div>
+</template>

@@ -1,0 +1,6 @@
+about = "a program test/skelpy.test.ts loads: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"Items.skyview\",\"line\":9,\"col\":37,\"reason\":\"unknown effect add_iten\",\"help\":\"did you mean `add_item`?\",\"kind\":\"unknown-name\",\"fix\":{\"title\":\"`add_iten` to `add_item`\",\"edits\":[{\"line\":9,\"col\":45,\"endLine\":9,\"endCol\":53,\"text\":\"add_item\"}]}}]}\n"

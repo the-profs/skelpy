@@ -1,0 +1,10 @@
+
+      shared orders = []
+      effect place() {
+        allow anyone
+        let a = Id.new()
+        let b = Id.new()
+        orders[a] <- a
+        orders[b] <- b
+      }
+    

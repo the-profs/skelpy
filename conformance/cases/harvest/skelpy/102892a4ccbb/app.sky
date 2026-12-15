@@ -1,0 +1,11 @@
+
+      record Item { id: Id, n: Int }
+      view Row(Item) { allow anyone, id, n }
+      shared items = []
+      export flow page(items) as Row limit 2 sort n
+      effect add(n: Int) {
+        allow anyone
+        let id = Id.new()
+        items[id] <- Item { id: id, n: n }
+      }
+    

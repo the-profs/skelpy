@@ -1,0 +1,6 @@
+about = "a program test/tenant.test.ts loads: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":24,\"col\":8,\"reason\":\"effect make touches members[person] and orgs[id]\",\"kind\":\"two-rows\"}]}\n"

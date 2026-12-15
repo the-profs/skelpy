@@ -1,0 +1,11 @@
+record Product {
+  id: Int
+  name: Text
+  price: Money[eur]
+  note: Option[Text]
+}
+secret shop = postgres(env("SHOP_URL"))
+effect find(shop: secret, id: Int) -> List[Product] {
+  allow anyone
+  shop.query[Product]("select id, name, price, note from products where id = $1", id)
+}

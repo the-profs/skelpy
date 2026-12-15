@@ -1,0 +1,8 @@
+<skelpy setup screen>
+  import app
+  local name = ""
+</skelpy>
+
+<template>
+<main><label>N <input s-model="name" @enter="app.book(name, 2) when name != ''" /></label><dialog @cancel="back">x</dialog></main>
+</template>

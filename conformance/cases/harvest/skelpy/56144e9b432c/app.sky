@@ -1,0 +1,22 @@
+
+      record Note { id: Id personal body of id: Text }
+      message Copy(Note) { allow anyone id body }
+      shared notes = []
+      shared slips = []
+      effect keep() {
+        allow anyone
+        notes[caller] <- Note { id: caller, body: "marked" }
+      }
+      effect send() {
+        allow anyone
+        after 1.min file(caller, Copy(notes[caller]))
+      }
+      effect file(id: Id, copy: Copy) {
+        allow caller == clock
+        slips[id] <- copy
+      }
+      effect forget_me() {
+        allow anyone
+        forget caller
+      }
+    

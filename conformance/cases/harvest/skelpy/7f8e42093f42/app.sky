@@ -1,0 +1,52 @@
+
+    record Pool {
+      id: Id
+      size: Int
+    }
+    record Held {
+      id: Id
+      ok: Bool
+    }
+    view PoolCard(Pool) {
+      allow anyone
+      id
+      size
+    }
+    view HeldCard(Held) {
+      allow anyone
+      id
+      ok
+    }
+    shared pools = []
+    shared held = []
+    export flow open_pools(pools) as PoolCard limit 5
+    export flow holds(held) as HeldCard limit 5
+    effect open() {
+      allow caller == operator
+      let id = Id.new()
+      pools[id] <- Pool { id: id, size: 4 }
+      id
+    }
+    effect ask(pool: Id) {
+      allow anyone
+      held[caller] <- Held { id: caller, ok: false }
+      let attempt = Id.new()
+      after 0.ms take(pool, caller) key attempt else drop_hold(caller)
+    }
+    effect take(pool: Id, who: Id) {
+      allow caller == clock
+      if pools[pool] is some(found) {
+        pools[pool].size <- found.size - 1
+        let ticket = Id.new()
+        after 0.ms confirm(who) key ticket else drop_hold(who)
+      }
+    }
+    effect confirm(who: Id) {
+      allow caller == clock
+      held[who].ok <- true
+    }
+    effect drop_hold(who: Id) {
+      allow caller == clock
+      drop held[who]
+    }
+  

@@ -1,0 +1,11 @@
+<skelpy setup screen>
+  import app { Size }
+  style "skelpy.css"
+  params(id: Id, n: Int, price: Money[eur], open: Bool, size: Size)
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <p>{n}</p>
+  </main>
+</template>

@@ -1,0 +1,15 @@
+purpose support "Answering a person's questions about their order"
+
+record Ticket {
+  id: Id
+  owner: Id
+  personal note of owner: Text for support
+}
+
+shared tickets: List[Ticket] = []
+
+effect open(personal note of caller: Text) for support {
+  allow anyone
+  let id = Id.new()
+  tickets[id] <- Ticket { id: id, owner: caller, note: note }
+}

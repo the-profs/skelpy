@@ -1,0 +1,16 @@
+
+      export shared out = ""
+      pure grade(n: Int) -> Text {
+        if n >= 90 { "a" } else if n >= 70 { "b" } else { "c" }
+      }
+      effect mark(n: Int) {
+        allow anyone
+        if n % 2 == 0 and n <= 100 {
+          out <- grade(n)
+        } else if n > 100 {
+          out <- "too high"
+        } else {
+          out <- "odd"
+        }
+      }
+    

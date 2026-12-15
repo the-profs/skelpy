@@ -1,0 +1,3 @@
+effect add(k: Int) {
+  allow anyone
+}

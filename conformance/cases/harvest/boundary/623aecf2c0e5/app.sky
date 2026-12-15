@@ -1,0 +1,9 @@
+record G {
+ id: Id
+ n: Int
+}
+shared gs: List[G] = []
+view V(H) {
+ allow anyone
+ id
+}

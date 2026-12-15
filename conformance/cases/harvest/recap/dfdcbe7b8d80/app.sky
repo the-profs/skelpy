@@ -1,0 +1,7 @@
+secret key = env("KEY")
+shared xs: List[Int] = []
+shared n = 0
+export effect bump() {
+  allow anyone
+  n <- n + 1
+}

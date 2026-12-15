@@ -1,0 +1,7 @@
+<skelpy setup screen home>
+  import app { n, m }
+</skelpy>
+
+<template>
+  <p>{n}</p>
+</template>

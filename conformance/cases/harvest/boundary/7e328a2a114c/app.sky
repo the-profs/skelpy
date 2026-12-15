@@ -1,0 +1,20 @@
+
+    record Acct {
+      id: Id
+      bal: Int
+    }
+    shared accts: List[Acct] = []
+    export shared total = 0
+    effect open() {
+      allow anyone
+      accts[caller] <- Acct { id: caller, bal: 0 }
+    }
+    effect deposit(who: Id, n: Int) {
+      allow anyone
+      accts[who].bal <- n
+    }
+    effect sum() locks accts {
+      allow anyone
+      total <- fold(accts, 0) { acc, a in acc + a.bal }
+    }
+  

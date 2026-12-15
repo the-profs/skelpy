@@ -1,0 +1,10 @@
+<skelpy setup screen home>
+  import app { n, twice }
+  style "skelpy.css"
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <p>{n} {preview twice(n)}</p>
+  </main>
+</template>

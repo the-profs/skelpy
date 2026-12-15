@@ -1,0 +1,8 @@
+export shared stock = 5
+export shared stack = 1
+
+effect buy() {
+  allow anyone
+  stock <- stuck - 1
+}
+

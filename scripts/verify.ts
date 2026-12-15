@@ -53,6 +53,6 @@ if (playwright) {
   step("browser");
   for (const check of browserChecks(root)) run(check);
 } else {
-  step("browser: skipped, Playwright is not installed (npm install --no-save playwright)");
+  step("browser: skipped, Playwright is not installed (bun install, then bunx playwright install)");
 }
 console.log("\nall checks passed");

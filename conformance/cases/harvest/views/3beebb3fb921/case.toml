@@ -1,0 +1,6 @@
+about = "a program test/views.test.ts loads: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"Home.skyview\",\"line\":7,\"col\":19,\"reason\":\"shown is derived: it is worked out from what it reads, and an input does not hold it\",\"help\":\"bind the input to a local\"}]}\n"

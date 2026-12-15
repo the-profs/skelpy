@@ -1,0 +1,6 @@
+about = "a program test/relation.test.ts loads: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":68,\"col\":6,\"reason\":\"remark reaches only the window of group.leaders, and which rows a window gets, and their order, would tell the others something of it\",\"help\":\"filter and sort by a field every window sees\",\"kind\":\"owned-field\"}]}\n"

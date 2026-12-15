@@ -1,0 +1,6 @@
+about = "a program test/recap.test.ts loads: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":12,\"col\":9,\"reason\":\"stock = sets what the test starts from, and line 11 has already called an effect\",\"help\":\"move it above line 11\",\"kind\":\"test-state\"}]}\n"

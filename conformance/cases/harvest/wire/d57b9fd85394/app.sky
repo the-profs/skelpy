@@ -1,0 +1,1 @@
+export pure ok(a: Text, b: Text) -> Bool { true }

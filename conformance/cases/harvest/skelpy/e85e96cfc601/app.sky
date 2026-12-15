@@ -1,0 +1,21 @@
+
+    export shared n = 1
+    export pure twice(x: Int) -> Int { x * 2 }
+    pure both(x: Int) -> Int { twice(x) + twice(x) }
+    pure seen() -> Int { n }
+    pure mixed(x: Int) -> Int { twice(x) + seen() }
+    
+      test "pures in a test" {
+        session anna
+        expect twice(2) == 4
+        expect seen() == 1
+        e()
+        expect seen() == 6
+        expect mixed(1) == 8
+      }
+    
+    effect e() {
+      allow anyone
+      n <- twice(n) + both(1)
+    }
+  

@@ -1,0 +1,5 @@
+import nowhere
+
+screen Home {
+  text "x"
+}

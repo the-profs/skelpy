@@ -1,0 +1,13 @@
+
+      record Note { id: Id personal body of id: Text }
+      shared notes = []
+      shared slip = ""
+      effect send() {
+        allow anyone
+        if notes[caller] is some(note) { after 1.min file(note.body) }
+      }
+      effect file(copy: Text) {
+        allow caller == clock
+        slip <- copy
+      }
+    

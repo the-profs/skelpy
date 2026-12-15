@@ -1,0 +1,5 @@
+
+  export shared n = 1
+  
+  pure p(x: Int) -> Int { x }
+pure q(p: Int) -> Int { p }

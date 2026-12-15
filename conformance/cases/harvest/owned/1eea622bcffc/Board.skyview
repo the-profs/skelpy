@@ -1,0 +1,17 @@
+<skelpy setup screen>
+  import app { all_posts }
+  style "skelpy.css"
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <div class="sky-contents" s-for="p in all_posts key p.id">
+      <div class="sky-contents" s-if="p.note is some(n)">
+        <p>{p.title}: {n}</p>
+      </div>
+      <div class="sky-contents" s-else>
+        <p>{p.title}</p>
+      </div>
+    </div>
+  </main>
+</template>

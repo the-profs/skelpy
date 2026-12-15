@@ -1,0 +1,7 @@
+
+      export shared stock = 1
+      effect admin() {
+        allow false
+        stock <- 2
+      }
+    

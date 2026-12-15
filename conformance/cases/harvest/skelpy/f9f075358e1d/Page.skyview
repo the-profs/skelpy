@@ -1,0 +1,13 @@
+<skelpy setup screen home>
+  import app { rows }
+  style "skelpy.css"
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <p>alpha</p>
+    <div class="sky-contents" s-for="item in rows key item.id">
+      <p>{item.total}</p>
+    </div>
+  </main>
+</template>

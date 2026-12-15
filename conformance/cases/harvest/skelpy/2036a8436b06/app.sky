@@ -1,0 +1,7 @@
+
+      shared price = 1250 eur
+      effect bad() {
+        allow anyone
+        forget price / 2
+      }
+    

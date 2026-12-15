@@ -1,0 +1,17 @@
+<skelpy setup screen home>
+  import app { all_points, note, Point }
+  import widget Chart from "widgets/chart.js" {
+    points: List[Point]
+    title: Option[Text]
+    on pick(day: Int)
+  }
+  local picked = 0
+</skelpy>
+
+<template>
+  <main>
+    <Chart :points="all_points" @hover="picked = 1" />
+    <p s-for="row in all_points key row.id">{row.day} {picked}</p>
+    <button type="button" @click="note(1)">Note</button>
+  </main>
+</template>

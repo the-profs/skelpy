@@ -1,0 +1,26 @@
+<skelpy setup screen home>
+  import app { rows }
+  style "skelpy.css"
+  local open = true
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <div class="sky-contents" s-if="open">
+      <dialog class="sky-layer" aria-modal="true" @cancel="open = false">
+        <p>box</p>
+      </dialog>
+    </div>
+    <div class="sky-scroll" s-scroll="rows">
+      <table class="sky-table">
+        <tbody s-for="item in rows key item.id">
+          <tr>
+            <td>
+              <p>{item.id}</p>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </main>
+</template>

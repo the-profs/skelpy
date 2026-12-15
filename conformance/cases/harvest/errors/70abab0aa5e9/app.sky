@@ -1,0 +1,10 @@
+secret pin = env("PIN")
+
+shared opened = false
+
+effect open(pin: secret, typed: Text) {
+  allow anyone
+  if pin.verify(typed) {
+    opened <- true
+  }
+}

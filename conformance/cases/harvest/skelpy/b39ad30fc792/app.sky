@@ -1,0 +1,13 @@
+
+      record Box { id: Id n: Int }
+      shared boxes = []
+      effect peek(id: Id) {
+        allow anyone
+        let n = boxes[id].n
+      }
+      effect outer(a: Id, b: Id) {
+        allow anyone
+        boxes[a] <- Box { id: a, n: 1 }
+        peek(b)
+      }
+    

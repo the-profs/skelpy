@@ -1,0 +1,14 @@
+
+    enum State { Held Paid }
+    export shared stock = 5
+    shared orders = []
+    effect buy() {
+      allow anyone
+      stock <- stock - 1
+    }
+    test "t" {
+      session anna
+      buy() as anna
+      expect stock == 5
+    }
+  

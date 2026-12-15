@@ -1,0 +1,18 @@
+record Product {
+  id: Int
+  name: Text
+  price: Money[eur]
+  note: Option[Text]
+}
+secret shop = postgres(env("SHOP_URL"))
+secret pin = env("PIN")
+effect w(pin: secret, n: Int) {
+  allow anyone
+  after 0.ms pin.exec("insert into t (a) values ($1)", n) key n else no(n)
+}
+effect no(n: Int) {
+  allow caller == clock
+}
+effect yes(n: Int) {
+  allow caller == clock
+}

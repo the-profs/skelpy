@@ -1,0 +1,25 @@
+about = "a program test/recap.test.ts loads: what check says of it, what map, surface, processing, and place say, and what its tests say"
+
+[[step]]
+run = ["check","app.sky","--json"]
+stdout = "{\"ok\":true,\"errors\":[]}\n"
+
+[[step]]
+run = ["map","app.sky"]
+stdout = "Effects\n- add(text: Text, amount: Money[eur])\n  allowed when: anyone\n  run by: a window or skelpy call\n  changes: notes (a row)\n- forget_me()\n  allowed when: anyone\n  run by: a window or skelpy call\n  forgets a person\n\nState\n- notes: List[Note]\n  changed by: add\n  shown on: no screen\n\nPersonal data\n- Note: body of owner, spent of owner, tags of owner\n\nWho sees each field\n- Note.id: no window sees it\n- Note.owner: no window sees it\n- Note.body: personal data of owner; no window sees it\n- Note.spent: personal data of owner; no window sees it\n- Note.tags: personal data of owner; no window sees it\n\nScreens\n- P, open to: anyone\n\nGuarantees\n- Note.id reaches no window and no other effect\n- Note.owner reaches no window and no other effect\n- Note.body is personal data of owner, which forget clears; it reaches no window and no other effect\n- Note.spent is personal data of owner, which forget clears; it reaches no window and no other effect\n- Note.tags is personal data of owner, which forget clears; it reaches no window and no other effect\n"
+
+[[step]]
+run = ["surface","app.sky"]
+stdout = "Screen P, at /, open to anyone\n\nReads\n\nCalls\n- nothing\n"
+
+[[step]]
+run = ["processing","app.sky"]
+stdout = "Record of processing (GDPR article 30), from the program\n\nKept for no stated purpose\n  - Note.body, of the person owner names, kept until forget\n    received by: no one: no window receives it\n  - Note.spent, of the person owner names, kept until forget\n    received by: no one: no window receives it\n  - Note.tags, of the person owner names, kept until forget\n    received by: no one: no window receives it\n\nWhere it is kept: the program's log, on its server, each personal value sealed with a key of its person kept apart from the log, so a copy or a backup of the log cannot open it once the key is deleted.\nA person's rights: skelpy person <id> exports what is held about a person; skelpy forget <id>, or forget in the program, deletes their key and clears their values.\n"
+
+[[step]]
+run = ["place","app.sky"]
+stdout = "notes: spread by row; nothing keeps it whole, so each row is placed by its Id\n"
+
+[[step]]
+run = ["test","app.sky"]
+stdout = "app.sky: ok\n1 tests in 1 program\n"

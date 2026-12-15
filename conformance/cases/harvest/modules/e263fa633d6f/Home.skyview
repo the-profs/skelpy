@@ -1,0 +1,10 @@
+<skelpy setup screen home>
+  import app { count_placed }
+  style "skelpy.css"
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <p>{count_placed}</p>
+  </main>
+</template>

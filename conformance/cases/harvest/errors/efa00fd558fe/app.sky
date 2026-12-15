@@ -1,0 +1,13 @@
+record Profile {
+  id: Id
+  personal phone of id: Text
+}
+
+shared profiles: List[Profile] = []
+shared last = ""
+
+effect save(personal phone of caller: Text) {
+  allow anyone
+  profiles[caller] <- Profile { id: caller, phone: phone }
+  last <- phone
+}

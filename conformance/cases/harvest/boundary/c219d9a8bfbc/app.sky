@@ -1,0 +1,13 @@
+
+    export shared stock = 0
+    shared price = 5
+    effect set_price(p: Int) {
+      allow caller == operator
+      price <- p
+    }
+    effect buy() {
+      allow stock > 0
+      stock <- stock - 1
+      q = "bought"
+    }
+  

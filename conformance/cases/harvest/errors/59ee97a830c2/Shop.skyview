@@ -1,0 +1,9 @@
+<skelpy setup screen>
+  import app { mine }
+</skelpy>
+
+<template>
+  <main>
+    <p>{count(mine) { o in true }} are mine</p>
+  </main>
+</template>

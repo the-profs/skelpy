@@ -1,0 +1,12 @@
+record Guest {
+  id: Id
+  personal name of id: Text
+  seats: Int
+}
+
+shared guests: List[Guest] = []
+shared last = ""
+
+effect post(note: Personal[Text]) {
+  allow anyone
+}

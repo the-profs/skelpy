@@ -1,0 +1,13 @@
+<skelpy setup screen home>
+  import app { cards, g }
+  style "skelpy.css"
+  local mine = 1
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <div class="sky-contents" s-for="c in cards key c.id">
+      <button type="button" @click="g(c.n)">x</button>
+    </div>
+  </main>
+</template>

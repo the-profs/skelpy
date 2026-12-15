@@ -1,0 +1,19 @@
+<skelpy setup screen home>
+  import app { costly, found, rows }
+  style "skelpy.css"
+  local q = "a"
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <div class="sky-contents" s-for="item in found(q) key item.id">
+      <p>{item.customer}</p>
+    </div>
+    <div class="sky-contents" s-for="item in rows key item.id">
+      <p>{item.total}</p>
+    </div>
+    <div class="sky-contents" s-for="item in costly key item.id">
+      <p>{item.id}</p>
+    </div>
+  </main>
+</template>

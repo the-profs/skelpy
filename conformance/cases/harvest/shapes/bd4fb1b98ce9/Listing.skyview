@@ -1,0 +1,13 @@
+<skelpy setup>
+  import app { all }
+  style "skelpy.css"
+  props(title: Text)
+</skelpy>
+
+<template>
+  <div class="sky-contents">
+    <div class="sky-contents" s-for="o in all key o.id">
+      <p>{title}</p>
+    </div>
+  </div>
+</template>

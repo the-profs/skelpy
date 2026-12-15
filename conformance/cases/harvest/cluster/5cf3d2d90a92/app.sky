@@ -1,0 +1,28 @@
+record Org {
+  id: Id
+  name: Text
+}
+
+record Member {
+  id: Id
+  person: Id
+}
+
+shared orgs: List[Org] = []
+shared members: List[Member] = []
+
+tenant Org members Member
+
+effect open_org(name: Text) -> Id outside tenant {
+  allow anyone
+  let id = Id.new()
+  orgs[id] <- Org { id: id, name: name }
+  let member = Id.new()
+  members[member] <- Member { id: member, person: caller, org: id }
+  id
+}
+
+effect close_org() locks orgs {
+  allow anyone
+  drop orgs[tenant]
+}

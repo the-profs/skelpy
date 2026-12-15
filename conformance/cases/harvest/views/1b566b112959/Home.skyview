@@ -1,0 +1,8 @@
+<skelpy setup screen>
+  import app
+  local name = ""
+</skelpy>
+
+<template>
+  <main><button @click="book()" when not ready>Save</button></main>
+</template>

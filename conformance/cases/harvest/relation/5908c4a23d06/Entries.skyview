@@ -1,0 +1,6 @@
+<skelpy setup screen>
+</skelpy>
+
+<template>
+  <p s-for="e in group_entries key e.id">{e.name}</p>
+</template>

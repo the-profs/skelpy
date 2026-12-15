@@ -1,0 +1,11 @@
+record Order {
+  id: Int
+  customer: Text
+}
+view Card(Order) {
+  allow anyone
+  id
+  customer
+}
+shared orders: List[Order] = []
+export flow found(orders, q: Text) as Card limit 10 where customer == q

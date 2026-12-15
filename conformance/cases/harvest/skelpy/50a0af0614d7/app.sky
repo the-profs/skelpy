@@ -1,0 +1,15 @@
+shared opened = 0
+shared last = ""
+effect note() {
+  allow anyone
+  if refusal add_item is some(why) {
+    last <- why
+  }
+}
+effect add_item(title: Text, qty: Int) {
+  allow anyone
+  if qty < 1 {
+    reject "an item has a quantity"
+  }
+  opened <- opened + 1
+}

@@ -1,0 +1,11 @@
+<skelpy setup screen home>
+  import app { recent }
+  style "skelpy.css"
+  local least = 10
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <p>{count(recent) { o in o.total >= least }}</p>
+  </main>
+</template>

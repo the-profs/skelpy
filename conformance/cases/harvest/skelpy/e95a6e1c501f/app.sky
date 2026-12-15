@@ -1,0 +1,6 @@
+
+        effect bad(personal name of owner: Text) {
+          allow anyone
+          name <- name
+        }
+      

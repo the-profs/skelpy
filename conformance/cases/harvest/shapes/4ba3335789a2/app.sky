@@ -1,0 +1,5 @@
+shared n = 1
+effect e(a: Int) {
+ allow anyone
+ a = 2
+ }

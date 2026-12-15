@@ -1,0 +1,6 @@
+about = "a program test/names.test.ts loads: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":1,\"col\":8,\"reason\":\"operator is the identity of the operator, and a shared cannot take its name\"}]}\n"

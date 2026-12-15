@@ -1,0 +1,3 @@
+effect make() outside tenant {
+  allow anyone
+}

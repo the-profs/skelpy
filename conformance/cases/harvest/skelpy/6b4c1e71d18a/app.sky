@@ -1,0 +1,9 @@
+
+      shared n = 0
+      effect send(amount: Money[eur]) {
+        allow anyone
+        after 0.ms apply() key amount else undo()
+      }
+      effect apply() { allow anyone n <- 1 }
+      effect undo() { allow anyone n <- 0 }
+    

@@ -1,0 +1,11 @@
+
+      record Note { id: Id personal body of id: Text }
+      shared notes: List[Note] = []
+      effect save(personal text of caller: Text) {
+        allow anyone
+        if text == "" {
+          reject "write something"
+        }
+        notes[caller] <- Note { id: caller, body: text }
+      }
+    

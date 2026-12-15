@@ -1,0 +1,14 @@
+<skelpy setup screen home>
+  import app { search, stock }
+  style "skelpy.css"
+  local q = ""
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <label class="sky-field" s-form>
+      <input s-model="q" aria-label="q" s-live="300.ms" @input="search()" />
+    </label>
+    <p>{stock}</p>
+  </main>
+</template>

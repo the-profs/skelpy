@@ -1,0 +1,6 @@
+record P { id: Id }
+shared ps = []
+effect e(i: Id, j: Id) {
+ allow anyone
+ ps[i] <- P { id: j }
+ }

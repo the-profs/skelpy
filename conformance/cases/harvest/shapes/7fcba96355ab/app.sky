@@ -1,0 +1,16 @@
+record S {
+ id: Id
+ total: Int
+}
+record B {
+ id: Id
+ total: Money[eur]
+}
+shared half = 0
+shared ss: List[S] = []
+effect e(id: Id) {
+ allow anyone
+ if ss[id] is some(s) {
+ half <- s.total / 2
+ }
+}

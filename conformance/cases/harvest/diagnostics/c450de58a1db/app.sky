@@ -1,0 +1,8 @@
+record Item { id: Id, label: Text, n: Int }
+shared items = []
+export shared count = 0
+effect add(text_label: Text) {
+  allow anyone
+  items[caller] <- Item { id: caller, lable: text_label, n: "one" }
+  count <- cnt + 1
+}

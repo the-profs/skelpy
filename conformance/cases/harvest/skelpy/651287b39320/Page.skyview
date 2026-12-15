@@ -1,0 +1,27 @@
+<skelpy setup screen home>
+  import app { mine, mine_slow, none_found, none_found_slow, odd, odd_slow }
+  style "skelpy.css"
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <div class="sky-contents" s-for="c in mine key c.id">
+      <p>{c.kind}</p>
+    </div>
+    <div class="sky-contents" s-for="c in mine_slow key c.id">
+      <p>{c.kind}</p>
+    </div>
+    <div class="sky-contents" s-for="c in odd key c.id">
+      <p>{c.kind}</p>
+    </div>
+    <div class="sky-contents" s-for="c in odd_slow key c.id">
+      <p>{c.kind}</p>
+    </div>
+    <div class="sky-contents" s-for="c in none_found key c.id">
+      <p>{c.kind}</p>
+    </div>
+    <div class="sky-contents" s-for="c in none_found_slow key c.id">
+      <p>{c.kind}</p>
+    </div>
+  </main>
+</template>

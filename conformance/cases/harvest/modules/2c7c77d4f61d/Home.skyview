@@ -1,0 +1,10 @@
+<skelpy setup screen home>
+  import orders { orders as all }
+  style "skelpy.css"
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <p>{count(all) { o in o.qty > 0 }}</p>
+  </main>
+</template>

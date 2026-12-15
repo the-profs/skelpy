@@ -1,0 +1,44 @@
+
+  enum Mood { Happy Sad }
+  record Note { id: Id
+    personal body of id: Text }
+  message Brief(Note) { allow anyone
+    body }
+  export shared count = 0
+  shared note: Text = ""
+  shared total: Money[eur] = 0 eur
+  shared mood = Happy
+  shared ids: List[Id] = []
+  shared notes = []
+  effect bump() {
+    allow anyone
+    count <- count + 1
+  }
+  effect say(t: Text) {
+    allow anyone
+    note <- t
+  }
+  effect add(n: Int) {
+    allow anyone
+    count <- count + n
+  }
+  effect pay(m: Money[eur]) {
+    allow anyone
+    total <- total + m
+  }
+  effect feel(m: Mood) {
+    allow anyone
+    mood <- m
+  }
+  effect keep(xs: List[Id]) locks ids {
+    allow anyone
+    ids <- xs
+  }
+  effect maybe(o: Option[Int]) {
+    allow anyone
+    count <- 7
+  }
+  effect write(personal body of caller: Text) {
+    allow anyone
+    notes[caller] <- Note { id: caller, body: body }
+  }

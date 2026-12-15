@@ -1,0 +1,8 @@
+
+  export shared n = 1
+  
+  effect e(a: Int) {
+ allow anyone
+ let a = 2
+ n <- a
+ }

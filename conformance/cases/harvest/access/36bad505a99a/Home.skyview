@@ -1,0 +1,9 @@
+<skelpy setup screen>
+  local open = false
+</skelpy>
+
+<template>
+  <main>
+    <button type="button" tabindex="2">Go</button>
+  </main>
+</template>

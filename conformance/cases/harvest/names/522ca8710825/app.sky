@@ -1,0 +1,4 @@
+
+  export shared n = 1
+  
+  pure p(clock: Int) -> Int { clock }

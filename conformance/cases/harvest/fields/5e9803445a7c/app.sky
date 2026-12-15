@@ -1,0 +1,59 @@
+record Product {
+  id: Id
+  price: Int
+}
+
+record Order {
+  id: Id
+  owner: Id
+  product: Id
+  total: Int
+  note: Text
+  cost: Int
+  personal address of owner: Text
+}
+
+shared products: List[Product] = []
+replica catalog of products = []
+shared orders: List[Order] = []
+
+view ProductCard(Product) {
+  allow anyone
+  id
+  price
+}
+
+view OrderRow(Order) {
+  allow anyone
+  id
+  product
+  total
+  cost
+  note to owner
+  address
+  price = catalog[product].price
+}
+
+message Bill(Order) {
+  allow anyone
+  id
+  total
+}
+
+export flow open_orders(orders) as OrderRow limit 20 where owner == caller
+
+effect pay(order: Bill) {
+  allow caller == clock
+}
+
+effect send(id: Id) {
+  allow anyone
+  if orders[id] is some(o) {
+    after 0.ms pay(Bill(o)) key id else undo(id)
+  }
+}
+
+effect undo(id: Id) {
+  allow caller == clock
+}
+

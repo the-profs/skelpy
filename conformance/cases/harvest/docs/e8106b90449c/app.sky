@@ -1,0 +1,4 @@
+record Customer {
+  id: Id
+  personal name of id: Text
+}

@@ -1,0 +1,31 @@
+record Order {
+  id: Id
+  owner: Id
+  total: Int
+  paid: Bool
+  personal note of owner: Text
+}
+
+shared orders: List[Order] = []
+
+view OrderRow(Order) {
+  allow anyone
+  id
+  total
+  paid
+}
+
+view MyOrder(Order) {
+  allow owner == caller
+  id
+  total
+}
+
+export flow recent(orders) as OrderRow limit 2
+export flow mine(orders) as MyOrder limit 2
+
+effect place(id: Id, total: Int, paid: Bool) {
+  allow anyone
+  orders[id] <- Order { id: id, owner: caller, total: total, paid: paid, note: "" }
+}
+

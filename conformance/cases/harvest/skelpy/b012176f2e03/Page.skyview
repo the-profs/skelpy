@@ -1,0 +1,13 @@
+<skelpy setup screen home>
+  import register { rows }
+  style "skelpy.css"
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <div class="sky-contents" s-for="item in rows key item.id">
+      <button type="button" @click="go Detail">open</button>
+      <p>{item.total}</p>
+    </div>
+  </main>
+</template>

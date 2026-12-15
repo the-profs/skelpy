@@ -1,0 +1,17 @@
+
+      record Note { id: Id personal body of id: Text }
+      shared notes = []
+      shared plain = ""
+      effect other(note: Text) {
+        allow anyone
+        plain <- note
+      }
+      effect bad() {
+        allow anyone
+        notes[caller] <- Note { id: caller, body: "marked" }
+        if notes[caller] is some(note) {
+          let body = note.body
+          other(body)
+        }
+      }
+    

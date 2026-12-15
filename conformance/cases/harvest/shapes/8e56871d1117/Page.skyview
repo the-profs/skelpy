@@ -1,0 +1,12 @@
+<skelpy setup screen home>
+  import app { listed, price }
+  style "skelpy.css"
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <div class="sky-contents" s-if="listed == price">
+      <p>same</p>
+    </div>
+  </main>
+</template>

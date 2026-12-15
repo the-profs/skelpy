@@ -1,0 +1,15 @@
+<skelpy setup screen home>
+  import app { search, shown, stock }
+  style "skelpy.css"
+  local q = ""
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <label class="sky-field" s-form>
+      <input s-model="q" aria-label="q" :aria-invalid='q != "" and not shown()' aria-describedby="hint-q" s-live="300.ms" @input="search() when shown()" />
+      <p class="sky-hint" id="hint-q" s-if='q != "" and not shown()'>required</p>
+    </label>
+    <p>{stock}</p>
+  </main>
+</template>

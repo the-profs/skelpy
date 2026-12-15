@@ -1,0 +1,49 @@
+record Product {
+  id: Int
+  name: Text
+  price: Money[eur]
+  note: Option[Text]
+}
+secret shop = connect("memory://shop")
+record Order {
+  id: Id
+  total: Money[eur]
+  state: Text
+}
+shared orders: List[Order] = []
+effect place(shop: secret, total: Money[eur]) -> Id {
+  allow anyone
+  let order = Id.new()
+  orders[order] <- Order { id: order, total: total, state: "placed" }
+  after 0.ms shop.exec("insert into sales (id, total) values ($1, $2)", order, total) key order then synced(order) else failed(order)
+  order
+}
+effect bad(shop: secret, n: Int) {
+  allow anyone
+  after 0.ms shop.exec("insert into sales (id, total) values ($1)", n, n) key n else failed_n(n)
+}
+effect plain(shop: secret, n: Int) {
+  allow anyone
+  after 0.ms shop.exec("insert into sales (id, total) values ($1, $2)", n, n) key n else failed_n(n)
+}
+effect synced(order: Id) {
+  allow caller == clock
+  orders[order].state <- "synced"
+}
+effect failed(order: Id) {
+  allow caller == clock
+  orders[order].state <- "failed"
+}
+shared refused = 0
+effect failed_n(n: Int) {
+  allow caller == clock
+  refused <- refused + 1
+}
+effect sales(shop: secret) -> List[Sale] {
+  allow anyone
+  shop.query[Sale]("select id, total from sales")
+}
+record Sale {
+  id: Id
+  total: Money[eur]
+}

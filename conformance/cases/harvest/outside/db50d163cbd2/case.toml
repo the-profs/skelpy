@@ -1,0 +1,6 @@
+about = "a program test/outside.test.ts loads: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":38,\"col\":45,\"reason\":\"helper.ask(...) sends nothing of a person's, and needs no purpose\",\"help\":\"remove for support\",\"kind\":\"purpose\"}]}\n"

@@ -1,0 +1,6 @@
+export shared stock = 1
+invariant stock
+effect buy() {
+  allow anyone
+  stock <- stock - 1
+}

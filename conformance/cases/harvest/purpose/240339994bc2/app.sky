@@ -1,0 +1,9 @@
+import desk { support }
+
+record Ticket {
+  id: Id
+  owner: Id
+  personal note of owner: Text for support
+}
+
+shared support = 0

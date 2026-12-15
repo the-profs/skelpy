@@ -1,0 +1,6 @@
+about = "a program test/reads.test.ts loads: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":24,\"col\":31,\"reason\":\"effect add says it reads catalog, and does not read it\",\"help\":\"take the reads away\",\"kind\":\"replica-read\"}]}\n"

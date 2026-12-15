@@ -1,0 +1,8 @@
+export enum Status was Status { Open, Paid }
+
+export shared state = Open was state
+
+export effect pay() was pay {
+  allow anyone
+  state <- Paid
+}

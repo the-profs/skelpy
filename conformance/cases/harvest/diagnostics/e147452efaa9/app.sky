@@ -1,0 +1,8 @@
+record A {
+  id: Id
+  b: Option[B]
+}
+record B {
+  id: Id
+  a: A
+}

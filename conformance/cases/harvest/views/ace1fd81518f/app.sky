@@ -1,0 +1,21 @@
+record Booking {
+  id: Id
+  name: Text
+  seats: Int
+}
+
+export view Row(Booking) {
+  allow anyone
+  id
+  name
+  seats
+}
+
+shared bookings: List[Booking] = []
+
+export flow all(bookings) as Row limit 20
+
+export effect book(name: Text, seats: Int) {
+  allow anyone
+  bookings[caller] <- Booking { id: caller, name: name, seats: seats }
+}

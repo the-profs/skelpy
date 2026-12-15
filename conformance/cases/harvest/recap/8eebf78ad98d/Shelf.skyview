@@ -1,0 +1,14 @@
+<skelpy setup screen home>
+  import app { all_books }
+  style "skelpy.css"
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <div class="sky-contents" s-for="book in all_books key book.id">
+      <div class="sky-contents" s-for="tag in book.tags">
+        <p>{tag}</p>
+      </div>
+    </div>
+  </main>
+</template>

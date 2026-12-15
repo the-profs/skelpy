@@ -1,0 +1,5 @@
+
+    export shared n = 0
+    effect bump() { allow anyone
+ n <- n + 1 }
+  

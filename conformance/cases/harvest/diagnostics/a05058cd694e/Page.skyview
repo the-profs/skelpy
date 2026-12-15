@@ -1,0 +1,17 @@
+<skelpy setup screen home>
+  import app { check }
+  style "skelpy.css"
+  local text = ""
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <div class="sky-column">
+      <label class="sky-field">
+        <input s-model="text" placeholder="say something" aria-label="text" :aria-invalid='text != "" and not check(text)' aria-describedby="hint-text" />
+        <p class="sky-hint" id="hint-text" s-if='text != "" and not check(text)'></p>
+      </label>
+      <p>{text}</p>
+    </div>
+  </main>
+</template>

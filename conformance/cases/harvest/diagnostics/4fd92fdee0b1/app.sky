@@ -1,0 +1,10 @@
+shared n = 0
+effect e() {
+  allow anyone
+  n <- 1
+}
+test "t" {
+  session anna
+  e() as anna
+  expect n == 1
+}

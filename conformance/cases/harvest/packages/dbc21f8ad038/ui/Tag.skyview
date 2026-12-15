@@ -1,0 +1,7 @@
+<skelpy setup>
+  props(t: Text)
+</skelpy>
+
+<template>
+  <span class="tag">{t}</span>
+</template>

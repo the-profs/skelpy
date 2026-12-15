@@ -1,0 +1,6 @@
+about = "a program test/total.test.ts loads: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"Page.skyview\",\"line\":9,\"col\":11,\"reason\":\"a count of recent is worked out on the server for the window, and p is not the window's\",\"help\":\"read the screen's parameters, its locals, and the shared values, and not a row of a for around it\",\"kind\":\"screen-total\"}]}\n"

@@ -1,0 +1,7 @@
+<skelpy setup>
+  own lit = false
+</skelpy>
+
+<template>
+  <button type="button" @click="lit = not lit">{if lit { "on" } else { "off" }}</button>
+</template>

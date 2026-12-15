@@ -1,0 +1,6 @@
+about = "a program test/lookup.test.ts loads: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":30,\"col\":3,\"reason\":\"product is not in view LineRow, and a row of catalog is found by a field the view shows\",\"help\":\"show product in LineRow\",\"kind\":\"replica-field\"}]}\n"

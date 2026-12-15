@@ -1,0 +1,21 @@
+record Order {
+  id: Id
+  qty: Int
+}
+
+shared orders: List[Order] = []
+export shared placed = 0 was orders
+
+effect buy(qty: Int) {
+  allow anyone
+  let id = Id.new()
+  orders[id] <- Order { id: id, qty: qty }
+  placed <- placed + 1
+  after 1.day expire(id)
+}
+
+effect expire(id: Id) {
+  allow caller == clock
+  drop orders[id]
+}
+

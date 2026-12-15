@@ -1,0 +1,45 @@
+enum Size { Small, Large }
+record Item {
+  id: Id
+  name: Text
+  price: Money[eur]
+  size: Size
+  fresh: Bool
+  note: Option[Text]
+}
+secret shop = sqlite("shop.db")
+export shared done = 0
+shared refused = 0
+effect all(shop: secret) -> List[Item] {
+  allow anyone
+  shop.query[Item]("select id, name, price_cents as price, size, fresh, note from items order by name; delete from items")
+}
+effect one_of(shop: secret, id: Id) -> Option[Item] {
+  allow anyone
+  shop.one[Item]("select id, name, price_cents as price, size, fresh, note from items where id = $1", id)
+}
+effect add(shop: secret, name: Text, cents: Money[eur]) {
+  allow anyone
+  let id = Id.new()
+  after 0.ms shop.exec("insert into items (id, name, price_cents, size, fresh) values ($1, $2, $3, 'Small', 1)", id, name, cents) key id then added(id) else lost(id)
+}
+effect again(shop: secret, n: Int) {
+  allow anyone
+  after 0.ms shop.exec("insert into counts (n) values ($1)", n) key n then added_n(n) else lost_n(n)
+}
+effect added(id: Id) {
+  allow caller == clock
+  done <- done + 1
+}
+effect lost(id: Id) {
+  allow caller == clock
+  refused <- refused + 1
+}
+effect added_n(n: Int) {
+  allow caller == clock
+  done <- done + 1
+}
+effect lost_n(n: Int) {
+  allow caller == clock
+  refused <- refused + 1
+}

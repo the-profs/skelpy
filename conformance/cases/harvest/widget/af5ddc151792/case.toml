@@ -1,0 +1,6 @@
+about = "a program test/widget.test.ts loads: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"Home.skyview\",\"line\":3,\"col\":3,\"reason\":\"widgets/none.js is not in the program's folder\"}]}\n"

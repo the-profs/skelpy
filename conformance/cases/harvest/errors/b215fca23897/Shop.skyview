@@ -1,0 +1,9 @@
+<skelpy setup screen>
+  import app { recent }
+</skelpy>
+
+<template>
+  <main>
+    <p>{count(recent) { o in o.owner == caller }} are mine</p>
+  </main>
+</template>

@@ -1,0 +1,1 @@
+pure p(name: Text) -> Text { "{name + \"!\"}" }

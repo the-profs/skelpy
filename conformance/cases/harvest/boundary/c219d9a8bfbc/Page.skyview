@@ -1,0 +1,12 @@
+<skelpy setup screen home>
+  import app { stock }
+  style "skelpy.css"
+  local q = ""
+  presence cursor = 0
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <p>{stock} {q}</p>
+  </main>
+</template>

@@ -1,0 +1,7 @@
+import shelf
+
+screen Home sees shelf.Card {
+  for book in shelf.none key book.id {
+    text "{book.title}"
+  }
+}

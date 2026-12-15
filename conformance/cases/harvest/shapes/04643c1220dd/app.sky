@@ -1,0 +1,7 @@
+
+    export shared n = 1
+    effect e() {
+      allow anyone
+      open = true
+ here = true
+    }

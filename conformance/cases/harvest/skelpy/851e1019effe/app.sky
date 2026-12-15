@@ -1,0 +1,12 @@
+
+      record Item { id: Id, owner: Id, n: Int }
+      view Row(Item) { allow anyone, id, n }
+      shared items = []
+      export flow big(items) as Row limit 4 where n > 1
+      export flow mine(items) as Row limit 4 where owner == caller
+      effect add(n: Int) {
+        allow anyone
+        let id = Id.new()
+        items[id] <- Item { id: id, owner: caller, n: n }
+      }
+    

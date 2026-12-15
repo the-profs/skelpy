@@ -1,0 +1,14 @@
+<skelpy setup screen>
+  import app { all_orders }
+  params(order: Id)
+</skelpy>
+
+<template>
+  <main>
+    <div s-for="o in all_orders key o.id">
+      <div s-if="o.id == order">
+        <p>{o.total}</p>
+      </div>
+    </div>
+  </main>
+</template>

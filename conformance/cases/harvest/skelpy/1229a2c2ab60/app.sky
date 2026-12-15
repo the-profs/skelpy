@@ -1,0 +1,4 @@
+
+      record Order { id: Id, total: Money[eur], internal_cost: Money[eur] }
+      view Register(Order) { allow anyone, id, total }
+    

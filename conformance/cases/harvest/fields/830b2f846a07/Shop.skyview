@@ -1,0 +1,13 @@
+<skelpy setup screen home>
+  import app { open_orders }
+  style "skelpy.css"
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <p>{sum(open_orders) { o in o.total }}</p>
+    <div class="sky-contents" s-for="o in open_orders key o.id">
+      <p>{o.total}</p>
+    </div>
+  </main>
+</template>

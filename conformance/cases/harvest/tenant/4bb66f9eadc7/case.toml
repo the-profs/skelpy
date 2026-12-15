@@ -1,0 +1,6 @@
+about = "a program test/tenant.test.ts loads: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"Start.skyview\",\"line\":1,\"col\":1,\"reason\":\"screen Start is the home screen, where a window opens at /, in no organisation, so it says so\",\"help\":\"outside tenant\",\"kind\":\"tenant\"}]}\n"

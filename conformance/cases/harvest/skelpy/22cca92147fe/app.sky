@@ -1,0 +1,8 @@
+
+      shared price = 5
+      replica listed of price = 5
+      effect put() {
+        allow anyone
+        price <- listed
+      }
+    

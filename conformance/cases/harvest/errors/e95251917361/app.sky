@@ -1,0 +1,15 @@
+record Order {
+  id: Id
+  owner: Id
+  total: Int
+}
+
+view Card(Order) {
+  allow anyone
+  id
+  total
+}
+
+shared orders: List[Order] = []
+
+flow recent(orders) as Card limit 10 sort total

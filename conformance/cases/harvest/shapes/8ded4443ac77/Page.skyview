@@ -1,0 +1,10 @@
+<skelpy setup screen home>
+  import app { pay, total }
+  style "skelpy.css"
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <button type="button" @click="pay()">Pay {total}</button>
+  </main>
+</template>

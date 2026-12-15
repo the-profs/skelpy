@@ -1,0 +1,14 @@
+<skelpy setup screen home>
+  import app { filled, rename }
+  style "skelpy.css"
+  local name = ""
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <label class="sky-field" s-form>
+      <input s-model="name" placeholder="Your name" aria-label="name" :aria-invalid='name != "" and not filled(name)' aria-describedby="hint-name" @enter="rename(name) when filled(name)" />
+      <p class="sky-hint" id="hint-name" s-if='name != "" and not filled(name)'>fill it in</p>
+    </label>
+  </main>
+</template>

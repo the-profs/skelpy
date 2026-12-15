@@ -1,0 +1,12 @@
+
+      record Row { id: Id mark: Option[Int] }
+      shared rows: List[Row] = []
+      effect make() {
+        allow anyone
+        rows[caller] <- Row { id: caller, mark: none }
+      }
+      effect give(n: Int) {
+        allow anyone
+        rows[caller].mark <- some(n)
+      }
+    

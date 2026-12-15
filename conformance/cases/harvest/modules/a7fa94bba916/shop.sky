@@ -1,0 +1,15 @@
+export enum State { Open Paid }
+
+export record Order {
+  id: Id
+  state: State
+}
+
+export shared orders: List[Order] = []
+
+export effect place() -> Id {
+  allow caller == operator
+  let id = Id.new()
+  orders[id] <- Order { id: id, state: Open }
+  id
+}

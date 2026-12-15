@@ -1,0 +1,33 @@
+record Order {
+  id: Id
+  personal note of id: Text
+  total: Money[eur]
+}
+shared orders: List[Order] = []
+export shared stock = 5
+view Mine(Order) {
+  allow anyone
+  id
+  note
+  total
+}
+export flow mine(orders) as Mine limit 10 where id == caller
+export effect buy(personal note of caller: Text, total: Money[eur]) {
+  allow stock > 0
+  if orders[caller] is some(held) {
+    if held.note == note {
+      reject "the same note"
+    }
+  }
+  stock <- stock - 1
+  orders[caller] <- Order { id: caller, note: note, total: total }
+}
+effect restock(n: Int) {
+  allow caller == operator
+  stock <- stock + n
+}
+test "a sale" {
+  session anna
+  buy("hi", 10 eur) as anna
+  expect stock == 4
+}

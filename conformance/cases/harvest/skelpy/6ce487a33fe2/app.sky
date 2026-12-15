@@ -1,0 +1,13 @@
+
+      secret stripe_secret = env("STRIPE_SECRET")
+      gate stripe secret stripe_secret key event: Text { settled(id: Id) }
+      shared paid = 0
+      effect settled(id: Id) {
+        allow caller == stripe
+        paid <- paid + 1
+      }
+      test "deliver" {
+        session anna
+        gate stripe key "evt" { settled(anna) }
+      }
+    

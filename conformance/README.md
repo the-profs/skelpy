@@ -43,4 +43,25 @@ case runs in. A placeholder may be named, `{{id:order}}`, and each place that na
 JSON, a text holds them, and objects are compared whatever the order of their keys. Lines end in `\n` on every
 system. A command runs with `NO_COLOR=1` and `TZ=UTC`, and without the `SKELPY_` variables of whoever runs it.
 
-A difference is said with the case, the step, and the first line, or the path in the JSON, where it is.
+The cases run at once, as many as the machine has cores. Only a difference is said, with the case, the step, and the
+first line, or the path in the JSON, where it is; the last line counts the cases and those that failed.
+
+A text that holds the two braces `{{` writes them `{{open}}`.
+
+## Harvested cases
+
+`cases/harvest/` is made, not written: each program the tests of the TypeScript build load, with every file the
+loading read, is a case, named by the test file that loads it first, and what it expects is what the TypeScript
+command says of it: `check --json`, and for a program that compiles, `map`, `surface`, `processing`, `place`, and
+`test` when it has tests. The command is the oracle, so a case holds what `skelpy` does, whatever a test of the
+inside expected. A program whose files name a folder or a server of the machine the tests ran on is left out, since
+it is another program on another machine.
+
+```sh
+SKELPY_HARVEST=/tmp/harvest bun test --preload ./conformance/harvest/record.ts
+bun conformance/harvest/make.ts /tmp/harvest
+```
+
+`record.ts` writes down each program the tests load, and `make.ts` makes the folder again from nothing. A change of
+the TypeScript build that changes what it says of a program makes the harvest again in the same commit; CI makes it
+and fails when it differs from what is committed. A harvested case is never edited by hand.

@@ -1,0 +1,12 @@
+<skelpy setup screen home>
+  import a
+  import b
+  import app { label }
+  style "skelpy.css"
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <p>{a.one()} {b.one()} {label()}</p>
+  </main>
+</template>

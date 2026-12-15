@@ -1,0 +1,5 @@
+shared n = 0
+effect bump() {
+  n <- n + 1
+  allow anyone
+}

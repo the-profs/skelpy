@@ -1,0 +1,2 @@
+record Item { id: Id }
+ shared items: List[Missing] = []

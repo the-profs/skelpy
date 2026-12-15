@@ -1,0 +1,9 @@
+shared n = 0
+effect a() {
+ allow anyone
+ after 5.ms b()
+ }
+effect b() {
+ allow anyone
+ after 5.ms a()
+ }

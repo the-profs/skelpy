@@ -1,0 +1,20 @@
+<skelpy setup screen>
+  import shop { revenue, search, settled, size, ticks }
+  local q = ""
+  local open = false
+</skelpy>
+
+<template>
+  <main>
+    <label>Search <input s-model="q" placeholder="shoes" s-live="300.ms" @input="search(q) when q != ''" /></label>
+    <Price label="total" :amount="revenue" class="total" />
+    <button @click="open = true">about</button>
+    <table>
+      <tr><td>count</td><td>{ticks}</td></tr>
+    </table>
+    <dialog s-if="open" @cancel="open = false">
+      <p>{size(ticks)} {settled - 1 * 2}</p>
+      <button @click="open = false">close</button>
+    </dialog>
+  </main>
+</template>

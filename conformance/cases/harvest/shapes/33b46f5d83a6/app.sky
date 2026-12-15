@@ -1,0 +1,4 @@
+pure twice(n: Int) -> Int {
+  let t = n * 2
+  t
+}

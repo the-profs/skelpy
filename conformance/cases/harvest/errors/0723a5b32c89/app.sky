@@ -1,0 +1,8 @@
+record Order {
+  id: Id
+  total: Int
+}
+
+shared orders: List[Order] = []
+
+pure doubled(n: Int) -> Int { n * 2 }
