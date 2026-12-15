@@ -40,7 +40,7 @@ export function expandUi(ui: Ui[], components: Map<string, Item & { k: "componen
         const expr = subst.exprs.get(param.name);
         return expr && param.type.name !== "Action" ? [{ name: param.name, expr, type: param.type }] : [];
       });
-      return [{ k: "given", component: component.name, props, owns, children: expandUi(body, components, depth + 1, [...chain, node.name]), span: node.span }];
+      return [{ k: "given", component: component.name, props, owns, children: expandUi(body, components, depth + 1, [...chain, node.name], widgets), span: node.span }];
     }
     for (const inner of innerUis(node)) inner.splice(0, inner.length, ...expandUi(inner, components, depth, chain, widgets));
     return [node];
