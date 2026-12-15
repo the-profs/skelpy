@@ -4,7 +4,8 @@
 // specification says, by the codec, which test/values.test.ts holds to it.
 import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { copyFileSync, mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { decode } from "../src/value/codec.ts";
 import type { Value } from "../src/value/value.ts";
@@ -12,6 +13,14 @@ import type { Value } from "../src/value/value.ts";
 const root = join(import.meta.dir, "..");
 const logs = join(root, "conformance/cases/flows/logs");
 const spec = readFileSync(join(root, "docs/spec/log.md"), "utf8");
+
+// A log in SQLite, opened from a copy: a log in write-ahead mode is opened only as a writer on macOS, which makes its
+// files beside it, and the logs of the cases are left as they are.
+function openLog(path: string): Database {
+  const copy = join(mkdtempSync(join(tmpdir(), "skelpy-log-")), "app.sky.log");
+  copyFileSync(path, copy);
+  return new Database(copy);
+}
 
 const TABLE = new Uint32Array(256).map((_, n) => {
   let c = n;
@@ -157,7 +166,7 @@ describe("the log, as its specification says it", () => {
   });
 
   test("SQLite: its tables, and the same frames, which make the file", async () => {
-    const db = new Database(join(logs, "sqlite/app.sky.log"), { readonly: true });
+    const db = openLog(join(logs, "sqlite/app.sky.log"));
     const columns = (table: string) => (db.query(`PRAGMA table_info(${table})`).all() as { name: string; type: string }[]).map((c) => `${c.name} ${c.type}`);
     expect(columns("root")).toEqual(["id INTEGER", "frame BLOB", "committed INTEGER"]);
     expect(columns("frames")).toEqual(["n INTEGER", "frame BLOB", "seq INTEGER"]);
@@ -179,7 +188,7 @@ describe("the log, as its specification says it", () => {
   });
 
   test("a checkpoint: one frame with no salt, of the fields it lists, of a frame of the log, the last two kept", () => {
-    const db = new Database(join(logs, "checkpoint/app.sky.log"), { readonly: true });
+    const db = openLog(join(logs, "checkpoint/app.sky.log"));
     const kept = db.query("SELECT n, seq, frame FROM checkpoints ORDER BY n").all() as { n: number; seq: number; frame: Uint8Array }[];
     const last = (db.query("SELECT max(n) AS n FROM frames").get() as { n: number }).n;
     const seqOf = db.query("SELECT seq FROM frames WHERE n = ?");
