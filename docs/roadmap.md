@@ -175,7 +175,7 @@ This is not absolute consistency at an unbounded scale. The absolute consistency
 
 **6.4 Offline windows with the same rules (C1).** After phase 7, on its client library. A window keeps what its views gave it and the effects called while offline; the server runs each behind the same `allow`, and a refused one comes back as a refusal.
 
-**6.5 Constrained writing (AI6).** Built on `main`, in step A4 of phase 7 ([the grammar](spec/grammar.md)): the grammar written once as a specification, and published for constrained decoding as GBNF, one for each kind of file, and Lark, made from it by `scripts/grammar.ts`. The tests hold it to the parser both ways: every file of the cases the parser reads, it takes, and every text it writes at random, the parser reads, or refuses by one of the few rules it lists as held by the compiler. The grammar published for constrained decoding (GBNF, Lark), so a model that writes through such a decoder cannot write Skelpy that does not parse.
+**6.5 Constrained writing (AI6).** Built on `main`, in step A4 of phase 7 ([the grammar](spec/grammar.md)): the grammar written once as a specification, and published for constrained decoding as GBNF, one for each kind of file, and Lark, made from it by `scripts/grammar.ts`. The tests hold it to the parser both ways: every file of the cases the parser reads, it takes, and every text it writes at random, the parser reads, or refuses by one of the few rules it lists as held by the compiler; and in CI, Lark and llama.cpp read every file of the cases with the published grammars, and take what it takes. The grammar published for constrained decoding (GBNF, Lark), so a model that writes through such a decoder cannot write Skelpy that does not parse.
 
 ## Phase 7. A foundation of its own
 
