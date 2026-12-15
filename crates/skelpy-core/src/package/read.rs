@@ -4,7 +4,7 @@ use super::manifest::{
     CODE, FILES_MAX, Lock, Manifest, Require, check_lock, check_manifest, is_device, package_file_error,
     package_name_error, satisfies,
 };
-use super::{ASSET_BYTES, Failure, MANIFEST_BYTES, Tree, js_order};
+use super::{ASSET_BYTES, Failure, MANIFEST_BYTES, Tree};
 use crate::check::compile::compile_units;
 use crate::check::modules::Unit;
 use crate::check::program::Program;
@@ -15,6 +15,7 @@ use crate::syntax::ast::{Item, ItemKind, SheetRole, StmtKind, TextPart, TextsRea
 use crate::syntax::lexer::read_source;
 use crate::syntax::parser::{EXPORTABLE, item_kind, parse};
 use crate::syntax::view::{parse_icon, parse_view};
+use crate::text::order;
 use crate::value::json::{Json, parse_json};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -388,7 +389,7 @@ fn package_contents(tree: &dyn Tree, dir: &str, label: &str) -> Out<Contents> {
             .into_iter()
             .filter(|name| package_file_error(Some(&Json::Text(name.clone())), &CODE).is_none())
             .collect();
-        names.sort_by(|a, b| js_order(a, b));
+        names.sort_by(|a, b| order(a, b));
         names
     };
     if names.is_empty() {
@@ -424,7 +425,7 @@ fn package_hash(manifest: &Manifest, files: &[File]) -> String {
     hash.update(canonical_manifest(manifest));
     hash.update("\0");
     let mut sorted: Vec<&File> = files.iter().collect();
-    sorted.sort_by(|a, b| js_order(&a.name, &b.name));
+    sorted.sort_by(|a, b| order(&a.name, &b.name));
     for file in sorted {
         hash.update(&file.name);
         hash.update("\0");
@@ -470,7 +471,7 @@ fn first_hash(tree: &dyn Tree, dir: &str) -> Out<Option<String>> {
         let text = tree.read(&format!("{dir}/{style}")).map_err(Failure::Said)?.unwrap_or_default();
         files.push(File { name: style, text });
     }
-    files.sort_by(|a, b| js_order(&a.name, &b.name));
+    files.sort_by(|a, b| order(&a.name, &b.name));
     let mut hash = Sha256::new();
     for file in &files {
         hash.update(&file.name);
@@ -658,7 +659,7 @@ fn package_units(
     let mut walk =
         Files { stems, state: HashMap::new(), order: Vec::new(), name, front: front.as_deref(), path_of: &path_of };
     let mut sorted: Vec<String> = walk.stems.iter().map(|(stem, _, _)| stem.clone()).collect();
-    sorted.sort_by(|a, b| js_order(a, b));
+    sorted.sort_by(|a, b| order(a, b));
     for stem in sorted {
         if !walk.state.contains_key(&stem) {
             walk.visit(&stem, std::slice::from_ref(&stem))?;
@@ -1248,7 +1249,7 @@ fn view_files(tree: &dyn Tree) -> Out<Vec<String>> {
     fn walk(tree: &dyn Tree, dir: &str) -> Vec<String> {
         let mut out = Vec::new();
         let mut names = tree.list(dir);
-        names.sort_by(|a, b| js_order(a, b));
+        names.sort_by(|a, b| order(a, b));
         for name in names {
             let path = if dir.is_empty() { name.clone() } else { format!("{dir}/{name}") };
             if name.ends_with(".skyview") {

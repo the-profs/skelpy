@@ -18,7 +18,7 @@ import type { Item, Stmt } from "../syntax/parser.ts";
 import type { Action, Ui } from "../syntax/ui.ts";
 import { FOR_CAP, type Program } from "./program.ts";
 import { replicaRecord } from "./effect/replica.ts";
-import { anyStmt, childExprs, innerBlocks, innerUis, walkUi } from "./walk.ts";
+import { anyStmt, childExprs, innerBlocks, innerUis, walkExpr, walkUi } from "./walk.ts";
 import { pureReads } from "./pure.ts";
 import { carriesPersonal, personalAccess } from "./personal.ts";
 import { ADDRESS_KINDS } from "../runtime/session/address.ts";
@@ -489,6 +489,14 @@ class Checker {
 
   private declareShared(item: Item & { k: "shared" }) {
     let t = this.expr(item.init, new Map());
+    // A start is worked out when the program starts, before there is any state, so a pure it calls reads none.
+    walkExpr(item.init, (e) => {
+      if ((e.k !== "call" && e.k !== "preview") || !this.prog.pures.has(e.name)) return;
+      const reads = [...pureReads(this.prog, e.name)].sort();
+      if (reads.length > 0) {
+        this.err(e.span, `${e.name} reads ${reads[0]}, and the start of ${item.name} is worked out before there is any state`, "a start calls only pures that read nothing but their arguments");
+      }
+    });
     if (item.type) {
       const want = this.unmarked(item.type, item.name);
       if (!fits(t, want)) this.err(item.init.span, `${item.name} is ${show(want)}, found ${show(t)}`);
@@ -555,7 +563,9 @@ class Checker {
   private pure(pure: Item & { k: "pure" }) {
     if (this.prog.types.has(pure.body)) return;
     this.typing.add(pure.name);
-    const scope = this.paramScope(pure.params, this.globals());
+    // A pure reads its arguments and the shared state, wherever it is called: what a call or a window has besides,
+    // the caller, the clock, a secret, is given to it as an argument.
+    const scope = this.paramScope(pure.params, new Map(this.shared));
     const want = this.declared(pure.ret);
     const got = this.expr(pure.body, scope);
     this.typing.delete(pure.name);
@@ -1143,6 +1153,18 @@ class Checker {
   private name(e: SExpr & { k: "name" }, scope: Scope): Ty {
     const found = scope.get(e.n);
     if (found) return found;
+    // The body being typed is a pure's, which reads its arguments and the shared state only.
+    if (this.at.startsWith("pure ")) {
+      const outer = this.globals().get(e.n);
+      if (outer) {
+        this.err(e.span, `a pure reads its arguments and the shared state, and not ${e.n}`, "give it to the pure as an argument");
+        return outer;
+      }
+      if (this.prog.secrets.some((secret) => secret.name === e.n)) {
+        this.err(e.span, `a pure reads its arguments and the shared state, and not the secret ${e.n}`, "read the secret in an effect");
+        return SECRET;
+      }
+    }
     const tag = this.prog.tags.get(e.n);
     if (tag) return { k: "tag", of: tag };
     if (e.n === "Id") return ANY;

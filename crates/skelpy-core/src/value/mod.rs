@@ -8,6 +8,7 @@ pub mod json;
 pub mod personal;
 
 use std::fmt::Write as _;
+use std::sync::Arc;
 
 /// A value. Its kinds are those of the specification; `Int` and `Money` of a program are `Int` and `Money` here.
 #[derive(Clone, Debug)]
@@ -29,10 +30,11 @@ pub enum Value {
         /// The currency, `EUR`.
         currency: String,
     },
-    /// Values in order.
-    List(Vec<Value>),
-    /// Fields in order, with a type's name and its version or without.
-    Rec(Rec),
+    /// Values in order. A list is shared by the values that hold it, as the state, a window's copy, and an event hold
+    /// one list: a copy is a count, and a change makes a list of its own.
+    List(Arc<[Value]>),
+    /// Fields in order, with a type's name and its version or without, shared as a list is.
+    Rec(Arc<Rec>),
     /// A tag of an enum, by its name, `Paid` or `orders.Paid`.
     Tag(String),
     /// An `Option` that holds a value.
@@ -82,7 +84,7 @@ impl Rec {
     /// A record without a type, its fields in the order of their names, as the log writes the records it makes.
     #[must_use]
     pub fn sorted(mut fields: Vec<(String, Value)>) -> Rec {
-        fields.sort_by(|a, b| a.0.cmp(&b.0));
+        fields.sort_by(|a, b| crate::text::order(&a.0, &b.0));
         Rec { fields, ty: None }
     }
 
@@ -164,11 +166,14 @@ impl Value {
     #[must_use]
     pub fn map_children(self, change: &mut impl FnMut(Value) -> Value) -> Value {
         match self {
-            Value::List(items) => Value::List(items.into_iter().map(&mut *change).collect()),
-            Value::Rec(rec) => Value::Rec(Rec {
-                fields: rec.fields.into_iter().map(|(key, child)| (key, change(child))).collect(),
-                ty: rec.ty,
-            }),
+            Value::List(items) => Value::List(items.iter().cloned().map(&mut *change).collect()),
+            Value::Rec(rec) => {
+                let rec = Arc::unwrap_or_clone(rec);
+                Value::Rec(Arc::new(Rec {
+                    fields: rec.fields.into_iter().map(|(key, child)| (key, change(child))).collect(),
+                    ty: rec.ty,
+                }))
+            }
             Value::Some(inner) => Value::Some(Box::new(change(*inner))),
             Value::Personal(personal) => {
                 Value::Personal(Personal { value: Box::new(change(*personal.value)), ..personal })
@@ -321,7 +326,9 @@ mod tests {
     use super::*;
 
     fn rec(fields: &[(&str, Value)]) -> Value {
-        Value::Rec(Rec::sorted(fields.iter().map(|(key, value)| ((*key).to_string(), value.clone())).collect()))
+        Value::Rec(Arc::new(Rec::sorted(
+            fields.iter().map(|(key, value)| ((*key).to_string(), value.clone())).collect(),
+        )))
     }
 
     #[test]
@@ -331,7 +338,7 @@ mod tests {
         assert_eq!(Value::Tag("orders.Paid".into()).show(), "Paid");
         assert_eq!(rec(&[("b", Value::Int(2)), ("a", Value::text("x"))]).show(), "{ a: x, b: 2 }");
         assert_eq!(
-            Value::Some(Box::new(Value::List(vec![Value::Bool(true), Value::None]))).show(),
+            Value::Some(Box::new(Value::List(vec![Value::Bool(true), Value::None].into()))).show(),
             "some([true, none])"
         );
     }
@@ -364,6 +371,6 @@ mod tests {
         assert!(Value::Int(0).is_truthy());
         assert!(!Value::Bool(false).is_truthy());
         assert!(!Value::Forgotten.is_truthy());
-        assert!(rec(&[("x", Value::List(vec![rec(&[("id", Value::Int(1))])]))]).has_field("id"));
+        assert!(rec(&[("x", Value::List(vec![rec(&[("id", Value::Int(1))])].into()))]).has_field("id"));
     }
 }

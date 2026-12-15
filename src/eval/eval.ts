@@ -1,18 +1,13 @@
-import { mentionsField } from "../check/walk.ts";
 import type { SExpr, SType } from "../syntax/expr.ts";
 import { fingerprint, rowAt, rowsWith } from "../value/rows.ts";
 import { equal, field, fitsInt, idOfHex, isTruthy, rec, reveal, shortId, show, vint, vbool, vtext, NONE, type Value } from "../value/value.ts";
 
 export type Env = Map<string, Value>;
 
-export type FoldStat = { collection: string; rows: number; personal: boolean };
-
 export type EvalHooks = {
   idNew?: () => Value;
   versions?: Map<string, number>;
   recordVersion?: (name: string) => number;
-  personal?: (field: SExpr & { k: "field" }) => boolean;
-  onFold?: (stat: FoldStat) => void;
   onRead?: (name: string) => void;
   declassify?: (expr: SExpr, value: Value) => Value;
   onAggregate?: (expr: SExpr, rows: Value[], each: Value[]) => void;
@@ -101,16 +96,12 @@ export function evalExpr(e: SExpr, env: Env, hooks?: EvalHooks): Value {
       const list = evalExpr(e.list, env, hooks);
       if (list.t !== "list") throw new Error("fold expects a list");
       let acc = evalExpr(e.init, env, hooks);
-      const personal = mentionsField(e.body, hooks?.personal ?? (() => false));
-      let rows = 0;
       for (const item of list.xs) {
         const scope = new Map(env);
         scope.set(e.acc, acc);
         scope.set(e.item, item);
-        if (personal && contributes(e.body, scope, hooks, hooks?.personal ?? (() => false))) rows++;
         acc = evalExpr(e.body, scope, hooks);
       }
-      hooks?.onFold?.({ collection: e.list.k === "name" ? e.list.n : "", rows, personal });
       return acc;
     }
     case "map": {
@@ -340,15 +331,6 @@ export function evalHole(e: SExpr, env: Env, pures: Map<string, PureRef>, window
 // `rows[id] is some(row) and row.n > 3` binds `row`.
 export function evalHoleBound(e: SExpr, env: Env, pures: Map<string, PureRef>, window?: WindowHooks): { value: Value; binds: [string, Value][] } {
   return evalBound(e, env, holeHooks(pures, window));
-}
-
-function contributes(expr: SExpr, env: Env, hooks: EvalHooks | undefined, personal: (field: SExpr & { k: "field" }) => boolean): boolean {
-  if (expr.k === "if") {
-    if (mentionsField(expr.cond, personal)) return true;
-    const branch = isTruthy(evalExpr(expr.cond, env, hooks)) ? expr.then : expr.else;
-    return contributes(branch, env, hooks, personal);
-  }
-  return mentionsField(expr, personal);
 }
 
 function indexValue(a: Value, i: Value): Value {

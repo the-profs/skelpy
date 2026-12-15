@@ -1,0 +1,5 @@
+about = "every expression the evaluator knows, as pures that conformance/spec/eval.jsonl calls"
+
+[[step]]
+run = ["check","app.sky","--json"]
+stdout = "{\"ok\":true,\"errors\":[]}\n"

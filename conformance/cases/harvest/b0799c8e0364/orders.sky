@@ -1,0 +1,13 @@
+export effect order(n: Int) {
+  allow anyone
+  if n < 0 {
+    reject "a number"
+  }
+}
+
+export screen Basket {
+  column {
+    text "basket"
+    button "back" -> back()
+  }
+}

@@ -1,0 +1,703 @@
+//! The virtual machine: it runs a function of the code on a stack of values, each name of the function a place in its
+//! frame, and asks the hooks and the names for what the code does not hold.
+
+use super::code::{Code, Func, NO_FIELD, Op};
+use super::library::{Bin, bin, checked, chosen, library, mean, order, parse_int};
+use super::rows::row_at;
+use super::{Hooks, Names, Stop};
+use crate::text;
+use crate::value::{Rec, Value};
+use std::sync::Arc;
+
+/// A machine, which keeps its stack between runs so a run does not make one.
+#[derive(Default)]
+pub struct Machine {
+    stack: Vec<Value>,
+    frames: Vec<Value>,
+    gathered: Vec<(Vec<Value>, Vec<Value>)>,
+    depth: usize,
+}
+
+// What a run reads: the code, the hooks, and the names.
+struct Run<'r> {
+    code: &'r Code,
+    hooks: &'r mut dyn Hooks,
+    names: &'r dyn Names,
+}
+
+impl Machine {
+    /// A machine.
+    #[must_use]
+    pub fn new() -> Machine {
+        Machine::default()
+    }
+
+    /// The value of a function of the code given its arguments, in the order of its names.
+    ///
+    /// # Errors
+    /// When the expression stops: a number outside 64 bits, a name no one gives, a hook that refuses.
+    ///
+    /// # Panics
+    /// When the code is not of a function the code compiled, which is a mistake of the caller.
+    pub fn run(
+        &mut self,
+        code: &Code,
+        func: usize,
+        args: Vec<Value>,
+        hooks: &mut dyn Hooks,
+        names: &dyn Names,
+    ) -> Result<Value, Stop> {
+        self.run_bound(code, func, args, hooks, names).map(|(value, _)| value)
+    }
+
+    /// The value of a condition of the code given its arguments, and the names it binds when it holds.
+    ///
+    /// # Errors
+    /// As `run`.
+    ///
+    /// # Panics
+    /// As `run`.
+    pub fn run_bound(
+        &mut self,
+        code: &Code,
+        func: usize,
+        args: Vec<Value>,
+        hooks: &mut dyn Hooks,
+        names: &dyn Names,
+    ) -> Result<(Value, Vec<(String, Value)>), Stop> {
+        self.stack.clear();
+        self.frames.clear();
+        self.gathered.clear();
+        self.depth = 0;
+        let mut run = Run { code, hooks, names };
+        let f = &code.funcs[func];
+        let base = self.enter(f, args);
+        self.exec(&mut run, f, base, 0, f.ops.len())?;
+        let value = self.stack.pop().expect("a function leaves its value");
+        let binds = if value.is_truthy() {
+            f.binds.iter().map(|(name, slot)| (name.clone(), self.frames[base + usize::from(*slot)].clone())).collect()
+        } else {
+            Vec::new()
+        };
+        Ok((value, binds))
+    }
+
+    // A frame for a function, its parameters given: where it starts.
+    fn enter(&mut self, f: &Func, args: Vec<Value>) -> usize {
+        let base = self.frames.len();
+        self.frames.resize(base + f.slots, Value::None);
+        // A parameter not given is none.
+        for (at, arg) in args.into_iter().take(f.params).enumerate() {
+            self.frames[base + at] = arg;
+        }
+        base
+    }
+
+    fn pop(&mut self) -> Value {
+        self.stack.pop().expect("an operation finds its values on the stack")
+    }
+
+    fn pop_n(&mut self, n: u32) -> Vec<Value> {
+        let at = self.stack.len() - n as usize;
+        self.stack.split_off(at)
+    }
+
+    fn slot(&mut self, base: usize, slot: u16) -> &mut Value {
+        &mut self.frames[base + usize::from(slot)]
+    }
+
+    fn text_held(run: &Run, text: &str) -> Result<(), Stop> {
+        if text.len() > run.hooks.text_max() {
+            return Err(Stop::said("text is over the byte ceiling"));
+        }
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn exec(&mut self, run: &mut Run, f: &Func, base: usize, mut pc: usize, end: usize) -> Result<(), Stop> {
+        let code = run.code;
+        while pc < end {
+            let op = f.ops[pc];
+            pc += 1;
+            match op {
+                Op::Push(at) => self.stack.push(code.consts[at as usize].clone()),
+                Op::Text(at) => {
+                    let value = code.consts[at as usize].clone();
+                    if let Value::Text(text) = &value {
+                        Self::text_held(run, text)?;
+                    }
+                    self.stack.push(value);
+                }
+                Op::Interp(at) => {
+                    let pieces = &code.interps[at as usize];
+                    let holes = pieces.iter().filter(|piece| piece.is_none()).count();
+                    let values = self.pop_n(u32::try_from(holes).expect("few holes"));
+                    let mut values = values.iter();
+                    let mut out = String::new();
+                    for piece in pieces {
+                        match piece {
+                            Some(lit) => out.push_str(&code.strs[*lit as usize]),
+                            None => out.push_str(&values.next().expect("a hole's value").show()),
+                        }
+                    }
+                    Self::text_held(run, &out)?;
+                    self.stack.push(Value::Text(out));
+                }
+                Op::Load(slot) => {
+                    let value = self.slot(base, slot).clone();
+                    self.stack.push(value);
+                }
+                Op::Store(slot) => {
+                    let value = self.pop();
+                    *self.slot(base, slot) = value;
+                }
+                Op::Name { name, tag } => {
+                    let name = code.strs[name as usize].as_str();
+                    run.hooks.read(name);
+                    // Inside an organisation, anyone is anyone who belongs to it, so a guest's call or window reads it
+                    // false.
+                    let value = match run.names.value(name) {
+                        Some(value) => value.clone(),
+                        None if name == "anyone" => Value::Bool(true),
+                        None if tag => Value::Tag(name.to_string()),
+                        None => return Err(Stop::said(format!("unknown name {name}"))),
+                    };
+                    self.stack.push(value);
+                }
+                Op::Pending(name) => self.stack.push(Value::Bool(run.hooks.pending(&code.strs[name as usize]))),
+                Op::Refusal(name) => {
+                    self.stack.push(run.names.value(&code.strs[name as usize]).cloned().unwrap_or(Value::None));
+                }
+                Op::Offline => self.stack.push(Value::Bool(run.hooks.offline())),
+                Op::Phrase(at) => {
+                    let phrase = &code.phrases[at as usize];
+                    let mut out = String::new();
+                    if let Some(Value::List(parts)) = run.names.value(&code.strs[phrase.key as usize]).cloned() {
+                        for part in parts.iter() {
+                            match part {
+                                // An argument the text names and the call does not give shows nothing.
+                                Value::Int(n) => {
+                                    if let Some((start, stop)) =
+                                        usize::try_from(*n).ok().and_then(|n| phrase.args.get(n))
+                                    {
+                                        self.exec(run, f, base, *start, *stop)?;
+                                        out.push_str(&self.pop().show());
+                                    }
+                                }
+                                Value::Text(text) => out.push_str(text),
+                                _ => {}
+                            }
+                        }
+                    }
+                    self.stack.push(Value::Text(out));
+                    pc = phrase.after as usize;
+                }
+                Op::Forgotten => {
+                    let who = self.pop();
+                    self.stack.push(Value::Bool(run.hooks.forgotten(&who)));
+                }
+                Op::Related(at) => {
+                    let given = self.pop();
+                    let who = self.pop();
+                    let rows = self.pop();
+                    self.stack.push(Value::Bool(related(&code.relations[at as usize], &rows, &who, &given)));
+                }
+                Op::Some => {
+                    let value = self.pop();
+                    self.stack.push(Value::Some(Box::new(value)));
+                }
+                Op::IsNone => {
+                    let value = self.pop();
+                    // What reaches only another window is sealed here, and is nothing.
+                    self.stack.push(Value::Bool(matches!(value, Value::None | Value::Sealed)));
+                }
+                Op::IsSome => {
+                    let value = self.pop();
+                    self.stack.push(Value::Bool(matches!(value, Value::Some(_))));
+                }
+                Op::IsTag(name) => {
+                    let value = self.pop();
+                    let held = matches!(&value, Value::Tag(tag) if *tag == code.strs[name as usize]);
+                    self.stack.push(Value::Bool(held));
+                }
+                Op::BindSome(slot) => {
+                    let value = self.pop();
+                    let held = if let Value::Some(inner) = value {
+                        *self.slot(base, slot) = *inner;
+                        true
+                    } else {
+                        false
+                    };
+                    self.stack.push(Value::Bool(held));
+                }
+                Op::Jump(to) => pc = to as usize,
+                Op::JumpUnless(to) => {
+                    if !self.pop().is_truthy() {
+                        pc = to as usize;
+                    }
+                }
+                Op::AndElse(to) => {
+                    if !self.pop().is_truthy() {
+                        self.stack.push(Value::Bool(false));
+                        pc = to as usize;
+                    }
+                }
+                Op::OrElse(to) => {
+                    if self.pop().is_truthy() {
+                        self.stack.push(Value::Bool(true));
+                        pc = to as usize;
+                    }
+                }
+                Op::Truth | Op::Not => {
+                    let held = self.pop().is_truthy();
+                    self.stack.push(Value::Bool(if matches!(op, Op::Not) { !held } else { held }));
+                }
+                Op::Neg => {
+                    let value = match self.pop() {
+                        Value::Money { amount, currency } => {
+                            Value::Money { amount: checked(amount.checked_neg(), "-")?, currency }
+                        }
+                        Value::Int(n) => Value::Int(checked(n.checked_neg(), "-")?),
+                        _ => return Err(Stop::said("neg expects int")),
+                    };
+                    self.stack.push(value);
+                }
+                Op::Bin(op) => {
+                    let b = self.pop();
+                    let a = self.pop();
+                    self.stack.push(bin(op, &a, &b)?);
+                }
+                Op::Server(text) => {
+                    if !run.hooks.server() {
+                        return Err(Stop::said(code.strs[text as usize].clone()));
+                    }
+                }
+                Op::Declassify(site) => {
+                    let value = self.pop();
+                    let value = run.hooks.declassify(&code.sites[site as usize], value)?;
+                    self.stack.push(value);
+                }
+                Op::Field { name, blank, end } => {
+                    let name = code.strs[name as usize].as_str();
+                    let value = match self.pop() {
+                        Value::Some(inner) => *inner,
+                        other => other,
+                    };
+                    if matches!(value, Value::None) {
+                        self.stack.push(Value::None);
+                        pc = end as usize;
+                        continue;
+                    }
+                    let Some(field) = value.field(name).map(Value::reveal) else {
+                        return Err(Stop::said(format!("missing field {name}")));
+                    };
+                    // A forgotten value is read as the empty value of its kind, which the checker wrote: it no longer
+                    // counts.
+                    if blank && matches!(field, Value::Forgotten) {
+                        continue;
+                    }
+                    self.stack.push(field.clone());
+                    pc = end as usize;
+                }
+                Op::Index => {
+                    let key = self.pop();
+                    let list = self.pop();
+                    let Value::List(rows) = list else {
+                        self.stack.push(Value::None);
+                        continue;
+                    };
+                    let at = match &key {
+                        Value::Int(n) => usize::try_from(*n).ok().filter(|at| *at < rows.len()),
+                        _ => row_at(&rows, &key),
+                    };
+                    self.stack.push(at.map_or(Value::None, |at| Value::Some(Box::new(rows[at].clone()))));
+                }
+                Op::List(n) => {
+                    let items = self.pop_n(n);
+                    self.stack.push(Value::List(items.into()));
+                }
+                Op::Currency(cur) => {
+                    let Value::Int(amount) = self.pop() else {
+                        return Err(Stop::said("money suffix expects an int"));
+                    };
+                    self.stack.push(Value::Money { amount, currency: code.strs[cur as usize].clone() });
+                }
+                Op::Record(at) => {
+                    let (name, fields) = &code.records[at as usize];
+                    let values = self.pop_n(u32::try_from(fields.len()).expect("few fields"));
+                    // A field written twice holds what it was given last.
+                    let mut written: Vec<(String, Value)> = Vec::new();
+                    for (field, value) in fields.iter().zip(values) {
+                        let field = &code.strs[*field as usize];
+                        match written.iter_mut().find(|(known, _)| known == field) {
+                            Some(held) => held.1 = value,
+                            None => written.push((field.clone(), value)),
+                        }
+                    }
+                    let name = &code.strs[*name as usize];
+                    let mut rec = Rec::sorted(written);
+                    rec.ty = Some((name.clone(), run.hooks.version(name).unwrap_or(1)));
+                    self.stack.push(Value::Rec(Arc::new(rec)));
+                }
+                Op::IfMessage { name, other } => {
+                    if !run.hooks.is_message(&code.strs[name as usize]) {
+                        pc = other as usize;
+                    }
+                }
+                Op::Message { name, n } => {
+                    let args = self.pop_n(n);
+                    let value = run.hooks.message(&code.strs[name as usize], args, run.names)?;
+                    self.stack.push(value);
+                }
+                Op::Least(min) => {
+                    let b = self.pop().reveal().clone();
+                    let a = self.pop().reveal().clone();
+                    let less = order(&a, &b)?.is_le();
+                    self.stack.push(if less == min { a } else { b });
+                }
+                Op::ListOf(text) => {
+                    if !matches!(self.stack.last(), Some(Value::List(_))) {
+                        return Err(Stop::said(code.strs[text as usize].clone()));
+                    }
+                }
+                Op::Append => {
+                    let item = self.pop();
+                    let Value::List(items) = self.pop() else { unreachable!("append is given a list") };
+                    self.stack.push(Value::List(items.iter().cloned().chain([item]).collect()));
+                }
+                Op::Call { func, n } => {
+                    let callee = &code.funcs[func as usize];
+                    if run.hooks.pure_depth().is_some_and(|depth| self.depth >= depth) {
+                        return Err(Stop::said(format!("{} calls pures too deep", callee.name)));
+                    }
+                    let args = self.pop_n(n);
+                    let inner = self.enter(callee, args);
+                    self.depth += 1;
+                    self.exec(run, callee, inner, 0, callee.ops.len())?;
+                    self.depth -= 1;
+                    self.frames.truncate(inner);
+                }
+                Op::Fail(text) => return Err(Stop::said(code.strs[text as usize].clone())),
+                Op::Query { sql, read, n } => {
+                    let params = self.pop_n(n);
+                    let db = self.pop();
+                    let read = code.reads[read as usize].as_ref();
+                    let value = run.hooks.query(&db, &code.strs[sql as usize], params, read)?;
+                    self.stack.push(value);
+                }
+                Op::SecretOr(text) => {
+                    if !matches!(self.stack.last(), Some(Value::Tag(name)) if name.starts_with("secret:")) {
+                        return Err(Stop::said(code.strs[text as usize].clone()));
+                    }
+                }
+                Op::Outside { method, kind, n } => {
+                    let args = self.pop_n(n);
+                    let system = self.pop();
+                    let kind = code.kinds[kind as usize].as_ref();
+                    let value = run.hooks.outside(&system, &code.strs[method as usize], args, kind)?;
+                    self.stack.push(value);
+                }
+                Op::Verify => {
+                    let Value::Text(text) = self.pop() else { return Err(Stop::said("verify takes a Text")) };
+                    let secret = self.pop();
+                    let held = run.hooks.verify(&secret, &text)?;
+                    self.stack.push(Value::Bool(held));
+                }
+                Op::IdNew => {
+                    let id = run.hooks.id_new()?;
+                    self.stack.push(id);
+                }
+                Op::IdParse => {
+                    let Value::Text(given) = self.pop().reveal().clone() else {
+                        return Err(Stop::said("Id.parse takes a Text"));
+                    };
+                    let id = Value::id_of_hex(&text::trim(&given).to_lowercase());
+                    self.stack.push(id.map_or(Value::None, |id| Value::Some(Box::new(id))));
+                }
+                Op::IntGuard(text) => {
+                    if run.names.value("Int").is_some() {
+                        return Err(Stop::said(code.strs[text as usize].clone()));
+                    }
+                }
+                Op::IntParse => {
+                    let Value::Text(given) = self.pop().reveal().clone() else {
+                        return Err(Stop::said("Int.parse takes a Text"));
+                    };
+                    self.stack.push(parse_int(&given));
+                }
+                Op::Short => {
+                    let short = self.pop().short().ok_or_else(|| Stop::said("short is asked of an Id"))?;
+                    self.stack.push(Value::Text(short));
+                }
+                Op::Library { lib, n, name } => {
+                    let args: Vec<Value> = self.pop_n(u32::from(n)).iter().map(|arg| arg.reveal().clone()).collect();
+                    let recv = self.pop();
+                    let Some(value) = library(recv.reveal(), lib, &args)? else {
+                        return Err(Stop::said(code.strs[name as usize].clone()));
+                    };
+                    self.stack.push(value);
+                }
+                Op::Contains => {
+                    let part = self.pop();
+                    let whole = self.pop();
+                    let (Value::Text(whole), Value::Text(part)) = (whole, part) else {
+                        return Err(Stop::said("contains expects text"));
+                    };
+                    self.stack.push(Value::Bool(whole.contains(&part)));
+                }
+                Op::Of => {
+                    let name = self.pop();
+                    let recv = self.pop();
+                    let want = if let Value::Text(want) = &name { want.as_str() } else { "" };
+                    let Some(Value::List(names)) = recv.field("names") else {
+                        return Err(Stop::said("of is not a value expression"));
+                    };
+                    let times = names.iter().filter(|item| matches!(item, Value::Text(text) if text == want)).count();
+                    self.stack.push(Value::Int(i64::try_from(times).unwrap_or(i64::MAX)));
+                }
+                Op::Start(slot) => *self.slot(base, slot) = Value::Int(0),
+                Op::Next { list, at, item, exit } => {
+                    let Value::Int(n) = *self.slot(base, at) else { unreachable!("a count") };
+                    let Value::List(rows) = self.slot(base, list).clone() else { unreachable!("a list walked") };
+                    match usize::try_from(n).ok().and_then(|n| rows.get(n)) {
+                        Some(row) => {
+                            *self.slot(base, item) = row.clone();
+                            *self.slot(base, at) = Value::Int(n + 1);
+                        }
+                        None => pc = exit as usize,
+                    }
+                }
+                Op::Gather => self.gathered.push((Vec::new(), Vec::new())),
+                Op::Keep(item) => {
+                    let value = self.pop();
+                    let row = self.slot(base, item).clone();
+                    let (rows, each) = self.gathered.last_mut().expect("a map gathers");
+                    rows.push(row);
+                    each.push(value);
+                }
+                Op::Gathered => {
+                    let (_, each) = self.gathered.pop().expect("a map gathers");
+                    self.stack.push(Value::List(each.into()));
+                }
+                Op::Choose { last, by } => {
+                    let (rows, held) = self.gathered.pop().expect("a map gathers");
+                    let by = (by != NO_FIELD).then(|| code.strs[by as usize].as_str());
+                    self.stack.push(chosen(&rows, &held, last, by)?);
+                }
+                Op::Totalled(at) => {
+                    let (rows, each) = self.gathered.last().expect("a map gathers");
+                    run.hooks.on_aggregate(&code.totals[at as usize], rows, each);
+                }
+                Op::Count => {
+                    let (_, each) = self.gathered.pop().expect("a map gathers");
+                    let held = each.iter().filter(|value| value.is_truthy()).count();
+                    self.stack.push(Value::Int(i64::try_from(held).unwrap_or(i64::MAX)));
+                }
+                Op::Mean => {
+                    let (_, each) = self.gathered.pop().expect("a map gathers");
+                    self.stack.push(mean(&each)?);
+                }
+                Op::Sum => {
+                    let start = self.pop();
+                    let (_, each) = self.gathered.pop().expect("a map gathers");
+                    let mut total = start;
+                    for value in each {
+                        total = bin(Bin::Add, &total, &value)?;
+                    }
+                    self.stack.push(total);
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+// Whether a row of the relation ties the person to the row: one whose field `by` names the row, whose `person` is the
+// person, and whose role, when roles are asked, is one of them.
+fn related(relation: &super::code::RelationCode, rows: &Value, who: &Value, given: &Value) -> bool {
+    let who = who.reveal();
+    let given = given.reveal();
+    let row = if matches!(given, Value::Rec(_)) {
+        match given.field("id") {
+            Some(id) => id.reveal(),
+            None => return false,
+        }
+    } else {
+        given
+    };
+    let Value::List(ties) = rows else { return false };
+    ties.iter().any(|tie| {
+        let (Some(by), Some(person)) = (tie.field(&relation.by), tie.field("person")) else { return false };
+        if by.reveal() != row || person.reveal() != who {
+            return false;
+        }
+        let Some(roles) = &relation.roles else { return true };
+        matches!(tie.field("role").map(Value::reveal), Some(Value::Tag(role)) if roles.contains(role))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::check::compile::compile;
+    use crate::errors::Span;
+    use crate::eval::code::Code;
+    use crate::eval::machine::Machine;
+    use crate::eval::{Hooks, NoHooks, NoNames, Stop};
+    use crate::syntax::ast::{Expr, ExprKind, ItemKind};
+    use crate::syntax::parser::parse;
+    use crate::value::{Rec, Value};
+    use std::collections::HashMap;
+    use std::sync::Arc;
+
+    // The value of an expression, read as the body of a pure, as the first build's tests read it.
+    fn value(text: &str) -> String {
+        let items = parse(&format!("pure p() -> Int {{ {text} }}"), None).expect("it parses");
+        let ItemKind::Pure(pure) = &items[0].kind else { panic!("a pure") };
+        let mut code = nothing();
+        let func = code.add(&pure.body, &[]);
+        Machine::new().run(&code, func, Vec::new(), &mut NoHooks, &NoNames).expect("it runs").show()
+    }
+
+    #[test]
+    fn a_mean_is_to_the_nearest_unit_a_half_up() {
+        assert_eq!(value("mean([1, 2]) { x in x }"), "some(2)");
+        assert_eq!(value("mean([1, 2, 2]) { x in x }"), "some(2)");
+        assert_eq!(value("mean([-1, -2]) { x in x }"), "some(-1)");
+        assert_eq!(value("mean([-1, -2, -2]) { x in x }"), "some(-2)");
+        assert_eq!(value("mean([100 eur, 200 eur]) { x in x }"), value("some(150 eur)"));
+        assert_eq!(value("mean([1 eur, 2 eur]) { x in x }"), value("some(2 eur)"));
+        assert_eq!(value("mean([1, 2, 3]) { x in x where x > 5 }"), "none");
+    }
+
+    fn expr(kind: ExprKind) -> Expr {
+        Expr { span: Span::default(), kind, level: 0, id: 0 }
+    }
+
+    fn name(name: &str) -> Expr {
+        expr(ExprKind::Name(name.into()))
+    }
+
+    fn nothing() -> Code {
+        Code::new(&compile(Vec::new()).expect("a program of nothing"))
+    }
+
+    // A window's hooks: a call of `place` is on its way.
+    struct Window;
+
+    impl Hooks for Window {
+        fn pending(&self, name: &str) -> bool {
+            name == "place"
+        }
+    }
+
+    #[test]
+    fn a_condition_names_what_it_finds_when_it_holds() {
+        let items =
+            parse("pure p(xs: List[Int]) -> Bool { xs[0] is some(first) and first > 1 }", None).expect("it parses");
+        let ItemKind::Pure(pure) = &items[0].kind else { panic!("a pure") };
+        let mut code = nothing();
+        let func = code.add_bound(&pure.body, &["xs"]);
+        let list = |n| Value::List(vec![Value::Int(n)].into());
+        let mut machine = Machine::new();
+        let held = machine.run_bound(&code, func, vec![list(5)], &mut NoHooks, &NoNames).expect("it runs");
+        assert_eq!(held, (Value::Bool(true), vec![("first".to_string(), Value::Int(5))]));
+        let not = machine.run_bound(&code, func, vec![list(1)], &mut NoHooks, &NoNames).expect("it runs");
+        assert_eq!(not, (Value::Bool(false), Vec::new()));
+    }
+
+    #[test]
+    fn a_window_reads_its_texts_its_refusals_and_its_calls_on_their_way() {
+        // `t.left(n, n / zero)` of the text "{0} left of {0}", which shows the first argument twice and not the second.
+        let divided = ExprKind::Binop { op: "/".into(), a: Box::new(name("n")), b: Box::new(name("zero")) };
+        let phrase =
+            expr(ExprKind::Phrase { set: "t".into(), key: "left".into(), args: vec![name("n"), expr(divided)] });
+        let mut names: HashMap<String, Value> = HashMap::new();
+        names.insert(
+            "t:t:left".into(),
+            Value::List(vec![Value::Int(0), Value::text(" left of "), Value::Int(0)].into()),
+        );
+        names.insert("n".into(), Value::Int(3));
+        names.insert("zero".into(), Value::Int(0));
+        names.insert("refusal:place".into(), Value::Some(Box::new(Value::text("sold out"))));
+        let mut code = nothing();
+        let mut machine = Machine::new();
+        // The second argument, which would divide by zero, is not worked out: the text does not show it.
+        let func = code.add(&phrase, &[]);
+        assert_eq!(machine.run(&code, func, Vec::new(), &mut Window, &names), Ok(Value::text("3 left of 3")));
+        let func = code.add(&expr(ExprKind::Refusal("place".into())), &[]);
+        let refusal = machine.run(&code, func, Vec::new(), &mut Window, &names).map(|value| value.show());
+        assert_eq!(refusal, Ok("some(sold out)".into()));
+        let func = code.add(&expr(ExprKind::Pending("place".into())), &[]);
+        assert_eq!(machine.run(&code, func, Vec::new(), &mut Window, &names), Ok(Value::Bool(true)));
+        let func = code.add(&expr(ExprKind::Offline), &[]);
+        assert_eq!(machine.run(&code, func, Vec::new(), &mut Window, &names), Ok(Value::Bool(false)));
+    }
+
+    #[test]
+    fn a_person_is_related_to_a_row_by_a_row_of_the_relation() {
+        let member = |project: u8, person: u8, role: &str| {
+            Value::Rec(Arc::new(Rec::sorted(vec![
+                ("project".into(), Value::Id([project; 16])),
+                ("person".into(), Value::Id([person; 16])),
+                ("role".into(), Value::Tag(role.into())),
+            ])))
+        };
+        let related = |roles: Option<Vec<String>>| {
+            expr(ExprKind::Related {
+                who: Box::new(name("who")),
+                row: Box::new(name("row")),
+                relation: "members".into(),
+                roles,
+                rows: Some(Box::new(name("members"))),
+                by: Some("project".into()),
+            })
+        };
+        let mut code = nothing();
+        let any = code.add(&related(None), &["who", "row"]);
+        let owners = code.add(&related(Some(vec!["Owner".into()])), &["who", "row"]);
+        let mut names: HashMap<String, Value> = HashMap::new();
+        names.insert("members".into(), Value::List(vec![member(1, 7, "Editor"), member(2, 8, "Owner")].into()));
+        let project = |id: u8| Value::Rec(Arc::new(Rec::sorted(vec![("id".into(), Value::Id([id; 16]))])));
+        let mut machine = Machine::new();
+        let mut ask = |func, who: u8, row: Value| {
+            machine.run(&code, func, vec![Value::Id([who; 16]), row], &mut NoHooks, &names).expect("it runs")
+        };
+        assert_eq!(ask(any, 7, project(1)), Value::Bool(true));
+        assert_eq!(ask(any, 7, Value::Id([1; 16])), Value::Bool(true));
+        assert_eq!(ask(owners, 7, project(1)), Value::Bool(false));
+        assert_eq!(ask(owners, 8, project(2)), Value::Bool(true));
+        assert_eq!(ask(any, 8, project(1)), Value::Bool(false));
+    }
+
+    #[test]
+    fn a_preview_gives_the_pure_its_arguments() {
+        let prog = compile(
+            parse("pure with_coffee(total: Money[eur]) -> Money[eur] { total + 120 eur }", None).expect("it parses"),
+        )
+        .expect("it compiles");
+        let mut code = Code::new(&prog);
+        let preview = expr(ExprKind::Preview {
+            name: "with_coffee".into(),
+            args: vec![expr(ExprKind::Money { cents: 500, cur: "EUR".into() })],
+        });
+        let func = code.add(&preview, &[]);
+        let shown = Machine::new().run(&code, func, Vec::new(), &mut NoHooks, &NoNames);
+        assert_eq!(shown, Ok(Value::Money { amount: 620, currency: "EUR".into() }));
+    }
+
+    #[test]
+    fn a_text_over_the_ceiling_stops() {
+        let items = parse("pure p(t: Text) -> Text { \"{t}{t}\" }", None).expect("it parses");
+        let ItemKind::Pure(pure) = &items[0].kind else { panic!("a pure") };
+        let mut code = nothing();
+        let func = code.add(&pure.body, &["t"]);
+        let ran = Machine::new().run(&code, func, vec![Value::text("a".repeat(2049))], &mut NoHooks, &NoNames);
+        assert_eq!(ran, Err(Stop::said("text is over the byte ceiling")));
+    }
+
+    #[test]
+    fn a_map_keeps_the_rows_its_where_keeps_as_a_sum_does() {
+        assert_eq!(value("map([1, 2, 3, 4]) { x in x * 10 where x > 2 }"), "[30, 40]");
+        assert_eq!(value("map([1, 2]) { x in x where x > 5 }"), "[]");
+    }
+}

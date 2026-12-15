@@ -137,7 +137,7 @@ A name means one thing, and the compiler holds a program to it.
 
 Every parameter declares its type: `effect buy(id: Id)`. A missing type does not compile. The call site does not repeat it: `buy(order)`.
 
-An enum, a record, or a message name is a type too: `state: State`, `owner: Customer`, `credit: Credit`. `List[Item]` and `Option[Int]` say what a list or an Option holds. A `shared` may say its type too, `shared items: List[Item] = []`, and then the compiler holds every write and every read of it to that, even when no effect writes a row into it. Without it the kind is what the first value and the writes show. A type that is none of these does not compile.
+An enum, a record, or a message name is a type too: `state: State`, `owner: Customer`, `credit: Credit`. `List[Item]` and `Option[Int]` say what a list or an Option holds. A `shared` may say its type too, `shared items: List[Item] = []`, and then the compiler holds every write and every read of it to that, even when no effect writes a row into it. Without it the kind is what the first value and the writes show. The start of a `shared` is worked out when the program starts, before there is any state: it reads no other shared, and calls only pures that read nothing but their arguments, `shared limit: Int = doubled(50)`. A type that is none of these does not compile.
 
 ### What the compiler checks
 
@@ -272,6 +272,7 @@ Every line has a form that the program can carry out, and the compiler refuses t
 - A value on a line of its own is what an effect gives back: its last line, or the last line of the branches of its last `if`. Any expression can be that value. Anywhere else, and in a test, it does not compile: a test checks with `expect`.
 - A field is written on a row that is there, `rows[id].field <- value`; on a key with no row the effect stops with `unavailable` and writes nothing. A row is made whole, `rows[id] <- Record { ... }`.
 - A pure does not call itself, directly or through other pures. `fold`, `map`, `sum`, `count`, and `mean` are the loops, and each ends with the list it walks.
+- A pure reads its arguments and the shared state, wherever it is called, in an effect or in a screen. `caller`, `operator`, `clock`, `tenant`, `anyone`, a gate, and a secret are not read in it: what it needs of them is given to it as an argument, `pure mine(who: Id)` called as `mine(caller)`.
 - An effect is called on a line of its own, `buy(id)`, or as `let x = effect(...)`, which gives its result. Inside an expression, and in a `pure`, it does not compile. `let x = pure(...)` is a value like any other.
 - `=` changes a `local` or a `presence` of a screen, and in an effect it changes the one of the caller's window. `<-` is the only write of shared state, so `n = 5` on a shared `n` does not compile. A name that an effect made, a parameter or a `let`, is not changed, and a name that no screen has is an error with the nearest one offered.
 - `drop rows[id]` drops a row of a collection.

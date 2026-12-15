@@ -4,9 +4,11 @@
 
 pub mod check;
 pub mod errors;
+pub mod eval;
 pub mod hash;
 pub mod package;
 pub mod syntax;
+pub mod text;
 pub mod value;
 pub mod zones;
 

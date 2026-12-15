@@ -3,6 +3,7 @@
 
 use super::{Rec, Value};
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 /// The key a row answers to: its `id` as it is shown, or the row itself shown when it has none.
 #[must_use]
@@ -47,12 +48,12 @@ pub fn row_delta(before: Option<&Value>, after: &Value) -> Value {
     let kept = old_keys.iter().filter(|key| current.contains_key(*key));
     let added = keys.iter().filter(|key| !previous.contains_key(*key));
     let moved = kept.chain(added).zip(&keys).any(|(one, other)| one != other);
-    let mut fields = vec![("drop".to_string(), Value::List(drop)), ("k".to_string(), Value::text("delta"))];
+    let mut fields = vec![("drop".to_string(), Value::List(drop.into())), ("k".to_string(), Value::text("delta"))];
     if moved {
         fields.push(("order".to_string(), Value::List(keys.iter().map(Value::text).collect())));
     }
-    fields.push(("upsert".to_string(), Value::List(upsert)));
-    Value::Rec(Rec { fields, ty: None })
+    fields.push(("upsert".to_string(), Value::List(upsert.into())));
+    Value::Rec(Arc::new(Rec { fields, ty: None }))
 }
 
 /// The rows a window holds after a delta.
@@ -86,7 +87,7 @@ pub fn apply_delta(current: Option<&Value>, delta: &Value) -> Value {
         // A row the order does not name goes last, and rows keep their order among themselves.
         kept.sort_by_key(|row| at.get(row_key(row).as_str()).copied().unwrap_or(usize::MAX));
     }
-    Value::List(kept)
+    Value::List(kept.into())
 }
 
 #[cfg(test)]
@@ -94,13 +95,13 @@ mod tests {
     use super::*;
 
     fn row(id: i64, qty: i64) -> Value {
-        Value::Rec(Rec::sorted(vec![("id".into(), Value::Int(id)), ("qty".into(), Value::Int(qty))]))
+        Value::Rec(Arc::new(Rec::sorted(vec![("id".into(), Value::Int(id)), ("qty".into(), Value::Int(qty))])))
     }
 
     #[test]
     fn a_delta_takes_the_rows_held_to_the_rows_asked() {
-        let before = Value::List(vec![row(1, 1), row(2, 2), row(3, 3)]);
-        let after = Value::List(vec![row(1, 1), row(3, 4), row(5, 5)]);
+        let before = Value::List(vec![row(1, 1), row(2, 2), row(3, 3)].into());
+        let after = Value::List(vec![row(1, 1), row(3, 4), row(5, 5)].into());
         let delta = row_delta(Some(&before), &after);
         assert!(is_delta(&delta));
         assert_eq!(delta.field("drop").unwrap().items(), &[Value::text("2")]);
@@ -111,8 +112,8 @@ mod tests {
 
     #[test]
     fn a_delta_says_the_order_when_it_is_another() {
-        let before = Value::List(vec![row(1, 1), row(2, 2)]);
-        let after = Value::List(vec![row(3, 3), row(2, 2), row(1, 1)]);
+        let before = Value::List(vec![row(1, 1), row(2, 2)].into());
+        let after = Value::List(vec![row(3, 3), row(2, 2), row(1, 1)].into());
         let delta = row_delta(Some(&before), &after);
         assert_eq!(delta.field("order").unwrap().items(), &[Value::text("3"), Value::text("2"), Value::text("1")]);
         assert_eq!(apply_delta(Some(&before), &delta), after);

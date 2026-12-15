@@ -1,0 +1,68 @@
+import orders
+
+record Item {
+  id: Id
+  name: Text
+  price: Money[eur]
+}
+
+view Card(Item) {
+  allow anyone
+  id
+  name
+  price
+}
+
+shared items: List[Item] = []
+shared added = 0
+
+flow all(items) as Card limit 20
+
+pure label(n: Int) -> Text {
+  "{n} added"
+}
+
+pure short(t: Text) -> Bool {
+  t.length() <= 20
+}
+
+effect add(name: Text, price: Int) {
+  allow anyone
+  if name == "" {
+    reject "a name"
+  }
+  let id = Id.new()
+  items[id] <- Item { id: id, name: name, price: 100 eur }
+  added <- added + 1
+}
+
+component Price(amount: Money[eur], on_more: Action) {
+  row gap 4 {
+    text "{amount}" ink "#333333" size 14
+    button "more" -> on_more()
+  }
+}
+
+screen Home sees Card {
+  local name = ""
+  local price = 1
+  column gap 12 {
+    form {
+      input name label "Name" check short hint "at most 20" placeholder "a name"
+      input price: Int label "Price"
+      button "Add" -> add(name, price)
+      if refusal add is some(why) {
+        text "{why}"
+      }
+    }
+    text "{label(added)}"
+    scroll {
+      for i in all key i.id {
+        Price(i.price, on_more: { go orders.Basket })
+      }
+    }
+    layer {
+      text "a & b < {added}"
+    }
+  }
+}

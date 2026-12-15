@@ -1,0 +1,2 @@
+secret key = env("KEY")
+pure ok(t: Text) -> Bool { key.verify(t) }
