@@ -89,7 +89,8 @@ fn check(folder: &Path, command: &[String], index: usize) -> Result<(), String> 
 
 fn one_step(step: &Step, command: &[String], dir: &Path) -> Result<(), String> {
     let limit = Duration::from_secs(step.timeout.unwrap_or(60));
-    let out = run::run(command, &step.run, dir, step.stdin.as_deref(), limit)?;
+    let at = step.cwd.as_ref().map_or_else(|| dir.to_path_buf(), |cwd| dir.join(cwd));
+    let out = run::run(command, &step.run, &at, step.stdin.as_deref(), limit)?;
     let here = dir.to_string_lossy().to_string();
     let stdout = pattern::normalize(&out.stdout, &here);
     let stderr = pattern::normalize(&out.stderr, &here);

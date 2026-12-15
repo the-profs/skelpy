@@ -1,0 +1,34 @@
+about = "the program of examples/bistro, as it is in the repository: what check, graph, map, surface, processing, place, test, its simulation, and security say of it"
+from = "examples/bistro"
+
+[[step]]
+run = ["check", "."]
+
+[[step]]
+run = ["graph", "."]
+
+[[step]]
+run = ["map", "."]
+
+[[step]]
+run = ["map", ".", "--json"]
+
+[[step]]
+run = ["surface", "."]
+
+[[step]]
+run = ["processing", "."]
+
+[[step]]
+run = ["place", "."]
+
+[[step]]
+run = ["test", "."]
+
+[[step]]
+run = ["test", ".", "--simulate", "--runs", "30"]
+timeout = 300
+
+[[step]]
+run = ["security", ".", "--json", "--runs", "10"]
+timeout = 300

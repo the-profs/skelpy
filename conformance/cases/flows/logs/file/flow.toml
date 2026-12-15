@@ -1,0 +1,37 @@
+about = "a log the TypeScript build 0.5.0 wrote in the file of 0.3, with 6 calls of two people: why, person, check --log, call, forget, copy, and restore on it"
+
+[[step]]
+run = ["why","app.sky","count"]
+
+[[step]]
+run = ["why","app.sky","notes"]
+
+[[step]]
+run = ["person","fa3155d0bc0a40d09996aac0964eefb4","app.sky"]
+
+[[step]]
+run = ["check","app.sky","--log","app.sky.log"]
+
+[[step]]
+run = ["call","bump","app.sky"]
+
+[[step]]
+run = ["why","app.sky","count"]
+
+[[step]]
+run = ["forget","fa3155d0bc0a40d09996aac0964eefb4","app.sky"]
+
+[[step]]
+run = ["person","fa3155d0bc0a40d09996aac0964eefb4","app.sky"]
+
+[[step]]
+run = ["person","368a396d45bb974598644360d91b47e8","app.sky"]
+
+[[step]]
+run = ["copy","app.sky","copy.log"]
+
+[[step]]
+run = ["restore","copy.log","app.sky"]
+
+[[step]]
+run = ["why","app.sky","count"]

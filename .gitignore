@@ -19,3 +19,7 @@ measure/work/
 
 # What Cargo builds.
 target/
+
+# The logs of the conformance suite are what a build wrote, kept as they are.
+!conformance/cases/**/*.log
+!conformance/cases/**/*.log.keys

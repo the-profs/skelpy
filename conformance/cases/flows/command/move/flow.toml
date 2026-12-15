@@ -1,0 +1,21 @@
+about = "move rewrites every file that names what moved, writes was on a stored name, and refuses a move after which the program would not compile"
+
+[[step]]
+run = ["graph", "app.sky"]
+
+[[step]]
+run = ["move", "shop.fee", "bill", "app.sky"]
+files = ["app.sky", "bill.sky", "shop.sky"]
+
+[[step]]
+run = ["move", "shop.orders,shop.order", "orders", "app.sky"]
+files = ["app.sky", "bill.sky", "shop.sky", "orders.sky"]
+
+[[step]]
+run = ["move", "orders.order", "app", "app.sky"]
+
+[[step]]
+run = ["check", "app.sky"]
+
+[[step]]
+run = ["test", "app.sky"]

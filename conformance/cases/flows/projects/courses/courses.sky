@@ -1,0 +1,23 @@
+// Evening courses of a language school. The office opens courses and adds seats. A student enrols; a seat is
+// taken, or the student waits. The teacher of a course marks its students. A name and a mark are the student's.
+
+// A student asks to be forgotten: the name and the marks go, and the place in the course stays.
+export effect forget_me() {
+  allow anyone
+  forget caller
+}
+
+// The seats of each course with its title, read from a copy of the catalog, which may be a moment old: a course
+// opened a moment ago shows its seats, and its title as soon as the copy has it.
+import catalog
+import seats
+
+export view SeatsOfCourse(seats.Seats) {
+  allow anyone
+  id
+  left
+  title = catalog.course_titles[id].title
+}
+
+export flow seats_left(seats.seats) as SeatsOfCourse limit 50
+

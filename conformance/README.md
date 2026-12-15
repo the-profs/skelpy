@@ -30,7 +30,8 @@ stdout_json = '{"ok": false, "errors": [{"file": "app.sky", "line": 5, "col": 10
 
 A step is one run of `skelpy`, with:
 
-- `run`, the arguments; `stdin`, what it is given to read;
+- `run`, the arguments; `cwd`, the folder of the case it runs in, as a command run in a program's folder is; `stdin`,
+  what it is given to read;
 - `exit`, its exit code, 0 when not said;
 - `stdout` or `stdout_json`, and `stderr`, what it writes; a stream a step does not name must be empty, so a case says
   all that comes out;
@@ -65,3 +66,23 @@ bun conformance/harvest/make.ts /tmp/harvest
 `record.ts` writes down each program the tests load, and `make.ts` makes the folder again from nothing. A change of
 the TypeScript build that changes what it says of a program makes the harvest again in the same commit; CI makes it
 and fails when it differs from what is committed. A harvested case is never edited by hand.
+
+## Flows
+
+`cases/flows/` holds what a person does with the command, step by step: each folder has a program, the files it
+needs, and `flow.toml`, which says what is run, as a case does, and which files a step writes; `flows.ts` writes its
+`case.toml` beside it, with what the TypeScript command gives at each step, run twice in two folders, so what differs
+from run to run, an `Id`, a time, is written as its placeholder. A flow may say `from`, a folder of the repository,
+an example or a project, which is copied into it first, so the case runs on the program as the repository has it.
+The flows are the command's help and `explain`; `agents`, `check --fix`, `move`, `call`, `operator`, the packages, and
+`test --simulate`; each example and project, with what every tool says of it; and the logs below.
+
+```sh
+bun conformance/harvest/flows.ts
+```
+
+`cases/flows/logs/` holds logs the TypeScript build wrote, in SQLite, in the file of 0.3, and with a checkpoint,
+with the keys of their people, kept as they were written, so every build after it is measured on whether it opens
+them: `why`, `person`, `check --log`, `call`, `forget`, `copy`, and `restore` on each. `logs.ts` wrote them once; it
+is not run again, since a new log would be another one. CI writes the flows again, with the harvest, and fails when
+a case differs from what is committed.

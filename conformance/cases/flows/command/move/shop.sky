@@ -1,0 +1,10 @@
+export pure rate() -> Int { 1 }
+
+export pure fee(n: Int) -> Int { rate() * 2 }
+
+export shared orders = 0 was placed
+
+export effect order() {
+  allow anyone
+  orders <- orders + 1
+}

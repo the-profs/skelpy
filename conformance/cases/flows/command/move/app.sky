@@ -1,0 +1,12 @@
+import bill
+import shop
+
+test "a total" {
+  expect bill.total(10) == 12
+}
+
+test "an order" {
+  session anna
+  shop.order() as anna
+  expect shop.orders == 1
+}

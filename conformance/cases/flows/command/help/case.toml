@@ -1,0 +1,139 @@
+about = "what skelpy says of itself: its version, its commands and the flags of each, and a command or arguments it does not take"
+
+[[step]]
+run = ["--version"]
+stdout = "skelpy 0.5.0 (source)\n"
+
+[[step]]
+run = ["--help"]
+stdout = "skelpy 0.5.0 (source)\n\nusage: skelpy <command> [arguments]\n\n  dev <file.sky | folder>                            serve a program while it is written, on this machine\n  check <file.sky | folder>                          compile a program and say every mistake, without running it\n  security <file.sky | folder>                       write the program's security report, as the Cyber Resilience Act asks a product's technical documentation, and its software bill of materials in CycloneDX, running its tests and their simulation as evidence\n  agents [folder]                                    write into a program's folder what an AI agent needs to write Skelpy: .mcp.json, a section of AGENTS.md, and an Agent Skill, matched to this version\n  mcp [folder]                                       serve the language to an AI agent over MCP, on standard input and output: its documentation, and check, test, and map of the programs under the folder, and what their running servers hold\n  move <from> <to> <file.sky | folder>               move a declaration to another module, orders.place to billing.place: every file that names it is rewritten, and a stored name gets the was that keeps the log readable\n  explain [name]                                     print the page of a kind of mistake, as check names it: what it means, and the program mended; with no name, the list\n  map <file.sky | folder>                            print the rules of a program in its own words: who may call each effect, what it changes and sends, what each screen shows\n  surface <file.sky | folder> [Screen]               print what a screen receives and may do: each name it reads and where it lives, each effect it may call and what that changes\n  processing <file.sky | folder>                     print the record of processing (GDPR article 30): each purpose, the personal data kept for it, who receives it, and how long it is kept\n  place <file.sky | folder>                          print where each domain of a program runs on many nodes: what stays together, what is spread by row, and why\n  why <file.sky | folder> [Screen] <name>            say why a value is what it is: with a screen, through which flow, view, and allow it reaches the screen; without, which events of the log changed it, who called them, and when\n  graph <file.sky | folder>                          print the files of a program and what each one imports and uses\n  test [file.sky | folder]                           run the tests of a program, or of every program under a folder\n  build <file.sky | folder>                          write dist/: the screens, the browser runtime, and a server of the program for each system\n  package <name>                                     make a package in a new folder\n  install                                            put back in packages/ every package of sky.lock.json, each checked against its hash, so a checkout need not hold packages/\n  add <folder | url | name>                          install a package into the program of this folder, or of the nearest one above with a sky.json\n  publish [folder]                                   check a package and write the signatures of what it exports\n  call <effect> <file.sky | folder> [arguments...]   call an effect as the operator, on the log or through the server that holds it\n  operator <link | unlink> <file.sky | folder>       link prints a code that makes a window the operator, given at /account; unlink makes every window that is the operator a stranger again\n  person <id-hex> <file.sky | folder>                print as JSON everything the program holds about one person: their values, the rows that name them, and the calls they made\n  forget <id-hex> <file.sky | folder>                clear what is personal of one person, named by the 32 hex digits of their Id\n  copy <file.sky | folder> <dest>                    write the log of a program to another file, or into a folder\n  restore <copy> <file.sky | folder>                 put a copy back as the log of a program, while nothing holds the log\n\nskelpy <command> --help says more of one command. skelpy --version says the version.\n"
+
+[[step]]
+run = []
+exit = 2
+stderr = "skelpy 0.5.0 (source)\n\nusage: skelpy <command> [arguments]\n\n  dev <file.sky | folder>                            serve a program while it is written, on this machine\n  check <file.sky | folder>                          compile a program and say every mistake, without running it\n  security <file.sky | folder>                       write the program's security report, as the Cyber Resilience Act asks a product's technical documentation, and its software bill of materials in CycloneDX, running its tests and their simulation as evidence\n  agents [folder]                                    write into a program's folder what an AI agent needs to write Skelpy: .mcp.json, a section of AGENTS.md, and an Agent Skill, matched to this version\n  mcp [folder]                                       serve the language to an AI agent over MCP, on standard input and output: its documentation, and check, test, and map of the programs under the folder, and what their running servers hold\n  move <from> <to> <file.sky | folder>               move a declaration to another module, orders.place to billing.place: every file that names it is rewritten, and a stored name gets the was that keeps the log readable\n  explain [name]                                     print the page of a kind of mistake, as check names it: what it means, and the program mended; with no name, the list\n  map <file.sky | folder>                            print the rules of a program in its own words: who may call each effect, what it changes and sends, what each screen shows\n  surface <file.sky | folder> [Screen]               print what a screen receives and may do: each name it reads and where it lives, each effect it may call and what that changes\n  processing <file.sky | folder>                     print the record of processing (GDPR article 30): each purpose, the personal data kept for it, who receives it, and how long it is kept\n  place <file.sky | folder>                          print where each domain of a program runs on many nodes: what stays together, what is spread by row, and why\n  why <file.sky | folder> [Screen] <name>            say why a value is what it is: with a screen, through which flow, view, and allow it reaches the screen; without, which events of the log changed it, who called them, and when\n  graph <file.sky | folder>                          print the files of a program and what each one imports and uses\n  test [file.sky | folder]                           run the tests of a program, or of every program under a folder\n  build <file.sky | folder>                          write dist/: the screens, the browser runtime, and a server of the program for each system\n  package <name>                                     make a package in a new folder\n  install                                            put back in packages/ every package of sky.lock.json, each checked against its hash, so a checkout need not hold packages/\n  add <folder | url | name>                          install a package into the program of this folder, or of the nearest one above with a sky.json\n  publish [folder]                                   check a package and write the signatures of what it exports\n  call <effect> <file.sky | folder> [arguments...]   call an effect as the operator, on the log or through the server that holds it\n  operator <link | unlink> <file.sky | folder>       link prints a code that makes a window the operator, given at /account; unlink makes every window that is the operator a stranger again\n  person <id-hex> <file.sky | folder>                print as JSON everything the program holds about one person: their values, the rows that name them, and the calls they made\n  forget <id-hex> <file.sky | folder>                clear what is personal of one person, named by the 32 hex digits of their Id\n  copy <file.sky | folder> <dest>                    write the log of a program to another file, or into a folder\n  restore <copy> <file.sky | folder>                 put a copy back as the log of a program, while nothing holds the log\n\nskelpy <command> --help says more of one command. skelpy --version says the version.\n"
+
+[[step]]
+run = ["nope"]
+exit = 2
+stderr = "skelpy: nope is not a command. skelpy --help lists them\n"
+
+[[step]]
+run = ["check"]
+exit = 2
+stderr = "skelpy: skelpy check takes <file.sky | folder>\n\nusage: skelpy check <file.sky | folder>\n\n  compile a program and say every mistake, without running it\n\n  --db                   ask each database the program connects to about each of its statements; the address is read from the environment, as the server reads it\n  --json                 print the mistakes as JSON, each with its file, line, column, reason, help, kind, and the edits that mend it when the compiler is sure of them\n  --fix                  make the edits the compiler is sure of in the program's files, say each, and check again\n  --log <file.log>       read that log, also while a server holds it, and say what of it the program would lose, as a new version is checked before it takes over\n"
+
+[[step]]
+run = ["check","a","b","c"]
+exit = 2
+stderr = "skelpy: skelpy check takes <file.sky | folder>\n\nusage: skelpy check <file.sky | folder>\n\n  compile a program and say every mistake, without running it\n\n  --db                   ask each database the program connects to about each of its statements; the address is read from the environment, as the server reads it\n  --json                 print the mistakes as JSON, each with its file, line, column, reason, help, kind, and the edits that mend it when the compiler is sure of them\n  --fix                  make the edits the compiler is sure of in the program's files, say each, and check again\n  --log <file.log>       read that log, also while a server holds it, and say what of it the program would lose, as a new version is checked before it takes over\n"
+
+[[step]]
+run = ["call"]
+exit = 2
+stderr = "skelpy: skelpy call takes <effect> <file.sky | folder> [arguments...]\n\nusage: skelpy call <effect> <file.sky | folder> [arguments...]\n\n  call an effect as the operator, on the log or through the server that holds it\n\n  --remote <url>         send the call to a server, signed with SKELPY_OPERATOR_KEY\n  --in <id>              the organisation the call runs in, in a program with a tenant\n"
+
+[[step]]
+run = ["add","--help"]
+stdout = "usage: skelpy add <folder | url | name>\n\n  install a package into the program of this folder, or of the nearest one above with a sky.json\n"
+
+[[step]]
+run = ["agents","--help"]
+stdout = "usage: skelpy agents [folder]\n\n  write into a program's folder what an AI agent needs to write Skelpy: .mcp.json, a section of AGENTS.md, and an Agent Skill, matched to this version\n\n  --check                write nothing, and exit 1 if a file is not as this version would write it\n"
+
+[[step]]
+run = ["build","--help"]
+stdout = "usage: skelpy build <file.sky | folder>\n\n  write dist/: the screens, the browser runtime, and a server of the program for each system\n\n  --host                 build the server for this system only\n  --runtime <folder>     the folder of the skelpy commands for the other systems\n"
+
+[[step]]
+run = ["call","--help"]
+stdout = "usage: skelpy call <effect> <file.sky | folder> [arguments...]\n\n  call an effect as the operator, on the log or through the server that holds it\n\n  --remote <url>         send the call to a server, signed with SKELPY_OPERATOR_KEY\n  --in <id>              the organisation the call runs in, in a program with a tenant\n"
+
+[[step]]
+run = ["check","--help"]
+stdout = "usage: skelpy check <file.sky | folder>\n\n  compile a program and say every mistake, without running it\n\n  --db                   ask each database the program connects to about each of its statements; the address is read from the environment, as the server reads it\n  --json                 print the mistakes as JSON, each with its file, line, column, reason, help, kind, and the edits that mend it when the compiler is sure of them\n  --fix                  make the edits the compiler is sure of in the program's files, say each, and check again\n  --log <file.log>       read that log, also while a server holds it, and say what of it the program would lose, as a new version is checked before it takes over\n"
+
+[[step]]
+run = ["copy","--help"]
+stdout = "usage: skelpy copy <file.sky | folder> <dest>\n\n  write the log of a program to another file, or into a folder\n"
+
+[[step]]
+run = ["dev","--help"]
+stdout = "usage: skelpy dev <file.sky | folder>\n\n  serve a program while it is written, on this machine\n\n  --port <port>          the port to listen on; PORT, or 4173\n  --host <address>       the address to listen on: 0.0.0.0 for every one; this machine only when not given\n  --slow                 send as a slow network would\n  --at <instant>         show the state as it was at that instant, read only\n  --take-over            take the place of the server that holds the log, once this version is checked against it\n"
+
+[[step]]
+run = ["explain","--help"]
+stdout = "usage: skelpy explain [name]\n\n  print the page of a kind of mistake, as check names it: what it means, and the program mended; with no name, the list\n"
+
+[[step]]
+run = ["forget","--help"]
+stdout = "usage: skelpy forget <id-hex> <file.sky | folder>\n\n  clear what is personal of one person, named by the 32 hex digits of their Id\n"
+
+[[step]]
+run = ["graph","--help"]
+stdout = "usage: skelpy graph <file.sky | folder>\n\n  print the files of a program and what each one imports and uses\n"
+
+[[step]]
+run = ["install","--help"]
+stdout = "usage: skelpy install\n\n  put back in packages/ every package of sky.lock.json, each checked against its hash, so a checkout need not hold packages/\n"
+
+[[step]]
+run = ["map","--help"]
+stdout = "usage: skelpy map <file.sky | folder>\n\n  print the rules of a program in its own words: who may call each effect, what it changes and sends, what each screen shows\n\n  --json                 print the map as JSON\n  --diff <file.sky | folder> say what changed from that version of the program to this one\n  --field <Record.field> say only who sees that field, and through what\n"
+
+[[step]]
+run = ["mcp","--help"]
+stdout = "usage: skelpy mcp [folder]\n\n  serve the language to an AI agent over MCP, on standard input and output: its documentation, and check, test, and map of the programs under the folder, and what their running servers hold\n\n  --remote <url>         read the server at that address, signed with SKELPY_OPERATOR_KEY, in place of the one on this machine\n"
+
+[[step]]
+run = ["move","--help"]
+stdout = "usage: skelpy move <from> <to> <file.sky | folder>\n\n  move a declaration to another module, orders.place to billing.place: every file that names it is rewritten, and a stored name gets the was that keeps the log readable\n"
+
+[[step]]
+run = ["operator","--help"]
+stdout = "usage: skelpy operator <link | unlink> <file.sky | folder>\n\n  link prints a code that makes a window the operator, given at /account; unlink makes every window that is the operator a stranger again\n"
+
+[[step]]
+run = ["package","--help"]
+stdout = "usage: skelpy package <name>\n\n  make a package in a new folder\n"
+
+[[step]]
+run = ["person","--help"]
+stdout = "usage: skelpy person <id-hex> <file.sky | folder>\n\n  print as JSON everything the program holds about one person: their values, the rows that name them, and the calls they made\n"
+
+[[step]]
+run = ["place","--help"]
+stdout = "usage: skelpy place <file.sky | folder>\n\n  print where each domain of a program runs on many nodes: what stays together, what is spread by row, and why\n\n  --nodes <a,b,c>        the names of the nodes, to say the node of each group\n"
+
+[[step]]
+run = ["processing","--help"]
+stdout = "usage: skelpy processing <file.sky | folder>\n\n  print the record of processing (GDPR article 30): each purpose, the personal data kept for it, who receives it, and how long it is kept\n\n  --json                 print the record as JSON\n"
+
+[[step]]
+run = ["publish","--help"]
+stdout = "usage: skelpy publish [folder]\n\n  check a package and write the signatures of what it exports\n"
+
+[[step]]
+run = ["restore","--help"]
+stdout = "usage: skelpy restore <copy> <file.sky | folder>\n\n  put a copy back as the log of a program, while nothing holds the log\n"
+
+[[step]]
+run = ["security","--help"]
+stdout = "usage: skelpy security <file.sky | folder>\n\n  write the program's security report, as the Cyber Resilience Act asks a product's technical documentation, and its software bill of materials in CycloneDX, running its tests and their simulation as evidence\n\n  --out <folder>         where to write security.md and sbom.cdx.json; security/ beside the program\n  --json                 print the report as JSON, with the bill of materials, and write nothing\n  --check                write nothing, and exit 1 when the manufacturer has something still to give, or a test fails\n  --runs <n>             how many times each test runs under the simulation; 1000\n"
+
+[[step]]
+run = ["surface","--help"]
+stdout = "usage: skelpy surface <file.sky | folder> [Screen]\n\n  print what a screen receives and may do: each name it reads and where it lives, each effect it may call and what that changes\n\n  --json                 print the surface as JSON\n"
+
+[[step]]
+run = ["test","--help"]
+stdout = "usage: skelpy test [file.sky | folder]\n\n  run the tests of a program, or of every program under a folder\n\n  --simulate             run each test many times, with messages delayed, reordered, and delivered twice, the clock moving, and the server stopping between commits; say the seed that breaks a rule\n  --runs <n>             how many times each test runs under --simulate; 1000\n  --seed <seed>          under --simulate, run this seed alone and say each of its steps\n  --nodes <n>            under --simulate, run each test on n nodes of a cluster, with a network that loses, repeats, and goes silent; 1\n"
+
+[[step]]
+run = ["why","--help"]
+stdout = "usage: skelpy why <file.sky | folder> [Screen] <name>\n\n  say why a value is what it is: with a screen, through which flow, view, and allow it reaches the screen; without, which events of the log changed it, who called them, and when\n"
+
+[[step]]
+run = ["check","--nope","app.sky"]
+exit = 2
+stderr = "skelpy: skelpy check has no flag --nope\n\nusage: skelpy check <file.sky | folder>\n\n  compile a program and say every mistake, without running it\n\n  --db                   ask each database the program connects to about each of its statements; the address is read from the environment, as the server reads it\n  --json                 print the mistakes as JSON, each with its file, line, column, reason, help, kind, and the edits that mend it when the compiler is sure of them\n  --fix                  make the edits the compiler is sure of in the program's files, say each, and check again\n  --log <file.log>       read that log, also while a server holds it, and say what of it the program would lose, as a new version is checked before it takes over\n"

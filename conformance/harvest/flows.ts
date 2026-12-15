@@ -1,0 +1,136 @@
+// The flows of the conformance suite: a flow is a folder of `cases/flows/` with a program, the files it needs, a log
+// among them perhaps, and `flow.toml`, which says what is run, in order, as a case does, without what comes out. This
+// writes its `case.toml` beside it, with what the TypeScript build's command gives at each step, run twice in two
+// folders: what is the same both times is written as it is, and what differs, an `Id` or a time, is written as its
+// placeholder. A flow whose output differs in another way is said, and gets no case. Run again, it writes each
+// `case.toml` anew.
+//
+// A step may name `files`, which it writes, so the case says what they hold after it. A flow may say `from`, a folder
+// of the repository, an example or a project, whose files are copied into the flow first, so the case runs on them
+// as they are in the repository; CI writes the flows again and fails when a case differs from what is committed.
+//
+//   bun conformance/harvest/flows.ts
+import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { tmpdir } from "os";
+import { join, relative, resolve } from "path";
+
+type Step = { run: string[]; cwd?: string; stdin?: string; timeout?: number; files?: string[] };
+type Flow = { about: string; from?: string; step: Step[] };
+type Output = { code: number; stdout: string; stderr: string; files: Record<string, string> };
+
+const root = resolve(import.meta.dir, "../..");
+const cli = join(root, "src/serve/cli.ts");
+const flows = join(root, "conformance/cases/flows");
+
+function find(dir: string): string[] {
+  if (existsSync(join(dir, "flow.toml"))) return [dir];
+  return readdirSync(dir, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .flatMap((entry) => find(join(dir, entry.name)))
+    .sort();
+}
+
+async function skelpy(dir: string, step: Step): Promise<Output> {
+  const proc = Bun.spawn([process.execPath, cli, ...step.run], {
+    cwd: step.cwd ? join(dir, step.cwd) : dir,
+    stdin: step.stdin === undefined ? "ignore" : new TextEncoder().encode(step.stdin),
+    stdout: "pipe",
+    stderr: "pipe",
+    env: Object.fromEntries([...Object.entries(process.env).filter(([key]) => !key.startsWith("SKELPY_")), ["NO_COLOR", "1"], ["TZ", "UTC"]]),
+  });
+  const timer = setTimeout(() => proc.kill(), (step.timeout ?? 60) * 1000);
+  const [stdout, stderr, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+  clearTimeout(timer);
+  if (proc.signalCode) throw new Error(`skelpy ${step.run.join(" ")} did not end`);
+  return { code, stdout, stderr, files: {} };
+}
+
+// The outputs of a flow's steps, in a copy of its folder made for one run.
+async function runOnce(source: string): Promise<Output[]> {
+  const dir = mkdtempSync(join(tmpdir(), "skelpy-flow-"));
+  try {
+    for (const name of readdirSync(source)) if (name !== "flow.toml" && name !== "case.toml") cpSync(join(source, name), join(dir, name), { recursive: true });
+    const flow = Bun.TOML.parse(readFileSync(join(source, "flow.toml"), "utf8")) as Flow;
+    const outputs: Output[] = [];
+    for (const step of flow.step) {
+      const out = await skelpy(dir, step);
+      // The folder of the run, as the case writes it, and the braces a case writes as a placeholder.
+      const asCase = (text: string) => text.replaceAll("\r\n", "\n").replaceAll("{{", "{{open}}").replaceAll(dir, "{{dir}}");
+      const files = Object.fromEntries((step.files ?? []).map((name) => [name, existsSync(join(dir, name)) ? asCase(readFileSync(join(dir, name), "utf8")) : "(not there)"]));
+      outputs.push({ code: out.code, stdout: asCase(out.stdout), stderr: asCase(out.stderr), files });
+    }
+    return outputs;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+// What may differ from run to run, as the placeholder that stands for it.
+const varying: [RegExp, string][] = [
+  [/\b[0-9a-f]{32}\b/g, "{{id}}"],
+  [/\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z\b/g, "{{time}}"],
+  [/\b[0-9A-Z]{4}-[0-9A-Z]{4}\b/g, "{{short}}"],
+];
+const placed = (text: string) => varying.reduce((at, [pattern, placeholder]) => at.replace(pattern, placeholder), text);
+
+// One stream of two runs, as the case expects it, or null when the two differ by more than what may differ.
+function settled(one: string, two: string): string | null {
+  if (one === two) return one;
+  const a = placed(one);
+  return a === placed(two) ? a : null;
+}
+
+const toml = (text: string) => JSON.stringify(text);
+
+const problems: string[] = [];
+let made = 0;
+for (const source of find(flows)) {
+  const name = relative(flows, source).replaceAll("\\", "/");
+  const flow = Bun.TOML.parse(readFileSync(join(source, "flow.toml"), "utf8")) as Flow;
+  if (flow.from) {
+    // The folder of the repository, as it is now: what the flow held of it before is replaced. Its log, what a build
+    // wrote, the scripts that try it in a browser, and its pages are not the program.
+    for (const name of readdirSync(source)) if (name !== "flow.toml" && name !== "case.toml") rmSync(join(source, name), { recursive: true, force: true });
+    const from = join(root, flow.from);
+    for (const name of readdirSync(from)) if (!/\.log(\.keys|-wal|-shm)?$|\.ts$|\.md$/.test(name) && name !== "dist" && name !== "security") cpSync(join(from, name), join(source, name), { recursive: true });
+  }
+  const [first, second] = [await runOnce(source), await runOnce(source)];
+  const steps: string[] = [];
+  let unsettled = "";
+  flow.step.forEach((step, at) => {
+    const [a, b] = [first[at]!, second[at]!];
+    const stdout = settled(a.stdout, b.stdout);
+    const stderr = settled(a.stderr, b.stderr);
+    if (a.code !== b.code || stdout === null || stderr === null) {
+      unsettled ||= `step ${at + 1} (skelpy ${step.run.join(" ")}) gives another output each time`;
+      return;
+    }
+    const files: [string, string][] = [];
+    for (const name of step.files ?? []) {
+      const held = settled(a.files[name]!, b.files[name]!);
+      if (held === null || held === "(not there)") {
+        unsettled ||= `step ${at + 1} (skelpy ${step.run.join(" ")}): ${name} ${held === null ? "holds another text each time" : "is not there"}`;
+        return;
+      }
+      files.push([name, held]);
+    }
+    const lines = ["[[step]]", `run = ${JSON.stringify(step.run)}`];
+    if (step.cwd !== undefined) lines.push(`cwd = ${toml(step.cwd)}`);
+    if (step.stdin !== undefined) lines.push(`stdin = ${toml(step.stdin)}`);
+    if (step.timeout !== undefined) lines.push(`timeout = ${step.timeout}`);
+    if (a.code !== 0) lines.push(`exit = ${a.code}`);
+    if (stdout) lines.push(`stdout = ${toml(stdout)}`);
+    if (stderr) lines.push(`stderr = ${toml(stderr)}`);
+    if (files.length) lines.push(`files = { ${files.map(([name, text]) => `${toml(name)} = ${toml(text)}`).join(", ")} }`);
+    steps.push(lines.join("\n"));
+  });
+  if (unsettled) {
+    problems.push(`${name}: ${unsettled}`);
+    continue;
+  }
+  writeFileSync(join(source, "case.toml"), `about = ${toml(flow.about)}\n\n${steps.join("\n\n")}\n`);
+  made++;
+}
+console.log(`${made} flows written as cases`);
+for (const problem of problems) console.log(problem);
+if (problems.length) process.exit(1);

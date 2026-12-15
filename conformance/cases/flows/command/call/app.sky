@@ -1,0 +1,22 @@
+record Item {
+  id: Id
+  name: Text
+  qty: Int
+}
+
+shared items: List[Item] = []
+shared total = 0
+
+effect add(id: Id, name: Text, qty: Int) {
+  allow anyone
+  if qty <= 0 {
+    reject "a quantity is more than nothing"
+  }
+  items[id] <- Item { id: id, name: name, qty: qty }
+  total <- total + qty
+}
+
+effect people_only() {
+  allow caller != operator
+  total <- 0
+}

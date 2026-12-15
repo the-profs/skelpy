@@ -1,0 +1,7 @@
+<skelpy setup>
+  props(value: Money[eur])
+</skelpy>
+
+<template>
+  <span>{value}</span>
+</template>

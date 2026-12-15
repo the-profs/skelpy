@@ -1,0 +1,5 @@
+import bill
+
+test "a total" {
+  expect bill.total(10) == 12
+}

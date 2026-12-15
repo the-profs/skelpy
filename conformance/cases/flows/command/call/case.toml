@@ -1,0 +1,48 @@
+about = "call runs an effect as the operator on the log, with its arguments as words, and says a refusal, a reject, and arguments that do not fit"
+
+[[step]]
+run = ["call","add","app.sky","0123456789abcdef0123456789abcdef","tea","3"]
+stdout = "ok\n"
+
+[[step]]
+run = ["call","add","app.sky","0123456789abcdef0123456789abcdef","tea","0"]
+exit = 1
+stderr = "a quantity is more than nothing\n"
+
+[[step]]
+run = ["call","add","app.sky","nope","tea","3"]
+exit = 1
+stderr = "skelpy: id is Id: \"nope\" is not 32 hex digits. usage: skelpy call add <file.sky> <id: Id> <name: Text> <qty: Int>\n"
+
+[[step]]
+run = ["call","add","app.sky","tea"]
+exit = 1
+stderr = "skelpy: add takes 3 arguments, 1 given. usage: skelpy call add <file.sky> <id: Id> <name: Text> <qty: Int>\n"
+
+[[step]]
+run = ["call","add","app.sky","0123456789abcdef0123456789abcdef","tea","three"]
+exit = 1
+stderr = "skelpy: qty is Int: \"three\" is not a whole number. usage: skelpy call add <file.sky> <id: Id> <name: Text> <qty: Int>\n"
+
+[[step]]
+run = ["call","ad","app.sky"]
+exit = 1
+stderr = "skelpy: app.sky has no effect ad; did you mean add?\n"
+
+[[step]]
+run = ["call","people_only","app.sky"]
+exit = 1
+stderr = "refused people_only: its allow does not hold for the operator\nforbidden\n"
+
+[[step]]
+run = ["call","add","app.sky","fedcba9876543210fedcba9876543210","milk","2","--in","fedcba9876543210fedcba9876543210"]
+exit = 2
+stderr = "skelpy: --in names an organisation, and app.sky keeps none apart\n\nusage: skelpy call <effect> <file.sky | folder> [arguments...]\n\n  call an effect as the operator, on the log or through the server that holds it\n\n  --remote <url>         send the call to a server, signed with SKELPY_OPERATOR_KEY\n  --in <id>              the organisation the call runs in, in a program with a tenant\n"
+
+[[step]]
+run = ["why","app.sky","total"]
+stdout = "#1 {{time}} add, called by the operator: 0 -> 3\n"
+
+[[step]]
+run = ["why","app.sky","items[0123456789abcdef0123456789abcdef].qty"]
+stdout = "#1 {{time}} add, called by the operator: nothing -> 3\n"

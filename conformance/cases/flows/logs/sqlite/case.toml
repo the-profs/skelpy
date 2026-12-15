@@ -1,0 +1,49 @@
+about = "a log the TypeScript build 0.5.0 wrote in SQLite, with 6 calls of two people: why, person, check --log, call, forget, copy, and restore on it"
+
+[[step]]
+run = ["why","app.sky","count"]
+stdout = "#1 2023-11-14T22:13:21.000Z bump, called by 7def50ab7b8fae62bd4447d063fbf555: 0 -> 1\n#2 2023-11-14T22:13:22.000Z bump, called by 33b26246dae90355da40b53e6d48d081: 1 -> 2\n#3 2023-11-14T22:13:23.000Z bump, called by 7def50ab7b8fae62bd4447d063fbf555: 2 -> 3\n#4 2023-11-14T22:13:24.000Z bump, called by 33b26246dae90355da40b53e6d48d081: 3 -> 4\n"
+
+[[step]]
+run = ["why","app.sky","notes"]
+stdout = "#5 2023-11-14T22:13:25.000Z write, called by 7def50ab7b8fae62bd4447d063fbf555: notes[37a3214b14ee5e5b8f7db3e0731fcaba] changed it, a person's value, which is not printed\n#6 2023-11-14T22:13:26.000Z write, called by 33b26246dae90355da40b53e6d48d081: notes[1bfab4b4f9eae417c613e17d21795bec] changed it, a person's value, which is not printed\n"
+
+[[step]]
+run = ["person","7def50ab7b8fae62bd4447d063fbf555","app.sky"]
+stdout = "{\n  \"person\": \"7def50ab7b8fae62bd4447d063fbf555\",\n  \"forgotten\": false,\n  \"values\": [\n    {\n      \"where\": \"notes[37a3214b14ee5e5b8f7db3e0731fcaba]\",\n      \"value\": {\n        \"author\": \"7def50ab7b8fae62bd4447d063fbf555\",\n        \"id\": \"37a3214b14ee5e5b8f7db3e0731fcaba\",\n        \"text\": \"anna's note\"\n      }\n    }\n  ],\n  \"rows\": [],\n  \"calls\": [\n    {\n      \"seq\": \"1\",\n      \"time\": \"2023-11-14T22:13:21.000Z\",\n      \"effect\": \"bump\",\n      \"args\": {}\n    },\n    {\n      \"seq\": \"3\",\n      \"time\": \"2023-11-14T22:13:23.000Z\",\n      \"effect\": \"bump\",\n      \"args\": {}\n    },\n    {\n      \"seq\": \"5\",\n      \"time\": \"2023-11-14T22:13:25.000Z\",\n      \"effect\": \"write\",\n      \"args\": {\n        \"text\": \"anna's note\"\n      }\n    }\n  ]\n}\n"
+
+[[step]]
+run = ["check","app.sky","--log","app.sky.log"]
+stdout = "app.sky: ok (0 screens, 2 effects)\napp.sky.log: the program reads it whole (6 events)\n"
+
+[[step]]
+run = ["call","bump","app.sky"]
+stdout = "ok\n"
+
+[[step]]
+run = ["why","app.sky","count"]
+stdout = "#1 {{time}} bump, called by {{id}}: 0 -> 1\n#2 {{time}} bump, called by {{id}}: 1 -> 2\n#3 {{time}} bump, called by {{id}}: 2 -> 3\n#4 {{time}} bump, called by {{id}}: 3 -> 4\n#7 {{time}} bump, called by the operator: 4 -> 5\n"
+
+[[step]]
+run = ["forget","7def50ab7b8fae62bd4447d063fbf555","app.sky"]
+stdout = "forgotten\n"
+
+[[step]]
+run = ["person","7def50ab7b8fae62bd4447d063fbf555","app.sky"]
+stdout = "{\n  \"person\": \"7def50ab7b8fae62bd4447d063fbf555\",\n  \"forgotten\": true,\n  \"values\": [],\n  \"rows\": [\n    {\n      \"where\": \"notes[37a3214b14ee5e5b8f7db3e0731fcaba]\",\n      \"value\": {\n        \"author\": \"7def50ab7b8fae62bd4447d063fbf555\",\n        \"id\": \"37a3214b14ee5e5b8f7db3e0731fcaba\",\n        \"text\": \"forgotten\"\n      }\n    }\n  ],\n  \"calls\": [\n    {\n      \"seq\": \"1\",\n      \"time\": \"2023-11-14T22:13:21.000Z\",\n      \"effect\": \"bump\",\n      \"args\": {}\n    },\n    {\n      \"seq\": \"3\",\n      \"time\": \"2023-11-14T22:13:23.000Z\",\n      \"effect\": \"bump\",\n      \"args\": {}\n    },\n    {\n      \"seq\": \"5\",\n      \"time\": \"2023-11-14T22:13:25.000Z\",\n      \"effect\": \"write\",\n      \"args\": {\n        \"text\": \"forgotten\"\n      }\n    }\n  ]\n}\n"
+
+[[step]]
+run = ["person","33b26246dae90355da40b53e6d48d081","app.sky"]
+stdout = "{\n  \"person\": \"33b26246dae90355da40b53e6d48d081\",\n  \"forgotten\": false,\n  \"values\": [\n    {\n      \"where\": \"notes[1bfab4b4f9eae417c613e17d21795bec]\",\n      \"value\": {\n        \"author\": \"33b26246dae90355da40b53e6d48d081\",\n        \"id\": \"1bfab4b4f9eae417c613e17d21795bec\",\n        \"text\": \"bruno's note\"\n      }\n    }\n  ],\n  \"rows\": [],\n  \"calls\": [\n    {\n      \"seq\": \"2\",\n      \"time\": \"2023-11-14T22:13:22.000Z\",\n      \"effect\": \"bump\",\n      \"args\": {}\n    },\n    {\n      \"seq\": \"4\",\n      \"time\": \"2023-11-14T22:13:24.000Z\",\n      \"effect\": \"bump\",\n      \"args\": {}\n    },\n    {\n      \"seq\": \"6\",\n      \"time\": \"2023-11-14T22:13:26.000Z\",\n      \"effect\": \"write\",\n      \"args\": {\n        \"text\": \"bruno's note\"\n      }\n    }\n  ]\n}\n"
+
+[[step]]
+run = ["copy","app.sky","copy.log"]
+stdout = "copied 20480 bytes, 8 events, to copy.log\nthe keys of its people stay in app.sky.log.keys: back that file up apart\n"
+
+[[step]]
+run = ["restore","copy.log","app.sky"]
+stdout = "restored 8 events\n"
+
+[[step]]
+run = ["why","app.sky","count"]
+stdout = "#1 {{time}} bump, called by {{id}}: 0 -> 1\n#2 {{time}} bump, called by {{id}}: 1 -> 2\n#3 {{time}} bump, called by {{id}}: 2 -> 3\n#4 {{time}} bump, called by {{id}}: 3 -> 4\n#7 {{time}} bump, called by the operator: 4 -> 5\n"

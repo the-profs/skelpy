@@ -160,7 +160,9 @@ export function fieldsAt(value: Value, fields: string[]): Value {
 }
 
 function hasPersonal(value: Value): boolean {
-  if (value.t === "personal" || value.t === "locked" || value.t === "sealed") return true;
+  // A log read without the keys of its people, as `skelpy why` reads it, gives each sealed value as forgotten: it is
+  // still a person's value, and why says nothing of it either way.
+  if (value.t === "personal" || value.t === "locked" || value.t === "sealed" || value.t === "forgotten") return true;
   if (value.t === "rec") return value.f.some(([, inner]) => hasPersonal(inner));
   if (value.t === "list") return value.xs.some(hasPersonal);
   if (value.t === "some") return hasPersonal(value.v);

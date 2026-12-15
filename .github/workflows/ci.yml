@@ -68,15 +68,17 @@ jobs:
         run: rustup toolchain install
       - name: The cases, against the TypeScript build
         run: cargo run --locked --release -p skelpy-conformance -- conformance/cases -- bun src/serve/cli.ts
-      # The harvested cases are what the TypeScript build says today: made again, they are what is committed.
-      - name: The harvest is current
+      # The harvested cases and the flows are what the TypeScript build says today: made again, they are what is
+      # committed.
+      - name: The harvest and the flows are current
         if: runner.os == 'Linux'
         run: |
           mkdir -p "$RUNNER_TEMP/harvest"
           SKELPY_HARVEST="$RUNNER_TEMP/harvest" bun test --preload ./conformance/harvest/record.ts
           bun conformance/harvest/make.ts "$RUNNER_TEMP/harvest"
-          git add -A conformance/cases/harvest
-          git diff --cached --exit-code --stat -- conformance/cases/harvest
+          bun conformance/harvest/flows.ts
+          git add -A conformance/cases
+          git diff --cached --exit-code --stat -- conformance/cases
 
   # What the crates of the workspace may be: their licences, their sources, and no known vulnerability (deny.toml).
   rust-crates:

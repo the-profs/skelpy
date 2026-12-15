@@ -1,0 +1,31 @@
+about = "call runs an effect as the operator on the log, with its arguments as words, and says a refusal, a reject, and arguments that do not fit"
+
+[[step]]
+run = ["call", "add", "app.sky", "0123456789abcdef0123456789abcdef", "tea", "3"]
+
+[[step]]
+run = ["call", "add", "app.sky", "0123456789abcdef0123456789abcdef", "tea", "0"]
+
+[[step]]
+run = ["call", "add", "app.sky", "nope", "tea", "3"]
+
+[[step]]
+run = ["call", "add", "app.sky", "tea"]
+
+[[step]]
+run = ["call", "add", "app.sky", "0123456789abcdef0123456789abcdef", "tea", "three"]
+
+[[step]]
+run = ["call", "ad", "app.sky"]
+
+[[step]]
+run = ["call", "people_only", "app.sky"]
+
+[[step]]
+run = ["call", "add", "app.sky", "fedcba9876543210fedcba9876543210", "milk", "2", "--in", "fedcba9876543210fedcba9876543210"]
+
+[[step]]
+run = ["why", "app.sky", "total"]
+
+[[step]]
+run = ["why", "app.sky", "items[0123456789abcdef0123456789abcdef].qty"]

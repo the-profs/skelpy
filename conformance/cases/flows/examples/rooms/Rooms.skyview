@@ -1,0 +1,34 @@
+<skelpy setup screen home>
+  import rooms { all_rooms, open_room, summary }
+  style "skelpy.css"
+  local title = ""
+  local seats = 1
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <div class="sky-column" style="--gap: 12px">
+      <form class="sky-form" role="form" s-form @submit="open_room(title, seats)">
+        <label class="sky-field"><span class="sky-label">Title</span>
+          <input s-model="title" placeholder="Reading room" />
+        </label>
+        <label class="sky-field"><span class="sky-label">Seats</span>
+          <input s-model="seats" inputmode="numeric" />
+          <p class="sky-hint sky-invalid">a whole number</p>
+        </label>
+        <button type="submit">Open</button>
+        <div class="sky-contents" s-if="refusal open_room is some(why)">
+          <p>{why}</p>
+        </div>
+      </form>
+      <p>{summary()}</p>
+      <div class="sky-contents" s-for="room in all_rooms key room.id">
+        <div class="sky-row" style="--gap: 8px">
+          <p>{room.title}: {room.seats} seats</p>
+          <button type="button" @click="go Seats(room.id)">See {room.title}</button>
+        </div>
+      </div>
+      <button type="button" @click="go Desk">Desk</button>
+    </div>
+  </main>
+</template>
