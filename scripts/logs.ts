@@ -44,6 +44,22 @@ function copied(path: string): { log: string; done: () => void } {
   return { log, done: () => rmSync(dir, { recursive: true, force: true }) };
 }
 
+// The rows a query gives of a database, read and let go of: a statement or a database left open keeps its files open,
+// and Windows does not let a file that is open be removed.
+function rows(path: string, sql: string): unknown[] {
+  const db = new Database(path, { readonly: true });
+  try {
+    const statement = db.prepare(sql);
+    try {
+      return statement.all();
+    } finally {
+      statement.finalize();
+    }
+  } finally {
+    db.close(true);
+  }
+}
+
 function verdict(path: string): object {
   const { log, done } = copied(join(root, path));
   try {
@@ -51,13 +67,8 @@ function verdict(path: string): object {
     // The checkpoints are read before the log, whose reading may write its write-ahead log into it.
     const checkpoints: object[] = [];
     if (form === "sqlite") {
-      const db = new Database(log, { readonly: true });
-      try {
-        const table = db.query("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'checkpoints'").get();
-        if (table) for (const row of db.query("SELECT n, seq, frame FROM checkpoints ORDER BY n").all() as { n: number; seq: number; frame: Uint8Array }[]) checkpoints.push({ n: row.n, seq: row.seq, frame: sha(row.frame) });
-      } finally {
-        db.close();
-      }
+      const table = rows(log, "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'checkpoints'");
+      if (table.length) for (const row of rows(log, "SELECT n, seq, frame FROM checkpoints ORDER BY n") as { n: number; seq: number; frame: Uint8Array }[]) checkpoints.push({ n: row.n, seq: row.seq, frame: sha(row.frame) });
     }
     let bytes: Uint8Array;
     try {
@@ -84,7 +95,7 @@ function verdict(path: string): object {
         opened.update(new Uint8Array(new Uint32Array([valueBytes.length]).buffer));
         opened.update(valueBytes);
       }
-      const subjects = existsSync(keysPath(log)) ? (new Database(keysPath(log), { readonly: true }).query("SELECT subject FROM keys ORDER BY subject").all() as { subject: string }[]).map((row) => row.subject) : [];
+      const subjects = existsSync(keysPath(log)) ? (rows(keysPath(log), "SELECT subject FROM keys ORDER BY subject") as { subject: string }[]).map((row) => row.subject) : [];
       return { form, bytes: sha(bytes), length: bytes.length, frames: scanned.values.length, end: scanned.end, lost: scanned.lost, opened: opened.digest("hex"), checkpoints, keys: subjects };
     } finally {
       keys.close();
