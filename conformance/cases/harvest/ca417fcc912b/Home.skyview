@@ -1,0 +1,7 @@
+<skelpy setup screen home>
+  import ui.Box
+</skelpy>
+
+<template>
+  <main><Box t="x" /></main>
+</template>
