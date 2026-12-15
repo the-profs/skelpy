@@ -167,6 +167,11 @@ function pureReads(prog: Program, name: string, seen = new Set<string>()): strin
 }
 
 // The surface as a person reads it.
+// The surfaces of a program as `skelpy surface` and the agent's tool say them; a program with no screen says so.
+export function surfacesText(surfaces: Surface[]): string {
+  return surfaces.length ? surfaces.map(surfaceText).join("\n\n") : "the program has no screen, so no window reaches it";
+}
+
 export function surfaceText(surface: Surface): string {
   const out = [`Screen ${surface.screen}, at ${surface.address}, open ${surface.allow}`, "", "Reads"];
   const order: Lives[] = ["address", "server", "flow", "total", "window", "presence", "device", "text", "window state"];

@@ -23,6 +23,7 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 
 ### Fixed
 
+- `skelpy surface`, and the agent's `surface`, said nothing of a program with no screen, an empty line: they say that no window reaches it.
 - On Windows, a program given by its folder, `skelpy check app`, was named in what the command said with `\`, `app\app.sky`, where every other path Skelpy writes has `/`: it is `app/app.sky` there too.
 - A text in the bytes of a value that was not UTF-8, which only damaged bytes or a window that sends what no window sends hold, was read with the character that stands for a mistake in its place: it is refused, as any bytes that are not a value are ([the bytes of a value](docs/spec/values.md)).
 - On macOS, `skelpy why`, `person`, `copy`, and the other commands that read a log could not open a log in SQLite that a server had closed, or a copy of it: SQLite there does not make again, for a connection that only reads, the files a log in write-ahead mode keeps beside it. Such a log is now opened as a writer to be read, which writes nothing.

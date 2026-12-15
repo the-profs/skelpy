@@ -14,7 +14,7 @@ import { writeSqliteLog } from "../log/sqlite.ts";
 import { problemsOf, statementsOf } from "../db/check.ts";
 import { diagnosticsOf } from "../tools/diagnostics.ts";
 import { diffMaps, fieldLine, mapText, programMap } from "../tools/map.ts";
-import { surfacesOf, surfaceText } from "../tools/surface.ts";
+import { surfacesOf, surfacesText } from "../tools/surface.ts";
 import { whyHistory, whyReaches } from "../tools/why.ts";
 import { exportPerson } from "../tools/person.ts";
 import { processingOf, processingText } from "../tools/processing.ts";
@@ -493,7 +493,7 @@ const COMMANDS: Record<string, Command> = {
       const file = entryOf(a.pos[0]!);
       const prog = compiled(file, await programText(file));
       const surfaces = surfacesOf(prog, a.pos[1]);
-      console.log(a.flags.has("--json") ? JSON.stringify(a.pos[1] ? surfaces[0] : surfaces, null, 2) : surfaces.map(surfaceText).join("\n\n"));
+      console.log(a.flags.has("--json") ? JSON.stringify(a.pos[1] ? surfaces[0] : surfaces, null, 2) : surfacesText(surfaces));
     },
   },
   processing: {

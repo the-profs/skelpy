@@ -10,7 +10,7 @@ stdout = "Effects\n- open(personal note of caller: Text, agent: Id)\n  allowed w
 
 [[step]]
 run = ["surface","desk.sky"]
-stdout = "\n"
+stdout = "the program has no screen, so no window reaches it\n"
 
 [[step]]
 run = ["processing","desk.sky"]

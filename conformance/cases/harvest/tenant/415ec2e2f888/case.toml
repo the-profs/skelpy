@@ -10,7 +10,7 @@ stdout = "Effects\n- make(name: Text, other: Id, person: Id) -> Id\n  allowed wh
 
 [[step]]
 run = ["surface","app.sky"]
-stdout = "\n"
+stdout = "the program has no screen, so no window reaches it\n"
 
 [[step]]
 run = ["processing","app.sky"]
