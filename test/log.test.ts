@@ -57,14 +57,15 @@ function frameAt(buf: Uint8Array, at: number, salt: Uint8Array): { value: Rec; n
   return { value: value as Rec, next: at + 8 + length, bytes: buf.subarray(at, at + 8 + length) };
 }
 
-// The log in the form of the file: the magic, the count, the root, and every frame after it.
-function readFile(buf: Uint8Array): { committed: number; root: Rec; frames: Rec[] } {
+// The log in the form of the file: the magic, the count, the root, and every frame after it. A log of a format before
+// 3 has no salt.
+function readFile(buf: Uint8Array, salted = true): { committed: number; root: Rec; frames: Rec[] } {
   expect(hex(buf.subarray(0, 4))).toBe("534b4c33");
   const committed = new DataView(buf.buffer, buf.byteOffset).getUint32(4, true);
   const first = frameAt(buf, 8, new Uint8Array());
   expect(text(fieldOf(first.value, "k"))).toBe("skelpy-log");
   const salt = new Uint8Array(Buffer.from(text(fieldOf(first.value, "salt")), "hex"));
-  expect(salt.length).toBe(16);
+  expect(salt.length).toBe(salted ? 16 : 0);
   const frames: Rec[] = [];
   for (let at = first.next; at < buf.length; ) {
     const found = frameAt(buf, at, salt);
@@ -185,6 +186,21 @@ describe("the log, as its specification says it", () => {
     frames.forEach((frame, i) => expect(rows[i]!.seq).toBe(fieldOf(frame, "k") === undefined ? Number((fieldOf(frame, "seq") as Value & { t: "int" }).n) : null));
     checkEvents(list);
     expect(await openSealed(list, join(logs, "sqlite/app.sky.log.keys"))).toBeGreaterThan(0);
+  });
+
+  test("the logs of the formats before this one, as the releases that wrote them left them", () => {
+    const allowed = new Set(specified("## The root"));
+    for (const [folder, format] of [["format-1-0.1", 1], ["format-1", 1], ["format-2", 2], ["format-3", 3]] as const) {
+      const { committed, root: rootValue, frames } = readFile(new Uint8Array(readFileSync(join(logs, folder, "app.sky.log"))), format >= 3);
+      for (const name of names(rootValue)) expect({ folder, name, specified: allowed.has(name) }).toEqual({ folder, name, specified: true });
+      // A log of format 1 says no format, and only one of format 3 keeps the people's keys in itself.
+      expect({ folder, format: fieldOf(rootValue, "format") }).toEqual({ folder, format: format === 1 ? undefined : { t: "int", n: BigInt(format) } });
+      expect({ folder, keys: fieldOf(rootValue, "keys") !== undefined }).toEqual({ folder, keys: format === 3 });
+      const list = events(frames);
+      expect(committed).toBe(list.length);
+      expect(list.map((event) => text(fieldOf(event, "name")))).toEqual(["bump", "bump", "bump", "bump", "write", "write"]);
+      for (const frame of frames) expect(["account", "key", undefined]).toContain(fieldOf(frame, "k") === undefined ? undefined : text(fieldOf(frame, "k")));
+    }
   });
 
   test("a checkpoint: one frame with no salt, of the fields it lists, of a frame of the log, the last two kept", () => {

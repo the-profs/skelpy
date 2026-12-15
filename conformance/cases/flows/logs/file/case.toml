@@ -22,7 +22,7 @@ stdout = "ok\n"
 
 [[step]]
 run = ["why","app.sky","count"]
-stdout = "#1 {{time}} bump, called by {{id}}: 0 -> 1\n#2 {{time}} bump, called by {{id}}: 1 -> 2\n#3 {{time}} bump, called by {{id}}: 2 -> 3\n#4 {{time}} bump, called by {{id}}: 3 -> 4\n#7 {{time}} bump, called by the operator: 4 -> 5\n"
+stdout = "#1 2023-11-14T22:13:21.000Z bump, called by fa3155d0bc0a40d09996aac0964eefb4: 0 -> 1\n#2 2023-11-14T22:13:22.000Z bump, called by 368a396d45bb974598644360d91b47e8: 1 -> 2\n#3 2023-11-14T22:13:23.000Z bump, called by fa3155d0bc0a40d09996aac0964eefb4: 2 -> 3\n#4 2023-11-14T22:13:24.000Z bump, called by 368a396d45bb974598644360d91b47e8: 3 -> 4\n#7 {{time}} bump, called by the operator: 4 -> 5\n"
 
 [[step]]
 run = ["forget","fa3155d0bc0a40d09996aac0964eefb4","app.sky"]
@@ -46,4 +46,4 @@ stdout = "restored 8 events\n"
 
 [[step]]
 run = ["why","app.sky","count"]
-stdout = "#1 {{time}} bump, called by {{id}}: 0 -> 1\n#2 {{time}} bump, called by {{id}}: 1 -> 2\n#3 {{time}} bump, called by {{id}}: 2 -> 3\n#4 {{time}} bump, called by {{id}}: 3 -> 4\n#7 {{time}} bump, called by the operator: 4 -> 5\n"
+stdout = "#1 2023-11-14T22:13:21.000Z bump, called by fa3155d0bc0a40d09996aac0964eefb4: 0 -> 1\n#2 2023-11-14T22:13:22.000Z bump, called by 368a396d45bb974598644360d91b47e8: 1 -> 2\n#3 2023-11-14T22:13:23.000Z bump, called by fa3155d0bc0a40d09996aac0964eefb4: 2 -> 3\n#4 2023-11-14T22:13:24.000Z bump, called by 368a396d45bb974598644360d91b47e8: 3 -> 4\n#7 {{time}} bump, called by the operator: 4 -> 5\n"
