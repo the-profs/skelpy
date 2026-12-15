@@ -10,7 +10,7 @@ stdout = "Effects\n- ask_help(personal question of caller: Text)\n  allowed when
 
 [[step]]
 run = ["surface","app.sky"]
-stdout = "\n"
+stdout = "the program has no screen, so no window reaches it\n"
 
 [[step]]
 run = ["processing","app.sky"]

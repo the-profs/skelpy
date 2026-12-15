@@ -10,7 +10,7 @@ stdout = "Effects\n- bump()\n  allowed when: caller == operator\n  run by: a win
 
 [[step]]
 run = ["surface","app.sky"]
-stdout = "\n"
+stdout = "the program has no screen, so no window reaches it\n"
 
 [[step]]
 run = ["processing","app.sky"]

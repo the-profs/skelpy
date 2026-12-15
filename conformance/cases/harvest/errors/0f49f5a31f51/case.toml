@@ -10,7 +10,7 @@ stdout = "Effects\n- add_project(title: Text) -> Id\n  allowed when: anyone\n  r
 
 [[step]]
 run = ["surface","app.sky"]
-stdout = "\n"
+stdout = "the program has no screen, so no window reaches it\n"
 
 [[step]]
 run = ["processing","app.sky"]

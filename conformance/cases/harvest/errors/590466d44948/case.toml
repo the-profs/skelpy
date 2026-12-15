@@ -10,7 +10,7 @@ stdout = "Effects\n- start()\n  allowed when: anyone\n  run by: a window or skel
 
 [[step]]
 run = ["surface","app.sky"]
-stdout = "\n"
+stdout = "the program has no screen, so no window reaches it\n"
 
 [[step]]
 run = ["processing","app.sky"]

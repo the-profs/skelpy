@@ -24,7 +24,7 @@ import { CallMistake, forgottenText, idFromHex, operatorCall } from "../serve/ar
 import { logHolder } from "../log/disk.ts";
 import { diagnosticsOf } from "./diagnostics.ts";
 import { diffMaps, effectText, fieldLine, mapText, programMap } from "./map.ts";
-import { surfacesOf, surfaceText, type Surface } from "./surface.ts";
+import { surfacesOf, surfacesText, type Surface } from "./surface.ts";
 import { whyHistory, whyReaches } from "./why.ts";
 import { processingOf, processingText } from "./processing.ts";
 
@@ -583,7 +583,7 @@ export class McpServer {
         } catch (err) {
           throw new ToolError(err instanceof Error ? err.message : String(err));
         }
-        return [surfaces.map(surfaceText).join("\n\n"), (typeof args.screen === "string" ? surfaces[0] : { screens: surfaces }) as unknown as Json];
+        return [surfacesText(surfaces), (typeof args.screen === "string" ? surfaces[0] : { screens: surfaces }) as unknown as Json];
       }
       default:
         throw new RpcError(PARAMS, `Unknown tool: ${name}`);

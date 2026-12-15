@@ -1,10 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { World } from "../src/runtime/world.ts";
-import { screenSurface, surfacesOf, surfaceText } from "../src/tools/surface.ts";
+import { screenSurface, surfacesOf, surfacesText, surfaceText } from "../src/tools/surface.ts";
 import { whyHistory, whyReaches } from "../src/tools/why.ts";
 import { diffMaps, mapText, programMap } from "../src/tools/map.ts";
 import { field, idKey, show, vint, vtext, type Value } from "../src/value/value.ts";
-import { programOf } from "./helpers.ts";
+import { load, programOf } from "./helpers.ts";
 
 // A shop: a screen that reads a shared count, a flow whose rows hold a person's note, a total, a local, presence,
 // a component's own value, a text, the state of a call, and a pure the window runs; it may call two effects and
@@ -116,6 +116,10 @@ describe("the surface of a screen", () => {
     expect(detail.address).toBe("/Detail/<n>");
     expect(detail.reads).toEqual([{ name: "n", lives: "address", says: "from the address, of kind Int, which the screen's allow checks again" }]);
     expect(surfaceText(surface)).toContain("Calls\n- buy(qty: Int, personal note of caller: Text), allowed when stock >= qty and secret_code != \"\"\n  changes orders (a row), stock");
+  });
+
+  test("of a program with no screen says so", () => {
+    expect(surfacesText(surfacesOf(load("shared n = 0\n")))).toBe("the program has no screen, so no window reaches it");
   });
 
   test("is of every screen, or of one, and a name that is no screen says which there are", () => {
