@@ -99,7 +99,14 @@ first of each kind's values and the second on the last, so zero, the empty ones,
 text are reached, and the rest at random from a seed: each value as its bytes in hex, and a call that stops as what it
 says. `flows/eval/library` is a program of every expression the evaluator knows, for the record to call. `bun
 scripts/eval.ts` writes it, `test/eval.test.ts` says when it is not current, and the virtual machine of the Rust build
-is held to it, `crates/skelpy-runtime/tests/eval.rs`.
+is held to it, `crates/skelpy-runtime/tests/eval.rs`. `logs.jsonl` is what the TypeScript build reads of each log of
+the cases and of `spec/logs/`: the form it is kept in, its bytes as the journal reads them, its frames, each person's
+value opened with the keys beside it, its checkpoints, and its keys, each by its SHA-256. `spec/logs/` holds logs of
+SQLite that the cases do not: `pages.log`, whose frames run from a few bytes to many pages, so its tables have pages of
+pages and rows over pages of their own, and `wal.log`, whose commits are still in its write-ahead log, `wal.log-wal`, as
+a server that stopped without closing it leaves it. `bun scripts/logs.ts fixtures` makes them, and they are kept as made;
+`bun scripts/logs.ts` writes the record, `test/logs.test.ts` says when it is not current, and the reader of the Rust
+build is held to it, `crates/skelpy-runtime/tests/logs.rs`.
 
 [The grammar](../docs/spec/grammar.md) is held by the files of the cases themselves: `test/grammar.test.ts` reads every
 `.sky`, `.skyview`, and icon of them with the grammar, and with the parser, and they agree on each, but where the
@@ -189,6 +196,7 @@ that ports that code, whose *Done when* waits on it. A program each test loads i
 | `for`, `lookup`, `owned`, `reads`, `relation`, `shapes`, `tenant`, `total`, `purpose` | harvest | B6, what a call does and what a window is sent |
 | `grammar` | the files of every program of the cases; `spec/syntax.jsonl` | B2: `crates/skelpy-core/tests/syntax.rs`, with the parser against the grammar by the texts it writes, and what is on a line |
 | `log` | the logs of `flows/logs`, read as `docs/spec/log.md` says | B5 |
+| `logs` | none: it says `spec/logs.jsonl` is current | B5, by the record it holds current |
 | `measure` | none: the measure of agents, a tool of the repository | B12, with the measure |
 | `modules`, `packages` | harvest; flows: `move`, `graph`, the packages | B3 and B10 |
 | `operate`, `security` | flows: `mcp`, gates, refused calls, `security` | B8 and B10 |

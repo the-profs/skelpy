@@ -1,0 +1,129 @@
+//! The people's keys (docs/spec/log.md, "The keys", and "A person's value"): each person's value in the log is sealed
+//! with AES-256-GCM under a key made from their key, so deleting the key, as `forget` does, leaves the value unreadable
+//! in the log and in every copy of it.
+
+use ring::aead::{AES_256_GCM, Aad, LessSafeKey, Nonce, UnboundKey};
+use skelpy_core::hash::Sha256;
+use skelpy_core::log::sqlite::{Database, Unread};
+use skelpy_core::value::{Personal, Value};
+use std::collections::HashMap;
+use std::sync::Arc;
+
+/// The keys of the people of a log, each as 64 small hex digits, by its subject: the 32 small hex digits of a
+/// person's `Id`, or, for a value the program keeps for a time, those digits, `@`, and the end of its day.
+#[derive(Default)]
+pub struct Keys {
+    keys: HashMap<String, String>,
+}
+
+/// Why a person's value does not open.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Sealed(pub String);
+
+impl Keys {
+    /// No keys.
+    #[must_use]
+    pub fn new() -> Keys {
+        Keys::default()
+    }
+
+    /// The keys a database of SQLite holds, as the first build kept them beside its log.
+    ///
+    /// # Errors
+    /// When the database does not read.
+    pub fn from_sqlite(file: &[u8]) -> Result<Keys, Unread> {
+        let db = Database::open(file, None)?;
+        let mut keys = Keys::new();
+        for row in db.table("keys")?.unwrap_or_default() {
+            if let (Some(subject), Some(key)) =
+                (row.columns.first().and_then(|c| c.text()), row.columns.get(1).and_then(|c| c.text()))
+            {
+                keys.adopt(subject, key);
+            }
+        }
+        Ok(keys)
+    }
+
+    /// The key of a subject.
+    #[must_use]
+    pub fn get(&self, subject: &str) -> Option<&str> {
+        self.keys.get(subject).map(String::as_str)
+    }
+
+    /// A key brought from elsewhere, kept unless the subject has one.
+    pub fn adopt(&mut self, subject: &str, key: &str) {
+        self.keys.entry(subject.to_string()).or_insert_with(|| key.to_string());
+    }
+
+    /// The subjects that have a key, in their order.
+    #[must_use]
+    pub fn subjects(&self) -> Vec<&str> {
+        let mut subjects: Vec<&str> = self.keys.keys().map(String::as_str).collect();
+        subjects.sort_unstable();
+        subjects
+    }
+
+    // The key AES-256 takes for a subject: the SHA-256 of `skelpy personal value`, a byte 0, and the key's bytes.
+    fn sealing(&self, subject: &str) -> Option<LessSafeKey> {
+        let key = self.get(subject)?;
+        let bytes: Option<Vec<u8>> =
+            (0..key.len()).step_by(2).map(|at| u8::from_str_radix(key.get(at..at + 2)?, 16).ok()).collect();
+        let mut hash = Sha256::new();
+        hash.update(b"skelpy personal value\0");
+        hash.update(bytes?);
+        let unbound = UnboundKey::new(&AES_256_GCM, &hash.finish()).ok()?;
+        Some(LessSafeKey::new(unbound))
+    }
+}
+
+/// The subject of a person's value: the hex of whose it is, and, for one kept for a time, `@` and the end of its day.
+#[must_use]
+pub fn subject_of(whose: &Value, until: Option<i64>) -> Option<String> {
+    let Value::Id(_) = whose else { return None };
+    Some(match until {
+        Some(day) => format!("{}@{day}", whose.key()),
+        None => whose.key(),
+    })
+}
+
+/// A value as the log reads it from disk: each sealed value opened with its subject's key, and one whose key is gone
+/// read as `forgotten`.
+///
+/// # Errors
+/// When a sealed value does not open with the key it names, which this log did not write.
+pub fn open_value(value: &Value, keys: &Keys) -> Result<Value, Sealed> {
+    match value {
+        Value::Locked(locked) => {
+            let subject = subject_of(&locked.subject, locked.until);
+            let key = subject.as_deref().and_then(|subject| keys.sealing(subject));
+            let (Some(subject), Some(key)) = (subject, key) else { return Ok(Value::Forgotten) };
+            if locked.sealed.len() < 28 {
+                return Ok(Value::Forgotten);
+            }
+            let refused = || Sealed("a person's value in the log does not open with their key".into());
+            // The bytes are the nonce, the tag, and what is sealed; the cipher takes what is sealed and the tag after it.
+            let nonce = Nonce::try_assume_unique_for_key(&locked.sealed[..12]).map_err(|_| refused())?;
+            let mut held: Vec<u8> = locked.sealed[28..].iter().chain(&locked.sealed[12..28]).copied().collect();
+            let opened = key.open_in_place(nonce, Aad::from(subject.as_bytes()), &mut held).map_err(|_| refused())?;
+            let inner = skelpy_core::value::codec::decode(opened).map_err(|_| refused())?;
+            Ok(Value::Personal(Arc::new(Personal {
+                subject: locked.subject.clone(),
+                value: inner,
+                until: locked.until,
+                readers: Vec::new(),
+            })))
+        }
+        Value::List(_) | Value::Rec(_) | Value::Some(_) | Value::Personal(_) => {
+            let mut failed = None;
+            let opened = value.clone().map_children(&mut |child| match open_value(&child, keys) {
+                Ok(opened) => opened,
+                Err(err) => {
+                    failed.get_or_insert(err);
+                    child
+                }
+            });
+            failed.map_or(Ok(opened), Err)
+        }
+        other => Ok(other.clone()),
+    }
+}

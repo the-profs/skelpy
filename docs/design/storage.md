@@ -85,3 +85,25 @@ The choice touches every commit. The measurement is a few days of work and it gi
 ## What does not change
 
 The language, the rules in [design limits](../design-limits.md), the event, the codec, and the guarantees of a commit. A program does not know where its log is.
+
+## The store of the Rust build
+
+Status: decided on 15 December 2026, for the foundation ([roadmap](../foundation-roadmap.md), step B5); being built.
+
+The Rust build keeps the log in a store of its own, option A grown into an engine, and reads the log of SQLite and the file of 0.3 to take them over. What decided it is what the foundation is for ([design](foundation.md)): the code that opens a log in twenty years is code the project owns; a commit is an append, which the disk does best and `io_uring` does without a call for each write; the bytes of a value are read where they are, without copying them; and a log too long to keep whole is archived a segment at a time (step C5). SQLite in Rust is a library in C, whose format is not ours and whose every commit is a transaction. Option D was rejected for the first build because SQLite came with Bun; in Rust nothing comes for free, and the pieces option A lacked, an index, a checkpoint, a read by position, and a forget that rewrites only what it changes, are each written once, with tests against crashes at every byte.
+
+A log is a folder, `app.sky.log`, which holds:
+
+| File | What |
+| --- | --- |
+| `root` | `SKR1`, then the root, one frame summed with no salt, written whole, to a file beside it that is renamed over it |
+| `segments/<n>.seg` | `SKS1`, the number of its first frame after the root, a `u64`, and frames, each as the file's: its length, its value, and its sum with the salt. `<n>` is that number in 16 digits. A segment takes frames until it holds 64 MiB, and the next is begun |
+| `segments/<n>.idx` | Of a segment that is full: for each event in it, its `seq` and the place of its frame, two `u64`s, so an event is read by its number without reading the segment |
+| `checkpoints/<n>.ckp` | `SKC1`, the number of the last frame it is of and the last event, two `u64`s, then one frame summed with no salt; the last two are kept |
+| `keys` | The people's keys, in slots of 128 bytes: a byte that says whether the slot holds a key, the subject in 79 bytes, zeros after it, the key's 32 bytes, 12 bytes of zeros, and the CRC-32 of the 124 before it. A key is written into a free slot, and deleted by writing the slot over with zeros where it is, then made durable, so it is left nowhere |
+| `forgets` | The forgets begun and not ended, as in the keys of SQLite, written whole |
+| `lock` | As the lock of today |
+
+A commit appends its frames to the last segment and makes it durable; the commits of one turn share it. The frames are the file's, so a frame cut by a crash, at the end of the last segment, is found by its length and its sum, and cut away, and anything else that does not sum is damage. Opening reads the root, the last checkpoint that reads, and the frames after it; the index of the last segment, which is not full, is made by reading it. A `forget` writes again only the segments that hold the person's events, each to a file beside it renamed over it, with their indexes, and takes the checkpoints away; their keys are deleted where they are. A copy is the root, the checkpoints, and the segments up to the last frame that sums, which a running server only appends to.
+
+A log of SQLite or the file is taken over when it is opened: it is read, by a reader of SQLite's format of our own that reads its pages and its write-ahead log, and by the reader of the file, and its frames are written to a new folder beside it, which is then renamed into its place; the old log is kept beside it as `app.sky.log.<format>`, and its keys are moved into the new store. Nothing is lost if this stops half way: the old log stays where it was until the new one is whole.
