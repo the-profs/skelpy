@@ -179,27 +179,7 @@ This is not absolute consistency at an unbounded scale. The absolute consistency
 
 ## Phase 7. A foundation of its own
 
-Skelpy is rebuilt in Rust, on a runtime of its own, for any client and not only a browser, and the rules too rigid for the programs people write are made flexible by declaration ([foundation](design/foundation.md)). It comes before 6.4, which is built on its client library, and 0.6.0, the last release in TypeScript, ships what is on `main` before it starts. New features of the language wait for the switch, so nothing is made twice. *Why:* Skelpy's guarantees ended where another language's runtime began, one thread ran every domain, and only a browser could reach a program.
-
-**7.1 A conformance suite.** The behaviour of `skelpy`, held from outside the code: programs and their mistakes, the tools' JSON, the protocols' bytes, logs of every format, and the browser's scripts. The TypeScript build passes it first.
-
-**7.2 The port, to the switch.** The core, the runtime, the server and the browser's client, and the tools, in Rust, each held by the suite; then one binary for each system, released as 0.7.0, when the suite passes, every log opens, and no benchmark is slower.
-
-**7.3 The rules made flexible.** Domains of several rows, an effect that waits and then writes, checkpoints and an archive of the log, the program's bounds, a name made again, and kinds always known ([design limits](design-limits.md#decided-for-the-new-base)).
-
-**7.4 The language.** Kinds of numbers and data, `Result` and `?`, `match`, pures that loop and take functions within a budget, generics and interfaces, a standard library, tests for all values, and `bench`.
-
-**7.5 A fast runtime.** A thread for each core, persistent collections, `io_uring`, and a published comparison with Node, Elixir, and Rust stacks on the same programs.
-
-**7.6 Identity.** Authenticators beside the session: tokens and keys for machines, and client certificates; `system` callers in the program.
-
-**7.7 Any client.** The protocol of data, the client library in Rust, the clients made from the program, a screen with no template, and a terminal client and a phone's application as the proof.
-
-**7.8 Rust beneath Skelpy.** Native functions and native systems through a fence, crates as packages, and the runtime as a library with a C interface.
-
-**7.9 The tools of a language.** A language server, a formatter, `skelpy doc`, and a debugger that replays the log.
-
-**7.10 Machine code.** Effects and pures compiled with Cranelift in the build of a server.
+Skelpy is rebuilt in Rust, on a runtime of its own, for any client and not only a browser, and the rules too rigid for the programs people write are made flexible by declaration ([foundation](design/foundation.md)). Its steps, from a conformance suite to machine code, are in the [foundation roadmap](foundation-roadmap.md), which is followed until it is complete. It comes before 6.4, which is built on its client library, and nothing is released before its switch: what is on `main` is released with the first build in Rust, 0.6.0. New features of the language wait for the switch, so nothing is made twice. *Why:* Skelpy's guarantees ended where another language's runtime began, one thread ran every domain, and only a browser could reach a program.
 
 ## Not now
 
