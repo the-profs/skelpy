@@ -565,11 +565,13 @@ function readTexts(tree: Tree, item: Item & { k: "texts" }, files: Map<string, s
     }
     if (text === null) fail(item.span, `${path} is not in the program's folder`);
     files.set(path, text);
+    // What is wrong in it is the JSON's, and a person's editor shows where: what the engine that read it says differs
+    // from one engine to another, so it is not said.
     let data: unknown;
     try {
       data = JSON.parse(text);
-    } catch (err) {
-      fail(item.span, `${path} is not JSON: ${err instanceof Error ? err.message : String(err)}`);
+    } catch {
+      fail(item.span, `${path} is not JSON`);
     }
     if (typeof data !== "object" || data === null || Array.isArray(data)) fail(item.span, `${path} is not a map of keys to texts`, '{ "tables_booked": "{count} tables booked" }');
     const texts = new Map<string, string>();

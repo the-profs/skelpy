@@ -7,7 +7,7 @@ use super::Value;
 use std::fmt::Write as _;
 
 /// JSON, with the fields of an object in the order they were given, as it is written.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Json {
     /// `null`.
     Null,
@@ -15,6 +15,8 @@ pub enum Json {
     Bool(bool),
     /// A whole number a double holds exactly.
     Int(i64),
+    /// Any other number, as JavaScript holds it: a fraction, or a whole number a double holds only nearly.
+    Number(f64),
     /// A text.
     Text(String),
     /// Values in order.
@@ -79,6 +81,7 @@ impl Json {
             Json::Int(n) => {
                 let _ = write!(out, "{n}");
             }
+            Json::Number(n) => out.push_str(&js_number(*n)),
             Json::Text(text) => quote(text, out),
             Json::List(items) => {
                 Self::many(out, indent, depth, ('[', ']'), items.len(), |out, at, depth| {
@@ -128,6 +131,242 @@ impl Json {
     }
 }
 
+/// A number as JavaScript writes it, as `JSON.stringify` and `String(n)` do: its shortest digits, in an exponent from
+/// 10²¹ and below 10⁻⁶, `1e+21`, `1.5e-7`, and as a plain number between, `0.000001`, `120`.
+///
+/// # Panics
+///
+/// Never: Rust writes every finite number in an exponent with its shortest digits, which is what is read here.
+#[must_use]
+pub fn js_number(n: f64) -> String {
+    if n == 0.0 {
+        return "0".into();
+    }
+    if !n.is_finite() {
+        return "null".into();
+    }
+    let sign = if n < 0.0 { "-" } else { "" };
+    let shortest = format!("{:e}", n.abs());
+    let (mantissa, exponent) = shortest.split_once('e').expect("an exponent");
+    let digits: String = mantissa.chars().filter(char::is_ascii_digit).collect();
+    let k = i64::try_from(digits.len()).expect("few digits");
+    let n_at = exponent.parse::<i64>().expect("an exponent") + 1;
+    let body = if k <= n_at && n_at <= 21 {
+        format!("{digits}{}", "0".repeat(usize::try_from(n_at - k).expect("a count")))
+    } else if 0 < n_at && n_at <= 21 {
+        let (whole, part) = digits.split_at(usize::try_from(n_at).expect("a place"));
+        format!("{whole}.{part}")
+    } else if -6 < n_at && n_at <= 0 {
+        format!("0.{}{digits}", "0".repeat(usize::try_from(-n_at).expect("a count")))
+    } else {
+        let e = n_at - 1;
+        let e = if e < 0 { format!("-{}", -e) } else { format!("+{e}") };
+        let (first, rest) = digits.split_at(1);
+        if rest.is_empty() { format!("{first}e{e}") } else { format!("{first}.{rest}e{e}") }
+    };
+    format!("{sign}{body}")
+}
+
+/// JSON read as JavaScript's `JSON.parse` reads it: the fields of an object in the order they come, a field given
+/// twice keeping its first place and its last value, and a whole number a double holds exactly an `Int`. None when the
+/// text is not JSON.
+#[must_use]
+pub fn parse_json(text: &str) -> Option<Json> {
+    let mut reader = Reader { text: text.as_bytes(), at: 0, depth: 0 };
+    let value = reader.value()?;
+    reader.space();
+    (reader.at == reader.text.len()).then_some(value)
+}
+
+struct Reader<'a> {
+    text: &'a [u8],
+    at: usize,
+    depth: usize,
+}
+
+impl Reader<'_> {
+    fn space(&mut self) {
+        while matches!(self.text.get(self.at), Some(b' ' | b'\t' | b'\n' | b'\r')) {
+            self.at += 1;
+        }
+    }
+
+    fn eat(&mut self, word: &[u8]) -> bool {
+        if self.text[self.at..].starts_with(word) {
+            self.at += word.len();
+            true
+        } else {
+            false
+        }
+    }
+
+    fn value(&mut self) -> Option<Json> {
+        self.space();
+        // Deeper than any file a program reads, and not deep enough to run out of stack.
+        if self.depth > 512 {
+            return None;
+        }
+        match self.text.get(self.at)? {
+            b'n' => self.eat(b"null").then_some(Json::Null),
+            b't' => self.eat(b"true").then_some(Json::Bool(true)),
+            b'f' => self.eat(b"false").then_some(Json::Bool(false)),
+            b'"' => self.string().map(Json::Text),
+            b'[' => {
+                self.at += 1;
+                self.depth += 1;
+                let mut items = Vec::new();
+                self.space();
+                if !self.eat(b"]") {
+                    loop {
+                        items.push(self.value()?);
+                        self.space();
+                        if self.eat(b"]") {
+                            break;
+                        }
+                        if !self.eat(b",") {
+                            return None;
+                        }
+                    }
+                }
+                self.depth -= 1;
+                Some(Json::List(items))
+            }
+            b'{' => {
+                self.at += 1;
+                self.depth += 1;
+                let mut fields: Vec<(String, Json)> = Vec::new();
+                self.space();
+                if !self.eat(b"}") {
+                    loop {
+                        self.space();
+                        if self.text.get(self.at) != Some(&b'"') {
+                            return None;
+                        }
+                        let key = self.string()?;
+                        self.space();
+                        if !self.eat(b":") {
+                            return None;
+                        }
+                        let value = self.value()?;
+                        match fields.iter_mut().find(|(one, _)| *one == key) {
+                            Some(slot) => slot.1 = value,
+                            None => fields.push((key, value)),
+                        }
+                        self.space();
+                        if self.eat(b"}") {
+                            break;
+                        }
+                        if !self.eat(b",") {
+                            return None;
+                        }
+                    }
+                }
+                self.depth -= 1;
+                Some(Json::Object(fields))
+            }
+            b'-' | b'0'..=b'9' => self.number(),
+            _ => None,
+        }
+    }
+
+    fn number(&mut self) -> Option<Json> {
+        let start = self.at;
+        self.eat(b"-");
+        let digits = |reader: &mut Self| {
+            let from = reader.at;
+            while reader.text.get(reader.at).is_some_and(u8::is_ascii_digit) {
+                reader.at += 1;
+            }
+            reader.at > from
+        };
+        if self.eat(b"0") {
+            if self.text.get(self.at).is_some_and(u8::is_ascii_digit) {
+                return None;
+            }
+        } else if !digits(self) {
+            return None;
+        }
+        if self.eat(b".") && !digits(self) {
+            return None;
+        }
+        if matches!(self.text.get(self.at), Some(b'e' | b'E')) {
+            self.at += 1;
+            if !self.eat(b"+") {
+                self.eat(b"-");
+            }
+            if !digits(self) {
+                return None;
+            }
+        }
+        let text = std::str::from_utf8(&self.text[start..self.at]).ok()?;
+        let n: f64 = text.parse().ok()?;
+        #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
+        let whole = n.fract() == 0.0 && n.abs() <= SAFE as f64;
+        #[allow(clippy::cast_possible_truncation)]
+        Some(if whole { Json::Int(n as i64) } else { Json::Number(n) })
+    }
+
+    fn string(&mut self) -> Option<String> {
+        self.at += 1;
+        let mut out = String::new();
+        loop {
+            let start = self.at;
+            while let Some(&b) = self.text.get(self.at) {
+                if b == b'"' || b == b'\\' || b < 0x20 {
+                    break;
+                }
+                self.at += 1;
+            }
+            out.push_str(std::str::from_utf8(&self.text[start..self.at]).ok()?);
+            match self.text.get(self.at)? {
+                b'"' => {
+                    self.at += 1;
+                    return Some(out);
+                }
+                b'\\' => {
+                    self.at += 1;
+                    let escaped = *self.text.get(self.at)?;
+                    self.at += 1;
+                    match escaped {
+                        b'"' => out.push('"'),
+                        b'\\' => out.push('\\'),
+                        b'/' => out.push('/'),
+                        b'b' => out.push('\u{8}'),
+                        b'f' => out.push('\u{c}'),
+                        b'n' => out.push('\n'),
+                        b'r' => out.push('\r'),
+                        b't' => out.push('\t'),
+                        b'u' => {
+                            let first = self.hex()?;
+                            // A pair of halves is one letter; a half alone is no letter, and is read as the one that
+                            // stands for a letter that is not there.
+                            if (0xD800..0xDC00).contains(&first) && self.text[self.at..].starts_with(b"\\u") {
+                                let back = self.at;
+                                self.at += 2;
+                                let second = self.hex()?;
+                                if (0xDC00..0xE000).contains(&second) {
+                                    out.push(char::from_u32(0x10000 + ((first - 0xD800) << 10) + (second - 0xDC00))?);
+                                    continue;
+                                }
+                                self.at = back;
+                            }
+                            out.push(char::from_u32(first).unwrap_or('\u{fffd}'));
+                        }
+                        _ => return None,
+                    }
+                }
+                _ => return None,
+            }
+        }
+    }
+
+    fn hex(&mut self) -> Option<u32> {
+        let digits = self.text.get(self.at..self.at + 4)?;
+        self.at += 4;
+        u32::from_str_radix(std::str::from_utf8(digits).ok()?, 16).ok()
+    }
+}
+
 // A text in double quotes, escaped as JavaScript's `JSON.stringify` escapes it: `"`, `\`, and the control
 // characters, those with a letter of their own by it.
 fn quote(text: &str, out: &mut String) {
@@ -157,6 +396,39 @@ mod tests {
 
     fn plain(value: &Value) -> String {
         json_of(value, &mut |_| Json::Text("a person's value".into())).line()
+    }
+
+    #[test]
+    fn a_number_is_written_as_javascript_writes_it() {
+        let cases = [
+            (1.5, "1.5"),
+            (-0.0, "0"),
+            (120.0, "120"),
+            (1e21, "1e+21"),
+            (1.2345e21, "1.2345e+21"),
+            (1e20, "100000000000000000000"),
+            (0.000_001, "0.000001"),
+            (1.5e-7, "1.5e-7"),
+            (0.1 + 0.2, "0.30000000000000004"),
+            (-2.5e-10, "-2.5e-10"),
+            (123_456.789, "123456.789"),
+        ];
+        for (n, want) in cases {
+            assert_eq!(js_number(n), want, "{n}");
+        }
+    }
+
+    #[test]
+    fn json_is_read_as_javascript_reads_it() {
+        let read =
+            parse_json(" {\"b\": [1, 2.5, -0, 1e2, true, null, \"\\u00e9\\ud83d\\ude00\\n\"], \"a\": {}, \"b\": 3} ")
+                .expect("JSON");
+        assert_eq!(read.line(), "{\"b\":3,\"a\":{}}");
+        let list = parse_json("[1, 2.5, -0, 1e2, 9007199254740993, \"\\u00e9\\ud83d\\ude00\"]").expect("JSON");
+        assert_eq!(list.line(), "[1,2.5,0,100,9007199254740992,\"é😀\"]");
+        for wrong in ["", "{", "[1,]", "{\"a\" 1}", "01", "1.", "-", "\"a", "{a: 1}", "[1] 2", "'a'", "\"\t\"", "NaN"] {
+            assert_eq!(parse_json(wrong), None, "{wrong}");
+        }
     }
 
     #[test]
