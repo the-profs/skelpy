@@ -19,7 +19,8 @@ parser = None
 
 def start():
     global parser
-    parser = Lark(GRAMMAR.read_text(encoding="utf-8"), start=["module", "view", "icon"], parser="earley", lexer="dynamic")
+    # The forest of what it read is enough to say that it read it: no tree is chosen of it, which would cost more.
+    parser = Lark(GRAMMAR.read_text(encoding="utf-8"), start=["module", "view", "icon"], parser="earley", lexer="dynamic", ambiguity="forest")
 
 
 def read(item):
@@ -27,12 +28,13 @@ def read(item):
     # Read as it is, with its line endings, as the grammar reads it.
     with open(path, encoding="utf-8", newline="") as file:
         text = file.read()
+    began = time.time()
     try:
         parser.parse(text, start=entry)
         takes = True
     except LarkError:
         takes = False
-    return path, verdict == "takes", takes, len(text)
+    return path, verdict == "takes", takes, len(text), time.time() - began
 
 
 def chosen(lines):
@@ -55,8 +57,9 @@ if __name__ == "__main__":
     wrong = []
     characters = 0
     with ProcessPoolExecutor(max_workers=os.cpu_count(), initializer=start) as pool:
-        for path, grammar, lark, size in pool.map(read, items, chunksize=8):
+        for path, grammar, lark, size, spent in pool.map(read, items, chunksize=8):
             characters += size
+            print(f"{spent:6.2f} s  {size:6} characters  {path}", flush=True)
             if grammar != lark:
                 wrong.append(f"{path}: the grammar {'takes' if grammar else 'refuses'} it, and Lark {'takes' if lark else 'refuses'} it")
     for line in wrong:
