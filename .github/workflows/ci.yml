@@ -29,6 +29,39 @@ jobs:
       - name: Program tests
         run: bun src/serve/cli.ts test
 
+  # The new base in Rust (docs/foundation-roadmap.md), which grows beside the TypeScript build until its switch. The
+  # Rust that builds it is the one rust-toolchain.toml names, installed by rustup, which every runner has.
+  rust:
+    name: rust (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install the Rust of rust-toolchain.toml
+        run: rustup toolchain install
+      - name: Format
+        run: cargo fmt --all --check
+      - name: Lints
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Tests
+        run: cargo test --workspace
+
+  # What the crates of the workspace may be: their licences, their sources, and no known vulnerability (deny.toml).
+  rust-crates:
+    name: rust crates
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install the Rust of rust-toolchain.toml
+        run: rustup toolchain install
+      - name: Install cargo-deny
+        run: cargo install --locked cargo-deny --version 0.22.3
+      - name: Check the crates
+        run: cargo deny check
+
   # The types of the source, which Bun runs without checking. The only job that installs anything, and only the
   # types and the compiler, for development: the language itself needs nothing installed.
   types:

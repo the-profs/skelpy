@@ -1,0 +1,15 @@
+[package]
+name = "skelpy-core"
+description = "The core of Skelpy: its syntax, its checker, its values and their bytes, and the virtual machine. No I/O."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+
+[lints]
+workspace = true

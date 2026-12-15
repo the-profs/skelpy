@@ -8,7 +8,7 @@ The order in which [the foundation](design/foundation.md) is built: Skelpy in Ru
 - **The TypeScript build keeps working until the switch.** `bun test` and CI stay green on every commit. A bug found while porting is a bug of both builds: it is fixed in TypeScript in the same commit, with a case of the conformance suite, so the suite stays the truth.
 - **No behaviour changes before the switch.** Stage B ports; it does not improve. What Skelpy does differently comes in stages C and after, each a step with its tests, its documentation, and its line in the changelog.
 - **The documentation follows the code.** A step changes the reference, the guide, the limits, and the designs it touches in the same commit, as every change does today.
-- **The status below is updated in the commit that changes it,** with the commit that finished a step.
+- **The status below is updated in the commit that changes it,** with the day a step was done.
 - **No release before the switch.** What is on `main` today, 6.1 to 6.3, is released with the first build in Rust, which is 0.6.0. After it, each stage may end with a release; each release waits for the owner's yes.
 
 ## Where the code lives
@@ -22,7 +22,7 @@ The order in which [the foundation](design/foundation.md) is built: Skelpy in Ru
 
 | Step | | Status |
 | --- | --- | --- |
-| A1 | The workspace and CI | Not started |
+| A1 | The workspace and CI | Done, 15 December 2026 |
 | A2 | The conformance runner | Not started |
 | A3 | The conformance cases | Not started |
 | A4 | The specifications | Not started |

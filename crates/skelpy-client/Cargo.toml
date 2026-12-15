@@ -1,0 +1,15 @@
+[package]
+name = "skelpy-client"
+description = "What reaches a Skelpy program from outside: the connection, the calls, and the core for previews."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+skelpy-core.workspace = true
+
+[lints]
+workspace = true

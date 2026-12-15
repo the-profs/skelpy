@@ -1,0 +1,21 @@
+[package]
+name = "skelpy"
+description = "The skelpy command."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+skelpy-core.workspace = true
+skelpy-runtime.workspace = true
+skelpy-server.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "skelpy"
+path = "src/main.rs"

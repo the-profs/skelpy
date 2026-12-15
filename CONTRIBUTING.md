@@ -16,6 +16,17 @@ bun src/serve/cli.ts test
 
 `bun test` is the suite of the language. It also checks that the documents name what is there: each link and each path they name, each command and flag of `skelpy` in the reference, each project in its list, each bench and each check in a browser in CI, and each design's status against the roadmap. `bun run types` checks the types of the source and the tests; it is the only step that installs anything, the types of Bun and the compiler, and CI runs it. `skelpy test` with no file runs the `test` blocks of every program under `examples/` and `projects/`.
 
+Skelpy is being rebuilt in Rust, beside the TypeScript build, in the order of the [foundation roadmap](docs/foundation-roadmap.md); until its switch the command that is released is the TypeScript one. The Rust workspace is in `crates/`, built by the Rust that `rust-toolchain.toml` names, which `rustup` installs by itself:
+
+```sh
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+cargo deny check
+```
+
+CI runs the first three on Linux, Windows, and macOS, and `cargo deny check` on Linux: each crate the workspace uses must have a licence `deny.toml` allows, come from crates.io, and have no known vulnerability.
+
 `bun run bench` runs each file of `bench/`, and CI runs each on Linux: each fails when something it measures gets slower as what it measures grows, and says what it measured in its first lines. `bun scripts/release.ts --host` builds the command and the stock server for this system and starts them, as the release does. `bun run verify` runs, on Linux, macOS, or Windows, the suite, the program tests, the benchmarks, the release build and, when Playwright is installed, each check in a real browser: each script of `scripts/` that opens one, `scripts/tls.ts` among them, which needs `openssl`, and the `browser.ts` of each project.
 
 ## Changes
