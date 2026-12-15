@@ -1,0 +1,593 @@
+//! A program checked whole: its files linked, its passes run in phases, and what each finds said together. Inside a
+//! phase, a mistake in one item or one pass does not stop the others, so every mistake the phase finds is reported
+//! together; a phase runs only on what the phases before it accepted, so a later pass never reads a program that an
+//! earlier one refused.
+
+use super::effects::{analyze_effect, show_identity};
+use super::expand::{check_components, derive, expand_ui};
+use super::expr::{check_value_expr, is_database, waits_on};
+use super::markup::check_markup;
+use super::modules::{Unit, link_modules};
+use super::payload::{check_crossings, check_payload};
+use super::personal::{check_owned, check_personal};
+use super::program::Program;
+use super::pure::{check_pure, propagate_server_pures};
+use super::purpose::check_purposes;
+use super::relation::{makes_with_ties, settle_relations};
+use super::replica::{check_lookups, check_reads};
+use super::schema::check_migrates;
+use super::screen::{check_flow, check_screen};
+use super::shapes::check_shapes;
+use super::tenant::{check_tenant_screens, settle_tenant};
+use super::typecheck::check_types;
+use super::walk::{each_stmt, inner_blocks, walk_item, walk_stmts};
+use crate::errors::{CompileError, Found, Result, Span, fail, fail_help};
+use crate::syntax::ast::{self, Item, ItemKind, Place, SheetRole, Stmt, StmtKind, Ui, UiKind};
+use crate::syntax::parser::parse;
+use std::collections::{BTreeSet, HashMap, HashSet};
+
+// Every program has one effect it does not write: `forget`, which the operator runs to forget a person, as `skelpy
+// forget` does. It is the statement `forget` behind `allow caller == operator`, so it commits as any effect does.
+// `forget` is a keyword, so a program cannot declare an effect of that name.
+fn operator_forget() -> Item {
+    let mut items =
+        parse("effect operator_forget(subject: Id) {\n  allow caller == operator\n  forget subject\n}", None)
+            .expect("the operator's forget");
+    let mut item = items.remove(0);
+    if let ItemKind::Effect(effect) = &mut item.kind {
+        effect.name = "forget".into();
+    }
+    item
+}
+
+/// A program of one file, checked.
+///
+/// # Errors
+///
+/// Every mistake of the program.
+pub fn compile(items: Vec<Item>) -> Result<Program> {
+    compile_linked(link_modules(vec![Unit { items, ..Unit::default() }])?)
+}
+
+/// A program of many files, checked: the files are linked first, each name resolved to its declaration.
+///
+/// # Errors
+///
+/// Every mistake of the program.
+pub fn compile_units(units: Vec<Unit>) -> Result<Program> {
+    compile_linked(link_modules(units)?)
+}
+
+#[allow(clippy::too_many_lines)]
+fn compile_linked(mut items: Vec<Item>) -> Result<Program> {
+    let mut found = Found::default();
+    // A screen or a component of a `.sky` file is written with the nodes of before 3.9, which a view replaces.
+    for item in &items {
+        let (word, name) = match &item.kind {
+            ItemKind::OldScreen(screen) => ("screen", &screen.name),
+            ItemKind::OldComponent { name, .. } => ("component", name),
+            _ => continue,
+        };
+        found.push(
+            CompileError::new(
+                item.span.clone(),
+                format!(
+                    "{word} {name} is written with the nodes of Skelpy, and a screen or a component is a .skyview file"
+                ),
+            )
+            .help("skelpy check --fix moves it to a view, with what it looked like"),
+        );
+    }
+    found.settle()?;
+    items.push(operator_forget());
+    let mut prog = index_items(items)?;
+    found.attempt(settle_tenant(&mut prog));
+    found.attempt(settle_relations(&mut prog));
+    found.settle()?;
+    let shown: Vec<usize> = prog.screens.values().chain(prog.components.values()).copied().collect();
+    for at in shown {
+        let result = match &mut prog.items[at].kind {
+            ItemKind::Screen(screen) => derive(&screen.own, &mut screen.ui),
+            ItemKind::Component(component) => derive(&component.own, &mut component.ui),
+            _ => Ok(()),
+        };
+        found.attempt(result);
+    }
+    found.settle()?;
+    found.attempt(check_components(&prog));
+    found.attempt(check_was(&mut prog));
+    found.attempt(check_retired(&mut prog));
+    found.settle()?;
+    let screens: Vec<usize> = prog.screens.values().copied().collect();
+    for at in screens {
+        let ui = match &mut prog.items[at].kind {
+            ItemKind::Screen(screen) => std::mem::take(&mut screen.ui),
+            _ => continue,
+        };
+        match expand_ui(ui, &prog, 0, &[]) {
+            Ok(mut ui) => {
+                let span = prog.items[at].span.clone();
+                let ItemKind::Screen(screen) = &mut prog.items[at].kind else { unreachable!() };
+                // A screen's own values are kept as a component's are, around its nodes.
+                let owns: Vec<(String, ast::Expr)> = screen
+                    .own
+                    .iter()
+                    .filter_map(|own| match &own.kind {
+                        StmtKind::Own { name, expr } => Some((name.clone(), expr.clone())),
+                        _ => None,
+                    })
+                    .collect();
+                if !owns.is_empty() {
+                    ui = vec![Ui {
+                        span,
+                        kind: UiKind::Given { component: screen.name.clone(), props: Vec::new(), owns, children: ui },
+                    }];
+                }
+                screen.ui = ui;
+            }
+            Err(err) => found.push(err),
+        }
+    }
+    found.attempt(check_records(&prog));
+    found.attempt(check_shapes(&prog));
+    found.attempt(check_secrets(&prog));
+    found.settle()?;
+    // What a pure reads is known before an effect that calls one is checked.
+    let pures: Vec<String> = prog.pures.keys().map(str::to_string).collect();
+    for name in &pures {
+        found.attempt(check_pure(&mut prog, name));
+    }
+    found.settle()?;
+    propagate_server_pures(&mut prog);
+    found.attempt(check_effects(&prog));
+    found.attempt(check_replicas(&prog));
+    found.attempt(check_messages(&prog));
+    for name in prog.views.keys() {
+        found.attempt(check_lookups(&prog, prog.view(name).expect("a view")));
+    }
+    for name in prog.views.keys() {
+        found.attempt(check_owned(&prog, prog.view(name).expect("a view")));
+    }
+    let screens: Vec<usize> = prog.screens.values().copied().collect();
+    for &at in &screens {
+        found.attempt(check_screen(&mut prog, at));
+    }
+    for &at in &screens {
+        if let ItemKind::Screen(screen) = &prog.items[at].kind {
+            found.attempt(check_markup(screen));
+        }
+    }
+    found.attempt(check_tenant_screens(&prog));
+    found.attempt(check_migrates(&mut prog));
+    for (_, at) in prog.flows.iter() {
+        if let ItemKind::Flow(flow) = &prog.items[*at].kind {
+            found.attempt(check_flow(flow, &prog.items[*at].span, &prog));
+        }
+    }
+    for item in &prog.items {
+        let mut first = Ok(());
+        walk_item(item, &mut |e| {
+            if first.is_ok() {
+                first = check_value_expr(e, &prog);
+            }
+        });
+        found.attempt(first);
+    }
+    found.settle()?;
+    check_types(&mut prog)?;
+    // What an effect says it reads of a copy is checked once a copy mixed with what it copies has been refused.
+    for name in prog.effects.keys() {
+        found.attempt(check_reads(&prog, prog.effect(name).expect("an effect")));
+    }
+    found.settle()?;
+    // What is personal is known by the kinds, so it is checked once the kinds are known.
+    check_personal(&mut prog)?;
+    // A field's record is known once the kinds are, and with it what each use of a field is kept for.
+    check_purposes(&mut prog)?;
+    Ok(prog)
+}
+
+// The names of the program now: each declaration's, but a test's and an every's, which name no declaration.
+fn current_names(prog: &Program) -> HashSet<String> {
+    prog.items
+        .iter()
+        .filter(|item| !matches!(item.kind, ItemKind::Test(_) | ItemKind::Every(_)))
+        .filter_map(|item| super::names::declared_name(&item.kind).map(str::to_string))
+        .collect()
+}
+
+// `was` names what the log knew. A name it gives is not a name of the program now, it is given once, and a declaration
+// is not given its own name.
+fn check_was(prog: &mut Program) -> Result<()> {
+    let current = current_names(prog);
+    let mut renames: Vec<(String, String)> = Vec::new();
+    let known = |renames: &[(String, String)], prog: &Program, name: &str| {
+        renames
+            .iter()
+            .find(|(old, _)| old == name)
+            .map(|(_, now)| now.clone())
+            .or_else(|| prog.renames.get(name).cloned())
+    };
+    for item in &prog.items {
+        let (name, was, tags) = match &item.kind {
+            ItemKind::Shared(one) => (&one.name, &one.was, None),
+            ItemKind::Effect(one) => (&one.name, &one.was, None),
+            ItemKind::Record(one) => (&one.name, &one.was, None),
+            ItemKind::Enum(one) => (&one.name, &one.was, Some(&one.tags)),
+            ItemKind::Secret(one) => (&one.name, &one.was, None),
+            ItemKind::Gate(one) => (&one.name, &one.was, None),
+            ItemKind::Screen(one) => (&one.name, &one.was, None),
+            _ => continue,
+        };
+        for old in was.iter().flatten() {
+            if old.implied
+                && (old.name == *name || current.contains(&old.name) || known(&renames, prog, &old.name).is_some())
+            {
+                continue;
+            }
+            if old.name == *name {
+                return fail(&old.span, format!("{name} is its own name, and was names one the log knew before"));
+            }
+            if current.contains(&old.name) {
+                return fail_help(
+                    &old.span,
+                    format!("{} is a name of the program now, and the log would read it as {name}", old.name),
+                    format!("rename the other one, or remove {} from was", old.name),
+                );
+            }
+            if let Some(claimed) = known(&renames, prog, &old.name) {
+                return fail_help(
+                    &old.span,
+                    format!("{} was already {claimed}", old.name),
+                    "a name of the log becomes one declaration",
+                );
+            }
+            renames.push((old.name.clone(), name.clone()));
+            // An enum's tags were named by the module the enum was in: `Status was shop.Status` read `shop.Open` as its
+            // `Open`.
+            if let Some(tags) = tags {
+                let before = old.name.rfind('.').map_or("", |at| &old.name[..=at]);
+                for tag in tags {
+                    let own = tag.rsplit('.').next().unwrap_or(tag);
+                    let was_tag = format!("{before}{own}");
+                    if was_tag != *tag && !current.contains(&was_tag) && known(&renames, prog, &was_tag).is_none() {
+                        renames.push((was_tag, tag.clone()));
+                    }
+                }
+            }
+        }
+    }
+    for (old, now) in renames {
+        prog.renames.insert(old, now);
+    }
+    Ok(())
+}
+
+// `retired` names what the log knew and the program gave up: not a name of the program now, nor one a `was` reads as
+// one, and each once.
+fn check_retired(prog: &mut Program) -> Result<()> {
+    let current = current_names(prog);
+    let mut retired: Vec<String> = Vec::new();
+    for item in &prog.items {
+        let ItemKind::Retired(names) = &item.kind else { continue };
+        for one in names {
+            let name = &one.name;
+            if current.contains(name) {
+                return fail_help(
+                    &one.span,
+                    format!("{name} is a name of the program, and retired names one the program gave up"),
+                    format!("remove {name} from retired, or the declaration of {name}"),
+                );
+            }
+            if let Some(now) = prog.renames.get(name) {
+                return fail_help(
+                    &one.span,
+                    format!("{name} is read as {now}, by its was"),
+                    format!("remove {name} from retired, or from the was of {now}"),
+                );
+            }
+            if prog.retired.contains(name) || retired.contains(name) {
+                return fail(&one.span, format!("{name} is already retired"));
+            }
+            retired.push(name.clone());
+        }
+    }
+    for name in retired {
+        prog.retired.insert(name, ());
+    }
+    Ok(())
+}
+
+fn index_items(items: Vec<Item>) -> Result<Program> {
+    let mut prog = Program { items, ..Program::default() };
+    for at in 0..prog.items.len() {
+        let item = &prog.items[at];
+        let address = match &item.kind {
+            ItemKind::Asset { path, address: Some(address), .. }
+            | ItemKind::Sheet { path, address: Some(address), .. } => Some((address.clone(), path.clone())),
+            ItemKind::Widget(widget) => widget.address.clone().map(|address| (address, widget.path.clone())),
+            _ => None,
+        };
+        if let Some((address, path)) = address {
+            prog.assets.insert(address.clone(), path);
+            if let ItemKind::Sheet { role, .. } = &item.kind {
+                let list = if *role == SheetRole::Style { &mut prog.sheets } else { &mut prog.fonts };
+                if !list.contains(&address) {
+                    list.push(address);
+                }
+            }
+        }
+        let item = &prog.items[at];
+        match &item.kind {
+            ItemKind::Widget(one) => prog.widgets.insert(one.name.clone(), at),
+            ItemKind::Shared(one) => prog.shared.insert(one.name.clone(), at),
+            ItemKind::Record(one) => prog.records.insert(one.name.clone(), at),
+            ItemKind::View(one) => prog.views.insert(one.name.clone(), at),
+            ItemKind::Message(one) => prog.messages.insert(one.name.clone(), at),
+            ItemKind::Pure(one) => prog.pures.insert(one.name.clone(), at),
+            ItemKind::Effect(one) => prog.effects.insert(one.name.clone(), at),
+            ItemKind::Screen(one) => prog.screens.insert(one.name.clone(), at),
+            ItemKind::Flow(one) => prog.flows.insert(one.name.clone(), at),
+            ItemKind::Enum(one) => {
+                prog.enums.insert(one.name.clone(), at);
+                for tag in &one.tags {
+                    let own = tag.rsplit('.').next().unwrap_or(tag);
+                    let capital = own.chars().next().is_some_and(|c| c.is_ascii_uppercase())
+                        && own.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+                    if !capital {
+                        return fail(&item.span, format!("tag {tag} must be CapitalCase"));
+                    }
+                    if prog.tags.contains(tag) {
+                        return fail(&item.span, format!("tag {tag} is already declared"));
+                    }
+                    prog.tags.insert(tag.clone(), one.name.clone());
+                }
+            }
+            ItemKind::Migrate(_) => prog.migrates.push(at),
+            ItemKind::Every(_) => prog.everies.push(at),
+            ItemKind::Gate(_) => prog.gates.push(at),
+            ItemKind::Secret(_) => prog.secrets.push(at),
+            ItemKind::Purpose(one) => prog.purposes.insert(one.name.clone(), at),
+            ItemKind::Component(one) => prog.components.insert(one.name.clone(), at),
+            ItemKind::Test(_) => prog.tests.push(at),
+            ItemKind::Invariant(_) => prog.invariants.push(at),
+            _ => {}
+        }
+    }
+    Ok(prog)
+}
+
+// A record holds each record its fields name directly, and a value of it has to hold one of each. So a record that
+// holds itself, by itself or through others, can never be made. A `List` or an `Option` may be empty, and ends the
+// chain.
+fn check_records(prog: &Program) -> Result<()> {
+    fn walk(
+        prog: &Program,
+        top: &str,
+        name: &str,
+        at: &Span,
+        path: &mut Vec<String>,
+        seen: &mut HashSet<String>,
+    ) -> Result<()> {
+        let holds = prog
+            .record(name)
+            .map(|record| {
+                record.fields.iter().filter(|field| prog.records.contains(&field.ty.name)).collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        for field in holds {
+            let next = &field.ty.name;
+            if next == top {
+                let mut chain = path.clone();
+                chain.push(next.clone());
+                let (span, reason) = if path.len() == 1 {
+                    (&field.ty.span, format!("{top} cannot contain itself"))
+                } else {
+                    (at, format!("{top} contains itself: {}", chain.join(" -> ")))
+                };
+                return fail_help(
+                    span,
+                    reason,
+                    "make one of the fields an Option or a List, or keep the Id of the other row",
+                );
+            }
+            if !seen.insert(next.clone()) {
+                continue;
+            }
+            path.push(next.clone());
+            let inner = if path.len() == 2 { &field.ty.span } else { at };
+            walk(prog, top, next, inner, path, seen)?;
+            path.pop();
+        }
+        Ok(())
+    }
+    for (name, at) in prog.records.iter() {
+        walk(prog, name, name, prog.span(*at), &mut vec![name.to_string()], &mut HashSet::new())?;
+    }
+    Ok(())
+}
+
+// A secret parameter asks for a declared secret, which the server gives; it is not an argument. And a query waits on
+// something outside, so an effect that queries does not also hold a transaction on shared state.
+fn check_secrets(prog: &Program) -> Result<()> {
+    fn first_write(stmts: &[Stmt]) -> Option<&Span> {
+        for stmt in stmts {
+            if matches!(stmt.kind, StmtKind::Write { .. } | StmtKind::Drop(_)) {
+                return Some(&stmt.span);
+            }
+            if let Some(found) = inner_blocks(stmt).into_iter().find_map(|block| first_write(block)) {
+                return Some(found);
+            }
+        }
+        None
+    }
+    // Each effect that waits, and what it waits for, said in its errors.
+    let mut waiting: HashMap<String, String> = HashMap::new();
+    for name in prog.effects.keys() {
+        let effect = prog.effect(name).expect("an effect");
+        for param in &effect.params {
+            if param.secret && prog.secret(&param.name).is_none() {
+                return fail_help(
+                    &param.span,
+                    format!("{} is not a declared secret", param.name),
+                    format!("declare it: secret {0} = env(\"NAME\") or connect(\"memory://{0}\")", param.name),
+                );
+            }
+        }
+        let mut waits: Vec<(String, bool)> = Vec::new();
+        walk_stmts(&effect.body, &mut |e| {
+            if let Some(secret) = waits_on(prog, e) {
+                waits.push((secret.name.clone(), is_database(secret.source)));
+            }
+        });
+        let Some((on, database)) = waits.into_iter().next() else { continue };
+        if let Some(writes) = first_write(&effect.body) {
+            let waits_for = if database { "queries a secret".to_string() } else { format!("waits for {on}") };
+            return fail_help(
+                writes,
+                format!("effect {name} {waits_for} and writes shared state"),
+                "a call that waits does not hold a transaction: write in another effect, run with after",
+            );
+        }
+        waiting.insert(name.to_string(), if database { "a database".into() } else { on });
+    }
+    // A call that waits for a database is run again once its rows are there. What runs it must be able to wait for it:
+    // a window, the operator, the clock. Inside another effect's transaction, in a message that is delivered once by
+    // its key, or behind a gate, it could not.
+    for name in prog.effects.keys() {
+        let mut found = Ok(());
+        each_stmt(&prog.effect(name).expect("an effect").body, &mut |stmt| {
+            if found.is_err() {
+                return;
+            }
+            match &stmt.kind {
+                StmtKind::Call { name, .. } if waiting.contains_key(name) => {
+                    found = fail_help(
+                        &stmt.span,
+                        format!("{name} waits for {}, and an effect does not call it", waiting[name]),
+                        "run it with after, or call it from a window",
+                    );
+                }
+                StmtKind::After(after) if after.key.is_some() => {
+                    let names = [
+                        if after.exec.is_some() { "" } else { after.name.as_str() },
+                        after.then.as_ref().map_or("", |one| one.name.as_str()),
+                        after.compensate.as_ref().map_or("", |one| one.name.as_str()),
+                    ];
+                    if let Some(waits) = names.into_iter().find(|name| waiting.contains_key(*name)) {
+                        found = fail_help(
+                            &stmt.span,
+                            format!("{waits} waits for {}, and a message with a key does not run it", waiting[waits]),
+                            "send the message to an effect that does not wait, and wait from a window or with after without a key",
+                        );
+                    }
+                }
+                _ => {}
+            }
+        });
+        found?;
+    }
+    for (item, gate) in prog.gates() {
+        for call in &gate.calls {
+            if let Some(on) = waiting.get(&call.name) {
+                return fail_help(
+                    &item.span,
+                    format!("{} waits for {on}, and a gate does not run it", call.name),
+                    "let the gate's effect run it with after",
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+// An effect outside any organisation that makes one writes the organisation and its first rows, each new: they are the
+// one organisation's, which nothing else reaches before the call commits. So they are one transaction, as a row is.
+fn makes_organisation(prog: &Program, effect: &ast::Effect, identities: &BTreeSet<String>) -> bool {
+    let Some(tenant) = &prog.tenant else { return false };
+    if effect.place != Some(Place::Outside) {
+        return false;
+    }
+    let rows: Vec<(&str, &str)> = identities.iter().map(|key| key.split_once('\0').unwrap_or((key, ""))).collect();
+    if !rows.iter().all(|(_, who)| who.starts_with("fresh:")) {
+        return false;
+    }
+    rows.iter().filter(|(collection, _)| *collection == tenant.collection).count() == 1
+        && rows.iter().all(|(collection, _)| *collection == tenant.collection || tenant.scoped.contains(collection))
+}
+
+fn check_effects(prog: &Program) -> Result<()> {
+    for (name, at) in prog.effects.iter() {
+        let effect = prog.effect(name).expect("an effect");
+        let span = prog.span(*at);
+        if !matches!(effect.body.first().map(|stmt| &stmt.kind), Some(StmtKind::Allow(_))) {
+            return fail(span, format!("effect {name} must start with allow"));
+        }
+        let found = analyze_effect(prog, effect);
+        if found.identities.len() > 1
+            && !makes_organisation(prog, effect, &found.identities)
+            && !makes_with_ties(prog, effect, &found.identities)
+        {
+            let shown: Vec<String> = found.identities.iter().map(|key| show_identity(key)).collect();
+            return fail(span, format!("effect {name} touches {}", shown.join(" and ")));
+        }
+        if let Some((missing, at)) = found.missing.first() {
+            let err = CompileError::new(at.clone(), format!("effect {name} must lock {missing}"));
+            let relation = prog.relations.values().any(|one| one.collection == *missing);
+            return Err(if relation {
+                err.help(format!(
+                    "a relation's rows are read whole, as a count reads them: effect {name}(...) locks {missing}"
+                ))
+            } else {
+                err
+            });
+        }
+        check_crossings(effect, prog)?;
+        check_payload(effect, prog)?;
+    }
+    Ok(())
+}
+
+fn check_replicas(prog: &Program) -> Result<()> {
+    for (name, at) in prog.shared.iter() {
+        let Some(of) = &prog.shared_of(name).expect("a shared").replica_of else { continue };
+        let span = prog.span(*at);
+        if of == name {
+            return fail(span, format!("{name} cannot copy itself"));
+        }
+        let Some(source) = prog.shared_of(of) else { return fail(span, format!("unknown shared {of}")) };
+        if source.replica_of.is_some() {
+            return fail(span, format!("{of} is a replica"));
+        }
+    }
+    Ok(())
+}
+
+// A view and a message are the two ways a row leaves the server, and each says who may have it and what of it.
+fn check_messages(prog: &Program) -> Result<()> {
+    let views = prog.views.iter().map(|(_, at)| *at);
+    let messages = prog.messages.iter().map(|(_, at)| *at);
+    for at in views.chain(messages) {
+        let (kind, name, of, fields, allow) = match &prog.items[at].kind {
+            ItemKind::View(one) => ("view", &one.name, &one.of, &one.fields, &one.allow),
+            ItemKind::Message(one) => ("message", &one.name, &one.of, &one.fields, &one.allow),
+            _ => continue,
+        };
+        let span = prog.span(at);
+        if allow.is_none() {
+            let verb = if kind == "view" { "see" } else { "have" };
+            return fail_help(
+                span,
+                format!("{kind} {name} must allow"),
+                format!("say who may {verb} it: allow anyone, or allow owner == caller"),
+            );
+        }
+        let Some(record) = prog.record(of) else { return fail(span, format!("unknown record {of}")) };
+        for field in fields {
+            if !record.fields.iter().any(|one| one.name == *field) {
+                return fail(span, format!("{field} is not a field of {of}"));
+            }
+        }
+    }
+    Ok(())
+}
