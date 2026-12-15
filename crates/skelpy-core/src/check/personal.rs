@@ -388,13 +388,10 @@ fn add(list: &mut Vec<String>, name: &str) {
     }
 }
 
-// What a caller sends is kept in the log as it came, and `forget` clears in the log only what is marked as a person's.
-// A parameter that is not personal and whose value a write puts in a personal field is filed by that write: the
-// checker names it on the write, and the server marks it in the log as the person's whose field it is. One sent on to
-// a personal parameter of another effect is refused: it is the caller's, and is taken as personal.
 // What each parameter that reaches a personal field reaches: whose fields, by the expression that names each person.
 type Flow = Vec<(String, Vec<String>)>;
 
+// Adds to what a parameter reaches.
 fn merge(out: &mut Flow, name: &str, whose: &[String]) {
     match out.iter_mut().find(|(one, _)| one == name) {
         Some((_, known)) => {
@@ -467,6 +464,10 @@ fn personal_flow(
     out
 }
 
+// What a caller sends is kept in the log as it came, and `forget` clears in the log only what is marked as a person's.
+// A parameter that is not personal and whose value a write puts in a personal field is filed by that write: the
+// checker names it on the write, and the server marks it in the log as the person's whose field it is. One sent on to
+// a personal parameter of another effect is refused: it is the caller's, and is taken as personal.
 #[allow(clippy::too_many_lines)]
 fn check_sent_as_personal(prog: &Program, effect: &ast::Effect, files: &mut HashMap<usize, Vec<String>>) -> Result<()> {
     // The parameters each name is made from.
