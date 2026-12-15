@@ -38,11 +38,18 @@ pub struct Step {
     pub send: Option<Send>,
     /// A window that is sent `frames`, with nothing sent by it first.
     pub receive: Option<String>,
+    /// A window to close, as a person closes a tab; its person stays, and a `window` step opens it again.
+    pub close: Option<String>,
     /// What the window of `send` or `receive` is sent next, each frame as the text of its value with placeholders.
     #[serde(default)]
     pub frames: Vec<String>,
     /// The code the server closes the socket of the window with, after `frames`.
     pub closed: Option<u16>,
+    /// What the steps after it use of what this one gave, each by its name and the kind of placeholder it is, as
+    /// `keep = { link = "code" }`: the first such text of its output, its body, or its frames. A step after it writes
+    /// `{{link}}` in its arguments, its request, or its frame.
+    #[serde(default)]
+    pub keep: BTreeMap<String, String>,
     /// The status of the answer to `http`.
     pub status: Option<u16>,
     /// The body of the answer to `http`, as text with placeholders; an empty body when not said.
@@ -54,6 +61,9 @@ pub struct Step {
     pub headers: BTreeMap<String, String>,
     /// The folder of the case it runs in, as a command run in a program's folder is; the case's own when not said.
     pub cwd: Option<String>,
+    /// Variables of the environment a run or a server is given, as the address of a database or the secret of a gate.
+    #[serde(default)]
+    pub env: BTreeMap<String, String>,
     /// What is written to its standard input; nothing when not said.
     pub stdin: Option<String>,
     /// Its exit code; 0 when not said.
@@ -99,6 +109,8 @@ pub struct Http {
     pub headers: BTreeMap<String, String>,
     /// Its body, as text.
     pub body: Option<String>,
+    /// The window whose person sends it, with their cookie; an answer that sets another cookie gives it to them.
+    pub window: Option<String>,
 }
 
 fn get() -> String {
@@ -125,10 +137,11 @@ impl Case {
                 step.window.is_some(),
                 step.send.is_some(),
                 step.receive.is_some(),
+                step.close.is_some(),
             ];
             if kinds.iter().filter(|kind| **kind).count() != 1 {
                 return Err(format!(
-                    "{}: a step is one of run, serve, http, window, send, and receive",
+                    "{}: a step is one of run, serve, http, window, send, receive, and close",
                     path.display()
                 ));
             }

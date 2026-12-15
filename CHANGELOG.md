@@ -23,6 +23,7 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 
 ### Fixed
 
+- After a restart, a gate was not known by its name where its calls are said: `skelpy why` said a call it made was called by an `Id`, a window was told another person called it, and a flow whose rows a condition compares with the gate did not find them, since the name kept the identity the gate had before the log was read. It is known by the identity the log keeps, and a gate added while `skelpy dev` runs is given one.
 - `skelpy dev` reloaded the program, and sent every window its screen whole, when a system said a file changed and none had, as macOS says of files written just before they are watched, or an editor that saves a file as it was: it reloads only when what a file of the program holds changed.
 - The server answered a request to change something at an address that is only read, `DELETE /` or `POST /app.css`, with the page, as for a `GET`: it answers 405, and says it allows `GET` and `HEAD`.
 - `skelpy surface`, and the agent's `surface`, said nothing of a program with no screen, an empty line: they say that no window reaches it.

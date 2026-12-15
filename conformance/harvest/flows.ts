@@ -16,18 +16,31 @@ import { join, relative, resolve } from "path";
 import { decode, encode } from "../../src/value/codec.ts";
 import { textOf, valueOf } from "./text.ts";
 
-type Http = { method?: string; path: string; headers?: Record<string, string>; body?: string };
-type Step = { run?: string[]; serve?: string[]; http?: Http; window?: string; send?: { window: string; frame: string }; receive?: string; cwd?: string; stdin?: string; timeout?: number; files?: string[] };
+type Http = { method?: string; path: string; headers?: Record<string, string>; body?: string; window?: string };
+type Step = { run?: string[]; serve?: string[]; http?: Http; window?: string; send?: { window: string; frame: string }; receive?: string; close?: string; keep?: Record<string, string>; env?: Record<string, string>; cwd?: string; stdin?: string; timeout?: number; files?: string[] };
 type Flow = { about: string; from?: string; step: Step[] };
 type Output = { code: number; stdout: string; stderr: string; files: Record<string, string>; status?: number; headers?: Record<string, string>; frames?: string[]; closed?: number };
 
 // A window of the server a flow started: its socket, and the frames it was sent that no step has read yet.
 type Window = { socket: WebSocket; frames: Uint8Array[]; last: number; closed?: number };
 
-async function openWindow(server: Server): Promise<Window> {
+// The cookie the page gives a new person, as a browser gets it before it opens a window.
+async function newPerson(server: Server): Promise<string> {
   const page = await fetch(`${server.base}/`);
-  const cookie = (page.headers.get("set-cookie") ?? "").split(";")[0]!;
   await page.text();
+  return (page.headers.get("set-cookie") ?? "").split(";")[0]!;
+}
+
+// What a step keeps for the steps after it: the first text of each kind, as the runner finds it.
+const KINDS: Record<string, RegExp> = {
+  id: /[0-9a-f]{32}/,
+  int: /-?[0-9]+/,
+  code: /[0-9A-Z]{5}-[0-9A-Z]{5}/,
+  short: /[0-9A-Z]{4}-[0-9A-Z]{4}/,
+  token: /[A-Za-z0-9_-]{20,}/,
+};
+
+async function openWindow(server: Server, cookie: string): Promise<Window> {
   const socket = new WebSocket(`${server.base.replace(/^http/, "ws")}/live`, { headers: { origin: server.base, cookie } } as never);
   socket.binaryType = "arraybuffer";
   const window: Window = { socket, frames: [], last: Date.now() };
@@ -78,7 +91,7 @@ const environment = () => Object.fromEntries([...Object.entries(process.env).fil
 type Server = { proc: Bun.Subprocess; base: string };
 
 async function serve(dir: string, step: Step): Promise<{ server: Server; said: string }> {
-  const proc = Bun.spawn([process.execPath, cli, ...step.serve!], { cwd: step.cwd ? join(dir, step.cwd) : dir, stdout: "pipe", stderr: "ignore", env: environment() });
+  const proc = Bun.spawn([process.execPath, cli, ...step.serve!], { cwd: step.cwd ? join(dir, step.cwd) : dir, stdout: "pipe", stderr: "ignore", env: { ...environment(), ...step.env } });
   const reader = (proc.stdout as ReadableStream<Uint8Array<ArrayBuffer>>).pipeThrough(new TextDecoderStream()).getReader();
   let said = "";
   const until = Date.now() + (step.timeout ?? 60) * 1000;
@@ -99,12 +112,12 @@ async function serve(dir: string, step: Step): Promise<{ server: Server; said: s
   }
 }
 
-async function request(server: Server, http: Http): Promise<Output> {
-  // `{{base}}` in a header is the server's address, as a window's origin is.
-  const headers = Object.fromEntries(Object.entries(http.headers ?? {}).map(([name, value]) => [name, value.replaceAll("{{base}}", server.base)]));
+async function request(server: Server, http: Http, cookie?: string): Promise<Output & { cookie?: string }> {
+  const headers = { ...(http.headers ?? {}), ...(cookie ? { cookie } : {}) };
   const res = await fetch(`${server.base}${http.path}`, { method: http.method ?? "GET", headers, body: http.body, redirect: "manual" });
   const said = Object.fromEntries(HEADERS.flatMap((name) => (res.headers.has(name) ? [[name, res.headers.get(name)!]] : [])));
-  return { code: 0, stdout: await res.text(), stderr: "", files: {}, status: res.status, headers: said };
+  const set = res.headers.get("set-cookie");
+  return { code: 0, stdout: await res.text(), stderr: "", files: {}, status: res.status, headers: said, ...(set ? { cookie: set.split(";")[0]! } : {}) };
 }
 
 async function skelpy(dir: string, step: Step): Promise<Output> {
@@ -113,7 +126,7 @@ async function skelpy(dir: string, step: Step): Promise<Output> {
     stdin: step.stdin === undefined ? "ignore" : new TextEncoder().encode(step.stdin),
     stdout: "pipe",
     stderr: "pipe",
-    env: environment(),
+    env: { ...environment(), ...step.env },
   });
   const timer = setTimeout(() => proc.kill(), (step.timeout ?? 60) * 1000);
   const [stdout, stderr, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
@@ -127,6 +140,8 @@ async function runOnce(source: string): Promise<Output[]> {
   const dir = mkdtempSync(join(tmpdir(), "skelpy-flow-"));
   let server: Server | undefined;
   const windows = new Map<string, Window>();
+  const cookies = new Map<string, string>();
+  const kept: Record<string, string> = {};
   try {
     for (const name of readdirSync(source)) if (name !== "flow.toml" && name !== "case.toml") cpSync(join(source, name), join(dir, name), { recursive: true });
     const flow = Bun.TOML.parse(readFileSync(join(source, "flow.toml"), "utf8")) as Flow;
@@ -134,43 +149,59 @@ async function runOnce(source: string): Promise<Output[]> {
     // The folder of the run, as the case writes it, and the braces a case writes as a placeholder.
     const asCase = (text: string) => text.replaceAll("\r\n", "\n").replaceAll("{{", "{{open}}").replaceAll(dir, "{{dir}}");
     try {
-      for (const step of flow.step) {
+      for (const given of flow.step) {
+        // What earlier steps kept, `{{link}}`, and the server's address, `{{base}}`, in the step as it is run.
+        const fill = (text: string) => Object.entries(kept).reduce((at, [name, value]) => at.replaceAll(`{{${name}}}`, value), server ? text.replaceAll("{{base}}", server.base) : text);
+        const step: Step = JSON.parse(JSON.stringify(given), (_key, value) => (typeof value === "string" ? fill(value) : value));
+        let said = "";
         if (step.serve) {
           server?.proc.kill();
           const started = await serve(dir, step);
           server = started.server;
+          said = started.said;
           outputs.push({ code: 0, stdout: asCase(started.said), stderr: "", files: {} });
-          continue;
-        }
-        if (step.window) {
+        } else if (step.window) {
           if (!server) throw new Error("a window with no server: a serve step starts one");
-          windows.set(step.window, await openWindow(server));
+          const cookie = cookies.get(step.window) ?? (await newPerson(server));
+          cookies.set(step.window, cookie);
+          windows.get(step.window)?.socket.close();
+          windows.set(step.window, await openWindow(server, cookie));
           outputs.push({ code: 0, stdout: "", stderr: "", files: {} });
-          continue;
-        }
-        if (step.send || step.receive) {
+        } else if (step.close) {
+          windows.get(step.close)?.socket.close();
+          windows.delete(step.close);
+          outputs.push({ code: 0, stdout: "", stderr: "", files: {} });
+        } else if (step.send || step.receive) {
           const window = windows.get(step.send?.window ?? step.receive!);
           if (!window) throw new Error(`no window is named ${step.send?.window ?? step.receive}`);
           if (step.send) {
             window.last = Date.now();
             window.socket.send(encode(valueOf(step.send.frame)));
           }
-          const frames = (await framesOf(window)).map(asCase);
+          const raw = await framesOf(window);
+          said = raw.join("\n");
           // A socket the server closed is said once, by the step after which it closed.
           const closed = window.closed;
           window.closed = undefined;
-          outputs.push({ code: 0, stdout: "", stderr: "", files: {}, frames, ...(closed !== undefined ? { closed } : {}) });
-          continue;
-        }
-        if (step.http) {
+          outputs.push({ code: 0, stdout: "", stderr: "", files: {}, frames: raw.map(asCase), ...(closed !== undefined ? { closed } : {}) });
+        } else if (step.http) {
           if (!server) throw new Error("an http step with no server: a serve step starts one");
-          const out = await request(server, step.http);
-          outputs.push({ ...out, stdout: asCase(out.stdout), headers: Object.fromEntries(Object.entries(out.headers!).map(([name, value]) => [name, asCase(value)])) });
-          continue;
+          const out = await request(server, step.http, step.http.window ? cookies.get(step.http.window) : undefined);
+          // A device that joined a person is that person from now on: its window has their cookie.
+          if (step.http.window && out.cookie) cookies.set(step.http.window, out.cookie);
+          said = out.stdout;
+          outputs.push({ code: 0, stdout: asCase(out.stdout), stderr: "", files: {}, status: out.status, headers: Object.fromEntries(Object.entries(out.headers!).map(([name, value]) => [name, asCase(value)])) });
+        } else {
+          const out = await skelpy(dir, step);
+          said = out.stdout;
+          const files = Object.fromEntries((step.files ?? []).map((name) => [name, existsSync(join(dir, name)) ? asCase(readFileSync(join(dir, name), "utf8")) : "(not there)"]));
+          outputs.push({ code: out.code, stdout: asCase(out.stdout), stderr: asCase(out.stderr), files });
         }
-        const out = await skelpy(dir, step);
-        const files = Object.fromEntries((step.files ?? []).map((name) => [name, existsSync(join(dir, name)) ? asCase(readFileSync(join(dir, name), "utf8")) : "(not there)"]));
-        outputs.push({ code: out.code, stdout: asCase(out.stdout), stderr: asCase(out.stderr), files });
+        for (const [name, kind] of Object.entries(given.keep ?? {})) {
+          const found = KINDS[kind]?.exec(said);
+          if (!found) throw new Error(`nothing of the kind ${kind} to keep as ${name} in:\n${said}`);
+          kept[name] = found[0];
+        }
       }
     } finally {
       for (const window of windows.values()) window.socket.close();
@@ -191,6 +222,8 @@ const varying: [RegExp, string][] = [
   [/\b[0-9A-Z]{4}-[0-9A-Z]{4}\b/g, "{{short}}"],
   [/\b[0-9A-Z]{5}-[0-9A-Z]{5}\b/g, "{{code}}"],
   [/(?<![A-Za-z0-9_{-])[A-Za-z0-9_-]{20,}(?![A-Za-z0-9_}-])/g, "{{token}}"],
+  // An instant as milliseconds since 1970, as a device's last visit.
+  [/(?<![0-9])1[0-9]{12}(?![0-9])/g, "{{int}}"],
 ];
 const placed = (text: string) => varying.reduce((at, [pattern, placeholder]) => at.replace(pattern, placeholder), text);
 
@@ -263,10 +296,13 @@ for (const source of find(flows)) {
     if (step.window) lines.push(`window = ${toml(step.window)}`);
     if (step.send) lines.push(`send = { window = ${toml(step.send.window)}, frame = ${toml(step.send.frame)} }`);
     if (step.receive) lines.push(`receive = ${toml(step.receive)}`);
+    if (step.close) lines.push(`close = ${toml(step.close)}`);
     if (step.send || step.receive) lines.push(`frames = [\n${frames.map((frame) => `  ${toml(frame)},`).join("\n")}\n]`);
     if (a.closed !== undefined) lines.push(`closed = ${a.closed}`);
+    if (step.keep) lines.push(`keep = { ${Object.entries(step.keep).map(([name, kind]) => `${name} = ${toml(kind)}`).join(", ")} }`);
     if (step.http) lines.push(`http = { ${Object.entries(step.http).map(([key, value]) => `${key} = ${typeof value === "string" ? toml(value) : `{ ${Object.entries(value).map(([name, v]) => `${toml(name)} = ${toml(String(v))}`).join(", ")} }`}`).join(", ")} }`);
     if (step.cwd !== undefined) lines.push(`cwd = ${toml(step.cwd)}`);
+    if (step.env) lines.push(`env = { ${Object.entries(step.env).map(([name, value]) => `${name} = ${toml(value)}`).join(", ")} }`);
     if (step.stdin !== undefined) lines.push(`stdin = ${toml(step.stdin)}`);
     if (step.timeout !== undefined) lines.push(`timeout = ${step.timeout}`);
     if (a.code !== 0) lines.push(`exit = ${a.code}`);

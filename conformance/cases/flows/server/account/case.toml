@@ -1,4 +1,4 @@
-about = "the account of a window: a code to link another device, given only to the window's own origin, the code given at another device, which then is the same person, its devices, and what is refused"
+about = "the account of a window: a code to link another device, given only to the window's own origin, the code given at another device, which then is the same person, its devices, signing the other out, and what is refused"
 
 [[step]]
 serve = ["dev",".","--port","0"]
@@ -17,31 +17,97 @@ body = "open the app first"
 headers = { "content-type" = "text/plain;charset=utf-8" }
 
 [[step]]
-http = { method = "POST", path = "/account/join", headers = { "origin" = "{{base}}" }, body = "{\"code\": \"nope\"}" }
+window = "anna"
+
+[[step]]
+send = { window = "anna", frame = "{k: \"hello\", seq: 0, base: false}" }
+frames = [
+  "{audit: true, bytes: 0, drawn: \"338490e22450b5a1\", effects: [], env: {caller: #{{id}}, open: false, presence: {count: 1, typing: []}, stock: 5, typing: false}, fields: [], flows: [], forgotten: false, k: \"snap\", mode: \"caught_up\", nav: \"replace\", open: [], page: \"b17b2e1798b54309\", path: \"/\", pures: [{body: {a: {k: \"name\", n: \"stock\"}, b: {k: \"int\", n: 1}, k: \"binop\", op: \"-\"}, name: \"after_buy\", params: []}], screen: \"Page\", scrolls: {}, seq: 0, slow: false, ui: [{attrs: [{bound: false, name: \"class\", parts: [{k: \"lit\", s: \"sky-page\"}]}], children: [{attrs: [{bound: false, name: \"class\", parts: [{k: \"lit\", s: \"sky-column\"}]}, {bound: false, name: \"style\", parts: [{k: \"lit\", s: \"--gap: 12px\"}]}], children: [{attrs: [{bound: false, name: \"class\", parts: [{k: \"lit\", s: \"sky-row\"}]}, {bound: false, name: \"style\", parts: [{k: \"lit\", s: \"--gap: 8px\"}]}], children: [{attrs: [{bound: false, name: \"type\", parts: [{k: \"lit\", s: \"button\"}]}], children: [{k: \"text\", parts: [{k: \"lit\", s: \"buy\"}]}], form: false, k: \"el\", live: 0, model: none, on: [{action: {args: [], k: \"call\", name: \"buy\"}, event: \"click\"}], resets: [], scroll: \"\", tag: \"button\"}, {attrs: [{bound: false, name: \"type\", parts: [{k: \"lit\", s: \"button\"}]}], children: [{k: \"text\", parts: [{k: \"lit\", s: \"details\"}]}], form: false, k: \"el\", live: 0, model: none, on: [{action: {expr: {a: {k: \"name\", n: \"open\"}, k: \"unop\", op: \"not\"}, k: \"assign\", name: \"open\"}, event: \"click\"}], resets: [], scroll: \"\", tag: \"button\"}], form: false, k: \"el\", live: 0, model: none, on: [], resets: [], scroll: \"\", tag: \"div\"}, {attrs: [], children: [{k: \"text\", parts: [{e: {k: \"name\", n: \"stock\"}, k: \"expr\"}, {k: \"lit\", s: \" left\"}]}], form: false, k: \"el\", live: 0, model: none, on: [], resets: [], scroll: \"\", tag: \"p\"}, {attrs: [], children: [{k: \"text\", parts: [{k: \"lit\", s: \"then \"}, {e: {args: [], k: \"preview\", name: \"after_buy\"}, k: \"expr\"}]}], form: false, k: \"el\", live: 0, model: none, on: [], resets: [], scroll: \"\", tag: \"p\"}, {cond: {k: \"name\", n: \"typing\"}, else: [], k: \"if\", then: [{attrs: [{bound: false, name: \"class\", parts: [{k: \"lit\", s: \"sky-contents\"}]}], children: [{attrs: [], children: [{k: \"text\", parts: [{k: \"lit\", s: \"writing\"}]}], form: false, k: \"el\", live: 0, model: none, on: [], resets: [], scroll: \"\", tag: \"p\"}], form: false, k: \"el\", live: 0, model: none, on: [], resets: [], scroll: \"\", tag: \"div\"}]}], form: false, k: \"el\", live: 0, model: none, on: [], resets: [], scroll: \"\", tag: \"div\"}], form: false, k: \"el\", live: 0, model: none, on: [], resets: [], scroll: \"\", tag: \"main\"}]}",
+  "{bytes: 0, changed: {presence: {count: 1, typing: []}, typing: false}, effects: [], fields: [], flows: [], forgotten: false, k: \"patch\", mode: \"caught_up\", open: [], screen: \"Page\", scrolls: {}, seq: 0, slow: false}",
+]
+
+[[step]]
+keep = { link = "code" }
+http = { method = "POST", path = "/account/link", headers = { "origin" = "{{base}}" }, window = "anna" }
+status = 200
+body = "{\"code\":\"{{code}}\",\"minutes\":5}"
+headers = { "content-type" = "application/json;charset=utf-8" }
+
+[[step]]
+window = "phone"
+
+[[step]]
+send = { window = "phone", frame = "{k: \"hello\", seq: 0, base: false}" }
+frames = [
+  "{audit: true, bytes: 0, drawn: \"338490e22450b5a1\", effects: [], env: {caller: #{{id}}, open: false, presence: {count: 2, typing: [false]}, stock: 5, typing: false}, fields: [\"typing\", \"presence\"], flows: [], forgotten: false, k: \"snap\", mode: \"caught_up\", nav: \"replace\", open: [], page: \"b17b2e1798b54309\", path: \"/\", pures: [{body: {a: {k: \"name\", n: \"stock\"}, b: {k: \"int\", n: 1}, k: \"binop\", op: \"-\"}, name: \"after_buy\", params: []}], screen: \"Page\", scrolls: {}, seq: 0, slow: false, ui: [{attrs: [{bound: false, name: \"class\", parts: [{k: \"lit\", s: \"sky-page\"}]}], children: [{attrs: [{bound: false, name: \"class\", parts: [{k: \"lit\", s: \"sky-column\"}]}, {bound: false, name: \"style\", parts: [{k: \"lit\", s: \"--gap: 12px\"}]}], children: [{attrs: [{bound: false, name: \"class\", parts: [{k: \"lit\", s: \"sky-row\"}]}, {bound: false, name: \"style\", parts: [{k: \"lit\", s: \"--gap: 8px\"}]}], children: [{attrs: [{bound: false, name: \"type\", parts: [{k: \"lit\", s: \"button\"}]}], children: [{k: \"text\", parts: [{k: \"lit\", s: \"buy\"}]}], form: false, k: \"el\", live: 0, model: none, on: [{action: {args: [], k: \"call\", name: \"buy\"}, event: \"click\"}], resets: [], scroll: \"\", tag: \"button\"}, {attrs: [{bound: false, name: \"type\", parts: [{k: \"lit\", s: \"button\"}]}], children: [{k: \"text\", parts: [{k: \"lit\", s: \"details\"}]}], form: false, k: \"el\", live: 0, model: none, on: [{action: {expr: {a: {k: \"name\", n: \"open\"}, k: \"unop\", op: \"not\"}, k: \"assign\", name: \"open\"}, event: \"click\"}], resets: [], scroll: \"\", tag: \"button\"}], form: false, k: \"el\", live: 0, model: none, on: [], resets: [], scroll: \"\", tag: \"div\"}, {attrs: [], children: [{k: \"text\", parts: [{e: {k: \"name\", n: \"stock\"}, k: \"expr\"}, {k: \"lit\", s: \" left\"}]}], form: false, k: \"el\", live: 0, model: none, on: [], resets: [], scroll: \"\", tag: \"p\"}, {attrs: [], children: [{k: \"text\", parts: [{k: \"lit\", s: \"then \"}, {e: {args: [], k: \"preview\", name: \"after_buy\"}, k: \"expr\"}]}], form: false, k: \"el\", live: 0, model: none, on: [], resets: [], scroll: \"\", tag: \"p\"}, {cond: {k: \"name\", n: \"typing\"}, else: [], k: \"if\", then: [{attrs: [{bound: false, name: \"class\", parts: [{k: \"lit\", s: \"sky-contents\"}]}], children: [{attrs: [], children: [{k: \"text\", parts: [{k: \"lit\", s: \"writing\"}]}], form: false, k: \"el\", live: 0, model: none, on: [], resets: [], scroll: \"\", tag: \"p\"}], form: false, k: \"el\", live: 0, model: none, on: [], resets: [], scroll: \"\", tag: \"div\"}]}], form: false, k: \"el\", live: 0, model: none, on: [], resets: [], scroll: \"\", tag: \"div\"}], form: false, k: \"el\", live: 0, model: none, on: [], resets: [], scroll: \"\", tag: \"main\"}]}",
+  "{bytes: 0, changed: {presence: {count: 2, typing: [false]}, typing: false}, effects: [], fields: [\"typing\", \"presence\"], flows: [], forgotten: false, k: \"patch\", mode: \"caught_up\", open: [], screen: \"Page\", scrolls: {}, seq: 0, slow: false}",
+]
+
+[[step]]
+http = { method = "POST", path = "/account/join", headers = { "origin" = "{{base}}" }, body = "{\"code\": \"nope\"}", window = "phone" }
 status = 404
 body = "no such code"
 headers = { "content-type" = "text/plain;charset=utf-8" }
 
 [[step]]
-http = { method = "POST", path = "/account/devices", headers = { "origin" = "{{base}}" } }
+http = { method = "POST", path = "/account/join", headers = { "origin" = "{{base}}" }, body = "{\"code\": \"{{link}}\"}", window = "phone" }
 status = 200
-body = "{\"devices\":[]}"
+body = "joined"
+headers = { "content-type" = "text/plain;charset=utf-8", "cache-control" = "no-store", "set-cookie" = "skelpy={{id}}; HttpOnly; SameSite=Lax; Path=/" }
+
+[[step]]
+http = { method = "POST", path = "/account/join", headers = { "origin" = "{{base}}" }, body = "{\"code\": \"{{link}}\"}", window = "phone" }
+status = 404
+body = "no such code"
+headers = { "content-type" = "text/plain;charset=utf-8" }
+
+[[step]]
+http = { method = "POST", path = "/account/devices", headers = { "origin" = "{{base}}" }, window = "anna" }
+status = 200
+body = "{\"devices\":[{\"device\":\"{{token}}\",\"current\":true,\"seen\":{{int}}},{\"device\":\"{{token}}\",\"current\":false,\"seen\":null}]}"
 headers = { "content-type" = "application/json;charset=utf-8", "cache-control" = "no-store" }
 
 [[step]]
-http = { method = "POST", path = "/account/others", headers = { "origin" = "{{base}}" }, body = "{}" }
+close = "phone"
+
+[[step]]
+receive = "anna"
+frames = [
+  "{bytes: 0, changed: {presence: {count: 2, typing: [false]}, typing: false}, effects: [], fields: [\"typing\", \"presence\"], flows: [], forgotten: false, k: \"patch\", mode: \"caught_up\", open: [], screen: \"Page\", scrolls: {}, seq: 0, slow: false}",
+  "{bytes: 0, changed: {presence: {count: 1, typing: []}, typing: false}, effects: [], fields: [\"typing\", \"presence\"], flows: [], forgotten: false, k: \"patch\", mode: \"caught_up\", open: [], screen: \"Page\", scrolls: {}, seq: 0, slow: false}",
+]
+
+[[step]]
+window = "phone"
+
+[[step]]
+send = { window = "phone", frame = "{k: \"hello\", seq: 0, base: false}" }
+frames = [
+  "{audit: true, bytes: 0, drawn: \"338490e22450b5a1\", effects: [], env: {caller: #{{id}}, open: false, presence: {count: 2, typing: [false]}, stock: 5, typing: false}, fields: [\"typing\", \"presence\"], flows: [], forgotten: false, k: \"snap\", mode: \"caught_up\", nav: \"replace\", open: [], page: \"b17b2e1798b54309\", path: \"/\", pures: [{body: {a: {k: \"name\", n: \"stock\"}, b: {k: \"int\", n: 1}, k: \"binop\", op: \"-\"}, name: \"after_buy\", params: []}], screen: \"Page\", scrolls: {}, seq: 0, slow: false, ui: [{attrs: [{bound: false, name: \"class\", parts: [{k: \"lit\", s: \"sky-page\"}]}], children: [{attrs: [{bound: false, name: \"class\", parts: [{k: \"lit\", s: \"sky-column\"}]}, {bound: false, name: \"style\", parts: [{k: \"lit\", s: \"--gap: 12px\"}]}], children: [{attrs: [{bound: false, name: \"class\", parts: [{k: \"lit\", s: \"sky-row\"}]}, {bound: false, name: \"style\", parts: [{k: \"lit\", s: \"--gap: 8px\"}]}], children: [{attrs: [{bound: false, name: \"type\", parts: [{k: \"lit\", s: \"button\"}]}], children: [{k: \"text\", parts: [{k: \"lit\", s: \"buy\"}]}], form: false, k: \"el\", live: 0, model: none, on: [{action: {args: [], k: \"call\", name: \"buy\"}, event: \"click\"}], resets: [], scroll: \"\", tag: \"button\"}, {attrs: [{bound: false, name: \"type\", parts: [{k: \"lit\", s: \"button\"}]}], children: [{k: \"text\", parts: [{k: \"lit\", s: \"details\"}]}], form: false, k: \"el\", live: 0, model: none, on: [{action: {expr: {a: {k: \"name\", n: \"open\"}, k: \"unop\", op: \"not\"}, k: \"assign\", name: \"open\"}, event: \"click\"}], resets: [], scroll: \"\", tag: \"button\"}], form: false, k: \"el\", live: 0, model: none, on: [], resets: [], scroll: \"\", tag: \"div\"}, {attrs: [], children: [{k: \"text\", parts: [{e: {k: \"name\", n: \"stock\"}, k: \"expr\"}, {k: \"lit\", s: \" left\"}]}], form: false, k: \"el\", live: 0, model: none, on: [], resets: [], scroll: \"\", tag: \"p\"}, {attrs: [], children: [{k: \"text\", parts: [{k: \"lit\", s: \"then \"}, {e: {args: [], k: \"preview\", name: \"after_buy\"}, k: \"expr\"}]}], form: false, k: \"el\", live: 0, model: none, on: [], resets: [], scroll: \"\", tag: \"p\"}, {cond: {k: \"name\", n: \"typing\"}, else: [], k: \"if\", then: [{attrs: [{bound: false, name: \"class\", parts: [{k: \"lit\", s: \"sky-contents\"}]}], children: [{attrs: [], children: [{k: \"text\", parts: [{k: \"lit\", s: \"writing\"}]}], form: false, k: \"el\", live: 0, model: none, on: [], resets: [], scroll: \"\", tag: \"p\"}], form: false, k: \"el\", live: 0, model: none, on: [], resets: [], scroll: \"\", tag: \"div\"}]}], form: false, k: \"el\", live: 0, model: none, on: [], resets: [], scroll: \"\", tag: \"div\"}], form: false, k: \"el\", live: 0, model: none, on: [], resets: [], scroll: \"\", tag: \"main\"}]}",
+  "{bytes: 0, changed: {presence: {count: 2, typing: [false]}, typing: false}, effects: [], fields: [\"typing\", \"presence\"], flows: [], forgotten: false, k: \"patch\", mode: \"caught_up\", open: [], screen: \"Page\", scrolls: {}, seq: 0, slow: false}",
+]
+
+[[step]]
+receive = "anna"
+frames = [
+  "{bytes: 0, changed: {presence: {count: 2, typing: [false]}, typing: false}, effects: [], fields: [\"typing\", \"presence\"], flows: [], forgotten: false, k: \"patch\", mode: \"caught_up\", open: [], screen: \"Page\", scrolls: {}, seq: 0, slow: false}",
+]
+
+[[step]]
+http = { method = "POST", path = "/account/others", headers = { "origin" = "{{base}}" }, body = "{}", window = "anna" }
 status = 200
-body = "{\"gone\":0}"
+body = "{\"gone\":1}"
 headers = { "content-type" = "application/json;charset=utf-8" }
+
+[[step]]
+receive = "phone"
+frames = [
+
+]
+closed = 1000
 
 [[step]]
 http = { method = "POST", path = "/account/nope", headers = { "origin" = "{{base}}" } }
 status = 404
 body = "not found"
-headers = { "content-type" = "text/plain;charset=utf-8" }
-
-[[step]]
-http = { method = "POST", path = "/account/link", headers = { "origin" = "{{base}}" }, body = "{\"x\": \"" }
-status = 409
-body = "open the app first"
 headers = { "content-type" = "text/plain;charset=utf-8" }

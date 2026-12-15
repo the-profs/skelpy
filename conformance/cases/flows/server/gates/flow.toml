@@ -1,0 +1,29 @@
+about = "a gate is a door another system knocks at over HTTP, each message signed with the gate's secret: taken once for each key, refused when the signature is not the secret's, and saying what does not fit"
+
+[[step]]
+serve = ["dev", "app.sky", "--port", "0"]
+env = { PAY_HOOK = "whsec_case" }
+
+[[step]]
+http = { method = "POST", path = "/gates/payments", headers = { "x-skelpy-signature" = "f1b45e5bf497ae2e694c59f2368ea73d0fefe2b456b6f13f96702297bfe2a6f9" }, body = '{"key":"evt_1","call":"paid","args":["250"]}' }
+
+[[step]]
+http = { method = "POST", path = "/gates/payments", headers = { "x-skelpy-signature" = "f1b45e5bf497ae2e694c59f2368ea73d0fefe2b456b6f13f96702297bfe2a6f9" }, body = '{"key":"evt_1","call":"paid","args":["250"]}' }
+
+[[step]]
+http = { method = "POST", path = "/gates/payments", headers = { "x-skelpy-signature" = "0000000000000000000000000000000000000000000000000000000000000000" }, body = '{"key":"evt_2","call":"paid","args":["250"]}' }
+
+[[step]]
+http = { method = "POST", path = "/gates/payments", headers = { "x-skelpy-signature" = "6caea671c17d6302c9cd24da0b761bf19c8f0420a8d085bc1c0da1d3f7e112fc" }, body = '{"key":"evt_3","call":"paid","args":["many"]}' }
+
+[[step]]
+http = { method = "POST", path = "/gates/payments", headers = { "x-skelpy-signature" = "1e633d845d4527b6ec9741b14da3be3a6c5969507220a2dc4f2ffaeea337eb64" }, body = '{"key":"evt_4","call":"paid","args":["0"]}' }
+
+[[step]]
+http = { method = "POST", path = "/gates/payments", headers = { "x-skelpy-signature" = "46cf09b08c7d61de9956381b403d11302de26e6ff607fd7f73768381ea83d19f" }, body = '{"key":"evt_5","call":"nope","args":[]}' }
+
+[[step]]
+http = { method = "POST", path = "/gates/nowhere", body = '{}' }
+
+[[step]]
+run = ["why", "app.sky", "total"]

@@ -86,7 +86,7 @@ fn check(folder: &Path, command: &[String], index: usize) -> Result<(), String> 
     copy(folder, &dir).map_err(|err| format!("copying the case: {err}"))?;
     // The server a step started runs until the case ends, and is stopped then, whatever the case gave; so are the
     // windows of it, before it.
-    let mut held = Held { server: None, windows: HashMap::new() };
+    let mut held = Held { server: None, windows: HashMap::new(), cookies: HashMap::new(), kept: HashMap::new() };
     let result = case.steps.iter().enumerate().try_for_each(|(at, step)| {
         one_step(step, command, &dir, &mut held).map_err(|why| format!("step {} ({}): {why}", at + 1, said(step)))
     });
@@ -98,7 +98,26 @@ fn check(folder: &Path, command: &[String], index: usize) -> Result<(), String> 
 // What the steps of a case started and the next ones use: a server, and its windows by name.
 struct Held {
     windows: HashMap<String, window::Window>,
+    // The cookie of each window's person, which outlives its socket.
+    cookies: HashMap<String, String>,
+    // What a step kept for the steps after it.
+    kept: HashMap<String, String>,
     server: Option<run::Server>,
+}
+
+impl Held {
+    // A text of the case with what earlier steps kept in place of their names, `{{link}}`, and the server's address
+    // in place of `{{base}}`.
+    fn filled(&self, text: &str) -> String {
+        let mut out = text.to_string();
+        if let Some(server) = &self.server {
+            out = out.replace("{{base}}", &server.base);
+        }
+        for (name, value) in &self.kept {
+            out = out.replace(&format!("{{{{{name}}}}}"), value);
+        }
+        out
+    }
 }
 
 // How long a window waits for each frame it is sent.
@@ -115,6 +134,9 @@ fn said(step: &Step) -> String {
     if let Some(name) = &step.receive {
         return format!("{name} is sent {} frames", step.frames.len());
     }
+    if let Some(name) = &step.close {
+        return format!("the window {name} closes");
+    }
     if let Some(args) = &step.serve {
         return format!("skelpy {}, serving", args.join(" "));
     }
@@ -125,51 +147,56 @@ fn said(step: &Step) -> String {
 }
 
 fn one_step(step: &Step, command: &[String], dir: &Path, held: &mut Held) -> Result<(), String> {
-    let server = &mut held.server;
+    let said = run_step(step, command, dir, held)?;
+    for (name, kind) in &step.keep {
+        let value = pattern::first_of(kind, &said)
+            .ok_or_else(|| format!("nothing of the kind {kind} to keep as {name} in:\n{said}"))?;
+        held.kept.insert(name.clone(), value);
+    }
+    Ok(())
+}
+
+// A step run, and what it gave, its output, body, or frames, for what the step keeps.
+fn run_step(step: &Step, command: &[String], dir: &Path, held: &mut Held) -> Result<String, String> {
     let limit = Duration::from_secs(step.timeout.unwrap_or(60));
     let at = step.cwd.as_ref().map_or_else(|| dir.to_path_buf(), |cwd| dir.join(cwd));
     let dirs = names_of(dir);
     if let Some(args) = &step.serve {
-        let started = run::serve(command, args, &at, limit)?;
-        text("stdout", step.stdout.as_deref().unwrap_or("{{any}}"), &pattern::normalize(&started.said, &dirs))?;
-        *server = Some(started);
-        return Ok(());
+        let args: Vec<String> = args.iter().map(|arg| held.filled(arg)).collect();
+        let started = run::serve(command, &args, &step.env, &at, limit)?;
+        let said = pattern::normalize(&started.said, &dirs);
+        text("stdout", step.stdout.as_deref().unwrap_or("{{any}}"), &said)?;
+        held.server = Some(started);
+        return Ok(said);
     }
+    let base = || {
+        held.server.as_ref().map(|server| server.base.clone()).ok_or("no server is running: a serve step starts one")
+    };
     if let Some(name) = &step.window {
-        let base = &server.as_ref().ok_or("no server is running: a serve step starts one")?.base;
-        held.windows.insert(name.clone(), window::open(base)?);
-        return Ok(());
+        let base = base()?;
+        let cookie = match held.cookies.get(name) {
+            Some(cookie) => cookie.clone(),
+            None => window::new_person(&base)?,
+        };
+        // A window opened again is a new socket of the same person.
+        held.windows.remove(name);
+        held.windows.insert(name.clone(), window::open(&base, &cookie)?);
+        held.cookies.insert(name.clone(), cookie);
+        return Ok(String::new());
     }
     if step.send.is_some() || step.receive.is_some() {
-        let name =
-            step.send.as_ref().map_or_else(|| step.receive.clone().unwrap_or_default(), |send| send.window.clone());
-        let open =
-            held.windows.get_mut(&name).ok_or_else(|| format!("no window is named {name}: a window step opens one"))?;
-        if let Some(send) = &step.send {
-            open.send(value::bytes_of(&send.frame).map_err(|why| format!("the frame of the case: {}", why.0))?)?;
-        }
-        for (at, expected) in step.frames.iter().enumerate() {
-            let bytes = open.next(FRAME_WAIT).map_err(|why| format!("frame {}: {why}", at + 1))?;
-            let got = value::text_of(&bytes).map_err(|why| format!("frame {} is not a value: {}", at + 1, why.0))?;
-            text(&format!("frame {}", at + 1), expected, &got)?;
-        }
-        if let Some(code) = step.closed {
-            match open.next(FRAME_WAIT) {
-                Err(why) if why == format!("the server closed the socket, {code}") => {}
-                Err(why) => return Err(format!("expected the socket closed with {code}: {why}")),
-                Ok(bytes) => {
-                    let got = value::text_of(&bytes).unwrap_or_default();
-                    return Err(format!("expected the socket closed with {code}, and a frame came: {got}"));
-                }
-            }
-        }
-        return Ok(());
+        return frames_step(step, held);
     }
-    if let Some(request) = &step.http {
-        let base = &server.as_ref().ok_or("no server is running: a serve step starts one")?.base;
-        return answered(step, &http::request(base, request)?, &dirs);
+    if let Some(name) = &step.close {
+        held.windows.remove(name).ok_or_else(|| format!("no window is named {name}"))?;
+        return Ok(String::new());
     }
-    let out = run::run(command, step.run.as_deref().unwrap_or_default(), &at, step.stdin.as_deref(), limit)?;
+    if step.http.is_some() {
+        return http_step(step, held, &dirs);
+    }
+    let args: Vec<String> = step.run.as_deref().unwrap_or_default().iter().map(|arg| held.filled(arg)).collect();
+    let stdin = step.stdin.as_ref().map(|text| held.filled(text));
+    let out = run::run(command, &args, &step.env, &at, stdin.as_deref(), limit)?;
     let stdout = pattern::normalize(&out.stdout, &dirs);
     let stderr = pattern::normalize(&out.stderr, &dirs);
     if out.code != Some(step.exit) {
@@ -197,7 +224,66 @@ fn one_step(step: &Step, command: &[String], dir: &Path, held: &mut Held) -> Res
     if let Some(name) = step.absent.iter().find(|name| dir.join(name).exists()) {
         return Err(format!("file {name} is there, and the case says it is not"));
     }
-    Ok(())
+    Ok(stdout)
+}
+
+// A frame a window sends, and the frames it is sent then.
+fn frames_step(step: &Step, held: &mut Held) -> Result<String, String> {
+    let name = step.send.as_ref().map_or_else(|| step.receive.clone().unwrap_or_default(), |send| send.window.clone());
+    let frame = step.send.as_ref().map(|send| held.filled(&send.frame));
+    let open =
+        held.windows.get_mut(&name).ok_or_else(|| format!("no window is named {name}: a window step opens one"))?;
+    if let Some(frame) = frame {
+        open.send(value::bytes_of(&frame).map_err(|why| format!("the frame of the case: {}", why.0))?)?;
+    }
+    let mut said = String::new();
+    for (at, expected) in step.frames.iter().enumerate() {
+        let bytes = open.next(FRAME_WAIT).map_err(|why| format!("frame {}: {why}", at + 1))?;
+        let got = value::text_of(&bytes).map_err(|why| format!("frame {} is not a value: {}", at + 1, why.0))?;
+        text(&format!("frame {}", at + 1), expected, &got)?;
+        said.push_str(&got);
+        said.push('\n');
+    }
+    if let Some(code) = step.closed {
+        match open.next(FRAME_WAIT) {
+            Err(why) if why == format!("the server closed the socket, {code}") => {}
+            Err(why) => return Err(format!("expected the socket closed with {code}: {why}")),
+            Ok(bytes) => {
+                let got = value::text_of(&bytes).unwrap_or_default();
+                return Err(format!("expected the socket closed with {code}, and a frame came: {got}"));
+            }
+        }
+    }
+    Ok(said)
+}
+
+// A request to the server, as a window's person or as no one.
+fn http_step(step: &Step, held: &mut Held, dirs: &[String]) -> Result<String, String> {
+    let Some(request) = &step.http else { return Ok(String::new()) };
+    let base = held
+        .server
+        .as_ref()
+        .map(|server| server.base.clone())
+        .ok_or("no server is running: a serve step starts one")?;
+    let mut filled = case::Http {
+        method: request.method.clone(),
+        path: held.filled(&request.path),
+        headers: request.headers.iter().map(|(name, value)| (name.clone(), held.filled(value))).collect(),
+        body: request.body.as_ref().map(|body| held.filled(body)),
+        window: request.window.clone(),
+    };
+    if let Some(name) = &request.window {
+        let cookie =
+            held.cookies.get(name).ok_or_else(|| format!("no window is named {name}: a window step opens one"))?;
+        filled.headers.insert("cookie".to_string(), cookie.clone());
+    }
+    let got = http::request(&base, &filled)?;
+    // A device that joined a person is that person from now on: its window has their cookie.
+    if let (Some(name), Some(cookie)) = (&request.window, window::cookie_of(&got)) {
+        held.cookies.insert(name.clone(), cookie);
+    }
+    answered(step, &got, dirs)?;
+    Ok(String::from_utf8_lossy(&got.body).into_owned())
 }
 
 // What a server answered, against what the step says of it.
