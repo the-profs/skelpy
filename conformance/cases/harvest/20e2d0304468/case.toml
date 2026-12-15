@@ -1,0 +1,25 @@
+about = "a program the tests of the TypeScript build load: what check says of it, what map, surface, processing, and place say, and what its tests say"
+
+[[step]]
+run = ["check","app.sky","--json"]
+stdout = "{\"ok\":true,\"errors\":[]}\n"
+
+[[step]]
+run = ["map","app.sky"]
+stdout = "Effects\n- buy()\n  allowed when: anyone\n  run by: screen Shop\n  changes: stock\n- restock(n: Int)\n  allowed when: anyone\n  run by: a window or skelpy call\n  changes: stock\n\nState\n- stock: Int\n  changed by: buy, restock\n  shown on: Shop\n\nScreens\n- Shop, open to: anyone\n  shows: stock\n  calls: buy\n\nGuarantees\n- stock reaches the windows of Shop, and no other\n"
+
+[[step]]
+run = ["surface","app.sky"]
+stdout = "Screen Shop, at /, open to anyone\n\nReads\n- stock: on the server, of kind Int; the window receives it whole, kept current, changed by buy, restock\n\nCalls\n- buy(), allowed to anyone\n  changes stock\n"
+
+[[step]]
+run = ["processing","app.sky"]
+stdout = "Record of processing (GDPR article 30), from the program\n\nThe program keeps no personal data.\n\nWhere it is kept: the program's log, on its server, each personal value sealed with a key of its person kept apart from the log, so a copy or a backup of the log cannot open it once the key is deleted.\nA person's rights: skelpy person <id> exports what is held about a person; skelpy forget <id>, or forget in the program, deletes their key and clears their values.\n"
+
+[[step]]
+run = ["place","app.sky"]
+stdout = "stock: group stock; a value of the whole program, one domain\n"
+
+[[step]]
+run = ["test","app.sky"]
+stdout = "app.sky: ok\n1 tests in 1 program\n"

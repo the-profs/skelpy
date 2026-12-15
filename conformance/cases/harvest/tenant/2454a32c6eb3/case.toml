@@ -1,6 +1,0 @@
-about = "a program test/tenant.test.ts loads: what check says of it"
-
-[[step]]
-run = ["check","app.sky","--json"]
-exit = 1
-stdout = "{\"ok\":false,\"errors\":[{\"file\":\"Start.skyview\",\"line\":7,\"col\":15,\"reason\":\"screen Start is outside any organisation, so it has no tenant\",\"kind\":\"tenant\"},{\"file\":\"Start.skyview\",\"line\":7,\"col\":25,\"reason\":\"screen Start is outside any organisation, so it has no tenant\",\"kind\":\"tenant\"}]}\n"

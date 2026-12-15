@@ -1,6 +1,0 @@
-about = "a program test/boundary.test.ts loads: what check says of it"
-
-[[step]]
-run = ["check","app.sky","--json"]
-exit = 1
-stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":8,\"col\":8,\"reason\":\"the allow of V reads email, which is personal\",\"help\":\"decide who may see a row by its owner, such as owner == caller\",\"kind\":\"personal-leak\"}]}\n"

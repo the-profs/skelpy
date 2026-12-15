@@ -1,6 +1,0 @@
-about = "a program test/databases.test.ts loads: what check says of it"
-
-[[step]]
-run = ["check","app.sky","--json"]
-exit = 1
-stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":11,\"col\":3,\"reason\":\"a write is a literal statement, and its parameters stay separate\",\"help\":\"after 0.ms shop.exec(\\\"insert into t (a) values ($1)\\\", a) key a else failed(a)\",\"kind\":\"statement\"}]}\n"

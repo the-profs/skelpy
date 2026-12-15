@@ -1,6 +1,0 @@
-about = "a program test/skelpy.test.ts loads: what check says of it"
-
-[[step]]
-run = ["check","app.sky","--json"]
-exit = 1
-stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":14,\"col\":44,\"reason\":\"limit 3 from end shows the last rows\",\"help\":\"flow recent(messages) as Line limit 3 from end\"}]}\n"

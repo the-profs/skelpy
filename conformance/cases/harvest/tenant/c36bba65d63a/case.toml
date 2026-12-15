@@ -1,6 +1,0 @@
-about = "a program test/tenant.test.ts loads: what check says of it"
-
-[[step]]
-run = ["check","app.sky","--json"]
-exit = 1
-stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":30,\"col\":3,\"reason\":\"effect out runs outside any organisation, and inside runs inside one, so it is not called in the same call\",\"help\":\"after 0.ms inside(...)\",\"kind\":\"tenant\"},{\"file\":\"app.sky\",\"line\":35,\"col\":3,\"reason\":\"effect wide works across organisations, and inside runs inside one, which the message does not name\",\"help\":\"after 0.ms inside(...) in id\",\"kind\":\"tenant\"}]}\n"

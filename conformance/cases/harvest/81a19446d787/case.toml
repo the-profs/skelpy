@@ -1,0 +1,6 @@
+about = "a program the tests of the TypeScript build load: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":13,\"col\":12,\"reason\":\"all is a flow, which a screen's template reads\",\"help\":\"read it in the template, first(all) { r in ... }; an effect or a pure of the program reads the collection rs, and a pure of a view is given the rows it reads\"}]}\n"

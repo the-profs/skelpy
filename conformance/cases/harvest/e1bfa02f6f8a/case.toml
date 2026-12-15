@@ -1,0 +1,6 @@
+about = "a program the tests of the TypeScript build load: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":24,\"col\":7,\"reason\":\"a for writes the same row each time, and products at each line is another row\",\"help\":\"send a message for each: after 0.ms ... key line.id\",\"kind\":\"bounded-for\"}]}\n"

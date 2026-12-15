@@ -1,0 +1,6 @@
+about = "a program the tests of the TypeScript build load: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"Home.skyview\",\"line\":7,\"col\":25,\"reason\":\"shown is derived: it is worked out from what it reads, and nothing sets it\",\"help\":\"set what it reads, or make it a local\"}]}\n"

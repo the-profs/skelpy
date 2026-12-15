@@ -1,0 +1,6 @@
+about = "a program the tests of the TypeScript build load: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":5,\"col\":3,\"reason\":\"unknown name stok\",\"help\":\"did you mean `stock`?\",\"kind\":\"unknown-name\",\"fix\":{\"title\":\"`stok` to `stock`\",\"edits\":[{\"line\":5,\"col\":3,\"endLine\":5,\"endCol\":7,\"text\":\"stock\"}]}}]}\n"

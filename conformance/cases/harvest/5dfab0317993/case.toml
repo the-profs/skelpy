@@ -1,0 +1,6 @@
+about = "a program the tests of the TypeScript build load: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":7,\"col\":14,\"reason\":\"Item has no field lable\",\"help\":\"did you mean `label`?\",\"kind\":\"no-field\",\"fix\":{\"title\":\"`lable` to `label`\",\"edits\":[{\"line\":7,\"col\":14,\"endLine\":7,\"endCol\":19,\"text\":\"label\"}]}}]}\n"

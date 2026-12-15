@@ -1,0 +1,6 @@
+about = "a program the tests of the TypeScript build load: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":5,\"col\":6,\"reason\":\"refusal add_item is what a window was told, and a screen reads it\",\"help\":\"if refusal add_item is some(why) { text \\\"{why}\\\" }\"}]}\n"

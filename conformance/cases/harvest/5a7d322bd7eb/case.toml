@@ -1,0 +1,6 @@
+about = "a program the tests of the TypeScript build load: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"Home.skyview\",\"line\":13,\"col\":33,\"reason\":\"Chart takes no width\",\"help\":\"a widget takes its props, with :, and class, style, id, title, role, aria-*, and data-* for its frame\"}]}\n"

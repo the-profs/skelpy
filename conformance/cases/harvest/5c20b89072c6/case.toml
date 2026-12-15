@@ -1,0 +1,6 @@
+about = "a program the tests of the TypeScript build load: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":31,\"col\":50,\"reason\":\"effect open uses Ticket.note, which is kept for support, and is for billing\",\"help\":\"effect open(...) for support, if that is what it is for\",\"kind\":\"purpose\"}]}\n"

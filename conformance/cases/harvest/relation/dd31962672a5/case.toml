@@ -1,6 +1,0 @@
-about = "a program test/relation.test.ts loads: what check says of it"
-
-[[step]]
-run = ["check","app.sky","--json"]
-exit = 1
-stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":32,\"col\":3,\"reason\":\"name reaches the people remark.leaders names, and remark is Text, not the Id of a Group\"}]}\n"

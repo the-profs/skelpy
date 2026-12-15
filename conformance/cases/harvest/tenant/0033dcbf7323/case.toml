@@ -1,6 +1,0 @@
-about = "a program test/tenant.test.ts loads: what check says of it"
-
-[[step]]
-run = ["check","app.sky","--json"]
-exit = 1
-stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":24,\"col\":8,\"reason\":\"Note has a field org, which is the organisation each row belongs to, and the tenant adds it\",\"help\":\"remove org from record Note: the server fills it\",\"kind\":\"tenant\"},{\"file\":\"app.sky\",\"line\":31,\"col\":8,\"reason\":\"effect bump runs inside an organisation, and writes total, which is the whole program's\",\"help\":\"effect bump(...) across tenants, or outside tenant, if that is where it runs\",\"kind\":\"tenant\"},{\"file\":\"app.sky\",\"line\":36,\"col\":8,\"reason\":\"effect peek runs outside any organisation, and reads items, whose rows are an organisation's\",\"help\":\"read it in an effect that runs inside the organisation\",\"kind\":\"tenant\"},{\"file\":\"app.sky\",\"line\":41,\"col\":8,\"reason\":\"effect all works across organisations, which only the operator, the clock, or a gate does\",\"help\":\"allow caller == operator\",\"kind\":\"tenant\"},{\"file\":\"app.sky\",\"line\":49,\"col\":45,\"reason\":\"org is the organisation the call runs in, which the server fills, and the program does not write\",\"help\":\"remove org: ...\",\"kind\":\"tenant\"}]}\n"

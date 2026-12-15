@@ -1,0 +1,6 @@
+about = "a program the tests of the TypeScript build load: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":5,\"col\":8,\"reason\":\"the state of orders.sky is written only by its own effects\",\"help\":\"call an effect that orders exports\",\"kind\":\"module-state\"}]}\n"

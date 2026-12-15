@@ -1,0 +1,6 @@
+about = "a program the tests of the TypeScript build load: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":44,\"col\":3,\"reason\":\"ask_help waits for helper, and an effect does not call it\",\"help\":\"run it with after, or call it from a window\",\"kind\":\"effect-in-place\"}]}\n"

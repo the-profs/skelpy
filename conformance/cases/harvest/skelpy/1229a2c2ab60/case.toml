@@ -1,6 +1,0 @@
-about = "a program test/skelpy.test.ts loads: what check says of it"
-
-[[step]]
-run = ["check","app.sky","--json"]
-exit = 1
-stdout = "{\"ok\":false,\"errors\":[{\"file\":\"Page.skyview\",\"line\":7,\"col\":9,\"reason\":\"unknown name internal_cost\",\"kind\":\"unknown-name\"}]}\n"

@@ -1,0 +1,21 @@
+about = "a program the tests of the TypeScript build load: what check says of it, what map, surface, processing, and place say"
+
+[[step]]
+run = ["check","app.sky","--json"]
+stdout = "{\"ok\":true,\"errors\":[]}\n"
+
+[[step]]
+run = ["map","app.sky"]
+stdout = "Effects\n- pair(id: Id, other: Id, note: Text)\n  allowed when: caller == operator\n  run by: a window or skelpy call\n  changes: pairs (a row)\n\nState\n- pairs: List[Pair]\n  changed by: pair\n  shown on: no screen\n\nPersonal data\n- Pair: guest_note of guest, host_note of host\n\nWho sees each field\n- Pair.id: no window sees it\n- Pair.guest: no window sees it\n- Pair.host: no window sees it\n- Pair.guest_note: personal data of guest; no window sees it\n- Pair.host_note: personal data of host; no window sees it\n\nScreens\n\nGuarantees\n- Pair.id reaches no window and no other effect\n- Pair.guest reaches no window and no other effect\n- Pair.host reaches no window and no other effect\n- Pair.guest_note is personal data of guest, which forget clears; it reaches no window and no other effect\n- Pair.host_note is personal data of host, which forget clears; it reaches no window and no other effect\n"
+
+[[step]]
+run = ["surface","app.sky"]
+stdout = "the program has no screen, so no window reaches it\n"
+
+[[step]]
+run = ["processing","app.sky"]
+stdout = "Record of processing (GDPR article 30), from the program\n\nKept for no stated purpose\n  - Pair.guest_note, of the person guest names, kept until forget\n    received by: no one: no window receives it\n  - Pair.host_note, of the person host names, kept until forget\n    received by: no one: no window receives it\n\nWhere it is kept: the program's log, on its server, each personal value sealed with a key of its person kept apart from the log, so a copy or a backup of the log cannot open it once the key is deleted.\nA person's rights: skelpy person <id> exports what is held about a person; skelpy forget <id>, or forget in the program, deletes their key and clears their values.\n"
+
+[[step]]
+run = ["place","app.sky"]
+stdout = "pairs: spread by row; nothing keeps it whole, so each row is placed by its Id\n"

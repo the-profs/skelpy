@@ -1,6 +1,0 @@
-about = "a program test/views.test.ts loads: what check says of it"
-
-[[step]]
-run = ["check","app.sky","--json"]
-exit = 1
-stdout = "{\"ok\":false,\"errors\":[{\"file\":\"Home.skyview\",\"line\":2,\"col\":3,\"reason\":\"booked has the hole {x} in i18n/en.json and not in i18n/it.json\",\"kind\":\"view-texts\"}]}\n"

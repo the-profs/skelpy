@@ -1,6 +1,0 @@
-about = "a program test/outside.test.ts loads: what check says of it"
-
-[[step]]
-run = ["check","app.sky","--json"]
-exit = 1
-stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":43,\"col\":14,\"reason\":\"shop.query(...) sends a person's data to shop, which may keep it where forget does not reach\",\"help\":\"shop.query[Row](\\\"select ...\\\"): a query that names the kind of its rows only reads\",\"kind\":\"kept-elsewhere\"}]}\n"

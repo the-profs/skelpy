@@ -1,0 +1,6 @@
+about = "a program the tests of the TypeScript build load: what check says of it"
+
+[[step]]
+run = ["check","_program.sky","--json"]
+exit = 1
+stderr = "skelpy: ../common has no sky.json\n"

@@ -1,0 +1,6 @@
+about = "a program the tests of the TypeScript build load: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":60,\"col\":7,\"reason\":\"a call of an effect cannot be in a for\",\"help\":\"a for sends a message for each item, after 0.ms ... key item.id, and writes only the row the effect writes anyway\",\"kind\":\"bounded-for\"}]}\n"

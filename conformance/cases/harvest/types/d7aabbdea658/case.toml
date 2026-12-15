@@ -1,6 +1,0 @@
-about = "a program test/types.test.ts loads: what check says of it"
-
-[[step]]
-run = ["check","app.sky","--json"]
-exit = 1
-stdout = "{\"ok\":false,\"errors\":[{\"file\":\"Page.skyview\",\"line\":9,\"col\":55,\"reason\":\"presence of Page has no field cursr\",\"help\":\"did you mean `cursor`?\",\"kind\":\"no-field\",\"fix\":{\"title\":\"`cursr` to `cursor`\",\"edits\":[{\"line\":9,\"col\":55,\"endLine\":9,\"endCol\":60,\"text\":\"cursor\"}]}}]}\n"

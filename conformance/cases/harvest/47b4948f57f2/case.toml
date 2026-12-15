@@ -1,0 +1,6 @@
+about = "a program the tests of the TypeScript build load: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":1,\"col\":1012,\"reason\":\"this is nested deeper than 200 levels\",\"help\":\"name a part of it with let, or split it into pures\"}]}\n"

@@ -1,0 +1,6 @@
+about = "a program the tests of the TypeScript build load: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":5,\"col\":11,\"reason\":\"P is kept in ps and has no id\",\"help\":\"a row is found by its id: add `id: Id` to record P\"}]}\n"

@@ -1,6 +1,0 @@
-about = "a program test/reads.test.ts loads: what check says of it"
-
-[[step]]
-run = ["check","app.sky","--json"]
-exit = 1
-stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":24,\"col\":35,\"reason\":\"products is not a replica: an effect reads it as it is now\",\"help\":\"read a copy that may be old, replica copy of products, or read products itself without reads\",\"kind\":\"replica-read\"}]}\n"

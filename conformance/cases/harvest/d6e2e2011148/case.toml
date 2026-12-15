@@ -1,0 +1,6 @@
+about = "a program the tests of the TypeScript build load: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":6,\"col\":8,\"reason\":\"a replica of price is not written into price\",\"help\":\"a replica may be old; the current value is written from what is current\",\"kind\":\"replica-kind\"}]}\n"

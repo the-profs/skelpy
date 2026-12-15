@@ -1,0 +1,6 @@
+about = "a program the tests of the TypeScript build load: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":10,\"col\":23,\"reason\":\"a query reads: it is a select\",\"help\":\"a write to a database is a message, sent when the event is on disk\",\"kind\":\"statement\"}]}\n"

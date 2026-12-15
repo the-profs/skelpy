@@ -1,6 +1,0 @@
-about = "a program test/databases.test.ts loads: what check says of it"
-
-[[step]]
-run = ["check","app.sky","--json"]
-exit = 1
-stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":11,\"col\":76,\"reason\":\"a List[Int] is not a parameter of a statement\",\"help\":\"a parameter is an Int, a Text, a Bool, an amount, an Id, a Time, a tag, or an Option of one\"}]}\n"

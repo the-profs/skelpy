@@ -1,6 +1,0 @@
-about = "a program test/lookup.test.ts loads: what check says of it"
-
-[[step]]
-run = ["check","app.sky","--json"]
-exit = 1
-stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":31,\"col\":3,\"reason\":\"products is not a replica: a view reads a row of a copy that may be old\",\"help\":\"replica copy of products, written by the effects that keep it\",\"kind\":\"replica-field\"}]}\n"

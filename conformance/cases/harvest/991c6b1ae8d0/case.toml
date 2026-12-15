@@ -1,0 +1,6 @@
+about = "a program the tests of the TypeScript build load: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":11,\"col\":3,\"reason\":\"then follows a message that is taken once, so the message names a key\",\"help\":\"after 0.ms yes(...) key k then no(...) else no_refused(...)\",\"kind\":\"crossing\"}]}\n"

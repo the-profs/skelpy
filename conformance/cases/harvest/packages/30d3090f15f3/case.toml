@@ -1,6 +1,0 @@
-about = "a program test/packages.test.ts loads: what check says of it"
-
-[[step]]
-run = ["check","_program.sky","--json"]
-exit = 1
-stderr = "skelpy: ../common has no sky.json\n"

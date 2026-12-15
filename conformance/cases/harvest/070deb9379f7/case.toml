@@ -1,0 +1,6 @@
+about = "a program the tests of the TypeScript build load: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":1,\"col\":18,\"reason\":\"a kind takes what it holds in brackets, not in < >\",\"help\":\"List[Int]\",\"kind\":\"syntax\",\"fix\":{\"title\":\"`<` to `[`, `>` to `]`\",\"edits\":[{\"line\":1,\"col\":18,\"endLine\":1,\"endCol\":19,\"text\":\"[\"},{\"line\":1,\"col\":22,\"endLine\":1,\"endCol\":23,\"text\":\"]\"}]}}]}\n"

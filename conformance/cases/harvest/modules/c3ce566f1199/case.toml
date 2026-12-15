@@ -1,6 +1,0 @@
-about = "a program test/modules.test.ts loads: what check says of it"
-
-[[step]]
-run = ["check","app.sky","--json"]
-exit = 1
-stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":4,\"col\":3,\"reason\":\"database cannot be in an effect\",\"help\":\"a test gives a connection a database of its own\"}]}\n"

@@ -6,25 +6,14 @@
 //   SKELPY_HARVEST=/tmp/harvest bun test --preload ./conformance/harvest/record.ts
 import { mock } from "bun:test";
 import { appendFileSync } from "fs";
-import { relative, resolve } from "path";
 import * as packages from "../../src/package/package.ts";
 import * as world from "../../src/runtime/world.ts";
 
 const out = process.env.SKELPY_HARVEST;
 if (!out) throw new Error("SKELPY_HARVEST names the folder the harvest is written to");
-const root = resolve(import.meta.dir, "../..");
 
 // What one load read: each text, each file of bytes, the entry, and whether its tests were asked for.
-type Loaded = { from: string; entry: string; tests: boolean; files: Record<string, string>; blobs: Record<string, string> };
-
-// The test file that loaded the program, from the stack of the call; a load the stack does not show, as a reload a
-// server makes from a timer, is of the file whose tests run now, since bun runs the files one after another.
-let current = "unknown";
-function testFile(): string {
-  const at = /\/test\/[\w.-]+\.test\.ts/.exec(new Error().stack ?? "");
-  if (at) current = relative(root, `${root}${at[0]}`).replaceAll("\\", "/");
-  return current;
-}
+type Loaded = { entry: string; tests: boolean; files: Record<string, string>; blobs: Record<string, string> };
 
 // A tree that remembers what is read from it, under the folder it is of.
 function recording(tree: packages.Tree, seen: Loaded, prefix = ""): packages.Tree {
@@ -58,7 +47,7 @@ mock.module("../../src/package/package.ts", () => ({
   resolveProgram: (source: string, dir: string | packages.Tree, entry = "", tests = false) => {
     const tree = typeof dir === "string" ? realPackages.diskTree(dir) : dir;
     const name = entry || "app.sky";
-    const seen: Loaded = { from: testFile(), entry: name, tests, files: {}, blobs: {} };
+    const seen: Loaded = { entry: name, tests, files: {}, blobs: {} };
     try {
       return realPackages.resolveProgram(source, recording(tree, seen), entry, tests);
     } finally {
@@ -70,7 +59,7 @@ mock.module("../../src/package/package.ts", () => ({
 }));
 
 const realWorld = { ...world };
-const one = (source: string, tests: boolean) => write({ from: testFile(), entry: "app.sky", tests, files: { "app.sky": source }, blobs: {} });
+const one = (source: string, tests: boolean) => write({ entry: "app.sky", tests, files: { "app.sky": source }, blobs: {} });
 mock.module("../../src/runtime/world.ts", () => ({
   ...realWorld,
   load: (source: string) => {

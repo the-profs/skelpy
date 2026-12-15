@@ -1,0 +1,21 @@
+about = "a program the tests of the TypeScript build load: what check says of it, what map, surface, processing, and place say"
+
+[[step]]
+run = ["check","app.sky","--json"]
+stdout = "{\"ok\":true,\"errors\":[]}\n"
+
+[[step]]
+run = ["map","app.sky"]
+stdout = "Effects\n- save(t: Text)\n  allowed when: anyone\n  run by: screen Page\n  changes: saved\n\nState\n- saved: Text\n  changed by: save\n  shown on: Page\n\nScreens\n- Page, open to: anyone\n  shows: saved\n  calls: save\n\nGuarantees\n- saved reaches the windows of Page, and no other\n"
+
+[[step]]
+run = ["surface","app.sky"]
+stdout = "Screen Page, at /, open to anyone\n\nReads\n- saved: on the server, of kind Text; the window receives it whole, kept current, changed by save\n- label: in the window, of kind Text, which the server receives only as what a call is given\n\nCalls\n- save(t: Text), allowed to anyone\n  changes saved\n"
+
+[[step]]
+run = ["processing","app.sky"]
+stdout = "Record of processing (GDPR article 30), from the program\n\nThe program keeps no personal data.\n\nWhere it is kept: the program's log, on its server, each personal value sealed with a key of its person kept apart from the log, so a copy or a backup of the log cannot open it once the key is deleted.\nA person's rights: skelpy person <id> exports what is held about a person; skelpy forget <id>, or forget in the program, deletes their key and clears their values.\n"
+
+[[step]]
+run = ["place","app.sky"]
+stdout = "saved: group saved; a value of the whole program, one domain\n"

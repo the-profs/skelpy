@@ -1,6 +1,0 @@
-about = "a program test/recap.test.ts loads: what check says of it"
-
-[[step]]
-run = ["check","app.sky","--json"]
-exit = 1
-stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":8,\"col\":32,\"reason\":\"a refusal cannot show a personal value\",\"help\":\"say what is wrong without the value\",\"kind\":\"personal-leak\"}]}\n"

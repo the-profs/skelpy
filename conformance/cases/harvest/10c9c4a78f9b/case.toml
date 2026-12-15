@@ -1,0 +1,6 @@
+about = "a program the tests of the TypeScript build load: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":11,\"col\":11,\"reason\":\"short is asked of an Id, with nothing, found Text\",\"help\":\"text \\\"{order.id.short()}\\\"\",\"kind\":\"wrong-kind\"}]}\n"

@@ -1,6 +1,0 @@
-about = "a program test/skelpy.test.ts loads: what check says of it"
-
-[[step]]
-run = ["check","app.sky","--json"]
-exit = 1
-stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":5,\"col\":9,\"reason\":\"locks is written in the effect's header, before its body\",\"help\":\"effect name(...) locks rows {\"}]}\n"

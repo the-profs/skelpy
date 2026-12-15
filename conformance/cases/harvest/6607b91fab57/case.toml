@@ -1,0 +1,6 @@
+about = "a program the tests of the TypeScript build load: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":6,\"col\":33,\"reason\":\"HistoryLast has no field nam\",\"help\":\"did you mean `name`?\",\"kind\":\"no-field\",\"fix\":{\"title\":\"`nam` to `name`\",\"edits\":[{\"line\":6,\"col\":33,\"endLine\":6,\"endCol\":36,\"text\":\"name\"}]}}]}\n"

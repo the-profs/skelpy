@@ -1,0 +1,6 @@
+about = "a program the tests of the TypeScript build load: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stderr = "skelpy: sky.json: common is required as {\"path\":\"/abs\"}, which is not { \"path\": \"../folder\" }, a folder from the program's, written with /\n"

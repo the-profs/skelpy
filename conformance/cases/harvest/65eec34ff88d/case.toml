@@ -1,0 +1,6 @@
+about = "a program the tests of the TypeScript build load: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":5,\"col\":11,\"reason\":\"Text has no method lenght\",\"help\":\"did you mean `length`?\",\"kind\":\"unknown-name\",\"fix\":{\"title\":\"`lenght` to `length`\",\"edits\":[{\"line\":5,\"col\":15,\"endLine\":5,\"endCol\":21,\"text\":\"length\"}]}}]}\n"

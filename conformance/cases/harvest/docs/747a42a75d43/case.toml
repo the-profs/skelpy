@@ -1,6 +1,0 @@
-about = "a program test/docs.test.ts loads: what check says of it"
-
-[[step]]
-run = ["check","app.sky","--json"]
-exit = 1
-stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":5,\"col\":16,\"reason\":\"quoted is a replica of price, and it is not compared with it\",\"help\":\"a replica may be old; read the current value, or keep to the copy\",\"kind\":\"replica-kind\"},{\"file\":\"app.sky\",\"line\":6,\"col\":9,\"reason\":\"a replica of price is not written into price\",\"help\":\"a replica may be old; the current value is written from what is current\",\"kind\":\"replica-kind\"}]}\n"

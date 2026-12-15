@@ -1,0 +1,6 @@
+about = "a program the tests of the TypeScript build load: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":30,\"col\":26,\"reason\":\"effect send runs inside an organisation, and its messages run in its own, so a message names no other\",\"help\":\"after 0.ms target(...)\",\"kind\":\"tenant\"}]}\n"

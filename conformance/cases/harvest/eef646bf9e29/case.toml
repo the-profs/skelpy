@@ -1,0 +1,6 @@
+about = "a program the tests of the TypeScript build load: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":14,\"col\":14,\"reason\":\"crm.post(...) sends a person's data to crm, which may keep it where forget does not reach\",\"help\":\"secret crm = http(...) forget \\\"/people/{id}\\\", the path where crm deletes a person, or keeps nothing, if it keeps nothing of what it is sent\",\"kind\":\"kept-elsewhere\"}]}\n"

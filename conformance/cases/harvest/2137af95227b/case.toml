@@ -1,0 +1,6 @@
+about = "a program the tests of the TypeScript build load: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":2,\"col\":11,\"reason\":\"buy is an effect, and an invariant reads the state and does not change it\",\"kind\":\"effect-in-place\"}]}\n"

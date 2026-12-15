@@ -1,0 +1,6 @@
+about = "a program the tests of the TypeScript build load: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":25,\"col\":9,\"reason\":\"effect add reads catalog[product], a copy that may be old, and does not say it\",\"help\":\"effect add(...) reads catalog[product]\",\"kind\":\"replica-read\"}]}\n"

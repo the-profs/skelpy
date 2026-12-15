@@ -1,6 +1,0 @@
-about = "a program test/skelpy.test.ts loads: what check says of it"
-
-[[step]]
-run = ["check","app.sky","--json"]
-exit = 1
-stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":18,\"col\":58,\"reason\":\"internal_cost is not in view Register, and a flow filters by what its view shows\",\"help\":\"a filter on what the view hides belongs to an effect, behind its allow\",\"kind\":\"not-in-view\"}]}\n"

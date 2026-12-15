@@ -1,6 +1,0 @@
-about = "a program test/skelpy.test.ts loads: what check says of it"
-
-[[step]]
-run = ["check","app.sky","--json"]
-exit = 1
-stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":6,\"col\":32,\"reason\":\"declassify publishes a sum, a count, or a mean\",\"help\":\"declassify(sum(customers, 0 eur) { c in c.spent })\"}]}\n"

@@ -1,6 +1,0 @@
-about = "a program test/skelpy.test.ts loads: what check says of it"
-
-[[step]]
-run = ["check","app.sky","--json"]
-exit = 1
-stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":1,\"col\":8,\"reason\":\"x is not reached: the only connection is memory://, which keeps its rows in memory until the server stops\",\"help\":\"secret db = connect(\\\"memory://db\\\")\"}]}\n"

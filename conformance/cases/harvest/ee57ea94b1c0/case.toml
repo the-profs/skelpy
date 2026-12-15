@@ -1,0 +1,21 @@
+about = "a program the tests of the TypeScript build load: what check says of it, what map, surface, processing, and place say"
+
+[[step]]
+run = ["check","app.sky","--json"]
+stdout = "{\"ok\":true,\"errors\":[]}\n"
+
+[[step]]
+run = ["map","app.sky"]
+stdout = "Effects\n- sell(id: Int)\n  allowed when: anyone\n  run by: a window or skelpy call\n  writes to a database: store: insert into sales (id) values ($1) once by id then sold else lost\n- sold(id: Int)\n  allowed when: caller == clock\n  run by: then, from sell\n  changes: done\n- lost(id: Int)\n  allowed when: caller == clock\n  run by: else, from sell\n  changes nothing\n\nState\n- done: Int\n  changed by: sold\n  shown on: Home\n\nScreens\n- Home, open to: anyone\n  shows: done\n\nDatabases\n- store: connect\n\nGuarantees\n- done reaches the windows of Home, and no other\n- secret store reaches no window and no log\n"
+
+[[step]]
+run = ["surface","app.sky"]
+stdout = "Screen Home, at /, open to anyone\n\nReads\n- done: on the server, of kind Int; the window receives it whole, kept current, changed by sold\n\nCalls\n- nothing\n"
+
+[[step]]
+run = ["processing","app.sky"]
+stdout = "Record of processing (GDPR article 30), from the program\n\nThe program keeps no personal data.\n\nWhere it is kept: the program's log, on its server, each personal value sealed with a key of its person kept apart from the log, so a copy or a backup of the log cannot open it once the key is deleted.\nA person's rights: skelpy person <id> exports what is held about a person; skelpy forget <id>, or forget in the program, deletes their key and clears their values.\n"
+
+[[step]]
+run = ["place","app.sky"]
+stdout = "done: group done; a value of the whole program, one domain\n"

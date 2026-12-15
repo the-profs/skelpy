@@ -1,6 +1,0 @@
-about = "a program test/access.test.ts loads: what check says of it"
-
-[[step]]
-run = ["check","app.sky","--json"]
-exit = 1
-stdout = "{\"ok\":false,\"errors\":[{\"file\":\"Home.skyview\",\"line\":7,\"col\":5,\"reason\":\"a tabindex of 2 changes the order the keyboard goes in, which is the page's\",\"help\":\"tabindex=\\\"0\\\", and the element where it comes in the page\",\"kind\":\"keyboard\"}]}\n"

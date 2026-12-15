@@ -1,0 +1,6 @@
+about = "a program the tests of the TypeScript build load: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":5,\"col\":8,\"reason\":\"p is already a pure, and a parameter of that name would hide it\",\"help\":\"use another name for the parameter\"}]}\n"

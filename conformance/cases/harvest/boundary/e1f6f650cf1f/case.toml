@@ -1,6 +1,0 @@
-about = "a program test/boundary.test.ts loads: what check says of it"
-
-[[step]]
-run = ["check","app.sky","--json"]
-exit = 1
-stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":1,\"col\":10,\"reason\":\"nope is not a declared secret\",\"help\":\"declare it: secret nope = env(\\\"NAME\\\") or connect(\\\"memory://nope\\\")\"}]}\n"

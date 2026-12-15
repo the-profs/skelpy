@@ -1,6 +1,0 @@
-about = "a program test/views.test.ts loads: what check says of it"
-
-[[step]]
-run = ["check","app.sky","--json"]
-exit = 1
-stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":1,\"col\":8,\"reason\":\"ui.Card is a view, and a module does not import one: the data does not depend on how it is shown\",\"help\":\"import the module from the view\",\"kind\":\"view-import\"}]}\n"

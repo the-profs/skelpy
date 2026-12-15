@@ -1,0 +1,6 @@
+about = "a program the tests of the TypeScript build load: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"Page.skyview\",\"line\":2,\"col\":3,\"reason\":\"shop.price does not match the hash in sky.lock.json\",\"help\":\"a file of packages/shop.price was changed; run skelpy add shop.price to install it again\"}]}\n"

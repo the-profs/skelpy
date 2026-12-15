@@ -1,6 +1,0 @@
-about = "a program test/shapes.test.ts loads: what check says of it"
-
-[[step]]
-run = ["check","app.sky","--json"]
-exit = 1
-stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":2,\"col\":3,\"reason\":\"a let is a line of an effect or a test, and a pure or a hole of a view is one expression\",\"help\":\"write it as one expression, as if first(rows) { r in r.id == wanted } is some(found) { found.label } else { \\\"\\\" }, or name the part with another pure\",\"kind\":\"syntax\"}]}\n"

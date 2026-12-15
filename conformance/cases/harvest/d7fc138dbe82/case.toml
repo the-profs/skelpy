@@ -1,0 +1,6 @@
+about = "a program the tests of the TypeScript build load: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":7,\"col\":29,\"reason\":\"ns is shared, and a position in it moves when someone else writes it\",\"help\":\"keep the values as rows with an id, and find one by its id\"}]}\n"

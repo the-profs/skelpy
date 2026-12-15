@@ -9,7 +9,7 @@ import { mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "fs
 import { tmpdir } from "os";
 import { dirname, join, resolve } from "path";
 
-type Loaded = { from: string; entry: string; tests: boolean; files: Record<string, string>; blobs: Record<string, string> };
+type Loaded = { entry: string; tests: boolean; files: Record<string, string>; blobs: Record<string, string> };
 
 const source = process.argv[2];
 if (!source) throw new Error("usage: bun conformance/harvest/make.ts <folder record.ts wrote>");
@@ -17,7 +17,7 @@ const root = resolve(import.meta.dir, "../..");
 const cli = join(root, "src/serve/cli.ts");
 const cases = join(root, "conformance/cases/harvest");
 
-// One case for each program, named by the first test file that loads it. A program whose files name a folder of
+// One case for each program, named by the hash of its files, whichever test loads it and however often. A program whose files name a folder of
 // the machine the tests ran on, as a lock that names where a package was installed from, or a folder or a server a
 // test made, is left out: it is not the same program on another machine, or in another run, and the cases of the
 // tools hold what it is for.
@@ -34,8 +34,7 @@ for (const line of readFileSync(join(source, "programs.jsonl"), "utf8").split("\
     continue;
   }
   const key = createHash("sha256").update(JSON.stringify([loaded.entry, Object.entries(loaded.files).sort(), Object.entries(loaded.blobs).sort()])).digest("hex").slice(0, 12);
-  const before = programs.get(key);
-  if (!before || loaded.from < before.from) programs.set(key, loaded);
+  if (!programs.has(key)) programs.set(key, loaded);
 }
 
 // A text as a case writes it: the case's folder as {{dir}}, braces as {{open}}, and lines ending in \n.
@@ -60,8 +59,7 @@ function step(args: string[], out: { code: number; stdout: string; stderr: strin
 }
 
 async function make(key: string, loaded: Loaded): Promise<string | null> {
-  const stem = loaded.from.replace(/^test\//, "").replace(/\.test\.ts$/, "");
-  const dir = join(cases, stem, key);
+  const dir = join(cases, key);
   // A program that reads a folder beside its own, a package at `../ui`, is put as deep in the case as it reads
   // above itself, so every file it reads is in the case.
   const depth = Math.max(0, ...[...Object.keys(loaded.files), ...Object.keys(loaded.blobs)].map((path) => /^(?:\.\.\/)*/.exec(path)![0].length / 3));
@@ -78,7 +76,7 @@ async function make(key: string, loaded: Loaded): Promise<string | null> {
   const checked = await skelpy(dir, ["check", entry, "--json"]);
   if (!checked) return `${dir}: check did not end`;
   const steps = [step(["check", entry, "--json"], checked, dir)];
-  let about = `a program ${loaded.from} loads: what check says of it`;
+  let about = "a program the tests of the TypeScript build load: what check says of it";
   if (checked.code === 0) {
     // What the tools say of a program that compiles, as a person reads it.
     for (const tool of ["map", "surface", "processing", "place"]) {

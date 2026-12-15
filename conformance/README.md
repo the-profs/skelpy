@@ -65,7 +65,8 @@ and with each other.
 ## Harvested cases
 
 `cases/harvest/` is made, not written: each program the tests of the TypeScript build load, with every file the
-loading read, is a case, named by the test file that loads it first, and what it expects is what the TypeScript
+loading read, is a case, named by a hash of its files, so the harvest does not depend on which test loads it or in
+which order the tests run, and what it expects is what the TypeScript
 command says of it: `check --json`, and for a program that compiles, `map`, `surface`, `processing`, `place`, and
 `test` when it has tests. The command is the oracle, so a case holds what `skelpy` does, whatever a test of the
 inside expected. A program whose files name a folder or a server of the machine the tests ran on is left out, since
