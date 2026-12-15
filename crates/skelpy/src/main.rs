@@ -4,6 +4,7 @@
 
 mod args;
 mod check;
+mod fix;
 
 use args::{COMMANDS, Usage, command, parse_args, usage, usage_of};
 use skelpy_core::errors::suggest::nearest;
@@ -11,7 +12,7 @@ use std::process::ExitCode;
 
 /// The version, and the commit it was built from, or `source` for a build that names none.
 fn version() -> String {
-    format!("{} ({})", skelpy_server::VERSION, option_env!("SKELPY_COMMIT").unwrap_or("source"))
+    format!("{} ({})", skelpy_core::VERSION, option_env!("SKELPY_COMMIT").unwrap_or("source"))
 }
 
 /// How a command ends: what it printed is printed, and this is its code.

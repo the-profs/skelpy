@@ -5,9 +5,7 @@
 #![allow(clippy::case_sensitive_file_extension_comparisons)]
 
 pub mod manifest;
-mod read;
-
-pub use read::{Reading, resolve_program};
+pub mod read;
 
 use crate::errors::CompileError;
 
