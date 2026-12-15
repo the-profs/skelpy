@@ -1,0 +1,325 @@
+//! A person taken away (docs/design/personal-data.md): where each person's values are is kept as the state and the
+//! log change, so a `forget` clears them where they are, in the events that hold them, the rows of the state, and the
+//! messages that carry them, and reads nothing else.
+
+use super::call::Rewritten;
+use super::{State, World};
+use skelpy_core::log::event::{Crossing, record};
+use skelpy_core::log::outbox::Outbox;
+use skelpy_core::value::Value;
+use skelpy_core::value::list::List;
+use skelpy_core::value::personal::{index_marks, redact, unindex_marks};
+use std::collections::BTreeSet;
+
+/// The name of a service's delete of a person, after the service's name.
+const ERASE: &str = ".forget";
+
+/// Whether a person is forgotten: their forget is done, nothing of them is left, and no service or other log is still
+/// asked to delete them.
+pub(crate) fn is_forgotten(st: &State, who: &Value) -> bool {
+    let key = who.key();
+    if !st.forget_done.contains(&key) || st.marks.get(&key).is_some_and(|places| !places.is_empty()) {
+        return false;
+    }
+    let carries = |job: &Crossing| job.args.iter().any(|arg| matches!(arg, Value::Id(_)) && arg.key() == key);
+    // A service still deleting them, or another log asked to.
+    !st.outbox.iter().any(|(_, job)| {
+        let erasing = job.exec.as_ref().is_some_and(|(db, _)| job.name == format!("{db}{ERASE}"));
+        (erasing || job.kind == "forget") && carries(job)
+    })
+}
+
+impl World {
+    // Whether any value of the program can be a person's, so the marks are worth keeping.
+    fn declares_personal(&self) -> bool {
+        let prog = &self.prog;
+        prog.records.keys().filter_map(|name| prog.record(name)).any(|r| r.fields.iter().any(|f| f.personal.is_some()))
+            || prog
+                .effects
+                .keys()
+                .filter_map(|name| prog.effect(name))
+                .any(|e| e.params.iter().any(|p| p.personal.is_some()))
+    }
+
+    // The messages a forget sends: to each other log that took a message with the person in it, and to each service
+    // the program sends a person's data to and that deletes a person on request.
+    pub(crate) fn forget_ops(&mut self, id: &Value) -> Vec<Value> {
+        let key = id.key();
+        let mut marks: BTreeSet<String> = BTreeSet::new();
+        let mut ops = Vec::new();
+        for delivery in &self.deliveries {
+            if delivery.subjects.contains(&key) && marks.insert(format!("f:{key}:{}", delivery.key)) {
+                let mark = format!("f:{key}:{}", delivery.key);
+                ops.push(record(vec![
+                    ("op", Value::text("forget")),
+                    ("name", Value::text("forget")),
+                    ("args", Value::List(vec![id.clone()].into())),
+                    ("at", Value::Int(self.st.time)),
+                    ("key", Value::text(mark)),
+                    ("hash", Value::text(skelpy_core::log::event::args_hash(std::slice::from_ref(id), None))),
+                    ("from", Value::text(self.origin.as_str())),
+                    ("undo", Value::text("")),
+                    ("undoArgs", Value::List(List::new())),
+                ]));
+            }
+        }
+        let prog = self.prog.clone();
+        let services: Vec<(String, String)> = prog
+            .secrets()
+            .filter(|secret| secret.forget_path.is_some() && prog.sends.iter().any(|send| send.system == secret.name))
+            .map(|secret| (secret.name.clone(), secret.forget_path.clone().unwrap_or_default()))
+            .collect();
+        for (name, path) in services {
+            let path = Value::text(path.replace("{id}", &key));
+            let hash = self.hash_args(&[path.clone(), id.clone()]);
+            ops.push(record(vec![
+                ("op", Value::text("after")),
+                ("name", Value::text(format!("{name}{ERASE}"))),
+                ("args", Value::List(vec![id.clone()].into())),
+                ("at", Value::Int(self.st.time)),
+                ("db", Value::text(name.as_str())),
+                ("sql", path),
+                ("key", Value::text(format!("{name}{ERASE}|{key}"))),
+                ("hash", Value::text(hash)),
+                ("from", Value::text(self.origin.as_str())),
+                ("undo", Value::text("")),
+                ("undoArgs", Value::List(List::new())),
+            ]));
+        }
+        ops
+    }
+
+    // The marks of the last event and of what it wrote: of the rows it changed when it says them, and of the whole of
+    // the state when it does not.
+    pub(crate) fn reindex_event(&mut self, rewritten: Option<&[Rewritten]>) {
+        if !self.declares_personal() {
+            return;
+        }
+        if let Some(rewritten) = rewritten {
+            for write in rewritten {
+                self.remark_shared(write);
+            }
+        } else {
+            for places in self.st.marks.values_mut() {
+                places.retain(|place| !place.starts_with("name:"));
+            }
+            self.st.marks.retain(|_, places| !places.is_empty());
+            for at in 0..self.st.shared.len() {
+                let domain = format!("name:{}", self.c.shared[at]);
+                index_marks(&mut self.st.marks, &mut self.st.forget_done, &self.st.shared[at], &domain);
+            }
+        }
+        self.index_last_event();
+        self.remark_outbox();
+    }
+
+    // The marks of what a commit wrote, before a forget in it looks them up.
+    pub(crate) fn reindex_live(&mut self, rewritten: &[Rewritten]) {
+        if !self.declares_personal() {
+            return;
+        }
+        for write in rewritten {
+            self.remark_shared(write);
+        }
+        self.index_last_event();
+        self.remark_outbox();
+    }
+
+    fn remark_shared(&mut self, write: &Rewritten) {
+        let name = &self.c.shared[write.at];
+        let rows = write.rows.as_ref().and_then(|patch| match patch.field("rows") {
+            Some(Value::List(rows)) => Some(rows.clone()),
+            _ => None,
+        });
+        let st = &mut self.st;
+        let Some(rows) = rows else {
+            let domain = format!("name:{name}");
+            unindex_marks(&mut st.marks, &write.before, &domain);
+            index_marks(&mut st.marks, &mut st.forget_done, &write.after, &domain);
+            return;
+        };
+        for item in rows.iter() {
+            let id = item.field("id").map_or_else(String::new, Value::key);
+            let domain = format!("name:{name}:{id}");
+            unindex_marks(&mut st.marks, item.field("before").unwrap_or(&Value::None), &domain);
+            index_marks(&mut st.marks, &mut st.forget_done, item.field("after").unwrap_or(&Value::None), &domain);
+        }
+    }
+
+    fn index_last_event(&mut self) {
+        let st = &mut self.st;
+        let Some(event) = st.log.last() else { return };
+        let domain = format!("log:{}", event.seq);
+        for value in [&event.writes, &event.args, &event.schedule, &event.result, &event.declassify] {
+            index_marks(&mut st.marks, &mut st.forget_done, value, &domain);
+        }
+    }
+
+    // Only the messages that entered or left the outbox since the last commit are marked or unmarked.
+    fn remark_outbox(&mut self) {
+        let (added, removed) = self.st.outbox.take_changes();
+        let st = &mut self.st;
+        for job in &removed {
+            let domain = format!("msg:{}", job.key);
+            for arg in job.args.iter().chain(&job.else_args).chain(&job.then_args) {
+                unindex_marks(&mut st.marks, arg, &domain);
+            }
+        }
+        for job in &added {
+            let domain = format!("msg:{}", job.key);
+            for arg in job.args.iter().chain(&job.else_args).chain(&job.then_args) {
+                index_marks(&mut st.marks, &mut st.forget_done, arg, &domain);
+            }
+        }
+    }
+
+    // The names of the state the people's marks are in.
+    fn marked_names(&self, ids: &[Value]) -> Vec<String> {
+        let mut names: Vec<String> = Vec::new();
+        for id in ids {
+            for place in self.st.marks.get(&id.key()).into_iter().flatten() {
+                let Some(rest) = place.strip_prefix("name:") else { continue };
+                let name = rest.split(':').next().unwrap_or(rest).to_string();
+                if !names.contains(&name) {
+                    names.push(name);
+                }
+            }
+        }
+        names
+    }
+
+    // The people of a commit cleared where the index says their marks are, and only there.
+    pub(crate) fn apply_forgets(&mut self, ids: &[Value]) -> Vec<String> {
+        let names = self.marked_names(ids);
+        let subjects: Vec<String> = ids.iter().map(Value::key).collect();
+        for id in ids {
+            self.redact_id(id);
+        }
+        // The keys of the people go once the commit is on disk.
+        self.keys.drop_people(&subjects);
+        names
+    }
+
+    fn redact_id(&mut self, id: &Value) {
+        let key = id.key();
+        let places: Vec<String> =
+            self.st.marks.get(&key).map(|places| places.iter().cloned().collect()).unwrap_or_default();
+        let named = |prefix: &str| -> Vec<String> {
+            places.iter().filter_map(|place| place.strip_prefix(prefix)).map(str::to_string).collect()
+        };
+        let walk = |value: &Value| redact(value.clone(), id);
+        // A collection inside a value adds `:<id>` to a place, so the seq is what stands before the first colon.
+        let mut seqs: Vec<i64> =
+            named("log:").iter().filter_map(|place| place.split(':').next()?.parse().ok()).collect();
+        seqs.sort_unstable();
+        seqs.dedup();
+        for seq in seqs {
+            let Ok(at) = self.st.log.binary_search_by_key(&seq, |event| event.seq) else { continue };
+            let event = &mut self.st.log[at];
+            event.writes = walk(&event.writes);
+            event.args = walk(&event.args);
+            event.result = walk(&event.result);
+            event.declassify = walk(&event.declassify);
+            event.schedule = walk(&event.schedule);
+        }
+        // A place in the state is the collection, and the row after it when the marks sit in a row.
+        let mut held: Vec<(String, Option<Vec<String>>)> = Vec::new();
+        for place in named("name:") {
+            let (name, row) = match place.split_once(':') {
+                Some((name, row)) => (name.to_string(), Some(row.to_string())),
+                None => (place.clone(), None),
+            };
+            match held.iter_mut().find(|(seen, _)| *seen == name) {
+                Some((_, rows)) => match (rows.as_mut(), row) {
+                    (Some(rows), Some(row)) => rows.push(row),
+                    _ => *rows = None,
+                },
+                None => held.push((name, row.map(|row| vec![row]))),
+            }
+        }
+        for (name, rows) in held {
+            let Some(&at) = self.c.shared_at.get(name.as_str()) else { continue };
+            let value = &self.st.shared[at];
+            let cleared = match (value, rows) {
+                (Value::List(list), Some(rows)) => redact_rows(list, &rows, id),
+                _ => walk(value),
+            };
+            self.st.shared[at] = cleared;
+            self.st.keyed[at] = None;
+        }
+        // A key may hold colons itself, so a message is matched by its whole place, with or without a row after it.
+        let sent = named("msg:");
+        let carries =
+            |job: &Crossing| sent.iter().any(|place| *place == job.key || place.starts_with(&format!("{}:", job.key)));
+        let jobs: Vec<Crossing> = self
+            .st
+            .outbox
+            .iter()
+            .map(|(_, job)| {
+                if carries(job) {
+                    let mut job = job.clone();
+                    job.args = job.args.iter().map(walk).collect();
+                    job.else_args = job.else_args.iter().map(walk).collect();
+                    job.then_args = job.then_args.iter().map(walk).collect();
+                    job
+                } else {
+                    job.clone()
+                }
+            })
+            .collect();
+        if !sent.is_empty() {
+            self.st.outbox = Outbox::from(jobs);
+        }
+        for job in &mut self.st.pending {
+            job.args = job.args.iter().map(walk).collect();
+        }
+        self.st.forget_done.insert(key.clone());
+        self.st.marks.remove(&key);
+        self.st.outbox.take_changes();
+    }
+}
+
+/// The rows of a collection the places name cleared of a person, and no other row. A row id may hold a colon itself,
+/// so each stretch of a place that ends at a colon is tried as the id. When a place names no row, the whole list is
+/// cleared.
+fn redact_rows(list: &List, places: &[String], id: &Value) -> Value {
+    let whole = || redact(Value::List(list.clone()), id);
+    let mut hits: Vec<skelpy_core::value::list::Slot> = Vec::new();
+    for place in places {
+        let parts: Vec<&str> = place.split(':').collect();
+        let mut found = false;
+        for n in 1..=parts.len() {
+            let prefix = parts[..n].join(":");
+            for slot in rows_named(list, &prefix) {
+                found = true;
+                if !hits.contains(&slot) {
+                    hits.push(slot);
+                }
+            }
+        }
+        if !found {
+            return whole();
+        }
+    }
+    let mut next = list.clone();
+    for slot in hits {
+        if let Some(row) = next.row(slot) {
+            let cleared = redact(row.clone(), id);
+            next = next.set(slot, cleared);
+        }
+    }
+    Value::List(next)
+}
+
+/// The rows whose `id` is written as a place says: an identity by its hex, found through the list's index, and any
+/// other key by how it is shown.
+fn rows_named(list: &List, text: &str) -> Vec<skelpy_core::value::list::Slot> {
+    if let Some(id) = Value::id_of_hex(text) {
+        return list.find_all(&id);
+    }
+    list.iter()
+        .enumerate()
+        .filter(|(_, row)| row.field("id").is_some_and(|id| id.reveal().key() == text))
+        .filter_map(|(at, _)| list.slot_at(at))
+        .collect()
+}

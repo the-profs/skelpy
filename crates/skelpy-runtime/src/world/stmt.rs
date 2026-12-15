@@ -1,0 +1,539 @@
+//! The statements of an effect and the lines of a test, run in order on a frame of their names (docs/spec/semantics.md,
+//! "Statements"): what they write goes to the call's draft, what they send to its schedule, and a line of a test that
+//! does not hold stops the test with what it expected.
+
+use super::compile::{After, Invoke, Row, Shape, Sk, St, Write};
+use super::scope::Mode;
+use super::{Outcome, Tell, Thrown, Touched, World};
+use skelpy_core::log::event::{crossing_text, record};
+use skelpy_core::value::list::same_row;
+use skelpy_core::value::personal::{Mark, seal_value, subjects};
+use skelpy_core::value::{Personal, Rec, Value};
+use std::sync::Arc;
+
+impl World {
+    /// The statements of a body, each after the one before. `session` is the window the call was made as, `test` for
+    /// a test's own lines.
+    pub(crate) fn run_stmts(
+        &mut self,
+        body: &[St],
+        frame: &mut Vec<Value>,
+        session: &str,
+        caller: &Value,
+        mode: Mode,
+    ) -> Result<(), Thrown> {
+        for stmt in body {
+            self.run_stmt(stmt, frame, session, caller, mode)?;
+        }
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_lines)]
+    pub(crate) fn run_stmt(
+        &mut self,
+        stmt: &St,
+        frame: &mut Vec<Value>,
+        session: &str,
+        caller: &Value,
+        mode: Mode,
+    ) -> Result<(), Thrown> {
+        match &stmt.kind {
+            Sk::Session { name, slot } => {
+                let id = self.session(name, None);
+                frame[usize::from(*slot)] = id;
+            }
+            Sk::Database { name, .. } => {
+                return Err(Thrown::Error(format!(
+                    "the database of {name} is not in the build in Rust yet; run this test with `bun src/serve/cli.ts test`"
+                )));
+            }
+            Sk::Close(name) => self.close(name),
+            Sk::Let { slot, value } => {
+                let value = self.eval(value, frame, mode, caller)?;
+                frame[usize::from(*slot)] = value;
+            }
+            Sk::LetCall { slot, call } => {
+                let value = self.invoke(call, frame, session, caller, mode)?;
+                frame[usize::from(*slot)] = value;
+            }
+            Sk::Call(call) => {
+                self.invoke(call, frame, session, caller, mode)?;
+            }
+            Sk::QueueFull { name, body } => {
+                self.forced_full.insert(name.clone());
+                let ran = self.run_stmts(body, frame, session, caller, mode);
+                self.forced_full.remove(name);
+                ran?;
+            }
+            Sk::Assign { name, slot, value, shared } => {
+                let value = self.eval(value, frame, mode, caller)?;
+                // `=` changes what the window of the caller keeps. In a test, it sets what the state starts from.
+                if session != "test" {
+                    self.set_local(session, name, value.clone());
+                } else if let Some(at) = shared {
+                    self.set_start(*at, value.clone());
+                }
+                if let Some(slot) = slot {
+                    frame[usize::from(*slot)] = value;
+                }
+            }
+            Sk::Forget(subject) => {
+                let subject = self.eval(subject, frame, mode, caller)?;
+                self.turn.forgets.push(subject);
+            }
+            Sk::Write(write) => self.write(write, frame, caller, mode)?,
+            Sk::Reject(text) => {
+                let said = self.eval(text, frame, mode, caller)?;
+                let text = match said {
+                    Value::Text(text) => text.to_string(),
+                    _ => String::new(),
+                };
+                return Err(Thrown::Reject(text));
+            }
+            Sk::Result(value) => {
+                let value = self.eval(value, frame, mode, caller)?;
+                self.turn.result = value;
+            }
+            Sk::After(after) => self.after(after, frame, caller, mode)?,
+            Sk::Stop { name, args } => {
+                let args = self.eval_all(args, frame, mode, caller)?;
+                self.turn.schedule.push(record(vec![
+                    ("op", Value::text("stop")),
+                    ("name", Value::text(&**name)),
+                    ("args", Value::List(args.into())),
+                ]));
+            }
+            Sk::Drop { root, key } => {
+                let Some(key) = key else { return Ok(()) };
+                let key = self.eval(key, frame, mode, caller)?;
+                let current = self.st.read(*root).items().clone();
+                let mut next = current.clone();
+                let mut slots = Vec::new();
+                // Every row that answers to the key goes, as two rows of one key are one row to a key.
+                while let Some(slot) = next.find(&key) {
+                    slots.push(slot);
+                    next = next.remove(slot);
+                }
+                self.written(*root, Value::List(next), Touched::Rows(slots));
+            }
+            Sk::At { ms, body } => {
+                self.advance(*ms)?;
+                self.run_stmts(body, frame, session, caller, mode)?;
+            }
+            Sk::GateCall { name, key, body } => {
+                let token = format!("{name}\0{key}");
+                if !self.gate_keys.contains(&token) {
+                    let before = self.st.seq;
+                    let gate = self.st.gates.iter().find(|(gate, _)| gate == name).map(|(_, id)| id.clone());
+                    let gate = gate.unwrap_or_else(|| self.st.clock_id.clone());
+                    let prev_caller = self.forced_caller.replace(gate.clone());
+                    let prev_as = self.forced_as.replace(name.clone());
+                    let prev_key = std::mem::replace(&mut self.turn.gate_key, token.clone());
+                    self.session(name, Some(gate));
+                    self.run_stmts(body, frame, name, caller, mode)?;
+                    self.forced_caller = prev_caller;
+                    self.forced_as = prev_as;
+                    self.turn.gate_key = prev_key;
+                    if self.st.seq > before {
+                        self.gate_keys.insert(token.clone());
+                        let now = self.st.now();
+                        self.gate_seen.insert(token, now);
+                    }
+                }
+            }
+            Sk::Expect { value, shown, rows } => {
+                let held = match self.eval(value, frame, Mode::Expect, caller) {
+                    Ok(held) => held,
+                    Err(err) => {
+                        // A field of a row that is not there fails the line, and the line says which row.
+                        if let Some(missing) = self.missing_row(rows, frame, caller) {
+                            return Err(Thrown::Error(format!("expected {shown}, and {missing} is not there")));
+                        }
+                        return Err(err);
+                    }
+                };
+                if !held.is_truthy() {
+                    return Err(Thrown::Error(format!("expected {shown} at seq {}", self.st.seq)));
+                }
+            }
+            Sk::ExpectFailure(name) => {
+                if !matches!(&self.last_outcome, Outcome::Failed(failure) if failure == name) {
+                    return Err(Thrown::Error(format!("expected failure {name}")));
+                }
+                self.last_outcome = Outcome::Done(Value::None);
+            }
+            Sk::ExpectReject(text) => {
+                if !matches!(&self.last_outcome, Outcome::Rejected(said) if said == text) {
+                    return Err(Thrown::Error(format!("expected reject {text}")));
+                }
+                self.last_outcome = Outcome::Done(Value::None);
+            }
+            Sk::Tell { op, arg, args, in_ } => {
+                let told = self.eval_all(args, frame, mode, caller)?;
+                let who: Arc<str> = if session == "test" {
+                    self.st.sessions.last().cloned().unwrap_or_else(|| Arc::from("test"))
+                } else {
+                    session.into()
+                };
+                let tenant = match in_ {
+                    Some(place) => Some(self.eval(place, frame, mode, caller)?),
+                    None => None,
+                };
+                // A go into an organisation the call names is checked when the call commits.
+                if op == "go"
+                    && (!self.c.screen_at.contains_key(arg.as_str())
+                        || (tenant.is_none() && !self.screen_allowed(&who, arg, &told, self.tenant_of_window(&who))?))
+                {
+                    return Ok(());
+                }
+                self.tell(Tell { op: op.clone(), arg: arg.clone(), args: told, who, tenant });
+            }
+            Sk::For { item, name, list, limit, shown, body } => {
+                let list = self.eval(list, frame, mode, caller)?;
+                let items = list.reveal().items().clone();
+                if i64::try_from(items.len()).unwrap_or(i64::MAX) > *limit {
+                    return Err(Thrown::Halt {
+                        failure: "unavailable".into(),
+                        detail: Some(format!(
+                            "for {name} in {shown} has {} items, above its limit {limit}",
+                            items.len()
+                        )),
+                    });
+                }
+                for value in items.iter() {
+                    frame[usize::from(*item)] = value.clone();
+                    self.run_stmts(body, frame, session, caller, mode)?;
+                }
+            }
+            Sk::If { cond, then, els } => {
+                let mut binds = Vec::new();
+                let held = self.eval_bound(&cond.ex, frame, mode, caller, &mut binds)?;
+                if held.is_truthy() {
+                    for (slot, value) in cond.binds.iter().zip(binds) {
+                        frame[usize::from(*slot)] = value;
+                    }
+                    self.run_stmts(then, frame, session, caller, mode)?;
+                } else {
+                    self.run_stmts(els, frame, session, caller, mode)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn eval_all(
+        &mut self,
+        exs: &[super::compile::Ex],
+        frame: &[Value],
+        mode: Mode,
+        caller: &Value,
+    ) -> Result<Vec<Value>, Thrown> {
+        exs.iter().map(|ex| self.eval(ex, frame, mode, caller)).collect()
+    }
+
+    // The first row an expectation reads a field of that is not there; a row that does not read is passed over with
+    // the rows inside it.
+    fn missing_row(&mut self, rows: &[Row], frame: &[Value], caller: &Value) -> Option<String> {
+        let mut at = 0;
+        while at < rows.len() {
+            let row = &rows[at];
+            match self.eval(&row.ex, frame, Mode::Expect, caller) {
+                Ok(Value::None) => return Some(row.shown.clone()),
+                Ok(_) => at += 1,
+                Err(_) => at = row.end,
+            }
+        }
+        None
+    }
+
+    /// What a `let x = effect(...)` binds and what a line that calls an effect does: the call made as the window the
+    /// line names, or the one before, and its result, or none for a call that failed.
+    fn invoke(
+        &mut self,
+        call: &Invoke,
+        frame: &[Value],
+        session: &str,
+        caller: &Value,
+        mode: Mode,
+    ) -> Result<Value, Thrown> {
+        let as_: Arc<str> = match (&call.as_, &self.forced_as) {
+            (Some(as_), _) | (None, Some(as_)) => as_.clone(),
+            (None, None) => self.st.sessions.last().cloned().unwrap_or_else(|| session.into()),
+        };
+        if let Some(as_) = &call.as_ {
+            self.session(as_, None);
+        }
+        let args = self.eval_all(&call.args, frame, mode, caller)?;
+        let caller_of_line = caller;
+        // In a test `as operator` is the operator, the same name the program reads in `allow`.
+        let caller = match &call.as_ {
+            Some(as_) if &**as_ == "operator" => Some(self.st.operator_id.clone()),
+            Some(_) => None,
+            None => self.forced_caller.clone(),
+        };
+        let given = match &call.in_ {
+            Some(place) => super::tenant::Given::In(self.eval(place, frame, mode, caller_of_line)?),
+            None => super::tenant::Given::Not,
+        };
+        let outer = std::mem::replace(&mut self.given_tenant, given);
+        let outcome = self.call_in(&call.name, &as_, args, caller);
+        self.given_tenant = outer;
+        let outcome = outcome?;
+        self.last_outcome = outcome.clone();
+        Ok(match outcome {
+            Outcome::Done(result) => result,
+            _ => Value::None,
+        })
+    }
+
+    // In a test, `stock = 5` before its first call: the state the test starts from.
+    fn set_start(&mut self, at: usize, value: Value) {
+        self.st.starts[at] = Some(value.clone());
+        self.st.shared[at] = value;
+        self.st.keyed[at] = None;
+    }
+
+    // A value written to a shared name: in the call's draft, with what it touched, or, outside a call, in the state.
+    fn written(&mut self, at: usize, value: Value, touched: Touched) {
+        let Some(writes) = &mut self.writes else {
+            self.st.shared[at] = value;
+            self.st.keyed[at] = None;
+            return;
+        };
+        writes.push((at, value.clone()));
+        let next = match (self.touched[at].take(), touched) {
+            (Some(Touched::Rows(mut rows)), Touched::Rows(more)) => {
+                rows.extend(more);
+                Touched::Rows(rows)
+            }
+            (None, touched) => touched,
+            _ => Touched::Whole,
+        };
+        self.touched[at] = Some(next);
+        if let Some(draft) = &mut self.st.draft {
+            draft[at] = Some(value);
+        }
+    }
+
+    fn write(&mut self, write: &Write, frame: &[Value], caller: &Value, mode: Mode) -> Result<(), Thrown> {
+        let value = self.eval(&write.value, frame, mode, caller)?.reveal().clone();
+        let root = write.root;
+        let name = self.c.shared[root].clone();
+        match &write.shape {
+            Shape::RowField { key, field } => {
+                let key = self.eval(key, frame, mode, caller)?;
+                let rows = self.st.read(root).items().clone();
+                // A field is written on a row that is there. A row is made whole, with `rows[id] <- Record { ... }`.
+                let Some(slot) = rows.find(&key) else {
+                    return Err(Thrown::Halt {
+                        failure: "unavailable".into(),
+                        detail: Some(format!("{name} has no row at that key, so its {field} is not written")),
+                    });
+                };
+                let row = rows.row(slot).cloned().unwrap_or_default();
+                let next_row = keep_type(&row, set_field(&row, field, value));
+                if let Some(files) = &write.files {
+                    self.file(files, &next_row);
+                }
+                self.written(root, Value::List(rows.set(slot, next_row)), Touched::Rows(vec![slot]));
+            }
+            Shape::Row { key } => {
+                let key = self.eval(key, frame, mode, caller)?;
+                if let Some(files) = &write.files {
+                    self.file(files, &value);
+                }
+                // A row is found by its id, so the row written at a key has that key.
+                if matches!(value, Value::Rec(_)) && value.field("id").is_some() && !same_row(&value, &key) {
+                    return Err(Thrown::halt("unavailable"));
+                }
+                let rows = self.st.read(root).items().clone();
+                let (next, slot) = if let Some(slot) = rows.find(&key) {
+                    (rows.set(slot, value), slot)
+                } else {
+                    let next = rows.push(value);
+                    let slot = next.slot_at(next.len() - 1).expect("the row just put in");
+                    (next, slot)
+                };
+                self.written(root, Value::List(next), Touched::Rows(vec![slot]));
+            }
+            Shape::Whole => {
+                if let Some(files) = &write.files {
+                    self.file(files, &value);
+                }
+                self.written(root, value, Touched::Whole);
+            }
+            Shape::Field { field } => {
+                let current = self.st.read(root).clone();
+                if !matches!(current, Value::Rec(_)) {
+                    return Err(Thrown::halt("unavailable"));
+                }
+                if let Some(files) = &write.files {
+                    self.file(files, &value);
+                }
+                let next = keep_type(&current, set_field(&current, field, value));
+                self.written(root, next, Touched::Whole);
+            }
+            Shape::Other(path) => return Err(Thrown::Error(format!("cannot write {path}"))),
+        }
+        Ok(())
+    }
+
+    // The parameters a write puts in a personal field are the person's whose field it is: the one the field's record
+    // names, read from the row written. The first person a parameter is filed under keeps it.
+    fn file(&mut self, files: &[String], written: &Value) {
+        let prog = self.prog.clone();
+        let mark = |record: &str, field: &str| -> Mark {
+            let Some(decl) = prog.record(record) else { return Mark::NoRecord };
+            match decl.fields.iter().find(|item| item.name == field).and_then(|item| item.personal.clone()) {
+                Some(subject) => Mark::Personal { subject, keep: None },
+                None => Mark::Plain,
+            }
+        };
+        let Some(subject) = subjects(&seal_value(written.clone(), &mark, None)).into_iter().next() else { return };
+        for name in files {
+            if !self.turn.filed.iter().any(|(held, _)| held == name) {
+                self.turn.filed.push((name.clone(), subject.clone()));
+            }
+        }
+    }
+
+    fn after(&mut self, after: &After, frame: &[Value], caller: &Value, mode: Mode) -> Result<(), Thrown> {
+        let at = self.st.now() + after.ms;
+        let given = self.eval_all(&after.args, frame, mode, caller)?;
+        let mut args = self.filed(&after.name, given);
+        let mut name = after.name.to_string();
+        let mut hashed = args.clone();
+        let mut target: Option<(String, Value)> = None;
+        if let Some((conn, slot)) = &after.exec {
+            // A write to a database goes by the connection's own name, and its statement is part of what the key holds.
+            let held = match slot {
+                Some(slot) => frame[usize::from(*slot)].clone(),
+                None => self
+                    .st
+                    .secrets
+                    .iter()
+                    .find(|(secret, _)| **secret == **conn)
+                    .map_or(Value::None, |(_, s)| s.clone()),
+            };
+            let db = match &held {
+                Value::Tag(tag) if tag.starts_with("secret:") => tag["secret:".len()..].to_string(),
+                _ => {
+                    return Err(Thrown::Halt {
+                        failure: "unavailable".into(),
+                        detail: Some(format!("{conn} is not a connection")),
+                    });
+                }
+            };
+            let sql = match args.first() {
+                Some(sql @ Value::Text(_)) => sql.clone(),
+                _ => {
+                    return Err(Thrown::Halt {
+                        failure: "unavailable".into(),
+                        detail: Some("a write names its statement".into()),
+                    });
+                }
+            };
+            name = format!("{db}.exec");
+            args.remove(0);
+            hashed = std::iter::once(sql.clone()).chain(args.iter().cloned()).collect();
+            target = Some((db, sql));
+        }
+        let mut op: Vec<(&str, Value)> = vec![
+            ("op", Value::text("after")),
+            ("name", Value::text(name.as_str())),
+            ("args", Value::List(args.into())),
+            ("at", Value::Int(at)),
+        ];
+        // The organisation the message runs in, when the effect that sends it says it.
+        if let Some(place) = &after.in_ {
+            op.push(("tenant", self.eval(place, frame, mode, caller)?));
+        }
+        if let Some((db, sql)) = target {
+            op.push(("db", Value::text(db)));
+            op.push(("sql", sql));
+        }
+        if let Some(key) = &after.key {
+            let key = self.eval(key, frame, mode, caller)?;
+            let (Some(key), Some(undo)) = (crossing_text(&key), &after.undo) else {
+                return Err(Thrown::halt("unavailable"));
+            };
+            // The key is scoped to the effect it calls, so one value may name two intentions.
+            op.push(("key", Value::text(format!("{name}|{key}"))));
+            op.push(("hash", Value::text(self.hash_args(&hashed))));
+            if let Some(then) = &after.then {
+                let given = self.eval_all(&then.args, frame, mode, caller)?;
+                let args = self.filed(&then.name, given);
+                op.push(("then", Value::text(&*then.name)));
+                op.push(("thenArgs", Value::List(args.into())));
+            }
+            op.push(("from", Value::text(self.origin.as_str())));
+            let given = self.eval_all(&undo.args, frame, mode, caller)?;
+            let args = self.filed(&undo.name, given);
+            op.push(("undo", Value::text(&*undo.name)));
+            op.push(("undoArgs", Value::List(args.into())));
+        }
+        self.turn.schedule.push(record(op));
+        Ok(())
+    }
+
+    // A message holds its arguments until it runs, in the log and in the outbox. One that the effect it calls files as
+    // personal is marked with its person there, so `forget` finds it before it is delivered.
+    pub(crate) fn filed(&self, name: &str, args: Vec<Value>) -> Vec<Value> {
+        let Some(&at) = self.c.effect_at.get(name) else { return args };
+        let params: Vec<&super::compile::ParamOf> = self.c.effects[at].params.iter().filter(|p| !p.secret).collect();
+        if !params.iter().any(|param| param.personal.as_deref().is_some_and(|whose| whose != "caller")) {
+            return args;
+        }
+        args.iter()
+            .enumerate()
+            .map(|(place, arg)| {
+                let Some(whose) =
+                    params.get(place).and_then(|param| param.personal.as_deref()).filter(|w| *w != "caller")
+                else {
+                    return arg.clone();
+                };
+                let subject = params
+                    .iter()
+                    .position(|other| *other.name == *whose)
+                    .and_then(|at| args.get(at))
+                    .map_or(Value::None, |subject| subject.reveal().clone());
+                Value::Personal(Arc::new(Personal {
+                    subject,
+                    value: arg.reveal().clone(),
+                    until: None,
+                    readers: Vec::new(),
+                }))
+            })
+            .collect()
+    }
+}
+
+/// A record with a field set: its fields by their names, the field put in or replaced.
+fn set_field(value: &Value, name: &str, next: Value) -> Value {
+    let mut fields: Vec<(Arc<str>, Value)> = Vec::new();
+    if let Value::Rec(rec) = value {
+        for (key, held) in &rec.fields {
+            match fields.iter_mut().find(|(seen, _)| seen == key) {
+                Some(slot) => slot.1 = held.clone(),
+                None => fields.push((key.clone(), held.clone())),
+            }
+        }
+    }
+    match fields.iter_mut().find(|(seen, _)| **seen == *name) {
+        Some(slot) => slot.1 = next,
+        None => fields.push((name.into(), next)),
+    }
+    Value::Rec(Arc::new(Rec::sorted(fields)))
+}
+
+/// A row changed keeps the record it was, and its version.
+fn keep_type(row: &Value, next: Value) -> Value {
+    match (row, next) {
+        (Value::Rec(row), Value::Rec(next)) => {
+            let mut next = Arc::unwrap_or_clone(next);
+            next.ty.clone_from(&row.ty);
+            Value::Rec(Arc::new(next))
+        }
+        (_, next) => next,
+    }
+}

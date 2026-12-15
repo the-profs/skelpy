@@ -9,6 +9,7 @@ mod args;
 mod check;
 mod fix;
 mod place;
+mod test;
 mod views;
 
 use args::{COMMANDS, Usage, command, parse_args, usage, usage_of};
@@ -84,6 +85,7 @@ fn run(name: Option<&str>, argv: &[String]) -> End {
     match name {
         "check" => return check::run(&parsed),
         "place" => return place::run(&parsed),
+        "test" => return test::run(&parsed),
         _ => {}
     }
     eprintln!("skelpy: {name} is not in the build in Rust yet; the command is `bun src/serve/cli.ts {name}`");

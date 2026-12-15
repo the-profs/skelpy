@@ -1,0 +1,498 @@
+//! The world: a program's state and what changes it (docs/design/foundation.md, "The runtime"). Each call of an
+//! effect runs its statements on the state as it is, and what it wrote is committed as one event, or nothing is; the
+//! clock runs what falls due; a test runs its lines one after another, with every invariant held after each.
+//!
+//! The world is split by concern: `compile` makes the code each statement runs once, `scope` gives the evaluator the
+//! names and hooks of a call, `call` runs and commits a call, `stmt` runs the statements, `clock` runs what falls due,
+//! `forget` takes a person away, `session` keeps the windows, and `test` runs the tests.
+
+mod call;
+mod clock;
+mod compile;
+mod crossing;
+mod forget;
+mod queue;
+mod scope;
+mod session;
+mod stmt;
+mod tenant;
+mod test;
+
+pub use call::Outcome;
+
+use compile::Compiled;
+use queue::Slots;
+use scope::Releases;
+use session::Sessions;
+use skelpy_core::check::program::Program;
+use skelpy_core::eval::Stop;
+use skelpy_core::eval::machine::Machine;
+use skelpy_core::log::event::{Event, PendingJob, args_hash};
+use skelpy_core::log::outbox::Outbox;
+use skelpy_core::value::personal::{Forgotten, Marks};
+use skelpy_core::value::{Value, codec};
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+
+use crate::log::keys::Keys;
+
+/// When a world without a clock starts, as the first build's does: 14 November 2023.
+const START: i64 = 1_700_000_000_000;
+
+/// The most bytes one commit may write.
+const PATCH_MAX: usize = 65_536;
+
+/// The most jobs of `after` a caller may have waiting.
+const AFTER_QUOTA: usize = 100;
+
+/// Calls and bytes a caller may use in an hour.
+const CALL_QUOTA: i64 = 10_000;
+const BYTE_QUOTA: i64 = 1_000_000;
+
+/// The most lines of the server's log a world keeps.
+const LOGS_KEPT: usize = 1000;
+
+/// Where a world's new identities come from: the system's randomness, or a seed's, the same on every machine.
+#[derive(Clone, Copy, Debug)]
+pub enum Ids {
+    /// The system's randomness.
+    Random,
+    /// The identities of a seed (docs/spec/seed.md).
+    Seeded(u32),
+}
+
+/// Why the statements of a call or a test stopped.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Thrown {
+    /// The call ends with an outcome, and what the server's log says of it.
+    Halt { failure: String, detail: Option<String> },
+    /// `reject "text"`.
+    Reject(String),
+    /// A mistake met as the program runs, or a line of a test that does not hold.
+    Error(String),
+}
+
+impl Thrown {
+    fn halt(failure: &str) -> Thrown {
+        Thrown::Halt { failure: failure.to_string(), detail: None }
+    }
+
+    // What a test that stopped says of it.
+    fn said(&self) -> &str {
+        match self {
+            Thrown::Halt { failure, .. } => failure,
+            Thrown::Reject(text) | Thrown::Error(text) => text,
+        }
+    }
+}
+
+impl From<Stop> for Thrown {
+    fn from(stop: Stop) -> Thrown {
+        match stop {
+            Stop::Said(text) => Thrown::Error(text),
+            Stop::Halt { failure, detail } => Thrown::Halt { failure, detail },
+        }
+    }
+}
+
+/// What a call keeps while it runs, put aside for a call it makes and put back after: the shared names it read, what
+/// it sends, what `declassify` let out, the people it forgets, the parameters a write filed under a person, what it
+/// gives back, and the key of the gate it came through.
+#[derive(Default)]
+pub(crate) struct Turn {
+    reads_on: bool,
+    reads: Vec<(Arc<str>, i64)>,
+    schedule: Vec<Value>,
+    declassify: Value,
+    forgets: Vec<Value>,
+    filed: Vec<(String, Value)>,
+    result: Value,
+    gate_key: String,
+    forced_gate_key: String,
+    forced_then: Option<Value>,
+}
+
+/// A thing a window is told when the call that tells it commits.
+#[derive(Clone, Debug)]
+pub(crate) struct Tell {
+    op: String,
+    arg: String,
+    args: Vec<Value>,
+    who: Arc<str>,
+    tenant: Option<Value>,
+}
+
+/// What of a write a commit knows: the slots of the rows it touched, or that it wrote the whole of the name.
+#[derive(Clone, Debug)]
+pub(crate) enum Touched {
+    Rows(Vec<skelpy_core::value::list::Slot>),
+    Whole,
+}
+
+/// The state of a program and its history.
+pub(crate) struct State {
+    /// Each shared value, by its place among the program's shared names.
+    pub(crate) shared: Vec<Value>,
+    /// What the call now running wrote, by the same places; none outside a call.
+    pub(crate) draft: Option<Vec<Option<Value>>>,
+    /// Whether each collection's rows are all known by an `id`, when it is known.
+    pub(crate) keyed: Vec<Option<bool>>,
+    /// What a test said its state starts from.
+    pub(crate) starts: Vec<Option<Value>>,
+    pub(crate) sessions: Sessions,
+    pub(crate) present: HashSet<Arc<str>>,
+    pub(crate) log: Vec<Event>,
+    pub(crate) seq: i64,
+    pub(crate) time: i64,
+    /// The time of the event being made, fixed when its call starts, so `now`, an `after`, and the event agree.
+    pub(crate) turn_time: Option<i64>,
+    pub(crate) pending: Vec<PendingJob>,
+    pub(crate) outbox: Outbox,
+    /// Where each person's values are, and the people whose forget is done.
+    pub(crate) marks: Marks,
+    pub(crate) forget_done: Forgotten,
+    pub(crate) clock_id: Value,
+    pub(crate) operator_id: Value,
+    /// Each gate's identity, by its place among the gates, and each secret, as a program reads them.
+    pub(crate) gates: Vec<(Arc<str>, Value)>,
+    pub(crate) secrets: Vec<(Arc<str>, Value)>,
+    /// Of each shared name a place reads only part of, the field its rows belong to an organisation by.
+    pub(crate) by: Vec<Option<Arc<str>>>,
+    /// Where the call now running is among the organisations, whether its caller is a guest there, and each kept
+    /// collection as it reads it there, found when first read.
+    pub(crate) place: Option<tenant::Place>,
+    pub(crate) guest: bool,
+    pub(crate) views: Vec<std::cell::OnceCell<Value>>,
+}
+
+impl State {
+    /// A shared value as the call now running reads it: what it wrote, or what is there, of a kept collection only
+    /// the rows of the organisation it runs in.
+    pub(crate) fn read(&self, at: usize) -> &Value {
+        if let Some(written) = self.draft.as_ref().and_then(|draft| draft[at].as_ref()) {
+            return written;
+        }
+        match (&self.place, &self.by[at]) {
+            (Some(place), Some(by)) if *place != tenant::Place::Across => {
+                self.views[at].get_or_init(|| tenant::view_of(by, &self.shared[at], place))
+            }
+            _ => &self.shared[at],
+        }
+    }
+
+    /// The place the calls run in from now, and the one before; what a call read there is read again.
+    pub(crate) fn set_place(&mut self, place: Option<tenant::Place>, guest: bool) -> (Option<tenant::Place>, bool) {
+        self.views.iter_mut().for_each(|view| *view = std::cell::OnceCell::new());
+        let before = (self.place.take(), self.guest);
+        self.place = place;
+        self.guest = guest;
+        before
+    }
+
+    /// The time `now` reads.
+    pub(crate) fn now(&self) -> i64 {
+        self.turn_time.unwrap_or(self.time)
+    }
+}
+
+/// The lines of the server's log, the last thousand, each also said on standard error when `echo` is on.
+pub struct ServerLog {
+    /// The lines.
+    pub lines: Vec<String>,
+    /// Whether each goes to standard error.
+    pub echo: bool,
+}
+
+/// A program running.
+pub struct World {
+    prog: Arc<Program>,
+    c: Arc<Compiled>,
+    st: State,
+    turn: Turn,
+    rel: Releases,
+    keys: Keys,
+    ids: Ids,
+    next_id: u32,
+    ids_from: u32,
+    machine: Machine,
+    // A machine for what a hook works out while the first runs: a message's `allow`.
+    spare: Machine,
+    // What the call now running wrote, in order, and what it touched of each name; none outside a call.
+    writes: Option<Vec<(usize, Value)>>,
+    touched: Vec<Option<Touched>>,
+    depth: usize,
+    slots: Slots,
+    forced_full: HashSet<String>,
+    forced_caller: Option<Value>,
+    forced_as: Option<Arc<str>>,
+    tells: Vec<Tell>,
+    last_outcome: Outcome,
+    gate_keys: HashSet<String>,
+    gate_seen: HashMap<String, i64>,
+    usage: HashMap<String, queue::Bucket>,
+    cross_hash: HashMap<String, String>,
+    done_cross: HashSet<String>,
+    every: Vec<clock::EveryJob>,
+    // The organisation a message, a job, or a test gives the calls it makes, over a window's: none when it gives none,
+    // and some of none when it says the call runs in none.
+    given_tenant: tenant::Given,
+    // The organisations taken away whose rows are still there: found once from the state, and then from each write
+    // that takes one away.
+    closing: Option<Vec<Value>>,
+    // How many times each job of `after` that could not run was tried.
+    retries: HashMap<String, u32>,
+    // The job of `every` at a time of day that the clock is running now, so its event says which job it is.
+    running_every: Option<String>,
+    // The commits of one pass of the clock are one change to the people watching.
+    carrying: bool,
+    // Whether the messages are being delivered now, which a commit inside a delivery does not start again.
+    delivering: bool,
+    // The message taken last, whose key the call it runs is done under.
+    last_crossing: Option<skelpy_core::log::event::Crossing>,
+    // What the world calls itself in the messages it sends.
+    origin: String,
+    // The messages of other logs this one took, by their keys, with the people in them.
+    deliveries: Vec<skelpy_core::log::event::Delivery>,
+    // Whether a clock runs the world, as a server's does: the server's log then says what its `allow`s refused.
+    clocked: bool,
+    refusals: HashMap<String, call::Refusals>,
+    /// The server's log.
+    pub logs: ServerLog,
+    screen: Arc<str>,
+    effect_texts: HashMap<Arc<str>, Value>,
+}
+
+impl World {
+    /// A world of a program, its state as the program starts it.
+    #[must_use]
+    pub fn new(prog: Arc<Program>, ids: Ids) -> World {
+        let c = Arc::new(Compiled::new(&prog));
+        let count = c.shared.len();
+        let clock_id = numbered_id(0);
+        let mut operator = [0u8; 16];
+        operator[0] = 1;
+        let origin = match ids {
+            Ids::Seeded(seed) => format!("w{seed}"),
+            Ids::Random => random_word(),
+        };
+        let secrets = prog
+            .secrets()
+            .map(|secret| (Arc::from(secret.name.as_str()), Value::Tag(format!("secret:{}", secret.name).into())))
+            .collect();
+        let effect_texts = c.effect_at.keys().map(|name| (name.clone(), Value::text(&**name))).collect();
+        let screen = c.screens.first().map_or_else(|| Arc::from("Page"), |screen| screen.name.clone());
+        let by = c
+            .shared
+            .iter()
+            .map(|name| {
+                let tenant = prog.tenant.as_ref()?;
+                tenant::kept(tenant, name).then(|| Arc::from(tenant::by_field(tenant, name)))
+            })
+            .collect();
+        let mut world = World {
+            st: State {
+                shared: vec![Value::None; count],
+                draft: None,
+                keyed: vec![None; count],
+                starts: vec![None; count],
+                sessions: Sessions::default(),
+                present: HashSet::new(),
+                log: Vec::new(),
+                seq: 0,
+                time: START,
+                turn_time: None,
+                pending: Vec::new(),
+                outbox: Outbox::default(),
+                marks: Marks::new(),
+                forget_done: Forgotten::new(),
+                clock_id,
+                operator_id: Value::Id(operator),
+                gates: Vec::new(),
+                secrets,
+                by,
+                place: None,
+                guest: false,
+                views: (0..count).map(|_| std::cell::OnceCell::new()).collect(),
+            },
+            prog,
+            c,
+            turn: Turn::default(),
+            rel: Releases::default(),
+            keys: Keys::new(),
+            ids,
+            next_id: 1,
+            ids_from: 1,
+            machine: Machine::new(),
+            spare: Machine::new(),
+            writes: None,
+            touched: vec![None; count],
+            depth: 0,
+            slots: Slots::default(),
+            forced_full: HashSet::new(),
+            forced_caller: None,
+            forced_as: None,
+            tells: Vec::new(),
+            last_outcome: Outcome::Done(Value::None),
+            gate_keys: HashSet::new(),
+            gate_seen: HashMap::new(),
+            usage: HashMap::new(),
+            cross_hash: HashMap::new(),
+            done_cross: HashSet::new(),
+            every: Vec::new(),
+            given_tenant: tenant::Given::Not,
+            closing: None,
+            retries: HashMap::new(),
+            running_every: None,
+            carrying: false,
+            delivering: false,
+            last_crossing: None,
+            origin,
+            deliveries: Vec::new(),
+            clocked: false,
+            refusals: HashMap::new(),
+            logs: ServerLog { lines: Vec::new(), echo: true },
+            screen,
+            effect_texts,
+        };
+        let gates: Vec<Arc<str>> = world.prog.gates().map(|(_, gate)| Arc::from(gate.name.as_str())).collect();
+        for name in gates {
+            let id = world.new_id();
+            world.st.gates.push((name, id));
+        }
+        world.every = clock::jobs(&world.c, world.st.time);
+        // A start is worked out as any value of the program is, with its pures and the versions of its records; the
+        // checker has seen to it that the pures it calls read no state.
+        for at in 0..count {
+            let value = world.start_of(at);
+            world.st.shared[at] = value;
+        }
+        world
+    }
+
+    /// The program.
+    #[must_use]
+    pub fn program(&self) -> &Program {
+        &self.prog
+    }
+
+    /// A shared value, by its name.
+    #[must_use]
+    pub fn read(&self, name: &str) -> Option<&Value> {
+        self.c.shared_at.get(name).map(|at| &self.st.shared[*at])
+    }
+
+    /// The events of the log.
+    #[must_use]
+    pub fn log(&self) -> &[Event] {
+        &self.st.log
+    }
+
+    // The value a shared name starts with: what a test said, or the program's start. One whose start stops is none.
+    fn start_of(&mut self, at: usize) -> Value {
+        if let Some(value) = &self.st.starts[at] {
+            return value.clone();
+        }
+        let c = self.c.clone();
+        self.eval(&c.starts[at], &[], scope::Mode::Plain, &Value::None).unwrap_or(Value::None)
+    }
+
+    /// A new identity: the next of the seed, or a random one.
+    pub fn new_id(&mut self) -> Value {
+        let n = self.next_id;
+        self.next_id += 1;
+        make_id(self.ids, n)
+    }
+
+    // The time the next event gets: just after the last event.
+    fn next_stamp(&self) -> i64 {
+        self.st.time + 1000
+    }
+
+    /// A line of the server's log.
+    pub fn server_log(&mut self, detail: impl Into<String>) {
+        let detail = detail.into();
+        if self.logs.echo {
+            eprintln!("{detail}");
+        }
+        self.logs.lines.push(detail);
+        if self.logs.lines.len() > LOGS_KEPT {
+            let cut = self.logs.lines.len() - LOGS_KEPT;
+            self.logs.lines.drain(..cut);
+        }
+    }
+
+    /// The hash of a message's arguments, with each person's value sealed by that person's key.
+    pub fn hash_args(&mut self, args: &[Value]) -> String {
+        hash_args(&mut self.keys, args)
+    }
+
+    // Whether a caller is the clock.
+    fn is_clock(&self, caller: &Value) -> bool {
+        *caller == self.st.clock_id
+    }
+
+    // Whether a caller is a gate.
+    fn is_gate(&self, caller: &Value) -> bool {
+        self.st.gates.iter().any(|(_, id)| id == caller)
+    }
+}
+
+/// The hash of arguments, each person's value sealed by the person's key: the HMAC-SHA256 of its bytes.
+pub(crate) fn hash_args(keys: &mut Keys, args: &[Value]) -> String {
+    let mut sealed: HashMap<String, String> = HashMap::new();
+    // The keys are made first, so the hash reads them without changing them.
+    collect_subjects(args, &mut |subject| {
+        let key = keys.make(&subject).to_string();
+        sealed.insert(subject, key);
+    });
+    let seal = |value: &Value| -> Value {
+        let Value::Personal(personal) = value else { return value.clone() };
+        let key = sealed.get(&personal.subject.key()).map_or("", String::as_str);
+        let bytes = codec::encode(&personal.value).unwrap_or_default();
+        let tag = ring::hmac::sign(&ring::hmac::Key::new(ring::hmac::HMAC_SHA256, key.as_bytes()), &bytes);
+        Value::text(skelpy_core::value::hex(tag.as_ref()))
+    };
+    args_hash(args, Some(&seal))
+}
+
+fn collect_subjects(values: &[Value], visit: &mut impl FnMut(String)) {
+    fn walk(value: &Value, visit: &mut impl FnMut(String)) {
+        match value {
+            Value::Personal(personal) => visit(personal.subject.key()),
+            Value::List(items) => items.iter().for_each(|item| walk(item, visit)),
+            Value::Rec(rec) => rec.fields.iter().for_each(|(_, item)| walk(item, visit)),
+            Value::Some(inner) => walk(inner, visit),
+            _ => {}
+        }
+    }
+    for value in values {
+        walk(value, visit);
+    }
+}
+
+/// The `n`th identity a world hands out.
+fn make_id(ids: Ids, n: u32) -> Value {
+    match ids {
+        Ids::Seeded(seed) => Value::seeded_id(seed, n),
+        Ids::Random => {
+            let mut bytes = [0u8; 16];
+            ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut bytes)
+                .expect("the system's randomness");
+            Value::Id(bytes)
+        }
+    }
+}
+
+/// The identity with a number in its last four bytes, as the clock's is 0.
+fn numbered_id(n: u32) -> Value {
+    let mut bytes = [0u8; 16];
+    bytes[12..].copy_from_slice(&n.to_le_bytes());
+    Value::Id(bytes)
+}
+
+/// A word of the system's randomness, for what a world calls itself.
+fn random_word() -> String {
+    let mut bytes = [0u8; 8];
+    ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut bytes).expect("the system's randomness");
+    skelpy_core::value::hex(&bytes)
+}

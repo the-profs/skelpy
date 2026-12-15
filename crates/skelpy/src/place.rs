@@ -18,7 +18,7 @@ pub fn run(args: &Parsed) -> End {
         Ok(file) => file,
         Err(why) => return End::Failed(why),
     };
-    let prog = match compiled(&file) {
+    let prog = match compiled(&file, false) {
         Ok(prog) => prog,
         Err(end) => return end,
     };

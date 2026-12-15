@@ -107,8 +107,8 @@ pub trait Hooks {
         false
     }
 
-    /// A name of the program's state or of the call was read.
-    fn read(&mut self, _name: &str) {}
+    /// A name the code does not make was read: of the program's state, or of the call.
+    fn read(&mut self, _name: Global<'_>) {}
 
     /// The version a record is made at, when it is not the first.
     fn version(&self, _record: &str) -> Option<i64> {

@@ -105,7 +105,7 @@ fn move_screens(dir: &Path, entry: &str, made: &mut Vec<Made>) -> Result<Vec<Str
 
 fn rounds(path: &str, dir: &Path, entry: &str, made: &mut Vec<Made>) -> Result<bool, String> {
     for _ in 0..ROUNDS {
-        let (source, result, reading) = read_program(path)?;
+        let (source, result, reading) = read_program(path, false)?;
         let err = match result {
             Ok(_) => return Ok(true),
             Err(Failure::Said(why)) => return Err(why),
