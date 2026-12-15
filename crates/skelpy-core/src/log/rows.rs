@@ -4,6 +4,7 @@
 use super::event::record;
 use crate::text;
 use crate::value::Value;
+use crate::value::list::List;
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 
@@ -48,12 +49,13 @@ pub fn shared_ends(prev: &[Value], next: &[Value]) -> (usize, usize) {
 #[must_use]
 pub fn row_patch(before: &Value, after: &Value) -> Option<Value> {
     let Value::List(next) = after else { return None };
-    let prev: &[Value] = match before {
-        Value::List(prev) => prev,
-        Value::None => &[],
+    let prev: Vec<Value> = match before {
+        Value::List(prev) => prev.to_vec(),
+        Value::None => Vec::new(),
         _ => return None,
     };
-    let (start, end) = shared_ends(prev, next);
+    let next = next.to_vec();
+    let (start, end) = shared_ends(&prev, &next);
     if !prev.iter().all(|row| written_id(row).is_some()) {
         return None;
     }
@@ -132,7 +134,7 @@ impl RowFold {
     #[must_use]
     pub fn new(current: Option<&Value>) -> RowFold {
         let mut fold = RowFold { rows: Vec::new(), at: HashMap::new(), twice: false };
-        for (place, row) in current.map_or(&[][..], Value::items).iter().enumerate() {
+        for (place, row) in current.map_or(List::empty(), Value::items).iter().enumerate() {
             fold.note(row, place);
             fold.rows.push(Some(row.clone()));
         }

@@ -5,6 +5,7 @@
 use super::event::{Crossing, Delivery, PendingJob, crossing_of, crossing_value, list_of, record};
 use crate::ordered::Ordered;
 use crate::value::Value;
+use crate::value::list::List;
 
 /// What a checkpoint holds.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -57,7 +58,7 @@ fn texts(items: &[String]) -> Value {
 
 fn texts_of(value: Option<&Value>) -> Vec<String> {
     value
-        .map_or(&[][..], Value::items)
+        .map_or(List::empty(), Value::items)
         .iter()
         .filter_map(|item| if let Value::Text(text) = item { Some(text.to_string()) } else { None })
         .collect()
@@ -77,8 +78,9 @@ fn pairs<T>(map: &Ordered<T>, value: impl Fn(&T) -> Value) -> Value {
 
 fn unpair<T>(value: Option<&Value>, read: impl Fn(&Value) -> T) -> Ordered<T> {
     let mut out = Ordered::default();
-    for pair in value.map_or(&[][..], Value::items) {
-        if let [Value::Text(key), item, ..] = pair.items() {
+    for pair in value.map_or(List::empty(), Value::items) {
+        let items = pair.items();
+        if let (Some(Value::Text(key)), Some(item)) = (items.get(0), items.get(1)) {
             out.insert(key.to_string(), read(item));
         }
     }
@@ -163,14 +165,14 @@ pub fn checkpoint_of(value: &Value) -> Option<CheckpointData> {
         gate_ids: unpair(field("gates"), Clone::clone),
         legacy_keys: unpair(field("keys"), |key| text(Some(key))),
         forget_done: texts_of(field("forgotten")),
-        pending: field("pending").map_or(&[][..], Value::items).iter().map(job_of).collect(),
-        outbox: field("outbox").map_or(&[][..], Value::items).iter().map(crossing_of).collect(),
+        pending: field("pending").map_or(List::empty(), Value::items).iter().map(job_of).collect(),
+        outbox: field("outbox").map_or(List::empty(), Value::items).iter().map(crossing_of).collect(),
         cross_hash: unpair(field("crossHash"), |hash| text(Some(hash))),
         gate_keys: texts_of(field("gateKeys")),
         next_ord: unpair(field("nextOrd"), |n| int(Some(n))),
         released: unpair(field("released"), |sets| sets.items().iter().map(|set| texts_of(Some(set))).collect()),
         deliveries: field("deliveries")
-            .map_or(&[][..], Value::items)
+            .map_or(List::empty(), Value::items)
             .iter()
             .map(|item| Delivery { key: text(item.field("key")), subjects: texts_of(item.field("subjects")) })
             .collect(),

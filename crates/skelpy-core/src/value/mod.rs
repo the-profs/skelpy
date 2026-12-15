@@ -5,7 +5,11 @@
 pub mod codec;
 pub mod delta;
 pub mod json;
+pub mod list;
 pub mod personal;
+pub mod tree;
+
+use list::List;
 
 use std::fmt::Write as _;
 use std::sync::Arc;
@@ -35,8 +39,8 @@ pub enum Value {
         /// The currency, `EUR`.
         currency: Currency,
     },
-    /// Values in order.
-    List(Arc<[Value]>),
+    /// Values in order, persistent and indexed by the key each answers to (`list`).
+    List(List),
     /// Fields in order, with a type's name and its version or without.
     Rec(Arc<Rec>),
     /// A tag of an enum, by its name, `Paid` or `orders.Paid`.
@@ -162,10 +166,10 @@ impl Value {
 
     /// The items of a list, and none of anything else.
     #[must_use]
-    pub fn items(&self) -> &[Value] {
+    pub fn items(&self) -> &List {
         match self {
             Value::List(items) => items,
-            _ => &[],
+            _ => List::empty(),
         }
     }
 

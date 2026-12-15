@@ -3,6 +3,7 @@
 
 use crate::hash::sha256_hex;
 use crate::value::codec::encode;
+use crate::value::list::List;
 use crate::value::{Rec, Value};
 use std::sync::Arc;
 
@@ -368,7 +369,7 @@ pub struct PendingJob {
 /// The jobs waiting after an event's schedule: each `after` without a key added, and each `stop` taking away the jobs
 /// of its effect and arguments.
 #[must_use]
-pub fn apply_schedule(ops: &[Value], pending: Vec<PendingJob>, owner: Option<&str>) -> Vec<PendingJob> {
+pub fn apply_schedule(ops: &List, pending: Vec<PendingJob>, owner: Option<&str>) -> Vec<PendingJob> {
     let mut open = pending;
     for op in ops {
         let kind = text_of(op, "op");
@@ -402,8 +403,8 @@ pub fn replay_pending(log: &[Event], open: Vec<PendingJob>) -> Vec<PendingJob> {
         if open.is_empty() {
             continue;
         }
-        let fired = event.args.items();
-        open.retain(|job| !(job.name == event.name && same_args(&job.args, fired) && job.at <= event.time));
+        let fired = event.args.items().to_vec();
+        open.retain(|job| !(job.name == event.name && same_args(&job.args, &fired) && job.at <= event.time));
     }
     open
 }

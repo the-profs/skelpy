@@ -1,0 +1,410 @@
+//! A list of values: persistent, so a change makes a new list that shares with the old one all it did not change, and
+//! a copy is a count, as the state, a call that runs on it, and a window's copy each keep their own; and indexed by the
+//! key each row answers to, its `id` or itself, so a row of a collection is found, changed, or dropped at the cost of
+//! the rows on its path, and not of the rows the collection holds. The index is made the second time a list is asked
+//! for a row by its key, and carried by each change to the list it makes.
+
+use super::tree::{Cursor, Tree};
+use super::{Currency, Value};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, LazyLock, OnceLock};
+
+/// Below this many rows a list is read row by row rather than through an index, which costs more to make.
+const SMALL: usize = 32;
+
+/// What a row answers to: an `Id`, a number, a text, an amount, a truth, or a tag, each apart from the others, so the
+/// text `"7"` and the number 7 are two keys.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum RowKey {
+    /// An `Id`.
+    Id([u8; 16]),
+    /// A number.
+    Int(i64),
+    /// A text.
+    Text(Arc<str>),
+    /// An amount.
+    Money(i64, Currency),
+    /// A truth.
+    Bool(bool),
+    /// A tag.
+    Tag(Arc<str>),
+}
+
+impl RowKey {
+    /// The key a value is, when it is one.
+    #[must_use]
+    pub fn of(value: &Value) -> Option<RowKey> {
+        Some(match value {
+            Value::Id(bytes) => RowKey::Id(*bytes),
+            Value::Int(n) => RowKey::Int(*n),
+            Value::Text(text) => RowKey::Text(text.clone()),
+            Value::Money { amount, currency } => RowKey::Money(*amount, *currency),
+            Value::Bool(b) => RowKey::Bool(*b),
+            Value::Tag(name) => RowKey::Tag(name.clone()),
+            _ => return None,
+        })
+    }
+
+    /// The key a row answers to: its `id`, or itself.
+    #[must_use]
+    pub fn of_row(row: &Value) -> Option<RowKey> {
+        match row {
+            Value::Rec(_) => RowKey::of(row.field("id")?.reveal()),
+            other => RowKey::of(other),
+        }
+    }
+}
+
+/// Whether a row answers to a key: it is the key, as in a list of identities, or carries it as its `id`.
+#[must_use]
+pub fn same_row(row: &Value, key: &Value) -> bool {
+    row == key || row.field("id").map_or(&Value::None, Value::reveal) == key
+}
+
+/// A row of a list, by the number it keeps while it is there: its place among the rows is the place of its number.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Slot(u64);
+
+// Each key's row, the first of the key; `twins` when two rows answer to one key, and a row is then found row by row.
+#[derive(Clone, Debug)]
+struct Index {
+    keys: Tree<RowKey, u64>,
+    twins: bool,
+}
+
+#[derive(Debug)]
+struct Inner {
+    rows: Tree<u64, Value>,
+    index: OnceLock<Index>,
+    asked: AtomicBool,
+}
+
+/// A list of values.
+#[derive(Clone, Debug)]
+pub struct List(Arc<Inner>);
+
+static EMPTY: LazyLock<List> = LazyLock::new(List::new);
+
+impl Default for List {
+    fn default() -> Self {
+        List::new()
+    }
+}
+
+impl List {
+    /// An empty list.
+    #[must_use]
+    pub fn new() -> List {
+        List::of(Tree::new(), None)
+    }
+
+    /// The empty list, shared.
+    #[must_use]
+    pub fn empty() -> &'static List {
+        &EMPTY
+    }
+
+    fn of(rows: Tree<u64, Value>, index: Option<Index>) -> List {
+        let lock = OnceLock::new();
+        if let Some(index) = index {
+            let _ = lock.set(index);
+        }
+        List(Arc::new(Inner { rows, index: lock, asked: AtomicBool::new(false) }))
+    }
+
+    /// How many values it holds.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.0.rows.len()
+    }
+
+    /// Whether it holds none.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.0.rows.is_empty()
+    }
+
+    /// The value at a place.
+    #[must_use]
+    pub fn get(&self, at: usize) -> Option<&Value> {
+        self.0.rows.nth(at).map(|(_, value)| value)
+    }
+
+    /// The first value.
+    #[must_use]
+    pub fn first(&self) -> Option<&Value> {
+        self.get(0)
+    }
+
+    /// The last value.
+    #[must_use]
+    pub fn last(&self) -> Option<&Value> {
+        self.0.rows.last().map(|(_, value)| value)
+    }
+
+    /// The values, in order.
+    #[must_use]
+    pub fn iter(&self) -> impl ExactSizeIterator<Item = &Value> {
+        self.0.rows.iter().map(|(_, value)| value)
+    }
+
+    /// A walk of the values, in order, which holds the list it walks.
+    #[must_use]
+    pub fn cursor(&self) -> Cursor<u64, Value> {
+        self.0.rows.cursor()
+    }
+
+    /// The values, in order, as a vector of their own.
+    #[must_use]
+    pub fn to_vec(&self) -> Vec<Value> {
+        self.iter().cloned().collect()
+    }
+
+    /// Whether two lists are the same rows, which makes them equal without reading them.
+    #[must_use]
+    pub fn same(&self, other: &List) -> bool {
+        Arc::ptr_eq(&self.0, &other.0) || self.0.rows.same(&other.0.rows)
+    }
+
+    // The index, when it is made or worth making: a list asked a second time for a row by its key.
+    fn index(&self) -> Option<&Index> {
+        if let Some(index) = self.0.index.get() {
+            return Some(index);
+        }
+        if self.len() < SMALL || !self.0.asked.swap(true, Ordering::Relaxed) {
+            return None;
+        }
+        Some(self.0.index.get_or_init(|| {
+            let mut twins = false;
+            let mut keys: Vec<(RowKey, u64)> = Vec::new();
+            for (number, row) in &self.0.rows {
+                if let Some(key) = RowKey::of_row(row) {
+                    keys.push((key, *number));
+                }
+            }
+            // The first row of each key, by its number: a sort that keeps the order of rows of one key.
+            keys.sort_by(|a, b| a.0.cmp(&b.0));
+            keys.dedup_by(|later, first| {
+                let same = later.0 == first.0;
+                twins |= same;
+                same
+            });
+            Index { keys: Tree::from_sorted(keys), twins }
+        }))
+    }
+
+    /// The first row that answers to a key.
+    #[must_use]
+    pub fn find(&self, key: &Value) -> Option<Slot> {
+        let scan = || self.0.rows.iter().find(|(_, row)| same_row(row, key)).map(|(number, _)| Slot(*number));
+        let Some(wanted) = RowKey::of(key) else { return scan() };
+        match self.index() {
+            Some(index) if !index.twins => {
+                let number = *index.keys.get(&wanted)?;
+                // The index only says where to look; what is there is read back and compared with the key.
+                match self.0.rows.get(&number) {
+                    Some(row) if same_row(row, key) => Some(Slot(number)),
+                    _ => scan(),
+                }
+            }
+            _ => scan(),
+        }
+    }
+
+    /// The row in a slot.
+    #[must_use]
+    pub fn row(&self, slot: Slot) -> Option<&Value> {
+        self.0.rows.get(&slot.0)
+    }
+
+    /// The place of a slot among the rows.
+    #[must_use]
+    pub fn place(&self, slot: Slot) -> usize {
+        self.0.rows.rank(&slot.0)
+    }
+
+    /// The slot of the row at a place.
+    #[must_use]
+    pub fn slot_at(&self, at: usize) -> Option<Slot> {
+        self.0.rows.nth(at).map(|(number, _)| Slot(*number))
+    }
+
+    // The index after a change, when this list has one: a row's key taken away, and one put in.
+    fn carried(&self, number: u64, gone: Option<&Value>, came: Option<&Value>) -> Option<Index> {
+        let index = self.0.index.get()?;
+        let mut keys = index.keys.clone();
+        let mut twins = index.twins;
+        if let Some(key) = gone.and_then(RowKey::of_row)
+            && keys.get(&key) == Some(&number)
+        {
+            keys = keys.remove(&key);
+        }
+        if let Some(key) = came.and_then(RowKey::of_row) {
+            match keys.get(&key) {
+                Some(held) if *held < number => twins = true,
+                Some(held) if *held == number => {}
+                // A row put in before the first of its key takes its place in the index, which then has twins.
+                Some(_) => {
+                    twins = true;
+                    keys = keys.insert(key, number);
+                }
+                None => keys = keys.insert(key, number),
+            }
+        }
+        Some(Index { keys, twins })
+    }
+
+    /// The list with a value after its last.
+    #[must_use]
+    pub fn push(&self, value: Value) -> List {
+        let number = self.0.rows.last().map_or(0, |(number, _)| number + 1);
+        let index = self.carried(number, None, Some(&value));
+        List::of(self.0.rows.insert(number, value), index)
+    }
+
+    /// The list with the row in a slot replaced, in its place.
+    #[must_use]
+    pub fn set(&self, slot: Slot, value: Value) -> List {
+        let index = self.carried(slot.0, self.row(slot), Some(&value));
+        List::of(self.0.rows.insert(slot.0, value), index)
+    }
+
+    /// The list without the row in a slot.
+    #[must_use]
+    pub fn remove(&self, slot: Slot) -> List {
+        let index = self.carried(slot.0, self.row(slot), None);
+        List::of(self.0.rows.remove(&slot.0), index)
+    }
+
+    /// This list and then another.
+    #[must_use]
+    pub fn concat(&self, other: &List) -> List {
+        if other.is_empty() {
+            return self.clone();
+        }
+        if self.is_empty() {
+            return other.clone();
+        }
+        let mut list = self.clone();
+        for value in other.iter() {
+            list = list.push(value.clone());
+        }
+        list
+    }
+}
+
+impl PartialEq for List {
+    fn eq(&self, other: &List) -> bool {
+        self.same(other) || (self.len() == other.len() && self.iter().eq(other.iter()))
+    }
+}
+
+impl<const N: usize> PartialEq<[Value; N]> for List {
+    fn eq(&self, other: &[Value; N]) -> bool {
+        self.len() == N && self.iter().eq(other.iter())
+    }
+}
+
+impl PartialEq<[Value]> for List {
+    fn eq(&self, other: &[Value]) -> bool {
+        self.len() == other.len() && self.iter().eq(other.iter())
+    }
+}
+
+/// The value at a place, as a slice gives it: a place past the end is a mistake of the caller.
+impl std::ops::Index<usize> for List {
+    type Output = Value;
+
+    fn index(&self, at: usize) -> &Value {
+        self.get(at).unwrap_or_else(|| panic!("no value at {at} of a list of {}", self.len()))
+    }
+}
+
+impl From<Vec<Value>> for List {
+    fn from(values: Vec<Value>) -> List {
+        List::of(Tree::from_sorted((0..).zip(values)), None)
+    }
+}
+
+impl FromIterator<Value> for List {
+    fn from_iter<I: IntoIterator<Item = Value>>(values: I) -> List {
+        List::of(Tree::from_sorted((0..).zip(values)), None)
+    }
+}
+
+impl<'a> IntoIterator for &'a List {
+    type Item = &'a Value;
+    type IntoIter = Box<dyn ExactSizeIterator<Item = &'a Value> + 'a>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        Box::new(self.iter())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{List, same_row};
+    use crate::value::{Rec, Value};
+    use std::sync::Arc;
+
+    fn row(id: i64, n: i64) -> Value {
+        Value::Rec(Arc::new(Rec::sorted(vec![("id".into(), Value::Int(id)), ("n".into(), Value::Int(n))])))
+    }
+
+    fn numbers(seed: u64) -> impl FnMut(u64) -> u64 {
+        let mut state = seed;
+        move |below| {
+            state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            (state >> 33) % below
+        }
+    }
+
+    #[test]
+    fn a_row_is_found_by_its_key_as_a_scan_finds_it_through_every_change() {
+        let mut draw = numbers(3);
+        let mut list: List = (0..200).map(|n| row(n, n)).collect();
+        let mut model: Vec<Value> = list.to_vec();
+        for step in 0..4_000 {
+            let key = Value::Int(i64::try_from(draw(300)).expect("a number"));
+            let found = list.find(&key);
+            let place = model.iter().position(|row| same_row(row, &key));
+            assert_eq!(found.map(|slot| list.place(slot)), place, "step {step}");
+            match (draw(4), found) {
+                (0, Some(slot)) => {
+                    list = list.remove(slot);
+                    model.remove(place.expect("a place"));
+                }
+                (1, Some(slot)) => {
+                    // A row put in another's place, under its own key, which may be another row's too.
+                    let other = row(i64::try_from(draw(300)).expect("a number"), 0);
+                    list = list.set(slot, other.clone());
+                    model[place.expect("a place")] = other;
+                }
+                (2, _) => {
+                    let new = row(i64::try_from(draw(300)).expect("a number"), 1);
+                    list = list.push(new.clone());
+                    model.push(new);
+                }
+                _ => {}
+            }
+            assert_eq!(list.len(), model.len());
+        }
+        assert!(list.iter().eq(model.iter()));
+        assert_eq!(list.get(5), model.get(5));
+    }
+
+    #[test]
+    fn a_text_and_a_number_are_two_keys() {
+        let list: List = (0..50)
+            .map(|n: i64| {
+                let id = if n % 2 == 1 { Value::Int(n) } else { Value::text(n.to_string()) };
+                Value::Rec(Arc::new(Rec::sorted(vec![("id".into(), id)])))
+            })
+            .collect();
+        for _ in 0..2 {
+            assert_eq!(list.find(&Value::text("7")), None);
+            assert_eq!(list.find(&Value::Int(7)).map(|slot| list.place(slot)), Some(7));
+            assert_eq!(list.find(&Value::text("8")).map(|slot| list.place(slot)), Some(8));
+        }
+    }
+}

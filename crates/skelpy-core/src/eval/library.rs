@@ -3,6 +3,7 @@
 
 use super::Stop;
 use crate::text;
+use crate::value::list::List;
 use crate::value::{Currency, Value};
 use std::cmp::Ordering;
 use std::sync::Arc;
@@ -365,7 +366,7 @@ fn split(amount: i64, currency: Currency, n: i64) -> Result<Value, Stop> {
     let base = amount / n;
     let mut left = amount - base * n;
     let step = if left < 0 { -1 } else { 1 };
-    let parts: Arc<[Value]> = (0..n)
+    let parts: List = (0..n)
         .map(|_| {
             let extra = if left == 0 { 0 } else { step };
             left -= extra;

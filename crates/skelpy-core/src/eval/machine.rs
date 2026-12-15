@@ -3,9 +3,9 @@
 
 use super::code::{Code, Func, NO_FIELD, Op};
 use super::library::{Bin, bin, checked, chosen, library, mean, order, parse_int};
-use super::rows::row_at;
 use super::{Global, Hooks, Names, Stop};
 use crate::text;
+use crate::value::tree::Cursor;
 use crate::value::{Rec, Value};
 use std::sync::Arc;
 
@@ -15,6 +15,8 @@ pub struct Machine {
     stack: Vec<Value>,
     frames: Vec<Value>,
     gathered: Vec<(Vec<Value>, Vec<Value>)>,
+    // The walks of the lists the loops being run go over, the innermost last.
+    walks: Vec<Cursor<u64, Value>>,
     depth: usize,
 }
 
@@ -68,6 +70,7 @@ impl Machine {
         self.stack.clear();
         self.frames.clear();
         self.gathered.clear();
+        self.walks.clear();
         self.depth = 0;
         let mut run = Run { code, hooks, names };
         let f = &code.funcs[func];
@@ -311,11 +314,11 @@ impl Machine {
                         self.stack.push(Value::None);
                         continue;
                     };
-                    let at = match &key {
-                        Value::Int(n) => usize::try_from(*n).ok().filter(|at| *at < rows.len()),
-                        _ => row_at(&rows, &key),
+                    let row = match &key {
+                        Value::Int(n) => usize::try_from(*n).ok().and_then(|at| rows.get(at)),
+                        _ => rows.find(&key).and_then(|slot| rows.row(slot)),
                     };
-                    self.stack.push(at.map_or(Value::None, |at| Value::Some(Arc::new(rows[at].clone()))));
+                    self.stack.push(row.map_or(Value::None, |row| Value::Some(Arc::new(row.clone()))));
                 }
                 Op::List(n) => {
                     let items = self.pop_n(n);
@@ -461,17 +464,16 @@ impl Machine {
                         names.iter().filter(|item| matches!(item, Value::Text(text) if **text == *want)).count();
                     self.stack.push(Value::Int(i64::try_from(times).unwrap_or(i64::MAX)));
                 }
-                Op::Start(slot) => *self.slot(base, slot) = Value::Int(0),
-                Op::Next { list, at, item, exit } => {
-                    let Value::Int(n) = *self.slot(base, at) else { unreachable!("a count") };
-                    // The list is read where it is kept, and only the row is copied.
-                    let Value::List(rows) = self.slot(base, list) else { unreachable!("a list walked") };
-                    match usize::try_from(n).ok().and_then(|n| rows.get(n)).cloned() {
-                        Some(row) => {
-                            *self.slot(base, item) = row;
-                            *self.slot(base, at) = Value::Int(n + 1);
-                        }
-                        None => pc = exit as usize,
+                Op::Walk => {
+                    let Value::List(rows) = self.pop() else { unreachable!("a list walked") };
+                    self.walks.push(rows.cursor());
+                }
+                Op::Next { item, exit } => {
+                    if let Some(row) = self.walks.last_mut().expect("a walk").next() {
+                        *self.slot(base, item) = row;
+                    } else {
+                        self.walks.pop();
+                        pc = exit as usize;
                     }
                 }
                 Op::Gather => self.gathered.push((Vec::new(), Vec::new())),
