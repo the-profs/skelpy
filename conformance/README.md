@@ -82,6 +82,10 @@ its rule and whether the grammar takes it, for another reader of the published g
 Lark, `grammar/lark_reads.py`, which reads with the published Lark grammar the files outside the harvest, every file the
 grammar refuses, and one harvested file in three.
 
+[The log](../docs/spec/log.md) is held by the logs of `flows/logs`, which the TypeScript build wrote in each of its
+forms: `test/log.test.ts` reads them with a reader of its own, written from the specification, the sums, the root, the
+events, the tables, the checkpoint, and the keys that open a person's values, and the flows read them with the build.
+
 ## Harvested cases
 
 `cases/harvest/` is made, not written: each program the tests of the TypeScript build load, with every file the
@@ -150,6 +154,8 @@ that ports that code, whose *Done when* waits on it. A program each test loads i
 | `diagnostics`, `errors`, `names`, `types`, `kinds`, `fields`, `moved`, `wire`, `widget` | harvest: what `check` says of each program; flows: `explain`, `check --fix` | B3, the checker's inside |
 | `durability`, `keys`, `store`, `person` | flows: logs of every store, a checkpoint, forget, copy, restore | B5 |
 | `for`, `lookup`, `owned`, `reads`, `relation`, `shapes`, `tenant`, `total`, `purpose` | harvest | B6, what a call does and what a window is sent |
+| `grammar` | the files of every program of the cases | B2, the parser against the grammar |
+| `log` | the logs of `flows/logs`, read as `docs/spec/log.md` says | B5 |
 | `measure` | none: the measure of agents, a tool of the repository | B12, with the measure |
 | `modules`, `packages` | harvest; flows: `move`, `graph`, the packages | B3 and B10 |
 | `operate`, `security` | flows: `mcp`, gates, refused calls, `security` | B8 and B10 |
@@ -159,7 +165,6 @@ that ports that code, whose *Done when* waits on it. A program each test loads i
 | `skelpy` | harvest; flows: windows, calls, the operator | B4 and B6 |
 | `surface` | harvest; flows: `surface`, `why` | B10 |
 | `update` | flows: `check --log`, a server that takes over | B6 and B8 |
-| `grammar` | the files of every program of the cases | B2, the parser against the grammar |
 | `values` | `spec/values.json` | B1 |
 | `views` | harvest; the checks in a browser | B9 |
 
