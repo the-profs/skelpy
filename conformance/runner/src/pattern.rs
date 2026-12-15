@@ -88,7 +88,8 @@ pub fn normalize(text: &str, dirs: &[String]) -> String {
     let mut text = text.replace("\r\n", "\n");
     // The longest first, so `/private/var/x` is not seen as `/private` and `/var/x`.
     let mut names: Vec<String> =
-        dirs.iter().flat_map(|dir| [dir.clone(), dir.replace('\\', "/")]).filter(|dir| !dir.is_empty()).collect();
+        // As JSON writes it, too, where each `\\` of a Windows path is two.
+        dirs.iter().flat_map(|dir| [dir.clone(), dir.replace('\\', "/"), dir.replace('\\', "\\\\")]).filter(|dir| !dir.is_empty()).collect();
     names.sort_by_key(|name| std::cmp::Reverse(name.len()));
     for name in &names {
         text = text.replace(name, DIR);
@@ -171,6 +172,15 @@ mod tests {
         let pattern = Pattern::new("first\n{{any}}\nlast {{dir}}/app.sky").unwrap();
         let got = normalize("first\r\na\r\nb\r\nlast C:\\tmp\\case\\app.sky", &["C:\\tmp\\case".to_string()]);
         assert!(pattern.matches(&got));
+    }
+
+    #[test]
+    fn dir_is_the_case_folder_as_json_writes_it() {
+        let dirs = [r"C:\t\case".to_string()];
+        assert_eq!(
+            normalize(r#"{"text":"C:\\t\\case is the folder"}"#, &dirs),
+            format!("{{\"text\":\"{DIR} is the folder\"}}")
+        );
     }
 
     #[test]
