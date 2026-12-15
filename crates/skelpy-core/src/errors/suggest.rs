@@ -1,0 +1,119 @@
+//! The name a person probably meant, out of the names the program has.
+
+use super::{Replace, Span};
+
+// Edits to turn one word into the other, where two letters swapped count as one slip.
+fn distance(a: &str, b: &str) -> usize {
+    let a: Vec<char> = a.chars().collect();
+    let b: Vec<char> = b.chars().collect();
+    let mut table = vec![vec![0; b.len() + 1]; a.len() + 1];
+    for (i, row) in table.iter_mut().enumerate() {
+        row[0] = i;
+    }
+    for (j, cell) in table[0].iter_mut().enumerate() {
+        *cell = j;
+    }
+    for i in 1..=a.len() {
+        for j in 1..=b.len() {
+            let same = usize::from(a[i - 1] != b[j - 1]);
+            let mut best = (table[i - 1][j] + 1).min(table[i][j - 1] + 1).min(table[i - 1][j - 1] + same);
+            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
+                best = best.min(table[i - 2][j - 2] + 1);
+            }
+            table[i][j] = best;
+        }
+    }
+    table[a.len()][b.len()]
+}
+
+/// The nearest of `names` when it is close enough to be a slip of the keys and not another word.
+pub fn nearest<'a>(word: &str, names: impl IntoIterator<Item = &'a str>) -> Option<&'a str> {
+    // JavaScript rounds a half up: a word of 4 letters takes 1, one of 5 takes 2.
+    let limit = ((word.chars().count() * 2 + 3) / 6).max(1);
+    let lower = word.to_lowercase();
+    let mut best = None;
+    let mut best_distance = limit + 1;
+    for name in names {
+        if name == word {
+            continue;
+        }
+        let apart = distance(&lower, &name.to_lowercase());
+        if apart < best_distance {
+            best = Some(name);
+            best_distance = apart;
+        }
+    }
+    best
+}
+
+/// `did you mean ...?` for the nearest name, when there is one.
+pub fn did_you_mean<'a>(word: &str, names: impl IntoIterator<Item = &'a str>) -> Option<String> {
+    nearest(word, names).map(|found| format!("did you mean `{found}`?"))
+}
+
+/// What a slip of the keys says: what to try, and the edit that makes it when the compiler is sure.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Slip {
+    /// What to try.
+    pub help: Option<String>,
+    /// The edit.
+    pub replace: Vec<Replace>,
+}
+
+/// A slip of the keys the compiler is sure of: one name nearest, and no other as near. The help says it, and the edit
+/// makes it, the word for the name at the place of the mistake.
+pub fn slip<'a>(span: &Span, word: &str, names: impl IntoIterator<Item = &'a str>) -> Slip {
+    let all: Vec<&str> = names.into_iter().collect();
+    let Some(found) = nearest(word, all.iter().copied()) else { return Slip::default() };
+    let help = Some(format!("did you mean `{found}`?"));
+    let lower = word.to_lowercase();
+    let apart = distance(&lower, &found.to_lowercase());
+    let tied =
+        all.iter().any(|name| *name != found && *name != word && distance(&lower, &name.to_lowercase()) == apart);
+    if tied {
+        return Slip { help, replace: Vec::new() };
+    }
+    // A name of a module is written in its file by its last part: `place` for `orders.place`.
+    let cut = match (word.rfind('.'), found.rfind('.')) {
+        (Some(a), Some(b)) => a.min(b),
+        _ => 0,
+    };
+    let same = cut > 0 && word[..cut] == found[..cut];
+    let short = same.then(|| (word[cut + 1..].to_string(), found[cut + 1..].to_string()));
+    let replace = vec![Replace::Text { span: span.clone(), old: word.to_string(), text: found.to_string(), short }];
+    Slip { help, replace }
+}
+
+/// A name of a module is written in its file by itself, `place`, and known to the program as `orders.place`, so in a
+/// module a short name is held to the module's own names too, written short.
+pub fn slip_in_file<'a>(span: &Span, word: &str, names: impl IntoIterator<Item = &'a str>) -> Slip {
+    let module = span
+        .file
+        .as_deref()
+        .and_then(|file| file.strip_suffix(".sky"))
+        .map(|path| path.split('/').collect::<Vec<_>>().join("."))
+        .unwrap_or_default();
+    let all: Vec<&str> = names.into_iter().collect();
+    let prefix = format!("{module}.");
+    let own: Vec<&str> = if module.is_empty() || word.contains('.') {
+        Vec::new()
+    } else {
+        all.iter().filter_map(|name| name.strip_prefix(prefix.as_str())).collect()
+    };
+    slip(span, word, all.iter().copied().chain(own))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_nearest_name_is_a_slip_of_the_keys() {
+        assert_eq!(nearest("lable", ["label", "price"]), Some("label"));
+        assert_eq!(nearest("totally", ["label"]), None);
+        assert_eq!(nearest("stokc", ["stock"]), Some("stock"));
+        let span = Span::default();
+        assert_eq!(slip(&span, "lable", ["label"]).replace.len(), 1);
+        assert!(slip(&span, "cat", ["bat", "rat"]).replace.is_empty());
+    }
+}
