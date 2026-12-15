@@ -1,0 +1,7 @@
+<skelpy setup screen home>
+  import bill
+</skelpy>
+
+<template>
+  <p>{bill.total(10)}</p>
+</template>

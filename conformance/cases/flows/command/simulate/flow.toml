@@ -1,0 +1,11 @@
+about = "test --simulate finds the seed that breaks a rule the plain tests pass, and --seed replays it step by step"
+
+[[step]]
+run = ["test", "app.sky"]
+
+[[step]]
+run = ["test", "app.sky", "--simulate", "--runs", "1000"]
+timeout = 300
+
+[[step]]
+run = ["test", "app.sky", "--simulate", "--seed", "1"]

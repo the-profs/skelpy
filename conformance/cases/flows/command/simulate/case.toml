@@ -1,0 +1,18 @@
+about = "test --simulate finds the seed that breaks a rule the plain tests pass, and --seed replays it step by step"
+
+[[step]]
+run = ["test","app.sky"]
+stdout = "app.sky: ok\n1 tests in 1 program\n"
+
+[[step]]
+run = ["test","app.sky","--simulate","--runs","1000"]
+timeout = 300
+exit = 1
+stdout = "1 tests in 1 program, 1 failed\n"
+stderr = "app.sky: \"a person claims and releases\" breaks with seed 1: invariant count(pools) { s in s.left < 0 or s.left > s.size } == 0 does not hold, after delivering give_back\n  the last steps:\n    the clock moves on 867 ms\n    line 89\n    the server stops and starts again from its log\n    the clock moves on 261 ms\n    line 90\n    line 91\n    the clock moves on 29 ms\n    line 92\n    deliver give_back (give_back|d:a46d5bc7eda235edc8e7cc221d1106f3)\n  replay it: skelpy test app.sky --simulate --seed 1\n"
+
+[[step]]
+run = ["test","app.sky","--simulate","--seed","1"]
+exit = 1
+stdout = "1 tests in 1 program, 1 failed\n"
+stderr = "app.sky: \"a person claims and releases\" breaks with seed 1: invariant count(pools) { s in s.left < 0 or s.left > s.size } == 0 does not hold, after delivering give_back\n  the clock moves on 867 ms\n  line 89\n  the server stops and starts again from its log\n  the clock moves on 261 ms\n  line 90\n  line 91\n  the clock moves on 29 ms\n  line 92\n  deliver give_back (give_back|d:a46d5bc7eda235edc8e7cc221d1106f3)\n"

@@ -535,6 +535,31 @@ describe("skelpy move", () => {
     expect(() => program(next)).not.toThrow();
   });
 
+  test("moves into a file that imports the module it leaves whole, naming through that import what it needs there", () => {
+    // bill imports shop whole: shop.fee becomes its own fee, and what fee reads of shop, rate, is named shop.rate,
+    // not imported by name, where it would hide the module.
+    const files = {
+      ...home("  import bill", "<p>{bill.total(10)}</p>", `import bill
+
+test "a total" {
+  expect bill.total(10) == 12
+}
+`),
+      "bill.sky": `import shop
+
+export pure total(n: Int) -> Int { n + shop.fee(n) + shop.rate() - 1 }
+`,
+      "shop.sky": `export pure rate() -> Int { 1 }
+
+export pure fee(n: Int) -> Int { rate() * 2 }
+`,
+    };
+    const next = after(files, "shop.fee", "bill");
+    expect(next["bill.sky"]).toBe("import shop\n\nexport pure total(n: Int) -> Int { n + fee(n) + shop.rate() - 1 }\n\nexport pure fee(n: Int) -> Int { shop.rate() * 2 }\n");
+    expect(next["shop.sky"]).toBe("export pure rate() -> Int { 1 }\n");
+    expect(new World(program(next)).runTests()).toEqual([]);
+  });
+
   test("writes nothing when the program would not compile after it, and says why", () => {
     // `buy` writes state that would stay behind, which only the effects of its own module write.
     expect(() => after(shop, "Order,orders,buy", "orders")).toThrow(/would not compile, so nothing was written:\napp\.sky|names placed of the program's own file/);

@@ -639,7 +639,10 @@ class Parser {
     const replicaOf = this.qname();
     this.eatSym("=");
     const init = this.expr();
-    return { k: "shared", name, init, replicaOf, span };
+    // A replica's rows are in the log, so a replica that moved or was renamed says the names it had, as a shared
+    // value does.
+    const was = this.was();
+    return { k: "shared", name, init, replicaOf, ...(was ? { was } : {}), span };
   }
 
   private personalMark(): { name: string; subject?: string } {

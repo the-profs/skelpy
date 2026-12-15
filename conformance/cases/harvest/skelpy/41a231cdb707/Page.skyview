@@ -1,0 +1,11 @@
+<skelpy setup screen home>
+  use shop.price.Price
+  use shop.price { format }
+</skelpy>
+
+<template>
+  <main>
+    <Price :value="1 eur" />
+    <p>{format(1 eur)}</p>
+  </main>
+</template>

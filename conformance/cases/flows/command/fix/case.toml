@@ -1,0 +1,20 @@
+about = "check says a slip in text and as JSON with its edit, --fix makes the edit it is sure of, and the program then compiles"
+
+[[step]]
+run = ["check","app.sky"]
+exit = 1
+stderr = "error: unknown name stokc\n --> app.sky:5:6\n  |\n5 |   if stokc > 0 {\n  |      ^^^^^\n  = help: did you mean `stock`?\n  = fix: `stokc` to `stock`; skelpy check --fix makes it\n  = see: skelpy explain unknown-name\n"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":5,\"col\":6,\"reason\":\"unknown name stokc\",\"help\":\"did you mean `stock`?\",\"kind\":\"unknown-name\",\"fix\":{\"title\":\"`stokc` to `stock`\",\"edits\":[{\"line\":5,\"col\":6,\"endLine\":5,\"endCol\":11,\"text\":\"stock\"}]}}]}\n"
+
+[[step]]
+run = ["check","app.sky","--fix"]
+stdout = "app.sky:5:6: `stokc` to `stock`\napp.sky: ok (0 screens, 1 effect)\n"
+files = { "app.sky" = "shared stock = 5\n\neffect buy() {\n  allow anyone\n  if stock > 0 {\n    stock <- stock - 1\n  }\n}\n" }
+
+[[step]]
+run = ["check","app.sky"]
+stdout = "app.sky: ok (0 screens, 1 effect)\n"

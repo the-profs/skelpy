@@ -1,0 +1,14 @@
+about = "agents writes what an AI agent needs into a program's folder, and --check says whether the files are as this version writes them"
+
+[[step]]
+run = ["agents", ".", "--check"]
+
+[[step]]
+run = ["agents", "."]
+files = [".mcp.json", "AGENTS.md", ".agents/skills/skelpy/SKILL.md", ".claude/skills/skelpy/SKILL.md"]
+
+[[step]]
+run = ["agents", ".", "--check"]
+
+[[step]]
+run = ["agents", "."]

@@ -1,0 +1,6 @@
+shared count = 0
+
+effect bump() {
+  allow anyone
+  count <- count + 1
+}

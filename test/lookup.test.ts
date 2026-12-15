@@ -187,3 +187,17 @@ screen Board {
     expect(rows).toBeDefined();
   });
 });
+
+describe("a replica renamed", () => {
+  test("says the name it had with was, and keeps the rows the log holds of it", () => {
+    const before = `record Product {\n  id: Id\n  title: Text\n}\nshared products: List[Product] = []\nreplica catalog of products = []\neffect quote(id: Id, title: Text) {\n  allow anyone\n  catalog[id] <- Product { id: id, title: title }\n}\n`;
+    const world = new World(load(before));
+    const id = vid(7);
+    expect(world.call("quote", "anna", [id, vtext("tea")]).ok).toBe(true);
+    const after = before.replace("replica catalog of products = []", "replica listing of products = [] was catalog").replace("catalog[id]", "listing[id]");
+    const renamed = new World(load(after));
+    renamed.loadLog(world.exportLog());
+    const rows = renamed.read("listing")!;
+    expect(rows.t === "list" ? rows.xs.map((row) => show(field(row, "title")!)) : []).toEqual(["tea"]);
+  });
+});

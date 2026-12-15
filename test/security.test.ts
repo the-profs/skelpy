@@ -18,6 +18,11 @@ describe("a running server", () => {
     const refused = world.logs.filter((line) => line.startsWith("refused add"));
     expect(refused).toHaveLength(1);
     expect(refused[0]).toMatch(/^refused add: its allow does not hold for [0-9A-Z-]+$/);
+    // A caller the program names is said by its name.
+    const people = new World(load(`shared n = 0\neffect add(k: Int) {\n  allow caller != operator\n  n <- n + k\n}\n`));
+    people.startClock(() => BigInt(Date.now()));
+    people.call("add", "operator", [vint(1n)], people.operatorId);
+    expect(people.logs).toContain("refused add: its allow does not hold for the operator");
     // A test, which runs no clock, says nothing.
     const quiet = new World(load(`shared n = 0\neffect add(k: Int) {\n  allow caller == operator\n  n <- n + k\n}\n`));
     quiet.call("add", "anna", [vint(1n)]);

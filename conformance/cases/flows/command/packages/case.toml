@@ -1,0 +1,37 @@
+about = "package makes a package, publish writes what it exports, add installs it into a program with its hash in the lock, and install puts it back"
+
+[[step]]
+run = ["package","shop.round"]
+stdout = "{{dir}}/shop.round\n"
+files = { "shop.round/sky.json" = "{\n  \"name\": \"shop.round\",\n  \"version\": \"0.1.0\"\n}\n", "shop.round/lib.sky" = "export pure hello() -> Text {\n  \"hello\"\n}\n" }
+
+[[step]]
+run = ["publish","shop.tax"]
+stdout = "published 1 exports\n"
+files = { "shop.tax/sky.published.json" = "{\n  \"version\": \"0.1.0\",\n  \"exports\": [\n    {\n      \"kind\": \"pure\",\n      \"name\": \"tax\",\n      \"signature\": \"pure tax(n: Int) -> Int\"\n    }\n  ]\n}\n" }
+
+[[step]]
+run = ["check","app"]
+exit = 1
+stderr = "error: the program uses a package and has no sky.lock.json\n --> app/app.sky:1:1\n  |\n1 | use shop.tax { tax }\n  | ^^^\n  = help: run skelpy add shop\n"
+
+[[step]]
+run = ["add","../shop.tax"]
+cwd = "app"
+stdout = "shop.tax 0.1.0 f8230a17aae223edcbadc339fea3566a88f5bf36cfce1369793147dda15ef07e\n"
+files = { "app/sky.json" = "{\n  \"name\": \"app\",\n  \"version\": \"0.1.0\",\n  \"main\": \"app.sky\",\n  \"require\": {\n    \"shop.tax\": \"0.1.0\"\n  }\n}\n", "app/sky.lock.json" = "{\n  \"format\": 2,\n  \"packages\": {\n    \"shop.tax\": {\n      \"version\": \"0.1.0\",\n      \"hash\": \"f8230a17aae223edcbadc339fea3566a88f5bf36cfce1369793147dda15ef07e\",\n      \"path\": \"../shop.tax\"\n    }\n  }\n}\n", "app/packages/shop.tax/lib.sky" = "export pure tax(n: Int) -> Int {\n  n / 5\n}\n" }
+
+[[step]]
+run = ["check","app"]
+stdout = "app/app.sky: ok (0 screens, 1 effect)\n"
+
+[[step]]
+run = ["install"]
+cwd = "app"
+stdout = "shop.tax 0.1.0 kept\n"
+
+[[step]]
+run = ["test","app"]
+exit = 1
+stdout = "app/app.sky: no tests\n"
+stderr = "no tests in app\n"

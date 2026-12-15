@@ -160,6 +160,10 @@ describe("why a value is what it is", () => {
     expect(orders).toHaveLength(2);
     expect(orders[0]).toContain(`buy, called by ${idKey(anna)}: orders[`);
     expect(orders[0]).toEndWith("changed it, a person's value, which is not printed");
+    // The log as `skelpy why` reads it, without the keys of its people, where a person's value is forgotten.
+    const unkeyed = World.reading(prog, world.exportLog());
+    expect(whyHistory(prog, unkeyed.log, "orders")[0]).toEndWith("changed it, a person's value, which is not printed");
+    expect(whyHistory(prog, unkeyed.log, "orders").join("\n")).not.toContain("forgotten");
     expect(whyHistory(prog, world.log, "secret_code")).toEqual(["no event of the log changed secret_code"]);
     expect(() => whyHistory(prog, world.log, "nothing_here")).toThrow("the program holds no nothing_here");
   });

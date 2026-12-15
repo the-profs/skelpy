@@ -1,0 +1,10 @@
+record Product {
+  id: Id
+  title: Text
+}
+shared products: List[Product] = []
+replica catalog of products = []
+effect quote(id: Id, title: Text) {
+  allow anyone
+  catalog[id] <- Product { id: id, title: title }
+}

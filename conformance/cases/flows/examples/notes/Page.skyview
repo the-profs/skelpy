@@ -1,0 +1,24 @@
+<skelpy setup screen home>
+  import notes { lines }
+  style "skelpy.css"
+  local about = false
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <div class="sky-column" style="--gap: 12px">
+      <button type="button" @click="about = true">about</button>
+      <div class="sky-scroll" s-scroll="lines">
+        <div class="sky-contents" s-for="line in lines key line.id">
+          <p>note {line.n}: {line.body}</p>
+        </div>
+      </div>
+      <div class="sky-contents" s-if="about">
+        <dialog class="sky-layer" aria-modal="true" @cancel="about = false">
+          <p>Notes are kept in the log, one event each.</p>
+          <button type="button" @click="about = false">close</button>
+        </dialog>
+      </div>
+    </div>
+  </main>
+</template>

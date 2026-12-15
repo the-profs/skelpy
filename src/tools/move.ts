@@ -302,11 +302,31 @@ export function moveDeclaration(tree: Tree, entry: string, from: string, to: str
     created.push(newFile);
     newText = `${brought.length ? `${brought.join("\n")}\n\n` : ""}${carried.join("\n\n")}\n`;
   } else {
-    const thereItems = parse(there, newFile);
+    let thereText = there;
+    let carriedText = carried.join("\n\n");
+    let wanted = brought;
+    // The file they go to may import the module they leave whole, `import seats`: what it named through it,
+    // `seats.give_back`, is now its own and named bare, and what the moved text names of the file it left is named
+    // through that import, `seats.seats`, and not imported again by name, where it would hide the module's name.
+    const whole = parse(there, newFile).find((one): one is ImportItem => one.k === "import" && one.module === oldModule && !one.names);
+    if (whole && oldModule !== "") {
+      const alias = whole.as ?? oldModule.split(".").at(-1)!;
+      thereText = apply(there, qualifiedUses(there, newFile, alias, names).map((at) => ({ from: at, to: at + alias.length + 1, text: "" })));
+      if (fromOld.length) {
+        const starts = offsets(carriedText);
+        const toks = tokens(carriedText);
+        const edits = toks.flatMap((tok, i) => (tok.k === "id" && fromOld.includes(tok.s) && !isDot(toks[i - 1]) ? [{ from: starts[tok.span.line - 1]! + tok.span.col - 1, to: starts[tok.span.line - 1]! + tok.span.col - 1, text: `${alias}.` }] : []));
+        carriedText = apply(carriedText, edits);
+        const byName = importText({ module: oldModule, names: fromOld.map((name) => ({ name, as: name })) });
+        wanted = brought.filter((line) => line !== byName);
+      }
+    }
+    const thereItems = parse(thereText, newFile);
     const present = new Set(thereItems.filter((one): one is ImportItem => one.k === "import").map((one) => importText(one)));
-    newText = `${addImports(there, thereItems, brought.filter((line) => !present.has(line))).trimEnd()}\n\n${carried.join("\n\n")}\n`;
+    newText = `${addImports(thereText, thereItems, wanted.filter((line) => !present.has(line))).trimEnd()}\n\n${carriedText}\n`;
   }
-  changed.set(oldFile, rest.endsWith("\n") ? rest : `${rest}\n`);
+  // The file they leave ends as a file ends, also when what moved was its last declaration.
+  changed.set(oldFile, `${rest.trimEnd()}\n`);
   changed.set(newFile, newText);
   const stored = items.filter((one) => STORED.has(one.k));
   said.unshift(`${names.join(", ")} moved to ${newFile}${stored.length ? `, with was ${stored.map((one) => canon(one.name)).join(", ")}` : ""}`);
@@ -367,6 +387,18 @@ function lineOf(text: string, file: string, range: { from: number; to: number },
   return { from: start, to: end < 0 ? text.length : end + 1 };
 }
 
+// Where a file names one of `names` through a module's alias, `alias.name`: the offset of each alias.
+function qualifiedUses(text: string, file: string, alias: string, names: string[]): number[] {
+  const starts = offsets(text);
+  const toks = tokens(text, file);
+  const out: number[] = [];
+  for (let i = 0; i + 2 < toks.length; i++) {
+    const [a, dot, b] = [toks[i]!, toks[i + 1]!, toks[i + 2]!];
+    if (a.k === "id" && a.s === alias && dot.k === "sym" && dot.s === "." && b.k === "id" && names.includes(b.s)) out.push(starts[a.span.line - 1]! + a.span.col - 1);
+  }
+  return out;
+}
+
 // The program's files as they would be, over the folder as it is.
 function overlay(tree: Tree, files: Map<string, string>): Tree {
   return {
@@ -377,6 +409,8 @@ function overlay(tree: Tree, files: Map<string, string>): Tree {
       for (const path of files.keys()) if (path.startsWith(prefix)) names.add(path.slice(prefix.length).split("/")[0]!);
       return [...names].sort();
     },
+    // An asset a view names, a stylesheet or an image, is read as bytes, and is there as it is.
+    ...(tree.bytes ? { bytes: (path: string) => (files.has(path) ? new TextEncoder().encode(files.get(path)!) : tree.bytes!(path)) } : {}),
     ...(tree.at ? { at: (relative: string) => tree.at!(relative) } : {}),
   };
 }

@@ -1,0 +1,22 @@
+<skelpy setup screen home>
+  import stock { after_buy, buy, stock }
+  style "skelpy.css"
+  local open = false
+  presence typing = false
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <div class="sky-column" style="--gap: 12px">
+      <div class="sky-row" style="--gap: 8px">
+        <button type="button" @click="buy()">buy</button>
+        <button type="button" @click="open = not open">details</button>
+      </div>
+      <p>{stock} left</p>
+      <p>then {preview after_buy()}</p>
+      <div class="sky-contents" s-if="typing">
+        <p>writing</p>
+      </div>
+    </div>
+  </main>
+</template>

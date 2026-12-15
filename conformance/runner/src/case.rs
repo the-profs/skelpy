@@ -25,6 +25,8 @@ pub struct Case {
 pub struct Step {
     /// The arguments given to `skelpy`.
     pub run: Vec<String>,
+    /// The folder of the case it runs in, as a command run in a program's folder is; the case's own when not said.
+    pub cwd: Option<String>,
     /// What is written to its standard input; nothing when not said.
     pub stdin: Option<String>,
     /// Its exit code; 0 when not said.

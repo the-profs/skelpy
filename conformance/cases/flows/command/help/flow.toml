@@ -1,0 +1,100 @@
+about = "what skelpy says of itself: its version, its commands and the flags of each, and a command or arguments it does not take"
+
+[[step]]
+run = ["--version"]
+
+[[step]]
+run = ["--help"]
+
+[[step]]
+run = []
+
+[[step]]
+run = ["nope"]
+
+[[step]]
+run = ["check"]
+
+[[step]]
+run = ["check", "a", "b", "c"]
+
+[[step]]
+run = ["call"]
+
+[[step]]
+run = ["add", "--help"]
+
+[[step]]
+run = ["agents", "--help"]
+
+[[step]]
+run = ["build", "--help"]
+
+[[step]]
+run = ["call", "--help"]
+
+[[step]]
+run = ["check", "--help"]
+
+[[step]]
+run = ["copy", "--help"]
+
+[[step]]
+run = ["dev", "--help"]
+
+[[step]]
+run = ["explain", "--help"]
+
+[[step]]
+run = ["forget", "--help"]
+
+[[step]]
+run = ["graph", "--help"]
+
+[[step]]
+run = ["install", "--help"]
+
+[[step]]
+run = ["map", "--help"]
+
+[[step]]
+run = ["mcp", "--help"]
+
+[[step]]
+run = ["move", "--help"]
+
+[[step]]
+run = ["operator", "--help"]
+
+[[step]]
+run = ["package", "--help"]
+
+[[step]]
+run = ["person", "--help"]
+
+[[step]]
+run = ["place", "--help"]
+
+[[step]]
+run = ["processing", "--help"]
+
+[[step]]
+run = ["publish", "--help"]
+
+[[step]]
+run = ["restore", "--help"]
+
+[[step]]
+run = ["security", "--help"]
+
+[[step]]
+run = ["surface", "--help"]
+
+[[step]]
+run = ["test", "--help"]
+
+[[step]]
+run = ["why", "--help"]
+
+[[step]]
+run = ["check", "--nope", "app.sky"]

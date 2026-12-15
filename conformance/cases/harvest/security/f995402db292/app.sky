@@ -1,0 +1,5 @@
+shared n = 0
+effect add(k: Int) {
+  allow caller != operator
+  n <- n + k
+}

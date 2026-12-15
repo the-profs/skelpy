@@ -1,0 +1,1 @@
+export pure rate() -> Int { 1 }

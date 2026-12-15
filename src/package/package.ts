@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "fs";
-import { basename, dirname, isAbsolute, join, resolve } from "path";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "path";
 import { compile } from "../check/compile.ts";
 import { linkModules, type Unit } from "../check/modules.ts";
 import type { Program } from "../check/program.ts";
@@ -971,7 +971,10 @@ function installPackage(appDir: string, incoming: Contents, source: string, dire
   }
   // A package that another requires is in the lock, and in the program's sky.json only when the program asked for it.
   const nextManifest = direct ? { ...appManifest, require: { ...(appManifest.require ?? {}), [manifest.name]: manifest.version } } : appManifest;
-  const nextLock: Lock = { format: 2, packages: { ...lock.packages, [manifest.name]: { version: manifest.version, hash, path: source } } };
+  // A folder is kept by where it is from the program's folder, so the lock serves every checkout of the program, on
+  // any machine; a URL is kept as it is.
+  const from = /^https?:\/\//i.test(source) ? source : relative(appDir, source).replaceAll("\\", "/") || ".";
+  const nextLock: Lock = { format: 2, packages: { ...lock.packages, [manifest.name]: { version: manifest.version, hash, path: from } } };
 
   const packagesDir = join(appDir, "packages");
   mkdirSync(packagesDir, { recursive: true });

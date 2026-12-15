@@ -1,0 +1,10 @@
+{
+  "format": 2,
+  "packages": {
+    "shop.price": {
+      "version": "0.1.0",
+      "hash": "d4921c52569dd09741e02080ad11b8c775145cb67bcb19eb596dc024eb06ee18",
+      "path": "../shop.price"
+    }
+  }
+}

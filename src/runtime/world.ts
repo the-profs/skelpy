@@ -2425,7 +2425,10 @@ export class World {
     }
     if (kept && kept.count > 0) this.serverLog(`refused ${effect} ${kept.count} more time${kept.count === 1 ? "" : "s"} in the minute after, by ${kept.callers.size} caller${kept.callers.size === 1 ? "" : "s"}`);
     this.refusals.set(effect, { since: now, count: 0, callers: new Set() });
-    this.serverLog(`refused ${effect}: its allow does not hold for ${caller.t === "id" ? shortId(caller) : "the caller"}`);
+    // A caller the program names, the operator, the clock, or a gate, is said by its name, and a person by the short
+    // form of their Id.
+    const named = [...this.named].find(([, id]) => equal(caller, id));
+    this.serverLog(`refused ${effect}: its allow does not hold for ${named ? `the ${named[0]}` : caller.t === "id" ? shortId(caller) : "the caller"}`);
   }
 
   // The lines kept for tests and `/account` are the last thousand; every line still goes to standard error.

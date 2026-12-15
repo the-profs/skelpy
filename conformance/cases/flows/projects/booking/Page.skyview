@@ -1,0 +1,42 @@
+<skelpy setup screen home>
+  import booking { cancel, forget_me, mine, open_slots, quoted, request }
+  style "skelpy.css"
+  local party = 2
+  local name = ""
+  local phone = ""
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <div class="sky-column" style="--gap: 12px">
+      <p>Tonight</p>
+      <p>deposit {quoted}</p>
+      <div class="sky-contents" s-for="item in open_slots key item.id">
+        <div class="sky-row" style="--gap: 8px">
+          <p>{item.label}: {item.seats_left} seats</p>
+          <button type="button" @click="request(item.id, party, name, phone)">book</button>
+        </div>
+      </div>
+      <div class="sky-row" style="--gap: 8px">
+        <button type="button" @click="party = party - 1">fewer</button>
+        <p>{party} guests</p>
+        <button type="button" @click="party = party + 1">more</button>
+      </div>
+      <label class="sky-field"><span class="sky-label">Name</span>
+        <input s-model="name" placeholder="Your name" />
+      </label>
+      <label class="sky-field"><span class="sky-label">Phone</span>
+        <input s-model="phone" placeholder="Your phone" />
+      </label>
+      <div class="sky-contents" s-for="booking in mine key booking.id">
+        <div class="sky-column" style="--gap: 8px">
+          <p>{booking.name}: {booking.party} guests, {booking.state}</p>
+          <div class="sky-row" style="--gap: 8px">
+            <button type="button" @click="cancel()">cancel</button>
+            <button type="button" @click="forget_me()">forget me</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </main>
+</template>
