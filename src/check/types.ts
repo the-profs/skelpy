@@ -675,7 +675,7 @@ class Checker {
     if (item.ms <= 0) this.err(item.span, "every needs a time that is more than nothing", "every 1.min { tick() }");
     if (item.daily) {
       if (item.ms !== 86_400_000) this.err(item.daily.span, "a time of day is for every 1.day", "every 1.day at \"03:00\" in \"Europe/Rome\"");
-      if (!knownZone(item.daily.zone)) this.err(item.daily.span, `${item.daily.zone} is not a time zone this system knows`, "a name such as Europe/Rome, America/New_York, or UTC");
+      if (!knownZone(item.daily.zone)) this.err(item.daily.span, `${item.daily.zone} is not a time zone`, "a name such as Europe/Rome, America/New_York, or UTC");
     }
     this.callEffect(item.name, item.args, this.globals(), item.span, "every");
   }

@@ -942,7 +942,7 @@ impl<'a> Checker<'a> {
             if !known_zone(&daily.zone) {
                 self.err(
                     &daily.span,
-                    format!("{} is not a time zone this system knows", daily.zone),
+                    format!("{} is not a time zone", daily.zone),
                     Some("a name such as Europe/Rome, America/New_York, or UTC".into()),
                 );
             }

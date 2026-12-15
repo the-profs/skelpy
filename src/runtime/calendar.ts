@@ -2,11 +2,23 @@
 // epoch, as every time of the log is. The rules of a time zone come from the system's time zone data (Intl), so a
 // change of the clocks for summer is where the zone says it is, and not a fixed offset.
 
+import zonesText from "../../crates/skelpy-core/data/zones.txt" with { type: "text" };
+
 const DAY = 86_400_000;
 const formats = new Map<string, Intl.DateTimeFormat>();
 
-// Whether a name is a time zone this system knows, such as `Europe/Rome` or `UTC`.
+// The names of the time zones a program may write, the same for every build and on every system: those each system's
+// calendar knows (crates/skelpy-core/data/zones.txt, which `bun scripts/zones.ts` writes), read without regard to case.
+const NAMES = new Set(zonesText.trim().split("\n").map((name) => name.toLowerCase()));
+
+// Whether a program may name a time zone: a name of the list, such as `Europe/Rome` or `UTC`, or an offset from UTC,
+// `+01:00`, `-0530`, or `+01`, with hours below 24 and minutes below 60.
 export function knownZone(zone: string): boolean {
+  return /^[+-](?:[01]\d|2[0-3])(?::?[0-5]\d)?$/.test(zone) || NAMES.has(zone.toLowerCase());
+}
+
+// Whether this system's calendar knows a zone, which the list is made of.
+export function systemZone(zone: string): boolean {
   try {
     formatOf(zone);
     return true;

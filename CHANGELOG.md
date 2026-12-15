@@ -26,6 +26,7 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 
 ### Fixed
 
+- The time zones a program may name were those the system's calendar knew, so `every 1.day at "03:00" in "EST5EDT"` compiled on Linux and was refused on macOS: they are one list, the same on every system and in every build, of the names every system knows, and the four zones of POSIX rules that the time-zone database of 2024b made links, `CST6CDT`, `EST5EDT`, `MST7MDT`, and `PST8PDT`, are not among them. The mistake says `... is not a time zone`.
 - A `shared` whose start called a pure, `shared limit: Int = doubled(50)`, compiled, and the server stopped as it started, with `doubled is not a value expression`: a start is worked out with the program's pures, and its records at their versions. A pure it calls reads nothing but its arguments, since a start is worked out before there is any state; one that reads the state does not compile.
 - A pure that read `caller`, `operator`, `clock`, `tenant`, `anyone`, a gate, or a secret compiled, worked in a window, and stopped every effect that called it with `unknown name caller`: a pure reads its arguments and the shared state, wherever it is called, and one that reads anything else does not compile, with the help to give it as an argument.
 - An amount below zero was sent to a service with its sign in its currency, `{"amount": "12.50", "currency": "-EUR"}`, so a service that sent it back had it refused: it is sent as `{"amount": "-12.50", "currency": "EUR"}`, and `skelpy person` and `skelpy mcp` give it so.

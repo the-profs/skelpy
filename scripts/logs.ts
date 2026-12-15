@@ -49,7 +49,9 @@ function copied(path: string): { log: string; done: () => void } {
 // The rows a query gives of a database, read and let go of: a statement or a database left open keeps its files open,
 // and Windows does not let a file that is open be removed.
 function rows(path: string, sql: string): unknown[] {
-  const db = new Database(path, { readonly: true });
+  // The database is a copy, opened to write as well, since some builds of SQLite, as macOS's, do not read a database
+  // in write-ahead mode whose files beside it are gone without making them.
+  const db = new Database(path, { readwrite: true, create: false });
   try {
     const statement = db.prepare(sql);
     try {
