@@ -1,6 +1,0 @@
-about = "a program test/modules.test.ts loads: what check says of it"
-
-[[step]]
-run = ["check","app.sky","--json"]
-exit = 1
-stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":1,\"col\":1,\"reason\":\"double is private to orders.sky\",\"help\":\"write export before it in orders.sky, export pure double: another file reads only what a file exports\",\"kind\":\"private\",\"fix\":{\"title\":\"`pure` to `export pure` in orders.sky\",\"edits\":[{\"line\":14,\"col\":1,\"endLine\":14,\"endCol\":5,\"text\":\"export pure\",\"file\":\"orders.sky\"}]}}]}\n"

@@ -1,6 +1,0 @@
-about = "a program test/errors.test.ts loads: what check says of it"
-
-[[step]]
-run = ["check","app.sky","--json"]
-exit = 1
-stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":14,\"col\":50,\"reason\":\"effect open uses Ticket.note, which is kept for support, and says no purpose\",\"help\":\"effect open(...) for support, if that is what it is for\",\"kind\":\"purpose\"}]}\n"

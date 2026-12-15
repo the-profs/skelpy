@@ -1,6 +1,0 @@
-about = "a program test/for.test.ts loads: what check says of it"
-
-[[step]]
-run = ["check","app.sky","--json"]
-exit = 1
-stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":59,\"col\":28,\"reason\":\"a for in an effect says how many it walks at most\",\"help\":\"for line in cart.lines limit 20 { ... }\",\"kind\":\"bounded-for\"}]}\n"

@@ -1,0 +1,6 @@
+about = "a program the tests of the TypeScript build load: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"Home.skyview\",\"line\":6,\"col\":35,\"reason\":\"nobody is not a local or an own value of screen Home\",\"help\":\"s-model binds an input to one of them\"}]}\n"

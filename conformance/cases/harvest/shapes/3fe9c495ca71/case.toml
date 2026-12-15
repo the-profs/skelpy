@@ -1,6 +1,0 @@
-about = "a program test/shapes.test.ts loads: what check says of it"
-
-[[step]]
-run = ["check","app.sky","--json"]
-exit = 1
-stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":4,\"col\":19,\"reason\":\"a kind takes what it holds in brackets, not in < >\",\"help\":\"List[Slot]\",\"kind\":\"syntax\",\"fix\":{\"title\":\"`<` to `[`, `>` to `]`\",\"edits\":[{\"line\":4,\"col\":19,\"endLine\":4,\"endCol\":20,\"text\":\"[\"},{\"line\":4,\"col\":24,\"endLine\":4,\"endCol\":25,\"text\":\"]\"}]}}]}\n"

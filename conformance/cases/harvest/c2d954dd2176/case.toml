@@ -1,0 +1,21 @@
+about = "a program the tests of the TypeScript build load: what check says of it, what map, surface, processing, and place say"
+
+[[step]]
+run = ["check","app.sky","--json"]
+stdout = "{\"ok\":true,\"errors\":[]}\n"
+
+[[step]]
+run = ["map","app.sky"]
+stdout = "Effects\n- sum_up()\n  allowed when: caller == operator\n  run by: a window or skelpy call\n  changes: total\n  declassifies a value\n\nState\n- guests: List[Guest]\n  changed by: nothing\n  shown on: no screen\n- last: Text\n  changed by: nothing\n  shown on: no screen\n- total: Int\n  changed by: sum_up\n  shown on: no screen\n\nPersonal data\n- Guest: name of id\n\nWho sees each field\n- Guest.id: no window sees it\n- Guest.name: personal data of id; no window sees it\n- Guest.seats: no window sees it\n\nScreens\n- Page, open to: anyone\n\nGuarantees\n- Guest.id reaches no window and no other effect\n- Guest.name is personal data of id, which forget clears; it reaches no window and no other effect\n- Guest.seats reaches no window and no other effect\n- last reaches no window\n- total reaches no window\n"
+
+[[step]]
+run = ["surface","app.sky"]
+stdout = "Screen Page, at /, open to anyone\n\nReads\n\nCalls\n- nothing\n"
+
+[[step]]
+run = ["processing","app.sky"]
+stdout = "Record of processing (GDPR article 30), from the program\n\nKept for no stated purpose\n  - Guest.name, of the person id names, kept until forget\n    received by: no one: no window receives it\n\nWhere it is kept: the program's log, on its server, each personal value sealed with a key of its person kept apart from the log, so a copy or a backup of the log cannot open it once the key is deleted.\nA person's rights: skelpy person <id> exports what is held about a person; skelpy forget <id>, or forget in the program, deletes their key and clears their values.\n"
+
+[[step]]
+run = ["place","app.sky"]
+stdout = "guests: group guests; effect sum_up locks it\nlast: group last; a value of the whole program, one domain\ntotal: group guests; a value of the whole program, one domain\n"

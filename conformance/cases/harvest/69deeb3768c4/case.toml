@@ -1,0 +1,6 @@
+about = "a program the tests of the TypeScript build load: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"Page.skyview\",\"line\":3,\"col\":19,\"reason\":\"screen Page takes name as personal, and a screen's address is kept in the browser's history\",\"help\":\"take the Id of the row it is in, and read it on the screen\",\"kind\":\"screen-address\"}]}\n"

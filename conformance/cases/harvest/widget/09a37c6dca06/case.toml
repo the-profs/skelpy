@@ -1,6 +1,0 @@
-about = "a program test/widget.test.ts loads: what check says of it"
-
-[[step]]
-run = ["check","app.sky","--json"]
-exit = 1
-stdout = "{\"ok\":false,\"errors\":[{\"file\":\"Home.skyview\",\"line\":4,\"col\":13,\"reason\":\"days of the event pick is List[Int], and a widget gives an Int, a Text, a Bool, or an Id\"}]}\n"

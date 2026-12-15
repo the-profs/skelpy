@@ -1,6 +1,0 @@
-about = "a program test/modules.test.ts loads: what check says of it"
-
-[[step]]
-run = ["check","app.sky","--json"]
-exit = 1
-stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":2,\"col\":8,\"reason\":\"go is a word of the language, and not a name\",\"help\":\"choose another name: the words of the language are listed in the reference, under Keywords\",\"kind\":\"keyword\"}]}\n"

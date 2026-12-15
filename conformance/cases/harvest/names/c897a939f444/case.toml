@@ -1,6 +1,0 @@
-about = "a program test/names.test.ts loads: what check says of it"
-
-[[step]]
-run = ["check","app.sky","--json"]
-exit = 1
-stdout = "{\"ok\":false,\"errors\":[{\"file\":\"S.skyview\",\"line\":1,\"col\":1,\"reason\":\"S is a name of the program's entry too\",\"help\":\"rename the file, or the declaration\"},{\"file\":\"ui/S.skyview\",\"line\":1,\"col\":1,\"reason\":\"S is a view of S.skyview too, and a screen or a component has one name in the program\",\"help\":\"rename one of the files\",\"kind\":\"view-import\"}]}\n"

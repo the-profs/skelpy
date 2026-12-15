@@ -1,0 +1,21 @@
+about = "a program the tests of the TypeScript build load: what check says of it, what map, surface, processing, and place say"
+
+[[step]]
+run = ["check","app.sky","--json"]
+stdout = "{\"ok\":true,\"errors\":[]}\n"
+
+[[step]]
+run = ["map","app.sky"]
+stdout = "Effects\n- make(id: Id)\n  allowed when: anyone\n  run by: a window or skelpy call\n  changes: items (a row)\n- touch(id: Id)\n  allowed when: anyone\n  run by: a window or skelpy call\n  changes: items (a row)\n\nState\n- items: a list\n  changed by: make, touch\n  shown on: no screen\n\nWho sees each field\n- Item.id: no window sees it\n- Item.n: no window sees it\n\nScreens\n- Page, open to: anyone\n\nGuarantees\n- Item.id reaches no window and no other effect\n- Item.n reaches no window and no other effect\n"
+
+[[step]]
+run = ["surface","app.sky"]
+stdout = "Screen Page, at /, open to anyone\n\nReads\n\nCalls\n- nothing\n"
+
+[[step]]
+run = ["processing","app.sky"]
+stdout = "Record of processing (GDPR article 30), from the program\n\nThe program keeps no personal data.\n\nWhere it is kept: the program's log, on its server, each personal value sealed with a key of its person kept apart from the log, so a copy or a backup of the log cannot open it once the key is deleted.\nA person's rights: skelpy person <id> exports what is held about a person; skelpy forget <id>, or forget in the program, deletes their key and clears their values.\n"
+
+[[step]]
+run = ["place","app.sky"]
+stdout = "items: spread by row; nothing keeps it whole, so each row is placed by its Id\n"

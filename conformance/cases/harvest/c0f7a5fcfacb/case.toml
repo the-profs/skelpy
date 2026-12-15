@@ -1,0 +1,6 @@
+about = "a program the tests of the TypeScript build load: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"Page.skyview\",\"line\":10,\"col\":84,\"reason\":\"n of ok is Int, found Text\",\"kind\":\"wrong-kind\"},{\"file\":\"Page.skyview\",\"line\":11,\"col\":70,\"reason\":\"n of ok is Int, found Text\",\"kind\":\"wrong-kind\"}]}\n"

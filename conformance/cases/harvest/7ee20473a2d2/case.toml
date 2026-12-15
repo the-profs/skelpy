@@ -1,0 +1,21 @@
+about = "a program the tests of the TypeScript build load: what check says of it, what map, surface, processing, and place say"
+
+[[step]]
+run = ["check","app.sky","--json"]
+stdout = "{\"ok\":true,\"errors\":[]}\n"
+
+[[step]]
+run = ["map","app.sky"]
+stdout = "Effects\n- write(reader: Id, name: Text)\n  allowed when: anyone\n  run by: a window or skelpy call\n  changes: letters (a row)\n\nState\n- letters: List[Letter]\n  changed by: write\n  shown on: Box, through all_letters\n\nFlows\n- all_letters: rows of letters through the view LetterRow, where every row\n\nViews\n- LetterRow of Letter: id, name to reader; to anyone\n\nPersonal data\n- Letter: name of sender\n\nWho sees each field\n- Letter.id: seen by anyone, through view LetterRow and flow all_letters on Box\n- Letter.sender: no window sees it\n- Letter.reader: no window sees it\n- Letter.name: personal data of sender; seen by only the person sender names and the person reader names, through view LetterRow and flow all_letters on Box\n\nScreens\n- Box, open to: anyone\n  shows: all_letters\n\nGuarantees\n- Letter.id reaches anyone, through flow all_letters, and no one else\n- Letter.sender reaches no window and no other effect\n- Letter.reader reaches no window and no other effect\n- Letter.name is personal data of sender, kept for replying, which forget clears; it reaches the person reader names, through flow all_letters; the person sender names, through flow all_letters, and no one else\n"
+
+[[step]]
+run = ["surface","app.sky"]
+stdout = "Screen Box, at /, open to anyone\n\nReads\n- all_letters: rows of letters through view LetterRow: id, name (personal data of sender, to that person and the person reader names only); open to anyone; every row, at most 20, kept current\n\nCalls\n- nothing\n"
+
+[[step]]
+run = ["processing","app.sky"]
+stdout = "Record of processing (GDPR article 30), from the program\n\nPurpose replying: Answering a letter: the sender's name, for whom it is written to\n  data:\n  - Letter.name, of the person sender names, kept until forget\n    received by: the person reader names, through flow all_letters; the person sender names, through flow all_letters\n  used by: effect write, view LetterRow\n\nWhere it is kept: the program's log, on its server, each personal value sealed with a key of its person kept apart from the log, so a copy or a backup of the log cannot open it once the key is deleted.\nA person's rights: skelpy person <id> exports what is held about a person; skelpy forget <id>, or forget in the program, deletes their key and clears their values.\n"
+
+[[step]]
+run = ["place","app.sky"]
+stdout = "letters: spread by row; nothing keeps it whole, so each row is placed by its Id\n"

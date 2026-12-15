@@ -1,0 +1,6 @@
+about = "a program the tests of the TypeScript build load: what check says of it"
+
+[[step]]
+run = ["check","x.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"x.sky\",\"line\":2,\"col\":1,\"reason\":\"expected an expression, found end of file\",\"kind\":\"syntax\"}]}\n"

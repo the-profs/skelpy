@@ -1,6 +1,0 @@
-about = "a program test/views.test.ts loads: what check says of it"
-
-[[step]]
-run = ["check","app.sky","--json"]
-exit = 1
-stdout = "{\"ok\":false,\"errors\":[{\"file\":\"Home.skyview\",\"line\":6,\"col\":33,\"reason\":\"when takes a Bool, found Int\",\"kind\":\"wrong-kind\"}]}\n"

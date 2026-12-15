@@ -1,0 +1,6 @@
+about = "a program the tests of the TypeScript build load: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"Both.skyview\",\"line\":10,\"col\":52,\"reason\":\"catalog is a replica of products, and it is not compared with it\",\"help\":\"a replica may be old; read the current value, or keep to the copy\",\"kind\":\"replica-kind\"}]}\n"

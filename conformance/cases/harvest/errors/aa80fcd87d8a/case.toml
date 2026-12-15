@@ -1,6 +1,0 @@
-about = "a program test/errors.test.ts loads: what check says of it"
-
-[[step]]
-run = ["check","app.sky","--json"]
-exit = 1
-stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":15,\"col\":6,\"reason\":\"owner is not in view Card, and a flow sorts by what its view shows\",\"kind\":\"not-in-view\"}]}\n"

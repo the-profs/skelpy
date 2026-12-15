@@ -1,6 +1,0 @@
-about = "a program test/recap.test.ts loads: what check says of it"
-
-[[step]]
-run = ["check","app.sky","--json"]
-exit = 1
-stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":2,\"col\":16,\"reason\":\"\\\"3 am\\\" is not a time of day\",\"help\":\"write it as HH:MM, from 00:00 to 23:59\"}]}\n"

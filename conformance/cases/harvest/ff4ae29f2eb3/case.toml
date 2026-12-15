@@ -1,0 +1,6 @@
+about = "a program the tests of the TypeScript build load: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":14,\"col\":3,\"reason\":\"name is personal data of sender, and is shown to the person reader names only for a purpose it is kept for\",\"help\":\"personal name of sender: Text for teaching, and view LetterRow(Letter) for teaching\"}]}\n"

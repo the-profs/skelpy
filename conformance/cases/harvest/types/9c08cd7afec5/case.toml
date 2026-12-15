@@ -1,6 +1,0 @@
-about = "a program test/types.test.ts loads: what check says of it"
-
-[[step]]
-run = ["check","app.sky","--json"]
-exit = 1
-stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":19,\"col\":12,\"reason\":\"a minus wants an Int or an amount, found Text\",\"kind\":\"wrong-kind\"}]}\n"

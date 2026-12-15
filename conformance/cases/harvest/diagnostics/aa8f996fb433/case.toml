@@ -1,6 +1,0 @@
-about = "a program test/diagnostics.test.ts loads: what check says of it"
-
-[[step]]
-run = ["check","app.sky","--json"]
-exit = 1
-stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":7,\"col\":29,\"reason\":\"rs is read by the id of a row, an Id, and this is Int\",\"help\":\"positions move when a row is added or dropped; find the row by its id\"}]}\n"

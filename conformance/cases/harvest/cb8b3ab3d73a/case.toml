@@ -1,0 +1,6 @@
+about = "a program the tests of the TypeScript build load: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":3,\"col\":44,\"reason\":\"expected something a screen shows, found ,\",\"help\":\"a screen shows column, row, text, button, input, scroll, table, cell, layer, form, if, for, or a component\",\"kind\":\"syntax\"}]}\n"

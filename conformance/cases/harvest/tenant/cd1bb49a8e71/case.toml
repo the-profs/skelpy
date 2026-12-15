@@ -1,6 +1,0 @@
-about = "a program test/tenant.test.ts loads: what check says of it"
-
-[[step]]
-run = ["check","app.sky","--json"]
-exit = 1
-stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":30,\"col\":3,\"reason\":\"effect send works across organisations, and target runs inside one, which the message does not name\",\"help\":\"after 0.ms target(...) in id\",\"kind\":\"tenant\"}]}\n"

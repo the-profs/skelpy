@@ -1,0 +1,6 @@
+about = "a program the tests of the TypeScript build load: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"Items.skyview\",\"line\":11,\"col\":23,\"reason\":\"price is Money[eur], and an input holds Text or an Int\"}]}\n"

@@ -1,0 +1,25 @@
+about = "a program the tests of the TypeScript build load: what check says of it, what map, surface, processing, and place say, and what its tests say"
+
+[[step]]
+run = ["check","app.sky","--json"]
+stdout = "{\"ok\":true,\"errors\":[]}\n"
+
+[[step]]
+run = ["map","app.sky"]
+stdout = "Effects\n- buy()\n  allowed when: anyone\n  run by: a window or skelpy call\n  changes: stock\n- place(total: Money[eur]) -> Id\n  allowed when: anyone\n  run by: a window or skelpy call\n  changes: orders (a row)\n\nState\n- stock: Int\n  changed by: buy\n  shown on: no screen\n- orders: List[Order]\n  changed by: place\n  shown on: no screen\n\nFlows\n- rows: rows of orders through the view Register, where every row\n\nViews\n- Register of Order: id, total; to anyone\n\nWho sees each field\n- Order.id: seen by anyone, through view Register and flow rows, which no screen shows\n- Order.total: seen by anyone, through view Register and flow rows, which no screen shows\n\nScreens\n\nGuarantees\n- Order.id reaches anyone, through flow rows, and no one else\n- Order.total reaches anyone, through flow rows, and no one else\n- stock reaches no window\n"
+
+[[step]]
+run = ["surface","app.sky"]
+stdout = "the program has no screen, so no window reaches it\n"
+
+[[step]]
+run = ["processing","app.sky"]
+stdout = "Record of processing (GDPR article 30), from the program\n\nThe program keeps no personal data.\n\nWhere it is kept: the program's log, on its server, each personal value sealed with a key of its person kept apart from the log, so a copy or a backup of the log cannot open it once the key is deleted.\nA person's rights: skelpy person <id> exports what is held about a person; skelpy forget <id>, or forget in the program, deletes their key and clears their values.\n"
+
+[[step]]
+run = ["place","app.sky"]
+stdout = "orders: spread by row; nothing keeps it whole, so each row is placed by its Id\nstock: group stock; a value of the whole program, one domain\n"
+
+[[step]]
+run = ["test","app.sky"]
+stdout = "app.sky: ok\n1 tests in 1 program\n"

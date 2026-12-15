@@ -1,0 +1,6 @@
+about = "a program the tests of the TypeScript build load: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":11,\"col\":3,\"reason\":\"a write to shop names a key, so it is done once\",\"help\":\"after 0.ms shop.exec(\\\"...\\\", x) key x else failed(x)\",\"kind\":\"crossing\"}]}\n"

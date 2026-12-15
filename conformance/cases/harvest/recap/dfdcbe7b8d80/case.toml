@@ -1,6 +1,0 @@
-about = "a program test/recap.test.ts loads: what check says of it"
-
-[[step]]
-run = ["check","app.sky","--json"]
-exit = 1
-stdout = "{\"ok\":false,\"errors\":[{\"file\":\"Page.skyview\",\"line\":8,\"col\":44,\"reason\":\"unknown name nosuch\",\"kind\":\"unknown-name\"}]}\n"

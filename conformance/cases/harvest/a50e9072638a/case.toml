@@ -1,0 +1,6 @@
+about = "a program the tests of the TypeScript build load: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":47,\"col\":16,\"reason\":\"effect invite must lock memberships\",\"help\":\"a relation's rows are read whole, as a count reads them: effect invite(...) locks memberships\",\"kind\":\"must-lock\"}]}\n"

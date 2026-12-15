@@ -1,6 +1,0 @@
-about = "a program test/errors.test.ts loads: what check says of it"
-
-[[step]]
-run = ["check","app.sky","--json"]
-exit = 1
-stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":10,\"col\":39,\"reason\":\"Item has no field lable\",\"help\":\"did you mean `label`?\",\"kind\":\"no-field\",\"fix\":{\"title\":\"`lable` to `label`\",\"edits\":[{\"line\":10,\"col\":39,\"endLine\":10,\"endCol\":44,\"text\":\"label\"}]}},{\"file\":\"app.sky\",\"line\":10,\"col\":20,\"reason\":\"Item needs label\",\"kind\":\"arguments\"}]}\n"

@@ -1,0 +1,21 @@
+about = "a program the tests of the TypeScript build load: what check says of it, what map, surface, processing, and place say"
+
+[[step]]
+run = ["check","app.sky","--json"]
+stdout = "{\"ok\":true,\"errors\":[]}\n"
+
+[[step]]
+run = ["map","app.sky"]
+stdout = "Effects\n- add(n: Int)\n  allowed when: anyone\n  run by: a window or skelpy call\n  changes: items (a row)\n\nState\n- items: a list\n  changed by: add\n  shown on: Page, through big, Page, through mine\n\nFlows\n- big: rows of items through the view Row, where n > 1\n- mine: rows of items through the view Row, where owner == caller\n\nViews\n- Row of Item: id, n; to anyone\n\nWho sees each field\n- Item.id: seen by anyone, through view Row and flow big, rows where n > 1 on Page; anyone, through view Row and flow mine, rows where owner == caller on Page\n- Item.owner: no window sees it\n- Item.n: seen by anyone, through view Row and flow big, rows where n > 1 on Page; anyone, through view Row and flow mine, rows where owner == caller on Page\n\nScreens\n- Page, open to: anyone\n  shows: big; mine\n\nGuarantees\n- Item.id reaches anyone, through flow big (rows where n > 1), flow mine (rows where owner == caller), and no one else\n- Item.owner reaches no window and no other effect\n- Item.n reaches anyone, through flow big (rows where n > 1), flow mine (rows where owner == caller), and no one else\n"
+
+[[step]]
+run = ["surface","app.sky"]
+stdout = "Screen Page, at /, open to anyone\n\nReads\n- big: rows of items through view Row: id, n; open to anyone; rows where n > 1, at most 4, kept current\n- mine: rows of items through view Row: id, n; open to anyone; rows where owner == caller, at most 4, kept current\n\nCalls\n- nothing\n"
+
+[[step]]
+run = ["processing","app.sky"]
+stdout = "Record of processing (GDPR article 30), from the program\n\nThe program keeps no personal data.\n\nWhere it is kept: the program's log, on its server, each personal value sealed with a key of its person kept apart from the log, so a copy or a backup of the log cannot open it once the key is deleted.\nA person's rights: skelpy person <id> exports what is held about a person; skelpy forget <id>, or forget in the program, deletes their key and clears their values.\n"
+
+[[step]]
+run = ["place","app.sky"]
+stdout = "items: spread by row; nothing keeps it whole, so each row is placed by its Id\n"

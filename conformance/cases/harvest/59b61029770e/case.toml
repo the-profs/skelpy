@@ -1,0 +1,21 @@
+about = "a program the tests of the TypeScript build load: what check says of it, what map, surface, processing, and place say"
+
+[[step]]
+run = ["check","app.sky","--json"]
+stdout = "{\"ok\":true,\"errors\":[]}\n"
+
+[[step]]
+run = ["map","app.sky"]
+stdout = "Effects\n- book(name: Text, seats: Int)\n  allowed when: anyone\n  run by: screen Home\n  changes: bookings (a row)\n\nState\n- bookings: List[Booking]\n  changed by: book\n  shown on: no screen\n\nFlows\n- all: rows of bookings through the view Row, where every row\n\nViews\n- Row of Booking: id, name, seats; to anyone\n\nWho sees each field\n- Booking.id: seen by anyone, through view Row and flow all, which no screen shows\n- Booking.name: seen by anyone, through view Row and flow all, which no screen shows\n- Booking.seats: seen by anyone, through view Row and flow all, which no screen shows\n\nScreens\n- Home, open to: anyone\n  calls: book\n\nGuarantees\n- Booking.id reaches anyone, through flow all, and no one else\n- Booking.name reaches anyone, through flow all, and no one else\n- Booking.seats reaches anyone, through flow all, and no one else\n"
+
+[[step]]
+run = ["surface","app.sky"]
+stdout = "Screen Home, at /, open to anyone\n\nReads\n- name: in the window, of kind Text, which the server receives only as what a call is given\n- pending book: whether a call of book waits for the server\n- offline: whether the window has lost the server\n- refusal book: why the server refused the last call of book\n\nCalls\n- book(name: Text, seats: Int), allowed to anyone\n  changes bookings (a row)\n"
+
+[[step]]
+run = ["processing","app.sky"]
+stdout = "Record of processing (GDPR article 30), from the program\n\nThe program keeps no personal data.\n\nWhere it is kept: the program's log, on its server, each personal value sealed with a key of its person kept apart from the log, so a copy or a backup of the log cannot open it once the key is deleted.\nA person's rights: skelpy person <id> exports what is held about a person; skelpy forget <id>, or forget in the program, deletes their key and clears their values.\n"
+
+[[step]]
+run = ["place","app.sky"]
+stdout = "bookings: spread by row; nothing keeps it whole, so each row is placed by its Id\n"

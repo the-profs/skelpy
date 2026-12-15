@@ -1,0 +1,6 @@
+about = "a program the tests of the TypeScript build load: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"b.sky\",\"line\":1,\"col\":1,\"reason\":\"the modules import each other: a -> b -> a\",\"help\":\"move what they share into a module that both import, or join them\",\"kind\":\"import-cycle\"}]}\n"

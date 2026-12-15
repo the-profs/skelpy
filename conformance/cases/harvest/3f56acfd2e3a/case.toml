@@ -1,0 +1,6 @@
+about = "a program the tests of the TypeScript build load: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"Show.skyview\",\"line\":6,\"col\":7,\"reason\":\"component Show reads secret_local, which it is not given\",\"help\":\"give it: component Show(secret_local: ...)\"}]}\n"

@@ -1,0 +1,21 @@
+about = "a program the tests of the TypeScript build load: what check says of it, what map, surface, processing, and place say"
+
+[[step]]
+run = ["check","app.sky","--json"]
+stdout = "{\"ok\":true,\"errors\":[]}\n"
+
+[[step]]
+run = ["map","app.sky"]
+stdout = "Effects\n- orders.place(qty: Int)\n  allowed when: anyone\n  run by: a window or skelpy call\n  changes: orders.orders (a row)\n\nState\n- visits: Int\n  changed by: nothing\n  shown on: Home\n- orders.orders: List[orders.Order]\n  changed by: orders.place\n  shown on: no screen\n\nWho sees each field\n- orders.Order.id: no window sees it\n- orders.Order.qty: no window sees it\n\nScreens\n- Home, open to: anyone\n  shows: visits\n\nGuarantees\n- orders.Order.id reaches no window and no other effect\n- orders.Order.qty reaches no window and no other effect\n- visits reaches the windows of Home, and no other\n"
+
+[[step]]
+run = ["surface","app.sky"]
+stdout = "Screen Home, at /, open to anyone\n\nReads\n- visits: on the server, of kind Int; the window receives it whole, kept current, which nothing changes\n\nRuns\n- orders.label, run in the window\n\nCalls\n- nothing\n"
+
+[[step]]
+run = ["processing","app.sky"]
+stdout = "Record of processing (GDPR article 30), from the program\n\nThe program keeps no personal data.\n\nWhere it is kept: the program's log, on its server, each personal value sealed with a key of its person kept apart from the log, so a copy or a backup of the log cannot open it once the key is deleted.\nA person's rights: skelpy person <id> exports what is held about a person; skelpy forget <id>, or forget in the program, deletes their key and clears their values.\n"
+
+[[step]]
+run = ["place","app.sky"]
+stdout = "orders.orders: spread by row; nothing keeps it whole, so each row is placed by its Id\nvisits: group visits; a value of the whole program, one domain\n"

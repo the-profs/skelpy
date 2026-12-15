@@ -1,0 +1,6 @@
+about = "a program the tests of the TypeScript build load: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"Page.skyview\",\"line\":7,\"col\":15,\"reason\":\"notes is a collection, and a screen reads its rows through a flow\",\"help\":\"flow ... (notes) of a view, or a total that an effect keeps in a shared value\",\"kind\":\"screen-reads-collection\"}]}\n"

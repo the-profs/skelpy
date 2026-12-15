@@ -1,0 +1,6 @@
+about = "a program the tests of the TypeScript build load: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":6,\"col\":2,\"reason\":\"n is already a shared, and a variable of that name would hide it\",\"help\":\"use another name for the variable\"}]}\n"

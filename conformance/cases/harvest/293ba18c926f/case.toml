@@ -1,0 +1,6 @@
+about = "a program the tests of the TypeScript build load: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"Home.skyview\",\"line\":2,\"col\":3,\"reason\":\"screen Home does not write sees: what it reads is worked out from its template, and a view's allow says who may read it\",\"help\":\"remove the line\"}]}\n"

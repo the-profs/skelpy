@@ -1,6 +1,0 @@
-about = "a program test/packages.test.ts loads: what check says of it"
-
-[[step]]
-run = ["check","program/app.sky","--json"]
-exit = 1
-stdout = "{\"ok\":false,\"errors\":[{\"file\":\"../ui/lib.sky\",\"line\":1,\"col\":18,\"reason\":\"component Old is written with the nodes of Skelpy, and a component of a package is a .skyview file beside its sky.json\",\"help\":\"write it as Old.skyview, and give its look in the package's style\",\"kind\":\"old-nodes\"}]}\n"

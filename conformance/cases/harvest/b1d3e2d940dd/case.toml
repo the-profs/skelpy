@@ -1,0 +1,6 @@
+about = "a program the tests of the TypeScript build load: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"icons/Bad.svg\",\"line\":1,\"col\":15,\"reason\":\"href is an address of the web, mailto:, or a path, and not javascript:\",\"kind\":\"view-markup\"}]}\n"

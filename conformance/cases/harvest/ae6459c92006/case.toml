@@ -1,0 +1,6 @@
+about = "a program the tests of the TypeScript build load: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":7,\"col\":8,\"reason\":\"f is an effect, and an allow reads and does not call one\",\"help\":\"call it in the body, after allow\",\"kind\":\"effect-in-place\"}]}\n"

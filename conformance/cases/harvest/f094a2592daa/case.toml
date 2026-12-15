@@ -1,0 +1,21 @@
+about = "a program the tests of the TypeScript build load: what check says of it, what map, surface, processing, and place say"
+
+[[step]]
+run = ["check","desk.sky","--json"]
+stdout = "{\"ok\":true,\"errors\":[]}\n"
+
+[[step]]
+run = ["map","desk.sky"]
+stdout = "Effects\n- open(personal note of caller: Text, agent: Id)\n  allowed when: anyone\n  run by: a window or skelpy call\n  changes: opened; tickets (a row)\n\nState\n- tickets: List[Ticket]\n  changed by: open\n  shown on: no screen\n- opened: Int\n  changed by: open\n  shown on: no screen\n\nPersonal data\n- Ticket: note of owner, answer of agent\n\nWho sees each field\n- Ticket.id: no window sees it\n- Ticket.owner: no window sees it\n- Ticket.agent: no window sees it\n- Ticket.note: personal data of owner; no window sees it\n- Ticket.answer: personal data of agent; no window sees it\n\nScreens\n\nGuarantees\n- Ticket.id reaches no window and no other effect\n- Ticket.owner reaches no window and no other effect\n- Ticket.agent reaches no window and no other effect\n- Ticket.note is personal data of owner, which forget clears; it reaches no window and no other effect\n- Ticket.answer is personal data of agent, which forget clears; it reaches no window and no other effect\n- opened reaches no window\n"
+
+[[step]]
+run = ["surface","desk.sky"]
+stdout = "the program has no screen, so no window reaches it\n"
+
+[[step]]
+run = ["processing","desk.sky"]
+stdout = "Record of processing (GDPR article 30), from the program\n\nKept for no stated purpose\n  - Ticket.note, of the person owner names, kept until forget\n    received by: no one: no window receives it\n  - Ticket.answer, of the person agent names, kept until forget\n    received by: no one: no window receives it\n\nWhere it is kept: the program's log, on its server, each personal value sealed with a key of its person kept apart from the log, so a copy or a backup of the log cannot open it once the key is deleted.\nA person's rights: skelpy person <id> exports what is held about a person; skelpy forget <id>, or forget in the program, deletes their key and clears their values.\n"
+
+[[step]]
+run = ["place","desk.sky"]
+stdout = "opened: group opened; a value of the whole program, one domain\ntickets: group opened; effect open keeps it with opened\n"

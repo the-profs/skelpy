@@ -1,0 +1,6 @@
+about = "a program the tests of the TypeScript build load: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":6,\"col\":8,\"reason\":\"text is sent on as personal, and the log keeps it as the caller sent it to add, where forget cannot clear it\",\"help\":\"take it as personal where add takes it: effect add(... personal text of caller: Text ...)\",\"kind\":\"personal-leak\",\"fix\":{\"title\":\"`text` to `personal text of caller`\",\"edits\":[{\"line\":4,\"col\":12,\"endLine\":4,\"endCol\":16,\"text\":\"personal text of caller\"}]}}]}\n"

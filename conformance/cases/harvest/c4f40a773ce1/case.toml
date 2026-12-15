@@ -1,0 +1,6 @@
+about = "a program the tests of the TypeScript build load: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"Start.skyview\",\"line\":8,\"col\":35,\"reason\":\"screen Start is outside any organisation, and add_item runs inside one\",\"help\":\"call it from a screen of the organisation, or say effect add_item(...) outside tenant\",\"kind\":\"tenant\"}]}\n"

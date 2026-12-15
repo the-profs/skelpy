@@ -1,0 +1,21 @@
+about = "a program the tests of the TypeScript build load: what check says of it, what map, surface, processing, and place say"
+
+[[step]]
+run = ["check","app.sky","--json"]
+stdout = "{\"ok\":true,\"errors\":[]}\n"
+
+[[step]]
+run = ["map","app.sky"]
+stdout = "Effects\n\nState\n\nScreens\n- Home, open to: anyone\n- Box, open to: anyone\n- Chat, open to: anyone\n- Detail, open to: anyone\n- Mine, open to: id == caller\n"
+
+[[step]]
+run = ["surface","app.sky"]
+stdout = "Screen Home, at /, open to anyone\n\nReads\n\nCalls\n- nothing\n\nScreen Box, at /Box, open to anyone\n\nReads\n- open: in the window, of kind Bool, which the server receives only as what a call is given\n\nCalls\n- nothing\n\nScreen Chat, at /Chat/<room>, open to anyone\n\nReads\n- room: from the address, of kind Text, which the screen's allow checks again\n\nCalls\n- nothing\n\nScreen Detail, at /Detail/<id>/<n>/<price>/<open>/<size>, open to anyone\n\nReads\n- id: from the address, of kind Id, which the screen's allow checks again\n- n: from the address, of kind Int, which the screen's allow checks again\n- price: from the address, of kind Money[eur], which the screen's allow checks again\n- open: from the address, of kind Bool, which the screen's allow checks again\n- size: from the address, of kind Size, which the screen's allow checks again\n\nCalls\n- nothing\n\nScreen Mine, at /Mine/<id>, open when id == caller\n\nReads\n- id: from the address, of kind Id, which the screen's allow checks again\n\nCalls\n- nothing\n"
+
+[[step]]
+run = ["processing","app.sky"]
+stdout = "Record of processing (GDPR article 30), from the program\n\nThe program keeps no personal data.\n\nWhere it is kept: the program's log, on its server, each personal value sealed with a key of its person kept apart from the log, so a copy or a backup of the log cannot open it once the key is deleted.\nA person's rights: skelpy person <id> exports what is held about a person; skelpy forget <id>, or forget in the program, deletes their key and clears their values.\n"
+
+[[step]]
+run = ["place","app.sky"]
+stdout = "\n"

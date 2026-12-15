@@ -1,6 +1,0 @@
-about = "a program test/packages.test.ts loads: what check says of it"
-
-[[step]]
-run = ["check","program/app.sky","--json"]
-exit = 1
-stdout = "{\"ok\":false,\"errors\":[{\"file\":\"../ui/Tag.skyview\",\"line\":1,\"col\":1,\"reason\":\"Tag is a screen, and a package gives components: a screen is a program's\",\"help\":\"<skelpy setup> without screen\"}]}\n"

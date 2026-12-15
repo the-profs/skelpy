@@ -1,0 +1,6 @@
+about = "a program the tests of the TypeScript build load: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"Home.skyview\",\"line\":2,\"col\":3,\"reason\":\"nothing in this file uses m from the program's file\",\"help\":\"remove it from the import\",\"kind\":\"unused-import\"}]}\n"

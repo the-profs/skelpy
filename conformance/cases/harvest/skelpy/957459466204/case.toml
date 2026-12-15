@@ -1,6 +1,0 @@
-about = "a program test/skelpy.test.ts loads: what check says of it"
-
-[[step]]
-run = ["check","app.sky","--json"]
-exit = 1
-stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":5,\"col\":11,\"reason\":\"Int is a kind, and is not a value; Int.parse(text) reads one\",\"help\":\"Int.parse(typed)\"}]}\n"

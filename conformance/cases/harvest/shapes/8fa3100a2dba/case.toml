@@ -1,6 +1,0 @@
-about = "a program test/shapes.test.ts loads: what check says of it"
-
-[[step]]
-run = ["check","app.sky","--json"]
-exit = 1
-stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":6,\"col\":19,\"reason\":\"two is an effect, and it is called on a line of its own\",\"help\":\"let x = two(...), and use x\",\"kind\":\"effect-in-place\"}]}\n"

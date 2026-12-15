@@ -1,6 +1,0 @@
-about = "a program test/access.test.ts loads: what check says of it"
-
-[[step]]
-run = ["check","app.sky","--json"]
-exit = 1
-stdout = "{\"ok\":false,\"errors\":[{\"file\":\"Home.skyview\",\"line\":7,\"col\":5,\"reason\":\"an <a> with @click and no href is not reached by the keyboard\",\"help\":\"<button type=\\\"button\\\" @click=\\\"...\\\">, which Tab reaches and Enter and Space press\",\"kind\":\"keyboard\"}]}\n"

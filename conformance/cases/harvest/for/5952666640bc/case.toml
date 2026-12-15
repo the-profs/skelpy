@@ -1,6 +1,0 @@
-about = "a program test/for.test.ts loads: what check says of it"
-
-[[step]]
-run = ["check","app.sky","--json"]
-exit = 1
-stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":41,\"col\":51,\"reason\":\"a crossing key is a Text, an Int, or an Id, found Option[Text]\",\"kind\":\"crossing\"}]}\n"

@@ -1,6 +1,0 @@
-about = "a program test/errors.test.ts loads: what check says of it"
-
-[[step]]
-run = ["check","app.sky","--json"]
-exit = 1
-stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":30,\"col\":6,\"reason\":\"price is read from a copy that may be old, and a flow does not filter or sort by it\",\"help\":\"filter and sort by a field of the row\",\"kind\":\"replica-field\"}]}\n"

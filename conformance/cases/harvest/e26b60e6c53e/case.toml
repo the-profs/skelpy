@@ -1,0 +1,6 @@
+about = "a program the tests of the TypeScript build load: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":58,\"col\":16,\"reason\":\"the rows of memberships have no role, so as asks for none\",\"help\":\"add role: Role to the record of memberships, or remove as\"},{\"file\":\"app.sky\",\"line\":65,\"col\":49,\"reason\":\"the rows of memberships have no role, so as asks for none\",\"help\":\"add role: Role to the record of memberships, or remove as\"}]}\n"

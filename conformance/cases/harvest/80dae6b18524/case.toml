@@ -1,0 +1,21 @@
+about = "a program the tests of the TypeScript build load: what check says of it, what map, surface, processing, and place say"
+
+[[step]]
+run = ["check","app.sky","--json"]
+stdout = "{\"ok\":true,\"errors\":[]}\n"
+
+[[step]]
+run = ["map","app.sky"]
+stdout = "Effects\n- post(title: Text, note: Text)\n  allowed when: anyone\n  run by: a window or skelpy call\n  changes: posts (a row)\n\nState\n- posts: List[Post]\n  changed by: post\n  shown on: Board, through all_posts\n\nFlows\n- all_posts: rows of posts through the view PostRow, where every row\n\nViews\n- PostRow of Post: id, title, note to author; to anyone\n\nPersonal data\n- Post: mood of author\n\nWho sees each field\n- Post.id: seen by anyone, through view PostRow and flow all_posts on Board\n- Post.author: no window sees it\n- Post.title: seen by anyone, through view PostRow and flow all_posts on Board\n- Post.note: seen by only the person author names, through view PostRow and flow all_posts on Board\n- Post.mood: personal data of author; no window sees it\n\nScreens\n- Board, open to: anyone\n  shows: all_posts\n\nGuarantees\n- Post.id reaches anyone, through flow all_posts, and no one else\n- Post.author reaches no window and no other effect\n- Post.title reaches anyone, through flow all_posts, and no one else\n- Post.note reaches the person author names, through flow all_posts, and no one else\n- Post.mood is personal data of author, which forget clears; it reaches no window and no other effect\n"
+
+[[step]]
+run = ["surface","app.sky"]
+stdout = "Screen Board, at /, open to anyone\n\nReads\n- all_posts: rows of posts through view PostRow: id, title, note (personal data of author, to that person only); open to anyone; every row, at most 20, kept current\n\nCalls\n- nothing\n"
+
+[[step]]
+run = ["processing","app.sky"]
+stdout = "Record of processing (GDPR article 30), from the program\n\nKept for no stated purpose\n  - Post.mood, of the person author names, kept until forget\n    received by: no one: no window receives it\n\nWhere it is kept: the program's log, on its server, each personal value sealed with a key of its person kept apart from the log, so a copy or a backup of the log cannot open it once the key is deleted.\nA person's rights: skelpy person <id> exports what is held about a person; skelpy forget <id>, or forget in the program, deletes their key and clears their values.\n"
+
+[[step]]
+run = ["place","app.sky"]
+stdout = "posts: spread by row; nothing keeps it whole, so each row is placed by its Id\n"

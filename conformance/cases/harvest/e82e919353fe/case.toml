@@ -1,0 +1,6 @@
+about = "a program the tests of the TypeScript build load: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":8,\"col\":8,\"reason\":\"screen Home is written with the nodes of Skelpy, and a screen or a component is a .skyview file\",\"help\":\"skelpy check --fix moves it to a view, with what it looked like\",\"kind\":\"old-nodes\"}]}\n"

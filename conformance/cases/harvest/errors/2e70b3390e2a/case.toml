@@ -1,6 +1,0 @@
-about = "a program test/errors.test.ts loads: what check says of it"
-
-[[step]]
-run = ["check","app.sky","--json"]
-exit = 1
-stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":11,\"col\":8,\"reason\":\"bump is an effect, and it is called on a line of its own\",\"help\":\"let x = bump(...), and use x\",\"kind\":\"effect-in-place\"}]}\n"

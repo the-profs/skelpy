@@ -1,6 +1,0 @@
-about = "a program test/lookup.test.ts loads: what check says of it"
-
-[[step]]
-run = ["check","app.sky","--json"]
-exit = 1
-stdout = "{\"ok\":false,\"errors\":[{\"file\":\"Compare.skyview\",\"line\":10,\"col\":77,\"reason\":\"catalog is a replica of products, and it is not compared with it\",\"help\":\"a replica may be old; read the current value, or keep to the copy\",\"kind\":\"replica-kind\"}]}\n"

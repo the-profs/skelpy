@@ -1,0 +1,6 @@
+about = "a program the tests of the TypeScript build load: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":38,\"col\":20,\"reason\":\"for says what a call to another system sends a person's data for, and topic.trim(...) is not one\",\"help\":\"remove it\",\"kind\":\"purpose\"}]}\n"

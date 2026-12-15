@@ -1,6 +1,0 @@
-about = "a program test/databases.test.ts loads: what check says of it"
-
-[[step]]
-run = ["check","app.sky","--json"]
-exit = 1
-stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":11,\"col\":3,\"reason\":\"pin is a secret, and only a connection to a database is written\",\"help\":\"secret pin = postgres(env(\\\"...\\\"))\"}]}\n"

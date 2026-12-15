@@ -1,6 +1,0 @@
-about = "a program test/recap.test.ts loads: what check says of it"
-
-[[step]]
-run = ["check","app.sky","--json"]
-exit = 1
-stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":11,\"col\":16,\"reason\":\"note is written into the personal fields of two people, caller and other, and the log would keep it as one of theirs\",\"help\":\"take one value for each, or take note as personal of the one it is: personal note of caller\",\"kind\":\"personal-leak\"}]}\n"

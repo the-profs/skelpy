@@ -1,6 +1,0 @@
-about = "a program test/recap.test.ts loads: what check says of it"
-
-[[step]]
-run = ["check","app.sky","--json"]
-exit = 1
-stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":4,\"col\":3,\"reason\":\"local goes at the top of screen Desk, before what it shows\",\"help\":\"move the local line above the first thing the screen shows\"}]}\n"

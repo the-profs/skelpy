@@ -1,0 +1,6 @@
+about = "a program the tests of the TypeScript build load: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":10,\"col\":14,\"reason\":\"kept is a person's only as a field that names whose it is\",\"help\":\"personal kept of owner: Text\",\"kind\":\"personal-leak\"}]}\n"

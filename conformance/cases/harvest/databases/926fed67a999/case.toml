@@ -1,6 +1,0 @@
-about = "a program test/databases.test.ts loads: what check says of it"
-
-[[step]]
-run = ["check","app.sky","--json"]
-exit = 1
-stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":28,\"col\":24,\"reason\":\"a write is one statement, and a ; starts another\",\"help\":\"send each statement as a write of its own, each with its key\",\"kind\":\"statement\"}]}\n"

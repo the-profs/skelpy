@@ -1,0 +1,6 @@
+about = "a program the tests of the TypeScript build load: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"icons/Bad.svg\",\"line\":1,\"col\":1,\"reason\":\"an icon is one <svg> element\",\"help\":\"<svg viewBox=\\\"0 0 24 24\\\"> ... </svg>\",\"kind\":\"view-markup\"}]}\n"

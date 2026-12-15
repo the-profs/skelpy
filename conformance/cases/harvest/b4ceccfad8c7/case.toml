@@ -1,0 +1,6 @@
+about = "a program the tests of the TypeScript build load: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":1,\"col\":26,\"reason\":\"Text has no method size\",\"help\":\"the methods of Text are contains, length, trim, lower, upper, starts_with, ends_with\",\"kind\":\"unknown-name\"}]}\n"

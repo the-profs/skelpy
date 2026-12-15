@@ -1,6 +1,0 @@
-about = "a program test/skelpy.test.ts loads: what check says of it"
-
-[[step]]
-run = ["check","app.sky","--json"]
-exit = 1
-stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":15,\"col\":25,\"reason\":\"first finds a row for which its body is true, and it is Int\",\"help\":\"first(rows) { r in r.state == Waiting } by turn\"}]}\n"
