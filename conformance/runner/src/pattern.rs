@@ -79,13 +79,32 @@ impl Pattern {
     }
 }
 
-/// A text as a case compares it: its lines end in `\n` on every system, and the folder the case runs in is `{{dir}}`.
-pub fn normalize(text: &str, dir: &str) -> String {
-    let text = text.replace("\r\n", "\n");
-    if dir.is_empty() {
-        return text;
+/// A text as a case compares it: its lines end in `\n` on every system, and the folder the case runs in is `{{dir}}`,
+/// under each name the system gives it (`dirs`: as made, and as the system resolves it, `/private/var` on macOS for
+/// `/var`), with a path under it written with `/`, as on Windows it is written with `\`.
+pub fn normalize(text: &str, dirs: &[String]) -> String {
+    let mut text = text.replace("\r\n", "\n");
+    // The longest first, so `/private/var/x` is not seen as `/private` and `/var/x`.
+    let mut names: Vec<String> =
+        dirs.iter().flat_map(|dir| [dir.clone(), dir.replace('\\', "/")]).filter(|dir| !dir.is_empty()).collect();
+    names.sort_by_key(|name| std::cmp::Reverse(name.len()));
+    for name in &names {
+        text = text.replace(name, DIR);
     }
-    text.replace(dir, DIR).replace(&dir.replace('\\', "/"), DIR)
+    // What follows the folder up to the end of its path: its separators as `/`.
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text.as_str();
+    while let Some(at) = rest.find(DIR) {
+        out.push_str(&rest[..at + DIR.len()]);
+        rest = &rest[at + DIR.len()..];
+        let end = rest
+            .find(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '`' | ')' | ',' | ':' | ';'))
+            .unwrap_or(rest.len());
+        out.push_str(&rest[..end].replace('\\', "/"));
+        rest = &rest[end..];
+    }
+    out.push_str(rest);
+    out
 }
 
 /// Where an expected text and the text a command gave part: the first line that differs, said for a person.
@@ -148,8 +167,14 @@ mod tests {
     #[test]
     fn any_spans_lines_and_dir_is_the_case_folder() {
         let pattern = Pattern::new("first\n{{any}}\nlast {{dir}}/app.sky").unwrap();
-        let got = normalize("first\r\na\r\nb\r\nlast C:\\tmp\\case/app.sky", "C:\\tmp\\case");
+        let got = normalize("first\r\na\r\nb\r\nlast C:\\tmp\\case\\app.sky", &["C:\\tmp\\case".to_string()]);
         assert!(pattern.matches(&got));
+    }
+
+    #[test]
+    fn dir_is_the_case_folder_under_each_of_its_names() {
+        let dirs = ["/var/t/case".to_string(), "/private/var/t/case".to_string()];
+        assert_eq!(normalize("/private/var/t/case/a and /var/t/case/b", &dirs), format!("{DIR}/a and {DIR}/b"));
     }
 
     #[test]

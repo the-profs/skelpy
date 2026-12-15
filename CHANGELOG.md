@@ -23,6 +23,7 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 
 ### Fixed
 
+- On macOS, `skelpy why`, `person`, `copy`, and the other commands that read a log could not open a log in SQLite that a server had closed, or a copy of it: SQLite there does not make again, for a connection that only reads, the files a log in write-ahead mode keeps beside it. Such a log is now opened as a writer to be read, which writes nothing.
 - A call that `allow` refused named the operator, the clock, or a gate in the server's log by the short form of an Id, `0000-0000`: it names them, `the operator`.
 - `skelpy add` wrote in `sky.lock.json` the folder a package came from as a path of this machine, `/home/anna/shop`, which `skelpy install` could not find on another: it writes it from the program's folder, `../shop`.
 - `skelpy why` said "forgotten" for a person's value that was not forgotten, as it reads the log without the keys of its people: it now says, as for any person's value, that one was changed and is not printed.
