@@ -8,6 +8,10 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
+[dependencies]
+# The kinds of mistakes are told by patterns of their reasons.
+regex.workspace = true
+
 [dev-dependencies]
 # The examples of the specification are JSON.
 serde_json.workspace = true

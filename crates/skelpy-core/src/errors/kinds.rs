@@ -1,0 +1,167 @@
+//! The kinds of mistakes, each with a name and a page in docs/errors.md that says what it means and shows it mended.
+//! A mistake is of the first kind whose pattern its reason matches; one of none has no page yet.
+
+use regex::Regex;
+use std::sync::OnceLock;
+
+// Each kind's pattern, in order. A pattern that refuses what follows a word, as `(?!field )` would, is written as an
+// entry of its own with what it refuses, since the patterns here look at no more than they match.
+const KINDS: &[(&str, &str, Option<&str>)] = &[
+    ("keyword", r"is a word of the language, and not a name", None),
+    ("screen-address", r"a screen's address ", None),
+    ("tenant", r"organisation| tenant apart$|, so it has no tenant$", None),
+    (
+        "bounded-for",
+        r"^a for (in an effect says|writes the same row|inside a for|walks a list)|^a message sent in a for|cannot be in a for$|of a for is from 1 to ",
+        None,
+    ),
+    (
+        "replica-kind",
+        r" is a replica of \S+, and it is not (compared|combined) with it$|^a copy that may be old is not (compared|combined|written)|^a replica of \S+ is not written into |, a copy that may be old$|, and Replica\[\.\.\.\] is the kind of a parameter$",
+        None,
+    ),
+    (
+        "replica-read",
+        r", a copy that may be old, and does not say it$| is not a replica: an effect reads it as it is now$|^reads \S+\[\.\.\.\] names its row by | says it reads \S+, and does not read it$",
+        None,
+    ),
+    (
+        "replica-field",
+        r" is not a replica: a view reads a row of |, and a row of \S+ is found by a field the view shows$| is read from a copy that may be old, and a flow does not |, and a field read from a replica takes another name$| would show it to whoever sees a row$| does not say what its rows are$|, and the row read by it would tell every window something of it$",
+        None,
+    ),
+    (
+        "replica-field",
+        r"^\S+ is read by the id of a row, an Id, and \S+ is \S+$",
+        Some(r"^\S+ is read by the id of a row, an Id, and this "),
+    ),
+    ("owned-field", r" reaches (only )?the window of ", None),
+    (
+        "screen-total",
+        r"^a (sum|count|mean) of \S+ (is worked out|reads the fields)|, and a (sum|count|mean) of \S+ reads what the view shows$|would tell the window something of rows that are not its own$",
+        None,
+    ),
+    (
+        "view-markup",
+        r"^a view does not hold <| runs code, and a view acts by |is an address of the web, mailto:, or a path|is not an attribute a view writes|^when is part of an event's value|^</\S+> closes <|^<[^>]+> is not closed|^a <template> holds one element|follows an element with s-if|is not an event of a view|^s-live says how long|^s-model is of an input|^a screen is given nothing to show, and has no <slot>|^a text between single quotes|is not a character|^a view holds |^the block of Skelpy in a view|is not the name of a screen or a component|^an animation does not set an address|^an icon is one <svg> element",
+        None,
+    ),
+    (
+        "view-import",
+        r"^\S+ is the view \S+, which this file does not import$|is a view, and a module does not import one|^\S+ is a view of \S+ too|is a view of no program|^a view is imported whole",
+        None,
+    ),
+    (
+        "view-texts",
+        r"^\S+ is in \S+ and not in \S+$|^\S+ has the hole \{\S+\} in |is not a key a view reads as t\.|has a brace that is not a hole|is not a map of keys to texts|^\S+\.json is not JSON|^\S+ has no text \S+$|^t\.\S+ has (no hole|the holes? )|is not named by its language|says texts once",
+        None,
+    ),
+    (
+        "purpose",
+        r", which is kept for | is not a purpose$|^nothing is kept for |only a person's data is (kept for a purpose|cleared after a time)| sends a person's data to \S+, and says no purpose$| sends nothing of a person's, and needs no purpose$|^for says what a call to another system |^effect \S+ sends to \S+ for \S+, and ",
+        None,
+    ),
+    ("kept-elsewhere", r", which may keep it where forget does not reach$", None),
+    ("old-nodes", r" is written with the nodes of Skelpy, and a ", None),
+    ("screen-reader", r", which a screen reader says|says nothing to a screen reader", None),
+    ("keyboard", r"is not reached by the keyboard|changes the order the keyboard goes in", None),
+    ("test-state", r"^a test does not write |sets what the test starts from, and line ", None),
+    ("unused-import", r"^nothing in this file uses ", None),
+    ("private", r" is private to ", None),
+    ("import-cycle", r"^the modules import each other", None),
+    ("module-state", r"only its effects write it|is written only by its own effects", None),
+    (
+        "personal-leak",
+        r"a personal value needs a personal field|is written into the personal fields of two people|a refusal cannot show a personal value|a personal condition cannot|an allow cannot read a personal value|a personal value cannot be given to a window|a personal value is not written to a database|, and what a caller sends is the caller's| is sent on as personal, and the log keeps it|which is personal| is a person's only as a (field|parameter) that names whose it is$| is personal, and (the order of the rows|which rows a window gets)",
+        None,
+    ),
+    ("no-allow", r" must start with allow$| must allow$", None),
+    ("two-rows", r"^effect \S+ touches ", None),
+    ("must-lock", r"^effect \S+ must lock ", None),
+    ("crossing", r"^a crossing (key|names)|^then follows a message|names a key, so it is done once", None),
+    (
+        "screen-reads-collection",
+        r"a collection, and a screen reads its rows through a flow|is a field of a row, and a for in a screen walks a flow",
+        None,
+    ),
+    ("not-in-view", r" is not in view |is not in the views this screen sees", None),
+    ("option-not-tested", r" may be missing|^an Option is tested|^== is not defined on Option|, found Option\[", None),
+    ("secret", r"^a secret (cannot|is never|is not)|is a secret, and a screen cannot read it", None),
+    (
+        "effect-in-place",
+        r" is an effect, and | waits for (a database|\S+), and (an effect|a message with a key|a gate) does not | is a pure, and ",
+        None,
+    ),
+    (
+        "statement",
+        r"^a (query|write) is (a literal|one statement)|^exec writes, and a select is a query|^a query reads: it is a select",
+        None,
+    ),
+    ("arguments", r" takes \d+ arguments?, found |^missing \S+$| needs [a-z_, ]+$", None),
+    (
+        "unknown-name",
+        r"^unknown (name|effect|pure|record|type|screen|tag|view|flow|collection|component|shared) |^no screen has an input named | has no method |^\S+ has no methods$",
+        None,
+    ),
+    ("unknown-name", r"^\S+ has no \S+$", Some(r"^\S+ has no field ")),
+    ("no-field", r" has no field |^\S+ is not a field of ", None),
+    (
+        "syntax",
+        r"^expected .+, found |^unexpected |^a kind takes what it holds in brackets|^a let is a line of an effect or a test|, and takes no block$",
+        None,
+    ),
+    ("wrong-kind", r", found |^cannot (add|subtract|compare|order|[a-z]+) .+ and | wants a Bool", None),
+];
+
+type Compiled = Vec<(&'static str, Regex, Option<Regex>)>;
+
+fn compiled() -> &'static Compiled {
+    static KINDS_COMPILED: OnceLock<Compiled> = OnceLock::new();
+    KINDS_COMPILED.get_or_init(|| {
+        KINDS
+            .iter()
+            .map(|(code, pattern, unless)| {
+                let regex = |text: &str| Regex::new(text).expect("a pattern of a kind");
+                (*code, regex(pattern), unless.map(regex))
+            })
+            .collect()
+    })
+}
+
+/// The kind of a mistake by its reason, or none when no page says it yet.
+#[must_use]
+pub fn kind_of(reason: &str) -> Option<&'static str> {
+    compiled()
+        .iter()
+        .find(|(_, pattern, unless)| {
+            pattern.is_match(reason) && unless.as_ref().is_none_or(|unless| !unless.is_match(reason))
+        })
+        .map(|(code, _, _)| *code)
+}
+
+/// Every kind, once, in the order of their pages.
+#[must_use]
+pub fn codes() -> Vec<&'static str> {
+    let mut out: Vec<&str> = Vec::new();
+    for (code, _, _) in KINDS {
+        if !out.contains(code) {
+            out.push(code);
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_mistake_is_of_the_first_kind_its_reason_matches() {
+        assert_eq!(kind_of("Item has no field lable"), Some("no-field"));
+        assert_eq!(kind_of("Item has no lable"), Some("unknown-name"));
+        assert_eq!(kind_of("let is a word of the language, and not a name"), Some("keyword"));
+        assert_eq!(kind_of("x is read by the id of a row, an Id, and this is Text"), None);
+        assert_eq!(kind_of("x is read by the id of a row, an Id, and y is Text"), Some("replica-field"));
+        assert_eq!(kind_of("nothing like it"), None);
+    }
+}

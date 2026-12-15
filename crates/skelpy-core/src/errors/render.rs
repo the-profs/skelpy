@@ -1,0 +1,73 @@
+//! A mistake as a person reads it: where it is, the line, a mark under the word, and what to try.
+//!
+//! ```text
+//! error: Item has no field lable
+//!   --> shop.sky:6:46
+//!    |
+//!  6 |   items[caller] <- Item { id: caller, lable: label }
+//!    |                                       ^^^^^
+//!    = help: did you mean `label`?
+//! ```
+
+use super::CompileError;
+use super::fix::fix_of;
+use super::kinds::kind_of;
+
+/// Where a person reads the page of a kind of mistake, and how a fix is made: `skelpy explain` and
+/// `skelpy check --fix` on the command line, the documentation an agent asks for through `skelpy mcp`.
+pub struct Pointers {
+    /// Where the page of a kind is read.
+    pub see: fn(&str) -> String,
+    /// How a fix is made.
+    pub fix: &'static str,
+}
+
+/// The pointers of the command line.
+pub const COMMAND: Pointers =
+    Pointers { see: |kind| format!("skelpy explain {kind}"), fix: "skelpy check --fix makes it" };
+
+fn one(
+    error: &CompileError,
+    program_file: &str,
+    lines_of: &dyn Fn(Option<&str>) -> Option<Vec<String>>,
+    pointers: &Pointers,
+) -> String {
+    let file = error.span.file.as_deref().unwrap_or(program_file);
+    let lines = lines_of(error.span.file.as_deref());
+    let pad = " ".repeat(error.span.line.to_string().len());
+    let mut out =
+        vec![format!("error: {}", error.reason), format!("{pad}--> {file}:{}:{}", error.span.line, error.span.col)];
+    let text = lines.as_ref().and_then(|lines| lines.get((error.span.line as usize).wrapping_sub(1)));
+    if let Some(text) = text {
+        let shown = text.replace('\t', " ").trim_end().to_string();
+        let from: String = shown.chars().skip(error.span.col as usize - 1).collect();
+        let word = from.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '_').count().max(1);
+        out.push(format!("{pad} |"));
+        out.push(format!("{} | {shown}", error.span.line));
+        out.push(format!("{pad} | {}{}", " ".repeat(error.span.col as usize - 1), "^".repeat(word)));
+    }
+    if let Some(help) = &error.help {
+        out.push(format!("{pad} = help: {help}"));
+    }
+    if let Some(fix) = fix_of(error, lines_of, program_file) {
+        out.push(format!("{pad} = fix: {}; {}", fix.title, pointers.fix));
+    }
+    if let Some(kind) = kind_of(&error.reason) {
+        out.push(format!("{pad} = see: {}", (pointers.see)(kind)));
+    }
+    out.join("\n")
+}
+
+/// Every mistake of an error, each as a person reads it, and how many when they are more than one. `lines_of` gives
+/// the lines of a file by the name its places carry, the program's own for none.
+#[must_use]
+pub fn render_errors(
+    error: &CompileError,
+    file: &str,
+    lines_of: &dyn Fn(Option<&str>) -> Option<Vec<String>>,
+    pointers: &Pointers,
+) -> String {
+    let all: Vec<&CompileError> = if error.all.is_empty() { vec![error] } else { error.all.iter().collect() };
+    let body = all.iter().map(|item| one(item, file, lines_of, pointers)).collect::<Vec<_>>().join("\n\n");
+    if all.len() > 1 { format!("{body}\n\n{} errors", all.len()) } else { body }
+}

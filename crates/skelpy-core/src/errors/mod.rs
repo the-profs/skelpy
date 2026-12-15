@@ -1,5 +1,10 @@
 //! A mistake in a program: what is wrong, where, what to try, and the edit that does it when the compiler is sure.
 
+pub mod fix;
+pub mod kinds;
+pub mod render;
+pub mod suggest;
+
 use std::fmt;
 use std::sync::Arc;
 
