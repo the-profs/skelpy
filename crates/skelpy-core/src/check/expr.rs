@@ -1,0 +1,168 @@
+//! What an expression may say wherever it stands: a text within its ceiling, an `Option` tested and not compared, a
+//! tag that is declared, and a query of a database that is a literal of one statement.
+
+use super::program::Program;
+use super::walk::children;
+use crate::errors::suggest::slip_in_file;
+use crate::errors::{CompileError, Result};
+use crate::syntax::ast::{Expr, ExprKind, Pattern, Secret, Source};
+
+/// Whether a secret is a connection to a database: the memory stand-in, or a database a program reads and writes.
+#[must_use]
+pub fn is_database(source: Source) -> bool {
+    matches!(source, Source::Connect | Source::Postgres | Source::Mysql | Source::Sqlite)
+}
+
+/// Whether a secret is another system the program sends to: a model, or a service over HTTP.
+#[must_use]
+pub fn is_outside(source: Source) -> bool {
+    matches!(source, Source::Model | Source::Http)
+}
+
+/// Where a statement's text holds a `;` that is not inside quotes and not at its end: a second statement.
+#[must_use]
+pub fn second_statement(sql: &str) -> Option<usize> {
+    let text = sql.trim_end_matches(super::super::syntax::parser::js_space);
+    let text = text.strip_suffix(';').unwrap_or(text);
+    let mut quote: Option<char> = None;
+    for (at, c) in text.chars().enumerate() {
+        match quote {
+            Some(open) if c == open => quote = None,
+            None if c == '\'' || c == '"' => quote = Some(c),
+            None if c == ';' => return Some(at),
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Whether a receiver is a connection to a database.
+#[must_use]
+pub fn is_connection(prog: &Program, recv: &Expr) -> bool {
+    let ExprKind::Name(name) = &recv.kind else { return false };
+    prog.secret(name).is_some_and(|secret| is_database(secret.source))
+}
+
+/// The secret a call goes outside through and waits for: a query of a database, or a call to a model or a service.
+#[must_use]
+pub fn waits_on<'a>(prog: &'a Program, e: &Expr) -> Option<&'a Secret> {
+    let ExprKind::Method { recv, name, .. } = &e.kind else { return None };
+    let ExprKind::Name(recv) = &recv.kind else { return None };
+    let secret = prog.secret(recv)?;
+    if is_database(secret.source) {
+        return (name == "query" || name == "one").then_some(secret);
+    }
+    is_outside(secret.source).then_some(secret)
+}
+
+fn is_option_expr(e: &Expr) -> bool {
+    matches!(e.kind, ExprKind::None | ExprKind::Some(_) | ExprKind::Index { .. })
+}
+
+fn starts_upper(s: &str) -> bool {
+    s.starts_with(|c: char| c.is_ascii_uppercase())
+}
+
+/// What an expression may say wherever it stands, and everything inside it.
+///
+/// # Errors
+///
+/// The first thing it may not.
+#[allow(clippy::too_many_lines)]
+pub fn check_value_expr(e: &Expr, prog: &Program) -> Result<()> {
+    let fail = |reason: String| Err(CompileError::new(e.span.clone(), reason));
+    match &e.kind {
+        ExprKind::Text(s) if s.len() > 4096 => return fail("text is over the byte ceiling".into()),
+        ExprKind::Binop { op, a, b } if (op == "==" || op == "!=") && (is_option_expr(a) || is_option_expr(b)) => {
+            return fail("== is not defined on Option".into());
+        }
+        ExprKind::Call { name, args, .. } => {
+            if prog.views.contains(name) {
+                return fail(format!("{name} is a view, not a message"));
+            }
+            if prog.messages.contains(name) && args.len() != 1 {
+                return fail(format!("message {name} takes the record"));
+            }
+        }
+        ExprKind::Name(n) if starts_upper(n) && n != "Id" && n != "Int" && !prog.tags.contains(n) => {
+            let near = slip_in_file(&e.span, n, prog.tags.keys());
+            let mut err = CompileError::new(e.span.clone(), format!("unknown tag {n}"));
+            err.help = near.help;
+            err.replace = near.replace;
+            return Err(err);
+        }
+        ExprKind::Is { pattern: Pattern::Tag(name), .. } if !prog.tags.contains(name) => {
+            let near = slip_in_file(&e.span, name, prog.tags.keys());
+            let mut err = CompileError::new(e.span.clone(), format!("unknown tag {name}"));
+            err.help = near.help;
+            err.replace = near.replace;
+            return Err(err);
+        }
+        ExprKind::Method { recv, name, args, kind, .. }
+            if (name == "query" || name == "one") && is_connection(prog, recv) =>
+        {
+            let Some(Expr { kind: ExprKind::Text(sql), span, .. }) = args.first() else {
+                return fail("a query is a literal and its parameters stay separate".into());
+            };
+            if second_statement(sql).is_some() {
+                return Err(CompileError::new(span.clone(), "a query is one statement, and a ; starts another")
+                    .help("run each statement on its own"));
+            }
+            let ExprKind::Name(conn) = &recv.kind else { unreachable!("a connection is named") };
+            let secret = prog.secret(conn).expect("a declared secret");
+            if secret.source != Source::Connect && kind.is_none() {
+                return Err(CompileError::new(
+                    e.span.clone(),
+                    format!("a query of {} names the kind of its rows, which are checked against it", secret.name),
+                )
+                .help(format!("{}.{name}[Row](\"select ...\")", secret.name)));
+            }
+            if name == "one" && kind.is_none() {
+                return Err(CompileError::new(e.span.clone(), "one names the kind of the row it gives")
+                    .help(format!("{}.one[Row](\"select ...\")", secret.name)));
+            }
+            if secret.source != Source::Connect && !reads(sql) {
+                return Err(CompileError::new(span.clone(), "a query reads: it is a select")
+                    .help("a write to a database is a message, sent when the event is on disk"));
+            }
+        }
+        _ => {}
+    }
+    if let ExprKind::Method { recv, args, .. } = &e.kind
+        && let ExprKind::Name(n) = &recv.kind
+        && (n == "Id" || (n == "Int" && !prog.tags.contains("Int")))
+    {
+        for arg in args {
+            check_value_expr(arg, prog)?;
+        }
+        return Ok(());
+    }
+    for child in children(e) {
+        check_value_expr(child, prog)?;
+    }
+    Ok(())
+}
+
+// Whether a statement reads: `^\s*(select|with)\b`, in any case.
+fn reads(sql: &str) -> bool {
+    let text = sql.trim_start_matches(super::super::syntax::parser::js_space);
+    ["select", "with"].iter().any(|word| {
+        text.get(..word.len()).is_some_and(|start| start.eq_ignore_ascii_case(word))
+            && !text[word.len()..].starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_')
+    })
+}
+
+/// `Id.new` is only available inside an effect.
+///
+/// # Errors
+///
+/// When the expression is one.
+pub fn reject_id_new(e: &Expr) -> Result<()> {
+    if let ExprKind::Method { recv, name, .. } = &e.kind
+        && name == "new"
+        && matches!(&recv.kind, ExprKind::Name(n) if n == "Id")
+    {
+        return Err(CompileError::new(e.span.clone(), "Id.new is only available inside an effect"));
+    }
+    Ok(())
+}
