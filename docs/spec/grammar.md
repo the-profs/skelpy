@@ -5,9 +5,11 @@ step A4). This file is the one place the grammar of Skelpy is written. The gramm
 are made from it: [`skelpy.gbnf`](grammar/skelpy.gbnf), [`view.gbnf`](grammar/view.gbnf), and
 [`icon.gbnf`](grammar/icon.gbnf) for llama.cpp, one for each kind of file, and [`skelpy.lark`](grammar/skelpy.lark) for
 Lark, whose start symbols are `module`, `view`, and `icon`. `bun scripts/grammar.ts` writes them, and the tests say when
-they are not what this file makes: they read each one back and find in it, rule by rule, what this file makes, and CI
-has Lark read the files of the programs of the conformance suite with the published Lark grammar, from the smallest, and
-take what this grammar takes; the check fails when Lark has not read them all in five minutes, where it takes about one. In Lark, a rule of
+they are not what this file makes: they read each one back and find in it, rule by rule, what this file makes. CI has
+Lark, and llama.cpp's own reader of GBNF, `test-gbnf-validator`, built from a release named in the workflow, read the
+files of the programs of the conformance suite with the published grammars, from the smallest, each with the GBNF of
+its kind, and take what this grammar takes; the check fails when Lark has not read them all in five minutes, where it
+takes about one, or llama.cpp in ten. In Lark, a rule of
 characters that names no rule of the language is a terminal: one pattern of Python, made from the rule's automaton,
 that takes what the rule takes and the longest it can, which the space the grammar puts around it makes the one meant. And as
 Lark writes out every way through a rule, each choice and each part that may be left out in a row of a rule is a rule

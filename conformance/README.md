@@ -80,8 +80,9 @@ and with each other.
 `.sky`, `.skyview`, and icon of them with the grammar, and with the parser, and they agree on each, but where the
 parser refuses by a rule the grammar lists as one it does not hold. `bun scripts/grammar.ts verdicts` says, for each,
 its rule and whether the grammar takes it, for another reader of the published grammars to agree with: CI gives it to
-Lark, `grammar/lark_reads.py`, which reads each file with the published Lark grammar, from the smallest, and says how
-long each took.
+Lark, `grammar/lark_reads.py`, which reads each file with the published Lark grammar, and to llama.cpp's
+`test-gbnf-validator`, `grammar/llama_reads.py`, which reads each with the published GBNF of its kind; both read from
+the smallest and say how long each took, with `grammar/reads.py`.
 
 [The log](../docs/spec/log.md) is held by the logs of `flows/logs`, which the TypeScript build wrote in each of its
 forms: `test/log.test.ts` reads them with a reader of its own, written from the specification, the sums, the root, the
