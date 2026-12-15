@@ -502,6 +502,10 @@
 {"file":"harvest/32ced788cc9e/Page.skyview","entry":"view","items":[{"kind":"sheet","name":"","at":"2:3"},{"kind":"screen","name":"Page","at":"1:1"}]}
 {"file":"harvest/32d1dbd26d0a/app.sky","entry":"module","items":[{"kind":"record","name":"Order","at":"1:8"},{"kind":"view","name":"Card","at":"5:6"},{"kind":"shared","name":"orders","at":"10:8","shown":"[]"},{"kind":"flow","name":"found","at":"11:13","exported":true}]}
 {"file":"harvest/32d1dbd26d0a/Page.skyview","entry":"view","items":[{"kind":"import","name":"app","at":"2:3"},{"kind":"sheet","name":"","at":"3:3"},{"kind":"screen","name":"Page","at":"1:1"}]}
+{"file":"harvest/32ee5efb4f24/app.sky","entry":"module","items":[{"kind":"record","name":"Booking","at":"1:8"},{"kind":"view","name":"Row","at":"7:13","exported":true},{"kind":"shared","name":"bookings","at":"14:8","shown":"[]"},{"kind":"flow","name":"all","at":"16:13","exported":true},{"kind":"effect","name":"book","at":"18:15","exported":true}]}
+{"file":"harvest/32ee5efb4f24/Home.skyview","entry":"view","items":[{"kind":"import","name":"ui.Total","at":"2:3"},{"kind":"screen","name":"Home","at":"1:1"}]}
+{"file":"harvest/32ee5efb4f24/ui/Card.skyview","entry":"view","items":[{"kind":"component","name":"Card","at":"1:1"}]}
+{"file":"harvest/32ee5efb4f24/ui/Total.skyview","entry":"view","items":[{"kind":"component","name":"Total","at":"1:1"}]}
 {"file":"harvest/336a4c4f6117/app.sky","entry":"module","items":[{"kind":"shared","name":"x","at":"1:8","shown":"5"}]}
 {"file":"harvest/336a4c4f6117/Page.skyview","entry":"view","items":[{"kind":"sheet","name":"","at":"2:3"},{"kind":"screen","name":"Page","at":"1:1"}]}
 {"file":"harvest/33892146da50/app.sky","entry":"module","items":[{"kind":"shared","name":"out","at":"2:8","shown":"[]"},{"kind":"effect","name":"make","at":"3:8"}]}
@@ -553,6 +557,10 @@
 {"file":"harvest/394f477e1283/app.sky","entry":"module","items":[{"kind":"record","name":"Customer","at":"2:14"},{"kind":"shared","name":"customers","at":"7:14","shown":"[]"},{"kind":"effect","name":"join","at":"8:14"},{"kind":"effect","name":"forget_me","at":"12:14"}]}
 {"file":"harvest/394f477e1283/Page.skyview","entry":"view","items":[{"kind":"sheet","name":"","at":"2:3"},{"kind":"screen","name":"Page","at":"1:1"}]}
 {"file":"harvest/397ee8206a2e/app.sky","entry":"module","items":[{"kind":"record","name":"Product","at":"1:8"},{"kind":"record","name":"Cart","at":"6:8"},{"kind":"shared","name":"products","at":"11:8","shown":"[]"},{"kind":"shared","name":"catalog","at":"12:9","shown":"[]"},{"kind":"shared","name":"carts","at":"13:8","shown":"[]"},{"kind":"effect","name":"add","at":"15:8"}]}
+{"file":"harvest/39cd0908fff5/app.sky","entry":"module","items":[{"kind":"record","name":"Booking","at":"1:8"},{"kind":"view","name":"Row","at":"7:13","exported":true},{"kind":"shared","name":"bookings","at":"14:8","shown":"[]"},{"kind":"flow","name":"all","at":"16:13","exported":true},{"kind":"effect","name":"book","at":"18:15","exported":true}]}
+{"file":"harvest/39cd0908fff5/Home.skyview","entry":"view","items":[{"kind":"import","name":"ui.Total","at":"2:3"},{"kind":"screen","name":"Home","at":"1:1"}]}
+{"file":"harvest/39cd0908fff5/ui/Card.skyview","entry":"view","items":[{"kind":"component","name":"Card","at":"1:1"}]}
+{"file":"harvest/39cd0908fff5/ui/Total.skyview","entry":"view","items":[{"kind":"component","name":"Total","at":"1:1"}]}
 {"file":"harvest/39d3edb777e9/app.sky","entry":"module","items":[{"kind":"shared","name":"n","at":"2:19","shown":"0","exported":true},{"kind":"effect","name":"bump","at":"3:12"}]}
 {"file":"harvest/39d3edb777e9/Page.skyview","entry":"view","items":[{"kind":"import","name":"app","at":"2:3"},{"kind":"sheet","name":"","at":"3:3"},{"kind":"screen","name":"Page","at":"1:1"}]}
 {"file":"harvest/39d882ee1368/app.sky","entry":"module","mistake":{"reason":"a { in a text is not closed","at":"1:21","help":"close it with }, or write \\{ for a brace","count":1}}
@@ -1856,6 +1864,9 @@
 {"file":"harvest/ca1031ed6116/Page.skyview","entry":"view","items":[{"kind":"sheet","name":"","at":"2:3"},{"kind":"screen","name":"Page","at":"1:1"}]}
 {"file":"harvest/ca31bada7b11/app.sky","entry":"module","items":[{"kind":"record","name":"Booking","at":"1:8"},{"kind":"view","name":"Row","at":"7:13","exported":true},{"kind":"shared","name":"bookings","at":"14:8","shown":"[]"},{"kind":"flow","name":"all","at":"16:13","exported":true},{"kind":"effect","name":"book","at":"18:15","exported":true}]}
 {"file":"harvest/ca31bada7b11/Home.skyview","entry":"view","items":[{"kind":"asset","name":"logo","at":"2:3"},{"kind":"screen","name":"Home","at":"1:1"}]}
+{"file":"harvest/ca417fcc912b/app.sky","entry":"module","items":[{"kind":"record","name":"Point","at":"1:15","exported":true},{"kind":"shared","name":"points","at":"6:8","shown":"[]"},{"kind":"view","name":"PointRow","at":"7:13","exported":true},{"kind":"flow","name":"all_points","at":"13:13","exported":true},{"kind":"effect","name":"note","at":"14:15","exported":true}]}
+{"file":"harvest/ca417fcc912b/Home.skyview","entry":"view","items":[{"kind":"import","name":"ui.Box","at":"2:3"},{"kind":"screen","name":"Home","at":"1:1"}]}
+{"file":"harvest/ca417fcc912b/ui/Box.skyview","entry":"view","items":[{"kind":"widget","name":"Chart","at":"3:3"},{"kind":"component","name":"Box","at":"1:1"}]}
 {"file":"harvest/ca83645fcd6e/app.sky","entry":"module","items":[{"kind":"shared","name":"n","at":"2:17","shown":"1","exported":true},{"kind":"pure","name":"p","at":"4:8","shown":"caller"}]}
 {"file":"harvest/ca83645fcd6e/Page.skyview","entry":"view","items":[{"kind":"import","name":"app","at":"2:3"},{"kind":"sheet","name":"","at":"3:3"},{"kind":"screen","name":"Page","at":"1:1"}]}
 {"file":"harvest/ca98b7619f3c/app.sky","entry":"module","items":[]}
