@@ -9,6 +9,7 @@ pub mod expand;
 pub mod expr;
 pub mod modules;
 pub mod names;
+pub mod payload;
 pub mod program;
 pub mod pure;
 pub mod relation;
