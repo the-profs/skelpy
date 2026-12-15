@@ -17,10 +17,13 @@ const root = resolve(import.meta.dir, "../..");
 // What one load read: each text, each file of bytes, the entry, and whether its tests were asked for.
 type Loaded = { from: string; entry: string; tests: boolean; files: Record<string, string>; blobs: Record<string, string> };
 
-// The test file that loaded the program, from the stack of the call.
+// The test file that loaded the program, from the stack of the call; a load the stack does not show, as a reload a
+// server makes from a timer, is of the file whose tests run now, since bun runs the files one after another.
+let current = "unknown";
 function testFile(): string {
   const at = /\/test\/[\w.-]+\.test\.ts/.exec(new Error().stack ?? "");
-  return at ? relative(root, `${root}${at[0]}`).replaceAll("\\", "/") : "unknown";
+  if (at) current = relative(root, `${root}${at[0]}`).replaceAll("\\", "/");
+  return current;
 }
 
 // A tree that remembers what is read from it, under the folder it is of.

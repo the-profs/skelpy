@@ -1,4 +1,4 @@
-about = "a program unknown loads: what check says of it, what map, surface, processing, and place say"
+about = "a program test/views.test.ts loads: what check says of it, what map, surface, processing, and place say"
 
 [[step]]
 run = ["check","app.sky","--json"]
