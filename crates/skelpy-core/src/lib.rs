@@ -6,6 +6,7 @@ pub mod check;
 pub mod errors;
 pub mod syntax;
 pub mod value;
+pub mod zones;
 
 /// The version of Skelpy this core is.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
