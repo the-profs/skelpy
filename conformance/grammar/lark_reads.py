@@ -1,19 +1,29 @@
 # The published Lark grammar, read by Lark itself, against what the grammar of the specification takes: for each file
 # of the programs of the conformance suite, `bun scripts/grammar.ts verdicts` says its rule and whether the grammar
-# takes it, on standard input, and Lark must say the same. Exits 1 at the first file they disagree on, and says which.
+# takes it, on standard input, and Lark must say the same. Lark reads a character at a time, as the grammar is written,
+# and is slow at it, so it reads the files outside the harvest, every file the grammar refuses, and one harvested file
+# in three, on every processor. Exits 1 when they disagree on a file, and says which.
 # It is not named lark.py, which Python would import in Lark's place.
+import os
 import sys
+import time
+from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 from lark import Lark
 from lark.exceptions import LarkError
 
-grammar = Path(__file__).resolve().parents[2] / "docs" / "spec" / "grammar" / "skelpy.lark"
-parser = Lark(grammar.read_text(encoding="utf-8"), start=["module", "view", "icon"], parser="earley", lexer="dynamic")
+GRAMMAR = Path(__file__).resolve().parents[2] / "docs" / "spec" / "grammar" / "skelpy.lark"
+parser = None
 
-count = 0
-for line in sys.stdin:
-    entry, verdict, path = line.rstrip("\n").split("\t", 2)
+
+def start():
+    global parser
+    parser = Lark(GRAMMAR.read_text(encoding="utf-8"), start=["module", "view", "icon"], parser="earley", lexer="dynamic")
+
+
+def read(item):
+    entry, verdict, path = item
     # Read as it is, with its line endings, as the grammar reads it.
     with open(path, encoding="utf-8", newline="") as file:
         text = file.read()
@@ -22,11 +32,34 @@ for line in sys.stdin:
         takes = True
     except LarkError:
         takes = False
-    if takes != (verdict == "takes"):
-        print(f"{path}: the grammar {'takes' if verdict == 'takes' else 'refuses'} it, and Lark {'takes' if takes else 'refuses'} it")
+    return path, verdict == "takes", takes, len(text)
+
+
+def chosen(lines):
+    harvested = 0
+    for line in lines:
+        entry, verdict, path = line.rstrip("\n").split("\t", 2)
+        if "/harvest/" in path.replace("\\", "/") and verdict == "takes":
+            harvested += 1
+            if harvested % 3 != 1:
+                continue
+        yield entry, verdict, path
+
+
+if __name__ == "__main__":
+    items = list(chosen(sys.stdin))
+    if not items:
+        print("no file was given")
         sys.exit(1)
-    count += 1
-if count == 0:
-    print("no file was given")
-    sys.exit(1)
-print(f"{count} files, read by Lark as the grammar reads them")
+    began = time.time()
+    wrong = []
+    characters = 0
+    with ProcessPoolExecutor(max_workers=os.cpu_count(), initializer=start) as pool:
+        for path, grammar, lark, size in pool.map(read, items, chunksize=8):
+            characters += size
+            if grammar != lark:
+                wrong.append(f"{path}: the grammar {'takes' if grammar else 'refuses'} it, and Lark {'takes' if lark else 'refuses'} it")
+    for line in wrong:
+        print(line)
+    print(f"{len(items)} files, {characters} characters, in {time.time() - began:.0f} s")
+    sys.exit(1 if wrong else 0)
