@@ -1,6 +1,7 @@
 //! The parser of a program: a `.sky` file, the setup of a view, and the pieces of a view's template, each read from
 //! its place so a mistake names that place.
 
+use super::ast::next_id;
 use super::ast::{
     Action, Aggregate, Alias, Arg, CallRef, Daily, Expr, ExprKind, Field, FieldValue, ForHead, GateCall, Item,
     ItemKind, Look, Lookup, Named, OldInput, OldScreen, OldUi, OldUiKind, Owned, Param, Part, Path, Pattern, Place,
@@ -199,11 +200,11 @@ fn deeper(span: Span, kind: ExprKind, kids: &[&Expr]) -> Result<Expr> {
             "name a part of it with let, or split it into pures",
         );
     }
-    Ok(Expr { span, kind, level })
+    Ok(Expr { span, kind, level, id: next_id() })
 }
 
 fn plain(span: Span, kind: ExprKind) -> Expr {
-    Expr { span, kind, level: 0 }
+    Expr { span, kind, level: 0, id: next_id() }
 }
 
 fn item(span: Span, kind: ItemKind) -> Item {
@@ -2576,7 +2577,7 @@ impl Parser {
                 let kids = [&left, &*row];
                 let level = deeper(op.span.clone(), ExprKind::None, &kids)?.level;
                 let kind = ExprKind::Related { who: Box::new(left), row, relation, roles, rows: None, by: None };
-                left = Expr { span: op.span, kind, level };
+                left = Expr { span: op.span, kind, level, id: next_id() };
                 continue;
             }
             let text = match &op.kind {
@@ -2591,6 +2592,7 @@ impl Parser {
                 span: op.span,
                 kind: ExprKind::Binop { op: text, a: Box::new(left), b: Box::new(right) },
                 level,
+                id: next_id(),
             };
         }
         Ok(left)
@@ -2603,7 +2605,7 @@ impl Parser {
             self.i += 1;
             let a = self.enter(Parser::unary)?;
             let level = deeper(span.clone(), ExprKind::None, &[&a])?.level;
-            return Ok(Expr { span, kind: ExprKind::Unop { op, a: Box::new(a) }, level });
+            return Ok(Expr { span, kind: ExprKind::Unop { op, a: Box::new(a) }, level, id: next_id() });
         }
         if self.is_kw("preview") {
             let span = self.eat_kw("preview")?;
@@ -2660,7 +2662,12 @@ impl Parser {
                 let mut kids: Vec<&Expr> = args.iter().collect();
                 kids.extend(in_.iter());
                 let level = deeper(e.span.clone(), ExprKind::None, &kids)?.level;
-                e = Expr { span: e.span, kind: ExprKind::Call { name, args, as_, in_: in_.map(Box::new) }, level };
+                e = Expr {
+                    span: e.span,
+                    kind: ExprKind::Call { name, args, as_, in_: in_.map(Box::new) },
+                    level,
+                    id: next_id(),
+                };
                 continue;
             }
             if self.is_sym(".") {
@@ -2696,7 +2703,7 @@ impl Parser {
                     let span = e.span.clone();
                     let kind =
                         ExprKind::Method { recv: Box::new(e), name, args, kind, as_, in_: in_.map(Box::new), purpose };
-                    e = Expr { span, kind, level };
+                    e = Expr { span, kind, level, id: next_id() };
                 } else if let Some(kind) = kind {
                     return fail_help(
                         &at,
@@ -2710,6 +2717,7 @@ impl Parser {
                         span,
                         kind: ExprKind::Field { a: Box::new(e), name, at: Some(at), rec: None, blank: None },
                         level,
+                        id: next_id(),
                     };
                 }
                 continue;
@@ -2720,7 +2728,7 @@ impl Parser {
                 self.eat_sym("]")?;
                 let level = deeper(e.span.clone(), ExprKind::None, &[&e, &i])?.level;
                 let span = e.span.clone();
-                e = Expr { span, kind: ExprKind::Index { a: Box::new(e), i: Box::new(i) }, level };
+                e = Expr { span, kind: ExprKind::Index { a: Box::new(e), i: Box::new(i) }, level, id: next_id() };
                 continue;
             }
             // On the line of the value's last token, as `5 eur` is on its amount's: a value written over lines has its
