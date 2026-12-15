@@ -560,3 +560,55 @@ pub fn walk_item<'a>(item: &'a Item, visit: &mut impl FnMut(&'a Expr)) {
         _ => {}
     }
 }
+
+/// Each expression of a block of statements, and everything inside each, to change.
+pub fn walk_stmts_mut(stmts: &mut [Stmt], visit: &mut impl FnMut(&mut Expr)) {
+    each_stmt_mut(stmts, &mut |stmt| {
+        for e in stmt_exprs_mut(stmt) {
+            walk_expr_mut(e, visit);
+        }
+    });
+}
+
+/// Each expression of nodes, and everything inside each, to change.
+pub fn walk_ui_mut(ui: &mut [Ui], visit: &mut impl FnMut(&mut Expr)) {
+    each_ui_mut(ui, &mut |node| {
+        for e in ui_exprs_mut(node) {
+            walk_expr_mut(e, visit);
+        }
+    });
+}
+
+/// Each expression of an item, and everything inside each, to change: what `walk_item` reaches.
+pub fn walk_item_mut(item: &mut Item, visit: &mut impl FnMut(&mut Expr)) {
+    match &mut item.kind {
+        ItemKind::Shared(ast::Shared { init, .. }) => walk_expr_mut(init, visit),
+        ItemKind::Pure(ast::Pure { body, .. }) | ItemKind::Migrate(ast::Migrate { body, .. }) => {
+            walk_expr_mut(body, visit);
+        }
+        ItemKind::View(ast::View { allow: Some(allow), .. })
+        | ItemKind::Message(ast::Message { allow: Some(allow), .. }) => walk_expr_mut(allow, visit),
+        ItemKind::Flow(ast::Flow { where_: Some(where_), .. }) => walk_expr_mut(where_, visit),
+        ItemKind::Invariant(ast::Invariant { expr, .. }) => walk_expr_mut(expr, visit),
+        ItemKind::Effect(ast::Effect { reads, body, .. }) => {
+            for read in reads {
+                if let Some(key) = &mut read.key {
+                    walk_expr_mut(key, visit);
+                }
+            }
+            walk_stmts_mut(body, visit);
+        }
+        ItemKind::Test(ast::Test { body, .. }) => walk_stmts_mut(body, visit),
+        ItemKind::Screen(screen) => {
+            if let Some(allow) = &mut screen.allow {
+                walk_expr_mut(allow, visit);
+            }
+            walk_stmts_mut(&mut screen.locals, visit);
+            walk_stmts_mut(&mut screen.presence, visit);
+            walk_stmts_mut(&mut screen.own, visit);
+            walk_ui_mut(&mut screen.ui, visit);
+        }
+        ItemKind::Component(ast::Component { own, .. }) => walk_stmts_mut(own, visit),
+        _ => {}
+    }
+}
