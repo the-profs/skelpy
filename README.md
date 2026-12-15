@@ -304,7 +304,7 @@ Skelpy suits applications where people share live data: bookings, orders, classe
 
 ## Contributing
 
-`bun test` runs the language's test suite, and `bun src/serve/cli.ts test` runs the tests of every program in the repository. Both must pass before you propose a change. See [CONTRIBUTING.md](CONTRIBUTING.md), and [SECURITY.md](SECURITY.md) to report a vulnerability.
+`bun test` runs the language's test suite, and `bun src/serve/cli.ts test examples` (and `projects`, and `measure`) runs the tests of the programs of the repository. Both must pass before you propose a change. See [CONTRIBUTING.md](CONTRIBUTING.md), and [SECURITY.md](SECURITY.md) to report a vulnerability.
 
 ## License
 

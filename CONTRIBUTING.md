@@ -11,10 +11,10 @@ bun test
 bun install && bun run types
 bun run bench
 bun src/serve/cli.ts dev examples/stock/stock.sky
-bun src/serve/cli.ts test
+bun src/serve/cli.ts test examples && bun src/serve/cli.ts test projects && bun src/serve/cli.ts test measure
 ```
 
-`bun test` is the suite of the language. It also checks that the documents name what is there: each link and each path they name, each command and flag of `skelpy` in the reference, each project in its list, each bench and each check in a browser in CI, and each design's status against the roadmap. `bun run types` checks the types of the source and the tests; it is the only step that installs anything, the types of Bun and the compiler, and CI runs it. `skelpy test` with no file runs the `test` blocks of every program under `examples/` and `projects/`.
+`bun test` is the suite of the language. It also checks that the documents name what is there: each link and each path they name, each command and flag of `skelpy` in the reference, each project in its list, each bench and each check in a browser in CI, and each design's status against the roadmap. `bun run types` checks the types of the source and the tests; it is the only step that installs anything, the types of Bun and the compiler, and CI runs it. `skelpy test` with no file runs the `test` blocks of every program under the folder it runs in; CI runs those of `examples/`, `projects/`, and `measure/`, the folders of programs, since `conformance/cases` holds programs that are wrong on purpose.
 
 Skelpy is being rebuilt in Rust, beside the TypeScript build, in the order of the [foundation roadmap](docs/foundation-roadmap.md); until its switch the command that is released is the TypeScript one. The Rust workspace is in `crates/`, built by the Rust that `rust-toolchain.toml` names, which `rustup` installs by itself:
 

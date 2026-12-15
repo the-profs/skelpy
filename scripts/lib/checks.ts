@@ -4,6 +4,12 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "fs";
 import { join } from "path";
 
+// The folders whose programs' tests are run, by CI, by the release, and by `bun run verify`. The other folders that
+// hold `.sky` files hold what is not a program to test: the cases of the conformance suite, many wrong on purpose,
+// and the fixtures the scripts serve.
+export const PROGRAMS = ["examples", "projects", "measure"];
+export const NOT_PROGRAMS = ["conformance", "scripts"];
+
 // Each bench: a file of `bench/` but `program.ts`, the program a bench measures.
 export function benches(root: string): string[] {
   return readdirSync(join(root, "bench"))

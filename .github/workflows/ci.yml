@@ -26,8 +26,10 @@ jobs:
         run: bun --version
       - name: Interpreter suite
         run: bun test
+      # The folders that hold programs; conformance/cases holds programs that are wrong on purpose.
       - name: Program tests
-        run: bun src/serve/cli.ts test
+        shell: bash
+        run: for folder in examples projects measure; do bun src/serve/cli.ts test $folder || exit 1; done
 
   # The new base in Rust (docs/foundation-roadmap.md), which grows beside the TypeScript build until its switch. The
   # Rust that builds it is the one rust-toolchain.toml names, installed by rustup, which every runner has.
@@ -109,9 +111,9 @@ jobs:
         with:
           bun-version: 1.4.5
       - name: Each test of each program, 500 seeds
-        run: bun src/serve/cli.ts test . --simulate --runs 500
+        run: for folder in examples projects measure; do bun src/serve/cli.ts test $folder --simulate --runs 500 || exit 1; done
       - name: Each test of each program on three nodes, 300 seeds
-        run: bun src/serve/cli.ts test . --simulate --nodes 3 --runs 300
+        run: for folder in examples projects measure; do bun src/serve/cli.ts test $folder --simulate --nodes 3 --runs 300 || exit 1; done
       - name: The security report of each project has all it asks for
         run: for project in projects/*/; do bun src/serve/cli.ts security "$project" --check --runs 200 || exit 1; done
 
