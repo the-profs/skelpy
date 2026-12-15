@@ -711,6 +711,22 @@ pub enum Source {
     Http,
 }
 
+impl Source {
+    /// Its name, as the program writes it.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Source::Env => "env",
+            Source::Connect => "connect",
+            Source::Postgres => "postgres",
+            Source::Mysql => "mysql",
+            Source::Sqlite => "sqlite",
+            Source::Model => "model",
+            Source::Http => "http",
+        }
+    }
+}
+
 /// An item, as it is written, and whether the file exports it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Item {

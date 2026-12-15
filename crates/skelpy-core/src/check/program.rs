@@ -65,6 +65,11 @@ impl<V> Ordered<V> {
         self.entries.iter().map(|(_, value)| value)
     }
 
+    /// The values, in their order, to change.
+    pub fn values_mut(&mut self) -> impl Iterator<Item = &mut V> {
+        self.entries.iter_mut().map(|(_, value)| value)
+    }
+
     /// The keys and the values, in their order.
     pub fn iter(&self) -> impl Iterator<Item = (&str, &V)> {
         self.entries.iter().map(|(key, value)| (key.as_str(), value))

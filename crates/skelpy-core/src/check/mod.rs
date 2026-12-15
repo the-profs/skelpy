@@ -20,5 +20,6 @@ pub mod schema;
 pub mod screen;
 pub mod shapes;
 pub mod tenant;
+pub mod typecheck;
 pub mod types;
 pub mod walk;

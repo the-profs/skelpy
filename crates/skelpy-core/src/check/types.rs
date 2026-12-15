@@ -87,3 +87,162 @@ impl Ty {
         out
     }
 }
+
+/// How a share of an amount is rounded to its smallest unit: to the nearer, and the even one when halfway; to the
+/// nearer, and up when halfway; toward zero; away from zero.
+pub const ROUNDINGS: [&str; 4] = ["half_even", "half_up", "down", "up"];
+
+impl Ty {
+    /// Any kind.
+    #[must_use]
+    pub fn any() -> Ty {
+        Ty::of(TyKind::Any)
+    }
+
+    /// An `Option` of a kind.
+    #[must_use]
+    pub fn opt(of: Ty) -> Ty {
+        Ty::of(TyKind::Opt(Box::new(of)))
+    }
+
+    /// A `List` of a kind.
+    #[must_use]
+    pub fn list(of: Ty) -> Ty {
+        Ty::of(TyKind::List(Box::new(of)))
+    }
+
+    /// Whether it is any kind.
+    #[must_use]
+    pub fn is_any(&self) -> bool {
+        self.kind == TyKind::Any
+    }
+
+    /// `t` with the mark of a person: whose value it holds.
+    #[must_use]
+    pub fn personal(&self, whose: Whose) -> Ty {
+        self.with_marks([&Marks { personal: Some(whose), ..Marks::default() }])
+    }
+
+    /// What a list or an Option holds, or none.
+    #[must_use]
+    pub fn inner(&self) -> Option<&Ty> {
+        match &self.kind {
+            TyKind::List(of) | TyKind::Opt(of) => Some(of),
+            _ => None,
+        }
+    }
+}
+
+/// A kind as a mistake names it.
+#[must_use]
+pub fn show(t: &Ty) -> String {
+    match &t.kind {
+        TyKind::Any => "a value".into(),
+        TyKind::Int => "Int".into(),
+        TyKind::Text => "Text".into(),
+        TyKind::Bool => "Bool".into(),
+        TyKind::Id => "Id".into(),
+        TyKind::Time => "Time".into(),
+        TyKind::Money(cur) => {
+            cur.as_ref().map_or_else(|| "Money".into(), |cur| format!("Money[{}]", cur.to_lowercase()))
+        }
+        TyKind::Tag(of) => of.clone().unwrap_or_else(|| "a tag".into()),
+        TyKind::Rec(name) => name.clone(),
+        TyKind::List(of) => {
+            if of.is_any() {
+                "List".into()
+            } else {
+                format!("List[{}]", show(of))
+            }
+        }
+        TyKind::Opt(of) => {
+            if of.is_any() {
+                "an Option".into()
+            } else {
+                format!("Option[{}]", show(of))
+            }
+        }
+        TyKind::Secret => "a secret".into(),
+    }
+}
+
+/// A kind as it is written, with `Replica[...]` around a value that holds a copy that may be old, and `Personal[...]`
+/// around a person's.
+#[must_use]
+pub fn show_marked(t: &Ty) -> String {
+    let inner = if t.marks.copies.is_empty() { show(t) } else { format!("Replica[{}]", show(t)) };
+    if t.marks.personal.is_some() { format!("Personal[{inner}]") } else { inner }
+}
+
+/// `t` without the mark of a person: what `declassify` publishes of many. Inside too: a mean is an Option of what it
+/// averaged.
+#[must_use]
+pub fn unpersonal(t: &Ty) -> Ty {
+    let mut out = t.clone();
+    out.marks.personal = None;
+    out.kind = match out.kind {
+        TyKind::Opt(of) => TyKind::Opt(Box::new(unpersonal(&of))),
+        TyKind::List(of) => TyKind::List(Box::new(unpersonal(&of))),
+        other => other,
+    };
+    out
+}
+
+/// Whether a value of kind `got` may be put where `want` is asked for.
+#[must_use]
+pub fn fits(got: &Ty, want: &Ty) -> bool {
+    use TyKind as K;
+    // A secret goes only where a secret is asked for, which no value written, shown, or sent is.
+    if got.kind == K::Secret || want.kind == K::Secret {
+        return got.kind == want.kind;
+    }
+    if got.is_any() || want.is_any() {
+        return true;
+    }
+    if let K::Opt(of) = &got.kind {
+        return matches!(&want.kind, K::Opt(want) if fits(of, want));
+    }
+    if let K::Opt(want) = &want.kind {
+        return fits(got, want);
+    }
+    match (&got.kind, &want.kind) {
+        (K::Money(a), K::Money(b)) | (K::Tag(a), K::Tag(b)) => a.is_none() || b.is_none() || a == b,
+        (K::Rec(a), K::Rec(b)) => a == b,
+        (K::List(a), K::List(b)) => fits(a, b),
+        (K::Money(_) | K::Tag(_) | K::Rec(_) | K::List(_), _) => false,
+        (a, b) => std::mem::discriminant(a) == std::mem::discriminant(b),
+    }
+}
+
+/// The one kind that two values share, or none when they cannot.
+#[must_use]
+pub fn join(a: &Ty, b: &Ty) -> Option<Ty> {
+    if a.is_any() {
+        return Some(b.clone());
+    }
+    if b.is_any() {
+        return Some(a.clone());
+    }
+    if let (TyKind::Opt(x), TyKind::Opt(y)) = (&a.kind, &b.kind) {
+        return join(x, y).map(Ty::opt);
+    }
+    if fits(a, b) {
+        let vague = matches!(b.kind, TyKind::Money(None) | TyKind::Tag(None));
+        return Some(if vague { a.clone() } else { b.clone() });
+    }
+    fits(b, a).then(|| a.clone())
+}
+
+/// The source of a copy on one side that is the other side as it is now: the copy as it is marked, and the source.
+#[must_use]
+pub fn mixed_source(copy: &Ty, current: &Ty) -> Option<(String, String)> {
+    for source in &current.marks.sources {
+        if copy.marks.copies.contains(source) {
+            return Some((source.clone(), source.clone()));
+        }
+        if copy.marks.copies.contains(ANY_SOURCE) {
+            return Some((ANY_SOURCE.into(), source.clone()));
+        }
+    }
+    None
+}
