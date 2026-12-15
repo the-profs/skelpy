@@ -17,7 +17,7 @@ use super::replica::replica_record;
 use super::types::{
     ANY_SOURCE, Marks, ROUNDINGS, Ty, TyKind, Whose, fits, join, mixed_source, show, show_marked, unpersonal,
 };
-use super::walk::{any_stmt, children, inner_blocks, inner_uis_mut, walk_ui};
+use super::walk::{any_stmt, children, inner_blocks, inner_uis_mut, walk_expr, walk_ui};
 use crate::errors::suggest::{did_you_mean, slip, slip_in_file};
 use crate::errors::{CompileError, Found, Replace, Result, Span};
 use crate::syntax::ast::{
@@ -625,6 +625,23 @@ impl<'a> Checker<'a> {
 
     fn declare_shared(&mut self, item: &'a ast::Shared) {
         let mut t = self.expr(&item.init, &mut Scope::default());
+        // A start is worked out when the program starts, before there is any state, so a pure it calls reads none.
+        let mut reading: Vec<(&Span, &str, String)> = Vec::new();
+        walk_expr(&item.init, &mut |e| {
+            if let ExprKind::Call { name, .. } | ExprKind::Preview { name, .. } = &e.kind
+                && self.prog.pures.contains(name)
+                && let Some(read) = pure_reads(self.prog, name, &mut BTreeSet::new()).into_iter().next()
+            {
+                reading.push((&e.span, name, read));
+            }
+        });
+        for (span, name, read) in reading {
+            self.err(
+                span,
+                format!("{name} reads {read}, and the start of {} is worked out before there is any state", item.name),
+                Some("a start calls only pures that read nothing but their arguments".into()),
+            );
+        }
         if let Some(ty) = &item.ty {
             let want = self.unmarked(ty, &item.name);
             if !fits(&t, &want) {
@@ -655,11 +672,17 @@ impl<'a> Checker<'a> {
     }
 
     // What every body may read: the shared state, and the names the server gives.
-    fn globals(&self) -> Scope {
+    // The shared state, which every body may read.
+    fn state(&self) -> Scope {
         let mut scope = Scope::default();
         for (name, ty) in self.shared.iter() {
             scope.0.insert(name, (ty.clone(), true));
         }
+        scope
+    }
+
+    fn globals(&self) -> Scope {
+        let mut scope = self.state();
         scope.set("caller", id());
         // The organisation a call runs in, in a program with a tenant.
         if self.prog.tenant.is_some() {
@@ -748,8 +771,10 @@ impl<'a> Checker<'a> {
             return;
         }
         self.typing.insert(pure.name.clone());
-        let globals = self.globals();
-        let mut scope = self.param_scope(&pure.params, &globals);
+        // A pure reads its arguments and the shared state, wherever it is called: what a call or a window has besides,
+        // the caller, the clock, a secret, is given to it as an argument.
+        let state = self.state();
+        let mut scope = self.param_scope(&pure.params, &state);
         let want = self.declared(&pure.ret);
         let got = self.expr(&pure.body, &mut scope);
         self.typing.remove(&pure.name);
@@ -1689,6 +1714,25 @@ impl<'a> Checker<'a> {
         let prog = self.prog;
         if let Some(found) = scope.get(n) {
             return found.clone();
+        }
+        // The body being typed is a pure's, which reads its arguments and the shared state only.
+        if self.at.starts_with("pure ") {
+            if let Some(outer) = self.globals().get(n).cloned() {
+                self.err(
+                    &e.span,
+                    format!("a pure reads its arguments and the shared state, and not {n}"),
+                    Some("give it to the pure as an argument".into()),
+                );
+                return outer;
+            }
+            if prog.secret(n).is_some() {
+                self.err(
+                    &e.span,
+                    format!("a pure reads its arguments and the shared state, and not the secret {n}"),
+                    Some("read the secret in an effect".into()),
+                );
+                return Ty::of(TyKind::Secret);
+            }
         }
         if let Some(tag) = prog.tags.get(n) {
             return Ty::of(TyKind::Tag(Some(tag.clone())));

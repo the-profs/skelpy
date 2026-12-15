@@ -1,0 +1,76 @@
+// Every expression the evaluator knows, as pures, so that conformance/spec/eval.jsonl calls each on arguments of
+// its kinds: what each gives, and how each stops.
+
+enum Stage { Draft, Paid, Shipped }
+
+record Line {
+  id: Id
+  qty: Int
+  price: Money[eur]
+  name: Text
+  stage: Stage
+}
+
+shared kept: List[Line] = []
+shared start: Int = 3 * 4 - 2
+shared label: Text = "count: {3 + 4}"
+shared answer: Int = add(20, 22)
+
+pure add(a: Int, b: Int) -> Int { a + b }
+pure sub(a: Int, b: Int) -> Int { a - b }
+pure mul(a: Int, b: Int) -> Int { a * b }
+pure div(a: Int, b: Int) -> Int { a / b }
+pure rem(a: Int, b: Int) -> Int { a % b }
+pure neg(a: Int) -> Int { -a }
+pure compare(a: Int, b: Int) -> List[Bool] { [a < b, a > b, a <= b, a >= b, a == b, a != b] }
+pure logic(a: Bool, b: Bool) -> List[Bool] { [a and b, a or b, not a] }
+pure lowest(a: Int, b: Int) -> Int { min(a, b) }
+pure highest(a: Text, b: Text) -> Text { max(a, b) }
+
+pure money_add(a: Money[eur], b: Money[eur]) -> Money[eur] { a + b - 1 eur }
+pure money_times(a: Money[eur], n: Int) -> Money[eur] { a * n }
+pure money_neg(a: Money[eur]) -> Money[eur] { -a }
+pure money_less(a: Money[eur], b: Money[eur]) -> Bool { a < b }
+pure cheaper(a: Money[eur], b: Money[eur]) -> Money[eur] { min(a, b) }
+pure in_euros(n: Int) -> Money[eur] { n eur }
+pure share(a: Money[eur], p: Int) -> List[Money[eur]] {
+  [a.percent(p, "half_even"), a.percent(p, "half_up"), a.percent(p, "down"), a.percent(p, "up")]
+}
+pure parts(a: Money[eur], n: Int) -> List[Money[eur]] { a.split(n) }
+
+pure sizes(t: Text) -> List[Int] { [t.length(), t.trim().length()] }
+pure cases(t: Text) -> List[Text] { [t.trim(), t.lower(), t.upper()] }
+pure tests(t: Text, u: Text) -> List[Bool] { [t.contains(u), t.starts_with(u), t.ends_with(u)] }
+pure joined(t: Text, u: Text) -> Text { t + "-" + u }
+pure twice(t: Text, u: Text) -> Text { "{t}{u}" }
+pure said(t: Text, n: Int) -> Text { "{t} has {n} and {n * 2}" }
+pure number(t: Text) -> Option[Int] { Int.parse(t) }
+pure identity(t: Text) -> Option[Id] { Id.parse(t) }
+pure read(id: Id) -> Text { id.short() }
+
+pure ends(xs: List[Int]) -> List[Option[Int]] { [xs.first(), xs.last()] }
+pure longer(xs: List[Int], x: Int) -> List[Int] { append(xs, x) + [xs.length()] }
+pure at(xs: List[Int], i: Int) -> Option[Int] { xs[i] }
+pure total(xs: List[Int]) -> Int { sum(xs) { x in x } }
+pure over(xs: List[Int], x: Int) -> Int { count(xs) { y in y > x } }
+pure middle(xs: List[Int]) -> Option[Int] { mean(xs) { x in x } }
+pure tens(xs: List[Int]) -> List[Int] { map(xs) { x in x * 10 where x > 2 } }
+pure folded(xs: List[Int]) -> Int { fold(xs, 1) { acc, x in acc * 2 + x } }
+
+pure value(lines: List[Line]) -> Money[eur] { sum(lines, 0 eur) { l in l.price * l.qty where l.stage is Paid } }
+pure average(lines: List[Line]) -> Option[Money[eur]] { mean(lines) { l in l.price } }
+pure cheapest(lines: List[Line]) -> Option[Line] { first(lines) { l in l.qty > 0 } by price }
+pure dearest(lines: List[Line]) -> Option[Line] { last(lines) { l in true } by price }
+pure latest(lines: List[Line]) -> Option[Line] { last(lines) { l in l.stage is Shipped } }
+pure named(lines: List[Line], id: Id) -> Text {
+  if lines[id] is some(found) and found.qty > 1 { found.name } else { "none" }
+}
+pure stage(lines: List[Line], id: Id) -> Option[Stage] {
+  if lines[id] is some(found) { some(found.stage) } else { none }
+}
+pure made(id: Id, n: Int) -> Line { Line { id: id, qty: n, price: n eur, name: "line {n}", stage: Draft } }
+pure field_of(l: Option[Line]) -> Option[Int] { if l is some(found) { some(found.qty) } else { none } }
+pure is_none(l: Option[Line]) -> List[Bool] { [l is none, l is some] }
+pure first_name(lines: List[Line]) -> Text { if lines.first() is some(l) { add_name(l.name) } else { label } }
+pure add_name(t: Text) -> Text { "{t} of {start}" }
+pure everything() -> Int { count(kept) { l in true } + start }

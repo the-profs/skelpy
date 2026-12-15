@@ -3,6 +3,7 @@
 
 use super::{Personal, Rec, Value};
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 /// A day, in milliseconds: a value kept for a time is cleared at the end of a day.
 pub const DAY: i64 = 86_400_000;
@@ -34,10 +35,12 @@ pub fn seal_value(value: Value, mark: &impl Fn(&str, &str) -> Mark, now: Option<
         Value::List(_) | Value::Some(_) | Value::Personal(_) => {
             value.map_children(&mut |child| seal_value(child, mark, now))
         }
-        Value::Rec(Rec { fields, ty: Some((name, version)) }) => {
-            if mark(&name, "") == Mark::NoRecord {
-                return Value::Rec(Rec { fields, ty: Some((name, version)) });
+        Value::Rec(rec) if rec.ty.is_some() => {
+            let Some((name, version)) = &rec.ty else { return Value::Rec(rec) };
+            if mark(name, "") == Mark::NoRecord {
+                return Value::Rec(rec);
             }
+            let fields = &rec.fields;
             let sealed = fields
                 .iter()
                 .map(|(key, field)| {
@@ -45,7 +48,7 @@ pub fn seal_value(value: Value, mark: &impl Fn(&str, &str) -> Mark, now: Option<
                         return (key.clone(), Value::Forgotten);
                     }
                     let inner = seal_value(field.reveal().clone(), mark, now);
-                    let Mark::Personal { subject, keep } = mark(&name, key) else { return (key.clone(), inner) };
+                    let Mark::Personal { subject, keep } = mark(name, key) else { return (key.clone(), inner) };
                     let whose = fields
                         .iter()
                         .find(|(other, _)| *other == subject)
@@ -62,7 +65,7 @@ pub fn seal_value(value: Value, mark: &impl Fn(&str, &str) -> Mark, now: Option<
                     (key.clone(), Value::Personal(personal))
                 })
                 .collect();
-            Value::Rec(Rec { fields: sealed, ty: Some((name, version)) })
+            Value::Rec(Arc::new(Rec { fields: sealed, ty: Some((name.clone(), *version)) }))
         }
         other => other,
     }
@@ -152,7 +155,7 @@ fn walk_marks<'a>(value: &'a Value, rows: &mut Vec<&'a Value>, domain: &str, vis
             walk_marks(&personal.value, rows, domain, visit);
         }
         Value::List(items) => {
-            for item in items {
+            for item in items.iter() {
                 match item.field("id").filter(|_| matches!(item, Value::Rec(_))) {
                     Some(id) => {
                         rows.push(id);
@@ -197,14 +200,14 @@ mod tests {
     const BRUNO: [u8; 16] = [2; 16];
 
     fn note(author: [u8; 16], text: Value) -> Value {
-        Value::Rec(Rec {
+        Value::Rec(Arc::new(Rec {
             fields: vec![
                 ("id".into(), Value::Id([9; 16])),
                 ("author".into(), Value::Id(author)),
                 ("text".into(), text),
             ],
             ty: Some(("Note".into(), 1)),
-        })
+        }))
     }
 
     fn marks(record: &str, field: &str) -> Mark {
@@ -218,7 +221,7 @@ mod tests {
     #[test]
     fn a_person_s_field_is_marked_with_whose_it_is_and_its_day() {
         let now = 3 * DAY + 5;
-        let sealed = seal_value(Value::List(vec![note(ANNA, Value::text("hi"))]), &marks, Some(now));
+        let sealed = seal_value(Value::List(vec![note(ANNA, Value::text("hi"))].into()), &marks, Some(now));
         let text = sealed.items()[0].field("text").unwrap();
         let Value::Personal(personal) = text else { panic!("{text:?}") };
         assert_eq!(
@@ -243,7 +246,7 @@ mod tests {
                 readers,
             })
         };
-        let row = Value::List(vec![personal(vec![Value::Id(BRUNO), Value::Id([3; 16])])]);
+        let row = Value::List(vec![personal(vec![Value::Id(BRUNO), Value::Id([3; 16])])].into());
         assert!(holds_personal(&row));
         assert_eq!(for_viewer(row.clone(), Some(&Value::Id(ANNA))).items(), &[personal(vec![])]);
         assert_eq!(for_viewer(row.clone(), None).items(), &[Value::Sealed]);
@@ -254,7 +257,7 @@ mod tests {
 
     #[test]
     fn the_marks_are_indexed_by_person_and_row() {
-        let sealed = seal_value(Value::List(vec![note(ANNA, Value::text("hi"))]), &marks, None);
+        let sealed = seal_value(Value::List(vec![note(ANNA, Value::text("hi"))].into()), &marks, None);
         let (mut index, mut forgotten) = (Marks::new(), HashSet::from([Value::Id(ANNA).key()]));
         index_marks(&mut index, &mut forgotten, &sealed, "notes");
         let place = format!("notes:{}", Value::Id([9; 16]).key());

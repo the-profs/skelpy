@@ -393,6 +393,7 @@ fn quote(text: &str, out: &mut String) {
 mod tests {
     use super::*;
     use crate::value::{Personal, Rec};
+    use std::sync::Arc;
 
     fn plain(value: &Value) -> String {
         json_of(value, &mut |_| Json::Text("a person's value".into())).line()
@@ -433,7 +434,7 @@ mod tests {
 
     #[test]
     fn a_value_is_json_as_a_service_reads_it() {
-        let shown = Value::Rec(Rec {
+        let shown = Value::Rec(Arc::new(Rec {
             fields: vec![
                 ("title".into(), Value::text("Late \"one\"\n")),
                 ("price".into(), Value::Money { amount: -1250, currency: "EUR".into() }),
@@ -442,7 +443,7 @@ mod tests {
                 ("tag".into(), Value::Tag("orders.Paid".into())),
             ],
             ty: Some(("Shown".into(), 1)),
-        });
+        }));
         assert_eq!(
             plain(&shown),
             r#"{"title":"Late \"one\"\n","price":{"amount":"-12.50","currency":"EUR"},"at":null,"big":"9007199254740992","tag":"orders.Paid"}"#
@@ -459,7 +460,7 @@ mod tests {
             until: None,
             readers: vec![],
         });
-        let list = Value::List(vec![personal, Value::Sealed, Value::Forgotten]);
+        let list = Value::List(vec![personal, Value::Sealed, Value::Forgotten].into());
         assert_eq!(plain(&list), r#"["a person's value","a person's value","forgotten"]"#);
     }
 

@@ -240,6 +240,43 @@ describe("nested expressions", () => {
     expect(() => load(`shared n = 0\ninvariant Id.new() != Id.new()\nscreen Page { text "x" }`)).toThrow(/Id.new is only available inside an effect/);
   });
 
+  test("a start calls a pure that reads only its arguments, and not one that reads the state", () => {
+    // The start compiled, and the server stopped as it started: the pure was not a value it knew there.
+    const started = `
+      record Box { n: Int }
+      pure doubled(n: Int) -> Int { n * 2 }
+      shared limit: Int = doubled(50)
+      shared boxes: List[Box] = [Box { n: doubled(2) }]
+      test "the start" {
+        expect limit == 100
+        expect boxes == [Box { n: 4 }]
+      }
+    `;
+    expect(new World(load(started)).runTests()).toEqual([]);
+    const reads = `shared stock: Int = 3\npure left() -> Int { stock }\nshared shown: Int = left()\nscreen Page { text "x" }`;
+    expect(() => load(reads)).toThrow(/left reads stock, and the start of shown is worked out before there is any state/);
+  });
+
+  test("a pure reads its arguments and the shared state, wherever it is called", () => {
+    // Each compiled, and an effect that called the pure stopped: a server gives a pure nothing else.
+    expect(() => load(`pure me() -> Id { caller }\nscreen Page { text "x" }`)).toThrow(/a pure reads its arguments and the shared state, and not caller/);
+    expect(() => load(`secret key = env("KEY")\npure ok(t: Text) -> Bool { key.verify(t) }\nscreen Page { text "x" }`)).toThrow(/a pure reads its arguments and the shared state, and not the secret key/);
+    const given = `
+      shared owners: List[Id] = []
+      pure mine(who: Id) -> Bool { count(owners) { o in o == who } > 0 }
+      effect claim() locks owners {
+        allow not mine(caller)
+        owners <- append(owners, caller)
+      }
+      test "claim" {
+        session anna
+        claim() as anna
+        expect count(owners) { o in true } == 1
+      }
+    `;
+    expect(new World(load(given)).runTests()).toEqual([]);
+  });
+
   test("money cannot be divided from a nested expression", () => {
     expect(() => load(`
       shared price = 1250 eur

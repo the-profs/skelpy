@@ -57,9 +57,3 @@ pub trait Tree {
     /// The folder at a path from this one, when the tree is on a disk.
     fn at(&self, relative: &str) -> Option<Box<dyn Tree>>;
 }
-
-/// Two texts in the order JavaScript sorts them, by their units of UTF-16.
-#[must_use]
-pub fn js_order(a: &str, b: &str) -> std::cmp::Ordering {
-    a.encode_utf16().cmp(b.encode_utf16())
-}

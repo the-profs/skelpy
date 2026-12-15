@@ -92,7 +92,14 @@ and with each other. `syntax.jsonl` is what the parser of the TypeScript build r
 the cases, and in the texts the grammar writes at random: the items of each, by their kind, their name, their place,
 and the expressions that stand alone written back, or its mistake, with its place, its help, and how many mistakes it
 is. `bun scripts/syntax.ts` writes it, `test/syntax.test.ts` says when it is not current, and the parser of the Rust
-build is held to it, `crates/skelpy-core/tests/syntax.rs`.
+build is held to it, `crates/skelpy-core/tests/syntax.rs`. `eval.jsonl` is what the evaluator of the TypeScript build
+gives of each program of the cases that compiles: the value each shared starts with, and each pure called ten times,
+as a server calls it, with the shared state, on arguments made from the kinds of its parameters, the first call on the
+first of each kind's values and the second on the last, so zero, the empty ones, the ends of 64 bits, and the longest
+text are reached, and the rest at random from a seed: each value as its bytes in hex, and a call that stops as what it
+says. `flows/eval/library` is a program of every expression the evaluator knows, for the record to call. `bun
+scripts/eval.ts` writes it, `test/eval.test.ts` says when it is not current, and the virtual machine of the Rust build
+is held to it, `crates/skelpy-runtime/tests/eval.rs`.
 
 [The grammar](../docs/spec/grammar.md) is held by the files of the cases themselves: `test/grammar.test.ts` reads every
 `.sky`, `.skyview`, and icon of them with the grammar, and with the parser, and they agree on each, but where the
@@ -167,7 +174,7 @@ that ports that code, whose *Done when* waits on it. A program each test loads i
 | `access` | harvest: what the compiler refuses of a click or a tabindex | B9, the contrast the window works out |
 | `account` | flows: a device linked by its code, its devices, signed out | B8, the routes' edges |
 | `address` | harvest, flows: a screen with an argument, back, a refused screen | B6 and B8, addresses read back |
-| `aggregate` | harvest | B6, the totals as they move |
+| `aggregate` | harvest; `spec/eval.jsonl` | B4, the values of a mean and of a map, in `crates/skelpy-core/src/eval/machine.rs`; B6, the totals as they move |
 | `ai` | flows: `mcp`, `map`, `check --json` | B10, the tools' inside |
 | `alignment`, `docs` | none: they hold the repository's documents | B12, into the workspace, with what they check |
 | `boundary` | flows: refused routes, frames, and addresses | B6 and B8, the limits of a call and a window |
@@ -178,6 +185,7 @@ that ports that code, whose *Done when* waits on it. A program each test loads i
 | `databases` | none yet: they need PostgreSQL and MySQL | B7, with cases against the three databases |
 | `diagnostics`, `errors`, `names`, `types`, `kinds`, `fields`, `moved`, `wire`, `widget` | harvest: what `check` says of each program; flows: `explain`, `check --fix` | B3, the checker's inside |
 | `durability`, `keys`, `store`, `person` | flows: logs of every store, a checkpoint, forget, copy, restore | B5 |
+| `eval` | none: it says `spec/eval.jsonl` is current | B4, by the record it holds current |
 | `for`, `lookup`, `owned`, `reads`, `relation`, `shapes`, `tenant`, `total`, `purpose` | harvest | B6, what a call does and what a window is sent |
 | `grammar` | the files of every program of the cases; `spec/syntax.jsonl` | B2: `crates/skelpy-core/tests/syntax.rs`, with the parser against the grammar by the texts it writes, and what is on a line |
 | `log` | the logs of `flows/logs`, read as `docs/spec/log.md` says | B5 |
@@ -188,7 +196,7 @@ that ports that code, whose *Done when* waits on it. A program each test loads i
 | `protocols` | `docs/spec/protocols.md`, against the routes, the frames, and the tools; flows: windows, the operator, gates, a cluster, `mcp` | B8, B9, and B10, each with its side |
 | `recap` | harvest; flows where a fix is a command's | each with its area |
 | `simulate` | flows: `test --simulate`, `--seed`; `spec/seeds.json` | B6 |
-| `skelpy` | harvest; flows: windows, calls, the operator | B4 and B6 |
+| `skelpy` | harvest; flows: windows, calls, the operator; `spec/eval.jsonl` | B4, a preview and a row read by its key, in `crates/skelpy-core/src/eval/`; B6 |
 | `surface` | harvest; flows: `surface`, `why` | B10 |
 | `syntax` | none: it says `spec/syntax.jsonl` is current | B2, by the record it holds current |
 | `update` | flows: `check --log`, a server that takes over | B6 and B8 |

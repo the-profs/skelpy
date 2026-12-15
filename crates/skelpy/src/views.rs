@@ -9,13 +9,13 @@ use skelpy_core::check::modules::Unit;
 use skelpy_core::check::names::declared_name;
 use skelpy_core::check::walk::children;
 use skelpy_core::package::Tree;
-use skelpy_core::package::js_order;
 use skelpy_core::package::read::read_units;
 use skelpy_core::syntax::ast::{
     Action, Expr, ExprKind, Item, ItemKind, Look, OldInput, OldUi, OldUiKind, Param, Part, Pattern, SType, Stmt,
     StmtKind,
 };
 use skelpy_core::syntax::show::{show_expr, show_param};
+use skelpy_core::text::order;
 use skelpy_core::value::json::{Json, js_number};
 use std::collections::{HashMap, HashSet};
 
@@ -562,7 +562,7 @@ impl<'a> Writer<'a> {
             match names {
                 Some(names) => {
                     let mut sorted = names.clone();
-                    sorted.sort_by(|a, b| js_order(a, b));
+                    sorted.sort_by(|a, b| order(a, b));
                     setup.push(format!("  import {module} {{ {} }}", sorted.join(", ")));
                 }
                 None => setup.push(format!("  import {module}")),
@@ -573,11 +573,11 @@ impl<'a> Writer<'a> {
         }
         for (package, names) in &self.used_names {
             let mut sorted = names.clone();
-            sorted.sort_by(|a, b| js_order(a, b));
+            sorted.sort_by(|a, b| order(a, b));
             setup.push(format!("  use {package} {{ {} }}", sorted.join(", ")));
         }
         let mut views = self.views.clone();
-        views.sort_by(|a, b| js_order(a, b));
+        views.sort_by(|a, b| order(a, b));
         for view in views {
             setup.push(format!("  import {view}"));
         }

@@ -1,0 +1,3 @@
+shared stock: Int = 3
+pure left() -> Int { stock }
+shared shown: Int = left()

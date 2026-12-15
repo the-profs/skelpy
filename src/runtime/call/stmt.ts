@@ -1,4 +1,4 @@
-import type { Env, FoldStat } from "../../eval/eval.ts";
+import type { Env } from "../../eval/eval.ts";
 import type { SExpr } from "../../syntax/expr.ts";
 import { crossingText, type Event } from "../../log/log.ts";
 import type { Item, Stmt } from "../../syntax/parser.ts";
@@ -35,7 +35,6 @@ export type StmtHost = {
   readonly shared: Map<string, Value>;
   readonly sessions: Map<string, SessionState>;
   readonly forcedFull: Set<string>;
-  readonly foldStats: Map<string, FoldStat>;
   readonly turnForgets: Value[];
   readonly turnFiled: Map<string, Value>;
   readonly turnSchedule: Value[];
@@ -45,7 +44,6 @@ export type StmtHost = {
   readonly tells: { op: string; arg: string; args: Value[]; who?: string; tenant?: Value }[];
   readonly log: Event[];
   readonly presentCount: number;
-  pendingFold: FoldStat | null;
   effectResult: Value;
   lastOutcome: Outcome;
   forcedCaller: Value | undefined;
@@ -89,11 +87,9 @@ export function runStmts(host: StmtHost, body: Stmt[], env: Env, writes: [string
       continue;
     }
     if (stmt.k === "let") {
-      host.pendingFold = null;
       // The checker has allowed an effect here only as the whole of the line; anything else is a value.
       const value = stmt.expr.k === "call" && host.prog.effects.has(stmt.expr.name) ? host.invoke(stmt.expr, env, session) : host.ev(stmt.expr, env);
       env.set(stmt.name, value);
-      if (host.pendingFold) host.foldStats.set(stmt.name, host.pendingFold);
       continue;
     }
     if (stmt.k === "queueFull") {

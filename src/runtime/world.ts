@@ -1,7 +1,6 @@
 import { isAbsolute, join } from "path";
 import { createHash, createHmac, timingSafeEqual } from "crypto";
 import { compile } from "../check/compile.ts";
-import { personalAccess } from "../check/personal.ts";
 import { FLOW_CAP, type Program, type QueueNeed } from "../check/program.ts";
 import { schemaHeader, schemaProblems, type SchemaHeader } from "../check/schema.ts";
 import { runQuery, type Database } from "./query.ts";
@@ -239,8 +238,6 @@ export class World {
   private unsealed = false;
   private logSalt: Uint8Array | null = null;
   private rewrite = false;
-  private pendingFold: { collection: string; rows: number; personal: boolean } | null = null;
-  private foldStats = new Map<string, { collection: string; rows: number; personal: boolean }>();
   private declassifyAt = new Map<string, bigint>();
   store: ((bytes: Uint8Array) => void) | null = null;
   // `seq` is the number of the event a frame holds, for a store that finds events by it.
@@ -305,8 +302,10 @@ export class World {
       next.at = nextEvery(next, this.time);
       this.everyNext.push(next);
     }
+    // A start is worked out as any value of the program is, with its pures and the versions of its records; the
+    // checker has seen to it that the pures it calls read no state.
     for (const shared of prog.shared.values()) {
-      this.shared.set(shared.name, evalExpr(shared.init, new Map()));
+      this.shared.set(shared.name, this.ev(shared.init, new Map()));
     }
     const screen = [...prog.screens.values()][0];
     if (screen) this.screen = screen.name;
@@ -1200,23 +1199,19 @@ export class World {
     const turnReads = this.turnReads;
     const turnSchedule = this.turnSchedule;
     const turnDeclassify = this.turnDeclassify;
-    const foldStats = this.foldStats;
     const turnGateKey = this.turnGateKey;
     const forcedGateKey = this.forcedGateKey;
     const forcedThen = this.forcedThen;
     const turnForgets = this.turnForgets;
     const turnFiled = this.turnFiled;
     const effectResult = this.effectResult;
-    const pendingFold = this.pendingFold;
     this.readsOn = true;
     this.turnReads = new Map();
     this.turnSchedule = [];
     this.turnDeclassify = NONE;
-    this.foldStats = new Map();
     this.turnForgets = [];
     this.turnFiled = new Map();
     this.effectResult = NONE;
-    this.pendingFold = null;
     this.turnGateKey = "";
     this.forcedGateKey = "";
     this.forcedThen = null;
@@ -1228,14 +1223,12 @@ export class World {
         this.turnReads = turnReads;
         this.turnSchedule = turnSchedule;
         this.turnDeclassify = turnDeclassify;
-        this.foldStats = foldStats;
         this.turnGateKey = turnGateKey;
         this.forcedGateKey = forcedGateKey;
         this.forcedThen = forcedThen;
         this.turnForgets = turnForgets;
         this.turnFiled = turnFiled;
         this.effectResult = effectResult;
-        this.pendingFold = pendingFold;
       },
     };
   }
@@ -1387,13 +1380,9 @@ export class World {
       idNew: () => this.newId(),
       versions: this.prog.version,
       textMax: this.textMax,
-      personal: (field) => personalAccess(this.prog, field.rec, field.name),
       onRead: (name) => {
         if (!this.readsOn || !this.prog.shared.has(name) || this.turnReads.has(name)) return;
         this.turnReads.set(name, this.seq);
-      },
-      onFold: (stat) => {
-        this.pendingFold = stat;
       },
       declassify: (expr, value) => this.declassify(expr, value),
       onAggregate: (expr, rows, each) => {
@@ -3644,7 +3633,6 @@ export class World {
       get shared() { return w.shared; },
       get sessions() { return w.sessions; },
       get forcedFull() { return w.forcedFull; },
-      get foldStats() { return w.foldStats; },
       get turnForgets() { return w.turnForgets; },
       setStart: (name, value) => {
         w.starts.set(name, value);
@@ -3658,8 +3646,6 @@ export class World {
       get tells() { return w.tells; },
       get log() { return w.log; },
       get presentCount() { return w.present.size; },
-      get pendingFold() { return w.pendingFold; },
-      set pendingFold(value) { w.pendingFold = value; },
       get effectResult() { return w.effectResult; },
       set effectResult(value) { w.effectResult = value; },
       get lastOutcome() { return w.lastOutcome; },

@@ -218,6 +218,7 @@ mod tests {
     use crate::syntax::ast::SType;
     use crate::syntax::parser::parse;
     use crate::value::{Rec, Value};
+    use std::sync::Arc;
 
     const NOTES: &str = "record Note {\n  id: Id\n  body: Text\n}\n\nmessage Brief(Note) {\n  allow anyone\n  body\n}\n\nshared notes: List[Note] = []\n\neffect write(body: Text, n: Int, price: Money[eur]) {\n  allow anyone\n}\n";
 
@@ -226,10 +227,10 @@ mod tests {
     }
 
     fn rec(fields: &[(&str, Value)], ty: Option<&str>) -> Value {
-        Value::Rec(Rec {
+        Value::Rec(Arc::new(Rec {
             fields: fields.iter().map(|(name, value)| ((*name).to_string(), value.clone())).collect(),
             ty: ty.map(|ty| (ty.to_string(), 1)),
-        })
+        }))
     }
 
     fn named(name: &str) -> SType {

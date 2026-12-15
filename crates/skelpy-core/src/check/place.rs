@@ -79,7 +79,7 @@ impl Groups {
 
     fn join(&mut self, a: &str, b: &str) {
         let (x, y) = (self.find(a), self.find(b));
-        let (low, high) = if crate::package::js_order(&x, &y).is_le() { (x, y) } else { (y, x) };
+        let (low, high) = if crate::text::order(&x, &y).is_le() { (x, y) } else { (y, x) };
         if low != high {
             self.0.insert(high, low);
         }
@@ -172,7 +172,7 @@ pub fn plan(prog: &Program) -> Plan {
         names.insert(name, Placement::Group(group.clone()));
         let mut members = grouped.get(&group).cloned().unwrap_or_default();
         members.push(name.to_string());
-        members.sort_by(|a, b| crate::package::js_order(a, b));
+        members.sort_by(|a, b| crate::text::order(a, b));
         grouped.insert(group, members);
         if !why.contains(name) {
             why.insert(
@@ -216,7 +216,7 @@ pub fn plan(prog: &Program) -> Plan {
 pub fn place_text(prog: &Program, plan: &Plan, node_of_group: Option<&dyn Fn(&str) -> String>) -> String {
     let mut lines = Vec::new();
     let mut sorted: Vec<(&str, &Placement)> = plan.names.iter().collect();
-    sorted.sort_by(|a, b| crate::package::js_order(a.0, b.0));
+    sorted.sort_by(|a, b| crate::text::order(a.0, b.0));
     for (name, place) in sorted {
         let at = match place {
             Placement::Group(group) => format!(

@@ -1,6 +1,7 @@
 //! The bytes of a value (docs/spec/values.md): a byte that says its kind, then what the kind holds, little-endian.
 
 use super::{Personal, Rec, Value};
+use std::sync::Arc;
 
 const NONE: u8 = 0;
 const BOOL: u8 = 1;
@@ -105,7 +106,7 @@ fn write(value: &Value, out: &mut Vec<u8>) -> Result<(), TooLong> {
         Value::List(items) => {
             out.push(LIST);
             length(items.len(), out)?;
-            for item in items {
+            for item in items.iter() {
                 write(item, out)?;
             }
         }
@@ -240,13 +241,13 @@ impl Reader<'_> {
                 for _ in 0..n {
                     items.push(self.value()?);
                 }
-                Value::List(items)
+                Value::List(items.into())
             }
-            REC => Value::Rec(Rec { fields: self.fields()?, ty: None }),
+            REC => Value::Rec(Arc::new(Rec { fields: self.fields()?, ty: None })),
             TYPED => {
                 let name = self.text()?;
                 let version = self.i64()?;
-                Value::Rec(Rec { ty: Some((name, version)), fields: self.fields()? })
+                Value::Rec(Arc::new(Rec { ty: Some((name, version)), fields: self.fields()? }))
             }
             TAG => Value::Tag(self.text()?),
             SOME => Value::Some(Box::new(self.value()?)),

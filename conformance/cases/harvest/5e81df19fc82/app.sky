@@ -1,0 +1,10 @@
+
+      record Box { n: Int }
+      pure doubled(n: Int) -> Int { n * 2 }
+      shared limit: Int = doubled(50)
+      shared boxes: List[Box] = [Box { n: doubled(2) }]
+      test "the start" {
+        expect limit == 100
+        expect boxes == [Box { n: 4 }]
+      }
+    
