@@ -94,6 +94,31 @@ pub enum PureKind {
     Server,
 }
 
+/// How an effect holds what it needs while it runs: alone, or beside others that hold rows of it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    /// Alone.
+    Exclusive,
+    /// Beside the calls that hold other rows of it.
+    Intent,
+}
+
+/// What an effect holds while it runs: a scalar (level 0), a collection (2), or a row of one (3), by the parameter that
+/// names the row.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct QueueNeed {
+    /// The level, which orders what is taken.
+    pub level: u8,
+    /// The key it is held by.
+    pub key: String,
+    /// The shared name.
+    pub name: String,
+    /// How it is held.
+    pub mode: Mode,
+    /// The parameter that names the row.
+    pub param: Option<String>,
+}
+
 /// A name a screen keeps for its window, a `local` or a `presence`, and the kind the checker found for it.
 #[derive(Clone, Debug)]
 pub struct WindowName {
