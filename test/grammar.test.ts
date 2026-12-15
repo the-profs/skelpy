@@ -69,9 +69,9 @@ describe("the grammar", () => {
 
   test("takes every file of the programs of the cases that the parser reads, and only those but by its rules", () => {
     const wrong: string[] = [];
-    for (const { path, entry } of programFiles(join(root, "conformance/cases"))) {
+    for (const { path, name, entry } of programFiles(join(root, "conformance/cases"))) {
       const text = readFileSync(path, "utf8");
-      const { mistake, old } = parsed(entry, text, path.slice(root.length + 1));
+      const { mistake, old } = parsed(entry, text, name);
       // A screen of nodes in a module is read only so that `check --fix` can move it to a view: it is not Skelpy.
       if (old) continue;
       const read = recognizer.read(entry, text);
