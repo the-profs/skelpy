@@ -28,7 +28,7 @@ The order in which [the foundation](design/foundation.md) is built: Skelpy in Ru
 | A4 | The specifications | Done, 15 December 2026: [the bytes of a value](spec/values.md), [the grammar](spec/grammar.md), [the log](spec/log.md), [the generator of a seed](spec/seed.md), and [the protocols](spec/protocols.md); in CI, Lark and llama.cpp read every program of the cases with the published grammars, as the grammar does |
 | B1 | Values and their bytes | Done, 15 December 2026: `crates/skelpy-core/src/value/`; the logs kept in SQLite decode with B5, which reads SQLite |
 | B2 | The syntax | Done, 15 December 2026: `crates/skelpy-core/src/syntax/`; the pieces of code of a view for `skelpy move` come with the tools (B10) |
-| B3 | The checker | In progress: the kinds of mistakes, the names a slip meant, the edits of a fix, and a mistake as a person reads it (`crates/skelpy-core/src/errors/`) |
+| B3 | The checker | In progress: the kinds of mistakes, the names a slip meant, the edits of a fix, and a mistake as a person reads it (`crates/skelpy-core/src/errors/`); the walks of the checker (`crates/skelpy-core/src/check/walk.rs`); each expression named apart, so the checker keeps its kind beside it, and each declaration a struct of its own; left, the passes of `src/check/` and the reading of a program's files for `skelpy check` |
 | B4 | The evaluator and the tests | Not started |
 | B5 | The log | Not started |
 | B6 | The runtime | Not started |
