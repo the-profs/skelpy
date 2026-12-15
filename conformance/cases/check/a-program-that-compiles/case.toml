@@ -1,0 +1,5 @@
+about = "check says a program that compiles is ok, with how many screens and effects it has"
+
+[[step]]
+run = ["check", "app.sky"]
+stdout = "app.sky: ok (0 screens, 1 effect)\n"

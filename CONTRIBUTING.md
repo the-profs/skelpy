@@ -25,7 +25,9 @@ cargo test --workspace
 cargo deny check
 ```
 
-CI runs the first three on Linux, Windows, and macOS, and `cargo deny check` on Linux: each crate the workspace uses must have a licence `deny.toml` allows, come from crates.io, and have no known vulnerability.
+The [conformance suite](conformance/README.md) holds the behaviour of `skelpy` from outside its code, so the Rust build is measured against what the TypeScript build does: `cargo run -p skelpy-conformance -- conformance/cases -- bun src/serve/cli.ts`.
+
+CI runs the first three, and the conformance suite against the TypeScript build, on Linux, Windows, and macOS, and `cargo deny check` on Linux: each crate the workspace uses must have a licence `deny.toml` allows, come from crates.io, and have no known vulnerability.
 
 `bun run bench` runs each file of `bench/`, and CI runs each on Linux: each fails when something it measures gets slower as what it measures grows, and says what it measured in its first lines. `bun scripts/release.ts --host` builds the command and the stock server for this system and starts them, as the release does. `bun run verify` runs, on Linux, macOS, or Windows, the suite, the program tests, the benchmarks, the release build and, when Playwright is installed, each check in a real browser: each script of `scripts/` that opens one, `scripts/tls.ts` among them, which needs `openssl`, and the `browser.ts` of each project.
 
