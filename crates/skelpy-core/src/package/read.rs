@@ -19,7 +19,8 @@ use crate::value::json::{Json, parse_json};
 use std::collections::HashMap;
 use std::sync::Arc;
 
-type Out<T> = Result<T, Failure>;
+/// What reading a program gives, or why it could not be read.
+pub type Out<T> = Result<T, Failure>;
 
 fn fail<T>(span: &Span, reason: impl Into<String>) -> Out<T> {
     Err(Failure::Mistake(CompileError::new(span.clone(), reason)))
@@ -52,6 +53,8 @@ pub struct Reading {
     pub assets: Vec<(String, String)>,
     /// The style of each package the program uses.
     pub styles: Vec<(String, String)>,
+    /// The files of the program itself, which are its own to change, and not a package's.
+    pub own: Vec<String>,
 }
 
 impl Reading {
@@ -62,11 +65,27 @@ impl Reading {
         }
     }
 
+    // A file of the program itself, remembered.
+    fn remember_own(&mut self, file: &str, text: &str) {
+        self.remember(file, text);
+        if !self.own.iter().any(|one| one == file) {
+            self.own.push(file.to_string());
+        }
+    }
+
     /// The text of a file read, by the name its places carry.
     #[must_use]
     pub fn source(&self, file: &str) -> Option<&str> {
         self.sources.iter().find(|(one, _)| one == file).map(|(_, text)| text.as_str())
     }
+}
+
+/// The files of the program whose entry holds `source`, each a module or a view, read from its folder, before the
+/// packages it uses are read and before it is checked.
+pub fn read_units(source: &str, tree: &dyn Tree, entry: &str) -> (Out<Vec<Unit>>, Reading) {
+    let mut reading = Reading::default();
+    let result = program_units(source, tree, entry, false, &mut reading);
+    (result, reading)
 }
 
 /// The program whose entry holds `source`, read from its folder: each module it imports, its views, and the packages
@@ -752,7 +771,7 @@ fn program_units(source: &str, tree: &dyn Tree, entry: &str, tests: bool, readin
     let entry_name = main.map_or(entry_module, |main| main[..main.len() - ".sky".len()].replace('/', "."));
     for file in &views {
         let body = read_source(&tree.read(file).map_err(Failure::Said)?.unwrap_or_default());
-        modules.reading.remember(file, &body);
+        modules.reading.remember_own(file, &body);
         let mut items = parse_view(&body, &label(file))?;
         for item in &mut items {
             let span = item.span.clone();
@@ -793,7 +812,7 @@ fn program_units(source: &str, tree: &dyn Tree, entry: &str, tests: bool, readin
             let last = module.rsplit('.').next().unwrap_or(module);
             if last.starts_with(|c: char| c.is_ascii_uppercase()) && tree.list(dir).iter().any(|one| one == name) {
                 let text = tree.read(&svg).map_err(Failure::Said)?.unwrap_or_default();
-                modules.reading.remember(&svg, &read_source(&text));
+                modules.reading.remember_own(&svg, &read_source(&text));
                 view_paths.push(module.clone());
                 icon_units.push(Unit {
                     path: module.clone(),
@@ -849,7 +868,7 @@ impl Modules<'_> {
         let file = format!("{base}.test.sky");
         let Some(text) = self.tree.read(&file).map_err(Failure::Said)? else { return Ok(items) };
         let body = read_source(&text);
-        self.reading.remember(&file, &body);
+        self.reading.remember_own(&file, &body);
         let added = parse(&body, Some(&label(&file)))?;
         for item in &added {
             if !matches!(item.kind, ItemKind::Test(_) | ItemKind::Pure(_) | ItemKind::Import { .. }) {
@@ -925,7 +944,7 @@ impl Modules<'_> {
             };
         };
         let body = read_source(&text);
-        self.reading.remember(&file, &body);
+        self.reading.remember_own(&file, &body);
         let items = parse(&body, Some(&label(&file)))?;
         let items = self.with_tests(path, items)?;
         self.parsed.push((path.to_string(), items));
@@ -1034,7 +1053,7 @@ fn read_texts(tree: &dyn Tree, paths: &[String], span: &Span, reading: &mut Read
             Ok(None) => return fail(span, format!("{path} is not in the program's folder")),
             Ok(Some(text)) => text,
         };
-        reading.remember(path, &text);
+        reading.remember_own(path, &text);
         // What is wrong in it is the JSON's, and a person's editor shows where: what an engine that reads it says differs
         // from one engine to another, so it is not said.
         let Some(data) = parse_json(&text) else { return fail(span, format!("{path} is not JSON")) };

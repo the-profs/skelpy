@@ -2,12 +2,14 @@
 
 use crate::End;
 use crate::args::Parsed;
+use crate::fix::fix_program;
 use skelpy_core::check::program::Program;
 use skelpy_core::errors::CompileError;
 use skelpy_core::errors::diagnostics::diagnostics;
 use skelpy_core::errors::render::{COMMAND, render_errors};
+use skelpy_core::package::Failure;
 use skelpy_core::package::manifest::check_manifest;
-use skelpy_core::package::{Failure, Reading, resolve_program};
+use skelpy_core::package::read::{Reading, resolve_program};
 use skelpy_core::syntax::lexer::read_source;
 use skelpy_core::value::json::{Json, parse_json};
 use skelpy_runtime::disk::DiskTree;
@@ -96,7 +98,7 @@ fn lines_of<'a>(source: &'a str, reading: &'a Reading) -> impl Fn(Option<&str>) 
 
 /// Runs `skelpy check`.
 pub fn run(args: &Parsed) -> End {
-    for flag in ["--fix", "--log", "--db"] {
+    for flag in ["--log", "--db"] {
         if args.has(flag) {
             eprintln!(
                 "skelpy: check {flag} is not in the build in Rust yet; the command is `bun src/serve/cli.ts check {flag}`"
@@ -108,6 +110,21 @@ pub fn run(args: &Parsed) -> End {
         Ok(file) => file,
         Err(why) => return End::Failed(why),
     };
+    if args.has("--fix") {
+        let (made, _, notes) = match fix_program(&file) {
+            Ok(fixed) => fixed,
+            Err(why) => return End::Failed(why),
+        };
+        for item in &made {
+            println!("{}:{}:{}: {}", item.file, item.line, item.col, item.title);
+        }
+        for note in &notes {
+            println!("note: {note}");
+        }
+        if made.is_empty() {
+            println!("nothing the compiler is sure how to mend");
+        }
+    }
     let (source, result, reading) = match read_program(&file) {
         Ok(read) => read,
         Err(why) => return End::Failed(why),
