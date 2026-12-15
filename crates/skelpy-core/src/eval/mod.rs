@@ -7,7 +7,6 @@
 pub mod code;
 mod library;
 pub mod machine;
-pub mod rows;
 
 use crate::errors::Span;
 use crate::syntax::ast::SType;

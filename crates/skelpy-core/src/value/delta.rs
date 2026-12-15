@@ -1,6 +1,7 @@
 //! What a window is sent of a list of rows that changed: the rows new or changed, the keys of those gone, and the
 //! order when it is not the one the window would keep, `{drop, k: "delta", order?, upsert}`.
 
+use super::list::List;
 use super::{Rec, Value};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -23,7 +24,7 @@ pub fn is_delta(value: &Value) -> bool {
 /// The delta from the rows a window holds, `before`, to the rows it is to hold, `after`.
 #[must_use]
 pub fn row_delta(before: Option<&Value>, after: &Value) -> Value {
-    let before = before.map_or(&[][..], Value::items);
+    let before = before.map_or(List::empty(), Value::items);
     let after = after.items();
     let previous: HashMap<String, &Value> = before.iter().map(|row| (row_key(row), row)).collect();
     // The rows of `after` by their keys, the last of a key the one kept, in the order of their first place.
@@ -63,17 +64,17 @@ pub fn row_delta(before: Option<&Value>, after: &Value) -> Value {
 pub fn apply_delta(current: Option<&Value>, delta: &Value) -> Value {
     let dropped: HashSet<&str> = delta
         .field("drop")
-        .map_or(&[][..], Value::items)
+        .map_or(List::empty(), Value::items)
         .iter()
         .filter_map(|item| if let Value::Text(key) = item { Some(&**key) } else { None })
         .collect();
     let mut kept: Vec<Value> = current
-        .map_or(&[][..], Value::items)
+        .map_or(List::empty(), Value::items)
         .iter()
         .filter(|row| !dropped.contains(row_key(row).as_str()))
         .cloned()
         .collect();
-    for row in delta.field("upsert").map_or(&[][..], Value::items) {
+    for row in delta.field("upsert").map_or(List::empty(), Value::items) {
         let key = row_key(row);
         match kept.iter().position(|item| row_key(item) == key) {
             Some(at) => kept[at] = row.clone(),

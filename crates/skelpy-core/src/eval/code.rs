@@ -120,10 +120,11 @@ pub(crate) enum Op {
     Contains,
     /// `of`, the times a name is among the names.
     Of,
-    /// A count from zero, in a name of the frame.
-    Start(u16),
-    /// The next item of the list to the name `item`, counted in `at`, or on at `exit` when there is none.
-    Next { list: u16, at: u16, item: u16, exit: u32 },
+    /// A walk of the list on top begun.
+    Walk,
+    /// The next item of the last walk begun to the name `item`, or, when there is none, the walk ended and on at
+    /// `exit`.
+    Next { item: u16, exit: u32 },
     /// The rows and values of a map begin.
     Gather,
     /// The row and the value on top are kept.
@@ -418,16 +419,11 @@ impl Builder<'_> {
         }
     }
 
-    // A list on top, walked: the names of the list and of the count, and the operation that ends the walk, whose
-    // exit is patched where the walk ends.
-    fn walk(&mut self, word: &str) -> (u16, u16) {
+    // A walk of the list on top begun, once it is found to be a list.
+    fn walk(&mut self, word: &str) {
         let text = self.code.str(format!("{word} expects a list"));
         self.op(Op::ListOf(text));
-        let list = self.slot();
-        self.op(Op::Store(list));
-        let at = self.slot();
-        self.op(Op::Start(at));
-        (list, at)
+        self.op(Op::Walk);
     }
 
     #[allow(clippy::too_many_lines)]
@@ -645,7 +641,7 @@ impl Builder<'_> {
 
     fn fold(&mut self, list: &Expr, init: &Expr, acc: &str, item: &str, body: &Expr) {
         self.expr(list);
-        let (rows, at) = self.walk("fold");
+        self.walk("fold");
         self.expr(init);
         let carried = self.slot();
         self.op(Op::Store(carried));
@@ -654,7 +650,7 @@ impl Builder<'_> {
         self.scope.push((acc.to_string(), carried));
         self.scope.push((item.to_string(), each));
         let top = self.here();
-        let next = self.op(Op::Next { list: rows, at, item: each, exit: 0 });
+        let next = self.op(Op::Next { item: each, exit: 0 });
         self.expr(body);
         self.op(Op::Store(carried));
         self.op(Op::Jump(top));
@@ -676,12 +672,12 @@ impl Builder<'_> {
         where_: Option<&Expr>,
     ) {
         self.expr(list);
-        let (rows, at) = self.walk("map");
+        self.walk("map");
         self.op(Op::Gather);
         let each = self.slot();
         self.scope.push((item.to_string(), each));
         let top = self.here();
-        let next = self.op(Op::Next { list: rows, at, item: each, exit: 0 });
+        let next = self.op(Op::Next { item: each, exit: 0 });
         if let Some(where_) = where_ {
             self.expr(where_);
             self.op(Op::JumpUnless(top));
