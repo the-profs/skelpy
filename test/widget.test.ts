@@ -41,6 +41,13 @@ describe("a widget", () => {
     expect(programMap(prog).screens[0]!.calls).toEqual(["note"]);
   });
 
+  test("is drawn by a component that declares it, in the screen the component is put in", () => {
+    const box = '<skelpy setup>\n  props(t: Text)\n  import widget Chart from "widgets/chart.js" {\n    title: Option[Text]\n  }\n</skelpy>\n<template>\n  <div><Chart :title="t" /></div>\n</template>\n';
+    const home = '<skelpy setup screen home>\n  import ui.Box\n</skelpy>\n\n<template>\n  <main><Box t="x" /></main>\n</template>\n';
+    const prog = programOf({ ...files(""), "Home.skyview": home, "ui/Box.skyview": box });
+    expect(mapText(programMap(prog))).toContain("screen Home runs widgets/chart.js");
+  });
+
   test("is checked where it is used", () => {
     expect(said(`<Chart :points="all_points" />`)).toEqual([]);
     expect(said(`<Chart />`)).toEqual(["Chart needs points"]);
