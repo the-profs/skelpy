@@ -80,7 +80,11 @@ A text that holds the two braces `{{` writes them `{{open}}`.
 with their text, and bytes that are not a value; `seeds.json`, the first numbers and identities of some seeds of the
 simulation ([the generator of a seed](../docs/spec/seed.md)), which the runner makes with a generator of its own. The runner reads them with a reader of its own, written from the
 specification, and the TypeScript build's tests read them with its codec, so the two agree with the specification
-and with each other.
+and with each other. `syntax.jsonl` is what the parser of the TypeScript build reads in each file of the programs of
+the cases, and in the texts the grammar writes at random: the items of each, by their kind, their name, their place,
+and the expressions that stand alone written back, or its mistake, with its place, its help, and how many mistakes it
+is. `bun scripts/syntax.ts` writes it, `test/syntax.test.ts` says when it is not current, and the parser of the Rust
+build is held to it, `crates/skelpy-core/tests/syntax.rs`.
 
 [The grammar](../docs/spec/grammar.md) is held by the files of the cases themselves: `test/grammar.test.ts` reads every
 `.sky`, `.skyview`, and icon of them with the grammar, and with the parser, and they agree on each, but where the
@@ -167,7 +171,7 @@ that ports that code, whose *Done when* waits on it. A program each test loads i
 | `diagnostics`, `errors`, `names`, `types`, `kinds`, `fields`, `moved`, `wire`, `widget` | harvest: what `check` says of each program; flows: `explain`, `check --fix` | B3, the checker's inside |
 | `durability`, `keys`, `store`, `person` | flows: logs of every store, a checkpoint, forget, copy, restore | B5 |
 | `for`, `lookup`, `owned`, `reads`, `relation`, `shapes`, `tenant`, `total`, `purpose` | harvest | B6, what a call does and what a window is sent |
-| `grammar` | the files of every program of the cases | B2, the parser against the grammar |
+| `grammar` | the files of every program of the cases; `spec/syntax.jsonl` | B2: `crates/skelpy-core/tests/syntax.rs`, with the parser against the grammar by the texts it writes, and what is on a line |
 | `log` | the logs of `flows/logs`, read as `docs/spec/log.md` says | B5 |
 | `measure` | none: the measure of agents, a tool of the repository | B12, with the measure |
 | `modules`, `packages` | harvest; flows: `move`, `graph`, the packages | B3 and B10 |
@@ -178,6 +182,7 @@ that ports that code, whose *Done when* waits on it. A program each test loads i
 | `simulate` | flows: `test --simulate`, `--seed`; `spec/seeds.json` | B6 |
 | `skelpy` | harvest; flows: windows, calls, the operator | B4 and B6 |
 | `surface` | harvest; flows: `surface`, `why` | B10 |
+| `syntax` | none: it says `spec/syntax.jsonl` is current | B2, by the record it holds current |
 | `update` | flows: `check --log`, a server that takes over | B6 and B8 |
 | `values` | `spec/values.json` | B1: `crates/skelpy-core/tests/bytes.rs` |
 | `views` | harvest; the checks in a browser | B9 |

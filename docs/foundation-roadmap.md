@@ -27,7 +27,7 @@ The order in which [the foundation](design/foundation.md) is built: Skelpy in Ru
 | A3 | The conformance cases | Done, 15 December 2026 |
 | A4 | The specifications | Done, 15 December 2026: [the bytes of a value](spec/values.md), [the grammar](spec/grammar.md), [the log](spec/log.md), [the generator of a seed](spec/seed.md), and [the protocols](spec/protocols.md); in CI, Lark and llama.cpp read every program of the cases with the published grammars, as the grammar does |
 | B1 | Values and their bytes | Done, 15 December 2026: `crates/skelpy-core/src/value/`; the logs kept in SQLite decode with B5, which reads SQLite |
-| B2 | The syntax | Not started |
+| B2 | The syntax | Done, 15 December 2026: `crates/skelpy-core/src/syntax/`; the pieces of code of a view for `skelpy move` come with the tools (B10) |
 | B3 | The checker | Not started |
 | B4 | The evaluator and the tests | Not started |
 | B5 | The log | Not started |
@@ -95,7 +95,7 @@ Each step ports what it names, with the structure of [the foundation](design/fou
 
 **B1. Values and their bytes.** `src/value/`: values, the codec, JSON, personal values, deltas, and the names of kinds, in `skelpy-core`. What of `src/value/` asks the program goes with the step that knows it: the kinds of a value against the program's types, of a call's arguments, a window's values, and the words of `skelpy call` (`kind.ts`), with the checker (B3), which gives the marks of a person's fields to the sealing of a value; and the places of the rows of a list (`rows.ts`), the sealing of a list against the one before it, and the bytes a patch shares, with the runtime (B6). *Done when:* every example of [the bytes of a value](spec/values.md) is read as its value and written to the same bytes, and every frame of the logs of A3 kept in the file form decodes and is written to the same bytes; those kept in SQLite decode with B5.
 
-**B2. The syntax.** `src/syntax/`: the lexer, the parser, the views (`.skyview`), and how an expression is shown. *Done when:* every program of the cases parses, the mistakes of syntax are the same, at the same place, and the parser agrees with [the grammar](spec/grammar.md) as `test/grammar.test.ts` holds it.
+**B2. The syntax.** `src/syntax/`: the lexer, the parser, the views (`.skyview`), and how an expression is shown. *Done when:* every program of the cases parses, the mistakes of syntax are the same, at the same place, and the parser agrees with [the grammar](spec/grammar.md) as `test/grammar.test.ts` holds it: `conformance/spec/syntax.jsonl` records what the TypeScript parser reads of each program of the cases and of the texts the grammar writes at random, and the parser in Rust reads the same. A program may nest 200 deep in any build, so a program is read on a stack of its own, of the size that takes.
 
 **B3. The checker.** `src/check/` and `src/errors/`, and `src/value/kind.ts`: names, modules, kinds and the kinds of values from outside, effects, personal values and purposes, organisations, relations, shapes, places, schema, the screens and their components, and the mistakes with their pages and edits. *Done when:* every `check` case passes.
 

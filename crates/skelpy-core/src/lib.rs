@@ -2,6 +2,8 @@
 //! with their bytes, the virtual machine, and the standard library. It does no I/O, so it builds for every target,
 //! WebAssembly included, and the same code runs a pure on the server, in a window, and in a test.
 
+pub mod errors;
+pub mod syntax;
 pub mod value;
 
 /// The version of Skelpy this core is.

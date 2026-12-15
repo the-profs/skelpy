@@ -1,0 +1,3009 @@
+//! The parser of a program: a `.sky` file, the setup of a view, and the pieces of a view's template, each read from
+//! its place so a mistake names that place.
+
+use super::ast::{
+    Action, Aggregate, Alias, Arg, CallRef, Daily, Expr, ExprKind, Field, FieldValue, ForHead, GateCall, Item,
+    ItemKind, Look, Lookup, Named, OldInput, OldScreen, OldUi, OldUiKind, Owned, Param, Part, Path, Pattern, Place,
+    Purpose, Read, SType, Screen, Secret, SheetRole, Source, Step, Stmt, StmtKind, Unop, WasName, WidgetEvent,
+};
+use super::lexer::{StrPart, Tok, TokKind, UI_WORDS, lex, prec, read_source};
+use super::show::{quoted, show_expr, show_type};
+use crate::errors::{CompileError, Replace, Result, Span};
+use std::collections::HashSet;
+use std::sync::Arc;
+
+/// The units of a duration, `5.min`.
+pub const UNITS: &[&str] = &["ms", "min", "day", "s", "days", "year", "years"];
+
+/// The calls whose block, `count(rows) { r in r.paid }`, says what they do with each row.
+pub const AGGREGATES: &[&str] = &["fold", "map", "sum", "count", "mean", "first", "last"];
+
+/// Three small letters after an amount are its currency, `5 eur`, but for the words that may follow a value in a
+/// form: `shared n = 0 was old_n`, and `after 0.ms remind() in org key k`.
+pub const NOT_CURRENCIES: &[&str] = &["was", "key"];
+
+/// What a package gives a program: kinds that are named and stand on their own.
+pub const EXPORTABLE: &[&str] = &["record", "enum", "view", "message", "pure", "effect", "component"];
+
+/// What a file of a program may give the other files: every declaration with a name.
+pub const MODULE_EXPORTABLE: &[&str] = &[
+    "record",
+    "enum",
+    "view",
+    "message",
+    "pure",
+    "effect",
+    "component",
+    "shared",
+    "flow",
+    "secret",
+    "gate",
+    "purpose",
+    "old-screen",
+    "old-component",
+];
+
+/// How deep a program may nest: an expression in another, a block in another.
+const MAX_DEPTH: u32 = 200;
+
+/// The items of a `.sky` file.
+///
+/// # Errors
+///
+/// The mistakes of its syntax: the one that stopped it, with those read past before it.
+pub fn parse(source: &str, file: Option<&Arc<str>>) -> Result<Vec<Item>> {
+    on_stack(|| {
+        let mut parser = Parser::new(lex(&read_source(source), file, None)?);
+        parser.finish(Parser::program)
+    })
+}
+
+/// How much stack a reading of a program may take: a program may nest 200 deep, and each level is a few calls of the
+/// parser, whose frames are larger in a build that is not optimized. It is reserved, and taken only as it is used.
+const STACK: usize = 64 * 1024 * 1024;
+
+/// `read` run where the stack holds the deepest program the language takes, whatever stack its caller has: on a
+/// thread of its own, but on WebAssembly, which has none, where the build gives the stack.
+///
+/// # Panics
+///
+/// When `read` panics, or the system gives no thread.
+pub fn on_stack<T: Send>(read: impl FnOnce() -> T + Send) -> T {
+    #[cfg(not(target_family = "wasm"))]
+    {
+        std::thread::scope(|scope| {
+            let reader =
+                std::thread::Builder::new().stack_size(STACK).spawn_scoped(scope, read).expect("a thread to read on");
+            reader.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+        })
+    }
+    #[cfg(target_family = "wasm")]
+    read()
+}
+
+/// The setup of a view, read from its place, `at`.
+///
+/// # Errors
+///
+/// The mistakes of its syntax.
+pub fn parse_setup(source: &str, file: &Arc<str>, at: &Span, view: &ViewHead) -> Result<Vec<Item>> {
+    whole(source, file, at, |p| p.setup(view))
+}
+
+/// An expression of a view, read from its place.
+///
+/// # Errors
+///
+/// The mistakes of its syntax, and anything after it.
+pub fn parse_expr_at(source: &str, file: &Arc<str>, at: &Span) -> Result<Expr> {
+    whole(source, file, at, Parser::expr)
+}
+
+/// A condition of a view, read from its place.
+///
+/// # Errors
+///
+/// The mistakes of its syntax, and anything after it.
+pub fn parse_condition_at(source: &str, file: &Arc<str>, at: &Span) -> Result<Expr> {
+    whole(source, file, at, Parser::condition)
+}
+
+/// An action of a view, read from its place.
+///
+/// # Errors
+///
+/// The mistakes of its syntax, and anything after it.
+pub fn parse_action_at(source: &str, file: &Arc<str>, at: &Span) -> Result<Action> {
+    whole(source, file, at, Parser::action)
+}
+
+/// An action of an event of a view, with the condition after `when` that it waits on.
+///
+/// # Errors
+///
+/// The mistakes of its syntax, and anything after it.
+pub fn parse_on_at(source: &str, file: &Arc<str>, at: &Span) -> Result<(Action, Option<Expr>)> {
+    whole(source, file, at, |p| {
+        let action = p.action()?;
+        if !p.is_word("when") {
+            return Ok((action, None));
+        }
+        p.eat_word("when")?;
+        Ok((action, Some(p.condition()?)))
+    })
+}
+
+/// The head of an `s-for`, read from its place.
+///
+/// # Errors
+///
+/// The mistakes of its syntax, and anything after it.
+pub fn parse_for_at(source: &str, file: &Arc<str>, at: &Span) -> Result<ForHead> {
+    whole(source, file, at, |p| p.for_head(at))
+}
+
+/// What a view's setup is of: its name, whether it is a screen, and its place.
+#[derive(Clone, Debug)]
+pub struct ViewHead {
+    /// The name.
+    pub name: String,
+    /// Whether it is a screen.
+    pub screen: bool,
+    /// Its place.
+    pub span: Span,
+}
+
+// A piece read whole: what follows it in its text is a mistake.
+fn whole<T>(source: &str, file: &Arc<str>, at: &Span, read: impl FnOnce(&mut Parser) -> Result<T>) -> Result<T> {
+    let mut parser = Parser::new(lex(source, Some(file), Some(at))?);
+    parser.finish(|p| {
+        let out = read(p)?;
+        p.done()?;
+        Ok(out)
+    })
+}
+
+// A hole of a text, lexed where it stands, so a mistake in it is placed in the file.
+fn parse_expr_only(source: &str, at: &Span) -> Result<Expr> {
+    let mut parser = Parser::new(lex(source, at.file.as_ref(), Some(at))?);
+    let e = parser.expr()?;
+    if !parser.eof() {
+        return Err(CompileError::new(parser.peek().span.clone(), "extra tokens in interpolation"));
+    }
+    Ok(e)
+}
+
+fn fail<T>(span: &Span, reason: impl Into<String>) -> Result<T> {
+    Err(CompileError::new(span.clone(), reason))
+}
+
+fn fail_help<T>(span: &Span, reason: impl Into<String>, help: impl Into<String>) -> Result<T> {
+    Err(CompileError::new(span.clone(), reason).help(help))
+}
+
+fn starts_upper(s: &str) -> bool {
+    s.starts_with(|c: char| c.is_ascii_uppercase())
+}
+
+fn three_letters(s: &str) -> bool {
+    s.len() == 3 && s.bytes().all(|b| b.is_ascii_lowercase())
+}
+
+// An expression, its level counted from what it holds: past `MAX_DEPTH` it is a mistake.
+fn deeper(span: Span, kind: ExprKind, kids: &[&Expr]) -> Result<Expr> {
+    let level = 1 + kids.iter().map(|kid| kid.level.max(1)).max().unwrap_or(0);
+    if level > MAX_DEPTH {
+        return fail_help(
+            &span,
+            format!("this expression is nested deeper than {MAX_DEPTH} levels"),
+            "name a part of it with let, or split it into pures",
+        );
+    }
+    Ok(Expr { span, kind, level })
+}
+
+fn plain(span: Span, kind: ExprKind) -> Expr {
+    Expr { span, kind, level: 0 }
+}
+
+fn item(span: Span, kind: ItemKind) -> Item {
+    Item { span, kind, exported: false }
+}
+
+fn stmt(span: Span, kind: StmtKind) -> Stmt {
+    Stmt { span, kind }
+}
+
+/// The kind of an item, as a mistake names it.
+#[must_use]
+pub fn item_kind(item: &ItemKind) -> &'static str {
+    match item {
+        ItemKind::Shared { .. } => "shared",
+        ItemKind::Record { .. } => "record",
+        ItemKind::Purpose { .. } => "purpose",
+        ItemKind::Retired(_) => "retired",
+        ItemKind::Migrate { .. } => "migrate",
+        ItemKind::View { .. } => "view",
+        ItemKind::Message { .. } => "message",
+        ItemKind::Pure { .. } => "pure",
+        ItemKind::Effect { .. } => "effect",
+        ItemKind::Tenant { .. } => "tenant",
+        ItemKind::Relation { .. } => "relation",
+        ItemKind::Screen(_) => "screen",
+        ItemKind::Flow { .. } => "flow",
+        ItemKind::Enum { .. } => "enum",
+        ItemKind::Test { .. } => "test",
+        ItemKind::Component { .. } => "component",
+        ItemKind::OldScreen(_) => "old-screen",
+        ItemKind::OldComponent { .. } => "old-component",
+        ItemKind::Asset { .. } => "asset",
+        ItemKind::Widget { .. } => "widget",
+        ItemKind::Sheet { .. } => "sheet",
+        ItemKind::Texts { .. } => "texts",
+        ItemKind::Use { .. } => "use",
+        ItemKind::Import { .. } => "import",
+        ItemKind::Every { .. } => "every",
+        ItemKind::Secret(_) => "secret",
+        ItemKind::Gate { .. } => "gate",
+        ItemKind::Invariant { .. } => "invariant",
+    }
+}
+
+struct Parser {
+    toks: Vec<Tok>,
+    i: usize,
+    // How many expressions and blocks are being parsed inside one another.
+    nest: u32,
+    // The secret parameters of the effect being read: `shop.exec` is a write to a database only when `shop` is one.
+    secret_params: HashSet<String>,
+    // Whether a `Name {` here is the block that follows a condition, and not a record.
+    no_record: bool,
+    // Mistakes the parser reads past, as it knows what was meant: each is said with the others.
+    slips: Vec<CompileError>,
+}
+
+impl Parser {
+    fn new(toks: Vec<Tok>) -> Parser {
+        Parser { toks, i: 0, nest: 0, secret_params: HashSet::new(), no_record: false, slips: Vec::new() }
+    }
+
+    // What `read` gives, or every mistake it met: those read past, and the one that stopped it.
+    fn finish<T>(&mut self, read: impl FnOnce(&mut Parser) -> Result<T>) -> Result<T> {
+        let out = read(self);
+        let mut slips = std::mem::take(&mut self.slips);
+        slips.sort_by_key(|slip| (slip.span.line, slip.span.col));
+        match out {
+            Err(err) if slips.is_empty() => Err(err),
+            Err(err) => {
+                let stopped = if err.all.is_empty() { vec![err] } else { err.all };
+                slips.extend(stopped);
+                Err(CompileError::many(slips))
+            }
+            Ok(_) if slips.len() == 1 => Err(slips.remove(0)),
+            Ok(_) if !slips.is_empty() => Err(CompileError::many(slips)),
+            Ok(out) => Ok(out),
+        }
+    }
+
+    fn enter<T>(&mut self, parse: impl FnOnce(&mut Parser) -> Result<T>) -> Result<T> {
+        self.nest += 1;
+        if self.nest > MAX_DEPTH {
+            return fail_help(
+                &self.peek().span,
+                format!("this is nested deeper than {MAX_DEPTH} levels"),
+                "name a part of it with let, or split it into pures",
+            );
+        }
+        let out = parse(self);
+        self.nest -= 1;
+        out
+    }
+
+    fn program(&mut self) -> Result<Vec<Item>> {
+        let mut items = Vec::new();
+        while !self.eof() {
+            items.push(self.item()?);
+        }
+        Ok(items)
+    }
+
+    fn done(&self) -> Result<()> {
+        if self.eof() { Ok(()) } else { fail(&self.peek().span, format!("unexpected {}", Parser::desc(self.peek()))) }
+    }
+
+    // ---- tokens ----
+
+    fn peek_at(&self, n: isize) -> &Tok {
+        let at = self.i.checked_add_signed(n);
+        at.and_then(|at| self.toks.get(at)).unwrap_or_else(|| self.toks.last().expect("the end of the text"))
+    }
+
+    fn peek(&self) -> &Tok {
+        self.peek_at(0)
+    }
+
+    fn eof(&self) -> bool {
+        self.peek().kind == TokKind::Eof
+    }
+
+    fn word_at(&self, n: isize) -> Option<&str> {
+        match &self.peek_at(n).kind {
+            TokKind::Id(s) => Some(s),
+            _ => None,
+        }
+    }
+
+    fn is_kw(&self, s: &str) -> bool {
+        matches!(&self.peek().kind, TokKind::Kw(k) if k == s)
+    }
+
+    fn is_id(&self, s: &str) -> bool {
+        self.is_id_at(0, s)
+    }
+
+    fn is_id_at(&self, n: isize, s: &str) -> bool {
+        self.word_at(n) == Some(s)
+    }
+
+    fn is_sym(&self, s: &str) -> bool {
+        self.sym_at(0, s)
+    }
+
+    fn sym_at(&self, n: isize, s: &str) -> bool {
+        matches!(&self.peek_at(n).kind, TokKind::Sym(t) if t == s)
+    }
+
+    fn is_id_tok(&self, n: isize) -> bool {
+        matches!(self.peek_at(n).kind, TokKind::Id(_))
+    }
+
+    // Whether the token n ahead starts on the line where the token before it ends.
+    fn on_line_at(&self, n: isize) -> bool {
+        let before = self.peek_at(n - 1);
+        let end = match &before.kind {
+            TokKind::Str { end, .. } => *end,
+            _ => before.span.line,
+        };
+        self.peek_at(n).span.line == end
+    }
+
+    fn on_line(&self) -> bool {
+        self.on_line_at(0)
+    }
+
+    fn desc(t: &Tok) -> String {
+        match &t.kind {
+            TokKind::Eof => "end of file".to_string(),
+            TokKind::Id(s) | TokKind::Kw(s) | TokKind::Sym(s) => s.clone(),
+            TokKind::Num(n) => n.to_string(),
+            TokKind::Str { s, .. } => format!("\"{s}\""),
+        }
+    }
+
+    fn eat_kw(&mut self, s: &str) -> Result<Span> {
+        if !self.is_kw(s) {
+            return fail(&self.peek().span, format!("expected {s}"));
+        }
+        self.i += 1;
+        Ok(self.peek_at(-1).span.clone())
+    }
+
+    fn eat_sym(&mut self, s: &str) -> Result<Span> {
+        if !self.is_sym(s) {
+            return fail(&self.peek().span, format!("expected {s}"));
+        }
+        self.i += 1;
+        Ok(self.peek_at(-1).span.clone())
+    }
+
+    fn eat_id(&mut self) -> Result<String> {
+        let t = self.peek();
+        match &t.kind {
+            TokKind::Kw(s) => fail_help(
+                &t.span,
+                format!("{s} is a word of the language, and not a name"),
+                "choose another name: the words of the language are listed in the reference, under Keywords",
+            ),
+            TokKind::Id(s) => {
+                let s = s.clone();
+                self.i += 1;
+                Ok(s)
+            }
+            _ => fail(&t.span, format!("expected a name, found {}", Parser::desc(t))),
+        }
+    }
+
+    // A name that something is bound to is read back as a name, so a keyword cannot be one.
+    fn eat_binder(&mut self) -> Result<String> {
+        if let TokKind::Kw(s) = &self.peek().kind {
+            return fail_help(
+                &self.peek().span,
+                format!("{s} is a word of the language, and a name is needed here"),
+                format!("choose another name than {s}"),
+            );
+        }
+        self.eat_id()
+    }
+
+    fn eat_num(&mut self) -> Result<i64> {
+        match self.peek().kind {
+            TokKind::Num(n) => {
+                self.i += 1;
+                Ok(n)
+            }
+            _ => fail(&self.peek().span, "expected a number"),
+        }
+    }
+
+    fn eat_str(&mut self) -> Result<String> {
+        let t = self.peek();
+        let TokKind::Str { s, parts, .. } = &t.kind else { return fail(&t.span, "expected a string") };
+        // A text that is a name, such as a test's, a hint, or a file, is not a value, so a hole in it would not be
+        // filled.
+        if let Some(StrPart::Hole { src, span }) = parts.iter().find(|part| matches!(part, StrPart::Hole { .. })) {
+            return fail_help(
+                span,
+                format!("{{{src}}} is a hole, and this text is a name and not a value, so nothing would fill it"),
+                "write \\{ and \\} for braces",
+            );
+        }
+        let s = s.clone();
+        self.i += 1;
+        Ok(s)
+    }
+
+    // A word of a form, where the form may take it: not when it starts a write, an assignment, a call, or a field read.
+    fn is_word(&self, word: &str) -> bool {
+        self.is_id(word) && !["<-", "=", "(", "."].iter().any(|s| self.sym_at(1, s))
+    }
+
+    fn eat_word(&mut self, word: &str) -> Result<()> {
+        if !self.is_id(word) {
+            return fail(&self.peek().span, format!("expected {word}, found {}", Parser::desc(self.peek())));
+        }
+        self.i += 1;
+        Ok(())
+    }
+
+    // How many tokens a dotted name takes from here: 1 for `place`, 3 for `orders.place`.
+    fn dotted_ahead(&self) -> isize {
+        let mut n = 1;
+        while self.sym_at(n, ".") && self.is_id_tok(n + 1) {
+            n += 2;
+        }
+        n
+    }
+
+    // A name that may be reached through a module or a package, `orders.place`.
+    fn qname(&mut self) -> Result<String> {
+        let mut name = self.eat_id()?;
+        while self.is_sym(".") {
+            self.eat_sym(".")?;
+            name.push('.');
+            name.push_str(&self.eat_id()?);
+        }
+        Ok(name)
+    }
+
+    // `Name {` opens a record only when a field follows, `Name { field:`, or when it is empty.
+    fn starts_record(&self, skip: isize) -> bool {
+        if self.sym_at(2 + skip, "}") {
+            return true;
+        }
+        self.is_id_tok(2 + skip) && self.sym_at(3 + skip, ":")
+    }
+
+    // ---- items ----
+
+    fn item(&mut self) -> Result<Item> {
+        if self.is_kw("export") {
+            let span = self.eat_kw("export")?;
+            if self.is_id("import") {
+                let mut item = self.import_item(false)?;
+                item.exported = true;
+                return Ok(item);
+            }
+            let mut item = self.one()?;
+            let kind = item_kind(&item.kind);
+            if !MODULE_EXPORTABLE.contains(&kind) {
+                let kinds: Vec<&str> = MODULE_EXPORTABLE.iter().copied().filter(|k| !k.starts_with("old-")).collect();
+                return fail_help(
+                    &span,
+                    format!("{kind} cannot be exported"),
+                    format!("a file exports a declaration with a name: {}", kinds.join(", ")),
+                );
+            }
+            item.exported = true;
+            return Ok(item);
+        }
+        self.one()
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn one(&mut self) -> Result<Item> {
+        let t = self.peek().clone();
+        if let TokKind::Kw(word) = &t.kind {
+            match word.as_str() {
+                "shared" => return self.shared(),
+                "replica" => return self.replica(),
+                "record" => return self.record(),
+                "view" => return self.view(),
+                "message" => return self.message(),
+                "pure" => return self.pure(),
+                "effect" => return self.effect(),
+                "screen" => return self.screen(),
+                "flow" => return self.flow(),
+                "enum" => return self.enum_item(),
+                "migrate" => return self.migrate(),
+                "every" => return self.every(),
+                "secret" => return self.secret_item(),
+                "gate" => return self.gate_item(),
+                "component" => return self.component(),
+                "use" => return self.use_item(),
+                "test" => return self.test(),
+                _ => {}
+            }
+        }
+        let word = self.word_at(0).map(str::to_string);
+        // `tenant Company members Member`: a word only where an item starts.
+        if word.as_deref() == Some("tenant")
+            && self.is_id_tok(1)
+            && self.on_line_at(1)
+            && self.word_at(1).is_some_and(starts_upper)
+        {
+            self.i += 1;
+            let record = self.qname()?;
+            if !self.is_id("members") {
+                return fail_help(
+                    &self.peek().span,
+                    "a tenant names the record of who belongs to one",
+                    format!("tenant {record} members Member"),
+                );
+            }
+            self.i += 1;
+            let members = self.qname()?;
+            return Ok(item(t.span, ItemKind::Tenant { record, members }));
+        }
+        // `relation members of Project in memberships by project`: a word only where an item starts.
+        if word.as_deref() == Some("relation") && self.is_id_tok(1) && self.on_line_at(1) && self.is_id_at(2, "of") {
+            self.i += 1;
+            let name = self.eat_id()?;
+            self.i += 1;
+            let record = self.qname()?;
+            if !self.is_kw("in") {
+                return fail_help(
+                    &self.peek().span,
+                    "a relation says the collection of its rows",
+                    format!("relation {name} of {record} in memberships by {}", record.to_lowercase()),
+                );
+            }
+            self.eat_kw("in")?;
+            let collection = self.qname()?;
+            if !self.is_id("by") {
+                return fail_help(
+                    &self.peek().span,
+                    "a relation says the field of its rows that names the row it ties to",
+                    format!("relation {name} of {record} in {collection} by {}", record.to_lowercase()),
+                );
+            }
+            self.i += 1;
+            let by = self.eat_id()?;
+            let across = self.is_id("across") && self.is_id_at(1, "tenants");
+            if across {
+                self.i += 2;
+            }
+            return Ok(item(t.span, ItemKind::Relation { name, record, collection, by, across }));
+        }
+        // `retired orders, Order`: what the log holds under these names is given up, its history kept.
+        if word.as_deref() == Some("retired") && self.on_line_at(1) {
+            self.i += 1;
+            let mut names = Vec::new();
+            loop {
+                let at = self.peek().span.clone();
+                names.push(Named { name: self.qname()?, span: at });
+                if !self.is_sym(",") {
+                    break;
+                }
+                self.eat_sym(",")?;
+            }
+            return Ok(item(t.span, ItemKind::Retired(names)));
+        }
+        if word.as_deref() == Some("purpose") && self.on_line_at(1) {
+            self.i += 1;
+            let name = self.eat_id()?;
+            let text = self.peek().clone();
+            let TokKind::Str { parts, .. } = &text.kind else {
+                return fail_help(
+                    &text.span,
+                    format!("purpose {name} says what it is in a text, as the record of processing says it"),
+                    format!("purpose {name} \"Answering a person's questions\""),
+                );
+            };
+            if parts.iter().any(|part| matches!(part, StrPart::Hole { .. })) {
+                return fail_help(
+                    &text.span,
+                    format!("purpose {name} says what it is in a text, as the record of processing says it"),
+                    format!("purpose {name} \"Answering a person's questions\""),
+                );
+            }
+            self.i += 1;
+            let text = parts.iter().map(|part| if let StrPart::Lit(s) = part { s.as_str() } else { "" }).collect();
+            return Ok(item(t.span, ItemKind::Purpose { name, text }));
+        }
+        // `import` and `invariant` are words only where an item starts.
+        if word.as_deref() == Some("import") {
+            return self.import_item(false);
+        }
+        if word.as_deref() == Some("invariant") && self.on_line_at(1) {
+            self.i += 1;
+            let expr = self.expr()?;
+            let text = show_expr(&expr);
+            return Ok(item(t.span, ItemKind::Invariant { expr, text }));
+        }
+        fail(&t.span, format!("unexpected {}", Parser::desc(&t)))
+    }
+
+    fn component(&mut self) -> Result<Item> {
+        self.eat_kw("component")?;
+        // An item is placed at its name, so a mistake in it marks the word and not the keyword.
+        let span = self.peek().span.clone();
+        let name = self.eat_id()?;
+        let params = self.params()?;
+        self.eat_sym("{")?;
+        let mut ui = Vec::new();
+        while !self.is_sym("}") {
+            ui.push(self.ui()?);
+        }
+        self.eat_sym("}")?;
+        Ok(item(span, ItemKind::OldComponent { name, params, ui }))
+    }
+
+    fn aliases(&mut self) -> Result<Vec<Alias>> {
+        self.eat_sym("{")?;
+        let mut names = Vec::new();
+        while !self.is_sym("}") {
+            if !names.is_empty() {
+                self.eat_sym(",")?;
+            }
+            let name = self.eat_id()?;
+            let mut alias = name.clone();
+            if self.is_kw("as") {
+                self.eat_kw("as")?;
+                alias = self.eat_id()?;
+            }
+            names.push(Alias { name, as_: alias });
+        }
+        self.eat_sym("}")?;
+        Ok(names)
+    }
+
+    fn use_item(&mut self) -> Result<Item> {
+        let span = self.eat_kw("use")?;
+        let package = self.qname()?;
+        if self.is_kw("as") {
+            self.eat_kw("as")?;
+            let as_ = Some(self.eat_id()?);
+            return Ok(item(span, ItemKind::Use { package, names: None, as_ }));
+        }
+        if !self.is_sym("{") {
+            return Ok(item(span, ItemKind::Use { package, names: None, as_: None }));
+        }
+        let names = Some(self.aliases()?);
+        Ok(item(span, ItemKind::Use { package, names, as_: None }))
+    }
+
+    // A view imports views too, whose file is named as its tag is: `import ui.BookingCard`.
+    fn import_item(&mut self, view: bool) -> Result<Item> {
+        let span = self.peek().span.clone();
+        self.i += 1;
+        let at = self.peek().span.clone();
+        let module = self.qname()?;
+        let segments: Vec<&str> = module.split('.').collect();
+        let lower = |s: &str| {
+            s.starts_with(|c: char| c.is_ascii_lowercase())
+                && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+        };
+        let (last, before) = segments.split_last().expect("a name");
+        let view_like =
+            before.iter().all(|s| lower(s)) && starts_upper(last) && last.bytes().all(|b| b.is_ascii_alphanumeric());
+        let view_name = view && view_like;
+        if !view && view_like {
+            return fail_help(
+                &at,
+                format!(
+                    "{module} is a view, and a module does not import one: the data does not depend on how it is shown"
+                ),
+                "import the module from the view",
+            );
+        }
+        if !view_name && !segments.iter().all(|s| lower(s)) {
+            return fail_help(
+                &at,
+                format!("{module} is not a module name"),
+                "a module is named by its path from the program's folder, in lower case: import orders, import admin.reports",
+            );
+        }
+        if self.is_kw("as") {
+            self.eat_kw("as")?;
+            let as_ = Some(self.eat_id()?);
+            return Ok(item(span, ItemKind::Import { module, as_, names: None }));
+        }
+        if !self.is_sym("{") {
+            return Ok(item(span, ItemKind::Import { module, as_: None, names: None }));
+        }
+        let names = self.aliases()?;
+        if names.is_empty() {
+            return fail_help(
+                &span,
+                "an import with braces names what it brings",
+                format!("import {module}, or import {module} {{ name }}"),
+            );
+        }
+        Ok(item(span, ItemKind::Import { module, as_: None, names: Some(names) }))
+    }
+
+    // `was shop.orders, orders_v1`: the names the log knows for a declaration that moved or was renamed.
+    fn was(&mut self) -> Result<Option<Vec<WasName>>> {
+        if !self.is_id("was") {
+            return Ok(None);
+        }
+        self.i += 1;
+        let mut names = Vec::new();
+        loop {
+            if !names.is_empty() {
+                self.eat_sym(",")?;
+            }
+            let span = self.peek().span.clone();
+            names.push(WasName { name: self.qname()?, span, implied: false });
+            if !self.is_sym(",") {
+                break;
+            }
+        }
+        Ok(Some(names))
+    }
+
+    // The kind in `query[Product]`, when what follows the bracket is a kind and then the call: otherwise the bracket is
+    // an index.
+    fn query_kind(&mut self) -> Result<Option<SType>> {
+        let start = self.i;
+        if !self.is_id_tok(1) {
+            return Ok(None);
+        }
+        self.eat_sym("[")?;
+        let kind = self.type_in()?;
+        let named = starts_upper(kind.name.rsplit('.').next().unwrap_or(&kind.name));
+        if !named || !self.is_sym("]") || !self.sym_at(1, "(") {
+            self.i = start;
+            return Ok(None);
+        }
+        self.eat_sym("]")?;
+        Ok(Some(kind))
+    }
+
+    fn shared(&mut self) -> Result<Item> {
+        self.eat_kw("shared")?;
+        let span = self.peek().span.clone();
+        let name = self.eat_id()?;
+        let mut ty = None;
+        if self.is_sym(":") {
+            self.eat_sym(":")?;
+            ty = Some(self.ty()?);
+        }
+        self.eat_sym("=")?;
+        let init = self.expr()?;
+        let was = self.was()?;
+        Ok(item(span, ItemKind::Shared { name, ty, init, replica_of: None, was }))
+    }
+
+    fn replica(&mut self) -> Result<Item> {
+        self.eat_kw("replica")?;
+        let span = self.peek().span.clone();
+        let name = self.eat_id()?;
+        if self.eat_id()? != "of" {
+            return fail(&self.peek().span, "expected of");
+        }
+        let replica_of = Some(self.qname()?);
+        self.eat_sym("=")?;
+        let init = self.expr()?;
+        // A replica's rows are in the log, so a replica that moved or was renamed says the names it had.
+        let was = self.was()?;
+        Ok(item(span, ItemKind::Shared { name, ty: None, init, replica_of, was }))
+    }
+
+    fn personal_mark(&mut self) -> Result<(String, Option<String>)> {
+        if !self.is_kw("personal") {
+            return Ok((self.eat_id()?, None));
+        }
+        self.eat_kw("personal")?;
+        let name = self.eat_id()?;
+        if self.eat_id()? != "of" {
+            return fail(&self.peek().span, "expected of");
+        }
+        Ok((name, Some(self.eat_binder()?)))
+    }
+
+    // `for support, billing`: the purposes a declaration uses a person's data for. A comma that a field of a record
+    // follows, `for support, note: Text`, or that ends the record, is the record's.
+    fn purposes(&mut self) -> Result<Vec<String>> {
+        self.eat_kw("for")?;
+        let mut out = vec![self.qname()?];
+        while self.is_sym(",") && self.is_id_tok(1) && !self.sym_at(2, ":") {
+            self.eat_sym(",")?;
+            out.push(self.qname()?);
+        }
+        Ok(out)
+    }
+
+    fn migrate(&mut self) -> Result<Item> {
+        let span = self.eat_kw("migrate")?;
+        let record = self.qname()?;
+        let from = self.eat_num()?;
+        self.eat_sym("->")?;
+        let to = self.eat_num()?;
+        self.eat_sym("{")?;
+        let body = self.expr()?;
+        self.eat_sym("}")?;
+        Ok(item(span, ItemKind::Migrate { record, from, to, body }))
+    }
+
+    fn enum_item(&mut self) -> Result<Item> {
+        self.eat_kw("enum")?;
+        let span = self.peek().span.clone();
+        let name = self.eat_id()?;
+        let was = self.was()?;
+        self.eat_sym("{")?;
+        let mut tags = Vec::new();
+        while !self.is_sym("}") {
+            if self.is_sym(",") {
+                self.i += 1;
+                continue;
+            }
+            tags.push(self.eat_id()?);
+        }
+        self.eat_sym("}")?;
+        Ok(item(span, ItemKind::Enum { name, tags, was }))
+    }
+
+    fn record(&mut self) -> Result<Item> {
+        self.eat_kw("record")?;
+        let span = self.peek().span.clone();
+        let name = self.eat_id()?;
+        let was = self.was()?;
+        self.eat_sym("{")?;
+        let mut fields = Vec::new();
+        while !self.is_sym("}") {
+            if self.is_sym(",") {
+                self.i += 1;
+                continue;
+            }
+            let at = self.peek().span.clone();
+            let (field_name, personal) = self.personal_mark()?;
+            self.eat_sym(":")?;
+            let ty = self.ty()?;
+            let mut field =
+                Field { name: field_name, ty, personal, purposes: None, keep: None, implicit: false, span: Some(at) };
+            // `keep 2.years` and `for support`, on the line of what comes before each, in either order.
+            while (self.is_id("keep") || self.is_kw("for")) && self.on_line() {
+                if self.is_kw("for") {
+                    if field.purposes.is_some() {
+                        return fail(
+                            &self.peek().span,
+                            format!("{} says for once, with every purpose it is kept for", field.name),
+                        );
+                    }
+                    field.purposes = Some(self.purposes()?);
+                    continue;
+                }
+                let keep = self.peek().span.clone();
+                self.i += 1;
+                if field.keep.is_some() {
+                    return fail(&keep, format!("{} says keep once", field.name));
+                }
+                field.keep = Some(self.duration()?);
+            }
+            fields.push(field);
+        }
+        self.eat_sym("}")?;
+        Ok(item(span, ItemKind::Record { name, fields, was }))
+    }
+
+    fn message(&mut self) -> Result<Item> {
+        self.eat_kw("message")?;
+        let span = self.peek().span.clone();
+        let name = self.eat_id()?;
+        self.eat_sym("(")?;
+        let of = self.qname()?;
+        self.eat_sym(")")?;
+        let purposes = if self.is_kw("for") { Some(self.purposes()?) } else { None };
+        self.eat_sym("{")?;
+        let mut allow = None;
+        if self.is_kw("allow") {
+            self.eat_kw("allow")?;
+            allow = Some(self.expr()?);
+        }
+        let mut fields = Vec::new();
+        while !self.is_sym("}") {
+            if self.is_sym(",") {
+                self.i += 1;
+                continue;
+            }
+            fields.push(self.eat_id()?);
+        }
+        self.eat_sym("}")?;
+        Ok(item(span, ItemKind::Message { name, of, fields, allow, purposes }))
+    }
+
+    fn view(&mut self) -> Result<Item> {
+        self.eat_kw("view")?;
+        let span = self.peek().span.clone();
+        let name = self.eat_id()?;
+        self.eat_sym("(")?;
+        let of = self.qname()?;
+        self.eat_sym(")")?;
+        let purposes = if self.is_kw("for") { Some(self.purposes()?) } else { None };
+        self.eat_sym("{")?;
+        let mut allow = None;
+        if self.is_kw("allow") {
+            self.eat_kw("allow")?;
+            allow = Some(self.expr()?);
+        }
+        let (mut fields, mut lookups, mut owned) = (Vec::new(), Vec::new(), Vec::new());
+        while !self.is_sym("}") {
+            if self.is_sym(",") {
+                self.i += 1;
+                continue;
+            }
+            let at = self.peek().span.clone();
+            let field = self.eat_id()?;
+            if self.is_id("to") && self.on_line() {
+                self.i += 1;
+                fields.push(field.clone());
+                let to = self.eat_id()?;
+                let relation = if self.is_sym(".") {
+                    self.eat_sym(".")?;
+                    Some(self.eat_id()?)
+                } else {
+                    None
+                };
+                owned.push(Owned { name: field, to, relation, span: at });
+                continue;
+            }
+            if !self.is_sym("=") {
+                fields.push(field);
+                continue;
+            }
+            self.eat_sym("=")?;
+            let replica = self.qname()?;
+            self.eat_sym("[")?;
+            let key = self.eat_id()?;
+            self.eat_sym("]")?;
+            self.eat_sym(".")?;
+            lookups.push(Lookup { name: field, replica, key, field: self.eat_id()?, span: at });
+        }
+        self.eat_sym("}")?;
+        Ok(item(span, ItemKind::View { name, of, fields, lookups, owned, allow, purposes }))
+    }
+
+    fn pure(&mut self) -> Result<Item> {
+        self.eat_kw("pure")?;
+        let span = self.peek().span.clone();
+        let name = self.eat_id()?;
+        let params = self.params()?;
+        self.eat_sym("->")?;
+        let ret = self.ty()?;
+        let purposes = if self.is_kw("for") { Some(self.purposes()?) } else { None };
+        self.eat_sym("{")?;
+        let body = self.expr()?;
+        self.eat_sym("}")?;
+        Ok(item(span, ItemKind::Pure { name, params, ret, body, purposes }))
+    }
+
+    fn effect(&mut self) -> Result<Item> {
+        self.eat_kw("effect")?;
+        let span = self.peek().span.clone();
+        let name = self.eat_id()?;
+        let params = self.params()?;
+        let mut ret = None;
+        if self.is_sym("->") {
+            self.eat_sym("->")?;
+            ret = Some(self.ty()?);
+        }
+        let (mut locks, mut reads) = (Vec::new(), Vec::new());
+        let mut purposes = None;
+        let mut place = None;
+        // What the effect holds, what it reads that may be old, what it uses a person's data for, and where it runs
+        // among the organisations, in any order.
+        while self.is_id("locks")
+            || self.is_id("reads")
+            || self.is_kw("for")
+            || self.is_id("outside")
+            || self.is_id("across")
+        {
+            if self.is_id("outside") || self.is_id("across") {
+                if place.is_some() {
+                    return fail(&self.peek().span, "an effect says once where it runs among the organisations");
+                }
+                place = Some(self.tenant_place()?);
+                continue;
+            }
+            if self.is_kw("for") {
+                if purposes.is_some() {
+                    return fail(
+                        &self.peek().span,
+                        "an effect says for once, with every purpose it uses a person's data for",
+                    );
+                }
+                purposes = Some(self.purposes()?);
+                continue;
+            }
+            if self.eat_id()? == "locks" {
+                locks.push(self.qname()?);
+                continue;
+            }
+            let at = self.peek().span.clone();
+            let read = self.qname()?;
+            let mut key = None;
+            if self.is_sym("[") {
+                self.eat_sym("[")?;
+                key = Some(self.expr()?);
+                self.eat_sym("]")?;
+            }
+            reads.push(Read { name: read, key, span: at });
+        }
+        let was = self.was()?;
+        let secrets = params.iter().filter(|param| param.secret).map(|param| param.name.clone()).collect();
+        let outer = std::mem::replace(&mut self.secret_params, secrets);
+        let body = self.stmts();
+        self.secret_params = outer;
+        let body = body?;
+        Ok(item(span, ItemKind::Effect { name, params, ret, locks, reads, body, was, purposes, place }))
+    }
+
+    // `outside tenant` or `across tenants`.
+    fn tenant_place(&mut self) -> Result<Place> {
+        let at = self.peek().span.clone();
+        let word = self.eat_id()?;
+        let next = if self.is_id("tenant") || self.is_id("tenants") { self.eat_id()? } else { String::new() };
+        match (word.as_str(), next.as_str()) {
+            ("outside", "tenant") => Ok(Place::Outside),
+            ("across", "tenants") => Ok(Place::Across),
+            _ => fail_help(
+                &at,
+                format!("{word} {next} is not where an effect runs"),
+                "outside tenant, or across tenants",
+            ),
+        }
+    }
+
+    fn local_or_presence(&mut self, span: Span, presence: bool) -> Result<Stmt> {
+        let name = self.eat_id()?;
+        self.eat_sym("=")?;
+        let expr = self.expr()?;
+        if !presence {
+            return Ok(stmt(span, StmtKind::Local { name, expr }));
+        }
+        // `across` is a word only here, after the start value of a presence.
+        let across = self.is_id("across");
+        if across {
+            self.i += 1;
+        }
+        Ok(stmt(span, StmtKind::Presence { name, expr, across }))
+    }
+
+    fn screen(&mut self) -> Result<Item> {
+        self.eat_kw("screen")?;
+        let span = self.peek().span.clone();
+        let name = self.eat_id()?;
+        let params = if self.is_sym("(") { self.params()? } else { Vec::new() };
+        let mut sees = Vec::new();
+        if self.is_kw("sees") {
+            self.eat_kw("sees")?;
+            sees.push(self.qname()?);
+            while self.is_sym(",") {
+                self.eat_sym(",")?;
+                sees.push(self.qname()?);
+            }
+        }
+        let was = self.was()?;
+        self.eat_sym("{")?;
+        let (mut locals, mut presence) = (Vec::new(), Vec::new());
+        let mut allow = None;
+        // What a screen keeps and who may open it come first, in any order, before what it shows.
+        while self.is_kw("local") || self.is_kw("presence") || self.is_kw("allow") {
+            if self.is_kw("allow") {
+                if allow.is_some() {
+                    return fail(&self.peek().span, format!("screen {name} says allow once"));
+                }
+                self.eat_kw("allow")?;
+                allow = Some(self.expr()?);
+            } else if self.is_kw("local") {
+                let s = self.eat_kw("local")?;
+                locals.push(self.local_or_presence(s, false)?);
+            } else {
+                let s = self.eat_kw("presence")?;
+                presence.push(self.local_or_presence(s, true)?);
+            }
+        }
+        let mut ui = Vec::new();
+        while !self.is_sym("}") {
+            if let TokKind::Kw(word) = &self.peek().kind
+                && matches!(word.as_str(), "local" | "presence" | "allow")
+            {
+                return fail_help(
+                    &self.peek().span,
+                    format!("{word} goes at the top of screen {name}, before what it shows"),
+                    format!("move the {word} line above the first thing the screen shows"),
+                );
+            }
+            ui.push(self.ui()?);
+        }
+        self.eat_sym("}")?;
+        Ok(item(
+            span,
+            ItemKind::OldScreen(Box::new(OldScreen { name, params, sees, allow, locals, presence, ui, was })),
+        ))
+    }
+
+    fn flow(&mut self) -> Result<Item> {
+        self.eat_kw("flow")?;
+        let span = self.peek().span.clone();
+        let name = self.eat_id()?;
+        self.eat_sym("(")?;
+        let collection = self.qname()?;
+        let mut params = Vec::new();
+        while self.is_sym(",") {
+            self.eat_sym(",")?;
+            let pspan = self.peek().span.clone();
+            let pname = self.eat_id()?;
+            self.eat_sym(":")?;
+            params.push(Param { name: pname, ty: self.ty()?, span: pspan, personal: None, secret: false });
+        }
+        self.eat_sym(")")?;
+        // A flow says the view it sends, so a row never reaches a window as it is kept.
+        if !self.is_kw("as") {
+            return fail_help(
+                &self.peek().span,
+                format!("flow {name} names the view it sends"),
+                format!("flow {name}({collection}) as View limit 10"),
+            );
+        }
+        self.eat_kw("as")?;
+        let view = self.qname()?;
+        self.eat_word("limit")?;
+        let limit = self.eat_num()?;
+        let mut from_end = false;
+        if self.is_id("from") {
+            self.i += 1;
+            if !self.is_id("end") {
+                return fail_help(
+                    &self.peek().span,
+                    format!("limit {limit} from end shows the last rows"),
+                    format!("flow {name}({collection}) as {view} limit {limit} from end"),
+                );
+            }
+            self.i += 1;
+            from_end = true;
+        }
+        // `where` and `sort` may come in either order, each once.
+        let (mut where_, mut sort, mut desc) = (None, None, false);
+        loop {
+            if self.is_id("where") {
+                if where_.is_some() {
+                    return fail(&self.peek().span, format!("flow {name} says where once"));
+                }
+                self.i += 1;
+                where_ = Some(self.expr()?);
+            } else if self.is_id("sort") {
+                if sort.is_some() {
+                    return fail(&self.peek().span, format!("flow {name} says sort once"));
+                }
+                self.i += 1;
+                sort = Some(self.eat_id()?);
+                if self.is_id("desc") {
+                    self.i += 1;
+                    desc = true;
+                } else if self.is_id("asc") {
+                    self.i += 1;
+                }
+            } else {
+                break;
+            }
+        }
+        Ok(item(span, ItemKind::Flow { name, collection, params, view, limit, from_end, where_, sort, desc }))
+    }
+
+    fn test(&mut self) -> Result<Item> {
+        let span = self.eat_kw("test")?;
+        let name = self.eat_str()?;
+        let body = self.stmts()?;
+        Ok(item(span, ItemKind::Test { name, body }))
+    }
+
+    fn every(&mut self) -> Result<Item> {
+        let span = self.eat_kw("every")?;
+        let ms = self.duration()?;
+        let mut daily = None;
+        if self.is_id("at") {
+            self.i += 1;
+            let at = self.peek().span.clone();
+            let time = self.eat_str()?;
+            let b = time.as_bytes();
+            let valid = b.len() == 5
+                && b[2] == b':'
+                && ((b[0] == b'0' || b[0] == b'1') && b[1].is_ascii_digit()
+                    || b[0] == b'2' && (b'0'..=b'3').contains(&b[1]))
+                && (b'0'..=b'5').contains(&b[3])
+                && b[4].is_ascii_digit();
+            if !valid {
+                return fail_help(
+                    &at,
+                    format!("{} is not a time of day", quoted(&time)),
+                    "write it as HH:MM, from 00:00 to 23:59",
+                );
+            }
+            let mut zone = "UTC".to_string();
+            if self.is_kw("in") {
+                self.eat_kw("in")?;
+                zone = self.eat_str()?;
+            }
+            let minute = time[..2].parse::<u32>().unwrap_or(0) * 60 + time[3..].parse::<u32>().unwrap_or(0);
+            daily = Some(Daily { minute, zone, span: at });
+        }
+        self.eat_sym("{")?;
+        let name = self.qname()?;
+        let args = if self.is_sym("(") { self.args()? } else { Vec::new() };
+        self.eat_sym("}")?;
+        Ok(item(span, ItemKind::Every { ms, name, args, daily }))
+    }
+
+    fn env_call(&mut self) -> Result<String> {
+        self.i += 1;
+        self.eat_sym("(")?;
+        let variable = self.eat_str()?;
+        self.eat_sym(")")?;
+        Ok(variable)
+    }
+
+    fn secret_item(&mut self) -> Result<Item> {
+        self.eat_kw("secret")?;
+        let span = self.peek().span.clone();
+        let name = self.eat_id()?;
+        self.eat_sym("=")?;
+        let word = self.eat_id()?;
+        let source = match word.as_str() {
+            "env" => Source::Env,
+            "connect" => Source::Connect,
+            "postgres" => Source::Postgres,
+            "mysql" => Source::Mysql,
+            "sqlite" => Source::Sqlite,
+            "model" => Source::Model,
+            "http" => Source::Http,
+            _ => return fail(&span, "expected env, connect, postgres, mysql, sqlite, model, or http"),
+        };
+        self.eat_sym("(")?;
+        if matches!(source, Source::Model | Source::Http) {
+            return self.outside_secret(name, source, span);
+        }
+        let secret = |name: String, env: String, file: Option<String>, was| Secret {
+            name,
+            env,
+            source,
+            file,
+            address: None,
+            model: None,
+            keeps_nothing: false,
+            forget_path: None,
+            was,
+        };
+        // A file of SQLite has no password, so its path may be written in the program, or read from the environment.
+        if source == Source::Sqlite && !self.is_id("env") {
+            let file = self.eat_str()?;
+            self.eat_sym(")")?;
+            if file.is_empty() || file.contains('\0') {
+                return fail_help(
+                    &span,
+                    "an SQLite database is a path",
+                    format!("secret {name} = sqlite(\"data/{name}.db\")"),
+                );
+            }
+            let was = self.was()?;
+            return Ok(item(span, ItemKind::Secret(Box::new(secret(name, String::new(), Some(file), was)))));
+        }
+        if source == Source::Sqlite {
+            let variable = self.env_call()?;
+            self.eat_sym(")")?;
+            let was = self.was()?;
+            return Ok(item(span, ItemKind::Secret(Box::new(secret(name, variable, None, was)))));
+        }
+        // The address of a database holds its password, so it comes from the environment and never from the program.
+        if matches!(source, Source::Postgres | Source::Mysql) {
+            if !self.is_id("env") {
+                return fail_help(
+                    &self.peek().span,
+                    "a database's address is read from the environment",
+                    format!("secret {name} = {word}(env(\"DATABASE_URL\"))"),
+                );
+            }
+            let variable = self.env_call()?;
+            self.eat_sym(")")?;
+            let was = self.was()?;
+            return Ok(item(span, ItemKind::Secret(Box::new(secret(name, variable, None, was)))));
+        }
+        let env = self.eat_str()?;
+        self.eat_sym(")")?;
+        // The one connection there is keeps its rows in memory, as a stand-in for tests.
+        if source == Source::Connect && !env.starts_with("memory://") {
+            return fail_help(
+                &span,
+                format!(
+                    "{env} is not reached: the only connection is memory://, which keeps its rows in memory until the server stops"
+                ),
+                format!("secret {name} = connect(\"memory://{name}\")"),
+            );
+        }
+        let was = self.was()?;
+        Ok(item(span, ItemKind::Secret(Box::new(secret(name, env, None, was)))))
+    }
+
+    // `model("https://...", "model", env("KEY"))` and `http("https://...", env("TOKEN"))`, or `memory://name`, the
+    // stand-ins of tests.
+    fn outside_secret(&mut self, name: String, source: Source, span: Span) -> Result<Item> {
+        let at = self.peek().span.clone();
+        let address = self.eat_str()?;
+        let memory = address == format!("memory://{name}");
+        let model_kind = source == Source::Model;
+        let upper = name.to_uppercase();
+        let example = if model_kind {
+            format!(
+                "secret {name} = model(\"https://api.anthropic.com/v1/messages\", \"<model>\", env(\"{upper}_KEY\"))"
+            )
+        } else {
+            format!("secret {name} = http(\"https://...\", env(\"{upper}_TOKEN\"))")
+        };
+        if !memory {
+            let url = super::url::parse(&address);
+            let local =
+                url.as_ref().is_some_and(|url| matches!(url.hostname.as_str(), "localhost" | "127.0.0.1" | "[::1]"));
+            let reached = url.as_ref().is_some_and(|url| url.scheme == "https" || (url.scheme == "http" && local));
+            let Some(url) = url.filter(|_| reached) else {
+                let what = if model_kind { "a model" } else { "a service" };
+                return fail_help(
+                    &at,
+                    format!(
+                        "{address} is not an address of {what}: it is https, or http on this machine, or memory://{name} in tests"
+                    ),
+                    example,
+                );
+            };
+            if url.credentials {
+                return fail_help(&at, "an address holds no password: the key is read from the environment", example);
+            }
+            if url.query_or_fragment {
+                return fail_help(&at, "the address of a service is where its paths start, without ? or #", example);
+            }
+        }
+        let mut model = None;
+        if model_kind && !memory {
+            self.eat_sym(",")?;
+            let named = self.eat_str()?;
+            if named.is_empty() {
+                return fail_help(&at, "a model is named, as its address knows it", example);
+            }
+            model = Some(named);
+        }
+        let mut env = String::new();
+        if !memory || self.is_sym(",") {
+            self.eat_sym(",")?;
+            if !self.is_id("env") {
+                return fail_help(&self.peek().span, "a key is read from the environment", example);
+            }
+            env = self.env_call()?;
+        }
+        self.eat_sym(")")?;
+        let mut keeps_nothing = false;
+        let mut forget_path = None;
+        let word = if model_kind { "model" } else { "http" };
+        if self.is_id("keeps") && self.on_line() {
+            self.i += 1;
+            if !self.is_id("nothing") {
+                return fail_help(
+                    &self.peek().span,
+                    "a model or a service keeps nothing of what it is sent, or the program does not say it",
+                    format!("secret {name} = {word}(...) keeps nothing"),
+                );
+            }
+            self.i += 1;
+            keeps_nothing = true;
+        } else if self.is_kw("forget") && self.on_line() {
+            // `forget "/people/{id}"`: the path of the service where a person is deleted, the person's Id in it.
+            let at = self.eat_kw("forget")?;
+            if model_kind {
+                return fail_help(
+                    &at,
+                    "a model forgets nothing on request: it is sent a person's data only if it keeps nothing",
+                    format!("secret {name} = model(...) keeps nothing"),
+                );
+            }
+            let t = self.peek().clone();
+            let TokKind::Str { parts, .. } = &t.kind else { return fail(&t.span, "expected a string") };
+            self.i += 1;
+            let holes = parts.iter().filter(|part| matches!(part, StrPart::Hole { .. })).count();
+            let path: String = parts
+                .iter()
+                .map(|part| match part {
+                    StrPart::Hole { src, .. } => format!("{{{}}}", js_trim(src)),
+                    StrPart::Lit(s) => s.clone(),
+                })
+                .collect();
+            if !path.starts_with('/') || holes != 1 || path.split("{id}").count() != 2 || path.contains(['?', '#']) {
+                return fail_help(
+                    &at,
+                    "the path where a service deletes a person starts with / and holds {id} once, where the person's Id goes",
+                    format!("secret {name} = http(...) forget \"/people/{{id}}\""),
+                );
+            }
+            forget_path = Some(path);
+        }
+        let was = self.was()?;
+        let secret =
+            Secret { name, env, source, file: None, address: Some(address), model, keeps_nothing, forget_path, was };
+        Ok(item(span, ItemKind::Secret(Box::new(secret))))
+    }
+
+    // `import widget Chart from "widgets/chart.js" { points: List[Point]  on pick(day: Int) }`.
+    fn widget(&mut self) -> Result<Item> {
+        let span = self.peek().span.clone();
+        self.i += 2;
+        let name = self.eat_id()?;
+        let lower = name.to_lowercase();
+        if !starts_upper(&name) {
+            let mut capital = name.chars();
+            let first = capital.next().map(|c| c.to_uppercase().to_string()).unwrap_or_default();
+            return fail(
+                &span,
+                format!(
+                    "a widget is used as a tag, and its name starts with a capital letter: {first}{}",
+                    capital.as_str()
+                ),
+            );
+        }
+        if !self.is_id("from") {
+            return fail_help(
+                &self.peek().span,
+                "a widget names its file",
+                format!("import widget {name} from \"widgets/{lower}.js\""),
+            );
+        }
+        self.i += 1;
+        let at = self.peek().span.clone();
+        let path = self.eat_str()?;
+        if path.rsplit_once('.').is_none_or(|(_, ending)| ending != "js") {
+            return fail_help(
+                &at,
+                "a widget is a file of JavaScript, .js",
+                format!("import widget {name} from \"widgets/{lower}.js\""),
+            );
+        }
+        let (mut props, mut events) = (Vec::new(), Vec::new());
+        if self.is_sym("{") {
+            self.eat_sym("{")?;
+            while !self.is_sym("}") {
+                if self.is_kw("on") || self.is_id("on") {
+                    let on = self.peek().span.clone();
+                    self.i += 1;
+                    let event = self.eat_id()?;
+                    let params = if self.is_sym("(") { self.params()? } else { Vec::new() };
+                    events.push(WidgetEvent { name: event, params, span: on });
+                } else {
+                    let prop = self.peek().span.clone();
+                    let field = self.eat_id()?;
+                    self.eat_sym(":")?;
+                    props.push(Param { name: field, ty: self.ty()?, span: prop, personal: None, secret: false });
+                }
+                if self.is_sym(",") {
+                    self.eat_sym(",")?;
+                }
+            }
+            self.eat_sym("}")?;
+        }
+        Ok(item(span, ItemKind::Widget { name, path, props, events, address: None }))
+    }
+
+    fn gate_item(&mut self) -> Result<Item> {
+        self.eat_kw("gate")?;
+        let span = self.peek().span.clone();
+        let name = self.eat_id()?;
+        self.eat_kw("secret")?;
+        let secret = self.eat_id()?;
+        self.eat_word("key")?;
+        let key = self.eat_id()?;
+        self.eat_sym(":")?;
+        self.ty()?;
+        let was = self.was()?;
+        self.eat_sym("{")?;
+        let mut calls = Vec::new();
+        while !self.is_sym("}") {
+            let call = self.eat_id()?;
+            calls.push(GateCall { name: call, params: self.params()? });
+        }
+        self.eat_sym("}")?;
+        Ok(item(span, ItemKind::Gate { name, secret, key, calls, was }))
+    }
+
+    // ---- the setup of a view ----
+
+    #[allow(clippy::too_many_lines)]
+    fn setup(&mut self, view: &ViewHead) -> Result<Vec<Item>> {
+        let mut items: Vec<Item> = Vec::new();
+        let mut params: Option<Vec<Param>> = None;
+        let mut allow = None;
+        let (mut locals, mut presence, mut own) = (Vec::new(), Vec::new(), Vec::new());
+        let mut was = None;
+        let mut outside = false;
+        let where_ = if view.screen { "a screen's setup" } else { "a component's setup" };
+        let name = &view.name;
+        while !self.eof() {
+            let t = self.peek().clone();
+            let id = self.word_at(0).map(str::to_string);
+            let kw = if let TokKind::Kw(k) = &t.kind { Some(k.as_str()) } else { None };
+            if id.as_deref() == Some("import") && self.is_id_at(1, "widget") {
+                items.push(self.widget()?);
+            } else if id.as_deref() == Some("import") {
+                items.push(self.import_item(true)?);
+            } else if kw == Some("use") {
+                items.push(self.use_item()?);
+            } else if kw == Some("pure") {
+                items.push(self.pure()?);
+            } else if matches!(id.as_deref(), Some("props" | "params")) && self.sym_at(1, "(") {
+                let said = id.unwrap_or_default();
+                let word = if view.screen { "params" } else { "props" };
+                if said != word {
+                    return fail_help(
+                        &t.span,
+                        format!("{where_} says {word}(...), and not {said}"),
+                        format!("{word}(...)"),
+                    );
+                }
+                if params.is_some() {
+                    return fail(&t.span, format!("{where_} says {word} once"));
+                }
+                self.i += 1;
+                params = Some(self.params()?);
+            } else if matches!(id.as_deref(), Some("own" | "derived")) {
+                // `derived total = sum(lines) { l in l.price }`, kept with the own values.
+                self.i += 1;
+                let value = self.eat_id()?;
+                self.eat_sym("=")?;
+                let expr = self.expr()?;
+                let kind = if id.as_deref() == Some("own") {
+                    StmtKind::Own { name: value, expr }
+                } else {
+                    StmtKind::Derived { name: value, expr }
+                };
+                own.push(stmt(t.span, kind));
+            } else if view.screen && kw == Some("sees") {
+                return fail_help(
+                    &t.span,
+                    format!(
+                        "screen {name} does not write sees: what it reads is worked out from its template, and a view's allow says who may read it"
+                    ),
+                    "remove the line",
+                );
+            } else if view.screen && id.as_deref() == Some("outside") && self.is_id_at(1, "tenant") {
+                // `outside tenant`: a screen of no organisation.
+                if outside {
+                    return fail(&t.span, format!("screen {name} says outside tenant once"));
+                }
+                self.i += 2;
+                outside = true;
+            } else if view.screen && kw == Some("allow") {
+                if allow.is_some() {
+                    return fail(&t.span, format!("screen {name} says allow once"));
+                }
+                self.eat_kw("allow")?;
+                allow = Some(self.expr()?);
+            } else if view.screen && id.as_deref() == Some("was") {
+                // `was Home`: the names a screen had before its file was renamed.
+                if was.is_some() {
+                    return fail(&t.span, format!("screen {name} says was once, with every name it had"));
+                }
+                was = self.was()?;
+            } else if view.screen && kw == Some("local") {
+                self.eat_kw("local")?;
+                locals.push(self.local_or_presence(t.span, false)?);
+            } else if id.as_deref() == Some("asset") && self.is_id_tok(1) {
+                self.i += 1;
+                let asset = self.eat_id()?;
+                self.eat_sym("=")?;
+                let path = self.eat_str()?;
+                items.push(item(t.span, ItemKind::Asset { name: asset, path, address: None }));
+            } else if matches!(id.as_deref(), Some("style" | "font"))
+                && matches!(self.peek_at(1).kind, TokKind::Str { .. })
+            {
+                self.i += 1;
+                let role = if id.as_deref() == Some("style") { SheetRole::Style } else { SheetRole::Font };
+                let path = self.eat_str()?;
+                items.push(item(t.span, ItemKind::Sheet { role, path, address: None }));
+            } else if id.as_deref() == Some("texts") && matches!(self.peek_at(1).kind, TokKind::Str { .. }) {
+                self.i += 1;
+                let mut paths = vec![self.eat_str()?];
+                while self.is_sym(",") {
+                    self.eat_sym(",")?;
+                    paths.push(self.eat_str()?);
+                }
+                if items.iter().any(|item| matches!(item.kind, ItemKind::Texts { .. })) {
+                    return fail(&t.span, format!("{where_} says texts once, with every language"));
+                }
+                items.push(item(t.span, ItemKind::Texts { paths, read: None }));
+            } else if view.screen && kw == Some("presence") {
+                self.eat_kw("presence")?;
+                presence.push(self.local_or_presence(t.span, true)?);
+            } else {
+                let word = match &t.kind {
+                    TokKind::Kw(s) | TokKind::Id(s) => s.clone(),
+                    _ => Parser::desc(&t),
+                };
+                let model = [
+                    "effect",
+                    "shared",
+                    "record",
+                    "view",
+                    "flow",
+                    "enum",
+                    "message",
+                    "secret",
+                    "gate",
+                    "replica",
+                    "every",
+                    "test",
+                    "migrate",
+                    "screen",
+                    "component",
+                ]
+                .contains(&word.as_str());
+                if model {
+                    let article = if word.starts_with(['a', 'e', 'i', 'o', 'u']) { "an" } else { "a" };
+                    return fail_help(
+                        &t.span,
+                        format!("{where_} does not hold {article} {word}: it belongs to a .sky module"),
+                        "declare it in a .sky module, and import that module here",
+                    );
+                }
+                let holds = if view.screen {
+                    "params(...), allow, outside tenant, local, presence, derived, was"
+                } else {
+                    "props(...), derived"
+                };
+                let mut err = CompileError::new(
+                    t.span,
+                    format!(
+                        "{where_} holds imports, {holds}, own values, pures, assets, styles, fonts, and texts, and not {word}"
+                    ),
+                );
+                err.help = self.setup_help(&word, view.screen);
+                return Err(err);
+            }
+        }
+        let params = params.unwrap_or_default();
+        let kind = if view.screen {
+            ItemKind::Screen(Box::new(Screen {
+                name: view.name.clone(),
+                params,
+                sees: Vec::new(),
+                allow,
+                locals,
+                presence,
+                own,
+                ui: Vec::new(),
+                home: false,
+                was,
+                outside,
+            }))
+        } else {
+            ItemKind::Component { name: view.name.clone(), params, own, ui: Vec::new() }
+        };
+        items.push(item(view.span.clone(), kind));
+        Ok(items)
+    }
+
+    // What a setup that does not read probably meant, by the word and what follows it.
+    fn setup_help(&self, word: &str, screen: bool) -> Option<String> {
+        let list = if screen { "params" } else { "props" };
+        if matches!(word, "local" | "let" | "var") {
+            return Some(if screen {
+                "local name = ...".to_string()
+            } else {
+                "a component keeps a value of its own, on each instance, with own name = ...".to_string()
+            });
+        }
+        if self.sym_at(1, ":") {
+            return Some(format!(
+                "a {} is written inside {list}(...), with the others: {list}({word}: Text, ...), which may run over several lines",
+                if screen { "parameter" } else { "prop" }
+            ));
+        }
+        if self.sym_at(1, "=") {
+            return Some(if screen { format!("local {word} = ...") } else { format!("own {word} = ...") });
+        }
+        if word == "," {
+            return Some(format!(
+                "a setup says one thing on each line, each {} and import on a line of its own, and what {list}(...) takes is inside its parentheses",
+                if screen { "local" } else { "own value" }
+            ));
+        }
+        None
+    }
+
+    fn for_head(&mut self, at: &Span) -> Result<ForHead> {
+        let item = self.eat_id()?;
+        self.eat_kw("in")?;
+        self.for_source(item, at)
+    }
+
+    // What a `for` walks, after `in`, and its key: shared by a screen's `for` and a view's `s-for`.
+    fn for_source(&mut self, item: String, span: &Span) -> Result<ForHead> {
+        let head = if self.is_kw("presence") {
+            self.eat_kw("presence")?;
+            "presence".to_string()
+        } else {
+            self.eat_id()?
+        };
+        let mut flow = head.clone();
+        let mut source = None;
+        // A flow of a module is named with its module, `orders.all`; only `presence.name` is a value read in place.
+        if head != "presence" {
+            while self.is_sym(".") {
+                self.eat_sym(".")?;
+                flow = format!("{flow}.{}", self.eat_id()?);
+            }
+        }
+        if self.is_sym(".") {
+            let mut expr = plain(span.clone(), ExprKind::Name(head));
+            while self.is_sym(".") {
+                self.eat_sym(".")?;
+                let at = self.peek().span.clone();
+                let name = self.eat_id()?;
+                expr = plain(
+                    span.clone(),
+                    ExprKind::Field { a: Box::new(expr), name, at: Some(at), rec: None, blank: None },
+                );
+            }
+            source = Some(expr);
+            flow = String::new();
+        }
+        let args = if source.is_none() && self.is_sym("(") { self.args()? } else { Vec::new() };
+        let mut key = None;
+        if self.is_word("key") {
+            self.i += 1;
+            key = Some(self.expr()?);
+        }
+        Ok(ForHead { item, flow, source, args, key })
+    }
+
+    // ---- statements ----
+
+    fn stmts(&mut self) -> Result<Vec<Stmt>> {
+        self.enter(|p| {
+            p.eat_sym("{")?;
+            let mut body = Vec::new();
+            while !p.is_sym("}") {
+                body.push(p.stmt()?);
+            }
+            p.eat_sym("}")?;
+            Ok(body)
+        })
+    }
+
+    fn call_ref(&mut self) -> Result<CallRef> {
+        let name = self.qname()?;
+        Ok(CallRef { name, args: self.args()? })
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn stmt(&mut self) -> Result<Stmt> {
+        let t = self.peek().clone();
+        let kw = if let TokKind::Kw(k) = &t.kind { Some(k.clone()) } else { None };
+        let id = self.word_at(0).map(str::to_string);
+        match kw.as_deref() {
+            Some("allow") => {
+                let span = self.eat_kw("allow")?;
+                return Ok(stmt(span, StmtKind::Allow(self.expr()?)));
+            }
+            Some("reject") => {
+                let span = self.eat_kw("reject")?;
+                // What a refusal says is a text, and may show values: `reject "only {left} left"`.
+                return Ok(stmt(span, StmtKind::Reject(self.text_expr()?)));
+            }
+            Some("forget") => {
+                let span = self.eat_kw("forget")?;
+                return Ok(stmt(span, StmtKind::Forget(self.expr()?)));
+            }
+            Some("after") => {
+                let span = self.eat_kw("after")?;
+                let ms = self.duration()?;
+                let name = self.qname()?;
+                let args = self.args()?;
+                // `in org`: the organisation the message runs in, said by an effect across them.
+                let in_ = self.organisation()?;
+                let exec = name
+                    .split_once('.')
+                    .filter(|(conn, method)| {
+                        !conn.is_empty() && *method == "exec" && self.secret_params.contains(*conn)
+                    })
+                    .map(|(conn, _)| conn.to_string());
+                let key = if self.is_word("key") {
+                    self.i += 1;
+                    Some(self.expr()?)
+                } else {
+                    None
+                };
+                let then = if self.is_word("then") {
+                    self.i += 1;
+                    Some(self.call_ref()?)
+                } else {
+                    None
+                };
+                let compensate = if self.is_kw("else") {
+                    self.eat_kw("else")?;
+                    Some(self.call_ref()?)
+                } else {
+                    None
+                };
+                let after = super::ast::After { ms, name, args, in_, key, exec, then, compensate };
+                return Ok(stmt(span, StmtKind::After(Box::new(after))));
+            }
+            Some("stop") => {
+                let span = self.eat_kw("stop")?;
+                let name = self.qname()?;
+                return Ok(stmt(span, StmtKind::Stop { name, args: self.args()? }));
+            }
+            Some("drop") => {
+                let span = self.eat_kw("drop")?;
+                return Ok(stmt(span, StmtKind::Drop(self.path()?)));
+            }
+            Some("gate") => {
+                let span = self.eat_kw("gate")?;
+                let name = self.eat_id()?;
+                self.eat_word("key")?;
+                let key = self.eat_str()?;
+                return Ok(stmt(span, StmtKind::GateCall { name, key, body: self.stmts()? }));
+            }
+            Some("let") => {
+                let span = self.eat_kw("let")?;
+                let name = self.eat_id()?;
+                self.eat_sym("=")?;
+                return Ok(stmt(span, StmtKind::Let { name, expr: self.expr()? }));
+            }
+            Some("if") => {
+                let span = self.eat_kw("if")?;
+                let cond = self.condition()?;
+                let then = self.stmts()?;
+                let mut els = Vec::new();
+                if self.is_kw("else") {
+                    self.eat_kw("else")?;
+                    // `else if` is an `else` that holds one `if`.
+                    els = if self.is_kw("if") { vec![self.enter(Parser::stmt)?] } else { self.stmts()? };
+                }
+                return Ok(stmt(span, StmtKind::If { cond, then, els }));
+            }
+            Some("for") => {
+                let span = self.eat_kw("for")?;
+                let item = self.eat_id()?;
+                self.eat_kw("in")?;
+                let list = self.condition()?;
+                if !self.is_id("limit") {
+                    return fail_help(
+                        &self.peek().span,
+                        "a for in an effect says how many it walks at most",
+                        format!("for {item} in {} limit 20 {{ ... }}", show_expr(&list)),
+                    );
+                }
+                self.i += 1;
+                let limit = self.eat_num()?;
+                return Ok(stmt(span, StmtKind::For { item, list, limit, body: self.stmts()? }));
+            }
+            Some("session") => {
+                let span = self.eat_kw("session")?;
+                return Ok(stmt(span, StmtKind::Session(self.eat_id()?)));
+            }
+            _ => {}
+        }
+        // `at 5.min { }` is a step at a time; `at` followed by anything else is a name.
+        if id.as_deref() == Some("at") && matches!(self.peek_at(1).kind, TokKind::Num(_)) {
+            self.i += 1;
+            let ms = self.duration()?;
+            return Ok(stmt(t.span, StmtKind::At { ms, body: self.stmts()? }));
+        }
+        if id.as_deref() == Some("queue") && self.is_id_tok(1) && self.is_id_at(2, "full") {
+            self.i += 1;
+            let name = self.eat_id()?;
+            if self.eat_id()? != "full" {
+                return fail(&t.span, "expected full");
+            }
+            return Ok(stmt(t.span, StmtKind::QueueFull { name, body: self.stmts()? }));
+        }
+        if id.as_deref() == Some("database") && self.is_id_tok(1) && self.on_line_at(1) {
+            self.i += 1;
+            let name = self.qname()?;
+            if self.is_id("from") {
+                self.i += 1;
+                let file = Some(self.eat_str()?);
+                return Ok(stmt(t.span, StmtKind::Database { name, sql: None, file }));
+            }
+            let sql = Some(self.eat_str()?);
+            return Ok(stmt(t.span, StmtKind::Database { name, sql, file: None }));
+        }
+        match kw.as_deref() {
+            Some("close") => {
+                let span = self.eat_kw("close")?;
+                self.eat_kw("session")?;
+                return Ok(stmt(span, StmtKind::Close(self.eat_id()?)));
+            }
+            Some("tell") => return self.tell(),
+            Some("expect") => return self.expect_stmt(),
+            _ => {}
+        }
+        // A line that does not start with a keyword is a write `path <- value`, a change `name = value`, a call on a
+        // line of its own, or else a value: the result of an effect, whatever expression it is.
+        let start = self.i;
+        // `locks` belongs to the effect's header, since it says what the whole effect may write.
+        if id.as_deref() == Some("locks")
+            && self.on_line_at(1)
+            && let Some(next) = self.word_at(1)
+        {
+            return fail_help(
+                &t.span,
+                "locks is written in the effect's header, before its body",
+                format!("effect name(...) locks {next} {{"),
+            );
+        }
+        if id.is_some() {
+            let path = self.path()?;
+            if self.is_sym("<-") {
+                let span = self.eat_sym("<-")?;
+                return Ok(stmt(span, StmtKind::Write { path, expr: self.expr()?, files: None }));
+            }
+            if self.is_sym("=") && path.steps.is_empty() {
+                let span = self.eat_sym("=")?;
+                return Ok(stmt(span, StmtKind::Assign { name: path.root, expr: self.expr()? }));
+            }
+            // `orders.place(x)` on a line of its own calls the effect of another file. It is a call only if every step
+            // is a field.
+            let fields = path.steps.iter().all(|step| matches!(step, Step::Field { .. }));
+            if self.is_sym("(") && fields {
+                let args = self.args()?;
+                let (mut as_, mut in_) = (None, None);
+                if self.is_kw("as") {
+                    self.eat_kw("as")?;
+                    as_ = Some(self.eat_id()?);
+                    in_ = self.organisation()?;
+                }
+                // `count(rows) { r in ... }` is a form of an expression, and the line is a result, not a call.
+                let form = AGGREGATES.contains(&path.root.as_str()) && self.is_sym("{");
+                let name = path_name(&path);
+                // `helper.ask(prompt) for support` sends to another system, and is an expression.
+                let purpose = self.is_kw("for") && self.on_line();
+                if !form && !purpose && (as_.is_some() || !self.continues_expr()) {
+                    return Ok(stmt(path.span, StmtKind::Call { name, args, as_, in_ }));
+                }
+            }
+            self.i = start;
+        }
+        Ok(stmt(t.span, StmtKind::Result(self.expr()?)))
+    }
+
+    fn tell(&mut self) -> Result<Stmt> {
+        let span = self.eat_kw("tell")?;
+        if self.is_kw("go") {
+            self.eat_kw("go")?;
+            let name = self.qname()?;
+            let args = if self.is_sym("(") { self.args()? } else { Vec::new() };
+            let in_ = self.organisation()?;
+            return Ok(stmt(span, StmtKind::Tell { op: "go".into(), arg: name, args, in_ }));
+        }
+        // The gestures are words: `back` is one of the language, and `focus`, `scroll`, and `download` are names.
+        let op = if self.is_kw("back") {
+            self.i += 1;
+            "back".to_string()
+        } else {
+            self.eat_id()?
+        };
+        // What the gesture is given is on its line: a text or a call on the next line is a statement of its own.
+        let arg = if matches!(self.peek().kind, TokKind::Str { .. }) && self.on_line() {
+            self.eat_str()?
+        } else {
+            String::new()
+        };
+        let args = if self.is_sym("(") && self.on_line() { self.args()? } else { Vec::new() };
+        Ok(stmt(span, StmtKind::Tell { op, arg, args, in_: None }))
+    }
+
+    fn expect_stmt(&mut self) -> Result<Stmt> {
+        let span = self.eat_kw("expect")?;
+        // Both say what happened to the call on the line before; a block after one is a mistake.
+        let no_block = |p: &Parser, what: String| -> Result<()> {
+            if p.is_sym("{") && p.on_line() {
+                return fail_help(
+                    &p.peek().span,
+                    format!("{what} says how the call on the line before it ended, and takes no block"),
+                    format!("call it on its own line, then {what} on the next"),
+                );
+            }
+            Ok(())
+        };
+        if self.is_kw("failure") {
+            self.eat_kw("failure")?;
+            let name = self.qname()?;
+            no_block(self, format!("expect failure {name}"))?;
+            return Ok(stmt(span, StmtKind::ExpectFailure(name)));
+        }
+        if self.is_kw("reject") {
+            self.eat_kw("reject")?;
+            let text = self.eat_str()?;
+            no_block(self, format!("expect reject {}", quoted(&text)))?;
+            return Ok(stmt(span, StmtKind::ExpectReject(text)));
+        }
+        Ok(stmt(span, StmtKind::Expect(self.expr()?)))
+    }
+
+    // ---- the nodes of a screen of a `.sky` file ----
+
+    // A node of a screen starts with its word, which is a name anywhere else; followed by `(`, it is a component.
+    fn ui_word(&self) -> Option<String> {
+        let word = self.word_at(0)?;
+        (UI_WORDS.contains(&word) && !self.sym_at(1, "(")).then(|| word.to_string())
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn ui(&mut self) -> Result<OldUi> {
+        let t = self.peek().clone();
+        let word = self.ui_word();
+        if word.is_some() {
+            self.i += 1;
+        }
+        let node = |kind, look| OldUi { span: t.span.clone(), look, kind };
+        match word.as_deref() {
+            Some(line @ ("column" | "row")) => {
+                let mut gap = 0;
+                let mut look = Look::default();
+                let mut faced = false;
+                loop {
+                    if self.is_id("gap") {
+                        self.eat_id()?;
+                        gap = self.eat_num()?;
+                        continue;
+                    }
+                    if !self.is_face() {
+                        break;
+                    }
+                    faced = true;
+                    self.read_face(&mut look)?;
+                }
+                let children = self.ui_block()?;
+                return Ok(node(OldUiKind::Line { word: line.to_string(), gap, children }, faced.then_some(look)));
+            }
+            Some(block @ ("scroll" | "table" | "cell" | "layer" | "form")) => {
+                let look = self.face()?;
+                let children = self.ui_block()?;
+                return Ok(node(OldUiKind::Block { word: block.to_string(), children }, look));
+            }
+            Some("text") => {
+                let (_, parts) = self.eat_text()?;
+                let look = self.face()?;
+                return Ok(node(OldUiKind::Text(parts), look));
+            }
+            Some("button") => {
+                // A label is a text like any other, so `button "Pay {total}"` says the total.
+                let (label, parts) = self.eat_text()?;
+                let look = self.face()?;
+                self.eat_sym("->")?;
+                let action = self.action()?;
+                return Ok(node(OldUiKind::Button { label, parts, action }, look));
+            }
+            Some("input") => return self.input(&t.span),
+            _ => {}
+        }
+        if self.is_kw("if") {
+            let span = self.eat_kw("if")?;
+            let cond = self.condition()?;
+            self.eat_sym("{")?;
+            let mut then = Vec::new();
+            while !self.is_sym("}") {
+                then.push(self.ui()?);
+            }
+            self.eat_sym("}")?;
+            let mut els = Vec::new();
+            if self.is_kw("else") {
+                self.eat_kw("else")?;
+                if self.is_kw("if") {
+                    els = vec![self.enter(Parser::ui)?];
+                } else {
+                    self.eat_sym("{")?;
+                    while !self.is_sym("}") {
+                        els.push(self.ui()?);
+                    }
+                    self.eat_sym("}")?;
+                }
+            }
+            return Ok(OldUi { span, look: None, kind: OldUiKind::If { cond, then, els } });
+        }
+        if self.is_kw("for") {
+            let span = self.eat_kw("for")?;
+            let item = self.eat_id()?;
+            self.eat_kw("in")?;
+            let head = self.for_source(item, &span)?;
+            self.eat_sym("{")?;
+            let mut children = Vec::new();
+            while !self.is_sym("}") {
+                children.push(self.ui()?);
+            }
+            self.eat_sym("}")?;
+            return Ok(OldUi { span, look: None, kind: OldUiKind::For { head, children } });
+        }
+        let dotted = self.dotted_ahead();
+        if matches!(t.kind, TokKind::Id(_)) && self.sym_at(dotted, "(") {
+            let name = self.qname()?;
+            let args = self.component_args()?;
+            return Ok(node(OldUiKind::Component { name, args }, None));
+        }
+        let mut words: Vec<&str> = UI_WORDS.to_vec();
+        words.extend(["if", "for"]);
+        fail_help(
+            &t.span,
+            format!("expected something a screen shows, found {}", Parser::desc(&t)),
+            format!("a screen shows {}, or a component", words.join(", ")),
+        )
+    }
+
+    fn input(&mut self, span: &Span) -> Result<OldUi> {
+        let name = self.eat_id()?;
+        let mut int = false;
+        if self.is_sym(":") {
+            self.eat_sym(":")?;
+            let typed = self.peek().span.clone();
+            let given = self.eat_id()?;
+            if given != "Int" && given != "Text" {
+                return fail_help(
+                    &typed,
+                    format!("an input reads a Text, or an Int with input {name}: Int, and not {given}"),
+                    format!("input {name}: Int"),
+                );
+            }
+            int = given == "Int";
+        }
+        let (mut check, mut hint, mut placeholder, mut label) = (None, None, None, None);
+        // `label`, `check`, `hint`, and `placeholder` come in any order, and each once.
+        loop {
+            if self.is_word("label") && label.is_none() {
+                self.i += 1;
+                label = Some(self.eat_str()?);
+            } else if self.is_word("check") && check.is_none() {
+                self.i += 1;
+                check = Some(self.qname()?);
+            } else if self.is_word("hint") && hint.is_none() {
+                self.i += 1;
+                hint = Some(self.eat_str()?);
+            } else if self.is_word("placeholder") && placeholder.is_none() {
+                self.i += 1;
+                placeholder = Some(self.eat_str()?);
+            } else {
+                break;
+            }
+        }
+        let mut live_ms = 0.0;
+        if self.is_kw("live") {
+            self.eat_kw("live")?;
+            live_ms = self.duration()?;
+        }
+        let mut call = None;
+        if self.is_sym("->") {
+            self.eat_sym("->")?;
+            let Action::Call { name, args, .. } = self.action()? else {
+                return fail(span, "input action must be a call");
+            };
+            call = Some(CallRef { name, args });
+        }
+        let mut els = None;
+        if self.is_kw("else") {
+            self.eat_kw("else")?;
+            let Action::Call { name, args, .. } = self.action()? else {
+                return fail(span, "input else must be a call");
+            };
+            els = Some(CallRef { name, args });
+        }
+        let look = self.face()?;
+        let input = OldInput { name, live_ms, check, hint, placeholder, label, call, els, int };
+        Ok(OldUi { span: span.clone(), look, kind: OldUiKind::Input(Box::new(input)) })
+    }
+
+    fn component_args(&mut self) -> Result<Vec<Arg>> {
+        self.eat_sym("(")?;
+        let mut args = Vec::new();
+        if !self.is_sym(")") {
+            loop {
+                if !args.is_empty() {
+                    self.eat_sym(",")?;
+                }
+                let named = self.sym_at(1, ":");
+                let name = if named { self.eat_id()? } else { String::new() };
+                if named {
+                    self.eat_sym(":")?;
+                }
+                if self.is_sym("{") {
+                    self.eat_sym("{")?;
+                    let action = self.action()?;
+                    self.eat_sym("}")?;
+                    args.push(Arg { name, expr: None, action: Some(action) });
+                } else {
+                    args.push(Arg { name, expr: Some(self.expr()?), action: None });
+                }
+                if !self.is_sym(",") {
+                    break;
+                }
+            }
+        }
+        self.eat_sym(")")?;
+        Ok(args)
+    }
+
+    fn face(&mut self) -> Result<Option<Look>> {
+        let mut look = Look::default();
+        let mut any = false;
+        while self.is_face() {
+            any = true;
+            self.read_face(&mut look)?;
+        }
+        Ok(any.then_some(look))
+    }
+
+    fn is_face(&self) -> bool {
+        matches!(self.word_at(0), Some("ink" | "paper" | "pad" | "radius" | "size" | "cap" | "grow" | "face"))
+    }
+
+    fn read_face(&mut self, look: &mut Look) -> Result<()> {
+        let name = self.eat_id()?;
+        let set = match name.as_str() {
+            "ink" => look.ink.is_some(),
+            "paper" => look.paper.is_some(),
+            "pad" => look.pad.is_some(),
+            "radius" => look.radius.is_some(),
+            "size" => look.size.is_some(),
+            "cap" => look.cap.is_some(),
+            "grow" => look.grow.is_some(),
+            _ => look.face.is_some(),
+        };
+        if set {
+            return fail(&self.peek().span, format!("{name} is already set"));
+        }
+        let span = self.peek().span.clone();
+        if name == "face" {
+            let face = self.eat_str()?;
+            let valid = face.starts_with(|c: char| c.is_ascii_lowercase())
+                && face.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+            if !valid {
+                return fail(&span, "a face is a name");
+            }
+            look.face = Some(face);
+            return Ok(());
+        }
+        if name == "ink" || name == "paper" {
+            let color = self.eat_str()?;
+            if color.len() != 7 || !color.starts_with('#') || !color[1..].bytes().all(|b| b.is_ascii_hexdigit()) {
+                return fail(&span, "ink and paper are a color #RRGGBB");
+            }
+            let color = Some(color.to_uppercase());
+            if name == "ink" {
+                look.ink = color;
+            } else {
+                look.paper = color;
+            }
+            return Ok(());
+        }
+        let n = self.eat_num()?;
+        let cap = match name.as_str() {
+            "radius" => 999,
+            "cap" => 960,
+            "size" => 96,
+            "grow" => 8,
+            _ => 64,
+        };
+        if n > cap {
+            return fail(&span, format!("{name} stays within {cap}"));
+        }
+        let slot = match name.as_str() {
+            "pad" => &mut look.pad,
+            "radius" => &mut look.radius,
+            "size" => &mut look.size,
+            "cap" => &mut look.cap,
+            _ => &mut look.grow,
+        };
+        *slot = Some(n);
+        Ok(())
+    }
+
+    fn ui_block(&mut self) -> Result<Vec<OldUi>> {
+        self.enter(|p| {
+            p.eat_sym("{")?;
+            let mut children = Vec::new();
+            while !p.is_sym("}") {
+                children.push(p.ui()?);
+            }
+            p.eat_sym("}")?;
+            Ok(children)
+        })
+    }
+
+    fn action(&mut self) -> Result<Action> {
+        if self.is_kw("back") {
+            let span = self.eat_kw("back")?;
+            self.eat_sym("(")?;
+            self.eat_sym(")")?;
+            return Ok(Action::Back(span));
+        }
+        if self.is_kw("go") {
+            let span = self.eat_kw("go")?;
+            let name = self.qname()?;
+            let args = if self.is_sym("(") { self.args()? } else { Vec::new() };
+            let in_ = self.organisation()?;
+            return Ok(Action::Go { name, args, in_, span });
+        }
+        let path = self.path()?;
+        if self.is_sym("=") && path.steps.is_empty() {
+            let span = self.eat_sym("=")?;
+            return Ok(Action::Assign { name: path.root, expr: self.expr()?, span });
+        }
+        if self.is_sym("(") && path.steps.iter().all(|step| matches!(step, Step::Field { .. })) {
+            let name = path_name(&path);
+            return Ok(Action::Call { name, args: self.args()?, span: path.span });
+        }
+        fail(&path.span, "expected an action")
+    }
+
+    // A text in an expression: plain, or with holes that are shown when it is made.
+    fn text_expr(&mut self) -> Result<Expr> {
+        let t = self.peek().clone();
+        let TokKind::Str { s, parts, .. } = &t.kind else { return fail(&t.span, "expected a string") };
+        if !parts.iter().any(|part| matches!(part, StrPart::Hole { .. })) {
+            self.i += 1;
+            return Ok(plain(t.span, ExprKind::Text(s.clone())));
+        }
+        let (_, parts) = self.eat_text()?;
+        let kids: Vec<Expr> =
+            parts.iter().filter_map(|part| if let Part::Expr(e) = part { Some(e.clone()) } else { None }).collect();
+        let refs: Vec<&Expr> = kids.iter().collect();
+        deeper(t.span, ExprKind::Interp(parts), &refs)
+    }
+
+    // A text that a screen shows: what is written, and each hole parsed where it stands in the file.
+    fn eat_text(&mut self) -> Result<(String, Vec<Part>)> {
+        let t = self.peek().clone();
+        let TokKind::Str { s, parts, .. } = t.kind else { return fail(&t.span, "expected a string") };
+        self.i += 1;
+        let parts = parts
+            .into_iter()
+            .map(|part| match part {
+                StrPart::Lit(s) => Ok(Part::Lit(s)),
+                StrPart::Hole { src, span } => Ok(Part::Expr(parse_expr_only(&src, &span)?)),
+            })
+            .collect::<Result<Vec<_>>>()?;
+        Ok((s, parts))
+    }
+
+    fn path(&mut self) -> Result<Path> {
+        let span = self.peek().span.clone();
+        let root = self.eat_id()?;
+        let mut steps = Vec::new();
+        while self.is_sym(".") || self.is_sym("[") {
+            if self.is_sym(".") {
+                self.eat_sym(".")?;
+                let at = self.peek().span.clone();
+                steps.push(Step::Field { name: self.eat_id()?, at: Some(at), rec: None });
+            } else {
+                self.eat_sym("[")?;
+                let i = self.bracketed(Parser::expr)?;
+                self.eat_sym("]")?;
+                steps.push(Step::Index(i));
+            }
+        }
+        Ok(Path { root, steps, span })
+    }
+
+    fn params(&mut self) -> Result<Vec<Param>> {
+        self.eat_sym("(")?;
+        let mut params = Vec::new();
+        if !self.is_sym(")") {
+            loop {
+                if !params.is_empty() {
+                    self.eat_sym(",")?;
+                }
+                let span = self.peek().span.clone();
+                let (name, personal) = self.personal_mark()?;
+                self.eat_sym(":")?;
+                let secret = self.is_kw("secret");
+                let ty = if secret {
+                    let at = self.eat_kw("secret")?;
+                    SType { name: "secret".into(), arg: None, span: at }
+                } else {
+                    self.ty()?
+                };
+                params.push(Param { name, ty, span, personal, secret });
+                if !self.is_sym(",") {
+                    break;
+                }
+            }
+        }
+        self.eat_sym(")")?;
+        Ok(params)
+    }
+
+    // The condition of an `if` is followed by its block, so `if state == Paid {` opens the block and is not a record.
+    fn condition(&mut self) -> Result<Expr> {
+        let was = std::mem::replace(&mut self.no_record, true);
+        let out = self.expr();
+        self.no_record = was;
+        out
+    }
+
+    // Inside brackets a record is a record again.
+    fn bracketed<T>(&mut self, parse: impl FnOnce(&mut Parser) -> Result<T>) -> Result<T> {
+        let was = std::mem::replace(&mut self.no_record, false);
+        let out = parse(self);
+        self.no_record = was;
+        out
+    }
+
+    // `add(x) as anna in acme`, `go Projects() in id`, `after 0.ms remind() in org`.
+    fn organisation(&mut self) -> Result<Option<Expr>> {
+        if !self.is_kw("in") {
+            return Ok(None);
+        }
+        self.eat_kw("in")?;
+        Ok(Some(self.postfix()?))
+    }
+
+    fn args(&mut self) -> Result<Vec<Expr>> {
+        self.bracketed(|p| {
+            p.eat_sym("(")?;
+            let mut args = Vec::new();
+            if !p.is_sym(")") {
+                args.push(p.expr()?);
+                while p.is_sym(",") {
+                    p.eat_sym(",")?;
+                    args.push(p.expr()?);
+                }
+            }
+            p.eat_sym(")")?;
+            Ok(args)
+        })
+    }
+
+    fn ty(&mut self) -> Result<SType> {
+        self.enter(Parser::type_in)
+    }
+
+    fn type_in(&mut self) -> Result<SType> {
+        let span = self.peek().span.clone();
+        let name = self.qname()?;
+        // `List<Order>`, as TypeScript writes it: read as `List[Order]`, and said with its fix.
+        if self.is_sym("<") {
+            let open = self.eat_sym("<")?;
+            let arg = self.ty()?;
+            let fix = format!("{name}[{}]", show_type(&arg));
+            if !self.is_sym(">") {
+                return fail_help(&self.peek().span, "a kind takes what it holds in brackets, not in < >", fix);
+            }
+            let close = self.eat_sym(">")?;
+            let mut slip =
+                CompileError::new(open.clone(), "a kind takes what it holds in brackets, not in < >").help(fix);
+            slip.replace = vec![
+                Replace::Text { span: open, old: "<".into(), text: "[".into(), short: None },
+                Replace::Text { span: close, old: ">".into(), text: "]".into(), short: None },
+            ];
+            self.slips.push(slip);
+            return Ok(SType { name, arg: Some(Box::new(arg)), span });
+        }
+        let mut arg = None;
+        if self.is_sym("[") {
+            self.eat_sym("[")?;
+            arg = Some(Box::new(self.ty()?));
+            self.eat_sym("]")?;
+        }
+        Ok(SType { name, arg, span })
+    }
+
+    // ---- expressions ----
+
+    fn if_expr(&mut self) -> Result<Expr> {
+        let span = self.eat_kw("if")?;
+        let cond = Box::new(self.condition()?);
+        self.eat_sym("{")?;
+        let then = Box::new(if self.is_kw("if") { self.if_expr()? } else { self.expr()? });
+        self.eat_sym("}")?;
+        if !self.is_kw("else") {
+            return fail(&span, "if expression needs else");
+        }
+        self.eat_kw("else")?;
+        if self.is_kw("if") {
+            let els = Box::new(self.enter(Parser::if_expr)?);
+            return Ok(plain(span, ExprKind::If { cond, then, els }));
+        }
+        self.eat_sym("{")?;
+        let els = Box::new(if self.is_kw("if") { self.if_expr()? } else { self.expr()? });
+        self.eat_sym("}")?;
+        Ok(plain(span, ExprKind::If { cond, then, els }))
+    }
+
+    fn expr(&mut self) -> Result<Expr> {
+        self.enter(|p| p.bin(0))
+    }
+
+    fn bin(&mut self, min: u8) -> Result<Expr> {
+        let mut left = self.unary()?;
+        loop {
+            let op = self.peek().clone();
+            if matches!(&op.kind, TokKind::Kw(k) if k == "is") && 3 >= min {
+                self.i += 1;
+                let pattern = self.is_pattern()?;
+                left = deeper(op.span, ExprKind::Is { a: Box::new(left.clone()), pattern }, &[&left])?;
+                continue;
+            }
+            // `caller in project.members as owner`: whether a row of a relation ties the person to the row.
+            if matches!(&op.kind, TokKind::Kw(k) if k == "in") && 3 >= min {
+                self.i += 1;
+                let right = self.bin(4)?;
+                let ExprKind::Field { a: row, name: relation, .. } = right.kind else {
+                    return fail_help(&right.span, "in is read of a relation of a row", "caller in project.members");
+                };
+                let mut roles = None;
+                if self.is_kw("as") {
+                    self.eat_kw("as")?;
+                    let mut said = Vec::new();
+                    if self.is_sym("(") {
+                        self.eat_sym("(")?;
+                        loop {
+                            said.push(self.eat_id()?);
+                            if !self.is_sym(",") {
+                                break;
+                            }
+                            self.eat_sym(",")?;
+                        }
+                        self.eat_sym(")")?;
+                    } else {
+                        said.push(self.eat_id()?);
+                    }
+                    roles = Some(said);
+                }
+                let kids = [&left, &*row];
+                let level = deeper(op.span.clone(), ExprKind::None, &kids)?.level;
+                let kind = ExprKind::Related { who: Box::new(left), row, relation, roles, rows: None, by: None };
+                left = Expr { span: op.span, kind, level };
+                continue;
+            }
+            let text = match &op.kind {
+                TokKind::Sym(s) | TokKind::Kw(s) => s.clone(),
+                _ => String::new(),
+            };
+            let Some(p) = prec(&text).filter(|p| *p >= min) else { break };
+            self.i += 1;
+            let right = self.bin(p + 1)?;
+            let level = deeper(op.span.clone(), ExprKind::None, &[&left, &right])?.level;
+            left = Expr {
+                span: op.span,
+                kind: ExprKind::Binop { op: text, a: Box::new(left), b: Box::new(right) },
+                level,
+            };
+        }
+        Ok(left)
+    }
+
+    fn unary(&mut self) -> Result<Expr> {
+        if self.is_kw("not") || self.is_sym("-") {
+            let op = if self.is_kw("not") { Unop::Not } else { Unop::Neg };
+            let span = self.peek().span.clone();
+            self.i += 1;
+            let a = self.enter(Parser::unary)?;
+            let level = deeper(span.clone(), ExprKind::None, &[&a])?.level;
+            return Ok(Expr { span, kind: ExprKind::Unop { op, a: Box::new(a) }, level });
+        }
+        if self.is_kw("preview") {
+            let span = self.eat_kw("preview")?;
+            let name = self.qname()?;
+            let args = if self.is_sym("(") { self.args()? } else { Vec::new() };
+            return Ok(plain(span, ExprKind::Preview { name, args }));
+        }
+        // `refusal name` is why the window's last call of an effect was refused.
+        if self.is_id("refusal") && self.is_id_tok(1) && self.on_line_at(1) {
+            let span = self.peek().span.clone();
+            self.i += 1;
+            return Ok(plain(span, ExprKind::Refusal(self.qname()?)));
+        }
+        // `pending name` asks whether a call of an effect is on its way.
+        if self.is_kw("pending") {
+            let span = self.eat_kw("pending")?;
+            return Ok(plain(span, ExprKind::Pending(self.qname()?)));
+        }
+        if self.is_kw("forgotten") {
+            let span = self.eat_kw("forgotten")?;
+            return Ok(plain(span, ExprKind::Forgotten(Box::new(self.unary()?))));
+        }
+        if self.is_kw("declassify") {
+            let span = self.eat_kw("declassify")?;
+            self.eat_sym("(")?;
+            let expr = self.expr()?;
+            self.eat_sym(")")?;
+            return Ok(plain(span, ExprKind::Declassify(Box::new(expr))));
+        }
+        if self.is_kw("if") {
+            return self.if_expr();
+        }
+        self.postfix()
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn postfix(&mut self) -> Result<Expr> {
+        let mut e = self.primary()?;
+        loop {
+            if self.is_sym("(") {
+                let ExprKind::Name(name) = &e.kind else { return fail(&e.span, "only a name can be called") };
+                let name = name.clone();
+                let args = self.args()?;
+                if AGGREGATES.contains(&name.as_str()) && self.is_sym("{") {
+                    e = self.collection_block(&name, args, e.span)?;
+                    continue;
+                }
+                let (mut as_, mut in_) = (None, None);
+                if self.is_kw("as") {
+                    self.eat_kw("as")?;
+                    as_ = Some(self.eat_id()?);
+                    in_ = self.organisation()?;
+                }
+                let mut kids: Vec<&Expr> = args.iter().collect();
+                kids.extend(in_.iter());
+                let level = deeper(e.span.clone(), ExprKind::None, &kids)?.level;
+                e = Expr { span: e.span, kind: ExprKind::Call { name, args, as_, in_: in_.map(Box::new) }, level };
+                continue;
+            }
+            if self.is_sym(".") {
+                self.eat_sym(".")?;
+                let at = self.peek().span.clone();
+                let name = self.eat_id()?;
+                // `db.query[Product](...)` names the kind of the rows a query gives, and `crm.get[Order](...)` the
+                // kind a service's answer is read as.
+                let kind = if ["query", "one", "get", "post", "ask"].contains(&name.as_str()) && self.is_sym("[") {
+                    self.query_kind()?
+                } else {
+                    None
+                };
+                if self.is_sym("(") {
+                    let args = self.args()?;
+                    let (mut as_, mut in_) = (None, None);
+                    if self.is_kw("as") {
+                        self.eat_kw("as")?;
+                        as_ = Some(self.eat_id()?);
+                        in_ = self.organisation()?;
+                    }
+                    // `helper.ask(prompt) for support`: what the call sends a person's data for, on the line of the call.
+                    let mut purpose = None;
+                    if self.is_kw("for") && self.on_line() && self.is_id_tok(1) {
+                        self.eat_kw("for")?;
+                        let span = self.peek().span.clone();
+                        purpose = Some(Purpose { name: self.eat_id()?, span });
+                    }
+                    let mut kids: Vec<&Expr> = vec![&e];
+                    kids.extend(args.iter());
+                    kids.extend(in_.iter());
+                    let level = deeper(e.span.clone(), ExprKind::None, &kids)?.level;
+                    let span = e.span.clone();
+                    let kind =
+                        ExprKind::Method { recv: Box::new(e), name, args, kind, as_, in_: in_.map(Box::new), purpose };
+                    e = Expr { span, kind, level };
+                } else if let Some(kind) = kind {
+                    return fail_help(
+                        &at,
+                        format!("{name}[{}] is a query, and is called with its SQL", kind.name),
+                        format!("{name}[{}](\"select ...\")", kind.name),
+                    );
+                } else {
+                    let level = deeper(e.span.clone(), ExprKind::None, &[&e])?.level;
+                    let span = e.span.clone();
+                    e = Expr {
+                        span,
+                        kind: ExprKind::Field { a: Box::new(e), name, at: Some(at), rec: None, blank: None },
+                        level,
+                    };
+                }
+                continue;
+            }
+            if self.is_sym("[") {
+                self.eat_sym("[")?;
+                let i = self.expr()?;
+                self.eat_sym("]")?;
+                let level = deeper(e.span.clone(), ExprKind::None, &[&e, &i])?.level;
+                let span = e.span.clone();
+                e = Expr { span, kind: ExprKind::Index { a: Box::new(e), i: Box::new(i) }, level };
+                continue;
+            }
+            // On the line of the value's last token, as `5 eur` is on its amount's: a value written over lines has its
+            // currency after its end.
+            if let Some(word) = self.word_at(0)
+                && three_letters(word)
+                && !NOT_CURRENCIES.contains(&word)
+                && self.on_line()
+            {
+                let cur = word.to_uppercase();
+                let span = self.peek().span.clone();
+                self.i += 1;
+                e = plain(span, ExprKind::Currency { a: Box::new(e), cur });
+                continue;
+            }
+            break;
+        }
+        Ok(e)
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn primary(&mut self) -> Result<Expr> {
+        let t = self.peek().clone();
+        if let TokKind::Num(n) = t.kind {
+            self.i += 1;
+            // The currency is on the amount's line: a word on the next starts what follows.
+            if let Some(word) = self.word_at(0)
+                && three_letters(word)
+                && !NOT_CURRENCIES.contains(&word)
+                && self.on_line()
+                && !["(", "=", "<-", ".", "{"].iter().any(|s| self.sym_at(1, s))
+            {
+                let cur = word.to_uppercase();
+                self.i += 1;
+                return Ok(plain(t.span, ExprKind::Money { cents: n, cur }));
+            }
+            // `10.min` in an expression is that many milliseconds, an Int, which a Time is moved by.
+            if self.is_sym(".") && self.word_at(1).is_some_and(|unit| UNITS.contains(&unit)) {
+                self.i -= 1;
+                let ms = self.duration()?;
+                #[allow(clippy::cast_possible_truncation)]
+                return Ok(plain(t.span, ExprKind::Int(ms as i128)));
+            }
+            return Ok(plain(t.span, ExprKind::Int(i128::from(n))));
+        }
+        if matches!(t.kind, TokKind::Str { .. }) {
+            return self.text_expr();
+        }
+        if let TokKind::Kw(k) = &t.kind {
+            match k.as_str() {
+                "true" | "false" => {
+                    self.i += 1;
+                    return Ok(plain(t.span, ExprKind::Bool(k == "true")));
+                }
+                "anyone" => {
+                    self.i += 1;
+                    return Ok(plain(t.span, ExprKind::Name("anyone".into())));
+                }
+                "none" => {
+                    self.i += 1;
+                    return Ok(plain(t.span, ExprKind::None));
+                }
+                "some" => {
+                    let span = self.eat_kw("some")?;
+                    self.eat_sym("(")?;
+                    let value = self.expr()?;
+                    self.eat_sym(")")?;
+                    return Ok(plain(span, ExprKind::Some(Box::new(value))));
+                }
+                _ => {}
+            }
+        }
+        let is_id = matches!(t.kind, TokKind::Id(_));
+        let dots = if is_id { self.dotted_ahead() } else { 1 };
+        if is_id
+            && self.word_at(dots - 1).is_some_and(starts_upper)
+            && self.sym_at(dots, "{")
+            && !self.no_record
+            && self.starts_record(dots - 1)
+        {
+            let name = self.qname()?;
+            self.eat_sym("{")?;
+            let mut fields = Vec::new();
+            while !self.is_sym("}") {
+                if self.is_sym(",") {
+                    self.i += 1;
+                    continue;
+                }
+                let at = self.peek().span.clone();
+                let fname = self.eat_id()?;
+                self.eat_sym(":")?;
+                fields.push(FieldValue { name: fname, value: self.expr()?, at: Some(at) });
+            }
+            self.eat_sym("}")?;
+            return Ok(plain(t.span, ExprKind::Record { name, fields }));
+        }
+        match &t.kind {
+            TokKind::Id(name) => {
+                self.i += 1;
+                return Ok(plain(t.span, ExprKind::Name(name.clone())));
+            }
+            TokKind::Kw(k) if k == "history" || k == "presence" => {
+                self.i += 1;
+                return Ok(plain(t.span, ExprKind::Name(k.clone())));
+            }
+            TokKind::Sym(s) if s == "[" => {
+                return self.bracketed(|p| {
+                    p.eat_sym("[")?;
+                    let mut xs = Vec::new();
+                    if !p.is_sym("]") {
+                        xs.push(p.expr()?);
+                        while p.is_sym(",") {
+                            p.eat_sym(",")?;
+                            xs.push(p.expr()?);
+                        }
+                    }
+                    p.eat_sym("]")?;
+                    Ok(plain(t.span.clone(), ExprKind::List(xs)))
+                });
+            }
+            TokKind::Sym(s) if s == "(" => {
+                self.eat_sym("(")?;
+                let e = self.bracketed(Parser::expr)?;
+                self.eat_sym(")")?;
+                return Ok(e);
+            }
+            // A pure, and a hole of a view, is one expression, where a line of an effect may name a value first.
+            TokKind::Kw(k) if k == "let" => {
+                return fail_help(
+                    &t.span,
+                    "a let is a line of an effect or a test, and a pure or a hole of a view is one expression",
+                    "write it as one expression, as if first(rows) { r in r.id == wanted } is some(found) { found.label } else { \"\" }, or name the part with another pure",
+                );
+            }
+            _ => {}
+        }
+        fail(&t.span, format!("expected an expression, found {}", Parser::desc(&t)))
+    }
+
+    // Whether what was just read goes on as an expression: an operator, a field, an index, or a method follows.
+    fn continues_expr(&self) -> bool {
+        match &self.peek().kind {
+            TokKind::Sym(s) => {
+                ["+", "-", "*", "/", "%", "==", "!=", "<", ">", "<=", ">=", ".", "["].contains(&s.as_str())
+            }
+            TokKind::Kw(k) => k == "and" || k == "or" || k == "is",
+            _ => false,
+        }
+    }
+
+    fn is_pattern(&mut self) -> Result<Pattern> {
+        if self.is_kw("none") {
+            self.eat_kw("none")?;
+            return Ok(Pattern::None);
+        }
+        if self.is_kw("some") {
+            self.eat_kw("some")?;
+            // `is some` asks whether it is there. `is some(found)` asks, and names what is in it.
+            if !self.is_sym("(") {
+                return Ok(Pattern::Some(String::new()));
+            }
+            self.eat_sym("(")?;
+            let name = self.eat_binder()?;
+            self.eat_sym(")")?;
+            return Ok(Pattern::Some(name));
+        }
+        // A tag of another module is named with it: `is orders.Paid`.
+        Ok(Pattern::Tag(self.qname()?))
+    }
+
+    fn collection_block(&mut self, name: &str, mut args: Vec<Expr>, span: Span) -> Result<Expr> {
+        self.eat_sym("{")?;
+        if name == "fold" {
+            if args.len() != 2 {
+                return fail(&span, "fold takes a list and a start value");
+            }
+            let acc = self.eat_id()?;
+            self.eat_sym(",")?;
+            let item = self.eat_id()?;
+            self.eat_kw("in")?;
+            let body = Box::new(self.expr()?);
+            self.eat_sym("}")?;
+            let init = Box::new(args.pop().expect("two"));
+            let list = Box::new(args.pop().expect("two"));
+            return Ok(plain(span, ExprKind::Fold { list, init, acc, item, body }));
+        }
+        if name == "sum" {
+            if args.is_empty() || args.len() > 2 {
+                return fail_help(
+                    &span,
+                    "sum takes a list, and a start when it adds Money",
+                    "sum(rows, 0 eur) { r in r.total }",
+                );
+            }
+        } else if args.len() != 1 {
+            return fail(&span, format!("{name} takes a list"));
+        }
+        let item = self.eat_id()?;
+        self.eat_kw("in")?;
+        let body = Box::new(self.expr()?);
+        // A map, a sum, a count, or a mean reads the rows its `where` keeps.
+        let mut where_ = None;
+        if self.is_id("where") {
+            let at = self.peek().span.clone();
+            self.i += 1;
+            if name == "first" || name == "last" {
+                return fail_help(
+                    &at,
+                    format!("{name} has no where"),
+                    format!("its body says which rows it finds: {name}(rows) {{ r in r.paid }}"),
+                );
+            }
+            where_ = Some(Box::new(self.expr()?));
+        }
+        self.eat_sym("}")?;
+        let init = if args.len() > 1 { args.pop().map(Box::new) } else { None };
+        let list = Box::new(args.pop().expect("a list"));
+        let agg = match name {
+            "sum" => Some(Aggregate::Sum),
+            "count" => Some(Aggregate::Count),
+            "mean" => Some(Aggregate::Mean),
+            "first" => Some(Aggregate::First),
+            "last" => Some(Aggregate::Last),
+            _ => None,
+        };
+        if matches!(agg, Some(Aggregate::First | Aggregate::Last)) {
+            // `by turn` orders the rows that hold by a field of theirs; without it, they are in the collection's order.
+            let mut by = None;
+            if self.is_id("by") && self.on_line() {
+                self.i += 1;
+                by = Some(self.eat_id()?);
+            }
+            return Ok(plain(span, ExprKind::Map { list, item, body, agg, init: None, by, where_: None }));
+        }
+        // A map takes no start.
+        let init = if agg == Some(Aggregate::Sum) { init } else { None };
+        Ok(plain(span, ExprKind::Map { list, item, body, agg, init, by: None, where_ }))
+    }
+
+    // A duration, `5.min`, in milliseconds, worked out as JavaScript's numbers are.
+    fn duration(&mut self) -> Result<f64> {
+        let n = self.eat_num()?;
+        self.eat_sym(".")?;
+        let unit = self.eat_id()?;
+        if !UNITS.contains(&unit.as_str()) {
+            return fail(&self.peek().span, format!("unknown duration {unit}"));
+        }
+        #[allow(clippy::cast_precision_loss)]
+        let v = n as f64;
+        Ok(match unit.as_str() {
+            "ms" => v,
+            "s" => v * 1000.0,
+            "min" => v * 60_000.0,
+            "year" | "years" => v * 365.0 * 86_400_000.0,
+            _ => v * 86_400_000.0,
+        })
+    }
+}
+
+// The name a path calls, `orders.place`.
+fn path_name(path: &Path) -> String {
+    let mut name = path.root.clone();
+    for step in &path.steps {
+        name.push('.');
+        if let Step::Field { name: field, .. } = step {
+            name.push_str(field);
+        }
+    }
+    name
+}
+
+/// Whether a character is space as JavaScript's `\s` and `trim` take it.
+#[must_use]
+pub fn js_space(c: char) -> bool {
+    matches!(
+        c,
+        '\t' | '\n' | '\u{b}' | '\u{c}' | '\r' | ' ' | '\u{a0}' | '\u{1680}' | '\u{2000}'
+            ..='\u{200a}' | '\u{2028}' | '\u{2029}' | '\u{202f}' | '\u{205f}' | '\u{3000}' | '\u{feff}'
+    )
+}
+
+/// A text without the space JavaScript's `trim` takes away at its ends.
+#[must_use]
+pub fn js_trim(text: &str) -> &str {
+    text.trim_matches(js_space)
+}
