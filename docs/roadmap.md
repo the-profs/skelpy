@@ -173,9 +173,33 @@ This is not absolute consistency at an unbounded scale. The absolute consistency
 
 **6.3 An agent on a running server (AI5).** Built on `main` ([operate](design/operate.md)): the reads, on this machine and signed from another; the changes, `server_call` and `server_forget`, each run once a person says yes through the protocol's request for input; and the skill and `AGENTS.md` that `skelpy agents` writes, saying how to work on a program that runs. Tools of `skelpy mcp` that read a running server, its state, its log, `why`; tools that change it are signed by the operator's key and confirmed by a person through the protocol's input requests.
 
-**6.4 Offline windows with the same rules (C1).** A window keeps what its views gave it and the effects called while offline; the server runs each behind the same `allow`, and a refused one comes back as a refusal.
+**6.4 Offline windows with the same rules (C1).** After phase 7, on its client library. A window keeps what its views gave it and the effects called while offline; the server runs each behind the same `allow`, and a refused one comes back as a refusal.
 
-**6.5 Constrained writing (AI6).** The grammar published for constrained decoding (GBNF, Lark), so a model that writes through such a decoder cannot write Skelpy that does not parse.
+**6.5 Constrained writing (AI6).** Part of phase 7, where the grammar is written once as a specification. The grammar published for constrained decoding (GBNF, Lark), so a model that writes through such a decoder cannot write Skelpy that does not parse.
+
+## Phase 7. A foundation of its own
+
+Skelpy is rebuilt in Rust, on a runtime of its own, for any client and not only a browser, and the rules too rigid for the programs people write are made flexible by declaration ([foundation](design/foundation.md)). It comes before 6.4, which is built on its client library, and 0.6.0, the last release in TypeScript, ships what is on `main` before it starts. New features of the language wait for the switch, so nothing is made twice. *Why:* Skelpy's guarantees ended where another language's runtime began, one thread ran every domain, and only a browser could reach a program.
+
+**7.1 A conformance suite.** The behaviour of `skelpy`, held from outside the code: programs and their mistakes, the tools' JSON, the protocols' bytes, logs of every format, and the browser's scripts. The TypeScript build passes it first.
+
+**7.2 The port, to the switch.** The core, the runtime, the server and the browser's client, and the tools, in Rust, each held by the suite; then one binary for each system, released as 0.7.0, when the suite passes, every log opens, and no benchmark is slower.
+
+**7.3 The rules made flexible.** Domains of several rows, an effect that waits and then writes, checkpoints and an archive of the log, the program's bounds, a name made again, and kinds always known ([design limits](design-limits.md#decided-for-the-new-base)).
+
+**7.4 The language.** Kinds of numbers and data, `Result` and `?`, `match`, pures that loop and take functions within a budget, generics and interfaces, a standard library, tests for all values, and `bench`.
+
+**7.5 A fast runtime.** A thread for each core, persistent collections, `io_uring`, and a published comparison with Node, Elixir, and Rust stacks on the same programs.
+
+**7.6 Identity.** Authenticators beside the session: tokens and keys for machines, and client certificates; `system` callers in the program.
+
+**7.7 Any client.** The protocol of data, the client library in Rust, the clients made from the program, a screen with no template, and a terminal client and a phone's application as the proof.
+
+**7.8 Rust beneath Skelpy.** Native functions and native systems through a fence, crates as packages, and the runtime as a library with a C interface.
+
+**7.9 The tools of a language.** A language server, a formatter, `skelpy doc`, and a debugger that replays the log.
+
+**7.10 Machine code.** Effects and pures compiled with Cranelift in the build of a server.
 
 ## Not now
 
