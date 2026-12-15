@@ -612,3 +612,14 @@ pub fn walk_item_mut(item: &mut Item, visit: &mut impl FnMut(&mut Expr)) {
         _ => {}
     }
 }
+
+/// An expression made anew, as a copy put in another place is: it and everything inside it take new names, so what the
+/// checker finds of the copy is apart from what it finds of the original.
+pub fn renew(e: &mut Expr) {
+    walk_expr_mut(e, &mut |e| e.id = ast::next_id());
+}
+
+/// Nodes made anew: each expression they hold, and the nodes inside them, take new names.
+pub fn renew_ui(ui: &mut [Ui]) {
+    walk_ui_mut(ui, &mut |e| e.id = ast::next_id());
+}
