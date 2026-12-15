@@ -13,6 +13,14 @@ What comes before `--` is the cases: a folder, or many, searched for cases. What
 `skelpy`; a word of it that is a path from where the runner starts is made absolute. CI runs every case against the
 TypeScript build on Linux, Windows, and macOS.
 
+The Rust build runs some commands while it is ported, and `--steps check,test` runs of each case only the steps that run
+those commands, and leaves out a case that has none; a step it leaves out may make what a later one reads, so a flow
+that mixes commands is held whole only without it:
+
+```sh
+cargo run -p skelpy-conformance -- --steps check conformance/cases -- target/debug/skelpy
+```
+
 ## A case
 
 A case is a folder of `cases/`: the files of a program, and `case.toml`, which says what is run and what it gives.
