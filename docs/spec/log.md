@@ -10,8 +10,9 @@ bytes of a value](values.md) says.
 ## Where a log is kept
 
 A program `app.sky` keeps its log in `app.sky.log`, beside it, or a built server beside itself or in its folder of data,
-in one of two forms: a database of SQLite, which a new log is made in, or the file of 0.3, which is read and written in
-its own form until it is copied. A form is told by the file's first bytes: `SQLite format 3` and a byte 0 is SQLite, and
+in one of three forms: the store, a folder, which the Rust build makes a new log in and takes the others over into
+([the store](#the-store)); a database of SQLite, which the first build made a new log in; or the file of 0.3, which
+that build read and wrote in its own form until it was copied. A form is told by the file's first bytes: `SQLite format 3` and a byte 0 is SQLite, and
 any other is the file. Beside the log are its keys, `app.sky.log.keys`, which a copy of the log does not take; the lock
 of its one writer, `app.sky.log.lock`; and, while SQLite holds it open, `app.sky.log-wal` and `app.sky.log-shm`.
 
@@ -162,6 +163,33 @@ the events it cleared and the root in the transaction of its own commit, and emp
 disk. A log written whole into a new database leaves it with `journal_mode` DELETE, its write-ahead log in it, and one
 file. A database of the first build of SQLite, whose `frames` has no `seq`, is given it, from each frame, when it is
 opened.
+
+## The store
+
+A folder, `app.sky.log`. Numbers are little-endian, and a frame is a frame of the file, summed with the root's salt
+unless said otherwise.
+
+| File | Bytes |
+| --- | --- |
+| `root` | `SKR1`, `53 4B 52 31`, then the root, one frame summed with no salt. It is written whole to `root.tmp`, made durable, and renamed over `root` |
+| `segments/<n>.seg` | `SKS1`, `53 4B 53 31`, then `n`, a `u64`, the number of its first frame, counting the frames after the root from 1, then frames. `<n>` is `n` in 16 digits. Frames are appended to the last segment until it holds 64 MiB, and the next is begun; the frames of one segment continue the last of the one before it |
+| `segments/<n>.idx` | Of each segment but the last: for each event it holds, in order, its `seq` and the place of its frame in the segment, two `u64`s |
+| `checkpoints/<n>.ckp` | `SKC1`, `53 4B 43 31`, then `n`, the last frame it is of, and its last event, two `u64`s, then the checkpoint, one frame summed with no salt. The last two are kept |
+| `keys` | Slots of 128 bytes. A slot that holds a key: a byte 1, the subject's bytes and zeros after them to 79 bytes, the key's 32 bytes, 12 bytes of zeros, and the CRC-32 of the 124 bytes before it. A slot that holds none is zeros. A key is written into a slot that holds none, or after the last, and deleted by writing its slot over with zeros, then made durable. A slot cut short at the end holds none |
+
+A commit appends its frames to the last segment in one write and makes it durable; the commits of one turn share it.
+Opening reads the root, the last checkpoint that reads, and the frames after it: a full segment whose frames all come
+before the checkpoint is not read. A frame of the last segment that is cut short, or does not read with nothing that
+reads after it, is a write a crash cut, never answered: the segment is cut before it. Any other frame that does not read
+is damage, and the log is not read. A `forget` writes each segment that holds an event it clears again, whole, to the
+segment's name and `.tmp`, made durable and renamed over it, with its index, and takes the checkpoints away. A copy is
+the root, the checkpoints, and the segments, the last up to its last frame that reads.
+
+A log in another form is taken over when it is opened: its frames, its checkpoints, and its keys are written to a store
+in `app.sky.log.new`, which is then renamed into its place; the old log is kept beside it as `app.sky.log.sqlite` or
+`app.sky.log.file`, and its keys, now in the store, are deleted, so a `forget` clears a person from the old log too. The
+key of a person whose forget the log holds is not taken. A store left half made, as when the process stopped, is made
+again from the old log, which stays where it was until the store is whole.
 
 ## A checkpoint
 
