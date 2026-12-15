@@ -2,7 +2,7 @@
 // JavaScript cannot hold exactly is its digits, an amount its amount and its currency, an Id its 32 hex digits, a
 // tag its name, and a value that may be missing null when it is. What a person's value becomes is the caller's to
 // say: `personal` is given each one, sealed or not.
-import { idKey, show, type Value } from "./value.ts";
+import { idKey, type Value } from "./value.ts";
 
 export type PersonalValue = Value & { t: "personal" | "locked" | "sealed" };
 
@@ -16,8 +16,9 @@ export function jsonOf(value: Value, personal: (value: PersonalValue) => unknown
     case "bool":
       return value.v;
     case "money": {
-      const [currency, amount] = show(value).split(" ");
-      return { amount, currency };
+      // The amount with its sign, `-12.50`, and the currency alone, as a service reads them back.
+      const abs = value.cents < 0n ? -value.cents : value.cents;
+      return { amount: `${value.cents < 0n ? "-" : ""}${abs / 100n}.${(abs % 100n).toString().padStart(2, "0")}`, currency: value.cur };
     }
     case "id":
       return idKey(value);

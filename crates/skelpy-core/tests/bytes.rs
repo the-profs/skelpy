@@ -1,0 +1,118 @@
+//! The bytes of the values of the conformance suite (docs/foundation-roadmap.md, step B1): each example of the
+//! specification, read and written again to the same bytes, and every frame of the logs of the cases kept in the file
+//! form, which the releases of the TypeScript build wrote.
+
+use skelpy_core::value::codec::{decode, decode_all, encode};
+use skelpy_core::value::{Personal, Value};
+use std::path::{Path, PathBuf};
+
+fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+fn bytes(hex: &str) -> Vec<u8> {
+    (0..hex.len()).step_by(2).map(|at| u8::from_str_radix(&hex[at..at + 2], 16).expect("hex")).collect()
+}
+
+// A value as the specification writes it in words, as the runner of the suite shows a frame (docs/spec/values.md,
+// "Its text"), to say that each example is read as the value it is, and not only to the same bytes.
+fn text(value: &Value) -> String {
+    let quoted = |text: &str| serde_json::to_string(text).expect("a text");
+    let list = |items: &mut dyn Iterator<Item = String>| items.collect::<Vec<_>>().join(", ");
+    match value {
+        Value::None => "none".into(),
+        Value::Bool(b) => b.to_string(),
+        Value::Int(n) => n.to_string(),
+        Value::Text(s) => quoted(s),
+        Value::Id(_) => format!("#{}", value.key()),
+        Value::Money { amount, currency } => format!("money({amount}, {})", quoted(currency)),
+        Value::List(items) => format!("[{}]", list(&mut items.iter().map(text))),
+        Value::Rec(rec) => {
+            let fields = list(&mut rec.fields.iter().map(|(name, item)| format!("{name}: {}", text(item))));
+            match &rec.ty {
+                Some((name, version)) => format!("{name}@{version}{{{fields}}}"),
+                None => format!("{{{fields}}}"),
+            }
+        }
+        Value::Tag(name) => format!(".{name}"),
+        Value::Some(inner) => format!("some({})", text(inner)),
+        Value::Personal(Personal { subject, value, until, .. }) => {
+            let day = until.map(|day| format!(", until {day}")).unwrap_or_default();
+            format!("personal({}, {}{day})", text(subject), text(value))
+        }
+        Value::Forgotten => "forgotten".into(),
+        Value::Sealed => "sealed".into(),
+        Value::Locked { subject, sealed, until } => {
+            let day = until.map(|day| format!(", until {day}")).unwrap_or_default();
+            format!("locked({}, {} bytes{day})", text(subject), sealed.len())
+        }
+    }
+}
+
+#[test]
+fn every_example_of_the_specification_is_read_as_its_value_and_written_to_its_bytes() {
+    let path = root().join("conformance/spec/values.json");
+    let spec: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(path).expect("the examples")).expect("JSON");
+    let values = spec["values"].as_array().expect("values");
+    assert!(values.len() > 20);
+    for example in values {
+        let hex = example["hex"].as_str().expect("hex");
+        let value = decode(&bytes(hex)).unwrap_or_else(|why| panic!("{hex}: {why:?}"));
+        assert_eq!(text(&value), example["text"].as_str().expect("text"), "{hex}");
+        assert_eq!(encode(&value).expect("bytes"), bytes(hex), "{hex}");
+    }
+    // A bool written with a byte that is not 1 reads as false.
+    assert_eq!(decode(&[1, 2]), Ok(Value::Bool(false)));
+    for refused in spec["refused"].as_array().expect("refused") {
+        let hex = refused["hex"].as_str().expect("hex");
+        assert!(decode(&bytes(hex)).is_err(), "{}", refused["why"]);
+    }
+}
+
+// The frames of a log in the file form: the magic `SKL3`, the count, and each frame, its length, its value, and its
+// sum. What the frames say, and their sums, are the log's (step B5).
+fn frames(log: &[u8]) -> Vec<&[u8]> {
+    assert_eq!(&log[..4], b"SKL3");
+    let mut out = Vec::new();
+    let mut at = 8;
+    while at < log.len() {
+        let length = u32::from_le_bytes(log[at..at + 4].try_into().expect("four bytes")) as usize;
+        out.push(&log[at + 4..at + 4 + length]);
+        at += 8 + length;
+    }
+    assert_eq!(at, log.len());
+    out
+}
+
+#[test]
+fn every_frame_of_the_logs_of_the_cases_is_a_value_written_to_the_same_bytes() {
+    let logs = root().join("conformance/cases/flows/logs");
+    let (mut read, mut files) = (0, 0);
+    for entry in std::fs::read_dir(&logs).expect("the logs") {
+        let log = std::fs::read(entry.expect("a log").path().join("app.sky.log")).expect("a log");
+        // A log in SQLite is read with the log (step B5).
+        if log.starts_with(b"SQLite format 3\0") {
+            continue;
+        }
+        files += 1;
+        for frame in frames(&log) {
+            let value = decode(frame).unwrap_or_else(|why| panic!("{why:?}"));
+            assert!(matches!(value, Value::Rec(_)));
+            assert_eq!(encode(&value).expect("bytes"), frame);
+            read += 1;
+        }
+    }
+    // The file of this version, and those of 0.1.0, 0.2.0, the format 2, and 0.3.0, each a root and its events.
+    assert_eq!(files, 5);
+    assert!(read >= files * 7, "{read} frames");
+}
+
+#[test]
+fn values_one_after_another_are_read_up_to_the_first_that_is_not_one() {
+    let mut joined = encode(&Value::Int(1)).expect("bytes");
+    joined.extend(encode(&Value::text("x")).expect("bytes"));
+    let whole = joined.len();
+    joined.extend([3, 9, 0, 0, 0]);
+    assert_eq!(decode_all(&joined), (vec![Value::Int(1), Value::text("x")], whole));
+}

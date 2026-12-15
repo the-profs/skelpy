@@ -166,6 +166,30 @@ describe("a call to another system, run", () => {
     expect(asked).toEqual([{ method: "ask", prompt: "Say hello about cats" }]);
   });
 
+  test("an amount below zero goes to a service with its sign, and comes back the same", () => {
+    const world = make(`record Shown {
+  price: Money[eur]
+}
+
+effect send() -> Text {
+  allow anyone
+  crm.post("/refund", Shown { price: 0 eur - 1250 eur })
+}
+
+effect read() -> Shown {
+  allow anyone
+  crm.get[Shown]("/refund")
+}
+
+test "a refund goes to the service and back" {
+  session anna
+  send() as anna
+  read() as anna
+}`);
+    expect(world.call("send", "anna", [])).toMatchObject({ ok: true, result: { t: "text", s: '{"price":{"amount":"-12.50","currency":"EUR"}}' } });
+    expect(field(world.call("read", "anna", []).result, "price")).toEqual({ t: "money", cents: -1250n, cur: "EUR" });
+  });
+
   test("a service is sent a value as JSON, its answer is read as a record, and a failure fails the call", async () => {
     const world = make(`record Shown {
   title: Text

@@ -24,6 +24,7 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 
 ### Fixed
 
+- An amount below zero was sent to a service with its sign in its currency, `{"amount": "12.50", "currency": "-EUR"}`, so a service that sent it back had it refused: it is sent as `{"amount": "-12.50", "currency": "EUR"}`, and `skelpy person` and `skelpy mcp` give it so.
 - The first number of a seed above 3393263 was worked out in floating point, which lost its last bits, so its generator was not the one of 32 bits it is for every other seed: it is ([the generator of a seed](docs/spec/seed.md)), and such a seed replays other steps than before. So are the identities of a node of a cluster in the simulation, for a seed above 290 trillion.
 - Three small letters after a value were its currency only on the line where the value started, so `f(\n1\n) eur` was refused, and on the line where a text over lines started, not where it ended: they are its currency on the line where the value ends. `keep` and `for` of a field were read only on the field's first line, and `for` after a call and `by` after the block of `first` on the line where the text before them started; each is read on the line where what comes before it ends.
 - `after 0.ms remind() in org key k` read `key` as the currency of `org`, and was refused: `key`, as `was`, is no currency.
