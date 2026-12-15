@@ -8,7 +8,7 @@ chooses is the simulation's, which the [reference](../reference.md#commands) des
 
 ## The numbers
 
-A seed is a whole number from 0 up. The generator keeps a state of 32 bits, a whole number from 0 to 2³² − 1, and all
+A seed is a whole number from 0 to 2³² − 1; the command gives them from 1. The generator keeps a state of 32 bits, a whole number from 0 to 2³² − 1, and all
 of its arithmetic is of 32 bits, what is carried past them dropped:
 
 1. The first state is the seed times 2654435761, of 32 bits; a first state of 0 is 1.

@@ -1,15 +1,30 @@
-//! What a case expects of JSON: the same value, where a text may hold placeholders (`pattern`). Objects have the same
-//! keys, in any order; lists the same items, in the same order.
+//! What a case expects of JSON: the same value, where a text may hold placeholders (`pattern`), a named one the same
+//! value in every text that names it. Objects have the same keys, in any order; lists the same items, in the same
+//! order.
 
-use crate::pattern::Pattern;
+use crate::pattern::{self, Pattern};
 use serde_json::Value;
+use std::collections::BTreeMap;
 
 /// The first place where the JSON a command gave differs from what the case expects, said with its path, or `None`.
 pub fn difference(expected: &Value, got: &Value) -> Option<String> {
-    at(expected, got, "$")
+    at(expected, got, "$", &mut BTreeMap::new())
 }
 
-fn at(expected: &Value, got: &Value, path: &str) -> Option<String> {
+/// The JSON a command gave, as a case compares it: each of its texts normalized as a text is (`pattern::normalize`),
+/// after it is read, so the folder the case runs in is `{{dir}}` in it however JSON escapes it.
+pub fn normalized(value: Value, dirs: &[String]) -> Value {
+    match value {
+        Value::String(text) => Value::String(pattern::normalize(&text, dirs)),
+        Value::Array(items) => Value::Array(items.into_iter().map(|item| normalized(item, dirs)).collect()),
+        Value::Object(fields) => {
+            Value::Object(fields.into_iter().map(|(key, item)| (key, normalized(item, dirs))).collect())
+        }
+        other => other,
+    }
+}
+
+fn at(expected: &Value, got: &Value, path: &str, bound: &mut BTreeMap<String, String>) -> Option<String> {
     match (expected, got) {
         (Value::Object(want), Value::Object(have)) => {
             if let Some(key) = want.keys().find(|key| !have.contains_key(*key)) {
@@ -18,7 +33,7 @@ fn at(expected: &Value, got: &Value, path: &str) -> Option<String> {
             if let Some(key) = have.keys().find(|key| !want.contains_key(*key)) {
                 return Some(format!("{path}: a key {key:?} is there that the case does not expect"));
             }
-            want.iter().find_map(|(key, value)| at(value, &have[key], &format!("{path}.{key}")))
+            want.iter().find_map(|(key, value)| at(value, &have[key], &format!("{path}.{key}"), bound))
         }
         (Value::Array(want), Value::Array(have)) => {
             if want.len() != have.len() {
@@ -27,10 +42,10 @@ fn at(expected: &Value, got: &Value, path: &str) -> Option<String> {
             want.iter()
                 .zip(have)
                 .enumerate()
-                .find_map(|(index, (one, other))| at(one, other, &format!("{path}[{index}]")))
+                .find_map(|(index, (one, other))| at(one, other, &format!("{path}[{index}]"), bound))
         }
         (Value::String(want), Value::String(have)) if want.contains("{{") => match Pattern::new(want) {
-            Ok(pattern) if pattern.matches(have) => None,
+            Ok(pattern) if pattern.matches_with(have, bound) => None,
             Ok(_) => Some(format!("{path}: expected {want:?}, got {have:?}")),
             Err(why) => Some(format!("{path}: {why}")),
         },
@@ -58,6 +73,21 @@ mod tests {
         );
         assert!(difference(&json!({"errors": []}), &got).unwrap().contains("expected 0 items, got 1"));
         assert!(difference(&json!({}), &got).unwrap().contains("does not expect"));
+    }
+
+    #[test]
+    fn a_named_placeholder_is_one_value_in_every_text() {
+        let want = json!({"a": "{{id:x}}", "b": ["{{id:x}}"]});
+        let one = "0123456789abcdef0123456789abcdef";
+        assert_eq!(difference(&want, &json!({"a": one, "b": [one]})), None);
+        assert!(difference(&want, &json!({"a": one, "b": ["ffffffffffffffffffffffffffffffff"]})).is_some());
+    }
+
+    #[test]
+    fn the_folder_is_dir_in_a_text_of_json() {
+        let dirs = [r"C:\t\case".to_string()];
+        let got: Value = serde_json::from_str(r#"{"file":"C:\\t\\case\\app.sky"}"#).unwrap();
+        assert_eq!(difference(&json!({"file": "{{dir}}/app.sky"}), &normalized(got, &dirs)), None);
     }
 
     #[test]

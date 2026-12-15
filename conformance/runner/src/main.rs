@@ -244,8 +244,8 @@ fn run_step(step: &Step, command: &[String], dir: &Path, held: &mut Held) -> Res
             let want: serde_json::Value =
                 serde_json::from_str(expected).map_err(|err| format!("stdout_json of the case: {err}"))?;
             let got: serde_json::Value =
-                serde_json::from_str(&stdout).map_err(|err| format!("stdout is not JSON ({err}):\n{stdout}"))?;
-            if let Some(why) = json::difference(&want, &got) {
+                serde_json::from_str(&out.stdout).map_err(|err| format!("stdout is not JSON ({err}):\n{stdout}"))?;
+            if let Some(why) = json::difference(&want, &json::normalized(got, &dirs)) {
                 return Err(format!("stdout: {why}"));
             }
         }
@@ -338,8 +338,8 @@ fn answered(step: &Step, got: &http::Answer, dirs: &[String]) -> Result<(), Stri
             let want: serde_json::Value =
                 serde_json::from_str(expected).map_err(|err| format!("body_json of the case: {err}"))?;
             let have: serde_json::Value =
-                serde_json::from_str(&body).map_err(|err| format!("the body is not JSON ({err}):\n{body}"))?;
-            json::difference(&want, &have).map_or(Ok(()), |why| Err(format!("body: {why}")))
+                serde_json::from_slice(&got.body).map_err(|err| format!("the body is not JSON ({err}):\n{body}"))?;
+            json::difference(&want, &json::normalized(have, dirs)).map_or(Ok(()), |why| Err(format!("body: {why}")))
         }
         (expected, None) => text("body", expected.as_deref().unwrap_or(""), &body),
     }

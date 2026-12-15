@@ -46,10 +46,11 @@ jobs:
         run: rustup toolchain install
       - name: Format
         run: cargo fmt --all --check
+      # With the versions of Cargo.lock, which a build that would change it refuses.
       - name: Lints
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - name: Tests
-        run: cargo test --workspace
+        run: cargo test --locked --workspace
 
   # The conformance suite against the TypeScript build: the behaviour the Rust build must keep (conformance/README.md).
   conformance:

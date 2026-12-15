@@ -299,7 +299,12 @@ impl Writer<'_> {
             }
             '#' => {
                 self.at += 1;
-                let hex = self.rest().get(..32).ok_or_else(|| self.mistake("32 hex digits"))?.to_string();
+                let hex = self
+                    .rest()
+                    .get(..32)
+                    .filter(|hex| hex.bytes().all(|byte| byte.is_ascii_hexdigit()))
+                    .ok_or_else(|| self.mistake("32 hex digits"))?
+                    .to_string();
                 self.out.push(4);
                 for i in (0..32).step_by(2) {
                     self.out.push(u8::from_str_radix(&hex[i..i + 2], 16).map_err(|_| self.mistake("32 hex digits"))?);
@@ -447,6 +452,7 @@ mod tests {
         }
         assert!(bytes_of("{qty: }").is_err());
         assert!(bytes_of("[1, 2] 3").is_err());
+        assert!(bytes_of("#0123456789abcdef0123456789abcé0").is_err());
     }
 
     #[test]

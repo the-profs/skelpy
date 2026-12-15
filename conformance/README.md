@@ -50,6 +50,11 @@ with its `method`, `path`, `headers`, in which `{{base}}` is the server's addres
   `keep = { link = "code" }`: the first such text of its output, its body, or its frames, which a step after it writes
   `{{link}}` in its arguments, its request, or its frame.
 
+A server has `serve`, its arguments, with `env`, `cwd`, `timeout`, and `stdout`, anything when not said; a request
+its `status`, `body` or `body_json`, and `headers`; a window that sends or is sent frames its `frames`, `closed`, or
+`drain`; each of them `keep`, and a server, a request, and a window `server`. A step that says a field its kind does not
+read, or drains and says frames, is refused, so a case says nothing the runner does not check.
+
 A case may start several servers, each named by `server` on its `serve` step and on the `http` and `window` steps
 that go to it, `main` when not said; `{{base:b}}` is the address of server `b`, and `{{free:b}}` a port of the machine
 that nothing listens on, the same for each place that names it, as the address of a node a case starts later.
@@ -60,7 +65,8 @@ device that joins a person, gives it to them.
 A text may hold placeholders where a value differs from run to run: `{{id}}`, `{{int}}`, `{{time}}`, `{{short}}`,
 `{{port}}`, `{{token}}` for a token a server makes, `{{code}}` for a code that links a device or the operator, `{{text}}` for the rest of a line, `{{any}}` for anything across lines, and `{{dir}}` for the folder the
 case runs in. A placeholder may be named, `{{id:order}}`, and each place that names it then holds the same value. In
-JSON, a text holds them, and objects are compared whatever the order of their keys. Lines end in `\n` on every
+JSON, a text holds them, a named one the same value in every text that names it, the folder is `{{dir}}` in a text
+however JSON escapes it, and objects are compared whatever the order of their keys. Lines end in `\n` on every
 system. A command runs with `NO_COLOR=1` and `TZ=UTC`, and without the `SKELPY_` variables of whoever runs it.
 
 The cases run at once, as many as the machine has cores. Only a difference is said, with the case, the step, and the
