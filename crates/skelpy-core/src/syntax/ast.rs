@@ -5,8 +5,10 @@ use crate::errors::Span;
 use std::collections::BTreeMap;
 
 /// An expression, at its place. `level` is how deep it nests, counted as it is built: 0 for a form that is not
-/// counted, which a form around it takes as 1.
-#[derive(Clone, Debug, PartialEq)]
+/// counted, which a form around it takes as 1. `id` names it among all others, so the checker keeps what it finds of
+/// it, its kind, apart from it: a copy made of it, as a component put in its place, takes new ones
+/// ([`Expr::renewed`]). Two expressions are equal when they are written alike at the same place.
+#[derive(Clone, Debug)]
 pub struct Expr {
     /// Where it starts.
     pub span: Span,
@@ -14,6 +16,29 @@ pub struct Expr {
     pub kind: ExprKind,
     /// How deep it nests.
     pub level: u32,
+    /// Which expression it is.
+    pub id: u32,
+}
+
+impl PartialEq for Expr {
+    fn eq(&self, other: &Expr) -> bool {
+        self.span == other.span && self.kind == other.kind
+    }
+}
+
+/// A new name for an expression, never given before in this process.
+#[must_use]
+pub fn next_id() -> u32 {
+    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
+impl Expr {
+    /// An expression at a place, with a name of its own.
+    #[must_use]
+    pub fn new(span: Span, kind: ExprKind) -> Expr {
+        Expr { span, kind, level: 0, id: next_id() }
+    }
 }
 
 /// A part of a text with holes.
@@ -1235,6 +1260,60 @@ pub enum UiKind {
         /// What it holds when it was given nothing.
         children: Vec<Ui>,
     },
+    /// A component put in its place, which the checker makes: what it was given for each prop, of the kind the prop
+    /// is, the own values of this instance, renamed for it, and its nodes. A screen with own values is one too.
+    Given {
+        /// The component.
+        component: String,
+        /// What each prop was given.
+        props: Vec<Given>,
+        /// The own values of this instance.
+        owns: Vec<(String, Expr)>,
+        /// Its nodes.
+        children: Vec<Ui>,
+    },
+    /// A widget put in its place, which the checker makes: the file the window fetches, what it is given for each
+    /// prop, the action of each event, and the attributes of the frame it runs in.
+    Widget(Box<WidgetUse>),
+}
+
+/// What a prop of a component or a widget is given, and its kind.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Given {
+    /// The prop.
+    pub name: String,
+    /// What it is given.
+    pub expr: Expr,
+    /// Its kind.
+    pub ty: SType,
+}
+
+/// A widget put in its place.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WidgetUse {
+    /// The widget.
+    pub name: String,
+    /// Where the window fetches its file.
+    pub address: String,
+    /// What each prop is given.
+    pub props: Vec<Given>,
+    /// What each event does, with the names the widget gives it.
+    pub on: Vec<WidgetOn>,
+    /// The attributes of its frame.
+    pub attrs: Vec<Attr>,
+}
+
+/// What an event of a widget does.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WidgetOn {
+    /// The event.
+    pub event: String,
+    /// What the widget gives with it.
+    pub params: Vec<Param>,
+    /// What it does.
+    pub action: Action,
+    /// Where.
+    pub span: Span,
 }
 
 /// An element of a view.
@@ -1256,6 +1335,10 @@ pub struct El {
     pub live_ms: Option<i64>,
     /// What it shows.
     pub children: Vec<Ui>,
+    /// Whether its `s-model` is bound to an `Int`, which the checker says.
+    pub model_int: bool,
+    /// Of an element with `s-form`, each input inside it and the value it starts with, which the checker says.
+    pub resets: Option<Vec<(String, Expr)>>,
 }
 
 /// A node of a screen of nodes.

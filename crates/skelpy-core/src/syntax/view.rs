@@ -351,7 +351,8 @@ impl Template {
             return fail(at, format!("s-model is of an input, a textarea, or a select, and not of a <{}>", el.tag));
         }
         let children = self.nodes(el.children)?;
-        let node = El { tag: el.tag, attrs, on, model, scroll, form, live_ms, children };
+        let node =
+            El { tag: el.tag, attrs, on, model, scroll, form, live_ms, children, model_int: false, resets: None };
         Ok(Ui { span: el.span, kind: UiKind::El(Box::new(node)) })
     }
 
