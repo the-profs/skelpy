@@ -23,6 +23,8 @@ target/
 # The logs of the conformance suite are what a build wrote, kept as they are.
 !conformance/cases/**/*.log
 !conformance/cases/**/*.log.keys
+!conformance/spec/logs/*.log
+!conformance/spec/logs/*.log-wal
 
 # Python, which the checks of the published grammars run.
 __pycache__/
