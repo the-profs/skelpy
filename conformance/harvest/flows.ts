@@ -14,9 +14,13 @@ import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, wri
 import { tmpdir } from "os";
 import { join, relative, resolve } from "path";
 
-type Step = { run: string[]; cwd?: string; stdin?: string; timeout?: number; files?: string[] };
+type Http = { method?: string; path: string; headers?: Record<string, string>; body?: string };
+type Step = { run?: string[]; serve?: string[]; http?: Http; cwd?: string; stdin?: string; timeout?: number; files?: string[] };
 type Flow = { about: string; from?: string; step: Step[] };
-type Output = { code: number; stdout: string; stderr: string; files: Record<string, string> };
+type Output = { code: number; stdout: string; stderr: string; files: Record<string, string>; status?: number; headers?: Record<string, string> };
+
+// The headers of an answer a case says: what a client acts on, and what keeps a page safe.
+const HEADERS = ["content-type", "allow", "location", "cache-control", "content-security-policy", "x-frame-options", "x-content-type-options", "referrer-policy", "retry-after", "set-cookie"];
 
 const root = resolve(import.meta.dir, "../..");
 const cli = join(root, "src/serve/cli.ts");
@@ -30,34 +34,86 @@ function find(dir: string): string[] {
     .sort();
 }
 
+const environment = () => Object.fromEntries([...Object.entries(process.env).filter(([key]) => !key.startsWith("SKELPY_")), ["NO_COLOR", "1"], ["TZ", "UTC"]]);
+
+// A server a flow started: it runs until the flow's run ends.
+type Server = { proc: Bun.Subprocess; base: string };
+
+async function serve(dir: string, step: Step): Promise<{ server: Server; said: string }> {
+  const proc = Bun.spawn([process.execPath, cli, ...step.serve!], { cwd: step.cwd ? join(dir, step.cwd) : dir, stdout: "pipe", stderr: "ignore", env: environment() });
+  const reader = (proc.stdout as ReadableStream<Uint8Array<ArrayBuffer>>).pipeThrough(new TextDecoderStream()).getReader();
+  let said = "";
+  const until = Date.now() + (step.timeout ?? 60) * 1000;
+  for (;;) {
+    const line = said.split("\n").find((one) => /https?:\/\/[^\s,]+/.test(one));
+    if (line !== undefined) {
+      const base = /https?:\/\/[^\s,]+/.exec(line)![0].replace(/\/$/, "");
+      // What it says after is read and set aside.
+      void (async () => {
+        while (!(await reader.read()).done);
+      })();
+      return { server: { proc, base }, said: said.slice(0, said.indexOf(line) + line.length + 1) };
+    }
+    if (Date.now() > until) throw new Error(`skelpy ${step.serve!.join(" ")} said no address`);
+    const { value, done } = await reader.read();
+    if (done) throw new Error(`skelpy ${step.serve!.join(" ")} ended without an address:\n${said}`);
+    said += value;
+  }
+}
+
+async function request(server: Server, http: Http): Promise<Output> {
+  const res = await fetch(`${server.base}${http.path}`, { method: http.method ?? "GET", headers: http.headers, body: http.body, redirect: "manual" });
+  const headers = Object.fromEntries(HEADERS.flatMap((name) => (res.headers.has(name) ? [[name, res.headers.get(name)!]] : [])));
+  return { code: 0, stdout: await res.text(), stderr: "", files: {}, status: res.status, headers };
+}
+
 async function skelpy(dir: string, step: Step): Promise<Output> {
-  const proc = Bun.spawn([process.execPath, cli, ...step.run], {
+  const proc = Bun.spawn([process.execPath, cli, ...step.run!], {
     cwd: step.cwd ? join(dir, step.cwd) : dir,
     stdin: step.stdin === undefined ? "ignore" : new TextEncoder().encode(step.stdin),
     stdout: "pipe",
     stderr: "pipe",
-    env: Object.fromEntries([...Object.entries(process.env).filter(([key]) => !key.startsWith("SKELPY_")), ["NO_COLOR", "1"], ["TZ", "UTC"]]),
+    env: environment(),
   });
   const timer = setTimeout(() => proc.kill(), (step.timeout ?? 60) * 1000);
   const [stdout, stderr, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
   clearTimeout(timer);
-  if (proc.signalCode) throw new Error(`skelpy ${step.run.join(" ")} did not end`);
+  if (proc.signalCode) throw new Error(`skelpy ${step.run!.join(" ")} did not end`);
   return { code, stdout, stderr, files: {} };
 }
 
 // The outputs of a flow's steps, in a copy of its folder made for one run.
 async function runOnce(source: string): Promise<Output[]> {
   const dir = mkdtempSync(join(tmpdir(), "skelpy-flow-"));
+  let server: Server | undefined;
   try {
     for (const name of readdirSync(source)) if (name !== "flow.toml" && name !== "case.toml") cpSync(join(source, name), join(dir, name), { recursive: true });
     const flow = Bun.TOML.parse(readFileSync(join(source, "flow.toml"), "utf8")) as Flow;
     const outputs: Output[] = [];
-    for (const step of flow.step) {
-      const out = await skelpy(dir, step);
-      // The folder of the run, as the case writes it, and the braces a case writes as a placeholder.
-      const asCase = (text: string) => text.replaceAll("\r\n", "\n").replaceAll("{{", "{{open}}").replaceAll(dir, "{{dir}}");
-      const files = Object.fromEntries((step.files ?? []).map((name) => [name, existsSync(join(dir, name)) ? asCase(readFileSync(join(dir, name), "utf8")) : "(not there)"]));
-      outputs.push({ code: out.code, stdout: asCase(out.stdout), stderr: asCase(out.stderr), files });
+    // The folder of the run, as the case writes it, and the braces a case writes as a placeholder.
+    const asCase = (text: string) => text.replaceAll("\r\n", "\n").replaceAll("{{", "{{open}}").replaceAll(dir, "{{dir}}");
+    try {
+      for (const step of flow.step) {
+        if (step.serve) {
+          server?.proc.kill();
+          const started = await serve(dir, step);
+          server = started.server;
+          outputs.push({ code: 0, stdout: asCase(started.said), stderr: "", files: {} });
+          continue;
+        }
+        if (step.http) {
+          if (!server) throw new Error("an http step with no server: a serve step starts one");
+          const out = await request(server, step.http);
+          outputs.push({ ...out, stdout: asCase(out.stdout), headers: Object.fromEntries(Object.entries(out.headers!).map(([name, value]) => [name, asCase(value)])) });
+          continue;
+        }
+        const out = await skelpy(dir, step);
+        const files = Object.fromEntries((step.files ?? []).map((name) => [name, existsSync(join(dir, name)) ? asCase(readFileSync(join(dir, name), "utf8")) : "(not there)"]));
+        outputs.push({ code: out.code, stdout: asCase(out.stdout), stderr: asCase(out.stderr), files });
+      }
+    } finally {
+      server?.proc.kill();
+      await server?.proc.exited;
     }
     return outputs;
   } finally {
@@ -67,9 +123,11 @@ async function runOnce(source: string): Promise<Output[]> {
 
 // What may differ from run to run, as the placeholder that stands for it.
 const varying: [RegExp, string][] = [
+  [/\b(localhost|127\.0\.0\.1):\d+/g, "$1:{{port}}"],
   [/\b[0-9a-f]{32}\b/g, "{{id}}"],
   [/\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z\b/g, "{{time}}"],
   [/\b[0-9A-Z]{4}-[0-9A-Z]{4}\b/g, "{{short}}"],
+  [/(?<![A-Za-z0-9_{-])[A-Za-z0-9_-]{20,}(?![A-Za-z0-9_}-])/g, "{{token}}"],
 ];
 const placed = (text: string) => varying.reduce((at, [pattern, placeholder]) => at.replace(pattern, placeholder), text);
 
@@ -101,25 +159,41 @@ for (const source of find(flows)) {
     const [a, b] = [first[at]!, second[at]!];
     const stdout = settled(a.stdout, b.stdout);
     const stderr = settled(a.stderr, b.stderr);
-    if (a.code !== b.code || stdout === null || stderr === null) {
-      unsettled ||= `step ${at + 1} (skelpy ${step.run.join(" ")}) gives another output each time`;
+    const headers: [string, string][] = [];
+    for (const name of Object.keys(a.headers ?? {})) {
+      const held = settled(a.headers![name]!, b.headers?.[name] ?? "");
+      if (held === null) {
+        unsettled ||= `step ${at + 1}: the header ${name} differs each time`;
+        return;
+      }
+      headers.push([name, held]);
+    }
+    if (a.code !== b.code || a.status !== b.status || stdout === null || stderr === null) {
+      unsettled ||= `step ${at + 1} (${step.run ? `skelpy ${step.run.join(" ")}` : step.serve ? "serve" : `${step.http!.method ?? "GET"} ${step.http!.path}`}) gives another output each time`;
       return;
     }
     const files: [string, string][] = [];
     for (const name of step.files ?? []) {
       const held = settled(a.files[name]!, b.files[name]!);
       if (held === null || held === "(not there)") {
-        unsettled ||= `step ${at + 1} (skelpy ${step.run.join(" ")}): ${name} ${held === null ? "holds another text each time" : "is not there"}`;
+        unsettled ||= `step ${at + 1}: ${name} ${held === null ? "holds another text each time" : "is not there"}`;
         return;
       }
       files.push([name, held]);
     }
-    const lines = ["[[step]]", `run = ${JSON.stringify(step.run)}`];
+    const lines = ["[[step]]"];
+    if (step.run) lines.push(`run = ${JSON.stringify(step.run)}`);
+    if (step.serve) lines.push(`serve = ${JSON.stringify(step.serve)}`);
+    if (step.http) lines.push(`http = { ${Object.entries(step.http).map(([key, value]) => `${key} = ${typeof value === "string" ? toml(value) : `{ ${Object.entries(value).map(([name, v]) => `${toml(name)} = ${toml(String(v))}`).join(", ")} }`}`).join(", ")} }`);
     if (step.cwd !== undefined) lines.push(`cwd = ${toml(step.cwd)}`);
     if (step.stdin !== undefined) lines.push(`stdin = ${toml(step.stdin)}`);
     if (step.timeout !== undefined) lines.push(`timeout = ${step.timeout}`);
     if (a.code !== 0) lines.push(`exit = ${a.code}`);
-    if (stdout) lines.push(`stdout = ${toml(stdout)}`);
+    if (step.http) {
+      lines.push(`status = ${a.status}`);
+      if (stdout) lines.push(`body = ${toml(stdout)}`);
+      if (headers.length) lines.push(`headers = { ${headers.map(([name, value]) => `${toml(name)} = ${toml(value)}`).join(", ")} }`);
+    } else if (stdout) lines.push(`stdout = ${toml(stdout)}`);
     if (stderr) lines.push(`stderr = ${toml(stderr)}`);
     if (files.length) lines.push(`files = { ${files.map(([name, text]) => `${toml(name)} = ${toml(text)}`).join(", ")} }`);
     steps.push(lines.join("\n"));

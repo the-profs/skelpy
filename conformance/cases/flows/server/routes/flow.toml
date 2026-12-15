@@ -1,0 +1,29 @@
+about = "dev serves the stock example: its page, its sheet, its account page, its health, and what it refuses: an operator without its token, a gate it has not, a path it has not, and an address too long"
+from = "examples/stock"
+
+[[step]]
+serve = ["dev", ".", "--port", "0"]
+
+[[step]]
+http = { path = "/" }
+
+[[step]]
+http = { path = "/live" }
+
+[[step]]
+http = { path = "/account" }
+
+[[step]]
+http = { path = "/app.css" }
+
+[[step]]
+http = { path = "/nope/at/all" }
+
+[[step]]
+http = { method = "POST", path = "/operator", body = "x" }
+
+[[step]]
+http = { method = "POST", path = "/gates/nope", body = "{}" }
+
+[[step]]
+http = { method = "DELETE", path = "/" }

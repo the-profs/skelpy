@@ -23,6 +23,7 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 
 ### Fixed
 
+- The server answered a request to change something at an address that is only read, `DELETE /` or `POST /app.css`, with the page, as for a `GET`: it answers 405, and says it allows `GET` and `HEAD`.
 - `skelpy surface`, and the agent's `surface`, said nothing of a program with no screen, an empty line: they say that no window reaches it.
 - On Windows, a program given by its folder, `skelpy check app`, was named in what the command said with `\`, `app\app.sky`, where every other path Skelpy writes has `/`: it is `app/app.sky` there too.
 - A text in the bytes of a value that was not UTF-8, which only damaged bytes or a window that sends what no window sends hold, was read with the character that stands for a mistake in its place: it is refused, as any bytes that are not a value are ([the bytes of a value](docs/spec/values.md)).

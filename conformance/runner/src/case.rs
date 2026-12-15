@@ -19,12 +19,27 @@ pub struct Case {
     pub steps: Vec<Step>,
 }
 
-/// One run of `skelpy`, in the folder of the case, and what it must give.
+/// One step: a run of `skelpy` that ends, `run`; a server it starts and leaves running until the case ends, `serve`;
+/// or a request to that server, `http`. Each in the folder of the case, with what it must give.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Step {
-    /// The arguments given to `skelpy`.
-    pub run: Vec<String>,
+    /// The arguments given to `skelpy`, for a run that ends; none at all, `run = []`, is `skelpy` alone.
+    pub run: Option<Vec<String>>,
+    /// The arguments given to `skelpy` for a server, which says its address on its first lines and runs until the case
+    /// ends; `stdout` is then what it says before its address and the address's line.
+    pub serve: Option<Vec<String>>,
+    /// A request to the server the case started.
+    pub http: Option<Http>,
+    /// The status of the answer to `http`.
+    pub status: Option<u16>,
+    /// The body of the answer to `http`, as text with placeholders; an empty body when not said.
+    pub body: Option<String>,
+    /// The body of the answer to `http`, as JSON whose texts may hold placeholders.
+    pub body_json: Option<String>,
+    /// Headers of the answer to `http`, each as text with placeholders; the others are not compared.
+    #[serde(default)]
+    pub headers: BTreeMap<String, String>,
     /// The folder of the case it runs in, as a command run in a program's folder is; the case's own when not said.
     pub cwd: Option<String>,
     /// What is written to its standard input; nothing when not said.
@@ -48,6 +63,26 @@ pub struct Step {
     pub timeout: Option<u64>,
 }
 
+/// A request, as `http` writes it.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Http {
+    /// `GET` when not said.
+    #[serde(default = "get")]
+    pub method: String,
+    /// The path and the query, `/account?x=1`.
+    pub path: String,
+    /// Headers sent with it.
+    #[serde(default)]
+    pub headers: BTreeMap<String, String>,
+    /// Its body, as text.
+    pub body: Option<String>,
+}
+
+fn get() -> String {
+    "GET".to_string()
+}
+
 impl Case {
     /// The case of a folder, or what is wrong with its `case.toml`.
     pub fn read(folder: &Path) -> Result<Case, String> {
@@ -60,6 +95,11 @@ impl Case {
         for step in &case.steps {
             if step.stdout.is_some() && step.stdout_json.is_some() {
                 return Err(format!("{}: a step says its output as text or as JSON, not both", path.display()));
+            }
+            let kinds =
+                usize::from(step.run.is_some()) + usize::from(step.serve.is_some()) + usize::from(step.http.is_some());
+            if kinds != 1 {
+                return Err(format!("{}: a step is one of run, serve, and http", path.display()));
             }
         }
         Ok(case)
