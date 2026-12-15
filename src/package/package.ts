@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "fs";
-import { basename, dirname, isAbsolute, join, relative, resolve } from "path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "path";
 import { compile } from "../check/compile.ts";
 import { linkModules, type Unit } from "../check/modules.ts";
 import type { Program } from "../check/program.ts";
@@ -694,7 +694,8 @@ export function entryOf(path: string): string {
   const manifest = checkManifest(parseJson(readFileSync(manifestPath, "utf8"), "sky.json"), true);
   if (!manifest.main) throw new Error(`${manifestPath} has no main: write "main": "app.sky", the program's file`);
   checkSkelpyVersion(diskTree(path));
-  return join(path, ...manifest.main.split("/"));
+  // Written with `/`, as Skelpy writes every path it makes, so a mistake says `app/app.sky` on every system.
+  return join(path, ...manifest.main.split("/")).replaceAll(sep, "/");
 }
 
 // A test's `database shop from "shop.sql"` reads its file beside the test's own file, once, when the program loads,
