@@ -156,7 +156,9 @@ export function toGbnf(core: Core, entry: string): string {
 // The Lark of the three kinds of file: `module`, `view`, and `icon` are its start symbols, read with Earley and the
 // dynamic lexer. A rule of characters that names no rule of the language is a terminal of Lark, one pattern that takes
 // what its automaton takes, the longest it can, as the space around it in the grammar makes sure is meant; the others
-// are rules, of characters where the grammar writes them so.
+// are rules, of characters where the grammar writes them so. Lark writes out each choice of a rule, and the choices
+// and the parts that may be left out in a row multiply: each of them is a rule of its own, named with `_`, which Lark
+// leaves out of the trees it makes, and one for each that is written alike.
 export function toLark(core: Core): string {
   const terminals = larkTerminals(core);
   const note = [
@@ -165,17 +167,42 @@ export function toLark(core: Core): string {
   ].join("\n");
   const form: Form = { ...lark, name: (rule) => (terminals.has(rule) ? terminalName(rule) : lark.name(rule)) };
   const lines: string[] = [];
+  const parts = new Map<string, string>();
   for (const name of reachedRules(core, core.entries, terminals)) {
     const body = plain(core.rules.get(name)!);
     if (body === null) throw new Error(`${name} takes only the empty text, which Lark does not write as a rule`);
     const about = core.about.get(name);
     if (about && about !== name) lines.push(`# ${about}`);
-    lines.push(`${form.name(name)}: ${write(body, form)}`);
+    const own: string[] = [];
+    const part = (node: Node): Node => {
+      const written = write(apart(node, part), form);
+      if (!parts.has(written)) {
+        parts.set(written, `_${lark.name(name)}_${own.length + 1}`);
+        own.push(`${parts.get(written)}: ${written}`);
+      }
+      return { k: "ref", name: parts.get(written)! };
+    };
+    lines.push(`${form.name(name)}: ${write(apart(body, part), form)}`, ...own);
   }
   const used = new Set<string>();
   for (const name of reachedRules(core, core.entries, terminals)) visitRefs(core.rules.get(name)!, (ref) => terminals.has(ref) && used.add(ref));
   for (const name of [...used].sort()) lines.push(`${terminalName(name)}: /${terminals.get(name)}/`);
   return `${HEAD("Lark")}\n${note}\n\n${lines.join("\n")}\n`;
+}
+
+// A body whose rows hold no choice and no part that may be left out: `part` names a rule of its own for each.
+function apart(node: Node, part: (node: Node) => Node): Node {
+  const row = (item: Node): Node => (item.k === "alt" || (item.k === "rep" && item.op !== "+") ? part(item) : apart(item, part));
+  switch (node.k) {
+    case "seq":
+      return { k: "seq", items: node.items.map(row) };
+    case "alt":
+      return { k: "alt", items: node.items.map((item) => apart(item, part)) };
+    case "rep":
+      return { ...node, item: apart(node.item, part) };
+    default:
+      return node;
+  }
 }
 
 export function terminalName(rule: string): string {

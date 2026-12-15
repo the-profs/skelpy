@@ -9,7 +9,9 @@ they are not what this file makes: they read each one back and find in it, rule 
 has Lark read the files of the programs of the conformance suite with the published Lark grammar, from the smallest, and
 take what this grammar takes; the check fails when Lark has not read them all in twenty minutes. In Lark, a rule of
 characters that names no rule of the language is a terminal: one pattern of Python, made from the rule's automaton,
-that takes what the rule takes and the longest it can, which the space the grammar puts around it makes the one meant.
+that takes what the rule takes and the longest it can, which the space the grammar puts around it makes the one meant. And as
+Lark writes out every way through a rule, each choice and each part that may be left out in a row of a rule is a rule
+of its own, named with `_`, which Lark leaves out of its trees.
 
 The grammar says which texts are Skelpy, and nothing of what they mean: the [reference](../reference.md) says that. A
 text the grammar takes parses, but for the few rules that no grammar of this kind can hold, which are listed at the
