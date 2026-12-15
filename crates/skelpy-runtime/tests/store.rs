@@ -1,0 +1,297 @@
+//! The store of the log: what it writes reads back, a crash at any byte of a commit loses that commit and nothing
+//! else, damage is said and not read past, checkpoints are kept two at a time and passed over when they do not read, a
+//! forget writes again only what it changes, a copy opens as the store, the keys are deleted where they are, and every
+//! log the first build wrote is taken over with its frames, its checkpoints, and its keys.
+
+use skelpy_core::hash::Sha256;
+use skelpy_core::log::frame::{framed, legacy_frames, scan_frames};
+use skelpy_core::value::codec::encode;
+use skelpy_core::value::json::{Json, parse_json};
+use skelpy_core::value::{Rec, Value};
+use skelpy_runtime::log::keyfile::{KeyFile, SLOT};
+use skelpy_runtime::log::keys::open_value;
+use skelpy_runtime::log::old::read_old;
+use skelpy_runtime::log::store::{Checkpoint, Store, Trouble};
+use skelpy_runtime::log::takeover::take_over;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+// A folder of its own for each test, made empty.
+fn scratch(name: &str) -> PathBuf {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let dir = std::env::temp_dir().join(format!(
+        "skelpy-store-{}-{name}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).expect("a folder");
+    dir
+}
+
+fn rec(fields: Vec<(&str, Value)>) -> Value {
+    Value::Rec(Arc::new(Rec::sorted(fields.into_iter().map(|(name, value)| (name.into(), value)).collect())))
+}
+
+fn root() -> Value {
+    rec(vec![
+        ("k", Value::text("skelpy-log")),
+        ("salt", Value::text("00112233445566778899aabbccddeeff")),
+        ("format", Value::Int(4)),
+        ("seq", Value::Int(0)),
+    ])
+}
+
+fn event(seq: i64, text: &str) -> Value {
+    rec(vec![
+        ("seq", Value::Int(seq)),
+        ("name", Value::text("bump")),
+        ("args", Value::List(vec![Value::text(text)].into())),
+    ])
+}
+
+fn events(from: i64, to: i64) -> Vec<Value> {
+    (from..=to).map(|seq| event(seq, &"x".repeat(usize::try_from(seq).expect("a count") * 3))).collect()
+}
+
+fn copy_tree(from: &Path, to: &Path) {
+    fs::create_dir_all(to).expect("a folder");
+    for entry in fs::read_dir(from).expect("a folder") {
+        let path = entry.expect("an entry").path();
+        let into = to.join(path.file_name().expect("a name"));
+        if path.is_dir() {
+            copy_tree(&path, &into);
+        } else {
+            fs::copy(&path, &into).expect("a copy");
+        }
+    }
+}
+
+#[test]
+fn what_is_appended_reads_back_and_each_event_by_its_number() {
+    let dir = scratch("append").join("app.sky.log");
+    let mut store = Store::create(&dir, &root()).expect("a store").with_segment_bytes(400);
+    let all = events(1, 60);
+    for commit in all.chunks(7) {
+        store.append(commit).expect("an append");
+        store.sync().expect("a sync");
+    }
+    assert!(fs::read_dir(dir.join("segments")).expect("segments").count() > 4, "the store began several segments");
+    assert_eq!(store.event(1).expect("a read"), Some(all[0].clone()));
+    assert_eq!(store.event(33).expect("a read"), Some(all[32].clone()));
+    assert_eq!(store.event(60).expect("a read"), Some(all[59].clone()));
+    assert_eq!(store.event(61).expect("a read"), None);
+    drop(store);
+    let (store, opened) = Store::open(&dir).expect("it opens");
+    assert_eq!((opened.root, opened.frames, opened.cut, opened.checkpoint), (root(), all.clone(), None, None));
+    assert_eq!(store.next(), 61);
+    assert_eq!(store.event(17).expect("a read"), Some(all[16].clone()));
+}
+
+#[test]
+fn a_crash_at_any_byte_loses_the_commit_it_cut_and_nothing_before_it() {
+    let base = scratch("crash");
+    let dir = base.join("app.sky.log");
+    let mut store = Store::create(&dir, &root()).expect("a store");
+    store.append(&events(1, 3)).expect("an append");
+    store.sync().expect("a sync");
+    let segment = dir.join("segments").join(format!("{:016}.seg", 1));
+    let whole = fs::read(&segment).expect("the segment").len();
+    store.append(&events(4, 5)).expect("an append");
+    store.sync().expect("a sync");
+    drop(store);
+    let full = fs::read(&segment).expect("the segment");
+    for len in whole..full.len() {
+        let copy = base.join(format!("cut-{len}"));
+        copy_tree(&dir, &copy);
+        fs::write(copy.join("segments").join(format!("{:016}.seg", 1)), &full[..len]).expect("a write");
+        let (_, opened) = Store::open(&copy).unwrap_or_else(|err| panic!("cut at {len}: {err}"));
+        // The commit of events 4 and 5 was one write: what of it reads is whole frames, and the rest is cut.
+        assert!(opened.frames.len() >= 3 && opened.frames[..3] == events(1, 3)[..], "cut at {len}");
+        // What was cut is the bytes after the last whole frame, and only those.
+        let read: usize = opened.frames[3..].iter().map(|value| 8 + encode(value).expect("bytes").len()).sum();
+        let cut = opened.cut.as_ref().map_or(0, |cut| usize::try_from(cut.bytes).expect("a length"));
+        assert_eq!(whole + read + cut, len, "cut at {len}");
+        let (_, again) = Store::open(&copy).expect("it opens again");
+        assert_eq!(again.cut, None, "a cut is made once, at {len}");
+        fs::remove_dir_all(&copy).expect("a removal");
+    }
+}
+
+#[test]
+fn damage_is_said_and_not_read_past() {
+    let dir = scratch("damage").join("app.sky.log");
+    let mut store = Store::create(&dir, &root()).expect("a store");
+    store.append(&events(1, 5)).expect("an append");
+    store.sync().expect("a sync");
+    drop(store);
+    let segment = dir.join("segments").join(format!("{:016}.seg", 1));
+    let mut bytes = fs::read(&segment).expect("the segment");
+    bytes[30] ^= 0xFF;
+    fs::write(&segment, &bytes).expect("a write");
+    assert!(matches!(Store::open(&dir), Err(Trouble::Damage(_))));
+}
+
+#[test]
+fn the_last_two_checkpoints_are_kept_and_one_that_does_not_read_is_passed_over() {
+    let dir = scratch("checkpoint").join("app.sky.log");
+    let mut store = Store::create(&dir, &root()).expect("a store");
+    let all = events(1, 30);
+    for (at, commit) in all.chunks(10).enumerate() {
+        store.append(commit).expect("an append");
+        store.sync().expect("a sync");
+        let n = (at as u64 + 1) * 10;
+        let value = rec(vec![("k", Value::text("checkpoint")), ("seq", Value::Int(i64::try_from(n).expect("a seq")))]);
+        store.checkpoint(&Checkpoint { n, seq: n, value }).expect("a checkpoint");
+    }
+    store.append(&events(31, 32)).expect("an append");
+    store.sync().expect("a sync");
+    drop(store);
+    assert_eq!(fs::read_dir(dir.join("checkpoints")).expect("checkpoints").count(), 2);
+    let (_, opened) = Store::open(&dir).expect("it opens");
+    assert_eq!(opened.checkpoint.as_ref().map(|checkpoint| checkpoint.n), Some(30));
+    assert_eq!(opened.frames, events(31, 32));
+    let last = dir.join("checkpoints").join(format!("{:016}.ckp", 30));
+    let mut bytes = fs::read(&last).expect("the checkpoint");
+    let end = bytes.len() - 6;
+    bytes[end] ^= 1;
+    fs::write(&last, bytes).expect("a write");
+    let (_, opened) = Store::open(&dir).expect("it opens");
+    assert_eq!(opened.checkpoint.as_ref().map(|checkpoint| checkpoint.n), Some(20));
+    assert_eq!(opened.frames, events(21, 32));
+}
+
+#[test]
+fn a_forget_writes_again_only_the_segments_it_changes() {
+    let dir = scratch("rewrite").join("app.sky.log");
+    let mut store = Store::create(&dir, &root()).expect("a store").with_segment_bytes(300);
+    let all = events(1, 40);
+    store.append(&all).expect("an append");
+    store.append(&events(41, 50)).expect("an append");
+    store.sync().expect("a sync");
+    let value = rec(vec![("k", Value::text("checkpoint"))]);
+    store.checkpoint(&Checkpoint { n: 50, seq: 50, value }).expect("a checkpoint");
+    let segments = |dir: &Path| -> Vec<(PathBuf, Vec<u8>)> {
+        let mut all: Vec<_> = fs::read_dir(dir.join("segments"))
+            .expect("segments")
+            .map(|entry| entry.expect("an entry").path())
+            .map(|path| {
+                let bytes = fs::read(&path).expect("a segment");
+                (path, bytes)
+            })
+            .collect();
+        all.sort();
+        all
+    };
+    let before = segments(&dir);
+    store.rewrite(&[45], &mut |_| event(45, "cleared")).expect("a rewrite");
+    store.append(&events(51, 51)).expect("an append");
+    store.sync().expect("a sync");
+    let after = segments(&dir);
+    let changed = before.iter().zip(&after).filter(|(old, new)| old.1 != new.1).count();
+    assert_eq!(changed, 1, "only the last segment, which holds event 45 and took 51, changed");
+    assert_eq!(store.event(45).expect("a read"), Some(event(45, "cleared")));
+    drop(store);
+    let (store, opened) = Store::open(&dir).expect("it opens");
+    assert_eq!(opened.checkpoint, None, "a forget takes the checkpoints away");
+    assert_eq!(opened.frames.len(), 51);
+    assert_eq!(opened.frames[44], event(45, "cleared"));
+    assert_eq!(store.event(46).expect("a read"), Some(event(46, &"x".repeat(138))));
+}
+
+#[test]
+fn a_copy_opens_as_the_store() {
+    let base = scratch("copy");
+    let dir = base.join("app.sky.log");
+    let mut store = Store::create(&dir, &root()).expect("a store").with_segment_bytes(500);
+    store.append(&events(1, 30)).expect("an append");
+    store.sync().expect("a sync");
+    store.copy_to(&base.join("copy.log")).expect("a copy");
+    let (_, original) = Store::open(&dir).expect("it opens");
+    let (_, copy) = Store::open(&base.join("copy.log")).expect("the copy opens");
+    assert_eq!(original, copy);
+}
+
+#[test]
+fn a_key_is_deleted_where_it_is() {
+    let path = scratch("keys").join("keys");
+    let mut keys = KeyFile::open(&path).expect("the keys");
+    keys.insert("00000000000000000000000001000000", &[7; 32]).expect("a key");
+    keys.insert("00000000000000000000000002000000@1700000000000", &[9; 32]).expect("a key");
+    keys.sync().expect("a sync");
+    drop(keys);
+    let mut keys = KeyFile::open(&path).expect("the keys");
+    assert_eq!(keys.keys().subjects().len(), 2);
+    keys.delete(&["00000000000000000000000001000000"]).expect("a delete");
+    let bytes = fs::read(&path).expect("the file");
+    assert!(bytes[..SLOT].iter().all(|byte| *byte == 0), "the slot is zeros where the key was");
+    assert!(!bytes.windows(32).any(|window| window == [7; 32]), "the key is nowhere in the file");
+    drop(keys);
+    let keys = KeyFile::open(&path).expect("the keys");
+    assert_eq!(keys.keys().subjects(), vec!["00000000000000000000000002000000@1700000000000"]);
+}
+
+#[test]
+fn every_log_the_first_build_wrote_is_taken_over() {
+    let root_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let record = fs::read_to_string(root_dir.join("conformance/spec/logs.jsonl")).expect("the record");
+    for line in record.lines().filter(|line| !line.is_empty()) {
+        let line = parse_json(line).expect("JSON");
+        let Json::Object(fields) = &line else { panic!("a record") };
+        let text = |name: &str| {
+            fields.iter().find(|(key, _)| key == name).and_then(|(_, value)| match value {
+                Json::Text(text) => Some(text.clone()),
+                _ => None,
+            })
+        };
+        let log = text("log").expect("a log");
+        let base = scratch("take");
+        let at = base.join("app.sky.log");
+        for suffix in ["", "-wal", ".keys"] {
+            let from = root_dir.join(format!("{log}{suffix}"));
+            if from.exists() {
+                fs::copy(&from, base.join(format!("app.sky.log{suffix}"))).expect("a copy");
+            }
+        }
+        let old = read_old(&at).expect("the old log");
+        let scanned =
+            if framed(&old.bytes) { scan_frames(&old.bytes) } else { Ok(legacy_frames(&old.bytes)) }.expect("it reads");
+        let taken = take_over(&at).expect("it is taken over").expect("a log to take over");
+        assert_eq!(taken.frames, scanned.values.len(), "{log}");
+        assert!(at.is_dir() && taken.kept.is_file() && !base.join("app.sky.log.keys").exists(), "{log}");
+        let (_, opened) = Store::open(&at).expect("the store opens");
+        let mut values = vec![opened.root.clone()];
+        let from = opened.checkpoint.as_ref().map_or(0, |checkpoint| usize::try_from(checkpoint.n).expect("a place"));
+        let last = old.checkpoints.last().map_or(0, |checkpoint| usize::try_from(checkpoint.n).expect("a place"));
+        assert_eq!(from, last, "{log}");
+        values.extend(opened.frames);
+        assert_eq!(values[..], [&scanned.values[..1], &scanned.values[1 + from..]].concat()[..], "{log}");
+        // Each person's value opens with the keys the store took as it opened with the old keys: the record's sum.
+        if from == 0 {
+            let keys = KeyFile::open(&at.join("keys")).expect("the keys");
+            let mut held = keys.keys().subjects().iter().map(|subject| (*subject).to_string()).collect::<Vec<_>>();
+            held.sort();
+            let mut keys_of = skelpy_runtime::log::keys::Keys::new();
+            for subject in &held {
+                keys_of.adopt(subject, keys.keys().get(subject).expect("a key"));
+            }
+            if let Some(Value::Rec(inside)) = values[0].field("keys") {
+                for (subject, key) in &inside.fields {
+                    if let Value::Text(key) = key {
+                        keys_of.adopt(subject, key);
+                    }
+                }
+            }
+            let mut opened = Sha256::new();
+            for value in &values {
+                let bytes = encode(&open_value(value, &keys_of).expect("it opens")).expect("bytes");
+                opened.update(u32::try_from(bytes.len()).expect("a length").to_le_bytes());
+                opened.update(&bytes);
+            }
+            assert_eq!(Some(opened.hex()), text("opened"), "{log}");
+        }
+        fs::remove_dir_all(&base).expect("a removal");
+    }
+}

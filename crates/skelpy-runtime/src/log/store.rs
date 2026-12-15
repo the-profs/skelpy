@@ -1,0 +1,584 @@
+//! The store of the log ([design](../../../../docs/design/storage.md#the-store-of-the-rust-build)): a folder that holds
+//! the root, the frames after it in segments with an index of their events, and the checkpoints. A commit appends its
+//! frames to the last segment, and is on disk when `sync` returns; a forget writes again only the segments it changes.
+//!
+//! What it `expect`s is its own: a store always has a segment, and a value of the log always has bytes.
+#![allow(clippy::missing_panics_doc)]
+
+use skelpy_core::log::frame::{Found, crc32, frame, frame_kind, read_frame, salt_of};
+use skelpy_core::value::Value;
+use skelpy_core::value::codec::{decode, encode};
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Write as _};
+use std::path::{Path, PathBuf};
+
+/// The first bytes of the root's file.
+pub const ROOT: [u8; 4] = *b"SKR1";
+/// The first bytes of a segment.
+pub const SEGMENT: [u8; 4] = *b"SKS1";
+/// The first bytes of a checkpoint.
+pub const CHECKPOINT: [u8; 4] = *b"SKC1";
+/// How many bytes a segment takes before the next is begun.
+pub const SEGMENT_BYTES: u64 = 64 << 20;
+/// How many checkpoints are kept.
+const KEPT: usize = 2;
+
+/// Why a store does not open, or a write does not happen.
+#[derive(Debug)]
+pub enum Trouble {
+    /// The disk refused.
+    Io(io::Error),
+    /// What is on the disk is not what the store wrote.
+    Damage(String),
+}
+
+impl From<io::Error> for Trouble {
+    fn from(err: io::Error) -> Trouble {
+        Trouble::Io(err)
+    }
+}
+
+impl std::fmt::Display for Trouble {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Trouble::Io(err) => write!(out, "{err}"),
+            Trouble::Damage(why) => out.write_str(why),
+        }
+    }
+}
+
+fn damage<T>(why: impl Into<String>) -> Result<T, Trouble> {
+    Err(Trouble::Damage(why.into()))
+}
+
+/// A checkpoint: the last frame and the last event it is of, and its value.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Checkpoint {
+    /// The last frame it is of, counted from 1 after the root.
+    pub n: u64,
+    /// The last event.
+    pub seq: u64,
+    /// What it holds.
+    pub value: Value,
+}
+
+/// What a crash cut from the end of the log, which no commit had answered.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Cut {
+    /// The bytes cut.
+    pub bytes: u64,
+    /// The frames they looked to hold, each by its length, however far it could be followed.
+    pub frames: u64,
+}
+
+/// What opening a store reads.
+#[derive(Debug, PartialEq)]
+pub struct Opened {
+    /// The root.
+    pub root: Value,
+    /// The last checkpoint that reads.
+    pub checkpoint: Option<Checkpoint>,
+    /// The frames after the checkpoint, or after the root when there is none, in their order.
+    pub frames: Vec<Value>,
+    /// What a crash cut from the end.
+    pub cut: Option<Cut>,
+}
+
+// A segment: the number of its first frame, its path, and how long it is.
+#[derive(Clone, Debug)]
+struct Segment {
+    first: u64,
+    path: PathBuf,
+    len: u64,
+}
+
+/// A store, open to be written.
+pub struct Store {
+    dir: PathBuf,
+    salt: Option<Vec<u8>>,
+    segments: Vec<Segment>,
+    // The file of the last segment, and the number of the frame it takes next.
+    last: File,
+    next: u64,
+    // The events of the last segment, each its `seq` and the place of its frame.
+    index: Vec<(u64, u64)>,
+    // How many bytes a segment takes before the next is begun.
+    segment_bytes: u64,
+}
+
+fn segment_name(first: u64) -> String {
+    format!("{first:016}.seg")
+}
+
+fn u64_at(bytes: &[u8], at: usize) -> u64 {
+    let mut eight = [0; 8];
+    eight.copy_from_slice(&bytes[at..at + 8]);
+    u64::from_le_bytes(eight)
+}
+
+// A file written whole beside the one it takes the place of, made durable, and renamed over it.
+fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let mut beside = path.as_os_str().to_owned();
+    beside.push(".tmp");
+    let beside = PathBuf::from(beside);
+    {
+        let mut file = File::create(&beside)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+    }
+    fs::rename(&beside, path)?;
+    sync_dir(path.parent().unwrap_or(Path::new(".")))
+}
+
+// What a folder holds, its new names and those it lost, made durable where the system allows it.
+fn sync_dir(dir: &Path) -> io::Result<()> {
+    if cfg!(unix) {
+        File::open(dir)?.sync_all()?;
+    }
+    Ok(())
+}
+
+// The bytes of a frame of a value, summed with the salt.
+fn framed(value: &Value, salt: Option<&[u8]>) -> Vec<u8> {
+    frame(&encode(value).expect("a value of the log has bytes"), salt)
+}
+
+// The value of a file that is a magic and one frame summed with no salt, after `head` bytes of its own.
+fn one_frame(bytes: &[u8], magic: [u8; 4], head: usize) -> Option<Value> {
+    if !bytes.starts_with(&magic) || bytes.len() < 4 + head {
+        return None;
+    }
+    let at = 4 + head;
+    let length = u32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?) as usize;
+    let end = at + 4 + length;
+    let sum = u32::from_le_bytes(bytes.get(end..end + 4)?.try_into().ok()?);
+    if end + 4 != bytes.len() || crc32(&bytes[at..end], None) != sum {
+        return None;
+    }
+    decode(&bytes[at + 4..end]).ok()
+}
+
+// The event a frame holds, by its number; none for a frame that is not an event.
+fn seq_of(value: &Value) -> Option<u64> {
+    if !frame_kind(value).is_empty() {
+        return None;
+    }
+    match value.field("seq") {
+        Some(Value::Int(seq)) => u64::try_from(*seq).ok(),
+        _ => None,
+    }
+}
+
+impl Store {
+    /// A new store in a folder that is not there, with its root.
+    ///
+    /// # Errors
+    /// When the folder is there, or the disk refuses.
+    pub fn create(dir: &Path, root: &Value) -> Result<Store, Trouble> {
+        fs::create_dir(dir)?;
+        fs::create_dir(dir.join("segments"))?;
+        fs::create_dir(dir.join("checkpoints"))?;
+        write_root(dir, root)?;
+        let path = dir.join("segments").join(segment_name(1));
+        let mut last = File::create(&path)?;
+        last.write_all(&SEGMENT)?;
+        last.write_all(&1u64.to_le_bytes())?;
+        last.sync_all()?;
+        sync_dir(&dir.join("segments"))?;
+        sync_dir(dir)?;
+        let segments = vec![Segment { first: 1, path, len: 12 }];
+        Ok(Store {
+            dir: dir.to_path_buf(),
+            salt: salt_of(root),
+            segments,
+            last,
+            next: 1,
+            index: Vec::new(),
+            segment_bytes: SEGMENT_BYTES,
+        })
+    }
+
+    /// A store opened: its root, its last checkpoint that reads, and the frames after it. A frame cut short at the end
+    /// of the last segment is a write a crash cut, which no commit answered, and is cut away.
+    ///
+    /// # Errors
+    /// When what is on the disk is damaged, or the disk refuses.
+    pub fn open(dir: &Path) -> Result<(Store, Opened), Trouble> {
+        let Some(root) = one_frame(&fs::read(dir.join("root"))?, ROOT, 0) else {
+            return damage(format!("the root of {} is unreadable", dir.display()));
+        };
+        let salt = salt_of(&root);
+        let checkpoint = last_checkpoint(dir)?;
+        let mut segments = segments_of(dir)?;
+        if segments.is_empty() {
+            return damage(format!("{} has no segment", dir.display()));
+        }
+        let from = checkpoint.as_ref().map_or(0, |checkpoint| checkpoint.n);
+        let mut frames = Vec::new();
+        let mut index = Vec::new();
+        let mut cut = None;
+        let mut expected = segments[0].first;
+        let firsts: Vec<u64> = segments.iter().map(|segment| segment.first).collect();
+        let count = segments.len();
+        for (at, segment) in segments.iter_mut().enumerate() {
+            if segment.first != expected {
+                return damage(format!(
+                    "{} begins at frame {}, and frame {expected} was next",
+                    segment.path.display(),
+                    segment.first
+                ));
+            }
+            let last = at + 1 == count;
+            // A full segment whose frames all come before the checkpoint is not read: opening reads what is after it.
+            if !last && firsts[at + 1] <= from + 1 {
+                expected = firsts[at + 1];
+                continue;
+            }
+            let bytes = fs::read(&segment.path)?;
+            if !bytes.starts_with(&SEGMENT) || bytes.len() < 12 || u64_at(&bytes, 4) != segment.first {
+                return damage(format!("{} is not a segment", segment.path.display()));
+            }
+            let mut place = 12usize;
+            let mut n = segment.first;
+            loop {
+                match read_frame(&bytes, place, salt.as_deref()) {
+                    Found::Frame(value, next) => {
+                        if last && let Some(seq) = seq_of(&value) {
+                            index.push((seq, place as u64));
+                        }
+                        if n > from {
+                            frames.push(value);
+                        }
+                        n += 1;
+                        place = next;
+                    }
+                    found => {
+                        if place == bytes.len() {
+                            break;
+                        }
+                        let later = (place + 1..bytes.len().saturating_sub(7))
+                            .any(|j| matches!(read_frame(&bytes, j, salt.as_deref()), Found::Frame(..)));
+                        if (found == Found::Not && later) || !last {
+                            return damage(format!(
+                                "unreadable log record at byte {place} of {}",
+                                segment.path.display()
+                            ));
+                        }
+                        // The end of the last segment, cut by a crash: cut away, so the next commit follows the last
+                        // that was whole.
+                        cut = Some(Cut { bytes: (bytes.len() - place) as u64, frames: tail_frames(&bytes, place) });
+                        let file = OpenOptions::new().write(true).open(&segment.path)?;
+                        file.set_len(place as u64)?;
+                        file.sync_all()?;
+                        break;
+                    }
+                }
+            }
+            segment.len = place as u64;
+            expected = n;
+        }
+        let path = segments.last().expect("a segment").path.clone();
+        let last = OpenOptions::new().append(true).open(&path)?;
+        let store =
+            Store { dir: dir.to_path_buf(), salt, segments, last, next: expected, index, segment_bytes: SEGMENT_BYTES };
+        Ok((store, Opened { root, checkpoint, frames, cut }))
+    }
+
+    /// The store, with segments of this many bytes, as a test of many segments asks.
+    #[must_use]
+    pub fn with_segment_bytes(mut self, bytes: u64) -> Store {
+        self.segment_bytes = bytes;
+        self
+    }
+
+    /// The number the next frame takes.
+    #[must_use]
+    pub fn next(&self) -> u64 {
+        self.next
+    }
+
+    /// Frames appended to the last segment, one write, which is on disk when `sync` returns: the frames of a commit,
+    /// or of the commits of a turn, which share it.
+    ///
+    /// # Errors
+    /// When the disk refuses.
+    pub fn append(&mut self, values: &[Value]) -> Result<(), Trouble> {
+        if self.segments.last().expect("a segment").len >= self.segment_bytes {
+            self.begin_segment()?;
+        }
+        let segment = self.segments.last_mut().expect("a segment");
+        let mut bytes = Vec::new();
+        for value in values {
+            if let Some(seq) = seq_of(value) {
+                self.index.push((seq, segment.len + bytes.len() as u64));
+            }
+            bytes.extend_from_slice(&framed(value, self.salt.as_deref()));
+        }
+        self.last.write_all(&bytes)?;
+        segment.len += bytes.len() as u64;
+        self.next += values.len() as u64;
+        Ok(())
+    }
+
+    /// What was appended, on disk.
+    ///
+    /// # Errors
+    /// When the disk refuses.
+    pub fn sync(&mut self) -> Result<(), Trouble> {
+        self.last.sync_data()?;
+        Ok(())
+    }
+
+    // The last segment full: its index written, and a new one begun with the next frame.
+    fn begin_segment(&mut self) -> Result<(), Trouble> {
+        self.last.sync_all()?;
+        let full = self.segments.last().expect("a segment");
+        fs::write(full.path.with_extension("idx"), index_bytes(&self.index))?;
+        let path = self.dir.join("segments").join(segment_name(self.next));
+        let mut last = File::create(&path)?;
+        last.write_all(&SEGMENT)?;
+        last.write_all(&self.next.to_le_bytes())?;
+        last.sync_all()?;
+        sync_dir(&self.dir.join("segments"))?;
+        self.last = OpenOptions::new().append(true).open(&path)?;
+        self.segments.push(Segment { first: self.next, path, len: 12 });
+        self.index.clear();
+        Ok(())
+    }
+
+    /// The event of this number, read from its segment by the index.
+    ///
+    /// # Errors
+    /// When its segment does not read.
+    pub fn event(&self, seq: u64) -> Result<Option<Value>, Trouble> {
+        for (at, segment) in self.segments.iter().enumerate().rev() {
+            let index = if at + 1 == self.segments.len() {
+                self.index.clone()
+            } else {
+                read_index(&segment.path.with_extension("idx"))?
+            };
+            let Some(first) = index.first() else { continue };
+            if first.0 > seq {
+                continue;
+            }
+            let Ok(found) = index.binary_search_by_key(&seq, |(seq, _)| *seq) else { return Ok(None) };
+            let bytes = fs::read(&segment.path)?;
+            let place = usize::try_from(index[found].1).unwrap_or(usize::MAX);
+            return match read_frame(&bytes, place, self.salt.as_deref()) {
+                Found::Frame(value, _) => Ok(Some(value)),
+                _ => damage(format!("the event {seq} is not where its index says")),
+            };
+        }
+        Ok(None)
+    }
+
+    /// A checkpoint written, beside the last, of which only the last two are kept.
+    ///
+    /// # Errors
+    /// When the disk refuses.
+    pub fn checkpoint(&mut self, checkpoint: &Checkpoint) -> Result<(), Trouble> {
+        let mut bytes = CHECKPOINT.to_vec();
+        bytes.extend_from_slice(&checkpoint.n.to_le_bytes());
+        bytes.extend_from_slice(&checkpoint.seq.to_le_bytes());
+        bytes.extend_from_slice(&framed(&checkpoint.value, None));
+        let dir = self.dir.join("checkpoints");
+        replace(&dir.join(format!("{:016}.ckp", checkpoint.n)), &bytes)?;
+        let mut held = checkpoint_paths(&dir)?;
+        while held.len() > KEPT {
+            fs::remove_file(held.remove(0))?;
+        }
+        sync_dir(&dir)?;
+        Ok(())
+    }
+
+    /// The root written again, whole.
+    ///
+    /// # Errors
+    /// When the disk refuses.
+    pub fn write_root(&mut self, root: &Value) -> Result<(), Trouble> {
+        write_root(&self.dir, root)?;
+        self.salt = salt_of(root);
+        Ok(())
+    }
+
+    /// The events of these numbers written again as `change` gives them, each segment that holds one written again
+    /// whole beside itself and renamed over itself; the checkpoints, which may hold what changed, are taken away.
+    ///
+    /// # Errors
+    /// When a segment does not read, or the disk refuses.
+    pub fn rewrite(&mut self, seqs: &[u64], change: &mut impl FnMut(Value) -> Value) -> Result<(), Trouble> {
+        let count = self.segments.len();
+        for at in 0..count {
+            let segment = self.segments[at].clone();
+            let bytes = fs::read(&segment.path)?;
+            let mut out = bytes[..12].to_vec();
+            let mut index = Vec::new();
+            let mut place = 12;
+            let mut touched = false;
+            while let Found::Frame(value, next) = read_frame(&bytes, place, self.salt.as_deref()) {
+                let seq = seq_of(&value);
+                let value = if seq.is_some_and(|seq| seqs.contains(&seq)) {
+                    touched = true;
+                    change(value)
+                } else {
+                    value
+                };
+                if let Some(seq) = seq {
+                    index.push((seq, out.len() as u64));
+                }
+                out.extend_from_slice(&framed(&value, self.salt.as_deref()));
+                place = next;
+            }
+            if !touched {
+                continue;
+            }
+            replace(&segment.path, &out)?;
+            self.segments[at].len = out.len() as u64;
+            if at + 1 == count {
+                self.last = OpenOptions::new().append(true).open(&segment.path)?;
+                self.index = index;
+            } else {
+                replace(&segment.path.with_extension("idx"), &index_bytes(&index))?;
+            }
+        }
+        let dir = self.dir.join("checkpoints");
+        for path in checkpoint_paths(&dir)? {
+            fs::remove_file(path)?;
+        }
+        sync_dir(&dir)?;
+        Ok(())
+    }
+
+    /// A copy of the store in a folder that is not there: the root, the checkpoints, and the segments up to the last
+    /// frame that reads, which a store that is written only appends to.
+    ///
+    /// # Errors
+    /// When the disk refuses.
+    pub fn copy_to(&self, to: &Path) -> Result<(), Trouble> {
+        copy_dir(&self.dir, to)
+    }
+}
+
+/// A copy of the store in a folder in a folder that is not there, read from the disk as another process writes it.
+///
+/// # Errors
+/// When the disk refuses.
+pub fn copy_dir(from: &Path, to: &Path) -> Result<(), Trouble> {
+    fs::create_dir(to)?;
+    fs::create_dir(to.join("segments"))?;
+    fs::create_dir(to.join("checkpoints"))?;
+    fs::copy(from.join("root"), to.join("root"))?;
+    let root = one_frame(&fs::read(from.join("root"))?, ROOT, 0);
+    let salt = root.as_ref().and_then(salt_of);
+    for path in checkpoint_paths(&from.join("checkpoints"))? {
+        fs::copy(&path, to.join("checkpoints").join(path.file_name().expect("a name")))?;
+    }
+    let segments = segments_of(from)?;
+    for (at, segment) in segments.iter().enumerate() {
+        let name = segment.path.file_name().expect("a name");
+        let mut bytes = fs::read(&segment.path)?;
+        if at + 1 == segments.len() {
+            // The last is copied up to the last frame that reads: what follows is a commit being written.
+            let mut place = 12;
+            while let Found::Frame(_, next) = read_frame(&bytes, place, salt.as_deref()) {
+                place = next;
+            }
+            bytes.truncate(place.min(bytes.len()));
+        } else {
+            fs::copy(segment.path.with_extension("idx"), to.join("segments").join(name).with_extension("idx"))?;
+        }
+        fs::write(to.join("segments").join(name), &bytes)?;
+    }
+    for dir in [to.join("segments"), to.join("checkpoints"), to.to_path_buf()] {
+        for entry in fs::read_dir(&dir)? {
+            let path = entry?.path();
+            if path.is_file() {
+                // A file is made durable through a handle that may write it, which Windows asks for.
+                OpenOptions::new().write(true).open(&path)?.sync_all()?;
+            }
+        }
+        sync_dir(&dir)?;
+    }
+    Ok(())
+}
+
+fn write_root(dir: &Path, root: &Value) -> io::Result<()> {
+    let mut bytes = ROOT.to_vec();
+    bytes.extend_from_slice(&framed(root, None));
+    replace(&dir.join("root"), &bytes)
+}
+
+fn index_bytes(index: &[(u64, u64)]) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(index.len() * 16);
+    for (seq, place) in index {
+        bytes.extend_from_slice(&seq.to_le_bytes());
+        bytes.extend_from_slice(&place.to_le_bytes());
+    }
+    bytes
+}
+
+fn read_index(path: &Path) -> Result<Vec<(u64, u64)>, Trouble> {
+    let bytes = fs::read(path)?;
+    if bytes.len() % 16 != 0 {
+        return damage(format!("{} is not an index", path.display()));
+    }
+    Ok(bytes.chunks(16).map(|pair| (u64_at(pair, 0), u64_at(pair, 8))).collect())
+}
+
+// The segments of a store, in the order of their first frames.
+fn segments_of(dir: &Path) -> Result<Vec<Segment>, Trouble> {
+    let mut segments = Vec::new();
+    for entry in fs::read_dir(dir.join("segments"))? {
+        let path = entry?.path();
+        if path.extension().is_some_and(|ext| ext == "seg")
+            && let Some(first) = path.file_stem().and_then(|stem| stem.to_str()?.parse::<u64>().ok())
+        {
+            segments.push(Segment { first, path, len: 0 });
+        }
+    }
+    segments.sort_by_key(|segment| segment.first);
+    Ok(segments)
+}
+
+// The checkpoints of a store, the oldest first.
+fn checkpoint_paths(dir: &Path) -> Result<Vec<PathBuf>, Trouble> {
+    let mut paths: Vec<PathBuf> = Vec::new();
+    for entry in fs::read_dir(dir)? {
+        let path = entry?.path();
+        if path.extension().is_some_and(|ext| ext == "ckp") {
+            paths.push(path);
+        }
+    }
+    paths.sort();
+    Ok(paths)
+}
+
+// The last checkpoint that reads; one that does not is passed over, since none is ever needed to be right.
+fn last_checkpoint(dir: &Path) -> Result<Option<Checkpoint>, Trouble> {
+    for path in checkpoint_paths(&dir.join("checkpoints"))?.into_iter().rev() {
+        let bytes = fs::read(&path)?;
+        if let Some(value) = one_frame(&bytes, CHECKPOINT, 16) {
+            return Ok(Some(Checkpoint { n: u64_at(&bytes, 4), seq: u64_at(&bytes, 12), value }));
+        }
+    }
+    Ok(None)
+}
+
+// How many frames the bytes after a place look to hold, each by its length, however far it can be followed.
+fn tail_frames(bytes: &[u8], from: usize) -> u64 {
+    let mut frames = 0;
+    let mut at = from;
+    while at < bytes.len() {
+        frames += 1;
+        if bytes.len() - at < 8 {
+            break;
+        }
+        let length = u32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]]) as usize;
+        let next = at.saturating_add(8).saturating_add(length);
+        if next > bytes.len() || next <= at {
+            break;
+        }
+        at = next;
+    }
+    frames
+}
