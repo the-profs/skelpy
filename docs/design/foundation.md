@@ -1,6 +1,6 @@
 # A foundation of its own
 
-Status: designed, not built. For the [roadmap](../roadmap.md)'s phase 7, built in the order of the [foundation roadmap](../foundation-roadmap.md). The choices below were made with the owner on 15 December 2026, who left the details of the language and of the machine to this design:
+Status: designed; stage A of its roadmap is built, the workspace, the conformance suite, and the specifications, and the port, stage B, is not started. For the [roadmap](../roadmap.md)'s phase 7, built in the order of the [foundation roadmap](../foundation-roadmap.md). The choices below were made with the owner on 15 December 2026, who left the details of the language and of the machine to this design:
 
 - Skelpy is written in Rust, on a runtime of its own, and runs on no other language's runtime. It is meant to be as fast as any stack that does what it does, measured, and to run wherever Rust runs.
 - A program is reached by any client, an application on a phone or a computer, a terminal, another system, a device, and not only by a browser. It stays the same kind of program.
