@@ -1,3 +1,12 @@
 //! The checker: what a program is before it runs, and every mistake it holds, found before it starts.
 
+// The checker looks its declarations up by the names its own index holds, and says so with `expect`, which never fails
+// unless the checker is wrong: a panic there is a bug of the checker, and a program is never the cause.
+#![allow(clippy::missing_panics_doc)]
+
+pub mod expr;
+pub mod names;
+pub mod program;
+pub mod pure;
+pub mod types;
 pub mod walk;
