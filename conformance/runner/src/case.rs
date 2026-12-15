@@ -20,7 +20,8 @@ pub struct Case {
 }
 
 /// One step: a run of `skelpy` that ends, `run`; a server it starts and leaves running until the case ends, `serve`;
-/// or a request to that server, `http`. Each in the folder of the case, with what it must give.
+/// a request to that server, `http`; a window of it to open, `window`, a frame it sends, `send`, or frames it is sent,
+/// `receive`. Each in the folder of the case, with what it must give.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Step {
@@ -31,6 +32,17 @@ pub struct Step {
     pub serve: Option<Vec<String>>,
     /// A request to the server the case started.
     pub http: Option<Http>,
+    /// A window of that server to open, by the name the case gives it: a new person, with the page's cookie.
+    pub window: Option<String>,
+    /// A frame a window sends, as the text of its value.
+    pub send: Option<Send>,
+    /// A window that is sent `frames`, with nothing sent by it first.
+    pub receive: Option<String>,
+    /// What the window of `send` or `receive` is sent next, each frame as the text of its value with placeholders.
+    #[serde(default)]
+    pub frames: Vec<String>,
+    /// The code the server closes the socket of the window with, after `frames`.
+    pub closed: Option<u16>,
     /// The status of the answer to `http`.
     pub status: Option<u16>,
     /// The body of the answer to `http`, as text with placeholders; an empty body when not said.
@@ -63,6 +75,16 @@ pub struct Step {
     pub timeout: Option<u64>,
 }
 
+/// A frame a window sends.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Send {
+    /// The window, by its name.
+    pub window: String,
+    /// The text of the value it sends.
+    pub frame: String,
+}
+
 /// A request, as `http` writes it.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -72,7 +94,7 @@ pub struct Http {
     pub method: String,
     /// The path and the query, `/account?x=1`.
     pub path: String,
-    /// Headers sent with it.
+    /// Headers sent with it; `{{base}}` in one is the server's address, `origin = "{{base}}"`.
     #[serde(default)]
     pub headers: BTreeMap<String, String>,
     /// Its body, as text.
@@ -96,10 +118,19 @@ impl Case {
             if step.stdout.is_some() && step.stdout_json.is_some() {
                 return Err(format!("{}: a step says its output as text or as JSON, not both", path.display()));
             }
-            let kinds =
-                usize::from(step.run.is_some()) + usize::from(step.serve.is_some()) + usize::from(step.http.is_some());
-            if kinds != 1 {
-                return Err(format!("{}: a step is one of run, serve, and http", path.display()));
+            let kinds = [
+                step.run.is_some(),
+                step.serve.is_some(),
+                step.http.is_some(),
+                step.window.is_some(),
+                step.send.is_some(),
+                step.receive.is_some(),
+            ];
+            if kinds.iter().filter(|kind| **kind).count() != 1 {
+                return Err(format!(
+                    "{}: a step is one of run, serve, http, window, send, and receive",
+                    path.display()
+                ));
             }
         }
         Ok(case)

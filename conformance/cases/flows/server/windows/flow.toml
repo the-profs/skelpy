@@ -1,0 +1,35 @@
+about = "two windows of the stock example: each is sent its screen, one buys, it is answered and both are sent the stock that fell; a call of an effect it has not is refused, and the same call id is answered again and not run twice"
+from = "examples/stock"
+
+[[step]]
+serve = ["dev", ".", "--port", "0"]
+
+[[step]]
+window = "anna"
+
+[[step]]
+send = { window = "anna", frame = '{k: "hello", seq: 0, base: false}' }
+
+[[step]]
+window = "bruno"
+
+[[step]]
+send = { window = "bruno", frame = '{k: "hello", seq: 0, base: false}' }
+
+[[step]]
+receive = "anna"
+
+[[step]]
+send = { window = "anna", frame = '{k: "call", name: "buy", args: [], id: "c1"}' }
+
+[[step]]
+receive = "bruno"
+
+[[step]]
+send = { window = "anna", frame = '{k: "call", name: "buy", args: [], id: "c1"}' }
+
+[[step]]
+send = { window = "anna", frame = '{k: "call", name: "nope", args: [], id: "c2"}' }
+
+[[step]]
+send = { window = "bruno", frame = '{k: "call", name: "buy", args: [7], id: "c3"}' }

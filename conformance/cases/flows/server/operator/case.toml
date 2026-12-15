@@ -1,0 +1,43 @@
+about = "the operator's commands reach the server that holds the log: call, why, person, and operator link print what the server says, and a window is sent what the operator's call changed"
+
+[[step]]
+serve = ["dev",".","--port","0"]
+stdout = "skelpy dev notes.sky on http://localhost:{{port}}, this machine only\n"
+
+[[step]]
+window = "anna"
+
+[[step]]
+send = { window = "anna", frame = "{k: \"hello\", seq: 0, base: false}" }
+frames = [
+  "{audit: true, bytes: 0, drawn: \"1ee77cad311e8bc8\", effects: [], env: {about: false, caller: #{{id}}, lines: [], presence: {count: 1}}, fields: [], flows: [], forgotten: false, k: \"snap\", mode: \"caught_up\", nav: \"replace\", open: [], page: \"f5376c42930e796b\", path: \"/\", pures: [], screen: \"Page\", scrolls: {}, seq: 0, slow: false, ui: [{attrs: [{bound: false, name: \"class\", parts: [{k: \"lit\", s: \"sky-page\"}]}], children: [{attrs: [{bound: false, name: \"class\", parts: [{k: \"lit\", s: \"sky-column\"}]}, {bound: false, name: \"style\", parts: [{k: \"lit\", s: \"--gap: 12px\"}]}], children: [{attrs: [{bound: false, name: \"type\", parts: [{k: \"lit\", s: \"button\"}]}], children: [{k: \"text\", parts: [{k: \"lit\", s: \"about\"}]}], form: false, k: \"el\", live: 0, model: none, on: [{action: {expr: {k: \"bool\", v: true}, k: \"assign\", name: \"about\"}, event: \"click\"}], resets: [], scroll: \"\", tag: \"button\"}, {attrs: [{bound: false, name: \"class\", parts: [{k: \"lit\", s: \"sky-scroll\"}]}], children: [{args: [], children: [{attrs: [{bound: false, name: \"class\", parts: [{k: \"lit\", s: \"sky-contents\"}]}], children: [{attrs: [], children: [{k: \"text\", parts: [{k: \"lit\", s: \"note \"}, {e: {a: {k: \"name\", n: \"line\"}, k: \"field\", name: \"n\"}, k: \"expr\"}, {k: \"lit\", s: \": \"}, {e: {a: {k: \"name\", n: \"line\"}, k: \"field\", name: \"body\"}, k: \"expr\"}]}], form: false, k: \"el\", live: 0, model: none, on: [], resets: [], scroll: \"\", tag: \"p\"}], form: false, k: \"el\", live: 0, model: none, on: [], resets: [], scroll: \"\", tag: \"div\"}], flow: \"lines\", item: \"line\", k: \"for\", key: {a: {k: \"name\", n: \"line\"}, k: \"field\", name: \"id\"}, source: none}], form: false, k: \"el\", live: 0, model: none, on: [], resets: [], scroll: \"lines\", tag: \"div\"}, {cond: {k: \"name\", n: \"about\"}, else: [], k: \"if\", then: [{attrs: [{bound: false, name: \"class\", parts: [{k: \"lit\", s: \"sky-contents\"}]}], children: [{attrs: [{bound: false, name: \"class\", parts: [{k: \"lit\", s: \"sky-layer\"}]}, {bound: false, name: \"aria-modal\", parts: [{k: \"lit\", s: \"true\"}]}], children: [{attrs: [], children: [{k: \"text\", parts: [{k: \"lit\", s: \"Notes are kept in the log, one event each.\"}]}], form: false, k: \"el\", live: 0, model: none, on: [], resets: [], scroll: \"\", tag: \"p\"}, {attrs: [{bound: false, name: \"type\", parts: [{k: \"lit\", s: \"button\"}]}], children: [{k: \"text\", parts: [{k: \"lit\", s: \"close\"}]}], form: false, k: \"el\", live: 0, model: none, on: [{action: {expr: {k: \"bool\", v: false}, k: \"assign\", name: \"about\"}, event: \"click\"}], resets: [], scroll: \"\", tag: \"button\"}], form: false, k: \"el\", live: 0, model: none, on: [{action: {expr: {k: \"bool\", v: false}, k: \"assign\", name: \"about\"}, event: \"cancel\"}], resets: [], scroll: \"\", tag: \"dialog\"}], form: false, k: \"el\", live: 0, model: none, on: [], resets: [], scroll: \"\", tag: \"div\"}]}], form: false, k: \"el\", live: 0, model: none, on: [], resets: [], scroll: \"\", tag: \"div\"}], form: false, k: \"el\", live: 0, model: none, on: [], resets: [], scroll: \"\", tag: \"main\"}]}",
+]
+
+[[step]]
+run = ["call","write",".","1","first"]
+stdout = "ok\n"
+
+[[step]]
+receive = "anna"
+frames = [
+  "{bytes: 170, cause: {by: \"the operator\", changes: [], effect: \"write\"}, changed: {lines: {drop: [], k: \"delta\", upsert: [{body: \"first\", id: #{{id}}, n: 1}]}}, effects: [\"write\"], fields: [], flows: [\"lines\"], forgotten: false, k: \"patch\", mode: \"caught_up\", open: [], screen: \"Page\", scrolls: {}, seq: 1, slow: false}",
+]
+
+[[step]]
+run = ["call","write",".","two","second"]
+exit = 1
+stderr = "skelpy: n is Int: \"two\" is not a whole number. usage: skelpy call write <file.sky> <n: Int> <body: Text>\n"
+
+[[step]]
+run = ["why",".","notes"]
+stdout = "#1 {{time}} write, called by the operator: notes[{{id}}] nothing -> { body: first, id: {{id}}, n: 1 }\n"
+
+[[step]]
+run = ["operator","link","."]
+stdout = "{{code}}\nGive it at /account in the window that is to be the operator, within 5 minutes. It works once.\n"
+
+[[step]]
+send = { window = "anna", frame = "{k: \"scroll\", flow: \"lines\", offset: 0}" }
+frames = [
+  "{bytes: 170, changed: {lines: [{body: \"first\", id: #{{id}}, n: 1}]}, effects: [], fields: [], flows: [\"lines\"], forgotten: false, k: \"patch\", mode: \"caught_up\", open: [], screen: \"Page\", scrolls: {lines: 0}, seq: 1, slow: false}",
+]
