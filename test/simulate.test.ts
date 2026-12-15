@@ -1,9 +1,12 @@
 // Invariants and `skelpy test --simulate` (roadmap 2.4): the rules of the state, checked after each line of a test,
 // and each test run again with what a server meets between its lines, by seed.
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { World } from "../src/runtime/world.ts";
 import { load } from "./helpers.ts";
-import { simulate, simulateTest } from "../src/runtime/simulate.ts";
+import { random, simulate, simulateTest } from "../src/runtime/simulate.ts";
+import { seededIds, type Value } from "../src/value/value.ts";
 import { diffMaps, mapText, programMap } from "../src/tools/map.ts";
 
 // A claim that takes part of a pool by a message, and a release that gives it back. The release of the planted
@@ -113,6 +116,29 @@ test "a person claims and releases" {
 const planted = program("held.state == Released or held.state == Refused").replace("  expect claims[anna].state is Held\n", "");
 // The mended version releases only what is held, and its test says that it waits for the hold.
 const mended = program("held.state != Held");
+
+// The numbers and the identities of a seed, as docs/spec/seed.md says them and conformance/spec/seeds.json holds them,
+// which the runner of the conformance suite makes too, from the specification alone.
+describe("the generator of a seed", () => {
+  const spec = JSON.parse(readFileSync(join(import.meta.dir, "../conformance/spec/seeds.json"), "utf8")) as {
+    numbers: { seed: number; states: number[] }[];
+    identities: { seed: number; n: number; hex: string }[];
+    cluster: { seed: number; node: string; n: number; hex: string }[];
+  };
+  const hex = (id: Value) => Buffer.from((id as Value & { t: "id" }).b).toString("hex");
+
+  test("gives the numbers of each seed", () => {
+    for (const example of spec.numbers) {
+      const next = random(example.seed);
+      expect({ seed: example.seed, states: example.states.map(() => next() * 2 ** 32) }).toEqual(example);
+    }
+  });
+
+  test("hands out the identities of each seed, and of each node of a cluster", () => {
+    for (const example of spec.identities) expect(hex(seededIds(example.seed)(example.n))).toBe(example.hex);
+    for (const example of spec.cluster) expect(hex(seededIds(example.seed * 31 + example.node.charCodeAt(0))(example.n))).toBe(example.hex);
+  });
+});
 
 describe("invariants", () => {
   test("hold after each line of a test, and a line that breaks one fails the test", () => {

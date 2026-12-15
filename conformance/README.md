@@ -71,7 +71,8 @@ A text that holds the two braces `{{` writes them `{{open}}`.
 ## The specifications
 
 `spec/` holds what a specification of `docs/spec/` says by example: `values.json`, the bytes of values of every kind
-with their text, and bytes that are not a value. The runner reads them with a reader of its own, written from the
+with their text, and bytes that are not a value; `seeds.json`, the first numbers and identities of some seeds of the
+simulation ([the generator of a seed](../docs/spec/seed.md)), which the runner makes with a generator of its own. The runner reads them with a reader of its own, written from the
 specification, and the TypeScript build's tests read them with its codec, so the two agree with the specification
 and with each other.
 
@@ -161,7 +162,7 @@ that ports that code, whose *Done when* waits on it. A program each test loads i
 | `operate`, `security` | flows: `mcp`, gates, refused calls, `security` | B8 and B10 |
 | `outside` | harvest | B7, models and services |
 | `recap` | harvest; flows where a fix is a command's | each with its area |
-| `simulate` | flows: `test --simulate`, `--seed` | B6 |
+| `simulate` | flows: `test --simulate`, `--seed`; `spec/seeds.json` | B6 |
 | `skelpy` | harvest; flows: windows, calls, the operator | B4 and B6 |
 | `surface` | harvest; flows: `surface`, `why` | B10 |
 | `update` | flows: `check --log`, a server that takes over | B6 and B8 |

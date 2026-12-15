@@ -15,9 +15,10 @@ import { seededIds } from "../value/value.ts";
 
 export type Broken = { test: string; seed: number; reason: string; trace: string[] };
 
-// A generator of numbers from a seed, the same on every machine: the steps of a seed are the steps of its replay.
-function random(seed: number): () => number {
-  let state = (seed * 2654435761) >>> 0 || 1;
+// A generator of numbers from a seed, the same on every machine and in every build (docs/spec/seed.md): the steps of a
+// seed are the steps of its replay. Its arithmetic is of 32 bits.
+export function random(seed: number): () => number {
+  let state = Math.imul(seed, 2654435761) >>> 0 || 1;
   return () => {
     state ^= state << 13;
     state >>>= 0;
@@ -138,7 +139,7 @@ export function simulateTest(prog: Program, test: Item & { k: "test" }, seed: nu
 export function simulateClusterTest(prog: Program, test: Item & { k: "test" }, seed: number, count: number): Broken | null {
   const roll = random(seed);
   const names = Array.from({ length: count }, (_, i) => String.fromCharCode(97 + i));
-  const net = new SimNetwork(prog, names, roll, (node) => seededIds(seed * 31 + node.charCodeAt(0)));
+  const net = new SimNetwork(prog, names, roll, (node) => seededIds((Math.imul(seed, 31) + node.charCodeAt(0)) >>> 0));
   const trace = net.trace;
   const env = net.node(names[0]!).testEnv();
   // Where the last line that called ran, and where what it called ran; and the node of each person's window.

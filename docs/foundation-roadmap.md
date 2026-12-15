@@ -25,7 +25,7 @@ The order in which [the foundation](design/foundation.md) is built: Skelpy in Ru
 | A1 | The workspace and CI | Done, 15 December 2026 |
 | A2 | The conformance runner | Done, 15 December 2026 |
 | A3 | The conformance cases | Done, 15 December 2026 |
-| A4 | The specifications | In progress: [the bytes of a value](spec/values.md), [the grammar](spec/grammar.md), [the log](spec/log.md) |
+| A4 | The specifications | In progress: [the bytes of a value](spec/values.md), [the grammar](spec/grammar.md), [the log](spec/log.md), [the generator of a seed](spec/seed.md) |
 | B1 | Values and their bytes | Not started |
 | B2 | The syntax | Not started |
 | B3 | The checker | Not started |
