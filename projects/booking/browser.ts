@@ -3,15 +3,15 @@
 // Run it with `bun projects/booking/browser.ts`. It needs Playwright with Chromium.
 import { spawnSync } from "child_process";
 import type { Page } from "playwright";
-import { loadBrowser, reporter, startDev } from "../../scripts/lib/dev.ts";
+import { loadBrowser, reporter, skelpyCommand, startDev } from "../../scripts/lib/dev.ts";
 
 const engine = await loadBrowser();
 const report = reporter();
 const problems: string[] = [];
-const cli = new URL("../../src/serve/cli.ts", import.meta.url).pathname;
 const dev = await startDev("projects/booking/booking.sky", (copy) => {
   for (const slot of [["19:00", "4"], ["21:00", "6"]]) {
-    const out = spawnSync("bun", [cli, "call", "open_slot", copy, ...slot], { encoding: "utf8" });
+    const [program, ...before] = skelpyCommand();
+    const out = spawnSync(program!, [...before, "call", "open_slot", copy, ...slot], { encoding: "utf8" });
     if (out.status !== 0) throw new Error(`open_slot failed: ${out.stderr}`);
   }
 });

@@ -6,14 +6,14 @@ import { spawnSync } from "child_process";
 import { readFileSync } from "fs";
 import { dirname, join } from "path";
 import type { Page } from "playwright";
-import { loadBrowser, reporter, startDev } from "../../scripts/lib/dev.ts";
+import { loadBrowser, reporter, skelpyCommand, startDev } from "../../scripts/lib/dev.ts";
 
 const engine = await loadBrowser();
 const report = reporter();
 const problems: string[] = [];
-const cli = new URL("../../src/serve/cli.ts", import.meta.url).pathname;
 const call = (copy: string, ...args: string[]) => {
-  const out = spawnSync("bun", [cli, "call", args[0]!, copy, ...args.slice(1)], { encoding: "utf8", env: { ...process.env, COURSES_DB: "registry.db" } });
+  const [program, ...before] = skelpyCommand();
+  const out = spawnSync(program!, [...before, "call", args[0]!, copy, ...args.slice(1)], { encoding: "utf8", env: { ...process.env, COURSES_DB: "registry.db" } });
   if (out.status !== 0) throw new Error(`${args[0]} failed: ${out.stderr}`);
   return out.stdout.trim().split("\n").at(-1)!;
 };
