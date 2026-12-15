@@ -32,6 +32,9 @@ pub struct Step {
     pub serve: Option<Vec<String>>,
     /// A request to the server the case started.
     pub http: Option<Http>,
+    /// The server a `serve` step starts, by a name of the case's, or the one an `http` or `window` step goes to;
+    /// `main` when not said.
+    pub server: Option<String>,
     /// A window of that server to open, by the name the case gives it: a new person, with the page's cookie.
     pub window: Option<String>,
     /// A frame a window sends, as the text of its value.
@@ -43,6 +46,10 @@ pub struct Step {
     /// What the window of `send` or `receive` is sent next, each frame as the text of its value with placeholders.
     #[serde(default)]
     pub frames: Vec<String>,
+    /// For `receive`: the frames the window is sent until it is sent none for half a second, set aside unread, as
+    /// what other nodes say comes at no time a case can say.
+    #[serde(default)]
+    pub drain: bool,
     /// The code the server closes the socket of the window with, after `frames`.
     pub closed: Option<u16>,
     /// What the steps after it use of what this one gave, each by its name and the kind of placeholder it is, as

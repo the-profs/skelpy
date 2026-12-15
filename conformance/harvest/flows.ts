@@ -14,10 +14,11 @@ import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, wri
 import { tmpdir } from "os";
 import { join, relative, resolve } from "path";
 import { decode, encode } from "../../src/value/codec.ts";
+import { freePort } from "../../scripts/lib/dev.ts";
 import { textOf, valueOf } from "./text.ts";
 
 type Http = { method?: string; path: string; headers?: Record<string, string>; body?: string; window?: string };
-type Step = { run?: string[]; serve?: string[]; http?: Http; window?: string; send?: { window: string; frame: string }; receive?: string; close?: string; keep?: Record<string, string>; env?: Record<string, string>; cwd?: string; stdin?: string; timeout?: number; files?: string[] };
+type Step = { run?: string[]; serve?: string[]; http?: Http; window?: string; send?: { window: string; frame: string }; receive?: string; drain?: boolean; close?: string; server?: string; keep?: Record<string, string>; env?: Record<string, string>; cwd?: string; stdin?: string; timeout?: number; files?: string[] };
 type Flow = { about: string; from?: string; step: Step[] };
 type Output = { code: number; stdout: string; stderr: string; files: Record<string, string>; status?: number; headers?: Record<string, string>; frames?: string[]; closed?: number };
 
@@ -138,7 +139,7 @@ async function skelpy(dir: string, step: Step): Promise<Output> {
 // The outputs of a flow's steps, in a copy of its folder made for one run.
 async function runOnce(source: string): Promise<Output[]> {
   const dir = mkdtempSync(join(tmpdir(), "skelpy-flow-"));
-  let server: Server | undefined;
+  const servers = new Map<string, Server>();
   const windows = new Map<string, Window>();
   const cookies = new Map<string, string>();
   const kept: Record<string, string> = {};
@@ -150,14 +151,23 @@ async function runOnce(source: string): Promise<Output[]> {
     const asCase = (text: string) => text.replaceAll("\r\n", "\n").replaceAll("{{", "{{open}}").replaceAll(dir, "{{dir}}");
     try {
       for (const given of flow.step) {
-        // What earlier steps kept, `{{link}}`, and the server's address, `{{base}}`, in the step as it is run.
-        const fill = (text: string) => Object.entries(kept).reduce((at, [name, value]) => at.replaceAll(`{{${name}}}`, value), server ? text.replaceAll("{{base}}", server.base) : text);
+        // What earlier steps kept, `{{link}}`; a server's address, `{{base}}` or `{{base:b}}`; and a free port, the
+        // same for each place that names it, `{{free:b}}`: in the step as it is run.
+        const fill = (text: string) => {
+          let out = text.replace(/\{\{free:([\w-]+)\}\}/g, (_all, name: string) => (kept[`free:${name}`] ??= String(freePort())));
+          for (const [name, one] of servers) {
+            out = out.replaceAll(`{{base:${name}}}`, one.base);
+            if (name === "main") out = out.replaceAll("{{base}}", one.base);
+          }
+          return Object.entries(kept).reduce((at, [name, value]) => at.replaceAll(`{{${name}}}`, value), out);
+        };
+        const server = servers.get(given.server ?? "main");
         const step: Step = JSON.parse(JSON.stringify(given), (_key, value) => (typeof value === "string" ? fill(value) : value));
         let said = "";
         if (step.serve) {
-          server?.proc.kill();
+          servers.get(step.server ?? "main")?.proc.kill();
           const started = await serve(dir, step);
-          server = started.server;
+          servers.set(step.server ?? "main", started.server);
           said = started.said;
           outputs.push({ code: 0, stdout: asCase(started.said), stderr: "", files: {} });
         } else if (step.window) {
@@ -179,6 +189,11 @@ async function runOnce(source: string): Promise<Output[]> {
             window.socket.send(encode(valueOf(step.send.frame)));
           }
           const raw = await framesOf(window);
+          // A window that drains what it is sent sets it aside, as what other nodes say comes at no time a flow can say.
+          if (step.drain) {
+            outputs.push({ code: 0, stdout: "", stderr: "", files: {} });
+            continue;
+          }
           said = raw.join("\n");
           // A socket the server closed is said once, by the step after which it closed.
           const closed = window.closed;
@@ -205,8 +220,10 @@ async function runOnce(source: string): Promise<Output[]> {
       }
     } finally {
       for (const window of windows.values()) window.socket.close();
-      server?.proc.kill();
-      await server?.proc.exited;
+      for (const one of servers.values()) {
+        one.proc.kill();
+        await one.proc.exited;
+      }
     }
     return outputs;
   } finally {
@@ -293,11 +310,13 @@ for (const source of find(flows)) {
     const lines = ["[[step]]"];
     if (step.run) lines.push(`run = ${JSON.stringify(step.run)}`);
     if (step.serve) lines.push(`serve = ${JSON.stringify(step.serve)}`);
+    if (step.server) lines.push(`server = ${toml(step.server)}`);
     if (step.window) lines.push(`window = ${toml(step.window)}`);
     if (step.send) lines.push(`send = { window = ${toml(step.send.window)}, frame = ${toml(step.send.frame)} }`);
     if (step.receive) lines.push(`receive = ${toml(step.receive)}`);
     if (step.close) lines.push(`close = ${toml(step.close)}`);
-    if (step.send || step.receive) lines.push(`frames = [\n${frames.map((frame) => `  ${toml(frame)},`).join("\n")}\n]`);
+    if (step.drain) lines.push("drain = true");
+    else if (step.send || step.receive) lines.push(`frames = [\n${frames.map((frame) => `  ${toml(frame)},`).join("\n")}\n]`);
     if (a.closed !== undefined) lines.push(`closed = ${a.closed}`);
     if (step.keep) lines.push(`keep = { ${Object.entries(step.keep).map(([name, kind]) => `${name} = ${toml(kind)}`).join(", ")} }`);
     if (step.http) lines.push(`http = { ${Object.entries(step.http).map(([key, value]) => `${key} = ${typeof value === "string" ? toml(value) : `{ ${Object.entries(value).map(([name, v]) => `${toml(name)} = ${toml(String(v))}`).join(", ")} }`}`).join(", ")} }`);
