@@ -133,11 +133,14 @@ export type Item =
   // `skelpy test --simulate`. `text` is how it is written, to say which one broke.
   | { k: "invariant"; expr: SExpr; text: string; span: Span };
 
-const UNITS = new Set(["ms", "min", "day", "s", "days", "year", "years"]);
+export const UNITS: ReadonlySet<string> = new Set(["ms", "min", "day", "s", "days", "year", "years"]);
+
+// The calls whose block, `count(rows) { r in r.paid }`, says what they do with each row.
+export const AGGREGATES: ReadonlySet<string> = new Set(["fold", "map", "sum", "count", "mean", "first", "last"]);
 
 // Three letters after an amount are its currency, `5 eur`, except the words that may follow a value in a form:
-// `shared n = 0 was old_n`.
-const NOT_CURRENCIES = new Set(["was"]);
+// `shared n = 0 was old_n`, and `after 0.ms remind() in org key k`.
+export const NOT_CURRENCIES: ReadonlySet<string> = new Set(["was", "key"]);
 
 // What a package gives a program: kinds that are named and stand on their own. State, screens, secrets, and what
 // runs on a schedule belong to the program, and a flow reads a collection that only a program has.
@@ -440,7 +443,7 @@ class Parser {
     if (t.k === "kw" && t.s === "use") return this.useItem();
     if (t.k === "kw" && t.s === "test") return this.test();
     // `tenant Company members Member`: a word only where an item starts.
-    if (t.k === "id" && t.s === "tenant" && this.peekAt(1).k === "id" && this.peekAt(1).span.line === t.span.line && /^[A-Z]/.test((this.peekAt(1) as { s: string }).s)) {
+    if (t.k === "id" && t.s === "tenant" && this.peekAt(1).k === "id" && this.onLine(1) && /^[A-Z]/.test((this.peekAt(1) as { s: string }).s)) {
       this.i++;
       const record = this.qname();
       if (!this.isId("members")) fail(this.peek().span, "a tenant names the record of who belongs to one", `tenant ${record} members Member`);
@@ -448,7 +451,7 @@ class Parser {
       return { k: "tenant", record, members: this.qname(), span: t.span };
     }
     // `relation members of Project in memberships by project`: a word only where an item starts.
-    if (t.k === "id" && t.s === "relation" && this.peekAt(1).k === "id" && this.peekAt(1).span.line === t.span.line && this.isIdAt(2, "of")) {
+    if (t.k === "id" && t.s === "relation" && this.peekAt(1).k === "id" && this.onLine(1) && this.isIdAt(2, "of")) {
       this.i++;
       const name = this.eatId();
       this.i++;
@@ -464,7 +467,7 @@ class Parser {
       return { k: "relation", name, record, collection, by, ...(across ? { across: true as const } : {}), span: t.span };
     }
     // `retired orders, Order`: what the log holds under these names is given up, its history kept.
-    if (t.k === "id" && t.s === "retired" && this.peekAt(1).span.line === t.span.line) {
+    if (t.k === "id" && t.s === "retired" && this.onLine(1)) {
       this.i++;
       const names: { name: string; span: Span }[] = [];
       do {
@@ -473,7 +476,7 @@ class Parser {
       } while (this.isSym(",") && (this.eatSym(","), true));
       return { k: "retired", names, span: t.span };
     }
-    if (t.k === "id" && t.s === "purpose" && this.peekAt(1).span.line === t.span.line) {
+    if (t.k === "id" && t.s === "purpose" && this.onLine(1)) {
       this.i++;
       const name = this.eatId();
       const text = this.peek();
@@ -483,7 +486,7 @@ class Parser {
     }
     // `import` and `invariant` are words only where an item starts, so a field or a parameter may still take the name.
     if (t.k === "id" && t.s === "import") return this.importItem();
-    if (t.k === "id" && t.s === "invariant" && this.peekAt(1).span.line === t.span.line) {
+    if (t.k === "id" && t.s === "invariant" && this.onLine(1)) {
       this.i++;
       const expr = this.expr();
       return { k: "invariant", expr, text: showExpr(expr), span: t.span };
@@ -653,11 +656,12 @@ class Parser {
     return { name, subject: this.eatBinder() };
   }
 
-  // `for support, billing`: the purposes a declaration uses a person's data for.
+  // `for support, billing`: the purposes a declaration uses a person's data for. A comma that a field of a record
+  // follows, `for support, note: Text`, or that ends the record, is the record's.
   private purposes(): string[] {
     this.eatKw("for");
     const out = [this.qname()];
-    while (this.isSym(",")) {
+    while (this.isSym(",") && this.peekAt(1).k === "id" && !this.symAt(2, ":")) {
       this.eatSym(",");
       out.push(this.qname());
     }
@@ -710,8 +714,8 @@ class Parser {
       const mark = this.personalMark();
       this.eatSym(":");
       const field: Field = { name: mark.name, type: this.type(), personal: mark.subject, span: at };
-      // `keep 2.years` and `for support`, on the field's line, in either order.
-      while ((this.isId("keep") || this.isKw("for")) && this.peek().span.line === at.line) {
+      // `keep 2.years` and `for support`, on the line of what comes before each, in either order.
+      while ((this.isId("keep") || this.isKw("for")) && this.onLine()) {
         if (this.isKw("for")) {
           if (field.purposes) fail(this.peek().span, `${field.name} says for once, with every purpose it is kept for`);
           field.purposes = this.purposes();
@@ -778,7 +782,7 @@ class Parser {
       }
       const at = this.peek().span;
       const field = this.eatId();
-      if (this.isId("to") && this.peek().span.line === at.line) {
+      if (this.isId("to") && this.onLine()) {
         this.i++;
         fields.push(field);
         const to = this.eatId();
@@ -1099,7 +1103,7 @@ class Parser {
       return { k: "session", name: this.eatId(), span };
     }
     const after = this.peekAt(1);
-    if (t.k === "id" && t.s === "database" && after.k === "id" && after.span.line === t.span.line) {
+    if (t.k === "id" && t.s === "database" && after.k === "id" && this.onLine(1)) {
       this.i++;
       const name = this.qname();
       if (this.isId("from")) {
@@ -1124,8 +1128,9 @@ class Parser {
       }
       // The gestures are words: `back` is one of the language, and `focus`, `scroll`, and `download` are names.
       const op = this.isKw("back") ? (this.i++, "back") : this.eatId();
-      const arg = this.peek().k === "str" ? this.eatStr() : "";
-      const args = this.isSym("(") ? this.args() : [];
+      // What the gesture is given is on its line: a text or a call on the next line is a statement of its own.
+      const arg = this.peek().k === "str" && this.onLine() ? this.eatStr() : "";
+      const args = this.isSym("(") && this.onLine() ? this.args() : [];
       return { k: "tell", op, arg, args, span };
     }
     if (t.k === "kw" && t.s === "expect") {
@@ -1133,7 +1138,7 @@ class Parser {
       // Both say what happened to the call on the line before; a block after one, as a test of another language
       // wraps the call, said only that an expression was expected.
       const noBlock = (what: string) => {
-        if (this.isSym("{") && this.peek().span.line === this.peekAt(-1).span.line) fail(this.peek().span, `${what} says how the call on the line before it ended, and takes no block`, `call it on its own line, then ${what} on the next`);
+        if (this.isSym("{") && this.onLine()) fail(this.peek().span, `${what} says how the call on the line before it ended, and takes no block`, `call it on its own line, then ${what} on the next`);
       };
       if (this.isKw("failure")) {
         this.eatKw("failure");
@@ -1154,7 +1159,7 @@ class Parser {
     const start = this.i;
     // `locks` belongs to the effect's header, since it says what the whole effect may write.
     const next = this.peekAt(1);
-    if (t.k === "id" && t.s === "locks" && next.k === "id" && next.span.line === t.span.line) {
+    if (t.k === "id" && t.s === "locks" && next.k === "id" && this.onLine(1)) {
       fail(t.span, "locks is written in the effect's header, before its body", `effect name(...) locks ${next.s} {`);
     }
     if (t.k === "id") {
@@ -1180,10 +1185,10 @@ class Parser {
           place = this.organisation();
         }
         // `count(rows) { r in ... }` is a form of an expression, and the line is a result, not a call.
-        const form = ["fold", "map", "sum", "count", "mean"].includes(path.root) && this.isSym("{");
+        const form = AGGREGATES.has(path.root) && this.isSym("{");
         const name = [path.root, ...path.steps.map((step) => (step.k === "field" ? step.name : ""))].join(".");
         // `helper.ask(prompt) for support` sends to another system, and is an expression.
-        const purpose = this.isKw("for") && this.peek().span.line === this.peekAt(-1).span.line;
+        const purpose = this.isKw("for") && this.onLine();
         if (!form && !purpose && (as !== undefined || !this.continuesExpr())) return { k: "call", name, args, as, ...(place ? { in: place } : {}), span: path.span };
       }
       this.i = start;
@@ -1638,7 +1643,7 @@ class Parser {
       return { k: "preview", name, args, span };
     }
     // `refusal name` is why the window's last call of an effect was refused. `refusal` is a word only before a name.
-    if (this.isId("refusal") && this.peekAt(1).k === "id" && this.peekAt(1).span.line === this.peek().span.line) {
+    if (this.isId("refusal") && this.peekAt(1).k === "id" && this.onLine(1)) {
       const span = this.peek().span;
       this.i++;
       return { k: "refusal", name: this.qname(), span };
@@ -1669,7 +1674,7 @@ class Parser {
       if (this.isSym("(")) {
         if (e.k !== "name") fail(e.span, "only a name can be called");
         const args = this.args();
-        if ((e.n === "fold" || e.n === "map" || e.n === "sum" || e.n === "count" || e.n === "mean" || e.n === "first" || e.n === "last") && this.isSym("{")) {
+        if (AGGREGATES.has(e.n) && this.isSym("{")) {
           e = this.collectionBlock(e.n, args, e.span);
           continue;
         }
@@ -1701,7 +1706,7 @@ class Parser {
           }
           // `helper.ask(prompt) for support`: what the call sends a person's data for, on the line of the call.
           let purpose: { name: string; span: Span } | undefined;
-          if (this.isKw("for") && this.peek().span.line === this.peekAt(-1).span.line && this.peekAt(1).k === "id") {
+          if (this.isKw("for") && this.onLine() && this.peekAt(1).k === "id") {
             this.eatKw("for");
             const span = this.peek().span;
             purpose = { name: this.eatId(), span };
@@ -1719,7 +1724,9 @@ class Parser {
         continue;
       }
       const word = this.peek();
-      if (word.k === "id" && /^[a-z]{3}$/.test(word.s) && !NOT_CURRENCIES.has(word.s) && word.span.line === e.span.line) {
+      // On the line of the value's last token, as `5 eur` is on its amount's: a value written over lines has its
+      // currency after its end.
+      if (word.k === "id" && /^[a-z]{3}$/.test(word.s) && !NOT_CURRENCIES.has(word.s) && this.onLine()) {
         this.i++;
         e = { k: "currency", a: e, cur: word.s.toUpperCase(), span: word.span };
         continue;
@@ -1737,7 +1744,7 @@ class Parser {
       const after = this.peekAt(1);
       const stops = new Set(["(", "=", "<-", ".", "{"]);
       // The currency is on the amount's line: a word on the next starts what follows, `own a = 1` then `own b = 2`.
-      if (word.k === "id" && /^[a-z]{3}$/.test(word.s) && !NOT_CURRENCIES.has(word.s) && word.span.line === t.span.line && !(after.k === "sym" && stops.has(after.s))) {
+      if (word.k === "id" && /^[a-z]{3}$/.test(word.s) && !NOT_CURRENCIES.has(word.s) && this.onLine() && !(after.k === "sym" && stops.has(after.s))) {
         this.i++;
         return { k: "money", cents: t.n, cur: word.s.toUpperCase(), span: t.span };
       }
@@ -1927,12 +1934,12 @@ class Parser {
     this.eatSym(")");
     let keepsNothing = false;
     let forgetPath: string | undefined;
-    if (this.isId("keeps") && this.peek().span.line === this.peekAt(-1).span.line) {
+    if (this.isId("keeps") && this.onLine()) {
       this.i++;
       if (!this.isId("nothing")) fail(this.peek().span, "a model or a service keeps nothing of what it is sent, or the program does not say it", `secret ${name} = ${source}(...) keeps nothing`);
       this.i++;
       keepsNothing = true;
-    } else if (this.isKw("forget") && this.peek().span.line === this.peekAt(-1).span.line) {
+    } else if (this.isKw("forget") && this.onLine()) {
       // `forget "/people/{id}"`: the path of the service where a person is deleted, the person's Id in it.
       const at = this.eatKw("forget").span;
       if (source !== "http") fail(at, "a model forgets nothing on request: it is sent a person's data only if it keeps nothing", `secret ${name} = model(...) keeps nothing`);
@@ -2060,7 +2067,7 @@ class Parser {
     if (name === "first" || name === "last") {
       // `by turn` orders the rows that hold by a field of theirs; without it, they are in the collection's order.
       let by: string | undefined;
-      if (this.isId("by") && this.peek().span.line === this.peekAt(-1).span.line) {
+      if (this.isId("by") && this.onLine()) {
         this.i++;
         by = this.eatId();
       }
@@ -2125,6 +2132,13 @@ class Parser {
     this.i++;
     noHoles(t);
     return t.s;
+  }
+
+  // Whether the token n ahead starts on the line where the token before it ends: a text may run over lines, and
+  // what follows it on its last line is on its line.
+  private onLine(n = 0): boolean {
+    const before = this.peekAt(n - 1);
+    return this.peekAt(n).span.line === (before.k === "str" ? before.end : before.span.line);
   }
 
   // Whether the token n ahead is the symbol s.

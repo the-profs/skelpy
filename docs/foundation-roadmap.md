@@ -25,7 +25,7 @@ The order in which [the foundation](design/foundation.md) is built: Skelpy in Ru
 | A1 | The workspace and CI | Done, 15 December 2026 |
 | A2 | The conformance runner | Done, 15 December 2026 |
 | A3 | The conformance cases | Done, 15 December 2026 |
-| A4 | The specifications | In progress: [the bytes of a value](spec/values.md) |
+| A4 | The specifications | In progress: [the bytes of a value](spec/values.md), [the grammar](spec/grammar.md) |
 | B1 | Values and their bytes | Not started |
 | B2 | The syntax | Not started |
 | B3 | The checker | Not started |
@@ -95,7 +95,7 @@ Each step ports what it names, with the structure of [the foundation](design/fou
 
 **B1. Values and their bytes.** `src/value/`: values, the codec, JSON, rows, kinds, personal values, and deltas, in `skelpy-core`. *Done when:* every value of the cases is written to the same bytes and read back the same, and the logs of A3 decode.
 
-**B2. The syntax.** `src/syntax/`: the lexer, the parser, the views (`.skyview`), and how an expression is shown. *Done when:* every program of the cases parses, and the mistakes of syntax are the same, at the same place.
+**B2. The syntax.** `src/syntax/`: the lexer, the parser, the views (`.skyview`), and how an expression is shown. *Done when:* every program of the cases parses, the mistakes of syntax are the same, at the same place, and the parser agrees with [the grammar](spec/grammar.md) as `test/grammar.test.ts` holds it.
 
 **B3. The checker.** `src/check/` and `src/errors/`: names, modules, kinds, effects, personal values and purposes, organisations, relations, shapes, places, schema, the screens and their components, and the mistakes with their pages and edits. *Done when:* every `check` case passes.
 

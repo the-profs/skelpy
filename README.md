@@ -296,6 +296,7 @@ Skelpy suits applications where people share live data: bookings, orders, classe
 | [Guide](docs/guide.md) | The model, from the first screen to messages between effects |
 | [Reference](docs/reference.md) | Every form, every command, and what the server checks |
 | [Mistakes](docs/errors.md) | Each kind of mistake, with a wrong program and the program fixed |
+| [Grammar](docs/spec/grammar.md) | The grammar, written once, and published from it as GBNF and Lark for constrained decoding |
 | [Design limits](docs/design-limits.md) | The rules the language keeps on purpose, and why |
 | [Known limits](docs/limits.md) | What is not built yet |
 | [Roadmap](docs/roadmap.md) | What comes next, phase by phase |

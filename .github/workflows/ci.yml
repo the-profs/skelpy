@@ -93,6 +93,23 @@ jobs:
       - name: Check the crates
         run: cargo deny check
 
+  # The published Lark grammar, read by Lark itself, against what the grammar of the specification takes of every file
+  # of the programs of the conformance suite (docs/spec/grammar.md). The tests hold the specification to the parser.
+  grammar:
+    name: grammar
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.5
+      - name: Install Lark
+        run: python3 -m venv "$RUNNER_TEMP/lark" && "$RUNNER_TEMP/lark/bin/pip" install lark==1.2.2
+      - name: Lark reads the cases as the grammar does
+        shell: bash
+        run: bun scripts/grammar.ts verdicts | "$RUNNER_TEMP/lark/bin/python" conformance/grammar/lark.py
+
   # The types of the source, the tests, the scripts, and the harvest of the conformance suite, which Bun runs without
   # checking. It installs what bun.lock holds, for development only: the types of Bun, the compiler, and Playwright's
   # package, whose types the scripts need; the language itself needs nothing installed.

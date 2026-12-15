@@ -10,11 +10,11 @@ import type { SExpr } from "./expr.ts";
 import type { Action, Attr, On, Parts, Ui } from "./ui.ts";
 
 // The elements that have no end tag.
-const VOID = new Set(["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"]);
+export const VOID: ReadonlySet<string> = new Set(["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"]);
 // What runs code or puts markup into the page, which a view never holds.
-const FORBIDDEN = new Set(["script", "style", "iframe", "object", "embed", "base", "meta", "link", "frame", "frameset", "applet", "portal"]);
+export const FORBIDDEN: ReadonlySet<string> = new Set(["script", "style", "iframe", "object", "embed", "base", "meta", "link", "frame", "frameset", "applet", "portal"]);
 // What an element does when the user acts on it, by the name written after `@`.
-const EVENTS = new Set(["click", "submit", "input", "change", "enter", "cancel"]);
+export const EVENTS: ReadonlySet<string> = new Set(["click", "submit", "input", "change", "enter", "cancel"]);
 // The attributes whose value is an address, which is a page's own, or of the web, and never code.
 const ADDRESSES = new Set(["href", "xlink:href", "src", "action", "formaction", "poster", "cite", "srcset"]);
 
@@ -327,7 +327,7 @@ class Template {
 
 // The characters HTML writes by name, `&amp;`, and by number, `&#39;`. A view's texts are put in the page as text, so
 // `&lt;b&gt;` shows `<b>`; any other name is not one a view writes, so it is a mistake and not a text.
-const NAMED: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: "\u00a0", lbrace: "{", rbrace: "}" };
+export const NAMED: Readonly<Record<string, string>> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: "\u00a0", lbrace: "{", rbrace: "}" };
 function entities(text: string, at: Span): string {
   return text.replace(/&(#x[0-9a-fA-F]+|#[0-9]+|[A-Za-z]+);/g, (whole, name: string) => {
     if (name.startsWith("#")) {
