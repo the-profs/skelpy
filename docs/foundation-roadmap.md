@@ -1,0 +1,194 @@
+# Foundation roadmap
+
+The order in which [the foundation](design/foundation.md) is built: Skelpy in Rust, on a runtime of its own, for any client, with the rules too rigid made flexible by declaration. The design says what and why; this file says in which order, what each step ports or adds, and when it is done. It is the plan of [roadmap](roadmap.md) phase 7, which points here.
+
+## How it is followed
+
+- **One step at a time, in order.** A step starts when the steps it needs are done. A step is done when its *Done when* holds in CI on Linux, Windows, and macOS, and not before.
+- **The TypeScript build keeps working until the switch.** `bun test` and CI stay green on every commit. A bug found while porting is a bug of both builds: it is fixed in TypeScript in the same commit, with a case of the conformance suite, so the suite stays the truth.
+- **No behaviour changes before the switch.** Stage B ports; it does not improve. What Skelpy does differently comes in stages C and after, each a step with its tests, its documentation, and its line in the changelog.
+- **The documentation follows the code.** A step changes the reference, the guide, the limits, and the designs it touches in the same commit, as every change does today.
+- **The status below is updated in the commit that changes it,** with the commit that finished a step.
+- **No release before the switch.** What is on `main` today, 6.1 to 6.3, is released with the first build in Rust, which is 0.6.0. After it, each stage may end with a release; each release waits for the owner's yes.
+
+## Where the code lives
+
+- `crates/` is a Cargo workspace at the root, beside `src/` until the switch: `skelpy-core`, `skelpy-runtime`, `skelpy-server`, `skelpy-client`, and `skelpy`, the command. The toolchain is pinned in `rust-toolchain.toml`.
+- `conformance/` holds the suite: its cases as files, and its runner, written in Rust, which runs whichever `skelpy` it is given.
+- `docs/spec/` holds the specifications: the grammar, the bytes of a value, the log, and the protocols.
+- At the switch `src/`, `package.json`, and Bun leave the repository.
+
+## Status
+
+| Step | | Status |
+| --- | --- | --- |
+| A1 | The workspace and CI | Not started |
+| A2 | The conformance runner | Not started |
+| A3 | The conformance cases | Not started |
+| A4 | The specifications | Not started |
+| B1 | Values and their bytes | Not started |
+| B2 | The syntax | Not started |
+| B3 | The checker | Not started |
+| B4 | The evaluator and the tests | Not started |
+| B5 | The log | Not started |
+| B6 | The runtime | Not started |
+| B7 | Databases and other systems | Not started |
+| B8 | The server | Not started |
+| B9 | The browser's client | Not started |
+| B10 | The tools | Not started |
+| B11 | The benchmarks | Not started |
+| B12 | The switch, 0.6.0 | Not started |
+| C1 | Kinds always known | Not started |
+| C2 | A name made again | Not started |
+| C3 | Domains of several rows | Not started |
+| C4 | An effect that waits and then writes | Not started |
+| C5 | The log archived | Not started |
+| C6 | The program's bounds | Not started |
+| D1 | Kinds of numbers | Not started |
+| D2 | Kinds of data | Not started |
+| D3 | `Result`, `?`, and `match` | Not started |
+| D4 | Pures that compute | Not started |
+| D5 | Generics and interfaces | Not started |
+| D6 | The standard library | Not started |
+| D7 | Tests for all values, `bench`, and `doc` | Not started |
+| E1 | Persistent collections | Not started |
+| E2 | A thread for each core | Not started |
+| E3 | The disk | Not started |
+| E4 | The comparison | Not started |
+| F1 | Authenticators | Not started |
+| F2 | Systems as callers | Not started |
+| G1 | The protocol of data | Not started |
+| G2 | The client library | Not started |
+| G3 | Clients made from the program | Not started |
+| G4 | Offline (roadmap 6.4) | Not started |
+| H1 | Native functions | Not started |
+| H2 | Native systems | Not started |
+| H3 | The runtime as a library | Not started |
+| I1 | The language server and the formatter | Not started |
+| I2 | The debugger that replays | Not started |
+| J1 | Machine code | Not started |
+
+## Stage A. The ground
+
+Nothing is ported until the behaviour it must keep can be measured from outside.
+
+**A1. The workspace and CI.** The crates, empty, in a workspace that builds and tests on the three systems in CI, with `cargo fmt`, `clippy` with warnings as errors, and a check of the licences of every crate used. *Done when:* CI builds and tests the workspace on Linux, Windows, and macOS beside the TypeScript jobs.
+
+**A2. The conformance runner.** A case is a folder: the program's files, the command or the requests, and what must come back, standard output and error, the exit code, files, the bytes of a protocol. The runner, in Rust, runs a case against the `skelpy` it is given, the TypeScript build through a script that starts it, and compares, with what differs on every run named and set aside: a time, an `Id`, a port, a token. *Done when:* the runner runs a first case against the TypeScript build in CI, and says a difference with the line where it is.
+
+**A3. The conformance cases.** The behaviour of today, written as cases, by area:
+
+- `check`: each kind of mistake and its page, the edits of `--fix`, and every program of `examples/` and `projects/` with what `check --json` gives.
+- `test` and `--simulate`: the tests of the projects, and the steps of given seeds, which must be the same in both builds, since the generator of a seed is specified (A4).
+- The tools: `map`, `surface`, `why`, `processing`, `security`, `person`, `place`, `move`, `agents`, and `explain`, as JSON and as text, on the examples and the projects.
+- The log: logs of format 1, of format 2, and in SQLite, written by the TypeScript build, with their keys, kept in the repository, opened, read by `why` and `person`, forgotten, copied, and restored; `check --log` on each.
+- The protocols: a window's session recorded as the frames it sends and receives, the operator's route, the gates, the account's routes, the nodes of a cluster, `--take-over`, and MCP, each as the bytes or the JSON that cross.
+- The browser: the scripts of `scripts/` and of each project, made to run against any `skelpy`.
+
+Each of the 46 files of `test/` is read for what it holds: a behaviour becomes a case, and what only tests the inside of the TypeScript code is listed as such, with the reason, in `conformance/README.md`. *Done when:* the TypeScript build passes every case in CI, and every test file is accounted for.
+
+**A4. The specifications.** In `docs/spec/`: the grammar, written once, from which the published grammars for constrained decoding, GBNF and Lark, are made and checked against the parser (roadmap 6.5); the bytes of a value; the log in each of its formats, with the checkpoint and the keys; the protocols with their versions; and the generator of a seed. The reference stays the meaning. *Done when:* each is written, and the grammar's published forms parse every program of the cases.
+
+## Stage B. The port
+
+Each step ports what it names, with the structure of [the foundation](design/foundation.md#the-parts), and is held by the cases of its area. The files named are those of today.
+
+**B1. Values and their bytes.** `src/value/`: values, the codec, JSON, rows, kinds, personal values, and deltas, in `skelpy-core`. *Done when:* every value of the cases is written to the same bytes and read back the same, and the logs of A3 decode.
+
+**B2. The syntax.** `src/syntax/`: the lexer, the parser, the views (`.skyview`), and how an expression is shown. *Done when:* every program of the cases parses, and the mistakes of syntax are the same, at the same place.
+
+**B3. The checker.** `src/check/` and `src/errors/`: names, modules, kinds, effects, personal values and purposes, organisations, relations, shapes, places, schema, the screens and their components, and the mistakes with their pages and edits. *Done when:* every `check` case passes.
+
+**B4. The evaluator and the tests.** `src/eval/`, on a virtual machine of bytecode, and the test blocks with their invariants. *Done when:* every `test` case passes, `--simulate` with every seed of the cases gives the same steps.
+
+**B5. The log.** `src/log/` and the journal of `src/runtime/journal/`: the file of 0.3, SQLite, the keys of the people, the outbox, the renames, the checkpoints, the lock, `copy`, and `restore`. *Done when:* every log of the cases opens, gives the same state, and is forgotten, copied, and restored as the TypeScript build does.
+
+**B6. The runtime.** `src/runtime/`: the state and the calls, their admission and their queue, the statements, the crossings, the sessions with their flows, patches, presence, and surfaces, organisations, the cluster and its network, the simulation, the calendar, and queries; `World` is split by these concerns. *Done when:* every case that runs a program gives the same outcomes, the same events, and the same patches.
+
+**B7. Databases and other systems.** `src/db/` and `src/outside/`: SQLite, PostgreSQL, and MySQL, `check --db`, models, and services. *Done when:* the cases of databases pass against the three in CI, and those of models and services against their stand-ins.
+
+**B8. The server.** `src/serve/` but the command: HTTP and the windows' sockets, TLS, the routes and their limits, the account, the operator, the gates, the nodes of a cluster, and `--take-over`. *Done when:* every case of the protocols passes byte for byte.
+
+**B9. The browser's client.** `src/client/`: in Rust built to WebAssembly, with the small layer of JavaScript that puts a view on the page and gives the core the browser's events; a pure previewed in a window runs the core. *Done when:* the scripts of A3 pass in Chromium, Firefox, and WebKit against the Rust build.
+
+**B10. The tools.** `src/tools/`, `src/package/`, and the command of `src/serve/cli.ts`: every command, `mcp`, and `build`, which makes a server one file by joining the program to the binary of the runtime, so no compiler is needed where it is built. *Done when:* every case passes against the Rust build.
+
+**B11. The benchmarks.** The measures of `bench/` run against both builds, with the same programs and loads. *Done when:* each runs on both in CI, and none is slower in Rust.
+
+**B12. The switch, 0.6.0.** The Rust build becomes `skelpy`: one binary for each system, from the releases' page and the installers. `src/`, `package.json`, and Bun leave; the documentation says how to install and run the new binary; `design-limits.md` says the decided rules apply from the next steps. *Done when:* the whole suite passes against the Rust build on the three systems, every log opens, B11 holds, and the owner says yes to the release.
+
+## Stage C. The rules made flexible
+
+Each change is declared where it applies, said by `skelpy map` and the security report, and tested twice: what the declaration allows, and that a program which does not declare it is held as before ([design limits](design-limits.md#decided-for-the-new-base)).
+
+**C1. Kinds always known (rule 17).** Every kind found by inference; a program that relied on an open kind is told where, and `check --fix` writes it. First, since every step after it builds on kinds that are known.
+
+**C2. A name made again (rule 11).** A local declared again, as in Rust.
+
+**C3. Domains of several rows (rule 1).** Rows grouped into a domain by declaration; an effect writes any rows of one domain in one transaction; placed on nodes and cores as a domain is.
+
+**C4. An effect that waits and then writes (rule 6).** The wait before the transaction opens, what came back kept in the event, no row held while it waits.
+
+**C5. The log archived (rule 4).** Old segments moved to an archive, each sealed by the hash of the one before it, and a retention the program declares for events with nothing personal in them.
+
+**C6. The program's bounds (rules 8 and 18).** The numbers written where they apply; a flow that pages past 100 rows; the threshold of a `declassify`, never below three.
+
+## Stage D. The language
+
+**D1. Kinds of numbers.** `Float`, the same on every machine with Skelpy's own functions; `Decimal`; integers of a fixed size, `i8` to `i128`, `u8` to `u128`; bit operations.
+
+**D2. Kinds of data.** `Map`, `Set`, `Bytes`, tuples, `Date`, `Duration`, and times in a zone, with the zones' data in the binary.
+
+**D3. `Result`, `?`, and `match`.** A match that does not compile when a case is missing.
+
+**D4. Pures that compute.** Loops, recursion, and functions given and taken, within a budget of steps the runtime counts.
+
+**D5. Generics and interfaces.** Records, enums, and pures that take kinds; an `interface`, and a pure that asks for one.
+
+**D6. The standard library.** Text with formatting and regular expressions in linear time, collections, numbers, dates and zones, JSON, hashes, and signatures.
+
+**D7. Tests for all values, `bench`, and `doc`.** A property tried with values `--simulate` chooses and reduced to the smallest that fails; `bench` blocks; comments made into pages.
+
+## Stage E. A fast runtime
+
+**E1. Persistent collections.** A write makes a new version that shares what did not change, so a call that changes one row copies one row.
+
+**E2. A thread for each core.** Domains placed on cores as on nodes, with nothing locked between them.
+
+**E3. The disk.** `io_uring` on Linux, and values read without copying their bytes.
+
+**E4. The comparison.** The programs of `projects/` written also in Node with PostgreSQL, Elixir with Phoenix, and Rust with axum and SQLite; the same load against each, with the method and the results published.
+
+## Stage F. Identity
+
+**F1. Authenticators.** Sessions in a cookie or a header, tokens and signed keys for machines, client certificates; credentials kept by hash or fingerprint, taken away by an event.
+
+**F2. Systems as callers.** `system billing` in the program, its credentials in the deployment, `allow caller == billing`, and the map and the security report saying how each caller proves who it is.
+
+## Stage G. Any client
+
+**G1. The protocol of data.** Its first layer, for a client that draws in its own way, specified and versioned; a screen with no template.
+
+**G2. The client library.** `skelpy-client`, in Rust: the connection, the calls and their ids, the core for previews; with bindings for Swift and Kotlin, and WebAssembly for the browser, which then uses it too.
+
+**G3. Clients made from the program.** `skelpy client <language>`; a terminal client and a phone's application as the proof.
+
+**G4. Offline (roadmap 6.4).** A client keeps what its views gave it and the calls made while offline; the server runs each behind the same `allow`, and a refusal comes back as a refusal.
+
+## Stage H. Rust beneath Skelpy
+
+**H1. Native functions.** Pure functions in Rust, behind a fence of kinds, with crates as their packages.
+
+**H2. Native systems.** Devices, ports, pins, files, and GPUs, declared with what they may do, asked from an effect, what they give kept in the event, and a stand-in in tests.
+
+**H3. The runtime as a library.** A Rust library with a C interface and a typed interface made from the program, on x86 and ARM and in WebAssembly.
+
+## Stage I. The tools of a language
+
+**I1. The language server and the formatter.** Mistakes, completion, renaming, and the map in any editor; one way to lay out a program.
+
+**I2. The debugger that replays.** A program stepped through its log, forward and back, event by event.
+
+## Stage J. Machine code
+
+**J1. Machine code.** Effects and pures compiled with Cranelift in the build of a server, held by the whole suite and measured by E4.

@@ -1,12 +1,12 @@
 # A foundation of its own
 
-Status: designed, not built. For the [roadmap](../roadmap.md)'s phase 7. The choices below were made with the owner on 15 December 2026, who left the details of the language and of the machine to this design:
+Status: designed, not built. For the [roadmap](../roadmap.md)'s phase 7, built in the order of the [foundation roadmap](../foundation-roadmap.md). The choices below were made with the owner on 15 December 2026, who left the details of the language and of the machine to this design:
 
 - Skelpy is written in Rust, on a runtime of its own, and runs on no other language's runtime. It is meant to be as fast as any stack that does what it does, measured, and to run wherever Rust runs.
 - A program is reached by any client, an application on a phone or a computer, a terminal, another system, a device, and not only by a browser. It stays the same kind of program.
 - Identity has, beside the browser's session, tokens and keys for machines and client certificates (mTLS), from the first release of the new base.
 - A rule that is too rigid is made flexible by declaration, never in silence: by default every guarantee holds, a program that needs more says so where it needs it, and the compiler, `skelpy map`, and the security report say where a guarantee does not hold, as `unsafe` does in Rust. The audit below says which rules.
-- This design comes first, and 0.6.0, the last release in TypeScript, after it.
+- Nothing is released before the switch: what is on `main` is released with the first build in Rust, 0.6.0.
 
 ## Why
 
@@ -38,7 +38,7 @@ Each of the twenty [design limits](../design-limits.md) was read again, with the
 
 - **More than one row in a transaction (rule 1).** One effect, one row is what most kept people from writing a transfer or an order with its lines as they think of it. A program groups rows into one domain by declaration, an order with its lines, a customer with their accounts, as an organisation groups its rows today, and an effect writes any rows of one domain in one transaction. A crossing between domains stays a message (rule 2), since that is where machines meet. Where a domain is placed follows from the declaration, so the program still runs on many nodes.
 - **An effect that waits and then writes (rule 6).** Today an effect either writes the state or waits for another system, so a call to a service and its result take two effects. An effect may ask a model, a service, a database, or a device, and then write: the wait happens before its transaction opens, no row is held while it waits, and what came back is kept in the event, so a replay reads it and never asks again.
-- **A log that is not read whole at each start (rule 4).** The log stays the history, and append-only. A checkpoint of the state, kept beside it and checked against it, lets a server start without reading every event; old segments of the log may be moved to an archive, each sealed by the hash of the one before it, so a copy can still be checked. History is removed only by `forget`, or by a retention the program declares for events with nothing personal in them, which `skelpy map` says.
+- **A log that is not kept whole for ever (rule 4).** The log stays the history, and append-only, and a server already starts from its last checkpoint without reading every event (since 0.4.0, [storage](storage.md)). What a long-lived program needs besides is room: old segments of the log may be moved to an archive, each sealed by the hash of the one before it, so a copy can still be checked. History is removed only by `forget`, or by a retention the program declares for events with nothing personal in them, which `skelpy map` says.
 - **Bounds the program sets (rules 8 and 18).** Every commit, window, and wait keeps a bound. The numbers become the program's, written where they apply, with today's as the defaults: a flow pages past 100 rows, a commit may be larger, a wait longer. A `declassify` says its threshold, five unless the program writes another, never below three, and the map says it.
 - **A name made again (rule 11).** A local may be declared again, `let total = total + line.price`, as in Rust. `caller`, `operator`, `clock`, and every declaration still mean one thing.
 - **Kinds that are always known (rule 17).** Today a name whose kind the program does not fix is left open. In the new base every kind is known, found by inference where the program does not write it, so a mistake is found before the program runs and the runtime does not check what the compiler already knows. A program that relied on an open kind is told where, and `check --fix` writes the kind it found.
@@ -135,32 +135,15 @@ Signing in with another provider, OpenID Connect, and passkeys are not in the fi
 
 ## How it is built
 
-A rewrite is the riskiest change a project makes: what works today can stop working without anyone seeing. So the work is a port held by a measure, and the behaviour stays what it is until the switch; what is new comes after it, each piece as a milestone of its own:
+A rewrite is the riskiest change a project makes: what works today can stop working without anyone seeing. So the work is a port held by a measure, and the behaviour stays what it is until the switch; what is new comes after it, each piece as a step of its own. A conformance suite that does not import the code is written first, and the TypeScript build passes it; the port follows it, part by part, in the structure above; the switch comes when the Rust build passes the whole suite, opens every log, and is not slower on any benchmark; then the rules made flexible, the language, the runtime made fast, identity, any client, Rust beneath Skelpy, the tools, and machine code. The steps, what each ports or adds, and when each is done are in the [foundation roadmap](../foundation-roadmap.md).
 
-1. **A conformance suite that does not import the code.** The tests today import `World`, the checker, and the tools; many cannot run against another build. The suite drives the `skelpy` binary from outside: programs and the mistakes `check --json` gives, `test`, `map`, `surface`, and `why` as JSON, calls through the protocols with the bytes they answer, the logs written by 0.5 and 0.6 opened, and the browser's scripts. The TypeScript build passes it first, so it is known to measure the right thing.
-2. **The workspace and the core**: the syntax, the checker, the values, and the virtual machine, held by the suite's `check`, `test`, and `map`.
-3. **The runtime**: the log in every format, the keys, the domains, the cluster, the simulation, and the outside systems, held by the logs and the simulations of the projects.
-4. **The server and the browser's client**, held by the protocols and by the browser's scripts in the three engines.
-5. **The tools**: the command, `mcp`, the security report, and the others.
-6. **The switch**: when the Rust build passes the whole suite, opens every log, and is not slower on any of the benchmarks in `bench/`, it becomes `skelpy`, released as 0.7.0, one binary for each system. The TypeScript build is retired.
-7. **The rules made flexible**, each with its tests and its line in the map: domains of several rows, an effect that waits and then writes, checkpoints and the archive, the program's bounds, a name made again, kinds always known.
-8. **The language**: the kinds of numbers and data, `Result` and `?`, `match`, pures that loop and take functions, generics and interfaces, the standard library, tests for all values, and `bench`.
-9. **The runtime made fast**: a thread for each core, persistent collections, `io_uring`, and the comparison with other stacks published.
-10. **The identity layer**, with machines and certificates.
-11. **The protocol of data, the client library, and the clients made from the program**, with a terminal client and an application on a phone as their proof.
-12. **Rust beneath Skelpy**: native functions, native systems, crates as packages, and the runtime as a library with its C interface.
-13. **The language server, the formatter, the documentation, and the debugger that replays.**
-14. **Machine code** with Cranelift.
-
-The structure is the new one from step 2: the parts above, the core without I/O, time and randomness through the runtime, collections that are persistent. Only the behaviour waits for the switch, so the suite can say that nothing changed before anything does.
-
-New features stop while the port runs: one made in TypeScript would be made twice. Roadmap 6.4, offline windows, comes with the client library.
+The structure is the new one from the first line of Rust: the parts above, the core without I/O, time and randomness through the runtime. Only the behaviour waits for the switch, so the suite can say that nothing changed before anything does. New features stop while the port runs: one made in TypeScript would be made twice. Roadmap 6.4, offline windows, comes with the client library.
 
 ## What could go wrong
 
 - **A log that does not open.** The suite holds logs of every format the TypeScript builds wrote, and the switch waits on them.
 - **A behaviour no test saw.** The suite is the measure, so a gap in it is a gap in the port. Each step adds to the suite what its code does that no test says, before it is ported.
 - **A rule made flexible that lets a guarantee go without a word.** Each change of a rule comes with the line of the map and of the security report that says where it applies, and a test that a program which does not declare it is held as before.
-- **Time.** This is the largest piece of work since 0.1. The order keeps a working TypeScript build until the switch, and 0.6.0 ships what is on `main` before the port starts.
+- **Time.** This is the largest piece of work since 0.1. The order keeps a working TypeScript build until the switch, and every step is done before the next starts.
 - **Speed that is lost somewhere.** The benchmarks in `bench/` run on both builds, and the switch waits on them.
 - **A browser that does not behave.** The browser's scripts run in Chromium, Firefox, and WebKit against the Rust build, as they do today.
