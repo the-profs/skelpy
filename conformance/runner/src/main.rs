@@ -14,6 +14,8 @@ mod http;
 mod json;
 mod pattern;
 mod run;
+#[cfg(test)]
+mod seed;
 mod value;
 mod window;
 
