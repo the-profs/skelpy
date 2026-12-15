@@ -1,0 +1,17 @@
+record Note {
+  id: Id
+  author: Id
+  personal body of author: Text
+}
+shared notes: List[Note] = []
+shared count = 0
+effect bump() {
+  allow anyone
+  count <- count + 1
+}
+effect write(personal body of caller: Text) -> Id {
+  allow anyone
+  let id = Id.new()
+  notes[id] <- Note { id: id, author: caller, body: body }
+  id
+}

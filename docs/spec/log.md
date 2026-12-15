@@ -62,8 +62,8 @@ frame that is not one, after which another one is found, is damage: the log is n
 is not one is damage at the start.
 
 A file that begins with `SKL2`, `53 4B 4C 32`, as an earlier build wrote it, has no count: its frames follow the magic.
-One that begins with neither is values one after another, with neither length nor sum, the root first, as 0.2.0 wrote a
-log, and as a log is given whole in one value. Each is read, and one of a format before today's is written again in
+One that begins with neither is values one after another, with neither length nor sum, the root first, as a build
+before 0.1.0 wrote a log, and as a log is given whole in one value. Each is read, and one of a format before today's is written again in
 today's.
 
 ## The root
@@ -82,6 +82,7 @@ today's.
 | `events` | The events, when the log is given whole in one value, as a server gives it to the one that takes its place; empty in a log on disk |
 | `forgotten` | The people forgotten, each as the 32 small hex digits of their `Id` |
 | `keys` | In a log of format 3, the people's keys by the hex of their `Id`; in no other |
+| `snapshot` | In a log of 0.1, `none`. One that holds a value is a log compacted, which no command made, and is not read |
 
 ## An event
 
@@ -221,7 +222,7 @@ process is gone is taken over.
 
 | Format | What it added |
 | --- | --- |
-| 1 | The log of 0.2.0, whose root says no format |
+| 1 | The log of 0.1 and 0.2, whose root says no format |
 | 2 | The people of the devices, the ids of calls, and the tokens hashed |
 | 3 | The salt, which makes a frame sum right in its place only; the people's keys kept in the log, and their values as they are |
 | 4 | Each person's value sealed with their key, which is kept apart, in the keys; a value kept for a time sealed with the key of its day |

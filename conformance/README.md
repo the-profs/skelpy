@@ -91,7 +91,7 @@ Lark, `grammar/lark_reads.py`, which reads each file with the published Lark gra
 the smallest and say how long each took, with `grammar/reads.py`.
 
 [The log](../docs/spec/log.md) is held by the logs of `flows/logs`, which the TypeScript build wrote in each of its
-forms: `test/log.test.ts` reads them with a reader of its own, written from the specification, the sums, the root, the
+forms and formats: `test/log.test.ts` reads them with a reader of its own, written from the specification, the sums, the root, the
 events, the tables, the checkpoint, and the keys that open a person's values, and the flows read them with the build.
 
 ## Harvested cases
@@ -131,10 +131,15 @@ bun conformance/harvest/flows.ts
 ```
 
 `cases/flows/logs/` holds logs the TypeScript build wrote, in SQLite, in the file of 0.3, and with a checkpoint,
-with the keys of their people, kept as they were written, so every build after it is measured on whether it opens
-them: `why`, `person`, `check --log`, `call`, `forget`, `copy`, and `restore` on each. `logs.ts` wrote them once; it
-is not run again, since a new log would be another one. CI writes the flows again, with the harvest, and fails when
-a case differs from what is committed.
+with the keys of their people, and logs of each format before today's, `format-1-0.1`, `format-1`, `format-2`, and
+`format-3`, which 0.1.0, 0.2.0, the build of `main` that wrote format 2, and 0.3.0 wrote, each checked out beside the
+repository and run with `old-log.ts`; they are read with the program as it is written today. Each is kept as it was
+written, so every build after it is measured on whether it opens them: `why`, `person`, `check --log`, `call`,
+`forget`, `copy`, and `restore` on each. `logs.ts` wrote them once, or the ones it is named; it is not run again in
+CI, since a new log would be another one. CI writes the flows again, with the harvest, and fails when
+a case differs from what is committed. Where the two runs of a flow give the same `Id`, or the same time before the day
+they run, the case holds it as it is, since it is a log's or a program's; any other piece that may differ is its
+placeholder.
 
 ## What each test of the TypeScript build holds
 

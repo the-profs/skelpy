@@ -1,8 +1,9 @@
 // The flows of the conformance suite: a flow is a folder of `cases/flows/` with a program, the files it needs, a log
 // among them perhaps, and `flow.toml`, which says what is run, in order, as a case does, without what comes out. This
 // writes its `case.toml` beside it, with what the TypeScript build's command gives at each step, run twice in two
-// folders: what is the same both times is written as it is, and what differs, an `Id` or a time, is written as its
-// placeholder. A flow whose output differs in another way is said, and gets no case. Run again, it writes each
+// folders: what is the same both times is written as it is, and of an output that differs, each piece that may, an
+// `Id`, a time, a port, or a token, is written as its placeholder, but an `Id` or a past time both runs gave, which is
+// the log's or the program's. A flow whose output differs in another way is said, and gets no case. Run again, it writes each
 // `case.toml` anew.
 //
 // A step may name `files`, which it writes, so the case says what they hold after it. A flow may say `from`, a folder
@@ -242,13 +243,46 @@ const varying: [RegExp, string][] = [
   // An instant as milliseconds since 1970, as a device's last visit.
   [/(?<![0-9])1[0-9]{12}(?![0-9])/g, "{{int}}"],
 ];
-const placed = (text: string) => varying.reduce((at, [pattern, placeholder]) => at.replace(pattern, placeholder), text);
+// Each piece that may differ, at its place: the text between the pieces, and each piece with the placeholder of its
+// kind, as `varying` writes it in their order.
+const pieceOf = new RegExp(varying.map(([pattern]) => `(?:${pattern.source})`).join("|"), "g");
+function pieces(text: string): { between: string[]; found: string[] } {
+  const between: string[] = [];
+  const found: string[] = [];
+  let last = 0;
+  for (const match of text.matchAll(pieceOf)) {
+    between.push(text.slice(last, match.index));
+    found.push(match[0]);
+    last = match.index + match[0].length;
+  }
+  between.push(text.slice(last));
+  return { between, found };
+}
+const placeholderOf = (piece: string) => varying.reduce((at, [pattern, placeholder]) => at.replace(new RegExp(pattern.source), placeholder), piece);
+
+// What two runs give the same is what the files of the flow hold, a log's Ids and its times, and is written as it is:
+// an Id, which a run makes at random, or a time before the day the flows run. Every other piece is its placeholder,
+// as a port two runs happen to share is still one the system chose.
+const today = Date.now() - 86_400_000;
+function fixed(piece: string): boolean {
+  if (/^[0-9a-f]{32}$/.test(piece)) return true;
+  return /^\d{4}-\d{2}-\d{2}T/.test(piece) && Date.parse(piece) < today;
+}
 
 // One stream of two runs, as the case expects it, or null when the two differ by more than what may differ.
 function settled(one: string, two: string): string | null {
   if (one === two) return one;
-  const a = placed(one);
-  return a === placed(two) ? a : null;
+  const a = pieces(one);
+  const b = pieces(two);
+  if (a.found.length !== b.found.length || a.between.some((text, i) => text !== b.between[i])) return null;
+  let out = a.between[0]!;
+  for (const [i, piece] of a.found.entries()) {
+    const other = b.found[i]!;
+    const placeholder = placeholderOf(piece);
+    if (placeholder !== placeholderOf(other)) return null;
+    out += (piece === other && fixed(piece) ? piece : placeholder) + a.between[i + 1]!;
+  }
+  return out;
 }
 
 const toml = (text: string) => JSON.stringify(text);
