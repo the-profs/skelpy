@@ -1,0 +1,7 @@
+<skelpy setup screen>
+  import icons.Bad
+</skelpy>
+
+<template>
+<main><Bad /></main>
+</template>

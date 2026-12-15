@@ -1,0 +1,10 @@
+<skelpy setup screen home>
+  import app { bump, key }
+  style "skelpy.css"
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <button type="button" @click="bump()">{key}</button>
+  </main>
+</template>

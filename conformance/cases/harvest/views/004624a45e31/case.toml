@@ -1,0 +1,6 @@
+about = "a program test/views.test.ts loads: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"icons/Bad.svg\",\"line\":1,\"col\":6,\"reason\":\"a view does not hold <script>\",\"help\":\"a view runs no code of its own and loads nothing but its files\",\"kind\":\"view-markup\"}]}\n"

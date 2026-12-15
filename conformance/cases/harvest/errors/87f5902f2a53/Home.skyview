@@ -1,0 +1,7 @@
+<skelpy setup screen>
+  import ui.Badge
+</skelpy>
+
+<template>
+  <main><Badge label="new" /></main>
+</template>

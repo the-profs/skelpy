@@ -1,0 +1,11 @@
+<skelpy setup screen>
+  style "skelpy.css"
+  params(project: Id)
+  allow caller in project.members
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <p>room</p>
+  </main>
+</template>

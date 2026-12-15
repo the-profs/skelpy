@@ -1,0 +1,6 @@
+import orders { place }
+
+export effect place() {
+  allow anyone
+}
+

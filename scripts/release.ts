@@ -15,6 +15,7 @@ import { tmpdir } from "os";
 import { join, resolve } from "path";
 import manifest from "../package.json";
 import { PROGRAMS } from "./lib/checks.ts";
+import { freePort } from "./lib/dev.ts";
 
 const root = resolve(import.meta.dir, "..");
 process.chdir(root);
@@ -98,12 +99,6 @@ console.log(said);
 // Every program of the repository, as CI runs them from source.
 for (const folder of PROGRAMS) run([command, "test", folder]);
 
-const freePort = () => {
-  const probe = Bun.serve({ port: 0, fetch: () => new Response("") });
-  const port = probe.port;
-  probe.stop(true);
-  return port;
-};
 
 // A server is started and asked for its page and its client, the way a person who downloaded it would.
 async function serves(what: string, cmd: string[], cwd: string) {

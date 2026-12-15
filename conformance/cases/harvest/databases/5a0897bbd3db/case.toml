@@ -1,0 +1,21 @@
+about = "a program test/databases.test.ts loads: what check says of it, what map, surface, processing, and place say"
+
+[[step]]
+run = ["check","app.sky","--json"]
+stdout = "{\"ok\":true,\"errors\":[]}\n"
+
+[[step]]
+run = ["map","app.sky"]
+stdout = "Effects\n- find(id: Int, mood: Mood) -> List[Item]\n  allowed when: anyone\n  run by: a window or skelpy call\n  reads from a database: shop: select id, name, price, note, mood, added from items where id = $1 and mood = $2\n  changes nothing\n- add(id: Int, when: Time)\n  allowed when: anyone\n  run by: a window or skelpy call\n  writes to a database: shop: insert into items (id, added) values ($1, $2) once by id else no\n- no(id: Int)\n  allowed when: caller == clock\n  run by: else, from add\n  changes nothing\n\nState\n\nWho sees each field\n- Item.id: no window sees it\n- Item.name: no window sees it\n- Item.price: no window sees it\n- Item.note: no window sees it\n- Item.mood: no window sees it\n- Item.added: no window sees it\n\nScreens\n- Page, open to: anyone\n\nDatabases\n- shop: postgres, address in SHOP_URL\n\nGuarantees\n- Item.id reaches no window and no other effect\n- Item.name reaches no window and no other effect\n- Item.price reaches no window and no other effect\n- Item.note reaches no window and no other effect\n- Item.mood reaches no window and no other effect\n- Item.added reaches no window and no other effect\n- secret shop reaches no window and no log\n"
+
+[[step]]
+run = ["surface","app.sky"]
+stdout = "Screen Page, at /, open to anyone\n\nReads\n\nCalls\n- nothing\n"
+
+[[step]]
+run = ["processing","app.sky"]
+stdout = "Record of processing (GDPR article 30), from the program\n\nThe program keeps no personal data.\n\nWhere it is kept: the program's log, on its server, each personal value sealed with a key of its person kept apart from the log, so a copy or a backup of the log cannot open it once the key is deleted.\nA person's rights: skelpy person <id> exports what is held about a person; skelpy forget <id>, or forget in the program, deletes their key and clears their values.\n"
+
+[[step]]
+run = ["place","app.sky"]
+stdout = "\n"

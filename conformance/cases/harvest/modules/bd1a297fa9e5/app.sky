@@ -1,0 +1,5 @@
+import shop
+
+screen Home {
+  text "{shop.x()}"
+}

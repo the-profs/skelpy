@@ -1,0 +1,12 @@
+<skelpy setup screen home>
+  style "skelpy.css"
+  local mine = 1
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <div class="sky-contents" s-if="mine">
+      <p>x</p>
+    </div>
+  </main>
+</template>

@@ -1,0 +1,13 @@
+<skelpy setup screen home>
+  style "skelpy.css"
+  local mine = 0
+  presence cursor = 0
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <div class="sky-contents" s-for="item in presence.cursor">
+      <p>{item + "a"}</p>
+    </div>
+  </main>
+</template>

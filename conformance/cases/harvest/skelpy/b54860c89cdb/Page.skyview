@@ -1,0 +1,12 @@
+<skelpy setup screen home>
+  style "skelpy.css"
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <div class="sky-column" style="background: #F3EFE6; border: 0; padding: 8px">
+      <p style="color: #241C15; font-size: 28px">Hello</p>
+      <Open @press="go Detail" />
+    </div>
+  </main>
+</template>

@@ -1,0 +1,16 @@
+record Guest {
+  id: Id
+  personal name of id: Text
+  seats: Int
+}
+
+shared guests: List[Guest] = []
+shared last = ""
+
+shared total = 0
+effect sum_up() locks guests {
+  allow caller == operator
+  if declassify(mean(guests) { g in g.name.length() }) is some(m) {
+    total <- m
+  }
+}

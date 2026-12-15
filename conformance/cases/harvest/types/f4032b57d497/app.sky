@@ -1,0 +1,10 @@
+record Other { id: Id }
+
+    record Item { id: Id, label: Text, n: Int }
+    shared items: List[Item] = []
+    export shared count: Int = 0
+  
+ effect f() {
+ allow anyone
+ items[caller] <- Other { id: caller }
+ }

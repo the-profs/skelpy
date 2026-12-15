@@ -1,0 +1,16 @@
+record Order {
+  id: Id
+  qty: Int
+  note: Text
+}
+
+migrate Order 1 -> 2 { Order { id: id, qty: qty, note: "" } }
+
+shared orders: List[Order] = []
+
+effect buy(qty: Int) {
+  allow anyone
+  let id = Id.new()
+  orders[id] <- Order { id: id, qty: qty, note: "x" }
+}
+

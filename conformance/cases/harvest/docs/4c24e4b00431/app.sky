@@ -1,0 +1,14 @@
+record Order {
+  id: Id
+  total: Money[eur]
+}
+
+shared orders: List[Order] = []
+
+view Register(Order) {
+  allow anyone
+  id
+  total
+}
+
+export flow rows(orders) as Register limit 20

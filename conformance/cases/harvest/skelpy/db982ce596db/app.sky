@@ -1,0 +1,20 @@
+
+    record Customer {
+      id: Id
+      personal name of id: Text
+      city: Text
+    }
+    shared customers = []
+    effect join(personal name of caller: Text) {
+      allow anyone
+      customers[caller] <- Customer { id: caller, name: name, city: "Rome" }
+    }
+    effect move(city: Text) {
+      allow anyone
+      customers[caller].city <- city
+    }
+    effect leave() {
+      allow anyone
+      drop customers[caller]
+    }
+  

@@ -1,0 +1,6 @@
+about = "a program test/purpose.test.ts loads: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":26,\"col\":35,\"reason\":\"pure short uses Ticket.note, which is kept for support, and says no purpose\",\"help\":\"pure short(...) -> Text for support, if that is what it is for\",\"kind\":\"purpose\"}]}\n"

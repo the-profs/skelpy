@@ -1,0 +1,6 @@
+about = "a program test/modules.test.ts loads: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":8,\"col\":3,\"reason\":\"then follows a message that is taken once, so the message names a key\",\"help\":\"after 0.ms seats.take(...) key k then taken(...) else taken_refused(...)\",\"kind\":\"crossing\"}]}\n"

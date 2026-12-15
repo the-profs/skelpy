@@ -1,0 +1,7 @@
+<skelpy setup screen>
+  params(t: Text)
+</skelpy>
+
+<template>
+  <span class="tag">{t}</span>
+</template>

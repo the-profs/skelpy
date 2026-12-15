@@ -1,0 +1,9 @@
+<skelpy setup screen>
+  local open = false
+</skelpy>
+
+<template>
+  <main>
+    <div class="card" @click="open = true">Details</div>
+  </main>
+</template>

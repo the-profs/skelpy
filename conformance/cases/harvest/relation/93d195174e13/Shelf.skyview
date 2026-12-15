@@ -1,0 +1,13 @@
+<skelpy setup screen>
+  import app { project_docs }
+  style "skelpy.css"
+  params(project: Id)
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <div class="sky-contents" s-for="d in project_docs(project) key d.id">
+      <p>{d.title}</p>
+    </div>
+  </main>
+</template>

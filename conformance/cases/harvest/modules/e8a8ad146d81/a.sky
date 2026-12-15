@@ -1,0 +1,3 @@
+pure label() -> Text { "a" }
+
+export pure one() -> Text { label() }

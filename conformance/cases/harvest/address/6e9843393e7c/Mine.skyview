@@ -1,0 +1,11 @@
+<skelpy setup screen>
+  style "skelpy.css"
+  params(id: Id)
+  allow id == caller
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <p>mine</p>
+  </main>
+</template>

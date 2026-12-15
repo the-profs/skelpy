@@ -1,0 +1,20 @@
+record Order {
+  id: Id
+  n: Int
+}
+
+shared orders: List[Order] = []
+
+effect place(n: Int) -> Id {
+  allow anyone
+  let id = Id.new()
+  orders[id] <- Order { id: id, n: n }
+  after 60000.ms remind(id)
+  id
+}
+
+effect remind(id: Id) {
+  allow caller == clock
+}
+
+retired count

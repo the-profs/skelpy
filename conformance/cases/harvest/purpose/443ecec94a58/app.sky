@@ -1,0 +1,21 @@
+purpose notes "Keeping a person's notes"
+purpose support "Answering a person's questions"
+
+record Note {
+  id: Id
+  owner: Id
+  personal text of owner: Text for notes, support
+}
+
+shared notes: List[Note] = []
+
+effect write(personal text of caller: Text, notes_id: Id) for notes {
+  allow anyone
+  notes[notes_id] <- Note { id: notes_id, owner: caller, text: text }
+}
+
+effect rename(support: Int) {
+  allow anyone
+}
+
+purpose notes "Again"

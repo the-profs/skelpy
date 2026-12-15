@@ -1,0 +1,18 @@
+
+    export shared debit = 0
+    shared credit = 0
+    shared refunds = 0
+    effect transfer(intent: Text) {
+      allow anyone
+      debit <- debit + 1
+      after 0.ms apply(intent) key intent else undo(intent)
+    }
+    effect apply(intent: Text) {
+      allow caller == clock
+      credit <- credit + 1
+    }
+    effect undo(intent: Text) {
+      allow caller == clock
+      refunds <- refunds + 1
+    }
+  

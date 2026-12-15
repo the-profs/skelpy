@@ -1,0 +1,7 @@
+shared price = 5
+replica listed of price = 5
+pure p() -> Int { listed }
+effect e() {
+ allow anyone
+ price <- p()
+}

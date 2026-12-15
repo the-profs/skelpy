@@ -1,0 +1,24 @@
+purpose replying "Answering a letter: the sender's name, for whom it is written to"
+
+record Letter {
+  id: Id
+  sender: Id
+  reader: Id
+  personal name of sender: Text for replying
+}
+
+shared letters: List[Letter] = []
+
+view LetterRow(Letter) for replying {
+  allow anyone
+  id
+  name to reader
+}
+
+export flow all_letters(letters) as LetterRow limit 20
+
+effect write(reader: Id, name: Text) for replying {
+  allow anyone
+  letters[caller] <- Letter { id: caller, sender: caller, reader: reader, name: name }
+}
+

@@ -1,0 +1,10 @@
+record Guest {
+  id: Id
+  personal name of id: Text
+  seats: Int
+}
+
+shared guests: List[Guest] = []
+shared last = ""
+
+shared kept: Personal[Text] = ""

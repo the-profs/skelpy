@@ -1,0 +1,29 @@
+
+    record Item {
+      id: Id
+      owner: Id
+      kind: Int
+    }
+    view Card(Item) {
+      allow anyone
+      id
+      owner
+      kind
+    }
+    shared items = []
+    export flow mine(items) as Card limit 6 where owner == caller sort kind
+    export flow mine_slow(items) as Card limit 6 where (owner == caller) == true sort kind
+    export flow odd(items) as Card limit 6 where caller == owner and kind > 40 sort kind
+    export flow odd_slow(items) as Card limit 6 where (caller == owner) == true and kind > 40 sort kind
+    export flow none_found(items) as Card limit 6 where kind == 7 and owner == caller
+    export flow none_found_slow(items) as Card limit 6 where (kind == 7) == true and (owner == caller) == true
+    effect add(kind: Int) {
+      allow anyone
+      let id = Id.new()
+      items[id] <- Item { id: id, owner: caller, kind: kind }
+    }
+    effect drop_first() {
+      allow anyone
+      items[caller] <- Item { id: caller, owner: caller, kind: 0 }
+    }
+  

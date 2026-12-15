@@ -1,0 +1,19 @@
+
+    record Note { id: Id, body: Text }
+    export shared n = 0
+    shared ticks = 0
+    shared notes = []
+    effect look() -> Int { allow anyone
+ n }
+    effect same() { allow anyone
+ n <- n }
+    effect bump() { allow anyone
+ n <- n + 1 }
+    effect fresh() -> Id { allow anyone
+ Id.new() }
+    effect me() -> Id { allow anyone
+ caller }
+    effect peek() { allow caller == clock
+ ticks }
+    every 1.min { peek() }
+  

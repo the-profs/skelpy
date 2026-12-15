@@ -1,0 +1,17 @@
+<skelpy setup screen>
+  import app { all_lines }
+  style "skelpy.css"
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <div class="sky-contents" s-for="line in all_lines key line.id">
+      <div class="sky-contents" s-if="line.price is some(price)">
+        <p>{line.qty} at {price}</p>
+      </div>
+      <div class="sky-contents" s-else>
+        <p>{line.qty}, no price yet</p>
+      </div>
+    </div>
+  </main>
+</template>

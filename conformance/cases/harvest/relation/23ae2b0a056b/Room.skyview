@@ -1,0 +1,16 @@
+<skelpy setup screen>
+  params(project: Id)
+  allow anyone or caller in project.guests
+</skelpy>
+
+<template>
+  <main>
+    <div class="sky-contents" s-for="d in project_docs(project) key d.id">
+      <p>{d.title}</p>
+    </div>
+    <div class="sky-contents" s-for="n in all_notes key n.id">
+      <p>{n.title}</p>
+    </div>
+    <p>{count(all_notes) { n in true }} notes</p>
+  </main>
+</template>

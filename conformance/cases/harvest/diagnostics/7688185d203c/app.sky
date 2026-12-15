@@ -1,0 +1,5 @@
+record R {
+  id: Id
+  n: Int
+}
+export shared rs: List[R] = []

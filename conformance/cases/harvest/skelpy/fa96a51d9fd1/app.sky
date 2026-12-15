@@ -1,0 +1,15 @@
+
+      export shared stock = 1
+      effect later() {
+        allow caller == clock
+        stock <- 0
+      }
+      effect arm() {
+        allow anyone
+        after 15.min later()
+      }
+      effect disarm() {
+        allow anyone
+        stop later()
+      }
+    

@@ -1,0 +1,13 @@
+<skelpy setup screen>
+  import app
+  local name = ""
+  derived left = 20 - count(app.all) { b in true }
+  derived label = "{left} seats left for {name}"
+</skelpy>
+
+<template>
+  <main>
+    <p>{label}</p>
+    <Tag :n="3" />
+  </main>
+</template>

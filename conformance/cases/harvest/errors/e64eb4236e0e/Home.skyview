@@ -1,0 +1,9 @@
+<skelpy setup screen>
+  local open = false
+</skelpy>
+
+<template>
+  <main>
+    <button @click="open = true">More</button>
+  </main>
+</template>

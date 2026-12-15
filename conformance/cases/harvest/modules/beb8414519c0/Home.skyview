@@ -1,0 +1,10 @@
+<skelpy setup screen home>
+  import orders
+  style "skelpy.css"
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <p>{orders.left()}</p>
+  </main>
+</template>

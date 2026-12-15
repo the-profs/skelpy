@@ -1,0 +1,8 @@
+
+  export shared n = 1
+  
+  pure f() -> Int { 1 }
+effect f() {
+ allow anyone
+ n <- 1
+ }

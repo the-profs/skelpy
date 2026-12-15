@@ -1,0 +1,36 @@
+record Company {
+  id: Id
+  name: Text
+  opened: Int
+}
+
+record Member {
+  id: Id
+  person: Id
+}
+
+record Project {
+  id: Id
+  title: Text
+}
+
+shared companies: List[Company] = []
+shared members: List[Member] = []
+shared projects: List[Project] = []
+
+tenant Company members Member
+
+effect add_project(title: Text) -> Id {
+  allow anyone
+  let id = Id.new()
+  projects[id] <- Project { id: id, title: title }
+  after 0.ms count_opened()
+  id
+}
+
+effect count_opened() locks companies {
+  allow caller == clock
+  if companies[tenant] is some(found) {
+    companies[tenant].opened <- found.opened + 1
+  }
+}

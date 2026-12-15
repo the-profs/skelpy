@@ -1,0 +1,10 @@
+<skelpy setup screen home>
+  style "skelpy.css"
+  local o = "the title"
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <Listing :title="o" />
+  </main>
+</template>

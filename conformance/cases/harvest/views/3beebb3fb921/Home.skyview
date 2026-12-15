@@ -1,0 +1,8 @@
+<skelpy setup screen>
+  local name = ""
+  derived shown = name.trim()
+</skelpy>
+
+<template>
+  <input s-model="shown" aria-label="x" />
+</template>

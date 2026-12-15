@@ -1,0 +1,9 @@
+<skelpy setup screen>
+  import app { add }
+</skelpy>
+
+<template>
+  <main>
+    <button type="button" @click="add(1)">add</button>
+  </main>
+</template>

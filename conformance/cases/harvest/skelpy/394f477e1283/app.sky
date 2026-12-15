@@ -1,0 +1,16 @@
+
+      record Customer {
+        id: Id
+        personal name of id: Text
+        city: Text
+      }
+      shared customers = []
+      effect join(personal name of caller: Text) {
+        allow anyone
+        customers[caller] <- Customer { id: caller, name: name, city: "Rome" }
+      }
+      effect forget_me() {
+        allow anyone
+        forget caller
+      }
+    

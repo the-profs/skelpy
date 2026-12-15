@@ -1,0 +1,12 @@
+
+      shared price = 5
+      replica listed of price = 5
+      effect send(intent: Text) {
+        allow anyone
+        after 0.ms apply(listed) key intent else apply(listed)
+      }
+      effect apply(n: Int) {
+        allow caller == clock
+        price <- n
+      }
+    

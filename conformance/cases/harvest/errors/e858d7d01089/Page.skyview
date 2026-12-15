@@ -1,0 +1,9 @@
+<skelpy setup screen>
+  import app { notes }
+</skelpy>
+
+<template>
+  <main>
+    <p>{count(notes) { n in true }} notes</p>
+  </main>
+</template>

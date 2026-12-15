@@ -1,0 +1,6 @@
+shared rs = []
+effect e(id: Id) {
+  allow anyone
+  if rs[id] is some(record) { reject "x" }
+}
+screen Page { text "x" }

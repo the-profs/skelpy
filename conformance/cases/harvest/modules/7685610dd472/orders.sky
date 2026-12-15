@@ -1,0 +1,16 @@
+record Order was Order {
+  id: Id
+  qty: Int
+}
+
+shared orders: List[Order] = [] was orders
+
+export shared placed = 0 was placed
+
+// Places an order.
+export effect buy(qty: Int) was buy {
+  allow anyone
+  let id = Id.new()
+  orders[id] <- Order { id: id, qty: qty }
+  placed <- placed + 1
+}

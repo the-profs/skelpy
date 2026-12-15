@@ -1,0 +1,8 @@
+record R {
+  id: Id
+  n: Int
+}
+shared rs: List[R] = []
+test "t" {
+  expect rs[caller].n == 1
+}

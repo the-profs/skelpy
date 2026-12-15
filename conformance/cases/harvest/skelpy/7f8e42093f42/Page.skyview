@@ -1,0 +1,15 @@
+<skelpy setup screen home>
+  import app { holds, open_pools }
+  style "skelpy.css"
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <div class="sky-contents" s-for="item in open_pools key item.id">
+      <p>{item.size}</p>
+    </div>
+    <div class="sky-contents" s-for="mine in holds key mine.id">
+      <p>held</p>
+    </div>
+  </main>
+</template>

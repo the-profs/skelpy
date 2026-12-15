@@ -1,0 +1,14 @@
+
+      secret stripe_secret = env("SKELPY_TEST_STRIPE")
+      gate stripe secret stripe_secret key event: Text { settled(id: Text) }
+      shared paid = 0
+      export shared stock = 5
+      effect settled(id: Text) {
+        allow caller == stripe
+        paid <- paid + 1
+      }
+      effect buy() {
+        allow anyone
+        stock <- stock - 1
+      }
+    

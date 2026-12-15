@@ -1,0 +1,7 @@
+record R {
+  id: Id
+  n: Int
+}
+shared rs: List[R] = []
+shared ns: List[Int] = []
+pure f(xs: List[Int]) -> Bool { xs[0] is some }

@@ -1,0 +1,11 @@
+shared stock = 1
+invariant stock >= 0
+effect buy() {
+  allow anyone
+  stock <- stock - 1
+}
+test "two" {
+  session anna
+  buy() as anna
+  buy() as anna
+}

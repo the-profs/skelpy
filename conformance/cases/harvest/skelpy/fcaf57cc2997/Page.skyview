@@ -1,0 +1,12 @@
+<skelpy setup screen home>
+  import app { cards }
+  style "skelpy.css"
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <div class="sky-contents" s-for="card in cards key card.id">
+      <p>{card.name}</p>
+    </div>
+  </main>
+</template>

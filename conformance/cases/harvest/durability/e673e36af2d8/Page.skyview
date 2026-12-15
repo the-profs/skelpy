@@ -1,0 +1,10 @@
+<skelpy setup screen home>
+  import app { credits }
+  style "skelpy.css"
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <p>{credits}</p>
+  </main>
+</template>

@@ -1,0 +1,8 @@
+<skelpy setup>
+  props(label: Text)
+</skelpy>
+
+<template>
+  <span class="badge">{label}</span>
+</template>
+

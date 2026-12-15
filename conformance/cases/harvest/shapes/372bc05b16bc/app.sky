@@ -1,0 +1,4 @@
+shared n = 0
+test "t" {
+ n == 100
+}

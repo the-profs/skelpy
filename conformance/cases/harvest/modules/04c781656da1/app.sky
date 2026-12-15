@@ -1,0 +1,12 @@
+export shared m = 0
+effect send(k: Int) {
+  allow anyone
+  after 1.min take(k) key k else undo(k)
+}
+effect take(k: Int) {
+  allow caller == clock
+  m <- m + 1
+}
+effect undo(k: Int) {
+  allow caller == clock
+}

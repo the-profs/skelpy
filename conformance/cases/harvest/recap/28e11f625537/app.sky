@@ -1,0 +1,7 @@
+effect keep(personal t of caller: Text) {
+  allow anyone
+}
+effect add(text: Text) {
+  allow anyone
+  keep(text)
+}

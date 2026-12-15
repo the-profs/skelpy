@@ -1,0 +1,15 @@
+record Order {
+  id: Id
+  total: Money[eur]
+  lines: Int
+}
+
+migrate Order 1 -> 2 {
+  Order { id: id, cents: price * 100, n: 1 }
+}
+
+migrate Order 2 -> 3 {
+  Order { id: id, total: cents eur, lines: n }
+}
+
+shared orders: List[Order] = []

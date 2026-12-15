@@ -1,0 +1,8 @@
+<skelpy setup screen>
+  import app
+  local name = ""
+</skelpy>
+
+<template>
+<main><button @click="app.book(name, 2)" :aria-busy="pending app.book">Book</button><p s-if="offline">offline</p><p s-if="refusal app.book is some(why)">{why}</p></main>
+</template>

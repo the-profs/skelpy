@@ -1,0 +1,9 @@
+<skelpy setup screen>
+  import app { rows }
+</skelpy>
+
+<template>
+  <ul>
+    <li s-for="item in rows key item.id">{item.total}</li>
+  </ul>
+</template>

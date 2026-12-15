@@ -1,0 +1,4 @@
+
+        record Order { id: Id }
+        migrate Order 1 -> 3 { Order { id: id } }
+      

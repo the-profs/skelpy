@@ -1,0 +1,10 @@
+<skelpy setup screen home>
+  import app { notes }
+  style "skelpy.css"
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <p>{count(notes) { o in o.note == "x" }}</p>
+  </main>
+</template>

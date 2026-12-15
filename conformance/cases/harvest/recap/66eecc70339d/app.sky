@@ -1,0 +1,4 @@
+shared n = 0
+screen Desk {
+  42
+}

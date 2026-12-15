@@ -1,0 +1,7 @@
+
+      record Row { id: Id owner: Id n: Int }
+      shared rows: List[Row] = []
+      view Card(Row) { allow anyone id n }
+      flow mine(rows) as Card limit 10 sort n sort n
+      screen Page sees Card { for row in mine key row.id { text "{row.n}" } }
+    

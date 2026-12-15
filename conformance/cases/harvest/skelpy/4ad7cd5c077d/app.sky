@@ -1,0 +1,6 @@
+
+      record Order { id: Id }
+      shared orders = []
+      message Credit(Order) { allow anyone id }
+      flow rows(orders) as Credit limit 1
+    

@@ -1,0 +1,9 @@
+<skelpy setup screen home>
+  import shop
+  import bill
+  import money
+</skelpy>
+
+<template>
+  <p>{money.tax(10)} {shop.fee(1)} {bill.total(10)}</p>
+</template>

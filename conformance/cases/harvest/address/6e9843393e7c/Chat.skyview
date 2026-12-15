@@ -1,0 +1,10 @@
+<skelpy setup screen>
+  style "skelpy.css"
+  params(room: Text)
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <p>{room}</p>
+  </main>
+</template>

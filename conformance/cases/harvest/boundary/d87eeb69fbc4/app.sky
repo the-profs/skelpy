@@ -1,0 +1,9 @@
+
+      secret shop = connect("memory://shop")
+      secret admin = connect("memory://admin")
+      effect count(shop: secret) -> List {
+        allow anyone
+        let rows = shop.query("select k from keys")
+        rows
+      }
+    

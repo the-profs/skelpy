@@ -7,6 +7,7 @@ import { tmpdir } from "os";
 import { basename, join } from "path";
 import { decode, encode } from "../src/value/codec.ts";
 import { field, rec, vint, vtext, type Value } from "../src/value/value.ts";
+import { freePort } from "./lib/dev.ts";
 
 const binary = process.argv[2];
 if (!binary) throw new Error("usage: bun scripts/keeps.ts <built server>");
@@ -14,12 +15,6 @@ const dir = mkdtempSync(join(tmpdir(), "skelpy-keeps-"));
 const server = join(dir, basename(binary));
 copyFileSync(binary, server);
 
-const freePort = () => {
-  const probe = Bun.serve({ port: 0, fetch: () => new Response("") });
-  const port = probe.port;
-  probe.stop(true);
-  return port;
-};
 
 async function run<T>(use: (port: number) => Promise<T>): Promise<T> {
   const port = freePort();

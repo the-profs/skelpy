@@ -1,0 +1,18 @@
+record Product {
+  id: Int
+  name: Text
+  price: Money[eur]
+  note: Option[Text]
+}
+secret shop = postgres(env("SHOP_URL"))
+secret pin = env("PIN")
+effect w(shop: secret, n: Int) {
+  allow anyone
+  shop.query[Product]("select id, name, price, note from p where id = $1", [n])
+}
+effect no(n: Int) {
+  allow caller == clock
+}
+effect yes(n: Int) {
+  allow caller == clock
+}

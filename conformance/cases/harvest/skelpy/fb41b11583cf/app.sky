@@ -1,0 +1,13 @@
+
+    shared price = 5
+    export replica listed of price = 5
+    shared orders = []
+    effect copy() {
+      allow anyone
+      listed <- price
+    }
+    effect nudge() {
+      allow anyone
+      listed <- listed + 1
+    }
+  

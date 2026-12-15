@@ -1,0 +1,8 @@
+<skelpy setup screen>
+  asset logo = "img/logo.svg"
+  style "img/logo.svg"
+</skelpy>
+
+<template>
+<main><img :src="logo" alt="Logo" /></main>
+</template>

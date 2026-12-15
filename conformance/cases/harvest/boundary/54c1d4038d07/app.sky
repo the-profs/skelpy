@@ -1,0 +1,15 @@
+
+    record Config {
+      api_key: Text
+      fee: Int
+    }
+    export shared config = Config { api_key: "sk-live-123", fee: 3 }
+    shared door_code = "4711"
+    shared stock = 5
+    shared hidden_total = 0
+    export pure left() -> Int { stock }
+    effect open(code: Text) {
+      allow code == door_code
+      config.fee <- 4
+    }
+  

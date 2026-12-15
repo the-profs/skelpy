@@ -1,0 +1,14 @@
+<skelpy setup screen home>
+  import app { forget_me, mine, notes_count }
+  style "skelpy.css"
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <p>{notes_count} notes written</p>
+    <div class="sky-contents" s-for="note in mine key note.id">
+      <p>{note.text}</p>
+    </div>
+    <button type="button" @click="forget_me()">forget me</button>
+  </main>
+</template>

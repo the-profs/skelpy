@@ -1,0 +1,30 @@
+record Product {
+  id: Id
+  price: Int
+}
+
+record Line {
+  id: Id
+  product: Id
+  qty: Int
+}
+
+shared products: List[Product] = []
+replica catalog of products = []
+shared lines: List[Line] = []
+
+view ProductCard(Product) {
+  allow anyone
+  id
+  price
+}
+
+view LineRow(Line) {
+  allow anyone
+  id
+  product
+  qty
+  price = catalog[product].price
+}
+
+flow by_price(lines) as LineRow limit 50 sort price

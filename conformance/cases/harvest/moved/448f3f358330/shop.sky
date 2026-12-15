@@ -1,0 +1,37 @@
+
+record Item {
+  id: Id
+  name: Text
+  price: Money[eur]
+}
+
+view Card(Item) {
+  allow anyone
+  id
+  name
+  price
+}
+
+shared items: List[Item] = []
+export shared added = 0
+
+export flow all(items) as Card limit 20
+
+export pure label(n: Int) -> Text {
+  "{n} added"
+}
+
+export pure short(t: Text) -> Bool {
+  t.length() <= 20
+}
+
+export effect add(name: Text, price: Int) {
+  allow anyone
+  if name == "" {
+    reject "a name"
+  }
+  let id = Id.new()
+  items[id] <- Item { id: id, name: name, price: 100 eur }
+  added <- added + 1
+}
+

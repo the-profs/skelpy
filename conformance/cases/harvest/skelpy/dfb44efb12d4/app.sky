@@ -1,0 +1,19 @@
+
+      shared credit = 0
+      effect transfer(intent: Text) {
+        allow anyone
+        after 1.min apply(intent) key intent else undo(intent)
+      }
+      effect cancel(intent: Text) {
+        allow anyone
+        stop apply(intent)
+      }
+      effect apply(intent: Text) {
+        allow caller == clock
+        credit <- 1
+      }
+      effect undo(intent: Text) {
+        allow caller == clock
+        credit <- 0
+      }
+    

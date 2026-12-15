@@ -1,0 +1,9 @@
+
+    record Note { id: Id body: Text }
+    shared notes = []
+    effect add(body: Text) locks notes {
+      allow anyone
+      let id = Id.new()
+      notes[id] <- Note { id: id, body: body }
+    }
+  

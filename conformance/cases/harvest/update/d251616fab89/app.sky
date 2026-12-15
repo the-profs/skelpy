@@ -1,0 +1,8 @@
+shared n = 0
+
+effect add(k: Int) {
+  allow anyone
+  n <- n + k
+}
+
+shared notes = ""

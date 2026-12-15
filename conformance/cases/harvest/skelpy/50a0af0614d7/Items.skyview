@@ -1,0 +1,11 @@
+<skelpy setup screen home>
+  style "skelpy.css"
+  local title = ""
+  local qty = 1
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <p>x</p>
+  </main>
+</template>

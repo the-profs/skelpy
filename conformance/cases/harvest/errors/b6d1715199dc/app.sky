@@ -1,0 +1,7 @@
+export shared visits = 0
+
+export effect visit() {
+  allow anyone
+  visits <- visits + 1
+}
+

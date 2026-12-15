@@ -1,0 +1,6 @@
+
+shared out = []
+effect make() locks out {
+  allow anyone
+  out <- ["a".reverse()]
+}

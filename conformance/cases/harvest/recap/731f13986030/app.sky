@@ -1,0 +1,5 @@
+export shared total = 0
+effect e(n: Int) {
+  allow anyone
+  reject "{fold([1, 2], 0) { n, x in n + x }}"
+}

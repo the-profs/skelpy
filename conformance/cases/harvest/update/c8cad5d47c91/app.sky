@@ -1,0 +1,11 @@
+secret shop = connect("memory://shop")
+shared sold = 0
+effect sell(shop: secret, n: Int) {
+  allow anyone
+  sold <- sold + n
+  after 0.ms shop.exec("insert into sales (n) values ($1)", n) key n else refused(n)
+}
+effect refused(n: Int) {
+  allow caller == clock
+  sold <- sold - n
+}

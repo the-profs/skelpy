@@ -1,0 +1,15 @@
+shared items: List[Int] = [4]
+shared n = 2
+pure twice(x: Int) -> Int { x * 2 }
+effect a() -> Int {
+ allow anyone
+ 5
+}
+effect b() -> Int {
+ allow anyone
+ twice(2) + 1
+}
+effect c() -> Text {
+ allow anyone
+ "x"
+}

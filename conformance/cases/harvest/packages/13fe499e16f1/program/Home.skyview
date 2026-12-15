@@ -1,0 +1,7 @@
+<skelpy setup screen home>
+  use ui.Tag
+</skelpy>
+
+<template>
+  <Tag t="x" />
+</template>

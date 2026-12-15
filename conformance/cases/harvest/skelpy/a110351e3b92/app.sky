@@ -1,0 +1,7 @@
+
+      record Order { id: Id, owner: Id, total: Money[eur], lines: List[Int] }
+      migrate Order 1 -> 2 {
+        Order { id: id, owner: owner, total: cents eur, lines: [] }
+      }
+      shared orders = []
+    

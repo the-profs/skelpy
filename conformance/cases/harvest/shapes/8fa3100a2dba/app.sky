@@ -1,0 +1,6 @@
+shared n = 0
+effect two() {
+ allow anyone
+ n <- 1
+}
+pure p() -> Int { two() }

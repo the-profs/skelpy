@@ -1,0 +1,21 @@
+
+      export shared credits = 0
+      effect send(n: Int) {
+        allow anyone
+        after 0.ms apply(n) key n else undo(n)
+      }
+      effect apply(n: Int) {
+        allow caller == clock
+        if n == 13 {
+          reject "unlucky"
+        }
+        credits <- credits + n
+      }
+      effect undo(n: Int) {
+        allow caller == clock
+        if n == 13 {
+          reject "still unlucky"
+        }
+        credits <- credits - 0
+      }
+    

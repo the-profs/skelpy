@@ -1,0 +1,10 @@
+<skelpy setup screen home>
+  import app { visit, visits }
+</skelpy>
+
+<template>
+  <main>
+    <p>{visits} visits</p>
+    <button type="button" @click="visit()">Visit</button>
+  </main>
+</template>

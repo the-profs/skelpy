@@ -1,0 +1,8 @@
+
+      shared orders = []
+      effect touch(id: Id) {
+        allow anyone
+        let other = id
+        orders[other] <- 1
+      }
+    

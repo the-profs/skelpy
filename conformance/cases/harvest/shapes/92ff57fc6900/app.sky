@@ -1,0 +1,10 @@
+
+      record P { name: Text
+        age: Int }
+      shared p: P = P { name: "a"
+        age: 1 }
+      effect rename(to: Text) {
+        allow anyone
+        p.name <- to
+        p.age <- p.age + 1
+      }

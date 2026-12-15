@@ -1,0 +1,8 @@
+
+      record P { id: Id }
+      shared ps = []
+      effect e(i: Id, j: Id) {
+        allow anyone
+        let made = P { id: j }
+        ps[i] <- made
+      }

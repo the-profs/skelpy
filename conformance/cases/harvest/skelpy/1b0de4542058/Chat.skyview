@@ -1,0 +1,12 @@
+<skelpy setup screen home>
+  import app { recent }
+  style "skelpy.css"
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <div class="sky-contents" s-for="m in recent key m.id">
+      <p>{m.body}</p>
+    </div>
+  </main>
+</template>

@@ -1,0 +1,6 @@
+record P { a: Int }
+shared p: P = P { a: 1 }
+effect e() {
+ allow anyone
+ p.a.b <- 2
+ }

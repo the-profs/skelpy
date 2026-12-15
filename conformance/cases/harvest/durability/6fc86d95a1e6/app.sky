@@ -1,0 +1,11 @@
+
+    secret stripe_secret = env("STRIPE_SECRET")
+    gate stripe secret stripe_secret key event: Text {
+      settled()
+    }
+    effect settled() { allow caller == stripe
+ n <- n + 10 }
+    export shared n = 0
+    effect bump() { allow anyone
+ n <- n + 1 }
+  

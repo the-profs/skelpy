@@ -1,0 +1,6 @@
+
+shared out = []
+effect make() locks out {
+  allow anyone
+  out <- [100 eur.percent(22, "nearest")]
+}

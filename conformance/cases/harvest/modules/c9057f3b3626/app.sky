@@ -1,0 +1,9 @@
+secret hook = env("SKELPY_TEST_GATE")
+gate payments secret hook key event: Text was stripe {
+  paid(event: Text)
+}
+export shared n = 0
+effect paid(event: Text) {
+  allow caller == payments
+  n <- n + 1
+}

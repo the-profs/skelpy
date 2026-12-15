@@ -1,0 +1,19 @@
+
+      export shared n = 0
+      shared open = true
+      effect hold() {
+        allow anyone
+        after 1.min expire()
+      }
+      effect shut() {
+        allow anyone
+        open <- false
+      }
+      effect expire() {
+        allow caller == clock
+        if not open {
+          reject "closed"
+        }
+        n <- n + 1
+      }
+    

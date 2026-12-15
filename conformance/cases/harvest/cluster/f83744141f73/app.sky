@@ -1,0 +1,18 @@
+record Note {
+  id: Id
+  author: Id
+  personal body of author: Text
+}
+
+shared notes: List[Note] = []
+
+effect write(body: Text) {
+  allow anyone
+  let id = Id.new()
+  notes[id] <- Note { id: id, author: caller, body: body }
+}
+
+effect forget_me() {
+  allow anyone
+  forget caller
+}

@@ -1,0 +1,11 @@
+<skelpy setup screen>
+</skelpy>
+
+<template>
+  <main>
+    <h1>Items</h1>
+    <div class="sky-contents" s-for="p in all_items key p.id">
+      <p>{p.title}</p>
+    </div>
+  </main>
+</template>

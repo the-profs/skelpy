@@ -1,0 +1,13 @@
+
+    export shared n = 1
+    export pure twice(x: Int) -> Int { x * 2 }
+    pure both(x: Int) -> Int { twice(x) + twice(x) }
+    pure seen() -> Int { n }
+    pure mixed(x: Int) -> Int { twice(x) + seen() }
+    pure leak(x: Int) -> Int { x + y }
+    effect e() {
+      allow anyone
+      let y = 5
+      n <- leak(1)
+    }
+  

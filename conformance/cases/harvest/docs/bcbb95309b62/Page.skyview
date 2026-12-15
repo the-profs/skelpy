@@ -1,0 +1,13 @@
+<skelpy setup screen>
+  import app { after_buy, buy, stock }
+  local open = false
+  presence typing = false
+</skelpy>
+
+<template>
+  <main>
+    <button @click="buy()">buy</button>
+    <p>{stock} left</p>
+    <p>then {preview after_buy()}</p>
+  </main>
+</template>

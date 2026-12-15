@@ -1,0 +1,10 @@
+
+      record Order { id: Id hidden: Text }
+      shared orders = []
+      effect send(id: Id) {
+        allow anyone
+        let hidden = orders[id].hidden
+        after 0.ms take(hidden) key "a" else take(hidden)
+      }
+      effect take(hidden: Text) { allow caller == clock }
+    

@@ -1,0 +1,8 @@
+<skelpy setup screen>
+  local name = ""
+  derived shown = name.trim()
+</skelpy>
+
+<template>
+  <button @click="shown = 'x'">x</button>
+</template>

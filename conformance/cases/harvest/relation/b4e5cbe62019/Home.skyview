@@ -1,0 +1,7 @@
+<skelpy setup screen home>
+  outside tenant
+</skelpy>
+
+<template>
+  <p>home</p>
+</template>

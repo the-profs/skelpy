@@ -1,0 +1,19 @@
+
+    record Customer {
+      id: Id
+      personal spent of id: Int
+      vip: Bool
+    }
+    shared customers: List[Customer] = []
+    shared published = 0
+    effect add(personal spent of caller: Int, vip: Bool) {
+      allow anyone
+      customers[caller] <- Customer { id: caller, spent: spent, vip: vip }
+    }
+    effect publish() locks customers {
+      allow caller == operator
+      if declassify(mean(customers) { c in c.spent where c.vip }) is some(m) {
+        published <- m
+      }
+    }
+  

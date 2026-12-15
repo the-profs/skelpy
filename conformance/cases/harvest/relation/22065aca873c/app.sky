@@ -1,0 +1,68 @@
+purpose guiding "Guiding a group: the names and the scores of its people, for who leads it"
+
+record Group {
+  id: Id
+  title: Text
+}
+
+record Lead {
+  id: Id
+  group: Id
+  person: Id
+}
+
+record Entry {
+  id: Id
+  group: Id
+  member: Id
+  personal name of member: Text for guiding
+  personal score of member: Int for guiding
+  remark: Text
+}
+
+shared groups: List[Group] = []
+shared leads: List[Lead] = []
+shared entries: List[Entry] = []
+
+relation leaders of Group in leads by group
+
+view EntryRow(Entry) for guiding {
+  allow caller in group.leaders or member == caller
+  id
+  name to group.leaders
+  score to group.leaders
+  remark to group.leaders
+}
+
+export flow group_entries(entries) as EntryRow limit 50
+
+effect open_group(title: Text) -> Id {
+  allow anyone
+  let id = Id.new()
+  groups[id] <- Group { id: id, title: title }
+  let lead = Id.new()
+  leads[lead] <- Lead { id: lead, group: id, person: caller }
+  id
+}
+
+effect add_lead(group: Id, person: Id) -> Id locks leads {
+  allow caller in group.leaders
+  let lead = Id.new()
+  leads[lead] <- Lead { id: lead, group: group, person: person }
+  lead
+}
+
+effect join(group: Id, name: Text) -> Id for guiding {
+  allow anyone
+  let id = Id.new()
+  entries[id] <- Entry { id: id, group: group, member: caller, name: name, score: 0, remark: "" }
+  id
+}
+
+effect rate(id: Id, score: Int, remark: Text) for guiding locks leads {
+  allow entries[id] is some(e) and caller in e.group.leaders
+  entries[id].score <- score
+  entries[id].remark <- remark
+}
+
+flow by_remark(entries) as EntryRow limit 50 sort remark

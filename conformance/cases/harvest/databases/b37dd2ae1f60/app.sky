@@ -1,0 +1,14 @@
+record Product {
+  id: Int
+  name: Text
+  price: Money[eur]
+  note: Option[Text]
+}
+record Bad {
+  xs: List[Int]
+}
+secret shop = postgres(env("U"))
+effect f(shop: secret) -> List[Bad] {
+  allow anyone
+  shop.query[Bad]("select xs from t")
+}

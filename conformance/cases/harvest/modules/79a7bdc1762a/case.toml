@@ -1,0 +1,21 @@
+about = "a program test/modules.test.ts loads: what check says of it, what map, surface, processing, and place say"
+
+[[step]]
+run = ["check","app.sky","--json"]
+stdout = "{\"ok\":true,\"errors\":[]}\n"
+
+[[step]]
+run = ["map","app.sky"]
+stdout = "Effects\n- orders.place(qty: Int)\n  allowed when: anyone\n  run by: screen Home\n  changes: orders.orders (a row)\n\nState\n- orders.orders: List[orders.Order]\n  changed by: orders.place\n  shown on: no screen\n\nWho sees each field\n- orders.lines.Line.qty: no window sees it\n- orders.Order.id: no window sees it\n- orders.Order.qty: no window sees it\n\nScreens\n- Home, open to: anyone\n  calls: orders.place\n\nGuarantees\n- orders.lines.Line.qty reaches no window and no other effect\n- orders.Order.id reaches no window and no other effect\n- orders.Order.qty reaches no window and no other effect\n"
+
+[[step]]
+run = ["surface","app.sky"]
+stdout = "Screen Home, at /, open to anyone\n\nReads\n\nRuns\n- orders.label, run in the window\n\nCalls\n- orders.place(qty: Int), allowed to anyone\n  changes orders.orders (a row)\n"
+
+[[step]]
+run = ["processing","app.sky"]
+stdout = "Record of processing (GDPR article 30), from the program\n\nThe program keeps no personal data.\n\nWhere it is kept: the program's log, on its server, each personal value sealed with a key of its person kept apart from the log, so a copy or a backup of the log cannot open it once the key is deleted.\nA person's rights: skelpy person <id> exports what is held about a person; skelpy forget <id>, or forget in the program, deletes their key and clears their values.\n"
+
+[[step]]
+run = ["place","app.sky"]
+stdout = "orders.orders: spread by row; nothing keeps it whole, so each row is placed by its Id\n"

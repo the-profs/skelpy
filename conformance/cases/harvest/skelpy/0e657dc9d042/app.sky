@@ -1,0 +1,8 @@
+
+      shared orders = []
+      effect bad() {
+        allow anyone
+        let kid = caller
+        let n = if true { orders[kid] } else { 0 }
+      }
+    

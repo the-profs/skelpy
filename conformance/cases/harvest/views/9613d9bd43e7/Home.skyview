@@ -1,0 +1,9 @@
+<skelpy setup screen>
+  import app
+  local name = ""
+  derived shown = name.trim()
+</skelpy>
+
+<template>
+  <ul><li s-for="shown in app.all key shown.id">x</li></ul>
+</template>

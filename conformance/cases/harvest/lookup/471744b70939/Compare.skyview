@@ -1,0 +1,16 @@
+<skelpy setup screen home>
+  import app { all_lines, all_products }
+  style "skelpy.css"
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <div class="sky-contents" s-for="line in all_lines key line.id">
+      <div class="sky-contents" s-for="product in all_products key product.id">
+        <div class="sky-contents" s-if="line.price is some(price) and price == product.price">
+          <p>same</p>
+        </div>
+      </div>
+    </div>
+  </main>
+</template>

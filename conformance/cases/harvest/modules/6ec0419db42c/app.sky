@@ -1,0 +1,8 @@
+enum Status { Open, Paid }
+
+shared state = Open
+
+effect pay() {
+  allow anyone
+  state <- Paid
+}

@@ -1,0 +1,7 @@
+export shared left = 2
+effect take(n: Int) {
+  allow anyone
+  if n > left { reject "only {left} left, and {n} were asked for" }
+  let said = "took {n} of {left}"
+  left <- left - n
+}

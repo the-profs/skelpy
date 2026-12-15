@@ -1,0 +1,13 @@
+export shared count = 0
+ effect bump() {
+ allow anyone
+ count <- count + 1
+ }
+ test "ok" {
+ session anna
+ bump() as anna
+ expect history.last.name == bump
+ expect history.last.who == anna
+ expect not history.empty
+ expect presence.count == 1
+ }

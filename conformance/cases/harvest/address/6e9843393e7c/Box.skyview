@@ -1,0 +1,15 @@
+<skelpy setup screen>
+  style "skelpy.css"
+  local open = false
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <div class="sky-contents" s-if="open">
+      <dialog class="sky-layer" aria-modal="true" @cancel="open = false">
+        <p>box</p>
+      </dialog>
+    </div>
+    <p>box</p>
+  </main>
+</template>

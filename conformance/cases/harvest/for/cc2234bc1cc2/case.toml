@@ -1,0 +1,6 @@
+about = "a program test/for.test.ts loads: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":60,\"col\":7,\"reason\":\"a for inside a for\",\"help\":\"send a message for each item, and walk the inner list in the effect it calls\",\"kind\":\"bounded-for\"}]}\n"

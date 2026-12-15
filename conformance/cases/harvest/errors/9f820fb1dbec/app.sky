@@ -1,0 +1,7 @@
+shared total = 0
+
+export effect add(a: Int, b: Int) {
+  allow anyone
+  total <- a + b
+}
+

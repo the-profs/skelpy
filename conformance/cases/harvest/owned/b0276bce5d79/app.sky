@@ -1,0 +1,24 @@
+record Post {
+  id: Id
+  author: Id
+  title: Text
+  note: Text
+  personal mood of author: Text
+}
+
+shared posts: List[Post] = []
+
+view PostRow(Post) {
+  allow anyone
+  id
+  title
+  mood to author
+}
+
+export flow all_posts(posts) as PostRow limit 20
+
+effect post(title: Text, note: Text) {
+  allow anyone
+  posts[caller] <- Post { id: caller, author: caller, title: title, note: note, mood: "" }
+}
+

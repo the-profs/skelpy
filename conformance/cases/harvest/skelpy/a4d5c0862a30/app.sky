@@ -1,0 +1,14 @@
+
+      export shared n = 0
+      effect fan(k: Text) {
+        allow anyone
+        after 0.ms a(1) key k else b(1)
+        after 0.ms c(1) key k else b(1)
+      }
+      effect a(x: Int) { allow caller == clock
+        n <- x }
+      effect b(x: Int) { allow caller == clock
+        n <- 0 }
+      effect c(x: Int) { allow caller == clock
+        n <- x }
+    

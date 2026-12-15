@@ -1,0 +1,10 @@
+<skelpy setup screen>
+  import ui.Card
+  local name = ""
+</skelpy>
+
+<template>
+<main>
+  <Card title="a" @close="back"><Card title="b" @close="back" /></Card>
+</main>
+</template>

@@ -1,0 +1,20 @@
+
+    export shared n = 9223372036854775807
+    shared total: Money[eur] = 0 eur
+    effect up() {
+      allow anyone
+      n <- n + 1
+    }
+    effect times(x: Int) {
+      allow anyone
+      n <- x * 4611686018427387904
+    }
+    effect half(x: Int) {
+      allow anyone
+      n <- 10 / x
+    }
+    effect pay(m: Money[eur]) {
+      allow anyone
+      total <- total + m
+    }
+  

@@ -1,0 +1,7 @@
+import orders { orders as all, Order }
+
+effect add(id: Id) {
+  allow anyone
+  all[id] <- Order { id: id, qty: 1 }
+}
+

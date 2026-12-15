@@ -1,0 +1,3 @@
+use common { greet }
+
+export pure page() -> Text { "{greet()}" }

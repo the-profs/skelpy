@@ -1,0 +1,5 @@
+
+      shared stock = 0
+      screen Page { presence typing = false, text "x" }
+      effect bad() { allow anyone, typing <- 1 }
+    

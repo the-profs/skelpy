@@ -1,0 +1,8 @@
+<skelpy setup>
+  style "skelpy.css"
+  props(on_press: Action)
+</skelpy>
+
+<template>
+  <button type="button" @click="on_press()" style="color: #F7F1E6; background: #112233; border: 0; border-radius: 12px">open</button>
+</template>

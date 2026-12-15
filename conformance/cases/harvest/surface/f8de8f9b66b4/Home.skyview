@@ -1,0 +1,22 @@
+<skelpy setup screen home>
+  import shop { buy, left, mine, stock }
+  texts "i18n/en.json", "i18n/it.json"
+  local qty = 1
+  local note = ""
+  presence typing = false across
+</skelpy>
+
+<template>
+  <main>
+    <h1>{t.title()}</h1>
+    <p>{stock} {left()} {count(mine) { o in true }}</p>
+    <input s-model="qty" aria-label="qty" />
+    <input s-model="note" aria-label="note" />
+    <button type="button" @click="buy(qty, note)">buy</button>
+    <p s-if="pending buy">waiting</p>
+    <p s-if="refusal buy is some(why)">{why}</p>
+    <p s-for="o in mine key o.id">{o.qty} {o.note}</p>
+    <Star />
+    <button type="button" @click="go Detail(1)">detail</button>
+  </main>
+</template>

@@ -1,0 +1,11 @@
+<skelpy setup screen home>
+  import app { visits }
+  import orders
+  style "skelpy.css"
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <p>{visits} {orders.label()}</p>
+  </main>
+</template>

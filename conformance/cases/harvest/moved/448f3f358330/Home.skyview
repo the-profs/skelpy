@@ -1,0 +1,37 @@
+<skelpy setup screen home>
+  import shop { add, added, all, label, short }
+  import orders.Basket
+  style "skelpy.css"
+  local name = ""
+  local price = 1
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <div class="sky-column" style="--gap: 12px">
+      <form class="sky-form" role="form" s-form @submit="add(name, price)">
+        <label class="sky-field"><span class="sky-label">Name</span>
+          <input s-model="name" placeholder="a name" :aria-invalid='name != "" and not short(name)' aria-describedby="hint-name" />
+          <p class="sky-hint" id="hint-name" s-if='name != "" and not short(name)'>at most 20</p>
+        </label>
+        <label class="sky-field"><span class="sky-label">Price</span>
+          <input s-model="price" inputmode="numeric" />
+          <p class="sky-hint sky-invalid">a whole number</p>
+        </label>
+        <button type="submit">Add</button>
+        <div class="sky-contents" s-if="refusal add is some(why)">
+          <p>{why}</p>
+        </div>
+      </form>
+      <p>{label(added)}</p>
+      <div class="sky-scroll" s-scroll="all">
+        <div class="sky-contents" s-for="i in all key i.id">
+          <Price :amount="i.price" @more="go Basket" />
+        </div>
+      </div>
+      <dialog class="sky-layer" aria-modal="true" @cancel="back">
+        <p>a &amp; b &lt; {added}</p>
+      </dialog>
+    </div>
+  </main>
+</template>

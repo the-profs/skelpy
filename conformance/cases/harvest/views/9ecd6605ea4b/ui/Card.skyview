@@ -1,0 +1,14 @@
+<skelpy setup>
+  props(title: Text, on_close: Action)
+  own open = false
+</skelpy>
+
+<template>
+  <article class="card">
+    <h3>{title}</h3>
+    <button @click="open = not open" :aria-expanded="open">Details</button>
+    <div s-if="open"><slot>nothing more</slot></div>
+    <footer><slot name="actions" /></footer>
+    <button @click="on_close">Close</button>
+  </article>
+</template>

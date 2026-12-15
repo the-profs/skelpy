@@ -1,0 +1,3 @@
+effect f(xs: List<Int>) {
+  allow anyone
+}

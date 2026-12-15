@@ -1,0 +1,25 @@
+about = "a program test/ai.test.ts loads: what check says of it, what map, surface, processing, and place say, and what its tests say"
+
+[[step]]
+run = ["check","shop.sky","--json"]
+stdout = "{\"ok\":true,\"errors\":[]}\n"
+
+[[step]]
+run = ["map","shop.sky"]
+stdout = "Effects\n- buy(personal note of caller: Text, total: Money[eur])\n  allowed when: anyone\n  run by: screen Page\n  changes: orders (a row); stock\n- restock(n: Int)\n  allowed when: caller == operator\n  run by: a window or skelpy call\n  changes: stock\n\nState\n- orders: List[Order]\n  changed by: buy\n  shown on: Page, through mine\n- stock: Int\n  changed by: buy, restock\n  shown on: Page\n\nFlows\n- mine: rows of orders through the view Mine, where every row\n\nViews\n- Mine of Order: id, note, total; to anyone\n\nPersonal data\n- Order: note of id\n\nWho sees each field\n- Order.id: seen by anyone, through view Mine and flow mine on Page\n- Order.note: personal data of id; seen by only the person id names, through view Mine and flow mine on Page\n- Order.total: seen by anyone, through view Mine and flow mine on Page\n\nScreens\n- Page, open to: anyone\n  shows: mine; stock\n  calls: buy\n\nGuarantees\n- Order.id reaches anyone, through flow mine, and no one else\n- Order.note is personal data of id, which forget clears; it reaches the person id names, through flow mine, and no one else\n- Order.total reaches anyone, through flow mine, and no one else\n- stock reaches the windows of Page, and no other\n"
+
+[[step]]
+run = ["surface","shop.sky"]
+stdout = "Screen Page, at /, open to anyone\n\nReads\n- stock: on the server, of kind Int; the window receives it whole, kept current, changed by buy, restock\n- mine: rows of orders through view Mine: id, note (personal data of id, to that person only), total; open to anyone; every row, at most 10, kept current\n\nCalls\n- buy(personal note of caller: Text, total: Money[eur]), allowed to anyone\n  changes orders (a row), stock\n"
+
+[[step]]
+run = ["processing","shop.sky"]
+stdout = "Record of processing (GDPR article 30), from the program\n\nKept for no stated purpose\n  - Order.note, of the person id names, kept until forget\n    received by: the person id names, through flow mine\n\nWhere it is kept: the program's log, on its server, each personal value sealed with a key of its person kept apart from the log, so a copy or a backup of the log cannot open it once the key is deleted.\nA person's rights: skelpy person <id> exports what is held about a person; skelpy forget <id>, or forget in the program, deletes their key and clears their values.\n"
+
+[[step]]
+run = ["place","shop.sky"]
+stdout = "orders: group orders; effect buy keeps it with stock\nstock: group orders; a value of the whole program, one domain\n"
+
+[[step]]
+run = ["test","shop.sky"]
+stdout = "shop.sky: ok\n1 tests in 1 program\n"

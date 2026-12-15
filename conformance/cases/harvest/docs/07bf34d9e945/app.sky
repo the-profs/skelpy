@@ -1,0 +1,27 @@
+purpose support "Answering a person's questions about their order"
+
+record Answer {
+  id: Id
+  owner: Id
+  personal text of owner: Text for support
+}
+
+shared answers: List[Answer] = []
+secret helper = model("memory://helper") keeps nothing
+secret crm = http("memory://crm") keeps nothing
+
+effect ask_help(personal question of caller: Text) for support {
+  allow anyone
+  let said = helper.ask("Answer in two lines: {question}") for support
+  after 0.ms answered(caller, said)
+}
+
+effect answered(who: Id, personal text of who: Text) for support {
+  allow caller == clock
+  answers[who] <- Answer { id: who, owner: who, text: text }
+}
+
+effect status() -> Text {
+  allow anyone
+  crm.get("/status")
+}

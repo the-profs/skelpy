@@ -1,0 +1,20 @@
+record Slot {
+  id: Id
+  left: Int
+}
+
+record Booking {
+  id: Id
+  slot: Id
+}
+
+shared slots: List[Slot] = []
+shared bookings: List[Booking] = []
+
+effect book(slot: Id) {
+  allow anyone
+  bookings[caller] <- Booking { id: caller, slot: slot }
+  if slots[slot] is some(found) {
+    slots[slot].left <- found.left - 1
+  }
+}

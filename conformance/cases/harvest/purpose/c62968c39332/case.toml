@@ -1,0 +1,6 @@
+about = "a program test/purpose.test.ts loads: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":4,\"col\":3,\"reason\":\"Ticket.id is no person's, and only a person's data is kept for a purpose\",\"help\":\"personal id of <the field that names the person>\",\"kind\":\"purpose\"}]}\n"

@@ -84,3 +84,12 @@ export function reporter() {
     },
   };
 }
+
+// A port of this machine that nothing listens on now, for a server the script starts.
+export function freePort(): number {
+  const probe = Bun.serve({ port: 0, fetch: () => new Response("") });
+  const port = probe.port;
+  probe.stop(true);
+  if (port === undefined) throw new Error("the system gave no port");
+  return port;
+}

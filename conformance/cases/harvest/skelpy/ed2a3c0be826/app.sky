@@ -1,0 +1,6 @@
+
+shared out = [] 
+effect make() locks out {
+  allow anyone
+  out <- [sum(1000 eur.split(7), 0 eur) { p in p }]
+}

@@ -1,0 +1,23 @@
+// The shop.
+
+record Order {
+  id: Id
+  qty: Int
+}
+
+shared orders: List[Order] = []
+export shared placed = 0
+
+// Places an order.
+export effect buy(qty: Int) {
+  allow anyone
+  let id = Id.new()
+  orders[id] <- Order { id: id, qty: qty }
+  placed <- placed + 1
+}
+
+test "a buy" {
+  session anna
+  buy(2) as anna
+  expect placed == 1
+}

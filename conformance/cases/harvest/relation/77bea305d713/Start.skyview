@@ -1,0 +1,11 @@
+<skelpy setup screen home>
+  outside tenant
+</skelpy>
+
+<template>
+  <main>
+    <div class="sky-contents" s-for="s in shared_with_me key s.id">
+      <button type="button" @click="go Room(s.project) in s.org">open</button>
+    </div>
+  </main>
+</template>

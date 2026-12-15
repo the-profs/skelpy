@@ -1,0 +1,9 @@
+shared n = 1
+effect f() {
+ allow anyone
+ n <- 2
+ }
+effect e() {
+ allow f()
+ n <- 1
+ }

@@ -1,0 +1,6 @@
+shared n = 0
+
+effect start() {
+  allow anyone
+  n <- n + 1
+}

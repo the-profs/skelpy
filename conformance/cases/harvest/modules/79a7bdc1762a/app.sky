@@ -1,0 +1,3 @@
+import orders.lines { Line, total as sum_lines }
+
+pure first(l: Line) -> Int { sum_lines([l]) }

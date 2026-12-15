@@ -1,0 +1,6 @@
+<skelpy setup screen>
+</skelpy>
+
+<template>
+  <main><Badge label="new" /></main>
+</template>

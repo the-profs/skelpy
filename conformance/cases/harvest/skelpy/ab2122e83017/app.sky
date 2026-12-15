@@ -1,0 +1,13 @@
+
+      shared orders = []
+      effect place() locks orders {
+        allow anyone
+        let id = Id.new()
+        orders <- [id]
+      }
+      test "place" {
+        session anna
+        place() as anna
+        expect history.last.name == place
+      }
+    

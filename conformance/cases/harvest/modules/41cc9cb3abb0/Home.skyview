@@ -1,0 +1,7 @@
+<skelpy setup screen home>
+  import orders.Detail
+</skelpy>
+
+<template>
+  <button type="button" @click="go Detail(caller)">open</button>
+</template>

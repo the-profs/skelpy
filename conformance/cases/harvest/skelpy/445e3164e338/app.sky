@@ -1,0 +1,12 @@
+
+      shared items = []
+      export shared total = 0
+      pure has(k: Id) -> Bool { items[k] is some }
+      pure wrapped(k: Id) -> Bool { has(k) }
+      effect add(x: Int) locks items {
+        allow anyone
+        if wrapped(caller) {
+          total <- 1
+        }
+      }
+    

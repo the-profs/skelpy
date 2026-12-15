@@ -1,0 +1,16 @@
+<skelpy setup screen home>
+  style "skelpy.css"
+  local open = false
+  local name = ""
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <div class="sky-contents" s-if="open">
+      <dialog class="sky-layer" aria-modal="true" @cancel="open = false">
+        <p>box</p>
+      </dialog>
+    </div>
+    <p>{name}</p>
+  </main>
+</template>

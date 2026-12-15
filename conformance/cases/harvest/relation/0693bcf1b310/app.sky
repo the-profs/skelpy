@@ -1,0 +1,69 @@
+enum Role { Owner Editor Reader }
+
+record Project {
+  id: Id
+  name: Text
+}
+
+record Membership {
+  id: Id
+  project: Id
+  person: Id
+  role: Role
+}
+
+record Doc {
+  id: Id
+  project: Id
+  title: Text
+}
+
+shared projects: List[Project] = []
+shared memberships: List[Membership] = []
+shared docs: List[Doc] = []
+
+relation members of Project in memberships by name
+
+view DocRow(Doc) {
+  allow caller in project.members
+  id
+  project
+  title
+}
+
+export flow all_docs(docs) as DocRow limit 100 sort title
+export flow project_docs(docs, p: Id) as DocRow limit 100 where project == p
+
+effect open_project(name: Text) -> Id {
+  allow anyone
+  let id = Id.new()
+  projects[id] <- Project { id: id, name: name }
+  let tie = Id.new()
+  memberships[tie] <- Membership { id: tie, project: id, person: caller, role: Owner }
+  id
+}
+
+effect invite(project: Id, person: Id, role: Role) -> Id locks memberships {
+  allow caller in project.members as Owner
+  let tie = Id.new()
+  memberships[tie] <- Membership { id: tie, project: project, person: person, role: role }
+  tie
+}
+
+effect leave(tie: Id) {
+  allow memberships[tie] is some(m) and m.person == caller
+  drop memberships[tie]
+}
+
+effect write(project: Id, title: Text) -> Id locks memberships {
+  allow caller in project.members as (Owner, Editor)
+  let id = Id.new()
+  docs[id] <- Doc { id: id, project: project, title: title }
+  id
+}
+
+effect rename(project: Id, name: Text) locks memberships {
+  allow projects[project] is some(p) and caller in p.members as Owner
+  projects[project].name <- name
+}
+

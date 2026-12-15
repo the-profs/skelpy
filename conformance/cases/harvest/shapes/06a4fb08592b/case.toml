@@ -1,0 +1,6 @@
+about = "a program test/shapes.test.ts loads: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":1,\"col\":15,\"reason\":\"euro is not a currency, which is three letters\",\"help\":\"Money[eur]\"}]}\n"

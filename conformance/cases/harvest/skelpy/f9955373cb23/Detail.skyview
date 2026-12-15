@@ -1,0 +1,12 @@
+<skelpy setup screen>
+  import app { orders }
+  style "skelpy.css"
+  params(id: Id)
+  allow orders[id] is some(held) and held.owner == caller
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <p>detail</p>
+  </main>
+</template>

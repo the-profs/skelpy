@@ -1,0 +1,20 @@
+import seats
+
+shared admitted = 0
+shared waiting = 0
+
+effect ask(who: Text) {
+  allow anyone
+  after 0.ms seats.take(1) then taken(who) else wait(who)
+}
+
+effect taken(who: Text) {
+  allow caller == clock
+  admitted <- admitted + 1
+}
+
+effect wait(who: Text) {
+  allow caller == clock
+  waiting <- waiting + 1
+}
+

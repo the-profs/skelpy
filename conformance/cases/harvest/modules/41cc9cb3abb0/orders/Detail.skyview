@@ -1,0 +1,7 @@
+<skelpy setup screen>
+  params(id: Id)
+</skelpy>
+
+<template>
+  <p>order</p>
+</template>

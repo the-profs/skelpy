@@ -1,0 +1,10 @@
+<skelpy setup screen home>
+  import app { bump, n }
+  style "skelpy.css"
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <button type="button" @click="bump()">{n} more</button>
+  </main>
+</template>

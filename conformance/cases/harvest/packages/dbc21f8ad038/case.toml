@@ -1,0 +1,6 @@
+about = "a program test/packages.test.ts loads: what check says of it"
+
+[[step]]
+run = ["check","program/app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"program/app.sky\",\"line\":1,\"col\":1,\"reason\":\"../ui/Tag.skyview is a view, and a module does not import one: the data does not depend on how it is shown\",\"help\":\"import the module from the view\",\"kind\":\"view-import\"},{\"file\":\"program/app.sky\",\"line\":1,\"col\":1,\"reason\":\"nothing in this file uses Tag\",\"help\":\"remove the use\",\"kind\":\"unused-import\",\"fix\":{\"title\":\"take away `use ui.Tag`\",\"edits\":[{\"line\":1,\"col\":1,\"endLine\":2,\"endCol\":1,\"text\":\"\"}]}}]}\n"

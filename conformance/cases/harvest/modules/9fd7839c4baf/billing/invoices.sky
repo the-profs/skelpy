@@ -1,0 +1,5 @@
+export record Invoice {
+  total: Int
+}
+
+export pure issue(n: Int) -> Invoice { Invoice { total: n } }

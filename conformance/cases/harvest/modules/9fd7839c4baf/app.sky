@@ -1,0 +1,3 @@
+import billing { Invoice }
+
+pure blank() -> Invoice { Invoice { total: 0 } }

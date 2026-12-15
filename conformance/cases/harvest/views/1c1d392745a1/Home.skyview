@@ -1,0 +1,7 @@
+<skelpy setup screen>
+  local offline = false
+</skelpy>
+
+<template>
+<main><p s-if="offline">x</p></main>
+</template>

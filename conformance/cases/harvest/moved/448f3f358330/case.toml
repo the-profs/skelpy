@@ -1,0 +1,21 @@
+about = "a program test/moved.test.ts loads: what check says of it, what map, surface, processing, and place say"
+
+[[step]]
+run = ["check","shop.sky","--json"]
+stdout = "{\"ok\":true,\"errors\":[]}\n"
+
+[[step]]
+run = ["map","shop.sky"]
+stdout = "Effects\n- add(name: Text, price: Int)\n  allowed when: anyone\n  run by: screen Home\n  changes: added; items (a row)\n\nState\n- items: List[Item]\n  changed by: add\n  shown on: Home, through all\n- added: Int\n  changed by: add\n  shown on: Home\n\nFlows\n- all: rows of items through the view Card, where every row\n\nViews\n- Card of Item: id, name, price; to anyone\n\nWho sees each field\n- Item.id: seen by anyone, through view Card and flow all on Home\n- Item.name: seen by anyone, through view Card and flow all on Home\n- Item.price: seen by anyone, through view Card and flow all on Home\n\nScreens\n- Home, open to: anyone\n  shows: added; all\n  calls: add\n- Basket, open to: anyone\n\nGuarantees\n- Item.id reaches anyone, through flow all, and no one else\n- Item.name reaches anyone, through flow all, and no one else\n- Item.price reaches anyone, through flow all, and no one else\n- added reaches the windows of Home, and no other\n"
+
+[[step]]
+run = ["surface","shop.sky"]
+stdout = "Screen Home, at /, open to anyone\n\nReads\n- added: on the server, of kind Int; the window receives it whole, kept current, changed by add\n- all: rows of items through view Card: id, name, price; open to anyone; every row, at most 20, kept current\n- name: in the window, of kind Text, which the server receives only as what a call is given\n- price: in the window, of kind Int, which the server receives only as what a call is given\n- refusal add: why the server refused the last call of add\n\nRuns\n- label, run in the window\n- short, run in the window\n\nCalls\n- add(name: Text, price: Int), allowed to anyone\n  changes added, items (a row)\n\nOpens\n- Basket\n\nScreen Basket, at /Basket, open to anyone\n\nReads\n\nCalls\n- nothing\n"
+
+[[step]]
+run = ["processing","shop.sky"]
+stdout = "Record of processing (GDPR article 30), from the program\n\nThe program keeps no personal data.\n\nWhere it is kept: the program's log, on its server, each personal value sealed with a key of its person kept apart from the log, so a copy or a backup of the log cannot open it once the key is deleted.\nA person's rights: skelpy person <id> exports what is held about a person; skelpy forget <id>, or forget in the program, deletes their key and clears their values.\n"
+
+[[step]]
+run = ["place","shop.sky"]
+stdout = "added: group added; a value of the whole program, one domain\nitems: group added; effect add keeps it with added\n"

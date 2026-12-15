@@ -1,0 +1,25 @@
+
+    record Order { id: Id, owner: Id, total: Money[eur] }
+    shared orders = []
+    effect make() {
+      allow anyone
+      let id = Id.new()
+      orders[id] <- Order { id: id, owner: caller, total: 5 eur }
+      id
+    }
+    effect pay(id: Id) {
+      allow orders[id] is some(held) and held.owner == caller
+      orders[id].total <- 0 eur
+    }
+    effect pick(id: Id) {
+      allow anyone
+      let big = if orders[id] is some(line) { line.total } else { 0 eur }
+      orders[id].total <- big
+    }
+    effect twice(id: Id) {
+      allow anyone
+      if orders[id] is some(line) and line.total > 1 eur {
+        orders[id].total <- line.total + line.total
+      }
+    }
+  

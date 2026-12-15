@@ -1,0 +1,4 @@
+effect e(pending: Int) {
+  allow anyone
+}
+screen Page { text "x" }

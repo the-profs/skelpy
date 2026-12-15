@@ -1,0 +1,24 @@
+
+    record Hold {
+      id: Id
+      made: Time
+    }
+    shared holds: List[Hold] = []
+    export shared ticks = 0
+    shared expired = 0
+    effect hold() {
+      allow anyone
+      holds[caller] <- Hold { id: caller, made: now }
+      after 10.min expire()
+    }
+    effect expire() {
+      allow caller == clock
+      expired <- expired + 1
+    }
+    effect tick() {
+      allow caller == clock
+      ticks <- ticks + 1
+    }
+    pure old(h: Hold, t: Time) -> Bool { h.made + 10.min < t }
+    every 1.min { tick() }
+  

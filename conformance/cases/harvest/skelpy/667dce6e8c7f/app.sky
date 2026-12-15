@@ -1,0 +1,19 @@
+
+    record Order {
+      id: Id
+      owner: Id
+      customer: Text
+      total: Money[eur]
+      internal_cost: Money[eur]
+    }
+    view Register(Order) {
+      allow anyone
+      id
+      customer
+      total
+    }
+    shared orders = []
+    export flow rows(orders) as Register limit 2 where owner == caller sort total
+    export flow found(orders, q: Text) as Register limit 10 where customer == q
+    export flow costly(orders) as Register limit 5 where internal_cost == 1 eur
+  

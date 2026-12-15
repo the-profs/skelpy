@@ -1,0 +1,5 @@
+import money
+
+test "a tax" {
+  expect money.tax(10) == 2
+}

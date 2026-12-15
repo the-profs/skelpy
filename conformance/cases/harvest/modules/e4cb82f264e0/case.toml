@@ -1,0 +1,6 @@
+about = "a program test/modules.test.ts loads: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"Home.skyview\",\"line\":2,\"col\":3,\"reason\":\"nothing in this file uses orders\",\"help\":\"remove the import\",\"kind\":\"unused-import\",\"fix\":{\"title\":\"take away `import orders`\",\"edits\":[{\"line\":2,\"col\":1,\"endLine\":3,\"endCol\":1,\"text\":\"\"}]}}]}\n"

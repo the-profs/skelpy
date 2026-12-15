@@ -1,0 +1,6 @@
+about = "a program test/widget.test.ts loads: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"Home.skyview\",\"line\":3,\"col\":28,\"reason\":\"a widget is a file of JavaScript, .js\",\"help\":\"import widget Chart from \\\"widgets/chart.js\\\"\"}]}\n"

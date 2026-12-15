@@ -1,0 +1,5 @@
+import billing.internal.tax
+
+screen Home {
+  text "{tax.rate()}"
+}

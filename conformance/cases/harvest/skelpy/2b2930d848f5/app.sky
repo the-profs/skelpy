@@ -1,0 +1,19 @@
+
+      record Entry { id: Id owner: Id personal name of owner: Text }
+      shared entries: List[Entry] = []
+      effect ask(personal name of caller: Text) {
+        allow anyone
+        after 1.min keep(caller, name) key caller else lost()
+      }
+      effect keep(owner: Id, name: Text) {
+        allow caller == clock
+        entries[owner] <- Entry { id: owner, owner: owner, name: name }
+      }
+      effect lost() {
+        allow caller == clock
+      }
+      effect forget_me() {
+        allow anyone
+        forget caller
+      }
+    

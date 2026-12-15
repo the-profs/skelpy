@@ -1,0 +1,8 @@
+
+  export shared n = 1
+  
+  effect e() {
+ allow anyone
+ let clock = 3
+ n <- 1
+ }

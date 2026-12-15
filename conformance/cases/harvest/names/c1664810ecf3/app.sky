@@ -1,0 +1,8 @@
+
+  export shared n = 1
+  
+  effect e() {
+ allow anyone
+ let caller = 3
+ n <- 1
+ }

@@ -1,0 +1,119 @@
+record Org {
+  id: Id
+  name: Text
+}
+
+record Member {
+  id: Id
+  person: Id
+  name: Text
+}
+
+record Item {
+  id: Id
+  label: Text
+}
+
+migrate Item 1 -> 2 {
+  Item { id: id, label: title }
+}
+
+shared orgs: List[Org] = []
+shared members: List[Member] = []
+shared items: List[Item] = []
+replica org_names of orgs = []
+
+tenant Org members Member
+
+view OrgName(Org) {
+  allow anyone
+  id
+  name
+}
+
+view Membership(Member) {
+  allow anyone
+  org
+  name
+  org_name = org_names[org].name
+}
+
+view ItemRow(Item) {
+  allow anyone
+  id
+  label
+}
+
+flow mine(members) as Membership limit 20
+flow all_items(items) as ItemRow limit 50 sort label
+
+effect open_org(name: Text) -> Id outside tenant {
+  allow anyone
+  let id = Id.new()
+  orgs[id] <- Org { id: id, name: name }
+  let member = Id.new()
+  members[member] <- Member { id: member, person: caller, name: name, org: id }
+  after 0.ms copy_name(id, name)
+  tell go Items() in id
+  id
+}
+
+effect copy_name(id: Id, name: Text) {
+  allow caller == clock
+  org_names[id] <- Org { id: id, name: name }
+}
+
+effect first_member(person: Id, name: Text) {
+  allow caller == clock
+  let id = Id.new()
+  members[id] <- Member { id: id, person: person, name: name }
+}
+
+effect add_item(title: Text) -> Id {
+  allow anyone
+  let id = Id.new()
+  items[id] <- Item { id: id, label: title }
+  id
+}
+
+effect rename(id: Id, title: Text) {
+  allow anyone
+  if items[id] is some(found) {
+    items[id].label <- title
+  } else {
+    reject "no such item"
+  }
+}
+
+effect count_items() -> Int locks items {
+  allow anyone
+  count(items) { p in true }
+}
+
+effect stamp_all() across tenants locks orgs {
+  allow caller == operator
+  for o in orgs limit 10 {
+    after 0.ms stamp(o.name) in o.id
+  }
+}
+
+effect stamp(name: Text) {
+  allow caller == clock
+  let id = Id.new()
+  items[id] <- Item { id: id, label: "stamped {name}" }
+}
+
+effect close_mine() locks orgs {
+  allow anyone
+  drop orgs[tenant]
+}
+
+effect sweep_org(id: Id) across tenants locks orgs {
+  allow caller == operator
+  drop orgs[id]
+}
+
+effect sweep(id: Id) across tenants {
+  allow caller == operator
+  items[id].label <- "swept"
+}

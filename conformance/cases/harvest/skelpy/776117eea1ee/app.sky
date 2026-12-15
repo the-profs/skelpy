@@ -1,0 +1,5 @@
+shared price = 1 eur
+effect bad() {
+ allow anyone
+ price <- price / 2
+}

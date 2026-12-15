@@ -1,0 +1,30 @@
+
+      record Order {
+        id: Id
+        label: Text
+        personal note of id: Text
+        hidden: Text
+      }
+      message Credit(Order) {
+        allow anyone
+        id
+        label
+        note
+      }
+      view Slip(Order) {
+        allow anyone
+        id
+        label
+        hidden
+      }
+      shared orders = []
+      effect send() {
+        allow anyone
+        let id = Id.new()
+        orders[id] <- Order { id: id, label: "kept", note: "marked", hidden: "left-out" }
+        after 0.ms take(Credit(orders[id])) key "a" else take(Credit(orders[id]))
+      }
+      effect take(label: Credit) {
+        allow caller == clock
+      }
+    

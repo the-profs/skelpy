@@ -1,0 +1,9 @@
+record Note {
+  id: Id
+  personal body of id: Text
+}
+shared notes: List[Note] = []
+effect peek(other: Id) {
+  allow anyone
+  if notes[other] is some(n) { shown = n.body }
+}

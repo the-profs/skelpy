@@ -1,0 +1,6 @@
+about = "a program test/databases.test.ts loads: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":11,\"col\":3,\"reason\":\"a write to a database is a message, sent once the event is on disk, and not a value\",\"help\":\"after 0.ms shop.exec(\\\"insert ...\\\", x) key x else failed(x)\"}]}\n"

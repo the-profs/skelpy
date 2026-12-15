@@ -1,0 +1,21 @@
+
+      secret db = connect("memory://app")
+      export shared stock = 5
+      shared found = []
+      export effect search() {
+        allow anyone
+        stock <- stock - 1
+      }
+      effect lookup(id: Id) -> List {
+        allow anyone
+        let rows = db.query("insert into item (id) values ($1)", id)
+        rows
+      }
+      effect load(id: Id) -> List {
+        allow anyone
+        let rows = db.query("select id from item where id = $1", id)
+        rows
+      }
+      export pure shown() -> Bool { true }
+      pure hidden() -> Int { 2 }
+    

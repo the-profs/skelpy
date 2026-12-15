@@ -1,0 +1,14 @@
+
+      record Note { id: Id personal body of id: Text }
+      shared notes = []
+      shared slot = none
+      effect keep() {
+        allow anyone
+        notes[caller] <- Note { id: caller, body: "marked" }
+        slot <- some(notes[caller])
+      }
+      effect forget_me() {
+        allow anyone
+        forget caller
+      }
+    

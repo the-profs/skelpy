@@ -1,0 +1,4 @@
+
+  export shared n = 1
+  
+  export record n { x: Int }

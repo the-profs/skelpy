@@ -1,0 +1,8 @@
+record R { id: Id, v: Int }
+       shared rs: List[R] = []
+       effect e(other: Id) {
+         allow anyone
+         rs[caller] <- R { id: caller, v: 1 }
+         let caller = other
+         rs[caller] <- R { id: caller, v: 2 }
+       }

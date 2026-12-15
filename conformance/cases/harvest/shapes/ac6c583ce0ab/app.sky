@@ -1,0 +1,6 @@
+shared n = 0
+effect e() {
+ allow anyone
+ n == 5
+ n <- 1
+}

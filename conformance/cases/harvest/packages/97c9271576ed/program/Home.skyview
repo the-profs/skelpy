@@ -1,0 +1,11 @@
+<skelpy setup screen home>
+  use ui.Tag as Chip
+</skelpy>
+
+<template>
+  <main>
+    <Chip t="x" />
+    <Chip :t="'y'" />
+    <Tag />
+  </main>
+</template>

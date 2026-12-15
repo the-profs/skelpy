@@ -1,0 +1,6 @@
+about = "a program test/relation.test.ts loads: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":28,\"col\":9,\"reason\":\"who is in a relation is a person, an Id, and this is Text\"}]}\n"

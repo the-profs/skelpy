@@ -1,0 +1,6 @@
+shared n = 1
+effect e() {
+ allow anyone
+ session anna
+ n <- 1
+ }

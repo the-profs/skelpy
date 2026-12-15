@@ -1,0 +1,6 @@
+about = "a program test/relation.test.ts loads: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":42,\"col\":1,\"reason\":\"Org says who a row ties by person: Id, which it does not have\",\"help\":\"add person: Id to record Org\"},{\"file\":\"app.sky\",\"line\":42,\"col\":1,\"reason\":\"Org names the Project a row ties to by name: Id, which it does not have\",\"help\":\"add name: Id to record Org\"},{\"file\":\"app.sky\",\"line\":42,\"col\":1,\"reason\":\"orgs is not kept by an organisation, and a relation across organisations ties a guest to a row of one\",\"help\":\"keep orgs a collection of an organisation's rows\",\"kind\":\"tenant\"}]}\n"

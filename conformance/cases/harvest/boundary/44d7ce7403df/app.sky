@@ -1,0 +1,2 @@
+export secret api = env("SKELPY_TEST_API")
+shared note = ""

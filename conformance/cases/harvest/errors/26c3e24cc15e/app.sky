@@ -1,0 +1,12 @@
+record Order {
+  id: Id
+  total: Int
+}
+
+shared orders: List[Order] = []
+shared biggest = 0
+
+effect note(id: Id) {
+  allow anyone
+  biggest <- orders[id].total
+}

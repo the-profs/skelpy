@@ -1,0 +1,21 @@
+about = "a program test/boundary.test.ts loads: what check says of it, what map, surface, processing, and place say"
+
+[[step]]
+run = ["check","app.sky","--json"]
+stdout = "{\"ok\":true,\"errors\":[]}\n"
+
+[[step]]
+run = ["map","app.sky"]
+stdout = "Effects\n- add(title: Text, personal note of caller: Text)\n  allowed when: anyone\n  run by: a window or skelpy call\n  changes: cards (a row)\n- peek(g: Id)\n  allowed when: anyone\n  run by: a window or skelpy call\n  changes: last\n\nState\n- cards: List[Card]\n  changed by: add\n  shown on: Page, through board\n- last: Option[Card]\n  changed by: peek\n  shown on: Page\n\nFlows\n- board: rows of cards through the view CardView, where every row\n\nViews\n- CardView of Card: id, title, note; to anyone\n\nPersonal data\n- Card: note of id\n\nWho sees each field\n- Card.id: seen by anyone, through view CardView and flow board on Page\n- Card.title: seen by anyone, through view CardView and flow board on Page\n- Card.note: personal data of id; seen by only the person id names, through view CardView and flow board on Page\n\nScreens\n- Page, open to: anyone\n  shows: board; last\n\nGuarantees\n- Card.id reaches anyone, through flow board, and no one else\n- Card.title reaches anyone, through flow board, and no one else\n- Card.note is personal data of id, which forget clears; it reaches the person id names, through flow board, and no one else\n- last reaches the windows of Page, and no other\n"
+
+[[step]]
+run = ["surface","app.sky"]
+stdout = "Screen Page, at /, open to anyone\n\nReads\n- last: on the server, of kind Option[Card]; the window receives it whole, kept current, changed by peek\n- board: rows of cards through view CardView: id, title, note (personal data of id, to that person only); open to anyone; every row, at most 10, kept current\n\nCalls\n- nothing\n"
+
+[[step]]
+run = ["processing","app.sky"]
+stdout = "Record of processing (GDPR article 30), from the program\n\nKept for no stated purpose\n  - Card.note, of the person id names, kept until forget\n    received by: the person id names, through flow board\n\nWhere it is kept: the program's log, on its server, each personal value sealed with a key of its person kept apart from the log, so a copy or a backup of the log cannot open it once the key is deleted.\nA person's rights: skelpy person <id> exports what is held about a person; skelpy forget <id>, or forget in the program, deletes their key and clears their values.\n"
+
+[[step]]
+run = ["place","app.sky"]
+stdout = "cards: group cards; effect peek keeps it with last\nlast: group cards; a value of the whole program, one domain\n"

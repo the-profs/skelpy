@@ -1,0 +1,7 @@
+
+    export shared total = 0
+    effect add(label: Text, n: Int, price: Money[eur], who: Id) {
+      allow caller == operator
+      total <- total + n
+    }
+  

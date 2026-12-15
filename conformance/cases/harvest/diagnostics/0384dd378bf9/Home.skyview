@@ -1,0 +1,6 @@
+<skelpy setup screen home>
+</skelpy>
+
+<template>
+  <p>here: {presence.nothing}</p>
+</template>

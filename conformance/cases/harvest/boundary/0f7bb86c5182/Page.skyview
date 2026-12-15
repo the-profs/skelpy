@@ -1,0 +1,18 @@
+<skelpy setup screen home>
+  import app { all, everyone, mine }
+  style "skelpy.css"
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <div class="sky-contents" s-for="g in everyone key g.id">
+      <p>{g.name}</p>
+    </div>
+    <div class="sky-contents" s-for="g in mine key g.id">
+      <p>{g.salary}</p>
+    </div>
+    <div class="sky-contents" s-for="g in all key g.id">
+      <p>{g.salary}</p>
+    </div>
+  </main>
+</template>

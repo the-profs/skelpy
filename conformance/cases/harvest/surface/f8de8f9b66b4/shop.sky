@@ -1,0 +1,33 @@
+record Order {
+  id: Id
+  owner: Id
+  qty: Int
+  personal note of owner: Text
+}
+
+view Mine(Order) {
+  allow anyone
+  id
+  qty
+  note
+}
+
+shared orders: List[Order] = []
+export shared stock = 5
+shared secret_code = "x"
+
+export flow mine(orders) as Mine limit 10 where owner == caller
+
+export pure left() -> Text { "{stock} left" }
+
+export effect buy(qty: Int, personal note of caller: Text) {
+  allow stock >= qty and secret_code != ""
+  let id = Id.new()
+  orders[id] <- Order { id: id, owner: caller, qty: qty, note: note }
+  stock <- stock - qty
+}
+
+export effect restock() {
+  allow caller == operator
+  stock <- stock + 5
+}

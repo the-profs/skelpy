@@ -1,0 +1,10 @@
+record G {
+ id: Id
+ personal email of id: Text
+}
+shared gs: List[G] = []
+shared hits = 0
+effect post(who: Id, personal b of who: Text) {
+ allow caller == operator
+ gs[who] <- G { id: who, email: b }
+}

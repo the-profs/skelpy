@@ -1,0 +1,23 @@
+
+    record Member {
+      id: Id
+      personal name of id: Text
+      city: Text
+    }
+    view Card(Member) {
+      allow anyone
+      id
+      name
+      city
+    }
+    shared members = []
+    export flow cards(members) as Card limit 5
+    effect join(personal name of caller: Text) {
+      allow anyone
+      members[caller] <- Member { id: caller, name: name, city: "Rome" }
+    }
+    effect leave() {
+      allow anyone
+      forget caller
+    }
+  

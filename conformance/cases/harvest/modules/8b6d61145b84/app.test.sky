@@ -1,0 +1,6 @@
+import shop
+
+test "an order is open" {
+  let id = shop.place() as operator
+  expect shop.orders[id].state is shop.Paid
+}

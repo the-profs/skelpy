@@ -1,0 +1,10 @@
+
+      record R { id: Id, v: Int }
+      shared rs: List[R] = []
+      effect e(a: Id) {
+        allow anyone
+        if rs[a] is some(x) { n <- x.v }
+        if rs[a] is some(x) { n <- x.v }
+      }
+      export shared n = 0
+    

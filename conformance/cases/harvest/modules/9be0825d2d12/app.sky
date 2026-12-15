@@ -1,0 +1,4 @@
+import orders { label }
+
+pure twice(label: Int) -> Int { label * 2 }
+

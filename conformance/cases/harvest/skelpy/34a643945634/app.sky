@@ -1,0 +1,67 @@
+
+    enum State { Held Paid }
+    record Order { id: Id, owner: Id, total: Money[eur], state: State }
+    shared orders = []
+    shared ticks = 0
+    shared paid = 0
+    secret stripe_secret = env("STRIPE_SECRET")
+    gate stripe secret stripe_secret key event: Text {
+      settled(id: Id)
+    }
+    every 1.day { reconcile() }
+    effect hold() {
+      allow anyone
+      let id = Id.new()
+      orders[id] <- Order { id: id, owner: caller, total: 0 eur, state: Held }
+      after 15.min expire(id)
+      id
+    }
+    effect pay(id: Id) {
+      allow orders[id] is some(held) and held.owner == caller
+      stop expire(id)
+      orders[id].state <- Paid
+    }
+    effect expire(id: Id) {
+      allow caller == clock
+      if orders[id] is some(order) {
+        if order.state is Held {
+          drop orders[id]
+        }
+      }
+    }
+    effect reconcile() {
+      allow caller == clock
+      ticks <- ticks + 1
+    }
+    effect settled(id: Id) {
+      allow caller == stripe
+      paid <- paid + 1
+    }
+    test "a hold expires if it stays held" {
+      session anna
+      let id = hold() as anna
+      at 15.min {
+        expect orders[id] is none
+      }
+    }
+    test "pay stops the expiry" {
+      session anna
+      let id = hold() as anna
+      pay(id) as anna
+      at 15.min {
+        expect orders[id] is some(order)
+      }
+    }
+    test "every day reconciles" {
+      at 1.day { expect ticks == 1 }
+      at 1.day { expect ticks == 2 }
+    }
+    test "stripe delivers once" {
+      session anna
+      let id = hold() as anna
+      gate stripe key "evt_1" { settled(id) }
+      gate stripe key "evt_1" { settled(id) }
+      expect history.of(settled) == 1
+      expect paid == 1
+    }
+  

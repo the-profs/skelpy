@@ -1,0 +1,9 @@
+
+      shared orders = []
+      shared stock = 5
+      effect fill(id: Id) {
+        allow anyone
+        orders[id] <- id
+        stock <- stock - 1
+      }
+    

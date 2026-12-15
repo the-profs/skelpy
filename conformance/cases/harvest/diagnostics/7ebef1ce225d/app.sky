@@ -1,0 +1,4 @@
+record G { id: Id }
+view V(G) {
+  id
+}

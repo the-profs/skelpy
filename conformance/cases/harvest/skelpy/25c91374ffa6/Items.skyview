@@ -1,0 +1,13 @@
+<skelpy setup screen home>
+  style "skelpy.css"
+  local title = ""
+  local qty = 1
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <div class="sky-contents" s-if="refusal add_iten is some(why)">
+      <p>{why}</p>
+    </div>
+  </main>
+</template>

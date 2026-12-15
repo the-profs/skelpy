@@ -1,0 +1,8 @@
+<skelpy setup>
+  props(label: Text, amount: Money[eur])
+</skelpy>
+
+<template>
+  <p class="price"><span class="label">{label}</span> {amount}</p>
+</template>
+

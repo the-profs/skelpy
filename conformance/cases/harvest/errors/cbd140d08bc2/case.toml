@@ -1,0 +1,6 @@
+about = "a program test/errors.test.ts loads: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":6,\"col\":20,\"reason\":\"n of apply is Int, and this is Replica[Int], a copy that may be old\",\"help\":\"take it as one: n: Replica[Int]\",\"kind\":\"replica-kind\"},{\"file\":\"app.sky\",\"line\":6,\"col\":50,\"reason\":\"n of apply is Int, and this is Replica[Int], a copy that may be old\",\"help\":\"take it as one: n: Replica[Int]\",\"kind\":\"replica-kind\"}]}\n"

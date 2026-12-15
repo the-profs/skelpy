@@ -1,0 +1,6 @@
+<skelpy setup screen>
+</skelpy>
+
+<template>
+<main><Card title="x" @close="back" /></main>
+</template>

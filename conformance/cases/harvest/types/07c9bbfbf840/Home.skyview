@@ -1,0 +1,13 @@
+<skelpy setup screen home>
+  import app { cards }
+  style "skelpy.css"
+  local mine = 1
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <div class="sky-contents" s-for="c in cards key c.id">
+      <p>{c.nope}</p>
+    </div>
+  </main>
+</template>

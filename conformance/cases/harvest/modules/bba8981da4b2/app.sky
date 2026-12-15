@@ -1,0 +1,16 @@
+record Line was Order {
+  id: Id
+  qty: Int
+  note: Text
+}
+
+migrate Line 1 -> 2 { Line { id: id, qty: qty, note: "" } }
+
+shared orders: List[Line] = []
+
+effect buy(qty: Int) {
+  allow anyone
+  let id = Id.new()
+  orders[id] <- Line { id: id, qty: qty, note: "x" }
+}
+

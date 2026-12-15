@@ -1,0 +1,6 @@
+record Slot {
+  id: Id
+  tags: List<Text>
+}
+shared slots: List<Slot> = []
+shared n: Option<List<Int>> = none

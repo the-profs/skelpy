@@ -1,0 +1,13 @@
+shared n = 0
+effect add(k: Int) {
+  allow anyone
+  if k < 1 {
+    reject "too few"
+  }
+  n <- n + k
+}
+test "few" {
+  expect reject "too few" {
+    add(0)
+  }
+}

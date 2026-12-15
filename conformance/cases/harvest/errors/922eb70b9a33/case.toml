@@ -1,0 +1,6 @@
+about = "a program test/errors.test.ts loads: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"Page.skyview\",\"line\":7,\"col\":35,\"reason\":\"add takes 2 arguments, found 1\",\"kind\":\"arguments\"}]}\n"

@@ -1,0 +1,18 @@
+record Note {
+  id: Id
+  personal body of id: Text
+}
+shared notes: List[Note] = []
+export shared n = 0
+effect keep(t: Text) {
+  allow anyone
+  notes[caller] <- Note { id: caller, body: t }
+}
+effect bump() {
+  allow anyone
+  n <- n + 1
+}
+effect forget_me() {
+  allow anyone
+  forget caller
+}

@@ -1,0 +1,22 @@
+
+      export shared stock = 0
+      effect buy() {
+        allow anyone
+        reject "sold out"
+      }
+      effect admin() {
+        allow false
+        stock <- 1
+      }
+      test "reject" {
+        session anna
+        buy() as anna
+        expect reject "sold out"
+        expect stock == 0
+      }
+      test "forbidden" {
+        session anna
+        admin() as anna
+        expect failure forbidden
+      }
+    

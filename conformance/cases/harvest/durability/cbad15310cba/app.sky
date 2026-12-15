@@ -1,0 +1,5 @@
+shared note = ""
+effect say(t: Text) {
+ allow anyone
+ note <- t
+}

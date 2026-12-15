@@ -1,0 +1,23 @@
+record Order {
+  id: Id
+  n: Int
+}
+
+shared orders: List[Order] = []
+shared total = 0 was count
+
+effect place(n: Int) -> Id {
+  allow anyone
+  let id = Id.new()
+  orders[id] <- Order { id: id, n: n }
+  total <- total + 1
+  after 60000.ms remind(id)
+  id
+}
+
+effect remind(id: Id) {
+  allow caller == clock
+  total <- total + 1
+}
+
+retired count

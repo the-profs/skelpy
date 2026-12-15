@@ -1,0 +1,9 @@
+<skelpy setup screen>
+  style "skelpy.css"
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <p>there</p>
+  </main>
+</template>

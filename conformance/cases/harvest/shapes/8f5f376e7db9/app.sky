@@ -1,0 +1,5 @@
+shared total = 0 eur
+effect e() {
+ allow anyone
+ total <- 5 usd
+}

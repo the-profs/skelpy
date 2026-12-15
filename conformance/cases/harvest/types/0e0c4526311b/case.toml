@@ -1,0 +1,6 @@
+about = "a program test/types.test.ts loads: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"Home.skyview\",\"line\":8,\"col\":42,\"reason\":\"mine is Int, found Text\",\"kind\":\"wrong-kind\"}]}\n"

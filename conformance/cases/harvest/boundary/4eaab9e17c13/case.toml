@@ -1,0 +1,6 @@
+about = "a program test/boundary.test.ts loads: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"Page.skyview\",\"line\":3,\"col\":3,\"reason\":\"caller is the identity of whoever is calling, and a presence cannot take its name\",\"help\":\"use another name\"}]}\n"

@@ -1,0 +1,15 @@
+
+      export shared refunds = 0
+      effect transfer(intent: Text) {
+        allow anyone
+        after 0.ms apply(intent) key intent else undo(intent)
+      }
+      effect apply(intent: Text) {
+        allow caller == clock
+        reject "no"
+      }
+      effect undo(intent: Text) {
+        allow caller == clock
+        refunds <- refunds + 1
+      }
+    

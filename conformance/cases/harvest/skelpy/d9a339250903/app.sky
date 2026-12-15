@@ -1,0 +1,14 @@
+
+      record Item { id: Id n: Int }
+      shared items = []
+      effect make(id: Id) {
+        allow anyone
+        items[id] <- Item { id: id, n: 1 }
+      }
+      effect touch(id: Id) {
+        allow anyone
+        if items[id] is some(held) {
+          items[id].n <- held.n + 1
+        }
+      }
+    

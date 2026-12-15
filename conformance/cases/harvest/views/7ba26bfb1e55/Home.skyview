@@ -1,0 +1,8 @@
+<skelpy setup screen>
+  import app
+  local name = ""
+</skelpy>
+
+<template>
+<main><label>Name <input s-model="name" /></label><button @click="app.book(name, 2)">Book</button></main>
+</template>

@@ -1,0 +1,14 @@
+<skelpy setup screen home>
+  import app { ok }
+  style "skelpy.css"
+  local word = ""
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <label class="sky-field"><span class="sky-label">Word</span>
+      <input s-model="word" placeholder="type" :aria-invalid='word != "" and not ok(word)' aria-describedby="hint-word" />
+      <p class="sky-hint" id="hint-word" s-if='word != "" and not ok(word)'>needs ab</p>
+    </label>
+  </main>
+</template>

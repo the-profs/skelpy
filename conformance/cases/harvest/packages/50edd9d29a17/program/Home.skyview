@@ -1,0 +1,7 @@
+<skelpy setup screen home>
+  use ui { Old }
+</skelpy>
+
+<template>
+  <Old t="x" />
+</template>

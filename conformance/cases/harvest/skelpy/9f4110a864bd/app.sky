@@ -1,0 +1,10 @@
+
+      record Order { id: Id label: Text personal note of id: Text hidden: Text }
+      view Slip(Order) { allow anyone id hidden }
+      shared orders = []
+      effect send(id: Id) {
+        allow anyone
+        after 0.ms take(orders[id]) key id else take(orders[id])
+      }
+      effect take(id: Id) { allow caller == clock }
+    

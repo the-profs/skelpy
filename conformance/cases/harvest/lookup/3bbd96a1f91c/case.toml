@@ -1,0 +1,6 @@
+about = "a program test/lookup.test.ts loads: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":31,\"col\":3,\"reason\":\"weight is not a field of Product\",\"kind\":\"no-field\"}]}\n"

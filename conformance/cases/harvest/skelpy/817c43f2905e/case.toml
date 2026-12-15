@@ -1,0 +1,6 @@
+about = "a program test/skelpy.test.ts loads: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"Page.skyview\",\"line\":8,\"col\":9,\"reason\":\"orders is a collection, and a screen reads its rows through a flow\",\"help\":\"flow ... (orders) of a view, or a total that an effect keeps in a shared value\",\"kind\":\"screen-reads-collection\"}]}\n"

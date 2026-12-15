@@ -1,0 +1,5 @@
+shared n = 1
+effect e(i: Id) {
+ allow anyone
+ n[i] <- 2
+ }

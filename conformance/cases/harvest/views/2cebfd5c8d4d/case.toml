@@ -1,0 +1,6 @@
+about = "a program test/views.test.ts loads: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"admin/Home.skyview\",\"line\":1,\"col\":1,\"reason\":\"Home is a view of Home.skyview too, and a screen or a component has one name in the program\",\"help\":\"rename one of the files\",\"kind\":\"view-import\"}]}\n"

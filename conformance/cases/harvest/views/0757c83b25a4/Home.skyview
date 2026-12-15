@@ -1,0 +1,11 @@
+<skelpy setup screen>
+  import app
+  import ui.Card
+  local name = ""
+</skelpy>
+
+<template>
+<main>
+  <Card s-for="b in app.all key b.id" :title="b.name" @close="name = ''" class="mb-2">{b.seats} seats</Card>
+</main>
+</template>

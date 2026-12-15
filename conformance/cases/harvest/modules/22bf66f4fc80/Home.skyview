@@ -1,0 +1,10 @@
+<skelpy setup screen home>
+  import billing.invoices
+  style "skelpy.css"
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <p>{invoices.gross(1)}</p>
+  </main>
+</template>

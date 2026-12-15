@@ -1,0 +1,30 @@
+
+    record Member {
+      id: Id
+      name: Text
+      salary: Int
+    }
+    view Pub(Member) {
+      allow anyone
+      id
+      name
+    }
+    view Own(Member) {
+      allow id == caller
+      id
+      salary
+    }
+    view Admin(Member) {
+      allow caller == operator
+      id
+      salary
+    }
+    shared members: List[Member] = []
+    export flow everyone(members) as Pub limit 10
+    export flow mine(members) as Own limit 10
+    export flow all(members) as Admin limit 10
+    effect join(name: Text, salary: Int) {
+      allow anyone
+      members[caller] <- Member { id: caller, name: name, salary: salary }
+    }
+  

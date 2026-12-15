@@ -1,0 +1,14 @@
+<skelpy setup screen home>
+  style "skelpy.css"
+  local title = ""
+  local qty = 1
+  local price = 1 eur
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <label class="sky-field">
+      <input s-model="price" aria-label="price" />
+    </label>
+  </main>
+</template>

@@ -1,0 +1,3 @@
+record Box { id: Id, n: Int }
+ migrate Box 1 -> 2 { 5 }
+ shared boxes = []

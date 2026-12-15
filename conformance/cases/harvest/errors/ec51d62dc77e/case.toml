@@ -1,0 +1,6 @@
+about = "a program test/errors.test.ts loads: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":23,\"col\":8,\"reason\":\"effect add_project runs inside an organisation, and writes opened, which is the whole program's\",\"help\":\"effect add_project(...) across tenants, or outside tenant, if that is where it runs\",\"kind\":\"tenant\"}]}\n"

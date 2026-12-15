@@ -1,0 +1,16 @@
+<skelpy setup screen home>
+  import app { found }
+  style "skelpy.css"
+  local q = "a"
+  presence here = true
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <div class="sky-contents" s-for="p in presence.here key p">
+      <div class="sky-contents" s-for="item in found(q) key item.id">
+        <p>{item.customer}</p>
+      </div>
+    </div>
+  </main>
+</template>

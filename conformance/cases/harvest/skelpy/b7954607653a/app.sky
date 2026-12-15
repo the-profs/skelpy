@@ -1,0 +1,13 @@
+
+    export shared n = 1
+    export pure twice(x: Int) -> Int { x * 2 }
+    pure both(x: Int) -> Int { twice(x) + twice(x) }
+    pure seen() -> Int { n }
+    pure mixed(x: Int) -> Int { twice(x) + seen() }
+    
+    effect e() {
+      allow anyone
+      n <- seen() + 1
+      n <- mixed(1) + seen()
+    }
+  

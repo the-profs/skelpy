@@ -1,0 +1,48 @@
+record Product {
+  id: Id
+  title: Text
+  price: Int
+  personal note of id: Text
+}
+
+record Line {
+  id: Id
+  product: Id
+  qty: Int
+  owner: Id
+}
+
+shared products: List[Product] = []
+replica catalog of products = []
+shared lines: List[Line] = []
+
+view ProductCard(Product) {
+  allow anyone
+  id
+  title
+  price
+}
+
+view LineRow(Line) {
+  allow anyone
+  id
+  product
+  qty
+  price = catalog[product].price
+}
+
+export flow all_lines(lines) as LineRow limit 50
+flow all_products(products) as ProductCard limit 50
+
+effect quote(id: Id, title: Text, price: Int) {
+  allow anyone
+  catalog[id] <- Product { id: id, title: title, price: price, note: "" }
+}
+
+effect take(id: Id, product: Id, qty: Int) {
+  allow anyone
+  lines[id] <- Line { id: id, product: product, qty: qty, owner: caller }
+}
+
+flow priced(lines) as LineRow limit 50 where price is some(p)
+

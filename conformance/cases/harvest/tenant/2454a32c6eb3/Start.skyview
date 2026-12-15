@@ -1,0 +1,12 @@
+<skelpy setup screen home>
+  outside tenant
+</skelpy>
+
+<template>
+  <main>
+    <h1 s-if="tenant == tenant">Your orgs</h1>
+    <div class="sky-contents" s-for="m in mine key m.org">
+      <button type="button" @click="go Items() in m.org">open</button>
+    </div>
+  </main>
+</template>

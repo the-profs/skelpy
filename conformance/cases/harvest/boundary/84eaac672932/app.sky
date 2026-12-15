@@ -1,0 +1,6 @@
+secret api = env("SKELPY_TEST_API")
+shared note = ""
+effect e() {
+ allow anyone
+ note <- api + ""
+}

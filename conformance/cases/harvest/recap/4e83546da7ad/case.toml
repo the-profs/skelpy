@@ -1,0 +1,21 @@
+about = "a program test/recap.test.ts loads: what check says of it, what map, surface, processing, and place say"
+
+[[step]]
+run = ["check","app.sky","--json"]
+stdout = "{\"ok\":true,\"errors\":[]}\n"
+
+[[step]]
+run = ["map","app.sky"]
+stdout = "Effects\n- add(body: Text)\n  allowed when: anyone\n  run by: a window or skelpy call\n  changes: notes (a row)\n\nState\n- notes: List[Note]\n  changed by: add\n  shown on: Page, through mine\n\nFlows\n- mine: rows of notes through the view Mine, where owner == caller\n\nViews\n- Mine of Note: id, body; to anyone\n\nWho sees each field\n- Note.id: seen by anyone, through view Mine and flow mine, rows where owner == caller on Page\n- Note.owner: no window sees it\n- Note.body: seen by anyone, through view Mine and flow mine, rows where owner == caller on Page\n\nScreens\n- Page, open to: anyone\n  shows: mine\n\nGuarantees\n- Note.id reaches anyone, through flow mine (rows where owner == caller), and no one else\n- Note.owner reaches no window and no other effect\n- Note.body reaches anyone, through flow mine (rows where owner == caller), and no one else\n"
+
+[[step]]
+run = ["surface","app.sky"]
+stdout = "Screen Page, at /, open to anyone\n\nReads\n- mine: rows of notes through view Mine: id, body; open to anyone; rows where owner == caller, at most 10, kept current\n- draft: in the window, of kind Text, which the server receives only as what a call is given\n\nCalls\n- nothing\n"
+
+[[step]]
+run = ["processing","app.sky"]
+stdout = "Record of processing (GDPR article 30), from the program\n\nThe program keeps no personal data.\n\nWhere it is kept: the program's log, on its server, each personal value sealed with a key of its person kept apart from the log, so a copy or a backup of the log cannot open it once the key is deleted.\nA person's rights: skelpy person <id> exports what is held about a person; skelpy forget <id>, or forget in the program, deletes their key and clears their values.\n"
+
+[[step]]
+run = ["place","app.sky"]
+stdout = "notes: spread by row; nothing keeps it whole, so each row is placed by its Id\n"

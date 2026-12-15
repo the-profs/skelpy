@@ -1,0 +1,6 @@
+about = "a program test/diagnostics.test.ts loads: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"Page.skyview\",\"line\":8,\"col\":37,\"reason\":\"rs is a collection, and a screen reads its rows through a flow\",\"help\":\"flow ... (rs) of a view, or a total that an effect keeps in a shared value\",\"kind\":\"screen-reads-collection\"}]}\n"

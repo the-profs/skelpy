@@ -1,0 +1,4 @@
+record Slot {
+  id: Id
+}
+shared slots: List<Slot> = []

@@ -1,0 +1,12 @@
+<skelpy setup screen home>
+  import app { n }
+  style "skelpy.css"
+  allow caller == operator
+  local x = 1
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <p>{n} {x}</p>
+  </main>
+</template>

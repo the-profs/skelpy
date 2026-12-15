@@ -1,0 +1,8 @@
+
+      record Row { id: Id mark: Option[Int] }
+      shared rows: List[Row] = []
+      effect give(n: Int) {
+        allow anyone
+        rows[caller].mark <- "seven"
+      }
+    

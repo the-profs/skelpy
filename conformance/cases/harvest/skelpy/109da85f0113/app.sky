@@ -1,0 +1,15 @@
+
+      shared lines = [1, 2]
+      export shared total = 0
+      effect bump() locks lines {
+        allow anyone
+        lines <- map(lines) { line in line + 1 }
+        lines <- append(lines, 4)
+        total <- fold(lines, 0) { sum, line in sum + line }
+      }
+      test "sum" {
+        session anna
+        bump() as anna
+        expect total == 9
+      }
+    

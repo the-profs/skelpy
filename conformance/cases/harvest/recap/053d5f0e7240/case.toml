@@ -1,0 +1,6 @@
+about = "a program test/recap.test.ts loads: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":2,\"col\":16,\"reason\":\"a time of day is for every 1.day\",\"help\":\"every 1.day at \\\"03:00\\\" in \\\"Europe/Rome\\\"\"}]}\n"

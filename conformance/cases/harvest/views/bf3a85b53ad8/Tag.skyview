@@ -1,0 +1,7 @@
+<skelpy setup>
+  props(n: Int)
+  derived twice = n * 2
+</skelpy>
+<template>
+  <b>{twice}</b>
+</template>

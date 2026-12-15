@@ -1,0 +1,9 @@
+<skelpy setup screen>
+  import app { written }
+</skelpy>
+
+<template>
+  <main>
+    <p>{written} notes</p>
+  </main>
+</template>

@@ -1,0 +1,10 @@
+<skelpy setup screen>
+  style "skelpy.css"
+  local mine = 1
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <button type="button" @click='go Detail("a")'>x</button>
+  </main>
+</template>

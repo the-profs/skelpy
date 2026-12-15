@@ -1,0 +1,6 @@
+<skelpy setup screen home>
+</skelpy>
+
+<template>
+  <p s-for="x in all_accounts key x.id">{x.balance}</p>
+</template>

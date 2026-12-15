@@ -1,0 +1,7 @@
+<skelpy setup screen>
+  import icons.Trash
+</skelpy>
+
+<template>
+<main><button @click="back" aria-label="Back"><Trash class="h-4 w-4" /></button></main>
+</template>

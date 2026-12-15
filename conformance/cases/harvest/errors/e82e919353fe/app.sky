@@ -1,0 +1,11 @@
+shared visits = 0
+
+effect visit() {
+  allow anyone
+  visits <- visits + 1
+}
+
+screen Home {
+  text "{visits} visits"
+  button "Visit" -> visit()
+}

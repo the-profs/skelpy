@@ -1,0 +1,11 @@
+<skelpy setup screen home>
+  import shop { buy, mine, stock }
+</skelpy>
+
+<template>
+  <main>
+    <p>{stock} left</p>
+    <button type="button" @click="buy('', 10 eur)">Buy</button>
+    <p s-for="order in mine key order.id">{order.total}</p>
+  </main>
+</template>

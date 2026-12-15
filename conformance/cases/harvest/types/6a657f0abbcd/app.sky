@@ -1,0 +1,9 @@
+
+      shared price = 5 eur
+      shared flag = 0
+      effect f() {
+        allow anyone
+        if price > 3 eur { flag <- 1 }
+        if price < 3 eur { flag <- 2 }
+      }
+    

@@ -1,0 +1,10 @@
+<skelpy setup screen home>
+  style "skelpy.css"
+  params(n: Int)
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <p>{n}</p>
+  </main>
+</template>

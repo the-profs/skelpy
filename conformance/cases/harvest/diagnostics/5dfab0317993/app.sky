@@ -1,0 +1,8 @@
+record Item { id: Id, label: Text, n: Int }
+shared items = []
+export shared count = 0
+effect f() {
+  allow anyone
+  let a = Item { id: caller, label: "a", n: 1 }
+  count <- a.lable
+}

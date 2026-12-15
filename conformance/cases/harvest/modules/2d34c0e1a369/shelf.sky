@@ -1,0 +1,14 @@
+export record Book {
+  id: Id
+  title: Text
+}
+
+export shared books: List[Book] = []
+
+export view Card(Book) {
+  allow anyone
+  id
+  title
+}
+
+export flow all(books) as Card limit 50 sort title

@@ -1,0 +1,11 @@
+shared stock = 10
+effect buy() {
+  allow anyone
+  if stock < 1 {
+    reject "sold out"
+  }
+  stock <- stock - 1
+}
+test "t" {
+  stock <- 0
+}

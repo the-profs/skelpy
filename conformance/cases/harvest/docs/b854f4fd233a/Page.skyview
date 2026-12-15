@@ -1,0 +1,10 @@
+<skelpy setup screen>
+  import app { stock, buy }
+</skelpy>
+
+<template>
+  <main>
+    <p>{stock} left</p>
+    <button @click="buy()">buy</button>
+  </main>
+</template>

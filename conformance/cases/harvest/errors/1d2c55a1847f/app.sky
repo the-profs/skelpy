@@ -1,0 +1,5 @@
+shared stock = 5
+
+effect restock(n: Int) {
+  stock <- stock + n
+}

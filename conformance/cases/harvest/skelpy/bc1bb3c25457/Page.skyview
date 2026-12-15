@@ -1,0 +1,12 @@
+<skelpy setup screen home>
+  import app { rows }
+  style "skelpy.css"
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <div class="sky-contents" s-for="o in rows key o.id">
+      <p>{if true { o.internal_cost } else { o.total }}</p>
+    </div>
+  </main>
+</template>

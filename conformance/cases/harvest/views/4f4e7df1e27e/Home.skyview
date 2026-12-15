@@ -1,0 +1,8 @@
+<skelpy setup screen>
+  import app
+  local name = ""
+</skelpy>
+
+<template>
+<main><p s-for="b in app.all key b.id">{b.name}</p></main>
+</template>

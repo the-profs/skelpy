@@ -1,0 +1,27 @@
+record Post {
+  id: Id
+  title: Text
+}
+
+shared posts: List[Post] = []
+shared open_board = false
+
+view PostRow(Post) {
+  allow open_board
+  id
+  title
+}
+
+export flow all_posts(posts) as PostRow limit 20
+
+effect post(title: Text) {
+  allow anyone
+  let id = Id.new()
+  posts[id] <- Post { id: id, title: title }
+}
+
+effect open_up() {
+  allow anyone
+  open_board <- true
+}
+

@@ -1,0 +1,11 @@
+
+      record Order { id: Id, seat: Text, hidden: Text }
+      view Ticket(Order) { allow anyone, id, seat }
+      shared orders = []
+      export flow rows(orders) as Ticket limit 4
+      effect place() {
+        allow anyone
+        let id = Id.new()
+        orders[id] <- Order { id: id, seat: "3", hidden: "private-row" }
+      }
+    

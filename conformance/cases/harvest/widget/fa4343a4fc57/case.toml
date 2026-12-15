@@ -1,0 +1,21 @@
+about = "a program test/widget.test.ts loads: what check says of it, what map, surface, processing, and place say"
+
+[[step]]
+run = ["check","app.sky","--json"]
+stdout = "{\"ok\":true,\"errors\":[]}\n"
+
+[[step]]
+run = ["map","app.sky"]
+stdout = "Effects\n- note(day: Int)\n  allowed when: anyone\n  run by: screen Home\n  changes nothing\n\nState\n- points: List[Point]\n  changed by: nothing\n  shown on: Home, through all_points\n\nFlows\n- all_points: rows of points through the view PointRow, where every row\n\nViews\n- PointRow of Point: id, day, sold; to anyone\n\nWho sees each field\n- Point.id: seen by anyone, through view PointRow and flow all_points on Home\n- Point.day: seen by anyone, through view PointRow and flow all_points on Home\n- Point.sold: seen by anyone, through view PointRow and flow all_points on Home\n\nScreens\n- Home, open to: anyone\n  shows: all_points\n  runs code that is not Skelpy's, in a frame of its own, given only its props: Chart, widgets/chart.js\n  calls: note\n\nGuarantees\n- Point.id reaches anyone, through flow all_points, and no one else\n- Point.day reaches anyone, through flow all_points, and no one else\n- Point.sold reaches anyone, through flow all_points, and no one else\n- screen Home runs widgets/chart.js, which reads only what it is given and reaches nothing of the page or the server\n"
+
+[[step]]
+run = ["surface","app.sky"]
+stdout = "Screen Home, at /, open to anyone\n\nReads\n- all_points: rows of points through view PointRow: id, day, sold; open to anyone; every row, at most 50, kept current\n- picked: in the window, of kind Int, which the server receives only as what a call is given\n\nCalls\n- note(day: Int), allowed to anyone\n  changes nothing\n"
+
+[[step]]
+run = ["processing","app.sky"]
+stdout = "Record of processing (GDPR article 30), from the program\n\nThe program keeps no personal data.\n\nWhere it is kept: the program's log, on its server, each personal value sealed with a key of its person kept apart from the log, so a copy or a backup of the log cannot open it once the key is deleted.\nA person's rights: skelpy person <id> exports what is held about a person; skelpy forget <id>, or forget in the program, deletes their key and clears their values.\n"
+
+[[step]]
+run = ["place","app.sky"]
+stdout = "points: spread by row; nothing keeps it whole, so each row is placed by its Id\n"

@@ -1,0 +1,7 @@
+
+        shared stock = 1
+        effect bad() {
+          allow none == none
+          stock <- 1
+        }
+      

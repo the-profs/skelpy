@@ -1,0 +1,6 @@
+about = "a program test/recap.test.ts loads: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":8,\"col\":40,\"reason\":\"a personal value cannot be given to a window by =\",\"help\":\"show it through a view, which only its subject sees whole\",\"kind\":\"personal-leak\"}]}\n"

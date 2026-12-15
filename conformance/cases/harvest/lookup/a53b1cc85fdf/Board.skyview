@@ -1,0 +1,12 @@
+<skelpy setup screen home>
+  import app { all_posts }
+  style "skelpy.css"
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <div class="sky-contents" s-for="p in all_posts key p.id">
+      <p>{p.title}</p>
+    </div>
+  </main>
+</template>

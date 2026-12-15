@@ -1,0 +1,6 @@
+<skelpy setup>
+  props(label: Text)
+</skelpy>
+<template>
+  <section><Card :title="label" @close="back" /></section>
+</template>

@@ -1,0 +1,27 @@
+record W {
+  id: Id
+  turn: Int
+  name: Text
+}
+shared line: List[W] = []
+effect add(turn: Int, name: Text) {
+  allow anyone
+  let id = Id.new()
+  line[id] <- W { id: id, turn: turn, name: name }
+}
+shared out = ""
+effect pick(least: Int) locks line {
+  allow anyone
+  let a = first(line) { w in w.turn >= least } by turn
+  let b = last(line) { w in w.turn >= least } by turn
+  let c = first(line) { w in w.turn >= least }
+  let d = last(line) { w in w.turn > 100 }
+  out <- "{a is some} {b is some} {c is some} {d is some}"
+  if a is some(x) {
+    if b is some(y) {
+      if c is some(z) {
+        out <- "{x.name} {y.name} {z.name} {d is some}"
+      }
+    }
+  }
+}

@@ -1,0 +1,15 @@
+
+    export shared opened = 0
+    effect open() {
+      allow caller == operator
+      opened <- opened + 1
+    }
+    test "the operator opens" {
+      session anna
+      open() as operator
+      expect opened == 1
+      open() as anna
+      expect failure forbidden
+      expect opened == 1
+    }
+  

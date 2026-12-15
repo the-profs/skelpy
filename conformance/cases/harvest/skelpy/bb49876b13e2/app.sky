@@ -1,0 +1,14 @@
+
+    record Member {
+      id: Id
+      phone: Text
+      city: Text
+    }
+    view Card(Member) {
+      allow anyone
+      id
+      city
+    }
+    shared members = []
+    export flow cards(members) as Card limit 5
+  

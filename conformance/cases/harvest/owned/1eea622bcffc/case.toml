@@ -1,0 +1,6 @@
+about = "a program test/owned.test.ts loads: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"Count.skyview\",\"line\":8,\"col\":33,\"reason\":\"note reaches only the window of author, and a count of all_posts would tell the window something of rows that are not its own\",\"kind\":\"owned-field\"},{\"file\":\"Count.skyview\",\"line\":8,\"col\":40,\"reason\":\"== is not defined on Option\",\"kind\":\"option-not-tested\"}]}\n"

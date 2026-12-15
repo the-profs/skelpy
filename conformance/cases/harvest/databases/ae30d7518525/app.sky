@@ -1,0 +1,11 @@
+record Product {
+  id: Int
+  name: Text
+  price: Money[eur]
+  note: Option[Text]
+}
+secret shop = postgres("postgres://me:pw@db/shop")
+effect f() {
+  allow anyone
+}
+screen Page { text "shop" }

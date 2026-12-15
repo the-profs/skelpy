@@ -1,0 +1,10 @@
+
+      record Note { id: Id personal body of id: Text }
+      shared notes = []
+      effect keep() {
+        allow anyone
+        notes[caller] <- Note { id: caller, body: "marked" }
+        let body = notes[caller].body
+        body
+      }
+    

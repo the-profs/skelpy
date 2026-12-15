@@ -1,0 +1,7 @@
+
+      effect publish_plain() locks customers {
+        allow caller == operator
+        let n = count(customers) { customer in customer.city == "rome" }
+        published <- declassify(n)
+      }
+    

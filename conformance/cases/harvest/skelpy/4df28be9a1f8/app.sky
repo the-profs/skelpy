@@ -1,0 +1,10 @@
+
+      record Note { id: Id personal body of id: Text }
+      shared notes: List[Note] = []
+      effect same(other: Id) {
+        allow anyone
+        if notes[caller] is some(mine) {
+          if mine == (Note { id: other, body: "guess" }) { reject "same" }
+        }
+      }
+    

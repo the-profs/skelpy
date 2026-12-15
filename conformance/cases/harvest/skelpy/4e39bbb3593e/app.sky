@@ -1,0 +1,6 @@
+secret db = connect("x")
+effect bad(id: Id) {
+ allow anyone
+ id <- db.query("select " + id)
+}
+screen Page { text "x" }

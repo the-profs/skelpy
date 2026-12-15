@@ -1,0 +1,49 @@
+record Org {
+  id: Id
+  name: Text
+}
+
+record Member {
+  id: Id
+  person: Id
+  name: Text
+}
+
+record Item {
+  id: Id
+  title: Text
+}
+
+shared orgs: List[Org] = []
+shared members: List[Member] = []
+shared items: List[Item] = []
+replica org_names of orgs = []
+
+tenant Org members Member
+
+record Note {
+  id: Id
+}
+shared notes: List[Note] = []
+shared total = 0
+
+effect bump() {
+  allow anyone
+  total <- total + 1
+}
+
+effect peek() outside tenant {
+  allow anyone
+  let n = count(items) { p in true }
+}
+
+effect all() across tenants {
+  allow anyone
+  let n = count(items) { p in true }
+}
+
+effect make(title: Text) {
+  allow anyone
+  let id = Id.new()
+  items[id] <- Item { id: id, title: title, org: tenant }
+}

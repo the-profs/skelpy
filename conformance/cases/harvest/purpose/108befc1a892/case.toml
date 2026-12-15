@@ -1,0 +1,21 @@
+about = "a program test/purpose.test.ts loads: what check says of it, what map, surface, processing, and place say"
+
+[[step]]
+run = ["check","app.sky","--json"]
+stdout = "{\"ok\":true,\"errors\":[]}\n"
+
+[[step]]
+run = ["map","app.sky"]
+stdout = "Effects\n- open(personal note of caller: Text, personal phone of caller: Text)\n  allowed when: anyone\n  run by: a window or skelpy call\n  changes: tickets (a row)\n- amend(id: Id)\n  allowed when: caller == operator\n  run by: a window or skelpy call\n  changes: tickets (a row)\n\nState\n- tickets: List[Ticket]\n  changed by: open, amend\n  shown on: no screen\n\nFlows\n- mine: rows of tickets through the view Mine, where owner == caller\n\nViews\n- Mine of Ticket: id, note; to anyone\n\nPersonal data\n- Ticket: note of owner, phone of owner\n\nWho sees each field\n- Ticket.id: seen by anyone, through view Mine and flow mine, rows where owner == caller, which no screen shows; the effect a message Escalate goes to, which nothing sends\n- Ticket.owner: no window sees it\n- Ticket.note: personal data of owner; seen by only the person owner names, through view Mine and flow mine, rows where owner == caller, which no screen shows; the effect a message Escalate goes to, which nothing sends\n- Ticket.phone: personal data of owner; no window sees it\n\nScreens\n\nGuarantees\n- Ticket.id reaches anyone, through flow mine (rows where owner == caller); the effect message Escalate goes to, and no one else\n- Ticket.owner reaches no window and no other effect\n- Ticket.note is personal data of owner, kept for support, which forget clears; it reaches the effect message Escalate goes to; the person owner names, through flow mine (rows where owner == caller), and no one else\n- Ticket.phone is personal data of owner, which forget clears; it reaches no window and no other effect\n"
+
+[[step]]
+run = ["surface","app.sky"]
+stdout = "\n"
+
+[[step]]
+run = ["processing","app.sky"]
+stdout = "Record of processing (GDPR article 30), from the program\n\nPurpose support: Answering a person's questions about their order\n  data:\n  - Ticket.note, of the person owner names, kept until forget\n    received by: the effect message Escalate goes to; the person owner names, through flow mine (rows where owner == caller)\n  used by: effect open, effect amend, pure short, view Mine, message Escalate\n\nKept for no stated purpose\n  - Ticket.phone, of the person owner names, kept until forget\n    received by: no one: no window receives it\n\nWhere it is kept: the program's log, on its server, each personal value sealed with a key of its person kept apart from the log, so a copy or a backup of the log cannot open it once the key is deleted.\nA person's rights: skelpy person <id> exports what is held about a person; skelpy forget <id>, or forget in the program, deletes their key and clears their values.\n"
+
+[[step]]
+run = ["place","app.sky"]
+stdout = "tickets: spread by row; nothing keeps it whole, so each row is placed by its Id\n"

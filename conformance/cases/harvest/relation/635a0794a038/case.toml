@@ -1,0 +1,6 @@
+about = "a program test/relation.test.ts loads: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":32,\"col\":3,\"reason\":\"name is personal, and reaches only the window of member already\",\"help\":\"name\",\"kind\":\"owned-field\"}]}\n"

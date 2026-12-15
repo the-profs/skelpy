@@ -1,0 +1,16 @@
+
+      record Customer {
+        id: Id
+        personal spent of id: Int
+      }
+      shared customers: List[Customer] = []
+      shared published = 0
+      effect add(personal spent of caller: Int) {
+        allow anyone
+        customers[caller] <- Customer { id: caller, spent: spent }
+      }
+      effect one(who: Id) locks customers {
+        allow caller == operator
+        published <- declassify(sum(customers) { c in if c.id == who { c.spent } else { 0 } })
+      }
+    

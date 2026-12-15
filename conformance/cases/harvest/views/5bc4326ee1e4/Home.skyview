@@ -1,0 +1,8 @@
+<skelpy setup screen>
+  import app
+  import ui.Card
+</skelpy>
+
+<template>
+<main><Card :title="app.label()" @close="back" /></main>
+</template>

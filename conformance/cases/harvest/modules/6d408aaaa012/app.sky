@@ -1,0 +1,18 @@
+import store
+
+test "two sales" {
+  at 1.min {
+    database store.db from "db/schema.sql"
+  }
+  session anna
+  store.sell(1) as anna
+  store.sell(2) as anna
+  let listed = store.sales() as operator
+  expect count(listed) { s in true } == 2
+}
+
+test "a database of its own for each test" {
+  database store.db "create table sales (id integer primary key)"
+  let listed = store.sales() as operator
+  expect count(listed) { s in true } == 0
+}

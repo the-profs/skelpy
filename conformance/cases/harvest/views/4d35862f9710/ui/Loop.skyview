@@ -1,0 +1,6 @@
+<skelpy setup>
+  props(n: Int)
+</skelpy>
+<template>
+  <div><Loop :n="n" /></div>
+</template>

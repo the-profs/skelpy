@@ -1,0 +1,17 @@
+
+      export shared first = 0
+      shared second = 0
+      effect send(a: Text, b: Text) {
+        allow anyone
+        after 0.ms left(a) key a else left(a)
+        after 0.ms right(b) key b else right(b)
+      }
+      effect left(a: Text) {
+        allow caller == clock
+        first <- 1
+      }
+      effect right(b: Text) {
+        allow caller == clock
+        second <- first
+      }
+    

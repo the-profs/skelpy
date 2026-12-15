@@ -1,0 +1,39 @@
+purpose support "Answering a person's questions"
+purpose billing "Charging for an order"
+
+record Ticket {
+  id: Id
+  owner: Id
+  personal note of owner: Text for support
+  personal card of owner: Text for billing
+  title: Text
+}
+
+record Answer {
+  id: Id
+  owner: Id
+  personal text of owner: Text for support
+}
+
+shared tickets: List[Ticket] = []
+shared answers: List[Answer] = []
+secret helper = model("memory://helper") keeps nothing
+secret crm = http("memory://crm") keeps nothing
+
+pure brief(note: Text) -> Text { "Answer briefly: {note}" }
+
+effect open(personal note of caller: Text, personal card of caller: Text, title: Text) for support, billing {
+  allow anyone
+  let id = Id.new()
+  tickets[id] <- Ticket { id: id, owner: caller, note: note, card: card, title: title }
+}
+
+effect answered(who: Id, personal text of who: Text) for support {
+  allow caller == clock
+  answers[who] <- Answer { id: who, owner: who, text: text }
+}
+
+effect hello(topic: Text) -> Text {
+  allow anyone
+  topic.trim() for support
+}

@@ -1,0 +1,10 @@
+<skelpy setup screen>
+  import app { stock }
+  style "skelpy.css"
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <p>{stock}</p>
+  </main>
+</template>

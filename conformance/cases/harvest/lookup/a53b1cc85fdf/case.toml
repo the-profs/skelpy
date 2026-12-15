@@ -1,0 +1,21 @@
+about = "a program test/lookup.test.ts loads: what check says of it, what map, surface, processing, and place say"
+
+[[step]]
+run = ["check","app.sky","--json"]
+stdout = "{\"ok\":true,\"errors\":[]}\n"
+
+[[step]]
+run = ["map","app.sky"]
+stdout = "Effects\n- post(title: Text)\n  allowed when: anyone\n  run by: a window or skelpy call\n  changes: posts (a row)\n- open_up()\n  allowed when: anyone\n  run by: a window or skelpy call\n  changes: open_board\n\nState\n- posts: List[Post]\n  changed by: post\n  shown on: Board, through all_posts\n- open_board: Bool\n  changed by: open_up\n  shown on: no screen\n\nFlows\n- all_posts: rows of posts through the view PostRow, where every row\n\nViews\n- PostRow of Post: id, title; to open_board\n\nWho sees each field\n- Post.id: seen by when open_board, through view PostRow and flow all_posts on Board\n- Post.title: seen by when open_board, through view PostRow and flow all_posts on Board\n\nScreens\n- Board, open to: anyone\n  shows: all_posts\n\nGuarantees\n- Post.id reaches whoever open_board lets in, through flow all_posts, and no one else\n- Post.title reaches whoever open_board lets in, through flow all_posts, and no one else\n- open_board reaches no window\n"
+
+[[step]]
+run = ["surface","app.sky"]
+stdout = "Screen Board, at /, open to anyone\n\nReads\n- all_posts: rows of posts through view PostRow: id, title; open when open_board; every row, at most 20, kept current\n\nCalls\n- nothing\n"
+
+[[step]]
+run = ["processing","app.sky"]
+stdout = "Record of processing (GDPR article 30), from the program\n\nThe program keeps no personal data.\n\nWhere it is kept: the program's log, on its server, each personal value sealed with a key of its person kept apart from the log, so a copy or a backup of the log cannot open it once the key is deleted.\nA person's rights: skelpy person <id> exports what is held about a person; skelpy forget <id>, or forget in the program, deletes their key and clears their values.\n"
+
+[[step]]
+run = ["place","app.sky"]
+stdout = "open_board: group open_board; a value of the whole program, one domain\nposts: spread by row; nothing keeps it whole, so each row is placed by its Id\n"

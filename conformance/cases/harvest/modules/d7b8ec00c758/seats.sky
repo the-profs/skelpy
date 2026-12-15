@@ -1,0 +1,9 @@
+export shared left = 1
+
+export effect take(n: Int) {
+  allow caller == clock
+  if left < n {
+    reject "full"
+  }
+  left <- left - n
+}

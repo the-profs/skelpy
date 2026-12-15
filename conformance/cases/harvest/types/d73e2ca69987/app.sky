@@ -1,0 +1,9 @@
+
+    record Item { id: Id, label: Text, n: Int }
+    shared items: List[Item] = []
+    export shared count: Int = 0
+  
+ effect f() {
+ allow anyone
+ if items[caller] is some(held) { count <- held.label }
+ }

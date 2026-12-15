@@ -1,0 +1,8 @@
+
+      shared rows = []
+      effect e() {
+        allow anyone
+        locks rows
+      }
+      screen Page { text "x" }
+    

@@ -1,0 +1,8 @@
+secret pin = env("PIN")
+
+shared copy = ""
+
+effect keep(pin: secret) {
+  allow caller == operator
+  copy <- pin
+}

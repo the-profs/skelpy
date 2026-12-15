@@ -1,0 +1,6 @@
+
+shared out = [] 
+effect make() locks out {
+  allow anyone
+  out <- ["order-12".ends_with("13")]
+}

@@ -1,0 +1,69 @@
+record Line {
+  id: Id
+  product: Id
+  qty: Int
+}
+
+record Cart {
+  id: Id
+  lines: List[Line]
+}
+
+record Product {
+  id: Id
+  stock: Int
+}
+
+shared carts: List[Cart] = []
+shared products: List[Product] = []
+export shared asked = 0
+
+effect stock_up(id: Id, n: Int) {
+  allow caller == operator
+  products[id] <- Product { id: id, stock: n }
+}
+
+effect add(product: Id, qty: Int) {
+  allow anyone
+  let line = Line { id: Id.new(), product: product, qty: qty }
+  if carts[caller] is some(cart) {
+    carts[caller].lines <- cart.lines + [line]
+  } else {
+    carts[caller] <- Cart { id: caller, lines: [line] }
+  }
+}
+
+effect checkout() {
+  allow anyone
+  if carts[caller] is some(cart) {
+    for line in cart.lines limit 3 {
+      after 0.ms take(line.product, line.qty) key line.id else short(caller)
+      asked <- asked + line.qty
+    }
+  }
+}
+
+effect take(product: Id, qty: Int) {
+  allow caller == clock
+  if products[product] is some(p) {
+    if p.stock < qty {
+      reject "not enough"
+    }
+    products[product].stock <- p.stock - qty
+  }
+}
+
+effect probe(product: Id) {
+  allow anyone
+  if carts[caller] is some(cart) {
+    for line in cart.lines limit 3 {
+      add(line.product, 1)
+    }
+  }
+}
+
+effect short(who: Id) {
+  allow caller == clock
+  reject "short"
+}
+

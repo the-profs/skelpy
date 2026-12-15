@@ -1,0 +1,12 @@
+record Seat {
+  id: Id
+  taken: Bool
+}
+
+shared seats: List[Seat] = []
+shared free = 0
+
+effect recount() {
+  allow caller == operator
+  free <- count(seats) { s in not s.taken }
+}

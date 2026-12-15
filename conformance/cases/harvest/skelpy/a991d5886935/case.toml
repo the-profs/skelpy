@@ -1,0 +1,21 @@
+about = "a program test/skelpy.test.ts loads: what check says of it, what map, surface, processing, and place say"
+
+[[step]]
+run = ["check","app.sky","--json"]
+stdout = "{\"ok\":true,\"errors\":[]}\n"
+
+[[step]]
+run = ["map","app.sky"]
+stdout = "Effects\n\nState\n- rows: List[Row]\n  changed by: nothing\n  shown on: Page, through mine\n\nFlows\n- mine: rows of rows through the view Card, where owner == caller\n\nViews\n- Card of Row: id, n; to anyone\n\nWho sees each field\n- Row.id: seen by anyone, through view Card and flow mine, rows where owner == caller on Page\n- Row.owner: no window sees it\n- Row.n: seen by anyone, through view Card and flow mine, rows where owner == caller on Page\n\nScreens\n- Page, open to: anyone\n  shows: mine\n\nGuarantees\n- Row.id reaches anyone, through flow mine (rows where owner == caller), and no one else\n- Row.owner reaches no window and no other effect\n- Row.n reaches anyone, through flow mine (rows where owner == caller), and no one else\n"
+
+[[step]]
+run = ["surface","app.sky"]
+stdout = "Screen Page, at /, open to anyone\n\nReads\n- mine: rows of rows through view Card: id, n; open to anyone; rows where owner == caller, at most 10, kept current\n\nCalls\n- nothing\n"
+
+[[step]]
+run = ["processing","app.sky"]
+stdout = "Record of processing (GDPR article 30), from the program\n\nThe program keeps no personal data.\n\nWhere it is kept: the program's log, on its server, each personal value sealed with a key of its person kept apart from the log, so a copy or a backup of the log cannot open it once the key is deleted.\nA person's rights: skelpy person <id> exports what is held about a person; skelpy forget <id>, or forget in the program, deletes their key and clears their values.\n"
+
+[[step]]
+run = ["place","app.sky"]
+stdout = "rows: spread by row; nothing keeps it whole, so each row is placed by its Id\n"

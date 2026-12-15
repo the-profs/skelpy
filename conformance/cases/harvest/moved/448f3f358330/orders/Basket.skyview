@@ -1,0 +1,13 @@
+<skelpy setup screen>
+  style "skelpy.css"
+  was orders.Basket
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <div class="sky-column">
+      <p>basket</p>
+      <button type="button" @click="back">back</button>
+    </div>
+  </main>
+</template>

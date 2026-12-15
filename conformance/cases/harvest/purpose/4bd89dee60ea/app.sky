@@ -1,0 +1,38 @@
+purpose support "Answering a person's questions about their order"
+
+record Ticket {
+  id: Id
+  owner: Id
+  personal note of owner: Text for support
+  personal phone of owner: Text
+}
+
+view Mine(Ticket) for nope {
+  allow anyone
+  id
+  note
+}
+
+message Escalate(Ticket) for support {
+  allow anyone
+  id
+  note
+}
+
+shared tickets: List[Ticket] = []
+
+flow mine(tickets) as Mine limit 5 where owner == caller
+
+pure short(t: Ticket) -> Text for support { t.note }
+
+effect open(personal note of caller: Text, personal phone of caller: Text) for support {
+  allow anyone
+  let id = Id.new()
+  tickets[id] <- Ticket { id: id, owner: caller, note: note, phone: phone }
+}
+
+effect amend(id: Id) for support {
+  allow caller == operator
+  tickets[id].note <- "answered"
+}
+

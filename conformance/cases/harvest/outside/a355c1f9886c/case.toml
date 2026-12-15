@@ -1,0 +1,6 @@
+about = "a program test/outside.test.ts loads: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":40,\"col\":46,\"reason\":\"crm.post(...) sends Ticket.card, which is kept for billing, for support\",\"help\":\"crm.post(...) for billing, if that is what it is for, or keep Ticket.card for support too\",\"kind\":\"purpose\"}]}\n"

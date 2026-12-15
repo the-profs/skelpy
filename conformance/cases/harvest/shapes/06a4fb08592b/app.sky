@@ -1,0 +1,3 @@
+effect pay(m: Money[euro]) {
+ allow anyone
+}

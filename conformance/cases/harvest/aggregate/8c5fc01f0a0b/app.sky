@@ -1,0 +1,34 @@
+record Order {
+  id: Id
+  total: Int
+  paid: Bool
+  price: Money[eur]
+}
+
+shared orders: List[Order] = []
+
+pure paid_total() -> Int { sum(orders) { o in o.total where o.paid } }
+pure paid_count() -> Int { count(orders) { o in true where o.paid } }
+pure mean_total() -> Option[Int] { mean(orders) { o in o.total } }
+pure mean_paid() -> Option[Int] { mean(orders) { o in o.total where o.paid } }
+pure mean_price() -> Option[Money[eur]] { mean(orders) { o in o.price } }
+pure shown(x: Option[Int]) -> Int { if x is some(n) { n } else { -1 } }
+pure cents(x: Option[Money[eur]]) -> Money[eur] { if x is some(n) { n } else { 0 eur } }
+
+effect place(id: Id, total: Int, paid: Bool) {
+  allow anyone
+  orders[id] <- Order { id: id, total: total, paid: paid, price: 200 eur }
+}
+
+test "a where keeps the rows an aggregate reads" {
+  expect mean_total() is none
+  expect mean_paid() is none
+  place(Id.new(), 10, true)
+  place(Id.new(), 5, false)
+  place(Id.new(), 1, true)
+  expect paid_total() == 11
+  expect paid_count() == 2
+  expect shown(mean_total()) == 5
+  expect shown(mean_paid()) == 6
+  expect cents(mean_price()) == 200 eur
+}

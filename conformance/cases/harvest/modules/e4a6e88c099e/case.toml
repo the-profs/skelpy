@@ -1,0 +1,6 @@
+about = "a program test/modules.test.ts loads: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":4,\"col\":3,\"reason\":\"db/schema.sql is not there\",\"help\":\"write the statements that make the database in db/schema.sql\"}]}\n"

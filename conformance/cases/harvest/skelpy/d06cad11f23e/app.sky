@@ -1,0 +1,12 @@
+
+    shared last = ""
+    effect rename(next: Text) {
+      allow anyone
+      last <- next
+    }
+    pure filled(value: Text) -> Bool { value != "" }
+    screen Page {
+      local name = ""
+      input name placeholder "a" placeholder "b" -> rename(name)
+    }
+  

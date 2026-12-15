@@ -1,0 +1,23 @@
+
+      record Line {
+        id: Id
+        text: Text
+        key: Text
+        limit: Int
+        row: Int
+      }
+      shared lines: List[Line] = []
+      export pure check(text: Text) -> Bool { text != "" }
+      effect add(text: Text, limit: Int, at: Int) {
+        allow anyone
+        if check(text) and limit >= at {
+          lines[caller] <- Line { id: caller, text: text, key: "k", limit: limit, row: at }
+        }
+      }
+      effect show_row(extra: Int) {
+        allow anyone
+        if lines[caller] is some(row) {
+          lines[caller].row <- row.row + extra
+        }
+      }
+    

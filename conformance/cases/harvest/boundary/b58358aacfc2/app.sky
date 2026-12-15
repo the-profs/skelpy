@@ -1,0 +1,2 @@
+shared n = 99999999999999999999999
+screen Page { text "x" }

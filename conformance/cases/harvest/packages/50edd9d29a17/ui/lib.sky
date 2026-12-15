@@ -1,0 +1,1 @@
+export component Old(t: Text) { text "{t}" }

@@ -1,0 +1,9 @@
+
+      shared orders = []
+      effect other(n: Int) { allow anyone }
+      effect bad() {
+        allow anyone
+        let kid = caller
+        other(orders[kid])
+      }
+    

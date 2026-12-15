@@ -1,0 +1,11 @@
+<skelpy setup screen home>
+  import app { n }
+  style "skelpy.css"
+  presence typing = false
+</skelpy>
+
+<template>
+  <main class="sky-page">
+    <p>{presence.count} here, {n}</p>
+  </main>
+</template>

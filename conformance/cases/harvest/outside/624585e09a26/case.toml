@@ -1,0 +1,6 @@
+about = "a program test/outside.test.ts loads: what check says of it"
+
+[[step]]
+run = ["check","app.sky","--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":10,\"col\":35,\"reason\":\"the path where a service deletes a person starts with / and holds {id} once, where the person's Id goes\",\"help\":\"secret crm = http(...) forget \\\"/people/{id}\\\"\"}]}\n"

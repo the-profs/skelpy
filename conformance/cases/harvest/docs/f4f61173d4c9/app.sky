@@ -1,0 +1,7 @@
+shared last_name = ""
+
+effect book(personal name of caller: Text, seats: Int) {
+  allow anyone
+  last_name <- name
+}
+

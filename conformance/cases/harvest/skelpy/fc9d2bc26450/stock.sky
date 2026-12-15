@@ -1,0 +1,30 @@
+export shared stock = 5
+
+export pure after_buy() -> Int {
+  stock - 1
+}
+
+export effect buy() {
+  allow anyone
+  stock <- stock - 1
+}
+
+test "two buys drop the stock" {
+  session anna
+  session luigi
+  stock = 5
+  buy() as anna
+  buy() as luigi
+  expect stock == 3
+  expect history.last.name == buy
+  expect history.last.who == luigi
+}
+
+test "two windows are present" {
+  session anna
+  session luigi
+  expect presence.count == 2
+  close session luigi
+  expect presence.count == 1
+  expect stock == 5
+}

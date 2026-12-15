@@ -1,0 +1,7 @@
+<skelpy setup screen>
+  sees app.Row
+</skelpy>
+
+<template>
+<main>a</main>
+</template>

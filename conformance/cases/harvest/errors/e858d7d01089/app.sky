@@ -1,0 +1,7 @@
+record Note {
+  id: Id
+  body: Text
+}
+
+export shared notes: List[Note] = []
+

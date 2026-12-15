@@ -1,0 +1,9 @@
+
+      shared price = 5
+      replica listed of price = 5
+      effect alias() {
+        allow anyone
+        let current = if true { listed } else { 0 }
+        price <- current
+      }
+    

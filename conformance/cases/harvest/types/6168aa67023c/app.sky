@@ -1,0 +1,26 @@
+
+  enum State { Open Done }
+  enum Other { Left Right }
+  record Item {
+    id: Id
+    label: Text
+    n: Int
+    price: Money[eur]
+    state: State
+  }
+  view Card(Item) { allow anyone, id, label, n }
+  shared items = []
+  export shared count = 0
+  shared total = 0 eur
+  flow cards(items) as Card limit 5
+
+ message Credit(Item) { allow anyone
+ id
+ label }
+ effect take(c: Credit) { allow caller == clock
+ count <- 1 }
+ effect f() {
+ allow anyone
+ items[caller] <- Item { id: caller, label: "a", n: 1, price: 1 eur, state: Open }
+ after 0.ms take(Credit(items[caller])) key "k" else take(Credit(items[caller]))
+ }

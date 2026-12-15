@@ -1,0 +1,5 @@
+export shared total = 7
+export effect pay() {
+ allow anyone
+ total <- 0
+}

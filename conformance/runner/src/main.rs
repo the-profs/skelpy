@@ -17,6 +17,7 @@ mod run;
 use case::{Case, Step};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 fn main() -> ExitCode {
@@ -38,16 +39,25 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let mut failed = 0;
-    for (index, folder) in cases.iter().enumerate() {
-        match check(folder, &command, index) {
-            Ok(()) => println!("ok   {}", folder.display()),
-            Err(why) => {
-                failed += 1;
-                println!("FAIL {}\n     {}", folder.display(), why.replace('\n', "\n     "));
-            }
+    // The cases run at once, as many as the machine has cores; a difference is said as soon as it is found.
+    let next = AtomicUsize::new(0);
+    let failed = AtomicUsize::new(0);
+    let workers = std::thread::available_parallelism().map_or(1, std::num::NonZero::get).min(cases.len().max(1));
+    std::thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(|| {
+                loop {
+                    let index = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(folder) = cases.get(index) else { break };
+                    if let Err(why) = check(folder, &command, index) {
+                        failed.fetch_add(1, Ordering::Relaxed);
+                        println!("FAIL {}\n     {}", folder.display(), why.replace('\n', "\n     "));
+                    }
+                }
+            });
         }
-    }
+    });
+    let failed = failed.into_inner();
     println!("{} case{}, {failed} failed", cases.len(), if cases.len() == 1 { "" } else { "s" });
     if failed == 0 { ExitCode::SUCCESS } else { ExitCode::FAILURE }
 }

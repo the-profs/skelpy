@@ -1,0 +1,95 @@
+
+enum State { Waiting Held Refused Released }
+
+record Pool {
+  id: Id
+  size: Int
+  left: Int
+}
+
+record Claim {
+  id: Id
+  pool: Id
+  amount: Int
+  state: State
+}
+
+shared pools: List[Pool] = []
+shared claims: List[Claim] = []
+
+invariant count(pools) { s in s.left < 0 } == 0
+
+effect open(size: Int) -> Id {
+  allow caller == operator
+  let id = Id.new()
+  pools[id] <- Pool { id: id, size: size, left: size }
+  id
+}
+
+effect ask(pool: Id, amount: Int) {
+  allow anyone
+  claims[caller] <- Claim { id: caller, pool: pool, amount: amount, state: Waiting }
+  let attempt = Id.new()
+  after 0.ms take(pool, amount, caller) key attempt else refuse(caller)
+}
+
+effect take(pool: Id, amount: Int, who: Id) {
+  allow caller == clock
+  if pools[pool] is some(found) {
+    if found.left < amount {
+      reject "not enough left"
+    }
+    pools[pool].left <- found.left - amount
+    let grant = Id.new()
+    after 0.ms hold(who) key grant else give_back(pool, amount)
+  } else {
+    reject "no such pool"
+  }
+}
+
+effect hold(who: Id) {
+  allow caller == clock
+  if claims[who] is some(held) {
+    if held.state != Waiting {
+      reject "the claim is gone"
+    }
+    claims[who].state <- Held
+  } else {
+    reject "the claim is gone"
+  }
+}
+
+effect refuse(who: Id) {
+  allow caller == clock
+  if claims[who] is some(held) {
+    claims[who].state <- Refused
+  }
+}
+
+effect give_back(pool: Id, amount: Int) {
+  allow caller == clock
+  if pools[pool] is some(found) {
+    pools[pool].left <- found.left + amount
+  }
+}
+
+effect release() {
+  allow anyone
+  if claims[caller] is some(held) {
+    if held.state != Held {
+      reject "nothing to release"
+    }
+    claims[caller].state <- Released
+    let returned = Id.new()
+    after 0.ms give_back(held.pool, held.amount) key returned else give_back(held.pool, 0)
+  }
+}
+
+test "a person claims and releases" {
+  session anna
+  let pool = open(4) as operator
+  ask(pool, 2) as anna
+  expect claims[anna].state is Held
+  release() as anna
+  expect pools[pool].left == 4
+}

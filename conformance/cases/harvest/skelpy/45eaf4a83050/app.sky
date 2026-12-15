@@ -1,0 +1,28 @@
+
+      record Box { id: Id n: Int }
+      shared boxes = []
+      effect open() {
+        allow anyone
+        boxes[caller] <- Box { id: caller, n: 0 }
+      }
+      effect inner() {
+        allow anyone
+        if boxes[caller] is some(held) {
+          boxes[caller] <- Box { id: caller, n: held.n + 1 }
+        }
+      }
+      effect then_call() {
+        allow anyone
+        if boxes[caller] is some(held) {
+          boxes[caller] <- Box { id: caller, n: held.n + 10 }
+        }
+        inner()
+      }
+      effect call_then() {
+        allow anyone
+        inner()
+        if boxes[caller] is some(held) {
+          boxes[caller] <- Box { id: caller, n: held.n + 10 }
+        }
+      }
+    

@@ -1,0 +1,2 @@
+use shop { hello }
+export pure page() -> Text { "{hello()}" }
