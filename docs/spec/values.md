@@ -17,7 +17,7 @@ are `int` and `money` here.
 | `int` | A whole number from −2⁶³ to 2⁶³ − 1 |
 | `text` | A text, of Unicode scalar values |
 | `id` | An `Id`: 16 bytes |
-| `money` | An amount in the smallest unit of its currency, an `int`, and the currency's code, a text |
+| `money` | An amount in the smallest unit of its currency, an `int`, and the currency's code, a text of three capital letters, A to Z |
 | `list` | Values in order |
 | `rec` | Fields in order, each a name and a value; with a type's name and its version, or without |
 | `tag` | A tag of an enum, by its name |
@@ -40,7 +40,7 @@ at its start is part of it.
 | 2 | `int` | an `i64` |
 | 3 | `text` | a text |
 | 4 | `id` | 16 bytes |
-| 5 | `money` | an `i64`, the amount, then a text, the currency |
+| 5 | `money` | an `i64`, the amount, then a text, the currency, three capital letters A to Z |
 | 6 | `list` | a `u32`, how many, then each value |
 | 7 | `rec`, without a type | a `u32`, how many fields, then each as a text, its name, and a value |
 | 8 | `tag` | a text, its name |
@@ -55,7 +55,8 @@ at its start is part of it.
 
 A `bool` written with a byte other than 0 or 1 reads as false. Bytes are read as one value or as values one after
 another, a frame of the log or a message, and what is read must end where the bytes end. A reader refuses, and does
-not guess at, a kind byte it does not know, a length longer than the bytes left, and a text that is not UTF-8.
+not guess at, a kind byte it does not know, a length longer than the bytes left, a text that is not UTF-8, and a
+currency that is not three capital letters.
 
 ## Its text
 

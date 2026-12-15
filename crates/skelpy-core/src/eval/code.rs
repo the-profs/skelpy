@@ -6,8 +6,9 @@ use super::library::{Bin, Lib};
 use super::{Read, Site, Totalled};
 use crate::check::program::Program;
 use crate::syntax::ast::{Aggregate, Expr, ExprKind, Part, Pattern, SType, Unop};
-use crate::value::Value;
+use crate::value::{Currency, Value};
 use std::collections::HashMap;
+use std::sync::Arc;
 
 /// An operation. The numbers are places in the code's tables, a function's frame, or its operations.
 #[derive(Clone, Copy, Debug)]
@@ -22,11 +23,12 @@ pub(crate) enum Op {
     Load(u16),
     /// The top, to a name of the frame.
     Store(u16),
-    /// A name the code does not make; `tag` when it may be a tag, `Paid` or `orders.Paid`.
-    Name { name: u32, tag: bool },
+    /// A name the code does not make, by its place among the code's names; `tag` when it may be a tag, `Paid` or
+    /// `orders.Paid`.
+    Name { global: u32, tag: bool },
     /// `pending name`.
     Pending(u32),
-    /// `refusal name`, by the name the window keeps it under.
+    /// `refusal name`, by the name the window keeps it under, among the code's names.
     Refusal(u32),
     /// `offline`.
     Offline,
@@ -68,12 +70,16 @@ pub(crate) enum Op {
     Declassify(u32),
     /// A field of the top; what the code that follows, up to `end`, gives when it is forgotten and there is such code.
     Field { name: u32, blank: bool, end: u32 },
+    /// A field of a name of the frame, as `Field` reads one of the top.
+    LocalField { slot: u16, name: u32, blank: bool, end: u32 },
+    /// A whole number the program writes.
+    Int(i64),
     /// A list, at a key or a place.
     Index,
     /// A list of the values on top.
     List(u32),
     /// An amount of the top in the currency.
-    Currency(u32),
+    Currency(Currency),
     /// A record of the values on top.
     Record(u32),
     /// On at `other` when the name is not a message's.
@@ -102,8 +108,8 @@ pub(crate) enum Op {
     IdNew,
     /// `Id.parse(text)`.
     IdParse,
-    /// Stops with the text when `Int` names a value.
-    IntGuard(u32),
+    /// Stops with the text when `Int`, the name, names a value.
+    IntGuard { int: u32, text: u32 },
     /// `Int.parse(text)`.
     IntParse,
     /// `id.short()`.
@@ -162,16 +168,29 @@ pub(crate) struct RelationCode {
     pub(crate) roles: Option<Vec<String>>,
 }
 
+/// A record a program makes, `Order { qty: 1 }`: its name, and its fields in the order a record keeps them, each by
+/// the place among the values given of the value it was given last, so a record is made without sorting its fields.
+pub(crate) struct RecordCode {
+    pub(crate) name: Arc<str>,
+    pub(crate) fields: Vec<(Arc<str>, usize)>,
+    pub(crate) given: u32,
+}
+
 /// The code of a program.
 pub struct Code {
     pub(crate) funcs: Vec<Func>,
     pures: HashMap<String, usize>,
     pub(crate) consts: Vec<Value>,
-    pub(crate) strs: Vec<String>,
+    pub(crate) strs: Vec<Arc<str>>,
+    // Where each text of `strs` is, so each is held once.
+    str_at: HashMap<Arc<str>, u32>,
+    // The names the code reads and does not make, each once, in the order it first reads them.
+    globals: Vec<Arc<str>>,
+    global_at: HashMap<Arc<str>, u32>,
     pub(crate) interps: Vec<Vec<Option<u32>>>,
     pub(crate) phrases: Vec<PhraseCode>,
     pub(crate) relations: Vec<RelationCode>,
-    pub(crate) records: Vec<(u32, Vec<u32>)>,
+    pub(crate) records: Vec<RecordCode>,
     pub(crate) sites: Vec<Site>,
     pub(crate) totals: Vec<Totalled>,
     pub(crate) reads: Vec<Option<Read>>,
@@ -187,6 +206,9 @@ impl Code {
             pures: HashMap::new(),
             consts: Vec::new(),
             strs: Vec::new(),
+            str_at: HashMap::new(),
+            globals: Vec::new(),
+            global_at: HashMap::new(),
             interps: Vec::new(),
             phrases: Vec::new(),
             relations: Vec::new(),
@@ -207,6 +229,13 @@ impl Code {
             code.funcs[at] = code.compile(&pure.name, &params, &pure.body, false);
         }
         code
+    }
+
+    /// The names the code reads and does not make, the shared state and what a server or a window gives, in the order
+    /// `Global::at` counts them, so a host that keeps their values in that order finds each at once.
+    #[must_use]
+    pub fn globals(&self) -> &[Arc<str>] {
+        &self.globals
     }
 
     /// The function of a pure.
@@ -254,12 +283,32 @@ impl Code {
     }
 
     fn str(&mut self, text: impl Into<String>) -> u32 {
-        let text = text.into();
-        if let Some(at) = self.strs.iter().position(|known| *known == text) {
-            return place(at);
+        let text: Arc<str> = text.into().into();
+        if let Some(at) = self.str_at.get(&text) {
+            return *at;
         }
-        self.strs.push(text);
-        place(self.strs.len() - 1)
+        let at = place(self.strs.len());
+        self.strs.push(text.clone());
+        self.str_at.insert(text, at);
+        at
+    }
+
+    // A name the code reads, held once: its place among them.
+    fn global(&mut self, name: &str) -> u32 {
+        if let Some(at) = self.global_at.get(name) {
+            return *at;
+        }
+        let name: Arc<str> = name.into();
+        let at = place(self.globals.len());
+        self.globals.push(name.clone());
+        self.global_at.insert(name, at);
+        at
+    }
+
+    // A text, held once.
+    fn shared(&mut self, text: impl Into<String>) -> Arc<str> {
+        let at = self.str(text);
+        self.strs[at as usize].clone()
     }
 
     fn constant(&mut self, value: Value) -> u32 {
@@ -310,7 +359,7 @@ impl Builder<'_> {
         match &mut self.ops[at] {
             Op::Jump(to) | Op::JumpUnless(to) | Op::AndElse(to) | Op::OrElse(to) => *to = here,
             Op::Next { exit, .. } => *exit = here,
-            Op::Field { end, .. } => *end = here,
+            Op::Field { end, .. } | Op::LocalField { end, .. } => *end = here,
             Op::IfMessage { other, .. } => *other = here,
             other => unreachable!("{other:?} does not go on elsewhere"),
         }
@@ -385,11 +434,13 @@ impl Builder<'_> {
     fn expr(&mut self, e: &Expr) {
         match &e.kind {
             ExprKind::Int(n) => match i64::try_from(*n) {
-                Ok(n) => self.push(Value::Int(n)),
+                Ok(n) => {
+                    self.op(Op::Int(n));
+                }
                 Err(_) => self.fail(format!("{n} gives a number outside 64 bits")),
             },
             ExprKind::Text(text) => {
-                let at = self.code.constant(Value::Text(text.clone()));
+                let at = self.code.constant(Value::text(text.as_str()));
                 self.op(Op::Text(at));
             }
             ExprKind::Interp(parts) => {
@@ -407,15 +458,18 @@ impl Builder<'_> {
                 self.op(Op::Interp(place(self.code.interps.len() - 1)));
             }
             ExprKind::Bool(b) => self.push(Value::Bool(*b)),
-            ExprKind::Money { cents, cur } => self.push(Value::Money { amount: *cents, currency: cur.clone() }),
+            ExprKind::Money { cents, cur } => match Currency::of(cur) {
+                Some(currency) => self.push(Value::Money { amount: *cents, currency }),
+                None => self.fail(format!("{cur} is not a currency")),
+            },
             ExprKind::None => self.push(Value::None),
             ExprKind::Name(name) => {
                 if let Some(slot) = self.local(name) {
                     self.op(Op::Load(slot));
                 } else {
                     let tag = tag_like(name);
-                    let name = self.code.str(name.clone());
-                    self.op(Op::Name { name, tag });
+                    let global = self.code.global(name);
+                    self.op(Op::Name { global, tag });
                 }
             }
             ExprKind::Pending(name) => {
@@ -423,14 +477,14 @@ impl Builder<'_> {
                 self.op(Op::Pending(name));
             }
             ExprKind::Refusal(name) => {
-                let name = self.code.str(format!("refusal:{name}"));
+                let name = self.code.global(&format!("refusal:{name}"));
                 self.op(Op::Refusal(name));
             }
             ExprKind::Offline => {
                 self.op(Op::Offline);
             }
             ExprKind::Phrase { set, key, args } => {
-                let key = self.code.str(format!("t:{set}:{key}"));
+                let key = self.code.global(&format!("t:{set}:{key}"));
                 let at = place(self.code.phrases.len());
                 self.code.phrases.push(PhraseCode { key, args: Vec::new(), after: 0 });
                 self.op(Op::Phrase(at));
@@ -527,9 +581,17 @@ impl Builder<'_> {
                 }
             },
             ExprKind::Field { a, name, blank, .. } => {
-                self.expr(a);
                 let name = self.code.str(name.clone());
-                let at = self.op(Op::Field { name, blank: blank.is_some(), end: 0 });
+                let local = match &a.kind {
+                    ExprKind::Name(local) => self.local(local),
+                    _ => None,
+                };
+                let at = if let Some(slot) = local {
+                    self.op(Op::LocalField { slot, name, blank: blank.is_some(), end: 0 })
+                } else {
+                    self.expr(a);
+                    self.op(Op::Field { name, blank: blank.is_some(), end: 0 })
+                };
                 if let Some(blank) = blank {
                     self.expr(blank);
                 }
@@ -546,17 +608,26 @@ impl Builder<'_> {
             }
             ExprKind::Currency { a, cur } => {
                 self.expr(a);
-                let cur = self.code.str(cur.clone());
-                self.op(Op::Currency(cur));
+                if let Some(currency) = Currency::of(cur) {
+                    self.op(Op::Currency(currency));
+                } else {
+                    self.fail(format!("{cur} is not a currency"));
+                }
             }
             ExprKind::Record { name, fields } => {
-                let mut names = Vec::new();
-                for field in fields {
+                let mut order: Vec<(Arc<str>, usize)> = Vec::new();
+                for (given, field) in fields.iter().enumerate() {
                     self.expr(&field.value);
-                    names.push(self.code.str(field.name.clone()));
+                    // A field written twice holds what it was given last.
+                    let field = self.code.shared(field.name.clone());
+                    match order.iter_mut().find(|(known, _)| *known == field) {
+                        Some(held) => held.1 = given,
+                        None => order.push((field, given)),
+                    }
                 }
-                let name = self.code.str(name.clone());
-                self.code.records.push((name, names));
+                order.sort_by(|a, b| crate::text::order(&a.0, &b.0));
+                let name = self.code.shared(name.clone());
+                self.code.records.push(RecordCode { name, fields: order, given: place(fields.len()) });
                 self.op(Op::Record(place(self.code.records.len() - 1)));
             }
             ExprKind::Call { name, args, .. } => self.call(name, args),
@@ -733,7 +804,8 @@ impl Builder<'_> {
             // `Int.parse` unless the program names a value `Int`, which the checker does not let it.
             ("parse", [text], Some("Int")) if self.local("Int").is_none() => {
                 let unknown = self.code.str(unknown);
-                self.op(Op::IntGuard(unknown));
+                let int = self.code.global("Int");
+                self.op(Op::IntGuard { int, text: unknown });
                 self.expr(text);
                 self.op(Op::IntParse);
             }

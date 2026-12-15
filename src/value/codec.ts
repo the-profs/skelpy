@@ -183,8 +183,12 @@ function read(r: { buf: Uint8Array; i: number }): Value {
       r.i += 16;
       return { t: "id", b };
     }
-    case T_MONEY:
-      return { t: "money", cents: readI64(r), cur: readText(r) };
+    case T_MONEY: {
+      const cents = readI64(r);
+      const cur = readText(r);
+      if (!/^[A-Z]{3}$/.test(cur)) throw new Error(`a currency that is not three capital letters, ${cur}`);
+      return { t: "money", cents, cur };
+    }
     case T_LIST: {
       const n = readU32(r);
       declared(r, n);

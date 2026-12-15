@@ -20,6 +20,7 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 
 ### Changed
 
+- The bytes of an amount hold its currency as three capital letters, as a program names one, and a reader refuses an amount with any other ([the bytes of a value](docs/spec/values.md)).
 - A file of texts a view reads that is not JSON is said to be so, `i18n/en.json is not JSON`, as a `sky.json` that is not is, without what the engine that read it said, which is not the same from one engine to another.
 - A server does not open a log of which the program would lose something, and says each thing at once with its fix: a stored name or a record the program neither declares nor names with `was`, unless it is `retired`; a message, a job, an `else`, or a `then` waiting for an effect the program no longer has, or that no longer takes what it was sent; a write waiting for a connection the program no longer has. A stored name the program dropped was read by nothing, without a word, and a message for an effect it dropped was never delivered. A program that dropped a name on purpose says `retired` with it.
 

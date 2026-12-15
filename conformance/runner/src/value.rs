@@ -89,6 +89,9 @@ impl Reader<'_> {
             5 => {
                 let amount = self.i64()?;
                 let currency = self.text()?;
+                if currency.len() != 3 || !currency.bytes().all(|byte| byte.is_ascii_uppercase()) {
+                    return Err(NotAValue(format!("a currency that is not three capital letters, {currency}")));
+                }
                 let _ = write!(out, "money({amount}, {})", quoted(&currency));
             }
             6 => {

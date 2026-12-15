@@ -1,6 +1,7 @@
 //! The bytes of a value (docs/spec/values.md): a byte that says its kind, then what the kind holds, little-endian.
 
-use super::{Personal, Rec, Value};
+use super::{Currency, Locked, Personal, Rec, Value};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 const NONE: u8 = 0;
@@ -47,7 +48,7 @@ pub fn encode(value: &Value) -> Result<Vec<u8>, TooLong> {
 /// Bytes that are not one value, as the specification says: a kind byte it does not know, a length longer than the
 /// bytes left, a text that is not UTF-8, or bytes left after the value.
 pub fn decode(bytes: &[u8]) -> Result<Value, NotAValue> {
-    let mut reader = Reader { bytes, at: 0 };
+    let mut reader = Reader { bytes, at: 0, names: HashMap::new() };
     let value = reader.value()?;
     if reader.at != bytes.len() {
         return Err(NotAValue(format!("{} bytes after the value", bytes.len() - reader.at)));
@@ -59,7 +60,7 @@ pub fn decode(bytes: &[u8]) -> Result<Value, NotAValue> {
 /// bytes that are not one, and where those start: the end of the bytes when all are values.
 #[must_use]
 pub fn decode_all(bytes: &[u8]) -> (Vec<Value>, usize) {
-    let mut reader = Reader { bytes, at: 0 };
+    let mut reader = Reader { bytes, at: 0, names: HashMap::new() };
     let mut values = Vec::new();
     while reader.at < bytes.len() {
         let start = reader.at;
@@ -101,7 +102,7 @@ fn write(value: &Value, out: &mut Vec<u8>) -> Result<(), TooLong> {
         Value::Money { amount, currency } => {
             out.push(MONEY);
             out.extend_from_slice(&amount.to_le_bytes());
-            text(currency, out)?;
+            text(currency.as_str(), out)?;
         }
         Value::List(items) => {
             out.push(LIST);
@@ -144,16 +145,16 @@ fn write(value: &Value, out: &mut Vec<u8>) -> Result<(), TooLong> {
         }
         Value::Forgotten => out.push(FORGOTTEN),
         Value::Sealed => out.push(SEALED),
-        Value::Locked { subject, sealed, until } => {
-            if let Some(day) = until {
+        Value::Locked(locked) => {
+            if let Some(day) = locked.until {
                 out.push(LOCKED_UNTIL);
                 out.extend_from_slice(&day.to_le_bytes());
             } else {
                 out.push(LOCKED);
             }
-            write(subject, out)?;
-            length(sealed.len(), out)?;
-            out.extend_from_slice(sealed);
+            write(&locked.subject, out)?;
+            length(locked.sealed.len(), out)?;
+            out.extend_from_slice(&locked.sealed);
         }
     }
     Ok(())
@@ -162,18 +163,22 @@ fn write(value: &Value, out: &mut Vec<u8>) -> Result<(), TooLong> {
 struct Reader<'a> {
     bytes: &'a [u8],
     at: usize,
+    // The names of fields and of records read so far, each held once by all the records that have it, so the rows of
+    // a log read back share their names as the rows a program makes do.
+    names: HashMap<Box<[u8]>, Arc<str>>,
 }
 
-impl Reader<'_> {
+impl<'a> Reader<'a> {
     fn left(&self) -> usize {
         self.bytes.len() - self.at
     }
 
-    fn take(&mut self, n: usize) -> Result<&[u8], NotAValue> {
+    fn take(&mut self, n: usize) -> Result<&'a [u8], NotAValue> {
         if n > self.left() {
             return Err(NotAValue(format!("{n} bytes asked at {}, and {} are left", self.at, self.left())));
         }
-        let piece = &self.bytes[self.at..self.at + n];
+        let bytes = self.bytes;
+        let piece = &bytes[self.at..self.at + n];
         self.at += n;
         Ok(piece)
     }
@@ -208,11 +213,24 @@ impl Reader<'_> {
         String::from_utf8(bytes.to_vec()).map_err(|_| NotAValue("a text that is not UTF-8".to_string()))
     }
 
-    fn fields(&mut self) -> Result<Vec<(String, Value)>, NotAValue> {
+    // A name of a field or of a record, held once.
+    fn name(&mut self) -> Result<Arc<str>, NotAValue> {
+        let n = self.u32()?;
+        let bytes = self.take(n)?;
+        if let Some(name) = self.names.get(bytes) {
+            return Ok(name.clone());
+        }
+        let name: Arc<str> =
+            std::str::from_utf8(bytes).map_err(|_| NotAValue("a text that is not UTF-8".to_string()))?.into();
+        self.names.insert(bytes.into(), name.clone());
+        Ok(name)
+    }
+
+    fn fields(&mut self) -> Result<Vec<(Arc<str>, Value)>, NotAValue> {
         let n = self.count()?;
         let mut fields = Vec::with_capacity(n);
         for _ in 0..n {
-            let name = self.text()?;
+            let name = self.name()?;
             fields.push((name, self.value()?));
         }
         Ok(fields)
@@ -225,7 +243,7 @@ impl Reader<'_> {
             // A byte other than 1 is false.
             BOOL => Value::Bool(self.u8()? == 1),
             INT => Value::Int(self.i64()?),
-            TEXT => Value::Text(self.text()?),
+            TEXT => Value::Text(self.text()?.into()),
             ID => {
                 let mut bytes = [0; 16];
                 bytes.copy_from_slice(self.take(16)?);
@@ -233,7 +251,10 @@ impl Reader<'_> {
             }
             MONEY => {
                 let amount = self.i64()?;
-                Value::Money { amount, currency: self.text()? }
+                let code = self.text()?;
+                let currency = Currency::of(&code)
+                    .ok_or_else(|| NotAValue(format!("a currency that is not three capital letters, {code}")))?;
+                Value::Money { amount, currency }
             }
             LIST => {
                 let n = self.count()?;
@@ -245,25 +266,25 @@ impl Reader<'_> {
             }
             REC => Value::Rec(Arc::new(Rec { fields: self.fields()?, ty: None })),
             TYPED => {
-                let name = self.text()?;
+                let name = self.name()?;
                 let version = self.i64()?;
                 Value::Rec(Arc::new(Rec { ty: Some((name, version)), fields: self.fields()? }))
             }
-            TAG => Value::Tag(self.text()?),
-            SOME => Value::Some(Box::new(self.value()?)),
+            TAG => Value::Tag(self.name()?),
+            SOME => Value::Some(Arc::new(self.value()?)),
             PERSONAL | PERSONAL_UNTIL => {
                 let until = if kind == PERSONAL_UNTIL { Some(self.i64()?) } else { None };
-                let subject = Box::new(self.value()?);
-                let value = Box::new(self.value()?);
-                Value::Personal(Personal { subject, value, until, readers: Vec::new() })
+                let subject = self.value()?;
+                let value = self.value()?;
+                Value::Personal(Arc::new(Personal { subject, value, until, readers: Vec::new() }))
             }
             FORGOTTEN => Value::Forgotten,
             SEALED => Value::Sealed,
             LOCKED | LOCKED_UNTIL => {
                 let until = if kind == LOCKED_UNTIL { Some(self.i64()?) } else { None };
-                let subject = Box::new(self.value()?);
+                let subject = self.value()?;
                 let n = self.u32()?;
-                Value::Locked { subject, sealed: self.take(n)?.to_vec(), until }
+                Value::Locked(Arc::new(Locked { subject, sealed: self.take(n)?.to_vec(), until }))
             }
             other => return Err(NotAValue(format!("no kind is the byte {other}"))),
         })

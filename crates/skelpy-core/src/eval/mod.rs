@@ -71,12 +71,22 @@ pub struct Read {
 /// `refusal:`.
 pub trait Names {
     /// The value of a name, when it has one.
-    fn value(&self, name: &str) -> Option<&Value>;
+    fn value(&self, name: Global<'_>) -> Option<&Value>;
+}
+
+/// A name the code reads: its place among the names the code reads (`Code::globals`), by which a host that keeps
+/// their values in that order finds one at once, and the name itself, by which any other host finds it.
+#[derive(Clone, Copy, Debug)]
+pub struct Global<'n> {
+    /// Its place among the code's names.
+    pub at: u32,
+    /// The name.
+    pub name: &'n str,
 }
 
 impl<S: BuildHasher> Names for HashMap<String, Value, S> {
-    fn value(&self, name: &str) -> Option<&Value> {
-        self.get(name)
+    fn value(&self, name: Global<'_>) -> Option<&Value> {
+        self.get(name.name)
     }
 }
 
@@ -84,7 +94,7 @@ impl<S: BuildHasher> Names for HashMap<String, Value, S> {
 pub struct NoNames;
 
 impl Names for NoNames {
-    fn value(&self, _name: &str) -> Option<&Value> {
+    fn value(&self, _name: Global<'_>) -> Option<&Value> {
         None
     }
 }

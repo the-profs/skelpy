@@ -2,8 +2,8 @@
 //! specification, read and written again to the same bytes, and every frame of the logs of the cases kept in the file
 //! form, which the releases of the TypeScript build wrote.
 
+use skelpy_core::value::Value;
 use skelpy_core::value::codec::{decode, decode_all, encode};
-use skelpy_core::value::{Personal, Value};
 use std::path::{Path, PathBuf};
 
 fn root() -> PathBuf {
@@ -25,7 +25,7 @@ fn text(value: &Value) -> String {
         Value::Int(n) => n.to_string(),
         Value::Text(s) => quoted(s),
         Value::Id(_) => format!("#{}", value.key()),
-        Value::Money { amount, currency } => format!("money({amount}, {})", quoted(currency)),
+        Value::Money { amount, currency } => format!("money({amount}, {})", quoted(currency.as_str())),
         Value::List(items) => format!("[{}]", list(&mut items.iter().map(text))),
         Value::Rec(rec) => {
             let fields = list(&mut rec.fields.iter().map(|(name, item)| format!("{name}: {}", text(item))));
@@ -36,15 +36,15 @@ fn text(value: &Value) -> String {
         }
         Value::Tag(name) => format!(".{name}"),
         Value::Some(inner) => format!("some({})", text(inner)),
-        Value::Personal(Personal { subject, value, until, .. }) => {
-            let day = until.map(|day| format!(", until {day}")).unwrap_or_default();
-            format!("personal({}, {}{day})", text(subject), text(value))
+        Value::Personal(personal) => {
+            let day = personal.until.map(|day| format!(", until {day}")).unwrap_or_default();
+            format!("personal({}, {}{day})", text(&personal.subject), text(&personal.value))
         }
         Value::Forgotten => "forgotten".into(),
         Value::Sealed => "sealed".into(),
-        Value::Locked { subject, sealed, until } => {
-            let day = until.map(|day| format!(", until {day}")).unwrap_or_default();
-            format!("locked({}, {} bytes{day})", text(subject), sealed.len())
+        Value::Locked(locked) => {
+            let day = locked.until.map(|day| format!(", until {day}")).unwrap_or_default();
+            format!("locked({}, {} bytes{day})", text(&locked.subject), locked.sealed.len())
         }
     }
 }
