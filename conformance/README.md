@@ -116,3 +116,46 @@ with the keys of their people, kept as they were written, so every build after i
 them: `why`, `person`, `check --log`, `call`, `forget`, `copy`, and `restore` on each. `logs.ts` wrote them once; it
 is not run again, since a new log would be another one. CI writes the flows again, with the harvest, and fails when
 a case differs from what is committed.
+
+## What each test of the TypeScript build holds
+
+Every file of `test/` was read for what it holds (step A3). What a person or another system meets, what the command
+prints, what a server answers and sends, what a log holds, is a case above. What a test reaches through the inside
+of the TypeScript code, `World` and its calls, the checker's types, the client's functions, is a behaviour too, but
+one no case can reach from outside without a door the language does not have; it is held by porting the test with
+the code it tests, to the same assertions in Rust, at the step of the [foundation roadmap](../docs/foundation-roadmap.md)
+that ports that code, whose *Done when* waits on it. A program each test loads is a harvested case either way.
+
+| File | Held by cases | Ported with |
+| --- | --- | --- |
+| `access` | harvest: what the compiler refuses of a click or a tabindex | B9, the contrast the window works out |
+| `account` | flows: a device linked by its code, its devices, signed out | B8, the routes' edges |
+| `address` | harvest, flows: a screen with an argument, back, a refused screen | B6 and B8, addresses read back |
+| `aggregate` | harvest | B6, the totals as they move |
+| `ai` | flows: `mcp`, `map`, `check --json` | B10, the tools' inside |
+| `alignment`, `docs` | none: they hold the repository's documents | B12, into the workspace, with what they check |
+| `boundary` | flows: refused routes, frames, and addresses | B6 and B8, the limits of a call and a window |
+| `build` | none yet: `build` writes servers for each system | B10, with a case of the built server |
+| `cli` | flows: the command, its help, and its mistakes | B10 |
+| `client` | none: the client's functions | B9 |
+| `cluster` | flows: two nodes, a call of a value the other holds | B6, the simulated network |
+| `databases` | none yet: they need PostgreSQL and MySQL | B7, with cases against the three databases |
+| `diagnostics`, `errors`, `names`, `types`, `kinds`, `fields`, `moved`, `wire`, `widget` | harvest: what `check` says of each program; flows: `explain`, `check --fix` | B3, the checker's inside |
+| `durability`, `keys`, `store`, `person` | flows: logs of every store, a checkpoint, forget, copy, restore | B5 |
+| `for`, `lookup`, `owned`, `reads`, `relation`, `shapes`, `tenant`, `total`, `purpose` | harvest | B6, what a call does and what a window is sent |
+| `measure` | none: the measure of agents, a tool of the repository | B12, with the measure |
+| `modules`, `packages` | harvest; flows: `move`, `graph`, the packages | B3 and B10 |
+| `operate`, `security` | flows: `mcp`, gates, refused calls, `security` | B8 and B10 |
+| `outside` | harvest | B7, models and services |
+| `recap` | harvest; flows where a fix is a command's | each with its area |
+| `simulate` | flows: `test --simulate`, `--seed` | B6 |
+| `skelpy` | harvest; flows: windows, calls, the operator | B4 and B6 |
+| `surface` | harvest; flows: `surface`, `why` | B10 |
+| `update` | flows: `check --log`, a server that takes over | B6 and B8 |
+| `values` | `spec/values.json` | B1 |
+| `views` | harvest; the checks in a browser | B9 |
+
+The checks in a browser, in `scripts/` and each project, run whichever build `SKELPY_BIN` names, so they are cases
+of the Rust build as they are of the TypeScript one, but two: `update.ts`, which runs versions of a program in this
+process, on one log from folders of their own, and `keeps.ts`, which runs a server `skelpy build` made. They are
+ported with B10, as the built server is.

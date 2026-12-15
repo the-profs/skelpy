@@ -24,7 +24,7 @@ The order in which [the foundation](design/foundation.md) is built: Skelpy in Ru
 | --- | --- | --- |
 | A1 | The workspace and CI | Done, 15 December 2026 |
 | A2 | The conformance runner | Done, 15 December 2026 |
-| A3 | The conformance cases | In progress: the programs the tests load, the command, the examples and projects, logs, a server's routes, windows, account, and operator |
+| A3 | The conformance cases | Done, 15 December 2026 |
 | A4 | The specifications | In progress: [the bytes of a value](spec/values.md) |
 | B1 | Values and their bytes | Not started |
 | B2 | The syntax | Not started |
@@ -91,7 +91,7 @@ Each of the 46 files of `test/` is read for what it holds: a behaviour becomes a
 
 ## Stage B. The port
 
-Each step ports what it names, with the structure of [the foundation](design/foundation.md#the-parts), and is held by the cases of its area. The files named are those of today.
+Each step ports what it names, with the structure of [the foundation](design/foundation.md#the-parts), and is held by the cases of its area and by the tests of the TypeScript build that reach that code from inside, ported with it to the same assertions ([what each test holds](../conformance/README.md#what-each-test-of-the-typescript-build-holds)). A step is done when both pass. The files named are those of today.
 
 **B1. Values and their bytes.** `src/value/`: values, the codec, JSON, rows, kinds, personal values, and deltas, in `skelpy-core`. *Done when:* every value of the cases is written to the same bytes and read back the same, and the logs of A3 decode.
 

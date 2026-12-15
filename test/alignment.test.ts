@@ -147,6 +147,13 @@ describe("what runs is what the documents list", () => {
     expect(read(".github/workflows/release.yml")).toContain(loop);
   });
 
+  test("each test file is accounted for in the conformance suite", () => {
+    const table = read("conformance/README.md").split("## What each test of the TypeScript build holds")[1] ?? "";
+    const named = new Set([...table.matchAll(/`([a-z]+)`/g)].map((match) => match[1]));
+    const files = readdirSync(join(root, "test")).filter((name) => name.endsWith(".test.ts")).map((name) => name.slice(0, -".test.ts".length));
+    expect(files.filter((name) => !named.has(name))).toEqual([]);
+  });
+
   test("each bench runs in CI", () => {
     expect(benches(root).length).toBeGreaterThan(5);
     expect(benches(root).filter((bench) => !ci.includes(`bun ${bench}`))).toEqual([]);
