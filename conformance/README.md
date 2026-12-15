@@ -75,6 +75,12 @@ with their text, and bytes that are not a value. The runner reads them with a re
 specification, and the TypeScript build's tests read them with its codec, so the two agree with the specification
 and with each other.
 
+[The grammar](../docs/spec/grammar.md) is held by the files of the cases themselves: `test/grammar.test.ts` reads every
+`.sky`, `.skyview`, and icon of them with the grammar, and with the parser, and they agree on each, but where the
+parser refuses by a rule the grammar lists as one it does not hold. `bun scripts/grammar.ts verdicts` says, for each,
+its rule and whether the grammar takes it, for another reader of the published grammars to agree with: CI gives it to
+Lark, `grammar/lark.py`, which reads each file with the published Lark grammar.
+
 ## Harvested cases
 
 `cases/harvest/` is made, not written: each program the tests of the TypeScript build load, with every file the
@@ -152,6 +158,7 @@ that ports that code, whose *Done when* waits on it. A program each test loads i
 | `skelpy` | harvest; flows: windows, calls, the operator | B4 and B6 |
 | `surface` | harvest; flows: `surface`, `why` | B10 |
 | `update` | flows: `check --log`, a server that takes over | B6 and B8 |
+| `grammar` | the files of every program of the cases | B2, the parser against the grammar |
 | `values` | `spec/values.json` | B1 |
 | `views` | harvest; the checks in a browser | B9 |
 

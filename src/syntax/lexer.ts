@@ -6,7 +6,8 @@ export type Tok =
   | { k: "kw"; s: string; span: Span }
   | { k: "num"; n: bigint; span: Span }
   // `parts` is the text and its holes: `"{n} left"` is a hole `n`, at its own place in the file, then ` left`.
-  | { k: "str"; s: string; parts: StrPart[]; span: Span }
+  // `end` is the line it ends on, as a text may run over lines.
+  | { k: "str"; s: string; parts: StrPart[]; span: Span; end: number }
   | { k: "sym"; s: string; span: Span }
   | { k: "eof"; span: Span };
 
@@ -125,7 +126,7 @@ export function lex(source: string, file?: string, at?: Span): Tok[] {
       i++;
       col++;
       if (lit) parts.push({ k: "lit", s: lit });
-      out.push({ k: "str", s, parts, span: start });
+      out.push({ k: "str", s, parts, span: start, end: line });
       continue;
     }
     if (ch >= "0" && ch <= "9") {

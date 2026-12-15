@@ -25,6 +25,8 @@ cargo test --workspace
 cargo deny check
 ```
 
+The grammar is written once, in [its specification](docs/spec/grammar.md); a change of the language's syntax is a change of it too. `bun scripts/grammar.ts` writes the grammars published from it, GBNF and Lark, and the tests fail while they are not current, while a file of the cases that the parser reads is one the grammar does not take, or while a text the grammar writes at random is one the parser refuses but by a rule the specification lists.
+
 The [conformance suite](conformance/README.md) holds the behaviour of `skelpy` from outside its code, so the Rust build is measured against what the TypeScript build does: `cargo run -p skelpy-conformance -- conformance/cases -- bun src/serve/cli.ts`.
 
 CI runs the first three, and the conformance suite against the TypeScript build, on Linux, Windows, and macOS, and `cargo deny check` on Linux: each crate the workspace uses must have a licence `deny.toml` allows, come from crates.io, and have no known vulnerability.
