@@ -15,7 +15,7 @@ The order in which [the foundation](design/foundation.md) is built: Skelpy in Ru
 
 - `crates/` is a Cargo workspace at the root, beside `src/` until the switch: `skelpy-core`, `skelpy-runtime`, `skelpy-server`, `skelpy-client`, and `skelpy`, the command. The toolchain is pinned in `rust-toolchain.toml`.
 - `conformance/` holds the suite: its cases as files, and its runner, written in Rust, which runs whichever `skelpy` it is given.
-- `docs/spec/` holds the specifications: the grammar, the bytes of a value, the log, and the protocols.
+- The specifications, the grammar, the bytes of a value, the log, and the protocols, are in a folder `spec` of `docs`, which A4 makes.
 - At the switch `src/`, `package.json`, and Bun leave the repository.
 
 ## Status
@@ -87,7 +87,7 @@ Nothing is ported until the behaviour it must keep can be measured from outside.
 
 Each of the 46 files of `test/` is read for what it holds: a behaviour becomes a case, and what only tests the inside of the TypeScript code is listed as such, with the reason, in `conformance/README.md`. *Done when:* the TypeScript build passes every case in CI, and every test file is accounted for.
 
-**A4. The specifications.** In `docs/spec/`: the grammar, written once, from which the published grammars for constrained decoding, GBNF and Lark, are made and checked against the parser (roadmap 6.5); the bytes of a value; the log in each of its formats, with the checkpoint and the keys; the protocols with their versions; and the generator of a seed. The reference stays the meaning. *Done when:* each is written, and the grammar's published forms parse every program of the cases.
+**A4. The specifications.** In the folder `spec` of `docs`: the grammar, written once, from which the published grammars for constrained decoding, GBNF and Lark, are made and checked against the parser (roadmap 6.5); the bytes of a value; the log in each of its formats, with the checkpoint and the keys; the protocols with their versions; and the generator of a seed. The reference stays the meaning. *Done when:* each is written, and the grammar's published forms parse every program of the cases.
 
 ## Stage B. The port
 
