@@ -179,7 +179,7 @@ that ports that code, whose *Done when* waits on it. A program each test loads i
 | `skelpy` | harvest; flows: windows, calls, the operator | B4 and B6 |
 | `surface` | harvest; flows: `surface`, `why` | B10 |
 | `update` | flows: `check --log`, a server that takes over | B6 and B8 |
-| `values` | `spec/values.json` | B1 |
+| `values` | `spec/values.json` | B1: `crates/skelpy-core/tests/bytes.rs` |
 | `views` | harvest; the checks in a browser | B9 |
 
 The checks in a browser, in `scripts/` and each project, run whichever build `SKELPY_BIN` names, so they are cases

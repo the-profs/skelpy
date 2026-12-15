@@ -1,0 +1,266 @@
+//! A person's values: marked with whose they are as the state keeps them, cleared at the end of their day or by
+//! `forget`, found by their person wherever they are, and sealed for a window that is not theirs.
+
+use super::{Personal, Rec, Value};
+use std::collections::{HashMap, HashSet};
+
+/// A day, in milliseconds: a value kept for a time is cleared at the end of a day.
+pub const DAY: i64 = 86_400_000;
+
+/// What the program says of a field of a record, as sealing a value asks it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Mark {
+    /// The program has no record of that name.
+    NoRecord,
+    /// A field that is not a person's, or not a field of the record.
+    Plain,
+    /// A person's field: the field of the record that says whose it is, and, for a field kept for a time, how long,
+    /// in milliseconds.
+    Personal {
+        /// The field that holds whose it is.
+        subject: String,
+        /// How long it is kept, or forever.
+        keep: Option<i64>,
+    },
+}
+
+/// A value as the state keeps it: each person's field of a record marked with its subject, and, of a field the
+/// program keeps for a time, with the end of the day after which it is cleared, counted from `now`, when it is
+/// written. A value that keeps its mark keeps its day: a row written again does not keep what it held longer.
+/// `mark` says what the program says of a field of a record.
+#[must_use]
+pub fn seal_value(value: Value, mark: &impl Fn(&str, &str) -> Mark, now: Option<i64>) -> Value {
+    match value {
+        Value::List(_) | Value::Some(_) | Value::Personal(_) => {
+            value.map_children(&mut |child| seal_value(child, mark, now))
+        }
+        Value::Rec(Rec { fields, ty: Some((name, version)) }) => {
+            if mark(&name, "") == Mark::NoRecord {
+                return Value::Rec(Rec { fields, ty: Some((name, version)) });
+            }
+            let sealed = fields
+                .iter()
+                .map(|(key, field)| {
+                    if matches!(field.reveal(), Value::Forgotten) || matches!(field, Value::Forgotten) {
+                        return (key.clone(), Value::Forgotten);
+                    }
+                    let inner = seal_value(field.reveal().clone(), mark, now);
+                    let Mark::Personal { subject, keep } = mark(&name, key) else { return (key.clone(), inner) };
+                    let whose = fields
+                        .iter()
+                        .find(|(other, _)| *other == subject)
+                        .map_or(Value::None, |(_, whose)| whose.reveal().clone());
+                    let kept = if let Value::Personal(personal) = field { personal.until } else { None };
+                    let until = match (keep, now) {
+                        (Some(keep), Some(now)) => {
+                            Some(kept.unwrap_or_else(|| (now + keep + DAY - 1).div_euclid(DAY) * DAY))
+                        }
+                        _ => None,
+                    };
+                    let personal =
+                        Personal { subject: Box::new(whose), value: Box::new(inner), until, readers: Vec::new() };
+                    (key.clone(), Value::Personal(personal))
+                })
+                .collect();
+            Value::Rec(Rec { fields: sealed, ty: Some((name, version)) })
+        }
+        other => other,
+    }
+}
+
+/// The value with each person's value whose day has ended by `now` forgotten.
+#[must_use]
+pub fn clear_ended(value: Value, now: i64) -> Value {
+    match value {
+        Value::Personal(Personal { until: Some(day), .. }) if day <= now => Value::Forgotten,
+        other => other.map_children(&mut |child| clear_ended(child, now)),
+    }
+}
+
+/// The value with each of a person's values forgotten.
+#[must_use]
+pub fn redact(value: Value, person: &Value) -> Value {
+    match value {
+        Value::Personal(personal) if *personal.subject == *person => Value::Forgotten,
+        other => other.map_children(&mut |child| redact(child, person)),
+    }
+}
+
+/// The people whose values a value holds, each once, in the order they are first found.
+#[must_use]
+pub fn subjects(value: &Value) -> Vec<Value> {
+    fn walk(value: &Value, out: &mut Vec<Value>) {
+        match value {
+            Value::Personal(personal) => {
+                if matches!(*personal.subject, Value::Id(_)) && !out.contains(&personal.subject) {
+                    out.push((*personal.subject).clone());
+                }
+                walk(&personal.value, out);
+            }
+            Value::List(items) => items.iter().for_each(|item| walk(item, out)),
+            Value::Rec(rec) => rec.fields.iter().for_each(|(_, item)| walk(item, out)),
+            Value::Some(inner) => walk(inner, out),
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    walk(value, &mut out);
+    out
+}
+
+/// What a window receives of a value: a person's value whose subject is the window's person stays as it is, and
+/// anyone else's is sealed, wherever it travels. One a view shows to the people a relation ties to its row reaches them
+/// too, and keeps of its readers the window's alone, so no window learns who else reads it.
+#[must_use]
+pub fn for_viewer(value: Value, viewer: Option<&Value>) -> Value {
+    match value {
+        Value::Personal(personal) => {
+            let mine = viewer.is_some_and(|viewer| *personal.subject == *viewer);
+            let reads = viewer.filter(|viewer| personal.readers.contains(viewer));
+            if mine {
+                Value::Personal(Personal { readers: Vec::new(), ..personal })
+            } else if let Some(viewer) = reads {
+                Value::Personal(Personal { readers: vec![viewer.clone()], ..personal })
+            } else {
+                Value::Sealed
+            }
+        }
+        other => other.map_children(&mut |child| for_viewer(child, viewer)),
+    }
+}
+
+/// Whether a value holds a person's value, so that what a window receives of it depends on who is looking.
+#[must_use]
+pub fn holds_personal(value: &Value) -> bool {
+    value.any(&|item| matches!(item, Value::Personal(_) | Value::Sealed))
+}
+
+/// Where each person's values are: by the hex of their `Id`, the places, each a domain and the `Id`s of the rows down
+/// to it, `orders:0123...`.
+pub type Marks = HashMap<String, HashSet<String>>;
+
+/// The people whose forget is done, by the hex of their `Id`.
+pub type Forgotten = HashSet<String>;
+
+// Each mark of a value, with the place it is at: a row of a list that has an `id` is a place under the place of its
+// list. A place is written out only when a mark is found in it, since most rows hold none.
+fn walk_marks<'a>(value: &'a Value, rows: &mut Vec<&'a Value>, domain: &str, visit: &mut impl FnMut(String, String)) {
+    match value {
+        Value::Personal(personal) => {
+            let place = rows.iter().fold(domain.to_string(), |place, id| format!("{place}:{}", id.reveal().key()));
+            visit(personal.subject.key(), place);
+            walk_marks(&personal.value, rows, domain, visit);
+        }
+        Value::List(items) => {
+            for item in items {
+                match item.field("id").filter(|_| matches!(item, Value::Rec(_))) {
+                    Some(id) => {
+                        rows.push(id);
+                        walk_marks(item, rows, domain, visit);
+                        rows.pop();
+                    }
+                    None => walk_marks(item, rows, domain, visit),
+                }
+            }
+        }
+        Value::Rec(rec) => rec.fields.iter().for_each(|(_, item)| walk_marks(item, rows, domain, visit)),
+        Value::Some(inner) => walk_marks(inner, rows, domain, visit),
+        _ => {}
+    }
+}
+
+/// Adds the marks of a value at a domain to the index; a person found again is no longer one whose forget is done.
+pub fn index_marks(index: &mut Marks, forgotten: &mut Forgotten, value: &Value, domain: &str) {
+    walk_marks(value, &mut Vec::new(), domain, &mut |person, place| {
+        forgotten.remove(&person);
+        index.entry(person).or_default().insert(place);
+    });
+}
+
+/// Takes the marks of a value at a domain out of the index, as `index_marks` put them in.
+pub fn unindex_marks(index: &mut Marks, value: &Value, domain: &str) {
+    walk_marks(value, &mut Vec::new(), domain, &mut |person, place| {
+        if let Some(places) = index.get_mut(&person) {
+            places.remove(&place);
+            if places.is_empty() {
+                index.remove(&person);
+            }
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ANNA: [u8; 16] = [1; 16];
+    const BRUNO: [u8; 16] = [2; 16];
+
+    fn note(author: [u8; 16], text: Value) -> Value {
+        Value::Rec(Rec {
+            fields: vec![
+                ("id".into(), Value::Id([9; 16])),
+                ("author".into(), Value::Id(author)),
+                ("text".into(), text),
+            ],
+            ty: Some(("Note".into(), 1)),
+        })
+    }
+
+    fn marks(record: &str, field: &str) -> Mark {
+        match (record, field) {
+            ("Note", "text") => Mark::Personal { subject: "author".into(), keep: Some(DAY) },
+            ("Note", _) => Mark::Plain,
+            _ => Mark::NoRecord,
+        }
+    }
+
+    #[test]
+    fn a_person_s_field_is_marked_with_whose_it_is_and_its_day() {
+        let now = 3 * DAY + 5;
+        let sealed = seal_value(Value::List(vec![note(ANNA, Value::text("hi"))]), &marks, Some(now));
+        let text = sealed.items()[0].field("text").unwrap();
+        let Value::Personal(personal) = text else { panic!("{text:?}") };
+        assert_eq!(
+            (&*personal.subject, &*personal.value, personal.until),
+            (&Value::Id(ANNA), &Value::text("hi"), Some(5 * DAY))
+        );
+        // Sealed again, it keeps its day.
+        assert_eq!(seal_value(sealed.clone(), &marks, Some(now + DAY)), sealed);
+        assert_eq!(clear_ended(sealed.clone(), 5 * DAY).items()[0].field("text"), Some(&Value::Forgotten));
+        assert_eq!(subjects(&sealed), vec![Value::Id(ANNA)]);
+        assert_eq!(redact(sealed.clone(), &Value::Id(BRUNO)), sealed);
+        assert_eq!(redact(sealed, &Value::Id(ANNA)).items()[0].field("text"), Some(&Value::Forgotten));
+    }
+
+    #[test]
+    fn a_window_sees_its_person_s_values_and_no_one_else_s() {
+        let personal = |readers: Vec<Value>| {
+            Value::Personal(Personal {
+                subject: Box::new(Value::Id(ANNA)),
+                value: Box::new(Value::Int(1)),
+                until: None,
+                readers,
+            })
+        };
+        let row = Value::List(vec![personal(vec![Value::Id(BRUNO), Value::Id([3; 16])])]);
+        assert!(holds_personal(&row));
+        assert_eq!(for_viewer(row.clone(), Some(&Value::Id(ANNA))).items(), &[personal(vec![])]);
+        assert_eq!(for_viewer(row.clone(), None).items(), &[Value::Sealed]);
+        let read = for_viewer(row, Some(&Value::Id(BRUNO)));
+        let Value::Personal(read) = &read.items()[0] else { panic!("{read:?}") };
+        assert_eq!(read.readers, vec![Value::Id(BRUNO)]);
+    }
+
+    #[test]
+    fn the_marks_are_indexed_by_person_and_row() {
+        let sealed = seal_value(Value::List(vec![note(ANNA, Value::text("hi"))]), &marks, None);
+        let (mut index, mut forgotten) = (Marks::new(), HashSet::from([Value::Id(ANNA).key()]));
+        index_marks(&mut index, &mut forgotten, &sealed, "notes");
+        let place = format!("notes:{}", Value::Id([9; 16]).key());
+        assert_eq!(index[&Value::Id(ANNA).key()], HashSet::from([place]));
+        assert!(forgotten.is_empty());
+        unindex_marks(&mut index, &sealed, "notes");
+        assert!(index.is_empty());
+    }
+}

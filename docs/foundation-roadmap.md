@@ -26,7 +26,7 @@ The order in which [the foundation](design/foundation.md) is built: Skelpy in Ru
 | A2 | The conformance runner | Done, 15 December 2026 |
 | A3 | The conformance cases | Done, 15 December 2026 |
 | A4 | The specifications | Done, 15 December 2026: [the bytes of a value](spec/values.md), [the grammar](spec/grammar.md), [the log](spec/log.md), [the generator of a seed](spec/seed.md), and [the protocols](spec/protocols.md); in CI, Lark and llama.cpp read every program of the cases with the published grammars, as the grammar does |
-| B1 | Values and their bytes | Not started |
+| B1 | Values and their bytes | Done, 15 December 2026: `crates/skelpy-core/src/value/`; the logs kept in SQLite decode with B5, which reads SQLite |
 | B2 | The syntax | Not started |
 | B3 | The checker | Not started |
 | B4 | The evaluator and the tests | Not started |
@@ -93,17 +93,17 @@ Each file of `test/` is read for what it holds: a behaviour becomes a case, and 
 
 Each step ports what it names, with the structure of [the foundation](design/foundation.md#the-parts), and is held by the cases of its area and by the tests of the TypeScript build that reach that code from inside, ported with it to the same assertions ([what each test holds](../conformance/README.md#what-each-test-of-the-typescript-build-holds)). A step is done when both pass. The files named are those of today.
 
-**B1. Values and their bytes.** `src/value/`: values, the codec, JSON, rows, kinds, personal values, and deltas, in `skelpy-core`. *Done when:* every value of the cases is written to the same bytes and read back the same, and the logs of A3 decode.
+**B1. Values and their bytes.** `src/value/`: values, the codec, JSON, personal values, deltas, and the names of kinds, in `skelpy-core`. What of `src/value/` asks the program goes with the step that knows it: the kinds of a value against the program's types, of a call's arguments, a window's values, and the words of `skelpy call` (`kind.ts`), with the checker (B3), which gives the marks of a person's fields to the sealing of a value; and the places of the rows of a list (`rows.ts`), the sealing of a list against the one before it, and the bytes a patch shares, with the runtime (B6). *Done when:* every example of [the bytes of a value](spec/values.md) is read as its value and written to the same bytes, and every frame of the logs of A3 kept in the file form decodes and is written to the same bytes; those kept in SQLite decode with B5.
 
 **B2. The syntax.** `src/syntax/`: the lexer, the parser, the views (`.skyview`), and how an expression is shown. *Done when:* every program of the cases parses, the mistakes of syntax are the same, at the same place, and the parser agrees with [the grammar](spec/grammar.md) as `test/grammar.test.ts` holds it.
 
-**B3. The checker.** `src/check/` and `src/errors/`: names, modules, kinds, effects, personal values and purposes, organisations, relations, shapes, places, schema, the screens and their components, and the mistakes with their pages and edits. *Done when:* every `check` case passes.
+**B3. The checker.** `src/check/` and `src/errors/`, and `src/value/kind.ts`: names, modules, kinds and the kinds of values from outside, effects, personal values and purposes, organisations, relations, shapes, places, schema, the screens and their components, and the mistakes with their pages and edits. *Done when:* every `check` case passes.
 
 **B4. The evaluator and the tests.** `src/eval/`, on a virtual machine of bytecode, and the test blocks with their invariants. *Done when:* every `test` case passes, `--simulate` with every seed of the cases gives the same steps.
 
 **B5. The log.** `src/log/` and the journal of `src/runtime/journal/`: the file of 0.3, SQLite, the keys of the people, the outbox, the renames, the checkpoints, the lock, `copy`, and `restore`. *Done when:* every log of the cases opens, gives the same state, and is forgotten, copied, and restored as the TypeScript build does, and what it writes is read as [the log](spec/log.md) says by the reader of `test/log.test.ts`.
 
-**B6. The runtime.** `src/runtime/`: the state and the calls, their admission and their queue, the statements, the crossings, the sessions with their flows, patches, presence, and surfaces, organisations, the cluster and its network, the simulation, the calendar, and queries; `World` is split by these concerns. *Done when:* every case that runs a program gives the same outcomes, the same events, and the same patches.
+**B6. The runtime.** `src/runtime/`, and `src/value/rows.ts`: the state and the calls, their admission and their queue, the statements, the crossings, the sessions with their flows, patches, presence, and surfaces, organisations, the cluster and its network, the simulation, the calendar, and queries; `World` is split by these concerns. *Done when:* every case that runs a program gives the same outcomes, the same events, and the same patches.
 
 **B7. Databases and other systems.** `src/db/` and `src/outside/`: SQLite, PostgreSQL, and MySQL, `check --db`, models, and services. *Done when:* the cases of databases pass against the three in CI, and those of models and services against their stand-ins.
 
