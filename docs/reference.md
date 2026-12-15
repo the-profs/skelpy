@@ -296,6 +296,8 @@ A `reject`, a `failure`, and a `live` call overtaken by a newer one append nothi
 
 ## What a window sends
 
+The frames of a window and of the server, the operator's route, a gate's, those between the nodes of a cluster, and MCP's, with their versions, are written in [their specification](spec/protocols.md).
+
 A window sends whatever it likes, so the server checks it before the program reads it.
 
 - **Arguments.** A call carries as many arguments as the effect has parameters, and each one is of the kind of its parameter: `Int`, `Text`, `Bool`, an `Id` of sixteen bytes, `Money[eur]` with the currency in capitals as `1000 eur` is read, a tag of the enum, a `List[T]` of `T`, an `Option[T]` as `none`, `some`, or the value, and a record or a message with fields that it has and of the kinds it says. A record has every field it is made of and no other, and names its own record when it names one. A `personal` mark and a `forgotten` value are made by the server and are refused from outside; a `personal` argument is a plain value, and the server decides whose it is. One that is not as asked is `failure unavailable`, nothing is written, and the server log says which argument was wrong.

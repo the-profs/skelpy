@@ -161,6 +161,7 @@ that ports that code, whose *Done when* waits on it. A program each test loads i
 | `modules`, `packages` | harvest; flows: `move`, `graph`, the packages | B3 and B10 |
 | `operate`, `security` | flows: `mcp`, gates, refused calls, `security` | B8 and B10 |
 | `outside` | harvest | B7, models and services |
+| `protocols` | `docs/spec/protocols.md`, against the routes, the frames, and the tools; flows: windows, the operator, gates, a cluster, `mcp` | B8, B9, and B10, each with its side |
 | `recap` | harvest; flows where a fix is a command's | each with its area |
 | `simulate` | flows: `test --simulate`, `--seed`; `spec/seeds.json` | B6 |
 | `skelpy` | harvest; flows: windows, calls, the operator | B4 and B6 |
