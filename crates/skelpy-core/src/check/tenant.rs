@@ -5,12 +5,13 @@
 //! one; one that says `across tenants` reads and writes every one, and is the operator's, the clock's, or a gate's.
 //! What would cross the boundary otherwise does not compile here.
 
-use super::program::{Ordered, Program, Tenant};
+use super::program::{Program, Tenant};
 use super::walk::{
     conjuncts, each_stmt, each_stmt_mut, each_ui, stmt_exprs_mut, ui_actions, walk_expr, walk_expr_mut, walk_stmts,
     walk_ui,
 };
 use crate::errors::{Found, Result, Span};
+use crate::ordered::Ordered;
 use crate::syntax::ast::{self, Action, Expr, ExprKind, Field, FieldValue, ItemKind, Place, SType, Step, StmtKind};
 use std::collections::{BTreeSet, HashSet};
 

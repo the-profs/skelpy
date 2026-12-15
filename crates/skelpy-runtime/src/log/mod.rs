@@ -3,6 +3,7 @@
 
 pub mod keyfile;
 pub mod keys;
+pub mod lock;
 pub mod old;
 pub mod store;
 pub mod takeover;

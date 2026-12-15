@@ -5,9 +5,9 @@
 //! What it `expect`s is its own: a store always has a segment, and a value of the log always has bytes.
 #![allow(clippy::missing_panics_doc)]
 
-use skelpy_core::log::frame::{Found, crc32, frame, frame_kind, read_frame, salt_of};
+use skelpy_core::log::frame::{Found, frame, frame_kind, read_frame, read_value_frame, salt_of};
 use skelpy_core::value::Value;
-use skelpy_core::value::codec::{decode, encode};
+use skelpy_core::value::codec::encode;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
@@ -117,7 +117,7 @@ fn u64_at(bytes: &[u8], at: usize) -> u64 {
 }
 
 // A file written whole beside the one it takes the place of, made durable, and renamed over it.
-fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
+pub(crate) fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let mut beside = path.as_os_str().to_owned();
     beside.push(".tmp");
     let beside = PathBuf::from(beside);
@@ -145,17 +145,13 @@ fn framed(value: &Value, salt: Option<&[u8]>) -> Vec<u8> {
 
 // The value of a file that is a magic and one frame summed with no salt, after `head` bytes of its own.
 fn one_frame(bytes: &[u8], magic: [u8; 4], head: usize) -> Option<Value> {
-    if !bytes.starts_with(&magic) || bytes.len() < 4 + head {
+    if !bytes.starts_with(&magic) {
         return None;
     }
-    let at = 4 + head;
-    let length = u32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?) as usize;
-    let end = at + 4 + length;
-    let sum = u32::from_le_bytes(bytes.get(end..end + 4)?.try_into().ok()?);
-    if end + 4 != bytes.len() || crc32(&bytes[at..end], None) != sum {
-        return None;
+    match read_value_frame(bytes, 4 + head, None) {
+        Found::Frame(value, end) if end == bytes.len() => Some(value),
+        _ => None,
     }
-    decode(&bytes[at + 4..end]).ok()
 }
 
 // The event a frame holds, by its number; none for a frame that is not an event.

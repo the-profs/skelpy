@@ -5,10 +5,11 @@
 use super::effects::reachable_pures;
 use super::expr::reject_id_new;
 use super::personal::show_owned;
-use super::program::{FLOW_CAP, Ordered, Program, PureKind, Total};
+use super::program::{FLOW_CAP, Program, PureKind, Total};
 use super::pure::pure_reads;
 use super::walk::{children_mut, each_ui, free_names, inner_uis_mut, ui_exprs_mut, walk_expr, walk_ui};
 use crate::errors::{Result, fail, fail_help};
+use crate::ordered::Ordered;
 use crate::syntax::ast::{self, Aggregate, Expr, ExprKind, ItemKind, Pattern, Stmt, StmtKind, Ui, UiKind};
 use crate::syntax::show::show_expr;
 use std::collections::{BTreeSet, HashSet};

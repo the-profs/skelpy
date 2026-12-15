@@ -8,7 +8,8 @@
 //! name is, and how the domain of a call follows from its arguments; the cluster hashes a domain to a node.
 
 use super::effects::analyze_effect;
-use super::program::{Ordered, Program};
+use super::program::Program;
+use crate::ordered::Ordered;
 use crate::syntax::ast::ExprKind;
 use std::collections::{BTreeSet, HashMap};
 

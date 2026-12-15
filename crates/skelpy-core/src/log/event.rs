@@ -1,0 +1,454 @@
+//! An event of the log (docs/spec/log.md, "An event"), the messages it sends and the jobs it leaves waiting, read from
+//! its value and written back to one.
+
+use crate::hash::sha256_hex;
+use crate::value::codec::encode;
+use crate::value::{Rec, Value};
+use std::sync::Arc;
+
+/// The format of the log this build writes: 1, a log of 0.2.0, which says none; 2, the people of the devices, the ids
+/// of calls, and the tokens hashed; 3, the salt; 4, each person's value sealed with their key, kept apart.
+pub const LOG_FORMAT: i64 = 4;
+
+/// What the key of a gate's call of an event that took a message begins with.
+pub const CROSS: &str = "cross\0";
+
+/// A text field of a value; empty when it has none.
+#[must_use]
+pub fn text_of<'v>(value: &'v Value, name: &str) -> &'v str {
+    match value.field(name) {
+        Some(Value::Text(text)) => text,
+        _ => "",
+    }
+}
+
+/// A number field of a value; 0 when it has none.
+#[must_use]
+pub fn int_of(value: &Value, name: &str) -> i64 {
+    match value.field(name) {
+        Some(Value::Int(n)) => *n,
+        _ => 0,
+    }
+}
+
+/// The items of a list field; none when it is not a list.
+#[must_use]
+pub fn list_of(value: Option<&Value>) -> Vec<Value> {
+    value.map_or_else(Vec::new, |value| value.items().to_vec())
+}
+
+/// A record of fields, in the order of their names.
+#[must_use]
+pub fn record(fields: Vec<(&str, Value)>) -> Value {
+    Value::Rec(Arc::new(Rec::sorted(fields.into_iter().map(|(name, value)| (name.into(), value)).collect())))
+}
+
+fn list(items: Vec<Value>) -> Value {
+    Value::List(items.into())
+}
+
+/// Whether two lists of arguments are the same.
+#[must_use]
+pub fn same_args(a: &[Value], b: &[Value]) -> bool {
+    a == b
+}
+
+/// The key of the message an event took, from the key of its gate's call; empty when it took none.
+#[must_use]
+pub fn carried_key(gate: &str) -> &str {
+    let Some(body) = gate.strip_prefix(CROSS) else { return "" };
+    body.split('\0').next().unwrap_or(body)
+}
+
+/// A call, by who made it and the id its window gave it.
+#[must_use]
+pub fn call_key(caller: &Value, call: &str) -> String {
+    format!("{}\0{call}", caller.key())
+}
+
+/// An event.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Event {
+    /// Its number.
+    pub seq: i64,
+    /// When it was committed, in milliseconds since 1970.
+    pub time: i64,
+    /// Who called.
+    pub caller: Value,
+    /// The effect called, or what the clock did.
+    pub name: String,
+    /// Its arguments.
+    pub args: Value,
+    /// What it gave back.
+    pub result: Value,
+    /// The replicas it read that may be old.
+    pub reads: Value,
+    /// What it changed.
+    pub writes: Value,
+    /// The version of each record when it was written, by its name, in the order the event gives them.
+    pub schema: Vec<(String, i64)>,
+    /// What it sends.
+    pub schedule: Value,
+    /// The key of a gate's call, or of the message it took.
+    pub gate_key: String,
+    /// What `declassify` let out.
+    pub declassify: Value,
+    /// The next identity to hand out after it; -1 in an event written before it was kept.
+    pub next: i64,
+    /// The id the window gave the call; empty when there is none.
+    pub call: String,
+}
+
+/// An event read back from its value. Of two fields with one name the first is the one read.
+#[must_use]
+pub fn event_from(value: &Value) -> Event {
+    let mut event = Event {
+        seq: 0,
+        time: 0,
+        caller: Value::None,
+        name: String::new(),
+        args: list(Vec::new()),
+        result: Value::None,
+        reads: list(Vec::new()),
+        writes: record(Vec::new()),
+        schema: Vec::new(),
+        schedule: list(Vec::new()),
+        gate_key: String::new(),
+        declassify: Value::None,
+        next: -1,
+        call: String::new(),
+    };
+    let fields: &[(Arc<str>, Value)] = match value {
+        Value::Rec(rec) => &rec.fields,
+        _ => &[],
+    };
+    let mut schema: Option<&Value> = None;
+    for (key, item) in fields.iter().rev() {
+        match (&**key, item) {
+            ("seq", Value::Int(n)) => event.seq = *n,
+            ("time", Value::Int(n)) => event.time = *n,
+            ("caller", _) => event.caller = item.clone(),
+            ("name", Value::Text(text)) => event.name = text.to_string(),
+            ("args", _) => event.args = item.clone(),
+            ("result", _) => event.result = item.clone(),
+            ("reads", _) => event.reads = item.clone(),
+            ("writes", _) => event.writes = item.clone(),
+            ("schema", _) => schema = Some(item),
+            ("schedule", _) => event.schedule = item.clone(),
+            ("gate", Value::Text(text)) => event.gate_key = text.to_string(),
+            ("declassify", _) => event.declassify = item.clone(),
+            ("next", Value::Int(n)) => event.next = *n,
+            ("call", Value::Text(text)) => event.call = text.to_string(),
+            _ => {}
+        }
+    }
+    if let Some(Value::Rec(schema)) = schema {
+        for (table, version) in &schema.fields {
+            if let Value::Int(version) = version {
+                // A name given twice holds what it was given last, as an object of JavaScript does.
+                match event.schema.iter_mut().find(|(known, _)| **known == **table) {
+                    Some(held) => held.1 = *version,
+                    None => event.schema.push((table.to_string(), *version)),
+                }
+            }
+        }
+    }
+    event
+}
+
+/// The value an event is written as.
+#[must_use]
+pub fn event_value(event: &Event) -> Value {
+    let schema = Value::Rec(Arc::new(Rec::sorted(
+        event.schema.iter().map(|(name, version)| (name.as_str().into(), Value::Int(*version))).collect(),
+    )));
+    let schedule = if matches!(event.schedule, Value::List(_)) { event.schedule.clone() } else { list(Vec::new()) };
+    let mut fields = vec![
+        ("seq", Value::Int(event.seq)),
+        ("time", Value::Int(event.time)),
+        ("caller", event.caller.clone()),
+        ("name", Value::text(event.name.as_str())),
+        ("args", event.args.clone()),
+        ("result", event.result.clone()),
+        ("reads", event.reads.clone()),
+        ("writes", event.writes.clone()),
+        ("schema", schema),
+        ("schedule", schedule),
+        ("gate", Value::text(event.gate_key.as_str())),
+        ("declassify", event.declassify.clone()),
+        ("next", Value::Int(event.next)),
+    ];
+    if !event.call.is_empty() {
+        fields.push(("call", Value::text(event.call.as_str())));
+    }
+    record(fields)
+}
+
+/// The hash of the arguments of a message, which tells two messages with one key apart: the SHA-256, as hex, of the
+/// bytes of the list of them, each person's value in them as `seal` gives it.
+///
+/// # Panics
+/// Never: a list of values has bytes, its length within 32 bits for what a message carries.
+#[must_use]
+pub fn args_hash(args: &[Value], seal: Option<&dyn Fn(&Value) -> Value>) -> String {
+    fn canonical(value: Value, seal: Option<&dyn Fn(&Value) -> Value>) -> Value {
+        match (&value, seal) {
+            (Value::Personal(_), Some(seal)) => seal(&value),
+            _ => value.map_children(&mut |child| canonical(child, seal)),
+        }
+    }
+    let canonical: Vec<Value> = args.iter().map(|arg| canonical(arg.clone(), seal)).collect();
+    sha256_hex(encode(&list(canonical)).expect("arguments have bytes"))
+}
+
+/// The mark of a message sent again under its key with other arguments.
+#[must_use]
+pub fn conflict_mark(key: &str, hash: &str) -> String {
+    format!("~{hash}:{key}")
+}
+
+/// A message an event sent, waiting to be delivered.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Crossing {
+    /// The event that sent it.
+    pub intent: i64,
+    /// Its place among what that event sent.
+    pub ord: i64,
+    /// The effect that sent it.
+    pub source: String,
+    /// Its caller's hex.
+    pub caller_key: String,
+    /// The log that sent it.
+    pub from: String,
+    /// The effect it calls.
+    pub name: String,
+    /// Its arguments.
+    pub args: Vec<Value>,
+    /// Its key.
+    pub key: String,
+    /// Its `else`.
+    pub else_name: String,
+    /// The arguments of its `else`.
+    pub else_args: Vec<Value>,
+    /// When it is due.
+    pub at: i64,
+    /// The hash of its arguments.
+    pub hash: String,
+    /// What it is: a message to an effect, `forget`, `exec`, a write to a database, or `then`.
+    pub kind: String,
+    /// The effect that runs when it was taken, or the write done.
+    pub then_name: String,
+    /// Its arguments.
+    pub then_args: Vec<Value>,
+    /// A write to a database: the connection and the statement.
+    pub exec: Option<(String, String)>,
+    /// The organisation it runs in.
+    pub tenant: Option<Value>,
+    /// The node of a cluster a forget is for.
+    pub node: Option<String>,
+}
+
+/// A message as an event's operation of its schedule says it, sent as its `ord`th.
+#[must_use]
+pub fn crossing_from(event: &Event, op: &Value, ord: i64) -> Crossing {
+    let args = list_of(op.field("args"));
+    let hash = match text_of(op, "hash") {
+        "" => args_hash(&args, None),
+        hash => hash.to_string(),
+    };
+    let db = text_of(op, "db");
+    let kind = match text_of(op, "op") {
+        "forget" => "forget",
+        _ if !db.is_empty() => "exec",
+        "then" => "then",
+        _ => "",
+    };
+    Crossing {
+        intent: event.seq,
+        ord,
+        source: event.name.clone(),
+        caller_key: event.caller.key(),
+        from: text_of(op, "from").to_string(),
+        name: text_of(op, "name").to_string(),
+        args,
+        key: text_of(op, "key").to_string(),
+        else_name: text_of(op, "undo").to_string(),
+        else_args: list_of(op.field("undoArgs")),
+        at: int_of(op, "at"),
+        hash,
+        kind: kind.to_string(),
+        then_name: text_of(op, "then").to_string(),
+        then_args: list_of(op.field("thenArgs")),
+        exec: (!db.is_empty()).then(|| (db.to_string(), text_of(op, "sql").to_string())),
+        tenant: op.field("tenant").cloned(),
+        node: Some(text_of(op, "node")).filter(|node| !node.is_empty()).map(str::to_string),
+    }
+}
+
+/// A message as a value: in a checkpoint, and from one node of a cluster to another.
+#[must_use]
+pub fn crossing_value(crossing: &Crossing) -> Value {
+    let mut fields = vec![
+        ("intent", Value::Int(crossing.intent)),
+        ("ord", Value::Int(crossing.ord)),
+        ("source", Value::text(crossing.source.as_str())),
+        ("callerKey", Value::text(crossing.caller_key.as_str())),
+        ("from", Value::text(crossing.from.as_str())),
+        ("name", Value::text(crossing.name.as_str())),
+        ("args", list(crossing.args.clone())),
+        ("key", Value::text(crossing.key.as_str())),
+        ("elseName", Value::text(crossing.else_name.as_str())),
+        ("elseArgs", list(crossing.else_args.clone())),
+        ("at", Value::Int(crossing.at)),
+        ("hash", Value::text(crossing.hash.as_str())),
+        ("kind", Value::text(crossing.kind.as_str())),
+        ("thenName", Value::text(crossing.then_name.as_str())),
+        ("thenArgs", list(crossing.then_args.clone())),
+    ];
+    if let Some((db, sql)) = &crossing.exec {
+        fields.push(("db", Value::text(db.as_str())));
+        fields.push(("sql", Value::text(sql.as_str())));
+    }
+    if let Some(tenant) = &crossing.tenant {
+        fields.push(("tenant", tenant.clone()));
+    }
+    if let Some(node) = &crossing.node {
+        fields.push(("node", Value::text(node.as_str())));
+    }
+    record(fields)
+}
+
+/// A message read back from its value.
+#[must_use]
+pub fn crossing_of(value: &Value) -> Crossing {
+    let kind = match text_of(value, "kind") {
+        kind @ ("forget" | "exec" | "then") => kind,
+        _ => "",
+    };
+    Crossing {
+        intent: int_of(value, "intent"),
+        ord: int_of(value, "ord"),
+        source: text_of(value, "source").to_string(),
+        caller_key: text_of(value, "callerKey").to_string(),
+        from: text_of(value, "from").to_string(),
+        name: text_of(value, "name").to_string(),
+        args: list_of(value.field("args")),
+        key: text_of(value, "key").to_string(),
+        else_name: text_of(value, "elseName").to_string(),
+        else_args: list_of(value.field("elseArgs")),
+        at: int_of(value, "at"),
+        hash: text_of(value, "hash").to_string(),
+        kind: kind.to_string(),
+        then_name: text_of(value, "thenName").to_string(),
+        then_args: list_of(value.field("thenArgs")),
+        exec: (kind == "exec").then(|| (text_of(value, "db").to_string(), text_of(value, "sql").to_string())),
+        tenant: value.field("tenant").cloned(),
+        node: match value.field("node") {
+            Some(Value::Text(node)) => Some(node.to_string()),
+            _ => None,
+        },
+    }
+}
+
+/// A job of `after` without a key that waits, and who scheduled it, whose quota it counts in.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PendingJob {
+    /// The effect.
+    pub name: String,
+    /// Its arguments.
+    pub args: Vec<Value>,
+    /// When it is due.
+    pub at: i64,
+    /// The hex of who scheduled it.
+    pub owner: Option<String>,
+    /// The organisation it runs in.
+    pub tenant: Option<Value>,
+}
+
+/// The jobs waiting after an event's schedule: each `after` without a key added, and each `stop` taking away the jobs
+/// of its effect and arguments.
+#[must_use]
+pub fn apply_schedule(ops: &[Value], pending: Vec<PendingJob>, owner: Option<&str>) -> Vec<PendingJob> {
+    let mut open = pending;
+    for op in ops {
+        let kind = text_of(op, "op");
+        let name = text_of(op, "name");
+        let args = list_of(op.field("args"));
+        if kind == "after" && text_of(op, "key").is_empty() {
+            open.push(PendingJob {
+                name: name.to_string(),
+                args: args.clone(),
+                at: int_of(op, "at"),
+                owner: owner.filter(|owner| !owner.is_empty()).map(str::to_string),
+                tenant: op.field("tenant").cloned(),
+            });
+        }
+        if kind == "stop" {
+            open.retain(|job| job.name != name || !same_args(&job.args, &args));
+        }
+    }
+    open
+}
+
+/// The jobs waiting after these events: each event's schedule applied, and each job its event ran taken away.
+#[must_use]
+pub fn replay_pending(log: &[Event], open: Vec<PendingJob>) -> Vec<PendingJob> {
+    let mut open = open;
+    for event in log {
+        let ops = event.schedule.items();
+        if !ops.is_empty() {
+            open = apply_schedule(ops, open, Some(&event.caller.key()));
+        }
+        if open.is_empty() {
+            continue;
+        }
+        let fired = event.args.items();
+        open.retain(|job| !(job.name == event.name && same_args(&job.args, fired) && job.at <= event.time));
+    }
+    open
+}
+
+/// A message another log sent that this one took: its key, and the people in its arguments by their hex.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Delivery {
+    /// Its key.
+    pub key: String,
+    /// The people.
+    pub subjects: Vec<String>,
+}
+
+/// The messages of other logs these events took, after those already known.
+#[must_use]
+pub fn foreign_deliveries(events: &[Event], saved: &[Delivery]) -> Vec<Delivery> {
+    let mut found = saved.to_vec();
+    for event in events {
+        if event.name != "ack" || !event.gate_key.starts_with(CROSS) {
+            continue;
+        }
+        let key = carried_key(&event.gate_key);
+        if key.starts_with("f:") || key.starts_with('~') {
+            continue;
+        }
+        let subjects = event.args.items().iter().filter(|item| matches!(item, Value::Id(_))).map(Value::key).collect();
+        found.push(Delivery { key: key.to_string(), subjects });
+    }
+    found
+}
+
+/// Whether an event wrote a name, or a record that holds a field of it.
+#[must_use]
+pub fn touches(event: &Event, name: &str) -> bool {
+    let Value::Rec(writes) = &event.writes else { return false };
+    writes.fields.iter().any(|(key, value)| **key == *name || value.has_field(name))
+}
+
+/// A key of a message as a text: of a text, a number, or an identity; none of anything else.
+#[must_use]
+pub fn crossing_text(value: &Value) -> Option<String> {
+    match value {
+        Value::Text(text) => Some(format!("t:{text}")),
+        Value::Int(n) => Some(format!("i:{n}")),
+        Value::Id(_) => Some(format!("d:{}", value.key())),
+        _ => None,
+    }
+}

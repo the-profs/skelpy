@@ -1,0 +1,181 @@
+//! A checkpoint (docs/spec/log.md, "A checkpoint"): what a server works out from the events, at one event, so that
+//! opening a log reads the last one and the events after it. A map is kept as a list of pairs, each a list of its key,
+//! a text, and its value, so any key, a token or a hash, is kept as it is.
+
+use super::event::{Crossing, Delivery, PendingJob, crossing_of, crossing_value, list_of, record};
+use crate::ordered::Ordered;
+use crate::value::Value;
+
+/// What a checkpoint holds.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CheckpointData {
+    /// The last event's number.
+    pub seq: i64,
+    /// Its time.
+    pub time: i64,
+    /// The next identity to hand out.
+    pub next_id: i64,
+    /// How many events come before it.
+    pub events: i64,
+    /// The version of each record its values are at.
+    pub schema: Ordered<i64>,
+    /// The value of each name of the state.
+    pub shared: Ordered<Value>,
+    /// The people of the devices, by the hash of each token.
+    pub accounts: Ordered<Value>,
+    /// Each gate's identity.
+    pub gate_ids: Ordered<Value>,
+    /// The keys a checkpoint of a log of format 3 kept, which go to the keys of the log and are not written again.
+    pub legacy_keys: Ordered<String>,
+    /// The people forgotten.
+    pub forget_done: Vec<String>,
+    /// The jobs of `after` without a key that wait.
+    pub pending: Vec<PendingJob>,
+    /// The messages not yet settled.
+    pub outbox: Vec<Crossing>,
+    /// The hash of the arguments of each key of a message.
+    pub cross_hash: Ordered<String>,
+    /// The keys of the gates' calls already run.
+    pub gate_keys: Vec<String>,
+    /// The next place among the messages of each source.
+    pub next_ord: Ordered<i64>,
+    /// What each delivery let go of.
+    pub released: Ordered<Vec<Vec<String>>>,
+    /// Each message this log took from another.
+    pub deliveries: Vec<Delivery>,
+    /// Where each person's values are in the events before it, by the hex of the person.
+    pub marks: Ordered<Vec<String>>,
+    /// The event that answered each call, by its key.
+    pub answered: Ordered<i64>,
+    /// When each job of `every` last ran.
+    pub every_last: Ordered<i64>,
+}
+
+fn texts(items: &[String]) -> Value {
+    Value::List(items.iter().map(|item| Value::text(item.as_str())).collect())
+}
+
+fn texts_of(value: Option<&Value>) -> Vec<String> {
+    value
+        .map_or(&[][..], Value::items)
+        .iter()
+        .filter_map(|item| if let Value::Text(text) = item { Some(text.to_string()) } else { None })
+        .collect()
+}
+
+fn int(value: Option<&Value>) -> i64 {
+    if let Some(Value::Int(n)) = value { *n } else { 0 }
+}
+
+fn text(value: Option<&Value>) -> String {
+    if let Some(Value::Text(text)) = value { text.to_string() } else { String::new() }
+}
+
+fn pairs<T>(map: &Ordered<T>, value: impl Fn(&T) -> Value) -> Value {
+    Value::List(map.iter().map(|(key, item)| Value::List(vec![Value::text(key), value(item)].into())).collect())
+}
+
+fn unpair<T>(value: Option<&Value>, read: impl Fn(&Value) -> T) -> Ordered<T> {
+    let mut out = Ordered::default();
+    for pair in value.map_or(&[][..], Value::items) {
+        if let [Value::Text(key), item, ..] = pair.items() {
+            out.insert(key.to_string(), read(item));
+        }
+    }
+    out
+}
+
+fn job(job: &PendingJob) -> Value {
+    let mut fields = vec![
+        ("name", Value::text(job.name.as_str())),
+        ("args", Value::List(job.args.clone().into())),
+        ("at", Value::Int(job.at)),
+        ("owner", job.owner.as_deref().map_or(Value::None, Value::text)),
+    ];
+    if let Some(tenant) = &job.tenant {
+        fields.push(("tenant", tenant.clone()));
+    }
+    record(fields)
+}
+
+fn job_of(value: &Value) -> PendingJob {
+    PendingJob {
+        name: text(value.field("name")),
+        args: list_of(value.field("args")),
+        at: int(value.field("at")),
+        owner: match value.field("owner") {
+            Some(Value::Text(owner)) => Some(owner.to_string()),
+            _ => None,
+        },
+        tenant: value.field("tenant").cloned(),
+    }
+}
+
+/// The value a checkpoint is written as.
+#[must_use]
+pub fn checkpoint_value(data: &CheckpointData) -> Value {
+    let deliveries = data
+        .deliveries
+        .iter()
+        .map(|delivery| {
+            record(vec![("key", Value::text(delivery.key.as_str())), ("subjects", texts(&delivery.subjects))])
+        })
+        .collect();
+    record(vec![
+        ("k", Value::text("checkpoint")),
+        ("seq", Value::Int(data.seq)),
+        ("time", Value::Int(data.time)),
+        ("next", Value::Int(data.next_id)),
+        ("events", Value::Int(data.events)),
+        ("schema", pairs(&data.schema, |n| Value::Int(*n))),
+        ("shared", pairs(&data.shared, Clone::clone)),
+        ("accounts", pairs(&data.accounts, Clone::clone)),
+        ("gates", pairs(&data.gate_ids, Clone::clone)),
+        ("forgotten", texts(&data.forget_done)),
+        ("pending", Value::List(data.pending.iter().map(job).collect())),
+        ("outbox", Value::List(data.outbox.iter().map(crossing_value).collect())),
+        ("crossHash", pairs(&data.cross_hash, |hash| Value::text(hash.as_str()))),
+        ("gateKeys", texts(&data.gate_keys)),
+        ("nextOrd", pairs(&data.next_ord, |n| Value::Int(*n))),
+        ("released", pairs(&data.released, |sets| Value::List(sets.iter().map(|set| texts(set)).collect()))),
+        ("deliveries", Value::List(deliveries)),
+        ("marks", pairs(&data.marks, |marks| texts(marks))),
+        ("answered", pairs(&data.answered, |n| Value::Int(*n))),
+        ("everyLast", pairs(&data.every_last, |n| Value::Int(*n))),
+    ])
+}
+
+/// What a checkpoint holds, read back from its value; none of a value that is not a checkpoint.
+#[must_use]
+pub fn checkpoint_of(value: &Value) -> Option<CheckpointData> {
+    if text(value.field("k")) != "checkpoint" {
+        return None;
+    }
+    let field = |name: &str| value.field(name);
+    Some(CheckpointData {
+        seq: int(field("seq")),
+        time: int(field("time")),
+        next_id: int(field("next")),
+        events: int(field("events")),
+        schema: unpair(field("schema"), |n| int(Some(n))),
+        shared: unpair(field("shared"), Clone::clone),
+        accounts: unpair(field("accounts"), Clone::clone),
+        gate_ids: unpair(field("gates"), Clone::clone),
+        legacy_keys: unpair(field("keys"), |key| text(Some(key))),
+        forget_done: texts_of(field("forgotten")),
+        pending: field("pending").map_or(&[][..], Value::items).iter().map(job_of).collect(),
+        outbox: field("outbox").map_or(&[][..], Value::items).iter().map(crossing_of).collect(),
+        cross_hash: unpair(field("crossHash"), |hash| text(Some(hash))),
+        gate_keys: texts_of(field("gateKeys")),
+        next_ord: unpair(field("nextOrd"), |n| int(Some(n))),
+        released: unpair(field("released"), |sets| sets.items().iter().map(|set| texts_of(Some(set))).collect()),
+        deliveries: field("deliveries")
+            .map_or(&[][..], Value::items)
+            .iter()
+            .map(|item| Delivery { key: text(item.field("key")), subjects: texts_of(item.field("subjects")) })
+            .collect(),
+        marks: unpair(field("marks"), |marks| texts_of(Some(marks))),
+        answered: unpair(field("answered"), |n| int(Some(n))),
+        every_last: unpair(field("everyLast"), |n| int(Some(n))),
+    })
+}

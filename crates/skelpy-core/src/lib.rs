@@ -7,6 +7,7 @@ pub mod errors;
 pub mod eval;
 pub mod hash;
 pub mod log;
+pub mod ordered;
 pub mod package;
 pub mod syntax;
 pub mod text;
