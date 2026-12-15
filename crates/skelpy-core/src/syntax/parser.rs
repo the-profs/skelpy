@@ -728,10 +728,10 @@ impl Parser {
         if self.is_kw("as") {
             self.eat_kw("as")?;
             let as_ = Some(self.eat_id()?);
-            return Ok(item(span, ItemKind::Import { module, as_, names: None }));
+            return Ok(item(span, ItemKind::Import { module, as_, names: None, from_use: false }));
         }
         if !self.is_sym("{") {
-            return Ok(item(span, ItemKind::Import { module, as_: None, names: None }));
+            return Ok(item(span, ItemKind::Import { module, as_: None, names: None, from_use: false }));
         }
         let names = self.aliases()?;
         if names.is_empty() {
@@ -741,7 +741,7 @@ impl Parser {
                 format!("import {module}, or import {module} {{ name }}"),
             );
         }
-        Ok(item(span, ItemKind::Import { module, as_: None, names: Some(names) }))
+        Ok(item(span, ItemKind::Import { module, as_: None, names: Some(names), from_use: false }))
     }
 
     // `was shop.orders, orders_v1`: the names the log knows for a declaration that moved or was renamed.

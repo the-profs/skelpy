@@ -837,6 +837,8 @@ pub enum ItemKind {
         as_: Option<String>,
         /// The names it brings.
         names: Option<Vec<Alias>>,
+        /// Whether a `use` of a package made it, which the reading of the program's files says.
+        from_use: bool,
     },
     /// `every 1.day at "03:00" in "Europe/Rome" { name(args) }`.
     Every(Every),

@@ -5,6 +5,7 @@
 #![allow(clippy::missing_panics_doc)]
 
 pub mod expr;
+pub mod modules;
 pub mod names;
 pub mod program;
 pub mod pure;
