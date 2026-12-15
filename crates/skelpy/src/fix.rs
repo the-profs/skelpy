@@ -3,6 +3,7 @@
 //! keeps its byte order mark and its line endings.
 
 use crate::check::read_program;
+use crate::views::move_to_views;
 use skelpy_core::errors::fix::{Edit, apply_edits, fix_of};
 use skelpy_core::package::Failure;
 use skelpy_core::package::read::read_units;
@@ -31,26 +32,75 @@ const ROUNDS: usize = 10;
 ///
 /// # Errors
 ///
-/// A program whose screens are written with nodes, whose move to views is not in the build in Rust yet; a file that
-/// cannot be read or written.
+/// A program of one file whose screens would become files of a folder it shares with others, or a file that cannot be
+/// read or written.
 pub fn fix_program(path: &str) -> Result<(Vec<Made>, bool, Vec<String>), String> {
     let at = Path::new(path);
     let dir = at.parent().filter(|dir| !dir.as_os_str().is_empty()).unwrap_or(Path::new("."));
     let entry = at.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
-    // The screens of nodes are moved first, since a program that has them does not compile.
-    let source = read_source(&String::from_utf8_lossy(&std::fs::read(at).map_err(|_| format!("no file {path}"))?));
-    let (units, _) = read_units(&source, &DiskTree::new(dir), &entry);
-    let drawn = units.is_ok_and(|units| {
-        units.iter().any(|unit| {
-            unit.items.iter().any(|item| matches!(item.kind, ItemKind::OldScreen(_) | ItemKind::OldComponent { .. }))
-        })
-    });
-    if drawn {
-        return Err("check --fix moves screens written with nodes to views, which is not in the build in Rust yet; the command is `bun src/serve/cli.ts check --fix`".into());
-    }
+    // The screens of nodes are moved first, since a program that has them does not compile, then the sure edits: an
+    // import only the screens used, and the program's own mistakes.
     let mut made = Vec::new();
+    let notes = move_screens(dir, &entry, &mut made)?;
     let ok = rounds(path, dir, &entry, &mut made)?;
-    Ok((made, ok, Vec::new()))
+    Ok((made, ok, notes))
+}
+
+// Screens and components written with nodes are moved to views (docs/design/views.md), and the program becomes a
+// folder with a sky.json.
+fn move_screens(dir: &Path, entry: &str, made: &mut Vec<Made>) -> Result<Vec<String>, String> {
+    let tree = DiskTree::new(dir);
+    let source =
+        read_source(&String::from_utf8_lossy(&std::fs::read(dir.join(entry)).map_err(|_| format!("no file {entry}"))?));
+    if !dir.join("sky.json").exists() {
+        // The folder becomes the program's, so a program of one file among others is moved to a folder of its own
+        // first. A file of tests is its module's: `courses.test.sky` of `courses.sky`.
+        let (units, reading) = read_units(&source, &tree, entry);
+        let mine = |name: &str| name == entry || reading.own.iter().any(|one| one == name);
+        let moveable = units.is_ok_and(|units| {
+            units.iter().any(|unit| {
+                unit.items
+                    .iter()
+                    .any(|item| matches!(item.kind, ItemKind::OldScreen(_) | ItemKind::OldComponent { .. }))
+            })
+        });
+        let mut others: Vec<String> = std::fs::read_dir(dir)
+            .map(|entries| entries.flatten().filter_map(|one| one.file_name().into_string().ok()).collect())
+            .unwrap_or_default();
+        others.retain(|name| {
+            name.ends_with(".sky")
+                && !mine(name)
+                && !mine(&name.strip_suffix(".test.sky").map_or_else(|| name.clone(), |stem| format!("{stem}.sky")))
+        });
+        others.sort();
+        if !others.is_empty() && moveable {
+            return Err(format!(
+                "{entry} shares its folder with {}, and its screens become files of its folder: move it to a folder of its own first",
+                others.join(", ")
+            ));
+        }
+    }
+    let folder = std::fs::canonicalize(dir)
+        .ok()
+        .and_then(|full| full.file_name().map(|name| name.to_string_lossy().into_owned()))
+        .unwrap_or_default();
+    let moved = move_to_views(&tree, entry, &folder)?;
+    for (file, text) in &moved.files {
+        let full = file.split('/').fold(dir.to_path_buf(), |out, part| out.join(part));
+        if let Some(parent) = full.parent() {
+            std::fs::create_dir_all(parent).map_err(|err| format!("{file}: {err}"))?;
+        }
+        std::fs::write(&full, text).map_err(|err| format!("{file}: {err}"))?;
+        let title = if file.ends_with(".skyview") {
+            "a screen or a component written as a view"
+        } else if file.ends_with(".sky") {
+            "its screens and components moved to views"
+        } else {
+            "written for the views"
+        };
+        made.push(Made { file: file.clone(), line: 1, col: 1, title: title.into() });
+    }
+    Ok(moved.notes)
 }
 
 fn rounds(path: &str, dir: &Path, entry: &str, made: &mut Vec<Made>) -> Result<bool, String> {

@@ -2,9 +2,13 @@
 //! is the TypeScript build in `src/`; this one grows step by step, held by the conformance suite. A command it does not
 //! run yet says so, and exits 2.
 
+// A file's kind is its extension as it is written, the same on every system: `a.SKY` is not a module.
+#![allow(clippy::case_sensitive_file_extension_comparisons)]
+
 mod args;
 mod check;
 mod fix;
+mod views;
 
 use args::{COMMANDS, Usage, command, parse_args, usage, usage_of};
 use skelpy_core::errors::suggest::nearest;

@@ -1,0 +1,11 @@
+about = "check --fix moves the screens and components written with nodes to views, which look as the nodes did, takes away the imports only they used, and the program then compiles"
+
+[[step]]
+run = ["check", "shop.sky", "--fix"]
+files = ["Home.skyview", "Price.skyview", "orders/Basket.skyview", "shop.sky", "orders.sky", "skelpy.css"]
+
+[[step]]
+run = ["check", "shop.sky"]
+
+[[step]]
+run = ["check", "shop.sky", "--fix"]
