@@ -9,7 +9,7 @@ import { grammarCore, published, SPEC } from "../scripts/grammar.ts";
 import { effective, type Node } from "../scripts/lib/grammar/core.ts";
 import { Recognizer } from "../scripts/lib/grammar/earley.ts";
 import { programFiles, type Entry } from "../scripts/lib/grammar/files.ts";
-import { gbnf, lark, plain, reached, type Form } from "../scripts/lib/grammar/publish.ts";
+import { gbnf, lark, larkTerminals, plain, reached, terminalName, type Form } from "../scripts/lib/grammar/publish.ts";
 import { readGrammar, type Written } from "../scripts/lib/grammar/read.ts";
 import { rereadGbnf, rereadLark } from "../scripts/lib/grammar/reread.ts";
 import { Sampler } from "../scripts/lib/grammar/sample.ts";
@@ -64,7 +64,36 @@ describe("the grammar", () => {
     same(gbnf, rereadGbnf(files[0]!), ["module"]);
     same(gbnf, rereadGbnf(files[1]!), ["view"]);
     same(gbnf, rereadGbnf(files[2]!), ["icon"]);
-    same(lark, rereadLark(files[3]!), core.entries);
+    // In Lark, a rule of characters that names no rule of the language is one terminal, and the rules are the others.
+    const terminals = larkTerminals(core);
+    const read = rereadLark(files[3]!);
+    const name = (rule: string) => (terminals.has(rule) ? terminalName(rule) : lark.name(rule));
+    for (const [written, body] of read.rules) {
+      const rule = [...core.rules.keys()].find((key) => lark.name(key) === written)!;
+      expect({ rule, body: shape(body, (n) => n) }).toEqual({ rule, body: shape(plain(core.rules.get(rule)!)!, name) });
+    }
+    // The terminals written are the ones the rules name, each with the pattern made from its rule.
+    const patterns = new Map([...terminals].map(([rule, pattern]) => [terminalName(rule), pattern]));
+    const named = new Set<string>();
+    for (const body of read.rules.values()) refsOf(body, (ref) => patterns.has(ref) && named.add(ref));
+    expect(named.size).toBeGreaterThan(20);
+    expect(read.terminals).toEqual(new Map([...named].sort().map((ref) => [ref, patterns.get(ref)!])));
+  });
+
+  test("each terminal of Lark takes what its rule takes, and nothing else", () => {
+    const sampler = new Sampler(core, 20261215);
+    for (const [rule, pattern] of larkTerminals(core)) {
+      // Python and JavaScript read these patterns alike; JavaScript writes a character past U+FFFF in braces.
+      const regex = new RegExp(`^(?:${pattern.replace(/\\U([0-9A-F]{8})/g, (_, hex) => `\\u{${hex.replace(/^0+/, "")}}`)})$`, "u");
+      for (let i = 0; i < 25; i++) {
+        const text = sampler.sample(rule);
+        expect({ rule, text, takes: regex.test(text) }).toEqual({ rule, text, takes: true });
+        for (const more of ["a", "_", "-", " ", "/", "\n", "\"", "{", "<", "0"]) {
+          const longer = text + more;
+          expect({ rule, longer, takes: regex.test(longer) }).toEqual({ rule, longer, takes: recognizer.read(rule, longer).ok });
+        }
+      }
+    }
   });
 
   test("takes every file of the programs of the cases that the parser reads, and only those but by its rules", () => {
@@ -169,6 +198,12 @@ function literals(w: Written): string[] {
 
 // A part as it reads, the same however it is grouped: sequences and choices in one another made one, and every set as
 // the characters it takes.
+function refsOf(node: Node, visit: (rule: string) => void): void {
+  if (node.k === "ref") visit(node.name);
+  else if (node.k === "rep") refsOf(node.item, visit);
+  else if (node.k === "seq" || node.k === "alt") for (const item of node.items) refsOf(item, visit);
+}
+
 function shape(node: Node, name: (rule: string) => string): unknown {
   switch (node.k) {
     case "ref":

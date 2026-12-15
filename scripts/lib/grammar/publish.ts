@@ -1,6 +1,6 @@
 // The published grammars: GBNF, which llama.cpp reads, one for each kind of file, and Lark, one for all three. Both
 // are the rules of the core as they are, so a decoder held by either takes what the recognizer takes.
-import { effective, MAX_CODE_POINT, type Core, type Node } from "./core.ts";
+import { automatonOf, effective, MAX_CODE_POINT, type Core, type Dfa, type Node } from "./core.ts";
 
 const HEAD = (form: string) =>
   [
@@ -154,11 +154,173 @@ export function toGbnf(core: Core, entry: string): string {
 }
 
 // The Lark of the three kinds of file: `module`, `view`, and `icon` are its start symbols, read with Earley and the
-// dynamic lexer, as every rule is of characters.
+// dynamic lexer. A rule of characters that names no rule of the language is a terminal of Lark, one pattern that takes
+// what its automaton takes, the longest it can, as the space around it in the grammar makes sure is meant; the others
+// are rules, of characters where the grammar writes them so.
 export function toLark(core: Core): string {
+  const terminals = larkTerminals(core);
   const note = [
     "#",
-    '# Lark(text, start=["module", "view", "icon"], parser="earley", lexer="dynamic")',
+    '# Lark(text, start=["module", "view", "icon"], parser="earley", lexer="dynamic", ambiguity="forest")',
   ].join("\n");
-  return `${HEAD("Lark")}\n${note}\n\n${rules(core, core.entries, lark, ":")}\n`;
+  const form: Form = { ...lark, name: (rule) => (terminals.has(rule) ? terminalName(rule) : lark.name(rule)) };
+  const lines: string[] = [];
+  for (const name of reachedRules(core, core.entries, terminals)) {
+    const body = plain(core.rules.get(name)!);
+    if (body === null) throw new Error(`${name} takes only the empty text, which Lark does not write as a rule`);
+    const about = core.about.get(name);
+    if (about && about !== name) lines.push(`# ${about}`);
+    lines.push(`${form.name(name)}: ${write(body, form)}`);
+  }
+  const used = new Set<string>();
+  for (const name of reachedRules(core, core.entries, terminals)) visitRefs(core.rules.get(name)!, (ref) => terminals.has(ref) && used.add(ref));
+  for (const name of [...used].sort()) lines.push(`${terminalName(name)}: /${terminals.get(name)}/`);
+  return `${HEAD("Lark")}\n${note}\n\n${lines.join("\n")}\n`;
+}
+
+export function terminalName(rule: string): string {
+  return rule.replaceAll("-", "_").toUpperCase();
+}
+
+// The rules of characters that are Lark's terminals, each with its pattern: those whose automaton takes no empty
+// text and goes back only to where it is.
+export function larkTerminals(core: Core): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const name of core.lexical) {
+    if (core.states.has(name) && !core.rules.has(name)) continue;
+    const dfa = automatonOf(core, name);
+    if (!dfa || dfa.accepting[dfa.start]) continue;
+    const pattern = patternOf(dfa);
+    if (pattern !== null) out.set(name, pattern);
+  }
+  return out;
+}
+
+function visitRefs(node: Node, visit: (name: string) => void) {
+  if (node.k === "ref") visit(node.name);
+  else if (node.k === "seq" || node.k === "alt") for (const item of node.items) visitRefs(item, visit);
+  else if (node.k === "rep") visitRefs(node.item, visit);
+}
+
+// The rules reached from the entries, not into a terminal.
+function reachedRules(core: Core, entries: string[], terminals: Map<string, string>): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const visit = (name: string) => {
+    if (seen.has(name) || terminals.has(name)) return;
+    seen.add(name);
+    out.push(name);
+    visitRefs(core.rules.get(name)!, visit);
+  };
+  for (const entry of entries) visit(entry);
+  return out;
+}
+
+// A pattern of Python that takes what an automaton takes, the longest it can. Each state is its loops, then one of its
+// moves, or the end where it may end; the moves of a state take sets that do not meet, so the pattern is read as the
+// automaton is, one way. A loop through other states goes round one of them, its hub, the only one of the loop that
+// may end or leave it: the others only go on round it, back to the hub. Null for an automaton of another shape.
+export function patternOf(dfa: Dfa): string | null {
+  const set = (ranges: [number, number][]) => {
+    const { negated, body } = setBody(ranges, false, "]\\^-[/");
+    return `[${negated ? "^" : ""}${body}]`;
+  };
+  const component = strongComponents(dfa);
+  const ends = (state: number) => dfa.accepting[state]! && dfa.moves[state]!.length === 0;
+  // The way back to `hub` from a state inside its loop, which neither ends nor leaves the loop.
+  const back = (state: number, hub: number, seen: Set<number>): string | null => {
+    if (seen.has(state) || dfa.accepting[state]) return null;
+    const parts: string[] = [];
+    let loop = "";
+    for (const move of dfa.moves[state]!) {
+      if (move.to === state) loop = `${set(move.ranges)}*`;
+      else if (move.to === hub) parts.push(set(move.ranges));
+      else if (component[move.to] === component[hub]) {
+        const rest = back(move.to, hub, new Set([...seen, state]));
+        if (rest === null) return null;
+        parts.push(`${set(move.ranges)}${rest}`);
+      } else return null;
+    }
+    if (!parts.length) return null;
+    return `${loop}${parts.length === 1 ? parts[0]! : `(?:${parts.join("|")})`}`;
+  };
+  // The hub of each loop through more than one state: its one state that may end, or leave it.
+  const members = new Map<number, number[]>();
+  component.forEach((c, state) => members.set(c, [...(members.get(c) ?? []), state]));
+  const hubs = new Map<number, number>();
+  for (const [c, states] of members) {
+    if (states.length < 2) continue;
+    const ways = states.filter((state) => dfa.accepting[state] || dfa.moves[state]!.some((move) => component[move.to] !== c));
+    if (ways.length !== 1) return null;
+    hubs.set(c, ways[0]!);
+  }
+  const made = new Map<number, string | null>();
+  const of = (state: number): string | null => {
+    if (made.has(state)) return made.get(state)!;
+    made.set(state, null);
+    // A state of a loop that is not its hub goes round to the hub, and on from there.
+    const hub = hubs.get(component[state]!);
+    if (hub !== undefined && hub !== state) {
+      const round = back(state, hub, new Set());
+      const on = round === null ? null : of(hub);
+      const pattern = round === null || on === null ? null : `${round}${on}`;
+      made.set(state, pattern);
+      return pattern;
+    }
+    const loops: string[] = [];
+    const parts: string[] = [];
+    for (const move of dfa.moves[state]!) {
+      if (move.to === state) loops.push(set(move.ranges));
+      else if (component[move.to] === component[state]) {
+        const rest = back(move.to, state, new Set([state]));
+        if (rest === null) return null;
+        loops.push(`${set(move.ranges)}${rest}`);
+      } else {
+        const rest = ends(move.to) ? "" : of(move.to);
+        if (rest === null) return null;
+        parts.push(`${set(move.ranges)}${rest}`);
+      }
+    }
+    const loop = loops.length === 0 ? "" : loops.length === 1 && !loops[0]!.includes("[", 1) ? `${loops[0]}*` : `(?:${loops.join("|")})*`;
+    const after = parts.length === 0 ? "" : parts.length === 1 && !dfa.accepting[state] ? parts[0]! : `(?:${parts.join("|")})${dfa.accepting[state] ? "?" : ""}`;
+    const pattern = `${loop}${after}`;
+    made.set(state, pattern);
+    return pattern;
+  };
+  return of(dfa.start);
+}
+
+// The strongly connected parts of an automaton, as the number of each state's part (Tarjan).
+function strongComponents(dfa: Dfa): number[] {
+  const n = dfa.accepting.length;
+  const index = new Array<number>(n).fill(-1);
+  const low = new Array<number>(n).fill(0);
+  const onStack = new Array<boolean>(n).fill(false);
+  const part = new Array<number>(n).fill(-1);
+  const stack: number[] = [];
+  let next = 0;
+  let parts = 0;
+  const visit = (v: number) => {
+    index[v] = low[v] = next++;
+    stack.push(v);
+    onStack[v] = true;
+    for (const move of dfa.moves[v]!) {
+      const w = move.to;
+      if (index[w] === -1) {
+        visit(w);
+        low[v] = Math.min(low[v]!, low[w]!);
+      } else if (onStack[w]) low[v] = Math.min(low[v]!, index[w]!);
+    }
+    if (low[v] === index[v]) {
+      for (;;) {
+        const w = stack.pop()!;
+        onStack[w] = false;
+        part[w] = parts;
+        if (w === v) break;
+      }
+      parts++;
+    }
+  };
+  for (let v = 0; v < n; v++) if (index[v] === -1) visit(v);
+  return part;
 }

@@ -14,7 +14,9 @@ export type Node =
   | { k: "empty" };
 
 // `about` says what each rule is, as the specification writes it, for the comments of the published grammars.
-export type Core = { rules: Map<string, Node>; about: Map<string, string>; entries: string[] };
+// `lexical` names the rules of characters, `:=` and the rules of each word without texts; `states` each rule that is
+// a state of such a word's automaton, with it, so that a published form can write a word as one pattern.
+export type Core = { rules: Map<string, Node>; about: Map<string, string>; entries: string[]; lexical: Set<string>; states: Map<string, { dfa: Dfa; state: number }> };
 
 export const ENTRIES = ["module", "view", "icon"];
 
@@ -95,8 +97,10 @@ class Builder {
       if (node.k === "diff") diffs.whole(name, node);
       else rules.set(name, this.finish(node, sets, diffs, this.writtenOf.get(name)!));
     }
-    diffs.expand(rules);
-    return { rules, about: this.about, entries: ENTRIES };
+    const states = diffs.expand(rules);
+    const lexical = new Set<string>([...this.work.keys()].filter((name) => this.written.get(this.writtenOf.get(name)!)!.exact));
+    for (const name of states.keys()) lexical.add(name);
+    return { rules, about: this.about, entries: ENTRIES, lexical, states };
   }
 
   // The name of a rule made for these rules, made the first time it is asked for.
@@ -546,15 +550,18 @@ class Diffs {
     this.made.push({ name, node });
   }
 
-  expand(rules: Map<string, Node>) {
+  // The rules of each word, and the automaton each of them is a state of.
+  expand(rules: Map<string, Node>): Map<string, { dfa: Dfa; state: number }> {
+    const states = new Map<string, { dfa: Dfa; state: number }>();
     for (const { name, node } of this.made) {
       const nfa = new Nfa();
       const start = nfa.state();
       const end = nfa.build(node.base, start, (ref) => this.work.get(ref) ?? fail(`no rule ${ref}`), new Set());
       nfa.accept(end);
       const dfa = minimize(without(determinize(nfa, start), automaton(node.minus, (ref) => this.work.get(ref) ?? fail(`no rule ${ref}`))));
-      emit(name, dfa, rules);
+      for (const [state, rule] of emit(name, dfa, rules)) states.set(rule, { dfa, state });
     }
+    return states;
   }
 }
 
@@ -579,8 +586,20 @@ class Nfa {
     this.edges.push({ from, to, ranges });
   }
 
+  // An automaton set in this one from `from`, started at `state`, or at its start; the state it ends in.
+  embed(dfa: Dfa, state: number | null, from: number): number {
+    const states = dfa.accepting.map(() => this.state());
+    const end = this.state();
+    this.edge(from, states[state ?? dfa.start]!, null);
+    dfa.moves.forEach((moves, s) => {
+      for (const move of moves) this.edge(states[s]!, states[move.to]!, move.ranges);
+      if (dfa.accepting[s]) this.edge(states[s]!, end, null);
+    });
+    return end;
+  }
+
   // The automaton of a part of characters, from `from`; the state it ends in.
-  build(node: Work, from: number, rule: (name: string) => Work, seen: Set<string>): number {
+  build(node: Work, from: number, rule: Resolve, seen: Set<string>): number {
     switch (node.k) {
       case "lit": {
         let at = from;
@@ -600,8 +619,10 @@ class Nfa {
       case "empty":
         return from;
       case "ref": {
-        if (seen.has(node.name)) throw new Error(`${node.name} calls itself, and a word is of characters only`);
-        return this.build(rule(node.name), from, rule, new Set([...seen, node.name]));
+        const target = rule(node.name);
+        if ("dfa" in target) return this.embed(target.dfa, target.state, from);
+        if (seen.has(node.name)) throw new NotRegular(`${node.name} calls itself, and a word is of characters only`);
+        return this.build(target, from, rule, new Set([...seen, node.name]));
       }
       case "seq": {
         let at = from;
@@ -628,15 +649,7 @@ class Nfa {
         const inner = new Nfa();
         const start = inner.state();
         inner.accept(inner.build(node.base, start, rule, seen));
-        const dfa = minimize(without(determinize(inner, start), automaton(node.minus, rule)));
-        const states = dfa.accepting.map(() => this.state());
-        const end = this.state();
-        this.edge(from, states[dfa.start]!, null);
-        dfa.moves.forEach((moves, s) => {
-          for (const move of moves) this.edge(states[s]!, states[move.to]!, move.ranges);
-          if (dfa.accepting[s]) this.edge(states[s]!, end, null);
-        });
-        return end;
+        return this.embed(minimize(without(determinize(inner, start), automaton(node.minus, rule))), null, from);
       }
       default:
         throw new Error("a word is of characters only");
@@ -664,7 +677,7 @@ export function effective(ranges: Interval[], negated: boolean): Interval[] {
   return out;
 }
 
-type Dfa = { start: number; accepting: boolean[]; moves: { ranges: Interval[]; to: number }[][] };
+export type Dfa = { start: number; accepting: boolean[]; moves: { ranges: Interval[]; to: number }[][] };
 
 function determinize(nfa: Nfa, start: number): Dfa {
   const out = new Map<number, typeof nfa.edges>();
@@ -721,7 +734,9 @@ function determinize(nfa: Nfa, start: number): Dfa {
   return dfa;
 }
 
-function automaton(node: Work, rule: (name: string) => Work): Dfa {
+type Resolve = (name: string) => Work | { k: "dfa"; dfa: Dfa; state: number };
+
+function automaton(node: Work, rule: Resolve): Dfa {
   const nfa = new Nfa();
   const start = nfa.state();
   nfa.accept(nfa.build(node, start, rule, new Set()));
@@ -861,8 +876,9 @@ function normalizeSig(sig: string[]): string {
   return [head, ...merged.map((m) => `${m.a}-${m.z}>${m.to}`)].join(";");
 }
 
-// The rules of an automaton: one for each state, the first named as the rule it stands for.
-function emit(name: string, dfa: Dfa, rules: Map<string, Node>) {
+// The rules of an automaton: one for each state, the first named as the rule it stands for; each state with its rule.
+function emit(name: string, dfa: Dfa, rules: Map<string, Node>): Map<number, string> {
+  const made = new Map<number, string>();
   const stateName = (s: number) => (s === 0 ? name : `${name}-${s}`);
   // A state that takes and goes nowhere ends what is read.
   const end = (s: number) => dfa.accepting[s]! && dfa.moves[s]!.length === 0;
@@ -874,5 +890,29 @@ function emit(name: string, dfa: Dfa, rules: Map<string, Node>) {
     });
     const body: Node = alts.length === 0 ? { k: "empty" } : alts.length === 1 ? alts[0]! : { k: "alt", items: alts };
     rules.set(stateName(s), dfa.accepting[s] && alts.length ? { k: "rep", op: "?", item: body } : body);
+    made.set(s, stateName(s));
   }
+  return made;
 }
+
+// The automaton of a rule of characters that names no rule of the language and does not name itself: null for any
+// other. A word without texts is set in it as its own automaton.
+export function automatonOf(core: Core, name: string): Dfa | null {
+  if (!core.lexical.has(name)) return null;
+  const nfa = new Nfa();
+  const start = nfa.state();
+  try {
+    nfa.accept(nfa.build({ k: "ref", name }, start, (ref) => {
+      const state = core.states.get(ref);
+      if (state) return { k: "dfa", ...state };
+      if (!core.lexical.has(ref)) throw new NotRegular();
+      return core.rules.get(ref)!;
+    }, new Set()));
+  } catch (err) {
+    if (err instanceof NotRegular) return null;
+    throw err;
+  }
+  return minimize(determinize(nfa, start));
+}
+
+class NotRegular extends Error {}
