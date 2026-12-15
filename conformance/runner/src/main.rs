@@ -13,6 +13,8 @@ mod case;
 mod json;
 mod pattern;
 mod run;
+#[allow(dead_code)] // Read by the cases of the protocols, which come next (step A3).
+mod value;
 
 use case::{Case, Step};
 use std::path::{Path, PathBuf};

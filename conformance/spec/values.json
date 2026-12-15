@@ -1,0 +1,154 @@
+{
+  "values": [
+    {
+      "text": "none",
+      "hex": "00"
+    },
+    {
+      "text": "true",
+      "hex": "0101"
+    },
+    {
+      "text": "false",
+      "hex": "0100"
+    },
+    {
+      "text": "0",
+      "hex": "020000000000000000"
+    },
+    {
+      "text": "-1",
+      "hex": "02ffffffffffffffff"
+    },
+    {
+      "text": "9223372036854775807",
+      "hex": "02ffffffffffffff7f"
+    },
+    {
+      "text": "-9223372036854775808",
+      "hex": "020000000000000080"
+    },
+    {
+      "text": "\"\"",
+      "hex": "0300000000"
+    },
+    {
+      "text": "\"tea\"",
+      "hex": "0303000000746561"
+    },
+    {
+      "text": "\"caffè ☕\"",
+      "hex": "030a00000063616666c3a820e29895"
+    },
+    {
+      "text": "\"a \\\"quote\\\", a \\\\ and a line\\n\"",
+      "hex": "031a00000061202271756f7465222c2061205c20616e642061206c696e650a"
+    },
+    {
+      "text": "\"﻿marked\"",
+      "hex": "0309000000efbbbf6d61726b6564"
+    },
+    {
+      "text": "#0123456789abcdef0123456789abcdef",
+      "hex": "040123456789abcdef0123456789abcdef"
+    },
+    {
+      "text": "money(1250, \"EUR\")",
+      "hex": "05e20400000000000003000000455552"
+    },
+    {
+      "text": "money(-5, \"JPY\")",
+      "hex": "05fbffffffffffffff030000004a5059"
+    },
+    {
+      "text": "[]",
+      "hex": "0600000000"
+    },
+    {
+      "text": "[1, \"two\", [3]]",
+      "hex": "0603000000020100000000000000030300000074776f0601000000020300000000000000"
+    },
+    {
+      "text": "{}",
+      "hex": "0700000000"
+    },
+    {
+      "text": "{id: #0123456789abcdef0123456789abcdef, qty: 3, state: .Held}",
+      "hex": "0703000000020000006964040123456789abcdef0123456789abcdef03000000717479020300000000000000050000007374617465080400000048656c64"
+    },
+    {
+      "text": "Order@2{qty: 1}",
+      "hex": "0c050000004f7264657202000000000000000100000003000000717479020100000000000000"
+    },
+    {
+      "text": ".Held",
+      "hex": "080400000048656c64"
+    },
+    {
+      "text": "some(none)",
+      "hex": "0900"
+    },
+    {
+      "text": "some(\"x\")",
+      "hex": "09030100000078"
+    },
+    {
+      "text": "personal(#0123456789abcdef0123456789abcdef, \"anna's note\")",
+      "hex": "0a040123456789abcdef0123456789abcdef030b000000616e6e612773206e6f7465"
+    },
+    {
+      "text": "personal(#0123456789abcdef0123456789abcdef, 7, until 1767225600000)",
+      "hex": "0f00a8da769b010000040123456789abcdef0123456789abcdef020700000000000000"
+    },
+    {
+      "text": "forgotten",
+      "hex": "0b"
+    },
+    {
+      "text": "sealed",
+      "hex": "0d"
+    },
+    {
+      "text": "locked(#0123456789abcdef0123456789abcdef, 3 bytes)",
+      "hex": "0e040123456789abcdef0123456789abcdef03000000010203"
+    },
+    {
+      "text": "locked(#0123456789abcdef0123456789abcdef, 0 bytes, until 1767225600000)",
+      "hex": "1000a8da769b010000040123456789abcdef0123456789abcdef00000000"
+    }
+  ],
+  "refused": [
+    {
+      "why": "a kind byte no kind has",
+      "hex": "11"
+    },
+    {
+      "why": "nothing",
+      "hex": ""
+    },
+    {
+      "why": "an int cut short",
+      "hex": "020100"
+    },
+    {
+      "why": "a text longer than the bytes left",
+      "hex": "0305000000616263"
+    },
+    {
+      "why": "a text that is not UTF-8",
+      "hex": "0302000000c328"
+    },
+    {
+      "why": "a list of more values than there are bytes",
+      "hex": "06ffffffff"
+    },
+    {
+      "why": "an id cut short",
+      "hex": "040102"
+    },
+    {
+      "why": "a value and bytes after it",
+      "hex": "0000"
+    }
+  ]
+}

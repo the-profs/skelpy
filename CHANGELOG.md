@@ -23,6 +23,8 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 
 ### Fixed
 
+- On Windows, a program given by its folder, `skelpy check app`, was named in what the command said with `\`, `app\app.sky`, where every other path Skelpy writes has `/`: it is `app/app.sky` there too.
+- A text in the bytes of a value that was not UTF-8, which only damaged bytes or a window that sends what no window sends hold, was read with the character that stands for a mistake in its place: it is refused, as any bytes that are not a value are ([the bytes of a value](docs/spec/values.md)).
 - On macOS, `skelpy why`, `person`, `copy`, and the other commands that read a log could not open a log in SQLite that a server had closed, or a copy of it: SQLite there does not make again, for a connection that only reads, the files a log in write-ahead mode keeps beside it. Such a log is now opened as a writer to be read, which writes nothing.
 - A call that `allow` refused named the operator, the clock, or a gate in the server's log by the short form of an Id, `0000-0000`: it names them, `the operator`.
 - `skelpy add` wrote in `sky.lock.json` the folder a package came from as a path of this machine, `/home/anna/shop`, which `skelpy install` could not find on another: it writes it from the program's folder, `../shop`.

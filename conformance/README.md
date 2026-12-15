@@ -49,6 +49,13 @@ first line, or the path in the JSON, where it is; the last line counts the cases
 
 A text that holds the two braces `{{` writes them `{{open}}`.
 
+## The specifications
+
+`spec/` holds what a specification of `docs/spec/` says by example: `values.json`, the bytes of values of every kind
+with their text, and bytes that are not a value. The runner reads them with a reader of its own, written from the
+specification, and the TypeScript build's tests read them with its codec, so the two agree with the specification
+and with each other.
+
 ## Harvested cases
 
 `cases/harvest/` is made, not written: each program the tests of the TypeScript build load, with every file the
