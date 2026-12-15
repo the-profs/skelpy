@@ -1,0 +1,1350 @@
+//! What the parser reads a program into: items, statements, expressions, and what a screen draws. A field the
+//! checker writes later, as the record a field read is of, is here too, empty until it does.
+
+use crate::errors::Span;
+use std::collections::BTreeMap;
+
+/// An expression, at its place. `level` is how deep it nests, counted as it is built: 0 for a form that is not
+/// counted, which a form around it takes as 1.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Expr {
+    /// Where it starts.
+    pub span: Span,
+    /// What it is.
+    pub kind: ExprKind,
+    /// How deep it nests.
+    pub level: u32,
+}
+
+/// A part of a text with holes.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Part {
+    /// Text as it is written.
+    Lit(String),
+    /// A hole, shown as a screen shows it.
+    Expr(Expr),
+}
+
+/// What a call of another system sends a person's data for, `for support`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Purpose {
+    /// The purpose.
+    pub name: String,
+    /// Where it is named.
+    pub span: Span,
+}
+
+/// A field of a record written in an expression.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FieldValue {
+    /// Its name.
+    pub name: String,
+    /// Its value.
+    pub value: Expr,
+    /// Where its name is.
+    pub at: Option<Span>,
+}
+
+/// The forms of an expression.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ExprKind {
+    /// A whole number; one a duration makes may pass 64 bits, which is said later.
+    Int(i128),
+    /// A text without holes.
+    Text(String),
+    /// A text with holes, `"only {left} left"`.
+    Interp(Vec<Part>),
+    /// `true` or `false`.
+    Bool(bool),
+    /// An amount, `5 eur`.
+    Money {
+        /// The amount in the smallest unit.
+        cents: i64,
+        /// The currency, in capitals.
+        cur: String,
+    },
+    /// A name.
+    Name(String),
+    /// `not a`, or `-a`.
+    Unop {
+        /// `not` or `neg`.
+        op: Unop,
+        /// What it is of.
+        a: Box<Expr>,
+    },
+    /// `a + b` and the other operators.
+    Binop {
+        /// The operator as it is written.
+        op: String,
+        /// Its left.
+        a: Box<Expr>,
+        /// Its right.
+        b: Box<Expr>,
+    },
+    /// A call, `place(3) as anna in acme`.
+    Call {
+        /// What is called.
+        name: String,
+        /// Its arguments.
+        args: Vec<Expr>,
+        /// Who calls, in a test.
+        as_: Option<String>,
+        /// The organisation it runs in.
+        in_: Option<Box<Expr>>,
+    },
+    /// A field read, `a.name`. `rec` and `blank` are the checker's.
+    Field {
+        /// What it is read of.
+        a: Box<Expr>,
+        /// The field.
+        name: String,
+        /// Where the field's name is.
+        at: Option<Span>,
+        /// The record whose field this is.
+        rec: Option<String>,
+        /// What a person's field reads as once forgotten.
+        blank: Option<Box<Expr>>,
+    },
+    /// `a[i]`.
+    Index {
+        /// What is indexed.
+        a: Box<Expr>,
+        /// The index.
+        i: Box<Expr>,
+    },
+    /// `preview place(3)`.
+    Preview {
+        /// The effect.
+        name: String,
+        /// Its arguments.
+        args: Vec<Expr>,
+    },
+    /// A method, `db.query[Product](...)`, `helper.ask(prompt) for support`.
+    Method {
+        /// What it is called on.
+        recv: Box<Expr>,
+        /// The method.
+        name: String,
+        /// Its arguments.
+        args: Vec<Expr>,
+        /// The kind its answer is read as.
+        kind: Option<SType>,
+        /// Who calls, in a test.
+        as_: Option<String>,
+        /// The organisation it runs in.
+        in_: Option<Box<Expr>>,
+        /// What it sends a person's data for.
+        purpose: Option<Purpose>,
+    },
+    /// `[a, b]`.
+    List(Vec<Expr>),
+    /// `none`.
+    None,
+    /// `some(a)`.
+    Some(Box<Expr>),
+    /// `a is some(found)`.
+    Is {
+        /// What is asked of.
+        a: Box<Expr>,
+        /// What it is asked to be.
+        pattern: Pattern,
+    },
+    /// `fold(list, init) { acc, item in body }`.
+    Fold {
+        /// The list.
+        list: Box<Expr>,
+        /// The start.
+        init: Box<Expr>,
+        /// The name of what is carried.
+        acc: String,
+        /// The name of each item.
+        item: String,
+        /// What each step gives.
+        body: Box<Expr>,
+    },
+    /// `if cond { a } else { b }`.
+    If {
+        /// The condition.
+        cond: Box<Expr>,
+        /// When it holds.
+        then: Box<Expr>,
+        /// When it does not.
+        els: Box<Expr>,
+    },
+    /// `declassify(a)`.
+    Declassify(Box<Expr>),
+    /// `pending name`.
+    Pending(String),
+    /// `refusal name`.
+    Refusal(String),
+    /// `t.key(args)` in a view, made by the checker.
+    Phrase {
+        /// The texts it is of.
+        set: String,
+        /// The key.
+        key: String,
+        /// What fills its holes.
+        args: Vec<Expr>,
+    },
+    /// `offline`, made by the checker.
+    Offline,
+    /// `forgotten who`.
+    Forgotten(Box<Expr>),
+    /// `who in row.members as (Owner, Editor)`. `rows` and `by` are the checker's.
+    Related {
+        /// The person.
+        who: Box<Expr>,
+        /// The row.
+        row: Box<Expr>,
+        /// The relation.
+        relation: String,
+        /// The roles asked.
+        roles: Option<Vec<String>>,
+        /// The collection of the relation's rows.
+        rows: Option<Box<Expr>>,
+        /// The field of those rows that names the row.
+        by: Option<String>,
+    },
+    /// `map`, `sum`, `count`, `mean`, `first`, and `last`, with their block.
+    Map {
+        /// The list.
+        list: Box<Expr>,
+        /// The name of each row.
+        item: String,
+        /// What each row gives.
+        body: Box<Expr>,
+        /// The aggregate, or a map.
+        agg: Option<Aggregate>,
+        /// The start of a sum.
+        init: Option<Box<Expr>>,
+        /// The field `first` and `last` order by.
+        by: Option<String>,
+        /// The rows read.
+        where_: Option<Box<Expr>>,
+    },
+    /// `Order { qty: 1 }`.
+    Record {
+        /// The record.
+        name: String,
+        /// Its fields.
+        fields: Vec<FieldValue>,
+    },
+    /// `a eur`, three letters after a value.
+    Currency {
+        /// The value.
+        a: Box<Expr>,
+        /// The currency, in capitals.
+        cur: String,
+    },
+}
+
+/// `not` or `-`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unop {
+    /// `not`.
+    Not,
+    /// `-`.
+    Neg,
+}
+
+/// What `is` asks.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Pattern {
+    /// `is none`.
+    None,
+    /// `is some`, or `is some(name)`.
+    Some(String),
+    /// `is Paid`.
+    Tag(String),
+}
+
+/// An aggregate.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Aggregate {
+    /// `sum`.
+    Sum,
+    /// `count`.
+    Count,
+    /// `mean`.
+    Mean,
+    /// `first`.
+    First,
+    /// `last`.
+    Last,
+}
+
+impl Aggregate {
+    /// Its name.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Aggregate::Sum => "sum",
+            Aggregate::Count => "count",
+            Aggregate::Mean => "mean",
+            Aggregate::First => "first",
+            Aggregate::Last => "last",
+        }
+    }
+}
+
+/// A kind as it is written, `Option[Id]`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SType {
+    /// Its name.
+    pub name: String,
+    /// What it holds.
+    pub arg: Option<Box<SType>>,
+    /// Where.
+    pub span: Span,
+}
+
+/// A parameter.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Param {
+    /// Its name.
+    pub name: String,
+    /// Its kind.
+    pub ty: SType,
+    /// Where.
+    pub span: Span,
+    /// Whose it is, for a person's.
+    pub personal: Option<String>,
+    /// Whether it is a secret the server gives.
+    pub secret: bool,
+}
+
+/// A step of a path.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Step {
+    /// `.name`; `rec` is the checker's.
+    Field {
+        /// The field.
+        name: String,
+        /// Where.
+        at: Option<Span>,
+        /// The record whose field it is.
+        rec: Option<String>,
+    },
+    /// `[i]`.
+    Index(Expr),
+}
+
+/// What a write changes, `notes[id].text`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Path {
+    /// The name it starts from.
+    pub root: String,
+    /// The steps from it.
+    pub steps: Vec<Step>,
+    /// Where.
+    pub span: Span,
+}
+
+/// A replica an effect reads, `reads catalog[product]`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Read {
+    /// The replica.
+    pub name: String,
+    /// The row.
+    pub key: Option<Expr>,
+    /// Where.
+    pub span: Span,
+}
+
+/// A call with its arguments, `done(k)`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CallRef {
+    /// What is called.
+    pub name: String,
+    /// Its arguments.
+    pub args: Vec<Expr>,
+}
+
+/// A statement.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Stmt {
+    /// Where.
+    pub span: Span,
+    /// What it is.
+    pub kind: StmtKind,
+}
+
+/// The forms of a statement.
+#[derive(Clone, Debug, PartialEq)]
+pub enum StmtKind {
+    /// `allow expr`.
+    Allow(Expr),
+    /// `let name = expr`.
+    Let {
+        /// The name.
+        name: String,
+        /// The value.
+        expr: Expr,
+    },
+    /// `if cond { } else { }`.
+    If {
+        /// The condition.
+        cond: Expr,
+        /// When it holds.
+        then: Vec<Stmt>,
+        /// When it does not.
+        els: Vec<Stmt>,
+    },
+    /// `for item in list limit 20 { }`.
+    For {
+        /// The name of each.
+        item: String,
+        /// The list.
+        list: Expr,
+        /// At most how many.
+        limit: i64,
+        /// What is done with each.
+        body: Vec<Stmt>,
+    },
+    /// `name = expr`.
+    Assign {
+        /// The name.
+        name: String,
+        /// The value.
+        expr: Expr,
+    },
+    /// `path <- expr`; `files` is the checker's.
+    Write {
+        /// What is written.
+        path: Path,
+        /// The value.
+        expr: Expr,
+        /// The parameters whose values go in a person's field.
+        files: Option<Vec<String>>,
+    },
+    /// A call on a line of its own.
+    Call {
+        /// What is called.
+        name: String,
+        /// Its arguments.
+        args: Vec<Expr>,
+        /// Who calls, in a test.
+        as_: Option<String>,
+        /// The organisation it runs in.
+        in_: Option<Expr>,
+    },
+    /// `session anna`.
+    Session(String),
+    /// `close session anna`.
+    Close(String),
+    /// `database shop "create ..."` or `database shop from "shop.sql"`.
+    Database {
+        /// The connection.
+        name: String,
+        /// Its statements.
+        sql: Option<String>,
+        /// The file of them.
+        file: Option<String>,
+    },
+    /// `expect expr`.
+    Expect(Expr),
+    /// `expect failure name`.
+    ExpectFailure(String),
+    /// `expect reject "text"`.
+    ExpectReject(String),
+    /// `local name = expr`.
+    Local {
+        /// The name.
+        name: String,
+        /// The start value.
+        expr: Expr,
+    },
+    /// `presence name = expr across`.
+    Presence {
+        /// The name.
+        name: String,
+        /// The start value.
+        expr: Expr,
+        /// Shared whatever the arguments of the screen.
+        across: bool,
+    },
+    /// `own name = expr`.
+    Own {
+        /// The name.
+        name: String,
+        /// The start value.
+        expr: Expr,
+    },
+    /// `derived name = expr`.
+    Derived {
+        /// The name.
+        name: String,
+        /// What it works out.
+        expr: Expr,
+    },
+    /// `tell focus "name"`, `tell go Screen(args) in org`.
+    Tell {
+        /// The gesture.
+        op: String,
+        /// What it is given as a text, or the screen of `go`.
+        arg: String,
+        /// Its arguments.
+        args: Vec<Expr>,
+        /// The organisation of `go`.
+        in_: Option<Expr>,
+    },
+    /// `reject "text"`.
+    Reject(Expr),
+    /// `forget who`.
+    Forget(Expr),
+    /// `after 0.ms name(args) in org key k then done(k) else failed(k)`.
+    After(Box<After>),
+    /// `stop name(args)`.
+    Stop {
+        /// What is stopped.
+        name: String,
+        /// Its arguments.
+        args: Vec<Expr>,
+    },
+    /// `drop path`.
+    Drop(Path),
+    /// `at 5.min { }`.
+    At {
+        /// When, in milliseconds.
+        ms: f64,
+        /// What happens then.
+        body: Vec<Stmt>,
+    },
+    /// `gate name key "k" { }`.
+    GateCall {
+        /// The gate.
+        name: String,
+        /// The key.
+        key: String,
+        /// What it does.
+        body: Vec<Stmt>,
+    },
+    /// A value, the result of an effect.
+    Result(Expr),
+    /// `queue name full { }`.
+    QueueFull {
+        /// The queue.
+        name: String,
+        /// What it does.
+        body: Vec<Stmt>,
+    },
+}
+
+/// A message an effect sends after it commits, `after 0.ms name(args) in org key k then done(k) else failed(k)`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct After {
+    /// When, in milliseconds.
+    pub ms: f64,
+    /// What is called.
+    pub name: String,
+    /// Its arguments.
+    pub args: Vec<Expr>,
+    /// The organisation it runs in.
+    pub in_: Option<Expr>,
+    /// Its key.
+    pub key: Option<Expr>,
+    /// The connection of a write to a database.
+    pub exec: Option<String>,
+    /// What records it was done.
+    pub then: Option<CallRef>,
+    /// What runs if it is refused.
+    pub compensate: Option<CallRef>,
+}
+
+/// A name the log knew for a declaration.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WasName {
+    /// The name.
+    pub name: String,
+    /// Where.
+    pub span: Span,
+    /// One the compiler adds itself.
+    pub implied: bool,
+}
+
+/// A field of a record.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Field {
+    /// Its name.
+    pub name: String,
+    /// Its kind.
+    pub ty: SType,
+    /// Whose it is.
+    pub personal: Option<String>,
+    /// What it is kept for.
+    pub purposes: Option<Vec<String>>,
+    /// How long, in milliseconds.
+    pub keep: Option<f64>,
+    /// A field the compiler adds.
+    pub implicit: bool,
+    /// Where.
+    pub span: Option<Span>,
+}
+
+/// A field of a view read from a row of a replica.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Lookup {
+    /// The field.
+    pub name: String,
+    /// The replica.
+    pub replica: String,
+    /// The field of the view's row that names the replica's.
+    pub key: String,
+    /// The replica's field.
+    pub field: String,
+    /// Where.
+    pub span: Span,
+}
+
+/// A field of a view that reaches only the window of a person the row names.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Owned {
+    /// The field.
+    pub name: String,
+    /// The field that names the person, or the row.
+    pub to: String,
+    /// The relation of that row.
+    pub relation: Option<String>,
+    /// Where.
+    pub span: Span,
+}
+
+/// A name brought by an import or a `use`, and what it is called here.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Alias {
+    /// The name.
+    pub name: String,
+    /// What it is called here.
+    pub as_: String,
+}
+
+/// A time of day of `every`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Daily {
+    /// The minute after midnight.
+    pub minute: u32,
+    /// The time zone.
+    pub zone: String,
+    /// Where.
+    pub span: Span,
+}
+
+/// A call a gate takes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GateCall {
+    /// The effect.
+    pub name: String,
+    /// Its parameters.
+    pub params: Vec<Param>,
+}
+
+/// An event of a widget.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WidgetEvent {
+    /// Its name.
+    pub name: String,
+    /// What the widget gives with it.
+    pub params: Vec<Param>,
+    /// Where.
+    pub span: Span,
+}
+
+/// A retired name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Named {
+    /// The name.
+    pub name: String,
+    /// Where.
+    pub span: Span,
+}
+
+/// Where an effect runs among the organisations.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place {
+    /// `outside tenant`.
+    Outside,
+    /// `across tenants`.
+    Across,
+}
+
+/// A source of a secret.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Source {
+    /// `env("NAME")`.
+    Env,
+    /// `connect("memory://...")`.
+    Connect,
+    /// `postgres(env(...))`.
+    Postgres,
+    /// `mysql(env(...))`.
+    Mysql,
+    /// `sqlite("file.db")` or `sqlite(env(...))`.
+    Sqlite,
+    /// `model(...)`.
+    Model,
+    /// `http(...)`.
+    Http,
+}
+
+/// An item, as it is written, and whether the file exports it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Item {
+    /// Where; an item is placed at its name.
+    pub span: Span,
+    /// What it is.
+    pub kind: ItemKind,
+    /// Whether it is exported.
+    pub exported: bool,
+}
+
+/// The texts of a view's languages, as the checker reads their files.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TextsRead {
+    /// The name of the set.
+    pub set: String,
+    /// The holes of each key.
+    pub holes: BTreeMap<String, Vec<String>>,
+}
+
+/// The forms of an item.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ItemKind {
+    /// `shared name: Type = init was old`, or a replica, `replica name of source = init`.
+    Shared {
+        /// Its name.
+        name: String,
+        /// Its kind.
+        ty: Option<SType>,
+        /// Its start.
+        init: Expr,
+        /// What it is a replica of.
+        replica_of: Option<String>,
+        /// The names the log knew.
+        was: Option<Vec<WasName>>,
+    },
+    /// `record Name { fields }`.
+    Record {
+        /// Its name.
+        name: String,
+        /// Its fields.
+        fields: Vec<Field>,
+        /// The names the log knew.
+        was: Option<Vec<WasName>>,
+    },
+    /// `purpose name "text"`.
+    Purpose {
+        /// Its name.
+        name: String,
+        /// What it is.
+        text: String,
+    },
+    /// `retired a, B`.
+    Retired(Vec<Named>),
+    /// `migrate Record 1 -> 2 { body }`.
+    Migrate {
+        /// The record.
+        record: String,
+        /// From this version.
+        from: i64,
+        /// To this one.
+        to: i64,
+        /// How.
+        body: Expr,
+    },
+    /// `view Name(Record) for p { allow ..., fields }`.
+    View {
+        /// Its name.
+        name: String,
+        /// Its record.
+        of: String,
+        /// Its fields.
+        fields: Vec<String>,
+        /// Fields read from a replica.
+        lookups: Vec<Lookup>,
+        /// Fields that reach one person's window.
+        owned: Vec<Owned>,
+        /// Who may read it.
+        allow: Option<Expr>,
+        /// What it uses a person's data for.
+        purposes: Option<Vec<String>>,
+    },
+    /// `message Name(Record) for p { allow ..., fields }`.
+    Message {
+        /// Its name.
+        name: String,
+        /// Its record.
+        of: String,
+        /// Its fields.
+        fields: Vec<String>,
+        /// Who may read it.
+        allow: Option<Expr>,
+        /// What it uses a person's data for.
+        purposes: Option<Vec<String>>,
+    },
+    /// `pure name(params) -> Type for p { body }`.
+    Pure {
+        /// Its name.
+        name: String,
+        /// Its parameters.
+        params: Vec<Param>,
+        /// What it gives.
+        ret: SType,
+        /// Its body.
+        body: Expr,
+        /// What it uses a person's data for.
+        purposes: Option<Vec<String>>,
+    },
+    /// `effect name(params) -> Type locks a reads b for p outside tenant was old { body }`.
+    Effect {
+        /// Its name.
+        name: String,
+        /// Its parameters.
+        params: Vec<Param>,
+        /// What it gives.
+        ret: Option<SType>,
+        /// What it holds.
+        locks: Vec<String>,
+        /// The replicas it reads.
+        reads: Vec<Read>,
+        /// Its body.
+        body: Vec<Stmt>,
+        /// The names the log knew.
+        was: Option<Vec<WasName>>,
+        /// What it uses a person's data for.
+        purposes: Option<Vec<String>>,
+        /// Where it runs among the organisations.
+        place: Option<Place>,
+    },
+    /// `tenant Company members Member`.
+    Tenant {
+        /// The organisation's record.
+        record: String,
+        /// Who belongs to one.
+        members: String,
+    },
+    /// `relation members of Project in memberships by project across tenants`.
+    Relation {
+        /// Its name.
+        name: String,
+        /// The record it ties to.
+        record: String,
+        /// The collection of its rows.
+        collection: String,
+        /// The field of its rows that names the row.
+        by: String,
+        /// Whether it ties a person of another organisation.
+        across: bool,
+    },
+    /// A screen of a view.
+    Screen(Box<Screen>),
+    /// `flow name(collection, params) as View limit 10 from end where cond sort field desc`.
+    Flow {
+        /// Its name.
+        name: String,
+        /// Its collection.
+        collection: String,
+        /// Its parameters.
+        params: Vec<Param>,
+        /// The view it sends.
+        view: String,
+        /// At most how many rows.
+        limit: i64,
+        /// The last rows.
+        from_end: bool,
+        /// The rows it keeps.
+        where_: Option<Expr>,
+        /// The field it orders by.
+        sort: Option<String>,
+        /// From the largest.
+        desc: bool,
+    },
+    /// `enum Name { tags }`.
+    Enum {
+        /// Its name.
+        name: String,
+        /// Its tags.
+        tags: Vec<String>,
+        /// The names the log knew.
+        was: Option<Vec<WasName>>,
+    },
+    /// `test "name" { body }`.
+    Test {
+        /// Its name.
+        name: String,
+        /// Its body.
+        body: Vec<Stmt>,
+    },
+    /// A component of a view or an icon.
+    Component {
+        /// Its name.
+        name: String,
+        /// Its props.
+        params: Vec<Param>,
+        /// Its own values.
+        own: Vec<Stmt>,
+        /// What it draws.
+        ui: Vec<Ui>,
+    },
+    /// A screen of nodes of a `.sky` file, read so that `check --fix` moves it to a view.
+    OldScreen(Box<OldScreen>),
+    /// A component of nodes of a `.sky` file.
+    OldComponent {
+        /// Its name.
+        name: String,
+        /// Its props.
+        params: Vec<Param>,
+        /// What it draws.
+        ui: Vec<OldUi>,
+    },
+    /// `asset name = "path"`.
+    Asset {
+        /// Its name.
+        name: String,
+        /// Its file.
+        path: String,
+        /// Its address, the checker's.
+        address: Option<String>,
+    },
+    /// `import widget Name from "path" { props, on events }`.
+    Widget {
+        /// Its name.
+        name: String,
+        /// Its file.
+        path: String,
+        /// Its props.
+        props: Vec<Param>,
+        /// Its events.
+        events: Vec<WidgetEvent>,
+        /// Its address, the checker's.
+        address: Option<String>,
+    },
+    /// `style "file.css"` or `font "file.woff2"`.
+    Sheet {
+        /// `style` or `font`.
+        role: SheetRole,
+        /// Its file.
+        path: String,
+        /// Its address, the checker's.
+        address: Option<String>,
+    },
+    /// `texts "i18n/it.json", ...`.
+    Texts {
+        /// The files.
+        paths: Vec<String>,
+        /// What the checker read of them.
+        read: Option<TextsRead>,
+    },
+    /// `use shop { base as unit }`, `use shop as s`.
+    Use {
+        /// The package or its module.
+        package: String,
+        /// The names it brings.
+        names: Option<Vec<Alias>>,
+        /// What it is called.
+        as_: Option<String>,
+    },
+    /// `import orders`, `import orders as o`, `import orders { a as b }`.
+    Import {
+        /// The module.
+        module: String,
+        /// What it is called.
+        as_: Option<String>,
+        /// The names it brings.
+        names: Option<Vec<Alias>>,
+    },
+    /// `every 1.day at "03:00" in "Europe/Rome" { name(args) }`.
+    Every {
+        /// How often, in milliseconds.
+        ms: f64,
+        /// What is called.
+        name: String,
+        /// Its arguments.
+        args: Vec<Expr>,
+        /// The time of day.
+        daily: Option<Daily>,
+    },
+    /// `secret name = source(...)`.
+    Secret(Box<Secret>),
+    /// `gate name secret s key k: Type was old { calls }`.
+    Gate {
+        /// Its name.
+        name: String,
+        /// Its secret.
+        secret: String,
+        /// The field of the key.
+        key: String,
+        /// The calls it takes.
+        calls: Vec<GateCall>,
+        /// The names the log knew.
+        was: Option<Vec<WasName>>,
+    },
+    /// `invariant expr`.
+    Invariant {
+        /// The rule.
+        expr: Expr,
+        /// How it is written.
+        text: String,
+    },
+}
+
+/// `style` or `font`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SheetRole {
+    /// A stylesheet.
+    Style,
+    /// A font.
+    Font,
+}
+
+/// A screen of a view.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Screen {
+    /// Its name.
+    pub name: String,
+    /// Its parameters.
+    pub params: Vec<Param>,
+    /// The views it sees.
+    pub sees: Vec<String>,
+    /// Who may open it.
+    pub allow: Option<Expr>,
+    /// Its locals.
+    pub locals: Vec<Stmt>,
+    /// Its presence.
+    pub presence: Vec<Stmt>,
+    /// Its own values.
+    pub own: Vec<Stmt>,
+    /// What it draws.
+    pub ui: Vec<Ui>,
+    /// Whether it opens at `/`.
+    pub home: bool,
+    /// The names the log knew.
+    pub was: Option<Vec<WasName>>,
+    /// Whether it is of no organisation.
+    pub outside: bool,
+}
+
+/// A screen of nodes of a `.sky` file.
+#[derive(Clone, Debug, PartialEq)]
+pub struct OldScreen {
+    /// Its name.
+    pub name: String,
+    /// Its parameters.
+    pub params: Vec<Param>,
+    /// The views it sees.
+    pub sees: Vec<String>,
+    /// Who may open it.
+    pub allow: Option<Expr>,
+    /// Its locals.
+    pub locals: Vec<Stmt>,
+    /// Its presence.
+    pub presence: Vec<Stmt>,
+    /// What it draws.
+    pub ui: Vec<OldUi>,
+    /// The names the log knew.
+    pub was: Option<Vec<WasName>>,
+}
+
+/// A secret.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Secret {
+    /// Its name.
+    pub name: String,
+    /// The variable of the environment that holds it, or the address of `connect`.
+    pub env: String,
+    /// Where it comes from.
+    pub source: Source,
+    /// The file of an `SQLite` database.
+    pub file: Option<String>,
+    /// The address of a model or a service.
+    pub address: Option<String>,
+    /// The model asked for.
+    pub model: Option<String>,
+    /// The system keeps nothing.
+    pub keeps_nothing: bool,
+    /// The path where a service deletes a person.
+    pub forget_path: Option<String>,
+    /// The names the log knew.
+    pub was: Option<Vec<WasName>>,
+}
+
+/// An action of a screen.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Action {
+    /// A call.
+    Call {
+        /// What is called.
+        name: String,
+        /// Its arguments.
+        args: Vec<Expr>,
+        /// Where.
+        span: Span,
+    },
+    /// `name = expr`.
+    Assign {
+        /// The name.
+        name: String,
+        /// The value.
+        expr: Expr,
+        /// Where.
+        span: Span,
+    },
+    /// `go Screen(args) in org`.
+    Go {
+        /// The screen.
+        name: String,
+        /// Its arguments.
+        args: Vec<Expr>,
+        /// The organisation it opens in.
+        in_: Option<Expr>,
+        /// Where.
+        span: Span,
+    },
+    /// `back`.
+    Back(Span),
+}
+
+/// A look of a node of a screen of nodes.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Look {
+    /// Its ink, `#RRGGBB`.
+    pub ink: Option<String>,
+    /// Its paper.
+    pub paper: Option<String>,
+    /// Its padding.
+    pub pad: Option<i64>,
+    /// Its radius.
+    pub radius: Option<i64>,
+    /// Its size.
+    pub size: Option<i64>,
+    /// Its widest.
+    pub cap: Option<i64>,
+    /// How it grows.
+    pub grow: Option<i64>,
+    /// Its face.
+    pub face: Option<String>,
+}
+
+/// An attribute of an element of a view.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Attr {
+    /// Its name.
+    pub name: String,
+    /// Its value, a text with holes.
+    pub parts: Vec<Part>,
+    /// `:name`, a value.
+    pub bound: bool,
+    /// Where.
+    pub span: Span,
+}
+
+/// What an element does when the user acts on it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct On {
+    /// The event.
+    pub event: String,
+    /// What it does.
+    pub action: Action,
+    /// The condition it waits on.
+    pub when: Option<Expr>,
+    /// Where.
+    pub span: Span,
+}
+
+/// What a component is given.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Arg {
+    /// The prop or the event, `""` for a component of nodes given by place.
+    pub name: String,
+    /// A value.
+    pub expr: Option<Expr>,
+    /// An action.
+    pub action: Option<Action>,
+}
+
+/// What a component is given for a slot.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Slot {
+    /// The slot, `""` for the one without a name.
+    pub name: String,
+    /// What it shows.
+    pub children: Vec<Ui>,
+}
+
+/// What `for item in source key k` says.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ForHead {
+    /// The name of each.
+    pub item: String,
+    /// The flow, or `""` for a list read in place.
+    pub flow: String,
+    /// The list read in place.
+    pub source: Option<Expr>,
+    /// The flow's arguments.
+    pub args: Vec<Expr>,
+    /// The key.
+    pub key: Option<Expr>,
+}
+
+/// What a screen draws.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Ui {
+    /// Where.
+    pub span: Span,
+    /// What it is.
+    pub kind: UiKind,
+}
+
+/// The nodes of a view.
+#[derive(Clone, Debug, PartialEq)]
+pub enum UiKind {
+    /// A text with holes.
+    Text(Vec<Part>),
+    /// `s-if`.
+    If {
+        /// The condition.
+        cond: Expr,
+        /// When it holds.
+        then: Vec<Ui>,
+        /// When it does not.
+        els: Vec<Ui>,
+    },
+    /// `s-for`.
+    For {
+        /// What it walks.
+        head: Box<ForHead>,
+        /// What each shows.
+        children: Vec<Ui>,
+    },
+    /// A component used.
+    Component {
+        /// The component.
+        name: String,
+        /// Its props and events.
+        args: Vec<Arg>,
+        /// The attributes that fall to its root.
+        attrs: Vec<Attr>,
+        /// What it is given for each slot.
+        slots: Vec<Slot>,
+    },
+    /// An element.
+    El(Box<El>),
+    /// Where a component puts what it was given.
+    Slot {
+        /// The slot.
+        name: String,
+        /// What it holds when it was given nothing.
+        children: Vec<Ui>,
+    },
+}
+
+/// An element of a view.
+#[derive(Clone, Debug, PartialEq)]
+pub struct El {
+    /// Its tag.
+    pub tag: String,
+    /// Its attributes.
+    pub attrs: Vec<Attr>,
+    /// What it does when acted on.
+    pub on: Vec<On>,
+    /// The local or own value an input is bound to, and where.
+    pub model: Option<(String, Span)>,
+    /// The flow whose window it is.
+    pub scroll: Option<String>,
+    /// Whether its inputs clear when a call of its buttons commits.
+    pub form: bool,
+    /// How long `@input` waits, in milliseconds.
+    pub live_ms: Option<i64>,
+    /// What it shows.
+    pub children: Vec<Ui>,
+}
+
+/// A node of a screen of nodes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct OldUi {
+    /// Where.
+    pub span: Span,
+    /// Its look.
+    pub look: Option<Look>,
+    /// What it is.
+    pub kind: OldUiKind,
+}
+
+/// The nodes of a screen of a `.sky` file before 3.9.
+#[derive(Clone, Debug, PartialEq)]
+pub enum OldUiKind {
+    /// `column` or `row`, with its gap.
+    Line {
+        /// `column` or `row`.
+        word: String,
+        /// The gap.
+        gap: i64,
+        /// What it holds.
+        children: Vec<OldUi>,
+    },
+    /// `scroll`, `table`, `cell`, `layer`, or `form`.
+    Block {
+        /// The word.
+        word: String,
+        /// What it holds.
+        children: Vec<OldUi>,
+    },
+    /// `text "..."`.
+    Text(Vec<Part>),
+    /// `button "label" -> action`.
+    Button {
+        /// Its label as written.
+        label: String,
+        /// Its label with holes.
+        parts: Vec<Part>,
+        /// What it does.
+        action: Action,
+    },
+    /// `if`.
+    If {
+        /// The condition.
+        cond: Expr,
+        /// When it holds.
+        then: Vec<OldUi>,
+        /// When it does not.
+        els: Vec<OldUi>,
+    },
+    /// `for`.
+    For {
+        /// What it walks.
+        head: ForHead,
+        /// What each shows.
+        children: Vec<OldUi>,
+    },
+    /// A component used.
+    Component {
+        /// The component.
+        name: String,
+        /// What it is given.
+        args: Vec<Arg>,
+    },
+    /// `input name: Int label "..." check c hint "..." placeholder "..." live 300.ms -> call else call`.
+    Input(Box<OldInput>),
+}
+
+/// An input of a screen of nodes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct OldInput {
+    /// The local it is bound to.
+    pub name: String,
+    /// How long it waits, in milliseconds.
+    pub live_ms: f64,
+    /// Its check.
+    pub check: Option<String>,
+    /// Its hint.
+    pub hint: Option<String>,
+    /// Its placeholder.
+    pub placeholder: Option<String>,
+    /// Its label.
+    pub label: Option<String>,
+    /// What it calls.
+    pub call: Option<CallRef>,
+    /// What it calls when its check does not hold.
+    pub els: Option<CallRef>,
+    /// Whether it reads an `Int`.
+    pub int: bool,
+}
