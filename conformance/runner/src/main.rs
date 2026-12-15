@@ -8,6 +8,10 @@
 //!
 //! What comes before `--` is the cases, folders searched for `case.toml`; what comes after is the command, whose
 //! words that are paths from here are made absolute, since each case runs in a folder of its own.
+//!
+//! `--steps check,test` runs, of each case, only the steps that run those commands, and a case with none of them not
+//! at all: for a build that runs some of the commands yet, as the build in Rust while it is ported. A step it leaves
+//! out may make what a later one reads, so a flow that mixes commands is held whole only without it.
 
 mod case;
 mod http;
@@ -32,7 +36,17 @@ fn main() -> ExitCode {
         eprintln!("usage: skelpy-conformance <cases>... -- <skelpy command>...");
         return ExitCode::from(2);
     };
-    let paths: Vec<PathBuf> = args[..split].iter().map(PathBuf::from).collect();
+    let mut before: Vec<String> = args[..split].to_vec();
+    let mut only: Option<Vec<String>> = None;
+    if let Some(at) = before.iter().position(|arg| arg == "--steps") {
+        let Some(list) = before.get(at + 1).cloned() else {
+            eprintln!("usage: skelpy-conformance [--steps <command>,...] <cases>... -- <skelpy command>...");
+            return ExitCode::from(2);
+        };
+        only = Some(list.split(',').map(str::to_string).collect());
+        before.drain(at..=at + 1);
+    }
+    let paths: Vec<PathBuf> = before.iter().map(PathBuf::from).collect();
     let command: Vec<String> = args[split + 1..].iter().map(|word| absolute(word)).collect();
     if paths.is_empty() || command.is_empty() {
         eprintln!("usage: skelpy-conformance <cases>... -- <skelpy command>...");
@@ -45,6 +59,13 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    let cases: Vec<PathBuf> = match &only {
+        Some(only) => cases
+            .into_iter()
+            .filter(|folder| Case::read(folder).is_ok_and(|case| case.steps.iter().any(|step| runs(step, only))))
+            .collect(),
+        None => cases,
+    };
     // The cases run at once, as many as the machine has cores; a difference is said as soon as it is found.
     let next = AtomicUsize::new(0);
     let failed = AtomicUsize::new(0);
@@ -55,7 +76,7 @@ fn main() -> ExitCode {
                 loop {
                     let index = next.fetch_add(1, Ordering::Relaxed);
                     let Some(folder) = cases.get(index) else { break };
-                    if let Err(why) = check(folder, &command, index) {
+                    if let Err(why) = check(folder, &command, index, only.as_deref()) {
                         failed.fetch_add(1, Ordering::Relaxed);
                         println!("FAIL {}\n     {}", folder.display(), why.replace('\n', "\n     "));
                     }
@@ -80,8 +101,13 @@ fn absolute(word: &str) -> String {
     word.to_string()
 }
 
-// A case run in a copy of its folder, which is removed after.
-fn check(folder: &Path, command: &[String], index: usize) -> Result<(), String> {
+// Whether a step runs one of the commands: the first word of what it runs.
+fn runs(step: &Step, only: &[String]) -> bool {
+    step.run.as_ref().and_then(|run| run.first()).is_some_and(|word| only.contains(word))
+}
+
+// A case run in a copy of its folder, which is removed after; with `only`, its steps that run those commands.
+fn check(folder: &Path, command: &[String], index: usize, only: Option<&[String]>) -> Result<(), String> {
     let case = Case::read(folder)?;
     let dir = std::env::temp_dir().join(format!("skelpy-conformance-{}-{index}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -90,9 +116,13 @@ fn check(folder: &Path, command: &[String], index: usize) -> Result<(), String> 
     // windows of it, before it.
     let mut held =
         Held { servers: HashMap::new(), windows: HashMap::new(), cookies: HashMap::new(), kept: HashMap::new() };
-    let result = case.steps.iter().enumerate().try_for_each(|(at, step)| {
-        one_step(step, command, &dir, &mut held).map_err(|why| format!("step {} ({}): {why}", at + 1, said(step)))
-    });
+    let result =
+        case.steps.iter().enumerate().filter(|(_, step)| only.is_none_or(|only| runs(step, only))).try_for_each(
+            |(at, step)| {
+                one_step(step, command, &dir, &mut held)
+                    .map_err(|why| format!("step {} ({}): {why}", at + 1, said(step)))
+            },
+        );
     drop(held);
     let _ = std::fs::remove_dir_all(&dir);
     result.map_err(|why| format!("{}\n{why}", case.about))

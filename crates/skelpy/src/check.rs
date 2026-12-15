@@ -1,0 +1,140 @@
+//! `skelpy check`: compile a program and say every mistake, without running it.
+
+use crate::End;
+use crate::args::Parsed;
+use skelpy_core::check::program::Program;
+use skelpy_core::errors::CompileError;
+use skelpy_core::errors::diagnostics::diagnostics;
+use skelpy_core::errors::render::{COMMAND, render_errors};
+use skelpy_core::package::manifest::check_manifest;
+use skelpy_core::package::{Failure, Reading, resolve_program};
+use skelpy_core::syntax::lexer::read_source;
+use skelpy_core::value::json::{Json, parse_json};
+use skelpy_runtime::disk::DiskTree;
+use std::path::Path;
+
+/// The `.sky` file of a program given by its folder, its sky.json, or one of its views: the `main` of its sky.json.
+/// Written with `/`, as Skelpy writes every path it makes, so a mistake says `app/app.sky` on every system.
+///
+/// # Errors
+///
+/// A folder without a sky.json, or one whose sky.json names no main.
+pub fn entry_of(path: &str) -> Result<String, String> {
+    let at = Path::new(path);
+    // The manifest or a view of a program names the program of its folder, as agents of the measure gave them.
+    let named = at.file_name().is_some_and(|name| name == "sky.json") || path.ends_with(".skyview");
+    if named && at.is_file() {
+        let folder = at
+            .parent()
+            .map(|dir| dir.to_string_lossy().into_owned())
+            .filter(|dir| !dir.is_empty())
+            .unwrap_or_else(|| ".".into());
+        return entry_of(&folder);
+    }
+    if !at.is_dir() {
+        return Ok(path.to_string());
+    }
+    let manifest_path = join(path, "sky.json");
+    let Ok(text) = std::fs::read_to_string(at.join("sky.json")) else {
+        return Err(format!(
+            "{path} is a folder without sky.json: give the program's .sky file, or write \"main\" in its sky.json"
+        ));
+    };
+    let json = parse_json(&read_source(&text)).ok_or_else(|| "sky.json is not JSON".to_string())?;
+    let manifest = check_manifest(&json, true)?;
+    let Some(main) = manifest.main else {
+        return Err(format!("{manifest_path} has no main: write \"main\": \"app.sky\", the program's file"));
+    };
+    Ok(join(path, &main))
+}
+
+// Two paths joined with `/`, `.` and empty parts left out and `..` taking the part before it away, as Node's `join`.
+fn join(dir: &str, file: &str) -> String {
+    let mut parts: Vec<&str> = Vec::new();
+    let absolute = dir.starts_with('/');
+    for part in dir.split(['/', '\\']).chain(file.split('/')) {
+        match part {
+            "" | "." => {}
+            ".." if parts.last().is_some_and(|last| *last != "..") => {
+                parts.pop();
+            }
+            other => parts.push(other),
+        }
+    }
+    let joined = parts.join("/");
+    if absolute {
+        format!("/{joined}")
+    } else if joined.is_empty() {
+        ".".into()
+    } else {
+        joined
+    }
+}
+
+/// The program of a file, read as the compiler reads it, with every file of its folder it reads.
+pub fn read_program(file: &str) -> Result<(String, Result<Program, Failure>, Reading), String> {
+    let at = Path::new(file);
+    let bytes = if at.is_file() { std::fs::read(at).ok() } else { None };
+    let Some(bytes) = bytes else { return Err(format!("no file {file}")) };
+    let source = read_source(&String::from_utf8_lossy(&bytes));
+    let dir = at.parent().filter(|dir| !dir.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let entry = at.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+    let (result, reading) = resolve_program(&source, &DiskTree::new(dir), &entry, false);
+    Ok((source, result, reading))
+}
+
+/// The lines of a file of the program by the name its places carry, the entry's for none.
+fn lines_of<'a>(source: &'a str, reading: &'a Reading) -> impl Fn(Option<&str>) -> Option<Vec<String>> + 'a {
+    move |file| {
+        let text = match file {
+            Some(file) => reading.source(file)?,
+            None => source,
+        };
+        Some(text.split('\n').map(str::to_string).collect())
+    }
+}
+
+/// Runs `skelpy check`.
+pub fn run(args: &Parsed) -> End {
+    for flag in ["--fix", "--log", "--db"] {
+        if args.has(flag) {
+            eprintln!(
+                "skelpy: check {flag} is not in the build in Rust yet; the command is `bun src/serve/cli.ts check {flag}`"
+            );
+            return End::Code(2);
+        }
+    }
+    let file = match entry_of(&args.pos[0]) {
+        Ok(file) => file,
+        Err(why) => return End::Failed(why),
+    };
+    let (source, result, reading) = match read_program(&file) {
+        Ok(read) => read,
+        Err(why) => return End::Failed(why),
+    };
+    let mistake = |err: &CompileError| -> String { render_errors(err, &file, &lines_of(&source, &reading), &COMMAND) };
+    if args.has("--json") {
+        let errors = match result {
+            Ok(_) => Vec::new(),
+            Err(Failure::Said(why)) => return End::Failed(why),
+            Err(Failure::Mistake(err)) => match diagnostics(&err, &file, &lines_of(&source, &reading)) {
+                Json::List(all) => all,
+                _ => unreachable!(),
+            },
+        };
+        let ok = errors.is_empty();
+        println!("{}", Json::Object(vec![("ok".into(), Json::Bool(ok)), ("errors".into(), Json::List(errors))]).line());
+        return End::Code(u8::from(!ok));
+    }
+    let prog = match result {
+        Ok(prog) => prog,
+        Err(Failure::Said(why)) => return End::Failed(why),
+        Err(Failure::Mistake(err)) => {
+            eprintln!("{}", mistake(&err));
+            return End::Code(1);
+        }
+    };
+    let count = |n: usize, word: &str| format!("{n} {word}{}", if n == 1 { "" } else { "s" });
+    println!("{file}: ok ({}, {})", count(prog.screens.len(), "screen"), count(prog.effects.len() - 1, "effect"));
+    End::Code(0)
+}
