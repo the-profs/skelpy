@@ -1,8 +1,7 @@
 # The published Lark grammar, read by Lark itself, against what the grammar of the specification takes: for each file
 # of the programs of the conformance suite, `bun scripts/grammar.ts verdicts` says its rule and whether the grammar
-# takes it, on standard input, and Lark must say the same. Lark reads a character at a time, as the grammar is written,
-# and is slow at it: it reads the files from the smallest, and says how long each took, until it has read them all or
-# its time is up. Exits 1 when Lark and the grammar disagree on a file, or when its time is up, and says why.
+# takes it, on standard input, and Lark must say the same. It reads the files from the smallest, and says how long each
+# took, until it has read them all or its time is up: a change of the grammar that makes Lark slow fails here. Exits 1 when Lark and the grammar disagree on a file, or when its time is up, and says why.
 # It is not named lark.py, which Python would import in Lark's place.
 import sys
 import time
@@ -12,7 +11,7 @@ from lark import Lark
 from lark.exceptions import LarkError
 
 GRAMMAR = Path(__file__).resolve().parents[2] / "docs" / "spec" / "grammar" / "skelpy.lark"
-BUDGET = 20 * 60
+BUDGET = 5 * 60
 
 
 def main():
