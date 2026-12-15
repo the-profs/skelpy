@@ -203,7 +203,7 @@ export function substExpr(expr: SExpr, subst: { exprs: Map<string, SExpr> }, bou
   if (expr.k === "map") {
     const item = `${expr.item}'${++counter}`;
     const inner = { exprs: new Map(subst.exprs).set(expr.item, { k: "name", n: item, span: expr.span } as SExpr) };
-    return { ...expr, item, list: substExpr(expr.list, subst, bound), ...(expr.init ? { init: substExpr(expr.init, subst, bound) } : {}), body: substExpr(expr.body, inner, bound) };
+    return { ...expr, item, list: substExpr(expr.list, subst, bound), ...(expr.init ? { init: substExpr(expr.init, subst, bound) } : {}), body: substExpr(expr.body, inner, bound), ...(expr.where ? { where: substExpr(expr.where, inner, bound) } : {}) };
   }
   return mapChildExprs(expr, (child) => substExpr(child, subst, bound));
 }
@@ -257,6 +257,7 @@ export function checkComponents(prog: Program) {
         check(e.list, inner);
         if (e.init) check(e.init, inner);
         check(e.body, new Set([...inner, e.item]));
+        if (e.where) check(e.where, new Set([...inner, e.item]));
         return;
       }
       if (e.k === "is" && e.pattern.k === "some") inner.add(e.pattern.name);
