@@ -1,11 +1,12 @@
 //! The parser of a program: a `.sky` file, the setup of a view, and the pieces of a view's template, each read from
 //! its place so a mistake names that place.
 
+use super::ast;
 use super::ast::next_id;
 use super::ast::{
-    Action, Aggregate, Alias, Arg, CallRef, Daily, Expr, ExprKind, Field, FieldValue, ForHead, GateCall, Item,
-    ItemKind, Look, Lookup, Named, OldInput, OldScreen, OldUi, OldUiKind, Owned, Param, Part, Path, Pattern, Place,
-    Purpose, Read, SType, Screen, Secret, SheetRole, Source, Step, Stmt, StmtKind, Unop, WasName, WidgetEvent,
+    Action, Aggregate, Alias, Arg, CallPurpose, CallRef, Daily, Expr, ExprKind, Field, FieldValue, ForHead, GateCall,
+    Item, ItemKind, Look, Lookup, Named, OldInput, OldScreen, OldUi, OldUiKind, Owned, Param, Part, Path, Pattern,
+    Place, Read, SType, Screen, Secret, SheetRole, Source, Step, Stmt, StmtKind, Unop, WasName, WidgetEvent,
 };
 use super::lexer::{StrPart, Tok, TokKind, UI_WORDS, lex, prec, read_source};
 use super::show::{quoted, show_expr, show_type};
@@ -219,34 +220,34 @@ fn stmt(span: Span, kind: StmtKind) -> Stmt {
 #[must_use]
 pub fn item_kind(item: &ItemKind) -> &'static str {
     match item {
-        ItemKind::Shared { .. } => "shared",
-        ItemKind::Record { .. } => "record",
-        ItemKind::Purpose { .. } => "purpose",
+        ItemKind::Shared(ast::Shared { .. }) => "shared",
+        ItemKind::Record(ast::Record { .. }) => "record",
+        ItemKind::Purpose(ast::Purpose { .. }) => "purpose",
         ItemKind::Retired(_) => "retired",
-        ItemKind::Migrate { .. } => "migrate",
-        ItemKind::View { .. } => "view",
-        ItemKind::Message { .. } => "message",
-        ItemKind::Pure { .. } => "pure",
-        ItemKind::Effect { .. } => "effect",
+        ItemKind::Migrate(ast::Migrate { .. }) => "migrate",
+        ItemKind::View(ast::View { .. }) => "view",
+        ItemKind::Message(ast::Message { .. }) => "message",
+        ItemKind::Pure(ast::Pure { .. }) => "pure",
+        ItemKind::Effect(ast::Effect { .. }) => "effect",
         ItemKind::Tenant { .. } => "tenant",
         ItemKind::Relation { .. } => "relation",
         ItemKind::Screen(_) => "screen",
-        ItemKind::Flow { .. } => "flow",
-        ItemKind::Enum { .. } => "enum",
-        ItemKind::Test { .. } => "test",
-        ItemKind::Component { .. } => "component",
+        ItemKind::Flow(ast::Flow { .. }) => "flow",
+        ItemKind::Enum(ast::Enum { .. }) => "enum",
+        ItemKind::Test(ast::Test { .. }) => "test",
+        ItemKind::Component(ast::Component { .. }) => "component",
         ItemKind::OldScreen(_) => "old-screen",
         ItemKind::OldComponent { .. } => "old-component",
         ItemKind::Asset { .. } => "asset",
-        ItemKind::Widget { .. } => "widget",
+        ItemKind::Widget(ast::Widget { .. }) => "widget",
         ItemKind::Sheet { .. } => "sheet",
         ItemKind::Texts { .. } => "texts",
         ItemKind::Use { .. } => "use",
         ItemKind::Import { .. } => "import",
-        ItemKind::Every { .. } => "every",
+        ItemKind::Every(ast::Every { .. }) => "every",
         ItemKind::Secret(_) => "secret",
-        ItemKind::Gate { .. } => "gate",
-        ItemKind::Invariant { .. } => "invariant",
+        ItemKind::Gate(ast::Gate { .. }) => "gate",
+        ItemKind::Invariant(ast::Invariant { .. }) => "invariant",
     }
 }
 
@@ -629,7 +630,7 @@ impl Parser {
             }
             self.i += 1;
             let text = parts.iter().map(|part| if let StrPart::Lit(s) = part { s.as_str() } else { "" }).collect();
-            return Ok(item(t.span, ItemKind::Purpose { name, text }));
+            return Ok(item(t.span, ItemKind::Purpose(ast::Purpose { name, text })));
         }
         // `import` and `invariant` are words only where an item starts.
         if word.as_deref() == Some("import") {
@@ -639,7 +640,7 @@ impl Parser {
             self.i += 1;
             let expr = self.expr()?;
             let text = show_expr(&expr);
-            return Ok(item(t.span, ItemKind::Invariant { expr, text }));
+            return Ok(item(t.span, ItemKind::Invariant(ast::Invariant { expr, text })));
         }
         fail(&t.span, format!("unexpected {}", Parser::desc(&t)))
     }
@@ -793,7 +794,7 @@ impl Parser {
         self.eat_sym("=")?;
         let init = self.expr()?;
         let was = self.was()?;
-        Ok(item(span, ItemKind::Shared { name, ty, init, replica_of: None, was }))
+        Ok(item(span, ItemKind::Shared(ast::Shared { name, ty, init, replica_of: None, was })))
     }
 
     fn replica(&mut self) -> Result<Item> {
@@ -808,7 +809,7 @@ impl Parser {
         let init = self.expr()?;
         // A replica's rows are in the log, so a replica that moved or was renamed says the names it had.
         let was = self.was()?;
-        Ok(item(span, ItemKind::Shared { name, ty: None, init, replica_of, was }))
+        Ok(item(span, ItemKind::Shared(ast::Shared { name, ty: None, init, replica_of, was })))
     }
 
     fn personal_mark(&mut self) -> Result<(String, Option<String>)> {
@@ -844,7 +845,7 @@ impl Parser {
         self.eat_sym("{")?;
         let body = self.expr()?;
         self.eat_sym("}")?;
-        Ok(item(span, ItemKind::Migrate { record, from, to, body }))
+        Ok(item(span, ItemKind::Migrate(ast::Migrate { record, from, to, body })))
     }
 
     fn enum_item(&mut self) -> Result<Item> {
@@ -862,7 +863,7 @@ impl Parser {
             tags.push(self.eat_id()?);
         }
         self.eat_sym("}")?;
-        Ok(item(span, ItemKind::Enum { name, tags, was }))
+        Ok(item(span, ItemKind::Enum(ast::Enum { name, tags, was })))
     }
 
     fn record(&mut self) -> Result<Item> {
@@ -905,7 +906,7 @@ impl Parser {
             fields.push(field);
         }
         self.eat_sym("}")?;
-        Ok(item(span, ItemKind::Record { name, fields, was }))
+        Ok(item(span, ItemKind::Record(ast::Record { name, fields, was })))
     }
 
     fn message(&mut self) -> Result<Item> {
@@ -931,7 +932,7 @@ impl Parser {
             fields.push(self.eat_id()?);
         }
         self.eat_sym("}")?;
-        Ok(item(span, ItemKind::Message { name, of, fields, allow, purposes }))
+        Ok(item(span, ItemKind::Message(ast::Message { name, of, fields, allow, purposes })))
     }
 
     fn view(&mut self) -> Result<Item> {
@@ -982,7 +983,7 @@ impl Parser {
             lookups.push(Lookup { name: field, replica, key, field: self.eat_id()?, span: at });
         }
         self.eat_sym("}")?;
-        Ok(item(span, ItemKind::View { name, of, fields, lookups, owned, allow, purposes }))
+        Ok(item(span, ItemKind::View(ast::View { name, of, fields, lookups, owned, allow, purposes })))
     }
 
     fn pure(&mut self) -> Result<Item> {
@@ -996,7 +997,7 @@ impl Parser {
         self.eat_sym("{")?;
         let body = self.expr()?;
         self.eat_sym("}")?;
-        Ok(item(span, ItemKind::Pure { name, params, ret, body, purposes }))
+        Ok(item(span, ItemKind::Pure(ast::Pure { name, params, ret, body, purposes })))
     }
 
     fn effect(&mut self) -> Result<Item> {
@@ -1057,7 +1058,7 @@ impl Parser {
         let body = self.stmts();
         self.secret_params = outer;
         let body = body?;
-        Ok(item(span, ItemKind::Effect { name, params, ret, locks, reads, body, was, purposes, place }))
+        Ok(item(span, ItemKind::Effect(ast::Effect { name, params, ret, locks, reads, body, was, purposes, place })))
     }
 
     // `outside tenant` or `across tenants`.
@@ -1210,14 +1211,17 @@ impl Parser {
                 break;
             }
         }
-        Ok(item(span, ItemKind::Flow { name, collection, params, view, limit, from_end, where_, sort, desc }))
+        Ok(item(
+            span,
+            ItemKind::Flow(ast::Flow { name, collection, params, view, limit, from_end, where_, sort, desc }),
+        ))
     }
 
     fn test(&mut self) -> Result<Item> {
         let span = self.eat_kw("test")?;
         let name = self.eat_str()?;
         let body = self.stmts()?;
-        Ok(item(span, ItemKind::Test { name, body }))
+        Ok(item(span, ItemKind::Test(ast::Test { name, body })))
     }
 
     fn every(&mut self) -> Result<Item> {
@@ -1254,7 +1258,7 @@ impl Parser {
         let name = self.qname()?;
         let args = if self.is_sym("(") { self.args()? } else { Vec::new() };
         self.eat_sym("}")?;
-        Ok(item(span, ItemKind::Every { ms, name, args, daily }))
+        Ok(item(span, ItemKind::Every(ast::Every { ms, name, args, daily })))
     }
 
     fn env_call(&mut self) -> Result<String> {
@@ -1507,7 +1511,7 @@ impl Parser {
             }
             self.eat_sym("}")?;
         }
-        Ok(item(span, ItemKind::Widget { name, path, props, events, address: None }))
+        Ok(item(span, ItemKind::Widget(ast::Widget { name, path, props, events, address: None })))
     }
 
     fn gate_item(&mut self) -> Result<Item> {
@@ -1528,7 +1532,7 @@ impl Parser {
             calls.push(GateCall { name: call, params: self.params()? });
         }
         self.eat_sym("}")?;
-        Ok(item(span, ItemKind::Gate { name, secret, key, calls, was }))
+        Ok(item(span, ItemKind::Gate(ast::Gate { name, secret, key, calls, was })))
     }
 
     // ---- the setup of a view ----
@@ -1701,7 +1705,7 @@ impl Parser {
                 outside,
             }))
         } else {
-            ItemKind::Component { name: view.name.clone(), params, own, ui: Vec::new() }
+            ItemKind::Component(ast::Component { name: view.name.clone(), params, own, ui: Vec::new() })
         };
         items.push(item(view.span.clone(), kind));
         Ok(items)
@@ -2694,7 +2698,7 @@ impl Parser {
                     if self.is_kw("for") && self.on_line() && self.is_id_tok(1) {
                         self.eat_kw("for")?;
                         let span = self.peek().span.clone();
-                        purpose = Some(Purpose { name: self.eat_id()?, span });
+                        purpose = Some(CallPurpose { name: self.eat_id()?, span });
                     }
                     let mut kids: Vec<&Expr> = vec![&e];
                     kids.extend(args.iter());

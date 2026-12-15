@@ -3,6 +3,7 @@
 //! with holes, and `if` and `for` for `s-if` and `s-for`. Every expression is read from its place in the file, so a
 //! mistake in it names that place. An icon, `icons/Trash.svg`, is read as a template is.
 
+use super::ast;
 use super::ast::{Action, Arg, Attr, El, Expr, Item, ItemKind, On, Part, Slot, Ui, UiKind};
 use super::lexer::read_source;
 use super::parser::{
@@ -116,7 +117,7 @@ fn read_view(text: &str, file: &Arc<str>) -> Result<Vec<Item>> {
             view.ui = ui;
             view.home = home;
         }
-        Some(ItemKind::Component { ui: own, .. }) => *own = ui,
+        Some(ItemKind::Component(ast::Component { ui: own, .. })) => *own = ui,
         _ => {}
     }
     Ok(items)
@@ -136,7 +137,7 @@ fn read_icon(text: &str, file: &Arc<str>) -> Result<Item> {
     let name = base_name(file, ".svg").to_string();
     let root = Reader { src: &source, i: 0, line: 1, col: 1, file: file.clone() }.svg()?;
     let ui = Template { file: file.clone(), screen: false }.nodes(vec![root])?;
-    let kind = ItemKind::Component { name, params: Vec::new(), own: Vec::new(), ui };
+    let kind = ItemKind::Component(ast::Component { name, params: Vec::new(), own: Vec::new(), ui });
     Ok(Item { span: first_line(file), kind, exported: false })
 }
 

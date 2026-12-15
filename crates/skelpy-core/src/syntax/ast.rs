@@ -52,7 +52,7 @@ pub enum Part {
 
 /// What a call of another system sends a person's data for, `for support`.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Purpose {
+pub struct CallPurpose {
     /// The purpose.
     pub name: String,
     /// Where it is named.
@@ -159,7 +159,7 @@ pub enum ExprKind {
         /// The organisation it runs in.
         in_: Option<Box<Expr>>,
         /// What it sends a person's data for.
-        purpose: Option<Purpose>,
+        purpose: Option<CallPurpose>,
     },
     /// `[a, b]`.
     List(Vec<Expr>),
@@ -735,111 +735,23 @@ pub struct TextsRead {
 #[derive(Clone, Debug, PartialEq)]
 pub enum ItemKind {
     /// `shared name: Type = init was old`, or a replica, `replica name of source = init`.
-    Shared {
-        /// Its name.
-        name: String,
-        /// Its kind.
-        ty: Option<SType>,
-        /// Its start.
-        init: Expr,
-        /// What it is a replica of.
-        replica_of: Option<String>,
-        /// The names the log knew.
-        was: Option<Vec<WasName>>,
-    },
+    Shared(Shared),
     /// `record Name { fields }`.
-    Record {
-        /// Its name.
-        name: String,
-        /// Its fields.
-        fields: Vec<Field>,
-        /// The names the log knew.
-        was: Option<Vec<WasName>>,
-    },
+    Record(Record),
     /// `purpose name "text"`.
-    Purpose {
-        /// Its name.
-        name: String,
-        /// What it is.
-        text: String,
-    },
+    Purpose(Purpose),
     /// `retired a, B`.
     Retired(Vec<Named>),
     /// `migrate Record 1 -> 2 { body }`.
-    Migrate {
-        /// The record.
-        record: String,
-        /// From this version.
-        from: i64,
-        /// To this one.
-        to: i64,
-        /// How.
-        body: Expr,
-    },
+    Migrate(Migrate),
     /// `view Name(Record) for p { allow ..., fields }`.
-    View {
-        /// Its name.
-        name: String,
-        /// Its record.
-        of: String,
-        /// Its fields.
-        fields: Vec<String>,
-        /// Fields read from a replica.
-        lookups: Vec<Lookup>,
-        /// Fields that reach one person's window.
-        owned: Vec<Owned>,
-        /// Who may read it.
-        allow: Option<Expr>,
-        /// What it uses a person's data for.
-        purposes: Option<Vec<String>>,
-    },
+    View(View),
     /// `message Name(Record) for p { allow ..., fields }`.
-    Message {
-        /// Its name.
-        name: String,
-        /// Its record.
-        of: String,
-        /// Its fields.
-        fields: Vec<String>,
-        /// Who may read it.
-        allow: Option<Expr>,
-        /// What it uses a person's data for.
-        purposes: Option<Vec<String>>,
-    },
+    Message(Message),
     /// `pure name(params) -> Type for p { body }`.
-    Pure {
-        /// Its name.
-        name: String,
-        /// Its parameters.
-        params: Vec<Param>,
-        /// What it gives.
-        ret: SType,
-        /// Its body.
-        body: Expr,
-        /// What it uses a person's data for.
-        purposes: Option<Vec<String>>,
-    },
+    Pure(Pure),
     /// `effect name(params) -> Type locks a reads b for p outside tenant was old { body }`.
-    Effect {
-        /// Its name.
-        name: String,
-        /// Its parameters.
-        params: Vec<Param>,
-        /// What it gives.
-        ret: Option<SType>,
-        /// What it holds.
-        locks: Vec<String>,
-        /// The replicas it reads.
-        reads: Vec<Read>,
-        /// Its body.
-        body: Vec<Stmt>,
-        /// The names the log knew.
-        was: Option<Vec<WasName>>,
-        /// What it uses a person's data for.
-        purposes: Option<Vec<String>>,
-        /// Where it runs among the organisations.
-        place: Option<Place>,
-    },
+    Effect(Effect),
     /// `tenant Company members Member`.
     Tenant {
         /// The organisation's record.
@@ -863,53 +775,13 @@ pub enum ItemKind {
     /// A screen of a view.
     Screen(Box<Screen>),
     /// `flow name(collection, params) as View limit 10 from end where cond sort field desc`.
-    Flow {
-        /// Its name.
-        name: String,
-        /// Its collection.
-        collection: String,
-        /// Its parameters.
-        params: Vec<Param>,
-        /// The view it sends.
-        view: String,
-        /// At most how many rows.
-        limit: i64,
-        /// The last rows.
-        from_end: bool,
-        /// The rows it keeps.
-        where_: Option<Expr>,
-        /// The field it orders by.
-        sort: Option<String>,
-        /// From the largest.
-        desc: bool,
-    },
+    Flow(Flow),
     /// `enum Name { tags }`.
-    Enum {
-        /// Its name.
-        name: String,
-        /// Its tags.
-        tags: Vec<String>,
-        /// The names the log knew.
-        was: Option<Vec<WasName>>,
-    },
+    Enum(Enum),
     /// `test "name" { body }`.
-    Test {
-        /// Its name.
-        name: String,
-        /// Its body.
-        body: Vec<Stmt>,
-    },
+    Test(Test),
     /// A component of a view or an icon.
-    Component {
-        /// Its name.
-        name: String,
-        /// Its props.
-        params: Vec<Param>,
-        /// Its own values.
-        own: Vec<Stmt>,
-        /// What it draws.
-        ui: Vec<Ui>,
-    },
+    Component(Component),
     /// A screen of nodes of a `.sky` file, read so that `check --fix` moves it to a view.
     OldScreen(Box<OldScreen>),
     /// A component of nodes of a `.sky` file.
@@ -931,18 +803,7 @@ pub enum ItemKind {
         address: Option<String>,
     },
     /// `import widget Name from "path" { props, on events }`.
-    Widget {
-        /// Its name.
-        name: String,
-        /// Its file.
-        path: String,
-        /// Its props.
-        props: Vec<Param>,
-        /// Its events.
-        events: Vec<WidgetEvent>,
-        /// Its address, the checker's.
-        address: Option<String>,
-    },
+    Widget(Widget),
     /// `style "file.css"` or `font "file.woff2"`.
     Sheet {
         /// `style` or `font`.
@@ -978,38 +839,241 @@ pub enum ItemKind {
         names: Option<Vec<Alias>>,
     },
     /// `every 1.day at "03:00" in "Europe/Rome" { name(args) }`.
-    Every {
-        /// How often, in milliseconds.
-        ms: f64,
-        /// What is called.
-        name: String,
-        /// Its arguments.
-        args: Vec<Expr>,
-        /// The time of day.
-        daily: Option<Daily>,
-    },
+    Every(Every),
     /// `secret name = source(...)`.
     Secret(Box<Secret>),
     /// `gate name secret s key k: Type was old { calls }`.
-    Gate {
-        /// Its name.
-        name: String,
-        /// Its secret.
-        secret: String,
-        /// The field of the key.
-        key: String,
-        /// The calls it takes.
-        calls: Vec<GateCall>,
-        /// The names the log knew.
-        was: Option<Vec<WasName>>,
-    },
+    Gate(Gate),
     /// `invariant expr`.
-    Invariant {
-        /// The rule.
-        expr: Expr,
-        /// How it is written.
-        text: String,
-    },
+    Invariant(Invariant),
+}
+
+/// `shared name: Type = init was old`, or a replica, `replica name of source = init`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Shared {
+    /// Its name.
+    pub name: String,
+    /// Its kind.
+    pub ty: Option<SType>,
+    /// Its start.
+    pub init: Expr,
+    /// What it is a replica of.
+    pub replica_of: Option<String>,
+    /// The names the log knew.
+    pub was: Option<Vec<WasName>>,
+}
+
+/// `record Name { fields }`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Record {
+    /// Its name.
+    pub name: String,
+    /// Its fields.
+    pub fields: Vec<Field>,
+    /// The names the log knew.
+    pub was: Option<Vec<WasName>>,
+}
+
+/// `view Name(Record) for p { allow ..., fields }`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct View {
+    /// Its name.
+    pub name: String,
+    /// Its record.
+    pub of: String,
+    /// Its fields.
+    pub fields: Vec<String>,
+    /// Fields read from a replica.
+    pub lookups: Vec<Lookup>,
+    /// Fields that reach one person's window.
+    pub owned: Vec<Owned>,
+    /// Who may read it.
+    pub allow: Option<Expr>,
+    /// What it uses a person's data for.
+    pub purposes: Option<Vec<String>>,
+}
+
+/// `message Name(Record) for p { allow ..., fields }`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Message {
+    /// Its name.
+    pub name: String,
+    /// Its record.
+    pub of: String,
+    /// Its fields.
+    pub fields: Vec<String>,
+    /// Who may read it.
+    pub allow: Option<Expr>,
+    /// What it uses a person's data for.
+    pub purposes: Option<Vec<String>>,
+}
+
+/// `pure name(params) -> Type for p { body }`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Pure {
+    /// Its name.
+    pub name: String,
+    /// Its parameters.
+    pub params: Vec<Param>,
+    /// What it gives.
+    pub ret: SType,
+    /// Its body.
+    pub body: Expr,
+    /// What it uses a person's data for.
+    pub purposes: Option<Vec<String>>,
+}
+
+/// `effect name(params) -> Type locks a reads b for p outside tenant was old { body }`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Effect {
+    /// Its name.
+    pub name: String,
+    /// Its parameters.
+    pub params: Vec<Param>,
+    /// What it gives.
+    pub ret: Option<SType>,
+    /// What it holds.
+    pub locks: Vec<String>,
+    /// The replicas it reads.
+    pub reads: Vec<Read>,
+    /// Its body.
+    pub body: Vec<Stmt>,
+    /// The names the log knew.
+    pub was: Option<Vec<WasName>>,
+    /// What it uses a person's data for.
+    pub purposes: Option<Vec<String>>,
+    /// Where it runs among the organisations.
+    pub place: Option<Place>,
+}
+
+/// `flow name(collection, params) as View limit 10 from end where cond sort field desc`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Flow {
+    /// Its name.
+    pub name: String,
+    /// Its collection.
+    pub collection: String,
+    /// Its parameters.
+    pub params: Vec<Param>,
+    /// The view it sends.
+    pub view: String,
+    /// At most how many rows.
+    pub limit: i64,
+    /// The last rows.
+    pub from_end: bool,
+    /// The rows it keeps.
+    pub where_: Option<Expr>,
+    /// The field it orders by.
+    pub sort: Option<String>,
+    /// From the largest.
+    pub desc: bool,
+}
+
+/// `enum Name { tags }`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Enum {
+    /// Its name.
+    pub name: String,
+    /// Its tags.
+    pub tags: Vec<String>,
+    /// The names the log knew.
+    pub was: Option<Vec<WasName>>,
+}
+
+/// A component of a view or an icon.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Component {
+    /// Its name.
+    pub name: String,
+    /// Its props.
+    pub params: Vec<Param>,
+    /// Its own values.
+    pub own: Vec<Stmt>,
+    /// What it draws.
+    pub ui: Vec<Ui>,
+}
+
+/// `import widget Name from "path" { props, on events }`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Widget {
+    /// Its name.
+    pub name: String,
+    /// Its file.
+    pub path: String,
+    /// Its props.
+    pub props: Vec<Param>,
+    /// Its events.
+    pub events: Vec<WidgetEvent>,
+    /// Its address, the checker's.
+    pub address: Option<String>,
+}
+
+/// `purpose name "text"`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Purpose {
+    /// Its name.
+    pub name: String,
+    /// What it is.
+    pub text: String,
+}
+
+/// `migrate Record 1 -> 2 { body }`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Migrate {
+    /// The record.
+    pub record: String,
+    /// From this version.
+    pub from: i64,
+    /// To this one.
+    pub to: i64,
+    /// How.
+    pub body: Expr,
+}
+
+/// `every 1.day at "03:00" in "Europe/Rome" { name(args) }`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Every {
+    /// How often, in milliseconds.
+    pub ms: f64,
+    /// What is called.
+    pub name: String,
+    /// Its arguments.
+    pub args: Vec<Expr>,
+    /// The time of day.
+    pub daily: Option<Daily>,
+}
+
+/// `gate name secret s key k: Type was old { calls }`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Gate {
+    /// Its name.
+    pub name: String,
+    /// Its secret.
+    pub secret: String,
+    /// The field of the key.
+    pub key: String,
+    /// The calls it takes.
+    pub calls: Vec<GateCall>,
+    /// The names the log knew.
+    pub was: Option<Vec<WasName>>,
+}
+
+/// `test "name" { body }`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Test {
+    /// Its name.
+    pub name: String,
+    /// Its body.
+    pub body: Vec<Stmt>,
+}
+
+/// `invariant expr`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Invariant {
+    /// The rule.
+    pub expr: Expr,
+    /// How it is written.
+    pub text: String,
 }
 
 /// `style` or `font`.

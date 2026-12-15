@@ -7,6 +7,7 @@
 
 use serde_json::{Value as Json, json};
 use skelpy_core::errors::CompileError;
+use skelpy_core::syntax::ast;
 use skelpy_core::syntax::ast::{Item, ItemKind};
 use skelpy_core::syntax::parser::{item_kind, parse};
 use skelpy_core::syntax::show::show_expr;
@@ -20,40 +21,41 @@ fn root() -> std::path::PathBuf {
 
 fn name_of(item: &ItemKind) -> String {
     match item {
-        ItemKind::Shared { name, .. }
-        | ItemKind::Record { name, .. }
-        | ItemKind::Purpose { name, .. }
-        | ItemKind::View { name, .. }
-        | ItemKind::Message { name, .. }
-        | ItemKind::Pure { name, .. }
-        | ItemKind::Effect { name, .. }
+        ItemKind::Shared(ast::Shared { name, .. })
+        | ItemKind::Record(ast::Record { name, .. })
+        | ItemKind::Purpose(ast::Purpose { name, .. })
+        | ItemKind::View(ast::View { name, .. })
+        | ItemKind::Message(ast::Message { name, .. })
+        | ItemKind::Pure(ast::Pure { name, .. })
+        | ItemKind::Effect(ast::Effect { name, .. })
         | ItemKind::Relation { name, .. }
-        | ItemKind::Flow { name, .. }
-        | ItemKind::Enum { name, .. }
-        | ItemKind::Test { name, .. }
-        | ItemKind::Component { name, .. }
+        | ItemKind::Flow(ast::Flow { name, .. })
+        | ItemKind::Enum(ast::Enum { name, .. })
+        | ItemKind::Test(ast::Test { name, .. })
+        | ItemKind::Component(ast::Component { name, .. })
         | ItemKind::OldComponent { name, .. }
         | ItemKind::Asset { name, .. }
-        | ItemKind::Widget { name, .. }
-        | ItemKind::Every { name, .. }
-        | ItemKind::Gate { name, .. } => name.clone(),
+        | ItemKind::Widget(ast::Widget { name, .. })
+        | ItemKind::Every(ast::Every { name, .. })
+        | ItemKind::Gate(ast::Gate { name, .. }) => name.clone(),
         ItemKind::Screen(screen) => screen.name.clone(),
         ItemKind::OldScreen(screen) => screen.name.clone(),
         ItemKind::Secret(secret) => secret.name.clone(),
-        ItemKind::Migrate { record, .. } | ItemKind::Tenant { record, .. } => record.clone(),
+        ItemKind::Migrate(ast::Migrate { record, .. }) | ItemKind::Tenant { record, .. } => record.clone(),
         ItemKind::Use { package, .. } => package.clone(),
         ItemKind::Import { module, .. } => module.clone(),
-        ItemKind::Retired(_) | ItemKind::Sheet { .. } | ItemKind::Texts { .. } | ItemKind::Invariant { .. } => {
-            String::new()
-        }
+        ItemKind::Retired(_)
+        | ItemKind::Sheet { .. }
+        | ItemKind::Texts { .. }
+        | ItemKind::Invariant(ast::Invariant { .. }) => String::new(),
     }
 }
 
 fn sketch(item: &Item) -> Json {
     let alone = match &item.kind {
-        ItemKind::Shared { init, .. } => Some(init),
-        ItemKind::Pure { body, .. } | ItemKind::Migrate { body, .. } => Some(body),
-        ItemKind::Invariant { expr, .. } => Some(expr),
+        ItemKind::Shared(ast::Shared { init, .. }) => Some(init),
+        ItemKind::Pure(ast::Pure { body, .. }) | ItemKind::Migrate(ast::Migrate { body, .. }) => Some(body),
+        ItemKind::Invariant(ast::Invariant { expr, .. }) => Some(expr),
         _ => None,
     };
     let mut out = json!({
@@ -130,6 +132,7 @@ fn every_program_of_the_cases_and_every_text_of_the_grammar_is_read_as_the_types
 // What the parser reads on a line, as the grammar's `~` says it: on the line where what comes before ends, ported with
 // the assertions of `test/grammar.test.ts`.
 mod on_a_line {
+    use skelpy_core::syntax::ast;
     use skelpy_core::syntax::ast::{Aggregate, ExprKind, Item, ItemKind, Stmt, StmtKind};
     use skelpy_core::syntax::parser::parse;
 
@@ -139,14 +142,14 @@ mod on_a_line {
 
     fn body(source: &str) -> Vec<Stmt> {
         match first(&format!("effect e() {{\n{source}\n}}")).kind {
-            ItemKind::Effect { body, .. } => body,
+            ItemKind::Effect(ast::Effect { body, .. }) => body,
             other => panic!("{other:?}"),
         }
     }
 
     fn init(source: &str) -> ExprKind {
         match first(source).kind {
-            ItemKind::Shared { init, .. } => init.kind,
+            ItemKind::Shared(ast::Shared { init, .. }) => init.kind,
             other => panic!("{other:?}"),
         }
     }
@@ -183,11 +186,16 @@ mod on_a_line {
 
     #[test]
     fn a_comma_after_a_field_s_purposes_that_the_next_field_follows_is_the_record_s() {
-        let ItemKind::Record { fields, .. } = first("record R { a: Text for support, b: Int }").kind else { panic!() };
+        let ItemKind::Record(ast::Record { fields, .. }) = first("record R { a: Text for support, b: Int }").kind
+        else {
+            panic!()
+        };
         let read: Vec<(String, Option<Vec<String>>)> =
             fields.into_iter().map(|field| (field.name, field.purposes)).collect();
         assert_eq!(read, [("a".to_string(), Some(vec!["support".to_string()])), ("b".to_string(), None)]);
-        let ItemKind::Record { fields, .. } = first("record R { personal a of b:\n  Text keep 2.years }").kind else {
+        let ItemKind::Record(ast::Record { fields, .. }) =
+            first("record R { personal a of b:\n  Text keep 2.years }").kind
+        else {
             panic!()
         };
         assert_eq!(fields[0].keep, Some(2.0 * 365.0 * 86_400_000.0));
