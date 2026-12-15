@@ -1,0 +1,627 @@
+//! A program compiled once for the world that runs it: each expression of an effect, a test, an invariant, a job of
+//! `every`, a screen's start values, and a message's `allow` to a function of the evaluator's code, and each statement
+//! to a step whose names are places in a frame, so a call reads its names without looking them up.
+
+use skelpy_core::check::effects::analyze_effect;
+use skelpy_core::check::personal::personal_locks;
+use skelpy_core::check::program::{Program, QueueNeed};
+use skelpy_core::check::walk::walk_expr;
+use skelpy_core::eval::code::Code;
+use skelpy_core::syntax::ast::{self, CallRef, Expr, ExprKind, ItemKind, Param, Path, Step, Stmt, StmtKind};
+use skelpy_core::syntax::show::show_expr;
+use std::collections::HashMap;
+use std::sync::Arc;
+
+/// An expression of the code, and the places of the frame whose values it is given, in the order of its parameters.
+#[derive(Debug)]
+pub(crate) struct Ex {
+    pub(crate) func: usize,
+    pub(crate) args: Box<[u16]>,
+}
+
+/// A condition and the places of the frame the names it binds go to, in the order the code gives their values.
+#[derive(Debug)]
+pub(crate) struct Cond {
+    pub(crate) ex: Ex,
+    pub(crate) binds: Box<[u16]>,
+}
+
+/// A call of an effect a line makes: `place(3) as anna in acme`.
+#[derive(Debug)]
+pub(crate) struct Invoke {
+    pub(crate) name: Arc<str>,
+    pub(crate) args: Vec<Ex>,
+    pub(crate) as_: Option<Arc<str>>,
+    pub(crate) in_: Option<Ex>,
+}
+
+/// What a write changes of a shared name: a field of a row, a row, the whole of it, or a field of a record.
+#[derive(Debug)]
+pub(crate) enum Shape {
+    RowField { key: Ex, field: Arc<str> },
+    Row { key: Ex },
+    Whole,
+    Field { field: Arc<str> },
+    // A path the checker refuses, said as it is written.
+    Other(String),
+}
+
+/// `name <- value`.
+#[derive(Debug)]
+pub(crate) struct Write {
+    pub(crate) root: usize,
+    pub(crate) shape: Shape,
+    pub(crate) value: Ex,
+    pub(crate) files: Option<Vec<String>>,
+}
+
+/// A message named by `then` or `else`, with its arguments.
+#[derive(Debug)]
+pub(crate) struct Follow {
+    pub(crate) name: Arc<str>,
+    pub(crate) args: Vec<Ex>,
+}
+
+/// `after ms name(args) in org key k then done(k) else undone(k)`.
+#[derive(Debug)]
+pub(crate) struct After {
+    pub(crate) ms: i64,
+    pub(crate) name: Arc<str>,
+    pub(crate) args: Vec<Ex>,
+    pub(crate) in_: Option<Ex>,
+    pub(crate) key: Option<Ex>,
+    /// The connection of a write to a database: its name, and its place in the frame when the frame holds it.
+    pub(crate) exec: Option<(String, Option<u16>)>,
+    pub(crate) then: Option<Follow>,
+    pub(crate) undo: Option<Follow>,
+}
+
+/// A statement, with the line it is on.
+#[derive(Debug)]
+pub(crate) struct St {
+    pub(crate) line: u32,
+    pub(crate) kind: Sk,
+}
+
+/// The forms of a statement as the world runs it.
+#[derive(Debug)]
+pub(crate) enum Sk {
+    Let {
+        slot: u16,
+        value: Ex,
+    },
+    LetCall {
+        slot: u16,
+        call: Invoke,
+    },
+    Call(Invoke),
+    Session {
+        name: Arc<str>,
+        slot: u16,
+    },
+    Database {
+        name: String,
+    },
+    Close(Arc<str>),
+    QueueFull {
+        name: String,
+        body: Vec<St>,
+    },
+    /// `name = value`: a name of the caller's window, or in a test the start of a shared name, which a later line reads
+    /// from the state and not from the frame.
+    Assign {
+        name: Arc<str>,
+        slot: Option<u16>,
+        value: Ex,
+        shared: Option<usize>,
+    },
+    Forget(Ex),
+    Write(Box<Write>),
+    Reject(Ex),
+    Result(Ex),
+    After(Box<After>),
+    Stop {
+        name: Arc<str>,
+        args: Vec<Ex>,
+    },
+    Drop {
+        root: usize,
+        key: Option<Ex>,
+    },
+    At {
+        ms: i64,
+        body: Vec<St>,
+    },
+    GateCall {
+        name: Arc<str>,
+        key: String,
+        body: Vec<St>,
+    },
+    /// `expect value`, with each row it reads a field of, in the order they are written, and where the rows inside
+    /// each end, so a row that does not read is passed over with what is inside it.
+    Expect {
+        value: Ex,
+        shown: String,
+        rows: Vec<Row>,
+    },
+    ExpectFailure(String),
+    ExpectReject(String),
+    Tell {
+        op: String,
+        arg: String,
+        args: Vec<Ex>,
+        in_: Option<Ex>,
+    },
+    For {
+        item: u16,
+        name: String,
+        list: Ex,
+        limit: i64,
+        shown: String,
+        body: Vec<St>,
+    },
+    If {
+        cond: Cond,
+        then: Vec<St>,
+        els: Vec<St>,
+    },
+}
+
+/// A row an expectation reads a field of, `orders[id].qty`: the row, how it is written, and the place after the last
+/// row inside it.
+#[derive(Debug)]
+pub(crate) struct Row {
+    pub(crate) ex: Ex,
+    pub(crate) shown: String,
+    pub(crate) end: usize,
+}
+
+/// A parameter of an effect, as a call reads it.
+#[derive(Debug)]
+pub(crate) struct ParamOf {
+    pub(crate) name: Arc<str>,
+    pub(crate) personal: Option<String>,
+    pub(crate) secret: bool,
+}
+
+/// An effect: its parameters, its `allow`, its other statements, how many places its frame has, the first its
+/// parameters, and what it holds while it runs.
+#[derive(Debug)]
+pub(crate) struct EffectCode {
+    pub(crate) name: Arc<str>,
+    pub(crate) params: Vec<ParamOf>,
+    pub(crate) allow: Option<Ex>,
+    pub(crate) body: Vec<St>,
+    pub(crate) slots: usize,
+    pub(crate) needs: Vec<QueueNeed>,
+}
+
+/// A test: its name, its lines, and how many places its frame has.
+#[derive(Debug)]
+pub(crate) struct TestCode {
+    pub(crate) name: String,
+    pub(crate) body: Vec<St>,
+    pub(crate) slots: usize,
+}
+
+/// A job of `every`.
+#[derive(Debug)]
+pub(crate) struct EveryCode {
+    pub(crate) name: Arc<str>,
+    pub(crate) args: Vec<Ex>,
+    pub(crate) ms: i64,
+    pub(crate) daily: Option<ast::Daily>,
+}
+
+/// A screen: the start of each name it keeps for its window, its `allow` over its parameters, and its parameters.
+#[derive(Debug)]
+pub(crate) struct ScreenCode {
+    pub(crate) name: Arc<str>,
+    pub(crate) locals: Vec<(Arc<str>, Ex)>,
+    pub(crate) presence: Vec<(Arc<str>, Ex)>,
+    pub(crate) allow: Option<Ex>,
+}
+
+/// A message: its record, the fields it carries, and its `allow` over the fields of the row it is made of.
+#[derive(Debug)]
+pub(crate) struct MessageCode {
+    pub(crate) of: String,
+    pub(crate) fields: Vec<String>,
+    pub(crate) allow: Option<Ex>,
+}
+
+/// A program compiled for the world.
+pub(crate) struct Compiled {
+    pub(crate) code: Code,
+    pub(crate) shared: Vec<Arc<str>>,
+    pub(crate) shared_at: HashMap<Arc<str>, usize>,
+    pub(crate) collection: Vec<bool>,
+    pub(crate) starts: Vec<Ex>,
+    pub(crate) effects: Vec<EffectCode>,
+    pub(crate) effect_at: HashMap<Arc<str>, usize>,
+    pub(crate) tests: Vec<TestCode>,
+    pub(crate) invariants: Vec<(Ex, String)>,
+    pub(crate) everies: Vec<EveryCode>,
+    pub(crate) screens: Vec<ScreenCode>,
+    pub(crate) screen_at: HashMap<Arc<str>, usize>,
+    pub(crate) messages: HashMap<String, MessageCode>,
+    /// What each name the code reads and does not make is, by its place among them.
+    pub(crate) sources: Vec<super::scope::Source>,
+}
+
+impl Compiled {
+    pub(crate) fn new(prog: &Program) -> Compiled {
+        let mut code = Code::new(prog);
+        let shared: Vec<Arc<str>> = prog.shared.keys().map(Arc::from).collect();
+        let shared_at = shared.iter().enumerate().map(|(at, name)| (name.clone(), at)).collect();
+        let decls: Vec<&ast::Shared> = prog.shared.keys().filter_map(|name| prog.shared_of(name)).collect();
+        let collection = decls.iter().map(|decl| matches!(decl.init.kind, ExprKind::List(_))).collect();
+        let starts = decls.iter().map(|decl| constant(&mut code, &decl.init)).collect();
+        let mut compiled = Compiled {
+            code,
+            shared,
+            shared_at,
+            collection,
+            starts,
+            effects: Vec::new(),
+            effect_at: HashMap::new(),
+            tests: Vec::new(),
+            invariants: Vec::new(),
+            everies: Vec::new(),
+            screens: Vec::new(),
+            screen_at: HashMap::new(),
+            messages: HashMap::new(),
+            sources: Vec::new(),
+        };
+        for name in prog.effects.keys() {
+            let Some(effect) = prog.effect(name) else { continue };
+            let at = compiled.effects.len();
+            let made = compiled.effect(prog, effect);
+            compiled.effect_at.insert(made.name.clone(), at);
+            compiled.effects.push(made);
+        }
+        for at in &prog.tests {
+            if let ItemKind::Test(test) = &prog.item(*at).kind {
+                let mut scope = Scope::default();
+                let body = compiled.block(prog, &test.body, &mut scope, true);
+                compiled.tests.push(TestCode { name: test.name.clone(), body, slots: scope.max });
+            }
+        }
+        for at in &prog.invariants {
+            if let ItemKind::Invariant(rule) = &prog.item(*at).kind {
+                let ex = constant(&mut compiled.code, &rule.expr);
+                compiled.invariants.push((ex, rule.text.clone()));
+            }
+        }
+        for at in &prog.everies {
+            if let ItemKind::Every(job) = &prog.item(*at).kind {
+                let args = job.args.iter().map(|arg| constant(&mut compiled.code, arg)).collect();
+                #[allow(clippy::cast_possible_truncation)]
+                let ms = job.ms as i64;
+                compiled.everies.push(EveryCode { name: job.name.as_str().into(), args, ms, daily: job.daily.clone() });
+            }
+        }
+        for name in prog.screens.keys() {
+            let Some(screen) = prog.screen(name) else { continue };
+            let made = compiled.screen(screen);
+            compiled.screen_at.insert(made.name.clone(), compiled.screens.len());
+            compiled.screens.push(made);
+        }
+        for name in prog.messages.keys() {
+            let Some(message) = prog.message(name) else { continue };
+            let fields: Vec<String> = prog
+                .record(&message.of)
+                .map(|record| record.fields.iter().map(|field| field.name.clone()).collect())
+                .unwrap_or_default();
+            let params: Vec<&str> = fields.iter().map(String::as_str).collect();
+            let allow = message.allow.as_ref().map(|allow| Ex {
+                func: compiled.code.add(allow, &params),
+                args: (0..params.len()).map(slot_of).collect(),
+            });
+            compiled.messages.insert(
+                name.to_string(),
+                MessageCode { of: message.of.clone(), fields: message.fields.clone(), allow },
+            );
+        }
+        compiled.sources = super::scope::sources(prog, &compiled);
+        compiled
+    }
+
+    fn effect(&mut self, prog: &Program, effect: &ast::Effect) -> EffectCode {
+        let mut scope = Scope::default();
+        for param in &effect.params {
+            scope.bind(&param.name);
+        }
+        let allow = effect.body.iter().find_map(|stmt| match &stmt.kind {
+            StmtKind::Allow(expr) => Some(expr),
+            _ => None,
+        });
+        let allow = allow.map(|expr| self.ex(expr, &scope));
+        let body = self.block(prog, &effect.body, &mut scope, false);
+        let mut needs = analyze_effect(prog, effect).needs;
+        needs.extend(personal_locks(prog, effect));
+        EffectCode {
+            name: effect.name.as_str().into(),
+            params: effect.params.iter().map(param_of).collect(),
+            allow,
+            body,
+            slots: scope.max,
+            needs,
+        }
+    }
+
+    fn screen(&mut self, screen: &ast::Screen) -> ScreenCode {
+        let named = |stmts: &[Stmt], code: &mut Code| -> Vec<(Arc<str>, Ex)> {
+            stmts
+                .iter()
+                .filter_map(|stmt| match &stmt.kind {
+                    StmtKind::Local { name, expr } | StmtKind::Presence { name, expr, .. } => {
+                        Some((Arc::from(name.as_str()), constant(code, expr)))
+                    }
+                    _ => None,
+                })
+                .collect()
+        };
+        let locals = named(&screen.locals, &mut self.code);
+        let presence = named(&screen.presence, &mut self.code);
+        let params: Vec<&str> = screen.params.iter().map(|param| param.name.as_str()).collect();
+        let allow = screen
+            .allow
+            .as_ref()
+            .map(|allow| Ex { func: self.code.add(allow, &params), args: (0..params.len()).map(slot_of).collect() });
+        ScreenCode { name: screen.name.as_str().into(), locals, presence, allow }
+    }
+
+    // An expression, given the names of the frame it reads.
+    fn ex(&mut self, expr: &Expr, scope: &Scope) -> Ex {
+        let (params, args) = scope.read_by(expr);
+        Ex { func: self.code.add(expr, &params), args }
+    }
+
+    fn cond(&mut self, expr: &Expr, scope: &mut Scope) -> (Cond, usize) {
+        let (params, args) = scope.read_by(expr);
+        let func = self.code.add_bound(expr, &params);
+        let names: Vec<String> = self.code.binds(func).into_iter().map(str::to_string).collect();
+        let mark = scope.names.len();
+        let binds = names.iter().map(|name| scope.fresh(name)).collect();
+        (Cond { ex: Ex { func, args }, binds }, mark)
+    }
+
+    fn invoke(&mut self, name: &str, args: &[Expr], as_: Option<&String>, in_: Option<&Expr>, scope: &Scope) -> Invoke {
+        Invoke {
+            name: name.into(),
+            args: args.iter().map(|arg| self.ex(arg, scope)).collect(),
+            as_: as_.map(|name| name.as_str().into()),
+            in_: in_.map(|expr| self.ex(expr, scope)),
+        }
+    }
+
+    fn follow(&mut self, call: &CallRef, scope: &Scope) -> Follow {
+        Follow { name: call.name.as_str().into(), args: call.args.iter().map(|arg| self.ex(arg, scope)).collect() }
+    }
+
+    fn root(&self, path: &Path) -> usize {
+        *self.shared_at.get(path.root.as_str()).unwrap_or(&usize::MAX)
+    }
+
+    // The statements of a block. A name a `let` binds is there after the block, as the first build keeps one; the
+    // item of a `for` and the names a condition binds are there only inside it.
+    #[allow(clippy::too_many_lines)]
+    fn block(&mut self, prog: &Program, stmts: &[Stmt], scope: &mut Scope, in_test: bool) -> Vec<St> {
+        let mut out = Vec::new();
+        for stmt in stmts {
+            let kind = match &stmt.kind {
+                StmtKind::Allow(_)
+                | StmtKind::Local { .. }
+                | StmtKind::Presence { .. }
+                | StmtKind::Own { .. }
+                | StmtKind::Derived { .. } => continue,
+                StmtKind::Let { name, expr } => match &expr.kind {
+                    ExprKind::Call { name: called, args, as_, in_ } if prog.effects.contains(called) => {
+                        let call = self.invoke(called, args, as_.as_ref(), in_.as_deref(), scope);
+                        Sk::LetCall { slot: scope.bind(name), call }
+                    }
+                    _ => {
+                        let value = self.ex(expr, scope);
+                        Sk::Let { slot: scope.bind(name), value }
+                    }
+                },
+                StmtKind::Call { name, args, as_, in_ } => {
+                    Sk::Call(self.invoke(name, args, as_.as_ref(), in_.as_ref(), scope))
+                }
+                StmtKind::Session(name) => Sk::Session { name: name.as_str().into(), slot: scope.bind(name) },
+                StmtKind::Close(name) => Sk::Close(name.as_str().into()),
+                StmtKind::Database { name, .. } => Sk::Database { name: name.clone() },
+                StmtKind::QueueFull { name, body } => {
+                    Sk::QueueFull { name: name.clone(), body: self.block(prog, body, scope, in_test) }
+                }
+                StmtKind::Assign { name, expr } => {
+                    let value = self.ex(expr, scope);
+                    let shared = if in_test { self.shared_at.get(name.as_str()).copied() } else { None };
+                    let slot = if shared.is_some() { None } else { Some(scope.bind(name)) };
+                    Sk::Assign { name: name.as_str().into(), slot, value, shared }
+                }
+                StmtKind::Forget(expr) => Sk::Forget(self.ex(expr, scope)),
+                StmtKind::Write { path, expr, files } => {
+                    let index = path.steps.iter().find_map(|step| match step {
+                        Step::Index(key) => Some(key),
+                        Step::Field { .. } => None,
+                    });
+                    let named = path.steps.iter().find_map(|step| match step {
+                        Step::Field { name, .. } => Some(name),
+                        Step::Index(_) => None,
+                    });
+                    let shape = match (index, named) {
+                        (Some(key), Some(field)) => {
+                            Shape::RowField { key: self.ex(key, scope), field: field.as_str().into() }
+                        }
+                        (Some(key), None) if path.steps.len() == 1 => Shape::Row { key: self.ex(key, scope) },
+                        _ if path.steps.is_empty() => Shape::Whole,
+                        (None, Some(field)) if path.steps.len() == 1 => Shape::Field { field: field.as_str().into() },
+                        _ => Shape::Other(skelpy_core::syntax::show::show_path(path)),
+                    };
+                    let value = self.ex(expr, scope);
+                    Sk::Write(Box::new(Write { root: self.root(path), shape, value, files: files.clone() }))
+                }
+                StmtKind::Reject(expr) => Sk::Reject(self.ex(expr, scope)),
+                StmtKind::Result(expr) => Sk::Result(self.ex(expr, scope)),
+                StmtKind::After(after) => {
+                    #[allow(clippy::cast_possible_truncation)]
+                    let ms = after.ms as i64;
+                    Sk::After(Box::new(After {
+                        ms,
+                        name: after.name.as_str().into(),
+                        args: after.args.iter().map(|arg| self.ex(arg, scope)).collect(),
+                        in_: after.in_.as_ref().map(|expr| self.ex(expr, scope)),
+                        key: after.key.as_ref().map(|expr| self.ex(expr, scope)),
+                        exec: after.exec.as_ref().map(|conn| (conn.clone(), scope.slot(conn))),
+                        then: after.then.as_ref().map(|call| self.follow(call, scope)),
+                        undo: after.compensate.as_ref().map(|call| self.follow(call, scope)),
+                    }))
+                }
+                StmtKind::Stop { name, args } => {
+                    Sk::Stop { name: name.as_str().into(), args: args.iter().map(|arg| self.ex(arg, scope)).collect() }
+                }
+                StmtKind::Drop(path) => {
+                    let key = path.steps.iter().find_map(|step| match step {
+                        Step::Index(key) => Some(key),
+                        Step::Field { .. } => None,
+                    });
+                    Sk::Drop { root: self.root(path), key: key.map(|key| self.ex(key, scope)) }
+                }
+                StmtKind::At { ms, body } => {
+                    #[allow(clippy::cast_possible_truncation)]
+                    let ms = *ms as i64;
+                    Sk::At { ms, body: self.block(prog, body, scope, in_test) }
+                }
+                StmtKind::GateCall { name, key, body } => Sk::GateCall {
+                    name: name.as_str().into(),
+                    key: key.clone(),
+                    body: self.block(prog, body, scope, in_test),
+                },
+                StmtKind::Expect(expr) => {
+                    let mut rows = Vec::new();
+                    self.rows(expr, scope, &mut rows);
+                    Sk::Expect { value: self.ex(expr, scope), shown: show_expr(expr), rows }
+                }
+                StmtKind::ExpectFailure(name) => Sk::ExpectFailure(name.clone()),
+                StmtKind::ExpectReject(text) => Sk::ExpectReject(text.clone()),
+                StmtKind::Tell { op, arg, args, in_ } => Sk::Tell {
+                    op: op.clone(),
+                    arg: arg.clone(),
+                    args: args.iter().map(|arg| self.ex(arg, scope)).collect(),
+                    in_: in_.as_ref().map(|expr| self.ex(expr, scope)),
+                },
+                StmtKind::For { item, list, limit, body } => {
+                    let list_ex = self.ex(list, scope);
+                    let mark = scope.names.len();
+                    let slot = scope.fresh(item);
+                    let body = self.block(prog, body, scope, in_test);
+                    scope.unbind(mark, 1);
+                    Sk::For {
+                        item: slot,
+                        name: item.clone(),
+                        list: list_ex,
+                        limit: *limit,
+                        shown: show_expr(list),
+                        body,
+                    }
+                }
+                StmtKind::If { cond, then, els } => {
+                    let (cond, mark) = self.cond(cond, scope);
+                    let bound = cond.binds.len();
+                    let then = self.block(prog, then, scope, in_test);
+                    scope.unbind(mark, bound);
+                    let els = self.block(prog, els, scope, in_test);
+                    Sk::If { cond, then, els }
+                }
+            };
+            out.push(St { line: stmt.span.line, kind });
+        }
+        out
+    }
+}
+
+impl Compiled {
+    // The rows an expectation reads a field of, each before the ones inside it.
+    fn rows(&mut self, expr: &Expr, scope: &Scope, out: &mut Vec<Row>) {
+        let at = out.len();
+        if let ExprKind::Field { a, .. } = &expr.kind
+            && matches!(a.kind, ExprKind::Index { .. })
+        {
+            out.push(Row { ex: self.ex(a, scope), shown: show_expr(a), end: 0 });
+        }
+        for child in skelpy_core::check::walk::children(expr) {
+            self.rows(child, scope, out);
+        }
+        if at < out.len() && out[at].end == 0 {
+            out[at].end = out.len();
+        }
+    }
+}
+
+fn param_of(param: &Param) -> ParamOf {
+    ParamOf { name: param.name.as_str().into(), personal: param.personal.clone(), secret: param.secret }
+}
+
+fn slot_of(at: usize) -> u16 {
+    u16::try_from(at).expect("a frame of fewer than 65536 names")
+}
+
+// An expression that reads no name of a frame.
+fn constant(code: &mut Code, expr: &Expr) -> Ex {
+    Ex { func: code.add(expr, &[]), args: Box::new([]) }
+}
+
+/// The names of a frame while a body is compiled: each with its place, the last of a name the one it reads.
+#[derive(Default)]
+struct Scope {
+    names: Vec<(String, u16)>,
+    next: u16,
+    max: usize,
+}
+
+impl Scope {
+    // A name bound by `let`, `=`, or `session`: the place it has, or a new one.
+    fn bind(&mut self, name: &str) -> u16 {
+        if let Some((_, slot)) = self.names.iter().rev().find(|(held, _)| held == name) {
+            return *slot;
+        }
+        self.fresh(name)
+    }
+
+    // A name bound inside a block alone, which covers a name of the same spelling until the block ends.
+    fn fresh(&mut self, name: &str) -> u16 {
+        let slot = self.next;
+        self.next += 1;
+        self.max = self.max.max(usize::from(self.next));
+        self.names.push((name.to_string(), slot));
+        slot
+    }
+
+    // The place of a name, when the frame holds it.
+    fn slot(&self, name: &str) -> Option<u16> {
+        self.names.iter().rev().find(|(held, _)| held == name).map(|(_, slot)| *slot)
+    }
+
+    // The `count` names bound at `mark` taken away, and those bound after them, by `let`, kept.
+    fn unbind(&mut self, mark: usize, count: usize) {
+        self.names.drain(mark..mark + count);
+    }
+
+    // The names of the frame an expression reads, as parameters, and their places.
+    fn read_by(&self, expr: &Expr) -> (Vec<&str>, Box<[u16]>) {
+        let mut params: Vec<&str> = Vec::new();
+        let mut args: Vec<u16> = Vec::new();
+        walk_expr(expr, &mut |e| {
+            if let ExprKind::Name(name) = &e.kind
+                && !params.contains(&name.as_str())
+                && let Some((held, slot)) = self.names.iter().rev().find(|(held, _)| held == name)
+            {
+                params.push(held.as_str());
+                args.push(*slot);
+            }
+        });
+        (params, args.into_boxed_slice())
+    }
+}

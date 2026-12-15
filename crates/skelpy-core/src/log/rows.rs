@@ -4,7 +4,7 @@
 use super::event::record;
 use crate::text;
 use crate::value::Value;
-use crate::value::list::List;
+use crate::value::list::{List, Slot};
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 
@@ -59,8 +59,28 @@ pub fn row_patch(before: &Value, after: &Value) -> Option<Value> {
     if !prev.iter().all(|row| written_id(row).is_some()) {
         return None;
     }
-    let gone = &prev[start..prev.len() - end];
-    let fresh = &next[start..next.len() - end];
+    patch_of(&prev[start..prev.len() - end], &next[start..next.len() - end])
+}
+
+/// Whether every row of a list is known by an `id`, as a collection written by its rows is.
+#[must_use]
+pub fn rows_known(rows: &List) -> bool {
+    rows.iter().all(|row| written_id(row).is_some())
+}
+
+/// The rows a write of a collection changed, from rows that were all known by an `id`, when the write says which
+/// slots of the list it touched: what was in them before, and what is in them after, so the patch costs the rows
+/// written and not the rows the collection holds. None when a row written is not known by an `id`.
+#[must_use]
+pub fn row_patch_at(before: &List, after: &List, slots: &[Slot]) -> Option<Value> {
+    let gone: Vec<Value> = slots.iter().filter_map(|slot| before.row(*slot).cloned()).collect();
+    let fresh: Vec<Value> = slots.iter().filter_map(|slot| after.row(*slot).cloned()).collect();
+    patch_of(&gone, &fresh)
+}
+
+// The patch of the rows that were there and the rows that are there now: each row taken away, changed, or made, by
+// its `id`, in the order of the keys of their ids.
+fn patch_of(gone: &[Value], fresh: &[Value]) -> Option<Value> {
     if !fresh.iter().all(|row| written_id(row).is_some()) {
         return None;
     }

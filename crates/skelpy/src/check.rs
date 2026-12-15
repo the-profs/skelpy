@@ -50,8 +50,8 @@ pub fn entry_of(path: &str) -> Result<String, String> {
     Ok(join(path, &main))
 }
 
-// Two paths joined with `/`, `.` and empty parts left out and `..` taking the part before it away, as Node's `join`.
-fn join(dir: &str, file: &str) -> String {
+/// Two paths joined with `/`, `.` and empty parts left out and `..` taking the part before it away, as Node's `join`.
+pub fn join(dir: &str, file: &str) -> String {
     let mut parts: Vec<&str> = Vec::new();
     let absolute = dir.starts_with('/');
     for part in dir.split(['/', '\\']).chain(file.split('/')) {
@@ -73,15 +73,16 @@ fn join(dir: &str, file: &str) -> String {
     }
 }
 
-/// The program of a file, read as the compiler reads it, with every file of its folder it reads.
-pub fn read_program(file: &str) -> Result<(String, Result<Program, Failure>, Reading), String> {
+/// The program of a file, read as the compiler reads it, with every file of its folder it reads; with `tests`, the test
+/// file beside each module is read as part of it.
+pub fn read_program(file: &str, tests: bool) -> Result<(String, Result<Program, Failure>, Reading), String> {
     let at = Path::new(file);
     let bytes = if at.is_file() { std::fs::read(at).ok() } else { None };
     let Some(bytes) = bytes else { return Err(format!("no file {file}")) };
     let source = read_source(&String::from_utf8_lossy(&bytes));
     let dir = at.parent().filter(|dir| !dir.as_os_str().is_empty()).unwrap_or(Path::new("."));
     let entry = at.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
-    let (result, reading) = resolve_program(&source, &DiskTree::new(dir), &entry, false);
+    let (result, reading) = resolve_program(&source, &DiskTree::new(dir), &entry, tests);
     Ok((source, result, reading))
 }
 
@@ -97,9 +98,9 @@ fn lines_of<'a>(source: &'a str, reading: &'a Reading) -> impl Fn(Option<&str>) 
 }
 
 /// The program of a file, checked, as every command that loads one reads it: a mistake in it is shown with its line,
-/// and the command ends.
-pub fn compiled(file: &str) -> Result<Program, End> {
-    let (source, result, reading) = read_program(file).map_err(End::Failed)?;
+/// and the command ends. With `tests`, its tests are read with it.
+pub fn compiled(file: &str, tests: bool) -> Result<Program, End> {
+    let (source, result, reading) = read_program(file, tests).map_err(End::Failed)?;
     match result {
         Ok(prog) => Ok(prog),
         Err(Failure::Said(why)) => Err(End::Failed(why)),
@@ -139,7 +140,7 @@ pub fn run(args: &Parsed) -> End {
             println!("nothing the compiler is sure how to mend");
         }
     }
-    let (source, result, reading) = match read_program(&file) {
+    let (source, result, reading) = match read_program(&file, false) {
         Ok(read) => read,
         Err(why) => return End::Failed(why),
     };

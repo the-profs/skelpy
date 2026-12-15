@@ -245,6 +245,12 @@ impl Code {
         self.pures.get(name).copied()
     }
 
+    /// The names a condition binds when it holds, in the order `Machine::run_bound` gives their values.
+    #[must_use]
+    pub fn binds(&self, func: usize) -> Vec<&str> {
+        self.funcs[func].binds.iter().map(|(name, _)| name.as_str()).collect()
+    }
+
     /// An expression as a function of the names given, in their order: its value.
     pub fn add(&mut self, expr: &Expr, params: &[&str]) -> usize {
         let func = self.compile("", params, expr, false);

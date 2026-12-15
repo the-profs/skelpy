@@ -45,14 +45,24 @@ impl Machine {
         &mut self,
         code: &Code,
         func: usize,
-        args: Vec<Value>,
+        args: impl IntoIterator<Item = Value>,
         hooks: &mut dyn Hooks,
         names: &dyn Names,
     ) -> Result<Value, Stop> {
-        self.run_bound(code, func, args, hooks, names).map(|(value, _)| value)
+        self.stack.clear();
+        self.frames.clear();
+        self.gathered.clear();
+        self.walks.clear();
+        self.depth = 0;
+        let mut run = Run { code, hooks, names };
+        let f = &code.funcs[func];
+        let base = self.enter(f, args);
+        self.exec(&mut run, f, base, 0, f.ops.len())?;
+        Ok(self.stack.pop().expect("a function leaves its value"))
     }
 
-    /// The value of a condition of the code given its arguments, and the names it binds when it holds.
+    /// The value of a condition of the code given its arguments, and, when it holds, the values of the names it binds,
+    /// in the order `Code::binds` names them.
     ///
     /// # Errors
     /// As `run`.
@@ -63,30 +73,22 @@ impl Machine {
         &mut self,
         code: &Code,
         func: usize,
-        args: Vec<Value>,
+        args: impl IntoIterator<Item = Value>,
         hooks: &mut dyn Hooks,
         names: &dyn Names,
-    ) -> Result<(Value, Vec<(String, Value)>), Stop> {
-        self.stack.clear();
-        self.frames.clear();
-        self.gathered.clear();
-        self.walks.clear();
-        self.depth = 0;
-        let mut run = Run { code, hooks, names };
-        let f = &code.funcs[func];
-        let base = self.enter(f, args);
-        self.exec(&mut run, f, base, 0, f.ops.len())?;
-        let value = self.stack.pop().expect("a function leaves its value");
-        let binds = if value.is_truthy() {
-            f.binds.iter().map(|(name, slot)| (name.clone(), self.frames[base + usize::from(*slot)].clone())).collect()
-        } else {
-            Vec::new()
-        };
-        Ok((value, binds))
+        binds: &mut Vec<Value>,
+    ) -> Result<Value, Stop> {
+        let value = self.run(code, func, args, hooks, names)?;
+        binds.clear();
+        if value.is_truthy() {
+            // The frame of the function run is the first, and is there until the next run.
+            binds.extend(code.funcs[func].binds.iter().map(|(_, slot)| self.frames[usize::from(*slot)].clone()));
+        }
+        Ok(value)
     }
 
     // A frame for a function, its parameters given: where it starts.
-    fn enter(&mut self, f: &Func, args: Vec<Value>) -> usize {
+    fn enter(&mut self, f: &Func, args: impl IntoIterator<Item = Value>) -> usize {
         let base = self.frames.len();
         self.frames.resize(base + f.slots, Value::None);
         // A parameter not given is none.
@@ -156,7 +158,7 @@ impl Machine {
                 }
                 Op::Name { global, tag } => {
                     let name = &*code.globals()[global as usize];
-                    run.hooks.read(name);
+                    run.hooks.read(Global { at: global, name });
                     // Inside an organisation, anyone is anyone who belongs to it, so a guest's call or window reads it
                     // false.
                     let value = match run.names.value(Global { at: global, name }) {
@@ -644,10 +646,12 @@ mod tests {
         let func = code.add_bound(&pure.body, &["xs"]);
         let list = |n| Value::List(vec![Value::Int(n)].into());
         let mut machine = Machine::new();
-        let held = machine.run_bound(&code, func, vec![list(5)], &mut NoHooks, &NoNames).expect("it runs");
-        assert_eq!(held, (Value::Bool(true), vec![("first".to_string(), Value::Int(5))]));
-        let not = machine.run_bound(&code, func, vec![list(1)], &mut NoHooks, &NoNames).expect("it runs");
-        assert_eq!(not, (Value::Bool(false), Vec::new()));
+        let mut binds = Vec::new();
+        assert_eq!(code.binds(func), ["first"]);
+        let held = machine.run_bound(&code, func, vec![list(5)], &mut NoHooks, &NoNames, &mut binds).expect("it runs");
+        assert_eq!((held, binds.clone()), (Value::Bool(true), vec![Value::Int(5)]));
+        let not = machine.run_bound(&code, func, vec![list(1)], &mut NoHooks, &NoNames, &mut binds).expect("it runs");
+        assert_eq!((not, binds), (Value::Bool(false), Vec::new()));
     }
 
     #[test]

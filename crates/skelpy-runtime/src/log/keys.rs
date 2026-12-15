@@ -50,6 +50,34 @@ impl Keys {
         self.keys.get(subject).map(String::as_str)
     }
 
+    /// The key of a subject, made from the system's randomness when it has none.
+    ///
+    /// # Panics
+    /// When the system gives no randomness, which leaves nothing to seal a person's value with.
+    pub fn make(&mut self, subject: &str) -> &str {
+        self.keys.entry(subject.to_string()).or_insert_with(|| {
+            let mut bytes = [0u8; 32];
+            ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut bytes)
+                .expect("the system's randomness");
+            skelpy_core::value::hex(&bytes)
+        })
+    }
+
+    /// The keys of people forgotten deleted, with the keys of their values kept for a time.
+    pub fn drop_people(&mut self, people: &[String]) {
+        self.keys.retain(|subject, _| {
+            let person = subject.split_once('@').map_or(subject.as_str(), |(person, _)| person);
+            !people.iter().any(|gone| gone == person)
+        });
+    }
+
+    /// The keys of the days that ended by `now` deleted: what the program kept for a time with them is gone.
+    pub fn expire(&mut self, now: i64) {
+        self.keys.retain(|subject, _| {
+            subject.split_once('@').is_none_or(|(_, day)| day.parse::<i64>().map_or(true, |day| day > now))
+        });
+    }
+
     /// A key brought from elsewhere, kept unless the subject has one.
     pub fn adopt(&mut self, subject: &str, key: &str) {
         self.keys.entry(subject.to_string()).or_insert_with(|| key.to_string());

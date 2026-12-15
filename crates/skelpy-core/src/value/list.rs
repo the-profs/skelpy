@@ -2,12 +2,13 @@
 //! a copy is a count, as the state, a call that runs on it, and a window's copy each keep their own; and indexed by the
 //! key each row answers to, its `id` or itself, so a row of a collection is found, changed, or dropped at the cost of
 //! the rows on its path, and not of the rows the collection holds. The index is made the second time a list is asked
-//! for a row by its key, and carried by each change to the list it makes.
+//! for a row by its key, and carried by each change to the list it makes. A list may also be indexed by what a field of
+//! its rows holds, as the rows of an organisation are found by its field, made when first asked and carried as well.
 
 use super::tree::{Cursor, Tree};
 use super::{Currency, Value};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, LazyLock, OnceLock};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock, PoisonError};
 
 /// Below this many rows a list is read row by row rather than through an index, which costs more to make.
 const SMALL: usize = 32;
@@ -72,11 +73,27 @@ struct Index {
     twins: bool,
 }
 
+// The rows by what a field of theirs holds, then by their number: a row whose field is not one key, or that has no
+// such field, is under none, and is one a reader tests itself.
+type ByField = Tree<(Option<RowKey>, u64), ()>;
+
+// The indexes of the fields a list was asked by, each with its field.
+type Fields = Vec<(Arc<str>, ByField)>;
+
 #[derive(Debug)]
 struct Inner {
     rows: Tree<u64, Value>,
     index: OnceLock<Index>,
     asked: AtomicBool,
+    fields: OnceLock<Mutex<Fields>>,
+}
+
+// What a field of a row holds, as a key.
+fn field_key(row: &Value, field: &str) -> Option<RowKey> {
+    match row {
+        Value::Rec(_) => RowKey::of(row.field(field)?.reveal()),
+        _ => None,
+    }
 }
 
 /// A list of values.
@@ -105,11 +122,104 @@ impl List {
     }
 
     fn of(rows: Tree<u64, Value>, index: Option<Index>) -> List {
+        List::with_fields(rows, index, None)
+    }
+
+    fn with_fields(rows: Tree<u64, Value>, index: Option<Index>, fields: Option<Fields>) -> List {
         let lock = OnceLock::new();
         if let Some(index) = index {
             let _ = lock.set(index);
         }
-        List(Arc::new(Inner { rows, index: lock, asked: AtomicBool::new(false) }))
+        let by = OnceLock::new();
+        if let Some(fields) = fields {
+            let _ = by.set(Mutex::new(fields));
+        }
+        List(Arc::new(Inner { rows, index: lock, asked: AtomicBool::new(false), fields: by }))
+    }
+
+    /// The rows whose field holds a key, with the rows whose field is not one key, which a reader tests itself, in
+    /// their order: through an index of the field, made the first time a long list is asked and carried by each change.
+    #[must_use]
+    pub fn rows_with(&self, field: &str, key: &Value) -> Vec<Slot> {
+        let wanted = RowKey::of(key);
+        if self.len() < SMALL || wanted.is_none() {
+            return self
+                .0
+                .rows
+                .iter()
+                .filter(|(_, row)| {
+                    let held = field_key(row, field);
+                    held.is_none() || held == wanted
+                })
+                .map(|(number, _)| Slot(*number))
+                .collect();
+        }
+        let fields = self.0.fields.get_or_init(|| Mutex::new(Vec::new()));
+        let mut fields = fields.lock().unwrap_or_else(PoisonError::into_inner);
+        let at = if let Some(at) = fields.iter().position(|(name, _)| **name == *field) {
+            at
+        } else {
+            let mut keys: Vec<((Option<RowKey>, u64), ())> =
+                self.0.rows.iter().map(|(number, row)| ((field_key(row, field), *number), ())).collect();
+            keys.sort_by(|a, b| a.0.cmp(&b.0));
+            fields.push((field.into(), Tree::from_sorted(keys)));
+            fields.len() - 1
+        };
+        let by = &fields[at].1;
+        let numbers = |key: Option<RowKey>| -> Vec<u64> {
+            let mut at = by.rank(&(key.clone(), 0));
+            let mut out = Vec::new();
+            while let Some(((held, number), ())) = by.nth(at) {
+                if *held != key {
+                    break;
+                }
+                out.push(*number);
+                at += 1;
+            }
+            out
+        };
+        let hit = numbers(wanted);
+        let loose = numbers(None);
+        // The two in the order of the rows, as their numbers are.
+        let mut all: Vec<u64> = Vec::with_capacity(hit.len() + loose.len());
+        let (mut a, mut b) = (hit.into_iter().peekable(), loose.into_iter().peekable());
+        loop {
+            match (a.peek(), b.peek()) {
+                (Some(x), Some(y)) if x <= y => all.extend(a.next()),
+                (Some(_) | None, Some(_)) => all.extend(b.next()),
+                (Some(_), None) => all.extend(a.next()),
+                (None, None) => break,
+            }
+        }
+        all.into_iter().map(Slot).collect()
+    }
+
+    // The indexes of fields after a change, when this list has any: a row's key taken away, and one put in.
+    fn carried_fields(
+        &self,
+        number: u64,
+        gone: Option<&Value>,
+        came: Option<&Value>,
+    ) -> Option<Vec<(Arc<str>, ByField)>> {
+        let fields = self.0.fields.get()?.lock().unwrap_or_else(PoisonError::into_inner);
+        if fields.is_empty() {
+            return None;
+        }
+        Some(
+            fields
+                .iter()
+                .map(|(field, by)| {
+                    let mut by = by.clone();
+                    if let Some(gone) = gone {
+                        by = by.remove(&(field_key(gone, field), number));
+                    }
+                    if let Some(came) = came {
+                        by = by.insert((field_key(came, field), number), ());
+                    }
+                    (field.clone(), by)
+                })
+                .collect(),
+        )
     }
 
     /// How many values it holds.
@@ -211,6 +321,18 @@ impl List {
         }
     }
 
+    /// Every row that answers to a key, in their order: through the index when no two rows share a key there.
+    #[must_use]
+    pub fn find_all(&self, key: &Value) -> Vec<Slot> {
+        if RowKey::of(key).is_some()
+            && let Some(index) = self.index()
+            && !index.twins
+        {
+            return self.find(key).into_iter().collect();
+        }
+        self.0.rows.iter().filter(|(_, row)| same_row(row, key)).map(|(number, _)| Slot(*number)).collect()
+    }
+
     /// The row in a slot.
     #[must_use]
     pub fn row(&self, slot: Slot) -> Option<&Value> {
@@ -259,21 +381,24 @@ impl List {
     pub fn push(&self, value: Value) -> List {
         let number = self.0.rows.last().map_or(0, |(number, _)| number + 1);
         let index = self.carried(number, None, Some(&value));
-        List::of(self.0.rows.insert(number, value), index)
+        let fields = self.carried_fields(number, None, Some(&value));
+        List::with_fields(self.0.rows.insert(number, value), index, fields)
     }
 
     /// The list with the row in a slot replaced, in its place.
     #[must_use]
     pub fn set(&self, slot: Slot, value: Value) -> List {
         let index = self.carried(slot.0, self.row(slot), Some(&value));
-        List::of(self.0.rows.insert(slot.0, value), index)
+        let fields = self.carried_fields(slot.0, self.row(slot), Some(&value));
+        List::with_fields(self.0.rows.insert(slot.0, value), index, fields)
     }
 
     /// The list without the row in a slot.
     #[must_use]
     pub fn remove(&self, slot: Slot) -> List {
         let index = self.carried(slot.0, self.row(slot), None);
-        List::of(self.0.rows.remove(&slot.0), index)
+        let fields = self.carried_fields(slot.0, self.row(slot), None);
+        List::with_fields(self.0.rows.remove(&slot.0), index, fields)
     }
 
     /// This list and then another.
@@ -391,6 +516,41 @@ mod tests {
         }
         assert!(list.iter().eq(model.iter()));
         assert_eq!(list.get(5), model.get(5));
+    }
+
+    #[test]
+    fn the_rows_of_a_field_are_found_as_a_scan_finds_them_through_every_change() {
+        let mut draw = numbers(7);
+        let made = |id: i64, org: Option<i64>| {
+            let mut fields = vec![("id".into(), Value::Int(id))];
+            if let Some(org) = org {
+                fields.push(("org".into(), Value::Int(org)));
+            }
+            Value::Rec(Arc::new(Rec::sorted(fields)))
+        };
+        let mut list: List = (0..100).map(|n| made(n, Some(n % 5))).collect();
+        for step in 0..3_000 {
+            let org = Value::Int(i64::try_from(draw(6)).expect("a number"));
+            let found: Vec<usize> = list.rows_with("org", &org).into_iter().map(|slot| list.place(slot)).collect();
+            let scan: Vec<usize> = list
+                .iter()
+                .enumerate()
+                .filter(|(_, row)| row.field("org").is_none_or(|held| *held == org))
+                .map(|(at, _)| at)
+                .collect();
+            assert_eq!(found, scan, "step {step}");
+            let at = usize::try_from(draw(u64::try_from(list.len()).expect("a length"))).expect("a place");
+            let slot = list.slot_at(at).expect("a slot");
+            let next = made(
+                i64::try_from(draw(1000)).expect("a number"),
+                (draw(7) > 0).then(|| i64::try_from(draw(6)).expect("a number")),
+            );
+            list = match draw(3) {
+                0 => list.remove(slot),
+                1 => list.set(slot, next),
+                _ => list.push(next),
+            };
+        }
     }
 
     #[test]
