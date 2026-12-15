@@ -96,11 +96,18 @@ export function reporter() {
   };
 }
 
-// A port of this machine that nothing listens on now, for a server the script starts.
+// A port of this machine that nothing listens on now, for a server the script starts later. It is below the ports
+// the systems hand out to whoever asks for any (from 32768 on Linux, 49152 on Windows and macOS), so a server started
+// in between, which asks for any, is not given it.
 export function freePort(): number {
-  const probe = Bun.serve({ port: 0, fetch: () => new Response("") });
-  const port = probe.port;
-  probe.stop(true);
-  if (port === undefined) throw new Error("the system gave no port");
-  return port;
+  for (let tries = 0; tries < 100; tries++) {
+    const port = 20_000 + Math.floor(Math.random() * 10_000);
+    try {
+      Bun.serve({ port, hostname: "127.0.0.1", fetch: () => new Response("") }).stop(true);
+      return port;
+    } catch {
+      // Taken: another.
+    }
+  }
+  throw new Error("no port from 20000 to 29999 is free");
 }
