@@ -1,0 +1,33 @@
+# The new base of Skelpy, in Rust (docs/design/foundation.md), built in the order of docs/foundation-roadmap.md.
+# Until the switch (step B12) it grows beside the TypeScript build in src/, which stays the one released.
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+# The version of the last release; it moves only with a release's tag.
+version = "0.5.0"
+edition = "2024"
+rust-version = "1.97"
+license = "MIT"
+repository = "https://github.com/the-profs/skelpy"
+publish = false
+
+[workspace.dependencies]
+skelpy-core = { path = "crates/skelpy-core" }
+skelpy-runtime = { path = "crates/skelpy-runtime" }
+skelpy-server = { path = "crates/skelpy-server" }
+skelpy-client = { path = "crates/skelpy-client" }
+
+[workspace.lints.rust]
+# Code that the compiler cannot check is kept out; the one crate that will need it, the C interface (step H3),
+# says so where it does.
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[workspace.lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+
+[profile.release]
+lto = true
+codegen-units = 1

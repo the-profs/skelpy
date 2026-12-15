@@ -1,0 +1,6 @@
+//! The core of Skelpy (docs/design/foundation.md, "The parts"): the syntax, the checker, the kinds and the values
+//! with their bytes, the virtual machine, and the standard library. It does no I/O, so it builds for every target,
+//! WebAssembly included, and the same code runs a pure on the server, in a window, and in a test.
+
+/// The version of Skelpy this core is.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
