@@ -101,10 +101,12 @@ says. `flows/eval/library` is a program of every expression the evaluator knows,
 scripts/eval.ts` writes it, `test/eval.test.ts` says when it is not current, and the virtual machine of the Rust build
 is held to it, `crates/skelpy-runtime/tests/eval.rs`. `logs.jsonl` is what the TypeScript build reads of each log of
 the cases and of `spec/logs/`: the form it is kept in, its bytes as the journal reads them, its frames, each person's
-value opened with the keys beside it, its checkpoints, and its keys, each by its SHA-256. `spec/logs/` holds logs of
-SQLite that the cases do not: `pages.log`, whose frames run from a few bytes to many pages, so its tables have pages of
-pages and rows over pages of their own, and `wal.log`, whose commits are still in its write-ahead log, `wal.log-wal`, as
-a server that stopped without closing it leaves it. `bun scripts/logs.ts fixtures` makes them, and they are kept as made;
+value opened with the keys beside it, its events written back and read under other names, what they wrote of each name,
+the messages and the jobs that wait after them, its checkpoints read and written back, and its keys, each by its
+SHA-256. `spec/logs/` holds logs the cases do not: `pages.log`, in SQLite, whose frames run from a few bytes to many
+pages, so its tables have pages of pages and rows over pages of their own; `wal.log`, whose commits are still in its
+write-ahead log, `wal.log-wal`, as a server that stopped without closing it leaves it; and `messages.log`, in the file,
+whose events send messages of every kind, take them, stop jobs, and send one again with other arguments. `bun scripts/logs.ts fixtures` makes them, and they are kept as made;
 `bun scripts/logs.ts` writes the record, `test/logs.test.ts` says when it is not current, and the reader of the Rust
 build is held to it, `crates/skelpy-runtime/tests/logs.rs`.
 

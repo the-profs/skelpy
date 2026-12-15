@@ -85,9 +85,27 @@ pub enum Found {
     Short,
 }
 
-/// What is at a place of a log's bytes, summed with the salt.
+/// What is at a place of a log's bytes, summed with the salt: a frame of the log, which holds a record the log holds.
 #[must_use]
 pub fn read_frame(bytes: &[u8], at: usize, salt: Option<&[u8]>) -> Found {
+    // Every frame holds a record, so a place whose first byte is not one is not a frame, and its sum is not worked out:
+    // looking for the next frame after damage tries every byte, and must not sum the rest of the bytes at each.
+    if bytes.len().saturating_sub(at) < 8 || bytes.len() - at - 8 < u32_at(bytes, at) as usize {
+        return Found::Short;
+    }
+    if u32_at(bytes, at) == 0 || bytes[at + 4] != REC {
+        return Found::Not;
+    }
+    match read_value_frame(bytes, at, salt) {
+        Found::Frame(value, next) if log_value(&value) => Found::Frame(value, next),
+        Found::Frame(..) => Found::Not,
+        other => other,
+    }
+}
+
+/// A frame of any value at a place of bytes, summed with the salt, as a checkpoint and the files beside a log keep one.
+#[must_use]
+pub fn read_value_frame(bytes: &[u8], at: usize, salt: Option<&[u8]>) -> Found {
     if bytes.len().saturating_sub(at) < 8 {
         return Found::Short;
     }
@@ -95,18 +113,13 @@ pub fn read_frame(bytes: &[u8], at: usize, salt: Option<&[u8]>) -> Found {
     if bytes.len() - at - 8 < length {
         return Found::Short;
     }
-    // Every frame holds a record, so a place whose first byte is not one is not a frame, and its sum is not worked out:
-    // looking for the next frame after damage tries every byte, and must not sum the rest of the bytes at each.
-    if length == 0 || bytes[at + 4] != REC {
-        return Found::Not;
-    }
     let end = at + 4 + length;
     if crc32(&bytes[at..end], salt) != u32_at(bytes, end) {
         return Found::Not;
     }
     match decode(&bytes[at + 4..end]) {
-        Ok(value) if log_value(&value) => Found::Frame(value, end + 4),
-        _ => Found::Not,
+        Ok(value) => Found::Frame(value, end + 4),
+        Err(_) => Found::Not,
     }
 }
 

@@ -15,9 +15,11 @@ import { join, relative } from "node:path";
 import { Glob } from "bun";
 import { keysPath, readLogBytes } from "../src/log/disk.ts";
 import { fileKeys, memoryKeys, unlockPersonal, type KeyStore } from "../src/log/keys.ts";
-import { frame, frameKind, hasMagic, legacyFrames, saltOf, scanFrames, textOf } from "../src/log/log.ts";
+import { RowFold, eventFrom, eventValue, foldCrossings, frame, frameKind, hasMagic, isRowPatch, legacyFrames, replayPending, saltOf, scanFrames, textOf, type Event } from "../src/log/log.ts";
+import { renameEvent } from "../src/log/rename.ts";
+import { checkpointOf, checkpointValue, crossingValue } from "../src/runtime/journal/checkpoint.ts";
 import { isSqliteFile, writeSqliteLog } from "../src/log/sqlite.ts";
-import { encode } from "../src/value/codec.ts";
+import { decode, encode } from "../src/value/codec.ts";
 import { field, rec, vint, vtext, type Value } from "../src/value/value.ts";
 
 const root = join(import.meta.dir, "..");
@@ -68,7 +70,13 @@ function verdict(path: string): object {
     const checkpoints: object[] = [];
     if (form === "sqlite") {
       const table = rows(log, "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'checkpoints'");
-      if (table.length) for (const row of rows(log, "SELECT n, seq, frame FROM checkpoints ORDER BY n") as { n: number; seq: number; frame: Uint8Array }[]) checkpoints.push({ n: row.n, seq: row.seq, frame: sha(row.frame) });
+      if (table.length) {
+        for (const row of rows(log, "SELECT n, seq, frame FROM checkpoints ORDER BY n") as { n: number; seq: number; frame: Uint8Array }[]) {
+          // What the checkpoint holds, read and written back, as a server reads it and writes the next.
+          const value = decode(row.frame.subarray(4, row.frame.length - 4));
+          checkpoints.push({ n: row.n, seq: row.seq, frame: sha(row.frame), again: sha(encode(checkpointValue(checkpointOf(value)))) });
+        }
+      }
     }
     let bytes: Uint8Array;
     try {
@@ -96,13 +104,59 @@ function verdict(path: string): object {
         opened.update(valueBytes);
       }
       const subjects = existsSync(keysPath(log)) ? (rows(keysPath(log), "SELECT subject FROM keys ORDER BY subject") as { subject: string }[]).map((row) => row.subject) : [];
-      return { form, bytes: sha(bytes), length: bytes.length, frames: scanned.values.length, end: scanned.end, lost: scanned.lost, opened: opened.digest("hex"), checkpoints, keys: subjects };
+      const events = scanned.values.filter((value) => frameKind(value) === "").map((value) => eventFrom(unlockPersonal(value, keys)));
+      return { form, bytes: sha(bytes), length: bytes.length, frames: scanned.values.length, end: scanned.end, lost: scanned.lost, opened: opened.digest("hex"), ...said(events), checkpoints, keys: subjects };
     } finally {
       keys.close();
     }
   } finally {
     done();
   }
+}
+
+// Names a declaration may have had, read under new ones: the effects, records, and state of the programs of the logs.
+const RENAMES = new Map([["bump", "lift"], ["write", "jot"], ["Note", "Memo"], ["notes", "memos"], ["count", "total"], ["ship", "send"], ["orders", "stock"], ["notify", "tell"]]);
+
+// The SHA-256 of values, each after the length of its bytes.
+function shaOf(values: Value[]): string {
+  const hash = createHash("sha256");
+  for (const value of values) {
+    const bytes = encode(value);
+    hash.update(new Uint8Array(new Uint32Array([bytes.length]).buffer));
+    hash.update(bytes);
+  }
+  return hash.digest("hex");
+}
+
+// What the events of a log say: each written back, each read under other names, what they wrote of each name, the
+// messages that wait after them, and the jobs.
+function said(events: Event[]): object {
+  const written = new Map<string, Value>();
+  const folds = new Map<string, RowFold>();
+  for (const event of events) {
+    if (event.writes.t !== "rec") continue;
+    for (const [name, value] of event.writes.f) {
+      if (isRowPatch(value)) {
+        let fold = folds.get(name);
+        if (!fold) folds.set(name, (fold = new RowFold(written.get(name))));
+        fold.apply(value);
+      } else {
+        const fold = folds.get(name);
+        if (fold) folds.delete(name);
+        written.set(name, field(value, "after") ?? value);
+      }
+    }
+  }
+  for (const [name, fold] of folds) written.set(name, fold.finish());
+  const box = foldCrossings(events, [], new Set(), new Map());
+  const pending = replayPending(events).map((job) => rec({ name: vtext(job.name), args: { t: "list", xs: job.args }, at: vint(job.at), owner: job.owner === undefined ? { t: "none" } : vtext(job.owner), ...(job.tenant ? { tenant: job.tenant } : {}) }));
+  return {
+    events: shaOf(events.map(eventValue)),
+    renamed: shaOf(events.map((event) => eventValue(renameEvent(RENAMES, event)))),
+    written: Object.fromEntries([...written].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([name, value]) => [name, shaOf([value])])),
+    outbox: shaOf([...box].map(crossingValue)),
+    pending: shaOf(pending),
+  };
 }
 
 export function logsRecord(): string {
@@ -112,6 +166,41 @@ export function logsRecord(): string {
 // An event of the fixtures, whose arguments are as long as asked, so that its frame runs over pages of its own.
 function event(seq: number, size: number): Value {
   return rec({ seq: vint(seq), time: vint(1_700_000_000_000 + seq), name: vtext("bump"), args: { t: "list", xs: [vtext("x".repeat(size))] }, next: vint(-1) });
+}
+
+// A log in the file whose events send messages of every kind, take them, stop jobs, and are sent again with other
+// arguments, so what waits after them is worked out as a server works it out.
+function messages(): Uint8Array {
+  const salt = "0f1e2d3c4b5a69788796a5b4c3d2e1f0";
+  const saltBytes = new Uint8Array(Buffer.from(salt, "hex"));
+  const id = (n: number): Value => ({ t: "id", b: Uint8Array.from({ length: 16 }, (_, i) => (i === 15 ? n : 0)) });
+  const op = (fields: Record<string, Value>) => rec(fields);
+  const list = (...xs: Value[]): Value => ({ t: "list", xs });
+  const after = (name: string, key: string, args: Value[], at: number, extra: Record<string, Value> = {}) => op({ op: vtext("after"), name: vtext(name), key: vtext(key), args: list(...args), at: vint(at), ...extra });
+  const events: [string, Value[], Value[], string][] = [
+    ["place", [vint(1)], [after("ship", "ship|1", [vint(1)], 10), after("notify", "notify|1", [vtext("a")], 20, { undo: vtext("refund"), undoArgs: list(vint(1)) }), op({ op: vtext("after"), name: vtext("remind"), args: list(vint(7)), at: vint(30) })], ""],
+    ["place", [vint(2)], [after("ship", "ship|2", [vint(2)], 11), after("ship", "ship|1", [vint(9)], 12), op({ op: vtext("after"), name: vtext("remind"), args: list(vint(8)), at: vint(40) })], ""],
+    ["ship", [vint(1)], [op({ op: vtext("then"), name: vtext("done"), key: vtext("done|1"), args: list(vint(1)), at: vint(13) })], "cross\0ship|1\0" + "1\0" + "0"],
+    ["cancel", [vint(7)], [op({ op: vtext("stop"), name: vtext("remind"), args: list(vint(7)) }), op({ op: vtext("forget"), name: vtext("forget"), key: vtext("f:1"), args: list(id(3)), at: vint(14), node: vtext("b") })], ""],
+    ["write", [vint(3)], [after("orders.exec", "orders.exec|3", [vint(3)], 15, { db: vtext("orders"), sql: vtext("UPDATE t SET n = 1") }), after("ship", "ship|3", [vint(3)], 16, { tenant: id(5) })], ""],
+    ["ack", [id(4)], [], "cross\0notify|1"],
+    ["remind", [vint(8)], [], ""],
+  ];
+  const frames: Uint8Array[] = [frame(encode(rec({ k: vtext("skelpy-log"), salt: vtext(salt), format: vint(4), seq: vint(0), time: vint(0), next: vint(1) })), null)];
+  events.forEach(([name, args, schedule, gate], i) => {
+    const event = rec({ seq: vint(i + 1), time: vint(i === 6 ? 35 : i + 1), caller: id(9), name: vtext(name), args: list(...args), result: { t: "none" }, reads: list(), writes: rec({}), schema: rec({}), schedule: list(...schedule), gate: vtext(gate), declassify: { t: "none" }, next: vint(-1) });
+    frames.push(frame(encode(event), saltBytes));
+  });
+  const total = 8 + frames.reduce((sum, bytes) => sum + bytes.length, 0);
+  const out = new Uint8Array(total);
+  out.set([0x53, 0x4b, 0x4c, 0x33]);
+  new DataView(out.buffer).setUint32(4, events.length, true);
+  let at = 8;
+  for (const bytes of frames) {
+    out.set(bytes, at);
+    at += bytes.length;
+  }
+  return out;
 }
 
 // The logs of the fixtures, made from the log of the case of checkpoints: one in SQLite with frames of every size, so
@@ -136,6 +225,7 @@ function fixtures() {
     whole.set(bytes, at);
     at += bytes.length;
   }
+  writeFileSync(join(FIXTURES, "messages.log"), messages());
   const big = join(FIXTURES, "pages.log");
   rmSync(big, { force: true });
   writeSqliteLog(big, whole);

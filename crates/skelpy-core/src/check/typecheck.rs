@@ -11,7 +11,7 @@
 
 use super::expr::{is_database, second_statement};
 use super::personal::personal_access;
-use super::program::{FOR_CAP, Ordered, Program, WindowName};
+use super::program::{FOR_CAP, Program, WindowName};
 use super::pure::pure_reads;
 use super::replica::replica_record;
 use super::types::{
@@ -20,6 +20,7 @@ use super::types::{
 use super::walk::{any_stmt, children, inner_blocks, inner_uis_mut, walk_expr, walk_ui};
 use crate::errors::suggest::{did_you_mean, slip, slip_in_file};
 use crate::errors::{CompileError, Found, Replace, Result, Span};
+use crate::ordered::Ordered;
 use crate::syntax::ast::{
     self, Action, Aggregate, El, Expr, ExprKind, ItemKind, Param, Part, Path, Pattern, SType, Source, Step, Stmt,
     StmtKind, Ui, UiKind, Unop,

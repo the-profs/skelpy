@@ -1,6 +1,12 @@
-//! The log as bytes (docs/spec/log.md): its frames, and the database of SQLite the first build kept them in, read from
-//! its pages, so a log that build wrote opens here. Where the bytes are kept, and how they are written, is the
-//! runtime's.
+//! The log as bytes and as what it says (docs/spec/log.md): its frames, the database of SQLite the first build kept
+//! them in, read from its pages, so a log that build wrote opens here; its events, the rows they change, the messages
+//! they send, and the checkpoints; and the names a declaration had. Where the bytes are kept, and how they are written,
+//! is the runtime's.
 
+pub mod checkpoint;
+pub mod event;
 pub mod frame;
+pub mod outbox;
+pub mod rename;
+pub mod rows;
 pub mod sqlite;

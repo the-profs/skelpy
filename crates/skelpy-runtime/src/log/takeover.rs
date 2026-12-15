@@ -6,9 +6,8 @@
 use super::keyfile::KeyFile;
 use super::old::{Form, read_old};
 use super::store::{Checkpoint, Store};
-use skelpy_core::log::frame::{Damage, crc32, frame_kind, framed, legacy_frames, scan_frames};
+use skelpy_core::log::frame::{Damage, Found, frame_kind, framed, legacy_frames, read_value_frame, scan_frames};
 use skelpy_core::value::Value;
-use skelpy_core::value::codec::decode;
 use std::path::{Path, PathBuf};
 
 /// What taking a log over did.
@@ -30,9 +29,10 @@ fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
 
 // The value of a checkpoint's frame, summed with no salt.
 fn checkpoint_value(bytes: &[u8]) -> Option<Value> {
-    let length = u32::from_le_bytes(bytes.get(..4)?.try_into().ok()?) as usize;
-    let sum = u32::from_le_bytes(bytes.get(4 + length..8 + length)?.try_into().ok()?);
-    (crc32(&bytes[..4 + length], None) == sum).then(|| decode(&bytes[4..4 + length]).ok()).flatten()
+    match read_value_frame(bytes, 0, None) {
+        Found::Frame(value, end) if end == bytes.len() => Some(value),
+        _ => None,
+    }
 }
 
 fn key_bytes(hex: &str) -> Option<[u8; 32]> {

@@ -3,7 +3,10 @@
 //! where it is, then made durable, so no other place on the disk holds it.
 
 use super::keys::Keys;
-use skelpy_core::log::frame::crc32;
+use skelpy_core::log::event::record;
+use skelpy_core::log::frame::{Found, crc32, frame, read_value_frame};
+use skelpy_core::value::Value;
+use skelpy_core::value::codec::encode;
 use skelpy_core::value::hex;
 use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
@@ -129,4 +132,56 @@ impl KeyFile {
         };
         self.file.sync_data()
     }
+}
+
+/// The first bytes of the forgets begun.
+pub const FORGETS: [u8; 4] = *b"SKF1";
+
+/// The forgets begun and not ended, at a path: each subject with the event its forget is to be. A forget writes its
+/// people here, then commits, then deletes their keys and writes them out of here; a crash between the log and the keys
+/// leaves a forget the log holds, whose keys opening deletes, or one it does not, whose people keep their keys.
+///
+/// # Errors
+/// When the disk refuses, or what is there does not sum.
+pub fn read_forgets(path: &Path) -> io::Result<Vec<(String, i64)>> {
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(err) => return Err(err),
+    };
+    let unread = || io::Error::new(io::ErrorKind::InvalidData, format!("{} does not read", path.display()));
+    if !bytes.starts_with(&FORGETS) {
+        return Err(unread());
+    }
+    let Found::Frame(value, end) = read_value_frame(&bytes, 4, None) else {
+        return Err(unread());
+    };
+    if end != bytes.len() {
+        return Err(unread());
+    }
+    Ok(value
+        .items()
+        .iter()
+        .filter_map(|item| match (item.field("subject"), item.field("seq")) {
+            (Some(Value::Text(subject)), Some(Value::Int(seq))) => Some((subject.to_string(), *seq)),
+            _ => None,
+        })
+        .collect())
+}
+
+/// The forgets begun, written whole, beside the file they take the place of, which is then renamed over it.
+///
+/// # Errors
+/// When the disk refuses.
+///
+/// # Panics
+/// Never: a list of forgets has bytes.
+pub fn write_forgets(path: &Path, forgets: &[(String, i64)]) -> io::Result<()> {
+    let items = forgets
+        .iter()
+        .map(|(subject, seq)| record(vec![("subject", Value::text(subject.as_str())), ("seq", Value::Int(*seq))]))
+        .collect();
+    let mut bytes = FORGETS.to_vec();
+    bytes.extend_from_slice(&frame(&encode(&Value::List(items)).expect("a list has bytes"), None));
+    super::store::replace(path, &bytes)
 }

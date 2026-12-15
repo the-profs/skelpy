@@ -295,3 +295,32 @@ fn every_log_the_first_build_wrote_is_taken_over() {
         fs::remove_dir_all(&base).expect("a removal");
     }
 }
+
+#[test]
+fn one_process_holds_a_store_and_says_where_it_is() {
+    let dir = scratch("lock");
+    let lock = skelpy_runtime::log::lock::Lock::take(&dir).expect("the lock");
+    lock.announce("{\"pid\":1,\"port\":4000}").expect("said");
+    match skelpy_runtime::log::lock::Lock::take(&dir) {
+        Err(skelpy_runtime::log::lock::Held::By(said)) => {
+            assert_eq!(said.as_deref(), Some("{\"pid\":1,\"port\":4000}"));
+        }
+        _ => panic!("a store has one writer"),
+    }
+    drop(lock);
+    assert!(skelpy_runtime::log::lock::Lock::take(&dir).is_ok(), "a lock let go of is taken");
+}
+
+#[test]
+fn the_forgets_begun_are_kept_until_they_end() {
+    let path = scratch("forgets").join("forgets");
+    assert_eq!(skelpy_runtime::log::keyfile::read_forgets(&path).expect("none"), Vec::new());
+    let begun = vec![("00000000000000000000000001000000".to_string(), 7)];
+    skelpy_runtime::log::keyfile::write_forgets(&path, &begun).expect("written");
+    assert_eq!(skelpy_runtime::log::keyfile::read_forgets(&path).expect("read"), begun);
+    let mut bytes = fs::read(&path).expect("the file");
+    let last = bytes.len() - 1;
+    bytes[last] ^= 1;
+    fs::write(&path, bytes).expect("a write");
+    assert!(skelpy_runtime::log::keyfile::read_forgets(&path).is_err(), "what does not sum is not read");
+}
