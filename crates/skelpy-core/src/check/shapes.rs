@@ -1,0 +1,625 @@
+//! A statement the program cannot carry out is refused where it is written. The runtime has a closed list of things
+//! that it does, and a line outside it used to be skipped without a word: a write to a field of a shared record, a
+//! `drop` of something that is not a row, a `local` inside an effect. This is that list.
+
+use super::expr::reject_id_new;
+use super::program::Program;
+use super::walk::{each_stmt, each_ui, free_names, inner_blocks, walk_expr, walk_item};
+use crate::errors::suggest::did_you_mean;
+use crate::errors::{CompileError, Result, Span, fail, fail_help};
+use crate::syntax::ast::{Expr, ExprKind, FieldValue, Item, ItemKind, Path, Step, Stmt, StmtKind, UiKind};
+use crate::syntax::parser::stmt_kind;
+use std::collections::{BTreeSet, HashMap};
+
+fn not_in_effect(kind: &str) -> Option<&'static str> {
+    Some(match kind {
+        "session" => "a session is made in a test",
+        "close" => "a session is closed in a test",
+        "database" => "a test gives a connection a database of its own",
+        "expectFailure" => "`expect failure` follows a call in a test",
+        "expectReject" => "`expect reject` follows a call in a test",
+        "local" => "a `local` belongs to a screen",
+        "presence" => "`presence` belongs to a screen",
+        _ => return None,
+    })
+}
+
+fn not_in_test(kind: &str) -> Option<&'static str> {
+    Some(match kind {
+        "for" => "a `for` walks a list in an effect; a test calls the effect",
+        "local" => "a `local` belongs to a screen",
+        "presence" => "`presence` belongs to a screen",
+        "allow" => "`allow` begins an effect, a view, a message, or a screen",
+        _ => return None,
+    })
+}
+
+// A first mistake found while walking, kept until the walk ends.
+fn first(found: &mut Result<()>, check: impl FnOnce() -> Result<()>) {
+    if found.is_ok() {
+        *found = check();
+    }
+}
+
+/// Checks that each statement is one the program can carry out, where it is written.
+///
+/// # Errors
+///
+/// The first statement that is not.
+#[allow(clippy::too_many_lines)]
+pub fn check_shapes(prog: &Program) -> Result<()> {
+    // The names a screen keeps for its own window: what an effect may change with `=`.
+    let mut window_names: Vec<String> = Vec::new();
+    for item in &prog.items {
+        let ItemKind::Screen(screen) = &item.kind else { continue };
+        for stmt in screen.locals.iter().chain(&screen.presence) {
+            if let StmtKind::Local { name, .. } | StmtKind::Presence { name, .. } = &stmt.kind
+                && !window_names.contains(name)
+            {
+                window_names.push(name.clone());
+            }
+        }
+    }
+    for item in &prog.items {
+        let mut found = Ok(());
+        match &item.kind {
+            ItemKind::Effect(effect) => {
+                let mut made: BTreeSet<String> = effect.params.iter().map(|param| param.name.clone()).collect();
+                each_stmt(&effect.body, &mut |stmt| {
+                    first(&mut found, || {
+                        if let StmtKind::Let { name, .. } = &stmt.kind {
+                            made.insert(name.clone());
+                        }
+                        if let StmtKind::Assign { name, .. } = &stmt.kind {
+                            assignment(prog, name, &stmt.span, &window_names, &made)?;
+                        }
+                        let kind = stmt_kind(&stmt.kind);
+                        if let Some(why) = not_in_effect(kind) {
+                            let said = match kind {
+                                "expectFailure" => "expect failure",
+                                "expectReject" => "expect reject",
+                                other => other,
+                            };
+                            return fail_help(&stmt.span, format!("{said} cannot be in an effect"), why);
+                        }
+                        statement(prog, stmt)?;
+                        if let StmtKind::Allow(expr) = &stmt.kind {
+                            no_effect_call(prog, expr, None)?;
+                        }
+                        if let StmtKind::For { item, body, .. } = &stmt.kind {
+                            for_body(item, body)?;
+                        }
+                        Ok(())
+                    });
+                });
+                std::mem::replace(&mut found, Ok(()))?;
+                results(&effect.body, true)?;
+            }
+            ItemKind::Test(test) => {
+                // `stock = 5` says what the state starts from, before anything happens to it; afterwards only effects
+                // change it.
+                let mut acted: Option<u32> = None;
+                each_stmt(&test.body, &mut |stmt| {
+                    first(&mut found, || {
+                        if matches!(stmt.kind, StmtKind::Result(_)) {
+                            return fail_help(
+                                &stmt.span,
+                                "a value on a line of its own does nothing in a test",
+                                "check it: expect ...",
+                            );
+                        }
+                        let kind = stmt_kind(&stmt.kind);
+                        if let Some(why) = not_in_test(kind) {
+                            return fail_help(&stmt.span, format!("{kind} cannot be in a test"), why);
+                        }
+                        if let StmtKind::Write { path, .. } = &stmt.kind {
+                            return fail_help(
+                                &stmt.span,
+                                format!("a test does not write {}: an effect does", path.root),
+                                format!(
+                                    "say what the test starts from on its first lines, {} = value, or call an effect that writes it",
+                                    path.root
+                                ),
+                            );
+                        }
+                        if let StmtKind::Assign { name, .. } = &stmt.kind
+                            && prog.shared.contains(name)
+                            && let Some(line) = acted
+                        {
+                            return fail_help(
+                                &stmt.span,
+                                format!(
+                                    "{name} = sets what the test starts from, and line {line} has already called an effect"
+                                ),
+                                format!("move it above line {line}"),
+                            );
+                        }
+                        let effect_call =
+                            |e: &Expr| matches!(&e.kind, ExprKind::Call { name, .. } if prog.effects.contains(name));
+                        let acts = matches!(
+                            stmt.kind,
+                            StmtKind::Call { .. }
+                                | StmtKind::GateCall { .. }
+                                | StmtKind::At { .. }
+                                | StmtKind::QueueFull { .. }
+                        ) || matches!(&stmt.kind, StmtKind::Let { expr, .. } if effect_call(expr));
+                        if acted.is_none() && acts {
+                            acted = Some(stmt.span.line);
+                        }
+                        statement(prog, stmt)
+                    });
+                });
+                std::mem::replace(&mut found, Ok(()))?;
+            }
+            ItemKind::View(view) => {
+                if let Some(allow) = &view.allow {
+                    no_effect_call(prog, allow, None)?;
+                }
+            }
+            ItemKind::Message(message) => {
+                if let Some(allow) = &message.allow {
+                    no_effect_call(prog, allow, None)?;
+                }
+            }
+            ItemKind::Screen(screen) => {
+                if let Some(allow) = &screen.allow {
+                    no_effect_call(prog, allow, None)?;
+                }
+            }
+            ItemKind::Invariant(invariant) => {
+                no_effect_call(prog, &invariant.expr, Some("an invariant reads the state and does not change it"))?;
+            }
+            _ => {}
+        }
+        // A new identity is made by an effect, which the log keeps; what is read again at each start cannot make one.
+        if matches!(
+            item.kind,
+            ItemKind::Shared(_)
+                | ItemKind::View(_)
+                | ItemKind::Message(_)
+                | ItemKind::Flow(_)
+                | ItemKind::Migrate(_)
+                | ItemKind::Invariant(_)
+        ) {
+            walk_item(item, &mut |e| first(&mut found, || reject_id_new(e)));
+            std::mem::replace(&mut found, Ok(()))?;
+        }
+        // Why a call was refused is the window's: a screen reads it, as it reads what is pending.
+        refusals(item)?;
+    }
+    effect_cycles(prog)?;
+    pure_cycles(prog)
+}
+
+fn refusals(item: &Item) -> Result<()> {
+    if matches!(item.kind, ItemKind::Screen(_) | ItemKind::Component(_)) {
+        return Ok(());
+    }
+    let mut found = Ok(());
+    walk_item(item, &mut |e| {
+        if let ExprKind::Refusal(name) = &e.kind {
+            first(&mut found, || {
+                fail_help(
+                    &e.span,
+                    format!("refusal {name} is what a window was told, and a screen reads it"),
+                    format!("if refusal {name} is some(why) {{ text \"{{why}}\" }}"),
+                )
+            });
+        }
+    });
+    found
+}
+
+// A loop of calls, by the calls each declaration makes: the first that calls back.
+fn cycles(calls: &[(String, Vec<(String, Span)>)], kind: &str, help: &str) -> Result<()> {
+    let by_name: HashMap<&str, &Vec<(String, Span)>> = calls.iter().map(|(name, made)| (name.as_str(), made)).collect();
+    let mut state: HashMap<String, bool> = HashMap::new();
+    let mut path: Vec<String> = Vec::new();
+    for (name, _) in calls {
+        if !state.contains_key(name) {
+            visit(name, &by_name, &mut state, &mut path, kind, help)?;
+        }
+    }
+    Ok(())
+}
+
+// One declaration of a loop of calls, walked from: the first call back to one on the path.
+fn visit(
+    name: &str,
+    by_name: &HashMap<&str, &Vec<(String, Span)>>,
+    state: &mut HashMap<String, bool>,
+    path: &mut Vec<String>,
+    kind: &str,
+    help: &str,
+) -> Result<()> {
+    state.insert(name.to_string(), true);
+    path.push(name.to_string());
+    for (callee, span) in by_name.get(name).map_or(&[][..], |made| made.as_slice()) {
+        match state.get(callee) {
+            Some(true) => {
+                let at = path.iter().position(|one| one == callee).expect("on the path");
+                let mut chain: Vec<&str> = path[at..].iter().map(String::as_str).collect();
+                chain.push(callee);
+                return fail_help(
+                    span,
+                    format!("{kind} {name} calls {callee}, which calls back: {}", chain.join(" -> ")),
+                    help,
+                );
+            }
+            Some(false) => {}
+            None => visit(callee, by_name, state, path, kind, help)?,
+        }
+    }
+    path.pop();
+    state.insert(name.to_string(), false);
+    Ok(())
+}
+
+// A pure that calls itself, through others or not, may never end, and a window could ask for one that takes hours.
+// `fold`, `map`, `sum`, and `count` are the loops, and they end with the list they walk.
+fn pure_cycles(prog: &Program) -> Result<()> {
+    let mut calls = Vec::new();
+    for name in prog.pures.keys() {
+        let pure = prog.pure(name).expect("a pure");
+        let mut made = Vec::new();
+        walk_expr(&pure.body, &mut |e| {
+            if let ExprKind::Call { name, .. } | ExprKind::Preview { name, .. } = &e.kind
+                && prog.pures.contains(name)
+            {
+                made.push((name.clone(), e.span.clone()));
+            }
+        });
+        calls.push((name.to_string(), made));
+    }
+    cycles(&calls, "pure", "a pure does not call itself; walk a list with fold, map, sum, or count")
+}
+
+// An effect that calls an effect runs it in the same commit. A loop of such calls has no end, so it is refused. Running
+// one later with `after` is not a call and is not a loop.
+fn effect_cycles(prog: &Program) -> Result<()> {
+    let mut calls = Vec::new();
+    for name in prog.effects.keys() {
+        let effect = prog.effect(name).expect("an effect");
+        let mut made = Vec::new();
+        each_stmt(&effect.body, &mut |stmt| {
+            if let StmtKind::Call { name, .. } = &stmt.kind
+                && prog.effects.contains(name)
+            {
+                made.push((name.clone(), stmt.span.clone()));
+            }
+            let mut in_expr = |e: &Expr| {
+                walk_expr(e, &mut |node| {
+                    if let ExprKind::Call { name, .. } = &node.kind
+                        && prog.effects.contains(name)
+                    {
+                        made.push((name.clone(), node.span.clone()));
+                    }
+                });
+            };
+            match &stmt.kind {
+                StmtKind::Let { expr, .. }
+                | StmtKind::Assign { expr, .. }
+                | StmtKind::Result(expr)
+                | StmtKind::Write { expr, .. } => in_expr(expr),
+                StmtKind::If { cond, .. } => in_expr(cond),
+                _ => {}
+            }
+        });
+        calls.push((name.to_string(), made));
+    }
+    cycles(&calls, "effect", "an effect that calls itself never finishes; run the later one with `after`")
+}
+
+// What a `for` in an effect may do with each item: send a message, refuse, make a name, ask, and write the row the
+// effect writes anyway. A row of each item is another row, written by a message to the effect that holds it, with a
+// key made from the item, so each of them is one intention.
+fn for_body(item: &str, body: &[Stmt]) -> Result<()> {
+    // The item, and each name made from it in the body.
+    let mut row: BTreeSet<String> = BTreeSet::from([item.to_string()]);
+    let mut found = Ok(());
+    each_stmt(body, &mut |stmt| {
+        first(&mut found, || {
+            let from_row = |row: &BTreeSet<String>, e: &Expr| {
+                free_names(e, &BTreeSet::new()).iter().any(|name| row.contains(name))
+            };
+            if matches!(stmt.kind, StmtKind::For { .. }) {
+                return fail_help(
+                    &stmt.span,
+                    "a for inside a for",
+                    "send a message for each item, and walk the inner list in the effect it calls",
+                );
+            }
+            if !matches!(
+                stmt.kind,
+                StmtKind::After(_)
+                    | StmtKind::Let { .. }
+                    | StmtKind::If { .. }
+                    | StmtKind::Reject(_)
+                    | StmtKind::Write { .. }
+            ) {
+                let what = match &stmt.kind {
+                    StmtKind::Call { .. } => "a call of an effect",
+                    other => stmt_kind(other),
+                };
+                return fail_help(
+                    &stmt.span,
+                    format!("{what} cannot be in a for"),
+                    "a for sends a message for each item, after 0.ms ... key item.id, and writes only the row the effect writes anyway",
+                );
+            }
+            if let StmtKind::Let { name, expr } = &stmt.kind
+                && from_row(&row, expr)
+            {
+                row.insert(name.clone());
+            }
+            if let StmtKind::Write { path, .. } = &stmt.kind
+                && let Some(Step::Index(index)) = path.steps.iter().find(|step| matches!(step, Step::Index(_)))
+                && from_row(&row, index)
+            {
+                return fail_help(
+                    &path.span,
+                    format!("a for writes the same row each time, and {} at each {item} is another row", path.root),
+                    format!("send a message for each: after 0.ms ... key {item}.id"),
+                );
+            }
+            if let StmtKind::After(after) = &stmt.kind
+                && let Some(key) = &after.key
+                && !from_row(&row, key)
+            {
+                return fail_help(
+                    &key.span,
+                    format!("a message sent in a for has a key made from {item}, so each is its own intention"),
+                    format!("key {item}.id"),
+                );
+            }
+            Ok(())
+        });
+    });
+    found
+}
+
+// `=` changes what a screen keeps for its window, a `local` or a `presence`. `<-` is the only write of shared state,
+// and a name that the effect made is not changed.
+fn assignment(prog: &Program, name: &str, span: &Span, window_names: &[String], made: &BTreeSet<String>) -> Result<()> {
+    if prog.shared.contains(name) {
+        return fail_help(
+            span,
+            format!("{name} is shared, and `=` does not write shared state"),
+            format!("write it with `{name} <- value`"),
+        );
+    }
+    if made.contains(name) {
+        return fail_help(
+            span,
+            format!("{name} is made in this effect, and a name that is made is not changed"),
+            "make another with `let`",
+        );
+    }
+    if !window_names.iter().any(|one| one == name) {
+        let near = did_you_mean(name, window_names.iter().map(String::as_str));
+        return fail_help(
+            span,
+            format!("{name} is not a local or a presence of any screen"),
+            near.unwrap_or_else(|| "`=` changes a `local` or a `presence` of the screen".into()),
+        );
+    }
+    Ok(())
+}
+
+// A value on a line of its own is what an effect gives back, so it is its last line, or the last line of the branches
+// of its last `if`. Anywhere else it would be computed and dropped.
+fn results(body: &[Stmt], tail: bool) -> Result<()> {
+    for (i, stmt) in body.iter().enumerate() {
+        let last = tail && i == body.len() - 1;
+        if matches!(stmt.kind, StmtKind::Result(_)) && !last {
+            return fail_help(
+                &stmt.span,
+                "a value on a line of its own does nothing here",
+                "write it with <-, or make it the last line of the effect, which gives it back",
+            );
+        }
+        // The last line of each branch of the last `if` is the last line too; a line of another block is not.
+        let is_if = matches!(stmt.kind, StmtKind::If { .. });
+        for block in inner_blocks(stmt) {
+            results(block, is_if && last)?;
+        }
+    }
+    Ok(())
+}
+
+fn statement(prog: &Program, stmt: &Stmt) -> Result<()> {
+    match &stmt.kind {
+        StmtKind::Write { path, expr, .. } => write_path(prog, path, expr),
+        StmtKind::Drop(path) => drop_path(prog, path),
+        StmtKind::Tell { op, arg, args, .. } => gesture(prog, &stmt.span, op, arg, args),
+        _ => Ok(()),
+    }
+}
+
+// What an effect can ask of the window is a closed list, and each has the arguments it needs.
+fn gesture(prog: &Program, span: &Span, op: &str, arg: &str, args: &[Expr]) -> Result<()> {
+    if op == "go" {
+        if !prog.screens.contains(arg) {
+            return fail_help(span, format!("tell go names a screen, and {arg} is not one"), "tell go Detail(id)");
+        }
+        return Ok(());
+    }
+    let download = op == "download";
+    if args.len() > usize::from(download) {
+        let err = CompileError::new(
+            span.clone(),
+            format!("tell {op} takes {}", if download { "one text" } else { "no arguments" }),
+        );
+        return Err(if download { err.help("tell download \"report.csv\"(text)") } else { err });
+    }
+    match op {
+        "back" if !arg.is_empty() => fail_help(span, "tell back takes nothing", "tell back"),
+        "scroll" if arg != "top" && arg != "bottom" => {
+            fail_help(span, "tell scroll goes to \"top\" or \"bottom\"", "tell scroll \"bottom\"")
+        }
+        "back" | "scroll" => Ok(()),
+        "focus" => {
+            if arg.is_empty() {
+                return fail_help(span, "tell focus names an input", "tell focus \"name\"");
+            }
+            let inputs = input_names(prog);
+            if !inputs.iter().any(|one| one == arg) {
+                let err = CompileError::new(span.clone(), format!("no screen has an input named {arg}"));
+                return Err(match did_you_mean(arg, inputs.iter().map(String::as_str)) {
+                    Some(near) => err.help(near),
+                    None => err,
+                });
+            }
+            Ok(())
+        }
+        "download" => {
+            if arg.is_empty() {
+                return fail_help(span, "tell download names the file", "tell download \"report.csv\"(text)");
+            }
+            if args.len() != 1 {
+                return fail_help(
+                    span,
+                    "tell download gives the text of the file",
+                    format!("tell download \"{arg}\"(text)"),
+                );
+            }
+            Ok(())
+        }
+        _ => fail_help(
+            span,
+            format!("{op} is not something to tell a window"),
+            "the gestures are go, back, scroll, focus, and download",
+        ),
+    }
+}
+
+fn input_names(prog: &Program) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    for at in prog.screens.values() {
+        let ItemKind::Screen(screen) = &prog.items[*at].kind else { continue };
+        each_ui(&screen.ui, &mut |node| {
+            if let UiKind::El(el) = &node.kind
+                && let Some((model, _)) = &el.model
+                && !names.contains(model)
+            {
+                names.push(model.clone());
+            }
+        });
+    }
+    names
+}
+
+fn write_path(prog: &Program, path: &Path, expr: &Expr) -> Result<()> {
+    let root = &path.root;
+    if path.steps.is_empty() {
+        return Ok(());
+    }
+    let Some(shared) = prog.shared_of(root) else {
+        return fail_help(
+            &path.span,
+            format!("{root} is not shared state"),
+            "a path is written only on a `shared` name: a row `rows[id]`, a field of a row `rows[id].field`, or a field of a shared record `record.field`",
+        );
+    };
+    let collection = matches!(shared.init.kind, ExprKind::List(_));
+    match &path.steps[0] {
+        Step::Field { name, .. } => {
+            if collection {
+                return fail_help(
+                    &path.span,
+                    format!("{root} is a collection and has no fields of its own"),
+                    format!("write a row, {root}[id].{name}"),
+                );
+            }
+            if path.steps.len() > 1 {
+                return fail_help(
+                    &path.span,
+                    "a write goes one field deep",
+                    format!("write {root}.{name} as a whole, or its own field one line at a time"),
+                );
+            }
+            Ok(())
+        }
+        Step::Index(key) => {
+            if !collection {
+                return fail_help(
+                    &path.span,
+                    format!("{root} is not a collection and has no rows"),
+                    format!("write {root} or a field of it, {root}.field"),
+                );
+            }
+            if path.steps.len() > 2 || path.steps.get(1).is_some_and(|step| !matches!(step, Step::Field { .. })) {
+                return fail_help(
+                    &path.span,
+                    "a write names a row, or one field of a row",
+                    format!("{root}[id] <- row or {root}[id].field <- value"),
+                );
+            }
+            if path.steps.len() == 1
+                && let ExprKind::Record { name, fields } = &expr.kind
+            {
+                return keyed_row(prog, root, key, name, fields, &expr.span);
+            }
+            Ok(())
+        }
+    }
+}
+
+// A row is found by its `id`, so the record that a collection holds says one, and the row written at a key has that key.
+fn keyed_row(prog: &Program, root: &str, key: &Expr, name: &str, fields: &[FieldValue], span: &Span) -> Result<()> {
+    let Some(record) = prog.record(name) else { return Ok(()) };
+    let Some(declared) = record.fields.iter().find(|field| field.name == "id") else {
+        return fail_help(
+            span,
+            format!("{name} is kept in {root} and has no id"),
+            format!("a row is found by its id: add `id: Id` to record {name}"),
+        );
+    };
+    if declared.ty.name != "Id" {
+        return fail_help(
+            span,
+            format!("the id of {name} is {}, and a row's id is an Id", declared.ty.name),
+            "write `id: Id`",
+        );
+    }
+    if let Some(given) = fields.iter().find(|field| field.name == "id")
+        && let (ExprKind::Name(at), ExprKind::Name(id)) = (&key.kind, &given.value.kind)
+        && at != id
+    {
+        let place = given.at.clone().unwrap_or_else(|| span.clone());
+        return fail_help(
+            &place,
+            format!("the row written at {root}[{at}] has the id {id}"),
+            format!("a row's id is the key it is written at: use `id: {at}`"),
+        );
+    }
+    Ok(())
+}
+
+fn drop_path(prog: &Program, path: &Path) -> Result<()> {
+    let list = prog.shared_of(&path.root).is_some_and(|shared| matches!(shared.init.kind, ExprKind::List(_)));
+    if !list || path.steps.len() != 1 || !matches!(path.steps[0], Step::Index(_)) {
+        return fail_help(&path.span, "a drop names a row of a collection", "drop rows[id]");
+    }
+    Ok(())
+}
+
+// `allow` says who may, and it reads. An effect that is called from it would run in the middle of the question.
+fn no_effect_call(prog: &Program, expr: &Expr, why: Option<&str>) -> Result<()> {
+    let mut found = Ok(());
+    walk_expr(expr, &mut |e| {
+        if let ExprKind::Call { name, .. } = &e.kind
+            && prog.effects.contains(name)
+        {
+            first(&mut found, || match why {
+                Some(why) => fail(&e.span, format!("{name} is an effect, and {why}")),
+                None => fail_help(
+                    &e.span,
+                    format!("{name} is an effect, and an allow reads and does not call one"),
+                    "call it in the body, after allow",
+                ),
+            });
+        }
+    });
+    found
+}

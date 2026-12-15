@@ -251,6 +251,40 @@ pub fn item_kind(item: &ItemKind) -> &'static str {
     }
 }
 
+/// The kind of a statement, as a mistake names it.
+#[must_use]
+pub fn stmt_kind(stmt: &StmtKind) -> &'static str {
+    match stmt {
+        StmtKind::Allow(_) => "allow",
+        StmtKind::Let { .. } => "let",
+        StmtKind::If { .. } => "if",
+        StmtKind::For { .. } => "for",
+        StmtKind::Assign { .. } => "assign",
+        StmtKind::Write { .. } => "write",
+        StmtKind::Call { .. } => "call",
+        StmtKind::Session(_) => "session",
+        StmtKind::Close(_) => "close",
+        StmtKind::Database { .. } => "database",
+        StmtKind::Expect(_) => "expect",
+        StmtKind::ExpectFailure(_) => "expectFailure",
+        StmtKind::ExpectReject(_) => "expectReject",
+        StmtKind::Local { .. } => "local",
+        StmtKind::Presence { .. } => "presence",
+        StmtKind::Own { .. } => "own",
+        StmtKind::Derived { .. } => "derived",
+        StmtKind::Tell { .. } => "tell",
+        StmtKind::Reject(_) => "reject",
+        StmtKind::Forget(_) => "forget",
+        StmtKind::After(_) => "after",
+        StmtKind::Stop { .. } => "stop",
+        StmtKind::Drop(_) => "drop",
+        StmtKind::At { .. } => "at",
+        StmtKind::GateCall { .. } => "gateCall",
+        StmtKind::Result(_) => "result",
+        StmtKind::QueueFull { .. } => "queueFull",
+    }
+}
+
 struct Parser {
     toks: Vec<Tok>,
     i: usize,
