@@ -1,0 +1,26 @@
+about = "the account of a window: a code to link another device, given only to the window's own origin, the code given at another device, which then is the same person, its devices, and what is refused"
+from = "examples/stock"
+
+[[step]]
+serve = ["dev", ".", "--port", "0"]
+
+[[step]]
+http = { method = "POST", path = "/account/link", headers = { origin = "http://evil.example" } }
+
+[[step]]
+http = { method = "POST", path = "/account/link", headers = { origin = "{{base}}" } }
+
+[[step]]
+http = { method = "POST", path = "/account/join", headers = { origin = "{{base}}" }, body = '{"code": "nope"}' }
+
+[[step]]
+http = { method = "POST", path = "/account/devices", headers = { origin = "{{base}}" } }
+
+[[step]]
+http = { method = "POST", path = "/account/others", headers = { origin = "{{base}}" }, body = '{}' }
+
+[[step]]
+http = { method = "POST", path = "/account/nope", headers = { origin = "{{base}}" } }
+
+[[step]]
+http = { method = "POST", path = "/account/link", headers = { origin = "{{base}}" }, body = '{"x": "' }

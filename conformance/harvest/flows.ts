@@ -13,11 +13,49 @@
 import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join, relative, resolve } from "path";
+import { decode, encode } from "../../src/value/codec.ts";
+import { textOf, valueOf } from "./text.ts";
 
 type Http = { method?: string; path: string; headers?: Record<string, string>; body?: string };
-type Step = { run?: string[]; serve?: string[]; http?: Http; cwd?: string; stdin?: string; timeout?: number; files?: string[] };
+type Step = { run?: string[]; serve?: string[]; http?: Http; window?: string; send?: { window: string; frame: string }; receive?: string; cwd?: string; stdin?: string; timeout?: number; files?: string[] };
 type Flow = { about: string; from?: string; step: Step[] };
-type Output = { code: number; stdout: string; stderr: string; files: Record<string, string>; status?: number; headers?: Record<string, string> };
+type Output = { code: number; stdout: string; stderr: string; files: Record<string, string>; status?: number; headers?: Record<string, string>; frames?: string[]; closed?: number };
+
+// A window of the server a flow started: its socket, and the frames it was sent that no step has read yet.
+type Window = { socket: WebSocket; frames: Uint8Array[]; last: number; closed?: number };
+
+async function openWindow(server: Server): Promise<Window> {
+  const page = await fetch(`${server.base}/`);
+  const cookie = (page.headers.get("set-cookie") ?? "").split(";")[0]!;
+  await page.text();
+  const socket = new WebSocket(`${server.base.replace(/^http/, "ws")}/live`, { headers: { origin: server.base, cookie } } as never);
+  socket.binaryType = "arraybuffer";
+  const window: Window = { socket, frames: [], last: Date.now() };
+  socket.onmessage = (ev) => {
+    window.frames.push(new Uint8Array(ev.data as ArrayBuffer));
+    window.last = Date.now();
+  };
+  socket.onclose = (ev) => {
+    window.closed = ev.code;
+    window.last = Date.now();
+  };
+  await new Promise<void>((resolve, reject) => {
+    socket.onopen = () => resolve();
+    socket.onerror = () => reject(new Error("the socket did not open"));
+  });
+  return window;
+}
+
+// The frames a window is sent now: those that come before it is quiet for a while, or none in two seconds.
+async function framesOf(window: Window): Promise<string[]> {
+  const started = Date.now();
+  for (;;) {
+    await Bun.sleep(50);
+    const quiet = Date.now() - window.last;
+    if (((window.frames.length || window.closed !== undefined) && quiet > 400) || (!window.frames.length && Date.now() - started > 2000)) break;
+  }
+  return window.frames.splice(0).map((bytes) => textOf(decode(bytes)));
+}
 
 // The headers of an answer a case says: what a client acts on, and what keeps a page safe.
 const HEADERS = ["content-type", "allow", "location", "cache-control", "content-security-policy", "x-frame-options", "x-content-type-options", "referrer-policy", "retry-after", "set-cookie"];
@@ -62,9 +100,11 @@ async function serve(dir: string, step: Step): Promise<{ server: Server; said: s
 }
 
 async function request(server: Server, http: Http): Promise<Output> {
-  const res = await fetch(`${server.base}${http.path}`, { method: http.method ?? "GET", headers: http.headers, body: http.body, redirect: "manual" });
-  const headers = Object.fromEntries(HEADERS.flatMap((name) => (res.headers.has(name) ? [[name, res.headers.get(name)!]] : [])));
-  return { code: 0, stdout: await res.text(), stderr: "", files: {}, status: res.status, headers };
+  // `{{base}}` in a header is the server's address, as a window's origin is.
+  const headers = Object.fromEntries(Object.entries(http.headers ?? {}).map(([name, value]) => [name, value.replaceAll("{{base}}", server.base)]));
+  const res = await fetch(`${server.base}${http.path}`, { method: http.method ?? "GET", headers, body: http.body, redirect: "manual" });
+  const said = Object.fromEntries(HEADERS.flatMap((name) => (res.headers.has(name) ? [[name, res.headers.get(name)!]] : [])));
+  return { code: 0, stdout: await res.text(), stderr: "", files: {}, status: res.status, headers: said };
 }
 
 async function skelpy(dir: string, step: Step): Promise<Output> {
@@ -86,6 +126,7 @@ async function skelpy(dir: string, step: Step): Promise<Output> {
 async function runOnce(source: string): Promise<Output[]> {
   const dir = mkdtempSync(join(tmpdir(), "skelpy-flow-"));
   let server: Server | undefined;
+  const windows = new Map<string, Window>();
   try {
     for (const name of readdirSync(source)) if (name !== "flow.toml" && name !== "case.toml") cpSync(join(source, name), join(dir, name), { recursive: true });
     const flow = Bun.TOML.parse(readFileSync(join(source, "flow.toml"), "utf8")) as Flow;
@@ -101,6 +142,26 @@ async function runOnce(source: string): Promise<Output[]> {
           outputs.push({ code: 0, stdout: asCase(started.said), stderr: "", files: {} });
           continue;
         }
+        if (step.window) {
+          if (!server) throw new Error("a window with no server: a serve step starts one");
+          windows.set(step.window, await openWindow(server));
+          outputs.push({ code: 0, stdout: "", stderr: "", files: {} });
+          continue;
+        }
+        if (step.send || step.receive) {
+          const window = windows.get(step.send?.window ?? step.receive!);
+          if (!window) throw new Error(`no window is named ${step.send?.window ?? step.receive}`);
+          if (step.send) {
+            window.last = Date.now();
+            window.socket.send(encode(valueOf(step.send.frame)));
+          }
+          const frames = (await framesOf(window)).map(asCase);
+          // A socket the server closed is said once, by the step after which it closed.
+          const closed = window.closed;
+          window.closed = undefined;
+          outputs.push({ code: 0, stdout: "", stderr: "", files: {}, frames, ...(closed !== undefined ? { closed } : {}) });
+          continue;
+        }
         if (step.http) {
           if (!server) throw new Error("an http step with no server: a serve step starts one");
           const out = await request(server, step.http);
@@ -112,6 +173,7 @@ async function runOnce(source: string): Promise<Output[]> {
         outputs.push({ code: out.code, stdout: asCase(out.stdout), stderr: asCase(out.stderr), files });
       }
     } finally {
+      for (const window of windows.values()) window.socket.close();
       server?.proc.kill();
       await server?.proc.exited;
     }
@@ -127,6 +189,7 @@ const varying: [RegExp, string][] = [
   [/\b[0-9a-f]{32}\b/g, "{{id}}"],
   [/\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z\b/g, "{{time}}"],
   [/\b[0-9A-Z]{4}-[0-9A-Z]{4}\b/g, "{{short}}"],
+  [/\b[0-9A-Z]{5}-[0-9A-Z]{5}\b/g, "{{code}}"],
   [/(?<![A-Za-z0-9_{-])[A-Za-z0-9_-]{20,}(?![A-Za-z0-9_}-])/g, "{{token}}"],
 ];
 const placed = (text: string) => varying.reduce((at, [pattern, placeholder]) => at.replace(pattern, placeholder), text);
@@ -168,8 +231,21 @@ for (const source of find(flows)) {
       }
       headers.push([name, held]);
     }
-    if (a.code !== b.code || a.status !== b.status || stdout === null || stderr === null) {
-      unsettled ||= `step ${at + 1} (${step.run ? `skelpy ${step.run.join(" ")}` : step.serve ? "serve" : `${step.http!.method ?? "GET"} ${step.http!.path}`}) gives another output each time`;
+    const frames: string[] = [];
+    if ((a.frames?.length ?? 0) !== (b.frames?.length ?? 0)) {
+      unsettled ||= `step ${at + 1}: the window is sent ${a.frames?.length} frames one time and ${b.frames?.length} the other`;
+      return;
+    }
+    for (const [i, one] of (a.frames ?? []).entries()) {
+      const held = settled(one, b.frames![i]!);
+      if (held === null) {
+        unsettled ||= `step ${at + 1}: frame ${i + 1} differs each time`;
+        return;
+      }
+      frames.push(held);
+    }
+    if (a.code !== b.code || a.status !== b.status || a.closed !== b.closed || stdout === null || stderr === null) {
+      unsettled ||= `step ${at + 1} gives another output each time`;
       return;
     }
     const files: [string, string][] = [];
@@ -184,6 +260,11 @@ for (const source of find(flows)) {
     const lines = ["[[step]]"];
     if (step.run) lines.push(`run = ${JSON.stringify(step.run)}`);
     if (step.serve) lines.push(`serve = ${JSON.stringify(step.serve)}`);
+    if (step.window) lines.push(`window = ${toml(step.window)}`);
+    if (step.send) lines.push(`send = { window = ${toml(step.send.window)}, frame = ${toml(step.send.frame)} }`);
+    if (step.receive) lines.push(`receive = ${toml(step.receive)}`);
+    if (step.send || step.receive) lines.push(`frames = [\n${frames.map((frame) => `  ${toml(frame)},`).join("\n")}\n]`);
+    if (a.closed !== undefined) lines.push(`closed = ${a.closed}`);
     if (step.http) lines.push(`http = { ${Object.entries(step.http).map(([key, value]) => `${key} = ${typeof value === "string" ? toml(value) : `{ ${Object.entries(value).map(([name, v]) => `${toml(name)} = ${toml(String(v))}`).join(", ")} }`}`).join(", ")} }`);
     if (step.cwd !== undefined) lines.push(`cwd = ${toml(step.cwd)}`);
     if (step.stdin !== undefined) lines.push(`stdin = ${toml(step.stdin)}`);

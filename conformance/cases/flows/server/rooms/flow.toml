@@ -1,0 +1,32 @@
+about = "a window of the rooms example sets what its screen keeps, opens a room, is refused one with a reason, goes to a screen with an argument and back, is kept from a screen only the operator may see, and is closed for setting what its screen does not keep"
+from = "examples/rooms"
+
+[[step]]
+serve = ["dev", ".", "--port", "0"]
+
+[[step]]
+window = "anna"
+
+[[step]]
+send = { window = "anna", frame = '{k: "hello", seq: 0, base: false, path: "/"}' }
+
+[[step]]
+send = { window = "anna", frame = '{k: "assign", name: "title", value: "Reading room"}' }
+
+[[step]]
+send = { window = "anna", frame = '{k: "call", name: "open_room", args: ["Reading room", 12], id: "c1"}' }
+
+[[step]]
+send = { window = "anna", frame = '{k: "call", name: "open_room", args: ["Empty", 0], id: "c2"}' }
+
+[[step]]
+send = { window = "anna", frame = '{k: "go", name: "Seats", args: [#0123456789abcdef0123456789abcdef]}' }
+
+[[step]]
+send = { window = "anna", frame = '{k: "back"}' }
+
+[[step]]
+send = { window = "anna", frame = '{k: "visit", path: "/Desk", back: false}' }
+
+[[step]]
+send = { window = "anna", frame = '{k: "assign", name: "nothing_kept", value: 1}' }

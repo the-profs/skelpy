@@ -14,10 +14,11 @@ mod http;
 mod json;
 mod pattern;
 mod run;
-#[allow(dead_code)] // Read by the cases of the protocols, which come next (step A3).
 mod value;
+mod window;
 
 use case::{Case, Step};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -83,18 +84,37 @@ fn check(folder: &Path, command: &[String], index: usize) -> Result<(), String> 
     let dir = std::env::temp_dir().join(format!("skelpy-conformance-{}-{index}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     copy(folder, &dir).map_err(|err| format!("copying the case: {err}"))?;
-    // The server a step started runs until the case ends, and is stopped then, whatever the case gave.
-    let mut server: Option<run::Server> = None;
+    // The server a step started runs until the case ends, and is stopped then, whatever the case gave; so are the
+    // windows of it, before it.
+    let mut held = Held { server: None, windows: HashMap::new() };
     let result = case.steps.iter().enumerate().try_for_each(|(at, step)| {
-        one_step(step, command, &dir, &mut server).map_err(|why| format!("step {} ({}): {why}", at + 1, said(step)))
+        one_step(step, command, &dir, &mut held).map_err(|why| format!("step {} ({}): {why}", at + 1, said(step)))
     });
-    drop(server);
+    drop(held);
     let _ = std::fs::remove_dir_all(&dir);
     result.map_err(|why| format!("{}\n{why}", case.about))
 }
 
+// What the steps of a case started and the next ones use: a server, and its windows by name.
+struct Held {
+    windows: HashMap<String, window::Window>,
+    server: Option<run::Server>,
+}
+
+// How long a window waits for each frame it is sent.
+const FRAME_WAIT: Duration = Duration::from_secs(10);
+
 // A step as a person would say it.
 fn said(step: &Step) -> String {
+    if let Some(name) = &step.window {
+        return format!("the window {name} opens");
+    }
+    if let Some(send) = &step.send {
+        return format!("{} sends {}", send.window, send.frame);
+    }
+    if let Some(name) = &step.receive {
+        return format!("{name} is sent {} frames", step.frames.len());
+    }
     if let Some(args) = &step.serve {
         return format!("skelpy {}, serving", args.join(" "));
     }
@@ -104,7 +124,8 @@ fn said(step: &Step) -> String {
     format!("skelpy {}", step.run.as_deref().unwrap_or_default().join(" "))
 }
 
-fn one_step(step: &Step, command: &[String], dir: &Path, server: &mut Option<run::Server>) -> Result<(), String> {
+fn one_step(step: &Step, command: &[String], dir: &Path, held: &mut Held) -> Result<(), String> {
+    let server = &mut held.server;
     let limit = Duration::from_secs(step.timeout.unwrap_or(60));
     let at = step.cwd.as_ref().map_or_else(|| dir.to_path_buf(), |cwd| dir.join(cwd));
     let dirs = names_of(dir);
@@ -112,6 +133,36 @@ fn one_step(step: &Step, command: &[String], dir: &Path, server: &mut Option<run
         let started = run::serve(command, args, &at, limit)?;
         text("stdout", step.stdout.as_deref().unwrap_or("{{any}}"), &pattern::normalize(&started.said, &dirs))?;
         *server = Some(started);
+        return Ok(());
+    }
+    if let Some(name) = &step.window {
+        let base = &server.as_ref().ok_or("no server is running: a serve step starts one")?.base;
+        held.windows.insert(name.clone(), window::open(base)?);
+        return Ok(());
+    }
+    if step.send.is_some() || step.receive.is_some() {
+        let name =
+            step.send.as_ref().map_or_else(|| step.receive.clone().unwrap_or_default(), |send| send.window.clone());
+        let open =
+            held.windows.get_mut(&name).ok_or_else(|| format!("no window is named {name}: a window step opens one"))?;
+        if let Some(send) = &step.send {
+            open.send(value::bytes_of(&send.frame).map_err(|why| format!("the frame of the case: {}", why.0))?)?;
+        }
+        for (at, expected) in step.frames.iter().enumerate() {
+            let bytes = open.next(FRAME_WAIT).map_err(|why| format!("frame {}: {why}", at + 1))?;
+            let got = value::text_of(&bytes).map_err(|why| format!("frame {} is not a value: {}", at + 1, why.0))?;
+            text(&format!("frame {}", at + 1), expected, &got)?;
+        }
+        if let Some(code) = step.closed {
+            match open.next(FRAME_WAIT) {
+                Err(why) if why == format!("the server closed the socket, {code}") => {}
+                Err(why) => return Err(format!("expected the socket closed with {code}: {why}")),
+                Ok(bytes) => {
+                    let got = value::text_of(&bytes).unwrap_or_default();
+                    return Err(format!("expected the socket closed with {code}, and a frame came: {got}"));
+                }
+            }
+        }
         return Ok(());
     }
     if let Some(request) = &step.http {

@@ -25,8 +25,9 @@ pub fn request(base: &str, http: &Http) -> Result<Answer, String> {
     stream.set_read_timeout(Some(Duration::from_secs(30))).map_err(|err| err.to_string())?;
     let body = http.body.clone().unwrap_or_default();
     let mut head = format!("{} {} HTTP/1.1\r\nhost: {host}\r\nconnection: close\r\n", http.method, http.path);
+    // `{{base}}` in a header is the server's address, as a window's origin is.
     for (name, value) in &http.headers {
-        let _ = write!(head, "{name}: {value}\r\n");
+        let _ = write!(head, "{name}: {}\r\n", value.replace("{{base}}", base));
     }
     if http.body.is_some() || !matches!(http.method.as_str(), "GET" | "HEAD") {
         let _ = write!(head, "content-length: {}\r\n", body.len());

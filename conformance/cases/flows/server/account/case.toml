@@ -1,0 +1,47 @@
+about = "the account of a window: a code to link another device, given only to the window's own origin, the code given at another device, which then is the same person, its devices, and what is refused"
+
+[[step]]
+serve = ["dev",".","--port","0"]
+stdout = "skelpy dev stock.sky on http://localhost:{{port}}, this machine only\n"
+
+[[step]]
+http = { method = "POST", path = "/account/link", headers = { "origin" = "http://evil.example" } }
+status = 403
+body = "origin"
+headers = { "content-type" = "text/plain;charset=utf-8" }
+
+[[step]]
+http = { method = "POST", path = "/account/link", headers = { "origin" = "{{base}}" } }
+status = 409
+body = "open the app first"
+headers = { "content-type" = "text/plain;charset=utf-8" }
+
+[[step]]
+http = { method = "POST", path = "/account/join", headers = { "origin" = "{{base}}" }, body = "{\"code\": \"nope\"}" }
+status = 404
+body = "no such code"
+headers = { "content-type" = "text/plain;charset=utf-8" }
+
+[[step]]
+http = { method = "POST", path = "/account/devices", headers = { "origin" = "{{base}}" } }
+status = 200
+body = "{\"devices\":[]}"
+headers = { "content-type" = "application/json;charset=utf-8", "cache-control" = "no-store" }
+
+[[step]]
+http = { method = "POST", path = "/account/others", headers = { "origin" = "{{base}}" }, body = "{}" }
+status = 200
+body = "{\"gone\":0}"
+headers = { "content-type" = "application/json;charset=utf-8" }
+
+[[step]]
+http = { method = "POST", path = "/account/nope", headers = { "origin" = "{{base}}" } }
+status = 404
+body = "not found"
+headers = { "content-type" = "text/plain;charset=utf-8" }
+
+[[step]]
+http = { method = "POST", path = "/account/link", headers = { "origin" = "{{base}}" }, body = "{\"x\": \"" }
+status = 409
+body = "open the app first"
+headers = { "content-type" = "text/plain;charset=utf-8" }

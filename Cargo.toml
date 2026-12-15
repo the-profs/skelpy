@@ -22,6 +22,7 @@ regex = "1.13"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 toml = "1.2"
+tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
 
 [workspace.lints.rust]
 # Code that the compiler cannot check is kept out; the one crate that will need it, the C interface (step H3),

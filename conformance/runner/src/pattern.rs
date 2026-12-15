@@ -1,11 +1,11 @@
 //! What a case expects of a text: the text itself, with placeholders where a value differs from run to run.
 //!
 //! `{{id}}` is an `Id`, 32 hex digits; `{{token}}` a token a server makes, 20 letters, digits, `-`, or `_` at least;
-//! `{{int}}` a whole number; `{{time}}` an instant as ISO 8601 says it; `{{short}}`
-//! the short form of an `Id`, `7KQH-3MZP`; `{{port}}` a port; `{{text}}` the rest of a line, at least one character;
-//! `{{any}}` anything, across lines too; `{{dir}}` the folder the case runs in; and `{{open}}` the two braces `{{`
-//! themselves, so a text that holds them is written. A placeholder may be named,
-//! `{{id:order}}`, and every place that names it must then hold the same value.
+//! `{{int}}` a whole number; `{{time}}` an instant as ISO 8601 says it; `{{short}}` the short form of an `Id`,
+//! `7KQH-3MZP`; `{{code}}` a code that links a device or the operator, `1KRP0-GWNT6`; `{{port}}` a port; `{{text}}`
+//! the rest of a line, at least one character; `{{any}}` anything, across lines too; `{{dir}}` the folder the case
+//! runs in; and `{{open}}` the two braces `{{` themselves, so a text that holds them is written. A placeholder may be
+//! named, `{{id:order}}`, and every place that names it must then hold the same value.
 
 use regex::Regex;
 use std::collections::BTreeMap;
@@ -28,6 +28,7 @@ fn kind_regex(kind: &str) -> Option<&'static str> {
         "int" => r"-?[0-9]+",
         "time" => r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]+)?Z",
         "short" => r"[0-9A-Z]{4}-[0-9A-Z]{4}",
+        "code" => r"[0-9A-Z]{5}-[0-9A-Z]{5}",
         "port" => r"[0-9]{1,5}",
         "text" => r"[^\n]+?",
         "token" => r"[A-Za-z0-9_-]{20,}",

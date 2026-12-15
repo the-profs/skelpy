@@ -1,0 +1,62 @@
+about = "two windows of the stock example: each is sent its screen, one buys, it is answered and both are sent the stock that fell; a call of an effect it has not is refused, and the same call id is answered again and not run twice"
+
+[[step]]
+serve = ["dev",".","--port","0"]
+stdout = "skelpy dev stock.sky on http://localhost:{{port}}, this machine only\n"
+
+[[step]]
+window = "anna"
+
+[[step]]
+send = { window = "anna", frame = "{k: \"hello\", seq: 0, base: false}" }
+frames = [
+  "{audit: true, bytes: 0, drawn: \"338490e22450b5a1\", effects: [], env: {caller: #{{id}}, open: false, presence: {count: 1, typing: []}, stock: 5, typing: false}, fields: [], flows: [], forgotten: false, k: \"snap\", mode: \"caught_up\", nav: \"replace\", open: [], page: \"b17b2e1798b54309\", path: \"/\", pures: [{body: {a: {k: \"name\", n: \"stock\"}, b: {k: \"int\", n: 1}, k: \"binop\", op: \"-\"}, name: \"after_buy\", params: []}], screen: \"Page\", scrolls: {}, seq: 0, slow: false, ui: [{attrs: [{bound: false, name: \"class\", parts: [{k: \"lit\", s: \"sky-page\"}]}], children: [{attrs: [{bound: false, name: \"class\", parts: [{k: \"lit\", s: \"sky-column\"}]}, {bound: false, name: \"style\", parts: [{k: \"lit\", s: \"--gap: 12px\"}]}], children: [{attrs: [{bound: false, name: \"class\", parts: [{k: \"lit\", s: \"sky-row\"}]}, {bound: false, name: \"style\", parts: [{k: \"lit\", s: \"--gap: 8px\"}]}], children: [{attrs: [{bound: false, name: \"type\", parts: [{k: \"lit\", s: \"button\"}]}], children: [{k: \"text\", parts: [{k: \"lit\", s: \"buy\"}]}], form: false, k: \"el\", live: 0, model: none, on: [{action: {args: [], k: \"call\", name: \"buy\"}, event: \"click\"}], resets: [], scroll: \"\", tag: \"button\"}, {attrs: [{bound: false, name: \"type\", parts: [{k: \"lit\", s: \"button\"}]}], children: [{k: \"text\", parts: [{k: \"lit\", s: \"details\"}]}], form: false, k: \"el\", live: 0, model: none, on: [{action: {expr: {a: {k: \"name\", n: \"open\"}, k: \"unop\", op: \"not\"}, k: \"assign\", name: \"open\"}, event: \"click\"}], resets: [], scroll: \"\", tag: \"button\"}], form: false, k: \"el\", live: 0, model: none, on: [], resets: [], scroll: \"\", tag: \"div\"}, {attrs: [], children: [{k: \"text\", parts: [{e: {k: \"name\", n: \"stock\"}, k: \"expr\"}, {k: \"lit\", s: \" left\"}]}], form: false, k: \"el\", live: 0, model: none, on: [], resets: [], scroll: \"\", tag: \"p\"}, {attrs: [], children: [{k: \"text\", parts: [{k: \"lit\", s: \"then \"}, {e: {args: [], k: \"preview\", name: \"after_buy\"}, k: \"expr\"}]}], form: false, k: \"el\", live: 0, model: none, on: [], resets: [], scroll: \"\", tag: \"p\"}, {cond: {k: \"name\", n: \"typing\"}, else: [], k: \"if\", then: [{attrs: [{bound: false, name: \"class\", parts: [{k: \"lit\", s: \"sky-contents\"}]}], children: [{attrs: [], children: [{k: \"text\", parts: [{k: \"lit\", s: \"writing\"}]}], form: false, k: \"el\", live: 0, model: none, on: [], resets: [], scroll: \"\", tag: \"p\"}], form: false, k: \"el\", live: 0, model: none, on: [], resets: [], scroll: \"\", tag: \"div\"}]}], form: false, k: \"el\", live: 0, model: none, on: [], resets: [], scroll: \"\", tag: \"div\"}], form: false, k: \"el\", live: 0, model: none, on: [], resets: [], scroll: \"\", tag: \"main\"}]}",
+  "{bytes: 0, changed: {presence: {count: 1, typing: []}, typing: false}, effects: [], fields: [], flows: [], forgotten: false, k: \"patch\", mode: \"caught_up\", open: [], screen: \"Page\", scrolls: {}, seq: 0, slow: false}",
+]
+
+[[step]]
+window = "bruno"
+
+[[step]]
+send = { window = "bruno", frame = "{k: \"hello\", seq: 0, base: false}" }
+frames = [
+  "{audit: true, bytes: 0, drawn: \"338490e22450b5a1\", effects: [], env: {caller: #{{id}}, open: false, presence: {count: 2, typing: [false]}, stock: 5, typing: false}, fields: [\"typing\", \"presence\"], flows: [], forgotten: false, k: \"snap\", mode: \"caught_up\", nav: \"replace\", open: [], page: \"b17b2e1798b54309\", path: \"/\", pures: [{body: {a: {k: \"name\", n: \"stock\"}, b: {k: \"int\", n: 1}, k: \"binop\", op: \"-\"}, name: \"after_buy\", params: []}], screen: \"Page\", scrolls: {}, seq: 0, slow: false, ui: [{attrs: [{bound: false, name: \"class\", parts: [{k: \"lit\", s: \"sky-page\"}]}], children: [{attrs: [{bound: false, name: \"class\", parts: [{k: \"lit\", s: \"sky-column\"}]}, {bound: false, name: \"style\", parts: [{k: \"lit\", s: \"--gap: 12px\"}]}], children: [{attrs: [{bound: false, name: \"class\", parts: [{k: \"lit\", s: \"sky-row\"}]}, {bound: false, name: \"style\", parts: [{k: \"lit\", s: \"--gap: 8px\"}]}], children: [{attrs: [{bound: false, name: \"type\", parts: [{k: \"lit\", s: \"button\"}]}], children: [{k: \"text\", parts: [{k: \"lit\", s: \"buy\"}]}], form: false, k: \"el\", live: 0, model: none, on: [{action: {args: [], k: \"call\", name: \"buy\"}, event: \"click\"}], resets: [], scroll: \"\", tag: \"button\"}, {attrs: [{bound: false, name: \"type\", parts: [{k: \"lit\", s: \"button\"}]}], children: [{k: \"text\", parts: [{k: \"lit\", s: \"details\"}]}], form: false, k: \"el\", live: 0, model: none, on: [{action: {expr: {a: {k: \"name\", n: \"open\"}, k: \"unop\", op: \"not\"}, k: \"assign\", name: \"open\"}, event: \"click\"}], resets: [], scroll: \"\", tag: \"button\"}], form: false, k: \"el\", live: 0, model: none, on: [], resets: [], scroll: \"\", tag: \"div\"}, {attrs: [], children: [{k: \"text\", parts: [{e: {k: \"name\", n: \"stock\"}, k: \"expr\"}, {k: \"lit\", s: \" left\"}]}], form: false, k: \"el\", live: 0, model: none, on: [], resets: [], scroll: \"\", tag: \"p\"}, {attrs: [], children: [{k: \"text\", parts: [{k: \"lit\", s: \"then \"}, {e: {args: [], k: \"preview\", name: \"after_buy\"}, k: \"expr\"}]}], form: false, k: \"el\", live: 0, model: none, on: [], resets: [], scroll: \"\", tag: \"p\"}, {cond: {k: \"name\", n: \"typing\"}, else: [], k: \"if\", then: [{attrs: [{bound: false, name: \"class\", parts: [{k: \"lit\", s: \"sky-contents\"}]}], children: [{attrs: [], children: [{k: \"text\", parts: [{k: \"lit\", s: \"writing\"}]}], form: false, k: \"el\", live: 0, model: none, on: [], resets: [], scroll: \"\", tag: \"p\"}], form: false, k: \"el\", live: 0, model: none, on: [], resets: [], scroll: \"\", tag: \"div\"}]}], form: false, k: \"el\", live: 0, model: none, on: [], resets: [], scroll: \"\", tag: \"div\"}], form: false, k: \"el\", live: 0, model: none, on: [], resets: [], scroll: \"\", tag: \"main\"}]}",
+  "{bytes: 0, changed: {presence: {count: 2, typing: [false]}, typing: false}, effects: [], fields: [\"typing\", \"presence\"], flows: [], forgotten: false, k: \"patch\", mode: \"caught_up\", open: [], screen: \"Page\", scrolls: {}, seq: 0, slow: false}",
+]
+
+[[step]]
+receive = "anna"
+frames = [
+  "{bytes: 0, changed: {presence: {count: 2, typing: [false]}, typing: false}, effects: [], fields: [\"typing\", \"presence\"], flows: [], forgotten: false, k: \"patch\", mode: \"caught_up\", open: [], screen: \"Page\", scrolls: {}, seq: 0, slow: false}",
+]
+
+[[step]]
+send = { window = "anna", frame = "{k: \"call\", name: \"buy\", args: [], id: \"c1\"}" }
+frames = [
+  "{bytes: 23, cause: {by: \"you\", changes: [{after: 4, before: 5, name: \"stock\"}], effect: \"buy\"}, changed: {stock: 4}, effects: [\"buy\"], fields: [\"stock\"], flows: [], forgotten: false, k: \"patch\", mode: \"caught_up\", open: [], screen: \"Page\", scrolls: {}, seq: 1, slow: false}",
+  "{failure: \"\", id: \"c1\", k: \"ok\"}",
+]
+
+[[step]]
+receive = "bruno"
+frames = [
+  "{bytes: 23, cause: {by: \"another person\", changes: [{after: 4, before: 5, name: \"stock\"}], effect: \"buy\"}, changed: {stock: 4}, effects: [\"buy\"], fields: [\"stock\"], flows: [], forgotten: false, k: \"patch\", mode: \"caught_up\", open: [], screen: \"Page\", scrolls: {}, seq: 1, slow: false}",
+]
+
+[[step]]
+send = { window = "anna", frame = "{k: \"call\", name: \"buy\", args: [], id: \"c1\"}" }
+frames = [
+  "{failure: \"\", id: \"c1\", k: \"ok\"}",
+]
+
+[[step]]
+send = { window = "anna", frame = "{k: \"call\", name: \"nope\", args: [], id: \"c2\"}" }
+frames = [
+  "{failure: \"unavailable\", id: \"c2\", k: \"fail\"}",
+]
+
+[[step]]
+send = { window = "bruno", frame = "{k: \"call\", name: \"buy\", args: [7], id: \"c3\"}" }
+frames = [
+  "{failure: \"unavailable\", id: \"c3\", k: \"fail\"}",
+]

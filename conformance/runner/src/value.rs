@@ -164,6 +164,231 @@ impl Reader<'_> {
     }
 }
 
+/// The bytes of the value a text writes. A `locked` value is not written by its text, which does not hold its bytes.
+pub fn bytes_of(text: &str) -> Result<Vec<u8>, NotAValue> {
+    let mut writer = Writer { text, at: 0, out: Vec::new() };
+    writer.value()?;
+    writer.space();
+    if writer.at != text.len() {
+        return Err(NotAValue(format!("more after the value at {} of {text}", writer.at)));
+    }
+    Ok(writer.out)
+}
+
+struct Writer<'a> {
+    text: &'a str,
+    at: usize,
+    out: Vec<u8>,
+}
+
+impl Writer<'_> {
+    fn rest(&self) -> &str {
+        &self.text[self.at..]
+    }
+
+    fn space(&mut self) {
+        self.at += self.rest().len() - self.rest().trim_start().len();
+    }
+
+    fn mistake(&self, what: &str) -> NotAValue {
+        NotAValue(format!("expected {what} at {} of {}", self.at, self.text))
+    }
+
+    fn eat(&mut self, word: &str) -> Result<(), NotAValue> {
+        self.space();
+        if !self.rest().starts_with(word) {
+            return Err(self.mistake(word));
+        }
+        self.at += word.len();
+        Ok(())
+    }
+
+    fn peek(&mut self) -> Option<char> {
+        self.space();
+        self.rest().chars().next()
+    }
+
+    fn name(&mut self) -> Result<String, NotAValue> {
+        self.space();
+        let len = self.rest().find(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).unwrap_or(self.rest().len());
+        if len == 0 || self.rest().starts_with(|c: char| c.is_ascii_digit()) {
+            return Err(self.mistake("a name"));
+        }
+        let name = self.rest()[..len].to_string();
+        self.at += len;
+        Ok(name)
+    }
+
+    fn integer(&mut self) -> Result<i64, NotAValue> {
+        self.space();
+        let len = self
+            .rest()
+            .char_indices()
+            .find(|&(i, c)| !(c.is_ascii_digit() || (i == 0 && c == '-')))
+            .map_or(self.rest().len(), |(i, _)| i);
+        let number = self.rest()[..len].parse().map_err(|_| self.mistake("a whole number of 64 bits"))?;
+        self.at += len;
+        Ok(number)
+    }
+
+    fn quoted(&mut self) -> Result<String, NotAValue> {
+        self.space();
+        let mut end = None;
+        let mut escaped = false;
+        for (i, c) in self.rest().char_indices().skip(1) {
+            if escaped {
+                escaped = false;
+            } else if c == '\\' {
+                escaped = true;
+            } else if c == '"' {
+                end = Some(i);
+                break;
+            }
+        }
+        let end = end.filter(|_| self.rest().starts_with('"')).ok_or_else(|| self.mistake("a text in quotes"))?;
+        let text: String = serde_json::from_str(&self.rest()[..=end]).map_err(|_| self.mistake("a text in quotes"))?;
+        self.at += end + 1;
+        Ok(text)
+    }
+
+    fn put_text(&mut self, text: &str) {
+        self.out.extend_from_slice(&u32::try_from(text.len()).unwrap_or(u32::MAX).to_le_bytes());
+        self.out.extend_from_slice(text.as_bytes());
+    }
+
+    fn put_count(&mut self, at: usize, n: usize) {
+        self.out[at..at + 4].copy_from_slice(&u32::try_from(n).unwrap_or(u32::MAX).to_le_bytes());
+    }
+
+    // Items in brackets, `[a, b]` or `{a: 1}`, each written by `item`, their count before them.
+    fn items(&mut self, close: char, item: fn(&mut Self) -> Result<(), NotAValue>) -> Result<(), NotAValue> {
+        let count_at = self.out.len();
+        self.out.extend_from_slice(&[0; 4]);
+        let mut n = 0;
+        if self.peek() == Some(close) {
+            self.at += 1;
+        } else {
+            loop {
+                item(self)?;
+                n += 1;
+                if self.peek() == Some(',') {
+                    self.at += 1;
+                    continue;
+                }
+                self.eat(&close.to_string())?;
+                break;
+            }
+        }
+        self.put_count(count_at, n);
+        Ok(())
+    }
+
+    fn field(&mut self) -> Result<(), NotAValue> {
+        let name = self.name()?;
+        self.put_text(&name);
+        self.eat(":")?;
+        self.value()
+    }
+
+    fn value(&mut self) -> Result<(), NotAValue> {
+        match self.peek().ok_or_else(|| self.mistake("a value"))? {
+            '"' => {
+                let text = self.quoted()?;
+                self.out.push(3);
+                self.put_text(&text);
+            }
+            '#' => {
+                self.at += 1;
+                let hex = self.rest().get(..32).ok_or_else(|| self.mistake("32 hex digits"))?.to_string();
+                self.out.push(4);
+                for i in (0..32).step_by(2) {
+                    self.out.push(u8::from_str_radix(&hex[i..i + 2], 16).map_err(|_| self.mistake("32 hex digits"))?);
+                }
+                self.at += 32;
+            }
+            '-' | '0'..='9' => {
+                let n = self.integer()?;
+                self.out.push(2);
+                self.out.extend_from_slice(&n.to_le_bytes());
+            }
+            '[' => {
+                self.at += 1;
+                self.out.push(6);
+                self.items(']', Self::value)?;
+            }
+            '{' => {
+                self.at += 1;
+                self.out.push(7);
+                self.items('}', Self::field)?;
+            }
+            '.' => {
+                self.at += 1;
+                let name = self.name()?;
+                self.out.push(8);
+                self.put_text(&name);
+            }
+            _ => self.word()?,
+        }
+        Ok(())
+    }
+
+    fn word(&mut self) -> Result<(), NotAValue> {
+        let word = self.name()?;
+        match word.as_str() {
+            "none" => self.out.push(0),
+            "true" | "false" => self.out.extend_from_slice(&[1, u8::from(word == "true")]),
+            "forgotten" => self.out.push(11),
+            "sealed" => self.out.push(13),
+            "some" => {
+                self.eat("(")?;
+                self.out.push(9);
+                self.value()?;
+                self.eat(")")?;
+            }
+            "money" => {
+                self.eat("(")?;
+                let amount = self.integer()?;
+                self.eat(",")?;
+                let currency = self.quoted()?;
+                self.eat(")")?;
+                self.out.push(5);
+                self.out.extend_from_slice(&amount.to_le_bytes());
+                self.put_text(&currency);
+            }
+            "personal" => {
+                self.eat("(")?;
+                let kind_at = self.out.len();
+                self.out.push(10);
+                let mut whose = Writer { text: self.text, at: self.at, out: Vec::new() };
+                whose.value()?;
+                whose.eat(",")?;
+                whose.value()?;
+                self.at = whose.at;
+                if self.peek() == Some(',') {
+                    self.at += 1;
+                    self.eat("until")?;
+                    let day = self.integer()?;
+                    self.out[kind_at] = 15;
+                    self.out.extend_from_slice(&day.to_le_bytes());
+                }
+                self.out.extend_from_slice(&whose.out);
+                self.eat(")")?;
+            }
+            _ => {
+                // A record with a type, `Order@2{...}`.
+                self.eat("@")?;
+                let version = self.integer()?;
+                self.eat("{")?;
+                self.out.push(12);
+                self.put_text(&word);
+                self.out.extend_from_slice(&version.to_le_bytes());
+                self.items('}', Self::field)?;
+            }
+        }
+        Ok(())
+    }
+}
+
 // A text in double quotes, escaped as JSON escapes it.
 fn quoted(text: &str) -> String {
     serde_json::to_string(text).unwrap_or_default()
@@ -213,6 +438,15 @@ mod tests {
         for example in spec().refused {
             assert!(text_of(&bytes(&example.hex)).is_err(), "{}", example.why);
         }
+    }
+
+    #[test]
+    fn every_text_but_a_locked_one_writes_its_bytes() {
+        for example in spec().values.iter().filter(|example| !example.text.starts_with("locked")) {
+            assert_eq!(bytes_of(&example.text), Ok(bytes(&example.hex)), "{}", example.text);
+        }
+        assert!(bytes_of("{qty: }").is_err());
+        assert!(bytes_of("[1, 2] 3").is_err());
     }
 
     #[test]

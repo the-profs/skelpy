@@ -28,9 +28,12 @@ exit = 1
 stdout_json = '{"ok": false, "errors": [{"file": "app.sky", "line": 5, "col": 10, "reason": "cannot + Int and Text"}]}'
 ```
 
-A step is one run of `skelpy` that ends, `run`; a server, `serve`, which says its address on its first lines and
+A step is one run of `skelpy` that ends, `run`; a window of the server, `window`, opened as a new person's, with the
+cookie the page gives, which then sends a frame, `send`, with the frame as the text of its value
+([the bytes of a value](../docs/spec/values.md)), or is sent frames, `receive`, each said in `frames` as the text of
+its value, and `closed` the code the server closes its socket with; a server, `serve`, which says its address on its first lines and
 runs until the case ends, its `stdout` being what it said up to its address; or a request to that server, `http`,
-with its `method`, `path`, `headers`, and `body`, whose answer is said by its `status`, `body` or `body_json`, and
+with its `method`, `path`, `headers`, in which `{{base}}` is the server's address, as a window's origin is, and `body`, whose answer is said by its `status`, `body` or `body_json`, and
 `headers`, each a header compared, the others not. A run has:
 
 - `run`, the arguments; `cwd`, the folder of the case it runs in, as a command run in a program's folder is; `stdin`,
@@ -42,7 +45,7 @@ with its `method`, `path`, `headers`, and `body`, whose answer is said by its `s
 - `timeout`, in seconds, 60 when not said.
 
 A text may hold placeholders where a value differs from run to run: `{{id}}`, `{{int}}`, `{{time}}`, `{{short}}`,
-`{{port}}`, `{{token}}` for a token a server makes, `{{text}}` for the rest of a line, `{{any}}` for anything across lines, and `{{dir}}` for the folder the
+`{{port}}`, `{{token}}` for a token a server makes, `{{code}}` for a code that links a device or the operator, `{{text}}` for the rest of a line, `{{any}}` for anything across lines, and `{{dir}}` for the folder the
 case runs in. A placeholder may be named, `{{id:order}}`, and each place that names it then holds the same value. In
 JSON, a text holds them, and objects are compared whatever the order of their keys. Lines end in `\n` on every
 system. A command runs with `NO_COLOR=1` and `TZ=UTC`, and without the `SKELPY_` variables of whoever runs it.
@@ -85,8 +88,9 @@ needs, and `flow.toml`, which says what is run, as a case does, and which files 
 from run to run, an `Id`, a time, is written as its placeholder. A flow may say `from`, a folder of the repository,
 an example or a project, which is copied into it first, so the case runs on the program as the repository has it.
 The flows are the command's help and `explain`; `agents`, `check --fix`, `move`, `call`, `operator`, the packages,
-`test --simulate`, and `mcp`; the routes of a server; each example and project, with what every tool says of it; and
-the logs below.
+`test --simulate`, and `mcp`; a server's routes, its windows, which send frames and are sent them, each said as the
+text of its value, its account, and the operator's commands that reach it; each example and project, with what every
+tool says of it; and the logs below.
 
 ```sh
 bun conformance/harvest/flows.ts
