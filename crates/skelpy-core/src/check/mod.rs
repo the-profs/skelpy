@@ -24,4 +24,5 @@ pub mod shapes;
 pub mod tenant;
 pub mod typecheck;
 pub mod types;
+pub mod value_kind;
 pub mod walk;
