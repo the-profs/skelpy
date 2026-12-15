@@ -1,0 +1,1228 @@
+//! The files of a program, linked into one program. Each file is a module: its declarations are private unless it
+//! exports them, and another file reaches them through an import. Every name of every file is resolved here, once,
+//! to the name of its declaration in the whole program: the module's path, a dot, and its name (`orders.place`), or the
+//! name alone for the program's entry file. The passes after this one see only those names (docs/design/modules.md).
+
+use super::names::{check_names, declared_name};
+use super::walk::{children_mut, inner_blocks_mut, inner_uis_mut, stmt_exprs_mut, ui_exprs_mut};
+use crate::errors::suggest::slip;
+use crate::errors::{CompileError, Replace, Result, Span};
+use crate::syntax::ast::{
+    Action, Alias, Expr, ExprKind, Item, ItemKind, Param, Pattern, SType, Stmt, StmtKind, TextsRead, Ui, UiKind,
+};
+use crate::syntax::parser::item_kind;
+use std::collections::{BTreeSet, HashMap, HashSet};
+
+/// A file of the program. `path` is its module name, `orders` or `billing.invoices`, and `""` for the entry; `file` is
+/// where it is read from, for what is said about it; `internal` is a module of a package that only the package's own
+/// files import; `view` is a `.skyview` file, whose screen or component is one name of the whole program; `pkg` is the
+/// package a view of a package is of.
+#[derive(Clone, Debug, Default)]
+pub struct Unit {
+    /// Its module name.
+    pub path: String,
+    /// Its items.
+    pub items: Vec<Item>,
+    /// Where it is read from, when it is not its module's path.
+    pub file: Option<String>,
+    /// Whether only its package's own files import it.
+    pub internal: bool,
+    /// Whether it is a view.
+    pub view: bool,
+    /// The package of a view of a package.
+    pub pkg: Option<String>,
+}
+
+// What a name of a file stands for: a declaration of some module. A tag says the enum it is of.
+#[derive(Clone, Debug)]
+struct Decl {
+    module: String,
+    name: String,
+    kind: String,
+    exported: bool,
+    tag: bool,
+    of: Option<String>,
+    span: Option<Span>,
+}
+
+const STORED_FREE: &[&str] = &["test", "migrate", "every", "use", "import", "invariant", "sheet", "texts", "tenant"];
+
+// The declarations whose kind is the word that starts them.
+const EXPORT_WORDS: &[&str] =
+    &["effect", "pure", "record", "enum", "shared", "view", "message", "flow", "purpose", "component"];
+
+/// A name of the whole program: the module's path, a dot, and the name, or the name alone for the entry.
+#[must_use]
+pub fn canonical(module: &str, name: &str) -> String {
+    if module.is_empty() { name.to_string() } else { format!("{module}.{name}") }
+}
+
+// A purpose's key among a file's names, apart from the names of values.
+fn for_key(name: &str) -> String {
+    format!("for {name}")
+}
+
+fn full(decl: &Decl) -> String {
+    canonical(&decl.module, &decl.name)
+}
+
+fn last_part(path: &str) -> &str {
+    path.rsplit('.').next().unwrap_or(path)
+}
+
+fn folder(path: &str) -> &str {
+    path.rfind('.').map_or("", |at| &path[..at])
+}
+
+// The declarations a file makes, by the name it gives them. An enum's tags are values of the whole program.
+fn declared(unit: &Unit) -> Vec<(String, Decl)> {
+    let mut own: Vec<(String, Decl)> = Vec::new();
+    let mut set = |key: String, decl: Decl| match own.iter_mut().find(|(name, _)| *name == key) {
+        Some(slot) => slot.1 = decl,
+        None => own.push((key, decl)),
+    };
+    for item in &unit.items {
+        let kind = item_kind(&item.kind);
+        let Some(name) = declared_name(&item.kind) else { continue };
+        if STORED_FREE.contains(&kind) {
+            continue;
+        }
+        // The screen or the component of a view is named as the program's entry names its own.
+        let module = if unit.view && matches!(item.kind, ItemKind::Screen(_) | ItemKind::Component(_)) {
+            unit.pkg.clone().unwrap_or_default()
+        } else {
+            unit.path.clone()
+        };
+        let key = if kind == "purpose" { for_key(name) } else { name.to_string() };
+        let decl = Decl {
+            module,
+            name: name.to_string(),
+            kind: kind.into(),
+            exported: item.exported,
+            tag: false,
+            of: None,
+            span: Some(item.span.clone()),
+        };
+        set(key, decl);
+        if let ItemKind::Enum(e) = &item.kind {
+            for tag in &e.tags {
+                let decl = Decl {
+                    module: unit.path.clone(),
+                    name: tag.clone(),
+                    kind: "tag".into(),
+                    exported: item.exported,
+                    tag: true,
+                    of: Some(e.name.clone()),
+                    span: None,
+                };
+                set(tag.clone(), decl);
+            }
+        }
+    }
+    own
+}
+
+struct Linker {
+    // The file of each module, where it is not the module's path: a package's.
+    files: HashMap<String, String>,
+    errors: Vec<CompileError>,
+}
+
+impl Linker {
+    fn err(&mut self, span: &Span, reason: impl Into<String>, help: Option<String>, replace: Vec<Replace>) {
+        let mut err = CompileError::new(span.clone(), reason);
+        err.help = help;
+        err.replace = replace;
+        self.errors.push(err);
+    }
+
+    fn file_of(&self, module: &str) -> String {
+        if let Some(known) = self.files.get(module) {
+            return known.clone();
+        }
+        if module.is_empty() { "the program's file".into() } else { format!("{}.sky", module.replace('.', "/")) }
+    }
+
+    // How a private declaration is made one another file may read: `export` before it, written out.
+    fn export_help(&self, decl: &Decl) -> String {
+        let what = if decl.tag {
+            format!("enum {}", decl.of.clone().unwrap_or_default())
+        } else {
+            format!("{} {}", decl.kind, decl.name)
+        };
+        format!(
+            "write export before it in {}, export {what}: another file reads only what a file exports",
+            self.file_of(&decl.module)
+        )
+    }
+}
+
+// The edit that exports a declaration: `export` before the word that starts it, on the line where it is named.
+fn export_edit(decl: &Decl) -> Vec<Replace> {
+    match &decl.span {
+        Some(span) if !decl.tag && EXPORT_WORDS.contains(&decl.kind.as_str()) => vec![Replace::Text {
+            span: Span { col: 1, ..span.clone() },
+            old: decl.kind.clone(),
+            text: format!("export {}", decl.kind),
+            short: None,
+        }],
+        _ => Vec::new(),
+    }
+}
+
+// The names of a file, each with what it stands for and the import that brought it, none for its own.
+#[derive(Default)]
+struct FileNames {
+    names: Vec<(String, Decl)>,
+    origin: HashMap<String, Option<usize>>,
+}
+
+impl FileNames {
+    fn get(&self, name: &str) -> Option<&Decl> {
+        self.names.iter().find(|(key, _)| key == name).map(|(_, decl)| decl)
+    }
+
+    fn has(&self, name: &str) -> bool {
+        self.get(name).is_some()
+    }
+
+    fn set(&mut self, name: &str, decl: Decl, origin: Option<usize>) {
+        match self.names.iter_mut().find(|(key, _)| key == name) {
+            Some(slot) => slot.1 = decl,
+            None => self.names.push((name.to_string(), decl)),
+        }
+        self.origin.insert(name.to_string(), origin);
+    }
+}
+
+type Exports = HashMap<String, Vec<(String, Decl)>>;
+
+fn get<'a>(list: &'a [(String, Decl)], key: &str) -> Option<&'a Decl> {
+    list.iter().find(|(name, _)| name == key).map(|(_, decl)| decl)
+}
+
+/// The files of a program linked into one: every name resolved to its declaration in the whole program, the entry's
+/// declarations first.
+///
+/// # Errors
+///
+/// Every mistake of the names of the files: one alone, or all of them.
+#[allow(clippy::too_many_lines)]
+pub fn link_modules(units: Vec<Unit>) -> Result<Vec<Item>> {
+    // A program that keeps organisations apart binds `tenant` in every file.
+    let kept_apart =
+        units.iter().any(|unit| unit.items.iter().any(|item| matches!(item.kind, ItemKind::Tenant { .. })));
+    let mut linker = Linker { files: HashMap::new(), errors: Vec::new() };
+    for unit in &units {
+        if let Some(file) = &unit.file {
+            linker.files.insert(unit.path.clone(), file.clone());
+        }
+    }
+    let owns: HashMap<String, Vec<(String, Decl)>> =
+        units.iter().map(|unit| (unit.path.clone(), declared(unit))).collect();
+    let mut exports: Exports = HashMap::new();
+    // A view's screen or component is one name of the whole program, as the address of a screen is.
+    let mut views: HashMap<String, Decl> = HashMap::new();
+    let view_units: Vec<&Unit> = units.iter().filter(|unit| unit.view).collect();
+    for unit in &view_units {
+        let item = unit
+            .items
+            .iter()
+            .find(|item| matches!(item.kind, ItemKind::Screen(_) | ItemKind::Component(_)))
+            .expect("a view's screen or component");
+        let name = declared_name(&item.kind).expect("a name");
+        let decl = get(&owns[&unit.path], name).expect("its declaration").clone();
+        views.insert(unit.path.clone(), decl);
+        if unit.pkg.is_some() {
+            continue;
+        }
+        let twin = view_units
+            .iter()
+            .find(|other| !std::ptr::eq(**other, *unit) && other.pkg.is_none() && last_part(&other.path) == name);
+        match twin {
+            Some(twin) if twin.path < unit.path => {
+                let file = linker.file_of(&twin.path);
+                linker.err(
+                    &item.span,
+                    format!("{name} is a view of {file} too, and a screen or a component has one name in the program"),
+                    Some("rename one of the files".into()),
+                    Vec::new(),
+                );
+            }
+            _ => {
+                if owns.get("").is_some_and(|own| get(own, name).is_some()) {
+                    linker.err(
+                        &item.span,
+                        format!("{name} is a name of the program's entry too"),
+                        Some("rename the file, or the declaration".into()),
+                        Vec::new(),
+                    );
+                }
+            }
+        }
+    }
+    let view_names: HashMap<String, String> = view_units
+        .iter()
+        .filter(|unit| unit.pkg.is_none())
+        .map(|unit| (views[&unit.path].name.clone(), unit.path.clone()))
+        .collect();
+    let mut addresses: HashMap<String, String> = HashMap::new();
+    for unit in &view_units {
+        for item in &unit.items {
+            if let ItemKind::Asset { name, address: Some(address), .. } = &item.kind {
+                addresses.insert(canonical(&unit.path, name), address.clone());
+            }
+        }
+    }
+    let homes: Vec<(&Span, &str)> = view_units
+        .iter()
+        .flat_map(|unit| unit.items.iter())
+        .filter_map(|item| match &item.kind {
+            ItemKind::Screen(screen) if screen.home => Some((&item.span, screen.name.as_str())),
+            _ => None,
+        })
+        .collect();
+    for (span, _) in homes.iter().skip(1) {
+        let first = homes[0].1;
+        linker.err(
+            span,
+            format!("{first} is the program's home already"),
+            Some("say home of one screen".into()),
+            Vec::new(),
+        );
+    }
+    let view_set: Vec<(String, Option<String>)> =
+        view_units.iter().map(|unit| (unit.path.clone(), unit.pkg.clone())).collect();
+
+    // The units come with what they import before them, so the exports of a module are known when a file that imports
+    // it is read, re-exports included.
+    let mut out: Vec<Item> = Vec::new();
+    for mut unit in units {
+        let own = &owns[&unit.path];
+        let mut names = FileNames::default();
+        let mut aliases: Vec<(String, String, Span)> = Vec::new();
+        // A tag brought with its enum: using the tag uses the name the enum was brought by.
+        let mut tag_of: HashMap<String, String> = HashMap::new();
+        for (name, decl) in own {
+            names.set(name, decl.clone(), None);
+        }
+        let import_at: Vec<usize> = unit
+            .items
+            .iter()
+            .enumerate()
+            .filter(|(_, item)| matches!(item.kind, ItemKind::Import { .. }))
+            .map(|(at, _)| at)
+            .collect();
+        // A view sees the views of its folder without an import, as the files of one feature are written together.
+        if unit.view {
+            let here = folder(&unit.path).to_string();
+            for (path, pkg) in &view_set {
+                let decl = &views[path];
+                if *path == unit.path || *pkg != unit.pkg || folder(path) != here || names.has(&decl.name) {
+                    continue;
+                }
+                names.set(&decl.name.clone(), decl.clone(), None);
+            }
+        }
+        // The names an import asked for and did not get: each has its mistake already.
+        let mut failed: HashSet<String> = HashSet::new();
+        for &at in &import_at {
+            let item_span = unit.items[at].span.clone();
+            let ItemKind::Import { module, as_, names: wanted, .. } = &unit.items[at].kind else { unreachable!() };
+            let (module, as_, wanted) = (module.clone(), as_.clone(), wanted.clone());
+            let bring = |linker: &mut Linker,
+                         names: &mut FileNames,
+                         tag_of: &mut HashMap<String, String>,
+                         local: &str,
+                         decl: &Decl| {
+                if let Some(there) = names.get(local)
+                    && full(there) != full(decl)
+                {
+                    linker.err(
+                        &item_span,
+                        format!("{local} is already a name of this file"),
+                        Some(format!("bring it under another name: {{ {local} as another }}")),
+                        Vec::new(),
+                    );
+                    return;
+                }
+                names.set(local, decl.clone(), Some(at));
+                // An enum brings its tags with it. A tag that is already a name of the file is reached through its module.
+                if decl.kind == "enum" {
+                    for (tag, tag_decl) in &owns[&decl.module] {
+                        if !tag_decl.tag || tag_decl.of.as_deref() != Some(decl.name.as_str()) {
+                            continue;
+                        }
+                        if let Some(there) = names.get(tag)
+                            && full(there) != full(tag_decl)
+                        {
+                            linker.err(
+                                &item_span,
+                                format!("the tag {tag} of {local} is already a name of this file"),
+                                Some(format!("import {} and write {}.{tag}", decl.module, last_part(&decl.module))),
+                                Vec::new(),
+                            );
+                            continue;
+                        }
+                        names.set(tag, tag_decl.clone(), Some(at));
+                        tag_of.insert(tag.clone(), local.to_string());
+                    }
+                }
+            };
+            if let Some(view) = views.get(&module).cloned() {
+                // A view is imported by its file, and used by the name of the file or the one `as` gives.
+                if !unit.view {
+                    let file = linker.file_of(&module);
+                    linker.err(&item_span, format!("{file} is a view, and a module does not import one: the data does not depend on how it is shown"), Some("import the module from the view".into()), Vec::new());
+                } else if wanted.is_some() {
+                    linker.err(
+                        &item_span,
+                        "a view is imported whole, and named by its file",
+                        Some(format!("import {module}")),
+                        Vec::new(),
+                    );
+                } else {
+                    let local = as_.clone().unwrap_or_else(|| view.name.clone());
+                    if let ItemKind::Import { names: slot, as_: alias, .. } = &mut unit.items[at].kind {
+                        *slot = Some(vec![Alias { name: view.name.clone(), as_: local.clone() }]);
+                        *alias = None;
+                    }
+                    bring(&mut linker, &mut names, &mut tag_of, &local, &view);
+                }
+                continue;
+            }
+            let Some(theirs) = exports.get(&module).cloned() else { continue };
+            if let Some(wanted) = &wanted {
+                for one in wanted {
+                    // A name brings what it names among the values, and the purpose of that name.
+                    let found: Vec<Decl> = [get(&theirs, &one.name), get(&theirs, &for_key(&one.name))]
+                        .into_iter()
+                        .flatten()
+                        .cloned()
+                        .collect();
+                    if found.is_empty() {
+                        let theirs_own = owns.get(&module);
+                        let key = if theirs_own.is_some_and(|o| get(o, &one.name).is_some()) {
+                            one.name.clone()
+                        } else {
+                            for_key(&one.name)
+                        };
+                        let hidden = theirs_own.and_then(|o| get(o, &key)).cloned();
+                        if let Some(hidden) = hidden {
+                            let reason = format!("{} is private to {}", one.name, linker.file_of(&module));
+                            let help = linker.export_help(&hidden);
+                            linker.err(&item_span, reason, Some(help), export_edit(&hidden));
+                        } else {
+                            let near = slip(&item_span, &one.name, theirs.iter().map(|(name, _)| name.as_str()));
+                            let source = if module.is_empty() { linker.file_of("") } else { module.clone() };
+                            linker.err(&item_span, format!("{source} has no {}", one.name), near.help, near.replace);
+                        }
+                        // It is not brought in, so the file's uses of it are not counted, and are not said to be none.
+                        failed.insert(one.as_.clone());
+                        continue;
+                    }
+                    for decl in found {
+                        let local = if decl.kind == "purpose" { for_key(&one.as_) } else { one.as_.clone() };
+                        bring(&mut linker, &mut names, &mut tag_of, &local, &decl);
+                    }
+                }
+            } else {
+                let alias = as_.clone().unwrap_or_else(|| last_part(&module).to_string());
+                if names.has(&alias) || aliases.iter().any(|(name, _, _)| *name == alias) {
+                    linker.err(
+                        &item_span,
+                        format!("{alias} is already a name of this file"),
+                        Some(format!("name the module: import {module} as another")),
+                        Vec::new(),
+                    );
+                } else {
+                    aliases.push((alias, module.clone(), item_span.clone()));
+                }
+            }
+        }
+
+        // A name made inside a declaration does not take the place of one this file can see.
+        let mut outside: Vec<(String, String)> = names
+            .names
+            .iter()
+            .filter(|(name, _)| get(own, name).is_none())
+            .map(|(name, decl)| (name.clone(), decl.kind.clone()))
+            .collect();
+        for (alias, _, _) in &aliases {
+            outside.push((alias.clone(), "module".into()));
+        }
+        // A view that reads texts reads them as `t`, and the state of its window as `offline`.
+        let texts = unit.items.iter().find_map(|item| match &item.kind {
+            ItemKind::Texts { paths, read } => Some((paths.clone(), read.clone())),
+            _ => None,
+        });
+        if texts.is_some() {
+            outside.push(("t".into(), "texts".into()));
+        }
+        if unit.view {
+            outside.push(("offline".into(), "state of the window".into()));
+        }
+        let checked: Vec<Item> =
+            unit.items.iter().filter(|item| !matches!(item.kind, ItemKind::Import { .. })).cloned().collect();
+        if let Err(err) = check_names(&checked, &outside, kept_apart) {
+            if err.all.is_empty() {
+                linker.errors.push(err);
+            } else {
+                linker.errors.extend(err.all);
+            }
+        }
+        drop(checked);
+
+        let mut resolver = Resolver {
+            module: unit.path.clone(),
+            names: &names,
+            aliases: &aliases,
+            exports: &exports,
+            owns: &owns,
+            used_from: BTreeSet::new(),
+            used_alias: BTreeSet::new(),
+            tag_of: &tag_of,
+            view: unit.view,
+            view_names: &view_names,
+            addresses: &addresses,
+            texts: texts.as_ref(),
+            pkg: unit.pkg.clone(),
+            linker: &mut linker,
+        };
+        // The entry's declarations come first, so its first screen is the one a window opens on, unless a view says
+        // that its screen is.
+        let mut items = Vec::new();
+        let mut imports = Vec::new();
+        for item in std::mem::take(&mut unit.items) {
+            if matches!(item.kind, ItemKind::Import { .. }) {
+                imports.push(item);
+            } else {
+                items.push(resolver.item(item));
+            }
+        }
+        let used_from = std::mem::take(&mut resolver.used_from);
+        let used_alias = std::mem::take(&mut resolver.used_alias);
+        let first = unit.path.is_empty()
+            || items.iter().any(|item| matches!(&item.kind, ItemKind::Screen(screen) if screen.home));
+        if first {
+            out.splice(0..0, items);
+        } else {
+            out.extend(items);
+        }
+        let mut used_from = used_from;
+
+        // What this module gives: what it exports, and what it brings in to give again.
+        let mut mine: Vec<(String, Decl)> = own.iter().filter(|(_, decl)| decl.exported).cloned().collect();
+        for import in &imports {
+            if !import.exported {
+                continue;
+            }
+            let ItemKind::Import { module, names: wanted, .. } = &import.kind else { unreachable!() };
+            let Some(wanted) = wanted else {
+                linker.err(
+                    &import.span,
+                    "a module is given again name by name",
+                    Some(format!("export import {module} {{ ... }}")),
+                    Vec::new(),
+                );
+                continue;
+            };
+            for one in wanted {
+                used_from.insert(one.as_.clone());
+                for key in [one.as_.clone(), for_key(&one.as_)] {
+                    if let Some(decl) = names.get(&key) {
+                        match mine.iter_mut().find(|(name, _)| *name == key) {
+                            Some(slot) => slot.1 = decl.clone(),
+                            None => mine.push((key, decl.clone())),
+                        }
+                    }
+                }
+            }
+        }
+        exports.insert(unit.path.clone(), mine);
+
+        // An import that nothing in the file uses says something false about the file.
+        for import in &imports {
+            let ItemKind::Import { module, as_, names: wanted, from_use } = &import.kind else { unreachable!() };
+            // `use shop.ui {}` takes a package for its style alone.
+            if wanted.as_ref().is_some_and(Vec::is_empty) && *from_use {
+                continue;
+            }
+            let word = if *from_use { "use" } else { "import" };
+            let line = if import.exported { Vec::new() } else { vec![Replace::Line(import.span.clone())] };
+            if let Some(wanted) = wanted {
+                let unused: Vec<&str> = wanted
+                    .iter()
+                    .filter(|one| {
+                        !used_from.contains(&one.as_)
+                            && !used_from.contains(&for_key(&one.as_))
+                            && !failed.contains(&one.as_)
+                    })
+                    .map(|one| one.as_.as_str())
+                    .collect();
+                // The program's file, which a view imports by its name, is named as the other messages name it.
+                let source = if module.is_empty() { linker.file_of("") } else { module.clone() };
+                if unused.len() == wanted.len() {
+                    let takes = if *from_use { "takes" } else { "imports" };
+                    linker.err(
+                        &import.span,
+                        format!("nothing in this file uses what it {takes} from {source}"),
+                        Some(format!("remove the {word}")),
+                        line,
+                    );
+                } else if !unused.is_empty() {
+                    let them = if unused.len() == 1 { "it" } else { "them" };
+                    linker.err(
+                        &import.span,
+                        format!("nothing in this file uses {} from {source}", unused.join(", ")),
+                        Some(format!("remove {them} from the {word}")),
+                        Vec::new(),
+                    );
+                }
+            } else {
+                let alias = as_.clone().unwrap_or_else(|| last_part(module).to_string());
+                if !used_alias.contains(&alias) {
+                    linker.err(
+                        &import.span,
+                        format!("nothing in this file uses {alias}"),
+                        Some(format!("remove the {word}")),
+                        line,
+                    );
+                }
+            }
+        }
+    }
+    match linker.errors.len() {
+        0 => Ok(out),
+        1 => Err(linker.errors.remove(0)),
+        _ => Err(CompileError::many(linker.errors)),
+    }
+}
+
+struct Resolver<'a> {
+    module: String,
+    names: &'a FileNames,
+    aliases: &'a [(String, String, Span)],
+    exports: &'a Exports,
+    owns: &'a HashMap<String, Vec<(String, Decl)>>,
+    used_from: BTreeSet<String>,
+    used_alias: BTreeSet<String>,
+    tag_of: &'a HashMap<String, String>,
+    view: bool,
+    // The name of each view of the program, and its path, which a file that uses it imports.
+    view_names: &'a HashMap<String, String>,
+    // The address of each file a view imports, by its name in the program.
+    addresses: &'a HashMap<String, String>,
+    // The texts of each language the file reads as `t`, when it reads some.
+    texts: Option<&'a (Vec<String>, Option<TextsRead>)>,
+    // The package whose view this is, which names its component.
+    pkg: Option<String>,
+    linker: &'a mut Linker,
+}
+
+impl Resolver<'_> {
+    fn alias(&self, alias: &str) -> Option<&str> {
+        self.aliases.iter().find(|(name, _, _)| name == alias).map(|(_, path, _)| path.as_str())
+    }
+
+    fn note(&mut self, local: &str) {
+        if self.names.origin.get(local).is_some_and(Option::is_some) {
+            let used = self.tag_of.get(local).cloned().unwrap_or_else(|| local.to_string());
+            self.used_from.insert(used);
+        }
+    }
+
+    // A name of this file, or the name as it is when it is not one.
+    fn plain(&mut self, name: &str) -> String {
+        let Some(decl) = self.names.get(name) else { return name.to_string() };
+        let resolved = full(decl);
+        self.note(name);
+        resolved
+    }
+
+    // `orders.place`: a name of a module this file imports.
+    fn through(&mut self, alias: &str, member: &str, span: &Span) -> Option<String> {
+        let target = self.alias(alias)?.to_string();
+        if self.names.has(alias) {
+            return None;
+        }
+        self.used_alias.insert(alias.to_string());
+        let Some(decl) = self.exports.get(&target).and_then(|theirs| get(theirs, member)) else {
+            let hidden = self.owns.get(&target).and_then(|own| get(own, member)).cloned();
+            if let Some(hidden) = hidden {
+                let reason = format!("{member} is private to {}", self.linker.file_of(&target));
+                let help = self.linker.export_help(&hidden);
+                self.linker.err(span, reason, Some(help), Vec::new());
+            } else {
+                // A slip of the keys in the member: `orders.plce` for `orders.place`.
+                let near =
+                    slip(span, member, self.exports.get(&target).into_iter().flatten().map(|(name, _)| name.as_str()));
+                let named = if target.is_empty() { alias.to_string() } else { target.clone() };
+                self.linker.err(span, format!("{named} has no {member}"), near.help, near.replace);
+            }
+            return Some(member.to_string());
+        };
+        Some(full(decl))
+    }
+
+    // A name written where a declaration is named, which may be reached through a module: `place`, `orders.place`.
+    fn reference(&mut self, name: &str, span: &Span) -> String {
+        let dot = name.find('.');
+        // A view is one name of the program, and a file sees it only by its import or in its folder.
+        if dot.is_none()
+            && let Some(view) = self.view_names.get(name)
+            && !self.names.has(name)
+        {
+            let help = if self.view {
+                format!("import {view}")
+            } else {
+                "a module does not import a view: the data does not depend on how it is shown".into()
+            };
+            let reason = format!("{name} is the view {}, which this file does not import", self.linker.file_of(view));
+            self.linker.err(span, reason, Some(help), Vec::new());
+            return name.to_string();
+        }
+        let Some(dot) = dot else { return self.plain(name) };
+        let (alias, member) = (&name[..dot], &name[dot + 1..]);
+        if member.contains('.') {
+            let help =
+                format!("import the module and use its last part: import {}", &name[..name.rfind('.').expect("a dot")]);
+            self.linker.err(span, format!("{name} names a module inside a name"), Some(help), Vec::new());
+            return name.to_string();
+        }
+        if let Some(found) = self.through(alias, member, span) {
+            return found;
+        }
+        self.linker.err(
+            span,
+            format!("{alias} is not a module this file imports"),
+            Some(format!("import {alias}")),
+            Vec::new(),
+        );
+        name.to_string()
+    }
+
+    // A purpose, by its name in this file or as `module.name`.
+    fn purpose_ref(&mut self, name: &str, span: &Span) -> String {
+        let Some(dot) = name.find('.') else {
+            let key = for_key(name);
+            let Some(decl) = self.names.get(&key) else { return name.to_string() };
+            let resolved = full(decl);
+            self.note(&key);
+            return resolved;
+        };
+        let alias = &name[..dot];
+        let target = self.alias(alias).map(str::to_string);
+        let decl = target
+            .as_ref()
+            .and_then(|target| self.exports.get(target))
+            .and_then(|theirs| get(theirs, &for_key(&name[dot + 1..])))
+            .cloned();
+        if target.is_some() {
+            self.used_alias.insert(alias.to_string());
+        }
+        match (target, decl) {
+            (Some(_), Some(decl)) => full(&decl),
+            (Some(target), None) => {
+                self.linker.err(span, format!("{target} exports no purpose {}", &name[dot + 1..]), None, Vec::new());
+                name.to_string()
+            }
+            (None, _) => {
+                self.linker.err(
+                    span,
+                    format!("{alias} is not a module this file imports"),
+                    Some(format!("import {alias}")),
+                    Vec::new(),
+                );
+                name.to_string()
+            }
+        }
+    }
+
+    fn ty(&mut self, t: &mut SType) {
+        t.name = self.reference(&t.name.clone(), &t.span.clone());
+        if let Some(arg) = &mut t.arg {
+            self.ty(arg);
+        }
+    }
+
+    fn params(&mut self, params: &mut [Param]) {
+        for param in params {
+            self.ty(&mut param.ty);
+            // `db: secret` names the secret it asks for.
+            if param.secret {
+                param.name = self.plain(&param.name.clone());
+            }
+        }
+    }
+
+    fn purposes(&mut self, purposes: &mut Option<Vec<String>>, span: &Span) {
+        if let Some(list) = purposes {
+            for name in list {
+                *name = self.purpose_ref(&name.clone(), span);
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn item(&mut self, mut item: Item) -> Item {
+        let span = item.span.clone();
+        let module = self.module.clone();
+        match &mut item.kind {
+            ItemKind::Shared(shared) => {
+                shared.name = canonical(&module, &shared.name);
+                if let Some(ty) = &mut shared.ty {
+                    self.ty(ty);
+                }
+                self.expr(&mut shared.init);
+                if let Some(of) = &mut shared.replica_of {
+                    *of = self.reference(&of.clone(), &span);
+                }
+            }
+            ItemKind::Record(record) => {
+                record.name = canonical(&module, &record.name);
+                for field in &mut record.fields {
+                    self.ty(&mut field.ty);
+                    let at = field.span.clone().unwrap_or_else(|| span.clone());
+                    self.purposes(&mut field.purposes, &at);
+                }
+            }
+            ItemKind::Migrate(migrate) => {
+                migrate.record = self.reference(&migrate.record.clone(), &span);
+                self.expr(&mut migrate.body);
+            }
+            ItemKind::View(view) => {
+                view.name = canonical(&module, &view.name);
+                view.of = self.reference(&view.of.clone(), &span);
+                for lookup in &mut view.lookups {
+                    lookup.replica = self.reference(&lookup.replica.clone(), &lookup.span.clone());
+                }
+                for owned in &mut view.owned {
+                    if let Some(relation) = &mut owned.relation {
+                        *relation = self.plain(&relation.clone());
+                    }
+                }
+                if let Some(allow) = &mut view.allow {
+                    self.expr(allow);
+                }
+                self.purposes(&mut view.purposes, &span);
+            }
+            ItemKind::Message(message) => {
+                message.name = canonical(&module, &message.name);
+                message.of = self.reference(&message.of.clone(), &span);
+                if let Some(allow) = &mut message.allow {
+                    self.expr(allow);
+                }
+                self.purposes(&mut message.purposes, &span);
+            }
+            ItemKind::Pure(pure) => {
+                pure.name = canonical(&module, &pure.name);
+                self.purposes(&mut pure.purposes, &span);
+                self.params(&mut pure.params);
+                self.ty(&mut pure.ret);
+                self.expr(&mut pure.body);
+            }
+            ItemKind::Effect(effect) => {
+                effect.name = canonical(&module, &effect.name);
+                self.params(&mut effect.params);
+                if let Some(ret) = &mut effect.ret {
+                    self.ty(ret);
+                }
+                for lock in &mut effect.locks {
+                    *lock = self.reference(&lock.clone(), &span);
+                }
+                self.purposes(&mut effect.purposes, &span);
+                for read in &mut effect.reads {
+                    read.name = self.reference(&read.name.clone(), &read.span.clone());
+                    if let Some(key) = &mut read.key {
+                        self.expr(key);
+                    }
+                }
+                self.stmts(&mut effect.body);
+            }
+            ItemKind::Screen(screen) => {
+                let module = if self.view { String::new() } else { module.clone() };
+                screen.name = canonical(&module, &screen.name);
+                self.params(&mut screen.params);
+                for seen in &mut screen.sees {
+                    *seen = self.reference(&seen.clone(), &span);
+                }
+                if let Some(allow) = &mut screen.allow {
+                    self.expr(allow);
+                }
+                self.stmts(&mut screen.locals);
+                self.stmts(&mut screen.presence);
+                self.stmts(&mut screen.own);
+                self.uis(&mut screen.ui, &BTreeSet::new());
+            }
+            ItemKind::Flow(flow) => {
+                flow.name = canonical(&module, &flow.name);
+                flow.collection = self.reference(&flow.collection.clone(), &span);
+                self.params(&mut flow.params);
+                flow.view = self.reference(&flow.view.clone(), &span);
+                if let Some(where_) = &mut flow.where_ {
+                    self.expr(where_);
+                }
+            }
+            ItemKind::Enum(e) => {
+                e.name = canonical(&module, &e.name);
+                for tag in &mut e.tags {
+                    *tag = canonical(&module, tag);
+                }
+            }
+            ItemKind::Test(test) => self.stmts(&mut test.body),
+            ItemKind::Component(component) => {
+                let module = if self.view { self.pkg.clone().unwrap_or_default() } else { module.clone() };
+                component.name = canonical(&module, &component.name);
+                self.params(&mut component.params);
+                self.stmts(&mut component.own);
+                self.uis(&mut component.ui, &BTreeSet::new());
+            }
+            ItemKind::Invariant(invariant) => self.expr(&mut invariant.expr),
+            ItemKind::Every(every) => {
+                every.name = self.reference(&every.name.clone(), &span);
+                for arg in &mut every.args {
+                    self.expr(arg);
+                }
+            }
+            ItemKind::Secret(secret) => secret.name = canonical(&module, &secret.name),
+            ItemKind::Gate(gate) => {
+                gate.name = canonical(&module, &gate.name);
+                gate.secret = self.reference(&gate.secret.clone(), &span);
+                for call in &mut gate.calls {
+                    call.name = self.reference(&call.name.clone(), &span);
+                    for param in &mut call.params {
+                        self.ty(&mut param.ty);
+                    }
+                }
+            }
+            ItemKind::Asset { name, .. } => *name = canonical(&module, name),
+            ItemKind::Purpose(purpose) => purpose.name = canonical(&module, &purpose.name),
+            ItemKind::Tenant { record, members } => {
+                *record = self.reference(&record.clone(), &span);
+                *members = self.reference(&members.clone(), &span);
+            }
+            ItemKind::Relation { name, record, collection, .. } => {
+                *name = canonical(&module, name);
+                *record = self.reference(&record.clone(), &span);
+                *collection = self.reference(&collection.clone(), &span);
+            }
+            ItemKind::Widget(widget) => {
+                widget.name = canonical(&module, &widget.name);
+                for param in
+                    widget.props.iter_mut().chain(widget.events.iter_mut().flat_map(|event| event.params.iter_mut()))
+                {
+                    self.ty(&mut param.ty);
+                }
+            }
+            // A retired name is the log's, as `was` names it, and not a name of this file.
+            ItemKind::Use { .. }
+            | ItemKind::Import { .. }
+            | ItemKind::Retired(_)
+            | ItemKind::Sheet { .. }
+            | ItemKind::Texts { .. }
+            | ItemKind::OldScreen(_)
+            | ItemKind::OldComponent { .. } => {}
+        }
+        item
+    }
+
+    fn stmts(&mut self, body: &mut [Stmt]) {
+        for stmt in body {
+            self.stmt(stmt);
+        }
+    }
+
+    fn is_module(&self, alias: &str) -> bool {
+        self.alias(alias).is_some() && !self.names.has(alias)
+    }
+
+    // Only the effects of the module that declares a `shared` write it or drop its rows.
+    fn owned(&mut self, root: &str, span: &Span) {
+        if let Some(path) = self.alias(root).filter(|_| !self.names.has(root)).map(str::to_string) {
+            self.used_alias.insert(root.to_string());
+            let reason = format!("the state of {} is written only by its own effects", self.linker.file_of(&path));
+            self.linker.err(span, reason, Some(format!("call an effect that {path} exports")), Vec::new());
+            return;
+        }
+        if let Some(decl) =
+            self.names.get(root).filter(|decl| decl.kind == "shared" && decl.module != self.module).cloned()
+        {
+            self.note(root);
+            let reason =
+                format!("{root} belongs to {}, and only its effects write it", self.linker.file_of(&decl.module));
+            self.linker.err(span, reason, Some(format!("call an effect that {} exports", decl.module)), Vec::new());
+        }
+    }
+
+    // A statement, with each name resolved: the names it holds here, its expressions, and its blocks.
+    fn stmt(&mut self, s: &mut Stmt) {
+        let span = s.span.clone();
+        match &mut s.kind {
+            StmtKind::Write { path, .. } | StmtKind::Drop(path) => {
+                let root = path.root.clone();
+                self.owned(&root, &path.span.clone());
+                path.root = self.plain(&root);
+            }
+            StmtKind::Call { name, args, as_, in_ } => {
+                // `db.query(...)` on a line is a value, the result of the effect: only a module makes a dotted call.
+                if let Some(dot) = name.find('.').filter(|dot| *dot > 0)
+                    && !self.is_module(&name[..dot])
+                {
+                    let parts: Vec<&str> = name.split('.').collect();
+                    let mut recv = Expr::new(span.clone(), ExprKind::Name(parts[0].to_string()));
+                    for part in &parts[1..parts.len() - 1] {
+                        recv = Expr::new(
+                            span.clone(),
+                            ExprKind::Field {
+                                a: Box::new(recv),
+                                name: (*part).to_string(),
+                                at: None,
+                                rec: None,
+                                blank: None,
+                            },
+                        );
+                    }
+                    let method = ExprKind::Method {
+                        recv: Box::new(recv),
+                        name: (*parts.last().expect("a part")).to_string(),
+                        args: std::mem::take(args),
+                        kind: None,
+                        as_: as_.take(),
+                        in_: in_.take().map(Box::new),
+                        purpose: None,
+                    };
+                    let mut expr = Expr::new(span.clone(), method);
+                    self.expr(&mut expr);
+                    s.kind = StmtKind::Result(expr);
+                    return;
+                }
+                *name = self.reference(&name.clone(), &span);
+            }
+            // A screen of a view is a name of the whole program, and an effect sends a window to it without an import.
+            StmtKind::Tell { op, arg, .. } if op == "go" => {
+                if !self.view_names.contains_key(arg.as_str()) || self.names.has(arg) {
+                    *arg = self.reference(&arg.clone(), &span);
+                }
+            }
+            StmtKind::After(after) => {
+                // A write to a database names a parameter of the effect, which is named as the secret it asks for.
+                if let Some(conn) = &mut after.exec {
+                    *conn = self.plain(&conn.clone());
+                    after.name = format!("{conn}.exec");
+                } else {
+                    after.name = self.reference(&after.name.clone(), &span);
+                }
+                if let Some(then) = &mut after.then {
+                    then.name = self.reference(&then.name.clone(), &span);
+                }
+                if let Some(compensate) = &mut after.compensate {
+                    compensate.name = self.reference(&compensate.name.clone(), &span);
+                }
+            }
+            StmtKind::Stop { name, .. }
+            | StmtKind::Database { name, .. }
+            | StmtKind::GateCall { name, .. }
+            | StmtKind::ExpectFailure(name) => {
+                *name = self.reference(&name.clone(), &span);
+            }
+            _ => {}
+        }
+        for e in stmt_exprs_mut(s) {
+            self.expr(e);
+        }
+        for block in inner_blocks_mut(s) {
+            self.stmts(block);
+        }
+    }
+
+    // `t.key(...)`: a text of the files `texts` names, with an argument for each of its holes.
+    fn phrase(&mut self, key: &str, args: Vec<Expr>, span: &Span) -> ExprKind {
+        let (paths, read) = self.texts.expect("texts");
+        let holes = read.as_ref().and_then(|read| read.holes.get(key));
+        match holes {
+            None => {
+                let near = slip(span, key, read.iter().flat_map(|read| read.holes.keys().map(String::as_str)));
+                self.linker.err(span, format!("{} has no text {key}", paths[0]), near.help, near.replace);
+            }
+            Some(holes) if holes.len() != args.len() => {
+                let said = match holes.len() {
+                    0 => "no hole".to_string(),
+                    1 => format!(
+                        "the hole {}",
+                        holes.iter().map(|hole| format!("{{{hole}}}")).collect::<Vec<_>>().join(", ")
+                    ),
+                    _ => format!(
+                        "the holes {}",
+                        holes.iter().map(|hole| format!("{{{hole}}}")).collect::<Vec<_>>().join(", ")
+                    ),
+                };
+                let help = if holes.is_empty() { format!("t.{key}") } else { format!("t.{key}({})", holes.join(", ")) };
+                self.linker.err(
+                    span,
+                    format!("t.{key} has {said}, and is given {}", args.len()),
+                    Some(help),
+                    Vec::new(),
+                );
+            }
+            Some(_) => {}
+        }
+        ExprKind::Phrase {
+            set: read.as_ref().map(|read| read.set.clone()).unwrap_or_default(),
+            key: key.to_string(),
+            args,
+        }
+    }
+
+    // An expression, with each name resolved: the names it holds here, and then its children.
+    fn expr(&mut self, e: &mut Expr) {
+        let span = e.span.clone();
+        match &mut e.kind {
+            ExprKind::Name(n) => {
+                // `offline` in a view is the state of its window, which no name of the view hides.
+                if n == "offline" && self.view && !self.names.has("offline") {
+                    e.kind = ExprKind::Offline;
+                    return;
+                }
+                // The name of a file a view imports is its address.
+                if let Some(decl) = self.names.get(n).filter(|decl| decl.kind == "asset").cloned() {
+                    let local = n.clone();
+                    self.note(&local);
+                    e.kind = ExprKind::Text(self.addresses.get(&full(&decl)).cloned().unwrap_or_default());
+                    return;
+                }
+                *n = self.plain(&n.clone());
+                return;
+            }
+            ExprKind::Call { name, .. }
+            | ExprKind::Preview { name, .. }
+            | ExprKind::Record { name, .. }
+            | ExprKind::Pending(name)
+            | ExprKind::Refusal(name) => {
+                *name = self.reference(&name.clone(), &span);
+            }
+            ExprKind::Field { a, name, .. } => {
+                if let ExprKind::Name(root) = &a.kind {
+                    if root == "t" && self.texts.is_some() {
+                        e.kind = self.phrase(&name.clone(), Vec::new(), &span);
+                        return;
+                    }
+                    // `orders.total` is the exported `total` of the module `orders`.
+                    if self.is_module(root) {
+                        let (root, member) = (root.clone(), name.clone());
+                        let found = self.through(&root, &member, &span).unwrap_or(member);
+                        e.kind = ExprKind::Name(found);
+                        return;
+                    }
+                }
+            }
+            ExprKind::Method { recv, name, args, kind, as_, in_, purpose } => {
+                if let ExprKind::Name(root) = &recv.kind {
+                    if root == "t" && self.texts.is_some() {
+                        let mut args = std::mem::take(args);
+                        for arg in &mut args {
+                            self.expr(arg);
+                        }
+                        e.kind = self.phrase(&name.clone(), args, &span);
+                        return;
+                    }
+                    // `orders.place(3)` is a call of the exported effect `place` of the module `orders`.
+                    if self.is_module(root) {
+                        let (root, member) = (root.clone(), name.clone());
+                        let found = self.through(&root, &member, &span).unwrap_or(member);
+                        let mut args = std::mem::take(args);
+                        for arg in &mut args {
+                            self.expr(arg);
+                        }
+                        let mut place = in_.take();
+                        if let Some(place) = &mut place {
+                            self.expr(place);
+                        }
+                        e.kind = ExprKind::Call { name: found, args, as_: as_.take(), in_: place };
+                        return;
+                    }
+                }
+                if let Some(kind) = kind {
+                    self.ty(kind);
+                }
+                if let Some(purpose) = purpose {
+                    purpose.name = self.purpose_ref(&purpose.name.clone(), &purpose.span.clone());
+                }
+            }
+            ExprKind::Is { pattern: Pattern::Tag(name), .. } => *name = self.reference(&name.clone(), &span),
+            // `p.members` names a relation of this file, or of a module it imports by its last part; a role is a tag.
+            ExprKind::Related { relation, roles, .. } => {
+                *relation = self.plain(&relation.clone());
+                if let Some(roles) = roles {
+                    for role in roles {
+                        *role = self.reference(&role.clone(), &span);
+                    }
+                }
+            }
+            _ => {}
+        }
+        for child in children_mut(e) {
+            self.expr(child);
+        }
+    }
+
+    fn action(&mut self, action: &mut Action) {
+        if let Action::Call { name, span, .. } | Action::Go { name, span, .. } = action {
+            *name = self.reference(&name.clone(), &span.clone());
+        }
+    }
+
+    // A node of a screen, with each name resolved: the names it holds here, its expressions, and the nodes it holds.
+    fn ui(&mut self, node: &mut Ui, loops: &BTreeSet<String>) {
+        let span = node.span.clone();
+        let mut inside = loops.clone();
+        match &mut node.kind {
+            UiKind::For { head, .. } => {
+                // `for entry in row.entries`, with `row` the row of a `for` above, walks a field and not a flow.
+                let root = head.flow.split('.').next().unwrap_or("").to_string();
+                if head.flow.contains('.') && loops.contains(&root) {
+                    let reason =
+                        format!("{} is a field of a row, and a for in a screen walks a flow, or presence", head.flow);
+                    self.linker.err(
+                        &span,
+                        reason,
+                        Some("keep each of them as a row of its own collection, and walk a flow of those rows".into()),
+                        Vec::new(),
+                    );
+                } else if !head.flow.is_empty() {
+                    head.flow = self.reference(&head.flow.clone(), &span);
+                }
+                inside.insert(head.item.clone());
+            }
+            UiKind::Component { name, args, .. } => {
+                *name = self.reference(&name.clone(), &span);
+                for arg in args {
+                    if let Some(action) = &mut arg.action {
+                        self.action(action);
+                    }
+                }
+            }
+            UiKind::El(el) => {
+                for on in &mut el.on {
+                    self.action(&mut on.action);
+                }
+                if let Some(scroll) = &mut el.scroll {
+                    *scroll = self.reference(&scroll.clone(), &span);
+                }
+            }
+            _ => {}
+        }
+        for e in ui_exprs_mut(node) {
+            self.expr(e);
+        }
+        for inner in inner_uis_mut(node) {
+            self.uis(inner, &inside);
+        }
+    }
+
+    fn uis(&mut self, nodes: &mut [Ui], loops: &BTreeSet<String>) {
+        for node in nodes {
+            self.ui(node, loops);
+        }
+    }
+}
