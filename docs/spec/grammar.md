@@ -6,9 +6,9 @@ are made from it: [`skelpy.gbnf`](grammar/skelpy.gbnf), [`view.gbnf`](grammar/vi
 [`icon.gbnf`](grammar/icon.gbnf) for llama.cpp, one for each kind of file, and [`skelpy.lark`](grammar/skelpy.lark) for
 Lark, whose start symbols are `module`, `view`, and `icon`. `bun scripts/grammar.ts` writes them, and the tests say when
 they are not what this file makes: they read each one back and find in it, rule by rule, what this file makes, and CI
-has Lark read files of the programs of the conformance suite with the published Lark grammar, and take what this grammar
-takes: those outside the harvest, every one this grammar refuses, and one harvested file in three, as Lark reads a
-character at a time and is slow at it.
+has Lark read the files of the programs of the conformance suite with the published Lark grammar, from the smallest, and
+take what this grammar takes: as Lark reads a character at a time and is slow at it, the check fails when it has not
+read them all in twenty minutes.
 
 The grammar says which texts are Skelpy, and nothing of what they mean: the [reference](../reference.md) says that. A
 text the grammar takes parses, but for the few rules that no grammar of this kind can hold, which are listed at the
