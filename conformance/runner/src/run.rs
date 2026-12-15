@@ -130,13 +130,12 @@ pub fn serve(
     let started = Instant::now();
     let mut said = String::new();
     loop {
-        let left = limit
-            .checked_sub(started.elapsed())
-            .ok_or_else(|| format!("it said no address in {} s:\n{said}", limit.as_secs()))?;
-        let Ok(line) = receiver.recv_timeout(left) else {
+        // A server that says no address in its time is stopped, as one that ended is waited for.
+        let left = limit.checked_sub(started.elapsed()).filter(|left| !left.is_zero());
+        let Some(line) = left.and_then(|left| receiver.recv_timeout(left).ok()) else {
             let _ = child.kill();
             let _ = child.wait();
-            return Err(format!("it said no address, and ended or was silent:\n{said}"));
+            return Err(format!("it said no address in {} s, or ended:\n{said}", limit.as_secs()));
         };
         said.push_str(&line);
         said.push('\n');

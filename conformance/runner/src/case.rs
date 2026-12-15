@@ -138,23 +138,77 @@ impl Case {
                 return Err(format!("{}: a step says its output as text or as JSON, not both", path.display()));
             }
             let kinds = [
-                step.run.is_some(),
-                step.serve.is_some(),
-                step.http.is_some(),
-                step.window.is_some(),
-                step.send.is_some(),
-                step.receive.is_some(),
-                step.close.is_some(),
+                ("run", step.run.is_some()),
+                ("serve", step.serve.is_some()),
+                ("http", step.http.is_some()),
+                ("window", step.window.is_some()),
+                ("send", step.send.is_some()),
+                ("receive", step.receive.is_some()),
+                ("close", step.close.is_some()),
             ];
-            if kinds.iter().filter(|kind| **kind).count() != 1 {
+            let mut named = kinds.iter().filter(|(_, set)| *set).map(|(kind, _)| *kind);
+            let (Some(kind), None) = (named.next(), named.next()) else {
                 return Err(format!(
                     "{}: a step is one of run, serve, http, window, send, receive, and close",
+                    path.display()
+                ));
+            };
+            // A field a step of its kind does not read would be a promise the runner does not check.
+            if let Some(field) = step.fields().into_iter().find(|field| !allowed(kind, field)) {
+                return Err(format!("{}: a step that is {kind} does not read {field}", path.display()));
+            }
+            if step.drain && (!step.frames.is_empty() || step.closed.is_some()) {
+                return Err(format!(
+                    "{}: a step that drains what it is sent says no frames and no close",
                     path.display()
                 ));
             }
         }
         Ok(case)
     }
+}
+
+impl Step {
+    // The fields this step says, besides the one that names its kind.
+    fn fields(&self) -> Vec<&'static str> {
+        let said = [
+            ("server", self.server.is_some()),
+            ("frames", !self.frames.is_empty()),
+            ("drain", self.drain),
+            ("closed", self.closed.is_some()),
+            ("keep", !self.keep.is_empty()),
+            ("status", self.status.is_some()),
+            ("body", self.body.is_some()),
+            ("body_json", self.body_json.is_some()),
+            ("headers", !self.headers.is_empty()),
+            ("cwd", self.cwd.is_some()),
+            ("env", !self.env.is_empty()),
+            ("stdin", self.stdin.is_some()),
+            ("exit", self.exit != 0),
+            ("stdout", self.stdout.is_some()),
+            ("stdout_json", self.stdout_json.is_some()),
+            ("stderr", self.stderr.is_some()),
+            ("files", !self.files.is_empty()),
+            ("absent", !self.absent.is_empty()),
+            ("timeout", self.timeout.is_some()),
+        ];
+        said.into_iter().filter(|(_, set)| *set).map(|(field, _)| field).collect()
+    }
+}
+
+// Whether a step of a kind reads a field.
+fn allowed(kind: &str, field: &str) -> bool {
+    let reads: &[&str] = match kind {
+        "run" => {
+            &["cwd", "env", "stdin", "exit", "stdout", "stdout_json", "stderr", "files", "absent", "timeout", "keep"]
+        }
+        "serve" => &["server", "cwd", "env", "stdout", "timeout", "keep"],
+        "http" => &["server", "status", "body", "body_json", "headers", "keep"],
+        "window" => &["server"],
+        "send" | "receive" => &["frames", "drain", "closed", "keep"],
+        _ => &[],
+    };
+    reads.contains(&field)
 }
 
 /// Every case under the paths given, each a folder with `case.toml`, in the order of their paths.
@@ -183,4 +237,28 @@ fn walk(folder: &Path, found: &mut Vec<PathBuf>) -> std::io::Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn read(text: &str) -> Result<Case, String> {
+        let dir = std::env::temp_dir().join(format!("skelpy-conformance-case-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).map_err(|err| err.to_string())?;
+        std::fs::write(dir.join(FILE), text).map_err(|err| err.to_string())?;
+        let case = Case::read(&dir);
+        let _ = std::fs::remove_dir_all(&dir);
+        case
+    }
+
+    #[test]
+    fn a_step_says_only_what_its_kind_reads() {
+        assert!(read("about = \"a\"\n[[step]]\nrun = [\"check\"]\nstdout = \"\"\n").is_ok());
+        let wrong = read("about = \"a\"\n[[step]]\nhttp = { path = \"/\" }\nstdout = \"x\"\n").err().unwrap();
+        assert!(wrong.ends_with("a step that is http does not read stdout"), "{wrong}");
+        let drained = "about = \"a\"\n[[step]]\nreceive = \"w\"\ndrain = true\nframes = [\"1\"]\n";
+        assert!(read(drained).err().unwrap().contains("drains"));
+        assert!(read("about = \"a\"\n[[step]]\nrun = []\nclose = \"w\"\n").is_err());
+    }
 }

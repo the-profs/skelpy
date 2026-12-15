@@ -85,7 +85,7 @@ Nothing is ported until the behaviour it must keep can be measured from outside.
 - The protocols: a window's session recorded as the frames it sends and receives, the operator's route, the gates, the account's routes, the nodes of a cluster, `--take-over`, and MCP, each as the bytes or the JSON that cross.
 - The browser: the scripts of `scripts/` and of each project, made to run against any `skelpy`.
 
-Each of the 46 files of `test/` is read for what it holds: a behaviour becomes a case, and what only tests the inside of the TypeScript code is listed as such, with the reason, in `conformance/README.md`. *Done when:* the TypeScript build passes every case in CI, and every test file is accounted for.
+Each file of `test/` is read for what it holds: a behaviour becomes a case, and what only tests the inside of the TypeScript code is listed as such, with the reason, in `conformance/README.md`. *Done when:* the TypeScript build passes every case in CI, and every test file is accounted for.
 
 **A4. The specifications.** In the folder `spec` of `docs`: the grammar, written once, from which the published grammars for constrained decoding, GBNF and Lark, are made and checked against the parser (roadmap 6.5); the bytes of a value; the log in each of its formats, with the checkpoint and the keys; the protocols with their versions; and the generator of a seed. The reference stays the meaning. *Done when:* each is written, and the grammar's published forms parse every program of the cases.
 

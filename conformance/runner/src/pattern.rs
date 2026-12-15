@@ -79,12 +79,24 @@ impl Pattern {
 
     /// Whether the text holds what the pattern says, with each name bound to one value.
     pub fn matches(&self, got: &str) -> bool {
+        self.matches_with(got, &mut BTreeMap::new())
+    }
+
+    /// As `matches`, with the values that names were bound to before, as by the other texts of one JSON: a name holds
+    /// the value it had, and one bound here is added when the whole text matches.
+    pub fn matches_with(&self, got: &str, bound: &mut BTreeMap<String, String>) -> bool {
         let Some(found) = self.regex.captures(got) else { return false };
         let mut seen: BTreeMap<&str, &str> = BTreeMap::new();
-        self.binds.iter().all(|(group, name)| {
+        let holds = self.binds.iter().all(|(group, name)| {
             let value = found.name(group).map_or("", |m| m.as_str());
-            *seen.entry(name.as_str()).or_insert(value) == value
-        })
+            bound.get(name).is_none_or(|had| had == value) && *seen.entry(name.as_str()).or_insert(value) == value
+        });
+        if holds {
+            for (name, value) in seen {
+                bound.insert(name.to_string(), value.to_string());
+            }
+        }
+        holds
     }
 }
 
