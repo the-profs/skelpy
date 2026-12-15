@@ -91,9 +91,9 @@ fn one_step(step: &Step, command: &[String], dir: &Path) -> Result<(), String> {
     let limit = Duration::from_secs(step.timeout.unwrap_or(60));
     let at = step.cwd.as_ref().map_or_else(|| dir.to_path_buf(), |cwd| dir.join(cwd));
     let out = run::run(command, &step.run, &at, step.stdin.as_deref(), limit)?;
-    let here = dir.to_string_lossy().to_string();
-    let stdout = pattern::normalize(&out.stdout, &here);
-    let stderr = pattern::normalize(&out.stderr, &here);
+    let dirs = names_of(dir);
+    let stdout = pattern::normalize(&out.stdout, &dirs);
+    let stderr = pattern::normalize(&out.stderr, &dirs);
     if out.code != Some(step.exit) {
         let got = out.code.map_or_else(|| "a stop by a signal".to_string(), |code| code.to_string());
         return Err(format!("exit code: expected {}, got {got}\n{}", step.exit, shown_output(&stdout, &stderr)));
@@ -114,12 +114,20 @@ fn one_step(step: &Step, command: &[String], dir: &Path) -> Result<(), String> {
     for (name, expected) in &step.files {
         let path = dir.join(name);
         let got = std::fs::read_to_string(&path).map_err(|err| format!("file {name}: {err}"))?;
-        text(&format!("file {name}"), expected, &pattern::normalize(&got, &here))?;
+        text(&format!("file {name}"), expected, &pattern::normalize(&got, &dirs))?;
     }
     if let Some(name) = step.absent.iter().find(|name| dir.join(name).exists()) {
         return Err(format!("file {name} is there, and the case says it is not"));
     }
     Ok(())
+}
+
+// The names a command may give the case's folder: as it was made, and as the system resolves it.
+fn names_of(dir: &Path) -> Vec<String> {
+    let made = dir.to_string_lossy().to_string();
+    let resolved = std::fs::canonicalize(dir)
+        .map_or_else(|_| made.clone(), |full| full.to_string_lossy().trim_start_matches(r"\\?\").to_string());
+    vec![made, resolved]
 }
 
 fn text(what: &str, expected: &str, got: &str) -> Result<(), String> {

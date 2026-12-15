@@ -23,6 +23,23 @@ export function isSqliteFile(path: string): boolean {
   }
 }
 
+// A log opened to be read. A log in write-ahead mode whose files beside it are gone, as a log a server closed, or a
+// copy of it, needs them made again before it is read, and some builds of SQLite, as macOS's, do not make them for a
+// connection that only reads: the log is then opened as a writer, which makes them, reads, and removes them as it
+// closes. Nothing is written to it either way.
+function readingDatabase(path: string): Database {
+  let db: Database | null = null;
+  try {
+    db = new Database(path, { readonly: true });
+    once(db, "SELECT 1 FROM sqlite_master LIMIT 1", (statement) => statement.get());
+    return db;
+  } catch (err) {
+    db?.close(true);
+    if (!(err instanceof Error) || !/unable to open/i.test(err.message)) throw err;
+    return new Database(path, { readwrite: true, create: false });
+  }
+}
+
 // A statement that is run once and let go of. A statement left open keeps the database's files open after `close`,
 // and Windows does not let a file that is open be removed or replaced.
 function once<T>(db: Database, sql: string, run: (statement: ReturnType<Database["prepare"]>) => T): T {
@@ -130,7 +147,7 @@ function fill(db: Database, bytes: Uint8Array) {
 // A log kept in SQLite, as its bytes: none when the database is not a log, and nothing in them when it is a log that
 // nothing has been written to yet, as the log of a server that has had no event.
 export function readSqliteLog(path: string): Uint8Array | null {
-  const db = new Database(path, { readonly: true });
+  const db = readingDatabase(path);
   try {
     if (!db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'root'").get()) return null;
     return asBytes(db) ?? new Uint8Array();
@@ -165,7 +182,7 @@ export function writeSqliteLog(path: string, bytes: Uint8Array) {
 
 // A consistent copy of a log that a server may be writing, taken through SQLite.
 export function copySqliteLog(from: string, to: string) {
-  const db = new Database(from, { readonly: true });
+  const db = readingDatabase(from);
   try {
     for (const stale of [to, `${to}-wal`, `${to}-shm`]) rmSync(stale, { force: true });
     db.run("VACUUM INTO ?", [to]);
