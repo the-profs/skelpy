@@ -7,23 +7,34 @@ export function rereadGbnf(text: string): Map<string, Node> {
   return reread(text, "::=", (body, i) => setAt(body, i, "gbnf"));
 }
 
-export function rereadLark(text: string): Map<string, Node> {
-  return reread(text, ":", (body, i) => {
+// The rules of the Lark grammar, and its terminals, each with its pattern as it is written.
+export function rereadLark(text: string): { rules: Map<string, Node>; terminals: Map<string, string> } {
+  const terminals = new Map<string, string>();
+  const rest: string[] = [];
+  for (const line of text.split("\n")) {
+    const terminal = /^([A-Z][A-Z0-9_]*): \/(.*)\/$/.exec(line);
+    if (terminal) terminals.set(terminal[1]!, terminal[2]!);
+    else rest.push(line);
+  }
+  const rules = reread(rest.join("\n"), ":", (body, i) => {
     if (body[i] !== "/" || body[i + 1] !== "[") throw new Error(`a pattern of this grammar is one set: ${body.slice(i, i + 20)}`);
     const [node, end] = setAt(body, i + 1, "lark");
     if (body[end] !== "/") throw new Error("a pattern is not closed");
     return [node, end + 1];
   });
+  return { rules, terminals };
 }
 
 function reread(text: string, operator: string, pattern: (body: string, i: number) => [Node, number]): Map<string, Node> {
   const rules = new Map<string, Node>();
   for (const line of text.split("\n")) {
     if (!line.trim() || line.startsWith("#")) continue;
-    const at = line.indexOf(` ${operator} `);
+    // GBNF writes ` ::= ` after a rule's name, and Lark `: `.
+    const said = operator === ":" ? ": " : ` ${operator} `;
+    const at = line.indexOf(said);
     if (at < 0) throw new Error(`not a rule: ${line.slice(0, 40)}`);
     const name = line.slice(0, at);
-    const body = line.slice(at + operator.length + 2);
+    const body = line.slice(at + said.length);
     const reader = new Reader(body, pattern);
     rules.set(name, reader.all());
   }

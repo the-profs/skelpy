@@ -7,8 +7,9 @@ are made from it: [`skelpy.gbnf`](grammar/skelpy.gbnf), [`view.gbnf`](grammar/vi
 Lark, whose start symbols are `module`, `view`, and `icon`. `bun scripts/grammar.ts` writes them, and the tests say when
 they are not what this file makes: they read each one back and find in it, rule by rule, what this file makes, and CI
 has Lark read the files of the programs of the conformance suite with the published Lark grammar, from the smallest, and
-take what this grammar takes: as Lark reads a character at a time and is slow at it, the check fails when it has not
-read them all in twenty minutes.
+take what this grammar takes; the check fails when Lark has not read them all in twenty minutes. In Lark, a rule of
+characters that names no rule of the language is a terminal: one pattern of Python, made from the rule's automaton,
+that takes what the rule takes and the longest it can, which the space the grammar puts around it makes the one meant.
 
 The grammar says which texts are Skelpy, and nothing of what they mean: the [reference](../reference.md) says that. A
 text the grammar takes parses, but for the few rules that no grammar of this kind can hold, which are listed at the
