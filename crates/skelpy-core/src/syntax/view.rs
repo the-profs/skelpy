@@ -63,10 +63,22 @@ fn base_name<'a>(file: &'a str, ending: &str) -> &'a str {
 ///
 /// The mistakes of its markup, of its setup, and of each piece of code it holds.
 pub fn parse_view(text: &str, file: &Arc<str>) -> Result<Vec<Item>> {
-    on_stack(|| read_view(text, file))
+    on_stack(|| read_view(text, file, None))
 }
 
-fn read_view(text: &str, file: &Arc<str>) -> Result<Vec<Item>> {
+/// Every piece of code a view holds, its setup and what its template binds, each with its place in the file: `skelpy
+/// move` renames what a view names with them, as it does in a module.
+///
+/// # Errors
+///
+/// The mistakes of the view, as `parse_view` says them.
+pub fn view_code(text: &str, file: &Arc<str>) -> Result<Vec<(String, Span)>> {
+    let pieces = Pieces::default();
+    on_stack(|| read_view(text, file, Some(&pieces)))?;
+    Ok(pieces.into_inner().unwrap_or_default())
+}
+
+fn read_view(text: &str, file: &Arc<str>, pieces: Option<&Pieces>) -> Result<Vec<Item>> {
     let source: Vec<char> = read_source(text).chars().collect();
     let name = base_name(file, ".skyview").to_string();
     let mut reader = Reader { src: &source, i: 0, line: 1, col: 1, file: file.clone() };
@@ -100,6 +112,9 @@ fn read_view(text: &str, file: &Arc<str>) -> Result<Vec<Item>> {
         );
     }
     let head = ViewHead { name, screen, span: first_line(file) };
+    if let Some(mut pieces) = pieces.and_then(|pieces| pieces.lock().ok()) {
+        pieces.push((setup.body.clone(), setup.body_at.clone()));
+    }
     let mut items = parse_setup(&setup.body, file, &setup.body_at, &head)?;
     let template = blocks.swap_remove(template_at);
     let roots = template.children.iter().filter(|node| matches!(node, RawNode::El(_))).count();
@@ -111,7 +126,7 @@ fn read_view(text: &str, file: &Arc<str>) -> Result<Vec<Item>> {
             "put what it shows inside one element",
         );
     }
-    let ui = Template { file: file.clone(), screen }.nodes(template.children)?;
+    let ui = Template { file: file.clone(), screen, pieces }.nodes(template.children)?;
     match items.last_mut().map(|view| &mut view.kind) {
         Some(ItemKind::Screen(view)) => {
             view.ui = ui;
@@ -136,7 +151,7 @@ fn read_icon(text: &str, file: &Arc<str>) -> Result<Item> {
     let source: Vec<char> = read_source(text).chars().collect();
     let name = base_name(file, ".svg").to_string();
     let root = Reader { src: &source, i: 0, line: 1, col: 1, file: file.clone() }.svg()?;
-    let ui = Template { file: file.clone(), screen: false }.nodes(vec![root])?;
+    let ui = Template { file: file.clone(), screen: false, pieces: None }.nodes(vec![root])?;
     let kind = ItemKind::Component(ast::Component { name, params: Vec::new(), own: Vec::new(), ui });
     Ok(Item { span: first_line(file), kind, exported: false })
 }
@@ -162,12 +177,25 @@ enum RawNode {
 }
 
 // The markup of a template, as the tree a screen has.
-struct Template {
+struct Template<'p> {
     file: Arc<str>,
     screen: bool,
+    /// Each piece of code read, with its place, while `view_code` asks for them.
+    pieces: Option<&'p Pieces>,
 }
 
-impl Template {
+/// The pieces of code of a view, each with its place in the file.
+type Pieces = std::sync::Mutex<Vec<(String, Span)>>;
+
+impl Template<'_> {
+    // A piece of code read at its place, and kept when the pieces are asked for.
+    fn read<T>(&self, source: &str, at: &Span, parse: impl FnOnce(&str, &Arc<str>, &Span) -> Result<T>) -> Result<T> {
+        if let Some(mut pieces) = self.pieces.and_then(|pieces| pieces.lock().ok()) {
+            pieces.push((source.to_string(), at.clone()));
+        }
+        parse(source, &self.file, at)
+    }
+
     fn nodes(&self, raw: Vec<RawNode>) -> Result<Vec<Ui>> {
         let mut out: Vec<Ui> = Vec::new();
         // `s-if`, `s-else-if`, and `s-else` are one `if`, read from the elements that stand side by side: `chain`
@@ -198,7 +226,7 @@ impl Template {
                 el.attrs.iter().find(|attr| matches!(attr.name.as_str(), "s-if" | "s-else-if" | "s-else")).cloned();
             match cond {
                 Some(cond) if cond.name == "s-if" => {
-                    let test = parse_condition_at(&Self::code(&cond)?, &self.file, &cond.value_at)?;
+                    let test = self.read(&Self::code(&cond)?, &cond.value_at, parse_condition_at)?;
                     let then = vec![self.element(el)?];
                     out.push(Ui { span: cond.span, kind: UiKind::If { cond: test, then, els: Vec::new() } });
                     chain = Some(0);
@@ -222,7 +250,7 @@ impl Template {
                         *els = vec![element];
                         chain = None;
                     } else {
-                        let test = parse_condition_at(&Self::code(&cond)?, &self.file, &cond.value_at)?;
+                        let test = self.read(&Self::code(&cond)?, &cond.value_at, parse_condition_at)?;
                         let then = vec![self.element(el)?];
                         let next = Ui { span: cond.span, kind: UiKind::If { cond: test, then, els: Vec::new() } };
                         let UiKind::If { els, .. } = &mut last.kind else { unreachable!("a chain of ifs") };
@@ -244,7 +272,7 @@ impl Template {
         let each = el.attrs.iter().find(|attr| attr.name == "s-for").cloned();
         let node = self.plain(el)?;
         let Some(each) = each else { return Ok(node) };
-        let head = parse_for_at(&Self::code(&each)?, &self.file, &each.value_at)?;
+        let head = self.read(&Self::code(&each)?, &each.value_at, parse_for_at)?;
         Ok(Ui { span: each.span, kind: UiKind::For { head: Box::new(head), children: vec![node] } })
     }
 
@@ -366,7 +394,7 @@ impl Template {
                 continue;
             }
             if let Some(prop) = attr.name.strip_prefix(':') {
-                let expr = parse_expr_at(&Self::code(attr)?, &self.file, &attr.value_at)?;
+                let expr = self.read(&Self::code(attr)?, &attr.value_at, parse_expr_at)?;
                 args.push(Arg { name: prop.to_string(), expr: Some(expr), action: None });
             } else if let Some(event) = attr.name.strip_prefix('@') {
                 args.push(Arg { name: format!("on_{event}"), expr: None, action: Some(self.action(attr)?) });
@@ -452,7 +480,7 @@ impl Template {
             return fail(&attr.span, "srcdoc puts markup into the page, which a view does not do");
         }
         if bound {
-            let expr = parse_expr_at(&Self::code(attr)?, &self.file, &attr.value_at)?;
+            let expr = self.read(&Self::code(attr)?, &attr.value_at, parse_expr_at)?;
             return Ok(Attr {
                 name: name.to_string(),
                 parts: vec![Part::Expr(expr)],
@@ -501,10 +529,10 @@ impl Template {
             let chars: Vec<char> = text.chars().collect();
             let before: String = chars[..rest].iter().collect();
             let after: String = chars[rest..].iter().collect();
-            let when = parse_condition_at(&after, &self.file, &advance(&attr.value_at, &before))?;
+            let when = self.read(&after, &advance(&attr.value_at, &before), parse_condition_at)?;
             return Ok((action, Some(when)));
         }
-        parse_on_at(&text, &self.file, &attr.value_at)
+        self.read(&text, &attr.value_at, parse_on_at)
     }
 
     // An action: an effect called, `go`, `back`, an assignment, or the name of an action a component was given.
@@ -520,7 +548,7 @@ impl Template {
                 Action::Call { name: word.to_string(), args: Vec::new(), span: attr.value_at.clone() }
             });
         }
-        parse_action_at(&text, &self.file, &attr.value_at)
+        self.read(&text, &attr.value_at, parse_action_at)
     }
 
     // The value of an attribute that is Skelpy: a text in it may be written between single quotes.
@@ -576,7 +604,7 @@ impl Template {
                 return fail(&place(i), "an empty hole");
             }
             let from = place(i + 1);
-            parts.push(Part::Expr(parse_expr_at(&single_quoted(&inner, &from)?, &self.file, &from)?));
+            parts.push(Part::Expr(self.read(&single_quoted(&inner, &from)?, &from, parse_expr_at)?));
             i = end + 1;
         }
         if !lit.is_empty() {

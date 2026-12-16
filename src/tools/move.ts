@@ -12,7 +12,7 @@ import { programUnits, resolveProgram, type Tree } from "../package/package.ts";
 // The kinds whose name is in the log or in a window: they keep a `was`.
 const STORED = new Set(["shared", "effect", "record", "enum", "secret", "gate", "screen"]);
 
-export type Moved = { files: Map<string, string>; created: string[]; said: string[] };
+export type Moved = { files: Map<string, string>; said: string[] };
 
 export class MoveError extends Error {}
 
@@ -195,7 +195,6 @@ export function moveDeclaration(tree: Tree, entry: string, from: string, to: str
   // Which files name them, and how: through an import of their names, or through their module.
   const newAlias = nowModule.split(".").at(-1) ?? "";
   const changed = new Map<string, string>();
-  const created: string[] = [];
   const said: string[] = [];
   const neededBy = new Set<string>();
   // A view names the program's own file by its name, as it imports any module.
@@ -299,7 +298,6 @@ export function moveDeclaration(tree: Tree, entry: string, from: string, to: str
   const there = texts.get(newFile) ?? tree.read(newFile);
   let newText: string;
   if (there === null || there === undefined) {
-    created.push(newFile);
     newText = `${brought.length ? `${brought.join("\n")}\n\n` : ""}${carried.join("\n\n")}\n`;
   } else {
     let thereText = there;
@@ -361,7 +359,7 @@ export function moveDeclaration(tree: Tree, entry: string, from: string, to: str
       }
     }
   }
-  return { files: changed, created, said };
+  return { files: changed, said };
 }
 
 // An import the compiler says nothing uses, or the names of it that nothing uses, taken away.

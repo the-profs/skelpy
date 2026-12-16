@@ -154,7 +154,7 @@ fn programs_under(dir: &str) -> Vec<String> {
         let folder = if folder.is_empty() { ".".to_string() } else { folder };
         let entry = at.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
         // A file that does not compile is reported when it is run.
-        let (units, reading) = read_units(&read_source(&text), &DiskTree::new(Path::new(&folder)), &entry);
+        let (units, reading) = read_units(&read_source(&text), &DiskTree::new(Path::new(&folder)), &entry, false);
         if units.is_err() {
             continue;
         }
