@@ -10,6 +10,7 @@ mod host;
 mod live;
 pub mod page;
 mod routes;
+mod tls;
 
 pub use cluster::Cluster;
 use hyper::server::conn::http1;
@@ -20,6 +21,7 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize};
+pub use tls::TlsFiles;
 
 /// How a server is started.
 #[derive(Clone, Debug, Default)]
@@ -49,6 +51,8 @@ pub struct Options {
     pub operator_token: String,
     /// The cluster this server is a node of, when it is one.
     pub cluster: Option<Cluster>,
+    /// The certificate TLS is served with, when the deployment gives one.
+    pub tls: Option<TlsFiles>,
 }
 
 /// A server listening.
@@ -89,24 +93,16 @@ pub fn serve(world: World, opts: Options) -> Result<Server, String> {
         Some(control) => Some(control.local_addr().map_err(|why| why.to_string())?.port()),
         None => None,
     };
+    let tls = match &opts.tls {
+        Some(files) => Some(Arc::new(tls::Served::new(files)?)),
+        None => None,
+    };
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .thread_name("skelpy-net")
         .build()
         .map_err(|why| why.to_string())?;
-    let where_ = match host.as_deref() {
-        None | Some("0.0.0.0" | "::") => format!("http://localhost:{port} and every address of this machine"),
-        Some("127.0.0.1" | "localhost") => format!("http://localhost:{port}, this machine only"),
-        Some(name) if name.contains(':') => format!("http://[{name}]:{port}"),
-        Some(name) => format!("http://{name}:{port}"),
-    };
-    // Where this server listens, for what it sends on to the new version: its own address, or this machine's when it
-    // listens on every one.
-    let reach = match host.as_deref() {
-        None | Some("0.0.0.0" | "::") => format!("127.0.0.1:{port}"),
-        Some(name) if name.contains(':') => format!("[{name}]:{port}"),
-        Some(name) => format!("{name}:{port}"),
-    };
+    let (where_, reach) = addresses(host.as_deref(), port, if tls.is_some() { "https" } else { "http" });
     // The log's holder says where the operator's route answers on this machine, with the token it takes, and the port
     // on which this server gives the log to a new version.
     let holder = format!(
@@ -122,7 +118,10 @@ pub fn serve(world: World, opts: Options) -> Result<Server, String> {
         if opts.slow { " --slow" } else { "" },
         if opts.at.is_some() { " --at" } else { "" },
     );
-    let link = opts.cluster.clone().map(|cluster| Arc::new(cluster::Link::new(cluster)));
+    let link = match opts.cluster.clone() {
+        Some(cluster) => Some(Arc::new(cluster::Link::new(cluster)?)),
+        None => None,
+    };
     let opts = Arc::new(opts);
     let handle = host::start(world, opts.clone(), runtime.handle().clone(), link.clone());
     // A node hands its messages to the nodes of their effects' domains; a world shown at an instant runs nothing.
@@ -142,6 +141,7 @@ pub fn serve(world: World, opts: Options) -> Result<Server, String> {
         reach,
         holder,
         cluster: link,
+        tls,
     });
     let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
     let accepting = shared.clone();
@@ -173,6 +173,23 @@ pub fn serve(world: World, opts: Options) -> Result<Server, String> {
     Ok(Server { port, runtime })
 }
 
+// Where a server listens, as it says it on its first line, and as the new version that takes its log over reaches it:
+// its own address, or this machine's when it listens on every one.
+fn addresses(host: Option<&str>, port: u16, scheme: &str) -> (String, String) {
+    let where_ = match host {
+        None | Some("0.0.0.0" | "::") => format!("{scheme}://localhost:{port} and every address of this machine"),
+        Some("127.0.0.1" | "localhost") => format!("{scheme}://localhost:{port}, this machine only"),
+        Some(name) if name.contains(':') => format!("{scheme}://[{name}]:{port}"),
+        Some(name) => format!("{scheme}://{name}:{port}"),
+    };
+    let reach = match host {
+        None | Some("0.0.0.0" | "::") => format!("127.0.0.1:{port}"),
+        Some(name) if name.contains(':') => format!("[{name}]:{port}"),
+        Some(name) => format!("{name}:{port}"),
+    };
+    (where_, reach)
+}
+
 // A socket listening at an address: a port another server just let go of is asked for again for a moment, as a new
 // version that takes over listens once the old one stopped.
 fn listen(address: &str, port: u16) -> Result<std::net::TcpListener, String> {
@@ -191,8 +208,24 @@ fn listen(address: &str, port: u16) -> Result<std::net::TcpListener, String> {
     }
 }
 
-// A connection, its requests answered one after another, and upgraded when one is a window's socket.
+// A connection, over TLS when the server serves it, its requests answered one after another, and upgraded when one is
+// a window's socket. A client that does not finish its handshake in time is let go.
 async fn connection(shared: Arc<routes::Shared>, stream: tokio::net::TcpStream, peer: SocketAddr) {
+    match shared.tls.clone() {
+        Some(tls) => {
+            let Ok(Ok(stream)) = tokio::time::timeout(tls::HANDSHAKE, tls.acceptor.accept(stream)).await else {
+                return;
+            };
+            answer_on(shared, stream, peer).await;
+        }
+        None => answer_on(shared, stream, peer).await,
+    }
+}
+
+async fn answer_on<S>(shared: Arc<routes::Shared>, stream: S, peer: SocketAddr)
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+{
     let service = service_fn(move |req| {
         let shared = shared.clone();
         async move { Ok::<_, std::convert::Infallible>(routes::answer(shared, req, peer).await) }

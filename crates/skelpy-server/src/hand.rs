@@ -152,8 +152,13 @@ async fn send_on(shared: &Arc<Shared>, req: Request<Incoming>) -> Option<Answer>
             tokio::time::sleep(Duration::from_millis(10)).await;
             continue;
         };
-        let (mut sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(stream)).await.ok()?;
-        tokio::spawn(connection);
+        // Over TLS when this server serves it: the new version serves the same certificate.
+        let mut sender = if let Some(tls) = &shared.tls {
+            let name = rustls::pki_types::ServerName::try_from("localhost").ok()?;
+            sending(tls.to_self.connect(name, stream).await.ok()?).await?
+        } else {
+            sending(stream).await?
+        };
         let mut forward = Request::builder().method(parts.method.clone()).uri(parts.uri.clone());
         for (name, value) in &parts.headers {
             forward = forward.header(name, value);
@@ -164,6 +169,16 @@ async fn send_on(shared: &Arc<Shared>, req: Request<Incoming>) -> Option<Answer>
         let body = body.collect().await.ok()?.to_bytes();
         return Some(Response::from_parts(parts, Full::new(body)));
     }
+}
+
+// A connection to send requests on.
+async fn sending<S>(stream: S) -> Option<hyper::client::conn::http1::SendRequest<Full<Bytes>>>
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+{
+    let (sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(stream)).await.ok()?;
+    tokio::spawn(connection);
+    Some(sender)
 }
 
 /// A step asked of the server that holds a log, on its control port, with the token of its lock: its status and what it

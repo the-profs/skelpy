@@ -2,12 +2,15 @@
 //! once; a node that does not answer keeps such a device out rather than making it a stranger; and a request between
 //! nodes is taken only when it is signed with the cluster's key by another node, once.
 
+mod common;
+
+use common::{Authority, folder, program};
 use futures_util::StreamExt;
 use skelpy_core::value::{Value, codec};
 use skelpy_runtime::cluster::node_of;
 use skelpy_runtime::world::serve::{new_token, token_key};
 use skelpy_runtime::world::{Ids, World};
-use skelpy_server::{Cluster, Options, serve};
+use skelpy_server::{Cluster, Options, TlsFiles, serve};
 use std::io::{Read as _, Write as _};
 use std::sync::Arc;
 use std::time::Duration;
@@ -16,26 +19,27 @@ use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 const KEY: &str = "a key of the cluster, at least 32 characters";
 const PROGRAM: &str = "shared opened = 0\n\neffect count_open() {\n  allow anyone\n  opened <- opened + 1\n}\n";
 
-fn program() -> Arc<skelpy_core::check::program::Program> {
-    let dir = std::env::temp_dir().join(format!("skelpy-cluster-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("a folder");
-    std::fs::write(dir.join("app.sky"), PROGRAM).expect("written");
-    let source = skelpy_core::syntax::lexer::read_source(PROGRAM);
-    let tree = skelpy_runtime::disk::DiskTree::new(&dir);
-    Arc::new(skelpy_core::package::read::resolve_program(&source, &tree, "app.sky", false).0.expect("it compiles"))
-}
-
 // A port nothing listens on, for now.
 fn free_port() -> u16 {
     std::net::TcpListener::bind("127.0.0.1:0").expect("a port").local_addr().expect("its address").port()
 }
 
-fn cluster(own: &str, a: u16, b: u16) -> Cluster {
-    let nodes = format!("a=http://127.0.0.1:{a},b=http://127.0.0.1:{b}");
-    let var = |name: &str| match name {
-        "SKELPY_NODES" => Some(nodes.clone()),
-        "SKELPY_NODE" => Some(own.to_string()),
-        "SKELPY_CLUSTER_KEY" => Some(KEY.to_string()),
+// How the nodes of a test reach each other: in clear, or over TLS with the certificates an authority of the test's
+// own signed.
+#[derive(Clone)]
+enum Over {
+    Clear,
+    Tls(std::path::PathBuf),
+}
+
+fn cluster(own: &str, a: u16, b: u16, over: &Over) -> Cluster {
+    let scheme = if matches!(over, Over::Clear) { "http" } else { "https" };
+    let nodes = format!("a={scheme}://127.0.0.1:{a},b={scheme}://127.0.0.1:{b}");
+    let var = |name: &str| match (name, over) {
+        ("SKELPY_NODES", _) => Some(nodes.clone()),
+        ("SKELPY_NODE", _) => Some(own.to_string()),
+        ("SKELPY_CLUSTER_KEY", _) => Some(KEY.to_string()),
+        ("SKELPY_CLUSTER_CA", Over::Tls(dir)) => Some(dir.join("authority.pem").display().to_string()),
         _ => None,
     };
     Cluster::of_env(var).expect("a cluster").expect("one is given")
@@ -43,17 +47,26 @@ fn cluster(own: &str, a: u16, b: u16) -> Cluster {
 
 // A node of the cluster, listening on its port.
 fn node(own: &str, a: u16, b: u16) -> u16 {
-    let prog = program();
-    let cluster = cluster(own, a, b);
+    node_over(own, a, b, &Over::Clear)
+}
+
+fn node_over(own: &str, a: u16, b: u16, over: &Over) -> u16 {
+    let prog = program(&folder("cluster"), PROGRAM);
+    let cluster = cluster(own, a, b, over);
     let placed = Arc::new(cluster.placed(&prog).expect("it can be placed"));
     let mut world = World::on_node(prog, Ids::Random, placed, None, None);
     world.logs.echo = false;
     let port = if own == "a" { a } else { b };
+    let tls = match over {
+        Over::Clear => None,
+        Over::Tls(dir) => Some(TlsFiles { cert: dir.join("cert.pem"), key: dir.join("key.pem") }),
+    };
     let opts = Options {
         port,
         hostname: Some("127.0.0.1".into()),
         operator_token: "t".into(),
         cluster: Some(cluster),
+        tls,
         ..Options::default()
     };
     let server = serve(world, opts).expect("it listens");
@@ -134,6 +147,31 @@ fn a_device_whose_account_is_on_the_other_node_is_that_nodes_person() {
     assert!(said.contains(&format!("\"device\":\"{}\"", token_key(&token))), "{said}");
     assert!(said.contains("\"current\":true"), "{said}");
     assert_eq!(said.matches("\"device\"").count(), 1, "{said}");
+}
+
+#[test]
+fn nodes_on_other_machines_speak_tls_to_each_other_holding_certificates_to_the_clusters_authority() {
+    let dir = folder("cluster-tls");
+    let authority = Authority::new(&dir);
+    authority.sign(&dir);
+    let (a, b) = (free_port(), free_port());
+    let over = Over::Tls(dir);
+    node_over("a", a, b, &over);
+    node_over("b", a, b, &over);
+    // A device whose account is on b opens a window at a, which asks b over TLS.
+    let token = token_on("b");
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("a runtime");
+    let opened = runtime.block_on(async {
+        let stream = tokio::net::TcpStream::connect(("127.0.0.1", a)).await.expect("it connects");
+        let name = rustls::pki_types::ServerName::try_from("localhost").expect("a name");
+        let stream = authority.client().connect(name, stream).await.expect("the handshake");
+        let mut request = format!("wss://localhost:{a}/live").into_client_request().expect("a request");
+        let headers = request.headers_mut();
+        headers.insert("origin", format!("https://localhost:{a}").parse().expect("an origin"));
+        headers.insert("cookie", format!("skelpy={token}").parse().expect("a cookie"));
+        tokio_tungstenite::client_async(request, stream).await.map(|_| ())
+    });
+    opened.expect("the window opens at a, its account asked of b over TLS");
 }
 
 #[test]
