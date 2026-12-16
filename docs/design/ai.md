@@ -18,7 +18,7 @@ An MCP server inside the `skelpy` command, so an agent needs nothing else: `skel
 
 **The protocol.** The revision of 28 July 2026 is stateless: each request says its version in `_meta`, and `server/discover` says the server's versions, capabilities, and instructions. A client of an earlier revision opens with `initialize`, and is served as the revision it names (2025-11-25, 2025-06-18, or 2025-03-26), as the revision of 2026 allows a server to do. A request in a version the server does not speak is refused with `-32022` and the versions it does. Results carry `resultType`, and the lists say they may be cached for an hour, since they change only with the version of `skelpy`. The protocol has no third-party code: it is JSON on lines, and a library would be the runtime's first dependency for 300 lines.
 
-**The instructions.** Sent once, with `server/discover` or `initialize`: what Skelpy is, that the model has likely seen little of it, and how to work: read the sections the task needs, check after every change and fix every error, never weaken a rule to make an error go away, write tests and run them, and show the person the map of what changed.
+**The instructions.** Sent once, with `server/discover` or `initialize`: what Skelpy is, that the model has likely seen little of it, and how to work: read the sections the task needs, check after every change and fix every error, never weaken a rule to make an error go away, write tests and run them, and show the person the map of what changed. They are a file, `docs/agents/instructions.md`, and the tools and the prompt are another, `docs/agents/mcp.json`, which both builds read, as they read the texts of `skelpy agents`, so the two say the same words.
 
 **The tools.**
 

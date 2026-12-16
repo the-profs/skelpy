@@ -1,0 +1,11 @@
+/* The bistro's own look: a view's classes are the program's, and any CSS styles them. */
+body { margin: 0; font: 16px/1.5 Georgia, serif; background: #faf6f0; color: #2b2118; }
+.bistro { max-width: 32rem; margin: 2rem auto; padding: 0 1rem; display: grid; gap: 1rem; }
+.bistro h1 { font-size: 1.3rem; margin: 0; }
+.bistro form { display: grid; gap: 0.5rem; }
+.bistro label { display: grid; gap: 0.2rem; font-size: 0.9rem; }
+.bistro input { font: inherit; padding: 0.4rem 0.6rem; border: 1px solid #c9b8a6; border-radius: 6px; }
+.bistro button { font: inherit; padding: 0.5rem 1rem; border: 0; border-radius: 6px; background: #2b2118; color: #faf6f0; cursor: pointer; }
+.bistro button[aria-busy="true"] { opacity: 0.6; }
+.bistro [role="alert"] { color: #a33; margin: 0; }
+.bistro ul { list-style: none; padding: 0; margin: 0; display: grid; gap: 0.3rem; }

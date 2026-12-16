@@ -1,0 +1,46 @@
+about = "why with a screen says through which flow, view, and allow a name reaches its windows: a row of a flow and its fields, a copy a view reads, a person's value, presence, what the screen does not read, and a screen the program does not have"
+
+[[step]]
+run = ["why",".","Projects","p"]
+stdout = "p is a row of flow all_projects: every row of projects, at most 100, kept current\nthrough view ProjectRow, open to anyone, which shows id, title, done\nscreen Projects is open to anyone\n"
+
+[[step]]
+run = ["why",".","Projects","p.title"]
+stdout = "p is a row of flow all_projects: every row of projects, at most 100, kept current\nview ProjectRow shows title, and is open to anyone\nscreen Projects is open to anyone\n"
+
+[[step]]
+run = ["why",".","Projects","p.company_name"]
+stdout = "p is a row of flow all_projects: every row of projects, at most 100, kept current\nview ProjectRow does not show company_name, so no window receives it\n"
+
+[[step]]
+run = ["why",".","Projects","p.zzz"]
+stdout = "p is a row of flow all_projects: every row of projects, at most 100, kept current\nview ProjectRow does not show zzz, so no window receives it\n"
+
+[[step]]
+run = ["why",".","Projects","c.name"]
+stdout = "c is a row of flow here: every row of company_names, at most 1, kept current\nview CompanyName shows name, and is open to anyone\nscreen Projects is open to anyone\n"
+
+[[step]]
+run = ["why",".","Start","m.name"]
+stdout = "m is a row of flow mine: every row of members, at most 50, kept current\nview Membership does not show name, so no window receives it\n"
+
+[[step]]
+run = ["why",".","Start","m.company_name"]
+stdout = "m is a row of flow mine: every row of members, at most 50, kept current\ncompany_name is a copy view Membership reads from company_names[company].name, which may be old; the view is open to anyone\nscreen Start is open to anyone\n"
+
+[[step]]
+run = ["why",".","Projects","here"]
+stdout = "here: rows of company_names through view CompanyName: id, name; open to anyone; the company the window is in, at most 1, kept current\nscreen Projects is open to anyone\n"
+
+[[step]]
+run = ["why",".","Projects","all_projects"]
+stdout = "all_projects: rows of projects through view ProjectRow: id, title, done; open to anyone; rows of the company the window is in, at most 100, kept current\nscreen Projects is open to anyone\n"
+
+[[step]]
+run = ["why",".","Projects","nothing_here"]
+stdout = "Projects reads no nothing_here, so no window of it receives it\n"
+
+[[step]]
+run = ["why",".","Nowhere","p"]
+exit = 1
+stderr = "skelpy: no screen is named Nowhere; the screens are Start, Projects\n"

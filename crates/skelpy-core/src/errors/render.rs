@@ -26,6 +26,10 @@ pub struct Pointers {
 pub const COMMAND: Pointers =
     Pointers { see: |kind| format!("skelpy explain {kind}"), fix: "skelpy check --fix makes it" };
 
+/// The pointers of an agent, which reads a page through `get_documentation` and makes a fix from the edits `check` gives.
+pub const AGENT: Pointers =
+    Pointers { see: |kind| format!("get_documentation errors/{kind}"), fix: "check gives the edits" };
+
 fn one(
     error: &CompileError,
     program_file: &str,

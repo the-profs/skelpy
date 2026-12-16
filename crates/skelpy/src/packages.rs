@@ -6,6 +6,7 @@
 use crate::End;
 use crate::args::Parsed;
 use crate::check::lines_of;
+use crate::paths::{relative, resolve};
 use regex::Regex;
 use ring::rand::{SecureRandom as _, SystemRandom};
 use skelpy_core::check::compile::compile_units;
@@ -27,7 +28,7 @@ use skelpy_core::value::json::{Json, parse_json};
 use skelpy_runtime::disk::{DiskTree, replace_file};
 use skelpy_runtime::outside::http::get;
 use std::fmt::Write as _;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
@@ -49,36 +50,6 @@ const REDIRECTS: usize = 20;
 const STUB: &str = "export pure hello() -> Text {\n  \"hello\"\n}\n";
 
 // ---- paths, as the command line reads them
-
-// A path with its `.` and `..` worked out, as a path resolved from a folder is: the links on the way are kept.
-fn normal(path: &Path) -> PathBuf {
-    let mut out = PathBuf::new();
-    for part in path.components() {
-        match part {
-            Component::ParentDir => {
-                out.pop();
-            }
-            Component::CurDir => {}
-            other => out.push(other),
-        }
-    }
-    out
-}
-
-// A path from a folder, absolute and worked out.
-fn resolve(from: &Path, path: &str) -> PathBuf {
-    normal(&from.join(path))
-}
-
-// The way from one folder to another, written with `/`, and `.` for the same folder.
-fn relative(from: &Path, to: &Path) -> String {
-    let a: Vec<Component<'_>> = from.components().collect();
-    let b: Vec<Component<'_>> = to.components().collect();
-    let same = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
-    let mut parts: Vec<String> = vec!["..".to_string(); a.len() - same];
-    parts.extend(b[same..].iter().map(|part| part.as_os_str().to_string_lossy().into_owned()));
-    if parts.is_empty() { ".".to_string() } else { parts.join("/") }
-}
 
 fn shown(path: &Path) -> String {
     path.to_string_lossy().into_owned()
@@ -439,7 +410,12 @@ fn install_package(app: &Path, fetched: &Fetched, direct: bool, reading: &mut Re
     }
     // A folder is kept by where it is from the program's folder, so the lock serves every checkout of the program, on any
     // machine; a URL is kept as it is.
-    let from = if is_url(&fetched.source) { fetched.source.clone() } else { relative(app, Path::new(&fetched.source)) };
+    let from = if is_url(&fetched.source) {
+        fetched.source.clone()
+    } else {
+        let way = relative(app, Path::new(&fetched.source)).replace('\\', "/");
+        if way.is_empty() { ".".to_string() } else { way }
+    };
     set(
         &mut packages,
         name,
@@ -1002,18 +978,10 @@ pub fn publish(args: &Parsed) -> End {
 
 #[cfg(test)]
 mod tests {
-    use super::{Diff, Signature, Step, relative, signature_diff, version_step};
-    use std::path::Path;
+    use super::{Diff, Signature, Step, signature_diff, version_step};
 
     fn sig(kind: &str, name: &str, signature: &str) -> Signature {
         Signature { kind: kind.into(), name: name.into(), shape: signature.into() }
-    }
-
-    #[test]
-    fn a_folder_is_kept_by_its_way_from_the_program() {
-        assert_eq!(relative(Path::new("/a/app"), Path::new("/a/shop.tax")), "../shop.tax");
-        assert_eq!(relative(Path::new("/a/app"), Path::new("/a/app")), ".");
-        assert_eq!(relative(Path::new("/a/app"), Path::new("/a/app/vendor/x")), "vendor/x");
     }
 
     #[test]

@@ -45,6 +45,12 @@
 {"file":"flows/command/place/app.sky","shared":"visits","value":"020000000000000000"}
 {"file":"flows/command/simulate/app.sky","shared":"pools","value":"0600000000"}
 {"file":"flows/command/simulate/app.sky","shared":"claims","value":"0600000000"}
+{"file":"flows/command/why-personal/bistro.sky","shared":"bookings","value":"0600000000"}
+{"file":"flows/command/why-personal/bistro.sky","shared":"tables","value":"020c00000000000000"}
+{"file":"flows/command/why-screen/teams.sky","shared":"companies","value":"0600000000"}
+{"file":"flows/command/why-screen/teams.sky","shared":"members","value":"0600000000"}
+{"file":"flows/command/why-screen/teams.sky","shared":"projects","value":"0600000000"}
+{"file":"flows/command/why-screen/teams.sky","shared":"company_names","value":"0600000000"}
 {"file":"flows/eval/library/app.sky","shared":"kept","value":"0600000000"}
 {"file":"flows/eval/library/app.sky","shared":"start","value":"020a00000000000000"}
 {"file":"flows/eval/library/app.sky","shared":"label","value":"0308000000636f756e743a2037"}

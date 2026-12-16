@@ -427,10 +427,10 @@ pub fn hex(bytes: &[u8]) -> String {
 }
 
 const BASE64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+/// The letters of base64 for an address or a file's name, where `+` and `/` mean something else.
+const BASE64_URL: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
-/// Bytes in base64, with its padding.
-#[must_use]
-pub fn base64(bytes: &[u8]) -> String {
+fn encode_with(bytes: &[u8], letters: &[u8; 64], padded: bool) -> String {
     let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
     for chunk in bytes.chunks(3) {
         let n = (u32::from(chunk[0]) << 16)
@@ -438,8 +438,8 @@ pub fn base64(bytes: &[u8]) -> String {
             | u32::from(chunk.get(2).copied().unwrap_or(0));
         for at in 0..4 {
             if at <= chunk.len() {
-                out.push(char::from(BASE64[((n >> (18 - 6 * at)) & 63) as usize]));
-            } else {
+                out.push(char::from(letters[((n >> (18 - 6 * at)) & 63) as usize]));
+            } else if padded {
                 out.push('=');
             }
         }
@@ -447,13 +447,11 @@ pub fn base64(bytes: &[u8]) -> String {
     out
 }
 
-/// The bytes of base64; none when it is not base64.
-#[must_use]
-pub fn unbase64(text: &str) -> Option<Vec<u8>> {
+fn decode_with(text: &str, letters: &[u8; 64]) -> Option<Vec<u8>> {
     let mut out = Vec::with_capacity(text.len() / 4 * 3);
     let (mut held, mut bits) = (0u32, 0);
     for c in text.bytes().filter(|c| *c != b'=') {
-        let value = u32::try_from(BASE64.iter().position(|letter| *letter == c)?).ok()?;
+        let value = u32::try_from(letters.iter().position(|letter| *letter == c)?).ok()?;
         held = (held << 6) | value;
         bits += 6;
         if bits >= 8 {
@@ -462,6 +460,30 @@ pub fn unbase64(text: &str) -> Option<Vec<u8>> {
         }
     }
     Some(out)
+}
+
+/// Bytes in base64, with its padding.
+#[must_use]
+pub fn base64(bytes: &[u8]) -> String {
+    encode_with(bytes, BASE64, true)
+}
+
+/// The bytes of base64; none when it is not base64.
+#[must_use]
+pub fn unbase64(text: &str) -> Option<Vec<u8>> {
+    decode_with(text, BASE64)
+}
+
+/// Bytes in the base64 of addresses, `-` and `_` for `+` and `/`, without padding.
+#[must_use]
+pub fn base64_url(bytes: &[u8]) -> String {
+    encode_with(bytes, BASE64_URL, false)
+}
+
+/// The bytes of the base64 of addresses; none when it is not that.
+#[must_use]
+pub fn unbase64_url(text: &str) -> Option<Vec<u8>> {
+    decode_with(text, BASE64_URL)
 }
 
 #[cfg(test)]

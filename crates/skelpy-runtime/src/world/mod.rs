@@ -13,7 +13,7 @@ mod compile;
 mod crossing;
 mod disk;
 mod flow;
-mod forget;
+pub mod forget;
 mod journal;
 mod network;
 mod node;

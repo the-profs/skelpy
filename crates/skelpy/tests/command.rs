@@ -163,3 +163,143 @@ fn a_package_is_fetched_only_from_where_a_package_may_be_and_put_back_from_the_l
     assert_eq!(said, "shop 1.0.0 kept\n");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+// An agent's session with `skelpy mcp`: each message written on its own line, and its answer read back.
+struct Agent {
+    child: std::process::Child,
+    input: std::process::ChildStdin,
+    output: std::io::BufReader<std::process::ChildStdout>,
+    next: u64,
+}
+
+impl Agent {
+    fn start(dir: &std::path::Path) -> Agent {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_skelpy"))
+            .args(["mcp", "."])
+            .current_dir(dir)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .expect("mcp starts");
+        let input = child.stdin.take().expect("its input");
+        let output = std::io::BufReader::new(child.stdout.take().expect("its output"));
+        Agent { child, input, output, next: 1 }
+    }
+
+    // A tool called as a client that can ask a person, with what the call before it gave back.
+    fn call(&mut self, name: &str, arguments: &str, more: &str) -> String {
+        use std::io::{BufRead as _, Write as _};
+        let meta = r#""_meta": {"io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {"elicitation": {}}}"#;
+        let message = format!(
+            r#"{{"jsonrpc": "2.0", "id": {}, "method": "tools/call", "params": {{"name": "{name}", "arguments": {arguments}, {meta}{more}}}}}"#,
+            self.next
+        );
+        self.next += 1;
+        writeln!(self.input, "{message}").expect("written");
+        let mut line = String::new();
+        self.output.read_line(&mut line).expect("an answer");
+        line
+    }
+}
+
+impl Drop for Agent {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+// A server of a program, started as a person starts one, until it is dropped.
+struct Served(std::process::Child);
+
+impl Served {
+    fn start(dir: &std::path::Path) -> Served {
+        use std::io::BufRead as _;
+        let mut child = Command::new(env!("CARGO_BIN_EXE_skelpy"))
+            .args(["dev", ".", "--port", "0"])
+            .current_dir(dir)
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .expect("the server starts");
+        let mut said = std::io::BufReader::new(child.stdout.take().expect("its output"));
+        let mut line = String::new();
+        said.read_line(&mut line).expect("it says where it is");
+        assert!(line.starts_with("skelpy dev"), "{line}");
+        Served(child)
+    }
+}
+
+impl Drop for Served {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+// The state of a question an answer asks, as the client sends it back.
+fn state_of(answer: &str) -> String {
+    let at = answer.find("\"requestState\":\"").expect("a question") + "\"requestState\":\"".len();
+    answer[at..at + answer[at..].find('"').expect("its end")].to_string()
+}
+
+#[test]
+fn an_agent_changes_a_running_server_only_on_a_persons_yes_and_once() {
+    let dir = std::env::temp_dir().join(format!("skelpy-mcp-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("a folder");
+    let from = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/notes");
+    for entry in std::fs::read_dir(&from).expect("the example") {
+        let path = entry.expect("a file").path();
+        if path.is_file() {
+            std::fs::copy(&path, dir.join(path.file_name().expect("a name"))).expect("copied");
+        }
+    }
+    let mut agent = Agent::start(&dir);
+    // No server: the person is not asked about a call that cannot run.
+    let said = agent.call("server_call", r#"{"path": ".", "effect": "write", "args": ["1", "first"]}"#, "");
+    assert!(said.contains("no server holds notes.sky.log on this machine"), "{said}");
+    let _served = Served::start(&dir);
+    let args = r#"{"path": ".", "effect": "write", "args": ["1", "first"]}"#;
+    let asked = agent.call("server_call", args, "");
+    assert!(asked.contains(r#""resultType":"input_required""#), "{asked}");
+    assert!(
+        asked.contains(
+            r#"Run write(n = \"1\", body = \"first\") as the operator on the server of notes.sky on this machine?"#
+        ),
+        "{asked}"
+    );
+    // A no runs nothing.
+    let declined = agent.call(
+        "server_call",
+        args,
+        &format!(
+            r#", "requestState": "{}", "inputResponses": {{"confirm": {{"action": "decline"}}}}"#,
+            state_of(&asked)
+        ),
+    );
+    assert!(declined.contains("the person did not say yes (they declined): nothing ran"), "{declined}");
+    // A yes runs it, once.
+    let asked = agent.call("server_call", args, "");
+    let yes = format!(
+        r#", "requestState": "{}", "inputResponses": {{"confirm": {{"action": "accept", "content": {{"confirm": true}}}}}}"#,
+        state_of(&asked)
+    );
+    let ran = agent.call("server_call", args, &yes);
+    assert!(ran.contains(r#""structuredContent":{"ran":true}"#), "{ran}");
+    let again = agent.call("server_call", args, &yes);
+    assert!(again.contains("this yes was given once and has run"), "{again}");
+    // A yes given for one call does not run another.
+    let other = agent.call("server_call", r#"{"path": ".", "effect": "write", "args": ["2", "second"]}"#, &yes);
+    assert!(other.contains("requestState is not one this server gave for this call"), "{other}");
+    // What it changed is read back from the running server.
+    let events = agent.call("server_events", r#"{"path": "."}"#, "");
+    assert!(events.contains("write, called by the operator: notes"), "{events}");
+    let why = agent.call("why", r#"{"path": ".", "name": "notes"}"#, "");
+    assert!(why.contains("write"), "{why}");
+    let windows = agent.call("server_windows", r#"{"path": "."}"#, "");
+    assert!(windows.contains("no window is open"), "{windows}");
+    drop(agent);
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -4,6 +4,7 @@
 
 use super::call::Rewritten;
 use super::{State, World};
+use skelpy_core::check::program::Program;
 use skelpy_core::log::event::{Crossing, record};
 use skelpy_core::log::outbox::Outbox;
 use skelpy_core::value::Value;
@@ -70,9 +71,7 @@ impl World {
             }
         }
         let prog = self.prog.clone();
-        let services: Vec<(String, String)> = prog
-            .secrets()
-            .filter(|secret| secret.forget_path.is_some() && prog.sends.iter().any(|send| send.system == secret.name))
+        let services: Vec<(String, String)> = erasing_services(&prog)
             .map(|secret| (secret.name.clone(), secret.forget_path.clone().unwrap_or_default()))
             .collect();
         for (name, path) in services {
@@ -371,4 +370,10 @@ fn rows_named(list: &List, text: &str) -> Vec<skelpy_core::value::list::Slot> {
         .filter(|(_, row)| row.field("id").is_some_and(|id| id.reveal().key() == text))
         .filter_map(|(at, _)| list.slot_at(at))
         .collect()
+}
+
+/// The services a forget asks to delete a person: each that says how, and that the program sends to.
+pub fn erasing_services(prog: &Program) -> impl Iterator<Item = &skelpy_core::syntax::ast::Secret> {
+    prog.secrets()
+        .filter(|secret| secret.forget_path.is_some() && prog.sends.iter().any(|send| send.system == secret.name))
 }
