@@ -57,6 +57,9 @@ pub(crate) struct Session {
     /// of files of texts, joined.
     pub(crate) languages: Vec<String>,
     pub(crate) said: Option<String>,
+    /// The node of a cluster a window of another node is on, as that node said it, for `presence`; none for a window of
+    /// this one.
+    pub(crate) remote: Option<Arc<str>>,
 }
 
 /// The windows, in the order they opened, each found by its name.
@@ -82,6 +85,17 @@ impl Sessions {
         self.order.push(Some((name, session)));
     }
 
+    /// A window put in, in place of one of its name, after the others.
+    pub(crate) fn put(&mut self, name: Arc<str>, session: Session) {
+        self.remove(&name);
+        self.insert(name, session);
+    }
+
+    /// A window taken away.
+    pub(crate) fn take(&mut self, name: &str) {
+        self.remove(name);
+    }
+
     fn remove(&mut self, name: &str) {
         let Some(at) = self.at.remove(name) else { return };
         self.order[at] = None;
@@ -99,15 +113,23 @@ impl Sessions {
         self.order.iter().flatten().map(|(name, session)| (name, session))
     }
 
-    /// The window opened last, which a test's line without `as` is.
+    /// The window opened last on this node, which a test's line without `as` is: a window of another node is not one.
     pub(crate) fn last(&self) -> Option<&Arc<str>> {
-        self.order.iter().rev().flatten().map(|(name, _)| name).next()
+        self.order.iter().rev().flatten().filter(|(_, session)| session.remote.is_none()).map(|(name, _)| name).next()
     }
 }
 
 impl World {
     /// The window of a name, opened on the first screen when it is new; `id` is the person it is, when known.
     pub fn session(&mut self, name: &str, id: Option<Value>) -> Value {
+        // On a node of a test on many nodes, a person is the same on every node.
+        let id = id.or_else(|| self.person(name));
+        let made = self.window(name, id);
+        self.note_person(name, &made);
+        made
+    }
+
+    fn window(&mut self, name: &str, id: Option<Value>) -> Value {
         let window = !self.caller_only(name);
         if let Some(session) = self.st.sessions.get_mut(name) {
             if let Some(id) = id {
@@ -136,6 +158,7 @@ impl World {
             scroll: std::collections::BTreeMap::new(),
             languages: Vec::new(),
             said: None,
+            remote: None,
         };
         let name: Arc<str> = name.into();
         self.st.sessions.insert(name.clone(), session);

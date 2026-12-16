@@ -9,7 +9,7 @@ use skelpy_core::package::read::read_units;
 use skelpy_core::syntax::ast::ItemKind;
 use skelpy_core::syntax::lexer::read_source;
 use skelpy_runtime::disk::DiskTree;
-use skelpy_runtime::world::{Ids, World};
+use skelpy_runtime::world::{Broken, Ids, World};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -82,18 +82,20 @@ fn simulated(path: &str, prog: &Arc<Program>, args: &Parsed) -> Result<usize, En
     if !(1..=26).contains(&nodes) {
         return Err(End::Usage(Usage("--nodes is from 1 to 26".into())));
     }
-    if nodes > 1 {
-        eprintln!(
-            "skelpy: test --simulate --nodes is not in the build in Rust yet; the command is `bun src/serve/cli.ts test --simulate --nodes`"
-        );
-        return Err(End::Code(2));
-    }
+    let count = usize::try_from(nodes).unwrap_or(1);
+    let on = if nodes > 1 { format!(" --nodes {nodes}") } else { String::new() };
     let mut broken = 0;
     if let Some(seed) = args.value("--seed") {
         let seed: u32 = seed.parse().unwrap_or(0);
         let names = tests_of(prog);
         for (at, name) in names.iter().enumerate() {
-            let Some(found) = World::simulate_test(prog, at, seed) else {
+            let found = if count > 1 {
+                let run = World::simulate_cluster_test(prog, at, seed, count).map_err(End::Failed)?;
+                run.reason.map(|reason| Broken { seed, reason, trace: run.trace })
+            } else {
+                World::simulate_test(prog, at, seed)
+            };
+            let Some(found) = found else {
                 println!("{path}: \"{name}\" holds with seed {seed}");
                 continue;
             };
@@ -104,7 +106,12 @@ fn simulated(path: &str, prog: &Arc<Program>, args: &Parsed) -> Result<usize, En
         return Ok(broken);
     }
     let runs: u32 = args.value("--runs").map_or(1000, |runs| runs.parse().unwrap_or(1000));
-    for result in World::simulate(prog, runs, 1) {
+    let results = if count > 1 {
+        World::simulate_cluster(prog, runs, 1, count).map_err(End::Failed)?
+    } else {
+        World::simulate(prog, runs, 1)
+    };
+    for result in results {
         let Some(found) = result.broken else {
             println!("{path}: \"{}\" holds in {} runs", result.test, result.runs);
             continue;
@@ -113,7 +120,7 @@ fn simulated(path: &str, prog: &Arc<Program>, args: &Parsed) -> Result<usize, En
         let from = found.trace.len().saturating_sub(12);
         let steps: Vec<String> = found.trace[from..].iter().map(|step| format!("    {step}")).collect();
         eprintln!(
-            "{path}: \"{}\" breaks with seed {}: {}\n  the last steps:\n{}\n  replay it: skelpy test {path} --simulate --seed {}",
+            "{path}: \"{}\" breaks with seed {}: {}\n  the last steps:\n{}\n  replay it: skelpy test {path} --simulate{on} --seed {}",
             result.test,
             found.seed,
             found.reason,

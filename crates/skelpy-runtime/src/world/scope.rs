@@ -167,6 +167,8 @@ pub(crate) struct Server<'a> {
     pub(crate) keys: &'a mut Keys,
     pub(crate) ids: super::Ids,
     pub(crate) next_id: &'a mut u32,
+    /// On a node of a cluster, what it holds, so a new `Id` is one that falls on it.
+    pub(crate) placed: Option<&'a crate::cluster::Placed>,
     pub(crate) spare: &'a mut Machine,
     pub(crate) inside: bool,
     /// The version every record made is of, as a step of `migrate` makes them.
@@ -222,9 +224,15 @@ impl Hooks for Server<'_> {
         if !self.inside {
             return Err(Stop::said("Id.new is only available inside an effect"));
         }
-        let n = *self.next_id;
-        *self.next_id += 1;
-        Ok(make_id(self.ids, n))
+        // On a node of a cluster, an Id is drawn until it falls on the node, so a row made with it stays there.
+        loop {
+            let n = *self.next_id;
+            *self.next_id += 1;
+            let id = make_id(self.ids, n);
+            if self.placed.is_none_or(|placed| placed.holds(&id)) {
+                return Ok(id);
+            }
+        }
     }
 
     fn on_aggregate(&mut self, total: &Totalled, rows: &[Value], each: &[Value]) {
@@ -328,6 +336,7 @@ impl Hooks for Server<'_> {
                 keys: self.keys,
                 ids: self.ids,
                 next_id: self.next_id,
+                placed: self.placed,
                 spare: &mut Machine::new(),
                 inside: self.inside,
                 made_at: self.made_at,
@@ -365,7 +374,7 @@ impl Hooks for Server<'_> {
 impl World {
     // The names and the hooks of an evaluation, and the machine that runs it, each a part of the world of its own.
     fn evaluation<'w>(&'w mut self, mode: Mode, caller: &'w Value) -> (Scope<'w>, Server<'w>, &'w mut Machine) {
-        let World { prog, c, st, turn, rel, keys, ids, next_id, machine, spare, effect_texts, .. } = self;
+        let World { prog, c, st, turn, rel, keys, ids, next_id, machine, spare, effect_texts, node, .. } = self;
         let scope = Scope {
             c,
             st,
@@ -385,6 +394,7 @@ impl World {
             keys,
             ids: *ids,
             next_id,
+            placed: node.as_ref().map(|node| &*node.placed),
             spare,
             inside: !matches!(mode, Mode::Window | Mode::Migrate(_)),
             made_at: match mode {

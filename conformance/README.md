@@ -131,8 +131,9 @@ programs that reach a database, a model, or a service, which wait for step B7.
 `cluster.jsonl` is what `skelpy test --simulate --nodes` of the TypeScript build does with each test of the programs of
 the cases that compile and can be placed on many nodes, on two and on three nodes with the seeds 1, 2, and 3: each line
 one run, what broke it or null, how many steps the network took, and the start of the SHA-256 of the steps, which
-`bun scripts/cluster.ts --show <file>` prints whole. `bun scripts/cluster.ts` writes it, and `test/cluster.test.ts` says
-when it is not current.
+`bun scripts/cluster.ts --show <file>` prints whole. `bun scripts/cluster.ts` writes it, `test/cluster.test.ts` says
+when it is not current, and the simulated network of the Rust build is held to it,
+`crates/skelpy-runtime/tests/cluster.rs`, but for the programs that reach a database, a model, or a service.
 
 [The grammar](../docs/spec/grammar.md) is held by the files of the cases themselves: `test/grammar.test.ts` reads every
 `.sky`, `.skyview`, and icon of them with the grammar, and with the parser, and they agree on each, but where the
