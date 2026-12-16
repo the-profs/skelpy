@@ -320,7 +320,7 @@ impl Host {
     /// is edited, and the style of each package it uses.
     pub(crate) fn sheets(&self) -> Vec<Sheet> {
         let mut out = Vec::new();
-        if let Ok(text) = std::fs::read_to_string(self.opts.dir.join("app.css")) {
+        if let Ok(Some(text)) = self.opts.files.0.read("app.css") {
             out.push(Sheet { href: page::SHEET.into(), text });
         }
         for (name, text) in self.world.program().styles.iter() {

@@ -23,13 +23,6 @@ fn says_its_usage_when_called_wrong() {
     );
 }
 
-#[test]
-fn says_what_it_cannot_do_yet() {
-    let out = skelpy(&["build", "app.sky"]);
-    assert_eq!(out.status.code(), Some(2));
-    assert!(String::from_utf8_lossy(&out.stderr).contains("build is not in the build in Rust yet"));
-}
-
 // A command run in a folder.
 fn skelpy_in(dir: &std::path::Path, args: &[&str]) -> (bool, String, String) {
     let out =
@@ -301,5 +294,61 @@ fn an_agent_changes_a_running_server_only_on_a_persons_yes_and_once() {
     let windows = agent.call("server_windows", r#"{"path": "."}"#, "");
     assert!(windows.contains("no window is open"), "{windows}");
     drop(agent);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_built_server_serves_the_program_it_carries_and_nothing_beside_it() {
+    use std::io::{BufRead as _, Read as _, Write as _};
+    let dir = std::env::temp_dir().join(format!("skelpy-build-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let program = dir.join("notes");
+    std::fs::create_dir_all(&program).expect("a folder");
+    let from = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/notes");
+    for entry in std::fs::read_dir(&from).expect("the example") {
+        let path = entry.expect("a file").path();
+        if path.is_file() {
+            std::fs::copy(&path, program.join(path.file_name().expect("a name"))).expect("copied");
+        }
+    }
+    let (ok, said, why) = skelpy_in(&dir, &["build", "notes", "--host"]);
+    assert!(ok, "{why}");
+    assert!(said.starts_with("built notes-") && said.ends_with(" (1 screen)\n"), "{said}");
+    let targets = std::fs::read_to_string(dir.join("dist/targets.json")).expect("the targets");
+    assert!(targets.contains("\"ok\": true"), "{targets}");
+    let built = std::fs::read_dir(dir.join("dist"))
+        .expect("dist")
+        .flatten()
+        .map(|entry| entry.path())
+        .find(|path| path.file_name().is_some_and(|name| name.to_string_lossy().starts_with("notes-")))
+        .expect("the server");
+    // The program's folder is gone: the server carries what it serves.
+    std::fs::remove_dir_all(&program).expect("removed");
+    let out = Command::new(&built).arg("--version").output().expect("it runs");
+    assert_eq!(String::from_utf8_lossy(&out.stdout), format!("notes on skelpy {}\n", env!("CARGO_PKG_VERSION")));
+    let data = dir.join("data");
+    let mut server = Command::new(&built)
+        .args(["--port", "0", "--host", "127.0.0.1", "--data"])
+        .arg(&data)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .expect("the server starts");
+    let mut line = String::new();
+    std::io::BufReader::new(server.stdout.take().expect("its output")).read_line(&mut line).expect("where it is");
+    let port: u16 = line
+        .rsplit(':')
+        .next()
+        .and_then(|rest| rest.trim().split(|c: char| !c.is_ascii_digit()).next())
+        .and_then(|port| port.parse().ok())
+        .expect("a port");
+    let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).expect("connected");
+    write!(stream, "GET /runtime.js HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n").expect("asked");
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer).expect("answered");
+    let _ = server.kill();
+    let _ = server.wait();
+    assert!(answer.starts_with("HTTP/1.1 200"), "{}", &answer[..answer.len().min(200)]);
+    assert!(data.join("notes.sky.log").exists(), "the log is in the folder of its data");
     let _ = std::fs::remove_dir_all(&dir);
 }
