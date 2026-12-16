@@ -93,12 +93,13 @@ builds: `postgres/`, with the tables `databases/postgres.sql` makes, against the
 `postgres://postgres:skelpy@127.0.0.1:5432/postgres`, and `mysql/`, with the tables of `databases/mysql.sql`, against
 its MySQL, at `mysql://root:skelpy@127.0.0.1:3306/skelpy`. Each step says the address in its `env`, so the variables of
 whoever runs it are not read. The cases of TLS, `postgres/tls` and `mysql/tls`, ask the server for each mode of TLS:
-it holds the certificate for `localhost` that `databases/certs.sh` writes to `/tmp/skelpy-tls`, of an authority made
-for the tests, and CI puts it there before the cases run. Here:
+it holds the certificate for `db.skelpy.test` that `databases/certs.sh` writes to `/tmp/skelpy-tls`, of an authority
+made for the tests, and `/etc/hosts` gives that name `127.0.0.1`; CI does both before the cases run. Here:
 
 ```sh
 psql "postgres://postgres:skelpy@127.0.0.1:5432/postgres" -f conformance/databases/postgres.sql
 sh conformance/databases/certs.sh /tmp/skelpy-tls   # and the server's ssl_cert_file and ssl_key_file set to it
+echo "127.0.0.1 db.skelpy.test" | sudo tee -a /etc/hosts
 cargo run -p skelpy-conformance -- conformance/databases/postgres -- target/debug/skelpy
 ```
 
