@@ -37,6 +37,8 @@ export function fanout(flow: FlowCache, patch: PatchCache, body: () => void) {
     flow.windows.clear();
     patch.shared.clear();
     patch.envelopes.clear();
+    // The shell says what the last change was, which a window's own change may have changed since the commit.
+    patch.frameShell = null;
   }
   sharingEncode(() => {
     try {

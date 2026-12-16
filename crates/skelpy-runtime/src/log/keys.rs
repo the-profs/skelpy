@@ -14,6 +14,8 @@ use std::sync::Arc;
 #[derive(Clone, Default)]
 pub struct Keys {
     keys: HashMap<String, String>,
+    // The name of a world that is the same on every machine, whose keys are made from it.
+    origin: Option<String>,
 }
 
 /// Why a person's value does not open.
@@ -25,6 +27,13 @@ impl Keys {
     #[must_use]
     pub fn new() -> Keys {
         Keys::default()
+    }
+
+    /// No keys, each made from the name of a world that is to be the same on every machine, as one made from a seed:
+    /// the SHA-256 of its name and the person's.
+    #[must_use]
+    pub fn seeded(origin: &str) -> Keys {
+        Keys { keys: HashMap::new(), origin: Some(origin.to_string()) }
     }
 
     /// The keys a database of SQLite holds, as the first build kept them beside its log.
@@ -55,7 +64,12 @@ impl Keys {
     /// # Panics
     /// When the system gives no randomness, which leaves nothing to seal a person's value with.
     pub fn make(&mut self, subject: &str) -> &str {
+        let origin = self.origin.as_deref();
         self.keys.entry(subject.to_string()).or_insert_with(|| {
+            if let Some(origin) = origin {
+                let digest = ring::digest::digest(&ring::digest::SHA256, format!("{origin}:{subject}").as_bytes());
+                return skelpy_core::value::hex(digest.as_ref());
+            }
             let mut bytes = [0u8; 32];
             ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut bytes)
                 .expect("the system's randomness");

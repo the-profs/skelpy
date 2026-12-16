@@ -9,13 +9,26 @@ use crate::errors::{CompileError, Result, Span, fail, fail_help};
 use crate::syntax::ast::{
     self, Action, Arg, Attr, Expr, ExprKind, Given, Part, Pattern, Stmt, StmtKind, Ui, UiKind, WidgetOn, WidgetUse,
 };
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicU32, Ordering};
 
-// A name made for a copy, with a quote that a program cannot write.
-fn fresh(name: &str) -> String {
-    static COUNTER: AtomicU32 = AtomicU32::new(0);
-    format!("{name}'{}", COUNTER.fetch_add(1, Ordering::Relaxed) + 1)
+/// The names a program's components and setups make for what they copy, numbered in the order the program is read,
+/// so a program gives the same names each time it is compiled, whatever else was compiled before.
+#[derive(Debug, Default)]
+pub struct Made(Cell<u32>);
+
+impl Made {
+    /// None made yet.
+    #[must_use]
+    pub fn new() -> Made {
+        Made::default()
+    }
+
+    // A name made for a copy, with a quote that a program cannot write.
+    fn fresh(&self, name: &str) -> String {
+        self.0.set(self.0.get() + 1);
+        format!("{name}'{}", self.0.get())
+    }
 }
 
 // What a component is given: an expression for each parameter that is not an action, and an action for each that is.
@@ -41,12 +54,12 @@ fn falls_through(name: &str) -> bool {
 /// # Errors
 ///
 /// A component that is not one, that holds itself, that nests too deep, or that is not given what it takes.
-pub fn expand_ui(ui: Vec<Ui>, prog: &Program, depth: usize, chain: &[String]) -> Result<Vec<Ui>> {
+pub fn expand_ui(ui: Vec<Ui>, prog: &Program, made: &Made, depth: usize, chain: &[String]) -> Result<Vec<Ui>> {
     let mut out = Vec::with_capacity(ui.len());
     for mut node in ui {
         let UiKind::Component { name, .. } = &node.kind else {
             for inner in inner_uis_mut(&mut node) {
-                *inner = expand_ui(std::mem::take(inner), prog, depth, chain)?;
+                *inner = expand_ui(std::mem::take(inner), prog, made, depth, chain)?;
             }
             out.push(node);
             continue;
@@ -55,12 +68,12 @@ pub fn expand_ui(ui: Vec<Ui>, prog: &Program, depth: usize, chain: &[String]) ->
             out.push(widget_node(widget, node)?);
             continue;
         }
-        out.push(component_node(node, prog, depth, chain)?);
+        out.push(component_node(node, prog, made, depth, chain)?);
     }
     Ok(out)
 }
 
-fn component_node(node: Ui, prog: &Program, depth: usize, chain: &[String]) -> Result<Ui> {
+fn component_node(node: Ui, prog: &Program, made: &Made, depth: usize, chain: &[String]) -> Result<Ui> {
     let span = node.span.clone();
     let UiKind::Component { name, args, attrs, slots } = node.kind else { unreachable!() };
     let Some(component) = prog.component(&name) else { return fail(&span, format!("unknown component {name}")) };
@@ -79,7 +92,7 @@ fn component_node(node: Ui, prog: &Program, depth: usize, chain: &[String]) -> R
     let mut renamed: Vec<(String, String)> = Vec::new();
     for own in &component.own {
         if let StmtKind::Own { name, .. } = &own.kind {
-            renamed.push((name.clone(), fresh(name)));
+            renamed.push((name.clone(), made.fresh(name)));
         }
     }
     for (own, new) in &renamed {
@@ -91,20 +104,20 @@ fn component_node(node: Ui, prog: &Program, depth: usize, chain: &[String]) -> R
         if let StmtKind::Own { name, expr } = &own.kind {
             let mut expr = expr.clone();
             renew(&mut expr);
-            subst_expr(&mut expr, &subst.exprs);
+            subst_expr(&mut expr, &subst.exprs, made);
             owns.push((subst.owns[name].clone(), expr));
         }
     }
     let mut body = component.ui.clone();
     renew_ui(&mut body);
     for child in &mut body {
-        subst_ui(child, &subst);
+        subst_ui(child, &subst, made);
     }
     // What the component is given for its slots is the user's, put in place where the user wrote it: a Card in the
     // slot of a Card is two cards, and not a card that holds itself.
     let mut given = Vec::new();
     for slot in slots {
-        given.push((slot.name, expand_ui(slot.children, prog, depth, chain)?));
+        given.push((slot.name, expand_ui(slot.children, prog, made, depth, chain)?));
     }
     let mut body = fill_slots(body, component, &given, &span)?;
     fall_through(&mut body, component, attrs)?;
@@ -122,7 +135,7 @@ fn component_node(node: Ui, prog: &Program, depth: usize, chain: &[String]) -> R
         .collect();
     let mut inner = chain.to_vec();
     inner.push(name);
-    let children = expand_ui(body, prog, depth + 1, &inner)?;
+    let children = expand_ui(body, prog, made, depth + 1, &inner)?;
     Ok(Ui { span, kind: UiKind::Given { component: component.name.clone(), props, owns, children } })
 }
 
@@ -342,18 +355,18 @@ fn own_action(action: &mut Action, subst: &Subst) {
 }
 
 // A node of a component's copy, with the component's arguments in place of its parameters, changed in place.
-fn subst_ui(node: &mut Ui, subst: &Subst) {
+fn subst_ui(node: &mut Ui, subst: &Subst, made: &Made) {
     // The loop name of a component is its own: it is renamed, so an argument that names the same thing as the screen is
     // not taken for the component's row.
     let mut key = None;
     let mut row = None;
     if let UiKind::For { head, .. } = &mut node.kind {
-        let new = fresh(&head.item);
+        let new = made.fresh(&head.item);
         row = Some((std::mem::replace(&mut head.item, new.clone()), new));
         key = head.key.take();
     }
     for e in ui_exprs_mut(node) {
-        subst_expr(e, &subst.exprs);
+        subst_expr(e, &subst.exprs, made);
     }
     let inner_subst;
     let inner = match row {
@@ -368,7 +381,7 @@ fn subst_ui(node: &mut Ui, subst: &Subst) {
     if let UiKind::For { head, .. } = &mut node.kind
         && let Some(mut key) = key
     {
-        subst_expr(&mut key, &inner.exprs);
+        subst_expr(&mut key, &inner.exprs, made);
         head.key = Some(key);
     }
     match &mut node.kind {
@@ -393,14 +406,14 @@ fn subst_ui(node: &mut Ui, subst: &Subst) {
     }
     for children in inner_uis_mut(node) {
         for child in children {
-            subst_ui(child, inner);
+            subst_ui(child, inner, made);
         }
     }
 }
 
 // An expression with the values a component or a setup gives in place of the names they are given for. A fold or a
 // map names its own row and sum, renamed in the same way.
-fn subst_expr(e: &mut Expr, exprs: &HashMap<String, Expr>) {
+fn subst_expr(e: &mut Expr, exprs: &HashMap<String, Expr>, made: &Made) {
     let span = e.span.clone();
     let rename = |exprs: &HashMap<String, Expr>, names: &[(&str, &str)]| {
         let mut inner = exprs.clone();
@@ -418,30 +431,30 @@ fn subst_expr(e: &mut Expr, exprs: &HashMap<String, Expr>) {
             }
         }
         ExprKind::Fold { list, init, acc, item, body } => {
-            let (new_acc, new_item) = (fresh(acc), fresh(item));
+            let (new_acc, new_item) = (made.fresh(acc), made.fresh(item));
             let inner = rename(exprs, &[(acc, &new_acc), (item, &new_item)]);
             *acc = new_acc;
             *item = new_item;
-            subst_expr(list, exprs);
-            subst_expr(init, exprs);
-            subst_expr(body, &inner);
+            subst_expr(list, exprs, made);
+            subst_expr(init, exprs, made);
+            subst_expr(body, &inner, made);
         }
         ExprKind::Map { list, item, body, init, where_, .. } => {
-            let new_item = fresh(item);
+            let new_item = made.fresh(item);
             let inner = rename(exprs, &[(item, &new_item)]);
             *item = new_item;
-            subst_expr(list, exprs);
+            subst_expr(list, exprs, made);
             if let Some(init) = init {
-                subst_expr(init, exprs);
+                subst_expr(init, exprs, made);
             }
-            subst_expr(body, &inner);
+            subst_expr(body, &inner, made);
             if let Some(where_) = where_ {
-                subst_expr(where_, &inner);
+                subst_expr(where_, &inner, made);
             }
         }
         _ => {
             for child in children_mut(e) {
-                subst_expr(child, exprs);
+                subst_expr(child, exprs, made);
             }
         }
     }
@@ -454,12 +467,12 @@ fn subst_expr(e: &mut Expr, exprs: &HashMap<String, Expr>) {
 /// # Errors
 ///
 /// An action that sets one, or an input bound to one.
-pub fn derive(own: &[Stmt], ui: &mut [Ui]) -> Result<()> {
+pub fn derive(own: &[Stmt], ui: &mut [Ui], made: &Made) -> Result<()> {
     let mut exprs: HashMap<String, Expr> = HashMap::new();
     for stmt in own {
         if let StmtKind::Derived { name, expr } = &stmt.kind {
             let mut expr = expr.clone();
-            subst_expr(&mut expr, &exprs);
+            subst_expr(&mut expr, &exprs, made);
             exprs.insert(name.clone(), expr);
         }
     }
@@ -501,18 +514,18 @@ pub fn derive(own: &[Stmt], ui: &mut [Ui]) -> Result<()> {
         }
     });
     found?;
-    subst_ui_exprs(ui, &exprs);
+    subst_ui_exprs(ui, &exprs, made);
     Ok(())
 }
 
 // Each expression of nodes, with the values given in place of their names.
-fn subst_ui_exprs(ui: &mut [Ui], exprs: &HashMap<String, Expr>) {
+fn subst_ui_exprs(ui: &mut [Ui], exprs: &HashMap<String, Expr>, made: &Made) {
     for node in ui {
         for e in ui_exprs_mut(node) {
-            subst_expr(e, exprs);
+            subst_expr(e, exprs, made);
         }
         for inner in inner_uis_mut(node) {
-            subst_ui_exprs(inner, exprs);
+            subst_ui_exprs(inner, exprs, made);
         }
     }
 }

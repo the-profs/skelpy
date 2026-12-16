@@ -4,12 +4,12 @@
 // at random from the kinds of its parameters, with a seed, as a server calls it: with the shared state and its
 // arguments, and the start as a server works it out, with the pures and the versions of the records. A value is written as its bytes (docs/spec/values.md), in hex, and a call that stops as what it says.
 // `bun scripts/eval.ts` writes it; with `--check`, it writes nothing and exits 1 when it is not current.
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { basename, dirname, join, relative } from "node:path";
 import { Glob } from "bun";
 import type { Program } from "../src/check/program.ts";
 import { evalExpr, type Env, type EvalHooks } from "../src/eval/eval.ts";
-import { resolveProgram } from "../src/package/package.ts";
+import { entryOf, resolveProgram } from "../src/package/package.ts";
 import type { SType } from "../src/syntax/expr.ts";
 import { encode } from "../src/value/codec.ts";
 import { hexOf, NONE, rec, vbool, vint, vtext, type Value } from "../src/value/value.ts";
@@ -28,7 +28,7 @@ const CENTS = [0n, 1n, 99n, 150n, -250n, 100_000n, 9_223_372_036_854_775_807n];
 const TEXTS = ["", "a", "abc", "  padded  ", "Ünïcödé", "ß", "😀 smile", "42", "-7", "Mixed Case", "a".repeat(2100)];
 
 // A generator of 32 bits from a seed (mulberry32), so the record is the same each time it is written.
-function random(seed: number): (below: number) => number {
+export function random(seed: number): (below: number) => number {
   let state = seed >>> 0;
   return (below: number): number => {
     state = (state + 0x6d2b79f5) >>> 0;
@@ -40,10 +40,10 @@ function random(seed: number): (below: number) => number {
 }
 
 // Four identities, so that a key a call is given is often a row's.
-const IDS: Value[] = [1, 2, 3, 4].map((n) => ({ t: "id", b: Uint8Array.from({ length: 16 }, (_, i) => (i === 15 ? n : i === 0 ? 0x5e : 0)) }));
+export const IDS: Value[] = [1, 2, 3, 4].map((n) => ({ t: "id", b: Uint8Array.from({ length: 16 }, (_, i) => (i === 15 ? n : i === 0 ? 0x5e : 0)) }));
 
-// A value of a kind, or null for a kind this record does not make.
-function valueOf(prog: Program, type: SType, draw: (below: number) => number, depth = 0): Value | null {
+// A value of a kind, or null for a kind this record does not make; an identity is one of `ids`.
+export function valueOf(prog: Program, type: SType, draw: (below: number) => number, depth = 0, ids: Value[] = IDS): Value | null {
   if (depth > 4) return null;
   switch (type.name) {
     case "Int":
@@ -53,20 +53,20 @@ function valueOf(prog: Program, type: SType, draw: (below: number) => number, de
     case "Bool":
       return vbool(draw(2) === 0);
     case "Id":
-      return IDS[draw(IDS.length)]!;
+      return ids[draw(ids.length)]!;
     case "Money":
       return type.arg ? { t: "money", cents: CENTS[draw(CENTS.length)]!, cur: type.arg.name.toUpperCase() } : null;
     case "Option": {
       if (!type.arg) return null;
       if (draw(3) === 0) return NONE;
-      const inner = valueOf(prog, type.arg, draw, depth + 1);
+      const inner = valueOf(prog, type.arg, draw, depth + 1, ids);
       return inner && { t: "some", v: inner };
     }
     case "List": {
       if (!type.arg) return null;
       const xs: Value[] = [];
       for (let n = draw(5); n > 0; n--) {
-        const item = valueOf(prog, type.arg, draw, depth + 1);
+        const item = valueOf(prog, type.arg, draw, depth + 1, ids);
         if (!item) return null;
         xs.push(item);
       }
@@ -77,9 +77,9 @@ function valueOf(prog: Program, type: SType, draw: (below: number) => number, de
   if (record) {
     const fields: Record<string, Value> = {};
     for (const field of record.fields) {
-      const value = valueOf(prog, field.type, draw, depth + 1);
+      const value = valueOf(prog, field.type, draw, depth + 1, ids);
       if (!value) return null;
-      fields[field.name] = field.personal ? { t: "personal", subject: IDS[draw(IDS.length)]!, v: value } : value;
+      fields[field.name] = field.personal ? { t: "personal", subject: ids[draw(ids.length)]!, v: value } : value;
     }
     return { ...rec(fields), type: type.name, ver: prog.version.get(type.name) ?? 1 };
   }
@@ -88,7 +88,7 @@ function valueOf(prog: Program, type: SType, draw: (below: number) => number, de
   return null;
 }
 
-const bytes = (value: Value) => hexOf(encode(value));
+export const bytes = (value: Value) => hexOf(encode(value));
 
 function outcome(run: () => Value): { value: string } | { error: string } {
   try {
@@ -121,13 +121,26 @@ function hooksOf(prog: Program, shared: Env): EvalHooks {
   return hooks;
 }
 
-// Each program a step of a case checks, by its file from the folder of the cases.
+// Each program a step of a case runs, by its file from the folder of the cases: a file a command is given, or the
+// `app.sky` of a folder a server is started in.
 export function programs(): string[] {
   const found = new Set<string>();
   for (const name of new Glob("**/case.toml").scanSync(CASES)) {
     const dir = dirname(name.replaceAll("\\", "/"));
-    for (const [, entry] of readFileSync(join(CASES, name), "utf8").matchAll(/run = \["check","([^"]+\.sky)"/g)) {
-      if (existsSync(join(CASES, dir, entry!))) found.add(`${dir}/${entry}`);
+    for (const [, words] of readFileSync(join(CASES, name), "utf8").matchAll(/^(?:run|serve) = (\[.*\])$/gm)) {
+      for (const word of JSON.parse(words!) as string[]) {
+        const at = join(CASES, dir, word);
+        // A folder is its program's, as its sky.json names it, or its app.sky.
+        let entry: string | null = word.endsWith(".sky") ? at : null;
+        if (!entry && !word.startsWith("-") && existsSync(join(at, "sky.json"))) {
+          try {
+            entry = entryOf(at);
+          } catch {
+            // A folder whose sky.json names no program is not one.
+          }
+        } else if (!entry && !word.startsWith("-") && existsSync(at) && statSync(at).isDirectory()) entry = join(at, "app.sky");
+        if (entry && existsSync(entry) && statSync(entry).isFile()) found.add(relative(CASES, entry).replaceAll("\\", "/"));
+      }
     }
   }
   return [...found].sort();

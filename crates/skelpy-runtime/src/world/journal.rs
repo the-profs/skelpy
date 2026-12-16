@@ -118,6 +118,12 @@ impl World {
         for event in &events {
             self.note_release(event);
         }
+        // Each call that committed with an id is answered again from its event, and never run again.
+        self.answers.answered = events
+            .iter()
+            .filter(|event| !event.call.is_empty())
+            .map(|event| (skelpy_core::log::event::call_key(&event.caller, &event.call), event.seq))
+            .collect();
         self.st.log = events;
         self.reindex();
         for at in 0..self.every.len() {

@@ -133,6 +133,22 @@ pub(crate) fn acquire(
     Taken::Held
 }
 
+/// The keys a call holds are held anew from now, as a window's call that keeps them until its answer is sent.
+pub(crate) fn touch(slots: &mut Slots, needs: &[QueueNeed], time: i64) {
+    let now = wall();
+    for need in needs {
+        if let Some(slot) = slots.get_mut(&need.key) {
+            slot.since = time;
+            slot.wall = now;
+        }
+    }
+}
+
+/// Whether a call that waits has waited too long, a second by the world's time or the wall's.
+pub(crate) fn wait_expired(at: i64, walled: i64, time: i64) -> bool {
+    time - at > WAIT_MS || wall() - walled > WAIT_MS
+}
+
 /// The needs let go of.
 pub(crate) fn release(slots: &mut Slots, needs: &[QueueNeed]) {
     for need in needs {

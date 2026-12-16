@@ -4,15 +4,18 @@
 
 use super::queue::{self, Taken};
 use super::scope::Mode;
+use super::surface::{Changes, merged, put};
 use super::{AFTER_QUOTA, BYTE_QUOTA, CALL_QUOTA, PATCH_MAX, Tell, Thrown, Touched, Turn, World};
+use skelpy_core::check::program::QueueNeed;
 use skelpy_core::check::value_kind::argument_error;
-use skelpy_core::log::event::{CROSS, Event, apply_schedule, foreign_deliveries, record, text_of};
+use skelpy_core::log::event::{CROSS, Event, apply_schedule, call_key, foreign_deliveries, record, text_of};
 use skelpy_core::log::outbox::fold_crossings;
 use skelpy_core::log::rows::{row_patch, row_patch_at, rows_known};
 use skelpy_core::syntax::ast::ItemKind;
 use skelpy_core::value::list::List;
 use skelpy_core::value::personal::{Mark, seal_value, sealed};
 use skelpy_core::value::{Personal, Rec, Value, codec};
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 /// What a call gave: its answer, or why it did not commit.
@@ -52,16 +55,90 @@ pub(crate) struct Rewritten {
     pub(crate) rows: Option<Value>,
 }
 
+/// How a window makes a call: with the id it gave it, by which the call is answered again and never run twice, and
+/// holding what its queue took until its answer is sent, `unlock`.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Asked {
+    pub(crate) id: Option<String>,
+    pub(crate) keep: bool,
+}
+
+/// What a call a window made still holds of its queue, which the caller gives back to `unlock` once the call's answer
+/// is sent.
+#[derive(Debug, Default)]
+pub struct Kept(Vec<QueueNeed>);
+
+/// A call that waits behind another, run when the queue lets it.
+#[derive(Clone, Debug)]
+pub(crate) struct Waiter {
+    effect: String,
+    as_: Arc<str>,
+    args: Vec<Value>,
+    caller: Option<Value>,
+    asked: Asked,
+    tenant: super::tenant::Given,
+    at: i64,
+    wall: i64,
+}
+
+/// The answers of the calls a window gave an id, by who made each and its id, with when each was kept, the oldest first
+/// in `order`; the event of each that committed, so a call is never run twice; and the key and the id of the window's
+/// call now running.
+#[derive(Default)]
+pub(crate) struct Answers {
+    memo: HashMap<String, (u64, Outcome)>,
+    order: BTreeMap<u64, String>,
+    stamp: u64,
+    pub(crate) answered: HashMap<String, i64>,
+    key: Option<String>,
+    id: Option<String>,
+}
+
+/// A call's id is a few characters a window makes up.
+const CALL_ID_MAX: usize = 64;
+
+/// The answers kept in memory for the ids of calls; the oldest go first.
+const MEMO_MAX: usize = 10_000;
+
 impl World {
     /// A call of an effect as a window, a test, or the clock makes it: `as_` is the window, and `caller` the person when
     /// it is not the window's.
     pub fn call(&mut self, effect: &str, as_: &str, args: Vec<Value>, caller: Option<Value>) -> Outcome {
-        match self.call_in(effect, as_, args, caller) {
-            Ok(outcome) => outcome,
+        self.call_asked(effect, as_, args, caller, Asked::default()).0
+    }
+
+    /// A call a window makes, with the id it gave it: answered again with what it gave when the window sends it again,
+    /// and holding what its queue took until the answer is sent, when the caller gives it back to `unlock`.
+    pub fn window_call(&mut self, effect: &str, as_: &str, args: Vec<Value>, id: Option<&str>) -> (Outcome, Kept) {
+        self.call_asked(effect, as_, args, None, Asked { id: id.map(str::to_string), keep: true })
+    }
+
+    /// What a window's call held is given back once its answer is sent, and what it sent is delivered.
+    pub fn unlock(&mut self, kept: Kept) {
+        let Kept(needs) = kept;
+        self.release(&needs);
+        if self.delivery.auto
+            && let Err(thrown) = self.deliver_crossings()
+        {
+            let said = thrown.said().to_string();
+            self.server_log(said);
+        }
+    }
+
+    fn call_asked(
+        &mut self,
+        effect: &str,
+        as_: &str,
+        args: Vec<Value>,
+        caller: Option<Value>,
+        asked: Asked,
+    ) -> (Outcome, Kept) {
+        match self.call_with(effect, as_, args, caller, asked) {
+            Ok(answer) => answer,
             Err(thrown) => {
                 let said = thrown.said().to_string();
                 self.server_log(said);
-                Outcome::Rejected("unavailable".into())
+                (Outcome::Rejected("unavailable".into()), Kept::default())
             }
         }
     }
@@ -75,28 +152,55 @@ impl World {
         args: Vec<Value>,
         caller_id: Option<Value>,
     ) -> Result<Outcome, Thrown> {
+        self.call_with(effect, as_, args, caller_id, Asked::default()).map(|(outcome, _)| outcome)
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn call_with(
+        &mut self,
+        effect: &str,
+        as_: &str,
+        args: Vec<Value>,
+        caller_id: Option<Value>,
+        asked: Asked,
+    ) -> Result<(Outcome, Kept), Thrown> {
         if self.writes.is_some() {
-            return self.nested_call(effect, as_, args, caller_id);
+            return self.nested_call(effect, as_, args, caller_id).map(|outcome| (outcome, Kept::default()));
         }
         // The identities handed out from here on, the caller's own included, are kept by the event of this call.
         self.ids_from = self.next_id;
-        let Some(&at) = self.c.effect_at.get(effect) else { return Ok(Outcome::Failed("unavailable".into())) };
+        if asked.id.as_ref().is_some_and(|id| id.len() > CALL_ID_MAX) {
+            return Ok((Outcome::Failed("unavailable".into()), Kept::default()));
+        }
+        let Some(&at) = self.c.effect_at.get(effect) else {
+            return Ok((Outcome::Failed("unavailable".into()), Kept::default()));
+        };
         if let Some(id) = &caller_id {
             self.session(as_, Some(id.clone()));
         }
-        let caller = match caller_id {
+        let caller = match caller_id.clone() {
             Some(id) => id,
             None => self.session(as_, None),
         };
+        // A call that was answered is answered again with what it gave, and never run again. The answer is kept for the
+        // person who made the call, so another person cannot ask for it with the same id.
+        let memo_key = asked.id.as_deref().map(|id| call_key(&caller, id));
+        if let Some(key) = &memo_key
+            && let Some(saved) =
+                self.answers.memo.get(key).map(|(_, outcome)| outcome.clone()).or_else(|| self.answered_before(key))
+        {
+            return Ok((saved, Kept::default()));
+        }
         // What a window sends is checked against what the effect asks for before anything reads it.
         let prog = self.prog.clone();
         let ItemKind::Effect(decl) = &prog.item(self.c.effects[at].item).kind else {
-            return Ok(Outcome::Failed("unavailable".into()));
+            return Ok((Outcome::Failed("unavailable".into()), Kept::default()));
         };
         if let Some(wrong) = argument_error(&prog, effect, &decl.params, &args, !self.is_clock(&caller)) {
             self.server_log(wrong);
-            return Ok(Outcome::Failed("unavailable".into()));
+            return Ok((Outcome::Failed("unavailable".into()), Kept::default()));
         }
+        let given = args.clone();
         let args = self.with_secrets(at, args);
         let place = match self.place_among(decl, as_, &caller) {
             Ok(place) => place,
@@ -104,7 +208,7 @@ impl World {
                 if !why.is_empty() {
                     self.server_log(why);
                 }
-                return Ok(Outcome::Failed("forbidden".into()));
+                return Ok((Outcome::Failed("forbidden".into()), Kept::default()));
             }
         };
         let outer = self.st.turn_time.is_none();
@@ -116,12 +220,86 @@ impl World {
             _ => false,
         };
         let before = self.st.set_place(place, guest);
-        let outcome = self.run(at, as_, &args, &caller);
+        let memo = std::mem::replace(&mut self.answers.key, memo_key);
+        let id = std::mem::replace(&mut self.answers.id, asked.id.clone());
+        let answer = self.run(at, as_, &args, &caller, &asked);
+        self.answers.key = memo;
+        self.answers.id = id;
         self.st.set_place(before.0, before.1);
         if outer {
             self.st.turn_time = None;
         }
+        let answer = answer?;
+        if matches!(answer.0, Outcome::Waiting) {
+            // It is called again later as the caller sent it, so without the secrets the server gives.
+            self.waiters.push(Waiter {
+                effect: effect.to_string(),
+                as_: as_.into(),
+                args: given,
+                caller: caller_id,
+                asked,
+                tenant: self.given_tenant.clone(),
+                at: self.st.time,
+                wall: queue::wall(),
+            });
+        }
+        Ok(answer)
+    }
+
+    // The answer a call was given, kept for its id; the outcomes that a call sent again would give the same.
+    fn remember(&mut self, outcome: Outcome) -> Outcome {
+        let kept = match &outcome {
+            Outcome::Done(_) => true,
+            Outcome::Rejected(text) => text != "unavailable",
+            Outcome::Failed(failure) => failure == "forbidden",
+            Outcome::Waiting => false,
+        };
+        if kept && let Some(key) = self.answers.key.clone() {
+            self.answers.stamp += 1;
+            if let Some((stamp, _)) = self.answers.memo.insert(key.clone(), (self.answers.stamp, outcome.clone())) {
+                self.answers.order.remove(&stamp);
+            }
+            self.answers.order.insert(self.answers.stamp, key);
+            // The most recent answers are kept, and the oldest go first, so the memory of a long run stays bounded.
+            while self.answers.memo.len() > MEMO_MAX {
+                let Some((_, oldest)) = self.answers.order.pop_first() else { break };
+                self.answers.memo.remove(&oldest);
+            }
+        }
         outcome
+    }
+
+    // The answer of a call that committed, read from its event: a call is never run a second time, and one whose event
+    // a compaction took is answered as unavailable.
+    fn answered_before(&self, key: &str) -> Option<Outcome> {
+        let seq = *self.answers.answered.get(key)?;
+        let event = self.st.log.iter().rev().find(|event| event.seq == seq);
+        Some(event.map_or_else(|| Outcome::Failed("unavailable".into()), |event| Outcome::Done(event.result.clone())))
+    }
+
+    // The queue gives back what a call held, and the calls that waited for it are run.
+    pub(crate) fn release(&mut self, needs: &[QueueNeed]) {
+        queue::release(&mut self.slots, needs);
+        if !self.waiters.is_empty() && self.writes.is_none() {
+            self.pump();
+        }
+    }
+
+    // The calls that waited are run again, each as it was made, or refused as busy once it waited a second.
+    fn pump(&mut self) {
+        let queued = std::mem::take(&mut self.waiters);
+        for job in queued {
+            let outcome = if queue::wait_expired(job.at, job.wall, self.st.time) {
+                Outcome::Failed("busy".into())
+            } else {
+                let outer = std::mem::replace(&mut self.given_tenant, job.tenant);
+                let (outcome, _) =
+                    self.call_asked(&job.effect, &job.as_, job.args, job.caller, Asked { keep: false, ..job.asked });
+                self.given_tenant = outer;
+                outcome
+            };
+            self.last_outcome = outcome;
+        }
     }
 
     // The arguments a caller sent, with each secret parameter given the secret it names, in its place.
@@ -144,18 +322,25 @@ impl World {
     }
 
     // A call run, and what it tells the windows when it commits.
-    fn run(&mut self, at: usize, as_: &str, args: &[Value], caller: &Value) -> Result<Outcome, Thrown> {
+    fn run(
+        &mut self,
+        at: usize,
+        as_: &str,
+        args: &[Value],
+        caller: &Value,
+        asked: &Asked,
+    ) -> Result<(Outcome, Kept), Thrown> {
         let tells_at = self.tells.len();
-        let outcome = self.run_body(at, as_, args, caller)?;
+        let answer = self.run_body(at, as_, args, caller, asked)?;
         if self.depth > 0 {
-            return Ok(outcome);
+            return Ok(answer);
         }
-        if outcome.ok() {
+        if answer.0.ok() {
             self.told(tells_at)?;
         } else {
             self.tells.truncate(tells_at);
         }
-        Ok(outcome)
+        Ok(answer)
     }
 
     // The frame of a call: its parameters, and a place for each name its statements bind.
@@ -176,14 +361,21 @@ impl World {
         }
     }
 
-    fn run_body(&mut self, at: usize, as_: &str, args: &[Value], caller: &Value) -> Result<Outcome, Thrown> {
+    fn run_body(
+        &mut self,
+        at: usize,
+        as_: &str,
+        args: &[Value],
+        caller: &Value,
+        asked: &Asked,
+    ) -> Result<(Outcome, Kept), Thrown> {
         let c = self.c.clone();
         let code = &c.effects[at];
         let ids_from = self.ids_from;
         let frame = self.frame_of(at, args);
         if !self.allowed(at, &frame, caller)? {
             self.refused_call(&code.name, caller);
-            return Ok(Outcome::Failed("forbidden".into()));
+            return Ok((self.remember(Outcome::Failed("forbidden".into())), Kept::default()));
         }
         let params: Vec<&str> = code.params.iter().map(|param| &*param.name).collect();
         let needs = queue::resolve_needs(&code.needs, &params, args, caller);
@@ -195,15 +387,15 @@ impl World {
             Taken::Held => {}
             Taken::Wait if self.is_clock(caller) || self.is_gate(caller) => {
                 self.depth -= 1;
-                return Ok(Outcome::Failed("busy".into()));
+                return Ok((Outcome::Failed("busy".into()), Kept::default()));
             }
             Taken::Wait => {
                 self.depth -= 1;
-                return Ok(Outcome::Waiting);
+                return Ok((Outcome::Waiting, Kept::default()));
             }
             Taken::Busy => {
                 self.depth -= 1;
-                return Ok(Outcome::Failed("busy".into()));
+                return Ok((Outcome::Failed("busy".into()), Kept::default()));
             }
         }
         let outcome = self.held_body(at, as_, frame, args, caller, ids_from, arg_bytes);
@@ -211,12 +403,17 @@ impl World {
         self.st.draft = None;
         self.touched.iter_mut().for_each(|touched| *touched = None);
         self.depth -= 1;
-        queue::release(&mut self.slots, &needs);
+        // A window's call that committed holds what it took until its answer is sent.
+        if asked.keep && matches!(outcome, Ok(Outcome::Done(_))) {
+            queue::touch(&mut self.slots, &needs, self.st.time);
+            return outcome.map(|outcome| (outcome, Kept(needs.into_owned())));
+        }
+        self.release(&needs);
         // What a call that committed sent is delivered once it is on disk.
         if matches!(outcome, Ok(Outcome::Done(_))) && self.delivery.auto && !self.delivery.running {
             self.deliver_crossings()?;
         }
-        outcome
+        outcome.map(|outcome| (outcome, Kept::default()))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -266,13 +463,13 @@ impl World {
         let tells_before = self.tells.len();
         if !self.allowed(at, frame, caller)? {
             self.refused_call(&code.name, caller);
-            return Ok(Outcome::Failed("forbidden".into()));
+            return Ok(self.remember(Outcome::Failed("forbidden".into())));
         }
         self.writes = Some(Vec::new());
         self.st.draft = Some(vec![None; c.shared.len()]);
         match self.run_stmts(&code.body, frame, as_, caller, Mode::Effect).and_then(|()| self.put_back()) {
             Ok(()) => {}
-            Err(Thrown::Reject(text)) => return Ok(Outcome::Rejected(text)),
+            Err(Thrown::Reject(text)) => return Ok(self.remember(Outcome::Rejected(text))),
             Err(Thrown::Halt { failure, detail }) => {
                 if let Some(detail) = detail {
                     self.server_log(detail);
@@ -360,7 +557,7 @@ impl World {
         }
         if keyed > 0 && duplicates.len() == keyed {
             self.tells.truncate(tells_before);
-            return Outcome::Done(result);
+            return self.remember(Outcome::Done(result));
         }
         for place in duplicates.into_iter().rev() {
             schedule.remove(place);
@@ -449,7 +646,14 @@ impl World {
             && self.next_id == ids_from
             && !self.is_clock(caller)
         {
-            return Outcome::Done(result);
+            if !self.carrying {
+                self.surf.last_changed = Vec::new();
+                self.surf.cause_caller = Some(caller.clone());
+                self.surf.cause_before = Vec::new();
+            }
+            self.surf.last_patch_bytes = 0;
+            self.note_session(&code.name, None);
+            return self.remember(Outcome::Done(result));
         }
         self.st.seq += 1;
         let turn_time = self.st.turn_time.unwrap_or(0);
@@ -468,13 +672,22 @@ impl World {
             gate_key,
             declassify,
             next: i64::from(self.next_id),
-            call: String::new(),
+            call: self.answers.id.clone().unwrap_or_default(),
         };
         self.st.log.push(event);
+        if let Some(key) = self.answers.key.clone() {
+            self.answers.answered.insert(key, self.st.seq);
+        }
+        // What the windows are sent of it: each name it wrote, and each a forget cleared.
+        let mut changed: Changes =
+            planned.iter().map(|item| (c.shared[item.at].clone(), item.sealed.clone())).collect();
         if !forgets.is_empty() {
             // What this commit wrote is in the index before the marks of the people are looked up in it.
             self.reindex_live(&rewritten);
-            self.apply_forgets(&forgets);
+            for name in self.apply_forgets(&forgets) {
+                let value = c.shared_at.get(name.as_str()).map_or(Value::None, |at| self.st.shared[*at].clone());
+                put(&mut changed, &name, value);
+            }
         }
         if forgets.is_empty() {
             let ops: List = schedule.into();
@@ -483,10 +696,26 @@ impl World {
         }
         // A commit that forgot has put its writes in the marks already, and cleared them since.
         self.note_event(Some(if forgets.is_empty() { &rewritten } else { &[] }));
+        // The commits that a call sends on to other effects are one change to the people watching.
+        let prior: Changes = rewritten
+            .iter()
+            .filter(|item| item.rows.is_none())
+            .map(|item| (c.shared[item.at].clone(), item.before.clone()))
+            .collect();
+        if self.carrying {
+            self.surf.last_changed = merged(std::mem::take(&mut self.surf.last_changed), changed);
+            self.surf.cause_before = merged(prior, std::mem::take(&mut self.surf.cause_before));
+        } else {
+            self.surf.last_changed = changed;
+            self.surf.cause_before = prior;
+        }
+        self.surf.cause_caller = Some(caller.clone());
+        self.surf.last_patch_bytes = bytes;
+        self.note_session(&code.name, None);
         if let Some(state) = self.st.sessions.get_mut(as_) {
             state.cursor = self.st.seq;
         }
-        Outcome::Done(result)
+        self.remember(Outcome::Done(result))
     }
 
     // A value sealed as the state keeps it: of a collection whose write says which rows it touched, those rows alone.

@@ -12,6 +12,7 @@ pub mod package;
 pub mod syntax;
 pub mod text;
 pub mod value;
+pub mod wire;
 pub mod zones;
 
 /// The version of Skelpy this core is.

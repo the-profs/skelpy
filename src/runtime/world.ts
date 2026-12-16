@@ -146,7 +146,8 @@ export class World {
   private personalDeclared: boolean | null = null;
   private forgetDone = new Set<string>();
   private nextOrd = new Map<string, number>();
-  private readonly worldId = Math.random().toString(36).slice(2);
+  // The name this world's messages are sent from: random, or one given, as a record that is the same each time asks.
+  private readonly worldId: string;
   doneCross = new Set<string>();
   autoDeliver = true;
   dropped = 0;
@@ -276,7 +277,10 @@ export class World {
   // The node this world is, in a cluster: null for a server alone.
   readonly placed: Placed | null;
 
-  constructor(readonly prog: Program, prior?: SchemaHeader, options: { ids?: (n: number) => Value; node?: Placed } = {}) {
+  constructor(readonly prog: Program, prior?: SchemaHeader, options: { ids?: (n: number) => Value; node?: Placed; origin?: string } = {}) {
+    this.worldId = options.origin ?? Math.random().toString(36).slice(2);
+    // A world given its name is the same on every machine, its people's keys too.
+    if (options.origin !== undefined) this.keys = memoryKeys(options.origin);
     if (options.ids) this.idSource = options.ids;
     this.placed = options.node ?? null;
     const unread = prior ? schemaProblems(prog, renameHeader(prog.renames, prior)) : [];

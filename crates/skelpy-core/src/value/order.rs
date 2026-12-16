@@ -1,0 +1,108 @@
+//! The order a flow sorts its rows in, by a field of its view, the same on every system and in every build: numbers
+//! by their value, an amount by its currency and then its value, truth after untruth, an identity by its bytes, a tag
+//! in the order its kind declares its tags, `none` before any value, and a text by its letters as a person reads
+//! them, without regard to case or accents, `apple`, `Banana`, `cherry`, `Éclair`, and then, between two texts that
+//! read the same, by their characters. What is none of these is put after them by its text.
+
+use super::Value;
+use std::cmp::Ordering;
+use unicode_normalization::UnicodeNormalization;
+use unicode_normalization::char::is_combining_mark;
+
+/// The letters of a text as the order reads them: each character apart from its accents, in small letters.
+#[must_use]
+pub fn text_key(text: &str) -> String {
+    let bare: String = text.nfd().filter(|c| !is_combining_mark(*c)).collect();
+    bare.to_lowercase()
+}
+
+/// Two texts in the order: by their letters, and then by their characters.
+#[must_use]
+pub fn compare_texts(a: &str, b: &str) -> Ordering {
+    text_key(a).cmp(&text_key(b)).then_with(|| a.cmp(b))
+}
+
+// Where a kind of value goes among the others, when two of different kinds are compared.
+fn rank(value: &Value) -> u8 {
+    match value {
+        Value::None => 0,
+        Value::Bool(_) => 1,
+        Value::Int(_) => 2,
+        Value::Money { .. } => 3,
+        Value::Text(_) => 4,
+        Value::Tag(_) => 5,
+        Value::Id(_) => 6,
+        _ => 7,
+    }
+}
+
+// A tag as its kind declares it: `orders.Paid` is its kind's `Paid`.
+fn own_name(tag: &str) -> &str {
+    tag.rsplit_once('.').map_or(tag, |(_, name)| name)
+}
+
+/// Two values of a field in the order; `tags` are the tags of the field's kind, in the order it declares them, when it
+/// is an enum. A value missing goes first.
+#[must_use]
+pub fn compare_for_sort(a: Option<&Value>, b: Option<&Value>, tags: &[String]) -> Ordering {
+    let (a, b) = match (a.map(Value::reveal), b.map(Value::reveal)) {
+        (None, None) => return Ordering::Equal,
+        (None, Some(_)) => return Ordering::Less,
+        (Some(_), None) => return Ordering::Greater,
+        (Some(a), Some(b)) => (a, b),
+    };
+    match (a, b) {
+        (Value::Some(a), Value::Some(b)) => return compare_for_sort(Some(a), Some(b), tags),
+        (Value::Some(a), b) => return compare_for_sort(Some(a), Some(b), tags),
+        (a, Value::Some(b)) => return compare_for_sort(Some(a), Some(b), tags),
+        _ => {}
+    }
+    let (ra, rb) = (rank(a), rank(b));
+    if ra != rb {
+        return ra.cmp(&rb);
+    }
+    match (a, b) {
+        (Value::Int(x), Value::Int(y)) => x.cmp(y),
+        (Value::Bool(x), Value::Bool(y)) => x.cmp(y),
+        (Value::Money { amount: x, currency: cx }, Value::Money { amount: y, currency: cy }) => {
+            cx.as_str().cmp(cy.as_str()).then(x.cmp(y))
+        }
+        (Value::Text(x), Value::Text(y)) => compare_texts(x, y),
+        (Value::Tag(x), Value::Tag(y)) => {
+            let place = |tag: &str| tags.iter().position(|one| one == own_name(tag));
+            match (place(x), place(y)) {
+                (Some(at), Some(other)) if at != other => at.cmp(&other),
+                (Some(_), None) => Ordering::Less,
+                (None, Some(_)) => Ordering::Greater,
+                _ => x.cmp(y),
+            }
+        }
+        (Value::Id(x), Value::Id(y)) => x.cmp(y),
+        _ => compare_texts(&a.show(), &b.show()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_text_sorts_by_its_letters_and_then_by_its_characters() {
+        let mut words = vec!["cherry", "Éclair", "banana", "Banana", "apple", "eclair", "Zebra", "zèbre", ""];
+        words.sort_by(|a, b| compare_texts(a, b));
+        assert_eq!(words, ["", "apple", "Banana", "banana", "cherry", "eclair", "Éclair", "Zebra", "zèbre"]);
+        // By code point, not by the units of UTF-16.
+        assert_eq!(compare_texts("😀", "～"), Ordering::Greater);
+    }
+
+    #[test]
+    fn numbers_amounts_options_and_tags_sort_as_the_first_build_sorts_them() {
+        let mut xs = vec![Value::Int(10), Value::Int(-2), Value::None, Value::Int(3)];
+        xs.sort_by(|a, b| compare_for_sort(Some(a), Some(b), &[]));
+        assert_eq!(xs, [Value::None, Value::Int(-2), Value::Int(3), Value::Int(10)]);
+        let tags: Vec<String> = ["low", "medium", "high"].map(String::from).to_vec();
+        let mut ts = vec![Value::Tag("high".into()), Value::Tag("low".into()), Value::Tag("m.medium".into())];
+        ts.sort_by(|a, b| compare_for_sort(Some(a), Some(b), &tags));
+        assert_eq!(ts, [Value::Tag("low".into()), Value::Tag("m.medium".into()), Value::Tag("high".into())]);
+    }
+}
