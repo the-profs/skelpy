@@ -50,8 +50,11 @@ const specOf = new WeakMap<HTMLElement, Value>();
 const typedInto = new WeakMap<HTMLElement, string>();
 let inputs = 0;
 const attrsOf = new WeakMap<HTMLElement, Set<string>>();
-// The own values of the instances on the page, by the key of each, and those this paint drew.
+// The own values of the instances on the page, by the place of each, and those this paint drew. A place is the element
+// an instance is drawn in, by a number of its own, and its key there: a key alone is the same in every row of a `for`.
 const owns = new Map<string, Value>();
+const places = new WeakMap<Node, number>();
+let placed = 0;
 const drawn = new Set<string>();
 // A form whose call is on its way: a second gesture while it is out is not one.
 const formsOut = new WeakSet<HTMLElement>();
@@ -82,7 +85,9 @@ function place(parent: HTMLElement, nodes: Value[]) {
   const order: Node[] = [];
   // The elements inside an `<svg>` are of SVG, but inside its `<foreignObject>`.
   const svg = parent.namespaceURI === SVG && parent.localName !== "foreignObject";
-  gather(nodes, "", before, now, order, svg);
+  let scope = places.get(parent);
+  if (scope === undefined) places.set(parent, (scope = ++placed));
+  gather(nodes, `${scope}:`, before, now, order, svg);
   held.set(parent, now);
   const wanted = new Set(order);
   for (const child of [...parent.childNodes]) {

@@ -33,9 +33,52 @@ pub const ACCOUNT_BYTES: usize = 4 << 10;
 /// The most a request between nodes may hold: a node's copy of its whole state, to a node that holds none.
 pub const CLUSTER_BYTES: usize = 256 << 20;
 
-/// The browser's runtime, the client of the first build as it bundles it (`bun scripts/runtime.ts`), so a window of
-/// either build runs the same code.
-pub const RUNTIME_JS: &str = include_str!("../runtime.js");
+/// A file of the browser's runtime, as it is and compressed with Brotli and with gzip (`build.rs`).
+pub struct Runtime {
+    /// Its bytes.
+    pub plain: &'static [u8],
+    /// Compressed with Brotli.
+    pub brotli: &'static [u8],
+    /// Compressed with gzip.
+    pub gzip: &'static [u8],
+}
+
+/// The JavaScript of the page (`crates/skelpy-web/js/runtime.js`), which loads the window from [`MODULE`].
+pub const RUNTIME_JS: Runtime = Runtime {
+    plain: include_bytes!(concat!(env!("OUT_DIR"), "/runtime.js")),
+    brotli: include_bytes!(concat!(env!("OUT_DIR"), "/runtime.js.br")),
+    gzip: include_bytes!(concat!(env!("OUT_DIR"), "/runtime.js.gz")),
+};
+
+/// The window, `skelpy-web` compiled to WebAssembly.
+pub const RUNTIME_WASM: Runtime = Runtime {
+    plain: include_bytes!(concat!(env!("OUT_DIR"), "/runtime.wasm")),
+    brotli: include_bytes!(concat!(env!("OUT_DIR"), "/runtime.wasm.br")),
+    gzip: include_bytes!(concat!(env!("OUT_DIR"), "/runtime.wasm.gz")),
+};
+
+/// The address of the window, with the hash of its bytes, kept by a browser as long as it is the same.
+pub const MODULE: &str = env!("SKELPY_RUNTIME_MODULE");
+
+/// Whether an `Accept-Encoding` takes an encoding: named, or `*`, and not with a weight of zero.
+#[must_use]
+pub fn takes(accepted: &str, encoding: &str) -> bool {
+    let weight = |name: &str| {
+        accepted.split(',').find_map(|item| {
+            let mut parts = item.split(';');
+            let token = parts.next()?.trim();
+            if !token.eq_ignore_ascii_case(name) {
+                return None;
+            }
+            let q = parts
+                .filter_map(|param| param.trim().strip_prefix("q=").or_else(|| param.trim().strip_prefix("Q=")))
+                .find_map(|q| q.trim().parse::<f64>().ok())
+                .unwrap_or(1.0);
+            Some(q)
+        })
+    };
+    weight(encoding).or_else(|| weight("*")).is_some_and(|q| q > 0.0)
+}
 
 /// The headers of a page of the server, the program's or `/account`: never kept by a cache, never drawn inside another
 /// site's frame, where a click meant for that site could press a button of this one, and never read as another kind.

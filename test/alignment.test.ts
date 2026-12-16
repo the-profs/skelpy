@@ -125,7 +125,7 @@ describe("what runs is what the documents list", () => {
       if (!statSync(join(root, "projects", name)).isDirectory()) continue;
       if (!existsSync(join(root, "projects", name, "README.md"))) wrong.push(`${name} has no README`);
       if (!list.includes(`[\`${name}\`](${name})`)) wrong.push(`${name} is not in projects/README.md`);
-      if (existsSync(join(root, "projects", name, "browser.ts")) && !ci.includes(`bun projects/${name}/browser.ts`)) wrong.push(`${name}/browser.ts does not run in CI`);
+      if (existsSync(join(root, "projects", name, "browser.ts")) && !browserChecks(root).includes(`projects/${name}/browser.ts`)) wrong.push(`${name}/browser.ts does not run in CI`);
     }
     expect(wrong).toEqual([]);
   });
@@ -159,9 +159,11 @@ describe("what runs is what the documents list", () => {
     expect(benches(root).filter((bench) => !ci.includes(`bun ${bench}`))).toEqual([]);
   });
 
-  test("each check in a browser runs in CI", () => {
+  test("each check in a browser runs in CI, against each build", () => {
+    // CI runs them all through the one script that finds them, once for the first build and once for the Rust build.
     expect(browserChecks(root).length).toBeGreaterThan(5);
-    expect(browserChecks(root).filter((check) => !ci.includes(`bun ${check}`))).toEqual([]);
+    expect(read("scripts/browsers.ts")).toContain("browserChecks(root)");
+    expect(ci.split("bun scripts/browsers.ts").length - 1).toBe(2);
   });
 
   test("the scripts of package.json name files that are there", () => {

@@ -1,0 +1,7 @@
+<skelpy setup>
+  own open = false
+</skelpy>
+
+<template>
+  <button type="button" class="t" :data-open="open" @click="open = not open">toggle</button>
+</template>

@@ -1,0 +1,439 @@
+//! The window against a world of the runtime, as a browser holds it: what the world sends is read, the screen drawn to
+//! a page kept here as the JavaScript of the page keeps it, a person's gestures given to the window, and its messages
+//! given to the world, as the server gives them.
+
+use skelpy_core::check::program::Program;
+use skelpy_core::value::{Value, codec};
+use skelpy_runtime::world::{Ids, World};
+use skelpy_web::Window;
+use skelpy_web::ops::{self, Op};
+use std::collections::HashMap;
+use std::fmt::Write as _;
+use std::path::Path;
+use std::sync::Arc;
+
+fn program(example: &str, entry: &str) -> Arc<Program> {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples").join(example);
+    let source = std::fs::read_to_string(dir.join(entry)).expect("the example");
+    let source = skelpy_core::syntax::lexer::read_source(&source);
+    let tree = skelpy_runtime::disk::DiskTree::new(dir);
+    let prog = skelpy_core::package::read::resolve_program(&source, &tree, entry, false).0.expect("it compiles");
+    Arc::new(prog)
+}
+
+// A node of the page: an element with its tag, attributes, and children, or a text.
+#[derive(Default, Debug)]
+struct Node {
+    tag: String,
+    text: Option<String>,
+    attrs: Vec<(String, String)>,
+    children: Vec<u32>,
+    value: String,
+    invalid: bool,
+}
+
+// The page as the JavaScript keeps it, and what the window asked of it besides.
+#[derive(Default)]
+struct Page {
+    nodes: HashMap<u32, Node>,
+    sent: Vec<Value>,
+    focused: Option<u32>,
+    paint: bool,
+    logs: Vec<String>,
+}
+
+impl Page {
+    fn new() -> Page {
+        let mut page = Page::default();
+        page.nodes.insert(0, Node { tag: "div".into(), ..Node::default() });
+        page
+    }
+
+    fn apply(&mut self, bytes: &[u8]) {
+        for op in ops::read(bytes).expect("operations the page reads") {
+            match op {
+                Op::Element(id, _, tag) => {
+                    self.nodes.insert(id, Node { tag, ..Node::default() });
+                }
+                Op::Text(id) => {
+                    self.nodes.insert(id, Node { text: Some(String::new()), ..Node::default() });
+                }
+                Op::Data(id, text) => self.nodes.get_mut(&id).expect("a text").text = Some(text),
+                Op::SetAttr(id, name, value) => {
+                    let attrs = &mut self.nodes.get_mut(&id).expect("an element").attrs;
+                    match attrs.iter_mut().find(|(held, _)| *held == name) {
+                        Some(slot) => slot.1 = value,
+                        None => attrs.push((name, value)),
+                    }
+                }
+                Op::RemoveAttr(id, name) => {
+                    self.nodes.get_mut(&id).expect("an element").attrs.retain(|(held, _)| *held != name);
+                }
+                Op::Children(parent, ids) => {
+                    for id in &ids {
+                        assert!(self.nodes.contains_key(id), "a child the page holds: {id}");
+                    }
+                    self.nodes.get_mut(&parent).expect("a parent").children = ids;
+                }
+                Op::Model(id, text) => {
+                    if self.focused != Some(id) {
+                        self.nodes.get_mut(&id).expect("an input").value = text;
+                    }
+                }
+                Op::Value(id, text) => self.nodes.get_mut(&id).expect("an input").value = text,
+                Op::Release(id) => {
+                    self.nodes.remove(&id).expect("a node released once");
+                }
+                Op::Focus(id) => self.focused = Some(id),
+                Op::Send(bytes) => self.sent.push(codec::decode(&bytes).expect("a message")),
+                Op::Paint => self.paint = true,
+                Op::Invalid(id, on) => self.nodes.get_mut(&id).expect("an input").invalid = on,
+                Op::Log(level, line) => self.logs.push(format!("{level}: {line}")),
+                _ => {}
+            }
+        }
+    }
+
+    // The page as markup, which a test reads.
+    fn html(&self, id: u32) -> String {
+        let node = &self.nodes[&id];
+        if let Some(text) = &node.text {
+            return text.clone();
+        }
+        let mut attrs = String::new();
+        for (name, value) in &node.attrs {
+            let _ = write!(attrs, " {name}=\"{value}\"");
+        }
+        let inner: String = node.children.iter().map(|child| self.html(*child)).collect();
+        format!("<{}{attrs}>{inner}</{}>", node.tag, node.tag)
+    }
+
+    // The first element of a tag, in the order of the document.
+    fn find(&self, tag: &str) -> u32 {
+        self.find_in(0, tag).unwrap_or_else(|| panic!("a <{tag}>"))
+    }
+
+    fn find_in(&self, id: u32, tag: &str) -> Option<u32> {
+        let node = &self.nodes[&id];
+        if node.tag == tag && id != 0 {
+            return Some(id);
+        }
+        node.children.iter().find_map(|child| self.find_in(*child, tag))
+    }
+
+    // Every node the page holds is in its tree once, and nothing else is.
+    fn whole(&self) {
+        let mut seen = std::collections::HashSet::new();
+        let mut stack = vec![0];
+        while let Some(id) = stack.pop() {
+            assert!(seen.insert(id), "{id} is in the tree once");
+            stack.extend(&self.nodes[&id].children);
+        }
+        assert_eq!(seen.len(), self.nodes.len(), "the page holds only its tree");
+    }
+}
+
+// A window, its page, and the world it talks to, as a browser and a server.
+struct Browser {
+    world: World,
+    window: Window,
+    page: Page,
+    session: String,
+}
+
+impl Browser {
+    fn open(prog: Arc<Program>) -> Browser {
+        let mut world = World::new(prog, Ids::Seeded(5));
+        world.logs.echo = false;
+        let mut browser = Browser { world, window: Window::new(&[], "seed"), page: Page::new(), session: "w".into() };
+        browser.world.session("w", None);
+        browser.window.opened("/", &[], &["en".into()]);
+        browser.settle();
+        let snapshot = browser.world.snapshot("w", true).expect("a snapshot");
+        browser.receive(&snapshot);
+        browser
+    }
+
+    fn receive(&mut self, message: &Value) {
+        self.window.receive(&codec::encode(message).expect("bytes"));
+        self.settle();
+    }
+
+    // What the window asked done, done: the page changed, a paint asked for drawn, and what it sent given to the
+    // world, whose answers it is given in turn.
+    fn settle(&mut self) {
+        for _ in 0..20 {
+            let bytes = self.window.take_ops();
+            self.page.apply(&bytes);
+            if std::mem::take(&mut self.page.paint) {
+                self.window.paint();
+                continue;
+            }
+            let sent = std::mem::take(&mut self.page.sent);
+            if sent.is_empty() {
+                self.page.whole();
+                return;
+            }
+            for message in sent {
+                self.serve(&message);
+            }
+        }
+        panic!("the window settles");
+    }
+
+    fn serve(&mut self, message: &Value) {
+        let text = |name: &str| match message.field(name) {
+            Some(Value::Text(text)) => text.to_string(),
+            _ => String::new(),
+        };
+        let session = self.session.clone();
+        match text("k").as_str() {
+            "call" => {
+                let args: Vec<Value> =
+                    message.field("args").map(|args| args.items().iter().cloned().collect()).unwrap();
+                let outcome = self.world.call(&text("name"), &session, args, None);
+                let answer = if outcome.ok() {
+                    skelpy_core::log::event::record(vec![("k", Value::text("ok")), ("id", Value::text(text("id")))])
+                } else {
+                    skelpy_core::log::event::record(vec![
+                        ("k", Value::text("fail")),
+                        ("id", Value::text(text("id"))),
+                        ("failure", Value::text("refused")),
+                    ])
+                };
+                let patch = self.world.snapshot(&session, false).expect("a patch");
+                self.window.receive(&codec::encode(&patch).unwrap());
+                self.window.receive(&codec::encode(&answer).unwrap());
+            }
+            "assign" => {
+                let value = message.field("value").cloned().unwrap_or(Value::None);
+                self.world.set_local(&session, &text("name"), value).expect("set");
+                let patch = self.world.snapshot(&session, false).expect("a patch");
+                self.window.receive(&codec::encode(&patch).unwrap());
+            }
+            _ => {}
+        }
+    }
+
+    fn html(&self) -> String {
+        self.page.html(0)
+    }
+
+    fn typed(&mut self, id: u32, text: &str) {
+        self.page.nodes.get_mut(&id).unwrap().value = text.to_string();
+        if self.window.model(id, text) {
+            self.window.fire(id, "input");
+        }
+        self.settle();
+    }
+
+    fn fire(&mut self, id: u32, event: &str) -> bool {
+        let handled = self.window.fire(id, event);
+        self.settle();
+        handled
+    }
+}
+
+#[test]
+fn a_form_previews_a_pure_and_is_cleared_when_its_call_commits() {
+    let mut browser = Browser::open(program("signup", "signup.sky"));
+    let html = browser.html();
+    assert!(html.contains("<p>0 joined</p>"), "{html}");
+    assert!(!html.contains("An address has an @"), "{html}");
+    // An attribute of ARIA says `false`.
+    assert!(html.contains("aria-invalid=\"false\""), "{html}");
+    let input = browser.page.find("input");
+    browser.page.focused = Some(input);
+    // `has_at` runs in the window: the hint shows as the address is typed, before anything is called.
+    browser.typed(input, "anna");
+    let html = browser.html();
+    assert!(html.contains("An address has an @"), "{html}");
+    assert!(html.contains("aria-invalid=\"true\""), "{html}");
+    // Enter does nothing while `when` does not hold, but the page does nothing of its own either.
+    assert!(browser.fire(input, "enter"));
+    assert!(browser.html().contains("<p>0 joined</p>"));
+    browser.typed(input, "anna@example.com");
+    let html = browser.html();
+    assert!(!html.contains("An address has an @"), "{html}");
+    assert!(html.contains("aria-invalid=\"false\""), "{html}");
+    assert!(browser.fire(input, "enter"));
+    let html = browser.html();
+    assert!(html.contains("<p>1 joined</p>"), "{html}");
+    // The form's call committed: its input is emptied, even with the focus.
+    assert_eq!(browser.page.nodes[&input].value, "");
+    assert!(browser.page.logs.is_empty(), "{:?}", browser.page.logs);
+}
+
+#[test]
+fn a_flow_keeps_its_rows_by_their_keys_and_a_dialog_comes_and_goes() {
+    let prog = program("notes", "notes.sky");
+    let mut browser = Browser::open(prog);
+    for n in [3, 1, 2] {
+        assert!(
+            browser
+                .world
+                .operator_call("write", vec![Value::Int(n), Value::text(format!("body {n}"))], None, None, None)
+                .ok()
+        );
+    }
+    let patch = browser.world.snapshot("w", false).expect("a patch");
+    browser.receive(&patch);
+    let html = browser.html();
+    let first = html.find("note 1: body 1").expect("note 1");
+    let third = html.find("note 3: body 3").expect("note 3");
+    assert!(first < third, "{html}");
+    // A row is the same element after another comes before it.
+    let p_of_one = browser.page.find("p");
+    assert!(browser.world.operator_call("write", vec![Value::Int(0), Value::text("body 0")], None, None, None).ok());
+    let patch = browser.world.snapshot("w", false).expect("a patch");
+    browser.receive(&patch);
+    assert!(browser.page.nodes.contains_key(&p_of_one), "the row of note 1 is kept");
+    assert!(browser.html().contains("note 0: body 0"));
+    // The dialog is drawn when `about` is set, and taken away when it is set back.
+    let button = browser.page.find("button");
+    assert!(browser.fire(button, "click"));
+    assert!(browser.html().contains("<dialog"), "{}", browser.html());
+    let dialog = browser.page.find("dialog");
+    browser.window.fire(dialog, "cancel");
+    browser.settle();
+    assert!(!browser.html().contains("<dialog"), "{}", browser.html());
+    assert!(browser.page.logs.is_empty(), "{:?}", browser.page.logs);
+}
+
+// Every expression a screen holds, as the server sends it: the holes of its texts and attributes, its conditions, its
+// lists and their keys, its actions with their arguments, and its own values; and the body of each pure.
+fn expressions(node: &Value, out: &mut Vec<Value>) {
+    match node {
+        Value::Rec(rec) => {
+            for (name, value) in &rec.fields {
+                if matches!(&**name, "e" | "cond" | "source" | "key" | "when" | "expr" | "init" | "body" | "subject")
+                    && matches!(value, Value::Rec(_))
+                {
+                    out.push(value.clone());
+                } else if &**name == "args"
+                    && matches!(rec.get("k"), Some(Value::Text(k)) if matches!(&**k, "call" | "go"))
+                {
+                    out.extend(value.items().iter().cloned());
+                } else {
+                    expressions(value, out);
+                }
+            }
+        }
+        Value::List(items) => {
+            for item in items.iter() {
+                expressions(item, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+#[test]
+fn every_expression_of_the_screens_reads_back_as_it_was_sent() {
+    use skelpy_core::wire::{expr_of, expr_value};
+    let mut seen = 0;
+    for (folder, entry) in [
+        ("examples/bistro", "bistro.sky"),
+        ("examples/notes", "notes.sky"),
+        ("examples/register", "register.sky"),
+        ("examples/rooms", "rooms.sky"),
+        ("examples/signup", "signup.sky"),
+        ("examples/stock", "stock.sky"),
+        ("projects/booking", "booking.sky"),
+        ("projects/courses", "courses.sky"),
+        ("projects/teams", "teams.sky"),
+    ] {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(folder);
+        let source = skelpy_core::syntax::lexer::read_source(&std::fs::read_to_string(dir.join(entry)).unwrap());
+        let tree = skelpy_runtime::disk::DiskTree::new(dir);
+        let prog = Arc::new(skelpy_core::package::read::resolve_program(&source, &tree, entry, false).0.unwrap());
+        let world = World::new(prog.clone(), Ids::Seeded(1));
+        let mut names: Vec<&str> = prog.screens.keys().collect();
+        names.sort_unstable();
+        for name in names {
+            let mut found = Vec::new();
+            expressions(&world.screen_payload(name), &mut found);
+            for sent in found {
+                seen += 1;
+                assert_eq!(expr_value(&expr_of(&sent)), sent, "{folder}, {name}");
+            }
+        }
+    }
+    assert!(seen > 100, "{seen} expressions");
+}
+
+// A program written to a folder of its own, its files given, and compiled as a server reads it.
+fn written(name: &str, files: &[(&str, &str)]) -> Arc<Program> {
+    let dir = std::env::temp_dir().join(format!("skelpy-web-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    for (file, text) in files {
+        let path = dir.join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    std::fs::write(dir.join("sky.json"), r#"{ "name": "app", "version": "0.1.0", "main": "app.sky" }"#).unwrap();
+    let source = skelpy_core::syntax::lexer::read_source(&std::fs::read_to_string(dir.join("app.sky")).unwrap());
+    let tree = skelpy_runtime::disk::DiskTree::new(dir.clone());
+    let prog = skelpy_core::package::read::resolve_program(&source, &tree, "app.sky", false).0.expect("it compiles");
+    let _ = std::fs::remove_dir_all(&dir);
+    Arc::new(prog)
+}
+
+#[test]
+fn an_instance_keeps_its_own_values_wherever_another_stands_at_the_same_place_of_its_parent() {
+    let prog = written(
+        "owns",
+        &[
+            ("app.sky", "export shared n = 0\n"),
+            (
+                "Page.skyview",
+                "<skelpy setup screen home>\n  import ui.Toggle\n</skelpy>\n\n<template>\n  <main>\n    <section><Toggle /></section>\n    <aside><Toggle /></aside>\n  </main>\n</template>\n",
+            ),
+            (
+                "ui/Toggle.skyview",
+                "<skelpy setup>\n  own open = false\n</skelpy>\n\n<template>\n  <button type=\"button\" :data-open=\"open\" @click=\"open = not open\">toggle</button>\n</template>\n",
+            ),
+        ],
+    );
+    let mut browser = Browser::open(prog);
+    let html = browser.html();
+    // A `Bool` that is false takes the attribute away, and one that is true sets it.
+    assert!(!html.contains("data-open"), "{html}");
+    let first = browser.page.find("button");
+    browser.fire(first, "click");
+    let html = browser.html();
+    assert!(html.contains("<section><button type=\"button\" data-open=\"\">"), "{html}");
+    assert!(html.contains("<aside><button type=\"button\">"), "{html}");
+}
+
+#[test]
+fn an_instance_in_each_row_keeps_its_own_values() {
+    let prog = written(
+        "rows",
+        &[
+            (
+                "app.sky",
+                "record Item {\n  id: Id\n  n: Int\n}\nview Line(Item) {\n  allow anyone\n  id\n  n\n}\nshared items: List[Item] = []\nexport flow all(items) as Line limit 10 sort n\nexport effect add(n: Int) {\n  allow anyone\n  let id = Id.new()\n  items[id] <- Item { id: id, n: n }\n}\n",
+            ),
+            (
+                "Page.skyview",
+                "<skelpy setup screen home>\n  import app { all }\n  import ui.Toggle\n</skelpy>\n\n<template>\n  <ul>\n    <li s-for=\"r in all key r.id\"><Toggle /></li>\n  </ul>\n</template>\n",
+            ),
+            (
+                "ui/Toggle.skyview",
+                "<skelpy setup>\n  own open = false\n</skelpy>\n\n<template>\n  <button type=\"button\" :data-open=\"open\" @click=\"open = not open\">toggle</button>\n</template>\n",
+            ),
+        ],
+    );
+    let mut browser = Browser::open(prog);
+    for n in [1, 2] {
+        assert!(browser.world.call("add", "w", vec![Value::Int(n)], None).ok());
+    }
+    let patch = browser.world.snapshot("w", false).expect("a patch");
+    browser.receive(&patch);
+    let first = browser.page.find("button");
+    browser.fire(first, "click");
+    let html = browser.html();
+    assert_eq!(html.matches("<button").count(), 2, "{html}");
+    assert_eq!(html.matches("data-open").count(), 1, "the row clicked alone is open: {html}");
+}

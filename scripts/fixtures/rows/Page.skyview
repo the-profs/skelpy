@@ -1,0 +1,13 @@
+<skelpy setup screen home>
+  import app { all, add }
+  import ui.Toggle
+</skelpy>
+
+<template>
+  <main>
+    <button type="button" class="add" @click="add(1)">add</button>
+    <ul>
+      <li s-for="r in all key r.id"><Toggle /></li>
+    </ul>
+  </main>
+</template>

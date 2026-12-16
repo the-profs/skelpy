@@ -1,0 +1,33 @@
+[package]
+name = "skelpy-web"
+description = "The window of a browser: what the server sent of a screen, drawn on the page, and what a person does there."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lib]
+# A module of WebAssembly the page loads, and a library its tests and the server's build read.
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+skelpy-core.workspace = true
+skelpy-client.workspace = true
+
+[dev-dependencies]
+skelpy-runtime.workspace = true
+
+[lints.rust]
+# As the workspace's, but that the page reaches the window through functions named for it, which Rust counts unsafe:
+# the one module of them allows it, and nothing else does.
+unsafe_code = "deny"
+missing_docs = "warn"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+
+[[bench]]
+name = "window"
+harness = false

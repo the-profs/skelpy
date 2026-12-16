@@ -62,6 +62,7 @@ pub fn parse(source: &str, file: Option<&Arc<str>>) -> Result<Vec<Item>> {
 
 /// How much stack a reading of a program may take: a program may nest 200 deep, and each level is a few calls of the
 /// parser, whose frames are larger in a build that is not optimized. It is reserved, and taken only as it is used.
+#[cfg(not(target_family = "wasm"))]
 const STACK: usize = 64 * 1024 * 1024;
 
 /// `read` run where the stack holds the deepest program the language takes, whatever stack its caller has: on a

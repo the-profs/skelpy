@@ -255,3 +255,121 @@ pub fn expr_value(e: &Expr) -> Value {
         ExprKind::Record { .. } => node("record", Vec::new()),
     }
 }
+
+/// An expression as a window reads it from what it was sent, as the first build reads one: a kind it does not know is
+/// a name no one gives, and a field missing is what the first build takes for it.
+#[must_use]
+pub fn expr_of(v: &Value) -> Expr {
+    use crate::errors::Span;
+    let make = |kind: ExprKind| Expr { span: Span::at(1, 1, None), kind, level: 0, id: 0 };
+    let boxed = |name: &str| Box::new(v.field(name).map_or_else(|| expr_of(&Value::None), expr_of));
+    let text_at = |name: &str, or: &str| match v.field(name) {
+        Some(Value::Text(s)) => s.to_string(),
+        _ => or.to_string(),
+    };
+    let args = |name: &str| match v.field(name) {
+        Some(Value::List(items)) => items.iter().map(expr_of).collect(),
+        _ => Vec::new(),
+    };
+    if !matches!(v, Value::Rec(_)) {
+        return make(ExprKind::Int(0));
+    }
+    let kind = match text_at("k", "").as_str() {
+        "int" => ExprKind::Int(match v.field("n") {
+            Some(Value::Int(n)) => i128::from(*n),
+            _ => 0,
+        }),
+        "text" => ExprKind::Text(text_at("s", "")),
+        "interp" => ExprKind::Interp(parts_of(v.field("parts"))),
+        "bool" => ExprKind::Bool(matches!(v.field("v"), Some(Value::Bool(true)))),
+        "money" => ExprKind::Money {
+            cents: match v.field("cents") {
+                Some(Value::Int(n)) => *n,
+                _ => 0,
+            },
+            cur: text_at("cur", "EUR"),
+        },
+        "name" => ExprKind::Name(text_at("n", "")),
+        "pending" => ExprKind::Pending(text_at("name", "")),
+        "refusal" => ExprKind::Refusal(text_at("name", "")),
+        "offline" => ExprKind::Offline,
+        "phrase" => ExprKind::Phrase { set: text_at("set", ""), key: text_at("key", ""), args: args("args") },
+        "forgotten" => ExprKind::Forgotten(boxed("subject")),
+        "unop" => ExprKind::Unop { op: if text_at("op", "") == "neg" { Unop::Neg } else { Unop::Not }, a: boxed("a") },
+        "binop" => ExprKind::Binop { op: text_at("op", "+"), a: boxed("a"), b: boxed("b") },
+        "preview" => ExprKind::Preview { name: text_at("name", ""), args: args("args") },
+        "field" => ExprKind::Field { a: boxed("a"), name: text_at("name", ""), at: None, rec: None, blank: None },
+        "index" => ExprKind::Index { a: boxed("a"), i: boxed("i") },
+        "currency" => ExprKind::Currency { a: boxed("a"), cur: text_at("cur", "EUR") },
+        "none" => ExprKind::None,
+        "some" => ExprKind::Some(boxed("value")),
+        "is" => {
+            let name = text_at("name", "");
+            let pattern = match text_at("pat", "none").as_str() {
+                "some" => Pattern::Some(name),
+                "tag" => Pattern::Tag(name),
+                _ => Pattern::None,
+            };
+            ExprKind::Is { a: boxed("a"), pattern }
+        }
+        "fold" => ExprKind::Fold {
+            list: boxed("list"),
+            init: boxed("init"),
+            acc: text_at("acc", "acc"),
+            item: text_at("item", "item"),
+            body: boxed("body"),
+        },
+        "map" => ExprKind::Map {
+            list: boxed("list"),
+            item: text_at("item", "item"),
+            body: boxed("body"),
+            agg: aggregate_of(&text_at("agg", "")),
+            init: v.field("init").map(|init| Box::new(expr_of(init))),
+            by: match v.field("by") {
+                Some(Value::Text(by)) => Some(by.to_string()),
+                _ => None,
+            },
+            where_: v.field("where").map(|where_| Box::new(expr_of(where_))),
+        },
+        "call" => ExprKind::Call { name: text_at("name", ""), args: args("args"), as_: None, in_: None },
+        "method" => ExprKind::Method {
+            recv: boxed("recv"),
+            name: text_at("name", ""),
+            args: args("args"),
+            kind: None,
+            as_: None,
+            in_: None,
+            purpose: None,
+        },
+        "if" => ExprKind::If { cond: boxed("cond"), then: boxed("then"), els: boxed("else") },
+        "list" => ExprKind::List(args("xs")),
+        _ => ExprKind::Name(String::new()),
+    };
+    make(kind)
+}
+
+// The parts of an interpolation, each a literal or an expression.
+fn parts_of(parts: Option<&Value>) -> Vec<Part> {
+    let Some(Value::List(parts)) = parts else { return Vec::new() };
+    parts
+        .iter()
+        .map(|part| match (part.field("k"), part.field("s")) {
+            (Some(Value::Text(k)), Some(Value::Text(s))) if &**k == "lit" => Part::Lit(s.to_string()),
+            (Some(Value::Text(k)), _) if &**k == "lit" => Part::Lit(String::new()),
+            _ => Part::Expr(part.field("e").map_or_else(|| expr_of(&Value::None), expr_of)),
+        })
+        .collect()
+}
+
+// The aggregate of a `map`, by its name.
+fn aggregate_of(name: &str) -> Option<crate::syntax::ast::Aggregate> {
+    use crate::syntax::ast::Aggregate;
+    match name {
+        "sum" => Some(Aggregate::Sum),
+        "count" => Some(Aggregate::Count),
+        "mean" => Some(Aggregate::Mean),
+        "first" => Some(Aggregate::First),
+        "last" => Some(Aggregate::Last),
+        _ => None,
+    }
+}
