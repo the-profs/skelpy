@@ -187,13 +187,85 @@ impl Databases {
     }
 }
 
+/// As many connections to one database as a server holds at once, for the reads and the writes it does off the world.
+pub const POOL: usize = 10;
+
+/// The connections a server holds to each database over the network for what it does off the world: each taken by one
+/// read or write at a time, made when none is free and fewer than `POOL` are open, and waited for when as many are;
+/// one that failed is closed, and the next is made anew.
+#[derive(Default)]
+pub struct Pools {
+    held: Mutex<HashMap<String, Pool>>,
+    freed: std::sync::Condvar,
+}
+
+#[derive(Default)]
+struct Pool {
+    idle: Vec<Link>,
+    open: usize,
+}
+
+impl Pools {
+    /// A connection to a database, free or made, as long as it takes one to be free when as many as `POOL` are taken.
+    ///
+    /// # Errors
+    /// An address that is not set, or that does not read.
+    pub fn take(
+        &self,
+        secret: &skelpy_core::syntax::ast::Secret,
+        address: &str,
+        data_dir: &std::path::Path,
+    ) -> Result<Link, String> {
+        let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
+        loop {
+            let pool = held.entry(secret.name.clone()).or_default();
+            if let Some(link) = pool.idle.pop() {
+                return Ok(link);
+            }
+            if pool.open < POOL {
+                pool.open += 1;
+                drop(held);
+                if address.is_empty() {
+                    self.close(&secret.name);
+                    return Err(format!("{} is not set, so the database is not reached", secret.env));
+                }
+                return Link::open(secret, address, data_dir).inspect_err(|_| self.close(&secret.name));
+            }
+            held = self.freed.wait(held).unwrap_or_else(PoisonError::into_inner);
+        }
+    }
+
+    /// A connection given back once its read or write is done: kept for the next when it did its work, and closed when
+    /// it failed, as a connection that broke would fail the next too.
+    pub fn give(&self, name: &str, link: Link, worked: bool) {
+        if !worked {
+            drop(link);
+            self.close(name);
+            return;
+        }
+        let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
+        held.entry(name.to_string()).or_default().idle.push(link);
+        drop(held);
+        self.freed.notify_one();
+    }
+
+    fn close(&self, name: &str) {
+        let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(pool) = held.get_mut(name) {
+            pool.open = pool.open.saturating_sub(1);
+        }
+        drop(held);
+        self.freed.notify_one();
+    }
+}
+
 /// What a call asks of another system off the world, while the call waits: a read of a database over the network, or a
 /// model or a service asked. It holds what it is done with, and is done on any thread.
 pub enum Ask {
     /// The rows of a query of a database that is not the stand-in.
     Read {
-        /// The databases, shared with the world, whose connection to this one the read takes.
-        databases: Arc<Mutex<Databases>>,
+        /// The connections of the server, one of which the read takes.
+        pools: Arc<Pools>,
         /// The secret that names the database.
         secret: skelpy_core::syntax::ast::Secret,
         /// Its address.
@@ -214,8 +286,8 @@ pub enum Ask {
     },
     /// A write sent through the outbox to a database over the network, once by its key.
     Write {
-        /// The databases, shared with the world, whose connection to this one the write takes.
-        databases: Arc<Mutex<Databases>>,
+        /// The connections of the server, one of which the write takes.
+        pools: Arc<Pools>,
         /// The secret that names the database.
         secret: skelpy_core::syntax::ast::Secret,
         /// Its address.
@@ -259,18 +331,25 @@ impl Ask {
     /// What the system said, or why it was not reached.
     pub fn perform(self) -> Result<Answer, String> {
         match self {
-            Ask::Read { databases, secret, address, data_dir, sql, params } => {
-                let mut databases = databases.lock().unwrap_or_else(PoisonError::into_inner);
-                let link = databases.link(&secret.name, &secret, &address, &data_dir)?;
-                let rows = link.read(&sql, &params, rows::QUERY_ROWS)?;
-                Ok(Answer::Rows(rows, link.cells()))
+            Ask::Read { pools, secret, address, data_dir, sql, params } => {
+                let mut link = pools.take(&secret, &address, &data_dir)?;
+                let rows = link.read(&sql, &params, rows::QUERY_ROWS);
+                let cells = link.cells();
+                pools.give(&secret.name, link, rows.is_ok());
+                Ok(Answer::Rows(rows?, cells))
             }
             Ask::Answer { client, asked } => client.answer(&asked).map(Answer::Text).map_err(|failed| failed.message),
-            Ask::Write { databases, secret, address, data_dir, sql, params, key, hash } => {
-                let mut databases = databases.lock().unwrap_or_else(PoisonError::into_inner);
+            Ask::Write { pools, secret, address, data_dir, sql, params, key, hash } => {
                 // An address that is not set is a server that is not ready yet, which an operator mends.
-                let written = match databases.link(&secret.name, &secret, &address, &data_dir) {
-                    Ok(link) => link.exec(&sql, &params, &key, &hash),
+                let written = match pools.take(&secret, &address, &data_dir) {
+                    Ok(mut link) => {
+                        let written = link.exec(&sql, &params, &key, &hash);
+                        // A write the database refused leaves the connection as it was; one that may be done again
+                        // did not reach it.
+                        let worked = !matches!(written, Err((_, true)));
+                        pools.give(&secret.name, link, worked);
+                        written
+                    }
                     Err(why) => Err((why, true)),
                 };
                 Ok(Answer::Written(written))
@@ -291,6 +370,8 @@ impl Ask {
 pub struct Outside {
     /// The databases.
     pub databases: Arc<Mutex<Databases>>,
+    /// The connections a server holds to each database for what it does off the world.
+    pub pools: Arc<Pools>,
     services: HashMap<String, HashMap<String, String>>,
     clients: HashMap<String, http::Client>,
     /// The folder a relative path of the program's data is read from: the folder of its log, or where the command runs.
@@ -311,6 +392,7 @@ impl Default for Outside {
     fn default() -> Outside {
         Outside {
             databases: Arc::default(),
+            pools: Arc::default(),
             services: HashMap::new(),
             clients: HashMap::new(),
             data_dir: std::path::PathBuf::from("."),
@@ -328,6 +410,7 @@ impl Outside {
     pub fn sharing(&self) -> Outside {
         Outside {
             databases: self.databases.clone(),
+            pools: self.pools.clone(),
             services: HashMap::new(),
             clients: HashMap::new(),
             data_dir: self.data_dir.clone(),

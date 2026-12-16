@@ -301,7 +301,7 @@ impl World {
         let data_dir = self.outside.data_dir.clone();
         if self.outside.off_world && matches!(secret.source, Source::Postgres | Source::Mysql) {
             let ask = crate::outside::Ask::Write {
-                databases: self.outside.databases.clone(),
+                pools: self.outside.pools.clone(),
                 secret: secret.clone(),
                 address,
                 data_dir,

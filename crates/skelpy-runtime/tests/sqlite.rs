@@ -153,3 +153,48 @@ fn a_file_held_by_another_writer_is_tried_again_and_a_missing_one_fails_the_read
     assert!(lost.logs.lines.join("\n").contains("shop:"), "{:?}", lost.logs.lines);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn a_server_holds_at_most_a_pool_of_connections_to_a_database_and_waits_for_one_to_be_free() {
+    use skelpy_runtime::outside::{POOL, Pools};
+    use std::sync::Arc;
+    let dir = std::env::temp_dir().join(format!("skelpy-pool-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("a folder");
+    let secret = skelpy_core::syntax::ast::Secret {
+        name: "shop".into(),
+        env: "SHOP".into(),
+        source: skelpy_core::syntax::ast::Source::Sqlite,
+        file: Some("shop.db".into()),
+        address: None,
+        model: None,
+        keeps_nothing: false,
+        forget_path: None,
+        was: None,
+    };
+    let pools = Arc::new(Pools::default());
+    let taken: Vec<_> = (0..POOL).map(|_| pools.take(&secret, "shop.db", &dir).expect("a connection")).collect();
+    // One more waits for a connection to be free.
+    let (sent, got) = std::sync::mpsc::channel();
+    let waiting = {
+        let (pools, secret, dir) = (pools.clone(), secret.clone(), dir.clone());
+        std::thread::spawn(move || {
+            let link = pools.take(&secret, "shop.db", &dir).expect("a connection");
+            sent.send(()).expect("told");
+            pools.give("shop", link, true);
+        })
+    };
+    assert!(got.recv_timeout(std::time::Duration::from_millis(200)).is_err(), "it waits while all are taken");
+    let mut links = taken.into_iter();
+    pools.give("shop", links.next().expect("a connection"), true);
+    assert!(got.recv_timeout(std::time::Duration::from_secs(5)).is_ok(), "and takes the one given back");
+    waiting.join().expect("it ends");
+    // One that failed is closed, and the next is made anew, so as many are open as before.
+    pools.give("shop", links.next().expect("a connection"), false);
+    let again = pools.take(&secret, "shop.db", &dir).expect("a connection");
+    pools.give("shop", again, true);
+    for link in links {
+        pools.give("shop", link, true);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
