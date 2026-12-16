@@ -35,7 +35,7 @@ fn checkpoint_value(bytes: &[u8]) -> Option<Value> {
     }
 }
 
-fn key_bytes(hex: &str) -> Option<[u8; 32]> {
+pub(crate) fn key_bytes(hex: &str) -> Option<[u8; 32]> {
     if hex.len() != 64 {
         return None;
     }

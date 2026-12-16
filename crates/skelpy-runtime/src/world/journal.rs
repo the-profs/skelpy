@@ -71,6 +71,22 @@ impl World {
         next
     }
 
+    /// What waits, as a checkpoint keeps it: each job of `after` without a key, and each message not yet settled.
+    #[must_use]
+    pub fn waiting(&self) -> Vec<Value> {
+        let jobs = self.st.pending.iter().map(|job| {
+            skelpy_core::log::event::record(vec![
+                ("name", Value::text(job.name.as_str())),
+                ("args", Value::List(job.args.clone().into())),
+                ("at", Value::Int(job.at)),
+                ("owner", job.owner.as_deref().map_or(Value::None, Value::text)),
+                ("tenant", job.tenant.clone().unwrap_or(Value::None)),
+            ])
+        });
+        let messages = self.st.outbox.iter().map(|(_, crossing)| skelpy_core::log::event::crossing_value(crossing));
+        jobs.chain(messages).collect()
+    }
+
     /// What this world's log says besides its events.
     #[must_use]
     pub fn root(&self) -> Root {
@@ -364,22 +380,16 @@ impl World {
     /// When the log does not read, was written by a newer build, holds records the program reads otherwise, was
     /// compacted, or holds what the program would lose.
     pub fn reading(prog: &Arc<Program>, path: &std::path::Path) -> Result<World, Vec<String>> {
+        if path.is_dir() {
+            return World::looking(prog, path);
+        }
         let old = read_old(path).map_err(|why| vec![why])?;
         let scanned = if framed(&old.bytes) { scan_frames(&old.bytes) } else { Ok(legacy_frames(&old.bytes)) };
         let Scanned { values, .. } = scanned.map_err(|Damage(why)| vec![why])?;
         let mut world = World::new(prog.clone(), super::Ids::Random);
         world.delivery.auto = false;
         let Some(root) = values.first() else { return Ok(world) };
-        let format = int_of(root, "format");
-        if matches!(root.field("format"), Some(Value::Int(_))) && format > LOG_FORMAT {
-            return Err(vec![format!(
-                "this log was written by a newer skelpy (log format {format}, and this one reads up to {LOG_FORMAT}). Open it with that version or a later one."
-            )]);
-        }
-        let problems = schema_problems(prog, &header_of(prog, root));
-        if !problems.is_empty() {
-            return Err(problems);
-        }
+        readable(prog, root)?;
         // The keys: those beside the log, those a log of format 3 kept in itself, and those its frames give.
         let mut keys = old.keys;
         if let Some(Value::Rec(held)) = root.field("keys") {
@@ -397,38 +407,33 @@ impl World {
                 keys.adopt(subject, key);
             }
         }
-        if root.field("snapshot").is_some_and(|snapshot| !matches!(snapshot, Value::None)) {
-            return Err(vec![
-                "this log was compacted, and this version of skelpy reads only a log that has every event".into(),
-            ]);
-        }
         let embedded = root.field("events").map(|events| events.items().to_vec()).unwrap_or_default();
-        let frames: Vec<Value> = if embedded.is_empty() {
-            values[1..].iter().filter(|value| frame_kind(value).is_empty()).cloned().collect()
-        } else {
-            embedded
-        };
-        let mut events = Vec::with_capacity(frames.len());
-        for frame in &frames {
-            let opened = open_value(frame, &keys).map_err(|Sealed(why)| vec![why])?;
-            events.push(rename_event(&prog.renames, &event_from(&opened)));
-        }
+        let frames: Vec<Value> = if embedded.is_empty() { values[1..].to_vec() } else { embedded };
+        let events = events_of(prog, &frames, &keys)?;
         world.keys = keys;
-        let gates = match root.field("gates") {
-            Some(Value::Rec(gates)) => gates.fields.iter().map(|(name, id)| (name.to_string(), id.clone())).collect(),
-            _ => Vec::new(),
-        };
-        let forgotten = root.field("forgotten").map_or_else(Vec::new, |list| {
-            list.items()
-                .iter()
-                .filter_map(|item| match item {
-                    Value::Text(text) => Some(text.to_string()),
-                    _ => None,
-                })
-                .collect()
-        });
-        let root =
-            Root { seq: int_of(root, "seq"), time: int_of(root, "time"), next: int_of(root, "next"), gates, forgotten };
+        world.read_whole(root, events)?;
+        Ok(world)
+    }
+
+    // A store read as `reading` reads a log: every event, opened with the keys beside it, and nothing written.
+    fn looking(prog: &Arc<Program>, path: &std::path::Path) -> Result<World, Vec<String>> {
+        let shown = |err: &dyn std::fmt::Display| vec![format!("{}: {err}", path.display())];
+        let (_, opened) =
+            crate::log::store::Store::open(path, crate::log::store::Reading::Look).map_err(|err| shown(&err))?;
+        readable(prog, &opened.root)?;
+        let keys = crate::log::keyfile::KeyFile::open(&path.join("keys")).map_err(|err| shown(&err))?;
+        let events = events_of(prog, &opened.frames, keys.keys())?;
+        let mut world = World::new(prog.clone(), super::Ids::Random);
+        world.delivery.auto = false;
+        world.keys = keys.keys().clone();
+        world.read_whole(&opened.root, events)?;
+        Ok(world)
+    }
+
+    /// The events of a log read into this world, which has done nothing yet, with what its root says; refused when the
+    /// program would lose what the log holds.
+    pub(crate) fn read_whole(&mut self, root: &Value, events: Vec<Event>) -> Result<(), Vec<String>> {
+        let prog = self.prog.clone();
         let written: Vec<String> = events
             .iter()
             .filter_map(|event| match &event.writes {
@@ -438,11 +443,60 @@ impl World {
             .flatten()
             .filter(|name| !prog.shared.contains(name) && !prog.retired.contains(name))
             .collect();
-        world.read_log(&root, events);
-        let lost = lost_by_program(prog, &written, &world.st.pending, &world.st.outbox);
-        if !lost.is_empty() {
-            return Err(lost);
-        }
-        Ok(world)
+        self.read_log(&root_of(root), events);
+        let lost = lost_by_program(&prog, &written, &self.st.pending, &self.st.outbox);
+        if lost.is_empty() { Ok(()) } else { Err(lost) }
     }
+}
+
+/// Whether a program reads a log with this root: of a format it knows, kept whole, with records it reads.
+pub(crate) fn readable(prog: &Program, root: &Value) -> Result<(), Vec<String>> {
+    let format = int_of(root, "format");
+    if matches!(root.field("format"), Some(Value::Int(_))) && format > LOG_FORMAT {
+        return Err(vec![format!(
+            "this log was written by a newer skelpy (log format {format}, and this one reads up to {LOG_FORMAT}). Open it with that version or a later one."
+        )]);
+    }
+    let problems = schema_problems(prog, &header_of(prog, root));
+    if !problems.is_empty() {
+        return Err(problems);
+    }
+    if root.field("snapshot").is_some_and(|snapshot| !matches!(snapshot, Value::None)) {
+        return Err(vec![
+            "this log was compacted, and this version of skelpy reads only a log that has every event".into(),
+        ]);
+    }
+    Ok(())
+}
+
+/// The events among the frames of a log, each person's value opened with its key, under the names the program gives now.
+pub(crate) fn events_of(
+    prog: &Program,
+    frames: &[Value],
+    keys: &crate::log::keys::Keys,
+) -> Result<Vec<Event>, Vec<String>> {
+    let mut events = Vec::with_capacity(frames.len());
+    for frame in frames.iter().filter(|value| frame_kind(value).is_empty()) {
+        let opened = open_value(frame, keys).map_err(|Sealed(why)| vec![why])?;
+        events.push(rename_event(&prog.renames, &event_from(&opened)));
+    }
+    Ok(events)
+}
+
+/// What a log's root says besides its events.
+pub(crate) fn root_of(root: &Value) -> Root {
+    let gates = match root.field("gates") {
+        Some(Value::Rec(gates)) => gates.fields.iter().map(|(name, id)| (name.to_string(), id.clone())).collect(),
+        _ => Vec::new(),
+    };
+    let forgotten = root.field("forgotten").map_or_else(Vec::new, |list| {
+        list.items()
+            .iter()
+            .filter_map(|item| match item {
+                Value::Text(text) => Some(text.to_string()),
+                _ => None,
+            })
+            .collect()
+    });
+    Root { seq: int_of(root, "seq"), time: int_of(root, "time"), next: int_of(root, "next"), gates, forgotten }
 }

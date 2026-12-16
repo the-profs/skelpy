@@ -10,6 +10,7 @@ mod call;
 mod clock;
 mod compile;
 mod crossing;
+mod disk;
 mod flow;
 mod forget;
 mod journal;
@@ -356,6 +357,13 @@ pub struct World {
     surf: surface::Surface,
     /// What the windows are sent under `skelpy dev`.
     pub dev: Dev,
+    // Where the log is kept on disk, for a world opened on one; and why it could not be written, after which nothing
+    // more is committed.
+    disk: Option<disk::Disk>,
+    disk_failed: Option<String>,
+    // The people the commit being saved forgets, whose keys go once it is on disk, and the events it cleared.
+    forgetting: Vec<String>,
+    redacted: Vec<i64>,
 }
 
 /// What the windows are sent under `skelpy dev`, which a built server sends none of.
@@ -432,6 +440,10 @@ impl World {
             screen_args: Vec::new(),
             surf: surface::Surface::default(),
             dev: Dev::default(),
+            disk: None,
+            disk_failed: None,
+            forgetting: Vec::new(),
+            redacted: Vec::new(),
         };
         let gates: Vec<Arc<str>> = world.prog.gates().map(|(_, gate)| Arc::from(gate.name.as_str())).collect();
         for name in gates {
