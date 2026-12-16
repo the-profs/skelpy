@@ -6,7 +6,7 @@ import { attachLog } from "../src/log/disk.ts";
 import { World } from "../src/runtime/world.ts";
 import { load, serveMoved } from "./helpers.ts";
 import { addressOf, portOf, sameOrigin } from "../src/serve/http.ts";
-import { encode } from "../src/value/codec.ts";
+import { decode, encode } from "../src/value/codec.ts";
 import { kindError } from "../src/value/kind.ts";
 import { field, rec, vid, vint, vtext, type Value } from "../src/value/value.ts";
 
@@ -869,4 +869,57 @@ describe("the operator", () => {
       rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     }
   });
+});
+
+describe("each window's call is answered when many windows call at once", () => {
+  test("a call that waits behind another is answered once it runs, and none is lost", async () => {
+    // With a log, each commit is on disk before it is answered, and the calls of the others come meanwhile.
+    const dir = mkdtempSync(join(tmpdir(), "skelpy-many-"));
+    const server = serveMoved(`
+      shared count = 0
+      effect add() {
+        allow anyone
+        count <- count + 1
+      }
+    `, { embedded: true, runtime: "/* the client */", port: 0, log: join(dir, "app.sky.log") });
+    const WINDOWS = 6;
+    const CALLS = 10;
+    try {
+      const base = `http://localhost:${server.port}`;
+      // Each window sends its calls one after another, each once the one before is answered, as a window does.
+      const window = async (): Promise<string[]> => {
+        const socket = await new Promise<WebSocket>((resolve, reject) => {
+          const s = new WebSocket(`ws://localhost:${server.port}/live`, { headers: { origin: base } } as never);
+          s.binaryType = "arraybuffer";
+          s.onopen = () => resolve(s);
+          s.onerror = reject;
+        });
+        const waiting = new Map<string, (kind: string) => void>();
+        socket.onmessage = (ev) => {
+          const said = decode(new Uint8Array(ev.data as ArrayBuffer));
+          const k = field(said, "k");
+          const id = field(said, "id");
+          if (k?.t === "text" && (k.s === "ok" || k.s === "fail") && id?.t === "text") waiting.get(id.s)?.(k.s);
+        };
+        socket.send(encode(rec({ k: vtext("hello"), seq: vint(0), base: { t: "bool", v: false } })));
+        const answers: string[] = [];
+        for (let n = 0; n < CALLS; n++) {
+          const id = `c${n}`;
+          const answered = new Promise<string>((resolve) => {
+            waiting.set(id, resolve);
+            setTimeout(() => resolve("lost"), 3000);
+          });
+          socket.send(encode(rec({ k: vtext("call"), name: vtext("add"), args: { t: "list", xs: [] }, id: vtext(id) })));
+          answers.push(await answered);
+        }
+        socket.close();
+        return answers;
+      };
+      const answers = (await Promise.all(Array.from({ length: WINDOWS }, window))).flat();
+      expect(answers.filter((answer) => answer !== "ok")).toEqual([]);
+    } finally {
+      server.stop(true);
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 60_000);
 });

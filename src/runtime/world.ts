@@ -1557,6 +1557,16 @@ export class World {
       }
       const outcome = this.inTenant(job.tenant, () => this.call(job.effect, job.as, job.args, job.callerId, job.callId, job.stamp, job.live));
       this.lastOutcome = outcome;
+      // One that waits again, behind another call or for a database, is answered when it ends, and not now.
+      if (outcome.ok === false && outcome.until) {
+        if (job.resolve) void outcome.until.then(job.resolve);
+        continue;
+      }
+      if (outcome.ok === false && outcome.waiting) {
+        const again = this.waiters.at(-1);
+        if (again && job.resolve) again.resolve = job.resolve;
+        continue;
+      }
       job.resolve?.(outcome);
     }
   }

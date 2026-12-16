@@ -51,6 +51,7 @@ fn written(result: Result<Value, Stop>) -> String {
         Ok(value) => format!("value {}", hex(&codec::encode(&value).expect("a value that is written"))),
         Err(Stop::Said(text)) => format!("error {text}"),
         Err(Stop::Halt { failure, .. }) => format!("error {failure}"),
+        Err(Stop::Wait) => "error waiting".to_string(),
     }
 }
 

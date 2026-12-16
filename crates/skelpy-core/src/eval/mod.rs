@@ -26,6 +26,9 @@ pub enum Stop {
         /// What the server's log says, which the caller is not told.
         detail: Option<String>,
     },
+    /// A hook asked another system, a database, a model, or a service, and the call waits for its answer, which comes
+    /// off the evaluation: the call is run again once it is there.
+    Wait,
 }
 
 impl Stop {

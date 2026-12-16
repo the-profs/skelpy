@@ -776,6 +776,9 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
             const outcome = node && opts.cluster
               ? await forwardInOrder(node, opts.cluster, effect, name, args, id, live)
               : world.call(effect, name, args, undefined, id, undefined, live, live ? { park: true } : { keep: true });
+            // A call that waits behind another is the last waiter now, and is taken before anything else runs: while this
+            // one's commit goes to disk, other windows' calls come, and wait too.
+            const waited = outcome.ok === false && outcome.waiting && !outcome.until ? world.takeWait() : null;
             if (world.afterCommit) await world.afterCommit();
             const finish = (done: typeof outcome) => {
               if (world.log.length !== before) broadcast(false);
@@ -803,8 +806,8 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
               finish(final);
               return;
             }
-            if (outcome.waiting) {
-              finish(await world.takeWait());
+            if (waited) {
+              finish(await waited);
               return;
             }
             finish(outcome);

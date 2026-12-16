@@ -226,7 +226,9 @@ impl World {
     /// The log let go of, once what was committed is on disk, as a server does that hands it to a new version: the world
     /// goes on in memory, and commits nothing it can keep until the log is opened again.
     pub fn close_log(&mut self) {
+        let holding = std::mem::replace(&mut self.holding, false);
         self.persist();
+        self.holding = holding;
         self.disk = None;
     }
 
@@ -303,8 +305,40 @@ impl World {
         Ok((bytes_under(&to), shown))
     }
 
+    /// The commits of a server's turn held in memory until `write_held` writes them, so they share one wait for the
+    /// disk; the server answers none of them before.
+    pub fn hold_commits(&mut self) {
+        self.holding = true;
+    }
+
+    /// The commits held since the last turn, on disk at once, with one wait for the disk; then a checkpoint, when one is
+    /// due, and what they sent, which goes out once they are on disk.
+    ///
+    /// # Errors
+    /// When the log could not be written: it takes no more commits, and none of those held may be answered.
+    pub fn write_held(&mut self) -> Result<(), String> {
+        let holding = std::mem::replace(&mut self.holding, false);
+        self.persist();
+        let written = if let Some(why) = &self.disk_failed {
+            Err(why.clone())
+        } else {
+            self.maybe_checkpoint();
+            if self.delivery.auto
+                && let Err(thrown) = self.deliver_crossings()
+            {
+                self.server_log(thrown.said().to_string());
+            }
+            Ok(())
+        };
+        self.holding = holding;
+        written
+    }
+
     /// What was committed, on disk before it is answered. A log that cannot be written takes no more commits.
     pub(crate) fn persist(&mut self) {
+        if self.holding {
+            return;
+        }
         if let Err(why) = self.save() {
             self.server_log(format!("the log could not be written: {why}"));
             self.disk_failed = Some(why);
@@ -419,7 +453,8 @@ impl World {
 
     fn checkpoint(&mut self) -> Result<(), String> {
         let Some(disk) = &self.disk else { return Ok(()) };
-        if disk.since < disk.every || disk.grown < disk.last_checkpoint {
+        // A checkpoint is of the commits on disk, and of no commit held.
+        if disk.since < disk.every || disk.grown < disk.last_checkpoint || disk.durable < self.st.log.len() {
             return Ok(());
         }
         let data = self.checkpoint_data();

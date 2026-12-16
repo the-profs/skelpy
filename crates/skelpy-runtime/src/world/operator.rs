@@ -112,7 +112,8 @@ impl World {
     }
 
     /// A call of the operator, in an organisation when the program has a tenant: refused as `forbidden` when a stamp
-    /// does not sign it. With an id, a call that waits behind another is answered when it runs, as a window's is.
+    /// does not sign it. With an id, a call that waits behind another, or off the world for another system, is answered
+    /// when it runs, as a window's is: a server's waits; a command's asks at once.
     pub fn operator_call(
         &mut self,
         effect: &str,
@@ -126,7 +127,7 @@ impl World {
             Outcome::Failed("forbidden".into())
         } else {
             let operator = self.st.operator_id.clone();
-            let asked = super::call::Asked { id: id.map(str::to_string), keep: false };
+            let asked = super::call::Asked { id: id.map(str::to_string), keep: false, waits: id.is_some() };
             self.call_asked(effect, "operator", args, Some(operator), asked).0
         };
         self.given_tenant = outer;

@@ -61,6 +61,9 @@ pub(crate) struct Rewritten {
 pub(crate) struct Asked {
     pub(crate) id: Option<String>,
     pub(crate) keep: bool,
+    /// Whether the call waits off the world for a database over the network, a model, or a service, as a server's call
+    /// does, and is run again with the answer.
+    pub(crate) waits: bool,
 }
 
 /// What a call a window made still holds of its queue, which the caller gives back to `unlock` once the call's answer
@@ -79,6 +82,17 @@ pub(crate) struct Waiter {
     tenant: super::tenant::Given,
     at: i64,
     wall: i64,
+}
+
+/// The most answers of other systems a call waits for, run again with each, before it is refused as busy.
+const QUERY_WAITS: usize = 32;
+
+/// A call that waits off the world for what it asked of another system: the call, as it is run again, what it waits
+/// for, and what the systems answered it so far.
+pub(crate) struct Suspended {
+    key: String,
+    call: Waiter,
+    answers: std::collections::HashMap<String, Result<crate::outside::Answer, String>>,
 }
 
 /// A call of a window that waited behind another and has run since: the window, the id it gave the call, and how it
@@ -122,7 +136,32 @@ impl World {
     /// A call a window makes, with the id it gave it: answered again with what it gave when the window sends it again,
     /// and holding what its queue took until the answer is sent, when the caller gives it back to `unlock`.
     pub fn window_call(&mut self, effect: &str, as_: &str, args: Vec<Value>, id: Option<&str>) -> (Outcome, Kept) {
-        self.call_asked(effect, as_, args, None, Asked { id: id.map(str::to_string), keep: true })
+        self.call_asked(effect, as_, args, None, Asked { id: id.map(str::to_string), keep: true, waits: true })
+    }
+
+    /// What the calls that wait asked of other systems since this was last asked, each by its ticket: to be done off the
+    /// world, and its answer given back to `answered` with the ticket.
+    pub fn take_asks(&mut self) -> Vec<(u64, crate::outside::Ask)> {
+        std::mem::take(&mut self.asks)
+    }
+
+    /// What another system answered a call that waits for it: the call is run again with every answer it has, and is
+    /// answered once it ends, as a call that waited behind another is; or it asks again.
+    pub fn answered(&mut self, ticket: u64, answer: Result<crate::outside::Answer, String>) {
+        let Some(Suspended { key, call, mut answers }) = self.suspended.remove(&ticket) else { return };
+        answers.insert(key, answer);
+        let reply = call.asked.id.clone().map(|id| (call.as_.clone(), id));
+        let outer = std::mem::replace(&mut self.given_tenant, call.tenant);
+        self.rerun = Some(answers);
+        let (outcome, _) =
+            self.call_asked(&call.effect, &call.as_, call.args, call.caller, Asked { keep: false, ..call.asked });
+        self.rerun = None;
+        self.given_tenant = outer;
+        if let Some((window, id)) = reply
+            && !matches!(outcome, Outcome::Waiting)
+        {
+            self.woken.push(Woken { window, id, outcome });
+        }
     }
 
     /// The calls of windows that waited behind another and have run since, each to be answered.
@@ -271,7 +310,12 @@ impl World {
         let before = self.st.set_place(place, guest);
         let memo = std::mem::replace(&mut self.answers.key, memo_key);
         let id = std::mem::replace(&mut self.answers.id, asked.id.clone());
+        // What the systems answered the call so far, when it is run again, and whether what it asks waits off the world.
+        let answered = std::mem::replace(&mut self.outside.answers, self.rerun.take().unwrap_or_default());
+        let waits = std::mem::replace(&mut self.outside.waits, asked.waits);
         let answer = self.run(at, as_, &args, &caller, &asked);
+        let answers = std::mem::replace(&mut self.outside.answers, answered);
+        self.outside.waits = waits;
         self.answers.key = memo;
         self.answers.id = id;
         self.st.set_place(before.0, before.1);
@@ -279,6 +323,26 @@ impl World {
             self.st.turn_time = None;
         }
         let answer = answer?;
+        if let Some((key, ask)) = self.outside.asked.take().filter(|_| matches!(answer.0, Outcome::Waiting)) {
+            // A call that asked as often as it may, and asks again, is refused as busy.
+            if answers.len() >= QUERY_WAITS {
+                return Ok((Outcome::Failed("busy".into()), Kept::default()));
+            }
+            self.tickets += 1;
+            let call = Waiter {
+                effect: effect.to_string(),
+                as_: as_.into(),
+                args: given,
+                caller: caller_id,
+                asked,
+                tenant: self.given_tenant.clone(),
+                at: self.st.time,
+                wall: super::serve::wall_clock(),
+            };
+            self.suspended.insert(self.tickets, Suspended { key, call, answers });
+            self.asks.push((self.tickets, ask));
+            return Ok(answer);
+        }
         if matches!(answer.0, Outcome::Waiting) {
             // It is called again later as the caller sent it, so without the secrets the server gives.
             self.waiters.push(Waiter {
@@ -536,6 +600,8 @@ impl World {
                 self.server_log(text);
                 return Ok(Outcome::Rejected("unavailable".into()));
             }
+            // What it asked is done off the world, and the call is run again with the answer.
+            Err(Thrown::Wait) => return Ok(Outcome::Waiting),
         }
         let result = std::mem::take(&mut self.turn.result);
         let written = self.writes.clone().unwrap_or_default();

@@ -29,6 +29,7 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 
 ### Fixed
 
+- A server that keeps a log could leave a window's call unanswered when many windows called at once: a call that waited behind another was matched with the call that waited last once its own commit was on disk, by when other windows' calls had come and waited too; and one that waited again when it ran was answered as failed. Each is now answered once it runs.
 - `sslrootcert` in the address of MySQL was not read, so a connection that asked to verify the server held it to the system's authorities only: it is read as it is for PostgreSQL.
 - A database address with a mode of TLS that is none of the six, `sslmode=bogus`, stopped `skelpy check --db` with a fault of skelpy, and failed a call with an error of the engine: `check --db` says the database is not checked, and why, and the call fails with `unavailable`, as for an address that is not set.
 - `skelpy check --db` said a database it could not reach, a file of SQLite that was not there among them, once for each of its statements, as `unable to open database file (14)`: it is said once, `far: not checked, since Failed to connect`, or `gone: not checked, since gone.db is not there`, and counts as one mistake.

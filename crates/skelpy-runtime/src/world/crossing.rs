@@ -29,7 +29,8 @@ impl World {
     /// The messages that are due delivered, round after round, until a round delivers none: order is kept within an
     /// intention, and a message that cannot be delivered now holds back the later ones of its own intention alone.
     pub(crate) fn deliver_crossings(&mut self) -> Result<usize, Thrown> {
-        if self.delivery.running {
+        // What a commit held for the server's turn sent goes out once it is on disk.
+        if self.delivery.running || self.holding {
             return Ok(0);
         }
         self.delivery.running = true;

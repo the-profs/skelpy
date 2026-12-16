@@ -51,6 +51,7 @@ impl Failed {
 }
 
 /// What a model or a service is reached by.
+#[derive(Clone)]
 pub enum Client {
     /// A model at an address, by its name, with its key.
     Model {

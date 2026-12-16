@@ -37,9 +37,6 @@ fn a_world_on_its_store_is_the_world_in_memory_and_opens_again_as_it_was() {
     let mut wrong: Vec<String> = Vec::new();
     let programs = common::recorded();
     for (at, recorded) in programs.iter().enumerate() {
-        if recorded.waits {
-            continue;
-        }
         let path = base.join(format!("{at}.log"));
         let mut world = World::open(&recorded.prog, &path, Ids::Seeded(recorded.seed))
             .unwrap_or_else(|why| panic!("{}: the store is made: {why:?}", recorded.file));

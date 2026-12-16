@@ -187,6 +187,61 @@ impl Databases {
     }
 }
 
+/// What a call asks of another system off the world, while the call waits: a read of a database over the network, or a
+/// model or a service asked. It holds what it is done with, and is done on any thread.
+pub enum Ask {
+    /// The rows of a query of a database that is not the stand-in.
+    Read {
+        /// The databases, shared with the world, whose connection to this one the read takes.
+        databases: Arc<Mutex<Databases>>,
+        /// The secret that names the database.
+        secret: skelpy_core::syntax::ast::Secret,
+        /// Its address.
+        address: String,
+        /// The folder a relative path is read from.
+        data_dir: std::path::PathBuf,
+        /// The query, and its values.
+        sql: String,
+        /// The values of its parameters.
+        params: Vec<Value>,
+    },
+    /// What a model or a service answers.
+    Answer {
+        /// Its client.
+        client: http::Client,
+        /// What it is asked.
+        asked: Asked,
+    },
+}
+
+/// What another system answered a call that waited for it: the rows of a read, with how the database's columns read, or
+/// the text of a model or a service.
+#[derive(Clone, Debug)]
+pub enum Answer {
+    /// The rows, at most one more than a query reads.
+    Rows(Vec<Vec<(String, rows::Cell)>>, rows::Cells),
+    /// The text.
+    Text(String),
+}
+
+impl Ask {
+    /// The ask done: what the system answered, or why it did not.
+    ///
+    /// # Errors
+    /// What the system said, or why it was not reached.
+    pub fn perform(self) -> Result<Answer, String> {
+        match self {
+            Ask::Read { databases, secret, address, data_dir, sql, params } => {
+                let mut databases = databases.lock().unwrap_or_else(PoisonError::into_inner);
+                let link = databases.link(&secret.name, &secret, &address, &data_dir)?;
+                let rows = link.read(&sql, &params, rows::QUERY_ROWS)?;
+                Ok(Answer::Rows(rows, link.cells()))
+            }
+            Ask::Answer { client, asked } => client.answer(&asked).map(Answer::Text).map_err(|failed| failed.message),
+        }
+    }
+}
+
 /// What a world reaches outside: the databases, shared with the worlds that reach the same; the models and services,
 /// each by its client, made when it is first asked; and the stand-ins of its services, each of which keeps what is
 /// posted to a path and gives it back to a read of that path.
@@ -197,6 +252,13 @@ pub struct Outside {
     clients: HashMap<String, http::Client>,
     /// The folder a relative path of the program's data is read from: the folder of its log, or where the command runs.
     pub data_dir: std::path::PathBuf,
+    /// Whether a call now running waits off the world for a database over the network, a model, or a service, as a
+    /// server's call does; else it is asked at once, as a test's and a command's are.
+    pub(crate) waits: bool,
+    /// What the systems answered the call now running, by what it asked, as it is run again with the answers.
+    pub(crate) answers: HashMap<String, Result<Answer, String>>,
+    /// What the call now running asked, by its key, which it waits for.
+    pub(crate) asked: Option<(String, Ask)>,
 }
 
 impl Default for Outside {
@@ -206,6 +268,9 @@ impl Default for Outside {
             services: HashMap::new(),
             clients: HashMap::new(),
             data_dir: std::path::PathBuf::from("."),
+            waits: false,
+            answers: HashMap::new(),
+            asked: None,
         }
     }
 }
@@ -219,7 +284,31 @@ impl Outside {
             services: HashMap::new(),
             clients: HashMap::new(),
             data_dir: self.data_dir.clone(),
+            waits: false,
+            answers: HashMap::new(),
+            asked: None,
         }
+    }
+
+    /// Whether a model or a service is asked off the world: one that is not a stand-in.
+    #[must_use]
+    pub fn reached(secret: &skelpy_core::syntax::ast::Secret) -> bool {
+        !secret.address.as_deref().is_some_and(|address| address.starts_with("memory://"))
+    }
+
+    /// The client of a model or a service, made when it is first asked, with the key the secret's variable holds.
+    ///
+    /// # Errors
+    /// A key that is not set, or an address that does not read.
+    pub fn client(
+        &mut self,
+        secret: &skelpy_core::syntax::ast::Secret,
+        key: &str,
+    ) -> Result<http::Client, http::Failed> {
+        Ok(match self.clients.entry(secret.name.clone()) {
+            std::collections::hash_map::Entry::Occupied(held) => held.get().clone(),
+            std::collections::hash_map::Entry::Vacant(free) => free.insert(http::Client::new(secret, key)?).clone(),
+        })
     }
 
     /// The databases, to read or write.
@@ -241,14 +330,10 @@ impl Outside {
         asked: &Asked,
     ) -> Result<String, http::Failed> {
         let model = secret.source == skelpy_core::syntax::ast::Source::Model;
-        if secret.address.as_deref().is_some_and(|address| address.starts_with("memory://")) {
+        if !Outside::reached(secret) {
             return self.stand_in(&secret.name, model, asked);
         }
-        let client = match self.clients.entry(secret.name.clone()) {
-            std::collections::hash_map::Entry::Occupied(held) => held.into_mut(),
-            std::collections::hash_map::Entry::Vacant(free) => free.insert(http::Client::new(secret, key)?),
-        };
-        client.answer(asked)
+        self.client(secret, key)?.answer(asked)
     }
 
     fn stand_in(&mut self, name: &str, model: bool, asked: &Asked) -> Result<String, http::Failed> {
