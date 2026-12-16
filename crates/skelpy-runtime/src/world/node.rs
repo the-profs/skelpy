@@ -39,6 +39,17 @@ pub struct Routed {
     pub full: HashSet<String>,
 }
 
+/// A call whose domain another node holds: that node, the person who made it, and the organisation it was made in.
+#[derive(Clone, Debug)]
+pub struct Elsewhere {
+    /// The node of its domain.
+    pub node: String,
+    /// The Id of the person who made it.
+    pub caller: Value,
+    /// The organisation it was made in, if any.
+    pub tenant: Option<Value>,
+}
+
 /// The node of a cluster a world is.
 pub(crate) struct Node {
     pub(crate) placed: Arc<Placed>,
@@ -158,14 +169,9 @@ impl World {
         (at != node.placed.own).then(|| at.to_string())
     }
 
-    /// The node a call of a window or of the operator runs on, its domain's: none when it runs here.
-    pub(crate) fn route_of(
-        &mut self,
-        effect: &str,
-        as_: &str,
-        args: &[Value],
-        caller: Option<Value>,
-    ) -> Option<String> {
+    /// Where a call of a window or of the operator runs when another node holds its domain, and as whom, in which
+    /// organisation: none when it runs here, and on a server alone.
+    pub fn route_of(&mut self, effect: &str, as_: &str, args: &[Value], caller: Option<Value>) -> Option<Elsewhere> {
         if self.node.is_none() || !self.c.effect_at.contains_key(effect) {
             return None;
         }
@@ -175,7 +181,8 @@ impl World {
             super::tenant::Given::Not => self.tenant_of_window(as_),
             super::tenant::Given::Nowhere => None,
         };
-        self.elsewhere(effect, args, &caller, tenant.as_ref())
+        let node = self.elsewhere(effect, args, &caller, tenant.as_ref())?;
+        Some(Elsewhere { node, caller, tenant })
     }
 
     /// The call a test's line routes to another node: as whom, and, for a gate's message, the gate and the key it came
@@ -830,6 +837,8 @@ impl World {
         if node == own.placed.own || !own.placed.names.iter().any(|name| name == node) {
             return;
         }
+        let now = self.wall().unwrap_or(self.st.time);
+        self.devices.presence_said.insert(node.to_string(), now);
         self.drop_presence(node);
         let home = self.c.screens.first().map_or_else(|| Arc::from(""), |screen| screen.name.clone());
         for window in windows.iter() {
@@ -876,19 +885,79 @@ impl World {
         super::surface::put(&mut self.surf.last_changed, "presence", record(vec![("count", Value::Int(0))]));
     }
 
-    // The windows of another node, as it said them, gone from here.
-    fn drop_presence(&mut self, node: &str) {
+    // The windows of another node, as it said them, gone from here: the screens they were on.
+    pub(crate) fn drop_presence(&mut self, node: &str) -> Vec<Arc<str>> {
         let prefix = format!("@{node}/");
-        let gone: Vec<Arc<str>> = self
+        let gone: Vec<(Arc<str>, Arc<str>)> = self
             .st
             .sessions
             .named()
             .filter(|(name, _)| name.starts_with(&prefix))
-            .map(|(name, _)| name.clone())
+            .map(|(name, session)| (name.clone(), session.screen.clone()))
             .collect();
-        for name in gone {
+        let mut screens: Vec<Arc<str>> = Vec::new();
+        for (name, screen) in gone {
             self.st.sessions.take(&name);
             self.st.present.remove(&name);
+            if !screens.contains(&screen) {
+                screens.push(screen);
+            }
         }
+        screens
+    }
+
+    /// A call another node sent here, its domain's: run as the person who made it, in the organisation it was made in.
+    /// One that waits is woken under the window `@` and the key of its caller, and the id it was given.
+    pub fn call_from(
+        &mut self,
+        effect: &str,
+        caller: Value,
+        args: Vec<Value>,
+        id: Option<&str>,
+        tenant: Option<&Value>,
+    ) -> Outcome {
+        let outer = std::mem::replace(&mut self.given_tenant, super::tenant::Given::of(tenant));
+        let as_ = format!("@{}", caller.key());
+        let asked = super::call::Asked { id: id.map(str::to_string), keep: false, waits: self.outside.off_world };
+        let (outcome, _) = self.call_asked(effect, &as_, args, Some(caller), asked);
+        self.given_tenant = outer;
+        outcome
+    }
+
+    /// What of the log this node does not hold, said once: a row of a collection spread by row whose Id falls on
+    /// another node, or a value of a group another node holds that is not as the program starts it. A list of nodes
+    /// changed under a log is a move, which a node does not do by itself.
+    #[must_use]
+    pub fn misplaced(&self) -> Option<String> {
+        let node = self.node.as_ref()?;
+        let placed = &node.placed;
+        let fresh = World::new(self.prog.clone(), Ids::Random);
+        for (at, name) in self.c.shared.iter().enumerate() {
+            let Some(placement) = placed.placement(name) else { continue };
+            let value = &self.st.shared[at];
+            // A row is placed by its Id, and a row of an organisation by the organisation's.
+            let by =
+                match placement {
+                    skelpy_core::check::place::Placement::Row => Some("id"),
+                    skelpy_core::check::place::Placement::Org => self.prog.tenant.as_ref().map(|tenant| {
+                        if tenant.organisations.contains(&**name) { "id" } else { tenant.field.as_str() }
+                    }),
+                    skelpy_core::check::place::Placement::Group(_) => None,
+                };
+            if let (Some(by), Value::List(rows)) = (by, value)
+                && rows
+                    .iter()
+                    .any(|row| row.field(by).is_some_and(|id| !matches!(id, Value::None) && !placed.holds(id)))
+            {
+                return Some(format!("the log holds a row of {name} that the list of nodes places on another node"));
+            }
+            if let skelpy_core::check::place::Placement::Group(group) = placement {
+                let here = crate::cluster::node_of(&placed.names, &crate::cluster::group_domain(group)) == placed.own;
+                if !here && *value != fresh.st.shared[at] {
+                    return Some(format!("the log holds {name}, which the list of nodes places on another node"));
+                }
+            }
+        }
+        None
     }
 }

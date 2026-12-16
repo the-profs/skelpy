@@ -279,16 +279,10 @@ impl World {
         };
         let outer = std::mem::replace(&mut self.given_tenant, given);
         // On a node of a cluster, a call of a domain another node holds is routed there.
-        let node = self.route_of(&call.name, &as_, &args, caller.clone());
-        let outcome = match node {
-            Some(node) => {
-                let tenant = match &self.given_tenant {
-                    super::tenant::Given::In(id) => Some(id.clone()),
-                    _ => self.tenant_of_window(&as_),
-                };
-                let caller = caller.unwrap_or_else(|| self.session(&as_, None));
-                let routed = self.routed(&call.name, &as_, caller, args, tenant);
-                Ok(self.route(&node, routed))
+        let outcome = match self.route_of(&call.name, &as_, &args, caller.clone()) {
+            Some(away) => {
+                let routed = self.routed(&call.name, &as_, away.caller, args, away.tenant);
+                Ok(self.route(&away.node, routed))
             }
             None => self.call_in(&call.name, &as_, args, caller),
         };

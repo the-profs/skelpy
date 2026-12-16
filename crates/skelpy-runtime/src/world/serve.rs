@@ -79,7 +79,9 @@ fn typed_code(text: &str) -> String {
         .collect()
 }
 
-fn code_key(code: &str) -> String {
+/// The hash a code of `/account` is kept by, which also places it on a node of a cluster.
+#[must_use]
+pub fn code_key(code: &str) -> String {
     sha256_hex(&format!("skelpy-link\0{}", typed_code(code)))
 }
 
@@ -129,7 +131,26 @@ pub(crate) struct Devices {
     sockets: std::collections::HashMap<String, usize>,
     addresses: std::collections::HashMap<Quota, queue::Bucket>,
     seen: std::collections::HashMap<String, i64>,
+    /// On a node of a cluster, the people of devices whose accounts are on other nodes, as those nodes said when the
+    /// windows came; and when each other node last said its windows.
+    remote: std::collections::HashMap<String, Value>,
+    pub(crate) presence_said: std::collections::HashMap<String, i64>,
 }
+
+/// What a code given at `/account` came to on the node it is on.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Taken {
+    /// The person it was made for.
+    Person(Value),
+    /// No such code, or one that ran out.
+    Unknown,
+    /// The address gave too many codes that were not there.
+    Busy,
+}
+
+/// How long a node may say nothing of its windows before they are no longer counted on the others: it says them at
+/// least every ten seconds.
+const PRESENCE_SAID_MS: i64 = 30_000;
 
 impl World {
     /// The world's time from now on is the wall clock's, which `clock` reads, as a server's is: a call is stamped with
@@ -166,21 +187,59 @@ impl World {
         self.job_due().into_iter().chain(messages).min()
     }
 
-    /// A token for a new device.
+    /// A token for a new device: on a node of a cluster, one whose account is on this node.
     #[must_use]
     pub fn fresh_token(&self) -> String {
-        new_token()
+        loop {
+            let token = new_token();
+            if self.account_home(&token_key(&token)).is_none() {
+                return token;
+            }
+        }
     }
 
-    /// The person of a device, made when the device is new, and kept with the log.
+    /// The node a device's account, or a code of `/account`, is on, by the hash of its token or code: none for this one,
+    /// and on a server alone.
+    #[must_use]
+    pub fn account_home(&self, key: &str) -> Option<String> {
+        let placed = &self.node.as_ref()?.placed;
+        let node = crate::cluster::node_of(&placed.names, &format!("account:{key}"));
+        (node != placed.own).then(|| node.to_string())
+    }
+
+    /// The person of a device, made when the device is new, and kept with the log; on a node of a cluster, the person
+    /// the node of its account said, which the server asked when the window came.
     pub fn account(&mut self, token: &str) -> Value {
         let key = token_key(token);
-        if let Some(id) = self.devices.accounts.get(&key) {
+        if self.account_home(&key).is_some() {
+            if let Some(id) = self.devices.remote.get(&key) {
+                return id.clone();
+            }
+            // The server asks the node of the account before a window is bound, so this is a stranger here.
+            self.server_log("the account of a device is on another node, which was not asked");
+            return self.new_id();
+        }
+        self.account_of_key(&key)
+    }
+
+    /// On the node a device's account is on: its person, made when the device is new.
+    pub fn account_of_key(&mut self, key: &str) -> Value {
+        if let Some(id) = self.devices.accounts.get(key) {
             return id.clone();
         }
         let id = self.new_id();
-        self.keep_account(key, id.clone());
+        self.keep_account(key.to_string(), id.clone());
         id
+    }
+
+    /// The person of a device whose account is on another node, as that node said it.
+    pub fn know_account(&mut self, token: &str, id: Value) {
+        self.devices.remote.insert(token_key(token), id);
+    }
+
+    // The person of a device by the hash of its token: this node's account, or one another node said.
+    fn id_of_key(&self, key: &str) -> Option<&Value> {
+        self.devices.accounts.get(key).or_else(|| self.devices.remote.get(key))
     }
 
     fn keep_account(&mut self, key: String, id: Value) {
@@ -204,13 +263,13 @@ impl World {
     /// The person of a device: none when it is not one.
     #[must_use]
     pub fn person_of(&self, token: &str) -> Option<Value> {
-        self.devices.accounts.get(&token_key(token)).cloned()
+        self.id_of_key(&token_key(token)).cloned()
     }
 
     /// A device seen now, which its person's list of devices says.
     pub fn seen(&mut self, token: &str) {
         let key = token_key(token);
-        if self.devices.accounts.contains_key(&key) {
+        if self.id_of_key(&key).is_some() {
             let now = self.wall().unwrap_or(self.st.time);
             self.devices.seen.insert(key, now);
         }
@@ -265,7 +324,13 @@ impl World {
             let (key, _) = mine.remove(0);
             self.devices.links.remove(&key);
         }
-        let code = new_code();
+        // On a node of a cluster, a code is on the node its hash falls on, as an account is: this one.
+        let code = loop {
+            let code = new_code();
+            if self.account_home(&code_key(&code)).is_none() {
+                break code;
+            }
+        };
         self.devices.links.insert(code_key(&code), (id, now + CODE_LIFE_MS));
         code
     }
@@ -285,27 +350,39 @@ impl World {
     /// The token of a new device that is the person the code was made for, once; an address that keeps giving codes
     /// that are not there is told to wait.
     pub fn join(&mut self, code: &str, address: &str) -> Joined {
+        match self.take_code(code, address) {
+            Taken::Person(id) => Joined::Token(self.new_device(id)),
+            Taken::Unknown => Joined::Unknown,
+            Taken::Busy => Joined::Busy,
+        }
+    }
+
+    /// On the node a code is on: the person it was made for, once; an address that keeps giving codes that are not
+    /// there is told to wait.
+    pub fn take_code(&mut self, code: &str, address: &str) -> Taken {
         let now = self.wall().unwrap_or(self.st.time);
         if self.devices.failures.get(address).is_some_and(|(_, since)| now - since >= JOIN_WINDOW_MS) {
             self.devices.failures.remove(address);
         }
         let failed = self.devices.failures.get(address).copied();
         if failed.is_some_and(|(count, _)| count >= JOIN_FAILURES) {
-            return Joined::Busy;
+            return Taken::Busy;
         }
-        let key = code_key(code);
-        match self.devices.links.remove(&key) {
-            Some((id, expires)) if expires > now => {
-                let token = new_token();
-                self.keep_account(token_key(&token), id);
-                Joined::Token(token)
-            }
+        match self.devices.links.remove(&code_key(code)) {
+            Some((id, expires)) if expires > now => Taken::Person(id),
             _ => {
                 let (count, since) = failed.unwrap_or((0, now));
                 self.devices.failures.insert(address.to_string(), (count + 1, since));
-                Joined::Unknown
+                Taken::Unknown
             }
         }
+    }
+
+    /// A new device of a person, whose account is on this node: its token.
+    pub fn new_device(&mut self, id: Value) -> String {
+        let token = self.fresh_token();
+        self.keep_account(token_key(&token), id);
+        token
     }
 
     /// Whether the device that holds `token` was a person and is not now.
@@ -314,55 +391,75 @@ impl World {
         self.person_of(token).is_none()
     }
 
-    /// The devices of the person who holds `token`, this one first and then the last seen.
+    /// The devices of the person who holds `token`, this one first and then the last seen; on a node of a cluster,
+    /// with what the other nodes said of the person's devices, `others`.
     #[must_use]
-    pub fn devices(&self, token: &str) -> Vec<Device> {
+    pub fn devices(&self, token: &str, others: &[(String, Option<i64>)]) -> Vec<Device> {
         let mine = token_key(token);
-        let Some(id) = self.devices.accounts.get(&mine) else { return Vec::new() };
-        let mut out: Vec<Device> = self
-            .devices
-            .accounts
-            .iter()
-            .filter(|(_, other)| *other == id)
-            .map(|(key, _)| Device {
-                device: key.clone(),
-                current: *key == mine,
-                seen: self.devices.seen.get(key).copied(),
-            })
-            .collect();
+        let Some(id) = self.id_of_key(&mine) else { return Vec::new() };
+        let mut seen: Vec<(String, Option<i64>)> = Vec::new();
+        for (device, at) in self.devices_of(id).into_iter().chain(others.iter().cloned()) {
+            match seen.iter_mut().find(|(held, _)| *held == device) {
+                Some((_, before)) => *before = at.max(*before).or(*before),
+                None => seen.push((device, at)),
+            }
+        }
+        let mut out: Vec<Device> =
+            seen.into_iter().map(|(device, seen)| Device { current: device == mine, device, seen }).collect();
         out.sort_by(|a, b| b.current.cmp(&a.current).then(b.seen.unwrap_or(0).cmp(&a.seen.unwrap_or(0))));
         out
+    }
+
+    /// The devices of a person this node holds, or has seen of another node's, each with when this node last saw it.
+    #[must_use]
+    pub fn devices_of(&self, id: &Value) -> Vec<(String, Option<i64>)> {
+        let own = self.devices.accounts.iter().filter(|(_, other)| *other == id).map(|(key, _)| key);
+        let known = self
+            .devices
+            .remote
+            .iter()
+            .filter(|(key, other)| *other == id && self.devices.seen.contains_key(*key))
+            .map(|(key, _)| key);
+        let mut keys: Vec<&String> = own.chain(known).collect();
+        keys.sort();
+        keys.dedup();
+        keys.into_iter().map(|key| (key.clone(), self.devices.seen.get(key).copied())).collect()
     }
 
     /// Every device of a person stops being them, but the one `keep` names, or only the one `only` names; the codes
     /// not yet given go too when every other device does. The hashes of the tokens of the devices that went.
     pub fn sign_out(&mut self, id: &Value, keep: Option<&str>, only: Option<&str>) -> Vec<String> {
-        let gone: Vec<String> = self
-            .devices
-            .accounts
-            .iter()
-            .filter(|(key, other)| {
-                *other == id && keep != Some(key.as_str()) && only.is_none_or(|only| only == key.as_str())
-            })
-            .map(|(key, _)| key.clone())
-            .collect();
-        for key in &gone {
+        let going = |map: &std::collections::HashMap<String, Value>| -> Vec<String> {
+            map.iter()
+                .filter(|(key, other)| {
+                    *other == id && keep != Some(key.as_str()) && only.is_none_or(|only| only == key.as_str())
+                })
+                .map(|(key, _)| key.clone())
+                .collect()
+        };
+        let own = going(&self.devices.accounts);
+        let known = going(&self.devices.remote);
+        for key in &own {
             self.devices.accounts.remove(key);
+            self.devices.seen.remove(key);
+        }
+        for key in &known {
+            self.devices.remote.remove(key);
             self.devices.seen.remove(key);
         }
         if only.is_none() {
             self.devices.links.retain(|_, (held, _)| held != id);
         }
-        if !gone.is_empty() {
+        if !own.is_empty() {
             self.save_accounts();
         }
-        gone
+        own.into_iter().chain(known).collect()
     }
 
     /// Every other device of the person who holds `token` signed out, or the one `device` names: how many were.
     pub fn sign_out_others(&mut self, token: &str, device: Option<&str>) -> usize {
         let mine = token_key(token);
-        let Some(id) = self.devices.accounts.get(&mine).cloned() else { return 0 };
+        let Some(id) = self.id_of_key(&mine).cloned() else { return 0 };
         self.sign_out(&id, Some(&mine), device).len()
     }
 
@@ -370,6 +467,29 @@ impl World {
     pub fn unlink_operator(&mut self) -> usize {
         let id = self.st.operator_id.clone();
         self.sign_out(&id, None, None).len()
+    }
+
+    /// The windows of the nodes that said nothing of them for thirty seconds, down or cut off from this one, no longer
+    /// counted here: the screens whose presence changed, for their windows to be told.
+    pub fn expire_presence(&mut self) -> Vec<Arc<str>> {
+        let now = self.wall().unwrap_or(self.st.time);
+        let quiet: Vec<String> = self
+            .devices
+            .presence_said
+            .iter()
+            .filter(|(_, at)| now - **at >= PRESENCE_SAID_MS)
+            .map(|(node, _)| node.clone())
+            .collect();
+        let mut screens: Vec<Arc<str>> = Vec::new();
+        for node in quiet {
+            self.devices.presence_said.remove(&node);
+            for screen in self.drop_presence(&node) {
+                if !screens.contains(&screen) {
+                    screens.push(screen);
+                }
+            }
+        }
+        screens
     }
 
     /// A message of another system through a gate: its body, JSON, `{"key", "call", "args"}`, signed whole with an

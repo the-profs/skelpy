@@ -3,8 +3,9 @@
 //! build's, byte for byte, with its headers.
 
 use crate::Options;
+use crate::cluster::{self, Link};
 use crate::hand::{self, Hand};
-use crate::host::Handle;
+use crate::host::{Ended, Handle};
 use crate::live::{self, WINDOW_FRAME_BYTES};
 use crate::page::{self, ACCOUNT_PAGE, PAGE_HEADERS, asset_headers, cookie_token, same_origin, session_cookie};
 use http_body_util::{BodyExt, Full, Limited};
@@ -17,7 +18,7 @@ use skelpy_core::value::json::{Json, parse_json};
 use skelpy_core::value::{Value, codec};
 use skelpy_runtime::world::Outcome;
 use skelpy_runtime::world::operator::{READS, Stamp, read_name};
-use skelpy_runtime::world::serve::{GATE_BYTES, Joined};
+use skelpy_runtime::world::serve::{GATE_BYTES, Joined, token_key};
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -49,6 +50,8 @@ pub(crate) struct Shared {
     pub(crate) reach: String,
     /// What this server says of itself in the log's holder.
     pub(crate) holder: String,
+    /// On a node of a cluster, the way to the others.
+    pub(crate) cluster: Option<Arc<Link>>,
 }
 
 /// The answer to a request, from the address of its socket.
@@ -59,9 +62,23 @@ pub(crate) async fn answer(shared: Arc<Shared>, mut req: Request<Incoming>, peer
     }
     let path = req.uri().path().to_string();
     let method = req.method().clone();
+    // What another node of the cluster sends: a message, a copy of its state, its windows, a call of a domain this one
+    // holds, or what the accounts here are asked. The windows here are told what it changed.
+    if let Some(link) = &shared.cluster
+        && path.starts_with(cluster::ROUTES)
+    {
+        return cluster::route(&shared, link, req).await;
+    }
     if let Some(gate) = path.strip_prefix(page::GATES).and_then(|rest| rest.strip_prefix('/'))
         && method == Method::POST
     {
+        if shared.cluster.is_some() {
+            let failure = Json::Text("a gate is not served on a node of a cluster yet".into());
+            return json(
+                StatusCode::NOT_IMPLEMENTED,
+                &Json::Object(vec![("ok".into(), Json::Bool(false)), ("failure".into(), failure)]),
+            );
+        }
         let gate = decode_component(gate).unwrap_or_default();
         return deliver(&shared, req, gate).await;
     }
@@ -161,7 +178,7 @@ async fn deliver(shared: &Arc<Shared>, req: Request<Incoming>, gate: String) -> 
     let Some(answered) = shared.handle.ask(move |host| host.deliver(&gate, &body, &signature)).await else {
         return stopped();
     };
-    let Ok(((outcome, _), duplicate, why)) = answered.await else { return stopped() };
+    let Ok((Ended { outcome, .. }, duplicate, why)) = answered.await else { return stopped() };
     gate_answer(&outcome, duplicate, why.as_deref())
 }
 
@@ -172,6 +189,9 @@ async fn live_socket(shared: &Arc<Shared>, req: &mut Request<Incoming>, peer: So
     }
     let (token, fresh) = device(shared, req).await;
     let address = address_of(shared, req, peer);
+    if !fresh && !account_known(shared, &token).await {
+        return text(StatusCode::SERVICE_UNAVAILABLE, "the node of this account does not answer");
+    }
     let admitted = {
         let (token, address) = (token.clone(), address.clone());
         shared.handle.ask(move |host| host.world.admit(&address, &token)).await.unwrap_or(false)
@@ -242,52 +262,10 @@ async fn operator(shared: &Arc<Shared>, req: Request<Incoming>, peer: SocketAddr
     if op.is_some() && !local {
         return text(StatusCode::FORBIDDEN, "forbidden");
     }
-    match op {
-        Some(Value::Text(op)) if &**op == "operator-link" => {
-            let Some(code) = shared.handle.ask(|host| host.world.operator_code()).await else { return stopped() };
-            return json(
-                StatusCode::OK,
-                &Json::Object(vec![
-                    ("ok".into(), Json::Bool(true)),
-                    ("code".into(), Json::Text(code)),
-                    ("minutes".into(), Json::Int(5)),
-                ]),
-            );
-        }
-        Some(Value::Text(op)) if &**op == "operator-unlink" => {
-            let gone = shared
-                .handle
-                .ask(|host| {
-                    let gone = host.world.unlink_operator();
-                    // A window that was the operator is closed now, and comes back as a stranger.
-                    host.close_signed_out();
-                    gone
-                })
-                .await
-                .unwrap_or(0);
-            return json(
-                StatusCode::OK,
-                &Json::Object(vec![("ok".into(), Json::Bool(true)), ("gone".into(), Json::Int(count(gone)))]),
-            );
-        }
-        Some(Value::Text(op)) if &**op == "copy" && shared.opts.log.is_some() => {
-            let Some(Value::Text(dest)) = asked.field("dest") else {
-                return text(StatusCode::BAD_REQUEST, "bad request");
-            };
-            let dest = dest.to_string();
-            let copied = shared.handle.ask(move |host| host.world.copy_log(&dest)).await;
-            let body = match copied {
-                Some(Ok((bytes, path))) => vec![
-                    ("ok".into(), Json::Bool(true)),
-                    ("bytes".into(), Json::Int(i64::try_from(bytes).unwrap_or(i64::MAX))),
-                    ("path".into(), Json::Text(path)),
-                ],
-                Some(Err(why)) => vec![("ok".into(), Json::Bool(false)), ("failure".into(), Json::Text(why))],
-                None => return stopped(),
-            };
-            return json(StatusCode::OK, &Json::Object(body));
-        }
-        _ => {}
+    if let Some(Value::Text(op)) = op
+        && let Some(answer) = operator_op(shared, op, &asked).await
+    {
+        return answer;
     }
     let (Some(Value::Text(effect)), Some(Value::List(args))) = (asked.field("effect"), asked.field("args")) else {
         return text(StatusCode::BAD_REQUEST, "bad request");
@@ -295,14 +273,38 @@ async fn operator(shared: &Arc<Shared>, req: Request<Incoming>, peer: SocketAddr
     let (effect, args) = (effect.to_string(), args.iter().cloned().collect::<Vec<_>>());
     // The organisation the call runs in, in a program with a tenant, which a stamp signs too.
     let place = asked.field("in").filter(|place| matches!(place, Value::Id(_))).cloned();
+    // On a node of a cluster, a call of a domain another node holds runs there: sent on when it came from this machine,
+    // and otherwise answered with the node, which a signed call is sent to.
+    if let Some(link) = &shared.cluster {
+        let away = {
+            let (effect, args, place) = (effect.clone(), args.clone(), place.clone());
+            shared.handle.ask(move |host| host.world.operator_route(&effect, &args, place.as_ref())).await.flatten()
+        };
+        if let Some(away) = away {
+            if !local {
+                let failure = format!("elsewhere: {effect} runs on node {}", away.node);
+                return json(
+                    StatusCode::OK,
+                    &Json::Object(vec![("ok".into(), Json::Bool(false)), ("failure".into(), Json::Text(failure))]),
+                );
+            }
+            let outcome = link.forward(&shared.handle, &effect, away, args, "").await;
+            return operator_answer(&outcome, Vec::new());
+        }
+    }
     let Some(answered) =
         shared.handle.ask(move |host| host.operator_call(&effect, args, place.as_ref(), stamp.as_ref())).await
     else {
         return stopped();
     };
-    let Ok((outcome, erasing)) = answered.await else { return stopped() };
+    let Ok(Ended { outcome, erasing, .. }) = answered.await else { return stopped() };
+    operator_answer(&outcome, erasing)
+}
+
+// How a call of the operator ended, as JSON.
+fn operator_answer(outcome: &Outcome, erasing: Vec<String>) -> Answer {
     let mut body: Vec<(String, Json)> = vec![("ok".into(), Json::Bool(outcome.ok()))];
-    match &outcome {
+    match outcome {
         Outcome::Done(result) => body.push(("result".into(), Json::Text(result.result_text()))),
         Outcome::Failed(failure) => body.push(("failure".into(), Json::Text(failure.clone()))),
         Outcome::Rejected(reject) => body.push(("reject".into(), Json::Text(reject.clone()))),
@@ -313,6 +315,67 @@ async fn operator(shared: &Arc<Shared>, req: Request<Incoming>, peer: SocketAddr
         body.push(("erasing".into(), Json::List(erasing.into_iter().map(Json::Text).collect())));
     }
     json(StatusCode::OK, &Json::Object(body))
+}
+
+// What the operator asks of the server from this machine that is not a call: a code for the operator's window, the
+// operator's devices signed out, or a copy of the log. None for what is not one of these.
+async fn operator_op(shared: &Arc<Shared>, op: &str, asked: &Value) -> Option<Answer> {
+    match op {
+        "operator-link" => {
+            let Some(code) = shared.handle.ask(|host| host.world.operator_code()).await else { return Some(stopped()) };
+            Some(json(
+                StatusCode::OK,
+                &Json::Object(vec![
+                    ("ok".into(), Json::Bool(true)),
+                    ("code".into(), Json::Text(code)),
+                    ("minutes".into(), Json::Int(5)),
+                ]),
+            ))
+        }
+        "operator-unlink" => {
+            let gone = match &shared.cluster {
+                // On a node of a cluster, the operator's devices are signed out on every node.
+                Some(link) => {
+                    let Some(id) = shared.handle.ask(|host| host.world.operator_id().clone()).await else {
+                        return Some(stopped());
+                    };
+                    link.sign_out_everywhere(&shared.handle, id, None, None).await
+                }
+                None => shared
+                    .handle
+                    .ask(|host| {
+                        let gone = host.world.unlink_operator();
+                        // A window that was the operator is closed now, and comes back as a stranger.
+                        host.close_signed_out();
+                        gone
+                    })
+                    .await
+                    .unwrap_or(0),
+            };
+            Some(json(
+                StatusCode::OK,
+                &Json::Object(vec![("ok".into(), Json::Bool(true)), ("gone".into(), Json::Int(count(gone)))]),
+            ))
+        }
+        "copy" if shared.opts.log.is_some() => {
+            let Some(Value::Text(dest)) = asked.field("dest") else {
+                return Some(text(StatusCode::BAD_REQUEST, "bad request"));
+            };
+            let dest = dest.to_string();
+            let copied = shared.handle.ask(move |host| host.world.copy_log(&dest)).await;
+            let body = match copied {
+                Some(Ok((bytes, path))) => vec![
+                    ("ok".into(), Json::Bool(true)),
+                    ("bytes".into(), Json::Int(i64::try_from(bytes).unwrap_or(i64::MAX))),
+                    ("path".into(), Json::Text(path)),
+                ],
+                Some(Err(why)) => vec![("ok".into(), Json::Bool(false)), ("failure".into(), Json::Text(why))],
+                None => return Some(stopped()),
+            };
+            Some(json(StatusCode::OK, &Json::Object(body)))
+        }
+        _ => None,
+    }
 }
 
 // A read of an agent, answered as JSON.
@@ -372,9 +435,12 @@ async fn account(shared: &Arc<Shared>, req: Request<Incoming>, peer: SocketAddr,
     if !same_origin(header(&req, "origin"), header(&req, "host")) {
         return text(StatusCode::FORBIDDEN, "origin");
     }
-    let (token, _) = device(shared, &req).await;
+    let (token, fresh) = device(shared, &req).await;
     let address = address_of(shared, &req, peer);
     let secure = secure(shared, &req);
+    if !fresh && !account_known(shared, &token).await {
+        return text(StatusCode::SERVICE_UNAVAILABLE, "the node of this account does not answer");
+    }
     match step {
         "link" => {
             let code = shared.handle.ask(move |host| host.world.link_code(&token)).await.flatten();
@@ -392,7 +458,15 @@ async fn account(shared: &Arc<Shared>, req: Request<Incoming>, peer: SocketAddr,
                 Some(Json::Text(code)) => code.clone(),
                 _ => String::new(),
             };
-            match shared.handle.ask(move |host| host.world.join(&code, &address)).await {
+            let joined = match &shared.cluster {
+                // On a node of a cluster, a code is taken on the node it is on.
+                Some(link) => match link.join(&shared.handle, code, address).await {
+                    Some(joined) => Some(joined),
+                    None => return text(StatusCode::SERVICE_UNAVAILABLE, "the node of this code does not answer"),
+                },
+                None => shared.handle.ask(move |host| host.world.join(&code, &address)).await,
+            };
+            match joined {
                 Some(Joined::Token(token)) => {
                     let mut answer = text(StatusCode::OK, "joined");
                     let headers = answer.headers_mut();
@@ -407,22 +481,7 @@ async fn account(shared: &Arc<Shared>, req: Request<Incoming>, peer: SocketAddr,
                 None => stopped(),
             }
         }
-        "devices" => {
-            let devices = shared.handle.ask(move |host| host.world.devices(&token)).await.unwrap_or_default();
-            let listed = devices
-                .into_iter()
-                .map(|device| {
-                    Json::Object(vec![
-                        ("device".into(), Json::Text(device.device)),
-                        ("current".into(), Json::Bool(device.current)),
-                        ("seen".into(), device.seen.map_or(Json::Null, Json::Int)),
-                    ])
-                })
-                .collect();
-            let mut answer = json(StatusCode::OK, &Json::Object(vec![("devices".into(), Json::List(listed))]));
-            answer.headers_mut().insert("cache-control", HeaderValue::from_static("no-store"));
-            answer
-        }
+        "devices" => devices(shared, token).await,
         "others" => {
             // One device the list names, or every other one.
             let body = read_json(req).await;
@@ -430,23 +489,63 @@ async fn account(shared: &Arc<Shared>, req: Request<Incoming>, peer: SocketAddr,
                 Some(Json::Text(device)) => Some(device.clone()),
                 _ => None,
             };
-            let gone = shared
-                .handle
-                .ask(move |host| {
-                    let gone = host.world.sign_out_others(&token, device.as_deref());
-                    // A window of a device that was signed out is closed now, and comes back as a stranger.
-                    host.close_signed_out();
-                    gone
-                })
-                .await
-                .unwrap_or(0);
-            json(
-                StatusCode::OK,
-                &Json::Object(vec![("gone".into(), Json::Int(i64::try_from(gone).unwrap_or(i64::MAX)))]),
-            )
+            sign_out_others(shared, token, device).await
         }
         _ => text(StatusCode::NOT_FOUND, "not found"),
     }
+}
+
+// The person's devices, this one first; on a node of a cluster, with what the other nodes say of them.
+async fn devices(shared: &Arc<Shared>, token: String) -> Answer {
+    // On a node of a cluster, with what the other nodes say of the person's devices.
+    let others = match &shared.cluster {
+        Some(link) => {
+            let asked = token.clone();
+            match shared.handle.ask(move |host| host.world.person_of(&asked)).await.flatten() {
+                Some(person) => link.devices_elsewhere(&person).await,
+                None => Vec::new(),
+            }
+        }
+        None => Vec::new(),
+    };
+    let devices = shared.handle.ask(move |host| host.world.devices(&token, &others)).await.unwrap_or_default();
+    let listed = devices
+        .into_iter()
+        .map(|device| {
+            Json::Object(vec![
+                ("device".into(), Json::Text(device.device)),
+                ("current".into(), Json::Bool(device.current)),
+                ("seen".into(), device.seen.map_or(Json::Null, Json::Int)),
+            ])
+        })
+        .collect();
+    let mut answer = json(StatusCode::OK, &Json::Object(vec![("devices".into(), Json::List(listed))]));
+    answer.headers_mut().insert("cache-control", HeaderValue::from_static("no-store"));
+    answer
+}
+
+// The person's other devices signed out, or the one `device` names; on a node of a cluster, on every node.
+async fn sign_out_others(shared: &Arc<Shared>, token: String, device: Option<String>) -> Answer {
+    if let Some(link) = &shared.cluster {
+        let asked = token.clone();
+        let person = shared.handle.ask(move |host| host.world.person_of(&asked)).await.flatten();
+        let gone = match person {
+            Some(person) => link.sign_out_everywhere(&shared.handle, person, Some(token_key(&token)), device).await,
+            None => 0,
+        };
+        return json(StatusCode::OK, &Json::Object(vec![("gone".into(), Json::Int(count(gone)))]));
+    }
+    let gone = shared
+        .handle
+        .ask(move |host| {
+            let gone = host.world.sign_out_others(&token, device.as_deref());
+            // A window of a device that was signed out is closed now, and comes back as a stranger.
+            host.close_signed_out();
+            gone
+        })
+        .await
+        .unwrap_or(0);
+    json(StatusCode::OK, &Json::Object(vec![("gone".into(), Json::Int(i64::try_from(gone).unwrap_or(i64::MAX)))]))
 }
 
 // How a gate's message ended, for its sender.
@@ -480,6 +579,14 @@ fn gate_answer(outcome: &Outcome, duplicate: bool, why: Option<&str>) -> Answer 
         answer.headers_mut().insert("retry-after", HeaderValue::from_static("1"));
     }
     answer
+}
+
+// On a node of a cluster, whether the person of a device is known here: asked of the node its account is on when not.
+async fn account_known(shared: &Arc<Shared>, token: &str) -> bool {
+    match &shared.cluster {
+        Some(link) => link.resolve_account(&shared.handle, token).await,
+        None => true,
+    }
 }
 
 // The device of a request: the token of its cookie, or a new one, and whether it is new.

@@ -4,12 +4,14 @@
 //! One thread holds the world and runs what each request and each window asks of it, one after another
 //! (`host`); the network is served by tasks of their own, which read, write, and wait without holding it.
 
+mod cluster;
 pub mod hand;
 mod host;
 mod live;
 pub mod page;
 mod routes;
 
+pub use cluster::Cluster;
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper_util::rt::TokioIo;
@@ -45,6 +47,8 @@ pub struct Options {
     pub trust_proxy: bool,
     /// The token the operator's route takes from this machine, written in the log's lock, which only its user reads.
     pub operator_token: String,
+    /// The cluster this server is a node of, when it is one.
+    pub cluster: Option<Cluster>,
 }
 
 /// A server listening.
@@ -118,8 +122,16 @@ pub fn serve(world: World, opts: Options) -> Result<Server, String> {
         if opts.slow { " --slow" } else { "" },
         if opts.at.is_some() { " --at" } else { "" },
     );
+    let link = opts.cluster.clone().map(|cluster| Arc::new(cluster::Link::new(cluster)));
     let opts = Arc::new(opts);
-    let handle = host::start(world, opts.clone(), runtime.handle().clone());
+    let handle = host::start(world, opts.clone(), runtime.handle().clone(), link.clone());
+    // A node hands its messages to the nodes of their effects' domains; a world shown at an instant runs nothing.
+    if let Some(link) = &link
+        && opts.at.is_none()
+    {
+        let _entered = runtime.enter();
+        cluster::start_sender(link.clone(), handle.clone());
+    }
     let shared = Arc::new(routes::Shared {
         handle,
         opts,
@@ -129,6 +141,7 @@ pub fn serve(world: World, opts: Options) -> Result<Server, String> {
         passing: AtomicUsize::new(0),
         reach,
         holder,
+        cluster: link,
     });
     let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
     let accepting = shared.clone();

@@ -100,8 +100,26 @@ impl World {
     /// # Panics
     /// When the system gives no randomness, of which a new log's salt is made.
     pub fn open(prog: &Arc<Program>, path: &Path, ids: Ids) -> Result<World, Vec<String>> {
+        World::open_as(prog, path, World::new(prog.clone(), ids))
+    }
+
+    /// A world that is a node of a cluster, on its log, as `open` opens one.
+    ///
+    /// # Errors
+    /// As `open`.
+    pub fn open_node(
+        prog: &Arc<Program>,
+        path: &Path,
+        ids: Ids,
+        placed: Arc<crate::cluster::Placed>,
+    ) -> Result<World, Vec<String>> {
+        World::open_as(prog, path, World::on_node(prog.clone(), ids, placed, None, None))
+    }
+
+    // A world, as it starts, on its log.
+    fn open_as(prog: &Arc<Program>, path: &Path, made: World) -> Result<World, Vec<String>> {
         take_over(path).map_err(|why| vec![why])?;
-        let mut world = World::new(prog.clone(), ids);
+        let mut world = made;
         if !path.exists() {
             let mut salt = [0u8; 16];
             ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut salt)

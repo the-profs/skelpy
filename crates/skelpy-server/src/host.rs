@@ -4,6 +4,7 @@
 //! task of the network writes it out. Between jobs the thread waits for the next, or for what falls due on the clock.
 
 use crate::Options;
+use crate::cluster::Link;
 use crate::page::{self, Sheet, digest};
 use skelpy_core::check::program::Program;
 use skelpy_core::log::event::record;
@@ -11,7 +12,7 @@ use skelpy_core::map::Map;
 use skelpy_core::value::{Value, base64, codec};
 use skelpy_runtime::world::operator::Stamp;
 use skelpy_runtime::world::serve::wall_clock;
-use skelpy_runtime::world::{Outcome, Thrown, World};
+use skelpy_runtime::world::{Elsewhere, Outcome, Thrown, World};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::time::Duration;
@@ -96,18 +97,41 @@ pub(crate) struct Host {
     merging: bool,
     turn_from: Option<i64>,
     after: Vec<(UnboundedSender<Out>, Out)>,
+    /// On a node of a cluster, the way to the others, and for each window, the calls it sends to the nodes of their
+    /// domains, one after another, each once the one before it is answered, so they run in the order it made them.
+    cluster: Option<Arc<Link>>,
+    forwarding: Map<Arc<str>, UnboundedSender<Forwarded>>,
+}
+
+/// A call of a window sent to the node of its domain.
+struct Forwarded {
+    effect: String,
+    away: Elsewhere,
+    args: Vec<Value>,
+    id: String,
 }
 
 /// An answer the turn gives once what it committed is on disk.
 type Reply = Box<dyn FnOnce() + Send>;
 
-/// How an operator's call ended, and the services a forget asked to delete the person that have not said they did.
-pub(crate) type Ended = (Outcome, Vec<String>);
+/// How a call of the operator, of a gate, or of another node ended: its outcome, the services a forget asked to delete
+/// the person that have not said they did, and the number of the last commit when it did, which another node waits for
+/// its copy to hold.
+pub(crate) struct Ended {
+    pub(crate) outcome: Outcome,
+    pub(crate) erasing: Vec<String>,
+    pub(crate) seq: i64,
+}
 type Answered = tokio::sync::oneshot::Sender<Ended>;
 
 /// The world's thread started: it runs each job sent to the handle it gives, and what falls due on the clock, until
 /// every handle is gone.
-pub(crate) fn start(mut world: World, opts: Arc<Options>, net: tokio::runtime::Handle) -> Handle {
+pub(crate) fn start(
+    mut world: World,
+    opts: Arc<Options>,
+    net: tokio::runtime::Handle,
+    cluster: Option<Arc<Link>>,
+) -> Handle {
     let (jobs, queue) = std::sync::mpsc::channel::<Job>();
     // The commits of a turn share one wait for the disk, and nothing of them goes out before; what is asked of other
     // systems is asked off this thread.
@@ -132,6 +156,8 @@ pub(crate) fn start(mut world: World, opts: Arc<Options>, net: tokio::runtime::H
         merging,
         turn_from: None,
         after: Vec::new(),
+        cluster,
+        forwarding: Map::default(),
     };
     std::thread::Builder::new()
         .name("skelpy-world".into())
@@ -232,6 +258,10 @@ impl Host {
     pub(crate) fn committed(&mut self) {
         if !self.merging {
             self.broadcast(false, None);
+        }
+        // On a node of a cluster, what the commit sends the others goes at once.
+        if let Some(link) = &self.cluster {
+            link.kick.notify_one();
         }
     }
 
@@ -345,6 +375,7 @@ impl Host {
         let Some(window) = self.windows.remove(name) else { return };
         self.order.retain(|held| &**held != name);
         self.live.retain(|(held, _), _| &**held != name);
+        self.forwarding.remove(name);
         let screen: Arc<str> = self.world.screen_name(name).into();
         self.world.close(name);
         self.world.leave(&window.address, &window.token);
@@ -520,11 +551,19 @@ impl Host {
     // A call of a window: answered when it ends, after what it committed is sent to the windows; one that waits behind
     // another is answered when it runs.
     fn call(&mut self, name: &Arc<str>, msg: &Value) -> Result<(), Thrown> {
+        let (effect, args, id) = (text(msg, "name"), list(msg, "args"), text(msg, "id"));
+        // On a node of a cluster, a call of a domain another node holds runs there, as this person.
+        if let Some(link) = &self.cluster
+            && let Some(away) = self.world.route_of(effect, name, &args, None)
+        {
+            let link = link.clone();
+            let forwarded = Forwarded { effect: effect.to_string(), away, args, id: id.to_string() };
+            self.forward(&link, name, forwarded);
+            return Ok(());
+        }
         let (screen, place) = (self.world.screen_name(name), self.world.place_of(name));
         let before = self.world.seq();
-        let id = text(msg, "id");
-        let (outcome, kept) =
-            self.world.window_call(text(msg, "name"), name, list(msg, "args"), (!id.is_empty()).then_some(id));
+        let (outcome, kept) = self.world.window_call(effect, name, args, (!id.is_empty()).then_some(id));
         if matches!(outcome, Outcome::Waiting) {
             return Ok(());
         }
@@ -540,6 +579,36 @@ impl Host {
             self.answer_woken();
         }
         Ok(())
+    }
+
+    // A call of a window sent to the node of its domain, after the ones the window sent before it; answered here once
+    // it is answered there, and this node's copy holds what it committed.
+    fn forward(&mut self, link: &Arc<Link>, name: &Arc<str>, call: Forwarded) {
+        let queue = self.forwarding.entry(name.clone()).or_insert_with(|| {
+            let (queue, mut calls) = tokio::sync::mpsc::unbounded_channel::<Forwarded>();
+            let (link, handle, name) = (link.clone(), Handle(self.jobs.clone()), name.clone());
+            self.net.spawn(async move {
+                while let Some(call) = calls.recv().await {
+                    let outcome = link.forward(&handle, &call.effect, call.away, call.args, &call.id).await;
+                    let (name, id) = (name.clone(), call.id);
+                    handle.tell(move |host| host.forwarded(&name, &id, &outcome));
+                }
+            });
+            queue
+        });
+        let _ = queue.send(call);
+    }
+
+    // What the node of a call's domain answered: the window that made it is told.
+    fn forwarded(&mut self, name: &Arc<str>, id: &str, outcome: &Outcome) {
+        if !self.windows.contains_key(name) {
+            return;
+        }
+        let (screen, place) = (self.world.screen_name(name), self.world.place_of(name));
+        let seq = self.world.seq();
+        if let Err(thrown) = self.finish(name, id, outcome, seq, &screen, &place) {
+            self.thrown(&thrown);
+        }
     }
 
     // The call of an input that calls as it is typed: it runs once the typing pauses, and only the last of what was
@@ -656,8 +725,40 @@ impl Host {
             Some(person) if outcome.ok() => self.world.erasing(person),
             _ => Vec::new(),
         };
+        let seq = self.world.seq();
         self.later(move || {
-            let _ = answer.send((outcome, erasing));
+            let _ = answer.send(Ended { outcome, erasing, seq });
+        });
+        answered
+    }
+
+    /// A call another node sent here, its domain's: run as the person who made it, in the organisation it was made in,
+    /// and answered when it ends with the number of the last commit, which the other node waits for its copy to hold.
+    pub(crate) fn node_call(
+        &mut self,
+        effect: &str,
+        caller: Value,
+        args: Vec<Value>,
+        id: Option<&str>,
+        tenant: Option<&Value>,
+    ) -> tokio::sync::oneshot::Receiver<Ended> {
+        let (answer, answered) = tokio::sync::oneshot::channel();
+        self.asked += 1;
+        // A call that waits is answered by the id it waits under: the one the window gave, or one of this server's.
+        let id = id.map_or_else(|| format!("node-{}", self.asked), str::to_string);
+        let as_: Arc<str> = format!("@{}", caller.key()).into();
+        let before = self.world.seq();
+        let outcome = self.world.call_from(effect, caller, args, Some(&id), tenant);
+        if self.world.seq() != before {
+            self.committed();
+        }
+        if matches!(outcome, Outcome::Waiting) {
+            self.waits.insert((as_, id), answer);
+            return answered;
+        }
+        let seq = self.world.seq();
+        self.later(move || {
+            let _ = answer.send(Ended { outcome, erasing: Vec::new(), seq });
         });
         answered
     }
@@ -690,8 +791,10 @@ impl Host {
             });
             return answered;
         }
+        let seq = self.world.seq();
         self.later(move || {
-            let _ = answer.send(((delivered.outcome, Vec::new()), delivered.duplicate, delivered.why));
+            let ended = Ended { outcome: delivered.outcome, erasing: Vec::new(), seq };
+            let _ = answer.send((ended, delivered.duplicate, delivered.why));
         });
         answered
     }
@@ -700,8 +803,9 @@ impl Host {
     pub(crate) fn answer_woken(&mut self) {
         for woken in self.world.take_woken() {
             if let Some(answer) = self.waits.remove(&(woken.window.clone(), woken.id.clone())) {
+                let seq = self.world.seq();
                 self.later(move || {
-                    let _ = answer.send((woken.outcome, Vec::new()));
+                    let _ = answer.send(Ended { outcome: woken.outcome, erasing: Vec::new(), seq });
                 });
                 continue;
             }
