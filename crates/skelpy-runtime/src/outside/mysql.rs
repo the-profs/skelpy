@@ -6,19 +6,15 @@
 
 use super::Written;
 use super::rows::Cell;
-use super::wire::{Address, Reader};
+use super::tls::{Mode, NOT_OFFERED, Stream, Tls, seal};
+use super::wire::{Address, Reader, dial};
 use skelpy_core::value::Value;
 use skelpy_core::value::json::Json;
 use std::collections::HashMap;
 use std::io::{Read, Write};
-use std::net::{TcpStream, ToSocketAddrs};
-use std::time::Duration;
 
 /// The table that holds the key of each write that was done.
 const DONE_TABLE: &str = super::sqlite::DONE_TABLE;
-
-const CONNECT: Duration = Duration::from_secs(5);
-const ANSWER: Duration = Duration::from_mins(1);
 
 /// How long a read runs before MySQL stops it, in milliseconds.
 pub const STATEMENT_MS: u64 = 5000;
@@ -161,6 +157,7 @@ fn params_in(order: &[usize], values: &[Value]) -> Result<Vec<Param>, String> {
 /// A connection to MySQL, opened when it is first asked, and again after it failed.
 pub struct Mysql {
     address: Address,
+    tls: Tls,
     reader: Option<Conn>,
     writer: Option<Conn>,
     table_made: bool,
@@ -170,16 +167,11 @@ impl Mysql {
     /// The database at an address, `mysql://user:password@host:3306/name`.
     ///
     /// # Errors
-    /// An address that does not read, or that asks for a connection this build does not make.
+    /// An address that does not read, or whose mode of TLS is none of the six.
     pub fn new(url: &str) -> Result<Mysql, String> {
         let address = Address::parse(url, &["mysql"], 3306)?;
-        if matches!(
-            address.option("ssl-mode").or_else(|| address.option("sslmode")),
-            Some("REQUIRED" | "VERIFY_CA" | "VERIFY_IDENTITY" | "require")
-        ) {
-            return Err("a connection to MySQL over TLS is not in the build in Rust yet".into());
-        }
-        Ok(Mysql { address, reader: None, writer: None, table_made: false })
+        let tls = Tls::of(&address)?;
+        Ok(Mysql { address, tls, reader: None, writer: None, table_made: false })
     }
 
     /// The rows of a query, at most one more than `limit`, so a query that gives too many is known.
@@ -193,8 +185,8 @@ impl Mysql {
             "select /*+ MAX_EXECUTION_TIME({STATEMENT_MS}) */ * from ({text}) as skelpy_rows limit {}",
             limit + 1
         );
-        let address = self.address.clone();
-        let conn = connected(&mut self.reader, &address)?;
+        let (address, tls) = (self.address.clone(), self.tls.clone());
+        let conn = connected(&mut self.reader, &address, &tls)?;
         let ran = conn.execute(&statement, &params).map(|(_, rows, _)| rows);
         if matches!(ran, Err(Failure::Link(_))) {
             self.reader = None;
@@ -210,9 +202,9 @@ impl Mysql {
     pub fn exec(&mut self, sql: &str, values: &[Value], key: &str, hash: &str) -> Result<Written, (String, bool)> {
         let (text, order) = mysql_form(plain(sql));
         let params = params_in(&order, values).map_err(|why| (why, false))?;
-        let address = self.address.clone();
+        let (address, tls) = (self.address.clone(), self.tls.clone());
         let made = self.table_made;
-        let conn = connected(&mut self.writer, &address).map_err(|failure| failure.of_write())?;
+        let conn = connected(&mut self.writer, &address, &tls).map_err(|failure| failure.of_write())?;
         let ran = (|| -> Result<Written, Failure> {
             if !made {
                 conn.query(&format!(
@@ -276,8 +268,8 @@ impl Mysql {
     /// What the server said of the statement, with its number, or why it could not be reached.
     pub fn describe(&mut self, sql: &str, write: bool) -> Result<super::check::Description, String> {
         let (text, order) = mysql_form(plain(sql));
-        let address = self.address.clone();
-        let conn = connected(&mut self.reader, &address).map_err(|failure| failure.said())?;
+        let (address, tls) = (self.address.clone(), self.tls.clone());
+        let conn = connected(&mut self.reader, &address, &tls).map_err(|failure| failure.said())?;
         let described = (|| -> Result<super::check::Description, Failure> {
             conn.query("start transaction")?;
             conn.execute("set @skelpy_check = ?", &[Param::Text(text.clone())])?;
@@ -312,9 +304,9 @@ impl Mysql {
     }
 }
 
-fn connected<'c>(slot: &'c mut Option<Conn>, address: &Address) -> Result<&'c mut Conn, Failure> {
+fn connected<'c>(slot: &'c mut Option<Conn>, address: &Address, tls: &Tls) -> Result<&'c mut Conn, Failure> {
     if slot.is_none() {
-        *slot = Some(Conn::open(address)?);
+        *slot = Some(Conn::open(address, tls)?);
     }
     slot.as_mut().ok_or_else(|| Failure::Link("the connection is not open".into()))
 }
@@ -366,10 +358,12 @@ fn kind_of(column: &Column) -> String {
 // 4.1, transactions, the secure exchange of passwords, many results, the ways of proving who connects by their names
 // with data of any length, and an OK in place of the EOF that ended a list.
 const CAPABILITIES: u32 = 0x1 | 0x4 | 0x8 | 0x200 | 0x2000 | 0x8000 | 0x2_0000 | 0x8_0000 | 0x20_0000 | 0x100_0000;
+// The capability of a client that asks for TLS, and of a server that speaks it.
+const CLIENT_SSL: u32 = 0x800;
 
 // A connection, the number of its next packet, and its statements prepared, by their text.
 struct Conn {
-    stream: TcpStream,
+    stream: Stream,
     seq: u8,
     prepared: HashMap<String, (u32, u16)>,
 }
@@ -457,17 +451,9 @@ fn scramble(plugin: &str, password: &str, nonce: &[u8]) -> Vec<u8> {
 }
 
 impl Conn {
-    fn open(address: &Address) -> Result<Conn, Failure> {
-        let place = (address.host.as_str(), address.port)
-            .to_socket_addrs()
-            .map_err(|err| link(&err))?
-            .next()
-            .ok_or_else(|| Failure::Link(format!("{} is not found", address.host)))?;
-        let stream =
-            TcpStream::connect_timeout(&place, CONNECT).map_err(|_| Failure::Link("Failed to connect".into()))?;
-        stream.set_read_timeout(Some(ANSWER)).map_err(|err| link(&err))?;
-        stream.set_nodelay(true).map_err(|err| link(&err))?;
-        let mut conn = Conn { stream, seq: 0, prepared: HashMap::new() };
+    fn open(address: &Address, tls: &Tls) -> Result<Conn, Failure> {
+        let stream = dial(address).map_err(Failure::Link)?;
+        let mut conn = Conn { stream: Stream::Plain(stream), seq: 0, prepared: HashMap::new() };
         let greeting = conn.receive()?;
         if greeting.first() == Some(&0xff) {
             return Err(server_error(&greeting));
@@ -478,19 +464,41 @@ impl Conn {
         reader.take(4).map_err(Failure::Link)?;
         let mut nonce = reader.take(8).map_err(Failure::Link)?.to_vec();
         reader.take(1).map_err(Failure::Link)?;
-        reader.take(2 + 1 + 2 + 2).map_err(Failure::Link)?;
+        let low = reader.take(2).map_err(Failure::Link)?;
+        let low = u32::from(u16::from_le_bytes([low[0], low[1]]));
+        reader.take(1 + 2).map_err(Failure::Link)?;
+        let high = reader.take(2).map_err(Failure::Link)?;
+        let offered = (low | u32::from(u16::from_le_bytes([high[0], high[1]])) << 16) & CLIENT_SSL != 0;
         let data_len = usize::from(reader.byte().map_err(Failure::Link)?);
         reader.take(10).map_err(Failure::Link)?;
         let rest = data_len.saturating_sub(8).max(13);
         let tail = reader.take(rest).map_err(Failure::Link)?;
         nonce.extend_from_slice(tail.strip_suffix(&[0]).unwrap_or(tail));
         let plugin = String::from_utf8_lossy(reader.until_zero().unwrap_or_default()).into_owned();
+        // TLS is asked for after the server's greeting, which says whether it speaks it, and before who connects is
+        // said: the request is the head of the answer, which then goes whole in TLS.
+        let sealed = match tls.mode {
+            Mode::Disable => false,
+            Mode::Prefer if !offered => false,
+            _ if !offered => return Err(Failure::Link(NOT_OFFERED.into())),
+            _ => true,
+        };
+        let capabilities = if sealed { CAPABILITIES | CLIENT_SSL } else { CAPABILITIES };
         let mut answer = Vec::new();
-        answer.extend_from_slice(&CAPABILITIES.to_le_bytes());
+        answer.extend_from_slice(&capabilities.to_le_bytes());
         answer.extend_from_slice(&(16_u32 * 1024 * 1024).to_le_bytes());
         // utf8mb4, as every text of the language is.
         answer.push(255);
         answer.extend_from_slice(&[0u8; 23]);
+        if sealed {
+            conn.send(&answer)?;
+            // The same socket, sealed; the handle in clear that is let go of does not close it.
+            let Stream::Plain(stream) = &conn.stream else {
+                return Err(Failure::Link("the connection is sealed".into()));
+            };
+            let stream = stream.try_clone().map_err(|err| link(&err))?;
+            conn.stream = seal(stream, &address.host, tls).map_err(Failure::Link)?;
+        }
         answer.extend_from_slice(address.user.as_bytes());
         answer.push(0);
         let proof = scramble(&plugin, &address.password, &nonce);
@@ -526,6 +534,12 @@ impl Conn {
                 }
                 Some(0x01) if plugin == "caching_sha2_password" => match packet.get(1) {
                     Some(3) => {}
+                    // In TLS the password goes as it is, sealed by the connection.
+                    Some(4) if self.stream.sealed() => {
+                        let mut secret = address.password.as_bytes().to_vec();
+                        secret.push(0);
+                        self.send(&secret)?;
+                    }
                     Some(4) => self.send(&[2])?,
                     _ => {
                         let pem = String::from_utf8_lossy(&packet[1..]).into_owned();

@@ -6,19 +6,14 @@
 
 use super::Written;
 use super::rows::Cell;
-use super::wire::{Address, Reader, base64, hex, unbase64};
+use super::tls::{Mode, NOT_OFFERED, Stream, Tls, seal};
+use super::wire::{Address, Reader, base64, dial, hex, unbase64};
 use skelpy_core::value::Value;
 use skelpy_core::value::json::Json;
 use std::io::{Read, Write};
-use std::net::{TcpStream, ToSocketAddrs};
-use std::time::Duration;
 
 /// The table that holds the key of each write that was done.
 const DONE_TABLE: &str = super::sqlite::DONE_TABLE;
-
-/// How long a connection is waited for, and how long the server is waited for an answer.
-const CONNECT: Duration = Duration::from_secs(5);
-const ANSWER: Duration = Duration::from_mins(1);
 
 /// How long a statement runs before the database stops it, in milliseconds.
 pub const STATEMENT_MS: u64 = 5000;
@@ -71,6 +66,7 @@ fn link(err: &std::io::Error) -> Failure {
 /// A connection to PostgreSQL, opened when it is first asked, and again after it failed.
 pub struct Postgres {
     address: Address,
+    tls: Tls,
     reader: Option<Conn>,
     writer: Option<Conn>,
     table_made: bool,
@@ -80,13 +76,11 @@ impl Postgres {
     /// The database at an address, `postgres://user:password@host:5432/name`.
     ///
     /// # Errors
-    /// An address that does not read, or that asks for a connection this build does not make.
+    /// An address that does not read, or whose mode of TLS is none of the six.
     pub fn new(url: &str) -> Result<Postgres, String> {
         let address = Address::parse(url, &["postgres", "postgresql"], 5432)?;
-        if matches!(address.option("sslmode"), Some("require" | "verify-ca" | "verify-full")) {
-            return Err("a connection to PostgreSQL over TLS is not in the build in Rust yet".into());
-        }
-        Ok(Postgres { address, reader: None, writer: None, table_made: false })
+        let tls = Tls::of(&address)?;
+        Ok(Postgres { address, tls, reader: None, writer: None, table_made: false })
     }
 
     /// The rows of a query, at most one more than `limit`, so a query that gives too many is known.
@@ -96,8 +90,8 @@ impl Postgres {
     pub fn read(&mut self, sql: &str, values: &[Value], limit: usize) -> Result<Vec<Row>, Failure> {
         let text = format!("select * from ({}) as skelpy_rows limit {}", plain(sql), limit + 1);
         let params = params(values).map_err(Failure::Link)?;
-        let address = self.address.clone();
-        let conn = connected(&mut self.reader, &address, true)?;
+        let (address, tls) = (self.address.clone(), self.tls.clone());
+        let conn = connected(&mut self.reader, &address, &tls, true)?;
         let ran = conn.extended(&text, &params);
         if matches!(ran, Err(Failure::Link(_))) {
             self.reader = None;
@@ -112,9 +106,9 @@ impl Postgres {
     /// Why the write failed, and whether trying it again may help.
     pub fn exec(&mut self, sql: &str, values: &[Value], key: &str, hash: &str) -> Result<Written, (String, bool)> {
         let params = params(values).map_err(|why| (why, false))?;
-        let address = self.address.clone();
+        let (address, tls) = (self.address.clone(), self.tls.clone());
         let made = self.table_made;
-        let conn = connected(&mut self.writer, &address, false).map_err(|failure| failure.of_write())?;
+        let conn = connected(&mut self.writer, &address, &tls, false).map_err(|failure| failure.of_write())?;
         let ran = (|| -> Result<Written, Failure> {
             // A table that could not be made is tried again by the next write.
             if !made {
@@ -178,8 +172,9 @@ impl Postgres {
     /// # Errors
     /// What the server said of the statement, with its SQLSTATE, or why it could not be reached.
     pub fn describe(&mut self, sql: &str, write: bool) -> Result<super::check::Description, String> {
-        let address = self.address.clone();
-        let conn = connected(&mut self.reader, &address, true).map_err(|failure| failure.message().to_string())?;
+        let (address, tls) = (self.address.clone(), self.tls.clone());
+        let conn =
+            connected(&mut self.reader, &address, &tls, true).map_err(|failure| failure.message().to_string())?;
         let said = |failure: Failure| match failure {
             Failure::Server { message, code } => format!("{message} ({code})"),
             Failure::Link(message) => message,
@@ -277,9 +272,14 @@ fn describe_in(conn: &mut Conn, statement: &str, write: bool) -> Result<super::c
 }
 
 // The connection of a slot, opened when there is none.
-fn connected<'c>(slot: &'c mut Option<Conn>, address: &Address, read_only: bool) -> Result<&'c mut Conn, Failure> {
+fn connected<'c>(
+    slot: &'c mut Option<Conn>,
+    address: &Address,
+    tls: &Tls,
+    read_only: bool,
+) -> Result<&'c mut Conn, Failure> {
     if slot.is_none() {
-        *slot = Some(Conn::open(address, read_only)?);
+        *slot = Some(Conn::open(address, tls, read_only)?);
     }
     slot.as_mut().ok_or_else(|| Failure::Link("the connection is not open".into()))
 }
@@ -400,21 +400,27 @@ pub fn time_of(text: &str) -> Option<i64> {
 
 // A connection, with the bytes it read and has not used.
 struct Conn {
-    stream: TcpStream,
+    stream: Stream,
 }
 
 impl Conn {
-    fn open(address: &Address, read_only: bool) -> Result<Conn, Failure> {
-        let place = (address.host.as_str(), address.port)
-            .to_socket_addrs()
-            .map_err(|err| link(&err))?
-            .next()
-            .ok_or_else(|| Failure::Link(format!("{} is not found", address.host)))?;
-        // The server is not there, or did not answer in time.
-        let stream =
-            TcpStream::connect_timeout(&place, CONNECT).map_err(|_| Failure::Link("Failed to connect".into()))?;
-        stream.set_read_timeout(Some(ANSWER)).map_err(|err| link(&err))?;
-        stream.set_nodelay(true).map_err(|err| link(&err))?;
+    fn open(address: &Address, tls: &Tls, read_only: bool) -> Result<Conn, Failure> {
+        let mut stream = dial(address).map_err(Failure::Link)?;
+        // TLS is asked for before anything else is sent, and the server says with one byte whether it speaks it.
+        let stream = if tls.mode == Mode::Disable {
+            Stream::Plain(stream)
+        } else {
+            let mut request = 8_u32.to_be_bytes().to_vec();
+            request.extend_from_slice(&80_877_103_u32.to_be_bytes());
+            stream.write_all(&request).map_err(|err| link(&err))?;
+            let mut offered = [0u8; 1];
+            stream.read_exact(&mut offered).map_err(|err| link(&err))?;
+            match offered[0] {
+                b'S' => seal(stream, &address.host, tls).map_err(Failure::Link)?,
+                b'N' if tls.mode == Mode::Prefer => Stream::Plain(stream),
+                _ => return Err(Failure::Link(NOT_OFFERED.into())),
+            }
+        };
         let mut conn = Conn { stream };
         let statement = STATEMENT_MS.to_string();
         let mut startup: Vec<(&str, &str)> = vec![

@@ -1,0 +1,43 @@
+record One {
+  n: Int
+}
+secret plain = postgres(env("SKELPY_TLS_PLAIN"))
+secret required = postgres(env("SKELPY_TLS_REQUIRED"))
+secret system = postgres(env("SKELPY_TLS_SYSTEM"))
+secret named = postgres(env("SKELPY_TLS_NAMED"))
+secret misnamed = postgres(env("SKELPY_TLS_MISNAMED"))
+secret authority = postgres(env("SKELPY_TLS_AUTHORITY"))
+secret stranger = postgres(env("SKELPY_TLS_STRANGER"))
+secret bogus = postgres(env("SKELPY_TLS_BOGUS"))
+effect read_plain(plain: secret) -> List[One] {
+  allow anyone
+  plain.query[One]("select 1 as n")
+}
+effect read_required(required: secret) -> List[One] {
+  allow anyone
+  required.query[One]("select 1 as n")
+}
+effect read_system(system: secret) -> List[One] {
+  allow anyone
+  system.query[One]("select 1 as n")
+}
+effect read_named(named: secret) -> List[One] {
+  allow anyone
+  named.query[One]("select 1 as n")
+}
+effect read_misnamed(misnamed: secret) -> List[One] {
+  allow anyone
+  misnamed.query[One]("select 1 as n")
+}
+effect read_authority(authority: secret) -> List[One] {
+  allow anyone
+  authority.query[One]("select 1 as n")
+}
+effect read_stranger(stranger: secret) -> List[One] {
+  allow anyone
+  stranger.query[One]("select 1 as n")
+}
+effect read_bogus(bogus: secret) -> List[One] {
+  allow anyone
+  bogus.query[One]("select 1 as n")
+}

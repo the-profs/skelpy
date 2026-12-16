@@ -18,6 +18,8 @@ publish = false
 # computers too, and the certificates the system trusts.
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12", "logging"] }
 ureq = { version = "3.6.0", default-features = false, features = ["rustls-no-provider", "platform-verifier"] }
+# The certificates the system trusts, which a database is held to with TLS.
+rustls-platform-verifier = "0.7"
 # The addresses of services, read as a browser reads a URL.
 url = "2"
 # SQLite, its source compiled into the binary, so a server needs nothing installed.
