@@ -5,9 +5,11 @@
 // A file's kind is its extension as it is written, the same on every system: `a.SKY` is not a module.
 #![allow(clippy::case_sensitive_file_extension_comparisons)]
 
+mod agents;
 mod args;
 mod check;
 mod dev;
+mod explain;
 mod fix;
 mod graph;
 mod map;
@@ -91,10 +93,12 @@ fn run(name: Option<&str>, argv: &[String]) -> End {
         Err(usage) => return End::Usage(usage),
     };
     match name {
+        "agents" => return agents::run(&parsed),
         "check" => return check::run(&parsed),
         "call" => return operate::call(&parsed),
         "copy" => return operate::copy(&parsed),
         "dev" => return dev::run(&parsed),
+        "explain" => return explain::run(&parsed),
         "forget" => return operate::forget(&parsed),
         "graph" => return graph::run(&parsed),
         "map" => return map::run(&parsed),

@@ -25,9 +25,9 @@ fn says_its_usage_when_called_wrong() {
 
 #[test]
 fn says_what_it_cannot_do_yet() {
-    let out = skelpy(&["explain"]);
+    let out = skelpy(&["package", "."]);
     assert_eq!(out.status.code(), Some(2));
-    assert!(String::from_utf8_lossy(&out.stderr).contains("explain is not in the build in Rust yet"));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("package is not in the build in Rust yet"));
 }
 
 // A command run in a folder.
