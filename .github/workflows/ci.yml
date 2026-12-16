@@ -303,6 +303,8 @@ jobs:
         run: bun bench/open.ts
       - name: The file against SQLite
         run: bun bench/store.ts
+      - name: A report over the rows of a collection
+        run: bun bench/compute.ts
       - name: Install the Rust of rust-toolchain.toml
         run: rustup toolchain install
       # The same programs against the world of the Rust build, each at a small and a large state.

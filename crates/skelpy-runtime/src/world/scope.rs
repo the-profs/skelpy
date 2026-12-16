@@ -210,7 +210,7 @@ fn history(st: &State) -> Value {
 /// and when each collection was last released.
 #[derive(Default)]
 pub(crate) struct Releases {
-    pub(crate) aggregates: HashMap<u32, (String, Vec<String>)>,
+    pub(crate) aggregates: HashMap<u32, (String, Vec<Value>)>,
     pub(crate) past: HashMap<String, Vec<HashSet<String>>>,
     pub(crate) at: HashMap<String, i64>,
 }
@@ -399,8 +399,9 @@ impl Hooks for Server<'_> {
     }
 
     fn on_aggregate(&mut self, total: &Totalled, rows: &[Value], each: &[Value]) {
-        // The rows that went into a sum or a count, each known by a hash in which a person's values are sealed. Every
-        // row a mean reads moves it, a zero too.
+        // The rows that went into a sum or a count; every row a mean reads moves it, a zero too. Each is known by a
+        // hash in which a person's values are sealed when a `declassify` asks for them, and not before, since most
+        // aggregates are never released.
         let counted: Vec<Value> = rows
             .iter()
             .zip(each)
@@ -415,8 +416,7 @@ impl Hooks for Server<'_> {
             })
             .map(|(row, _)| row.clone())
             .collect();
-        let hashes = counted.iter().map(|row| hash_args(self.keys, std::slice::from_ref(row))).collect();
-        self.rel.aggregates.insert(total.site.id, (total.collection.clone(), hashes));
+        self.rel.aggregates.insert(total.site.id, (total.collection.clone(), counted));
     }
 
     fn declassify(&mut self, site: &Site, value: Value) -> Result<Value, Stop> {
@@ -424,7 +424,9 @@ impl Hooks for Server<'_> {
             return Err(Stop::said("declassify is only available inside an effect"));
         }
         let halt = |failure: &str| Stop::Halt { failure: failure.to_string(), detail: None };
-        let Some((collection, rows)) = self.rel.aggregates.get(&site.id) else { return Err(halt("forbidden")) };
+        let Some((collection, counted)) = self.rel.aggregates.get(&site.id) else { return Err(halt("forbidden")) };
+        let collection = collection.clone();
+        let rows: Vec<String> = counted.iter().map(|row| hash_args(self.keys, std::slice::from_ref(row))).collect();
         let key = format!("{collection}@{}:{}", site.span.line, site.span.col);
         // Each row once, in the order the aggregate read them.
         let mut order: Vec<String> = Vec::new();
@@ -444,7 +446,6 @@ impl Hooks for Server<'_> {
                 return Err(halt("too_few"));
             }
         }
-        let collection = collection.clone();
         if let Some(last) = self.rel.at.get(&collection)
             && self.st.time - last < DECLASSIFY_EVERY
         {

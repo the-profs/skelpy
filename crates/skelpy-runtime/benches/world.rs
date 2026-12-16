@@ -542,10 +542,46 @@ effect place(qty: Int, personal note of caller: Text) {
     bench.ratio("opening a log got worse than linear in its length", per_event[1] / per_event[0], 2.0);
 }
 
+fn compute(bench: &mut Bench) {
+    println!("compute");
+    let source = "record Item {
+  id: Id
+  n: Int
+  group: Int
+}
+shared items: List[Item] = []
+export shared seen = 0
+effect add(k: Int) {
+  allow anyone
+  let id = Id.new()
+  items[id] <- Item { id: id, n: k, group: k % 10 }
+}
+effect report(g: Int) -> Int locks items {
+  allow anyone
+  let total = sum(items) { i in i.n * 2 + i.n % 7 where i.group == g }
+  let many = count(items) { i in i.n % 3 == 0 and i.group != g }
+  let picked = map(items) { i in i.n where i.n % 1000 == g }
+  total + many + sum(picked) { p in p }
+}
+";
+    let prog = with_page("compute", source, "<p>{app.seen}</p>");
+    let cost = |rows: i64| {
+        let mut world = world(prog.clone());
+        for k in 0..rows {
+            call(&mut world, "add", "anna", vec![Value::Int(k)]);
+        }
+        median((0..21).map(|i| timed(|| call(&mut world, "report", "anna", vec![Value::Int(i % 10)]))).collect())
+    };
+    let (few, many) = (cost(10_000), cost(100_000));
+    println!("  a report over 10000 rows: {few:.2} ms\n  a report over 100000 rows: {many:.2} ms");
+    // Ten times the rows cost ten times as much, and somewhat more as they outgrow the processor's caches.
+    bench.ratio("a row of a report got dearer as the rows grew", many / few.max(0.05), 20.0);
+}
+
 fn main() {
     let only: Vec<String> = std::env::args().skip(1).filter(|arg| !arg.starts_with('-')).collect();
     let mut bench = Bench { failed: false };
-    let all: [Named; 8] = [
+    let all: [Named; 9] = [
         ("commit", commit),
         ("fanout", fanout),
         ("outbox", outbox),
@@ -554,6 +590,7 @@ fn main() {
         ("personal", personal),
         ("disk", disk),
         ("open", open),
+        ("compute", compute),
     ];
     for (name, run) in all {
         if only.is_empty() || only.iter().any(|asked| asked == name) {
