@@ -377,6 +377,22 @@ impl<K: Ord + Clone, V: Clone> Tree<K, V> {
     }
 }
 
+impl<V: Clone> Tree<u64, V> {
+    /// The values of a vector at their places from 0: a short one is the vector itself, kept as a leaf, with no copy of
+    /// what it holds.
+    #[must_use]
+    pub fn from_vec(values: Vec<V>) -> Tree<u64, V> {
+        if values.len() > B {
+            return Tree::from_sorted((0..).zip(values));
+        }
+        if values.is_empty() {
+            return Tree::default();
+        }
+        let len = values.len();
+        Tree { root: Some(Arc::new(Node::Leaf { keys: (0..len as u64).collect(), values })), len }
+    }
+}
+
 impl<K, V: Clone> Iterator for Cursor<K, V> {
     type Item = V;
 

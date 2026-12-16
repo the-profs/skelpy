@@ -40,6 +40,21 @@ pub fn encode(value: &Value) -> Result<Vec<u8>, TooLong> {
     Ok(out)
 }
 
+/// The bytes of a list of these values, the same as those of the list, without making the list.
+///
+/// # Errors
+///
+/// As `encode`.
+pub fn encode_list(items: &[Value]) -> Result<Vec<u8>, TooLong> {
+    let mut out = Vec::new();
+    out.byte(LIST);
+    length(items.len(), &mut out)?;
+    for item in items {
+        write(item, &mut out)?;
+    }
+    Ok(out)
+}
+
 /// How many bytes a value has, counted without making them, as a cap on what a commit writes reads it.
 ///
 /// # Errors

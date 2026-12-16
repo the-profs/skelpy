@@ -13,6 +13,8 @@ publish.workspace = true
 foldhash.workspace = true
 # The kinds of mistakes are told by patterns of their reasons.
 regex.workspace = true
+# SHA-256, with the processor's instructions for it where it has them.
+sha2.workspace = true
 # A text sorts by its letters apart from their accents, the same in every build.
 unicode-normalization.workspace = true
 

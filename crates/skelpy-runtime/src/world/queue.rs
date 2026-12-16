@@ -161,6 +161,9 @@ pub(crate) struct Bucket {
     at: i64,
 }
 
+/// The buckets of the quotas, by what each is counted for.
+pub(crate) type Buckets = skelpy_core::map::Map<Quota, Bucket>;
+
 /// What a quota is counted for: calls or bytes, and the caller, by their identity.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct Quota {
@@ -176,19 +179,15 @@ enum Who {
 }
 
 impl Quota {
-    /// The calls of a caller.
-    pub(crate) fn calls(caller: &Value) -> Quota {
-        Quota { bytes: false, who: Who::of(caller) }
+    /// The calls of a caller, and the bytes they send, the caller read once for both.
+    pub(crate) fn of(caller: &Value) -> (Quota, Quota) {
+        let who = Who::of(caller);
+        (Quota { bytes: false, who: who.clone() }, Quota { bytes: true, who })
     }
 
     /// The new people an address brings.
     pub(crate) fn address(address: &str) -> Quota {
         Quota { bytes: false, who: Who::Other(format!("a:{address}")) }
-    }
-
-    /// The bytes of a caller.
-    pub(crate) fn bytes(caller: &Value) -> Quota {
-        Quota { bytes: true, who: Who::of(caller) }
     }
 }
 
@@ -202,18 +201,18 @@ impl Who {
 }
 
 #[allow(clippy::cast_precision_loss)]
-fn filled(buckets: &HashMap<Quota, Bucket>, key: &Quota, capacity: f64, now: i64) -> f64 {
+fn filled(buckets: &Buckets, key: &Quota, capacity: f64, now: i64) -> f64 {
     let Some(bucket) = buckets.get(key) else { return capacity };
     capacity.min(bucket.tokens + ((now - bucket.at).max(0) as f64) * capacity / QUOTA_WINDOW_MS)
 }
 
 /// Whether a bucket holds what a use costs.
-pub(crate) fn has_room(buckets: &HashMap<Quota, Bucket>, key: &Quota, cost: f64, capacity: f64, now: i64) -> bool {
+pub(crate) fn has_room(buckets: &Buckets, key: &Quota, cost: f64, capacity: f64, now: i64) -> bool {
     filled(buckets, key, capacity, now) >= cost
 }
 
 /// What a use costs taken from its bucket, when it holds that much.
-pub(crate) fn take(buckets: &mut HashMap<Quota, Bucket>, key: &Quota, cost: f64, capacity: f64, now: i64) -> bool {
+pub(crate) fn take(buckets: &mut Buckets, key: &Quota, cost: f64, capacity: f64, now: i64) -> bool {
     let tokens = filled(buckets, key, capacity, now);
     if tokens < cost {
         return false;

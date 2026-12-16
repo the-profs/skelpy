@@ -579,10 +579,153 @@ effect report(g: Int) -> Int locks items {
     bench.ratio("a row of a report got dearer as the rows grew", many / few.max(0.05), 40.0);
 }
 
+const SHOP: &str = "record Product {
+  id: Int
+  name: Text
+  price: Money[eur]
+  note: Option[Text]
+}
+secret shop = postgres(env(\"SKELPY_BENCH_SHOP\"))
+export shared visits = 0
+effect find(shop: secret, id: Int) -> Option[Product] {
+  allow anyone
+  shop.one[Product](\"select id, name, price_cents as price, note from bench_products where id = $1\", id)
+}
+effect visit() {
+  allow anyone
+  visits <- visits + 1
+}
+effect sell(shop: secret, id: Int) {
+  allow anyone
+  visits <- visits + 1
+  after 0.ms shop.exec(\"insert into bench_sales (id) values ($1)\", id) key id then sold(id) else unsold(id)
+}
+effect sold(id: Int) {
+  allow caller == clock
+  visits <- visits + 1
+}
+effect unsold(id: Int) {
+  allow caller == clock
+}
+";
+
+// A world of the shop whose database is answered here at once, so what is measured is the runtime's part of a call
+// that waits: the call that suspends, the rows read as their record, and the run again.
+fn shop() -> World {
+    let mut world = world(with_page("query", SHOP, "<p>{app.visits}</p>"));
+    world.hold_secret("shop", "postgres://bench@127.0.0.1:9/bench");
+    world.ask_off_world();
+    world
+}
+
+// Every ask of the world answered at once: a read with the one product, a write as done.
+fn answer_all(world: &mut World) -> usize {
+    use skelpy_runtime::outside::rows::{Cell, Cells};
+    use skelpy_runtime::outside::{Answer, Ask, Written};
+    let asks = world.take_asks();
+    let count = asks.len();
+    for (ticket, ask) in asks {
+        let answer = match ask {
+            Ask::Write { .. } => Answer::Written(Ok(Written::Done)),
+            _ => Answer::Rows(
+                vec![vec![
+                    ("id".into(), Cell::Integer(1)),
+                    ("name".into(), Cell::Text("tea".into())),
+                    ("price".into(), Cell::Integer(250)),
+                    ("note".into(), Cell::Null),
+                ]],
+                Cells::default(),
+            ),
+        };
+        world.answered(ticket, Ok(answer));
+    }
+    count
+}
+
+fn query(bench: &mut Bench) {
+    println!("query");
+    let calls = samples();
+    let mut world = shop();
+    world.session("anna", None);
+    let plain = median((0..calls).map(|_| timed(|| call(&mut world, "visit", "anna", Vec::new()))).collect());
+    let mut asked = 0;
+    let suspended = median(
+        (0..calls)
+            .map(|n| {
+                timed(|| {
+                    let id = format!("c{n}");
+                    let (outcome, _) = world.window_call("find", "anna", vec![Value::Int(1)], Some(&id));
+                    assert_eq!(outcome, skelpy_runtime::world::Outcome::Waiting, "find waits for the database");
+                    asked += answer_all(&mut world);
+                })
+            })
+            .collect(),
+    );
+    assert_eq!(asked, calls, "each call asked the database once");
+    let together = timed(|| {
+        for n in 0..calls {
+            world.window_call("find", "anna", vec![Value::Int(1)], Some(&format!("t{n}")));
+        }
+        answer_all(&mut world);
+    });
+    let mut next = 0;
+    let writing = median(
+        (0..calls)
+            .map(|_| {
+                next += 1;
+                let before = world.seq();
+                timed(|| {
+                    call(&mut world, "sell", "anna", vec![Value::Int(next)]);
+                    while world.seq() < before + 2 {
+                        assert!(answer_all(&mut world) > 0, "the write is asked of the database");
+                    }
+                })
+            })
+            .collect(),
+    );
+    // Writes that wait in the outbox, as when a database was down: a pass reads the writes the database can take now,
+    // and not the whole queue, so draining n of them grows as n.
+    let drain = |n: i64| {
+        let mut queue = shop();
+        timed(|| {
+            for id in 0..n {
+                call(&mut queue, "sell", "anna", vec![Value::Int(id)]);
+            }
+            while queue.seq() < 2 * n {
+                answer_all(&mut queue);
+            }
+        })
+    };
+    let (small, large) = (drain(500), drain(2000));
+    println!("  a call that commits a write: {:.1} µs", plain * 1000.0);
+    println!("  500 writes queued at once, sent and recorded: {small:.0} ms; 2000: {large:.0} ms");
+    println!(
+        "  a call that sends a write to a database, until then records it, the runtime's part: {:.1} µs",
+        writing * 1000.0
+    );
+    println!("  a call that waits for one row, the runtime's part: {:.1} µs", suspended * 1000.0);
+    println!("  {calls} such calls at once: {together:.0} ms");
+    // Four times the writes take about four times as long; as n² they would take sixteen.
+    bench.ratio("a queue of writes drains slower than its length grows", large / small.max(0.5), 8.0);
+    // A write records two events, the call that sends it and its `then`, and asks the database between them: its
+    // runtime's part is held to six times two calls that write, as the first build's is to six times one call, whose
+    // commit alone cost what a write's ask did.
+    bench.ratio(
+        "a write to a database costs the runtime more than 6 times its two events",
+        writing / (2.0 * plain).max(0.0005),
+        6.0,
+    );
+    bench.ratio(
+        "a call that waits costs the runtime more than 6 times a call that writes",
+        suspended / plain.max(0.0005),
+        6.0,
+    );
+}
+
 fn main() {
     let only: Vec<String> = std::env::args().skip(1).filter(|arg| !arg.starts_with('-')).collect();
     let mut bench = Bench { failed: false };
-    let all: [Named; 9] = [
+    let all: [Named; 10] = [
         ("commit", commit),
         ("fanout", fanout),
         ("outbox", outbox),
@@ -592,6 +735,7 @@ fn main() {
         ("disk", disk),
         ("open", open),
         ("compute", compute),
+        ("query", query),
     ];
     for (name, run) in all {
         if only.is_empty() || only.iter().any(|asked| asked == name) {

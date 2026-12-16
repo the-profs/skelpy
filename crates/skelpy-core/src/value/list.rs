@@ -621,7 +621,7 @@ impl From<Vec<Value>> for List {
         if values.is_empty() {
             return EMPTY.clone();
         }
-        List::of(Tree::from_sorted((0..).zip(values)), None)
+        List::of(Tree::from_vec(values), None)
     }
 }
 

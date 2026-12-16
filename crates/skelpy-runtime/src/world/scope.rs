@@ -65,7 +65,7 @@ fn checked_rows(
     let values = rows
         .iter()
         .enumerate()
-        .map(|(i, row)| row_value(prog, &read.kind, row, &format!("row {} of a query of {name}", i + 1), mode))
+        .map(|(i, row)| row_value(prog, &read.kind, row, &|| format!("row {} of a query of {name}", i + 1), mode))
         .collect::<Result<Vec<_>, _>>()
         .map_err(|why| unavailable(format!("{name}: {why}")))?;
     if !read.one {
