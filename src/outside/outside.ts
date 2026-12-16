@@ -83,7 +83,9 @@ function modelClient(address: string, model: string, key: string): Client {
       headers: { "x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json" },
       body: JSON.stringify({ model, max_tokens: MODEL_TOKENS, messages: [{ role: "user", content: asked.prompt }] }),
       signal: AbortSignal.timeout(MODEL_MS),
-      redirect: "error",
+      // A redirect could take the request, and its key, to another address: it is not followed, and fails the call as
+      // the status it is, which asking again would answer the same.
+      redirect: "manual",
     });
     // What a model said of a request it refused may hold what it was sent, so only its status is said.
     if (!res.ok) throw new ServiceError(res.status, "the model");
@@ -101,8 +103,8 @@ function serviceClient(address: string, key: string): Client {
       headers: { authorization: `Bearer ${key}`, ...(asked.method === "post" ? { "content-type": "application/json" } : {}) },
       ...(asked.method === "post" ? { body: JSON.stringify(asked.body) } : {}),
       signal: AbortSignal.timeout(SERVICE_MS),
-      // A redirect could take the request, and its key, to another address.
-      redirect: "error",
+      // A redirect is not followed, as a model's is not.
+      redirect: "manual",
     });
     if (asked.method === "delete" && res.status === 404) return "";
     if (!res.ok) throw new ServiceError(res.status);

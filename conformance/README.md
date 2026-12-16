@@ -140,7 +140,8 @@ what it answered and the frames each window was sent after it, and the last line
 of its log; a value of 64 bytes or fewer as its bytes, and a longer one as its length and the start of its SHA-256,
 which `bun scripts/world.ts --show <file>` prints whole. `bun scripts/world.ts` writes it, `test/world.test.ts` says when
 it is not current, and the world of the Rust build is held to it, `crates/skelpy-runtime/tests/world.rs`, but for the
-programs that reach PostgreSQL, MySQL, or a model or a service over the network, which wait for the rest of step B7.
+programs that reach a server of PostgreSQL or MySQL, which the first build waits for and the build in Rust asks at once
+until step B8.
 `cluster.jsonl` is what `skelpy test --simulate --nodes` of the TypeScript build does with each test of the programs of
 the cases that compile and can be placed on many nodes, on two and on three nodes with the seeds 1, 2, and 3: each line
 one run, what broke it or null, how many steps the network took, and the start of the SHA-256 of the steps, which

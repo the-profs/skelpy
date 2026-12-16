@@ -233,17 +233,13 @@ impl World {
         if let Some(secret) =
             secret.filter(|secret| secret.source == Source::Http && job.name == format!("{db}.forget"))
         {
-            if !secret.address.as_deref().unwrap_or("").starts_with("memory://") {
-                return Err((
-                    "a service is reached in the build in Rust only as its stand-in, memory://".to_string(),
-                    true,
-                ));
-            }
+            let at = self.st.secrets.iter().position(|(held, _)| **held == *db);
+            let key = at.and_then(|at| self.st.material.get(at)).cloned().unwrap_or_default();
             return self
                 .outside
-                .answer(db, false, &Asked::Delete(sql.to_string()))
+                .answer(secret, &key, &Asked::Delete(sql.to_string()))
                 .map(|_| Written::Done)
-                .map_err(|why| (why, true));
+                .map_err(|why| (why.message.clone(), why.again()));
         }
         let Some(secret) = secret.filter(|secret| {
             matches!(secret.source, Source::Connect | Source::Sqlite | Source::Postgres | Source::Mysql)

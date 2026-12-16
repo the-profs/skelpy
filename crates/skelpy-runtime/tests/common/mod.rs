@@ -64,14 +64,10 @@ pub fn recorded() -> Vec<Recorded> {
     out
 }
 
-/// Whether a program reaches a database, a model, or a service beyond the stand-ins in memory, which waits for the
-/// rest of step B7.
+/// Whether a program reaches a server of a database, which the first build waits for, so that its record holds what
+/// the server answered, and this build asks at once.
 pub fn reaches_beyond(prog: &Program) -> bool {
-    prog.secrets().any(|secret| match secret.source {
-        Source::Env | Source::Connect | Source::Sqlite => false,
-        Source::Model | Source::Http => !secret.address.as_deref().unwrap_or("").starts_with("memory://"),
-        Source::Postgres | Source::Mysql => true,
-    })
+    prog.secrets().any(|secret| matches!(secret.source, Source::Postgres | Source::Mysql))
 }
 
 fn text_field<'j>(line: &'j Json, name: &str) -> Option<&'j str> {

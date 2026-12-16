@@ -1,4 +1,5 @@
-about = "check --db asks SQLite of each statement, a file beside the program, and says a database whose address is not set"
+about = "check --db asks SQLite of each statement, a file beside the program, and says once a database whose address is not set, a file that is not there, and a server that cannot be reached"
 
 [[step]]
 run = ["check", "app.sky", "--db"]
+env = { SKELPY_FAR = "postgres://skelpy:skelpy@127.0.0.1:1/skelpy" }

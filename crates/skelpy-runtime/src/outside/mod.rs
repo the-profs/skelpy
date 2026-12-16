@@ -3,6 +3,7 @@
 //! `model("memory://...")` or `http("memory://...")` for a model or a service, which answers at once.
 
 pub mod check;
+pub mod http;
 pub mod memory;
 pub mod mysql;
 pub mod postgres;
@@ -185,19 +186,26 @@ impl Databases {
     }
 }
 
-/// What a world reaches outside: the databases, shared with the worlds that reach the same, and the stand-ins of its
-/// services, each of which keeps what is posted to a path and gives it back to a read of that path.
+/// What a world reaches outside: the databases, shared with the worlds that reach the same; the models and services,
+/// each by its client, made when it is first asked; and the stand-ins of its services, each of which keeps what is
+/// posted to a path and gives it back to a read of that path.
 pub struct Outside {
     /// The databases.
     pub databases: Arc<Mutex<Databases>>,
     services: HashMap<String, HashMap<String, String>>,
+    clients: HashMap<String, http::Client>,
     /// The folder a relative path of the program's data is read from: the folder of its log, or where the command runs.
     pub data_dir: std::path::PathBuf,
 }
 
 impl Default for Outside {
     fn default() -> Outside {
-        Outside { databases: Arc::default(), services: HashMap::new(), data_dir: std::path::PathBuf::from(".") }
+        Outside {
+            databases: Arc::default(),
+            services: HashMap::new(),
+            clients: HashMap::new(),
+            data_dir: std::path::PathBuf::from("."),
+        }
     }
 }
 
@@ -205,7 +213,12 @@ impl Outside {
     /// What reaches the same databases as another, with stand-ins of services of its own.
     #[must_use]
     pub fn sharing(&self) -> Outside {
-        Outside { databases: self.databases.clone(), services: HashMap::new(), data_dir: self.data_dir.clone() }
+        Outside {
+            databases: self.databases.clone(),
+            services: HashMap::new(),
+            clients: HashMap::new(),
+            data_dir: self.data_dir.clone(),
+        }
     }
 
     /// The databases, to read or write.
@@ -213,27 +226,51 @@ impl Outside {
         self.databases.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// What the stand-in of a model or a service answers: a model the prompt it was asked, a service what was posted to
-    /// a path.
+    /// What a model or a service answers: its client's answer, with the key the secret's variable of the environment
+    /// holds, or its stand-in's, at `memory://`, where a model answers the prompt it was asked and a service what was
+    /// posted to a path.
     ///
     /// # Errors
-    /// A model asked by `get` or `post`, a service asked a prompt, or a path read that was never posted to.
-    pub fn answer(&mut self, name: &str, model: bool, asked: &Asked) -> Result<String, String> {
+    /// Why it did not answer: a key that is not set, a model asked by `get` or `post`, a service asked a prompt, a path
+    /// read that was never posted to, or what the client says.
+    pub fn answer(
+        &mut self,
+        secret: &skelpy_core::syntax::ast::Secret,
+        key: &str,
+        asked: &Asked,
+    ) -> Result<String, http::Failed> {
+        let model = secret.source == skelpy_core::syntax::ast::Source::Model;
+        if secret.address.as_deref().is_some_and(|address| address.starts_with("memory://")) {
+            return self.stand_in(&secret.name, model, asked);
+        }
+        let client = match self.clients.entry(secret.name.clone()) {
+            std::collections::hash_map::Entry::Occupied(held) => held.into_mut(),
+            std::collections::hash_map::Entry::Vacant(free) => free.insert(http::Client::new(secret, key)?),
+        };
+        client.answer(asked)
+    }
+
+    fn stand_in(&mut self, name: &str, model: bool, asked: &Asked) -> Result<String, http::Failed> {
+        let fault = |message: &str| http::Failed { message: message.into(), answered: false, retry: true };
         if model {
             return match asked {
                 Asked::Ask(prompt) => Ok(prompt.clone()),
-                _ => Err("a model is asked".into()),
+                _ => Err(fault("a model is asked")),
             };
         }
         let kept = self.services.entry(name.to_string()).or_default();
         match asked {
-            Asked::Ask(_) => Err("a service is asked by get or post".into()),
+            Asked::Ask(_) => Err(fault("a service is asked by get or post")),
             Asked::Post(path, body) => {
                 let text = body.line();
                 kept.insert(path.clone(), text.clone());
                 Ok(text)
             }
-            Asked::Get(path) => kept.get(path).cloned().ok_or_else(|| "the service answered 404".to_string()),
+            Asked::Get(path) => kept.get(path).cloned().ok_or_else(|| http::Failed {
+                message: "the service answered 404".into(),
+                answered: true,
+                retry: false,
+            }),
             Asked::Delete(path) => {
                 let within = format!("{path}/");
                 kept.retain(|held, _| held != path && !held.starts_with(&within));

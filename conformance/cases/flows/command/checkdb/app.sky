@@ -7,6 +7,8 @@ record Item {
 }
 secret shop = sqlite("shop.db")
 secret unset = postgres(env("SKELPY_NOT_SET"))
+secret gone = sqlite("gone.db")
+secret far = postgres(env("SKELPY_FAR"))
 effect all(shop: secret) -> List[Item] {
   allow anyone
   shop.query[Item]("select id, name, price_cents as price, fresh, note from items")
@@ -25,4 +27,12 @@ effect write(shop: secret, n: Int) {
 }
 effect no(n: Int) {
   allow caller == clock
+}
+effect kept(gone: secret) -> List[Item] {
+  allow anyone
+  gone.query[Item]("select id, name, price_cents as price, fresh, note from items")
+}
+effect far_away(far: secret) -> List[Item] {
+  allow anyone
+  far.query[Item]("select id, name, price, fresh, note from items")
 }

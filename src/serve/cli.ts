@@ -202,7 +202,14 @@ function programFolder(start: string): string {
   }
 }
 
-// Each statement of a program asked of its database. Says each mistake where it is written, and how many there were.
+// What a database said of a statement, with the code it gave.
+function dbSaid(err: unknown): string {
+  const error = err as { errno?: string; message?: string };
+  return `${error.message ?? String(err)}${error.errno ? ` (${error.errno})` : ""}`;
+}
+
+// Each statement of a program asked of its database. Says each mistake where it is written, and how many there were;
+// a database that cannot be reached is said once, as one, and none of its statements is asked.
 async function checkDatabases(prog: ReturnType<typeof resolveProgram>, file: string): Promise<number> {
   const statements = statementsOf(prog);
   let problems = 0;
@@ -215,16 +222,29 @@ async function checkDatabases(prog: ReturnType<typeof resolveProgram>, file: str
       problems++;
       continue;
     }
-    const driver = secret.source === "sqlite" ? sqliteDriver(isAbsolute(address) ? address : join(dirname(resolve(file)), address)) : secret.source === "mysql" ? mysqlDriver(address, { max: 1 }) : postgresDriver(address, { max: 1 });
+    const path = isAbsolute(address) ? address : join(dirname(resolve(file)), address);
+    // A file of SQLite that is not there is not made by a check.
+    if (secret.source === "sqlite" && !existsSync(path)) {
+      console.error(`${secret.name}: not checked, since ${address} is not there`);
+      problems++;
+      continue;
+    }
+    const driver = secret.source === "sqlite" ? sqliteDriver(path) : secret.source === "mysql" ? mysqlDriver(address, { max: 1 }) : postgresDriver(address, { max: 1 });
     let wrong = 0;
     try {
+      try {
+        await driver.describe!("select 1", false);
+      } catch (err) {
+        console.error(`${secret.name}: not checked, since ${dbSaid(err)}`);
+        problems++;
+        continue;
+      }
       for (const statement of mine) {
         let found: string[];
         try {
           found = problemsOf(prog, statement, await driver.describe!(statement.sql, statement.write));
         } catch (err) {
-          const error = err as { errno?: string; message?: string };
-          found = [`${error.message ?? String(err)}${error.errno ? ` (${error.errno})` : ""}`];
+          found = [dbSaid(err)];
         }
         for (const problem of found) console.error(`${statement.at.file ?? file}:${statement.at.line}:${statement.at.col}: ${secret.name}: ${problem}`);
         wrong += found.length;

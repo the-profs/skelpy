@@ -1,2 +1,2 @@
 # Names that are words of the documentation, not code: written as the projects they name write them.
-doc-valid-idents = ["SQLite", "PostgreSQL", "MySQL", "WebAssembly", ".."]
+doc-valid-idents = ["SQLite", "PostgreSQL", "MySQL", "WebAssembly", "DeepSeek", ".."]

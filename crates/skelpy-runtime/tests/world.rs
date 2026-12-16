@@ -25,7 +25,7 @@ fn the_world_does_what_the_record_says() {
     }
     assert!(!programs.is_empty(), "the record has programs");
     eprintln!(
-        "{} programs, {waiting} of them set aside until PostgreSQL, MySQL, and models and services over the network are (B7)",
+        "{} programs, {waiting} of them set aside: they reach a server of PostgreSQL or MySQL, which the first build waits for, and this one asks at once until B8",
         programs.len()
     );
     assert!(
