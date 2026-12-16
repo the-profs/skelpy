@@ -90,7 +90,8 @@ A text that holds the two braces `{{` writes them `{{open}}`.
 
 `databases/` holds the cases that reach a database server, which CI runs in the jobs that start one, against both
 builds: `postgres/`, with the tables `databases/postgres.sql` makes, against the PostgreSQL of the job, at
-`postgres://postgres:skelpy@127.0.0.1:5432/postgres`. Each step says the address in its `env`, so the variables of
+`postgres://postgres:skelpy@127.0.0.1:5432/postgres`, and `mysql/`, with the tables of `databases/mysql.sql`, against
+its MySQL, at `mysql://root:skelpy@127.0.0.1:3306/skelpy`. Each step says the address in its `env`, so the variables of
 whoever runs it are not read. Here:
 
 ```sh

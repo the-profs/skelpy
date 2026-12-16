@@ -4,6 +4,7 @@
 
 pub mod check;
 pub mod memory;
+pub mod mysql;
 pub mod postgres;
 pub mod rows;
 pub mod sqlite;
@@ -60,6 +61,8 @@ pub enum Link {
     Sqlite(sqlite::Sqlite),
     /// A server of PostgreSQL.
     Postgres(postgres::Postgres),
+    /// A server of MySQL.
+    Mysql(mysql::Mysql),
 }
 
 impl Link {
@@ -76,7 +79,7 @@ impl Link {
         match secret.source {
             Source::Sqlite => Ok(Link::Sqlite(sqlite::Sqlite::new(&folder.join(address)))),
             Source::Postgres => Ok(Link::Postgres(postgres::Postgres::new(address)?)),
-            Source::Mysql => Err("a database of MySQL is not in the build in Rust yet".into()),
+            Source::Mysql => Ok(Link::Mysql(mysql::Mysql::new(address)?)),
             _ => Err(format!("{} is not a connection of this program", secret.name)),
         }
     }
@@ -89,6 +92,7 @@ impl Link {
         match self {
             Link::Sqlite(db) => db.describe(sql, write),
             Link::Postgres(db) => db.describe(sql, write),
+            Link::Mysql(db) => db.describe(sql, write),
         }
     }
 
@@ -105,6 +109,7 @@ impl Link {
         match self {
             Link::Sqlite(db) => db.read(sql, params, limit),
             Link::Postgres(db) => db.read(sql, params, limit).map_err(|failure| failure.message().to_string()),
+            Link::Mysql(db) => db.read(sql, params, limit).map_err(|failure| failure.message().to_string()),
         }
     }
 
@@ -116,13 +121,14 @@ impl Link {
         match self {
             Link::Sqlite(db) => db.exec(sql, params, key, hash),
             Link::Postgres(db) => db.exec(sql, params, key, hash),
+            Link::Mysql(db) => db.exec(sql, params, key, hash),
         }
     }
 
     /// How the database's columns are told apart where it has fewer kinds than the language.
     #[must_use]
     pub fn cells(&self) -> rows::Cells {
-        rows::Cells { bool_from_int: matches!(self, Link::Sqlite(_)) }
+        rows::Cells { bool_from_int: matches!(self, Link::Sqlite(_) | Link::Mysql(_)) }
     }
 }
 
