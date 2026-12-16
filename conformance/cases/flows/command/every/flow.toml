@@ -1,0 +1,4 @@
+about = "in a test, what falls due runs in the order it falls due, each at its time, so a job of every with a period shorter than a second runs once for each period and the test ends"
+
+[[step]]
+run = ["test", "app.sky"]

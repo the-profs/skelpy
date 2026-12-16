@@ -1,0 +1,35 @@
+shared runs: Int = 0
+shared later: Int = 0
+
+effect tick() {
+  allow caller == clock
+  runs <- runs + 1
+}
+
+effect note() {
+  allow caller == clock
+  later <- later + 1
+}
+
+effect start() {
+  allow anyone
+  after 1500.ms note()
+}
+
+every 250.ms { tick() }
+
+test "a job of every whose period is shorter than a second runs once for each period, each at its time" {
+  at 1.s {
+    expect runs == 4
+  }
+  at 1.s {
+    expect runs == 8
+  }
+}
+
+test "a job of after runs at its time, among the jobs of every" {
+  start()
+  at 2.s {
+    expect later == 1
+  }
+}
