@@ -1,2 +1,4 @@
 # Names that are words of the documentation, not code: written as the projects they name write them.
 doc-valid-idents = ["SQLite", "PostgreSQL", "MySQL", "WebAssembly", "DeepSeek", ".."]
+# A list makes its indexes when first asked and keeps them inside, which changes neither what it equals nor its hash.
+ignore-interior-mutability = ["skelpy_core::value::Value", "skelpy_core::value::list::List"]

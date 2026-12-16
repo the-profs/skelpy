@@ -1,0 +1,452 @@
+//! What the Rust world costs, on the programs of the first build's benches (`bench/*.ts`), each measured the same way:
+//! the median of many calls, each with every window sent what changed, at a small and a large state. `cargo bench -p
+//! skelpy-runtime --bench world [name...]` prints each, and fails when the large costs more than its bound times the
+//! small, which is how a cost that grows with the state shows up. CI runs it.
+
+use skelpy_core::check::program::Program;
+use skelpy_core::value::{Value, codec};
+use skelpy_runtime::world::{Ids, World};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Instant;
+
+// A program of a module and its views, written to a folder of its own and read as a server reads it.
+fn program(name: &str, files: &[(&str, &str)]) -> Arc<Program> {
+    let dir = std::env::temp_dir().join(format!("skelpy-bench-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("sky.json"), r#"{ "name": "app", "version": "0.1.0", "main": "app.sky" }"#).unwrap();
+    for (file, text) in files {
+        std::fs::write(dir.join(file), text).unwrap();
+    }
+    let source = std::fs::read_to_string(dir.join("app.sky")).unwrap();
+    let source = skelpy_core::syntax::lexer::read_source(&source);
+    let tree = skelpy_runtime::disk::DiskTree::new(PathBuf::from(&dir));
+    let prog = skelpy_core::package::read::resolve_program(&source, &tree, "app.sky", false);
+    let _ = std::fs::remove_dir_all(&dir);
+    Arc::new(prog.0.unwrap_or_else(|err| panic!("{name} compiles: {err:?}")))
+}
+
+// A program whose one screen, Page, reads the module as `app`.
+fn with_page(name: &str, source: &str, template: &str) -> Arc<Program> {
+    let setup = if template.contains("app.") { "  import app\n" } else { "" };
+    let page = format!("<skelpy setup screen home>\n{setup}</skelpy>\n\n<template>\n  {template}\n</template>\n");
+    program(name, &[("app.sky", source), ("Page.skyview", &page)])
+}
+
+fn world(prog: Arc<Program>) -> World {
+    let mut world = World::new(prog, Ids::Seeded(1));
+    world.logs.echo = false;
+    world
+}
+
+fn call(world: &mut World, effect: &str, who: &str, args: Vec<Value>) {
+    let outcome = world.call(effect, who, args, None);
+    assert!(outcome.ok(), "{effect} as {who}: {outcome:?}");
+}
+
+// How many calls a bench's sample is, 2000 unless `SKELPY_BENCH_SAMPLE` says, as a profiler that runs it slowly asks.
+fn samples() -> usize {
+    std::env::var("SKELPY_BENCH_SAMPLE").ok().and_then(|n| n.parse().ok()).unwrap_or(2000)
+}
+
+// The median of a sample, in milliseconds.
+fn median(mut times: Vec<f64>) -> f64 {
+    times.sort_by(f64::total_cmp);
+    times[times.len() / 2]
+}
+
+fn timed(body: impl FnOnce()) -> f64 {
+    let start = Instant::now();
+    body();
+    start.elapsed().as_secs_f64() * 1000.0
+}
+
+// Every window sent what changed, each patch as its bytes; the bytes of the last.
+fn send_all(world: &mut World, names: &[String]) -> usize {
+    world.fanout(|world| {
+        let mut bytes = 0;
+        for name in names {
+            let patch = world.snapshot(name, false).expect("a patch");
+            bytes = codec::encode(&patch).expect("its bytes").len();
+        }
+        bytes
+    })
+}
+
+// A bench by its name.
+type Named = (&'static str, fn(&mut Bench));
+
+struct Bench {
+    failed: bool,
+}
+
+impl Bench {
+    fn ratio(&mut self, what: &str, ratio: f64, limit: f64) {
+        println!("  ratio: {ratio:.2} (limit {limit})");
+        if ratio > limit {
+            eprintln!("  {what}");
+            self.failed = true;
+        }
+    }
+}
+
+fn commit(bench: &mut Bench) {
+    println!("commit");
+    let source = "export shared stock = 0\neffect restock() {\n  allow anyone\n  stock <- stock + 1\n}\n";
+    let mut world = world(with_page("commit", source, "<p>{app.stock}</p>"));
+    let sample =
+        |world: &mut World| median((0..101).map(|_| timed(|| call(world, "restock", "anna", Vec::new()))).collect());
+    while world.log().len() < 200 {
+        call(&mut world, "restock", "anna", Vec::new());
+    }
+    let early = sample(&mut world);
+    while world.log().len() < 6400 {
+        call(&mut world, "restock", "anna", Vec::new());
+    }
+    let late = sample(&mut world);
+    println!("  commit at 200 events: {early:.4} ms\n  commit at 6400 events: {late:.4} ms");
+    bench.ratio("a commit got slower as the log grew", late / early.max(0.005), 4.0);
+}
+
+const CARDS: &str = "record Item {
+  id: Id
+  label: Text
+  n: Int
+}
+view Card(Item) {
+  allow anyone
+  id
+  label
+  n
+}
+shared items = []
+export flow cards(items) as Card limit 100
+effect add(label: Text) {
+  allow anyone
+  items[caller] <- Item { id: caller, label: label, n: 0 }
+}
+effect bump() {
+  allow anyone
+  if items[caller] is some(held) {
+    items[caller].n <- held.n + 1
+  }
+}
+";
+
+fn fanout(bench: &mut Bench) {
+    println!("fanout");
+    let cost = |rows: usize| {
+        let mut world = world(with_page("fanout", CARDS, r#"<p s-for="c in app.cards key c.id">{c.label} {c.n}</p>"#));
+        for i in 0..rows {
+            call(&mut world, "add", &format!("row{i}"), vec![Value::text(format!("label {i}"))]);
+        }
+        let names: Vec<String> = (0..300).map(|i| format!("window{i}")).collect();
+        for name in &names {
+            world.session(name, None);
+            world.snapshot(name, true).expect("a snapshot");
+        }
+        let mut bytes = 0;
+        let times = (0..31)
+            .map(|i| {
+                timed(|| {
+                    call(&mut world, "bump", &format!("row{}", rows - 1 - i), Vec::new());
+                    bytes = send_all(&mut world, &names);
+                })
+            })
+            .collect();
+        (median(times), bytes)
+    };
+    let (early, small) = cost(500);
+    let (late, large) = cost(8000);
+    println!("  row update to 300 windows, 500 rows: {early:.3} ms, {small} bytes a patch");
+    println!("  row update to 300 windows, 8000 rows: {late:.3} ms, {large} bytes a patch");
+    bench.ratio("reaching the windows got slower as the collection grew", late / early.max(0.05), 4.0);
+}
+
+fn outbox(bench: &mut Bench) {
+    println!("outbox");
+    let source = "record Line {
+  id: Id
+  qty: Int
+}
+record Cart {
+  id: Id
+  lines: List[Line]
+}
+shared carts: List[Cart] = []
+effect fill() {
+  allow anyone
+  let a = Line { id: Id.new(), qty: 1 }
+  let b = Line { id: Id.new(), qty: 2 }
+  let c = Line { id: Id.new(), qty: 3 }
+  let d = Line { id: Id.new(), qty: 4 }
+  carts[caller] <- Cart { id: caller, lines: [a, b, c, d, a, b, c, d, a, b] }
+}
+effect checkout() {
+  allow anyone
+  if carts[caller] is some(cart) {
+    for line in cart.lines limit 10 {
+      after 1.day take(line.qty) key line.id else short(caller)
+    }
+  }
+}
+effect take(qty: Int) {
+  allow caller == clock
+}
+effect short(who: Id) {
+  allow caller == clock
+}
+";
+    let mut world = world(with_page("outbox", source, "<p>x</p>"));
+    world.delivery.auto = false;
+    let mut people = 0;
+    let mut sample = |world: &mut World| {
+        median(
+            (0..101)
+                .map(|_| {
+                    let who = format!("p{people}");
+                    people += 1;
+                    call(world, "fill", &who, Vec::new());
+                    timed(|| call(world, "checkout", &who, Vec::new()))
+                })
+                .collect(),
+        )
+    };
+    let early = sample(&mut world);
+    for i in 0..1900 {
+        let who = format!("q{i}");
+        call(&mut world, "fill", &who, Vec::new());
+        call(&mut world, "checkout", &who, Vec::new());
+    }
+    let late = sample(&mut world);
+    println!("  a checkout of 10 messages with 1010 waiting: {early:.4} ms");
+    println!("  a checkout of 10 messages with {} waiting: {late:.4} ms", world.waiting().len());
+    bench.ratio("a commit that sends messages got slower as messages waited", late / early.max(0.005), 4.0);
+}
+
+// The program of the tenant bench with organisations, and the same without.
+fn tenant_sources() -> (String, String) {
+    let records = "record Item {
+  id: Id
+  label: Text
+}
+view Card(Item) {
+  allow anyone
+  id
+  label
+}
+";
+    let kept = format!(
+        "record Org {{
+  id: Id
+  name: Text
+}}
+record Member {{
+  id: Id
+  person: Id
+}}
+{records}
+shared orgs: List[Org] = []
+shared members: List[Member] = []
+shared items: List[Item] = []
+tenant Org members Member
+flow all_items(items) as Card limit 20 sort label
+effect open_org(name: Text) -> Id outside tenant {{
+  allow anyone
+  let id = Id.new()
+  orgs[id] <- Org {{ id: id, name: name }}
+  after 0.ms join(caller)
+  id
+}}
+effect join(person: Id) {{
+  allow caller == clock
+  let id = Id.new()
+  members[id] <- Member {{ id: id, person: person }}
+}}
+effect add(label: Text) {{
+  allow anyone
+  let id = Id.new()
+  items[id] <- Item {{ id: id, label: label }}
+}}
+"
+    );
+    let plain = format!(
+        "{records}
+shared items: List[Item] = []
+flow all_items(items) as Card limit 20 sort label
+effect add(label: Text) {{
+  allow anyone
+  let id = Id.new()
+  items[id] <- Item {{ id: id, label: label }}
+}}
+"
+    );
+    (kept, plain)
+}
+
+fn tenant(bench: &mut Bench) {
+    println!("tenant");
+    let (kept, plain) = tenant_sources();
+    let view = |name: &str, setup: &str, body: &str| {
+        format!(
+            "<skelpy setup screen{}>\n{setup}</skelpy>\n\n<template>\n  <main>{body}</main>\n</template>\n",
+            if name == "Start" { " home" } else { "" }
+        )
+    };
+    let cost = |source: &str, tenant: bool, rows: usize| {
+        let items = view("Items", "", r#"<p s-for="c in all_items key c.id">{c.label}</p>"#);
+        let start = view("Start", "  outside tenant\n", "<p>start</p>");
+        let mut files = vec![("app.sky", source), ("Items.skyview", items.as_str())];
+        if tenant {
+            files.push(("Start.skyview", start.as_str()));
+        }
+        let mut world = world(program("tenant", &files));
+        let names: Vec<String> = (0..100).map(|o| format!("p{o}")).collect();
+        let mut ids = Vec::new();
+        for (o, name) in names.iter().enumerate() {
+            world.session(name, None);
+            if tenant {
+                let skelpy_runtime::world::Outcome::Done(id) =
+                    world.call("open_org", name, vec![Value::text(format!("org {o}"))], None)
+                else {
+                    panic!("open_org failed")
+                };
+                ids.push(id);
+            }
+        }
+        world.advance(1).unwrap();
+        for (o, name) in names.iter().enumerate() {
+            assert!(world.go(name, "Items", Vec::new(), true, ids.get(o).cloned()).unwrap(), "go failed");
+            world.snapshot(name, true).unwrap();
+        }
+        for i in 0..rows {
+            call(&mut world, "add", &names[i % 100], vec![Value::text(format!("label {i}"))]);
+        }
+        median(
+            (0..samples())
+                .map(|i| {
+                    timed(|| {
+                        call(&mut world, "add", &names[i % 100], vec![Value::text(format!("label {i}"))]);
+                        send_all(&mut world, &names);
+                    })
+                })
+                .collect(),
+        )
+    };
+    // A call in an organisation costs its rows, and not every organisation's: ten times the rows, the same cost.
+    if std::env::var("SKELPY_BENCH_KEPT").is_err() {
+        let without = cost(&plain, false, 20000);
+        println!("  a call among 20000 rows, 100 windows, no tenant: {without:.3} ms");
+    }
+    let few = cost(&kept, true, 2000);
+    let many = cost(&kept, true, 20000);
+    println!("  a call among 2000 rows of 100 organisations, a window in each: {few:.3} ms");
+    println!("  a call among 20000 rows of 100 organisations, a window in each: {many:.3} ms");
+    bench.ratio("a call in an organisation costs more than the organisation's rows", many / few.max(0.05), 3.0);
+}
+
+fn mine(bench: &mut Bench) {
+    println!("mine");
+    let source = CARDS.replace(
+        "export flow cards(items) as Card limit 100",
+        "export flow mine(items) as Card limit 1 where id == caller",
+    );
+    let cost = |rows: usize| {
+        let mut world = world(with_page("mine", &source, r#"<p s-for="c in app.mine key c.id">{c.label} {c.n}</p>"#));
+        for i in 0..rows {
+            call(&mut world, "add", &format!("row{i}"), vec![Value::text(format!("label {i}"))]);
+        }
+        let names: Vec<String> = (0..300).map(|i| format!("row{}", rows - 1 - i)).collect();
+        for name in &names {
+            world.session(name, None);
+            world.snapshot(name, true).expect("a snapshot");
+        }
+        median(
+            (0..21)
+                .map(|i| {
+                    timed(|| {
+                        call(&mut world, "bump", &names[i % names.len()], Vec::new());
+                        send_all(&mut world, &names);
+                    })
+                })
+                .collect(),
+        )
+    };
+    let (early, late) = (cost(500), cost(8000));
+    println!("  commit to 300 personal windows, 500 rows: {early:.3} ms");
+    println!("  commit to 300 personal windows, 8000 rows: {late:.3} ms");
+    bench.ratio("a personal window got slower as the collection grew", late / early.max(0.05), 4.0);
+}
+
+const CUSTOMERS: &str = "record Customer {
+  id: Id
+  personal name of id: Text
+  city: Text
+}
+shared customers = []
+effect join(personal name of caller: Text) {
+  allow anyone
+  customers[caller] <- Customer { id: caller, name: name, city: \"Rome\" }
+}
+effect leave() {
+  allow anyone
+  drop customers[caller]
+}
+effect leave_for_good() {
+  allow anyone
+  forget caller
+}
+";
+
+fn personal(bench: &mut Bench) {
+    println!("personal");
+    let joined = |rows: usize| {
+        let mut world = world(with_page("personal", CUSTOMERS, "<p>x</p>"));
+        for i in 0..rows {
+            call(&mut world, "join", &format!("user{i}"), vec![Value::text(format!("name{i}"))]);
+        }
+        world
+    };
+    let sample = |rows: usize, step: &dyn Fn(&mut World, usize, &str)| {
+        let mut world = joined(rows);
+        median((0..21).map(|i| timed(|| step(&mut world, i, &format!("user{}", rows - 1 - i)))).collect())
+    };
+    let update =
+        |world: &mut World, i: usize, who: &str| call(world, "join", who, vec![Value::text(format!("again{i}"))]);
+    let forget = |world: &mut World, _: usize, who: &str| call(world, "leave_for_good", who, Vec::new());
+    let again = |world: &mut World, i: usize, who: &str| {
+        call(world, "leave", who, Vec::new());
+        call(world, "join", who, vec![Value::text(format!("back{i}"))]);
+    };
+    for (what, step, limit) in [
+        ("commit", &update as &dyn Fn(&mut World, usize, &str), 8.0),
+        ("forget", &forget, 12.0),
+        ("drop and join", &again, 8.0),
+    ] {
+        let (early, late) = (sample(400, step), sample(8000, step));
+        println!("  {what} with 400 personal rows: {early:.4} ms\n  {what} with 8000 personal rows: {late:.4} ms");
+        bench.ratio(&format!("a {what} got slower as the state grew"), late / early.max(0.005), limit);
+    }
+}
+
+fn main() {
+    let only: Vec<String> = std::env::args().skip(1).filter(|arg| !arg.starts_with('-')).collect();
+    let mut bench = Bench { failed: false };
+    let all: [Named; 6] = [
+        ("commit", commit),
+        ("fanout", fanout),
+        ("outbox", outbox),
+        ("tenant", tenant),
+        ("mine", mine),
+        ("personal", personal),
+    ];
+    for (name, run) in all {
+        if only.is_empty() || only.iter().any(|asked| asked == name) {
+            run(&mut bench);
+        }
+    }
+    if bench.failed {
+        std::process::exit(1);
+    }
+}

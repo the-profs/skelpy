@@ -28,6 +28,8 @@ skelpy-core = { path = "crates/skelpy-core" }
 skelpy-runtime = { path = "crates/skelpy-runtime" }
 skelpy-server = { path = "crates/skelpy-server" }
 skelpy-client = { path = "crates/skelpy-client" }
+# A hash of keys an order of magnitude cheaper than SipHash, seeded at random in each process.
+foldhash = "0.2"
 regex = "1.13"
 ring = "0.17"
 serde = { version = "1.0", features = ["derive"] }

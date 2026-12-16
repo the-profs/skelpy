@@ -13,12 +13,13 @@ use skelpy_core::check::relation::reads_guests;
 use skelpy_core::check::walk::free_names;
 use skelpy_core::eval::machine::Machine;
 use skelpy_core::log::event::record;
+use skelpy_core::map::Map;
 use skelpy_core::syntax::ast::{self, TextPart};
 use skelpy_core::value::delta::row_delta;
 use skelpy_core::value::personal::{for_viewer, holds_personal};
 use skelpy_core::value::{Rec, Value, codec};
 use skelpy_core::wire::{expr_value, ui_value};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 use std::fmt::Write;
 use std::sync::Arc;
 
@@ -84,16 +85,32 @@ pub(crate) struct Surface {
     /// Whether the patches of a change are being sent to every window now.
     on: bool,
     /// What each window was last sent of each flow, by the window and the flow.
-    seen: HashMap<(Arc<str>, Arc<str>), Value>,
+    seen: Map<(Arc<str>, Arc<str>), Value>,
     /// The row the last window of each flow worked out starts at.
-    applied: HashMap<Arc<str>, i64>,
-    shared: HashMap<String, SharedPatch>,
-    envelopes: HashMap<String, Value>,
+    applied: Map<Arc<str>, i64>,
+    shared: Map<String, SharedPatch>,
+    envelopes: Map<String, Value>,
     /// What a window is told of its own, as a layer `back` closed, by the window, in the order they came.
     extra: Vec<(Arc<str>, Changes)>,
     shell: Option<(i64, Shell)>,
     machine: Machine,
+    /// The windows of flows worked out for the change being sent, by what each is worked out from: the windows that
+    /// hold the same share one.
+    windows: Map<flow::WindowKey, (Value, i64)>,
+    /// Windows kept past a change, with the rows their plan found: a change to the rows of one organisation, or one
+    /// person, leaves the windows of the others as they were.
+    lasting: Map<flow::WindowKey, Lasting>,
 }
+
+/// A window kept past a change.
+struct Lasting {
+    value: Value,
+    start: i64,
+    stamp: skelpy_core::value::list::Stamp,
+}
+
+/// The windows kept past a change, at most; past it they are worked out again.
+const LASTING: usize = 10_000;
 
 /// A screen, as a window is drawn on it: its name, and the program, which has it unless it has no screen.
 #[derive(Clone)]
@@ -116,6 +133,7 @@ impl World {
         if !outer {
             self.surf.shared.clear();
             self.surf.envelopes.clear();
+            self.surf.windows.clear();
             // The shell says what the last change was, which a window's own change may have changed since the commit.
             self.surf.shell = None;
         }
@@ -434,7 +452,9 @@ impl World {
 
     // The effects a window's person has sent messages of that are not yet delivered.
     fn open_list(&self, session: &str) -> Value {
-        let Some(state) = self.st.sessions.get(session) else { return Value::List(Vec::new().into()) };
+        let Some(state) = self.st.sessions.get(session).filter(|_| !self.st.outbox.is_empty()) else {
+            return Value::List(Vec::new().into());
+        };
         let mut sources: Vec<String> = Vec::new();
         for id in self.st.outbox.of_caller(&state.id.key()) {
             if let Some(job) = self.st.outbox.get(id)
@@ -751,7 +771,7 @@ impl World {
                 *value = copies.merged(at, value);
             }
         }
-        let mut env = Env { shared, vars: HashMap::new() };
+        let mut env = Env { shared, vars: Map::default() };
         let state = self.st.sessions.get(session).cloned();
         if let Some(state) = &state {
             for (name, value) in state.locals.iter().chain(&state.presence) {
@@ -853,7 +873,7 @@ impl World {
         let mut machine = std::mem::take(&mut self.surf.machine);
         let mut r = flow::Reader { machine: &mut machine, prog: &prog, c: &c };
         let result = (|| -> Result<(), Thrown> {
-            for flow in &c.window.flows {
+            for (at, flow) in c.window.flows.iter().enumerate() {
                 let args = screen.calls.iter().find(|(name, _)| *name == flow.name).map(|(_, args)| args);
                 if !reads.is_some_and(|reads| reads.contains(&flow.name)) {
                     continue;
@@ -872,7 +892,7 @@ impl World {
                 }
                 over.extend(identities.iter().cloned());
                 let offset = state.as_ref().and_then(|state| state.scroll.get(&*flow.name).copied());
-                let (value, start) = flow::window(&mut r, flow, env, &over, offset, FLOW_CAP).map_err(Thrown::from)?;
+                let (value, start) = self.window_of(&mut r, at, flow, env, &over, offset)?;
                 self.surf.applied.insert(flow.name.clone(), start);
                 env.set(&flow.name, for_viewer(value, viewer.as_ref()));
             }
@@ -886,6 +906,45 @@ impl World {
         })();
         self.surf.machine = machine;
         result
+    }
+
+    // A window of a flow: shared with the windows of this change that are worked out from the same, or kept past a
+    // change whose plan finds the rows it found, unless its view reads a copy or shows a field to a relation, which
+    // change apart; else worked out.
+    fn window_of(
+        &mut self,
+        r: &mut flow::Reader,
+        at: usize,
+        flow: &flow::FlowCode,
+        env: &Env,
+        over: &[(Arc<str>, Value)],
+        offset: Option<i64>,
+    ) -> Result<(Value, i64), Thrown> {
+        let key = if self.surf.on { flow::window_key(r.prog, r.c, at, flow, env, over, offset) } else { None };
+        let Some(key) = key else { return flow::window(r, flow, env, over, offset, FLOW_CAP).map_err(Thrown::from) };
+        if let Some(shared) = self.surf.windows.get(&key) {
+            return Ok(shared.clone());
+        }
+        let view = r.prog.view(&flow.decl.view);
+        let apart =
+            view.is_none_or(|view| !view.lookups.is_empty() || view.owned.iter().any(|owned| owned.relation.is_some()));
+        let stamp = if apart { None } else { flow::plan_stamp(r, flow, env, over) };
+        let kept = self.surf.lasting.get(&key).filter(|kept| stamp == Some(kept.stamp));
+        let worked = if let Some(kept) = kept {
+            (kept.value.clone(), kept.start)
+        } else {
+            let worked = flow::window(r, flow, env, over, offset, FLOW_CAP).map_err(Thrown::from)?;
+            // The rows were asked for by the window, so a collection that is long enough has its index now.
+            if let Some(stamp) = if apart { None } else { flow::plan_stamp(r, flow, env, over) } {
+                if self.surf.lasting.len() >= LASTING {
+                    self.surf.lasting.clear();
+                }
+                self.surf.lasting.insert(key.clone(), Lasting { value: worked.0.clone(), start: worked.1, stamp });
+            }
+            worked
+        };
+        self.surf.windows.insert(key, worked.clone());
+        Ok(worked)
     }
 
     // The other windows that a window sees in a presence: awake, at its place, and allowed on the screen they are on.
