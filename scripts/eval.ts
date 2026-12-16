@@ -122,7 +122,7 @@ function hooksOf(prog: Program, shared: Env): EvalHooks {
 }
 
 // Each program a step of a case checks, by its file from the folder of the cases.
-function programs(): string[] {
+export function programs(): string[] {
   const found = new Set<string>();
   for (const name of new Glob("**/case.toml").scanSync(CASES)) {
     const dir = dirname(name.replaceAll("\\", "/"));

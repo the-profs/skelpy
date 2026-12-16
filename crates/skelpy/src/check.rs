@@ -1,7 +1,7 @@
 //! `skelpy check`: compile a program and say every mistake, without running it.
 
 use crate::End;
-use crate::args::Parsed;
+use crate::args::{Parsed, Usage};
 use crate::fix::fix_program;
 use skelpy_core::check::program::Program;
 use skelpy_core::errors::CompileError;
@@ -13,7 +13,9 @@ use skelpy_core::package::read::{Reading, resolve_program};
 use skelpy_core::syntax::lexer::read_source;
 use skelpy_core::value::json::{Json, parse_json};
 use skelpy_runtime::disk::DiskTree;
+use skelpy_runtime::world::World;
 use std::path::Path;
+use std::sync::Arc;
 
 /// The `.sky` file of a program given by its folder, its sky.json, or one of its views: the `main` of its sky.json.
 /// Written with `/`, as Skelpy writes every path it makes, so a mistake says `app/app.sky` on every system.
@@ -113,13 +115,11 @@ pub fn compiled(file: &str, tests: bool) -> Result<Program, End> {
 
 /// Runs `skelpy check`.
 pub fn run(args: &Parsed) -> End {
-    for flag in ["--log", "--db"] {
-        if args.has(flag) {
-            eprintln!(
-                "skelpy: check {flag} is not in the build in Rust yet; the command is `bun src/serve/cli.ts check {flag}`"
-            );
-            return End::Code(2);
-        }
+    if args.has("--db") {
+        eprintln!(
+            "skelpy: check --db is not in the build in Rust yet; the command is `bun src/serve/cli.ts check --db`"
+        );
+        return End::Code(2);
     }
     let file = match entry_of(&args.pos[0]) {
         Ok(file) => file,
@@ -168,5 +168,21 @@ pub fn run(args: &Parsed) -> End {
     };
     let count = |n: usize, word: &str| format!("{n} {word}{}", if n == 1 { "" } else { "s" });
     println!("{file}: ok ({}, {})", count(prog.screens.len(), "screen"), count(prog.effects.len() - 1, "effect"));
-    End::Code(0)
+    let Some(log) = args.value("--log") else { return End::Code(0) };
+    if !Path::new(log).exists() {
+        return End::Usage(Usage(format!("{log} is not there")));
+    }
+    // Read as a server opens it, without its lock and without running what waits in it: what it refuses, this says.
+    match World::reading(&Arc::new(prog), Path::new(log)) {
+        Ok(world) => {
+            println!("{log}: the program reads it whole ({})", count(world.log().len(), "event"));
+            End::Code(0)
+        }
+        Err(lines) => {
+            for line in lines.iter().flat_map(|line| line.split('\n')) {
+                eprintln!("{log}: {line}");
+            }
+            End::Code(1)
+        }
+    }
 }

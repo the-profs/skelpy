@@ -3,6 +3,7 @@
 use super::program::Program;
 use crate::errors::{Result, fail};
 use crate::syntax::ast::ItemKind;
+use crate::value::json::Json;
 
 /// Checks the migrations of each record, and keeps the version each record is at.
 ///
@@ -42,4 +43,337 @@ pub fn check_migrates(prog: &mut Program) -> Result<()> {
         prog.version.insert(name, expect);
     }
     Ok(())
+}
+
+/// What a log holds of a record: its name, its version, the hash of the migrations that made it, and its fields at
+/// that version, each as `personal name: Type` says it, which a log written before fields were kept does not have.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RecordHeader {
+    /// The record.
+    pub name: String,
+    /// Its version.
+    pub version: i64,
+    /// The hash of its migrations.
+    pub hash: String,
+    /// Its fields.
+    pub fields: Option<Vec<String>>,
+}
+
+// A type as the header says it: `List[Order]`.
+fn type_text(ty: &crate::syntax::ast::SType) -> String {
+    match &ty.arg {
+        Some(arg) => format!("{}[{}]", ty.name, type_text(arg)),
+        None => ty.name.clone(),
+    }
+}
+
+/// What a log holds of each record of the program, in the order of their names.
+#[must_use]
+pub fn schema_header(prog: &Program) -> Vec<RecordHeader> {
+    let mut names: Vec<&str> = prog.records.keys().collect();
+    names.sort_by(|a, b| crate::text::order(a, b));
+    names
+        .into_iter()
+        .filter_map(|name| {
+            let record = prog.record(name)?;
+            let fields = record
+                .fields
+                .iter()
+                .map(|field| {
+                    let personal = if field.personal.is_some() { "personal " } else { "" };
+                    format!("{personal}{}: {}", field.name, type_text(&field.ty))
+                })
+                .collect();
+            Some(RecordHeader {
+                name: name.to_string(),
+                version: prog.version.get(name).copied().unwrap_or(1),
+                hash: migrate_hash::<std::hash::RandomState>(prog, name, None),
+                fields: Some(fields),
+            })
+        })
+        .collect()
+}
+
+// The steps of a record's migrations, in the order of the versions they step from.
+fn steps_of<'p>(prog: &'p Program, name: &str) -> Vec<&'p crate::syntax::ast::Migrate> {
+    let mut steps: Vec<&crate::syntax::ast::Migrate> = prog
+        .migrates
+        .iter()
+        .filter_map(|at| match &prog.item(*at).kind {
+            ItemKind::Migrate(step) if step.record == name => Some(step),
+            _ => None,
+        })
+        .collect();
+    steps.sort_by_key(|step| step.from);
+    steps
+}
+
+/// The hash of a record's migrations, so a log is not opened by a program whose migrations of it say something else.
+/// It covers what the steps say and not where they are written: the hash of the text of each step as the first build
+/// wrote its expressions, one after another. `before` maps a name of the program to the one the log knew, so a
+/// migration that names a renamed record hashes as it did when the log was written.
+#[must_use]
+pub fn migrate_hash<S: std::hash::BuildHasher>(
+    prog: &Program,
+    name: &str,
+    before: Option<&std::collections::HashMap<String, String, S>>,
+) -> String {
+    let steps = steps_of(prog, name);
+    if steps.is_empty() {
+        return String::new();
+    }
+    let texts: Vec<String> = steps.iter().map(|step| expr_json(&step.body, false, before).line()).collect();
+    format!("2:{}", hash_text(&texts.join("\n")))
+}
+
+/// The hash that logs written before 0.4 hold: it also covered where the fields of a record in a step are written.
+#[must_use]
+pub fn legacy_hash(prog: &Program, name: &str) -> String {
+    let steps = steps_of(prog, name);
+    if steps.is_empty() {
+        return String::new();
+    }
+    let texts: Vec<String> =
+        steps.iter().map(|step| expr_json::<std::hash::RandomState>(&step.body, true, None).line()).collect();
+    hash_text(&texts.join("\n"))
+}
+
+// The djb2 hash of a text's UTF-16 code units, in hex, as the first build hashed it.
+fn hash_text(text: &str) -> String {
+    let mut hash: u32 = 5381;
+    for unit in text.encode_utf16() {
+        hash = (hash << 5).wrapping_add(hash).wrapping_add(u32::from(unit));
+    }
+    format!("{hash:x}")
+}
+
+/// An expression as the first build wrote it as JSON: each node its kind first and then what it holds, in the order
+/// that build made them, without where it is; with `at`, the places of the fields of a record, as a log before 0.4
+/// hashed them. A name `before` knows is written as the name the log knew.
+#[must_use]
+#[allow(clippy::too_many_lines)]
+pub fn expr_json<S: std::hash::BuildHasher>(
+    e: &crate::syntax::ast::Expr,
+    at: bool,
+    before: Option<&std::collections::HashMap<String, String, S>>,
+) -> Json {
+    use crate::syntax::ast::{ExprKind, Part, Pattern, Unop};
+    let text = |s: &str| Json::Text(before.and_then(|map| map.get(s)).map_or_else(|| s.to_string(), Clone::clone));
+    let node = |k: &str, rest: Vec<(&str, Json)>| {
+        let mut fields = vec![("k".to_string(), text(k))];
+        fields.extend(rest.into_iter().map(|(key, value)| (key.to_string(), value)));
+        Json::Object(fields)
+    };
+    let sub = |e: &crate::syntax::ast::Expr| expr_json(e, at, before);
+    let all = |es: &[crate::syntax::ast::Expr]| Json::List(es.iter().map(|e| expr_json(e, at, before)).collect());
+    let span = |s: &crate::errors::Span| {
+        let mut fields =
+            vec![("line".to_string(), Json::Int(i64::from(s.line))), ("col".to_string(), Json::Int(i64::from(s.col)))];
+        if let Some(file) = &s.file {
+            fields.push(("file".to_string(), Json::Text(file.to_string())));
+        }
+        Json::Object(fields)
+    };
+    let maybe = |fields: &mut Vec<(&str, Json)>, key: &'static str, value: Option<Json>| {
+        if let Some(value) = value {
+            fields.push((key, value));
+        }
+    };
+    match &e.kind {
+        ExprKind::Int(n) => node("int", vec![("n", Json::Text(n.to_string()))]),
+        ExprKind::Text(s) => node("text", vec![("s", text(s))]),
+        ExprKind::Interp(parts) => node(
+            "interp",
+            vec![(
+                "parts",
+                Json::List(
+                    parts
+                        .iter()
+                        .map(|part| match part {
+                            Part::Lit(s) => Json::Object(vec![("k".into(), text("lit")), ("s".into(), text(s))]),
+                            Part::Expr(e) => Json::Object(vec![("k".into(), text("expr")), ("e".into(), sub(e))]),
+                        })
+                        .collect(),
+                ),
+            )],
+        ),
+        ExprKind::Bool(v) => node("bool", vec![("v", Json::Bool(*v))]),
+        ExprKind::Money { cents, cur } => {
+            node("money", vec![("cents", Json::Text(cents.to_string())), ("cur", text(cur))])
+        }
+        ExprKind::Name(n) => node("name", vec![("n", text(n))]),
+        ExprKind::Unop { op, a } => {
+            let op = match op {
+                Unop::Not => "not",
+                Unop::Neg => "neg",
+            };
+            node("unop", vec![("op", text(op)), ("a", sub(a))])
+        }
+        ExprKind::Binop { op, a, b } => node("binop", vec![("op", text(op)), ("a", sub(a)), ("b", sub(b))]),
+        ExprKind::Call { name, args, as_, in_ } => {
+            let mut fields = vec![("name", text(name)), ("args", all(args))];
+            maybe(&mut fields, "as", as_.as_deref().map(text));
+            maybe(&mut fields, "in", in_.as_deref().map(sub));
+            node("call", fields)
+        }
+        ExprKind::Field { a, name, at: place, rec, blank } => {
+            let mut fields = vec![("a", sub(a)), ("name", text(name))];
+            maybe(&mut fields, "at", place.as_ref().filter(|_| at).map(span));
+            maybe(&mut fields, "rec", rec.as_deref().map(text));
+            maybe(&mut fields, "blank", blank.as_deref().map(sub));
+            node("field", fields)
+        }
+        ExprKind::Index { a, i } => node("index", vec![("a", sub(a)), ("i", sub(i))]),
+        ExprKind::Preview { name, args } => node("preview", vec![("name", text(name)), ("args", all(args))]),
+        ExprKind::Method { recv, name, args, kind, as_, in_, purpose } => {
+            let mut fields = vec![("recv", sub(recv)), ("name", text(name)), ("args", all(args))];
+            maybe(&mut fields, "kind", kind.as_ref().map(type_json));
+            maybe(&mut fields, "as", as_.as_deref().map(text));
+            maybe(&mut fields, "in", in_.as_deref().map(sub));
+            maybe(&mut fields, "purpose", purpose.as_ref().map(|p| Json::Object(vec![("name".into(), text(&p.name))])));
+            node("method", fields)
+        }
+        ExprKind::List(xs) => node("list", vec![("xs", all(xs))]),
+        ExprKind::None => node("none", Vec::new()),
+        ExprKind::Some(value) => node("some", vec![("value", sub(value))]),
+        ExprKind::Is { a, pattern } => {
+            let pattern = match pattern {
+                Pattern::None => Json::Object(vec![("k".into(), text("none"))]),
+                Pattern::Some(name) => Json::Object(vec![("k".into(), text("some")), ("name".into(), text(name))]),
+                Pattern::Tag(name) => Json::Object(vec![("k".into(), text("tag")), ("name".into(), text(name))]),
+            };
+            node("is", vec![("a", sub(a)), ("pattern", pattern)])
+        }
+        ExprKind::Fold { list, init, acc, item, body } => node(
+            "fold",
+            vec![
+                ("list", sub(list)),
+                ("init", sub(init)),
+                ("acc", text(acc)),
+                ("item", text(item)),
+                ("body", sub(body)),
+            ],
+        ),
+        ExprKind::If { cond, then, els } => {
+            node("if", vec![("cond", sub(cond)), ("then", sub(then)), ("else", sub(els))])
+        }
+        ExprKind::Declassify(inner) => node("declassify", vec![("expr", sub(inner))]),
+        ExprKind::Pending(name) => node("pending", vec![("name", text(name))]),
+        ExprKind::Refusal(name) => node("refusal", vec![("name", text(name))]),
+        ExprKind::Phrase { set, key, args } => {
+            node("phrase", vec![("set", text(set)), ("key", text(key)), ("args", all(args))])
+        }
+        ExprKind::Offline => node("offline", Vec::new()),
+        ExprKind::Forgotten(subject) => node("forgotten", vec![("subject", sub(subject))]),
+        ExprKind::Related { who, row, relation, roles, rows, by } => {
+            let mut fields = vec![("who", sub(who)), ("row", sub(row)), ("relation", text(relation))];
+            maybe(
+                &mut fields,
+                "roles",
+                roles.as_ref().map(|roles| Json::List(roles.iter().map(|r| text(r)).collect())),
+            );
+            maybe(&mut fields, "rows", rows.as_deref().map(sub));
+            maybe(&mut fields, "by", by.as_deref().map(text));
+            node("related", fields)
+        }
+        ExprKind::Map { list, item, body, agg, init, by, where_ } => {
+            let mut fields = vec![("list", sub(list)), ("item", text(item)), ("body", sub(body))];
+            maybe(&mut fields, "agg", agg.map(|agg| text(agg.name())));
+            maybe(&mut fields, "init", init.as_deref().map(sub));
+            maybe(&mut fields, "by", by.as_deref().map(text));
+            maybe(&mut fields, "where", where_.as_deref().map(sub));
+            node("map", fields)
+        }
+        ExprKind::Record { name, fields } => {
+            let fields = fields
+                .iter()
+                .map(|field| {
+                    let mut out =
+                        vec![("name".to_string(), text(&field.name)), ("value".to_string(), sub(&field.value))];
+                    if at && let Some(place) = &field.at {
+                        out.push(("at".to_string(), span(place)));
+                    }
+                    Json::Object(out)
+                })
+                .collect();
+            node("record", vec![("name", text(name)), ("fields", Json::List(fields))])
+        }
+        ExprKind::Currency { a, cur } => node("currency", vec![("a", sub(a)), ("cur", text(cur))]),
+    }
+}
+
+// A type as the first build wrote it as JSON, without where it is.
+fn type_json(ty: &crate::syntax::ast::SType) -> Json {
+    let mut fields = vec![("name".to_string(), Json::Text(ty.name.clone()))];
+    if let Some(arg) = &ty.arg {
+        fields.push(("arg".to_string(), type_json(arg)));
+    }
+    Json::Object(fields)
+}
+
+/// Each record of a log that the program cannot read as it was written, one line each: one it no longer has, at its
+/// version or later, unless it retired it; or one whose migrations or fields changed at the same version.
+#[must_use]
+pub fn schema_problems(prog: &Program, prior: &[RecordHeader]) -> Vec<String> {
+    let header = schema_header(prog);
+    let mut problems = Vec::new();
+    for record in prior {
+        if prog.retired.contains(&record.name) {
+            continue;
+        }
+        let Some(current) = header.iter().find(|item| item.name == record.name) else {
+            problems.push(format!(
+                "schema header does not match: missing {} version {}: the log holds record {}, which the program no longer has; declare it, name it with was, or give it up with retired {}",
+                record.name, record.version, record.name, record.name
+            ));
+            continue;
+        };
+        if current.version < record.version {
+            problems.push(format!(
+                "schema header does not match: missing {} version {}: the program has {} at version {}",
+                record.name, record.version, record.name, current.version
+            ));
+        } else if current.version == record.version && !same_migrations(prog, &current.name, &record.hash) {
+            problems.push(format!("schema header does not match: {}", record.name));
+        } else if current.version == record.version
+            && let (Some(was), Some(now)) = (&record.fields, &current.fields)
+            && was != now
+        {
+            let added: Vec<&str> = now.iter().filter(|field| !was.contains(field)).map(String::as_str).collect();
+            let removed: Vec<&str> = was.iter().filter(|field| !now.contains(field)).map(String::as_str).collect();
+            let mut said = Vec::new();
+            if !added.is_empty() {
+                said.push(format!("adds {}", added.join(", ")));
+            }
+            if !removed.is_empty() {
+                said.push(format!("removes {}", removed.join(", ")));
+            }
+            let said = if said.is_empty() { "changes its fields".to_string() } else { said.join(" and ") };
+            problems.push(format!(
+                "record {} {said} without a migration, and the log holds rows of it as they were: write migrate {} {} -> {} {{ {} {{ ... }} }}",
+                record.name,
+                record.name,
+                record.version,
+                record.version + 1,
+                record.name
+            ));
+        }
+    }
+    problems
+}
+
+// Whether the migrations of a record are the ones the log was written with.
+fn same_migrations(prog: &Program, name: &str, hash: &str) -> bool {
+    let mut before: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+    for (old, now) in prog.renames.iter() {
+        before.entry(now.clone()).or_insert_with(|| old.to_string());
+    }
+    if hash.is_empty() || hash.starts_with("2:") {
+        return migrate_hash::<std::hash::RandomState>(prog, name, None) == hash
+            || (!before.is_empty() && migrate_hash(prog, name, Some(&before)) == hash);
+    }
+    if legacy_hash(prog, name) == hash {
+        return true;
+    }
+    prog.renames.values().any(|now| now == name)
 }

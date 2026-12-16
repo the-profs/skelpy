@@ -4,8 +4,17 @@
 
 use super::World;
 use super::scope::Mode;
-use skelpy_core::log::event::{CROSS, Event, carried_key, foreign_deliveries, replay_pending};
+use crate::log::keys::{Sealed, open_value};
+use crate::log::old::read_old;
+use skelpy_core::check::program::Program;
+use skelpy_core::check::schema::{RecordHeader, schema_problems};
+use skelpy_core::check::value_kind::argument_error;
+use skelpy_core::log::event::{
+    CROSS, Event, LOG_FORMAT, PendingJob, carried_key, event_from, foreign_deliveries, int_of, replay_pending, text_of,
+};
+use skelpy_core::log::frame::{Damage, Scanned, frame_kind, framed, legacy_frames, scan_frames};
 use skelpy_core::log::outbox::{Outbox, fold_crossings};
+use skelpy_core::log::rename::{rename_event, rename_field};
 use skelpy_core::log::rows::{RowFold, is_row_patch};
 use skelpy_core::value::Value;
 use std::collections::{HashMap, HashSet};
@@ -232,5 +241,185 @@ impl World {
             })
             .unwrap_or_default();
         self.rel.past.entry(key.to_string()).or_default().push(rows);
+    }
+}
+
+/// What a log says of each record, as its root holds it: under the names the program gives them now.
+fn header_of(prog: &Program, root: &Value) -> Vec<RecordHeader> {
+    root.field("header")
+        .map(|list| {
+            list.items()
+                .iter()
+                .map(|item| {
+                    let fields = match item.field("fields") {
+                        Some(Value::List(fields)) => Some(
+                            fields
+                                .iter()
+                                .filter_map(|field| match field {
+                                    Value::Text(text) => Some(rename_field(&prog.renames, text)),
+                                    _ => None,
+                                })
+                                .collect(),
+                        ),
+                        _ => None,
+                    };
+                    let name = text_of(item, "name");
+                    RecordHeader {
+                        name: prog.renames.get(name).cloned().unwrap_or_else(|| name.to_string()),
+                        version: int_of(item, "version"),
+                        hash: text_of(item, "hash").to_string(),
+                        fields,
+                    }
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// What a log holds that the program would lose: what is stored under a name the program neither declares nor gives
+/// up with `retired`, and what waits in the log for an effect or a connection the program no longer has, or for an
+/// effect that no longer takes what it was sent. A server does not open such a log, and `skelpy check --log` says each.
+fn lost_by_program(prog: &Program, written: &[String], pending: &[PendingJob], outbox: &Outbox) -> Vec<String> {
+    let mut lines: Vec<String> = written
+        .iter()
+        .map(|name| {
+            format!(
+                "the log holds {name}, which the program no longer declares: declare it, name it with was, or give it up with retired {name}"
+            )
+        })
+        .collect();
+    for job in pending {
+        lines.extend(waiting(prog, &job.name, &job.args, "a job of"));
+    }
+    for (_, job) in outbox.iter() {
+        if job.kind == "exec" {
+            let db = job.exec.as_ref().map_or("", |(db, _)| db.as_str());
+            if !db.is_empty() && prog.secret(db).is_none() {
+                lines.push(format!(
+                    "a write to {db} waits in the log, and the program no longer has the connection {db}: keep it, or name it with was, until its writes are done"
+                ));
+            }
+        } else if job.kind != "forget" {
+            let what = if job.kind == "then" { "the then of a message," } else { "a message to" };
+            lines.extend(waiting(prog, &job.name, &job.args, what));
+        }
+        lines.extend(waiting(prog, &job.else_name, &job.else_args, "the else of a message,"));
+        lines.extend(waiting(prog, &job.then_name, &job.then_args, "the then of a message,"));
+    }
+    // Each once, in the order first said.
+    let mut lost: Vec<String> = Vec::new();
+    for line in lines {
+        if !lost.contains(&line) {
+            lost.push(line);
+        }
+    }
+    lost
+}
+
+// What waits in the log for an effect the program no longer has, or that no longer takes what it was sent.
+fn waiting(prog: &Program, effect: &str, args: &[Value], what: &str) -> Option<String> {
+    if effect.is_empty() {
+        return None;
+    }
+    let Some(decl) = prog.effect(effect) else {
+        return Some(format!(
+            "{what} {effect} waits in the log, and the program no longer has {effect}: keep it, or name it with was, until what waits for it has run"
+        ));
+    };
+    argument_error(prog, effect, &decl.params, args, false).map(|wrong| {
+        format!(
+            "{what} {effect} waits in the log with what {effect} no longer takes: {wrong}; keep its parameters until what waits for it has run"
+        )
+    })
+}
+
+impl World {
+    /// A program reading a log as a server opens it, without its lock and without running what waits in it: the world
+    /// it makes, or each thing of the log the program refuses, a line each.
+    ///
+    /// # Errors
+    /// When the log does not read, was written by a newer build, holds records the program reads otherwise, was
+    /// compacted, or holds what the program would lose.
+    pub fn reading(prog: &Arc<Program>, path: &std::path::Path) -> Result<World, Vec<String>> {
+        let old = read_old(path).map_err(|why| vec![why])?;
+        let scanned = if framed(&old.bytes) { scan_frames(&old.bytes) } else { Ok(legacy_frames(&old.bytes)) };
+        let Scanned { values, .. } = scanned.map_err(|Damage(why)| vec![why])?;
+        let mut world = World::new(prog.clone(), super::Ids::Random);
+        world.delivery.auto = false;
+        let Some(root) = values.first() else { return Ok(world) };
+        let format = int_of(root, "format");
+        if matches!(root.field("format"), Some(Value::Int(_))) && format > LOG_FORMAT {
+            return Err(vec![format!(
+                "this log was written by a newer skelpy (log format {format}, and this one reads up to {LOG_FORMAT}). Open it with that version or a later one."
+            )]);
+        }
+        let problems = schema_problems(prog, &header_of(prog, root));
+        if !problems.is_empty() {
+            return Err(problems);
+        }
+        // The keys: those beside the log, those a log of format 3 kept in itself, and those its frames give.
+        let mut keys = old.keys;
+        if let Some(Value::Rec(held)) = root.field("keys") {
+            for (subject, key) in &held.fields {
+                if let Value::Text(key) = key {
+                    keys.adopt(subject, key);
+                }
+            }
+        }
+        for value in &values[1..] {
+            if frame_kind(value) == "key"
+                && let (Some(Value::Text(subject)), Some(Value::Text(key))) =
+                    (value.field("subject"), value.field("key"))
+            {
+                keys.adopt(subject, key);
+            }
+        }
+        if root.field("snapshot").is_some_and(|snapshot| !matches!(snapshot, Value::None)) {
+            return Err(vec![
+                "this log was compacted, and this version of skelpy reads only a log that has every event".into(),
+            ]);
+        }
+        let embedded = root.field("events").map(|events| events.items().to_vec()).unwrap_or_default();
+        let frames: Vec<Value> = if embedded.is_empty() {
+            values[1..].iter().filter(|value| frame_kind(value).is_empty()).cloned().collect()
+        } else {
+            embedded
+        };
+        let mut events = Vec::with_capacity(frames.len());
+        for frame in &frames {
+            let opened = open_value(frame, &keys).map_err(|Sealed(why)| vec![why])?;
+            events.push(rename_event(&prog.renames, &event_from(&opened)));
+        }
+        world.keys = keys;
+        let gates = match root.field("gates") {
+            Some(Value::Rec(gates)) => gates.fields.iter().map(|(name, id)| (name.to_string(), id.clone())).collect(),
+            _ => Vec::new(),
+        };
+        let forgotten = root.field("forgotten").map_or_else(Vec::new, |list| {
+            list.items()
+                .iter()
+                .filter_map(|item| match item {
+                    Value::Text(text) => Some(text.to_string()),
+                    _ => None,
+                })
+                .collect()
+        });
+        let root =
+            Root { seq: int_of(root, "seq"), time: int_of(root, "time"), next: int_of(root, "next"), gates, forgotten };
+        let written: Vec<String> = events
+            .iter()
+            .filter_map(|event| match &event.writes {
+                Value::Rec(writes) => Some(writes.fields.iter().map(|(name, _)| name.to_string()).collect::<Vec<_>>()),
+                _ => None,
+            })
+            .flatten()
+            .filter(|name| !prog.shared.contains(name) && !prog.retired.contains(name))
+            .collect();
+        world.read_log(&root, events);
+        let lost = lost_by_program(prog, &written, &world.st.pending, &world.st.outbox);
+        if !lost.is_empty() {
+            return Err(lost);
+        }
+        Ok(world)
     }
 }

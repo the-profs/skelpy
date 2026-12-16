@@ -68,7 +68,7 @@ export function schemaProblems(prog: Program, prior: SchemaHeader): string[] {
 // The hash of a record's migrations, so a log is not opened by a program whose migrations of it say something else.
 // It covers what the steps say and not where they are written. `before` maps a name of the program to the one the
 // log knew, so a migration that names a renamed record hashes as it did when the log was written.
-function migrateHash(prog: Program, name: string, before?: Map<string, string>): string {
+export function migrateHash(prog: Program, name: string, before?: Map<string, string>): string {
   const steps = prog.migrates.filter((step) => step.record === name).sort((a, b) => a.from - b.from);
   if (steps.length === 0) return "";
   const text = (value: unknown) => (typeof value === "string" && before?.has(value) ? before.get(value) : value);
@@ -76,7 +76,7 @@ function migrateHash(prog: Program, name: string, before?: Map<string, string>):
 }
 
 // The hash that logs written before 0.4 hold: it also covered the columns of the fields of a record in a step.
-function legacyHash(prog: Program, name: string): string {
+export function legacyHash(prog: Program, name: string): string {
   const steps = prog.migrates.filter((step) => step.record === name).sort((a, b) => a.from - b.from);
   if (steps.length === 0) return "";
   return hashText(steps.map((step) => JSON.stringify(step.body, (key, value) => (key === "span" ? undefined : typeof value === "bigint" ? value.toString() : value))).join("\n"));
@@ -93,7 +93,7 @@ function sameMigrations(prog: Program, name: string, hash: string): boolean {
   return [...prog.renames.values()].includes(name);
 }
 
-function hashText(text: string): string {
+export function hashText(text: string): string {
   let hash = 5381;
   for (let i = 0; i < text.length; i++) hash = ((hash << 5) + hash + text.charCodeAt(i)) >>> 0;
   return hash.toString(16);

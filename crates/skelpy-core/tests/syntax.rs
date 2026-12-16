@@ -6,6 +6,7 @@
 //! with the grammar as that one does.
 
 use serde_json::{Value as Json, json};
+use skelpy_core::check::schema::expr_json;
 use skelpy_core::errors::CompileError;
 use skelpy_core::syntax::ast;
 use skelpy_core::syntax::ast::{Item, ItemKind};
@@ -65,11 +66,23 @@ fn sketch(item: &Item) -> Json {
     });
     if let Some(expr) = alone {
         out["shown"] = json!(show_expr(expr));
+        out["json"] = json!(written_hash(expr));
     }
     if item.exported {
         out["exported"] = json!(true);
     }
     out
+}
+
+// An expression as the first build writes it as JSON, with where its parts are, hashed as a log before 0.4 hashed
+// the steps of a migration.
+fn written_hash(expr: &ast::Expr) -> String {
+    let text = expr_json::<std::hash::RandomState>(expr, true, None).line();
+    let mut hash: u32 = 5381;
+    for unit in text.encode_utf16() {
+        hash = (hash << 5).wrapping_add(hash).wrapping_add(u32::from(unit));
+    }
+    format!("{hash:x}")
 }
 
 fn verdict(entry: &str, text: &str, file: &str) -> Json {

@@ -5,7 +5,9 @@
 // `bun scripts/syntax.ts` writes it; with `--check`, it writes nothing and exits 1 when it is not current.
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { hashText } from "../src/check/schema.ts";
 import { CompileError } from "../src/errors/errors.ts";
+import type { SExpr } from "../src/syntax/expr.ts";
 import { parse, type Item } from "../src/syntax/parser.ts";
 import { showExpr } from "../src/syntax/show.ts";
 import { parseIcon, parseView } from "../src/syntax/view.ts";
@@ -16,11 +18,18 @@ import { grammarCore } from "./grammar.ts";
 const root = join(import.meta.dir, "..");
 export const SYNTAX = join(root, "conformance/spec/syntax.jsonl");
 
-// An item as the record says it: its kind, its name, its place, and its expression when it stands alone.
+// An expression as this build writes it as JSON, without where it is but with where its parts are, hashed as a log
+// before 0.4 hashed the steps of a migration: what the build in Rust writes of it is held to this.
+function written(e: SExpr): string {
+  return hashText(JSON.stringify(e, (key, value) => (key === "span" ? undefined : typeof value === "bigint" ? value.toString() : value)));
+}
+
+// An item as the record says it: its kind, its name, its place, and its expression when it stands alone, shown and
+// written as JSON.
 function sketch(item: Item): unknown {
   const named = item as { name?: string; module?: string; package?: string; record?: string; exported?: boolean };
   const alone = item.k === "shared" ? item.init : item.k === "pure" ? item.body : item.k === "invariant" ? item.expr : item.k === "migrate" ? item.body : undefined;
-  return { kind: item.k, name: named.name ?? named.module ?? named.package ?? named.record ?? "", at: `${item.span.line}:${item.span.col}`, ...(alone ? { shown: showExpr(alone) } : {}), ...(named.exported ? { exported: true } : {}) };
+  return { kind: item.k, name: named.name ?? named.module ?? named.package ?? named.record ?? "", at: `${item.span.line}:${item.span.col}`, ...(alone ? { shown: showExpr(alone), json: written(alone) } : {}), ...(named.exported ? { exported: true } : {}) };
 }
 
 function verdict(entry: Entry, text: string, file: string): unknown {
