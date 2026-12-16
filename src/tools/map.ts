@@ -292,7 +292,8 @@ export function readersOf(prog: Program, record: Item & { k: "record" }, item: F
   }
   for (const message of prog.messages.values()) if (message.of === record.name && message.fields.includes(item.name)) way(`the effect message ${message.name} goes to`, "the message");
   for (const send of prog.sends) if (send.fields.includes(`${record.name}.${item.name}`)) way(systemText(prog, send.system), `effect ${send.effect}, for ${send.purpose}`);
-  return [...ways].sort(([a], [b]) => a.localeCompare(b)).map(([reader, through]) => (reader.startsWith("the effect") ? reader : `${reader}, through ${[...through].sort().join(", ")}`));
+  // By their characters, the same on every system: the order of a language would follow the system.
+  return [...ways].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([reader, through]) => (reader.startsWith("the effect") ? reader : `${reader}, through ${[...through].sort().join(", ")}`));
 }
 
 // Whom a field of a view reaches besides whoever its `allow` lets in: the person whose it is, or whom the view gives

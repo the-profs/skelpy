@@ -9,8 +9,11 @@ mod args;
 mod check;
 mod dev;
 mod fix;
+mod map;
 mod operate;
 mod place;
+mod processing;
+mod surface;
 mod test;
 mod views;
 
@@ -88,9 +91,12 @@ fn run(name: Option<&str>, argv: &[String]) -> End {
         "check" => return check::run(&parsed),
         "call" => return operate::call(&parsed),
         "dev" => return dev::run(&parsed),
+        "map" => return map::run(&parsed),
         "operator" => return operate::operator(&parsed),
         "why" => return operate::why(&parsed),
         "place" => return place::run(&parsed),
+        "processing" => return processing::run(&parsed),
+        "surface" => return surface::run(&parsed),
         "test" => return test::run(&parsed),
         _ => {}
     }
