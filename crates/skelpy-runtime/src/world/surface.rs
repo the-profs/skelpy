@@ -41,7 +41,7 @@ pub(crate) fn merged(mut base: Changes, over: Changes) -> Changes {
     base
 }
 
-fn rec(fields: Vec<(Arc<str>, Value)>) -> Value {
+pub(crate) fn rec(fields: Vec<(Arc<str>, Value)>) -> Value {
     Value::Rec(Arc::new(Rec::sorted(fields)))
 }
 
@@ -742,6 +742,13 @@ impl World {
                 if let Some(written) = written {
                     shared[at] = written.clone();
                 }
+            }
+        }
+        // On a node of a cluster, a window reads what its node holds with the copy of what the others hold, which may
+        // be a moment old.
+        if let Some(copies) = &self.st.copies {
+            for (at, value) in shared.iter_mut().enumerate() {
+                *value = copies.merged(at, value);
             }
         }
         let mut env = Env { shared, vars: HashMap::new() };

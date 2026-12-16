@@ -55,15 +55,20 @@ impl World {
     /// stays: the keys of its people, and the windows of a test, which are its people.
     #[must_use]
     pub fn restarted(&self) -> World {
-        let mut next = World::new(self.prog.clone(), self.ids);
+        let mut next = World::made(self.prog.clone(), self.ids, self.origin.clone(), self.node_again());
         next.keys = self.keys.clone();
         next.logs.echo = self.logs.echo;
         next.delivery.auto = self.delivery.auto;
         next.st.starts.clone_from(&self.st.starts);
         let root = self.root();
         next.read_log(&root, self.st.log.clone());
-        let windows: Vec<(Arc<str>, Value)> =
-            self.st.sessions.named().map(|(name, state)| (name.clone(), state.id.clone())).collect();
+        let windows: Vec<(Arc<str>, Value)> = self
+            .st
+            .sessions
+            .named()
+            .filter(|(_, state)| state.remote.is_none())
+            .map(|(name, state)| (name.clone(), state.id.clone()))
+            .collect();
         for (name, id) in windows {
             next.session(&name, Some(id));
         }

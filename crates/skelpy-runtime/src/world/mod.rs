@@ -15,6 +15,8 @@ mod disk;
 mod flow;
 mod forget;
 mod journal;
+mod network;
+mod node;
 mod queue;
 mod scope;
 mod session;
@@ -26,7 +28,7 @@ mod test;
 
 pub use call::{Kept, Outcome};
 pub use journal::Root;
-pub use simulate::{Broken, Random, Simulated};
+pub use simulate::{Broken, ClusterRun, Random, Simulated};
 
 use compile::Compiled;
 use queue::Slots;
@@ -194,6 +196,13 @@ pub(crate) struct State {
     pub(crate) place: Option<tenant::Place>,
     pub(crate) guest: bool,
     pub(crate) views: Vec<std::cell::OnceCell<Value>>,
+    /// On a node of a cluster, what it last received of the other nodes' state; and, found when first read, each name
+    /// with the copy: a replica as an effect reads it, and every name as a window of the node reads it, when `seeing`.
+    pub(crate) copies: Option<node::Copies>,
+    pub(crate) seen: Vec<std::cell::OnceCell<Value>>,
+    pub(crate) seeing: bool,
+    /// Whether each shared name is a replica.
+    pub(crate) replicas: Vec<bool>,
 }
 
 impl State {
@@ -238,6 +247,31 @@ impl State {
             place: None,
             guest: false,
             views: (0..count).map(|_| std::cell::OnceCell::new()).collect(),
+            copies: None,
+            seen: (0..count).map(|_| std::cell::OnceCell::new()).collect(),
+            seeing: false,
+            replicas: c
+                .shared
+                .iter()
+                .map(|name| prog.shared_of(name).is_some_and(|one| one.replica_of.is_some()))
+                .collect(),
+        }
+    }
+
+    /// What was found of the names as they are read is found again: the state or the copy changed.
+    pub(crate) fn unsee(&mut self) {
+        self.views.iter_mut().for_each(|view| *view = std::cell::OnceCell::new());
+        self.seen.iter_mut().for_each(|seen| *seen = std::cell::OnceCell::new());
+    }
+
+    // A shared value with the copy of the other nodes, for a node that holds one: a replica always, and every name as
+    // a window of the node reads it.
+    fn own(&self, at: usize) -> &Value {
+        match &self.copies {
+            Some(copies) if self.seeing || self.replicas[at] => {
+                self.seen[at].get_or_init(|| copies.merged(at, &self.shared[at]))
+            }
+            _ => &self.shared[at],
         }
     }
 
@@ -249,15 +283,15 @@ impl State {
         }
         match (&self.place, &self.by[at]) {
             (Some(place), Some(by)) if *place != tenant::Place::Across => {
-                self.views[at].get_or_init(|| tenant::view_of(by, &self.shared[at], place))
+                self.views[at].get_or_init(|| tenant::view_of(by, self.own(at), place))
             }
-            _ => &self.shared[at],
+            _ => self.own(at),
         }
     }
 
     /// The place the calls run in from now, and the one before; what a call read there is read again.
     pub(crate) fn set_place(&mut self, place: Option<tenant::Place>, guest: bool) -> (Option<tenant::Place>, bool) {
-        self.views.iter_mut().for_each(|view| *view = std::cell::OnceCell::new());
+        self.unsee();
         let before = (self.place.take(), self.guest);
         self.place = place;
         self.guest = guest;
@@ -370,6 +404,8 @@ pub struct World {
     redacted_base: Vec<(i64, Value)>,
     // What a world opened from a checkpoint keeps of the events before it, and where its messages stood.
     base: Option<checkpoint::Base>,
+    // The node of a cluster this world is, with what it reaches of the others: none for a server alone.
+    node: Option<Box<node::Node>>,
 }
 
 /// What the windows are sent under `skelpy dev`, which a built server sends none of.
@@ -387,12 +423,17 @@ impl World {
     /// A world of a program, its state as the program starts it.
     #[must_use]
     pub fn new(prog: Arc<Program>, ids: Ids) -> World {
-        let c = Arc::new(Compiled::new(&prog));
-        let count = c.shared.len();
         let origin = match ids {
             Ids::Seeded(seed) => format!("w{seed}"),
             Ids::Random => random_word(),
         };
+        World::made(prog, ids, origin, None)
+    }
+
+    // A world of a program with the name its messages are sent from, as a node of a cluster when it is one.
+    fn made(prog: Arc<Program>, ids: Ids, origin: String, node: Option<Box<node::Node>>) -> World {
+        let c = Arc::new(Compiled::new(&prog));
+        let count = c.shared.len();
         let effect_texts = c.effect_at.keys().map(|name| (name.clone(), Value::text(&**name))).collect();
         let screen = c.screens.first().map_or_else(|| Arc::from("Page"), |screen| screen.name.clone());
         let mut world = World {
@@ -452,7 +493,11 @@ impl World {
             redacted: Vec::new(),
             redacted_base: Vec::new(),
             base: None,
+            node,
         };
+        if let Some(node) = &world.node {
+            world.st.copies = Some(node::Copies::new(&node.placed.own));
+        }
         let gates: Vec<Arc<str>> = world.prog.gates().map(|(_, gate)| Arc::from(gate.name.as_str())).collect();
         for name in gates {
             let id = world.new_id();
@@ -502,9 +547,16 @@ impl World {
 
     /// A new identity: the next of the seed, or a random one.
     pub fn new_id(&mut self) -> Value {
-        let n = self.next_id;
-        self.next_id += 1;
-        make_id(self.ids, n)
+        // On a node of a cluster, a new Id is drawn until it falls on this node, so a row made with it is made where it
+        // stays; about as many draws as there are nodes.
+        loop {
+            let n = self.next_id;
+            self.next_id += 1;
+            let id = make_id(self.ids, n);
+            if self.node.as_ref().is_none_or(|node| node.placed.holds(&id)) {
+                return id;
+            }
+        }
     }
 
     // The time the next event gets: the time the clock's pass is at, when it runs a job, and a second after the last

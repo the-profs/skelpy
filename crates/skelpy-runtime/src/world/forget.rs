@@ -40,8 +40,10 @@ impl World {
     pub(crate) fn forget_ops(&mut self, id: &Value) -> Vec<Value> {
         let key = id.key();
         let mut marks: BTreeSet<String> = BTreeSet::new();
-        let mut ops = Vec::new();
-        for delivery in &self.deliveries {
+        // On a node of a cluster, every other node may hold something of the person, and is asked to delete it; a
+        // server alone asks each log it handed a copy to.
+        let mut ops = self.forget_nodes(id).unwrap_or_default();
+        for delivery in self.deliveries.iter().filter(|_| self.node.is_none()) {
             if delivery.subjects.contains(&key) && marks.insert(format!("f:{key}:{}", delivery.key)) {
                 let mark = format!("f:{key}:{}", delivery.key);
                 ops.push(record(vec![

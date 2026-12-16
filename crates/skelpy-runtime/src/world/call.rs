@@ -159,7 +159,6 @@ impl World {
         self.call_with(effect, as_, args, caller_id, Asked::default()).map(|(outcome, _)| outcome)
     }
 
-    #[allow(clippy::too_many_lines)]
     fn call_with(
         &mut self,
         effect: &str,
@@ -171,6 +170,23 @@ impl World {
         if self.writes.is_some() {
             return self.nested_call(effect, as_, args, caller_id).map(|outcome| (outcome, Kept::default()));
         }
+        // An effect reads what its node holds, and a replica with the copy: not what a window of the node sees.
+        let seeing = std::mem::replace(&mut self.st.seeing, false);
+        let answer = self.call_held(effect, as_, args, caller_id, asked);
+        self.st.seeing = seeing;
+        self.st.unsee();
+        answer
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn call_held(
+        &mut self,
+        effect: &str,
+        as_: &str,
+        args: Vec<Value>,
+        caller_id: Option<Value>,
+        asked: Asked,
+    ) -> Result<(Outcome, Kept), Thrown> {
         if self.disk_failed.is_some() {
             return Ok((Outcome::Rejected("unavailable".into()), Kept::default()));
         }
@@ -218,6 +234,15 @@ impl World {
                 return Ok((Outcome::Failed("forbidden".into()), Kept::default()));
             }
         };
+        // On a node of a cluster, a call runs where its domain is; this node does not write another's rows.
+        let inside = match &place {
+            Some(super::tenant::Place::Inside(id)) => Some(id.clone()),
+            _ => None,
+        };
+        if let Some(node) = self.elsewhere(effect, &given, &caller, inside.as_ref()) {
+            self.server_log(format!("{effect} runs on node {node}, where its domain is"));
+            return Ok((Outcome::Failed("elsewhere".into()), Kept::default()));
+        }
         let outer = self.st.turn_time.is_none();
         if outer {
             self.st.turn_time = Some(self.next_stamp());
@@ -807,6 +832,7 @@ impl World {
     // After an event: the deliveries of other logs it took, the messages it sent and took, and the marks of the people
     // it wrote.
     pub(crate) fn note_event(&mut self, rewritten: Option<&[Rewritten]>) {
+        self.st.unsee();
         let Some(event) = self.st.log.last().cloned() else { return };
         self.persist();
         let found = foreign_deliveries(std::slice::from_ref(&event), &[]);

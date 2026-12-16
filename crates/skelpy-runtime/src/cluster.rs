@@ -72,3 +72,96 @@ pub fn row_domain(id: &Value) -> String {
 pub fn group_domain(name: &str) -> String {
     format!("group:{name}")
 }
+
+/// What a node of a cluster knows: its name, the names of all, and where the program's domains are.
+#[derive(Debug)]
+pub struct Placed {
+    /// The names of the nodes.
+    pub names: Vec<String>,
+    /// This node's name.
+    pub own: String,
+    plan: skelpy_core::check::place::Plan,
+}
+
+impl Placed {
+    /// A node of a cluster, for a program that can be placed on many nodes.
+    ///
+    /// # Errors
+    /// A node not in the list, or a program that cannot be placed, with why.
+    pub fn new(prog: &skelpy_core::check::program::Program, own: &str, names: &[String]) -> Result<Placed, String> {
+        if !names.iter().any(|name| name == own) {
+            return Err(format!("node {own} is not in the list of nodes"));
+        }
+        let plan = skelpy_core::check::place::plan(prog);
+        if !plan.problems.is_empty() {
+            return Err(format!("the program cannot be placed on many nodes: {}", plan.problems.join("; ")));
+        }
+        Ok(Placed { names: names.to_vec(), own: own.to_string(), plan })
+    }
+
+    /// Where a name is.
+    #[must_use]
+    pub fn placement(&self, name: &str) -> Option<&skelpy_core::check::place::Placement> {
+        self.plan.names.get(name)
+    }
+
+    /// The node a domain is on.
+    #[must_use]
+    pub fn node_of(&self, domain: &str) -> &str {
+        node_of(&self.names, domain)
+    }
+
+    /// The domain a call of an effect touches, from its arguments: none when it touches only rows it makes, and runs
+    /// where it is called.
+    #[must_use]
+    pub fn domain_of(&self, effect: &str, args: &[Value], caller: &Value, tenant: Option<&Value>) -> Option<String> {
+        use skelpy_core::check::place::Route;
+        match self.plan.routes.get(effect)? {
+            Route::Group(name) => Some(group_domain(name)),
+            Route::Row(at) => args.get(*at).map(row_domain),
+            Route::Caller => Some(row_domain(caller)),
+            // An organisation is on the node its Id falls on, where the call that made it ran.
+            Route::Org => tenant.map(row_domain),
+            Route::Here => None,
+        }
+    }
+
+    /// The node a call of an effect runs on: its domain's, or this one when it touches only rows it makes.
+    #[must_use]
+    pub fn node_of_call(&self, effect: &str, args: &[Value], caller: &Value, tenant: Option<&Value>) -> &str {
+        match self.domain_of(effect, args, caller, tenant) {
+            Some(domain) => node_of(&self.names, &domain),
+            None => &self.own,
+        }
+    }
+
+    /// The node of a message: a forget's, the node it is for; a write to a database, this one; any other, its
+    /// effect's, which the clock calls.
+    #[must_use]
+    pub fn node_of_job(&self, job: &skelpy_core::log::event::Crossing, clock: &Value) -> String {
+        if job.kind == "forget" {
+            return job.node.clone().unwrap_or_else(|| self.own.clone());
+        }
+        if job.exec.is_some() {
+            return self.own.clone();
+        }
+        self.node_of_call(&job.name, &job.args, clock, job.tenant.as_ref()).to_string()
+    }
+
+    /// Whether this node holds a name: one spread by row or by organisation, or a group on this node.
+    #[must_use]
+    pub fn holds_name(&self, name: &str) -> bool {
+        use skelpy_core::check::place::Placement;
+        match self.placement(name) {
+            Some(Placement::Row | Placement::Org) => true,
+            Some(Placement::Group(group)) => self.node_of(&group_domain(group)) == self.own,
+            None => false,
+        }
+    }
+
+    /// Whether an `Id` falls on this node, so a row made with it is made where it stays.
+    #[must_use]
+    pub fn holds(&self, id: &Value) -> bool {
+        node_of(&self.names, &row_domain(id)) == self.own
+    }
+}

@@ -1,0 +1,371 @@
+//! A network between the nodes of a cluster in one process, for tests (docs/design/domains.md): each node is a world
+//! with its own log, and a message whose effect runs on another node crosses this network, which, by a seed, delays
+//! it, delivers another first, loses it on the way there or its answer on the way back, delivers it twice, or stops a
+//! node and starts it again from its log. A sender keeps a message until the other node has said it took it, so
+//! nothing is lost: what the network loses is sent again.
+
+use super::node::{Reach, Routed, said};
+use super::simulate::Random;
+use super::{Ids, Outcome, Thrown, World};
+use crate::cluster::Placed;
+use skelpy_core::check::program::Program;
+use skelpy_core::log::event::Crossing;
+use skelpy_core::value::{Value, codec};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+
+/// What can happen to a message, a copy, or a node at a step of the network.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fault {
+    /// A message delivered.
+    Deliver,
+    /// A message delivered twice.
+    Twice,
+    /// A message lost on the way.
+    Lose,
+    /// A message taken, and its answer lost on the way back.
+    LoseAnswer,
+    /// A node stopped and started again from its log.
+    Restart,
+    /// A copy of a node's state sent to another.
+    Copy,
+    /// A copy lost on the way.
+    LoseCopy,
+    /// A message a node sent to itself delivered.
+    Local,
+    /// A node that stops answering, or answers again.
+    Silent,
+}
+
+const ALL: [Fault; 9] = [
+    Fault::Deliver,
+    Fault::Twice,
+    Fault::Lose,
+    Fault::LoseAnswer,
+    Fault::Restart,
+    Fault::Copy,
+    Fault::LoseCopy,
+    Fault::Local,
+    Fault::Silent,
+];
+
+// The nodes, which a node reaches when a test's call is routed, with what the network says.
+struct Nodes {
+    names: Vec<String>,
+    worlds: Vec<Mutex<World>>,
+    trace: Mutex<Vec<String>>,
+    ran_on: Mutex<Option<String>>,
+}
+
+fn lock<T>(held: &Mutex<T>) -> MutexGuard<'_, T> {
+    held.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Nodes {
+    fn at(&self, name: &str) -> usize {
+        self.names.iter().position(|one| one == name).unwrap_or(0)
+    }
+}
+
+// How a node reaches the others: over this network.
+struct Over(Weak<Nodes>);
+
+impl Reach for Over {
+    fn call(&self, node: &str, from: &str, call: Routed) -> Outcome {
+        let Some(nodes) = self.0.upgrade() else { return Outcome::Failed("unavailable".into()) };
+        let effect = call.effect.clone();
+        let outcome = lock(&nodes.worlds[nodes.at(node)]).take_routed(&call);
+        *lock(&nodes.ran_on) = Some(node.to_string());
+        lock(&nodes.trace).push(format!("call {effect} from {from} on {node}: {}", said(&outcome)));
+        outcome
+    }
+
+    fn start(&self, node: &str, name: &str, value: Value) {
+        if let Some(nodes) = self.0.upgrade() {
+            lock(&nodes.worlds[nodes.at(node)]).start_named(name, value);
+        }
+    }
+}
+
+/// The nodes of a cluster in one process, and the network between them.
+pub struct SimNetwork {
+    nodes: Arc<Nodes>,
+    /// The seed's generator, which chooses what the network does.
+    pub roll: Random,
+    // The nodes that do not answer now, in the order they stopped: what is sent to them, or from them, is lost until
+    // they answer again.
+    silent: Vec<String>,
+    // What each node last said of its windows to each other node, by `from>to`.
+    presence_sent: HashMap<String, Vec<u8>>,
+}
+
+impl SimNetwork {
+    /// A cluster of the nodes of `names`, each a world of the program with the identities `ids` gives it.
+    ///
+    /// # Errors
+    /// A program that cannot be placed on many nodes, with why.
+    pub fn new(
+        prog: &Arc<Program>,
+        names: &[String],
+        roll: Random,
+        ids: impl Fn(&str) -> Ids,
+    ) -> Result<SimNetwork, String> {
+        let people = Arc::new(Mutex::new(HashMap::new()));
+        let mut placed = Vec::new();
+        for name in names {
+            placed.push(Arc::new(Placed::new(prog, name, names)?));
+        }
+        let nodes = Arc::new_cyclic(|weak: &Weak<Nodes>| {
+            let worlds = placed
+                .into_iter()
+                .map(|placed| {
+                    let reach: Arc<dyn Reach> = Arc::new(Over(weak.clone()));
+                    let ids = ids(&placed.own);
+                    let mut world = World::on_node(prog.clone(), ids, placed, Some(people.clone()), Some(reach));
+                    world.delivery.auto = false;
+                    world.logs.echo = false;
+                    Mutex::new(world)
+                })
+                .collect();
+            Nodes { names: names.to_vec(), worlds, trace: Mutex::new(Vec::new()), ran_on: Mutex::new(None) }
+        });
+        Ok(SimNetwork { nodes, roll, silent: Vec::new(), presence_sent: HashMap::new() })
+    }
+
+    /// The names of the nodes.
+    #[must_use]
+    pub fn names(&self) -> &[String] {
+        &self.nodes.names
+    }
+
+    /// A node's world.
+    pub fn node(&self, name: &str) -> MutexGuard<'_, World> {
+        lock(&self.nodes.worlds[self.nodes.at(name)])
+    }
+
+    /// What the network did, in order.
+    #[must_use]
+    pub fn trace(&self) -> Vec<String> {
+        lock(&self.nodes.trace).clone()
+    }
+
+    /// A step said.
+    pub fn say(&self, step: String) {
+        lock(&self.nodes.trace).push(step);
+    }
+
+    /// The node the last call routed over this network ran on, which is then forgotten.
+    pub fn take_ran_on(&self) -> Option<String> {
+        lock(&self.nodes.ran_on).take()
+    }
+
+    /// A node stopped and started again from its log, as after a crash between two commits.
+    pub fn restart(&mut self, name: &str) {
+        {
+            let mut world = self.node(name);
+            let again = world.restarted();
+            *world = again;
+        }
+        // A node started again knows nothing of the other nodes' windows, and is told again.
+        let suffix = format!(">{name}");
+        self.presence_sent.retain(|key, _| !key.ends_with(&suffix));
+        self.say(format!("restart {name}"));
+    }
+
+    // The messages first of their intention whose effect runs on the node that sent them.
+    fn local(&self) -> Vec<(String, Crossing)> {
+        let mut out = Vec::new();
+        for name in self.names() {
+            for job in self.node(name).local_heads() {
+                out.push((name.clone(), job));
+            }
+        }
+        out
+    }
+
+    fn windows_of(&self, node: &str) -> Vec<u8> {
+        codec::encode(&self.node(node).presence_summary()).unwrap_or_default()
+    }
+
+    /// The copies, of state or of windows, a node has not had of another node, each pair once.
+    #[must_use]
+    pub fn stale(&self) -> Vec<(String, String)> {
+        let mut out = Vec::new();
+        for from in self.names() {
+            let windows = self.windows_of(from);
+            let seq = self.node(from).st.seq;
+            for to in self.names() {
+                if to == from {
+                    continue;
+                }
+                let behind = self.node(to).copy_seq(from) < seq;
+                if behind || self.presence_sent.get(&format!("{from}>{to}")) != Some(&windows) {
+                    out.push((from.clone(), to.clone()));
+                }
+            }
+        }
+        out
+    }
+
+    fn copy(&mut self, from: &str, to: &str) -> String {
+        let windows = self.windows_of(from);
+        let key = format!("{from}>{to}");
+        if self.presence_sent.get(&key) != Some(&windows) {
+            let summary = self.node(from).presence_summary();
+            self.node(to).apply_presence(from, &summary);
+            self.presence_sent.insert(key, windows);
+        }
+        let since = self.node(to).copy_seq(from);
+        let copy = self.node(from).copy_for(since);
+        match copy {
+            Some(copy) => self.node(to).apply_copy(from, &copy).to_string(),
+            None => "up to date".into(),
+        }
+    }
+
+    /// The messages waiting to cross, each with the node it is from and the node it is for.
+    #[must_use]
+    pub fn pending(&self) -> Vec<(String, String, Crossing)> {
+        let mut out = Vec::new();
+        for from in self.names() {
+            for (job, to) in self.node(from).remote_heads() {
+                out.push((from.clone(), to, job));
+            }
+        }
+        out
+    }
+
+    fn pick<T: Clone>(&mut self, items: &[T]) -> T {
+        let at = self.roll.below(items.len());
+        items[at].clone()
+    }
+
+    fn deliver_local(&mut self, local: &[(String, Crossing)]) -> Result<bool, Thrown> {
+        let (node, job) = self.pick(local);
+        let done = self.node(&node).step(&job)?;
+        self.say(format!("deliver {} ({}) at {node}: {done}", job.name, job.key));
+        Ok(true)
+    }
+
+    // A message handed from one node to another, which the sender settles by what the other answered.
+    fn hand(&self, from: &str, to: &str, job: &Crossing) -> &'static str {
+        let group = self.node(from).hand_group(job);
+        let result = self.node(to).accept(job, &group);
+        self.node(from).settle_handed(job, result)
+    }
+
+    /// One step of the network: a message waiting, chosen by the seed, meets one fault, or none. False when none waits.
+    ///
+    /// # Errors
+    /// When a message delivered at its own node stops.
+    pub fn step(&mut self, faults: &[Fault]) -> Result<bool, Thrown> {
+        // A node that stops answering, or one that answers again.
+        if faults.contains(&Fault::Silent) && self.roll.roll() < 0.05 {
+            let node = self.pick(&self.nodes.names.clone());
+            if let Some(at) = self.silent.iter().position(|one| *one == node) {
+                self.silent.remove(at);
+                self.say(format!("{node} answers again"));
+            } else {
+                self.silent.push(node.clone());
+                self.say(format!("{node} stops answering"));
+            }
+            return Ok(true);
+        }
+        let local = if faults.contains(&Fault::Local) { self.local() } else { Vec::new() };
+        if !local.is_empty() && self.roll.roll() < 0.4 {
+            return self.deliver_local(&local);
+        }
+        let silent = self.silent.clone();
+        let reachable = |from: &str, to: &str| !silent.iter().any(|one| one == from || one == to);
+        let waiting: Vec<(String, String, Crossing)> =
+            self.pending().into_iter().filter(|(from, to, _)| reachable(from, to)).collect();
+        let stale: Vec<(String, String)> = self.stale().into_iter().filter(|(from, to)| reachable(from, to)).collect();
+        if waiting.is_empty() && stale.is_empty() {
+            if !local.is_empty() {
+                return self.deliver_local(&local);
+            }
+            if !self.silent.is_empty() && (!self.pending().is_empty() || !self.stale().is_empty()) {
+                // What waits is for a node that does not answer: it answers again, as a node that came back.
+                let node = self.silent.remove(0);
+                self.say(format!("{node} answers again"));
+                return Ok(true);
+            }
+            return Ok(false);
+        }
+        let copying: Vec<Fault> =
+            faults.iter().copied().filter(|fault| matches!(fault, Fault::Copy | Fault::LoseCopy)).collect();
+        if !stale.is_empty() && !copying.is_empty() && (waiting.is_empty() || self.roll.roll() < 0.5) {
+            let (from, to) = self.pick(&stale);
+            let fault = self.pick(&copying);
+            let said = if fault == Fault::Copy {
+                format!("copy {from} to {to}: {}", self.copy(&from, &to))
+            } else {
+                format!("lose the copy of {from} to {to}")
+            };
+            self.say(said);
+            return Ok(true);
+        }
+        if waiting.is_empty() {
+            return if local.is_empty() { Ok(false) } else { self.deliver_local(&local) };
+        }
+        let faults: Vec<Fault> = faults
+            .iter()
+            .copied()
+            .filter(|fault| {
+                matches!(fault, Fault::Deliver | Fault::Twice | Fault::Lose | Fault::LoseAnswer | Fault::Restart)
+            })
+            .collect();
+        if faults.is_empty() {
+            return if local.is_empty() { Ok(false) } else { self.deliver_local(&local) };
+        }
+        let (from, to, job) = self.pick(&waiting);
+        let fault = self.pick(&faults);
+        let what = format!("{} ({}) from {from} to {to}", job.name, job.key);
+        match fault {
+            Fault::Lose => self.say(format!("lose {what}")),
+            Fault::LoseAnswer => {
+                let group = self.node(&from).hand_group(&job);
+                let result = self.node(&to).accept(&job, &group);
+                self.say(format!("lose the answer to {what}: {result}"));
+            }
+            Fault::Twice => {
+                let group = self.node(&from).hand_group(&job);
+                let first = self.node(&to).accept(&job, &group);
+                let second = self.hand(&from, &to, &job);
+                self.say(format!("deliver {what} twice: {first}, {second}"));
+            }
+            Fault::Restart => {
+                let node = if self.roll.below(2) == 0 { from } else { to };
+                self.restart(&node);
+            }
+            _ => {
+                let result = self.hand(&from, &to, &job);
+                self.say(format!("deliver {what}: {result}"));
+            }
+        }
+        Ok(true)
+    }
+
+    /// Every message delivered, with no fault, until none waits; at most so many steps, for a program whose messages
+    /// never end.
+    ///
+    /// # Errors
+    /// When the messages did not end, or a message delivered at its own node stopped.
+    pub fn settle(&mut self, limit: usize) -> Result<usize, Thrown> {
+        self.silent.clear();
+        let mut steps = 0;
+        while steps < limit && self.step(&[Fault::Deliver, Fault::Copy, Fault::Local])? {
+            steps += 1;
+        }
+        if steps >= limit {
+            return Err(Thrown::Error(format!("the messages did not end after {limit} steps")));
+        }
+        Ok(steps)
+    }
+
+    /// Every fault, as a step between two lines of a test meets them.
+    #[must_use]
+    pub fn all() -> &'static [Fault] {
+        &ALL
+    }
+}

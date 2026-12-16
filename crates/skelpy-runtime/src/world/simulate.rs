@@ -63,7 +63,7 @@ impl Random {
 
     // A whole number at least 0 and below `n`.
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, clippy::cast_precision_loss)]
-    fn below(&mut self, n: usize) -> usize {
+    pub(crate) fn below(&mut self, n: usize) -> usize {
         (self.roll() * n as f64).floor() as usize
     }
 }
@@ -254,5 +254,171 @@ impl Compiled {
                 _ => None,
             })
             .collect()
+    }
+}
+
+/// A run of a test on a cluster: why it broke, or nothing, and the steps it took.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ClusterRun {
+    /// Why it broke, or none.
+    pub reason: Option<String>,
+    /// The steps, in order.
+    pub trace: Vec<String>,
+}
+
+// A test run on the nodes of a cluster.
+struct OnNodes {
+    net: super::network::SimNetwork,
+    // Where the last line that called ran, and where what it called ran; and the node of each person's window.
+    at: String,
+    ran: String,
+    windows: std::collections::HashMap<String, String>,
+}
+
+impl OnNodes {
+    fn holds(&self, after: &str) -> Result<(), Failure> {
+        for name in self.net.names() {
+            if let Some(broken) = self.net.node(name).broken_invariant_seen() {
+                return Err(Failure(format!("{broken} at node {name}, after {after}")));
+            }
+        }
+        Ok(())
+    }
+
+    fn advance(&self, ms: i64) -> Result<(), Failure> {
+        for name in self.net.names() {
+            self.net.node(name).advance(ms)?;
+        }
+        Ok(())
+    }
+
+    // What the network does between two lines: each a chance, chosen by the seed.
+    fn between(&mut self) -> Result<(), Failure> {
+        let steps = self.net.roll.below(6);
+        for _ in 0..steps {
+            if self.net.roll.roll() < 0.15 {
+                let ms = 1 + i64::try_from(self.net.roll.below(1000)).unwrap_or(0);
+                self.advance(ms)?;
+                self.net.say(format!("the clocks move on {ms} ms"));
+            } else {
+                self.net.step(super::network::SimNetwork::all())?;
+            }
+        }
+        Ok(())
+    }
+
+    fn settle(&mut self, after: &str) -> Result<(), Failure> {
+        self.net.settle(SETTLE)?;
+        self.holds(after)
+    }
+
+    fn line(&mut self, stmt: &St, frame: &mut Vec<Value>) -> Result<(), Failure> {
+        if let Sk::At { ms, body } = &stmt.kind {
+            self.between()?;
+            self.settle(&format!("line {}", stmt.line))?;
+            self.advance(*ms)?;
+            self.net.say(format!("line {}: the clocks move on {ms} ms", stmt.line));
+            for inner in body {
+                self.line(inner, frame)?;
+            }
+            return Ok(());
+        }
+        // A check of an answer reads it where the call before it was made, and a check of the state where the call
+        // ran, whose log `history` reads. A person's window stays on the node it opened at, chosen by the seed, and a
+        // line of no person runs at a node of the seed.
+        let person = person_of(stmt);
+        let checks = matches!(stmt.kind, Sk::ExpectFailure(_) | Sk::ExpectReject(_));
+        let place = if matches!(stmt.kind, Sk::Expect { .. }) {
+            self.ran.clone()
+        } else if checks {
+            self.at.clone()
+        } else if let Some(known) = person.as_ref().and_then(|person| self.windows.get(person)) {
+            known.clone()
+        } else {
+            let names = self.net.names().to_vec();
+            names[self.net.roll.below(names.len())].clone()
+        };
+        if let Some(person) = person.filter(|person| person != "operator") {
+            self.windows.insert(person, place.clone());
+        }
+        let expect = matches!(stmt.kind, Sk::Expect { .. });
+        if expect {
+            self.settle(&format!("the lines before line {}", stmt.line))?;
+        } else if !checks {
+            self.between()?;
+            self.at.clone_from(&place);
+        }
+        self.net.say(format!("line {} at node {place}", stmt.line));
+        self.net.take_ran_on();
+        self.net.node(&place).test_line_seen(stmt, frame)?;
+        if !expect && !checks {
+            self.ran = self.net.take_ran_on().unwrap_or(place);
+        }
+        Ok(())
+    }
+}
+
+// The person a test's line is a window of: the session it opens or closes, or the one a call of it is made as.
+fn person_of(stmt: &St) -> Option<String> {
+    match &stmt.kind {
+        Sk::Session { name, .. } | Sk::Close(name) => Some(name.to_string()),
+        Sk::Call(call) | Sk::LetCall { call, .. } => call.as_.as_ref().map(ToString::to_string),
+        _ => None,
+    }
+}
+
+impl World {
+    /// A test of a program run on `count` nodes of a cluster with a seed (docs/design/domains.md): each line runs at a
+    /// node the seed chooses, as a window of that node makes the call, which reaches the node of its domain; between
+    /// two lines, the network carries messages and copies, loses them, delivers them twice, stops a node and starts it
+    /// again, and leaves a node without answer for a while. Before each `expect` every message and copy arrives, and
+    /// every invariant holds of what each node's windows see.
+    ///
+    /// # Errors
+    /// A program that cannot be placed on many nodes, with why.
+    pub fn simulate_cluster_test(
+        prog: &Arc<Program>,
+        test: usize,
+        seed: u32,
+        count: usize,
+    ) -> Result<ClusterRun, String> {
+        let names: Vec<String> =
+            (0..count).map(|i| char::from(b'a' + u8::try_from(i).unwrap_or(0)).to_string()).collect();
+        // The identities of each node are the seed's, by the node.
+        let ids = |node: &str| Ids::Seeded(seed.wrapping_mul(31).wrapping_add(u32::from(node.as_bytes()[0])));
+        let net = super::network::SimNetwork::new(prog, &names, Random::new(seed), ids)?;
+        let c = net.node(&names[0]).c.clone();
+        let code = &c.tests[test];
+        let mut frame = vec![Value::None; code.slots];
+        let mut run =
+            OnNodes { net, at: names[0].clone(), ran: names[0].clone(), windows: std::collections::HashMap::new() };
+        let ran =
+            code.body.iter().try_for_each(|stmt| run.line(stmt, &mut frame)).and_then(|()| run.settle("the last line"));
+        Ok(ClusterRun { reason: ran.err().map(|Failure(reason)| reason), trace: run.net.trace() })
+    }
+}
+
+impl World {
+    /// Each test of a program `runs` times, from the seed `from`, on `nodes` nodes of a cluster; a test stops at the
+    /// first seed that breaks it.
+    ///
+    /// # Errors
+    /// A program that cannot be placed on many nodes, with why.
+    pub fn simulate_cluster(prog: &Arc<Program>, runs: u32, from: u32, nodes: usize) -> Result<Vec<Simulated>, String> {
+        let mut out = Vec::new();
+        for (at, test) in Compiled::names_of_tests(prog).into_iter().enumerate() {
+            let mut found = Simulated { test, runs, broken: None };
+            for i in 0..runs {
+                let seed = from + i;
+                let run = World::simulate_cluster_test(prog, at, seed, nodes)?;
+                if let Some(reason) = run.reason {
+                    found.runs = i + 1;
+                    found.broken = Some(Broken { seed, reason, trace: run.trace });
+                    break;
+                }
+            }
+            out.push(found);
+        }
+        Ok(out)
     }
 }

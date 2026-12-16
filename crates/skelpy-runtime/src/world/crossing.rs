@@ -14,7 +14,7 @@ const RETRY_MAX: i64 = 3_600_000;
 
 /// What became of a message: taken, refused, or to be run later.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Ran {
+pub(crate) enum Ran {
     Done,
     Refused,
     Later,
@@ -75,7 +75,7 @@ impl World {
     }
 
     // Whether a message was sent before under its key with other arguments.
-    fn mismatch(&mut self, job: &Crossing) -> bool {
+    pub(crate) fn mismatch(&mut self, job: &Crossing) -> bool {
         if job.kind == "forget" {
             return false;
         }
@@ -84,7 +84,7 @@ impl World {
         !hash.is_empty() && known != hash
     }
 
-    fn hash_of(&mut self, job: &Crossing) -> String {
+    pub(crate) fn hash_of(&mut self, job: &Crossing) -> String {
         if job.hash.is_empty() { self.hash_args(&job.args) } else { job.hash.clone() }
     }
 
@@ -172,16 +172,52 @@ impl World {
     }
 
     // The `else` of a message its effect refused, run here.
-    fn run_follow(&mut self, job: &Crossing, name: &str, args: &[Value], gate: Option<String>) -> Result<Ran, Thrown> {
+    pub(crate) fn run_follow(
+        &mut self,
+        job: &Crossing,
+        name: &str,
+        args: &[Value],
+        gate: Option<String>,
+    ) -> Result<Ran, Thrown> {
         if name.is_empty() {
             return Ok(Ran::Refused);
         }
-        self.run_crossing(job.tenant.as_ref(), name, args, gate, None)
+        // On a node of a cluster, an `else` whose domain is another node's is sent there as a message of its own.
+        let clock = self.st.clock_id.clone();
+        if self.elsewhere(name, args, &clock, job.tenant.as_ref()).is_none() {
+            return self.run_crossing(job.tenant.as_ref(), name, args, gate, None);
+        }
+        let mut people: Vec<Value> = Vec::new();
+        for arg in args {
+            for person in subjects(arg) {
+                if !people.contains(&person) {
+                    people.push(person);
+                }
+            }
+        }
+        let mut fields = vec![
+            ("op", Value::text("after")),
+            ("name", Value::text(name)),
+            ("args", Value::List(args.to_vec().into())),
+            ("at", Value::Int(self.st.time)),
+            ("key", Value::text(format!("else|{}", job.key))),
+            ("hash", Value::text(self.hash_args(args))),
+            ("from", Value::text(self.origin.as_str())),
+            ("undo", Value::text("")),
+            ("undoArgs", Value::List(Vec::new().into())),
+        ];
+        if let Some(tenant) = &job.tenant {
+            fields.push(("tenant", tenant.clone()));
+        }
+        let gate = gate.unwrap_or_else(|| format!("{CROSS}{}", job.key));
+        let before = self.st.seq;
+        self.mark_event("else", people, gate, vec![record(fields)]);
+        Ok(if self.st.seq > before { Ran::Done } else { Ran::Later })
     }
 
     // Whether the effect of a message took it, refused it, or could not run now because what it needs is held. Only a
     // refusal sends it to its `else`: a message that could not run yet is not one that failed.
-    fn run_crossing(
+    pub(crate) fn run_crossing(
         &mut self,
         tenant: Option<&Value>,
         name: &str,
@@ -230,7 +266,7 @@ impl World {
     }
 
     // An event of the clock that marks a message done.
-    fn acknowledge(&mut self, job: &Crossing) -> bool {
+    pub(crate) fn acknowledge(&mut self, job: &Crossing) -> bool {
         if self.done_cross.contains(&job.key) {
             return true;
         }
@@ -249,7 +285,7 @@ impl World {
     }
 
     // An event the clock commits that changes no value: it marks a message done by its key, and sends what it holds.
-    fn mark_event(&mut self, name: &str, people: Vec<Value>, gate_key: String, schedule: Vec<Value>) {
+    pub(crate) fn mark_event(&mut self, name: &str, people: Vec<Value>, gate_key: String, schedule: Vec<Value>) {
         self.st.seq += 1;
         let event = Event {
             seq: self.st.seq,

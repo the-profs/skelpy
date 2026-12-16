@@ -132,8 +132,13 @@ impl World {
         let now = self.due_now.unwrap_or(self.st.time);
         let due: Vec<PendingJob> = self.st.pending.iter().filter(|job| job.at <= now).cloned().collect();
         for job in due {
-            let before = self.st.seq;
             let clock = self.st.clock_id.clone();
+            // On a node of a cluster, a job whose domain is another node's is sent there as a message.
+            if self.elsewhere(&job.name, &job.args, &clock, job.tenant.as_ref()).is_some() {
+                self.send_job(&job);
+                continue;
+            }
+            let before = self.st.seq;
             let outer = std::mem::replace(&mut self.given_tenant, super::tenant::Given::of(job.tenant.as_ref()));
             let outcome = self.call_in(&job.name, "clock", job.args.clone(), Some(clock));
             self.given_tenant = outer;
@@ -179,6 +184,15 @@ impl World {
                 let mut args = Vec::new();
                 for arg in &job.args {
                     args.push(self.eval(arg, &[], Mode::Effect, &clock)?);
+                }
+                // On a node of a cluster, a job of `every` runs on one node: its domain's, or for one that touches
+                // none, the node its name falls on.
+                let daily = self.every[place].daily.clone();
+                if !self.every_here(&job.name, daily.as_deref().unwrap_or(&job.name), &args) {
+                    let at = self.every[place].at;
+                    self.every[place].at =
+                        if daily.is_some() { next_every(&c, self.every[place].at_job, at) } else { at + job.ms };
+                    continue;
                 }
                 let Some(key) = self.every[place].daily.clone() else {
                     self.call_in(&job.name, "clock", args, Some(clock))?;

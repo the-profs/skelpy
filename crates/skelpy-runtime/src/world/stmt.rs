@@ -71,7 +71,9 @@ impl World {
                 if session != "test" {
                     self.set_local(session, name, value.clone())?;
                 } else if let Some(at) = shared {
-                    self.set_start(*at, value.clone());
+                    // In a test, `stock = 5` before its first call: the state the test starts from, on a cluster
+                    // on the node that holds it.
+                    self.place_start(*at, value.clone());
                 }
                 if let Some(slot) = slot {
                     frame[usize::from(*slot)] = value;
@@ -276,7 +278,20 @@ impl World {
             None => super::tenant::Given::Not,
         };
         let outer = std::mem::replace(&mut self.given_tenant, given);
-        let outcome = self.call_in(&call.name, &as_, args, caller);
+        // On a node of a cluster, a call of a domain another node holds is routed there.
+        let node = self.route_of(&call.name, &as_, &args, caller.clone());
+        let outcome = match node {
+            Some(node) => {
+                let tenant = match &self.given_tenant {
+                    super::tenant::Given::In(id) => Some(id.clone()),
+                    _ => self.tenant_of_window(&as_),
+                };
+                let caller = caller.unwrap_or_else(|| self.session(&as_, None));
+                let routed = self.routed(&call.name, &as_, caller, args, tenant);
+                Ok(self.route(&node, routed))
+            }
+            None => self.call_in(&call.name, &as_, args, caller),
+        };
         self.given_tenant = outer;
         let outcome = outcome?;
         self.last_outcome = outcome.clone();
@@ -284,13 +299,6 @@ impl World {
             Outcome::Done(result) => result,
             _ => Value::None,
         })
-    }
-
-    // In a test, `stock = 5` before its first call: the state the test starts from.
-    fn set_start(&mut self, at: usize, value: Value) {
-        self.st.starts[at] = Some(value.clone());
-        self.st.shared[at] = value;
-        self.st.keyed[at] = None;
     }
 
     // A value written to a shared name: in the call's draft, with what it touched, or, outside a call, in the state.
