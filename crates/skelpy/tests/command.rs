@@ -25,7 +25,45 @@ fn says_its_usage_when_called_wrong() {
 
 #[test]
 fn says_what_it_cannot_do_yet() {
-    let out = skelpy(&["graph", "app.sky"]);
+    let out = skelpy(&["explain"]);
     assert_eq!(out.status.code(), Some(2));
-    assert!(String::from_utf8_lossy(&out.stderr).contains("graph is not in the build in Rust yet"));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("explain is not in the build in Rust yet"));
+}
+
+// A command run in a folder.
+fn skelpy_in(dir: &std::path::Path, args: &[&str]) -> (bool, String, String) {
+    let out =
+        Command::new(env!("CARGO_BIN_EXE_skelpy")).args(args).current_dir(dir).output().expect("the command runs");
+    (
+        out.status.success(),
+        String::from_utf8_lossy(&out.stdout).into_owned(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    )
+}
+
+#[test]
+fn a_backup_the_first_build_wrote_is_restored_into_the_store_and_its_people_keep_their_keys() {
+    let dir = std::env::temp_dir().join(format!("skelpy-restore-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("a folder");
+    let from = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../conformance/cases/flows/logs/sqlite");
+    for name in ["app.sky", "app.sky.log", "app.sky.log.keys"] {
+        std::fs::copy(from.join(name), dir.join(name)).expect("copied");
+    }
+    // The backup, as the first build wrote it, before this build takes the log over.
+    std::fs::copy(dir.join("app.sky.log"), dir.join("backup.log")).expect("copied");
+    let anna = "7def50ab7b8fae62bd4447d063fbf555";
+    let (_, before, _) = skelpy_in(&dir, &["person", anna, "app.sky"]);
+    let (ok, said, why) = skelpy_in(&dir, &["call", "bump", "app.sky"]);
+    assert!(ok, "{said}{why}");
+    assert!(dir.join("app.sky.log").is_dir(), "the log is a store now");
+    let (ok, said, why) = skelpy_in(&dir, &["restore", "backup.log", "app.sky"]);
+    assert!(ok, "{why}");
+    assert_eq!(said, "restored 6 events\n");
+    // The call made since is gone, and anna's values open with her key, which stayed the log's.
+    let (_, after, _) = skelpy_in(&dir, &["person", anna, "app.sky"]);
+    assert_eq!(after, before);
+    assert!(after.contains("anna's note"), "{after}");
+    let (ok, said, _) = skelpy_in(&dir, &["call", "bump", "app.sky"]);
+    assert!(ok && said == "ok\n");
 }

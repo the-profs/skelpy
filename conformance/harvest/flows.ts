@@ -269,8 +269,13 @@ function fixed(piece: string): boolean {
   return /^\d{4}-\d{2}-\d{2}T/.test(piece) && Date.parse(piece) < today;
 }
 
+// What each build writes in a form of its own, which a case does not hold it to: the bytes of a copy of a log, the first
+// build's SQLite and the Rust build's store.
+const ownForm = (text: string) => text.replace(/\bcopied \d+ bytes\b/g, "copied {{int}} bytes");
+
 // One stream of two runs, as the case expects it, or null when the two differ by more than what may differ.
-function settled(one: string, two: string): string | null {
+function settled(first: string, second: string): string | null {
+  const [one, two] = [ownForm(first), ownForm(second)];
   if (one === two) return one;
   const a = pieces(one);
   const b = pieces(two);

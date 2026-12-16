@@ -89,7 +89,7 @@ pub fn read_program(file: &str, tests: bool) -> Result<(String, Result<Program, 
 }
 
 /// The lines of a file of the program by the name its places carry, the entry's for none.
-fn lines_of<'a>(source: &'a str, reading: &'a Reading) -> impl Fn(Option<&str>) -> Option<Vec<String>> + 'a {
+pub fn lines_of<'a>(source: &'a str, reading: &'a Reading) -> impl Fn(Option<&str>) -> Option<Vec<String>> + 'a {
     move |file| {
         let text = match file {
             Some(file) => reading.source(file)?,
