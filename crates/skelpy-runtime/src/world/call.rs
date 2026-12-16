@@ -142,7 +142,7 @@ impl World {
         }
     }
 
-    fn call_asked(
+    pub(crate) fn call_asked(
         &mut self,
         effect: &str,
         as_: &str,
@@ -289,7 +289,7 @@ impl World {
                 asked,
                 tenant: self.given_tenant.clone(),
                 at: self.st.time,
-                wall: queue::wall(),
+                wall: super::serve::wall_clock(),
             });
         }
         Ok(answer)
@@ -954,10 +954,10 @@ impl World {
     // A call its `allow` refused: a server whose clock runs says so in its log, once a minute for each effect, with how
     // many more there were; a test does not.
     fn refused_call(&mut self, effect: &str, caller: &Value) {
-        if !self.clocked {
+        if self.devices.clock.is_none() {
             return;
         }
-        let now = queue::wall();
+        let now = super::serve::wall_clock();
         if let Some(kept) = self.refusals.get_mut(effect)
             && now - kept.since < 60_000
         {

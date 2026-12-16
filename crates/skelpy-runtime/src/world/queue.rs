@@ -2,6 +2,7 @@
 //! alone or beside the calls that hold other rows of it, taken in one order so two calls never wait on each other;
 //! and the quotas of a caller, each a bucket that fills again over an hour.
 
+use super::serve::wall_clock;
 use skelpy_core::check::program::{Mode, QueueNeed};
 use skelpy_core::value::Value;
 use std::borrow::Cow;
@@ -31,13 +32,6 @@ pub(crate) enum Taken {
     Held,
     Wait,
     Busy,
-}
-
-/// The wall's time, in milliseconds since 1970.
-pub(crate) fn wall() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |since| i64::try_from(since.as_millis()).unwrap_or(i64::MAX))
 }
 
 /// The needs of a call of an effect, each row's by the value of the parameter that names it, in the order they are
@@ -91,7 +85,7 @@ pub(crate) fn acquire(
     time: i64,
     forced: &HashSet<String>,
 ) -> Taken {
-    let now = wall();
+    let now = wall_clock();
     for need in ordered {
         if forced.contains(&need.name) {
             return Taken::Busy;
@@ -135,7 +129,7 @@ pub(crate) fn acquire(
 
 /// The keys a call holds are held anew from now, as a window's call that keeps them until its answer is sent.
 pub(crate) fn touch(slots: &mut Slots, needs: &[QueueNeed], time: i64) {
-    let now = wall();
+    let now = wall_clock();
     for need in needs {
         if let Some(slot) = slots.get_mut(&need.key) {
             slot.since = time;
@@ -146,7 +140,7 @@ pub(crate) fn touch(slots: &mut Slots, needs: &[QueueNeed], time: i64) {
 
 /// Whether a call that waits has waited too long, a second by the world's time or the wall's.
 pub(crate) fn wait_expired(at: i64, walled: i64, time: i64) -> bool {
-    time - at > WAIT_MS || wall() - walled > WAIT_MS
+    time - at > WAIT_MS || wall_clock() - walled > WAIT_MS
 }
 
 /// The needs let go of.

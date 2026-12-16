@@ -12,7 +12,7 @@ use skelpy_core::value::personal::{index_marks, redact, unindex_marks};
 use std::collections::BTreeSet;
 
 /// The name of a service's delete of a person, after the service's name.
-const ERASE: &str = ".forget";
+pub(crate) const ERASE: &str = ".forget";
 
 /// Whether a person is forgotten: their forget is done, nothing of them is left, and no service or other log is still
 /// asked to delete them.

@@ -9,6 +9,7 @@ use skelpy_core::check::program::Program;
 use skelpy_core::log::event::record;
 use skelpy_core::map::Map;
 use skelpy_core::value::{Value, base64, codec};
+use skelpy_runtime::world::operator::Stamp;
 use skelpy_runtime::world::serve::wall_clock;
 use skelpy_runtime::world::{Outcome, Thrown, World};
 use std::sync::Arc;
@@ -23,8 +24,8 @@ pub(crate) type Job = Box<dyn FnOnce(&mut Host) + Send>;
 pub(crate) enum Out {
     /// Send a frame.
     Frame(Vec<u8>),
-    /// Close, with this code.
-    Close(u16),
+    /// Close, with this code and this reason.
+    Close(u16, &'static str),
 }
 
 /// The way to the world's thread, which every task of the network holds a copy of.
@@ -67,13 +68,32 @@ pub(crate) struct Host {
     /// The version of the page and of the program's screens a window was drawn with, for the program they were
     /// worked out for.
     versions: Option<(Arc<Program>, String, String)>,
+    /// The operator's calls that wait behind another, each answered when it runs, by the id it was given.
+    operator_waits: Map<String, Answered>,
+    operator_calls: u64,
+    /// While the log is handed to a new version, the frames the windows send, held until this server takes it back.
+    held: Option<Vec<(Arc<str>, Vec<u8>)>>,
 }
+
+/// How an operator's call ended, and the services a forget asked to delete the person that have not said they did.
+pub(crate) type Ended = (Outcome, Vec<String>);
+type Answered = tokio::sync::oneshot::Sender<Ended>;
 
 /// The world's thread started: it runs each job sent to the handle it gives, and what falls due on the clock, until
 /// every handle is gone.
 pub(crate) fn start(world: World, opts: Arc<Options>) -> Handle {
     let (jobs, queue) = std::sync::mpsc::channel::<Job>();
-    let host = Host { world, opts, windows: Map::default(), order: Vec::new(), opened: 0, versions: None };
+    let host = Host {
+        world,
+        opts,
+        windows: Map::default(),
+        order: Vec::new(),
+        opened: 0,
+        versions: None,
+        operator_waits: Map::default(),
+        operator_calls: 0,
+        held: None,
+    };
     std::thread::Builder::new()
         .name("skelpy-world".into())
         .spawn(move || run(host, &queue))
@@ -113,7 +133,8 @@ fn run(mut host: Host, queue: &Receiver<Job>) {
 impl Host {
     // How long until the next thing falls due on the clock, in milliseconds: none when nothing will.
     fn due_in(&self) -> Option<u64> {
-        if self.opts.at.is_some() {
+        // A world shown as it was at an instant is not running, and one that let go of its log commits nothing.
+        if self.opts.at.is_some() || self.held.is_some() {
             return None;
         }
         let due = self.world.next_due()?;
@@ -213,6 +234,10 @@ impl Host {
     /// A frame of a window's socket.
     pub(crate) fn receive(&mut self, name: &Arc<str>, bytes: &[u8]) {
         if !self.windows.contains_key(name) {
+            return;
+        }
+        if let Some(held) = &mut self.held {
+            held.push((name.clone(), bytes.to_vec()));
             return;
         }
         let Ok(msg) = codec::decode(bytes) else {
@@ -415,9 +440,45 @@ impl Host {
         Ok(())
     }
 
-    /// The calls of windows that waited behind another and have run since, each answered.
+    /// A call of the operator: answered when it ends, after what it committed is sent to the windows; one that waits
+    /// behind another is answered when it runs.
+    pub(crate) fn operator_call(
+        &mut self,
+        effect: &str,
+        args: Vec<Value>,
+        place: Option<&Value>,
+        stamp: Option<&Stamp>,
+    ) -> tokio::sync::oneshot::Receiver<Ended> {
+        let (answer, answered) = tokio::sync::oneshot::channel();
+        self.operator_calls += 1;
+        let id = format!("operator-{}", self.operator_calls);
+        let before = self.world.seq();
+        let forgets = (effect == "forget").then(|| args.first().cloned()).flatten();
+        let outcome = self.world.operator_call(effect, args, place, stamp, Some(&id));
+        if matches!(outcome, Outcome::Waiting) {
+            self.operator_waits.insert(id, answer);
+            return answered;
+        }
+        if self.world.seq() != before {
+            self.broadcast(false, None);
+        }
+        let erasing = match &forgets {
+            Some(person) if outcome.ok() => self.world.erasing(person),
+            _ => Vec::new(),
+        };
+        let _ = answer.send((outcome, erasing));
+        answered
+    }
+
+    /// The calls of windows and of the operator that waited behind another and have run since, each answered.
     pub(crate) fn answer_woken(&mut self) {
         for woken in self.world.take_woken() {
+            if &*woken.window == "operator" {
+                if let Some(answer) = self.operator_waits.remove(&woken.id) {
+                    let _ = answer.send((woken.outcome, Vec::new()));
+                }
+                continue;
+            }
             let window = woken.window.clone();
             if !self.windows.contains_key(&window) {
                 continue;
@@ -495,6 +556,31 @@ impl Host {
         }
     }
 
+    /// The log let go of, for a new version: what was committed is on disk, the clock stops, and what the windows send
+    /// is held.
+    pub(crate) fn let_go(&mut self) {
+        self.held = Some(Vec::new());
+        self.world.close_log();
+    }
+
+    /// The log taken back, when the new version could not open it: this server goes on, with its clock and what the
+    /// windows sent meanwhile.
+    pub(crate) fn resume(&mut self, log: &std::path::Path, holder: &str) -> Result<(), String> {
+        self.world.reopen_log(log).map_err(|why| why.join("\n"))?;
+        self.world.announce(holder)?;
+        for (name, bytes) in self.held.take().unwrap_or_default() {
+            self.receive(&name, &bytes);
+        }
+        Ok(())
+    }
+
+    /// Every window closed, to connect again to the new version that took the log.
+    pub(crate) fn close_all(&mut self) {
+        for window in self.windows.values() {
+            let _ = window.out.send(Out::Close(1012, "the server restarts"));
+        }
+    }
+
     /// A frame to one window.
     pub(crate) fn send(&self, name: &str, value: &Value) {
         if let Some(window) = self.windows.get(name) {
@@ -505,7 +591,7 @@ impl Host {
     /// A window's socket closed by the server, with a code.
     pub(crate) fn close_window(&self, name: &str, code: u16) {
         if let Some(window) = self.windows.get(name) {
-            let _ = window.out.send(Out::Close(code));
+            let _ = window.out.send(Out::Close(code, ""));
         }
     }
 
@@ -534,7 +620,7 @@ fn put(window: &Window, world: &World, value: &Value, slow: bool) {
             let _ = window.out.send(Out::Frame(bytes));
         }
         Err(_) => {
-            let _ = window.out.send(Out::Close(1009));
+            let _ = window.out.send(Out::Close(1009, ""));
         }
     }
 }

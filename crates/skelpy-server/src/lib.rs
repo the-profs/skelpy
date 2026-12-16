@@ -4,6 +4,7 @@
 //! One thread holds the world and runs what each request and each window asks of it, one after another
 //! (`host`); the network is served by tasks of their own, which read, write, and wait without holding it.
 
+pub mod hand;
 mod host;
 mod live;
 pub mod page;
@@ -16,7 +17,7 @@ use skelpy_runtime::world::World;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicUsize};
 
 /// How a server is started.
 #[derive(Clone, Debug, Default)]
@@ -73,10 +74,17 @@ pub fn serve(world: World, opts: Options) -> Result<Server, String> {
         Some("localhost") => "127.0.0.1".to_string(),
         Some(name) => name.to_string(),
     };
-    let listener = std::net::TcpListener::bind(format!("{bind}:{}", opts.port))
-        .map_err(|why| format!("port {} cannot be listened on: {why}", opts.port))?;
+    let listener = listen(&format!("{bind}:{}", opts.port), opts.port)?;
     let port = listener.local_addr().map_err(|why| why.to_string())?.port();
-    listener.set_nonblocking(true).map_err(|why| why.to_string())?;
+    // The port on which a new version asks this server for its log, on this machine only, for a server that keeps one.
+    let control = match (&opts.log, opts.at) {
+        (Some(_), None) => Some(listen("127.0.0.1:0", 0)?),
+        _ => None,
+    };
+    let control_port = match &control {
+        Some(control) => Some(control.local_addr().map_err(|why| why.to_string())?.port()),
+        None => None,
+    };
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .thread_name("skelpy-net")
@@ -88,6 +96,22 @@ pub fn serve(world: World, opts: Options) -> Result<Server, String> {
         Some(name) if name.contains(':') => format!("http://[{name}]:{port}"),
         Some(name) => format!("http://{name}:{port}"),
     };
+    // Where this server listens, for what it sends on to the new version: its own address, or this machine's when it
+    // listens on every one.
+    let reach = match host.as_deref() {
+        None | Some("0.0.0.0" | "::") => format!("127.0.0.1:{port}"),
+        Some(name) if name.contains(':') => format!("[{name}]:{port}"),
+        Some(name) => format!("{name}:{port}"),
+    };
+    // The log's holder says where the operator's route answers on this machine, with the token it takes, and the port
+    // on which this server gives the log to a new version.
+    let holder = format!(
+        "{{\"pid\":{},\"port\":{port},\"token\":\"{}\"{}}}",
+        std::process::id(),
+        opts.operator_token,
+        control_port.map(|control| format!(",\"control\":{control}")).unwrap_or_default()
+    );
+    world.announce(&holder)?;
     println!(
         "skelpy dev{}{}{} on {where_}",
         opts.file.as_deref().map(|file| format!(" {file}")).unwrap_or_default(),
@@ -96,17 +120,62 @@ pub fn serve(world: World, opts: Options) -> Result<Server, String> {
     );
     let opts = Arc::new(opts);
     let handle = host::start(world, opts.clone());
-    let shared = Arc::new(routes::Shared { handle, opts, warned_plain: AtomicBool::new(false) });
-    runtime.spawn(async move {
+    let shared = Arc::new(routes::Shared {
+        handle,
+        opts,
+        warned_plain: AtomicBool::new(false),
+        hand: tokio::sync::watch::Sender::new(hand::Hand::Serving),
+        stop: std::sync::Mutex::new(None),
+        passing: AtomicUsize::new(0),
+        reach,
+        holder,
+    });
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let accepting = shared.clone();
+    let listening = runtime.spawn(async move {
         let Ok(listener) = tokio::net::TcpListener::from_std(listener) else { return };
+        tokio::pin!(stopped);
         loop {
-            let Ok((stream, peer)) = listener.accept().await else { continue };
-            let _ = stream.set_nodelay(true);
-            let shared = shared.clone();
-            tokio::spawn(connection(shared, stream, peer));
+            tokio::select! {
+                _ = &mut stopped => return,
+                accepted = listener.accept() => {
+                    let Ok((stream, peer)) = accepted else { continue };
+                    let _ = stream.set_nodelay(true);
+                    tokio::spawn(connection(accepting.clone(), stream, peer));
+                }
+            }
         }
     });
+    if let Ok(mut held) = shared.stop.lock() {
+        *held = Some((stop, listening));
+    }
+    if let Some(control) = control {
+        let shared = shared.clone();
+        runtime.spawn(async move {
+            if let Ok(control) = tokio::net::TcpListener::from_std(control) {
+                hand::control(shared, control).await;
+            }
+        });
+    }
     Ok(Server { port, runtime })
+}
+
+// A socket listening at an address: a port another server just let go of is asked for again for a moment, as a new
+// version that takes over listens once the old one stopped.
+fn listen(address: &str, port: u16) -> Result<std::net::TcpListener, String> {
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    loop {
+        match std::net::TcpListener::bind(address) {
+            Ok(listener) => {
+                listener.set_nonblocking(true).map_err(|why| why.to_string())?;
+                return Ok(listener);
+            }
+            Err(why) if why.kind() == std::io::ErrorKind::AddrInUse && std::time::Instant::now() < until => {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            Err(why) => return Err(format!("port {port} cannot be listened on: {why}")),
+        }
+    }
 }
 
 // A connection, its requests answered one after another, and upgraded when one is a window's socket.

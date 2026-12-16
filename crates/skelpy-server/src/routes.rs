@@ -3,6 +3,7 @@
 //! build's, byte for byte, with its headers.
 
 use crate::Options;
+use crate::hand::{self, Hand};
 use crate::host::Handle;
 use crate::live::{self, WINDOW_FRAME_BYTES};
 use crate::page::{self, ACCOUNT_PAGE, PAGE_HEADERS, asset_headers, cookie_token, same_origin, session_cookie};
@@ -15,10 +16,11 @@ use skelpy_core::url::decode_component;
 use skelpy_core::value::json::{Json, parse_json};
 use skelpy_core::value::{Value, codec};
 use skelpy_runtime::world::Outcome;
+use skelpy_runtime::world::operator::{READS, Stamp, read_name};
 use skelpy_runtime::world::serve::{GATE_BYTES, Joined};
 use std::net::SocketAddr;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::handshake::derive_accept_key;
 use tokio_tungstenite::tungstenite::protocol::{Role, WebSocketConfig};
@@ -37,10 +39,24 @@ pub(crate) struct Shared {
     pub(crate) handle: Handle,
     pub(crate) opts: Arc<Options>,
     pub(crate) warned_plain: AtomicBool,
+    /// Where the server stands in handing its log to a new version.
+    pub(crate) hand: tokio::sync::watch::Sender<Hand>,
+    /// How to stop listening, and the task that listens, which ends when it has.
+    pub(crate) stop: std::sync::Mutex<Option<(tokio::sync::oneshot::Sender<()>, tokio::task::JoinHandle<()>)>>,
+    /// The requests being sent on to the new version.
+    pub(crate) passing: AtomicUsize,
+    /// Where the new version listens: this server's own address, or this machine's when it listens on every one.
+    pub(crate) reach: String,
+    /// What this server says of itself in the log's holder.
+    pub(crate) holder: String,
 }
 
 /// The answer to a request, from the address of its socket.
 pub(crate) async fn answer(shared: Arc<Shared>, mut req: Request<Incoming>, peer: SocketAddr) -> Answer {
+    // While the log is handed to a new version, what comes waits; once it took the log, it is sent on to it.
+    if !hand::settled(&shared.hand).await {
+        return hand::pass_on(&shared, req).await;
+    }
     let path = req.uri().path().to_string();
     let method = req.method().clone();
     if let Some(gate) = path.strip_prefix(page::GATES).and_then(|rest| rest.strip_prefix('/'))
@@ -210,21 +226,154 @@ async fn live_socket(shared: &Arc<Shared>, req: &mut Request<Incoming>, peer: So
 }
 
 // The operator's route: a call signed with an operator key, from anywhere; anything else from this machine, with the
-// token in the log's lock.
+// token in the log's lock, which only its user can read.
 async fn operator(shared: &Arc<Shared>, req: Request<Incoming>, peer: SocketAddr) -> Answer {
     let given = header(&req, "x-skelpy-operator").map(str::to_string);
     let Some(body) = read_body(req, OPERATOR_BYTES).await else {
         return text(StatusCode::PAYLOAD_TOO_LARGE, "too large");
     };
     let Ok(asked) = codec::decode(&body) else { return text(StatusCode::BAD_REQUEST, "bad request") };
-    let signed = asked.field("stamp").is_some_and(|stamp| matches!(stamp, Value::Rec(_)));
+    let stamp = asked.field("stamp").and_then(Stamp::of);
     let local = peer.ip().is_loopback()
         && shared.opts.log.is_some()
         && given.as_deref().is_some_and(|given| given == shared.opts.operator_token);
-    if !signed && !local {
+    if stamp.is_none() && !local {
         return text(StatusCode::FORBIDDEN, "forbidden");
     }
-    text(StatusCode::NOT_IMPLEMENTED, "the operator's route is not in the build in Rust yet")
+    // A read of an agent: on this machine with the token, and from another with a stamp that signs the read and its
+    // arguments, as a call's signs the effect.
+    if let Some(read) = asked.field("read") {
+        return operator_read(shared, &asked, read, stamp, local).await;
+    }
+    // What is not a call of an effect, a copy of the log, or a code for the operator's window is asked only from this
+    // machine. A stamp signs an effect and its arguments, and is checked when the effect runs; it signs nothing else,
+    // so it opens nothing else.
+    let op = asked.field("op");
+    if op.is_some() && !local {
+        return text(StatusCode::FORBIDDEN, "forbidden");
+    }
+    match op {
+        Some(Value::Text(op)) if &**op == "operator-link" => {
+            let Some(code) = shared.handle.ask(|host| host.world.operator_code()).await else { return stopped() };
+            return json(
+                StatusCode::OK,
+                &Json::Object(vec![
+                    ("ok".into(), Json::Bool(true)),
+                    ("code".into(), Json::Text(code)),
+                    ("minutes".into(), Json::Int(5)),
+                ]),
+            );
+        }
+        Some(Value::Text(op)) if &**op == "operator-unlink" => {
+            let gone = shared
+                .handle
+                .ask(|host| {
+                    let gone = host.world.unlink_operator();
+                    // A window that was the operator is closed now, and comes back as a stranger.
+                    host.close_signed_out();
+                    gone
+                })
+                .await
+                .unwrap_or(0);
+            return json(
+                StatusCode::OK,
+                &Json::Object(vec![("ok".into(), Json::Bool(true)), ("gone".into(), Json::Int(count(gone)))]),
+            );
+        }
+        Some(Value::Text(op)) if &**op == "copy" && shared.opts.log.is_some() => {
+            let Some(Value::Text(dest)) = asked.field("dest") else {
+                return text(StatusCode::BAD_REQUEST, "bad request");
+            };
+            let dest = dest.to_string();
+            let copied = shared.handle.ask(move |host| host.world.copy_log(&dest)).await;
+            let body = match copied {
+                Some(Ok((bytes, path))) => vec![
+                    ("ok".into(), Json::Bool(true)),
+                    ("bytes".into(), Json::Int(i64::try_from(bytes).unwrap_or(i64::MAX))),
+                    ("path".into(), Json::Text(path)),
+                ],
+                Some(Err(why)) => vec![("ok".into(), Json::Bool(false)), ("failure".into(), Json::Text(why))],
+                None => return stopped(),
+            };
+            return json(StatusCode::OK, &Json::Object(body));
+        }
+        _ => {}
+    }
+    let (Some(Value::Text(effect)), Some(Value::List(args))) = (asked.field("effect"), asked.field("args")) else {
+        return text(StatusCode::BAD_REQUEST, "bad request");
+    };
+    let (effect, args) = (effect.to_string(), args.iter().cloned().collect::<Vec<_>>());
+    // The organisation the call runs in, in a program with a tenant, which a stamp signs too.
+    let place = asked.field("in").filter(|place| matches!(place, Value::Id(_))).cloned();
+    let Some(answered) =
+        shared.handle.ask(move |host| host.operator_call(&effect, args, place.as_ref(), stamp.as_ref())).await
+    else {
+        return stopped();
+    };
+    let Ok((outcome, erasing)) = answered.await else { return stopped() };
+    let mut body: Vec<(String, Json)> = vec![("ok".into(), Json::Bool(outcome.ok()))];
+    match &outcome {
+        Outcome::Done(result) => body.push(("result".into(), Json::Text(result.result_text()))),
+        Outcome::Failed(failure) => body.push(("failure".into(), Json::Text(failure.clone()))),
+        Outcome::Rejected(reject) => body.push(("reject".into(), Json::Text(reject.clone()))),
+        Outcome::Waiting => body.push(("failure".into(), Json::Text("busy".into()))),
+    }
+    // A forget says the services that have not yet deleted the person, which the server asks until they do.
+    if !erasing.is_empty() {
+        body.push(("erasing".into(), Json::List(erasing.into_iter().map(Json::Text).collect())));
+    }
+    json(StatusCode::OK, &Json::Object(body))
+}
+
+// A read of an agent, answered as JSON.
+async fn operator_read(shared: &Arc<Shared>, asked: &Value, read: &Value, stamp: Option<Stamp>, local: bool) -> Answer {
+    let which = match read {
+        Value::Text(read) if READS.contains(&&**read) => Some(read.to_string()),
+        _ => None,
+    };
+    let words: Option<Vec<String>> = match asked.field("args") {
+        Some(Value::List(args)) => args
+            .iter()
+            .map(|arg| match arg {
+                Value::Text(word) => Some(word.to_string()),
+                _ => None,
+            })
+            .collect(),
+        _ => None,
+    };
+    let (Some(which), Some(words)) = (which, words) else {
+        let failure = format!("a read is one of {}, with texts for its arguments", READS.join(", "));
+        return json(
+            StatusCode::BAD_REQUEST,
+            &Json::Object(vec![("ok".into(), Json::Bool(false)), ("failure".into(), Json::Text(failure))]),
+        );
+    };
+    let answered = shared
+        .handle
+        .ask(move |host| {
+            let signed: Vec<Value> = words.iter().map(|word| Value::text(word.as_str())).collect();
+            if !local && !stamp.is_some_and(|stamp| host.world.verify_stamp(&read_name(&which), &signed, &stamp, None))
+            {
+                return None;
+            }
+            Some(host.world.operator_read(&which, &words))
+        })
+        .await;
+    match answered {
+        None => stopped(),
+        Some(None) => text(StatusCode::FORBIDDEN, "forbidden"),
+        Some(Some(Ok(value))) => {
+            json(StatusCode::OK, &Json::Object(vec![("ok".into(), Json::Bool(true)), ("value".into(), value)]))
+        }
+        Some(Some(Err(why))) => json(
+            StatusCode::BAD_REQUEST,
+            &Json::Object(vec![("ok".into(), Json::Bool(false)), ("failure".into(), Json::Text(why))]),
+        ),
+    }
+}
+
+fn count(n: usize) -> i64 {
+    i64::try_from(n).unwrap_or(i64::MAX)
 }
 
 // A post of `/account`, from a page of this server only: a code for another device, a code typed, the person's devices,
