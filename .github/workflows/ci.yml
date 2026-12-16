@@ -349,33 +349,13 @@ jobs:
             echo "the install of ${{ matrix.engine }} did not end, try $try"
           done
           exit 1
-      - name: Stock example, two windows
-        run: bun scripts/browser.ts
-      - name: Signup example, a label and a hint
-        run: bun scripts/field.ts
-      - name: Rooms example, a form
-        run: bun scripts/form.ts
-      - name: Rooms example, an address for each screen
-        run: bun scripts/address.ts
-      - name: Stock example behind an https proxy
-        run: bun scripts/tls.ts
-      - name: Booking project, two guests
-        run: bun projects/booking/browser.ts
-      - name: Courses project, a teacher and two students
-        run: bun projects/courses/browser.ts
-      - name: Teams project, two companies and a person in both
-        run: bun projects/teams/browser.ts
-      - name: Notes example, the keyboard and a dialog
-        run: bun scripts/keys.ts
-      - name: One person on two devices, at /account
-        run: bun scripts/account.ts
-      - name: Two nodes of a cluster, a window on each
-        run: bun scripts/nodes.ts
-      - name: A new version that takes over, a window on it
-        run: bun scripts/update.ts
-      - name: A program written as views
-        run: bun scripts/views.ts
-      - name: Contrast, a focus that shows, and the focus on a screen the window comes to
-        run: bun scripts/access.ts
-      - name: A widget, in its sandboxed frame
-        run: bun scripts/widget.ts
+      - name: Every browser script, against the TypeScript build
+        run: bun scripts/browsers.ts
+      # The same scripts against the Rust build, its server serving the browser's client that the first build bundles
+      # until step B9 gives it its own.
+      - name: Install the Rust of rust-toolchain.toml
+        run: rustup toolchain install
+      - name: Every browser script, against the Rust build
+        run: |
+          cargo build --locked --release -p skelpy
+          SKELPY_BIN="$PWD/target/release/skelpy" bun scripts/browsers.ts
