@@ -82,11 +82,23 @@ function kindOf(column: { type: number; flags: number; length: number }): string
   }
 }
 
+// The address without `sslrootcert`, and the authority it names given as Bun takes it: Bun reads it from the address
+// of PostgreSQL, and not from one of MySQL, where it would be no authority at all. Given so, it holds a mode below
+// `verify-ca` to `verify-full`, as the address of PostgreSQL does.
+function withAuthority(url: string): { url: string; tls?: { ca: ReturnType<typeof Bun.file> } } {
+  const parsed = new URL(url);
+  const roots = parsed.searchParams.get("sslrootcert");
+  if (!roots) return { url };
+  parsed.searchParams.delete("sslrootcert");
+  return { url: parsed.href, tls: { ca: Bun.file(roots) } };
+}
+
 export function mysqlDriver(url: string, options: MysqlOptions = {}): Driver {
   const statementMs = options.statementMs ?? 5000;
+  const address = withAuthority(url);
   const open = (max: number) =>
     new Bun.SQL({
-      url,
+      ...address,
       // An Int is 64 bits, so a bigint column comes back whole and not as a float.
       bigint: true,
       max,

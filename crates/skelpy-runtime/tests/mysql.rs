@@ -86,7 +86,8 @@ fn each_mode_of_tls_seals_the_connection_and_holds_the_server_to_what_it_asks() 
     let mut admin = Mysql::new(&url).expect("the address reads");
     assert!(admin.exec("flush privileges", &[], &format!("rust-{}-flush", std::process::id()), "h").is_ok());
     assert_eq!(sealed(&with("sslmode=require")), Ok(true));
-    assert_eq!(sealed(&with("sslmode=verify-full")), Err("unable to verify the first certificate".into()));
+    // The server sends the authority of its certificate with it, which signed itself and is not the system's.
+    assert_eq!(sealed(&with("sslmode=verify-full")), Err("self signed certificate in certificate chain".into()));
     let named = with(&format!("sslmode=verify-full&sslrootcert={ca}"));
     assert_eq!(sealed(&named.replace("@127.0.0.1:", "@db.skelpy.test:")), Ok(true));
     assert_eq!(sealed(&named), Err("Hostname/IP does not match certificate's altnames".into()));
