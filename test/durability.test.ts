@@ -788,7 +788,8 @@ describe("a call that changes nothing", () => {
       expect(world.log.length).toBe(1);
       expect(readLogBytes(path).length).toBe(size);
     });
-  });
+    // Each commit is written to disk before it is answered, and a disk of Windows takes longer to say so.
+  }, 30_000);
 
   test("is answered again by its call id, from memory", () => {
     const world = new World(load(reads));
@@ -821,7 +822,8 @@ describe("a call that changes nothing", () => {
       expect(next.ok).toBe(true);
       if (next.ok) for (const id of given) expect(next.result).not.toEqual(id);
     });
-  });
+    // Each commit is written to disk before it is answered, and a disk of Windows takes longer to say so.
+  }, 30_000);
 
   test("still commits as a job of the clock, which says it ran", () => {
     const world = new World(load(reads));
