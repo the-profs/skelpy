@@ -86,6 +86,18 @@ first line, or the path in the JSON, where it is; the last line counts the cases
 
 A text that holds the two braces `{{` writes them `{{open}}`.
 
+## The databases
+
+`databases/` holds the cases that reach a database server, which CI runs in the jobs that start one, against both
+builds: `postgres/`, with the tables `databases/postgres.sql` makes, against the PostgreSQL of the job, at
+`postgres://postgres:skelpy@127.0.0.1:5432/postgres`. Each step says the address in its `env`, so the variables of
+whoever runs it are not read. Here:
+
+```sh
+psql "postgres://postgres:skelpy@127.0.0.1:5432/postgres" -f conformance/databases/postgres.sql
+cargo run -p skelpy-conformance -- conformance/databases/postgres -- target/debug/skelpy
+```
+
 ## The specifications
 
 `spec/` holds what a specification of `docs/spec/` says by example: `values.json`, the bytes of values of every kind

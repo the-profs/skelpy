@@ -1,0 +1,44 @@
+enum Mood { Happy, Sad }
+record Item {
+  id: Int
+  name: Text
+  price: Money[eur]
+  note: Option[Text]
+}
+record Rich {
+  id: Int
+  mood: Mood
+  added: Time
+  at: Time
+  flag: Bool
+  uid: Id
+}
+secret shop = postgres(env("SKELPY_TEST_POSTGRES"))
+secret far = postgres(env("SKELPY_FAR"))
+effect all(shop: secret) -> List[Item] {
+  allow anyone
+  shop.query[Item]("select id, name, price_cents as price, note from skelpy_cases.items")
+}
+effect misnamed(shop: secret) -> List[Item] {
+  allow anyone
+  shop.query[Item]("select id, nam, price_cents as price, note from skelpy_cases.items")
+}
+effect loose(shop: secret) -> List[Item] {
+  allow anyone
+  shop.query[Item]("select id, note as name, price, note, flag from skelpy_cases.items")
+}
+effect rich(shop: secret, m: Mood, t: Time) -> List[Rich] {
+  allow anyone
+  shop.query[Rich]("select id, mood, added, at, flag, uid from skelpy_cases.items where mood = $1 and at > to_timestamp($2 / 1000.0)", m, t)
+}
+effect add(shop: secret, id: Int, name: Text, t: Time) {
+  allow anyone
+  after 0.ms shop.exec("insert into skelpy_cases.items (id, name, price_cents, at) values ($1, $2, 0, $3)", id, name, t) key id else no(id)
+}
+effect faraway(far: secret) -> List[Item] {
+  allow anyone
+  far.query[Item]("select 1 as id")
+}
+effect no(id: Int) {
+  allow caller == clock
+}

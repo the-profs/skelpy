@@ -213,6 +213,14 @@ jobs:
         run: rustup toolchain install
       - name: The client of PostgreSQL of the Rust build
         run: cargo test --locked -p skelpy-runtime --test postgres
+      # The cases of PostgreSQL (conformance/README.md), against both builds, each on the tables they read made anew.
+      - name: The cases of PostgreSQL, against both builds
+        run: |
+          cargo build --locked --release -p skelpy
+          psql "$SKELPY_TEST_POSTGRES" -q -f conformance/databases/postgres.sql
+          cargo run --locked --release -p skelpy-conformance -- conformance/databases/postgres -- bun src/serve/cli.ts
+          psql "$SKELPY_TEST_POSTGRES" -q -f conformance/databases/postgres.sql
+          cargo run --locked --release -p skelpy-conformance -- conformance/databases/postgres -- target/release/skelpy
 
   # MySQL, against a real one, as PostgreSQL is.
   mysql:

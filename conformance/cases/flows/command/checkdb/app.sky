@@ -1,0 +1,28 @@
+record Item {
+  id: Id
+  name: Text
+  price: Money[eur]
+  fresh: Bool
+  note: Option[Text]
+}
+secret shop = sqlite("shop.db")
+secret unset = postgres(env("SKELPY_NOT_SET"))
+effect all(shop: secret) -> List[Item] {
+  allow anyone
+  shop.query[Item]("select id, name, price_cents as price, fresh, note from items")
+}
+effect bad(shop: secret) -> List[Item] {
+  allow anyone
+  shop.query[Item]("select id, nope, weight as price from items")
+}
+effect heavy(shop: secret) -> List[Item] {
+  allow anyone
+  shop.query[Item]("select id, name, weight as price, fresh, note from items")
+}
+effect write(shop: secret, n: Int) {
+  allow anyone
+  after 0.ms shop.exec("insert into items (id, name) values ($1, $2)", n) key n else no(n)
+}
+effect no(n: Int) {
+  allow caller == clock
+}

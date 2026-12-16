@@ -169,6 +169,113 @@ impl Postgres {
     }
 }
 
+impl Postgres {
+    /// A statement analyzed and not run, for `skelpy check --db`. In a transaction that reads only and is rolled back:
+    /// PREPARE analyzes the statement without running it, and the database says the type of each value. A query is
+    /// also run with limit 0 and its values NULL, which reads nothing and says the name and type of each column, and
+    /// the table column it comes from.
+    ///
+    /// # Errors
+    /// What the server said of the statement, with its SQLSTATE, or why it could not be reached.
+    pub fn describe(&mut self, sql: &str, write: bool) -> Result<super::check::Description, String> {
+        let address = self.address.clone();
+        let conn = connected(&mut self.reader, &address, true).map_err(|failure| failure.message().to_string())?;
+        let said = |failure: Failure| match failure {
+            Failure::Server { message, code } => format!("{message} ({code})"),
+            Failure::Link(message) => message,
+        };
+        conn.simple("begin").map_err(said)?;
+        let described = describe_in(conn, plain(sql), write);
+        let _ = conn.simple("rollback");
+        described.map_err(said)
+    }
+}
+
+// The text of each cell of a column of rows.
+fn texts(rows: &[Row], at: usize) -> Vec<String> {
+    rows.iter()
+        .map(|row| match row.get(at).map(|(_, cell)| cell) {
+            Some(Cell::Text(text)) => text.clone(),
+            Some(Cell::Integer(n) | Cell::Number(Json::Int(n))) => n.to_string(),
+            _ => String::new(),
+        })
+        .collect()
+}
+
+// The types of PostgreSQL that are enums, of those named, each with its name and its values.
+fn enums_of(conn: &mut Conn, oids: &[String]) -> Result<Vec<(String, String, Vec<String>)>, Failure> {
+    let rows = conn.extended(
+        "select e.enumtypid::text, format_type(e.enumtypid, null), e.enumlabel::text from pg_enum e where e.enumtypid = any($1::oid[]) order by e.enumtypid, e.enumsortorder",
+        &[Some(format!("{{{}}}", oids.join(",")))],
+    )?;
+    let (ids, names, labels) = (texts(&rows, 0), texts(&rows, 1), texts(&rows, 2));
+    let mut out: Vec<(String, String, Vec<String>)> = Vec::new();
+    for ((id, name), label) in ids.into_iter().zip(names).zip(labels) {
+        match out.iter_mut().find(|(held, _, _)| *held == id) {
+            Some((_, _, all)) => all.push(label),
+            None => out.push((id, name, vec![label])),
+        }
+    }
+    Ok(out)
+}
+
+fn describe_in(conn: &mut Conn, statement: &str, write: bool) -> Result<super::check::Description, Failure> {
+    use super::check::{Column, Description};
+    conn.simple(&format!("prepare skelpy_check as {statement}"))?;
+    let prepared = conn.extended(
+        "select format_type(u.t, null), u.t::oid::text from pg_prepared_statements, unnest(parameter_types) with ordinality as u(t, n) where name = 'skelpy_check' order by u.n",
+        &[],
+    )?;
+    conn.simple("deallocate skelpy_check")?;
+    let params = texts(&prepared, 0);
+    let enums = enums_of(conn, &texts(&prepared, 1))?;
+    let mut description = Description {
+        params: params.clone(),
+        columns: Vec::new(),
+        enums: enums.into_iter().map(|(_, name, _)| name).collect(),
+        bool_from_int: false,
+        mysql: false,
+    };
+    if write {
+        return Ok(description);
+    }
+    let nulls = vec![None; params.len()];
+    let (columns, _) = conn.run(&format!("select * from ({statement}) as skelpy_rows limit 0"), &nulls)?;
+    let kinds: Vec<String> = columns.iter().map(|column| column.kind.to_string()).collect();
+    let type_rows = conn.extended(
+        "select oid::text, format_type(oid, null) from pg_type where oid = any($1::oid[])",
+        &[Some(format!("{{{}}}", kinds.join(",")))],
+    )?;
+    let type_names: Vec<(String, String)> = texts(&type_rows, 0).into_iter().zip(texts(&type_rows, 1)).collect();
+    let column_enums = enums_of(conn, &kinds)?;
+    let from_table: Vec<&Described> = columns.iter().filter(|column| column.table > 0 && column.number > 0).collect();
+    let mut not_null: Vec<(String, String)> = Vec::new();
+    if !from_table.is_empty() {
+        let tables: Vec<String> = from_table.iter().map(|column| column.table.to_string()).collect();
+        let numbers: Vec<String> = from_table.iter().map(|column| column.number.to_string()).collect();
+        let found = conn.extended(
+            "select attrelid::text, attnum::text from pg_attribute where attnotnull and (attrelid, attnum) in (select unnest($1::oid[]), unnest($2::int2[]))",
+            &[Some(format!("{{{}}}", tables.join(","))), Some(format!("{{{}}}", numbers.join(",")))],
+        )?;
+        not_null = texts(&found, 0).into_iter().zip(texts(&found, 1)).collect();
+    }
+    description.columns = columns
+        .iter()
+        .map(|column| {
+            let kind = column.kind.to_string();
+            let named_as =
+                type_names.iter().find(|(oid, _)| *oid == kind).map_or_else(|| kind.clone(), |(_, name)| name.clone());
+            // A column read straight from a table may be NULL unless the table says not null; one the query computes
+            // may be anything, and is left to the row check.
+            let nullable = (column.table > 0 && column.number > 0)
+                .then(|| !not_null.contains(&(column.table.to_string(), column.number.to_string())));
+            let labels = column_enums.iter().find(|(oid, _, _)| *oid == kind).map(|(_, _, labels)| labels.clone());
+            Column { name: column.name.clone(), type_: named_as, nullable, labels }
+        })
+        .collect();
+    Ok(description)
+}
+
 // The connection of a slot, opened when there is none.
 fn connected<'c>(slot: &'c mut Option<Conn>, address: &Address, read_only: bool) -> Result<&'c mut Conn, Failure> {
     if slot.is_none() {
@@ -303,7 +410,9 @@ impl Conn {
             .map_err(|err| link(&err))?
             .next()
             .ok_or_else(|| Failure::Link(format!("{} is not found", address.host)))?;
-        let stream = TcpStream::connect_timeout(&place, CONNECT).map_err(|err| link(&err))?;
+        // The server is not there, or did not answer in time.
+        let stream =
+            TcpStream::connect_timeout(&place, CONNECT).map_err(|_| Failure::Link("Failed to connect".into()))?;
         stream.set_read_timeout(Some(ANSWER)).map_err(|err| link(&err))?;
         stream.set_nodelay(true).map_err(|err| link(&err))?;
         let mut conn = Conn { stream };
@@ -432,6 +541,11 @@ impl Conn {
     // A statement with its values, each sent as text of the kind the server finds for its place, and its rows, each
     // column as text, up to the server's readiness.
     fn extended(&mut self, sql: &str, params: &[Option<String>]) -> Result<Vec<Row>, Failure> {
+        self.run(sql, params).map(|(_, rows)| rows)
+    }
+
+    // A statement with its values, and the columns the server described with its rows.
+    fn run(&mut self, sql: &str, params: &[Option<String>]) -> Result<(Vec<Described>, Vec<Row>), Failure> {
         let count = u16::try_from(params.len()).map_err(|_| Failure::Link("a statement of too many values".into()))?;
         let mut parse = vec![0u8];
         parse.extend_from_slice(sql.as_bytes());
@@ -456,7 +570,7 @@ impl Conn {
         self.send(b'D', b"P\0")?;
         self.send(b'E', &[0, 0, 0, 0, 0])?;
         self.send(b'S', &[])?;
-        let mut columns: Vec<(String, u32)> = Vec::new();
+        let mut columns: Vec<Described> = Vec::new();
         let mut rows = Vec::new();
         let mut failed = None;
         loop {
@@ -465,7 +579,7 @@ impl Conn {
                 b'T' => columns = row_description(&body)?,
                 b'D' => rows.push(data_row(&body, &columns)?),
                 b'E' => failed = Some(server_error(&body)),
-                b'Z' => return failed.map_or(Ok(rows), Err),
+                b'Z' => return failed.map_or(Ok((columns, rows)), Err),
                 _ => {}
             }
         }
@@ -493,28 +607,40 @@ fn zeroed(bytes: &[u8]) -> Vec<u8> {
     out
 }
 
+// A column the server described: its name, its kind, and the table and the place in it it is read from, none when it
+// is computed.
+#[derive(Clone, Debug, Default)]
+struct Described {
+    name: String,
+    kind: u32,
+    table: u32,
+    number: i16,
+}
+
 // The name and the kind of each column of the rows that follow.
-fn row_description(body: &[u8]) -> Result<Vec<(String, u32)>, Failure> {
+fn row_description(body: &[u8]) -> Result<Vec<Described>, Failure> {
     let mut reader = Reader::new(body);
     let count = u16::from_be_bytes([reader.byte().map_err(Failure::Link)?, reader.byte().map_err(Failure::Link)?]);
     let mut columns = Vec::with_capacity(usize::from(count));
     for _ in 0..count {
         let name = String::from_utf8_lossy(reader.until_zero().map_err(Failure::Link)?).into_owned();
-        reader.take(6).map_err(Failure::Link)?;
+        let table = u32::from_be_bytes(take4(&mut reader)?);
+        let place = reader.take(2).map_err(Failure::Link)?;
+        let number = i16::from_be_bytes([place[0], place[1]]);
         let kind = u32::from_be_bytes(take4(&mut reader)?);
         reader.take(8).map_err(Failure::Link)?;
-        columns.push((name, kind));
+        columns.push(Described { name, kind, table, number });
     }
     Ok(columns)
 }
 
-fn data_row(body: &[u8], columns: &[(String, u32)]) -> Result<Row, Failure> {
+fn data_row(body: &[u8], columns: &[Described]) -> Result<Row, Failure> {
     let mut reader = Reader::new(body);
     let count = u16::from_be_bytes([reader.byte().map_err(Failure::Link)?, reader.byte().map_err(Failure::Link)?]);
     let mut row = Vec::with_capacity(usize::from(count));
     for at in 0..usize::from(count) {
         let length = i32::from_be_bytes(take4(&mut reader)?);
-        let (name, kind) = columns.get(at).cloned().unwrap_or_default();
+        let Described { name, kind, .. } = columns.get(at).cloned().unwrap_or_default();
         let value = match usize::try_from(length) {
             Ok(length) => cell(kind, reader.take(length).map_err(Failure::Link)?),
             Err(_) => Cell::Null,
