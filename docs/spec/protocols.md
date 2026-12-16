@@ -66,7 +66,7 @@ and a frame of text is not read. A record's `k` says what it is.
 | `assign` | `name`, `value`, `gen` | To set a value its screen keeps: a `local`, or a `presence` |
 | `audit` | `lines` | Under `skelpy dev`, what the window found wrong with its page |
 
-A value a window sets that its screen does not keep, or not of its kind, closes it with 1003.
+Of the calls of an input that calls as it is typed, the server runs only the last, once the typing pauses, 40 ms and 350 under `--slow`, and answers an earlier one, and one an `assign` with a later `gen` made stale, as done without running it. A value a window sets that its screen does not keep, or not of its kind, closes it with 1003.
 
 ### What a window is sent
 

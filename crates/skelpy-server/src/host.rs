@@ -28,6 +28,10 @@ pub(crate) enum Out {
     Close(u16, &'static str),
 }
 
+/// How long a window types before the call of an input that calls as it is typed runs, and under `--slow`.
+const LIVE_PAUSE: Duration = Duration::from_millis(40);
+const LIVE_SLOW: Duration = Duration::from_millis(350);
+
 /// The way to the world's thread, which every task of the network holds a copy of.
 #[derive(Clone)]
 pub(crate) struct Handle(Sender<Job>);
@@ -79,6 +83,9 @@ pub(crate) struct Host {
     /// each answered when it ends, by who made it and the id it was given; and how many ids were given.
     waits: Map<(Arc<str>, String), Answered>,
     asked: u64,
+    /// The calls of inputs that call as they are typed, by the window and the input: the last turn typed, and its call
+    /// while it waits for the typing to pause.
+    live: Map<(Arc<str>, String), (i64, Option<Value>)>,
     /// While the log is handed to a new version, the frames the windows send, held until this server takes it back.
     held: Option<Vec<(Arc<str>, Vec<u8>)>>,
     /// What the turn sends the windows, and the answers it gives, held until what it committed is on disk.
@@ -119,6 +126,7 @@ pub(crate) fn start(mut world: World, opts: Arc<Options>, net: tokio::runtime::H
         waits: Map::default(),
         asked: 0,
         held: None,
+        live: Map::default(),
         out: Vec::new(),
         replies: Vec::new(),
         merging,
@@ -336,6 +344,7 @@ impl Host {
     pub(crate) fn close(&mut self, name: &str) {
         let Some(window) = self.windows.remove(name) else { return };
         self.order.retain(|held| &**held != name);
+        self.live.retain(|(held, _), _| &**held != name);
         let screen: Arc<str> = self.world.screen_name(name).into();
         self.world.close(name);
         self.world.leave(&window.address, &window.token);
@@ -419,7 +428,14 @@ impl Host {
                 let snapshot = self.world.snapshot(name, false)?;
                 self.send(name, &snapshot);
             }
-            "call" => self.call(name, msg)?,
+            "call" => {
+                let field = text(msg, "field");
+                if field.is_empty() {
+                    self.call(name, msg)?;
+                } else {
+                    self.live_call(name, field, int(msg, "gen"), msg.clone());
+                }
+            }
             "assign" => {
                 let field = text(msg, "name");
                 let value = msg.field("value").cloned().unwrap_or(Value::None);
@@ -428,6 +444,11 @@ impl Host {
                     self.world.server_log(format!("refused a window: {wrong}"));
                     self.close_window(name, 1003);
                     return Ok(());
+                }
+                // What a window typed since makes a call of the input it typed in from before stale.
+                let typed = int(msg, "gen");
+                if typed > 0 {
+                    self.note_live(name, field, typed);
                 }
                 self.world.set_local(name, field, value)?;
                 if self.world.has_presence(name, field) {
@@ -519,6 +540,55 @@ impl Host {
             self.answer_woken();
         }
         Ok(())
+    }
+
+    // The call of an input that calls as it is typed: it runs once the typing pauses, and only the last of what was
+    // typed runs; one from before is answered at once, as done with nothing, so the window does not wait for it.
+    fn live_call(&mut self, name: &Arc<str>, field: &str, typed: i64, msg: Value) {
+        let key = (name.clone(), field.to_string());
+        if self.live.get(&key).is_some_and(|(current, _)| typed < *current) {
+            self.answer_live(name, text(&msg, "id"));
+            return;
+        }
+        if let Some((_, Some(earlier))) = self.live.insert(key, (typed, Some(msg))) {
+            self.answer_live(name, text(&earlier, "id"));
+        }
+        let (jobs, name, field) = (self.jobs.clone(), name.clone(), field.to_string());
+        let pause = if self.opts.slow { LIVE_SLOW } else { LIVE_PAUSE };
+        self.net.spawn(async move {
+            tokio::time::sleep(pause).await;
+            let _ = jobs.send(Box::new(move |host: &mut Host| host.land(&name, &field, typed)));
+        });
+    }
+
+    // What a window typed in an input since, which makes the input's call from before stale, and answers it.
+    fn note_live(&mut self, name: &Arc<str>, field: &str, typed: i64) {
+        let key = (name.clone(), field.to_string());
+        let held = self.live.entry(key).or_insert((typed, None));
+        if typed >= held.0 {
+            held.0 = typed;
+            if let Some(earlier) = held.1.take() {
+                self.answer_live(name, text(&earlier, "id"));
+            }
+        }
+    }
+
+    // The typing paused: the input's last call runs, if nothing typed since made it stale.
+    fn land(&mut self, name: &Arc<str>, field: &str, typed: i64) {
+        let key = (name.clone(), field.to_string());
+        let Some((current, held)) = self.live.get_mut(&key) else { return };
+        if *current != typed {
+            return;
+        }
+        let Some(msg) = held.take() else { return };
+        if let Err(thrown) = self.call(name, &msg) {
+            self.thrown(&thrown);
+        }
+    }
+
+    fn answer_live(&mut self, name: &Arc<str>, id: &str) {
+        let answer = record(vec![("k", Value::text("ok")), ("id", Value::text(id)), ("failure", Value::text(""))]);
+        self.send(name, &answer);
     }
 
     // A call's answer, after what it committed went to the windows, and after the window that made it is sent where it
