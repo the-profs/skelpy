@@ -3,11 +3,16 @@
 //! marks it done; one its effect refuses goes to its `else`, and one that could not run now is tried again later.
 
 use super::{Outcome, Thrown, World};
+use crate::outside::{Asked, Written};
 use skelpy_core::log::event::{CROSS, Crossing, Event, conflict_mark, record};
+use skelpy_core::syntax::ast::Source;
 use skelpy_core::value::personal::subjects;
 use skelpy_core::value::{Rec, Value};
 use std::collections::HashSet;
 use std::sync::Arc;
+
+/// How many writes a database takes at once; the others wait in the outbox, in their order.
+const WRITERS: usize = 8;
 
 /// The longest a message that was not delivered waits before it is tried again.
 const RETRY_MAX: i64 = 3_600_000;
@@ -58,18 +63,19 @@ impl World {
         }
     }
 
-    // The messages to effects that are due and first of their intention, earliest intention first. A write to a
-    // database is delivered by its database (B7), and waits here.
+    // The messages that are due and first of their intention, earliest intention first: to effects, and to each
+    // database as many writes as it takes at once, which it answers before the pass goes on.
     fn ready(&self, skip: &HashSet<i64>) -> Vec<Crossing> {
-        let mut ready: Vec<Crossing> = self
-            .st
-            .outbox
-            .heads_of("")
-            .iter()
-            .filter_map(|id| self.st.outbox.get(*id))
-            .filter(|job| job.kind != "forget" && job.at <= self.st.time && !skip.contains(&job.intent))
-            .cloned()
-            .collect();
+        let due = |job: &&Crossing| job.at <= self.st.time && !skip.contains(&job.intent);
+        let mut ready: Vec<Crossing> = Vec::new();
+        for group in self.st.outbox.head_groups() {
+            let heads = self.st.outbox.heads_of(group).iter().filter_map(|id| self.st.outbox.get(*id));
+            if group.is_empty() {
+                ready.extend(heads.filter(|job| job.kind != "forget").filter(due).cloned());
+            } else {
+                ready.extend(heads.filter(due).take(WRITERS).cloned());
+            }
+        }
         ready.sort_by(|a, b| a.intent.cmp(&b.intent).then(a.ord.cmp(&b.ord)));
         ready
     }
@@ -112,7 +118,7 @@ impl World {
             let listed = self.st.outbox.delete(listed).expect("the message just found");
             self.last_crossing = Some(listed.clone());
             let gate = format!("{CROSS}{mark}");
-            return Ok(match self.run_follow(&listed, &listed.else_name, &listed.else_args, Some(gate))? {
+            return Ok(match self.run_follow(&listed, &listed.else_name, &listed.else_args, "else", Some(gate))? {
                 Ran::Done => "done",
                 Ran::Later => {
                     self.st.outbox.add(listed);
@@ -139,12 +145,8 @@ impl World {
         }
         let listed = self.st.outbox.delete(listed).expect("the message just found");
         self.last_crossing = Some(listed.clone());
-        if let Some((db, _)) = &listed.exec {
-            let db = db.clone();
-            self.st.outbox.add(listed);
-            return Err(Thrown::Error(format!(
-                "a write to the database {db} is not in the build in Rust yet; run this with `bun src/serve/cli.ts`"
-            )));
+        if let Some((db, sql)) = listed.exec.clone() {
+            return self.receive_write(listed, &db, &sql);
         }
         let then = if listed.then_name.is_empty() { None } else { Some(&listed) };
         let ran = self.run_crossing(listed.tenant.as_ref(), &listed.name, &listed.args, None, then)?;
@@ -161,7 +163,7 @@ impl World {
             self.server_log(format!("{} refused what followed {}, and is not sent again", listed.name, listed.source));
             return Ok(if self.acknowledge(&listed) { "done" } else { self.retry_later(listed) });
         }
-        Ok(match self.run_follow(&listed, &listed.else_name, &listed.else_args, None)? {
+        Ok(match self.run_follow(&listed, &listed.else_name, &listed.else_args, "else", None)? {
             Ran::Done => "done",
             Ran::Later => {
                 self.st.outbox.add(listed);
@@ -171,18 +173,126 @@ impl World {
         })
     }
 
-    // The `else` of a message its effect refused, run here.
+    // A write is sent once it is first at the head of its intention, and the message waits for its answer. With it,
+    // `then` records that it was done, or `else` that it was refused: each of them is the event that marks the message
+    // done. A database that could not be reached is tried again, longer each time.
+    fn receive_write(&mut self, job: Crossing, db: &str, sql: &str) -> Result<&'static str, Thrown> {
+        let key = job.key.split_once('|').map_or(job.key.as_str(), |(_, rest)| rest).to_string();
+        match self.send_write(&job, db, sql) {
+            Err((why, true)) => {
+                self.server_log(format!("{db}: {why}"));
+                Ok(self.retry_later(job))
+            }
+            Ok(Written::Done) => {
+                if job.then_name.is_empty() {
+                    self.acknowledge(&job);
+                    return Ok("done");
+                }
+                match self.run_follow(&job, &job.then_name, &job.then_args, "then", None)? {
+                    Ran::Done => Ok("done"),
+                    Ran::Later => {
+                        self.st.outbox.add(job);
+                        Ok("held")
+                    }
+                    // The write is in the database, so it is not sent again: the message is done, and the server log
+                    // says that what records it refused.
+                    Ran::Refused => {
+                        self.server_log(format!(
+                            "{db}: the write of {key} was done, and {} refused to record it",
+                            job.then_name
+                        ));
+                        self.acknowledge(&job);
+                        Ok("done")
+                    }
+                }
+            }
+            refused => {
+                self.server_log(match refused {
+                    Ok(_) => format!(
+                        "{db}: the key {key} was written before with another statement or other values, so this one is not"
+                    ),
+                    Err((why, _)) => format!("{db}: {why}"),
+                });
+                Ok(match self.run_follow(&job, &job.else_name, &job.else_args, "else", None)? {
+                    Ran::Done => "done",
+                    Ran::Later => {
+                        self.st.outbox.add(job);
+                        "held"
+                    }
+                    Ran::Refused => self.retry_later(job),
+                })
+            }
+        }
+    }
+
+    // The write goes to its database, or, for a delete a forget asked of a service, to the service: what it came to, or
+    // why not, and whether the same write may be done later.
+    fn send_write(&mut self, job: &Crossing, db: &str, sql: &str) -> Result<Written, (String, bool)> {
+        let prog = self.prog.clone();
+        let secret = prog.secret(db);
+        if let Some(secret) =
+            secret.filter(|secret| secret.source == Source::Http && job.name == format!("{db}.forget"))
+        {
+            if !secret.address.as_deref().unwrap_or("").starts_with("memory://") {
+                return Err((
+                    "a service is reached in the build in Rust only as its stand-in, memory://".to_string(),
+                    true,
+                ));
+            }
+            return self
+                .outside
+                .answer(db, false, &Asked::Delete(sql.to_string()))
+                .map(|_| Written::Done)
+                .map_err(|why| (why, true));
+        }
+        let Some(secret) = secret.filter(|secret| {
+            matches!(secret.source, Source::Connect | Source::Sqlite | Source::Postgres | Source::Mysql)
+        }) else {
+            return Err((format!("{db} is not a connection of this program"), false));
+        };
+        let at = self.st.secrets.iter().position(|(held, _)| **held == *db);
+        if at.and_then(|at| self.st.material.get(at)).is_some_and(|material| material == "down") {
+            return Err((format!("connection {db} is down"), true));
+        }
+        // A person forgotten before the write was sent is not written to the database: the write is refused, and `else`
+        // records that it was not done.
+        if job.args.iter().any(|arg| arg.any(&|item| matches!(item, Value::Forgotten))) {
+            return Err(("a value of the write was forgotten before it was sent, so it is not sent".into(), false));
+        }
+        let mut databases = self.outside.databases();
+        if secret.source == Source::Connect && !databases.files.contains_key(db) {
+            return databases.write(db, sql, &job.args, &job.key, &job.hash).map_err(|why| (why, false));
+        }
+        if !databases.files.contains_key(db) {
+            if secret.source != Source::Sqlite {
+                return Err(("a database of this kind is not in the build in Rust yet".into(), true));
+            }
+            let address = at.and_then(|at| self.st.material.get(at)).cloned().unwrap_or_default();
+            // An address that is not set is a server that is not ready yet, which an operator mends.
+            if address.is_empty() {
+                return Err((format!("{} is not set, so the database is not reached", secret.env), true));
+            }
+            let path = self.outside.data_dir.join(address);
+            databases.files.insert(db.to_string(), crate::outside::sqlite::Sqlite::new(&path));
+        }
+        let file = databases.files.get_mut(db).ok_or_else(|| ("the database is not open".to_string(), true))?;
+        file.exec(sql, &job.args, &job.key, &job.hash)
+    }
+
+    // The `else` of a message its effect refused, or the `then` of a write that was done, run here.
     pub(crate) fn run_follow(
         &mut self,
         job: &Crossing,
         name: &str,
         args: &[Value],
+        tag: &str,
         gate: Option<String>,
     ) -> Result<Ran, Thrown> {
         if name.is_empty() {
             return Ok(Ran::Refused);
         }
-        // On a node of a cluster, an `else` whose domain is another node's is sent there as a message of its own.
+        // On a node of a cluster, an `else`, or the `then` of a write, whose domain is another node's is sent there as a
+        // message of its own.
         let clock = self.st.clock_id.clone();
         if self.elsewhere(name, args, &clock, job.tenant.as_ref()).is_none() {
             return self.run_crossing(job.tenant.as_ref(), name, args, gate, None);
@@ -200,7 +310,7 @@ impl World {
             ("name", Value::text(name)),
             ("args", Value::List(args.to_vec().into())),
             ("at", Value::Int(self.st.time)),
-            ("key", Value::text(format!("else|{}", job.key))),
+            ("key", Value::text(format!("{tag}|{}", job.key))),
             ("hash", Value::text(self.hash_args(args))),
             ("from", Value::text(self.origin.as_str())),
             ("undo", Value::text("")),
@@ -211,7 +321,7 @@ impl World {
         }
         let gate = gate.unwrap_or_else(|| format!("{CROSS}{}", job.key));
         let before = self.st.seq;
-        self.mark_event("else", people, gate, vec![record(fields)]);
+        self.mark_event(tag, people, gate, vec![record(fields)]);
         Ok(if self.st.seq > before { Ran::Done } else { Ran::Later })
     }
 

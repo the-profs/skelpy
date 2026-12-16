@@ -22,7 +22,7 @@ cargo run -p skelpy-conformance -- --steps check conformance/cases -- target/deb
 ```
 
 `--skip` leaves out the cases it names, for a case whose step runs a command that is ported and reaches what is not
-yet, a database while B7 is to come; CI names each where it runs the Rust build, and a name that is not a case of the
+yet, a command of the tools while B10 is to come; CI names each where it runs the Rust build, and a name that is not a case of the
 folders given is a mistake of the list.
 
 ## A case
@@ -127,13 +127,13 @@ what it answered and the frames each window was sent after it, and the last line
 of its log; a value of 64 bytes or fewer as its bytes, and a longer one as its length and the start of its SHA-256,
 which `bun scripts/world.ts --show <file>` prints whole. `bun scripts/world.ts` writes it, `test/world.test.ts` says when
 it is not current, and the world of the Rust build is held to it, `crates/skelpy-runtime/tests/world.rs`, but for the
-programs that reach a database, a model, or a service, which wait for step B7.
+programs that reach PostgreSQL, MySQL, or a model or a service over the network, which wait for the rest of step B7.
 `cluster.jsonl` is what `skelpy test --simulate --nodes` of the TypeScript build does with each test of the programs of
 the cases that compile and can be placed on many nodes, on two and on three nodes with the seeds 1, 2, and 3: each line
 one run, what broke it or null, how many steps the network took, and the start of the SHA-256 of the steps, which
 `bun scripts/cluster.ts --show <file>` prints whole. `bun scripts/cluster.ts` writes it, `test/cluster.test.ts` says
 when it is not current, and the simulated network of the Rust build is held to it,
-`crates/skelpy-runtime/tests/cluster.rs`, but for the programs that reach a database, a model, or a service.
+`crates/skelpy-runtime/tests/cluster.rs`, but for the same programs.
 
 [The grammar](../docs/spec/grammar.md) is held by the files of the cases themselves: `test/grammar.test.ts` reads every
 `.sky`, `.skyview`, and icon of them with the grammar, and with the parser, and they agree on each, but where the

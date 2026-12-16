@@ -29,7 +29,8 @@ pub struct Recorded {
     /// The seed its world was made with, from the file's name.
     pub seed: u32,
     pub lines: Vec<Json>,
-    /// Whether it reaches a database, a model, or a service, which wait for step B7.
+    /// Whether it reaches a database, a model, or a service beyond the stand-ins in memory, which wait for the rest of
+    /// step B7.
     pub waits: bool,
 }
 
@@ -57,10 +58,20 @@ pub fn recorded() -> Vec<Recorded> {
             .0
             .unwrap_or_else(|err| panic!("{file} compiles in the first build and not here: {err:?}"));
         let seed = file.bytes().fold(0u32, |seed, byte| seed.wrapping_mul(31).wrapping_add(u32::from(byte)));
-        let waits = prog.secrets().any(|secret| !matches!(secret.source, Source::Env));
+        let waits = reaches_beyond(&prog);
         out.push(Recorded { file, prog: Arc::new(prog), seed, lines: vec![line], waits });
     }
     out
+}
+
+/// Whether a program reaches a database, a model, or a service beyond the stand-ins in memory, which waits for the
+/// rest of step B7.
+pub fn reaches_beyond(prog: &Program) -> bool {
+    prog.secrets().any(|secret| match secret.source {
+        Source::Env | Source::Connect | Source::Sqlite => false,
+        Source::Model | Source::Http => !secret.address.as_deref().unwrap_or("").starts_with("memory://"),
+        Source::Postgres | Source::Mysql => true,
+    })
 }
 
 fn text_field<'j>(line: &'j Json, name: &str) -> Option<&'j str> {

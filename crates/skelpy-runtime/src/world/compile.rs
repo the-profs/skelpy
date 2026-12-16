@@ -100,8 +100,10 @@ pub(crate) enum Sk {
         name: Arc<str>,
         slot: u16,
     },
+    /// `database shop "create ..."`: a database of SQLite of the test's own, made by its statements.
     Database {
         name: String,
+        sql: String,
     },
     Close(Arc<str>),
     QueueFull {
@@ -476,7 +478,9 @@ impl Compiled {
                 }
                 StmtKind::Session(name) => Sk::Session { name: name.as_str().into(), slot: scope.bind(name) },
                 StmtKind::Close(name) => Sk::Close(name.as_str().into()),
-                StmtKind::Database { name, .. } => Sk::Database { name: name.clone() },
+                StmtKind::Database { name, sql, .. } => {
+                    Sk::Database { name: name.clone(), sql: sql.clone().unwrap_or_default() }
+                }
                 StmtKind::QueueFull { name, body } => {
                     Sk::QueueFull { name: name.clone(), body: self.block(prog, body, scope, in_test) }
                 }

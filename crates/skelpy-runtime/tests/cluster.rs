@@ -9,7 +9,7 @@ mod common;
 use common::text;
 use skelpy_core::hash::Sha256;
 use skelpy_core::package::read::resolve_program;
-use skelpy_core::syntax::ast::{ItemKind, Source};
+use skelpy_core::syntax::ast::ItemKind;
 use skelpy_core::syntax::lexer::read_source;
 use skelpy_core::value::hex;
 use skelpy_core::value::json::{Json, parse_json};
@@ -53,8 +53,8 @@ fn a_test_on_a_simulated_cluster_does_what_the_first_build_does() {
                 Arc::new(prog)
             })
             .clone();
-        // A program that reaches a database, a model, or a service waits for step B7.
-        if prog.secrets().any(|secret| !matches!(secret.source, Source::Env)) {
+        // A program that reaches a database, a model, or a service beyond the stand-ins waits for the rest of step B7.
+        if common::reaches_beyond(&prog) {
             waited += 1;
             continue;
         }

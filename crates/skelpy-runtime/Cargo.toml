@@ -10,6 +10,7 @@ publish.workspace = true
 
 [dependencies]
 ring.workspace = true
+rusqlite.workspace = true
 skelpy-core.workspace = true
 
 [lints]

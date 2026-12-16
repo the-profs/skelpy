@@ -56,6 +56,8 @@ impl World {
     #[must_use]
     pub fn restarted(&self) -> World {
         let mut next = World::made(self.prog.clone(), self.ids, self.origin.clone(), self.node_again());
+        // What is outside the program stays: its databases.
+        next.outside = self.outside.sharing();
         next.keys = self.keys.clone();
         next.logs.echo = self.logs.echo;
         next.delivery.auto = self.delivery.auto;

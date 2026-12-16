@@ -377,11 +377,13 @@ impl World {
                 return Ok("duplicate");
             }
             self.last_crossing = Some(job.clone());
-            return Ok(match self.run_follow(job, &job.else_name, &job.else_args, Some(format!("{CROSS}{mark}")))? {
-                Ran::Done => "done",
-                Ran::Later => "held",
-                Ran::Refused => "retry",
-            });
+            return Ok(
+                match self.run_follow(job, &job.else_name, &job.else_args, "else", Some(format!("{CROSS}{mark}")))? {
+                    Ran::Done => "done",
+                    Ran::Later => "held",
+                    Ran::Refused => "retry",
+                },
+            );
         }
         if self.done_cross.contains(&job.key) {
             return Ok("duplicate");
@@ -398,7 +400,7 @@ impl World {
             self.server_log(format!("{} refused what followed {}, and is not sent again", job.name, job.source));
             return Ok("done");
         }
-        Ok(match self.run_follow(job, &job.else_name, &job.else_args, Some(gate))? {
+        Ok(match self.run_follow(job, &job.else_name, &job.else_args, "else", Some(gate))? {
             Ran::Done => "done",
             Ran::Later => "held",
             Ran::Refused => "retry",

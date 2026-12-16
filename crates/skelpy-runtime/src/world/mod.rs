@@ -406,6 +406,8 @@ pub struct World {
     base: Option<checkpoint::Base>,
     // The node of a cluster this world is, with what it reaches of the others: none for a server alone.
     node: Option<Box<node::Node>>,
+    // The databases, models, and services the program reaches.
+    outside: crate::outside::Outside,
 }
 
 /// What the windows are sent under `skelpy dev`, which a built server sends none of.
@@ -494,6 +496,7 @@ impl World {
             redacted_base: Vec::new(),
             base: None,
             node,
+            outside: crate::outside::Outside::default(),
         };
         if let Some(node) = &world.node {
             world.st.copies = Some(node::Copies::new(&node.placed.own));
@@ -652,7 +655,7 @@ fn numbered_id(n: u32) -> Value {
 }
 
 /// A word of the system's randomness, for what a world calls itself.
-fn random_word() -> String {
+pub(crate) fn random_word() -> String {
     let mut bytes = [0u8; 8];
     ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut bytes).expect("the system's randomness");
     skelpy_core::value::hex(&bytes)
