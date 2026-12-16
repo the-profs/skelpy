@@ -93,6 +93,22 @@ fn agent(time: Duration) -> ureq::Agent {
         .new_agent()
 }
 
+/// Bytes posted to an address, with headers, as the operator's commands ask a server: its status and the text it
+/// answered, or why it could not be asked.
+///
+/// # Errors
+/// When the address is not reached, or does not answer in time.
+pub fn post(address: &str, headers: &[(&str, &str)], body: Vec<u8>, time: Duration) -> Result<(u16, String), String> {
+    let mut request = agent(time).post(address);
+    for (name, value) in headers {
+        request = request.header(*name, *value);
+    }
+    let mut answer = request.send(body).map_err(|err| err.to_string())?;
+    let status = answer.status().as_u16();
+    let text = answer.body_mut().read_to_string().map_err(|err| err.to_string())?;
+    Ok((status, text))
+}
+
 /// The address of a path of a service: under the service's address, and never another host or a path above it, as a
 /// URL is read in a browser.
 ///

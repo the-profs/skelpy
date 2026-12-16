@@ -45,20 +45,34 @@ pub(crate) struct Disk {
 /// The events after which a store takes a checkpoint, unless a world says otherwise.
 const CHECKPOINT_EVERY: usize = 1000;
 
+// The bytes of the files under a folder.
+fn bytes_under(dir: &Path) -> u64 {
+    std::fs::read_dir(dir).map_or(0, |entries| {
+        entries
+            .flatten()
+            .map(|entry| {
+                let path = entry.path();
+                if path.is_dir() { bytes_under(&path) } else { entry.metadata().map_or(0, |meta| meta.len()) }
+            })
+            .sum()
+    })
+}
+
+// The process a log's holder names.
+fn holder_pid(said: Option<&str>) -> Option<String> {
+    match skelpy_core::value::json::parse_json(said?)? {
+        skelpy_core::value::json::Json::Object(fields) => {
+            fields.into_iter().find(|(name, _)| name == "pid").map(|(_, pid)| pid.line())
+        }
+        _ => None,
+    }
+}
+
 // The log's lock, taken: a log another process holds is not opened, and says which process that is.
 fn locked(path: &Path) -> Result<Lock, Vec<String>> {
     Lock::take(path).map_err(|held| match held {
         Held::By(said) => {
-            let pid = said
-                .as_deref()
-                .and_then(skelpy_core::value::json::parse_json)
-                .and_then(|json| match json {
-                    skelpy_core::value::json::Json::Object(fields) => {
-                        fields.into_iter().find(|(name, _)| name == "pid").map(|(_, pid)| pid)
-                    }
-                    _ => None,
-                })
-                .map(|pid| pid.line());
+            let pid = holder_pid(said.as_deref());
             match pid {
                 Some(pid) => vec![format!("{} is open in process {pid}", path.display())],
                 None => vec![format!("{} is open in another process", path.display())],
@@ -209,6 +223,29 @@ impl World {
         disk.store.write_root(root).map_err(trouble(&disk.path))
     }
 
+    /// The log let go of, once what was committed is on disk, as a server does that hands it to a new version: the world
+    /// goes on in memory, and commits nothing it can keep until the log is opened again.
+    pub fn close_log(&mut self) {
+        self.persist();
+        self.disk = None;
+    }
+
+    /// The log opened again by the world that let go of it, when the new version it was handed to could not open it:
+    /// it is as the world left it.
+    ///
+    /// # Errors
+    /// When another process holds it, or the disk refuses.
+    pub fn reopen_log(&mut self, path: &Path) -> Result<(), Vec<String>> {
+        let lock = locked(path)?;
+        let (store, _) = Store::open(path, Reading::FromCheckpoint).map_err(|err| vec![trouble(path)(err)])?;
+        let keys = KeyFile::open(&path.join("keys")).map_err(|err| vec![io_trouble(path)(err)])?;
+        let mut disk = Disk::new(path, lock, store, keys, self.st.log.len());
+        // Every key the world holds was written before it let go.
+        disk.keys_written = true;
+        self.disk = Some(disk);
+        Ok(())
+    }
+
     /// What the holder of the log says of itself, as JSON, for another process that wants the log: its process, and
     /// for a server, where its operator's route answers and the port on which it gives the log to a new version.
     ///
@@ -217,6 +254,53 @@ impl World {
     pub fn announce(&self, json: &str) -> Result<(), String> {
         let Some(disk) = &self.disk else { return Ok(()) };
         disk.lock.announce(json).map_err(|err| io_trouble(&disk.path)(err))
+    }
+
+    /// A copy of the log, as it is at its last commit, at a path: in a folder that is there, under the log's own name;
+    /// a log that is there is replaced, and anything else that is there is not. What it holds, in bytes, and where.
+    ///
+    /// # Errors
+    /// When the world keeps no log, the path is the log itself or what another process writes, holds something that
+    /// is not a log, or the disk refuses.
+    pub fn copy_log(&self, dest: &str) -> Result<(u64, String), String> {
+        let Some(disk) = &self.disk else { return Err("no log is kept".into()) };
+        let given = Path::new(dest);
+        let to = match (given.is_dir() && !given.join("root").is_file(), disk.path.file_name()) {
+            (true, Some(name)) => given.join(name),
+            _ => given.to_path_buf(),
+        };
+        let shown = to.display().to_string();
+        let same = |a: &Path, b: &Path| a.canonicalize().ok().zip(b.canonicalize().ok()).is_some_and(|(a, b)| a == b);
+        if same(&to, &disk.path) {
+            return Err(format!("{shown} is the log itself"));
+        }
+        if to.exists() {
+            if !to.join("root").is_file() {
+                return Err(format!("{shown} is there and is not a log; a copy does not replace it"));
+            }
+            // A live log is not replaced behind the back of the process that writes it.
+            match Lock::take(&to) {
+                Ok(lock) => drop(lock),
+                Err(Held::By(said)) => {
+                    let pid = holder_pid(said.as_deref()).unwrap_or_else(|| "another".into());
+                    return Err(format!(
+                        "{shown} is the log that process {pid} is writing; a copy does not replace it"
+                    ));
+                }
+                Err(Held::Io(err)) => return Err(io_trouble(&to)(err)),
+            }
+        }
+        let made = to
+            .with_file_name(format!("{}.copy", to.file_name().map(|name| name.to_string_lossy()).unwrap_or_default()));
+        if made.exists() {
+            std::fs::remove_dir_all(&made).map_err(io_trouble(&made))?;
+        }
+        disk.store.copy_to(&made).map_err(trouble(&made))?;
+        if to.exists() {
+            std::fs::remove_dir_all(&to).map_err(io_trouble(&to))?;
+        }
+        std::fs::rename(&made, &to).map_err(io_trouble(&to))?;
+        Ok((bytes_under(&to), shown))
     }
 
     /// What was committed, on disk before it is answered. A log that cannot be written takes no more commits.

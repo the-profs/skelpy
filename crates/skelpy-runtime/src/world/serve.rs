@@ -135,6 +135,7 @@ impl World {
     /// The world's time from now on is the wall clock's, which `clock` reads, as a server's is: a call is stamped with
     /// it, and what falls due runs when `tick` reaches it.
     pub fn start_clock(&mut self, clock: fn() -> i64) {
+        self.operator.started = clock();
         self.devices.clock = Some(clock);
         let now = clock();
         if self.st.time < now && self.st.seq == 0 {

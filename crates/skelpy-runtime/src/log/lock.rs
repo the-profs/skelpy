@@ -57,6 +57,48 @@ impl Lock {
     }
 }
 
+/// The server that holds a store, as its `holder` says it: its process, and where it answers.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Holder {
+    /// The process.
+    pub pid: i64,
+    /// The port of its operator's route.
+    pub port: Option<u16>,
+    /// The token its operator's route takes from this machine.
+    pub token: Option<String>,
+    /// The port on which it gives the store to a new version.
+    pub control: Option<u16>,
+}
+
+/// Who holds the store in a folder: none when no process does.
+#[must_use]
+pub fn holder(dir: &Path) -> Option<Holder> {
+    if !dir.join("root").is_file() {
+        return None;
+    }
+    let said = match Lock::take(dir) {
+        Ok(_) | Err(Held::Io(_)) => return None,
+        Err(Held::By(said)) => said?,
+    };
+    let skelpy_core::value::json::Json::Object(fields) = skelpy_core::value::json::parse_json(&said)? else {
+        return None;
+    };
+    let field = |name: &str| fields.iter().find(|(held, _)| held == name).map(|(_, value)| value);
+    let number = |name: &str| match field(name) {
+        Some(skelpy_core::value::json::Json::Int(n)) => u16::try_from(*n).ok(),
+        _ => None,
+    };
+    let pid = match field("pid") {
+        Some(skelpy_core::value::json::Json::Int(pid)) => *pid,
+        _ => 0,
+    };
+    let token = match field("token") {
+        Some(skelpy_core::value::json::Json::Text(token)) => Some(token.clone()),
+        _ => None,
+    };
+    Some(Holder { pid, port: number("port"), token, control: number("control") })
+}
+
 impl Drop for Lock {
     fn drop(&mut self) {
         // What a holder said is no longer so; the system lets go of the lock with the file.

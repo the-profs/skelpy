@@ -69,8 +69,8 @@ async fn write(mut sink: Sink, mut frames: UnboundedReceiver<Out>, slow: bool) {
                     return;
                 }
             }
-            Out::Close(code) => {
-                let _ = sink.send(Message::Close(Some(CloseFrame { code: code.into(), reason: "".into() }))).await;
+            Out::Close(code, reason) => {
+                let _ = sink.send(Message::Close(Some(CloseFrame { code: code.into(), reason: reason.into() }))).await;
                 return;
             }
         }
@@ -90,8 +90,8 @@ async fn write_slowly(mut sink: Sink, mut frames: UnboundedReceiver<Out>) {
                     ready_at.get_or_insert_with(|| Instant::now() + LATENCY);
                     lane.push_back(bytes);
                 }
-                Some(Out::Close(code)) => {
-                    let _ = sink.send(Message::Close(Some(CloseFrame { code: code.into(), reason: "".into() }))).await;
+                Some(Out::Close(code, reason)) => {
+                    let _ = sink.send(Message::Close(Some(CloseFrame { code: code.into(), reason: reason.into() }))).await;
                     return;
                 }
                 None => return,

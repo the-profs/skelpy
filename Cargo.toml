@@ -39,7 +39,7 @@ unicode-normalization = "0.1"
 tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
 # The server: its tasks on as many threads as the machine has, HTTP/1.1 with its upgrade to a window's socket.
 tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "sync", "time", "macros"] }
-hyper = { version = "1", features = ["server", "http1"] }
+hyper = { version = "1", features = ["server", "client", "http1"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 http-body-util = "0.1"
 tokio-tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }

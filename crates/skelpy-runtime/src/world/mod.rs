@@ -17,6 +17,7 @@ mod forget;
 mod journal;
 mod network;
 mod node;
+pub mod operator;
 mod queue;
 mod scope;
 pub mod serve;
@@ -266,6 +267,14 @@ impl State {
         self.seen.iter_mut().for_each(|seen| *seen = std::cell::OnceCell::new());
     }
 
+    /// A shared value as a window reads it: on a node of a cluster, with the copy of the other nodes.
+    pub(crate) fn seen_value(&self, at: usize) -> Value {
+        match &self.copies {
+            Some(copies) => copies.merged(at, &self.shared[at]),
+            None => self.shared[at].clone(),
+        }
+    }
+
     // A shared value with the copy of the other nodes, for a node that holds one: a replica always, and every name as
     // a window of the node reads it.
     fn own(&self, at: usize) -> &Value {
@@ -383,8 +392,7 @@ pub struct World {
     origin: String,
     // The messages of other logs this one took, by their keys, with the people in them.
     deliveries: Vec<skelpy_core::log::event::Delivery>,
-    // Whether a clock runs the world, as a server's does: the server's log then says what its `allow`s refused.
-    clocked: bool,
+    // What `allow`s refused, said in the server's log when a clock runs the world, as a server's does.
     refusals: HashMap<String, call::Refusals>,
     /// The server's log.
     pub logs: ServerLog,
@@ -403,6 +411,7 @@ pub struct World {
     // What windows found wrong with their pages, each said once.
     audited: HashSet<String>,
     devices: serve::Devices,
+    operator: operator::Operator,
     disk_failed: Option<String>,
     // The people the commit being saved forgets, whose keys go once it is on disk, and the events it cleared.
     forgetting: Vec<String>,
@@ -491,7 +500,6 @@ impl World {
             last_crossing: None,
             origin,
             deliveries: Vec::new(),
-            clocked: false,
             refusals: HashMap::new(),
             logs: ServerLog { lines: Vec::new(), echo: true },
             screen,
@@ -501,6 +509,7 @@ impl World {
             dev: Dev::default(),
             disk: None,
             devices: serve::Devices::default(),
+            operator: operator::Operator::default(),
             audited: HashSet::new(),
             disk_failed: None,
             forgetting: Vec::new(),
