@@ -14,6 +14,7 @@ ring.workspace = true
 skelpy-core.workspace = true
 skelpy-runtime.workspace = true
 skelpy-server.workspace = true
+url.workspace = true
 
 [lints]
 workspace = true

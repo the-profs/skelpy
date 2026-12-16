@@ -1,0 +1,58 @@
+about = "add keeps a version's promise, says when a package goes to a new major, refuses a package that does not compile or uses what it does not require, and is run in a program and not in a package; package makes a new package only in an empty folder"
+
+[[step]]
+run = ["add","../shop.a"]
+cwd = "app"
+stdout = "shop 1.0.0 34fe0cbbfa58657bc43bcb7829184d20995ee3834fc95b87247f54d81769da9c\n"
+files = { "app/sky.json" = "{\n  \"name\": \"app\",\n  \"version\": \"0.1.0\",\n  \"main\": \"app.sky\",\n  \"require\": {\n    \"shop\": \"1.0.0\"\n  }\n}\n", "app/sky.lock.json" = "{\n  \"format\": 2,\n  \"packages\": {\n    \"shop\": {\n      \"version\": \"1.0.0\",\n      \"hash\": \"34fe0cbbfa58657bc43bcb7829184d20995ee3834fc95b87247f54d81769da9c\",\n      \"path\": \"../shop.a\"\n    }\n  }\n}\n" }
+
+[[step]]
+run = ["add","../shop.b"]
+cwd = "app"
+exit = 1
+stderr = "skelpy: shop 1.0.0 is in sky.lock.json with other files, and a published version does not change: give the new files a new version\n"
+files = { "app/sky.lock.json" = "{\n  \"format\": 2,\n  \"packages\": {\n    \"shop\": {\n      \"version\": \"1.0.0\",\n      \"hash\": \"34fe0cbbfa58657bc43bcb7829184d20995ee3834fc95b87247f54d81769da9c\",\n      \"path\": \"../shop.a\"\n    }\n  }\n}\n", "app/packages/shop/lib.sky" = "export pure hello() -> Text {\n  \"one\"\n}\n" }
+
+[[step]]
+run = ["add","../shop.c"]
+cwd = "app"
+stdout = "shop 2.0.0 (was 1.0.0, a new major: read what changed) a8a1bf86e8d4754fdc1c8f3d8d6d383bd0664828f59c10d14eb128830751f4be\n"
+files = { "app/sky.json" = "{\n  \"name\": \"app\",\n  \"version\": \"0.1.0\",\n  \"main\": \"app.sky\",\n  \"require\": {\n    \"shop\": \"2.0.0\"\n  }\n}\n", "app/packages/shop/lib.sky" = "export pure hello() -> Text {\n  \"three\"\n}\n" }
+
+[[step]]
+run = ["add","../shop.a"]
+cwd = "app"
+stdout = "shop 1.0.0 (was 2.0.0, a new major: read what changed) 34fe0cbbfa58657bc43bcb7829184d20995ee3834fc95b87247f54d81769da9c\n"
+
+[[step]]
+run = ["add","../bad"]
+cwd = "app"
+exit = 1
+stderr = "error: a package cannot declare shared\n --> packages/bad/lib.sky:5:8\n  |\n5 | shared count = 0\n  |        ^^^^^\n"
+
+[[step]]
+run = ["add","../user"]
+cwd = "app"
+exit = 1
+stderr = "error: user uses shop, which its sky.json does not require\n --> packages/user/lib.sky:1:1\n  |\n1 | use shop { hello }\n  | ^^^\n"
+
+[[step]]
+run = ["add","../shop.a"]
+cwd = "lib.only"
+exit = 1
+stderr = "skelpy: {{dir}}/lib.only is a package: a package says what it requires in its sky.json, and skelpy add is run in the folder of a program\n"
+
+[[step]]
+run = ["package","shop.a"]
+exit = 1
+stderr = "skelpy: shop.a already exists here, and a new package is made in an empty folder\n"
+
+[[step]]
+run = ["package","Shop"]
+exit = 1
+stderr = "skelpy: \"Shop\" is not a package name: lower-case letters, digits and _ in segments joined by dots, as in shop.price\n"
+
+[[step]]
+run = ["package","con.x"]
+exit = 1
+stderr = "skelpy: con.x is not a package name: con is a device on Windows\n"

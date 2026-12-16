@@ -79,7 +79,7 @@ export function packageNameError(name: unknown): string | null {
 }
 
 function exportsSomething(dir: string): boolean {
-  return readdirSync(dir).some((name) => name.endsWith(".sky") && /^export\s/m.test(readFileSync(join(dir, name), "utf8")));
+  return readdirSync(dir).some((name) => name.endsWith(".sky") && statSync(join(dir, name)).isFile() && /^export\s/m.test(readFileSync(join(dir, name), "utf8")));
 }
 
 function isPackageManifest(manifest: Manifest): boolean {
@@ -920,10 +920,35 @@ function fetchable(url: string) {
   if (parsed.protocol !== "https:" && !(parsed.protocol === "http:" && loopback)) throw new Error(`${url}: a package is fetched over https, and http only from this machine`);
 }
 
-// A file from the network, counted in bytes as it arrives and refused past the limit, and read as UTF-8.
+// How long a file of a package is waited for, and how many redirects a fetch follows.
+const FETCH_MS = 60_000;
+const REDIRECTS = 20;
+
+// A file from the network, counted in bytes as it arrives and refused past the limit, and read as UTF-8. Each address
+// a redirect names is held to what the first is, before it is asked.
 async function fetchText(url: string, max: number): Promise<string> {
-  const res = await fetch(url);
-  fetchable(res.url || url);
+  fetchable(url);
+  let at = url;
+  let res: Response | null = null;
+  for (let hop = 0; hop <= REDIRECTS; hop++) {
+    try {
+      res = await fetch(at, { redirect: "manual", signal: AbortSignal.timeout(FETCH_MS) });
+    } catch (err) {
+      throw new Error(`${url}: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    const location = res.status >= 300 && res.status < 400 ? res.headers.get("location") : null;
+    if (location === null) break;
+    let next: string;
+    try {
+      next = new URL(location, at).href;
+    } catch {
+      throw new Error(`${location} is not a URL`);
+    }
+    fetchable(next);
+    at = next;
+    res = null;
+  }
+  if (!res) throw new Error(`${url}: more than ${REDIRECTS} redirects`);
   if (!res.ok) throw new Error(`${url}: ${res.status}`);
   if (Number(res.headers.get("content-length") ?? 0) > max) throw new Error(`${url} is larger than ${max} bytes`);
   const chunks: Uint8Array[] = [];
@@ -940,10 +965,10 @@ async function fetchText(url: string, max: number): Promise<string> {
     chunks.push(value);
   }
   const bytes = new Uint8Array(size);
-  let at = 0;
+  let offset = 0;
   for (const chunk of chunks) {
-    bytes.set(chunk, at);
-    at += chunk.length;
+    bytes.set(chunk, offset);
+    offset += chunk.length;
   }
   try {
     return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
@@ -1159,7 +1184,7 @@ export function publishPackage(dir: string) {
   compile("", linkModules(units), true);
   const publishedPath = join(dir, "sky.published.json");
   if (existsSync(publishedPath)) {
-    const previous = parseJson(readFileSync(publishedPath, "utf8"), "sky.published.json") as { version: string; exports: ExportSig[] };
+    const previous = publishedOf(parseJson(readFileSync(publishedPath, "utf8"), "sky.published.json"));
     const step = versionStep(previous.version, manifest.version);
     const diff = signatureDiff(previous.exports, next);
     if (step === "down" || step === "same") throw new Error(`version ${manifest.version} does not increase ${previous.version}`);
@@ -1168,6 +1193,19 @@ export function publishPackage(dir: string) {
   }
   writeJson(publishedPath, { version: manifest.version, exports: next });
   return next;
+}
+
+// What a package published before, as sky.published.json holds it.
+function publishedOf(value: unknown): { version: string; exports: ExportSig[] } {
+  const wrong = () => new Error("sky.published.json is not what skelpy publish writes");
+  if (typeof value !== "object" || value === null || Array.isArray(value)) throw wrong();
+  const { version, exports } = value as Record<string, unknown>;
+  if (typeof version !== "string" || !VERSION.test(version) || !Array.isArray(exports)) throw wrong();
+  for (const one of exports as unknown[]) {
+    const sig = one as Record<string, unknown> | null;
+    if (typeof sig !== "object" || sig === null || Array.isArray(sig) || typeof sig.kind !== "string" || typeof sig.name !== "string" || typeof sig.signature !== "string") throw wrong();
+  }
+  return { version, exports: exports as ExportSig[] };
 }
 
 export function signaturesOf(items: Item[]): ExportSig[] {

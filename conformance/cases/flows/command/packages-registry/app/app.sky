@@ -1,0 +1,8 @@
+use shop.tax { tax }
+
+shared paid = 0
+
+effect pay(n: Int) {
+  allow anyone
+  paid <- paid + n + tax(n)
+}

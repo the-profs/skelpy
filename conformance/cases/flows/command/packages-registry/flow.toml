@@ -1,0 +1,48 @@
+about = "add fetches a package from the registry by its name with what it requires, which the lock holds and the program does not use, and refuses a cycle, a major the program does not have, and a name with no registry"
+
+[[step]]
+run = ["add", "shop.tax"]
+cwd = "app"
+
+[[step]]
+run = ["add", "shop.tax"]
+cwd = "app"
+env = { SKELPY_REGISTRY = "../registry" }
+files = ["app/sky.json", "app/sky.lock.json", "app/packages/shop.round/sky.json"]
+
+[[step]]
+run = ["check", "app"]
+
+[[step]]
+run = ["install"]
+cwd = "app"
+
+[[step]]
+run = ["add", "shop.fee"]
+cwd = "app"
+env = { SKELPY_REGISTRY = "../registry" }
+
+[[step]]
+run = ["add", "loop.a"]
+cwd = "app"
+env = { SKELPY_REGISTRY = "../registry" }
+
+[[step]]
+run = ["add", "./nothing"]
+cwd = "app"
+
+[[step]]
+run = ["add", "Not A Name"]
+cwd = "app"
+
+[[step]]
+run = ["add", "http://example.com/shop"]
+cwd = "app"
+
+[[step]]
+run = ["add", "shop.tax"]
+cwd = "greedy"
+env = { SKELPY_REGISTRY = "../registry" }
+
+[[step]]
+run = ["check", "greedy"]

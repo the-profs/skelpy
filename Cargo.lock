@@ -1170,6 +1170,7 @@ dependencies = [
  "skelpy-core",
  "skelpy-runtime",
  "skelpy-server",
+ "url",
 ]
 
 [[package]]

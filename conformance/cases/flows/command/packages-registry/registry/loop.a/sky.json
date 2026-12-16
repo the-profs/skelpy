@@ -1,0 +1,7 @@
+{
+  "name": "loop.a",
+  "version": "1.0.0",
+  "require": {
+    "loop.b": "1.0.0"
+  }
+}

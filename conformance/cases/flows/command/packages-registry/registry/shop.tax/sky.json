@@ -1,0 +1,7 @@
+{
+  "name": "shop.tax",
+  "version": "1.0.0",
+  "require": {
+    "shop.round": "1.0.0"
+  }
+}

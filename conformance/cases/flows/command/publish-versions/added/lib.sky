@@ -1,0 +1,7 @@
+export pure tax(n: Int) -> Int {
+  n / 5
+}
+
+export pure levy(n: Int) -> Int {
+  n / 4
+}

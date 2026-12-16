@@ -1,0 +1,66 @@
+about = "add fetches a package from the registry by its name with what it requires, which the lock holds and the program does not use, and refuses a cycle, a major the program does not have, and a name with no registry"
+
+[[step]]
+run = ["add","shop.tax"]
+cwd = "app"
+exit = 1
+stderr = "skelpy: shop.tax is not a folder here, and no registry is set: set SKELPY_REGISTRY, or give a folder or a URL\n"
+
+[[step]]
+run = ["add","shop.tax"]
+cwd = "app"
+env = { SKELPY_REGISTRY = "../registry" }
+stdout = "shop.tax 1.0.0 c1c496b3c3b304cd81bb6064e500989dcf9b9d983251329120d157b8167f55dc\n"
+files = { "app/sky.json" = "{\n  \"name\": \"app\",\n  \"version\": \"0.1.0\",\n  \"main\": \"app.sky\",\n  \"require\": {\n    \"shop.tax\": \"1.0.0\"\n  }\n}\n", "app/sky.lock.json" = "{\n  \"format\": 2,\n  \"packages\": {\n    \"shop.round\": {\n      \"version\": \"1.2.0\",\n      \"hash\": \"245edf7ab257cf053da0476c6221723fe565ccffbc0be45ea9c1358572eb8f4a\",\n      \"path\": \"../registry/shop.round\"\n    },\n    \"shop.tax\": {\n      \"version\": \"1.0.0\",\n      \"hash\": \"c1c496b3c3b304cd81bb6064e500989dcf9b9d983251329120d157b8167f55dc\",\n      \"path\": \"../registry/shop.tax\"\n    }\n  }\n}\n", "app/packages/shop.round/sky.json" = "{\n  \"name\": \"shop.round\",\n  \"version\": \"1.2.0\"\n}\n" }
+
+[[step]]
+run = ["check","app"]
+stdout = "app/app.sky: ok (0 screens, 1 effect)\n"
+
+[[step]]
+run = ["install"]
+cwd = "app"
+stdout = "shop.round 1.2.0 kept\nshop.tax 1.0.0 kept\n"
+
+[[step]]
+run = ["add","shop.fee"]
+cwd = "app"
+env = { SKELPY_REGISTRY = "../registry" }
+exit = 1
+stderr = "skelpy: shop.fee requires shop.round 2.0.0, and the program has 1.2.0; a package of another major is another package\n"
+
+[[step]]
+run = ["add","loop.a"]
+cwd = "app"
+env = { SKELPY_REGISTRY = "../registry" }
+exit = 1
+stderr = "skelpy: the packages require each other: loop.a -> loop.b -> loop.a\n"
+
+[[step]]
+run = ["add","./nothing"]
+cwd = "app"
+exit = 1
+stderr = "skelpy: no sky.json in {{dir}}/app/nothing\n"
+
+[[step]]
+run = ["add","Not A Name"]
+cwd = "app"
+exit = 1
+stderr = "skelpy: Not A Name is not a folder, a URL, or a package name\n"
+
+[[step]]
+run = ["add","http://example.com/shop"]
+cwd = "app"
+exit = 1
+stderr = "skelpy: http://example.com/shop: a package is fetched over https, and http only from this machine\n"
+
+[[step]]
+run = ["add","shop.tax"]
+cwd = "greedy"
+env = { SKELPY_REGISTRY = "../registry" }
+stdout = "shop.tax 1.0.0 c1c496b3c3b304cd81bb6064e500989dcf9b9d983251329120d157b8167f55dc\n"
+
+[[step]]
+run = ["check","greedy"]
+exit = 1
+stderr = "error: shop.round is not required by sky.json\n --> greedy/app.sky:2:1\n  |\n2 | use shop.round { round }\n  | ^^^\n  = help: it is there because another package requires it; run skelpy add shop.round to use it\n"

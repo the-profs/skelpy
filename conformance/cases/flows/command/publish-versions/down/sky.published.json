@@ -1,0 +1,10 @@
+{
+  "version": "0.1.0",
+  "exports": [
+    {
+      "kind": "pure",
+      "name": "tax",
+      "signature": "pure tax(n: Int) -> Int"
+    }
+  ]
+}
