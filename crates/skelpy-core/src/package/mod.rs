@@ -57,3 +57,42 @@ pub trait Tree {
     /// The folder at a path from this one, when the tree is on a disk.
     fn at(&self, relative: &str) -> Option<Box<dyn Tree>>;
 }
+
+/// The files of a program held in memory, by their paths written with `/`: the texts of its code, and the files its
+/// views import, as they are. A built server serves the program it carries from one.
+#[derive(Clone, Debug, Default)]
+pub struct MapTree {
+    /// The texts, by their paths.
+    pub files: std::collections::BTreeMap<String, String>,
+    /// The files the views import, by their paths, as they are.
+    pub blobs: std::collections::BTreeMap<String, Vec<u8>>,
+}
+
+impl Tree for MapTree {
+    fn read(&self, path: &str) -> Result<Option<String>, String> {
+        Ok(self.files.get(path).cloned())
+    }
+
+    fn list(&self, dir: &str) -> Vec<String> {
+        let prefix = if dir.is_empty() { String::new() } else { format!("{dir}/") };
+        let mut names: Vec<String> = Vec::new();
+        for path in self.files.keys().chain(self.blobs.keys()) {
+            let Some(rest) = path.strip_prefix(&prefix) else { continue };
+            // A file of the folder, or the first part of the path of a folder in it.
+            let name = rest.split('/').next().unwrap_or(rest).to_string();
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
+        names.sort();
+        names
+    }
+
+    fn bytes(&self, path: &str) -> Result<Option<Vec<u8>>, String> {
+        Ok(self.blobs.get(path).cloned().or_else(|| self.files.get(path).map(|text| text.as_bytes().to_vec())))
+    }
+
+    fn at(&self, _relative: &str) -> Option<Box<dyn Tree>> {
+        None
+    }
+}

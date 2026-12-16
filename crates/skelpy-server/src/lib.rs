@@ -16,6 +16,7 @@ pub use cluster::Cluster;
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper_util::rt::TokioIo;
+use skelpy_core::package::{MapTree, Tree};
 use skelpy_runtime::world::World;
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -28,8 +29,9 @@ pub use tls::TlsFiles;
 pub struct Options {
     /// The program's file, as `dev` names it in the line it says when it starts.
     pub file: Option<String>,
-    /// The program's folder: its `app.css`, and the files its views import.
-    pub dir: PathBuf,
+    /// What the server reads beside the program: its `app.css`, and the files its views import, from its folder, or
+    /// from what a built server carries.
+    pub files: Files,
     /// The log, when the world keeps one: a server with none has no operator's route from this machine.
     pub log: Option<PathBuf>,
     /// Whether the windows are sent frames as a slow network would, `--slow`.
@@ -53,6 +55,22 @@ pub struct Options {
     pub cluster: Option<Cluster>,
     /// The certificate TLS is served with, when the deployment gives one.
     pub tls: Option<TlsFiles>,
+}
+
+/// The files beside a program, as a server reads them: a folder on the disk, or the files a built server carries.
+#[derive(Clone)]
+pub struct Files(pub Arc<dyn Tree + Send + Sync>);
+
+impl Default for Files {
+    fn default() -> Files {
+        Files(Arc::new(MapTree::default()))
+    }
+}
+
+impl std::fmt::Debug for Files {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.write_str("Files")
+    }
 }
 
 /// A server listening.

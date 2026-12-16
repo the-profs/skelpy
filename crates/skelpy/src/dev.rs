@@ -5,12 +5,13 @@ use crate::args::{Kind, Parsed, Usage, flag_value};
 use crate::check::{compiled, entry_of};
 use skelpy_core::value::json::{Json, parse_json};
 use skelpy_core::zones::{known_zone, read_instant};
+use skelpy_runtime::disk::DiskTree;
 use skelpy_runtime::log::lock::holder;
 use skelpy_runtime::world::operator::OperatorKey;
 use skelpy_runtime::world::serve::{new_token, wall_clock};
 use skelpy_runtime::world::{Dev, Ids, World};
 use skelpy_server::hand::ask_holder;
-use skelpy_server::{Cluster, Options, TlsFiles, page, serve};
+use skelpy_server::{Cluster, Files, Options, TlsFiles, page, serve};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -52,75 +53,98 @@ pub fn run(args: &Parsed) -> End {
         }
         world.dev = Dev { causes: true, audits: true, slow: args.has("--slow") };
         // A world shown as it was at an instant runs nothing, so it is no node of a cluster: it sends and takes nothing.
-        return served(world, &file, port, args, None, operator_token, Some(at), None);
+        let opts = Options {
+            file: Some(file.clone()),
+            files: Files(Arc::new(DiskTree::new(folder_of(&file)))),
+            slow: args.has("--slow"),
+            at: Some(at),
+            port,
+            hostname: Some(args.value("--host").unwrap_or("127.0.0.1").to_string()),
+            runtime: page::RUNTIME_JS.to_string(),
+            operator_token,
+            ..Options::default()
+        };
+        return served(world, opts);
     }
+    let dir = folder_of(&file);
+    let opts = Options {
+        file: Some(file.clone()),
+        files: Files(Arc::new(DiskTree::new(&dir))),
+        log: Some(log.into()),
+        slow: args.has("--slow"),
+        port,
+        hostname: Some(args.value("--host").unwrap_or("127.0.0.1").to_string()),
+        runtime: page::RUNTIME_JS.to_string(),
+        operator_token,
+        ..Options::default()
+    };
+    // A path of the program's data, an SQLite file, is read beside its log, which `dev` keeps beside the program; and
+    // the operator's keys, `{ "keys": [{ "id", "secret", "active" }] }`, for `skelpy call --remote`, are beside it too.
+    // They are never in the program a server carries.
+    let started =
+        Started { data: dir.clone(), keys: dir.join("sky.operator.json"), take_over: args.has("--take-over") };
+    launch(&prog, opts, &started)
+}
+
+/// What a server that runs is started with besides its options: the folder of its data, the file of the operator's
+/// keys, and whether it takes the place of the server that holds its log.
+pub struct Started {
+    pub data: std::path::PathBuf,
+    pub keys: std::path::PathBuf,
+    pub take_over: bool,
+}
+
+/// A program served on its log, as `skelpy dev` and a built server start one: a node of the cluster the environment
+/// names, or the server that takes over the log, or the one that opens it; with its clock started, until the process
+/// ends.
+pub fn launch(prog: &Arc<skelpy_core::check::program::Program>, mut opts: Options, started: &Started) -> End {
+    let log = opts.log.clone().map(|log| log.to_string_lossy().into_owned()).unwrap_or_default();
     // The cluster this server is a node of, from the environment the operator gives it.
     let cluster = match Cluster::of_env(|name| std::env::var(name).ok()) {
         Ok(cluster) => cluster,
         Err(why) => return End::Failed(why),
     };
     let opened = match &cluster {
-        Some(_) if args.has("--take-over") => Err(
+        Some(_) if started.take_over => Err(
             "a node of a cluster does not take over another's log yet: its nodes are updated one by one, stopped and started"
                 .to_string(),
         ),
-        Some(cluster) => open_node(&prog, &log, cluster),
-        None if args.has("--take-over") => take_over(&prog, &log, port),
-        None => open(&prog, &log),
+        Some(cluster) => open_node(prog, &log, cluster),
+        None if started.take_over => take_over(prog, &log, opts.port),
+        None => open(prog, &log),
     };
     let mut world = match opened {
         Ok(world) => world,
         Err(why) => return End::Failed(why),
     };
-    let slow = args.has("--slow");
-    world.dev = Dev { causes: true, audits: true, slow };
-    let dir = Path::new(&file).parent().map(Path::to_path_buf).filter(|dir| !dir.as_os_str().is_empty());
-    let dir = dir.unwrap_or_else(|| ".".into());
-    // A path of the program's data, an SQLite file, is read beside its log, which `dev` keeps beside the program.
-    world.outside.data_dir.clone_from(&dir);
-    // The operator's keys, `{ "keys": [{ "id", "secret", "active" }] }`, for `skelpy call --remote`, beside the program.
-    // They are never in the program a server carries.
-    match operator_keys(&dir.join("sky.operator.json")) {
+    // A built server is embedded, and says no cause: what a patch says of who called is for the one who writes.
+    world.dev = Dev { causes: !opts.embedded, audits: !opts.embedded, slow: opts.slow };
+    world.outside.data_dir.clone_from(&started.data);
+    match operator_keys(&started.keys) {
         Ok(keys) => world.set_operator_keys(keys),
         Err(why) => return End::Failed(why),
     }
     world.start_clock(wall_clock);
-    served(world, &file, port, args, Some(log), operator_token, None, cluster)
+    opts.cluster = cluster;
+    served(world, opts)
 }
 
-// The world served, until the process ends.
-#[expect(clippy::too_many_arguments, reason = "how dev was started, as the server is told it")]
-fn served(
-    world: World,
-    file: &str,
-    port: u16,
-    args: &Parsed,
-    log: Option<String>,
-    operator_token: String,
-    at: Option<i64>,
-    cluster: Option<Cluster>,
-) -> End {
-    let dir = Path::new(file).parent().map(Path::to_path_buf).filter(|dir| !dir.as_os_str().is_empty());
-    // TLS, when the deployment gives a certificate.
-    let tls = match TlsFiles::of_env(|name| std::env::var(name).ok()) {
+// The folder of a program's file, `.` for one named alone.
+fn folder_of(file: &str) -> std::path::PathBuf {
+    Path::new(file)
+        .parent()
+        .map(Path::to_path_buf)
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .unwrap_or_else(|| ".".into())
+}
+
+// The world served, with TLS when the deployment gives a certificate, until the process ends.
+fn served(world: World, mut opts: Options) -> End {
+    opts.tls = match TlsFiles::of_env(|name| std::env::var(name).ok()) {
         Ok(tls) => tls,
         Err(why) => return End::Failed(why),
     };
-    let opts = Options {
-        file: Some(file.to_string()),
-        dir: dir.unwrap_or_else(|| ".".into()),
-        log: log.map(Into::into),
-        slow: args.has("--slow"),
-        at,
-        port,
-        hostname: Some(args.value("--host").unwrap_or("127.0.0.1").to_string()),
-        embedded: false,
-        runtime: page::RUNTIME_JS.to_string(),
-        trust_proxy: std::env::var("SKELPY_TRUST_PROXY").is_ok_and(|said| said == "1"),
-        operator_token,
-        cluster,
-        tls,
-    };
+    opts.trust_proxy = std::env::var("SKELPY_TRUST_PROXY").is_ok_and(|said| said == "1");
     match serve(world, opts) {
         Ok(server) => server.wait(),
         Err(why) => End::Failed(why),
@@ -141,8 +165,11 @@ fn local_zone() -> String {
         .unwrap_or_else(|| "UTC".into())
 }
 
-// The port: `--port`, or `PORT`, or 4173.
-fn port_of(args: &Parsed) -> Result<u16, Usage> {
+/// The port: `--port`, or `PORT`, or 4173.
+///
+/// # Errors
+/// A `PORT` that is not a port.
+pub fn port_of(args: &Parsed) -> Result<u16, Usage> {
     let given = match args.value("--port") {
         Some(port) => port.to_string(),
         None => match std::env::var("PORT") {

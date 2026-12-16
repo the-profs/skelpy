@@ -1,12 +1,13 @@
 //! The `skelpy` command of the new base. Until the switch (docs/foundation-roadmap.md, step B12) the released command
-//! is the TypeScript build in `src/`; this one grows step by step, held by the conformance suite. A command it does not
-//! run yet says so, and exits 2.
+//! is the TypeScript build in `src/`; this one runs every command it does, held by the conformance suite. With a
+//! program after it, it is a built server, and serves that program.
 
 // A file's kind is its extension as it is written, the same on every system: `a.SKY` is not a module.
 #![allow(clippy::case_sensitive_file_extension_comparisons)]
 
 mod agents;
 mod args;
+mod build;
 mod check;
 mod confirm;
 mod dev;
@@ -49,8 +50,14 @@ pub enum End {
 
 fn main() -> ExitCode {
     let argv: Vec<String> = std::env::args().skip(1).collect();
+    // A built server is this command with a program after it: it serves that program, and is not a command.
+    let carried = std::env::current_exe().map_or(Ok(None), |exe| build::carried_by(&exe));
     let name = argv.first().map(String::as_str);
-    let end = run(name, &argv);
+    let end = match carried {
+        Ok(Some(carried)) => build::serve_carried(carried, &argv),
+        Ok(None) => run(name, &argv),
+        Err(why) => End::Failed(why),
+    };
     match end {
         End::Code(code) => ExitCode::from(code),
         // A mistake in how a command was called is said with its usage.
@@ -101,6 +108,7 @@ fn run(name: Option<&str>, argv: &[String]) -> End {
     match name {
         "add" => return packages::add(&parsed),
         "agents" => return agents::run(&parsed),
+        "build" => return build::run(&parsed),
         "check" => return check::run(&parsed),
         "call" => return operate::call(&parsed),
         "copy" => return operate::copy(&parsed),
@@ -125,6 +133,5 @@ fn run(name: Option<&str>, argv: &[String]) -> End {
         "test" => return test::run(&parsed),
         _ => {}
     }
-    eprintln!("skelpy: {name} is not in the build in Rust yet; the command is `bun src/serve/cli.ts {name}`");
-    End::Code(2)
+    unreachable!("{name} is a command of the list, and each is run above")
 }

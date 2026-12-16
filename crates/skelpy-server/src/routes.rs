@@ -111,10 +111,10 @@ async fn read(shared: &Arc<Shared>, req: &Request<Incoming>, path: String) -> An
     }
     // A file a view imports, at an address with the hash of its bytes: served while it still has them.
     if path.starts_with(&format!("{}/", page::ASSETS)) {
-        let dir = shared.opts.dir.clone();
+        let files = shared.opts.files.clone();
         let asked = path.clone();
         let file = shared.handle.ask(move |host| host.world.program().assets.get(&asked).cloned()).await.flatten();
-        let bytes = file.and_then(|file| std::fs::read(dir.join(file)).ok());
+        let bytes = file.and_then(|file| files.0.bytes(&file).ok().flatten());
         let Some(bytes) = bytes.filter(|bytes| path.contains(&format!(".{}.", &sha256_hex(bytes)[..12]))) else {
             return text(StatusCode::NOT_FOUND, "not found");
         };
