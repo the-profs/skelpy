@@ -9,6 +9,7 @@ pub mod mysql;
 pub mod postgres;
 pub mod rows;
 pub mod sqlite;
+pub mod tls;
 pub mod wire;
 
 use skelpy_core::value::Value;

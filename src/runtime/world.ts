@@ -2405,7 +2405,12 @@ export class World {
     if (!driver) {
       const address = this.secretMaterial.get(name) ?? "";
       if (!address) throw new Halt("unavailable", `${name}: ${secret.env} is not set, so the database is not reached`);
-      driver = secret.source === "sqlite" ? sqliteDriver(isAbsolute(address) ? address : join(this.dataDir, address)) : secret.source === "mysql" ? mysqlDriver(address) : postgresDriver(address);
+      try {
+        driver = secret.source === "sqlite" ? sqliteDriver(isAbsolute(address) ? address : join(this.dataDir, address)) : secret.source === "mysql" ? mysqlDriver(address) : postgresDriver(address);
+      } catch (err) {
+        // An address that does not read, as a mode of TLS that is none of the six: the operator mends it.
+        throw new Halt("unavailable", `${name}: ${err instanceof Error ? err.message : String(err)}`);
+      }
       this.drivers.set(name, driver);
     }
     return driver;

@@ -876,6 +876,7 @@ dependencies = [
  "ring",
  "rusqlite",
  "rustls",
+ "rustls-platform-verifier",
  "skelpy-core",
  "ureq",
  "url",

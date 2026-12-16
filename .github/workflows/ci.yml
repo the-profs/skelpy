@@ -200,11 +200,20 @@ jobs:
           --health-retries 30
     env:
       SKELPY_TEST_POSTGRES: postgres://postgres:skelpy@127.0.0.1:5432/postgres
+      SKELPY_TEST_TLS: /tmp/skelpy-tls
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: 1.4.5
+      # TLS on the server, with a certificate for localhost of an authority made for the tests, which the cases of TLS
+      # read from the same folder.
+      - name: TLS on the server
+        run: |
+          sh conformance/databases/certs.sh "$SKELPY_TEST_TLS"
+          docker cp "$SKELPY_TEST_TLS" ${{ job.services.postgres.id }}:/etc/skelpy-tls
+          docker exec ${{ job.services.postgres.id }} chown -R postgres:postgres /etc/skelpy-tls
+          psql "$SKELPY_TEST_POSTGRES" -q -c "alter system set ssl_cert_file = '/etc/skelpy-tls/server.pem'" -c "alter system set ssl_key_file = '/etc/skelpy-tls/server.key'" -c "alter system set ssl = on" -c "select pg_reload_conf()"
       - name: The tests of databases
         run: bun test test/databases.test.ts
       - name: What a call that waits costs
@@ -240,11 +249,18 @@ jobs:
           --health-retries 60
     env:
       SKELPY_TEST_MYSQL: mysql://root:skelpy@127.0.0.1:3306/skelpy
+      SKELPY_TEST_TLS: /tmp/skelpy-tls
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: 1.4.5
+      - name: TLS on the server
+        run: |
+          sh conformance/databases/certs.sh "$SKELPY_TEST_TLS"
+          docker cp "$SKELPY_TEST_TLS" ${{ job.services.mysql.id }}:/etc/skelpy-tls
+          docker exec ${{ job.services.mysql.id }} chown -R mysql:mysql /etc/skelpy-tls
+          mysql -h 127.0.0.1 -u root -pskelpy -e "set persist ssl_ca = '/etc/skelpy-tls/ca.pem'; set persist ssl_cert = '/etc/skelpy-tls/server.pem'; set persist ssl_key = '/etc/skelpy-tls/server.key'; alter instance reload tls"
       - name: The tests of databases
         run: bun test test/databases.test.ts
       - name: Install the Rust of rust-toolchain.toml

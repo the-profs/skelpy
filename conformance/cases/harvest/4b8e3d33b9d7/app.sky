@@ -1,0 +1,31 @@
+record Product {
+  id: Int
+  name: Text
+  price: Money[eur]
+  note: Option[Text]
+}
+record Stock {
+  id: Int
+  left: Int
+}
+secret shop = postgres(env("SKELPY_BOGUS_TLS"))
+shared seen = 0
+effect find(shop: secret, id: Int) -> Option[Product] {
+  allow anyone
+  shop.one[Product]("select id, name, price_cents as price, note from products where id = $1", id)
+}
+effect two(shop: secret, id: Int) -> Int {
+  allow anyone
+  let product = shop.one[Product]("select id, name, price_cents as price, note from products where id = $1", id)
+  let stock = shop.one[Stock]("select id, left from stock where id = $1", id)
+  if stock is some(s) { s.left } else { 0 }
+}
+effect note(shop: secret, id: Int) {
+  allow anyone
+  let found = shop.query[Product]("select id, name, price_cents as price, note from products where id = $1", id)
+  after 0.ms record_seen(count(found) { p in p.id > 0 })
+}
+effect record_seen(n: Int) {
+  allow caller == clock
+  seen <- seen + n
+}

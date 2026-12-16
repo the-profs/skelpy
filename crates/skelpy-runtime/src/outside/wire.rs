@@ -1,6 +1,29 @@
-//! What the clients of databases share: the address of a server, base64, and the reading of the bytes a server sends.
+//! What the clients of databases share: the address of a server, the connection to it, base64, and the reading of the
+//! bytes a server sends.
 
 use std::fmt::Write as _;
+use std::net::{TcpStream, ToSocketAddrs};
+use std::time::Duration;
+
+/// How long a connection is waited for, and how long the server is waited for an answer.
+const CONNECT: Duration = Duration::from_secs(5);
+const ANSWER: Duration = Duration::from_mins(1);
+
+/// A connection to the server of an address, which answers in time or fails.
+///
+/// # Errors
+/// A host that is not found, or a server that is not there or did not answer in time, as the first build says it.
+pub fn dial(address: &Address) -> Result<TcpStream, String> {
+    let place = (address.host.as_str(), address.port)
+        .to_socket_addrs()
+        .map_err(|err| err.to_string())?
+        .next()
+        .ok_or_else(|| format!("{} is not found", address.host))?;
+    let stream = TcpStream::connect_timeout(&place, CONNECT).map_err(|_| "Failed to connect".to_string())?;
+    stream.set_read_timeout(Some(ANSWER)).map_err(|err| err.to_string())?;
+    stream.set_nodelay(true).map_err(|err| err.to_string())?;
+    Ok(stream)
+}
 
 /// A server's address as a program's secret gives it, `postgres://user:password@host:5432/name?sslmode=require`.
 #[derive(Clone, Debug, PartialEq, Eq)]

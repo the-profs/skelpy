@@ -13,6 +13,7 @@ ring.workspace = true
 rusqlite.workspace = true
 skelpy-core.workspace = true
 rustls.workspace = true
+rustls-platform-verifier.workspace = true
 ureq.workspace = true
 url.workspace = true
 

@@ -101,6 +101,7 @@
 {"file":"harvest/49c189515097/app.sky","records":[{"name":"Item","version":1,"hash":"","fields":["id: Id","label: Text","n: Int","price: Money[eur]","state: State"],"legacy":""}]}
 {"file":"harvest/49e7e572bbcc/app.sky","records":[{"name":"Note","version":1,"hash":"","fields":["id: Id","owner: Id","personal body: Text","tag: Text"],"legacy":""}]}
 {"file":"harvest/4aaf876c68f9/app.sky","records":[{"name":"Member","version":1,"hash":"","fields":["id: Id","person: Id","org: Id"],"legacy":""},{"name":"Org","version":1,"hash":"","fields":["id: Id","name: Text"],"legacy":""}]}
+{"file":"harvest/4b8e3d33b9d7/app.sky","records":[{"name":"Product","version":1,"hash":"","fields":["id: Int","name: Text","price: Money[eur]","note: Option[Text]"],"legacy":""},{"name":"Stock","version":1,"hash":"","fields":["id: Int","left: Int"],"legacy":""}]}
 {"file":"harvest/4c24e4b00431/app.sky","records":[{"name":"Order","version":1,"hash":"","fields":["id: Id","total: Money[eur]"],"legacy":""}]}
 {"file":"harvest/4d2c3e9d5835/app.sky","records":[{"name":"Item","version":1,"hash":"","fields":["id: Id","label: Text","org: Id"],"legacy":""},{"name":"Member","version":1,"hash":"","fields":["id: Id","person: Id","org: Id"],"legacy":""},{"name":"Org","version":1,"hash":"","fields":["id: Id","name: Text"],"legacy":""}]}
 {"file":"harvest/4dcf69b64061/app.sky","records":[{"name":"Order","version":1,"hash":"","fields":["id: Id","n: Int"],"legacy":""}]}

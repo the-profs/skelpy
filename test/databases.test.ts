@@ -98,6 +98,17 @@ describe("a call that waits for a database", () => {
     expect(world.logs.at(-1)).toContain("shop: connection refused");
   });
 
+  test("an address whose mode of TLS is none of the six fails the call and says why", async () => {
+    process.env.SKELPY_BOGUS_TLS = "postgres://me:pw@127.0.0.1:1/shop?sslmode=bogus";
+    try {
+      const world = new World(load(source.replace(/secret shop = [^\n]*/, 'secret shop = postgres(env("SKELPY_BOGUS_TLS"))')));
+      expect(await world.callAndWait("find", "anna", [vint(1n)])).toEqual({ ok: false, failure: "unavailable" });
+      expect(world.logs.at(-1)).toContain("shop: The argument 'sslmode' must be one of: disable, allow, prefer, require, verify-ca, verify-full. Received 'bogus'");
+    } finally {
+      delete process.env.SKELPY_BOGUS_TLS;
+    }
+  });
+
   test("a job of the clock that waits for a database stays until it ends, and runs once", async () => {
     const clocked = source.replace("effect find(shop: secret, id: Int) -> Option[Product] {\n  allow anyone", "effect find(shop: secret, id: Int) -> Option[Product] {\n  allow anyone") + "\neffect later() {\n  allow anyone\n  after 0.ms note(1)\n}\n";
     const world = new World(load(clocked));

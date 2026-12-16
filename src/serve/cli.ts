@@ -23,6 +23,7 @@ import { moveDeclaration, MoveError } from "../tools/move.ts";
 import { postgresDriver } from "../db/postgres.ts";
 import { sqliteDriver } from "../db/sqlite.ts";
 import { mysqlDriver } from "../db/mysql.ts";
+import type { Driver } from "../db/driver.ts";
 import { encode } from "../value/codec.ts";
 import { rec, vtext } from "../value/value.ts";
 import { World } from "../runtime/world.ts";
@@ -229,7 +230,14 @@ async function checkDatabases(prog: ReturnType<typeof resolveProgram>, file: str
       problems++;
       continue;
     }
-    const driver = secret.source === "sqlite" ? sqliteDriver(path) : secret.source === "mysql" ? mysqlDriver(address, { max: 1 }) : postgresDriver(address, { max: 1 });
+    let driver: Driver;
+    try {
+      driver = secret.source === "sqlite" ? sqliteDriver(path) : secret.source === "mysql" ? mysqlDriver(address, { max: 1 }) : postgresDriver(address, { max: 1 });
+    } catch (err) {
+      console.error(`${secret.name}: not checked, since ${dbSaid(err)}`);
+      problems++;
+      continue;
+    }
     let wrong = 0;
     try {
       try {
