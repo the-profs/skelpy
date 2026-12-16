@@ -45,7 +45,7 @@ impl World {
             Sk::Database { name, sql } => {
                 // The connection reaches it from now, and it is removed with the world that made it.
                 let file = crate::outside::sqlite::Sqlite::for_test(sql).map_err(Thrown::Error)?;
-                self.outside.databases().files.insert(name.clone(), file);
+                self.outside.databases().links.insert(name.clone(), crate::outside::Link::Sqlite(file));
             }
             Sk::Close(name) => self.close(name),
             Sk::Let { slot, value } => {

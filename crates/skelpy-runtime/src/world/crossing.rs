@@ -259,24 +259,15 @@ impl World {
         if job.args.iter().any(|arg| arg.any(&|item| matches!(item, Value::Forgotten))) {
             return Err(("a value of the write was forgotten before it was sent, so it is not sent".into(), false));
         }
+        let address = at.and_then(|at| self.st.material.get(at)).cloned().unwrap_or_default();
+        let data_dir = self.outside.data_dir.clone();
         let mut databases = self.outside.databases();
-        if secret.source == Source::Connect && !databases.files.contains_key(db) {
+        if secret.source == Source::Connect && !databases.links.contains_key(db) {
             return databases.write(db, sql, &job.args, &job.key, &job.hash).map_err(|why| (why, false));
         }
-        if !databases.files.contains_key(db) {
-            if secret.source != Source::Sqlite {
-                return Err(("a database of this kind is not in the build in Rust yet".into(), true));
-            }
-            let address = at.and_then(|at| self.st.material.get(at)).cloned().unwrap_or_default();
-            // An address that is not set is a server that is not ready yet, which an operator mends.
-            if address.is_empty() {
-                return Err((format!("{} is not set, so the database is not reached", secret.env), true));
-            }
-            let path = self.outside.data_dir.join(address);
-            databases.files.insert(db.to_string(), crate::outside::sqlite::Sqlite::new(&path));
-        }
-        let file = databases.files.get_mut(db).ok_or_else(|| ("the database is not open".to_string(), true))?;
-        file.exec(sql, &job.args, &job.key, &job.hash)
+        // An address that is not set is a server that is not ready yet, which an operator mends.
+        let link = databases.link(db, secret, &address, &data_dir).map_err(|why| (why, true))?;
+        link.exec(sql, &job.args, &job.key, &job.hash)
     }
 
     // The `else` of a message its effect refused, or the `then` of a write that was done, run here.

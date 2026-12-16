@@ -32,16 +32,6 @@ fn unavailable(detail: String) -> Stop {
     Stop::Halt { failure: "unavailable".into(), detail: Some(detail) }
 }
 
-// The word a program writes for where a database is.
-fn source_word(source: Reached) -> &'static str {
-    match source {
-        Reached::Sqlite => "SQLite",
-        Reached::Postgres => "PostgreSQL",
-        Reached::Mysql => "MySQL",
-        _ => "this kind",
-    }
-}
-
 // A value as another system is sent it: a person's value open, since the program says what for, and a sealed one not
 // at all.
 fn open(value: &Value) -> Result<Json, String> {
@@ -251,33 +241,25 @@ pub(crate) struct Server<'a> {
 }
 
 impl Server<'_> {
-    // The rows of a query of a database that is a file: one a test gave, or the program's own, opened when it is first
-    // asked, at the path its secret names, beside the program's data.
-    fn read_file(
+    // The rows of a query of a database that is not the stand-in, read as the record it names.
+    fn read_link(
         &mut self,
         name: &str,
         secret: &skelpy_core::syntax::ast::Secret,
         sql: &str,
         params: &[Value],
-    ) -> Result<Vec<Vec<(String, Cell)>>, Stop> {
+        read: &skelpy_core::eval::Read,
+    ) -> Result<Value, Stop> {
+        let at = self.st.secrets.iter().position(|(held, _)| **held == *name);
+        let address = at.and_then(|at| self.st.material.get(at)).cloned().unwrap_or_default();
         let data_dir = self.outside.data_dir.clone();
         let mut databases = self.outside.databases();
-        if !databases.files.contains_key(name) {
-            if secret.source != Reached::Sqlite {
-                return Err(unavailable(format!(
-                    "{name}: a database of {} is not in the build in Rust yet; run this with `bun src/serve/cli.ts`",
-                    source_word(secret.source)
-                )));
-            }
-            let at = self.st.secrets.iter().position(|(held, _)| **held == *name);
-            let address = at.and_then(|at| self.st.material.get(at)).cloned().unwrap_or_default();
-            if address.is_empty() {
-                return Err(unavailable(format!("{name}: {} is not set, so the database is not reached", secret.env)));
-            }
-            databases.files.insert(name.to_string(), crate::outside::sqlite::Sqlite::new(&data_dir.join(address)));
-        }
-        let file = databases.files.get_mut(name).ok_or_else(|| Stop::said("the database is not open"))?;
-        file.read(sql, params, QUERY_ROWS).map_err(|why| unavailable(format!("{name}: {why}")))
+        let link =
+            databases.link(name, secret, &address, &data_dir).map_err(|why| unavailable(format!("{name}: {why}")))?;
+        let rows = link.read(sql, params, QUERY_ROWS).map_err(|why| unavailable(format!("{name}: {why}")))?;
+        let cells = link.cells();
+        drop(databases);
+        checked_rows(self.prog, name, read, &rows, cells)
     }
 }
 
@@ -329,8 +311,7 @@ impl Hooks for Server<'_> {
         }
         if secret.source != Reached::Connect {
             let read = read.ok_or_else(|| Stop::said("query needs the kind of its rows"))?;
-            let rows = self.read_file(name, secret, sql, &params)?;
-            return checked_rows(prog, name, read, &rows, Cells { bool_from_int: true });
+            return self.read_link(name, secret, sql, &params, read);
         }
         let rows = self.outside.databases().query(name, sql, &params).map_err(Stop::said)?;
         // A query that names no kind gives the rows as they are, and may write: the stand-in of tests.

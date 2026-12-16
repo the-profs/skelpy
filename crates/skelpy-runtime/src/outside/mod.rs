@@ -3,8 +3,10 @@
 //! `model("memory://...")` or `http("memory://...")` for a model or a service, which answers at once.
 
 pub mod memory;
+pub mod postgres;
 pub mod rows;
 pub mod sqlite;
+pub mod wire;
 
 use skelpy_core::value::Value;
 use skelpy_core::value::json::Json;
@@ -46,9 +48,52 @@ impl Asked {
 pub struct Databases {
     tables: HashMap<String, memory::Database>,
     done: HashMap<String, HashMap<String, String>>,
-    /// The connection of each database that is a file of SQLite, by the name of its secret, made when it is first
+    /// The connection of each database that is not the stand-in, by the name of its secret, made when it is first
     /// asked, or given by a test.
-    pub files: HashMap<String, sqlite::Sqlite>,
+    pub links: HashMap<String, Link>,
+}
+
+/// A connection to a database that is not the stand-in: a file of SQLite, or a server of PostgreSQL.
+pub enum Link {
+    /// A file of SQLite.
+    Sqlite(sqlite::Sqlite),
+    /// A server of PostgreSQL.
+    Postgres(postgres::Postgres),
+}
+
+impl Link {
+    /// The rows of a query, at most one more than `limit`.
+    ///
+    /// # Errors
+    /// What the database said of the query, or why it could not be reached.
+    pub fn read(
+        &mut self,
+        sql: &str,
+        params: &[Value],
+        limit: usize,
+    ) -> Result<Vec<Vec<(String, rows::Cell)>>, String> {
+        match self {
+            Link::Sqlite(db) => db.read(sql, params, limit),
+            Link::Postgres(db) => db.read(sql, params, limit).map_err(|failure| failure.message().to_string()),
+        }
+    }
+
+    /// A write, once by its key.
+    ///
+    /// # Errors
+    /// Why the write failed, and whether trying it again may help.
+    pub fn exec(&mut self, sql: &str, params: &[Value], key: &str, hash: &str) -> Result<Written, (String, bool)> {
+        match self {
+            Link::Sqlite(db) => db.exec(sql, params, key, hash),
+            Link::Postgres(db) => db.exec(sql, params, key, hash),
+        }
+    }
+
+    /// How the database's columns are told apart where it has fewer kinds than the language.
+    #[must_use]
+    pub fn cells(&self) -> rows::Cells {
+        rows::Cells { bool_from_int: matches!(self, Link::Sqlite(_)) }
+    }
 }
 
 /// What a write to a database came to.
@@ -61,6 +106,34 @@ pub enum Written {
 }
 
 impl Databases {
+    /// The connection of a database that is not the stand-in: one a test gave, or the program's own, made when it is
+    /// first asked, from the address its secret's material gives, a file of SQLite beside the program's data.
+    ///
+    /// # Errors
+    /// An address that is not set, that does not read, or of a database this build does not reach yet.
+    pub fn link(
+        &mut self,
+        name: &str,
+        secret: &skelpy_core::syntax::ast::Secret,
+        address: &str,
+        data_dir: &std::path::Path,
+    ) -> Result<&mut Link, String> {
+        use skelpy_core::syntax::ast::Source;
+        if !self.links.contains_key(name) {
+            if address.is_empty() {
+                return Err(format!("{} is not set, so the database is not reached", secret.env));
+            }
+            let link = match secret.source {
+                Source::Sqlite => Link::Sqlite(sqlite::Sqlite::new(&data_dir.join(address))),
+                Source::Postgres => Link::Postgres(postgres::Postgres::new(address)?),
+                Source::Mysql => return Err("a database of MySQL is not in the build in Rust yet".into()),
+                _ => return Err(format!("{name} is not a connection of this program")),
+            };
+            self.links.insert(name.to_string(), link);
+        }
+        self.links.get_mut(name).ok_or_else(|| "the database is not open".to_string())
+    }
+
     /// A statement run on a database of the stand-in.
     ///
     /// # Errors
