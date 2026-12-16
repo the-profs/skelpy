@@ -25,7 +25,7 @@ fn says_its_usage_when_called_wrong() {
 
 #[test]
 fn says_what_it_cannot_do_yet() {
-    let out = skelpy(&["map", "app.sky"]);
+    let out = skelpy(&["graph", "app.sky"]);
     assert_eq!(out.status.code(), Some(2));
-    assert!(String::from_utf8_lossy(&out.stderr).contains("map is not in the build in Rust yet"));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("graph is not in the build in Rust yet"));
 }
