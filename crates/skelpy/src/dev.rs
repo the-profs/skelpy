@@ -4,6 +4,7 @@ use crate::End;
 use crate::args::{Kind, Parsed, Usage, flag_value};
 use crate::check::{compiled, entry_of};
 use skelpy_core::value::json::{Json, parse_json};
+use skelpy_core::zones::{known_zone, read_instant};
 use skelpy_runtime::log::lock::holder;
 use skelpy_runtime::world::operator::OperatorKey;
 use skelpy_runtime::world::serve::{new_token, wall_clock};
@@ -15,10 +16,6 @@ use std::sync::Arc;
 
 /// Runs `skelpy dev`.
 pub fn run(args: &Parsed) -> End {
-    if args.has("--at") {
-        eprintln!("skelpy: dev --at is not in the build in Rust yet; the command is `bun src/serve/cli.ts dev --at`");
-        return End::Code(2);
-    }
     let file = match entry_of(&args.pos[0]) {
         Ok(file) => file,
         Err(why) => return End::Failed(why),
@@ -33,6 +30,29 @@ pub fn run(args: &Parsed) -> End {
     };
     let log = format!("{file}.log");
     let operator_token = new_token();
+    // `--at`: the state as it was at an instant, read from the log without taking it, and a world that runs nothing.
+    if let Some(text) = args.value("--at") {
+        let Some(at) = read_instant(text, &local_zone()) else {
+            return End::Usage(Usage(format!(
+                "--at takes an instant such as 2026-12-05T10:00:00Z, and {text} is not one"
+            )));
+        };
+        // A program with no log yet is shown as it starts.
+        let read = if Path::new(&log).exists() {
+            World::reading(&prog, Path::new(&log))
+        } else {
+            Ok(World::new(prog.clone(), Ids::Random))
+        };
+        let mut world = match read {
+            Ok(world) => world,
+            Err(why) => return End::Failed(why.join("\n")),
+        };
+        if let Err(why) = world.rewind(at) {
+            return End::Failed(why);
+        }
+        world.dev = Dev { causes: true, audits: true, slow: args.has("--slow") };
+        return served(world, &file, port, args, None, operator_token, Some(at));
+    }
     let opened = if args.has("--take-over") { take_over(&prog, &log, port) } else { open(&prog, &log) };
     let mut world = match opened {
         Ok(world) => world,
@@ -51,12 +71,26 @@ pub fn run(args: &Parsed) -> End {
         Err(why) => return End::Failed(why),
     }
     world.start_clock(wall_clock);
+    served(world, &file, port, args, Some(log), operator_token, None)
+}
+
+// The world served, until the process ends.
+fn served(
+    world: World,
+    file: &str,
+    port: u16,
+    args: &Parsed,
+    log: Option<String>,
+    operator_token: String,
+    at: Option<i64>,
+) -> End {
+    let dir = Path::new(file).parent().map(Path::to_path_buf).filter(|dir| !dir.as_os_str().is_empty());
     let opts = Options {
-        file: Some(file),
-        dir,
-        log: Some(log.into()),
-        slow,
-        at: None,
+        file: Some(file.to_string()),
+        dir: dir.unwrap_or_else(|| ".".into()),
+        log: log.map(Into::into),
+        slow: args.has("--slow"),
+        at,
         port,
         hostname: Some(args.value("--host").unwrap_or("127.0.0.1").to_string()),
         embedded: false,
@@ -68,6 +102,20 @@ pub fn run(args: &Parsed) -> End {
         Ok(server) => server.wait(),
         Err(why) => End::Failed(why),
     }
+}
+
+// The zone of this machine, by its name, as the system says it: `TZ`, or where `/etc/localtime` leads; UTC else.
+fn local_zone() -> String {
+    if let Ok(zone) = std::env::var("TZ")
+        && known_zone(zone.trim_start_matches(':'))
+    {
+        return zone.trim_start_matches(':').to_string();
+    }
+    std::fs::read_link("/etc/localtime")
+        .ok()
+        .and_then(|target| target.to_string_lossy().split_once("zoneinfo/").map(|(_, zone)| zone.to_string()))
+        .filter(|zone| known_zone(zone))
+        .unwrap_or_else(|| "UTC".into())
 }
 
 // The port: `--port`, or `PORT`, or 4173.

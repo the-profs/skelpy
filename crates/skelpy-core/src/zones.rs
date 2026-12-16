@@ -159,6 +159,60 @@ pub fn civil(days: i64) -> (i64, i64, i64) {
     (yoe + era * 400 + i64::from(m <= 2), m, d)
 }
 
+/// The count of days since 1970 of a date of the proleptic calendar.
+#[must_use]
+pub fn days_of(year: i64, month: i64, day: i64) -> i64 {
+    let y = if month <= 2 { year - 1 } else { year };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = if month > 2 { month - 3 } else { month + 9 };
+    let doy = (153 * mp + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+/// An instant as a command reads one, as JavaScript's `Date.parse` reads the same text: a day alone, `2026-12-05`, at
+/// midnight UTC; a day and a time, `2026-12-05T10:00` or with seconds and their fraction, in the zone it says, `Z` or
+/// `+01:00`, and without one in `local`, the zone of the machine. None for a text that is not one.
+#[must_use]
+pub fn read_instant(text: &str, local: &str) -> Option<i64> {
+    let number = |part: &str| -> Option<i64> {
+        (!part.is_empty() && part.bytes().all(|b| b.is_ascii_digit())).then(|| part.parse().ok()).flatten()
+    };
+    let (day, time) = text.split_once('T').map_or((text, None), |(day, time)| (day, Some(time)));
+    let mut parts = day.split('-');
+    let (year, month, date) = (number(parts.next()?)?, number(parts.next()?)?, number(parts.next()?)?);
+    if parts.next().is_some() || !(1..=12).contains(&month) || !(1..=31).contains(&date) {
+        return None;
+    }
+    let midnight = days_of(year, month, date) * DAY;
+    let Some(time) = time else { return Some(midnight) };
+    let (clock, zone) = match time.find(['Z', '+', '-']) {
+        Some(at) => (&time[..at], Some(&time[at..])),
+        None => (time, None),
+    };
+    let mut fields = clock.split(':');
+    let (hours, minutes) = (number(fields.next()?)?, number(fields.next()?)?);
+    let (seconds, millis) = match fields.next() {
+        None => (0, 0),
+        Some(seconds) => {
+            let (whole, fraction) = seconds.split_once('.').unwrap_or((seconds, ""));
+            // A fraction is read to the millisecond, the rest dropped.
+            let millis = format!("{:0<3}", fraction.get(..3.min(fraction.len())).unwrap_or(""));
+            (number(whole)?, if fraction.is_empty() { 0 } else { number(&millis)? })
+        }
+    };
+    if hours > 24 || minutes > 59 || seconds > 59 {
+        return None;
+    }
+    let wall = midnight + ((hours * 60 + minutes) * 60 + seconds) * 1000 + millis;
+    Some(match zone {
+        Some("Z") => wall,
+        Some(zone) => wall - fixed_offset(zone)? * 1000,
+        None => instant_of(wall, local),
+    })
+}
+
 /// An instant as JavaScript's `toISOString` writes it, in UTC to the millisecond: `2026-12-16T09:30:00.000Z`.
 #[must_use]
 pub fn iso_instant(instant: i64) -> String {
@@ -181,7 +235,21 @@ pub fn iso_instant(instant: i64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{civil, instant_of, known_zone, next_at};
+    use super::{civil, days_of, instant_of, known_zone, next_at, read_instant};
+
+    #[test]
+    fn an_instant_is_read_as_javascript_reads_it() {
+        assert_eq!(read_instant("1970-01-02", "Europe/Rome"), Some(86_400_000));
+        assert_eq!(read_instant("2026-12-05T10:00:00Z", "UTC"), Some(1_796_464_800_000));
+        assert_eq!(read_instant("2026-12-05T11:00:00+01:00", "UTC"), Some(1_796_464_800_000));
+        assert_eq!(read_instant("2026-12-05T11:00", "Europe/Rome"), Some(1_796_464_800_000));
+        assert_eq!(read_instant("2026-12-05T10:00:00.25Z", "UTC"), Some(1_796_464_800_250));
+        assert_eq!(read_instant("2026-13-05", "UTC"), None);
+        for days in [-800_000, -1, 0, 1, 20_000, 800_000] {
+            let (y, m, d) = civil(days);
+            assert_eq!(days_of(y, m, d), days);
+        }
+    }
 
     fn iso(instant: i64) -> String {
         // The day and the time of an instant in UTC, as the cases say them.

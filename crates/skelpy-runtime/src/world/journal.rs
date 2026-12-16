@@ -211,6 +211,21 @@ impl World {
         }
     }
 
+    /// The state as it was at an instant: what the events up to it fold to, from what each name starts with, for a
+    /// server that shows it, `--at`, and keeps no log.
+    ///
+    /// # Errors
+    /// When the events before the checkpoint the world opened from do not read.
+    pub fn rewind(&mut self, until: i64) -> Result<(), String> {
+        let events: Vec<Event> = self.history()?.into_iter().take_while(|event| event.time <= until).collect();
+        let fresh = World::new(self.prog.clone(), super::Ids::Random);
+        self.st.shared = fresh.st.shared;
+        self.fold(&events);
+        self.reindex();
+        self.st.unsee();
+        Ok(())
+    }
+
     // The state the events fold to, from what each name starts with: a collection written by its rows is followed by
     // its rows, so a long log is applied to one list and not to a copy of it each time.
     fn fold(&mut self, events: &[Event]) {
