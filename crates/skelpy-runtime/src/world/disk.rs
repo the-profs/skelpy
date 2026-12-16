@@ -9,6 +9,7 @@ use super::journal::{events_of, readable};
 use super::{Ids, World};
 use crate::log::keyfile::{KeyFile, read_forgets, write_forgets};
 use crate::log::keys::{Sealed, lock_value, open_value};
+use crate::log::lock::{Held, Lock};
 use crate::log::store::{Checkpoint, Reading, Store, Trouble};
 use crate::log::takeover::{key_bytes, take_over};
 use skelpy_core::check::program::Program;
@@ -25,6 +26,8 @@ use std::sync::Arc;
 /// Where a world keeps its log, and how much of it is there.
 pub(crate) struct Disk {
     path: PathBuf,
+    // The log's one writer: this process, until the world is dropped.
+    lock: Lock,
     store: Store,
     keys: KeyFile,
     // How many of the world's events are on disk.
@@ -41,6 +44,29 @@ pub(crate) struct Disk {
 
 /// The events after which a store takes a checkpoint, unless a world says otherwise.
 const CHECKPOINT_EVERY: usize = 1000;
+
+// The log's lock, taken: a log another process holds is not opened, and says which process that is.
+fn locked(path: &Path) -> Result<Lock, Vec<String>> {
+    Lock::take(path).map_err(|held| match held {
+        Held::By(said) => {
+            let pid = said
+                .as_deref()
+                .and_then(skelpy_core::value::json::parse_json)
+                .and_then(|json| match json {
+                    skelpy_core::value::json::Json::Object(fields) => {
+                        fields.into_iter().find(|(name, _)| name == "pid").map(|(_, pid)| pid)
+                    }
+                    _ => None,
+                })
+                .map(|pid| pid.line());
+            match pid {
+                Some(pid) => vec![format!("{} is open in process {pid}", path.display())],
+                None => vec![format!("{} is open in another process", path.display())],
+            }
+        }
+        Held::Io(err) => vec![io_trouble(path)(err)],
+    })
+}
 
 fn trouble(path: &Path) -> impl Fn(Trouble) -> String + '_ {
     move |err| format!("{}: {err}", path.display())
@@ -68,10 +94,12 @@ impl World {
                 .expect("the system's randomness");
             let root = world.log_root(&hex(&salt));
             let store = Store::create(path, &root).map_err(|err| vec![trouble(path)(err)])?;
+            let lock = locked(path)?;
             let keys = KeyFile::open(&path.join("keys")).map_err(|err| vec![io_trouble(path)(err)])?;
-            world.disk = Some(Disk::new(path, store, keys, 0));
+            world.disk = Some(Disk::new(path, lock, store, keys, 0));
             return Ok(world);
         }
+        let lock = locked(path)?;
         let (store, mut opened) = Store::open(path, Reading::FromCheckpoint).map_err(|err| vec![trouble(path)(err)])?;
         readable(prog, &opened.root)?;
         let mut keys = KeyFile::open(&path.join("keys")).map_err(|err| vec![io_trouble(path)(err)])?;
@@ -118,7 +146,7 @@ impl World {
         // A gate the log did not know is new to the program, and the root says its identity from now on.
         let known = super::journal::root_of(&opened.root).gates;
         let gates_new = world.st.gates.iter().any(|(name, _)| !known.iter().any(|(held, _)| **held == **name));
-        world.disk = Some(Disk::new(path, store, keys, durable));
+        world.disk = Some(Disk::new(path, lock, store, keys, durable));
         if gates_new {
             let root = world.log_root(&salt);
             world.write_root(&root).map_err(|why| vec![why])?;
@@ -179,6 +207,16 @@ impl World {
     fn write_root(&mut self, root: &Value) -> Result<(), String> {
         let Some(disk) = &mut self.disk else { return Ok(()) };
         disk.store.write_root(root).map_err(trouble(&disk.path))
+    }
+
+    /// What the holder of the log says of itself, as JSON, for another process that wants the log: its process, and
+    /// for a server, where its operator's route answers and the port on which it gives the log to a new version.
+    ///
+    /// # Errors
+    /// When the disk refuses.
+    pub fn announce(&self, json: &str) -> Result<(), String> {
+        let Some(disk) = &self.disk else { return Ok(()) };
+        disk.lock.announce(json).map_err(|err| io_trouble(&disk.path)(err))
     }
 
     /// What was committed, on disk before it is answered. A log that cannot be written takes no more commits.
@@ -359,9 +397,10 @@ impl World {
 }
 
 impl Disk {
-    fn new(path: &Path, store: Store, keys: KeyFile, durable: usize) -> Disk {
+    fn new(path: &Path, lock: Lock, store: Store, keys: KeyFile, durable: usize) -> Disk {
         Disk {
             path: path.to_path_buf(),
+            lock,
             store,
             keys,
             durable,
