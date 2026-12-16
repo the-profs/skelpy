@@ -76,7 +76,7 @@ jobs:
         run: |
           cargo build --locked --release -p skelpy
           cases=conformance/cases
-          cargo run --locked --release -p skelpy-conformance -- --skip $cases/flows/command/mcp,$cases/flows/command/move,$cases/flows/command/packages $cases -- target/release/skelpy${{ runner.os == 'Windows' && '.exe' || '' }}
+          cargo run --locked --release -p skelpy-conformance -- --skip $cases/flows/command/mcp,$cases/flows/command/packages $cases -- target/release/skelpy${{ runner.os == 'Windows' && '.exe' || '' }}
       # The harvested cases and the flows are what the TypeScript build says today: made again, they are what is
       # committed.
       - name: The harvest and the flows are current

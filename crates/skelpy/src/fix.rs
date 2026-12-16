@@ -55,7 +55,7 @@ fn move_screens(dir: &Path, entry: &str, made: &mut Vec<Made>) -> Result<Vec<Str
     if !dir.join("sky.json").exists() {
         // The folder becomes the program's, so a program of one file among others is moved to a folder of its own
         // first. A file of tests is its module's: `courses.test.sky` of `courses.sky`.
-        let (units, reading) = read_units(&source, &tree, entry);
+        let (units, reading) = read_units(&source, &tree, entry, false);
         let mine = |name: &str| name == entry || reading.own.iter().any(|one| one == name);
         let moveable = units.is_ok_and(|units| {
             units.iter().any(|unit| {

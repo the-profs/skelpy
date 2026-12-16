@@ -13,6 +13,7 @@ mod explain;
 mod fix;
 mod graph;
 mod map;
+mod moving;
 mod operate;
 mod person;
 mod place;
@@ -102,6 +103,7 @@ fn run(name: Option<&str>, argv: &[String]) -> End {
         "forget" => return operate::forget(&parsed),
         "graph" => return graph::run(&parsed),
         "map" => return map::run(&parsed),
+        "move" => return moving::run(&parsed),
         "operator" => return operate::operator(&parsed),
         "why" => return operate::why(&parsed),
         "person" => return person::run(&parsed),

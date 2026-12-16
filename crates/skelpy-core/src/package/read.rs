@@ -82,10 +82,10 @@ impl Reading {
 }
 
 /// The files of the program whose entry holds `source`, each a module or a view, read from its folder, before the
-/// packages it uses are read and before it is checked.
-pub fn read_units(source: &str, tree: &dyn Tree, entry: &str) -> (Out<Vec<Unit>>, Reading) {
+/// packages it uses are read and before it is checked; with `tests`, the test file beside each module too.
+pub fn read_units(source: &str, tree: &dyn Tree, entry: &str, tests: bool) -> (Out<Vec<Unit>>, Reading) {
     let mut reading = Reading::default();
-    let result = program_units(source, tree, entry, false, &mut reading);
+    let result = program_units(source, tree, entry, tests, &mut reading);
     (result, reading)
 }
 

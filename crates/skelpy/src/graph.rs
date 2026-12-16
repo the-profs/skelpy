@@ -22,7 +22,7 @@ pub fn run(args: &Parsed) -> End {
     let source = read_source(&String::from_utf8_lossy(&bytes));
     let dir = at.parent().filter(|dir| !dir.as_os_str().is_empty()).unwrap_or(Path::new("."));
     let entry = at.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
-    let (units, reading) = read_units(&source, &DiskTree::new(dir), &entry);
+    let (units, reading) = read_units(&source, &DiskTree::new(dir), &entry, false);
     let mut units = match units {
         Ok(units) => units,
         Err(Failure::Said(why)) => return End::Failed(why),

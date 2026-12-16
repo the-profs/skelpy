@@ -102,7 +102,7 @@ fn view_name(name: &str) -> String {
 #[allow(clippy::too_many_lines)]
 pub fn move_to_views(tree: &dyn Tree, entry: &str, name: &str) -> Result<Moved, String> {
     let Some(source) = tree.read(entry)? else { return Err(format!("{entry} is not there")) };
-    let (units, _) = read_units(&source, tree, entry);
+    let (units, _) = read_units(&source, tree, entry, false);
     let units = units.map_err(|failure| match failure {
         skelpy_core::package::Failure::Said(why) => why,
         skelpy_core::package::Failure::Mistake(err) => err.to_string(),
