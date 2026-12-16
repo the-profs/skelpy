@@ -259,6 +259,8 @@ pub struct World {
     running_every: Option<String>,
     // The commits of one pass of the clock are one change to the people watching.
     carrying: bool,
+    // The time the clock's pass is at, which the events it makes are stamped with.
+    due_now: Option<i64>,
     /// How the messages a commit sends are delivered.
     pub delivery: Delivery,
 
@@ -359,6 +361,7 @@ impl World {
             retries: HashMap::new(),
             running_every: None,
             carrying: false,
+            due_now: None,
             delivery: Delivery { auto: true, running: false },
             last_crossing: None,
             origin,
@@ -418,9 +421,14 @@ impl World {
         make_id(self.ids, n)
     }
 
-    // The time the next event gets: just after the last event.
+    // The time the next event gets: the time the clock's pass is at, when it runs a job, and a second after the last
+    // event when a call moves the time; always later than the last event.
     fn next_stamp(&self) -> i64 {
-        self.st.time + 1000
+        match self.due_now {
+            Some(due) if due > self.st.time => due,
+            Some(_) => self.st.time + 1,
+            None => self.st.time + 1000,
+        }
     }
 
     /// A line of the server's log.

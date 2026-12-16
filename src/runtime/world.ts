@@ -896,7 +896,7 @@ export class World {
 
   // The time the next event gets: the clock's, or just after the last event when the clock is behind it.
   private nextStamp(): bigint {
-    const now = this.clock?.();
+    const now = this.clock ? this.clock() : (this.dueNow ?? undefined);
     if (now !== undefined) return now > this.time ? now : this.time + 1n;
     return this.time + (this.slow ? 250n : 1000n);
   }
@@ -1708,8 +1708,22 @@ export class World {
     }
   }
 
+  // In a world without a clock, the time the clock's pass is at, which the events it makes are stamped with.
+  private dueNow: bigint | null = null;
+
+  // The earliest time a job of `after` or of `every` is due.
+  private jobDue(): bigint | null {
+    let due: bigint | null = null;
+    for (const job of this.pending) if (!this.inFlight.has(job) && (due === null || job.at < due)) due = job.at;
+    for (const job of this.everyNext) if (job.ms > 0 && (due === null || job.at < due)) due = job.at;
+    return due;
+  }
+
   private fireJobs() {
-    const due = this.pending.filter((job) => job.at <= this.time && !this.inFlight.has(job));
+    // What is due by the time the pass started runs in it: what the pass schedules, or makes due by moving the
+    // time with its own events, runs in the next.
+    const now = this.dueNow ?? this.time;
+    const due = this.pending.filter((job) => job.at <= now && !this.inFlight.has(job));
     for (const job of due) {
       // On a node of a cluster, a job whose domain is another node's is sent there as a message.
       const node = this.placed?.nodeOfCall(job.name, job.args, this.clockId, job.tenant ?? null);
@@ -1752,7 +1766,7 @@ export class World {
       if (job.ms <= 0) continue;
       // Each time that came while the clock moved runs once. A time of day that came while the server was down was
       // set to now by startClock, so it runs once and not once for each day.
-      while (job.at <= this.time) {
+      while (job.at <= now) {
         const env = this.env(this.clockId);
         const args = job.args.map((arg) => this.ev(arg, env));
         // On a node of a cluster, a job of `every` runs on one node: its domain's, or for one that touches none, the
@@ -2821,8 +2835,25 @@ export class World {
     this.turnWrites = null;
     this.draft = null;
     try {
-      this.time += BigInt(ms);
-      this.fireDue();
+      const until = this.time + BigInt(ms);
+      if (this.clock) {
+        this.time = until;
+        this.fireDue();
+      } else {
+        // Without a clock, as in a test, what falls due runs in the order it falls due, each event at the time it was
+        // due, so a job of `every` runs once for each of its periods, however short, and what a job schedules runs
+        // at its time too.
+        for (let due = this.jobDue(); due !== null && due <= until; due = this.jobDue()) {
+          this.dueNow = due;
+          try {
+            this.fireDue();
+          } finally {
+            this.dueNow = null;
+          }
+          if (this.time < due) this.time = due;
+        }
+        if (this.time < until) this.time = until;
+      }
       this.clearKept();
       this.clearClosed();
       if (this.autoDeliver) this.deliverCrossings();

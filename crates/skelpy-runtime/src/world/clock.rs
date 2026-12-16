@@ -81,11 +81,23 @@ impl World {
         // What falls due runs as calls of its own, outside the call that moved the clock.
         let writes = self.writes.take();
         let draft = self.st.draft.take();
-        self.st.time += ms;
-        let outer = self.carrying;
-        self.carrying = true;
-        let ran = self.fire_jobs();
-        self.carrying = outer;
+        // What falls due runs in the order it falls due, each event at the time it was due, so a job of `every` runs
+        // once for each of its periods, however short, and what a job schedules runs at its time too.
+        let until = self.st.time + ms;
+        let mut ran = Ok(());
+        while let Some(due) = self.job_due().filter(|due| *due <= until) {
+            self.due_now = Some(due);
+            let outer = self.carrying;
+            self.carrying = true;
+            ran = self.fire_jobs();
+            self.carrying = outer;
+            self.due_now = None;
+            if ran.is_err() {
+                break;
+            }
+            self.st.time = self.st.time.max(due);
+        }
+        self.st.time = self.st.time.max(until);
         let ran = ran.and_then(|()| {
             self.clear_kept();
             self.clear_closed()?;
@@ -99,9 +111,20 @@ impl World {
         ran
     }
 
-    // The jobs of `after` that are due, and then the jobs of `every`, each as often as its period came.
+    // The earliest time a job of `after` or of `every` is due.
+    fn job_due(&self) -> Option<i64> {
+        let c = &self.c;
+        let after = self.st.pending.iter().map(|job| job.at);
+        let every = self.every.iter().filter(|job| c.everies[job.at_job].ms > 0).map(|job| job.at);
+        after.chain(every).min()
+    }
+
+    // The jobs of `after` that are due, and then the jobs of `every`, each as often as its period came. What is due by
+    // the time the pass is at runs in it: what the pass schedules, or makes due by moving the time with its own
+    // events, runs in the next.
     fn fire_jobs(&mut self) -> Result<(), Thrown> {
-        let due: Vec<PendingJob> = self.st.pending.iter().filter(|job| job.at <= self.st.time).cloned().collect();
+        let now = self.due_now.unwrap_or(self.st.time);
+        let due: Vec<PendingJob> = self.st.pending.iter().filter(|job| job.at <= now).cloned().collect();
         for job in due {
             let before = self.st.seq;
             let clock = self.st.clock_id.clone();
@@ -145,7 +168,7 @@ impl World {
                 continue;
             }
             // Each time that came while the clock moved runs once.
-            while self.every[place].at <= self.st.time {
+            while self.every[place].at <= now {
                 let clock = self.st.clock_id.clone();
                 let mut args = Vec::new();
                 for arg in &job.args {
