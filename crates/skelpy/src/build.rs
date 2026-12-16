@@ -37,12 +37,11 @@ pub const ENTRY: &str = "_program.sky";
 /// The systems a server is built for, besides this one.
 const TARGETS: [&str; 4] = ["linux-x64", "windows-x64", "darwin-x64", "darwin-arm64"];
 
-/// What a built server carries: the program's name, the version of skelpy that built it, the browser's runtime, the
-/// program's files, and the files its views import, as they are.
+/// What a built server carries: the program's name, the version of skelpy that built it, the program's files, and the
+/// files its views import, as they are. The browser's runtime is the server's own.
 pub struct Carried {
     pub name: String,
     pub version: String,
-    pub runtime: String,
     pub files: BTreeMap<String, String>,
     pub blobs: BTreeMap<String, Vec<u8>>,
 }
@@ -63,7 +62,6 @@ pub fn payload(carried: &Carried) -> Result<Vec<u8>, String> {
         [
             ("name".to_string(), Value::text(carried.name.as_str())),
             ("version".to_string(), Value::text(carried.version.as_str())),
-            ("runtime".to_string(), Value::text(carried.runtime.as_str())),
             ("files".to_string(), files),
             ("blobs".to_string(), blobs),
         ]
@@ -136,7 +134,6 @@ pub fn carried_by(path: &Path) -> Result<Option<Carried>, String> {
     Ok(Some(Carried {
         name: text("name"),
         version: text("version"),
-        runtime: text("runtime"),
         files: fields("files").into_iter().collect(),
         blobs,
     }))
@@ -286,9 +283,15 @@ pub fn run(args: &Parsed) -> End {
         }
     }
     let html = page::page_html(&[], &prog.sheets, &prog.fonts);
-    for (name, text) in [("runtime.js", page::RUNTIME_JS), ("index.html", html.as_str()), ("app.sky", source.as_str())]
-    {
-        if let Err(why) = written(&dist.join(name), text.as_bytes()) {
+    // The browser's runtime, its module at the name of its address.
+    let module = page::MODULE.trim_start_matches('/');
+    for (name, bytes) in [
+        ("runtime.js", page::RUNTIME_JS.plain),
+        (module, page::RUNTIME_WASM.plain),
+        ("index.html", html.as_bytes()),
+        ("app.sky", source.as_bytes()),
+    ] {
+        if let Err(why) = written(&dist.join(name), bytes) {
             return End::Failed(why);
         }
     }
@@ -297,7 +300,6 @@ pub fn run(args: &Parsed) -> End {
     let carried = Carried {
         name: name.clone(),
         version: skelpy_core::VERSION.to_string(),
-        runtime: page::RUNTIME_JS.to_string(),
         files: carried.files,
         blobs: carried.blobs,
     };
@@ -430,7 +432,6 @@ pub fn serve_carried(program: Carried, words: &[String]) -> End {
         port,
         hostname: args.value("--host").map(str::to_string),
         embedded: true,
-        runtime: program.runtime,
         operator_token: new_token(),
         ..Options::default()
     };
@@ -452,7 +453,6 @@ mod tests {
         let carried = payload(&Carried {
             name: "app".into(),
             version: "0.3.0".into(),
-            runtime: "/* client */".into(),
             files: BTreeMap::from([("app.css".to_string(), "body { color: red }\n".to_string())]),
             blobs: BTreeMap::from([("logo.png".to_string(), vec![0, 159, 146, 150])]),
         })
@@ -461,7 +461,6 @@ mod tests {
         std::fs::write(&binary, [&runtime[..], &carried].concat()).expect("written");
         let back = carried_by(&binary).expect("read").expect("carried");
         assert_eq!(back.name, "app");
-        assert_eq!(back.runtime, "/* client */");
         assert_eq!(back.files.get("app.css").map(String::as_str), Some("body { color: red }\n"));
         assert_eq!(back.blobs.get("logo.png"), Some(&vec![0, 159, 146, 150]));
         std::fs::write(dir.join("plain"), runtime).expect("written");

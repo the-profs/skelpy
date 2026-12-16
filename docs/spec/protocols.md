@@ -38,6 +38,10 @@ A node of a cluster answers `/cluster/...` too. Any other path is a screen's add
 Of what is left, a request that is not `GET` or `HEAD` is answered 405, with `allow: GET, HEAD`.
 
 A page is never kept by a cache, never drawn in another site's frame, and never read as another kind than it says.
+The `/runtime.js` of the Rust build loads the window, compiled to WebAssembly, from `/runtime.<hash>.wasm`, at an
+address with the first 12 hex digits of the SHA-256 of its bytes. Both are sent compressed as the request's
+`Accept-Encoding` takes, Brotli first, then gzip, compressed once as the server was built; `/runtime.js` is never kept
+by a cache, and the module is kept a year, since its address changes with its bytes.
 
 ## A window
 

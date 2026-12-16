@@ -208,6 +208,18 @@ impl Code {
     /// The code of a program's pures.
     #[must_use]
     pub fn new(prog: &Program) -> Code {
+        let pures: Vec<&crate::syntax::ast::Pure> = prog.pures.keys().filter_map(|name| prog.pure(name)).collect();
+        Code::of_pures(
+            pures
+                .iter()
+                .map(|pure| (pure.name.as_str(), pure.params.iter().map(|p| p.name.as_str()).collect(), &pure.body)),
+        )
+    }
+
+    /// The code of pures given by their names, their parameters, and their bodies, as a window is sent those it
+    /// previews.
+    #[must_use]
+    pub fn of_pures<'p>(pures: impl IntoIterator<Item = (&'p str, Vec<&'p str>, &'p Expr)>) -> Code {
         let mut code = Code {
             funcs: Vec::new(),
             pures: HashMap::new(),
@@ -226,14 +238,19 @@ impl Code {
             kinds: Vec::new(),
         };
         // Each pure has its place before any is compiled, so a pure calls one declared after it.
-        let pures: Vec<&crate::syntax::ast::Pure> = prog.pures.keys().filter_map(|name| prog.pure(name)).collect();
-        for (at, pure) in pures.iter().enumerate() {
-            code.pures.insert(pure.name.clone(), at);
-            code.funcs.push(Func { name: pure.name.clone(), ops: Vec::new(), params: 0, slots: 0, binds: Vec::new() });
+        let pures: Vec<(&str, Vec<&str>, &Expr)> = pures.into_iter().collect();
+        for (at, (name, _, _)) in pures.iter().enumerate() {
+            code.pures.insert((*name).to_string(), at);
+            code.funcs.push(Func {
+                name: (*name).to_string(),
+                ops: Vec::new(),
+                params: 0,
+                slots: 0,
+                binds: Vec::new(),
+            });
         }
-        for (at, pure) in pures.iter().enumerate() {
-            let params: Vec<&str> = pure.params.iter().map(|param| param.name.as_str()).collect();
-            code.funcs[at] = code.compile(&pure.name, &params, &pure.body, false);
+        for (at, (name, params, body)) in pures.iter().enumerate() {
+            code.funcs[at] = code.compile(name, params, body, false);
         }
         code
     }

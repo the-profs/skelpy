@@ -313,6 +313,9 @@ jobs:
       # The same programs against the world of the Rust build, each at a small and a large state.
       - name: The world of the Rust build
         run: cargo bench --locked -p skelpy-runtime --bench world
+      # The browser's window of the Rust build: a screen drawn, a patch, and a key typed, at 10 and at 100 rows.
+      - name: The window of the Rust build
+        run: cargo bench --locked -p skelpy-web --bench window
 
   release:
     name: release build
@@ -351,8 +354,8 @@ jobs:
           exit 1
       - name: Every browser script, against the TypeScript build
         run: bun scripts/browsers.ts
-      # The same scripts against the Rust build, its server serving the browser's client that the first build bundles
-      # until step B9 gives it its own.
+      # The same scripts against the Rust build, its server serving the browser's window of its own, compiled to
+      # WebAssembly as the server is built.
       - name: Install the Rust of rust-toolchain.toml
         run: rustup toolchain install
       - name: Every browser script, against the Rust build

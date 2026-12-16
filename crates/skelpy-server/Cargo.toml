@@ -23,7 +23,16 @@ tokio.workspace = true
 tokio-rustls.workspace = true
 tokio-tungstenite.workspace = true
 
+[build-dependencies]
+# The browser's runtime, compressed once as it is built: its address by the hash of its bytes.
+brotli = "8"
+flate2 = "1"
+sha2.workspace = true
+
 [dev-dependencies]
+# What a browser does with the runtime it is sent compressed.
+brotli = "8"
+flate2 = "1"
 # Certificates made for the tests of TLS.
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem"] }
 

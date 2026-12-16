@@ -11,7 +11,7 @@ use skelpy_runtime::world::operator::OperatorKey;
 use skelpy_runtime::world::serve::{new_token, wall_clock};
 use skelpy_runtime::world::{Dev, Ids, World};
 use skelpy_server::hand::ask_holder;
-use skelpy_server::{Cluster, Files, Options, TlsFiles, page, serve};
+use skelpy_server::{Cluster, Files, Options, TlsFiles, serve};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -60,7 +60,6 @@ pub fn run(args: &Parsed) -> End {
             at: Some(at),
             port,
             hostname: Some(args.value("--host").unwrap_or("127.0.0.1").to_string()),
-            runtime: page::RUNTIME_JS.to_string(),
             operator_token,
             ..Options::default()
         };
@@ -74,7 +73,6 @@ pub fn run(args: &Parsed) -> End {
         slow: args.has("--slow"),
         port,
         hostname: Some(args.value("--host").unwrap_or("127.0.0.1").to_string()),
-        runtime: page::RUNTIME_JS.to_string(),
         operator_token,
         ..Options::default()
     };

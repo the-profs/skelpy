@@ -1,0 +1,17 @@
+// A component in each row of a flow, whose own value is the row's: scripts/rows.ts.
+record Item {
+  id: Id
+  n: Int
+}
+view Line(Item) {
+  allow anyone
+  id
+  n
+}
+shared items: List[Item] = []
+export flow all(items) as Line limit 10 sort n
+export effect add(n: Int) {
+  allow anyone
+  let id = Id.new()
+  items[id] <- Item { id: id, n: n }
+}

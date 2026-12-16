@@ -33,6 +33,7 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 
 ### Fixed
 
+- A component drawn inside each row of a flow, `<li s-for="r in rows key r.id"><Toggle /></li>`, shared its own values with the same component in every other row, so a toggle opened in one row opened in all: each instance's own values are its own, found by the element it is drawn in and its place there.
 - `skelpy add` with a URL followed every redirect a server sent and checked only where it ended, so a package could be fetched through a server elsewhere over plain `http` on the way back to this machine: each address a redirect names is held to what the first is, `https`, or `http` on this machine, before it is asked, and twenty redirects at most are followed. A file that does not come in a minute fails the fetch, where it waited for ever.
 - `skelpy publish` stopped with a fault of skelpy when `sky.published.json` was not what it writes: it says so.
 - `skelpy add` in a folder that held a folder whose name ended in `.sky` stopped with a fault of skelpy: a folder is not a file of the program.

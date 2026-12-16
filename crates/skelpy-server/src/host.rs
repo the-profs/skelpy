@@ -344,7 +344,7 @@ impl Host {
         let page = digest(&format!(
             "{}\0{}\0{}",
             skelpy_core::VERSION,
-            if self.opts.embedded { self.opts.runtime.as_str() } else { "" },
+            if self.opts.embedded { std::str::from_utf8(page::RUNTIME_JS.plain).unwrap_or("") } else { "" },
             self.page_html()
         ));
         if let Some((held, held_page, drawn)) = &self.versions

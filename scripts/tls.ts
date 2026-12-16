@@ -40,7 +40,11 @@ const proxy = Bun.serve<{ headers: Record<string, string>; relay?: Relay }>({
       return srv.upgrade(req, { data: { headers } }) ? undefined : new Response("upgrade failed", { status: 400 });
     }
     const res = await fetch(`http://${upstream.host}${url.pathname}${url.search}`, { method: req.method, headers, body: req.body, redirect: "manual" });
-    return new Response(res.body, { status: res.status, headers: res.headers });
+    // Bun's fetch gives the body as it was before the server compressed it, so it is sent on as that.
+    const back = new Headers(res.headers);
+    back.delete("content-encoding");
+    back.delete("content-length");
+    return new Response(res.body, { status: res.status, headers: back });
   },
   websocket: {
     open(ws) {

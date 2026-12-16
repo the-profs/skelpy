@@ -44,8 +44,6 @@ pub struct Options {
     pub hostname: Option<String>,
     /// Whether this is a built server, which says no cause and asks no window for an audit.
     pub embedded: bool,
-    /// The browser's runtime, served at `/runtime.js`.
-    pub runtime: String,
     /// Whether a proxy in front of this server is trusted to say the address and the scheme of who asked,
     /// `SKELPY_TRUST_PROXY=1`.
     pub trust_proxy: bool,
