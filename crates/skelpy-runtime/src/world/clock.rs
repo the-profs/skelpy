@@ -120,7 +120,8 @@ impl World {
     // The earliest time a job of `after` or of `every` is due.
     pub(crate) fn job_due(&self) -> Option<i64> {
         let c = &self.c;
-        let after = self.st.pending.iter().map(|job| job.at);
+        // A job whose call waits off the world is not due again meanwhile.
+        let after = self.st.pending.iter().filter(|job| !self.in_flight.contains(&job_key(job))).map(|job| job.at);
         let every = self.every.iter().filter(|job| c.everies[job.at_job].ms > 0).map(|job| job.at);
         after.chain(every).min()
     }
@@ -130,7 +131,13 @@ impl World {
     // events, runs in the next.
     fn fire_jobs(&mut self) -> Result<(), Thrown> {
         let now = self.due_now.unwrap_or(self.st.time);
-        let due: Vec<PendingJob> = self.st.pending.iter().filter(|job| job.at <= now).cloned().collect();
+        let due: Vec<PendingJob> = self
+            .st
+            .pending
+            .iter()
+            .filter(|job| job.at <= now && !self.in_flight.contains(&job_key(job)))
+            .cloned()
+            .collect();
         for job in due {
             let clock = self.st.clock_id.clone();
             // On a node of a cluster, a job whose domain is another node's is sent there as a message.
@@ -140,9 +147,14 @@ impl World {
             }
             let before = self.st.seq;
             let outer = std::mem::replace(&mut self.given_tenant, super::tenant::Given::of(job.tenant.as_ref()));
-            let outcome = self.call_in(&job.name, "clock", job.args.clone(), Some(clock));
+            // On a server, a job whose call asks another system waits for it off the world, and stays a job until its
+            // call ends.
+            let outcome = self.clock_call(&job.name, job.args.clone(), super::call::Origin::Job(job_key(&job)));
             self.given_tenant = outer;
-            let outcome = outcome?;
+            let Some(outcome) = outcome? else {
+                self.in_flight.insert(job_key(&job));
+                continue;
+            };
             let place = self.st.pending.iter().position(|held| *held == job);
             if self.st.seq > before {
                 if let Some(place) = place {
@@ -195,7 +207,8 @@ impl World {
                     continue;
                 }
                 let Some(key) = self.every[place].daily.clone() else {
-                    self.call_in(&job.name, "clock", args, Some(clock))?;
+                    // A call that waits off the world ends on its own, and the next period is not held for it.
+                    self.clock_call(&job.name, args, super::call::Origin::Reply)?;
                     self.every[place].at += job.ms;
                     continue;
                 };
@@ -203,10 +216,13 @@ impl World {
                 // restart knows the day's run happened and does not run it again.
                 let before = self.st.seq;
                 self.running_every = Some(key.clone());
-                let outcome = self.call_in(&job.name, "clock", args.clone(), Some(clock));
+                let daily =
+                    super::call::Origin::Daily { name: job.name.to_string(), args: args.clone(), key: key.clone() };
+                let outcome = self.clock_call(&job.name, args.clone(), daily);
                 self.running_every = None;
-                let outcome = outcome?;
-                if self.st.seq == before {
+                if let Some(outcome) = outcome?
+                    && self.st.seq == before
+                {
                     self.refused(&job.name, args, &outcome, vec![every_mark(&key)]);
                 }
                 let at = self.every[place].at;
@@ -214,6 +230,26 @@ impl World {
             }
         }
         Ok(())
+    }
+
+    // A call of the clock: none when, on a server, it waits off the world for another system, and ends later as what
+    // made it says.
+    fn clock_call(
+        &mut self,
+        name: &str,
+        args: Vec<Value>,
+        origin: super::call::Origin,
+    ) -> Result<Option<Outcome>, Thrown> {
+        let clock = self.st.clock_id.clone();
+        if !self.outside.off_world {
+            return self.call_in(name, "clock", args, Some(clock)).map(Some);
+        }
+        self.made_by = origin;
+        self.last_suspended = None;
+        let asked = super::call::Asked { waits: true, ..super::call::Asked::default() };
+        let (outcome, _) = self.call_asked(name, "clock", args, Some(clock), asked);
+        self.made_by = super::call::Origin::Reply;
+        Ok(if self.last_suspended.take().is_some() { None } else { Some(outcome) })
     }
 
     // The event of a job the clock ran that was refused: it writes nothing and says why, and a replay of the log reads
@@ -321,7 +357,7 @@ impl World {
 }
 
 // What a job of `after` is known by while it waits to be tried again: its effect, its arguments, and who sent it.
-fn job_key(job: &PendingJob) -> String {
+pub(crate) fn job_key(job: &PendingJob) -> String {
     let args: Vec<String> = job.args.iter().map(Value::key).collect();
     format!("{}\0{}\0{}", job.name, job.owner.as_deref().unwrap_or(""), args.join("\0"))
 }

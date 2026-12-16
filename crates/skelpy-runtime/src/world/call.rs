@@ -93,6 +93,25 @@ pub(crate) struct Suspended {
     key: String,
     call: Waiter,
     answers: std::collections::HashMap<String, Result<crate::outside::Answer, String>>,
+    origin: Origin,
+    gate_key: String,
+}
+
+/// What made a call that waits off the world, which says what is done when it ends: a window or the operator is
+/// answered; a job of `after` leaves the jobs, and is written refused when it did not commit; a day's run of `every` is
+/// written refused when it did not commit; a gate's message is taken by its key once it committed, and its sender is
+/// answered.
+#[derive(Clone, Debug, Default)]
+pub(crate) enum Origin {
+    #[default]
+    Reply,
+    Job(String),
+    Daily {
+        name: String,
+        args: Vec<Value>,
+        key: String,
+    },
+    Gate(String),
 }
 
 /// A call of a window that waited behind another and has run since: the window, the id it gave the call, and how it
@@ -139,6 +158,12 @@ impl World {
         self.call_asked(effect, as_, args, None, Asked { id: id.map(str::to_string), keep: true, waits: true })
     }
 
+    /// A server does off the world what is asked of other systems over the network: a call's reads, as a call that waits
+    /// says, and the writes sent through the outbox.
+    pub fn ask_off_world(&mut self) {
+        self.outside.off_world = true;
+    }
+
     /// What the calls that wait asked of other systems since this was last asked, each by its ticket: to be done off the
     /// world, and its answer given back to `answered` with the ticket.
     pub fn take_asks(&mut self) -> Vec<(u64, crate::outside::Ask)> {
@@ -148,19 +173,84 @@ impl World {
     /// What another system answered a call that waits for it: the call is run again with every answer it has, and is
     /// answered once it ends, as a call that waited behind another is; or it asks again.
     pub fn answered(&mut self, ticket: u64, answer: Result<crate::outside::Answer, String>) {
-        let Some(Suspended { key, call, mut answers }) = self.suspended.remove(&ticket) else { return };
+        // A write is delivered with what it came to when the outbox is next delivered.
+        if let Some(key) = self.writing.remove(&ticket) {
+            let written = match answer {
+                Ok(crate::outside::Answer::Written(written)) => written,
+                Ok(_) => Err(("the database answered a write with something else".into(), true)),
+                Err(why) => Err((why, true)),
+            };
+            self.written.insert(key, written);
+            if self.delivery.auto
+                && let Err(thrown) = self.deliver_crossings()
+            {
+                self.server_log(thrown.said().to_string());
+            }
+            return;
+        }
+        let Some(Suspended { key, call, mut answers, origin, gate_key }) = self.suspended.remove(&ticket) else {
+            return;
+        };
         answers.insert(key, answer);
         let reply = call.asked.id.clone().map(|id| (call.as_.clone(), id));
+        let (effect, args) = (call.effect.clone(), call.args.clone());
+        let before = self.st.seq;
+        // It is run again as it was run: with the gate's key, or as the day's run of `every`, and in its organisation;
+        // one that waits again keeps what made it.
         let outer = std::mem::replace(&mut self.given_tenant, call.tenant);
+        let outer_gate = std::mem::replace(&mut self.turn.gate_key, gate_key);
+        let every = match &origin {
+            Origin::Daily { key, .. } => Some(key.clone()),
+            _ => self.running_every.clone(),
+        };
+        let outer_every = std::mem::replace(&mut self.running_every, every);
+        self.made_by = origin.clone();
         self.rerun = Some(answers);
+        self.last_suspended = None;
         let (outcome, _) =
             self.call_asked(&call.effect, &call.as_, call.args, call.caller, Asked { keep: false, ..call.asked });
         self.rerun = None;
+        self.made_by = Origin::Reply;
+        self.running_every = outer_every;
+        self.turn.gate_key = outer_gate;
         self.given_tenant = outer;
+        if self.last_suspended.take().is_some() {
+            return;
+        }
+        self.ended(origin, &effect, args, &outcome, before);
         if let Some((window, id)) = reply
             && !matches!(outcome, Outcome::Waiting)
         {
             self.woken.push(Woken { window, id, outcome });
+        }
+    }
+
+    // What is done when a call that waited off the world ends, by what made it.
+    fn ended(&mut self, origin: Origin, effect: &str, args: Vec<Value>, outcome: &Outcome, before: i64) {
+        match origin {
+            Origin::Reply => {}
+            Origin::Job(key) => {
+                self.in_flight.remove(&key);
+                if let Some(place) = self.st.pending.iter().position(|job| super::clock::job_key(job) == key) {
+                    self.st.pending.remove(place);
+                    self.retries.remove(&key);
+                    if !outcome.ok() {
+                        self.refused(effect, args, outcome, Vec::new());
+                    }
+                }
+            }
+            Origin::Daily { name, args, key } => {
+                if !outcome.ok() {
+                    self.refused(&name, args, outcome, vec![super::clock::every_mark(&key)]);
+                }
+            }
+            Origin::Gate(token) => {
+                if self.st.seq > before {
+                    self.gate_keys.insert(token.clone());
+                    let now = self.st.now();
+                    self.gate_seen.insert(token, now);
+                }
+            }
         }
     }
 
@@ -329,6 +419,9 @@ impl World {
                 return Ok((Outcome::Failed("busy".into()), Kept::default()));
             }
             self.tickets += 1;
+            self.last_suspended = Some(self.tickets);
+            let origin = std::mem::take(&mut self.made_by);
+            let gate_key = self.turn.gate_key.clone();
             let call = Waiter {
                 effect: effect.to_string(),
                 as_: as_.into(),
@@ -339,7 +432,7 @@ impl World {
                 at: self.st.time,
                 wall: super::serve::wall_clock(),
             };
-            self.suspended.insert(self.tickets, Suspended { key, call, answers });
+            self.suspended.insert(self.tickets, Suspended { key, call, answers, origin, gate_key });
             self.asks.push((self.tickets, ask));
             return Ok(answer);
         }

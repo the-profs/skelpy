@@ -159,7 +159,10 @@ impl World {
     /// The earliest time something falls due, on the wall clock: a job of `after` or of `every`, or a message to send.
     #[must_use]
     pub fn next_due(&self) -> Option<i64> {
-        let messages = self.st.outbox.iter().map(|(_, crossing)| crossing.at);
+        // A message due already is delivered at the end of each turn, and one that is held, by a write off the world or
+        // by an effect another call holds, is tried again then: the clock wakes for those due later.
+        let now = self.st.time;
+        let messages = self.st.outbox.iter().map(|(_, crossing)| crossing.at).filter(|at| *at > now);
         self.job_due().into_iter().chain(messages).min()
     }
 
@@ -373,6 +376,12 @@ impl World {
     /// HMAC-SHA-256 under the gate's secret, compared in a time that does not depend on how much of it matches; run as
     /// the gate, once for its key. A message not signed so is refused with nothing said of why.
     pub fn deliver(&mut self, gate: &str, body: &str, signature: &str) -> Delivered {
+        self.deliver_as(gate, body, signature, None)
+    }
+
+    /// A message through a gate, as a server takes it: with an id, by which a call that waits off the world for another
+    /// system is answered once it ends, as a window's is.
+    pub fn deliver_as(&mut self, gate: &str, body: &str, signature: &str, id: Option<&str>) -> Delivered {
         let refused = |failure: &str, why: Option<String>| Delivered {
             outcome: Outcome::Failed(failure.into()),
             duplicate: false,
@@ -425,7 +434,7 @@ impl World {
         };
         let token = format!("{gate}\0{token}");
         let duplicate = self.gate_keys.contains(&token);
-        let outcome = self.take_from_gate(gate, &listed.name, args, &token);
+        let outcome = self.take_from_gate_as(gate, &listed.name, args, &token, id);
         Delivered { outcome, duplicate, why: None }
     }
 }

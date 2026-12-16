@@ -212,6 +212,32 @@ pub enum Ask {
         /// What it is asked.
         asked: Asked,
     },
+    /// A write sent through the outbox to a database over the network, once by its key.
+    Write {
+        /// The databases, shared with the world, whose connection to this one the write takes.
+        databases: Arc<Mutex<Databases>>,
+        /// The secret that names the database.
+        secret: skelpy_core::syntax::ast::Secret,
+        /// Its address.
+        address: String,
+        /// The folder a relative path is read from.
+        data_dir: std::path::PathBuf,
+        /// The statement.
+        sql: String,
+        /// The values of its parameters.
+        params: Vec<Value>,
+        /// The key it is written once by, and the hash of what it writes.
+        key: String,
+        /// The hash of its statement and values.
+        hash: String,
+    },
+    /// What a service holds of a person deleted, as `forget` asks it.
+    Delete {
+        /// Its client.
+        client: http::Client,
+        /// The path.
+        path: String,
+    },
 }
 
 /// What another system answered a call that waited for it: the rows of a read, with how the database's columns read, or
@@ -222,6 +248,8 @@ pub enum Answer {
     Rows(Vec<Vec<(String, rows::Cell)>>, rows::Cells),
     /// The text.
     Text(String),
+    /// What a write came to, or why it was not done and whether it may be done later.
+    Written(Result<Written, (String, bool)>),
 }
 
 impl Ask {
@@ -238,6 +266,21 @@ impl Ask {
                 Ok(Answer::Rows(rows, link.cells()))
             }
             Ask::Answer { client, asked } => client.answer(&asked).map(Answer::Text).map_err(|failed| failed.message),
+            Ask::Write { databases, secret, address, data_dir, sql, params, key, hash } => {
+                let mut databases = databases.lock().unwrap_or_else(PoisonError::into_inner);
+                // An address that is not set is a server that is not ready yet, which an operator mends.
+                let written = match databases.link(&secret.name, &secret, &address, &data_dir) {
+                    Ok(link) => link.exec(&sql, &params, &key, &hash),
+                    Err(why) => Err((why, true)),
+                };
+                Ok(Answer::Written(written))
+            }
+            Ask::Delete { client, path } => Ok(Answer::Written(
+                client
+                    .answer(&Asked::Delete(path))
+                    .map(|_| Written::Done)
+                    .map_err(|why| (why.message.clone(), why.again())),
+            )),
         }
     }
 }
@@ -259,6 +302,9 @@ pub struct Outside {
     pub(crate) answers: HashMap<String, Result<Answer, String>>,
     /// What the call now running asked, by its key, which it waits for.
     pub(crate) asked: Option<(String, Ask)>,
+    /// Whether a server does off the world what is asked of other systems over the network: a write through the outbox
+    /// goes, and the world delivers what it came to when it is answered.
+    pub(crate) off_world: bool,
 }
 
 impl Default for Outside {
@@ -271,6 +317,7 @@ impl Default for Outside {
             waits: false,
             answers: HashMap::new(),
             asked: None,
+            off_world: false,
         }
     }
 }
@@ -287,6 +334,7 @@ impl Outside {
             waits: false,
             answers: HashMap::new(),
             asked: None,
+            off_world: false,
         }
     }
 

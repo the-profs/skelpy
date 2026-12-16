@@ -392,7 +392,15 @@ pub struct World {
     suspended: HashMap<u64, call::Suspended>,
     asks: Vec<(u64, crate::outside::Ask)>,
     tickets: u64,
+    // The writes a server sent off the world, their keys by their tickets, and what each came to once answered.
+    writing: HashMap<u64, String>,
+    written: HashMap<String, Result<crate::outside::Written, (String, bool)>>,
     rerun: Option<HashMap<String, Result<crate::outside::Answer, String>>>,
+    // What makes the call about to run, should it wait off the world; the ticket of the last call that did; and the jobs
+    // of `after` whose call waits, by their keys, which are not run again meanwhile.
+    made_by: call::Origin,
+    last_suspended: Option<u64>,
+    in_flight: HashSet<String>,
     /// How the messages a commit sends are delivered.
     pub delivery: Delivery,
 
@@ -511,7 +519,12 @@ impl World {
             suspended: HashMap::new(),
             asks: Vec::new(),
             tickets: 0,
+            writing: HashMap::new(),
+            written: HashMap::new(),
             rerun: None,
+            made_by: call::Origin::Reply,
+            last_suspended: None,
+            in_flight: HashSet::new(),
             delivery: Delivery { auto: true, running: false },
             last_crossing: None,
             origin,
