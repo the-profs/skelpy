@@ -1,7 +1,8 @@
 // What the language costs where it computes: a call that reads every row of a collection and works out a total, a
 // count, and a list of each, as a report does, over 10 000 rows and over 100 000. A report reads every row, so ten
-// times the rows cost ten times as much, and somewhat more as they outgrow the processor's caches; it exits with 1 when
-// they cost more than `limit` times, which is how an evaluator whose cost of a row grows with the rows shows up.
+// times the rows cost ten times as much, and up to twice that as they outgrow the processor's caches, which differ from
+// one machine to another; it exits with 1 when they cost more than `limit` times, which an evaluator whose cost of a
+// row grows with the rows passes, as one that reads every row for each row costs a hundred times.
 import { World } from "../src/runtime/world.ts";
 import { program } from "./program.ts";
 import { vint } from "../src/value/value.ts";
@@ -31,7 +32,7 @@ const source = `
   }
 `;
 const sample = 21;
-const limit = 20;
+const limit = 40;
 
 function cost(rows: number): number {
   const world = new World(program(source, VIEW));
