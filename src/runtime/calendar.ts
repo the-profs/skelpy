@@ -1,7 +1,10 @@
 // The wall time of a place, for `every 1.day at "03:00" in "Europe/Rome"`. An instant is milliseconds since the
-// epoch, as every time of the log is. The rules of a time zone come from the system's time zone data (Intl), so a
-// change of the clocks for summer is where the zone says it is, and not a fixed offset.
+// epoch, as every time of the log is. The offsets of each time zone from 1970 to 2100 are one table that both builds
+// read (crates/skelpy-core/data/offsets.txt, which `bun scripts/zones.ts` writes from the time-zone database), so a
+// change of the clocks for summer is where the zone says it is, and a job at a time of day runs at the same instant
+// on every system.
 
+import offsetsText from "../../crates/skelpy-core/data/offsets.txt" with { type: "text" };
 import zonesText from "../../crates/skelpy-core/data/zones.txt" with { type: "text" };
 
 const DAY = 86_400_000;
@@ -36,19 +39,67 @@ function formatOf(zone: string): Intl.DateTimeFormat {
   return format;
 }
 
-// The wall time in the zone at an instant, written as if it were UTC: its year, month, day, hour, and minute.
-function wall(instant: number, zone: string): number {
-  const parts: Record<string, number> = {};
-  for (const part of formatOf(zone).formatToParts(new Date(instant))) if (part.type !== "literal") parts[part.type] = Number(part.value);
-  // Date.UTC reads a year below 100 as one of the 1900s, so the year is set on its own.
-  const date = new Date(Date.UTC(2000, parts.month! - 1, parts.day!, parts.hour!, parts.minute!, parts.second!));
-  date.setUTCFullYear(parts.year!);
-  return date.getTime();
+// The changes of a zone's offset: the instant of each, in seconds since the epoch, and the offset in seconds before the
+// first and from each one on.
+type Changes = { at: number[]; offset: number[] };
+
+// The table starts at 1970, and each change is counted from the one before.
+const FROM = Date.UTC(1970, 0, 1) / 1000;
+let table: Map<string, Changes> | null = null;
+
+function readTable(): Map<string, Changes> {
+  const found = new Map<string, Changes>();
+  const links: [string, string][] = [];
+  for (const line of offsetsText.trim().split("\n")) {
+    const parts = line.split(" ");
+    if (parts.length === 1) {
+      const [name, same] = line.split("=");
+      links.push([name!, same!]);
+      continue;
+    }
+    const changes: Changes = { at: [], offset: [Number(parts[1])] };
+    let at = FROM;
+    for (const piece of parts.slice(2)) {
+      const cut = piece.indexOf(":");
+      at += parseInt(piece.slice(0, cut), 36);
+      changes.at.push(at);
+      changes.offset.push(Number(piece.slice(cut + 1)));
+    }
+    found.set(parts[0]!.toLowerCase(), changes);
+  }
+  for (const [name, same] of links) found.set(name.toLowerCase(), found.get(same.toLowerCase())!);
+  return found;
 }
 
-// How far the zone's clock is ahead of UTC at an instant.
+// An offset from UTC a program writes as its zone, `+01:00`, `-0530`, or `+01`, in seconds; null for a name.
+function fixedOffset(zone: string): number | null {
+  const match = /^([+-])([01]\d|2[0-3])(?::?([0-5]\d))?$/.exec(zone);
+  if (!match) return null;
+  return (match[1] === "-" ? -1 : 1) * (Number(match[2]) * 3600 + Number(match[3] ?? 0) * 60);
+}
+
+// How far the zone's clock is ahead of UTC at an instant, to the second.
 function offsetAt(instant: number, zone: string): number {
-  return wall(Math.floor(instant / 1000) * 1000, zone) - Math.floor(instant / 1000) * 1000;
+  const fixed = fixedOffset(zone);
+  if (fixed !== null) return fixed * 1000;
+  table ??= readTable();
+  const changes = table.get(zone.toLowerCase());
+  if (!changes) return 0;
+  const seconds = Math.floor(instant / 1000);
+  // The last change at or before the instant.
+  let low = 0;
+  let high = changes.at.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (changes.at[middle]! <= seconds) low = middle + 1;
+    else high = middle;
+  }
+  return changes.offset[low]! * 1000;
+}
+
+// The wall time in the zone at an instant, to the second, written as if it were UTC.
+function wall(instant: number, zone: string): number {
+  return Math.floor(instant / 1000) * 1000 + offsetAt(instant, zone);
 }
 
 // The instant at which the clocks of the zone show a wall time. A wall time that happens twice, when the clocks go
