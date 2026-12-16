@@ -69,21 +69,15 @@ jobs:
         run: rustup toolchain install
       - name: The cases, against the TypeScript build
         run: cargo run --locked --release -p skelpy-conformance -- conformance/cases -- bun src/serve/cli.ts
-      # What the Rust build runs yet, held as the TypeScript build is: `check`, `check --log`, `place`, and `test` of every
-      # program of the cases, and the flows that are only those (docs/foundation-roadmap.md, steps B3, B6, and B7). The case
-      # left out runs commands of the tools (B10).
-      - name: The steps of check, place, and test, against the Rust build
+      # Every case against the Rust build but those of the commands it does not have yet (docs/foundation-roadmap.md,
+      # step B10): `agents`, `explain`, `mcp`, `move`, the packages, `graph`, and `person`, which the examples, the
+      # projects, and the logs run.
+      - name: The cases, against the Rust build
         shell: bash
         run: |
           cargo build --locked --release -p skelpy
-          cargo run --locked --release -p skelpy-conformance -- --steps check,place,test --skip conformance/cases/flows/command/packages conformance/cases/check conformance/cases/harvest conformance/cases/flows/command conformance/cases/flows/examples conformance/cases/flows/projects conformance/cases/flows/eval conformance/cases/flows/logs -- target/release/skelpy${{ runner.os == 'Windows' && '.exe' || '' }}
-      # The flows the Rust build runs whole (steps B6 to B8): the server's with the nodes of a cluster, the operator's
-      # commands, and the commands whose every step it has. The others run commands of the tools (B10).
-      - name: The flows the Rust build runs whole
-        shell: bash
-        run: |
-          flows=conformance/cases/flows
-          cargo run --locked --release -p skelpy-conformance -- $flows/server $flows/eval $flows/command/call $flows/command/checkdb $flows/command/daily $flows/command/every $flows/command/fix $flows/command/help $flows/command/operator $flows/command/place $flows/command/simulate $flows/command/views -- target/release/skelpy${{ runner.os == 'Windows' && '.exe' || '' }}
+          cases=conformance/cases
+          cargo run --locked --release -p skelpy-conformance -- --skip $cases/flows/command/agents,$cases/flows/command/explain,$cases/flows/command/mcp,$cases/flows/command/move,$cases/flows/command/packages,$cases/flows/examples/bistro,$cases/flows/examples/notes,$cases/flows/examples/register,$cases/flows/examples/rooms,$cases/flows/examples/signup,$cases/flows/examples/stock,$cases/flows/logs/checkpoint,$cases/flows/logs/file,$cases/flows/logs/format-1,$cases/flows/logs/format-1-0.1,$cases/flows/logs/format-2,$cases/flows/logs/format-3,$cases/flows/logs/sqlite,$cases/flows/projects/booking,$cases/flows/projects/courses,$cases/flows/projects/teams $cases -- target/release/skelpy${{ runner.os == 'Windows' && '.exe' || '' }}
       # The harvested cases and the flows are what the TypeScript build says today: made again, they are what is
       # committed.
       - name: The harvest and the flows are current

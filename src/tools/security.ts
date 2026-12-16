@@ -289,7 +289,7 @@ export function sbomOf(prog: Program, product: Product, lock: Lock | null, fileB
   const components: Record<string, unknown>[] = [
     { type: "framework", "bom-ref": "skelpy", name: "skelpy", version: product.skelpy, purl: `pkg:github/the-profs/skelpy@v${product.skelpy}` },
     { type: "platform", "bom-ref": "bun", name: "bun", version: product.runtime, purl: `pkg:github/oven-sh/bun@bun-v${product.runtime}` },
-    ...Object.entries(lock?.packages ?? {}).sort(([a], [b]) => a.localeCompare(b)).map(([name, pkg]) => ({ type: "library", "bom-ref": `package:${name}`, name, version: pkg.version, hashes: [{ alg: "SHA-256", content: pkg.hash }] })),
+    ...Object.entries(lock?.packages ?? {}).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([name, pkg]) => ({ type: "library", "bom-ref": `package:${name}`, name, version: pkg.version, hashes: [{ alg: "SHA-256", content: pkg.hash }] })),
     ...[...prog.widgets.values()].flatMap((widget) => {
       const bytes = fileBytes(widget.path);
       return [{ type: "file", "bom-ref": `widget:${widget.path}`, name: widget.path, ...(bytes ? { hashes: [{ alg: "SHA-256", content: sha(bytes) }] } : {}) }];

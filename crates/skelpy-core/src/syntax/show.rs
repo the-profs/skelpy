@@ -179,3 +179,21 @@ pub fn show_param(param: &Param) -> String {
         param.personal.as_ref().map_or_else(|| param.name.clone(), |of| format!("personal {} of {of}", param.name));
     format!("{}{name}: {}", if param.secret { "secret " } else { "" }, show_type(&param.ty))
 }
+
+/// A duration as a person reads it: in years or days when it is a whole number of them, else in milliseconds.
+#[must_use]
+pub fn show_duration(ms: f64) -> String {
+    const DAY: f64 = 86_400_000.0;
+    let say = |n: f64, unit: &str| {
+        let shown = crate::value::json::js_number(n);
+        let plural = if shown == "1" { "" } else { "s" };
+        format!("{shown} {unit}{plural}")
+    };
+    if ms % (365.0 * DAY) == 0.0 {
+        return say(ms / (365.0 * DAY), "year");
+    }
+    if ms % DAY == 0.0 {
+        return say(ms / DAY, "day");
+    }
+    format!("{} ms", crate::value::json::js_number(ms))
+}
