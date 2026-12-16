@@ -3,12 +3,14 @@
 //! messages, is read back from the events that sent them and the events that took them.
 
 use super::World;
+use super::checkpoint::Base;
 use super::scope::Mode;
 use crate::log::keys::{Sealed, open_value};
 use crate::log::old::read_old;
 use skelpy_core::check::program::Program;
 use skelpy_core::check::schema::{RecordHeader, schema_problems};
 use skelpy_core::check::value_kind::argument_error;
+use skelpy_core::log::checkpoint::CheckpointData;
 use skelpy_core::log::event::{
     CROSS, Event, LOG_FORMAT, PendingJob, carried_key, event_from, foreign_deliveries, int_of, replay_pending, text_of,
 };
@@ -104,48 +106,101 @@ impl World {
     /// The events of a log read into this world, which has done nothing yet: its state folded from them, and what waits
     /// read back from them.
     pub fn read_log(&mut self, root: &Root, events: Vec<Event>) {
-        self.st.seq = root.seq;
-        self.st.time = root.time;
+        self.read_from(root, None, events);
+    }
+
+    /// The events of a log read into this world, which has done nothing yet, after the checkpoint `start` when there is
+    /// one, which stands for the events before it, under the names the program gives now.
+    pub(crate) fn read_from(&mut self, root: &Root, start: Option<&CheckpointData>, events: Vec<Event>) {
+        self.st.seq = root.seq.max(start.map_or(0, |start| start.seq));
+        self.st.time = root.time.max(start.map_or(0, |start| start.time));
         for event in &events {
             self.st.seq = self.st.seq.max(event.seq);
             self.st.time = self.st.time.max(event.time);
         }
-        let next = events.iter().map(|event| event.next).fold(root.next, i64::max);
+        let next =
+            events.iter().map(|event| event.next).fold(root.next.max(start.map_or(0, |start| start.next_id)), i64::max);
         self.next_id = u32::try_from(next.max(1)).unwrap_or(u32::MAX);
         // A gate the log knows keeps its identity, which a person's `allow` and the gate's answered messages hold.
+        let known: Vec<(String, Value)> = match start {
+            Some(start) => start.gate_ids.iter().map(|(name, id)| (name.to_string(), id.clone())).collect(),
+            None => root.gates.clone(),
+        };
         for (name, id) in &mut self.st.gates {
-            if let Some((_, known)) = root.gates.iter().find(|(gate, _)| **gate == **name) {
-                id.clone_from(known);
+            if let Some((_, held)) = known.iter().find(|(gate, _)| **gate == **name) {
+                id.clone_from(held);
+            }
+        }
+        if let Some(start) = start {
+            // The state the checkpoint kept, at the versions of its records now.
+            let schema: HashMap<&str, i64> = start.schema.iter().map(|(name, version)| (name, *version)).collect();
+            for (name, value) in start.shared.iter() {
+                if let Some(&at) = self.c.shared_at.get(name) {
+                    self.st.shared[at] = self.migrate(value.clone(), &schema);
+                }
             }
         }
         self.fold(&events);
-        self.st.pending = replay_pending(&events, Vec::new());
-        self.gate_keys = events.iter().map(|event| event.gate_key.clone()).filter(|key| !key.is_empty()).collect();
+        self.st.pending = replay_pending(&events, start.map(|start| start.pending.clone()).unwrap_or_default());
+        self.gate_keys = start
+            .map(|start| start.gate_keys.clone())
+            .unwrap_or_default()
+            .into_iter()
+            .chain(events.iter().map(|event| event.gate_key.clone()))
+            .filter(|key| !key.is_empty())
+            .collect();
         self.done_cross = self
             .gate_keys
             .iter()
             .filter(|key| key.starts_with(CROSS))
             .map(|key| carried_key(key).to_string())
             .collect();
-        self.cross_hash = HashMap::new();
-        self.st.outbox = fold_crossings(&events, Outbox::default(), &mut self.done_cross, &mut self.cross_hash, false);
-        self.st.forget_done = root.forgotten.iter().cloned().collect();
-        self.deliveries = foreign_deliveries(&events, &[]);
+        self.cross_hash = start
+            .map(|start| start.cross_hash.iter().map(|(key, hash)| (key.to_string(), hash.clone())).collect())
+            .unwrap_or_default();
+        let outbox = start.map_or_else(Outbox::default, |start| Outbox::from(start.outbox.clone()));
+        self.st.outbox = fold_crossings(&events, outbox, &mut self.done_cross, &mut self.cross_hash, false);
+        self.st.forget_done = root
+            .forgotten
+            .iter()
+            .cloned()
+            .chain(start.map(|start| start.forget_done.clone()).unwrap_or_default())
+            .collect();
+        self.deliveries = foreign_deliveries(&events, start.map_or(&[], |start| &start.deliveries));
+        if let Some(start) = start {
+            for (key, sets) in start.released.iter() {
+                self.rel.past.insert(key.to_string(), sets.iter().map(|rows| rows.iter().cloned().collect()).collect());
+            }
+        }
         for event in &events {
             self.note_release(event);
         }
         // Each call that committed with an id is answered again from its event, and never run again.
-        self.answers.answered = events
-            .iter()
-            .filter(|event| !event.call.is_empty())
-            .map(|event| (skelpy_core::log::event::call_key(&event.caller, &event.call), event.seq))
-            .collect();
+        self.answers.answered = start
+            .map(|start| start.answered.iter().map(|(key, seq)| (key.to_string(), *seq)).collect())
+            .unwrap_or_default();
+        self.answers.answered.extend(
+            events
+                .iter()
+                .filter(|event| !event.call.is_empty())
+                .map(|event| (skelpy_core::log::event::call_key(&event.caller, &event.call), event.seq)),
+        );
+        self.next_ord_base = start.map(|start| start.next_ord.clone()).unwrap_or_default();
+        self.base = start.map(|start| Base {
+            count: start.events,
+            seq: start.seq,
+            marks: start.marks.iter().map(|(subject, places)| (subject.to_string(), places.clone())).collect(),
+            answered: start.answered.iter().map(|(key, seq)| (key.to_string(), *seq)).collect(),
+            every_last: start.every_last.iter().map(|(key, at)| (key.to_string(), *at)).collect(),
+        });
         self.st.log = events;
         self.reindex();
         for at in 0..self.every.len() {
             let name = self.c.everies[self.every[at].at_job()].name.clone();
-            let last =
-                self.st.log.iter().rev().find(|event| *event.name == *name).map_or(self.st.time, |event| event.time);
+            let last = self.st.log.iter().rev().find(|event| *event.name == *name).map(|event| event.time);
+            let last = last
+                .or_else(|| self.base.as_ref().and_then(|base| base.every_last.get(&format!("effect:{name}")).copied()))
+                .unwrap_or(self.st.time);
             self.every[at].due_after(&self.c, last);
         }
     }
@@ -246,8 +301,12 @@ impl World {
     }
 
     /// What the events after a place in the log changed, by name, in the order each was first changed: a write of rows
-    /// as the patch it is, and any other value as it is now, brought to the versions of its records.
-    pub(crate) fn patches_since(&mut self, seq: i64) -> Vec<(Arc<str>, Value)> {
+    /// as the patch it is, and any other value as it is now, brought to the versions of its records. None when the events
+    /// in memory do not reach back to the place, as for a world opened from a checkpoint after it.
+    pub(crate) fn patches_since(&mut self, seq: i64) -> Option<Vec<(Arc<str>, Value)>> {
+        if self.base.as_ref().is_some_and(|base| seq < base.seq) {
+            return None;
+        }
         let events: Vec<Event> = self.st.log.iter().filter(|event| event.seq > seq).cloned().collect();
         let mut changed = Vec::new();
         for event in events {
@@ -259,7 +318,7 @@ impl World {
                 super::surface::put(&mut changed, name, value);
             }
         }
-        changed
+        Some(changed)
     }
 
     // What an event let out by `declassify`, kept by the line of the release, so a total after a restart still differs
@@ -411,7 +470,7 @@ impl World {
         let frames: Vec<Value> = if embedded.is_empty() { values[1..].to_vec() } else { embedded };
         let events = events_of(prog, &frames, &keys)?;
         world.keys = keys;
-        world.read_whole(root, events)?;
+        world.read_whole(root, None, events)?;
         Ok(world)
     }
 
@@ -426,13 +485,18 @@ impl World {
         let mut world = World::new(prog.clone(), super::Ids::Random);
         world.delivery.auto = false;
         world.keys = keys.keys().clone();
-        world.read_whole(&opened.root, events)?;
+        world.read_whole(&opened.root, None, events)?;
         Ok(world)
     }
 
     /// The events of a log read into this world, which has done nothing yet, with what its root says; refused when the
     /// program would lose what the log holds.
-    pub(crate) fn read_whole(&mut self, root: &Value, events: Vec<Event>) -> Result<(), Vec<String>> {
+    pub(crate) fn read_whole(
+        &mut self,
+        root: &Value,
+        start: Option<&CheckpointData>,
+        events: Vec<Event>,
+    ) -> Result<(), Vec<String>> {
         let prog = self.prog.clone();
         let written: Vec<String> = events
             .iter()
@@ -443,7 +507,7 @@ impl World {
             .flatten()
             .filter(|name| !prog.shared.contains(name) && !prog.retired.contains(name))
             .collect();
-        self.read_log(&root_of(root), events);
+        self.read_from(&root_of(root), start, events);
         let lost = lost_by_program(&prog, &written, &self.st.pending, &self.st.outbox);
         if lost.is_empty() { Ok(()) } else { Err(lost) }
     }

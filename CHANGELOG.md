@@ -27,6 +27,7 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 
 ### Fixed
 
+- A window that connected again from a place in the log before the checkpoint a server opened from was sent what the events after the checkpoint changed, and nothing of what changed before it, so it kept showing values that were no longer so: a server that does not hold the events since its place sends it its screen whole.
 - The names a component's own values, its rows, and its folds are given when it is put in its place, `open'1`, were numbered across every program the process had compiled, so a program reloaded by `skelpy dev`, or taken over, gave a window's own values other names than before: they are numbered in each program from the first, the same each time it is compiled.
 - Under `skelpy dev --slow`, a patch a window's presence sent said the names, the flows, and the effect of the commit before it: it says what changed.
 - A test whose program has a job of `every` with a period of a second or less, `every 250.ms { tick() }`, never ended once it moved its clock with `at`: each run of the job moved the time a second on, past its next run. What falls due runs in the order it falls due, each at its time, so the job runs once for each period, and a job of `after` among them runs at its time too.

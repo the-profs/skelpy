@@ -7,6 +7,7 @@
 //! `forget` takes a person away, `session` keeps the windows, and `test` runs the tests.
 
 mod call;
+mod checkpoint;
 mod clock;
 mod compile;
 mod crossing;
@@ -364,6 +365,12 @@ pub struct World {
     // The people the commit being saved forgets, whose keys go once it is on disk, and the events it cleared.
     forgetting: Vec<String>,
     redacted: Vec<i64>,
+    // The events a forget cleared that are before the checkpoint the world was opened from, and the person each is
+    // cleared of, read from the store when the forget is saved.
+    redacted_base: Vec<(i64, Value)>,
+    // What a world opened from a checkpoint keeps of the events before it, and where its messages stood.
+    base: Option<checkpoint::Base>,
+    next_ord_base: skelpy_core::ordered::Ordered<i64>,
 }
 
 /// What the windows are sent under `skelpy dev`, which a built server sends none of.
@@ -444,6 +451,9 @@ impl World {
             disk_failed: None,
             forgetting: Vec::new(),
             redacted: Vec::new(),
+            redacted_base: Vec::new(),
+            base: None,
+            next_ord_base: skelpy_core::ordered::Ordered::default(),
         };
         let gates: Vec<Arc<str>> = world.prog.gates().map(|(_, gate)| Arc::from(gate.name.as_str())).collect();
         for name in gates {

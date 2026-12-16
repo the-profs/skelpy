@@ -133,14 +133,18 @@ impl World {
         caller: Option<Value>,
         asked: Asked,
     ) -> (Outcome, Kept) {
-        match self.call_with(effect, as_, args, caller, asked) {
+        let answer = match self.call_with(effect, as_, args, caller, asked) {
             Ok(answer) => answer,
             Err(thrown) => {
                 let said = thrown.said().to_string();
                 self.server_log(said);
                 (Outcome::Rejected("unavailable".into()), Kept::default())
             }
+        };
+        if self.writes.is_none() {
+            self.maybe_checkpoint();
         }
+        answer
     }
 
     // A call, which a mistake met before its statements run stops; within a call, the call of another effect, which

@@ -153,16 +153,14 @@ impl World {
     }
 
     /// A window that connects again from a place in the log it was sent: what changed since, or its screen whole when
-    /// the place is none or past the log.
+    /// the place is none, past the log, or before the events held in memory.
     ///
     /// # Errors
     /// When an expression the screen reads stops.
     pub fn reconnect(&mut self, session: &str, cursor: i64) -> Result<Value, Thrown> {
         self.session(session, None);
-        if cursor <= 0 || cursor > self.st.seq {
-            return self.snapshot(session, true);
-        }
-        let changed = self.patches_since(cursor);
+        let changed = if cursor <= 0 || cursor > self.st.seq { None } else { self.patches_since(cursor) };
+        let Some(changed) = changed else { return self.snapshot(session, true) };
         self.surf.last_patch_bytes = codec::size(&rec(changed.clone())).unwrap_or(usize::MAX);
         self.surf.last_changed = changed;
         self.snapshot(session, false)

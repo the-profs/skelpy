@@ -390,6 +390,31 @@ impl Store {
         Ok(None)
     }
 
+    /// The events up to this number, in their order, read from the segments that hold them.
+    ///
+    /// # Errors
+    /// When a segment does not read.
+    pub fn events_until(&self, seq: u64) -> Result<Vec<Value>, Trouble> {
+        let mut out = Vec::new();
+        for segment in &self.segments {
+            let bytes = fs::read(&segment.path)?;
+            let end = usize::try_from(segment.len).unwrap_or(usize::MAX).min(bytes.len());
+            let mut place = 12;
+            while place < end {
+                let Found::Frame(value, next) = read_frame(&bytes, place, self.salt.as_deref()) else {
+                    return damage(format!("unreadable log record at byte {place} of {}", segment.path.display()));
+                };
+                match seq_of(&value) {
+                    Some(at) if at > seq => return Ok(out),
+                    Some(_) => out.push(value),
+                    None => {}
+                }
+                place = next;
+            }
+        }
+        Ok(out)
+    }
+
     /// A checkpoint written, beside the last, of which only the last two are kept.
     ///
     /// # Errors

@@ -2549,6 +2549,8 @@ export class World {
   private baseMarks: Map<string, string[]> | null = null;
   private baseAnswered = new Map<string, bigint>();
   private baseEveryLast = new Map<string, bigint>();
+  // The last event before the events in memory, of a world opened from a checkpoint.
+  private baseSeq = 0n;
 
   // A log opened from a checkpoint: `bytes` hold the root and the frames after it, and `history` gives the events
   // before it as the store has them.
@@ -2563,6 +2565,7 @@ export class World {
       all: () => history.all().map((event) => renameEvent(this.prog.renames, event)),
     };
     this.baseMarks = start.marks;
+    this.baseSeq = start.seq;
     this.checkpointedAt = start.seq;
     const end = ingestLog(this.journal(), bytes, { reindex: () => this.reindex(), deliver: () => this.deliverCrossings() }, start);
     this.nameCallers();
@@ -3630,7 +3633,10 @@ export class World {
     return foldShared(this.journal(), until);
   }
 
-  patchesSince(seq: bigint): Record<string, Value> {
+  // What changed after an event, or null when the events in memory do not reach back to it, as for a world opened from
+  // a checkpoint after it.
+  patchesSince(seq: bigint): Record<string, Value> | null {
+    if (this.base && seq < this.baseSeq) return null;
     return patchesAfter(this.journal(), seq);
   }
 
