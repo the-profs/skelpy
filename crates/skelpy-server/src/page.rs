@@ -23,6 +23,16 @@ pub const ASSETS: &str = "/assets";
 /// A message of another system.
 pub const GATES: &str = "/gates";
 
+/// A window sends calls, values it keeps, and where it is, each a few kilobytes at most: a frame larger is not from a
+/// window of this program, and closes it before it is read.
+pub const WINDOW_FRAME_BYTES: usize = 1 << 20;
+/// The most the operator's route takes: a call, with its arguments.
+pub const OPERATOR_BYTES: usize = 1 << 20;
+/// The most a post of `/account` takes: a code, or a device.
+pub const ACCOUNT_BYTES: usize = 4 << 10;
+/// The most a request between nodes may hold: a node's copy of its whole state, to a node that holds none.
+pub const CLUSTER_BYTES: usize = 256 << 20;
+
 /// The browser's runtime, the client of the first build as it bundles it (`bun scripts/runtime.ts`), so a window of
 /// either build runs the same code.
 pub const RUNTIME_JS: &str = include_str!("../runtime.js");

@@ -67,3 +67,20 @@ fn a_backup_the_first_build_wrote_is_restored_into_the_store_and_its_people_keep
     let (ok, said, _) = skelpy_in(&dir, &["call", "bump", "app.sky"]);
     assert!(ok && said == "ok\n");
 }
+
+#[test]
+fn the_security_report_names_the_platform_the_program_runs_on_and_its_bill_of_materials_is_the_same_each_time() {
+    let notes = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/notes");
+    let report = || {
+        let (ok, said, why) = skelpy_in(&notes, &["security", ".", "--json", "--runs", "2"]);
+        assert!(ok, "{why}");
+        said
+    };
+    let (one, two) = (report(), report());
+    assert_eq!(one, two, "the same program makes the same report");
+    assert!(one.contains("compiled with Rust "), "the description says what the server is");
+    assert!(one.contains("\"bom-ref\": \"rust\""), "the bill of materials names the platform");
+    assert!(one.contains("\"serialNumber\": \"urn:uuid:"), "with a serial number from what it holds");
+    let (ok, _, why) = skelpy_in(&notes, &["security", ".", "--check", "--runs", "2"]);
+    assert!(!ok && why.starts_with("missing: the manufacturer"), "{why}");
+}

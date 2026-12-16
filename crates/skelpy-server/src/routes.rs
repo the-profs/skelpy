@@ -6,8 +6,11 @@ use crate::Options;
 use crate::cluster::{self, Link};
 use crate::hand::{self, Hand};
 use crate::host::{Ended, Handle};
-use crate::live::{self, WINDOW_FRAME_BYTES};
-use crate::page::{self, ACCOUNT_PAGE, PAGE_HEADERS, asset_headers, cookie_token, same_origin, session_cookie};
+use crate::live;
+use crate::page::{
+    self, ACCOUNT_BYTES, ACCOUNT_PAGE, OPERATOR_BYTES, PAGE_HEADERS, WINDOW_FRAME_BYTES, asset_headers, cookie_token,
+    same_origin, session_cookie,
+};
 use http_body_util::{BodyExt, Full, Limited};
 use hyper::body::{Bytes, Incoming};
 use hyper::header::{HeaderValue, SEC_WEBSOCKET_ACCEPT, SEC_WEBSOCKET_KEY, SEC_WEBSOCKET_VERSION};
@@ -25,11 +28,6 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::handshake::derive_accept_key;
 use tokio_tungstenite::tungstenite::protocol::{Role, WebSocketConfig};
-
-/// The most the operator's route takes: a call, with its arguments.
-const OPERATOR_BYTES: usize = 1 << 20;
-/// The most a post of `/account` takes: a code, or a device.
-const ACCOUNT_BYTES: usize = 4 << 10;
 
 /// An answer.
 pub(crate) type Answer = Response<Full<Bytes>>;
