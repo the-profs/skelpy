@@ -1,0 +1,9 @@
+secret hook = env("SKELPY_TEST_CLUSTER_HOOK")
+gate payments secret hook key event: Text {
+  paid(cents: Int)
+}
+shared total = 0
+effect paid(cents: Int) {
+  allow caller == payments
+  total <- total + cents
+}

@@ -604,6 +604,8 @@
 {"file":"flows/server/account/stock.sky","pure":"after_buy","args":[],"value":"020400000000000000"}
 {"file":"flows/server/account/stock.sky","pure":"after_buy","args":[],"value":"020400000000000000"}
 {"file":"flows/server/account/stock.sky","pure":"after_buy","args":[],"value":"020400000000000000"}
+{"file":"flows/server/cluster-gates/a/app.sky","shared":"total","value":"020000000000000000"}
+{"file":"flows/server/cluster-gates/b/app.sky","shared":"total","value":"020000000000000000"}
 {"file":"flows/server/cluster/a/app.sky","shared":"accounts","value":"0600000000"}
 {"file":"flows/server/cluster/a/app.sky","shared":"opened","value":"020000000000000000"}
 {"file":"flows/server/gates/app.sky","shared":"total","value":"020000000000000000"}
@@ -675,6 +677,7 @@
 {"file":"harvest/03e16c24f97f/app.sky","shared":"bookings","value":"0600000000"}
 {"file":"harvest/04643c1220dd/app.sky","shared":"n","value":"020100000000000000"}
 {"file":"harvest/04c781656da1/app.sky","shared":"m","value":"020000000000000000"}
+{"file":"harvest/05e6f18cdf92/app.sky","shared":"total","value":"020000000000000000"}
 {"file":"harvest/0723a5b32c89/app.sky","shared":"orders","value":"0600000000"}
 {"file":"harvest/0723a5b32c89/app.sky","pure":"doubled","args":["020000000000000000"],"value":"020000000000000000"}
 {"file":"harvest/0723a5b32c89/app.sky","pure":"doubled","args":["020000000000000080"],"error":"* gives a number outside 64 bits"}

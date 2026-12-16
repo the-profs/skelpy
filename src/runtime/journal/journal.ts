@@ -1,6 +1,6 @@
 import { Outbox } from "../../log/outbox.ts";
 import { nextAt } from "../calendar.ts";
-import { randomBytes } from "crypto";
+import { createHash, randomBytes } from "crypto";
 import type { Program } from "../../check/program.ts";
 import { schemaProblems, type SchemaHeader } from "../../check/schema.ts";
 import { lostByProgram } from "./kept.ts";
@@ -215,11 +215,10 @@ export function ingestLog(state: Journal, bytes: Uint8Array, hooks: { reindex():
   // A log from before the next identity was kept with each commit does not say what was handed out since it
   // was last written whole, so it is read for the largest one.
   if (!start && state.log.some((event) => event.next < 0)) state.nextId = Math.max(state.nextId, idFloor(state));
-  // A gate that the log does not know is new to this program. It gets an identity that nobody has, and not the one
-  // the world made for it before it read the log, which a person may already hold.
+  // A gate that the log does not know is new to this program, and has the identity of a gate of its name.
   for (const gate of state.prog.gates) {
     if (given.has(gate.name)) continue;
-    state.gateIds.set(gate.name, state.newId());
+    state.gateIds.set(gate.name, gateId(gate.name));
     state.rewrite = true;
   }
   const rename = (name: string) => renames.get(name) ?? name;
@@ -637,4 +636,10 @@ function committedValue(value: Value): Value {
   const after = value.f.find((pair) => pair[0] === "after");
   if (before && after && value.f.length === 2) return after[1];
   return value;
+}
+
+// The identity of a gate: the same on every node of a cluster and in every log, as the clock's and the operator's
+// are, so a message one node took and another ran is the gate's wherever it is read.
+export function gateId(name: string): Value {
+  return { t: "id", b: new Uint8Array(createHash("sha256").update(`skelpy-gate\0${name}`).digest().subarray(0, 16)) };
 }

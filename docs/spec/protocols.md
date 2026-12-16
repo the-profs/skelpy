@@ -180,7 +180,7 @@ HMAC-SHA-256, as 64 hex digits, of the body as it is sent, keyed with the gate's
 | 400 | `{ok: false, failure}` | It does not say what to call, or not so |
 | 503 | `{ok: false, failure}`, with `retry-after: 1` | It may be sent again later, by the same key |
 
-A node of a cluster answers a gate 501, for now.
+On a node of a cluster, a message whose effect's domain another node holds is sent on to that node with its key, and taken there once for it, whichever node it reached; when that node does not answer, the answer is 503, and the message is sent again later. A gate has the same identity on every node and in every log, as the clock and the operator have.
 
 ## A cluster
 
@@ -208,6 +208,7 @@ Anything else is answered 403, with nothing said of why.
 | `/cluster/join` | `{code, address}` | Some person, none, or `busy` |
 | `/cluster/devices` | `{id}` | JSON: the person's devices |
 | `/cluster/signout` | `{id, keep, only}` | JSON: how many devices were signed out |
+| `/cluster/gate` | `{gate, effect, args, key}`: a gate's message another node took, whose effect's domain this node holds | `{ok, failure, reject, result, duplicate}` |
 
 ## MCP
 

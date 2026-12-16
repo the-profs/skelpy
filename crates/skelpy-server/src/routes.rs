@@ -72,13 +72,6 @@ pub(crate) async fn answer(shared: Arc<Shared>, mut req: Request<Incoming>, peer
     if let Some(gate) = path.strip_prefix(page::GATES).and_then(|rest| rest.strip_prefix('/'))
         && method == Method::POST
     {
-        if shared.cluster.is_some() {
-            let failure = Json::Text("a gate is not served on a node of a cluster yet".into());
-            return json(
-                StatusCode::NOT_IMPLEMENTED,
-                &Json::Object(vec![("ok".into(), Json::Bool(false)), ("failure".into(), failure)]),
-            );
-        }
         let gate = decode_component(gate).unwrap_or_default();
         return deliver(&shared, req, gate).await;
     }
@@ -175,11 +168,21 @@ async fn deliver(shared: &Arc<Shared>, req: Request<Incoming>, gate: String) -> 
     let signature = header(&req, "x-skelpy-signature").unwrap_or("").to_string();
     let Some(body) = read_body(req, GATE_BYTES).await else { return text(StatusCode::PAYLOAD_TOO_LARGE, "too large") };
     let body = String::from_utf8_lossy(&body).into_owned();
-    let Some(answered) = shared.handle.ask(move |host| host.deliver(&gate, &body, &signature)).await else {
+    let Some(delivered) = shared.handle.ask(move |host| host.deliver(&gate, &body, &signature)).await else {
         return stopped();
     };
-    let Ok((Ended { outcome, .. }, duplicate, why)) = answered.await else { return stopped() };
-    gate_answer(&outcome, duplicate, why.as_deref())
+    match (delivered, &shared.cluster) {
+        (Ok(answered), _) => {
+            let Ok((Ended { outcome, .. }, duplicate, why)) = answered.await else { return stopped() };
+            gate_answer(&outcome, duplicate, why.as_deref())
+        }
+        // On a node of a cluster, a message whose effect's domain another node holds is taken there, once for its key.
+        (Err(away), Some(link)) => {
+            let (outcome, duplicate, why) = link.forward_gate(&shared.handle, away).await;
+            gate_answer(&outcome, duplicate, why.as_deref())
+        }
+        (Err(_), None) => stopped(),
+    }
 }
 
 // A window's socket: from a page of this server only, within the share of sockets its address and its person hold.

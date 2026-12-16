@@ -215,7 +215,7 @@ impl World {
         let given = super::tenant::Given::of(call.tenant.as_ref());
         let outer_tenant = std::mem::replace(&mut self.given_tenant, given);
         let outcome = if let Some((gate, token)) = &call.gate {
-            self.take_from_gate(gate, &call.effect, call.args.clone(), token)
+            self.take_gate(gate, &call.effect, call.args.clone(), token, None).outcome
         } else {
             let as_ = format!("@{}", call.caller.key());
             self.call(&call.effect, &as_, call.args.clone(), Some(call.caller.clone()))
@@ -225,28 +225,35 @@ impl World {
         outcome
     }
 
-    // A gate's message, opened: run as the gate once for its key.
-    pub(crate) fn take_from_gate(&mut self, gate: &str, effect: &str, args: Vec<Value>, token: &str) -> Outcome {
-        self.take_from_gate_as(gate, effect, args, token, None)
-    }
-
-    // A message through a gate, and on a server, with the id its sender is answered by once a call that waits off the
-    // world ends.
-    pub(crate) fn take_from_gate_as(
+    /// A gate's message, opened: run as the gate once for its key, here or sent on from the node it reached; on a
+    /// server, with the id its sender is answered by once a call that waits off the world ends.
+    pub fn take_gate(
         &mut self,
         gate: &str,
         effect: &str,
         args: Vec<Value>,
         token: &str,
         id: Option<&str>,
-    ) -> Outcome {
+    ) -> super::serve::Delivered {
+        let duplicate = self.gate_keys.contains(token);
+        let outcome = self.take_once(gate, effect, args, token, id);
+        super::serve::Delivered { outcome, duplicate, why: None, away: None }
+    }
+
+    /// Who a gate's message calls as: the gate's Id, or the clock's.
+    pub(crate) fn gate_caller(&self, gate: &str) -> Value {
+        let id = self.st.gates.iter().find(|(name, _)| **name == *gate).map(|(_, id)| id.clone());
+        id.unwrap_or_else(|| self.st.clock_id.clone())
+    }
+
+    // A gate's message run as the gate, unless its key was taken before.
+    fn take_once(&mut self, gate: &str, effect: &str, args: Vec<Value>, token: &str, id: Option<&str>) -> Outcome {
         if self.gate_keys.contains(token) {
             return Outcome::Done(Value::None);
         }
         let before = self.st.seq;
         let outer = std::mem::replace(&mut self.turn.gate_key, token.to_string());
-        let caller_id = self.st.gates.iter().find(|(name, _)| **name == *gate).map(|(_, id)| id.clone());
-        let caller = caller_id.unwrap_or_else(|| self.st.clock_id.clone());
+        let caller = self.gate_caller(gate);
         let outcome = if self.outside.off_world && id.is_some() {
             self.made_by = super::call::Origin::Gate(token.to_string());
             let asked = super::call::Asked { id: id.map(str::to_string), keep: false, waits: true };

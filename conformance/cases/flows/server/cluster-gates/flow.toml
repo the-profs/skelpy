@@ -1,0 +1,39 @@
+about = "a gate's message that reaches a node of a cluster that does not hold what its effect changes is sent on to the node that does, with its key, and taken there once for it, whichever node it reached"
+
+[[step]]
+serve = ["dev", "app.sky", "--port", "{{free:a}}"]
+server = "a"
+cwd = "a"
+env = { PAY_HOOK = "whsec_case", SKELPY_NODES = "a=http://127.0.0.1:{{free:a}},b=http://127.0.0.1:{{free:b}}", SKELPY_NODE = "a", SKELPY_CLUSTER_KEY = "a key of the cluster, at least 32 characters" }
+
+[[step]]
+serve = ["dev", "app.sky", "--port", "{{free:b}}"]
+server = "b"
+cwd = "b"
+env = { PAY_HOOK = "whsec_case", SKELPY_NODES = "a=http://127.0.0.1:{{free:a}},b=http://127.0.0.1:{{free:b}}", SKELPY_NODE = "b", SKELPY_CLUSTER_KEY = "a key of the cluster, at least 32 characters" }
+
+[[step]]
+server = "a"
+http = { method = "POST", path = "/gates/payments", headers = { "x-skelpy-signature" = "f1b45e5bf497ae2e694c59f2368ea73d0fefe2b456b6f13f96702297bfe2a6f9" }, body = '{"key":"evt_1","call":"paid","args":["250"]}' }
+
+[[step]]
+server = "a"
+http = { method = "POST", path = "/gates/payments", headers = { "x-skelpy-signature" = "f1b45e5bf497ae2e694c59f2368ea73d0fefe2b456b6f13f96702297bfe2a6f9" }, body = '{"key":"evt_1","call":"paid","args":["250"]}' }
+
+[[step]]
+server = "b"
+http = { method = "POST", path = "/gates/payments", headers = { "x-skelpy-signature" = "f1b45e5bf497ae2e694c59f2368ea73d0fefe2b456b6f13f96702297bfe2a6f9" }, body = '{"key":"evt_1","call":"paid","args":["250"]}' }
+
+[[step]]
+server = "a"
+http = { method = "POST", path = "/gates/payments", headers = { "x-skelpy-signature" = "a0565ba116a2fc8e474b018ac1b3f6843b2033d39c2311afe2da22c7236b93f1" }, body = '{"key":"evt_2","call":"paid","args":["0"]}' }
+
+[[step]]
+server = "b"
+http = { method = "POST", path = "/gates/payments", headers = { "x-skelpy-signature" = "2f31a0c06c2e30127dee61a3bd8cff540f94d7fa873ee1d3dbbe16f1f98c78ae" }, body = '{"key":"evt_3","call":"paid","args":["100"]}' }
+
+[[step]]
+run = ["place", "a/app.sky"]
+
+[[step]]
+run = ["why", "b/app.sky", "total"]

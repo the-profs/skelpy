@@ -16,7 +16,7 @@ use skelpy_core::log::event::{crossing_of, crossing_value, record};
 use skelpy_core::value::json::{Json, parse_json};
 use skelpy_core::value::{Value, codec};
 use skelpy_runtime::cluster::{Node, Placed, parse_nodes};
-use skelpy_runtime::world::serve::{Joined, Taken, code_key, new_token, token_key, wall_clock};
+use skelpy_runtime::world::serve::{GateAway, Joined, Taken, code_key, new_token, token_key, wall_clock};
 use skelpy_runtime::world::{Elsewhere, Outcome};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex};
@@ -31,6 +31,7 @@ const JOIN: &str = "/cluster/join";
 const DEVICES: &str = "/cluster/devices";
 const SIGNOUT: &str = "/cluster/signout";
 const PRESENCE: &str = "/cluster/presence";
+const GATE: &str = "/cluster/gate";
 /// Where the routes between nodes are.
 pub(crate) const ROUTES: &str = "/cluster/";
 
@@ -334,6 +335,39 @@ impl Link {
         }
     }
 
+    /// A gate's message sent on to the node of its effect's domain: how it ended there, whether it was taken before by
+    /// its key, and, when that node does not answer, a failure its sender sends again later.
+    pub(crate) async fn forward_gate(&self, handle: &Handle, away: GateAway) -> (Outcome, bool, Option<String>) {
+        let asked = record(vec![
+            ("gate", Value::text(away.gate.as_str())),
+            ("effect", Value::text(away.effect.as_str())),
+            ("args", Value::List(away.args.into())),
+            ("key", Value::text(away.key.as_str())),
+        ]);
+        let answer = match codec::encode(&asked) {
+            Ok(body) => self.to_node(&away.node, GATE, body).await.ok().and_then(|bytes| codec::decode(&bytes).ok()),
+            Err(_) => None,
+        };
+        let Some(answer) = answer else {
+            let said = format!("node {}, where {} runs, did not answer", away.node, away.effect);
+            handle.tell(move |host| host.world.server_log(said));
+            let why = format!("node {}, which holds what {} changes, does not answer", away.node, away.effect);
+            return (Outcome::Failed("elsewhere".into()), false, Some(why));
+        };
+        let said = |name: &str| match answer.field(name) {
+            Some(Value::Text(said)) if !said.is_empty() => Some(said.to_string()),
+            _ => None,
+        };
+        if matches!(answer.field("ok"), Some(Value::Bool(true))) {
+            let duplicate = matches!(answer.field("duplicate"), Some(Value::Bool(true)));
+            return (Outcome::Done(answer.field("result").cloned().unwrap_or(Value::None)), duplicate, None);
+        }
+        match said("reject") {
+            Some(reject) => (Outcome::Rejected(reject), false, None),
+            None => (Outcome::Failed(said("failure").unwrap_or_else(|| "elsewhere".into())), false, None),
+        }
+    }
+
     /// On a node of a cluster, whether the person of a device whose account is on another node is known here: asked of
     /// that node when it is not, and false when that node does not answer, so the window waits and asks again.
     pub(crate) async fn resolve_account(&self, handle: &Handle, token: &str) -> bool {
@@ -511,6 +545,18 @@ pub(crate) async fn route(shared: &Arc<Shared>, link: &Arc<Link>, req: Request<I
                 .await;
             told.map_or_else(stopped, |()| plain(String::new()))
         }
+        GATE => {
+            let (Some(gate), Some(effect), Some(Value::List(args)), Some(key)) =
+                (given("gate"), given("effect"), value.field("args"), given("key"))
+            else {
+                return bad();
+            };
+            let node = link.cluster.own.clone();
+            let away = GateAway { node, gate, effect, args: args.iter().cloned().collect(), key };
+            let Some(answered) = handle.ask(move |host| host.gate_from(away)).await else { return stopped() };
+            let Ok((Ended { outcome, .. }, duplicate, _)) = answered.await else { return stopped() };
+            ended(&outcome, ("duplicate", Value::Bool(duplicate)))
+        }
         CALL => {
             let (Some(effect), Some(caller), Some(Value::List(args))) =
                 (given("effect"), value.field("caller").cloned(), value.field("args"))
@@ -526,23 +572,29 @@ pub(crate) async fn route(shared: &Arc<Shared>, link: &Arc<Link>, req: Request<I
                 return stopped();
             };
             let Ok(Ended { outcome, seq, .. }) = answered.await else { return stopped() };
-            let (failure, reject) = match &outcome {
-                Outcome::Failed(failure) => (failure.as_str(), ""),
-                Outcome::Rejected(reject) => ("", reject.as_str()),
-                Outcome::Waiting => ("busy", ""),
-                Outcome::Done(_) => ("", ""),
-            };
-            let answer = record(vec![
-                ("ok", Value::Bool(outcome.ok())),
-                ("failure", Value::text(failure)),
-                ("reject", Value::text(reject)),
-                ("result", if let Outcome::Done(result) = &outcome { result.clone() } else { Value::None }),
-                ("seq", Value::Int(seq)),
-            ]);
-            codec::encode(&answer).map_or_else(|_| bad(), octets)
+            ended(&outcome, ("seq", Value::Int(seq)))
         }
         _ => text(StatusCode::NOT_FOUND, ""),
     }
+}
+
+// How a call ended, for the node that sent it: whether it was done, its failure or its reject, its result, and what
+// else that node is told.
+fn ended(outcome: &Outcome, also: (&str, Value)) -> Answer {
+    let (failure, reject) = match outcome {
+        Outcome::Failed(failure) => (failure.as_str(), ""),
+        Outcome::Rejected(reject) => ("", reject.as_str()),
+        Outcome::Waiting => ("busy", ""),
+        Outcome::Done(_) => ("", ""),
+    };
+    let answer = record(vec![
+        ("ok", Value::Bool(outcome.ok())),
+        ("failure", Value::text(failure)),
+        ("reject", Value::text(reject)),
+        ("result", if let Outcome::Done(result) = outcome { result.clone() } else { Value::None }),
+        also,
+    ]);
+    codec::encode(&answer).map_or_else(|_| text(StatusCode::BAD_REQUEST, ""), octets)
 }
 
 // Whether two signatures are the same, in a time that does not say where they differ.

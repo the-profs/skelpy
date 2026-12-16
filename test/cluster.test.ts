@@ -1,6 +1,7 @@
 // Many domains on many nodes (roadmap 5.3, docs/design/domains.md): where each domain is placed, and a message
 // handed to the node of its effect's domain over a network that delays, duplicates, loses, reorders, and restarts.
 import { describe, expect, test } from "bun:test";
+import { createHmac } from "crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { CLUSTER, clusterRecord } from "../scripts/cluster.ts";
 import { encode } from "../src/value/codec.ts";
@@ -11,7 +12,7 @@ import { nodeOf, parseNodes, Placed, rowDomain, signedBy, signMessage } from "..
 import { SimNetwork } from "../src/runtime/network.ts";
 import { clusterRun } from "../src/runtime/simulate.ts";
 import { World } from "../src/runtime/world.ts";
-import { answerMs, clusterOf, clusterRoute, devicesElsewhere, toNode, forwardCall, joinAt, misplaced, placedOf, resolveAccount, signOutEverywhere, startSender } from "../src/serve/cluster.ts";
+import { answerMs, clusterOf, clusterRoute, devicesElsewhere, toNode, forwardCall, forwardGate, joinAt, misplaced, placedOf, resolveAccount, signOutEverywhere, startSender } from "../src/serve/cluster.ts";
 import { tokenKey } from "../src/runtime/call/admit.ts";
 import { field, listOf, randomId, seededIds, show, vint, vtext, type Value } from "../src/value/value.ts";
 import { load, programOf } from "./helpers.ts";
@@ -508,6 +509,32 @@ describe("two nodes over HTTP", () => {
     expect(() => clusterOf({ ...env, SKELPY_NODE: "c" })).toThrow("SKELPY_NODE names the node this server is, one of a, b");
     expect(() => clusterOf({ ...env, SKELPY_CLUSTER_KEY: "short" })).toThrow("at least 32 characters");
     expect(() => clusterOf({ ...env, SKELPY_NODES: "a=http://127.0.0.1:9001,b=http://two.example:9002" })).toThrow("node b is reached over http:, and a message between nodes carries people's values: https only, but on this machine");
+  });
+
+  test("a gate's message that reaches a node not holding its domain says the node, which takes it once for its key", async () => {
+    process.env.SKELPY_TEST_CLUSTER_HOOK = "whsec_test";
+    const prog = load(`secret hook = env("SKELPY_TEST_CLUSTER_HOOK")\ngate payments secret hook key event: Text {\n  paid(cents: Int)\n}\nshared total = 0\neffect paid(cents: Int) {\n  allow caller == payments\n  total <- total + cents\n}\n`);
+    // Nothing listens at b's address.
+    const nodes = [{ name: "a", url: "http://127.0.0.1:9" }, { name: "b", url: "http://127.0.0.1:9" }];
+    const holder = nodeOf(["a", "b"], "group:total");
+    const other = holder === "a" ? "b" : "a";
+    const reached = new World(prog, undefined, { node: placedOf(prog, { self: other, nodes, key }) });
+    const held = new World(prog, undefined, { node: placedOf(prog, { self: holder, nodes, key }) });
+    const body = JSON.stringify({ key: "evt_1", call: "paid", args: ["250"] });
+    const signature = createHmac("sha256", "whsec_test").update(body).digest("hex");
+    const delivered = reached.deliver("payments", body, signature);
+    expect(delivered.failure).toBe("elsewhere");
+    expect(delivered.away).toEqual({ node: holder, gate: "payments", effect: "paid", args: [vint(250n)], key: "payments\0evt_1" });
+    expect(reached.read("total")).toEqual(vint(0n));
+    // Taken where its domain is, once for its key, from whichever node it reached.
+    const away = delivered.away!;
+    expect(held.takeFromGate(away.gate, away.effect, away.args, away.key).ok).toBe(true);
+    expect(held.takeFromGate(away.gate, away.effect, away.args, away.key).duplicate).toBe(true);
+    expect(held.deliver("payments", body, signature).duplicate).toBe(true);
+    expect(held.read("total")).toEqual(vint(250n));
+    // A node of its domain that does not answer fails it so its sender sends it again later.
+    const sent = await forwardGate(reached, { self: other, nodes, key }, away);
+    expect(sent).toEqual({ ok: false, failure: "elsewhere", why: `node ${holder}, which holds what paid changes, does not answer` });
   });
 
   test("a node does not open a log that holds rows another node holds", () => {
