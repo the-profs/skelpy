@@ -4,6 +4,7 @@
 
 use skelpy_core::check::program::{Mode, QueueNeed};
 use skelpy_core::value::Value;
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 /// The time a bucket takes to fill again.
@@ -25,9 +26,9 @@ pub(crate) struct Slot {
 /// The keys held.
 pub(crate) type Slots = HashMap<String, Slot>;
 
-/// What taking the needs of a call gave: them, held; a wait behind another call; or nothing, the queue being full.
+/// What taking the needs of a call gave: them held; a wait behind another call; or nothing, the queue being full.
 pub(crate) enum Taken {
-    Held(Vec<QueueNeed>),
+    Held,
     Wait,
     Busy,
 }
@@ -39,8 +40,17 @@ pub(crate) fn wall() -> i64 {
         .map_or(0, |since| i64::try_from(since.as_millis()).unwrap_or(i64::MAX))
 }
 
-/// The needs of a call of an effect, each row's by the value of the parameter that names it.
-pub(crate) fn resolve_needs(needs: &[QueueNeed], params: &[&str], args: &[Value], caller: &Value) -> Vec<QueueNeed> {
+/// The needs of a call of an effect, each row's by the value of the parameter that names it, in the order they are
+/// taken. Needs that name no row are the effect's own, taken in their order, which the effect keeps sorted.
+pub(crate) fn resolve_needs<'n>(
+    needs: &'n [QueueNeed],
+    params: &[&str],
+    args: &[Value],
+    caller: &Value,
+) -> Cow<'n, [QueueNeed]> {
+    if needs.iter().all(|need| need.param.is_none() || !matches!(need.level, 1 | 3)) {
+        return Cow::Borrowed(needs);
+    }
     let mut seen: HashSet<String> = HashSet::new();
     let mut out = Vec::new();
     for need in needs {
@@ -63,22 +73,26 @@ pub(crate) fn resolve_needs(needs: &[QueueNeed], params: &[&str], args: &[Value]
             out.push(next);
         }
     }
-    out
+    sort_needs(&mut out);
+    Cow::Owned(out)
 }
 
-/// The needs taken, in their order, when none is held against them.
+/// Needs in the order they are taken: by their level, and then by their keys.
+pub(crate) fn sort_needs(needs: &mut [QueueNeed]) {
+    needs.sort_by(|a, b| a.level.cmp(&b.level).then_with(|| skelpy_core::text::order(&a.key, &b.key)));
+}
+
+/// The needs taken, given in the order they are taken, when none is held against them.
 pub(crate) fn acquire(
     slots: &mut Slots,
-    needs: &[QueueNeed],
+    ordered: &[QueueNeed],
     cap: u32,
     depth: usize,
     time: i64,
     forced: &HashSet<String>,
 ) -> Taken {
-    let mut ordered = needs.to_vec();
-    ordered.sort_by(|a, b| a.level.cmp(&b.level).then_with(|| skelpy_core::text::order(&a.key, &b.key)));
     let now = wall();
-    for need in &ordered {
+    for need in ordered {
         if forced.contains(&need.name) {
             return Taken::Busy;
         }
@@ -102,8 +116,11 @@ pub(crate) fn acquire(
         }
         return Taken::Wait;
     }
-    for need in &ordered {
-        let slot = slots.entry(need.key.clone()).or_default();
+    for need in ordered {
+        let slot = match slots.get_mut(need.key.as_str()) {
+            Some(slot) => slot,
+            None => slots.entry(need.key.clone()).or_default(),
+        };
         if slot.exclusive == 0 && slot.intents == 0 && slot.pin == 0 {
             slot.since = time;
             slot.wall = now;
@@ -113,7 +130,7 @@ pub(crate) fn acquire(
             Mode::Intent => slot.intents += 1,
         }
     }
-    Taken::Held(ordered)
+    Taken::Held
 }
 
 /// The needs let go of.
@@ -134,19 +151,54 @@ pub(crate) struct Bucket {
     at: i64,
 }
 
+/// What a quota is counted for: calls or bytes, and the caller, by their identity.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct Quota {
+    bytes: bool,
+    who: Who,
+}
+
+/// A caller as a quota knows them: by the bytes of their identity, or by how any other value is written.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+enum Who {
+    Id([u8; 16]),
+    Other(String),
+}
+
+impl Quota {
+    /// The calls of a caller.
+    pub(crate) fn calls(caller: &Value) -> Quota {
+        Quota { bytes: false, who: Who::of(caller) }
+    }
+
+    /// The bytes of a caller.
+    pub(crate) fn bytes(caller: &Value) -> Quota {
+        Quota { bytes: true, who: Who::of(caller) }
+    }
+}
+
+impl Who {
+    fn of(caller: &Value) -> Who {
+        match caller {
+            Value::Id(bytes) => Who::Id(*bytes),
+            other => Who::Other(other.key()),
+        }
+    }
+}
+
 #[allow(clippy::cast_precision_loss)]
-fn filled(buckets: &HashMap<String, Bucket>, key: &str, capacity: f64, now: i64) -> f64 {
+fn filled(buckets: &HashMap<Quota, Bucket>, key: &Quota, capacity: f64, now: i64) -> f64 {
     let Some(bucket) = buckets.get(key) else { return capacity };
     capacity.min(bucket.tokens + ((now - bucket.at).max(0) as f64) * capacity / QUOTA_WINDOW_MS)
 }
 
 /// Whether a bucket holds what a use costs.
-pub(crate) fn has_room(buckets: &HashMap<String, Bucket>, key: &str, cost: f64, capacity: f64, now: i64) -> bool {
+pub(crate) fn has_room(buckets: &HashMap<Quota, Bucket>, key: &Quota, cost: f64, capacity: f64, now: i64) -> bool {
     filled(buckets, key, capacity, now) >= cost
 }
 
 /// What a use costs taken from its bucket, when it holds that much.
-pub(crate) fn take(buckets: &mut HashMap<String, Bucket>, key: &str, cost: f64, capacity: f64, now: i64) -> bool {
+pub(crate) fn take(buckets: &mut HashMap<Quota, Bucket>, key: &Quota, cost: f64, capacity: f64, now: i64) -> bool {
     let tokens = filled(buckets, key, capacity, now);
     if tokens < cost {
         return false;
@@ -156,7 +208,7 @@ pub(crate) fn take(buckets: &mut HashMap<String, Bucket>, key: &str, cost: f64, 
     if left >= capacity {
         buckets.remove(key);
     } else {
-        buckets.insert(key.to_string(), Bucket { tokens: left, at: now });
+        buckets.insert(key.clone(), Bucket { tokens: left, at: now });
     }
     true
 }

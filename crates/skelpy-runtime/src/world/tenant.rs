@@ -119,7 +119,7 @@ pub(crate) fn merge_into(
     let (read_at, wrote_at) = (pointers(&read), pointers(&wrote));
     let mut rows = whole.items().clone();
     let mut touched: Vec<Slot> = Vec::new();
-    let at = |rows: &List, row: &Value| row.field("id").and_then(|id| rows.find(id.reveal()));
+    let at = |rows: &List, row: &Value| row.field("id").and_then(|id| rows.find_to_write(id.reveal()));
     for row in read.iter() {
         if holds(&wrote, row, &wrote_at) {
             continue;

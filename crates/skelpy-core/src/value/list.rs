@@ -5,45 +5,49 @@
 //! for a row by its key, and carried by each change to the list it makes. A list may also be indexed by what a field of
 //! its rows holds, as the rows of an organisation are found by its field, made when first asked and carried as well.
 
+use super::Value;
 use super::tree::{Cursor, Tree};
-use super::{Currency, Value};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, OnceLock, PoisonError};
 
 /// Below this many rows a list is read row by row rather than through an index, which costs more to make.
 const SMALL: usize = 32;
 
-/// What a row answers to: an `Id`, a number, a text, an amount, a truth, or a tag, each apart from the others, so the
-/// text `"7"` and the number 7 are two keys.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum RowKey {
-    /// An `Id`.
-    Id([u8; 16]),
-    /// A number.
-    Int(i64),
-    /// A text.
-    Text(Arc<str>),
-    /// An amount.
-    Money(i64, Currency),
-    /// A truth.
-    Bool(bool),
-    /// A tag.
-    Tag(Arc<str>),
+/// What a row answers to, as the index keeps it: a hash of an `Id`, a number, a text, an amount, a truth, or a tag,
+/// each of a kind of its own, so the text `"7"` and the number 7 are two keys. Two keys may share a hash: what the index
+/// finds is read back and compared with the key, and a list whose index cannot tell two rows apart is read row by row,
+/// so a hash only says where to look.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct RowKey(u64);
+
+// FNV-1a over the bytes of a key, after a byte for its kind: the same on every machine.
+fn hashed(kind: u8, bytes: &[u8]) -> u64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in std::iter::once(&kind).chain(bytes) {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    hash
 }
 
 impl RowKey {
     /// The key a value is, when it is one.
     #[must_use]
     pub fn of(value: &Value) -> Option<RowKey> {
-        Some(match value {
-            Value::Id(bytes) => RowKey::Id(*bytes),
-            Value::Int(n) => RowKey::Int(*n),
-            Value::Text(text) => RowKey::Text(text.clone()),
-            Value::Money { amount, currency } => RowKey::Money(*amount, *currency),
-            Value::Bool(b) => RowKey::Bool(*b),
-            Value::Tag(name) => RowKey::Tag(name.clone()),
+        Some(RowKey(match value {
+            Value::Id(bytes) => hashed(0, bytes),
+            Value::Int(n) => hashed(1, &n.to_le_bytes()),
+            Value::Text(text) => hashed(2, text.as_bytes()),
+            Value::Money { amount, currency } => {
+                let mut bytes = [0u8; 11];
+                bytes[..8].copy_from_slice(&amount.to_le_bytes());
+                bytes[8..].copy_from_slice(currency.as_str().as_bytes());
+                hashed(3, &bytes)
+            }
+            Value::Bool(b) => hashed(4, &[u8::from(*b)]),
+            Value::Tag(name) => hashed(5, name.as_bytes()),
             _ => return None,
-        })
+        }))
     }
 
     /// The key a row answers to: its `id`, or itself.
@@ -137,8 +141,9 @@ impl List {
         List(Arc::new(Inner { rows, index: lock, asked: AtomicBool::new(false), fields: by }))
     }
 
-    /// The rows whose field holds a key, with the rows whose field is not one key, which a reader tests itself, in
-    /// their order: through an index of the field, made the first time a long list is asked and carried by each change.
+    /// The rows whose field holds a key, with the rows whose field is not one key and any whose field shares its hash,
+    /// which a reader tests itself, in their order: through an index of the field, made the first time a long list is
+    /// asked and carried by each change.
     #[must_use]
     pub fn rows_with(&self, field: &str, key: &Value) -> Vec<Slot> {
         let wanted = RowKey::of(key);
@@ -161,13 +166,13 @@ impl List {
         } else {
             let mut keys: Vec<((Option<RowKey>, u64), ())> =
                 self.0.rows.iter().map(|(number, row)| ((field_key(row, field), *number), ())).collect();
-            keys.sort_by(|a, b| a.0.cmp(&b.0));
+            keys.sort_unstable_by_key(|entry| entry.0);
             fields.push((field.into(), Tree::from_sorted(keys)));
             fields.len() - 1
         };
         let by = &fields[at].1;
         let numbers = |key: Option<RowKey>| -> Vec<u64> {
-            let mut at = by.rank(&(key.clone(), 0));
+            let mut at = by.rank(&(key, 0));
             let mut out = Vec::new();
             while let Some(((held, number), ())) = by.nth(at) {
                 if *held != key {
@@ -209,12 +214,17 @@ impl List {
             fields
                 .iter()
                 .map(|(field, by)| {
-                    let mut by = by.clone();
-                    if let Some(gone) = gone {
-                        by = by.remove(&(field_key(gone, field), number));
+                    let (was, now) = (gone.map(|row| field_key(row, field)), came.map(|row| field_key(row, field)));
+                    // A row whose field holds what it held leaves the index of the field as it was.
+                    if was.is_some() && was == now {
+                        return (field.clone(), by.clone());
                     }
-                    if let Some(came) = came {
-                        by = by.insert((field_key(came, field), number), ());
+                    let mut by = by.clone();
+                    if let Some(was) = was {
+                        by = by.remove(&(was, number));
+                    }
+                    if let Some(now) = now {
+                        by = by.insert((now, number), ());
                     }
                     (field.clone(), by)
                 })
@@ -276,12 +286,13 @@ impl List {
         Arc::ptr_eq(&self.0, &other.0) || self.0.rows.same(&other.0.rows)
     }
 
-    // The index, when it is made or worth making: a list asked a second time for a row by its key.
-    fn index(&self) -> Option<&Index> {
+    // The index, when it is made or worth making: a list asked a second time for a row by its key, or one a write asks,
+    // whose next list takes the index on, so it is worth making at once.
+    fn index(&self, write: bool) -> Option<&Index> {
         if let Some(index) = self.0.index.get() {
             return Some(index);
         }
-        if self.len() < SMALL || !self.0.asked.swap(true, Ordering::Relaxed) {
+        if self.len() < SMALL || !(self.0.asked.swap(true, Ordering::Relaxed) || write) {
             return None;
         }
         Some(self.0.index.get_or_init(|| {
@@ -293,7 +304,7 @@ impl List {
                 }
             }
             // The first row of each key, by its number: a sort that keeps the order of rows of one key.
-            keys.sort_by(|a, b| a.0.cmp(&b.0));
+            keys.sort_by_key(|entry| entry.0);
             keys.dedup_by(|later, first| {
                 let same = later.0 == first.0;
                 twins |= same;
@@ -306,9 +317,20 @@ impl List {
     /// The first row that answers to a key.
     #[must_use]
     pub fn find(&self, key: &Value) -> Option<Slot> {
+        self.find_by(key, false)
+    }
+
+    /// The first row that answers to a key, as a write asks it: the list it makes takes the index on, so a list that
+    /// is written is indexed at once, and every list written after it is too.
+    #[must_use]
+    pub fn find_to_write(&self, key: &Value) -> Option<Slot> {
+        self.find_by(key, true)
+    }
+
+    fn find_by(&self, key: &Value, write: bool) -> Option<Slot> {
         let scan = || self.0.rows.iter().find(|(_, row)| same_row(row, key)).map(|(number, _)| Slot(*number));
         let Some(wanted) = RowKey::of(key) else { return scan() };
-        match self.index() {
+        match self.index(write) {
             Some(index) if !index.twins => {
                 let number = *index.keys.get(&wanted)?;
                 // The index only says where to look; what is there is read back and compared with the key.
@@ -325,7 +347,7 @@ impl List {
     #[must_use]
     pub fn find_all(&self, key: &Value) -> Vec<Slot> {
         if RowKey::of(key).is_some()
-            && let Some(index) = self.index()
+            && let Some(index) = self.index(true)
             && !index.twins
         {
             return self.find(key).into_iter().collect();
@@ -354,14 +376,19 @@ impl List {
     // The index after a change, when this list has one: a row's key taken away, and one put in.
     fn carried(&self, number: u64, gone: Option<&Value>, came: Option<&Value>) -> Option<Index> {
         let index = self.0.index.get()?;
+        let (gone, came) = (gone.and_then(RowKey::of_row), came.and_then(RowKey::of_row));
+        // A row written again under the key it had, as most writes are, leaves the index as it was.
+        if gone.is_some() && gone == came {
+            return Some(index.clone());
+        }
         let mut keys = index.keys.clone();
         let mut twins = index.twins;
-        if let Some(key) = gone.and_then(RowKey::of_row)
+        if let Some(key) = gone
             && keys.get(&key) == Some(&number)
         {
             keys = keys.remove(&key);
         }
-        if let Some(key) = came.and_then(RowKey::of_row) {
+        if let Some(key) = came {
             match keys.get(&key) {
                 Some(held) if *held < number => twins = true,
                 Some(held) if *held == number => {}
@@ -447,13 +474,21 @@ impl std::ops::Index<usize> for List {
 
 impl From<Vec<Value>> for List {
     fn from(values: Vec<Value>) -> List {
+        // The empty list is one, shared by every list made empty.
+        if values.is_empty() {
+            return EMPTY.clone();
+        }
         List::of(Tree::from_sorted((0..).zip(values)), None)
     }
 }
 
 impl FromIterator<Value> for List {
     fn from_iter<I: IntoIterator<Item = Value>>(values: I) -> List {
-        List::of(Tree::from_sorted((0..).zip(values)), None)
+        let tree = Tree::from_sorted((0..).zip(values));
+        if tree.is_empty() {
+            return EMPTY.clone();
+        }
+        List::of(tree, None)
     }
 }
 

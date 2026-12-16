@@ -219,6 +219,51 @@ impl Value {
         }
     }
 
+    /// The value with each value it holds in a list, a record, `some`, or a person's value changed as `change` says,
+    /// or none when `change` changes none of them: what it did not change is shared with this value, and a list is
+    /// changed at the rows that change, at the cost of their paths.
+    #[must_use]
+    pub fn map_changed(&self, change: &mut impl FnMut(&Value) -> Option<Value>) -> Option<Value> {
+        match self {
+            Value::List(items) => {
+                let mut changed: Vec<(usize, Value)> = Vec::new();
+                for (at, item) in items.iter().enumerate() {
+                    if let Some(next) = change(item) {
+                        changed.push((at, next));
+                    }
+                }
+                if changed.is_empty() {
+                    return None;
+                }
+                let mut next = items.clone();
+                for (at, value) in changed {
+                    let slot = next.slot_at(at)?;
+                    next = next.set(slot, value);
+                }
+                Some(Value::List(next))
+            }
+            Value::Rec(rec) => {
+                let mut fields: Option<Vec<(Arc<str>, Value)>> = None;
+                for (at, (key, child)) in rec.fields.iter().enumerate() {
+                    if let Some(next) = change(child) {
+                        fields.get_or_insert_with(|| rec.fields.clone())[at] = (key.clone(), next);
+                    }
+                }
+                fields.map(|fields| Value::Rec(Arc::new(Rec { fields, ty: rec.ty.clone() })))
+            }
+            Value::Some(inner) => change(inner).map(|next| Value::Some(Arc::new(next))),
+            Value::Personal(personal) => change(&personal.value).map(|next| {
+                Value::Personal(Arc::new(Personal {
+                    subject: personal.subject.clone(),
+                    value: next,
+                    until: personal.until,
+                    readers: personal.readers.clone(),
+                }))
+            }),
+            _ => None,
+        }
+    }
+
     /// Whether the value, or a value it holds in a list, a record, `some`, or a person's value, is one `test` holds of.
     #[must_use]
     pub fn any(&self, test: &impl Fn(&Value) -> bool) -> bool {
