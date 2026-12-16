@@ -44,8 +44,9 @@ fn rows_of_every_kind_come_back_and_a_write_runs_once_by_its_key() {
     let refused = db.exec(&insert, &long, &format!("rust-{suffix}-long"), "c");
     assert!(matches!(&refused, Err((message, false)) if message.ends_with("(1406)")), "{refused:?}");
     assert_eq!(db.exec(&insert, &long, &format!("rust-{suffix}-long"), "c").map_err(|(_, retry)| retry), Err(false));
+    // More rows than a query gives: one more than the limit comes back, so the query is known to give too many.
     let more = db.read(
-        "with recursive n (i) as (select 1 union all select i + 1 from n where i < 1001) select i from n",
+        "with recursive n (i) as (select 1 union all select i + 1 from n where i < 999) select a.i from n as a cross join n as b",
         &[],
         1000,
     );
