@@ -51,6 +51,9 @@ fn a_world_on_its_store_is_the_world_in_memory_and_opens_again_as_it_was() {
             wrong.push(format!("on its store: {why}"));
             continue;
         }
+        // A log has one writer: the world lets go of it before it is opened again.
+        let restarted = world.restarted();
+        drop(world);
         let again = match World::open(&recorded.prog, &path, Ids::Seeded(recorded.seed)) {
             Ok(again) => again,
             Err(why) => {
@@ -64,7 +67,7 @@ fn a_world_on_its_store_is_the_world_in_memory_and_opens_again_as_it_was() {
             Ok(_) => wrong.push(format!("{}: looked at, the store reads otherwise than opened", recorded.file)),
             Err(why) => wrong.push(format!("{}: looked at, the store does not read: {why:?}", recorded.file)),
         }
-        let (want, got) = (summary(&recorded.prog, &world.restarted()), summary(&recorded.prog, &again));
+        let (want, got) = (summary(&recorded.prog, &restarted), summary(&recorded.prog, &again));
         if want != got {
             let first = want.iter().zip(&got).find(|(a, b)| a != b);
             wrong.push(format!(
@@ -127,10 +130,14 @@ fn a_person_s_value_is_sealed_in_the_store_and_a_forget_deletes_their_key_and_cl
     assert!(!bytes.windows(11).any(|window| window == b"anna's note"), "a person's value is sealed");
     assert!(world.call("forget_me", "anna", Vec::new(), None).ok());
     assert_eq!(subjects(&path), vec![world.session("bruno", None).key()], "anna's key is deleted, bruno's kept");
-    let again = World::open(&prog, &path, Ids::Seeded(7)).expect("opens again");
-    assert_eq!(summary(&prog, &again), summary(&prog, &world.restarted()));
-    assert!(again.root().forgotten.contains(&anna.key()), "the root says anna was forgotten");
+    // A log has one writer: the world lets go of it before it is opened again, and no other process opens it meanwhile.
+    let restarted = world.restarted();
+    let held = World::open(&prog, &path, Ids::Seeded(7)).err().unwrap_or_default();
+    assert_eq!(held, vec![format!("{} is open in process {}", path.display(), std::process::id())]);
     drop(world);
+    let again = World::open(&prog, &path, Ids::Seeded(7)).expect("opens again");
+    assert_eq!(summary(&prog, &again), summary(&prog, &restarted));
+    assert!(again.root().forgotten.contains(&anna.key()), "the root says anna was forgotten");
     // A crash between the log and the keys: the forget is in the log, its people's keys are not yet deleted. Opening
     // deletes them.
     let mut keys = skelpy_runtime::log::keyfile::KeyFile::open(&path.join("keys")).expect("the keys");
