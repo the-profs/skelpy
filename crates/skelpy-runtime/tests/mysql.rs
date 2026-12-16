@@ -88,7 +88,7 @@ fn each_mode_of_tls_seals_the_connection_and_holds_the_server_to_what_it_asks() 
     assert_eq!(sealed(&with("sslmode=require")), Ok(true));
     assert_eq!(sealed(&with("sslmode=verify-full")), Err("unable to verify the first certificate".into()));
     let named = with(&format!("sslmode=verify-full&sslrootcert={ca}"));
-    assert_eq!(sealed(&named.replace("@127.0.0.1:", "@localhost:")), Ok(true));
+    assert_eq!(sealed(&named.replace("@127.0.0.1:", "@db.skelpy.test:")), Ok(true));
     assert_eq!(sealed(&named), Err("Hostname/IP does not match certificate's altnames".into()));
     assert_eq!(sealed(&with(&format!("sslmode=verify-ca&sslrootcert={ca}"))), Ok(true));
 }

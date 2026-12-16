@@ -91,9 +91,9 @@ fn each_mode_of_tls_seals_the_connection_and_holds_the_server_to_what_it_asks() 
     assert_eq!(sealed(&with("ssl-mode=REQUIRED")), Ok(true), "MySQL's names are read too");
     // The authority of the tests is not the system's.
     assert_eq!(sealed(&with("sslmode=verify-full")), Err("unable to verify the first certificate".into()));
-    // The certificate is for localhost, and not for 127.0.0.1: `verify-ca` holds the server to the authority only.
+    // The certificate is for db.skelpy.test, and not for 127.0.0.1: `verify-ca` holds the server to the authority only.
     let named = with(&format!("sslmode=verify-full&sslrootcert={ca}"));
-    assert_eq!(sealed(&named.replace("@127.0.0.1:", "@localhost:")), Ok(true));
+    assert_eq!(sealed(&named.replace("@127.0.0.1:", "@db.skelpy.test:")), Ok(true));
     assert_eq!(sealed(&named), Err("Hostname/IP does not match certificate's altnames".into()));
     assert_eq!(sealed(&with(&format!("sslmode=verify-ca&sslrootcert={ca}"))), Ok(true));
     assert_eq!(
