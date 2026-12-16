@@ -16,7 +16,7 @@ use skelpy_core::log::event::record;
 use skelpy_core::syntax::ast::{self, TextPart};
 use skelpy_core::value::delta::row_delta;
 use skelpy_core::value::personal::{for_viewer, holds_personal};
-use skelpy_core::value::{Rec, Value};
+use skelpy_core::value::{Rec, Value, codec};
 use skelpy_core::wire::{expr_value, ui_value};
 use std::collections::{BTreeSet, HashMap};
 use std::fmt::Write;
@@ -122,6 +122,74 @@ impl World {
         let out = body(self);
         self.surf.on = outer;
         out
+    }
+
+    /// A window hides: it is sent nothing until it wakes, and is no longer there for the others on its screen.
+    pub fn suspend(&mut self, name: &str) {
+        let Some(state) = self.st.sessions.get_mut(name) else { return };
+        state.mode = WindowMode::Suspended;
+        let screen = state.screen.clone();
+        self.st.present.remove(name);
+        self.presence_moved(&[screen]);
+    }
+
+    /// A window wakes: it is sent what changed while it slept, or its screen whole when it was sent nothing yet.
+    ///
+    /// # Errors
+    /// When an expression the screen reads stops.
+    pub fn resume(&mut self, name: &str) -> Result<Value, Thrown> {
+        self.session(name, None);
+        let seq = self.st.seq;
+        let Some(state) = self.st.sessions.get_mut(name) else { return self.snapshot(name, true) };
+        let cursor = state.cursor;
+        let behind = cursor > 0 && cursor < seq;
+        state.mode = if behind { WindowMode::Late } else { WindowMode::CaughtUp };
+        self.st.present.insert(name.into());
+        let sent = if behind { self.reconnect(name, cursor) } else { self.snapshot(name, true) };
+        if let Some(state) = self.st.sessions.get_mut(name) {
+            state.mode = WindowMode::CaughtUp;
+        }
+        sent
+    }
+
+    /// A window that connects again from a place in the log it was sent: what changed since, or its screen whole when
+    /// the place is none or past the log.
+    ///
+    /// # Errors
+    /// When an expression the screen reads stops.
+    pub fn reconnect(&mut self, session: &str, cursor: i64) -> Result<Value, Thrown> {
+        self.session(session, None);
+        if cursor <= 0 || cursor > self.st.seq {
+            return self.snapshot(session, true);
+        }
+        let changed = self.patches_since(cursor);
+        self.surf.last_patch_bytes = codec::size(&rec(changed.clone())).unwrap_or(usize::MAX);
+        self.surf.last_changed = changed;
+        self.snapshot(session, false)
+    }
+
+    /// A window brought up to date is no longer behind.
+    pub fn mark_caught_up(&mut self, name: &str) {
+        if let Some(state) = self.st.sessions.get_mut(name)
+            && state.mode != WindowMode::Suspended
+        {
+            state.mode = WindowMode::CaughtUp;
+        }
+    }
+
+    /// Who is on these screens changed, so what the windows on them show of `presence` is sent again. The values here
+    /// only name what changed: each window is sent its own, seen from where it is.
+    pub fn presence_moved(&mut self, screens: &[Arc<str>]) {
+        let mut changed: Changes = Vec::new();
+        for name in screens {
+            let Some(screen) = self.c.window.screens.get(name) else { continue };
+            for (item, _, _) in &screen.presence {
+                put(&mut changed, item, Value::Bool(false));
+            }
+            put(&mut changed, "presence", record(vec![("count", Value::Int(0))]));
+        }
+        self.surf.last_changed = changed;
+        self.note_session("", None);
     }
 
     /// Whether a window is awake, and so is sent what changes.

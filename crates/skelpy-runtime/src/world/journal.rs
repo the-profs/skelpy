@@ -229,6 +229,23 @@ impl World {
         }
     }
 
+    /// What the events after a place in the log changed, by name, in the order each was first changed: a write of rows
+    /// as the patch it is, and any other value as it is now, brought to the versions of its records.
+    pub(crate) fn patches_since(&mut self, seq: i64) -> Vec<(Arc<str>, Value)> {
+        let events: Vec<Event> = self.st.log.iter().filter(|event| event.seq > seq).cloned().collect();
+        let mut changed = Vec::new();
+        for event in events {
+            let Value::Rec(writes) = &event.writes else { continue };
+            let schema: HashMap<&str, i64> = event.schema.iter().map(|(name, ver)| (name.as_str(), *ver)).collect();
+            for (name, value) in &writes.fields {
+                let value =
+                    if is_row_patch(value) { value.clone() } else { self.migrate(committed(value).clone(), &schema) };
+                super::surface::put(&mut changed, name, value);
+            }
+        }
+        changed
+    }
+
     // What an event let out by `declassify`, kept by the line of the release, so a total after a restart still differs
     // by as many rows from every earlier one.
     pub(crate) fn note_release(&mut self, event: &Event) {
