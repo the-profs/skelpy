@@ -430,16 +430,130 @@ fn personal(bench: &mut Bench) {
     }
 }
 
+// A folder of its own for a bench's logs, taken away when it ends.
+struct Folder(PathBuf);
+
+impl Folder {
+    fn new(name: &str) -> Folder {
+        let dir = std::env::temp_dir().join(format!("skelpy-bench-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        Folder(dir)
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn disk(bench: &mut Bench) {
+    println!("disk");
+    let source = "export shared stock = 0
+effect restock() {
+  allow anyone
+  stock <- stock + 1
+}
+effect look() -> Int {
+  allow anyone
+  stock
+}
+";
+    let prog = with_page("disk", source, "<p>{app.stock}</p>");
+    let folder = Folder::new("disk");
+    let path = folder.0.join("bench.sky.log");
+    let mut world = World::open(&prog, &path, Ids::Seeded(1)).expect("a store");
+    world.logs.echo = false;
+    let alone: i32 = 200;
+    let waiting = median((0..alone).map(|_| timed(|| call(&mut world, "restock", "anna", Vec::new()))).collect());
+    let events = world.log().len();
+    let reading = median((0..alone).map(|_| timed(|| call(&mut world, "look", "anna", Vec::new()))).collect());
+    let wrote = world.log().len() - events;
+    drop(world);
+    let again = World::open(&prog, &path, Ids::Seeded(1)).expect("the store again");
+    let kept = again.read("stock").cloned();
+    println!("  a commit that waits for its own fsync: {waiting:.4} ms");
+    println!("  a call that only reads: {reading:.4} ms, and {wrote} events");
+    println!("  the log gives back {kept:?} of {alone} commits");
+    if kept != Some(Value::Int(i64::from(alone))) {
+        eprintln!("  the log did not give back every commit");
+        bench.failed = true;
+    }
+    if wrote > 0 || reading * 10.0 > waiting {
+        eprintln!("  a call that only reads wrote the log, or waited as a commit does");
+        bench.failed = true;
+    }
+}
+
+fn open(bench: &mut Bench) {
+    println!("open");
+    let source = "record Order {
+  id: Id
+  owner: Id
+  qty: Int
+  personal note of owner: Text
+}
+shared orders: List[Order] = []
+export shared total = 0
+effect place(qty: Int, personal note of caller: Text) {
+  allow anyone
+  let id = Id.new()
+  orders[id] <- Order { id: id, owner: caller, qty: qty, note: note }
+  total <- total + qty
+}
+";
+    let prog = with_page("open", source, "<p>{app.total}</p>");
+    let folder = Folder::new("open");
+    let mut per_event = Vec::new();
+    for events in [8000, 32000] {
+        let path = folder.0.join(format!("open-{events}.sky.log"));
+        let mut writer = World::open(&prog, &path, Ids::Seeded(1)).expect("a store");
+        writer.logs.echo = false;
+        let mut total = 0;
+        for i in 1..=events {
+            let qty = i % 9;
+            total += qty;
+            call(
+                &mut writer,
+                "place",
+                &format!("p{}", i % 500),
+                vec![Value::Int(qty), Value::text(format!("order {i}, left at the door"))],
+            );
+        }
+        drop(writer);
+        let times: Vec<f64> = (0..5)
+            .map(|_| {
+                let mut opened = None;
+                let ms = timed(|| opened = Some(World::open(&prog, &path, Ids::Seeded(1)).expect("the store again")));
+                let opened = opened.unwrap();
+                if opened.read("total") != Some(&Value::Int(total)) || opened.seq() != events {
+                    eprintln!("  a log did not give back what was written");
+                    bench.failed = true;
+                }
+                ms
+            })
+            .collect();
+        let ms = median(times);
+        let events = f64::from(u32::try_from(events).unwrap());
+        per_event.push(ms / events);
+        println!("  {events} events open in {ms:.1} ms, {:.2} µs an event", ms / events * 1000.0);
+    }
+    bench.ratio("opening a log got worse than linear in its length", per_event[1] / per_event[0], 2.0);
+}
+
 fn main() {
     let only: Vec<String> = std::env::args().skip(1).filter(|arg| !arg.starts_with('-')).collect();
     let mut bench = Bench { failed: false };
-    let all: [Named; 6] = [
+    let all: [Named; 8] = [
         ("commit", commit),
         ("fanout", fanout),
         ("outbox", outbox),
         ("tenant", tenant),
         ("mine", mine),
         ("personal", personal),
+        ("disk", disk),
+        ("open", open),
     ];
     for (name, run) in all {
         if only.is_empty() || only.iter().any(|asked| asked == name) {

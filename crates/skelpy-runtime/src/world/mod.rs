@@ -529,7 +529,13 @@ impl World {
         self.c.shared_at.get(name).map(|at| &self.st.shared[*at])
     }
 
-    /// The events of the log.
+    /// Where the log is: the number of its last event.
+    #[must_use]
+    pub fn seq(&self) -> i64 {
+        self.st.seq
+    }
+
+    /// The events held in memory: those since the checkpoint the world opened from, when it opened from one.
     #[must_use]
     pub fn log(&self) -> &[Event] {
         &self.st.log

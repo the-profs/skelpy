@@ -12,7 +12,6 @@ pub mod tree;
 
 use list::List;
 
-use std::fmt::Write as _;
 use std::sync::Arc;
 
 /// A value. Its kinds are those of the specification; `Int` and `Money` of a program are `Int` and `Money` here.
@@ -398,10 +397,13 @@ impl Value {
 /// Bytes as hex digits, two small ones for each byte.
 #[must_use]
 pub fn hex(bytes: &[u8]) -> String {
-    bytes.iter().fold(String::with_capacity(bytes.len() * 2), |mut out, byte| {
-        let _ = write!(out, "{byte:02x}");
-        out
-    })
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        out.push(char::from(DIGITS[usize::from(byte >> 4)]));
+        out.push(char::from(DIGITS[usize::from(byte & 0xf)]));
+    }
+    out
 }
 
 #[cfg(test)]

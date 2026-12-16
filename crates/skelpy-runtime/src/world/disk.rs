@@ -31,6 +31,8 @@ pub(crate) struct Disk {
     accounts: Value,
     // How many of the world's events are on disk.
     durable: usize,
+    // Whether every key the world holds was written, after which only the keys made since are.
+    keys_written: bool,
     // A checkpoint is written once this many events and as many bytes as the last checkpoint came after it, so a large
     // state is not written again for each few small events, and opening reads at most about twice the state.
     every: usize,
@@ -205,13 +207,20 @@ impl World {
         let last = fresh.last().map_or(self.st.seq, |event| event.seq);
         let Some(disk) = &mut self.disk else { return Ok(()) };
         let path = disk.path.clone();
-        // A key is on disk before any event sealed with it, so an event that is durable always opens.
-        for subject in self.keys.subjects() {
+        // A key is on disk before any event sealed with it, so an event that is durable always opens: every key the
+        // first time a world writes, and then those made since, with no wait for the disk when there are none.
+        let fresh = self.keys.take_fresh();
+        let subjects: Vec<String> =
+            if disk.keys_written { fresh } else { self.keys.subjects().into_iter().map(str::to_string).collect() };
+        for subject in &subjects {
             if let Some(key) = self.keys.get(subject).and_then(key_bytes) {
                 disk.keys.insert(subject, &key).map_err(io_trouble(&path))?;
             }
         }
-        disk.keys.sync().map_err(io_trouble(&path))?;
+        if !subjects.is_empty() {
+            disk.keys.sync().map_err(io_trouble(&path))?;
+        }
+        disk.keys_written = true;
         // The people a forget clears, said before the log holds it, so a crash between the two is finished when the log
         // opens.
         if !forgetting.is_empty() {
@@ -347,6 +356,7 @@ impl Disk {
             keys,
             accounts,
             durable,
+            keys_written: false,
             every: CHECKPOINT_EVERY,
             since: 0,
             grown: 0,
