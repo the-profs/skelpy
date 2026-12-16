@@ -9,11 +9,13 @@ use skelpy_core::value::Value;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-/// Whether a window is there or hidden.
+/// Whether a window is there, behind, hidden, or brought up to date after it was behind or hidden.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Presence {
     Connected,
+    Late,
     Suspended,
+    CaughtUp,
 }
 
 impl Presence {
@@ -21,7 +23,9 @@ impl Presence {
     pub(crate) fn name(self) -> &'static str {
         match self {
             Presence::Connected => "connected",
+            Presence::Late => "late",
             Presence::Suspended => "suspended",
+            Presence::CaughtUp => "caught_up",
         }
     }
 }

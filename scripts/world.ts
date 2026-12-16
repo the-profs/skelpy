@@ -3,7 +3,8 @@
 // of each program that compiles, a world with two windows, `anna`'s and `bruno`'s, asked what a server asks of it
 // when its windows send their frames: the calls of effects with arguments made at random from the kinds of their
 // parameters, a seed's, the clock moved, a screen opened with arguments of its kinds, `back`, a value a window keeps
-// set, and a flow scrolled; and, after each, what each window is sent, as the server sends it. Each line is one step:
+// set, a flow scrolled, a window hidden and woken, and one connected again from a place in the log; and, after each,
+// what each window is sent, as the server sends it. Each line is one step:
 // what was asked, what it answered, and the frames. The last line of a program says its state: each shared value,
 // and the events of its log. What is asked is written as its bytes (docs/spec/values.md) in hex; what is answered
 // too when it is 64 bytes or fewer, and a longer one as its length and the start of its SHA-256, which
@@ -105,13 +106,26 @@ function record(): string {
     };
     // The frames of every window, as the server sends them after a commit: each window's patch, in the order the
     // windows came.
-    const patches = () => world.fanout === undefined ? [] : (() => {
+    const patches = () => {
       const out: Value[] = [];
       world.fanout(() => {
         for (const name of WINDOWS) if (world.isAwake(name)) out.push(world.snapshot(name, false));
       });
       return out;
-    })();
+    };
+    // The patches of the awake windows on a screen, as the server sends them when who is there changed.
+    const onScreen = (screen: string) => {
+      const out: Value[] = [];
+      world.fanout(() => {
+        for (const name of WINDOWS) if (world.isAwake(name) && world.screenName(name) === screen) out.push(world.snapshot(name, false));
+      });
+      return out;
+    };
+    const arrived = (who: string) => {
+      const screen = world.screenName(who);
+      world.presenceMoved(who, screen);
+      return onScreen(screen);
+    };
     const tells = () => {
       const out: Value[] = [];
       while (world.tells.length) {
@@ -131,7 +145,7 @@ function record(): string {
     for (let n = 0; ok && n < STEPS; n++) {
       const who = WINDOWS[draw(WINDOWS.length)]!;
       const roll = draw(100);
-      if (roll < 60 && effects.length > 0) {
+      if (roll < 55 && effects.length > 0) {
         const effect = effects[draw(effects.length)]!;
         const args = effect.params.map((param) => valueOf(prog, param.type, draw, 0, ids));
         if (args.some((arg) => arg === null)) continue;
@@ -157,7 +171,7 @@ function record(): string {
             return out;
           },
         );
-      } else if (roll < 72) {
+      } else if (roll < 66) {
         // A move that runs the jobs of `every` a few thousand times at most, as a test moves its clock.
         const runs = (ms: number) => prog.everies.reduce((sum, job) => sum + (job.ms > 0 ? ms / job.ms : 0), 0);
         // A job of `after` may schedule another, as often as each few milliseconds: while one waits, the clock moves a
@@ -167,7 +181,7 @@ function record(): string {
         const ms = moves[draw(moves.length)]!;
         const before = world.log.length;
         ok = step({ advance: ms }, () => world.advance(ms), () => [...(world.log.length !== before ? patches() : []), ...tells()]);
-      } else if (roll < 84 && screens.length > 0) {
+      } else if (roll < 77 && screens.length > 0) {
         const screen = screens[draw(screens.length)]!;
         const args = screen.params.map((param) => valueOf(prog, param.type, draw, 0, ids));
         if (args.some((arg) => arg === null)) continue;
@@ -178,9 +192,9 @@ function record(): string {
           () => (moved = world.go(who, screen.name, args as Value[], true, tenant)),
           () => [world.snapshot(who, moved)],
         );
-      } else if (roll < 88) {
+      } else if (roll < 80) {
         ok = step({ back: who }, () => world.back(who), () => [world.snapshot(who, true)]);
-      } else if (roll < 96) {
+      } else if (roll < 88) {
         const kept = [...(prog.windows.get(world.screenName(who))?.entries() ?? [])];
         if (kept.length === 0) continue;
         const [name, window] = kept[draw(kept.length)]!;
@@ -190,12 +204,30 @@ function record(): string {
         ok = step({ assign: name, as: who, value: bytes(value) }, () => world.setLocal(who, name, value), () =>
           world.hasPresence(who, name) ? patches() : [world.snapshot(who, false)],
         );
-      } else {
+      } else if (roll < 93) {
         const flows = [...prog.flows.keys()];
         if (flows.length === 0) continue;
         const flow = flows[draw(flows.length)]!;
         const offset = [0, 1, 50, 100, 1000][draw(5)]!;
         ok = step({ scroll: flow, as: who, offset }, () => world.setScroll(who, flow, offset), () => [world.snapshot(who, false)]);
+      } else if (!world.isAwake(who)) {
+        // A window that wakes is sent what changed while it slept, and is there again for the others on its screen.
+        ok = step({ resume: who }, () => world.resume(who), () => arrived(who));
+      } else if (roll < 97) {
+        // A window that hides is no longer there for the others on its screen.
+        ok = step({ suspend: who }, () => world.suspend(who), () => onScreen(world.screenName(who)));
+      } else {
+        // A window that connects again, as after its connection dropped, from a place in the log it was sent.
+        const cursor = BigInt(draw(Number(world.seq) + 2));
+        ok = step(
+          { reconnect: who, cursor: Number(cursor) },
+          () => {
+            const sent = world.reconnect(who, cursor);
+            world.markCaughtUp(who);
+            return sent;
+          },
+          () => arrived(who),
+        );
       }
     }
     lines.push(

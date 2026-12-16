@@ -121,7 +121,8 @@ is not current, and the schema of the Rust build is held to it, `crates/skelpy-r
 a seed with two windows, `anna`'s and `bruno`'s, asked what a server asks of it when its windows send their frames,
 forty times, each step drawn from the seed: a call of an effect with arguments made from the kinds of its parameters,
 and an id that is sometimes one sent before, held as a window's call is until its answer is sent; the clock moved; a
-screen opened with arguments of its kinds; `back`; a value a window keeps set; and a flow scrolled. Each step says
+screen opened with arguments of its kinds; `back`; a value a window keeps set; a flow scrolled; a window hidden and
+woken; and one connected again from a place in the log, as after its connection dropped. Each step says
 what it answered and the frames each window was sent after it, and the last line of a program its state and the events
 of its log; a value of 64 bytes or fewer as its bytes, and a longer one as its length and the start of its SHA-256,
 which `bun scripts/world.ts --show <file>` prints whole. `bun scripts/world.ts` writes it, `test/world.test.ts` says when

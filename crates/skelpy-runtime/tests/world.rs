@@ -102,6 +102,26 @@ fn patches(world: &mut World) -> Result<Vec<Value>, String> {
     })
 }
 
+// The patches of the awake windows on a screen, as the server sends them when who is there changed.
+fn on_screen(world: &mut World, screen: &str) -> Result<Vec<Value>, String> {
+    world.fanout(|world| {
+        let mut out = Vec::new();
+        for name in WINDOWS {
+            if world.is_awake(name) && world.screen_name(name) == screen {
+                out.push(world.snapshot(name, false).map_err(|thrown| thrown.said().to_string())?);
+            }
+        }
+        Ok(out)
+    })
+}
+
+// A window is there again for the others on its screen.
+fn arrived(world: &mut World, who: &str) -> Result<Vec<Value>, String> {
+    let screen = world.screen_name(who);
+    world.presence_moved(&[screen.as_str().into()]);
+    on_screen(world, &screen)
+}
+
 fn tells(world: &mut World) -> Vec<Value> {
     world
         .take_tells()
@@ -172,6 +192,21 @@ fn step(world: &mut World, line: &Json) -> Result<(Option<String>, Vec<Value>), 
         let Some(Json::Int(offset)) = field(line, "offset") else { panic!("an offset") };
         world.set_scroll(who, flow, *offset).map_err(said)?;
         return Ok((None, vec![world.snapshot(who, false).map_err(said)?]));
+    }
+    if let Some(who) = text(line, "suspend") {
+        world.suspend(who);
+        let screen = world.screen_name(who);
+        return Ok((None, on_screen(world, &screen)?));
+    }
+    if let Some(who) = text(line, "resume") {
+        let sent = world.resume(who).map_err(said)?;
+        return Ok((Some(answered(&sent)), arrived(world, who)?));
+    }
+    if let Some(who) = text(line, "reconnect") {
+        let Some(Json::Int(cursor)) = field(line, "cursor") else { panic!("a place in the log") };
+        let sent = world.reconnect(who, *cursor).map_err(said)?;
+        world.mark_caught_up(who);
+        return Ok((Some(answered(&sent)), arrived(world, who)?));
     }
     panic!("a step the record does not know")
 }
