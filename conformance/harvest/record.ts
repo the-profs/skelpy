@@ -6,9 +6,12 @@
 //   SKELPY_HARVEST=/tmp/harvest bun test --preload ./conformance/harvest/record.ts
 import { mock } from "bun:test";
 import { appendFileSync } from "fs";
+import { join, resolve, sep } from "path";
 import * as packages from "../../src/package/package.ts";
 import * as world from "../../src/runtime/world.ts";
 
+const CASES = join(resolve(import.meta.dir, ".."), "cases") + sep;
+const HARVESTED = join(CASES, "harvest") + sep;
 const out = process.env.SKELPY_HARVEST;
 if (!out) throw new Error("SKELPY_HARVEST names the folder the harvest is written to");
 
@@ -45,6 +48,11 @@ const realPackages = { ...packages };
 mock.module("../../src/package/package.ts", () => ({
   ...realPackages,
   resolveProgram: (source: string, dir: string | packages.Tree, entry = "", tests = false) => {
+    // A program of a case of its own, as the records of `scripts/` load them, is one already; a harvested one is made
+    // again as it is.
+    if (typeof dir === "string" && resolve(dir).startsWith(CASES) && !resolve(dir).startsWith(HARVESTED)) {
+      return realPackages.resolveProgram(source, dir, entry, tests);
+    }
     const tree = typeof dir === "string" ? realPackages.diskTree(dir) : dir;
     const name = entry || "app.sky";
     const seen: Loaded = { entry: name, tests, files: {}, blobs: {} };
