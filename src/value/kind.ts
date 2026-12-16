@@ -132,7 +132,7 @@ export function madeByServer(value: Value): boolean {
 }
 
 // The kind the checker found for a name, said the way a program says a type, so one check serves both.
-function typeOf(ty: Ty): SType | null {
+export function typeOf(ty: Ty): SType | null {
   const at = { line: 0, col: 0 };
   switch (ty.k) {
     case "any":

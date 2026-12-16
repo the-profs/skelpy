@@ -67,7 +67,9 @@ export function compile(source: string, items: Item[], linked = false): Program 
   attempt(() => settleTenant(prog, items));
   attempt(() => settleRelations(prog, items));
   settle();
-  for (const item of [...prog.screens.values(), ...prog.components.values()]) attempt(() => derive(item));
+  // The names the program's components and setups make, numbered from the first for each program.
+  const made = { n: 0 };
+  for (const item of [...prog.screens.values(), ...prog.components.values()]) attempt(() => derive(item, made));
   settle();
   attempt(() => checkComponents(prog));
   attempt(() => checkWas(prog));
@@ -75,7 +77,7 @@ export function compile(source: string, items: Item[], linked = false): Program 
   settle();
   for (const screen of prog.screens.values()) {
     attempt(() => {
-      screen.ui = expandUi(screen.ui, prog.components, 0, [], prog.widgets);
+      screen.ui = expandUi(screen.ui, prog.components, made, 0, [], prog.widgets);
       // A screen's own values are kept as a component's are, around its nodes.
       const owns = (screen.own ?? []).flatMap((own) => (own.k === "own" ? [{ name: own.name, expr: own.expr }] : []));
       if (owns.length) screen.ui = [{ k: "given", component: screen.name, props: [], owns, children: screen.ui, span: screen.span }];

@@ -10,6 +10,7 @@ mod call;
 mod clock;
 mod compile;
 mod crossing;
+mod flow;
 mod forget;
 mod journal;
 mod queue;
@@ -17,10 +18,11 @@ mod scope;
 mod session;
 mod simulate;
 mod stmt;
+mod surface;
 mod tenant;
 mod test;
 
-pub use call::Outcome;
+pub use call::{Kept, Outcome};
 pub use journal::Root;
 pub use simulate::{Broken, Random, Simulated};
 
@@ -39,6 +41,15 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use crate::log::keys::Keys;
+
+// What a secret holds: what its variable of the environment holds, its file, or the address it connects to.
+fn material(secret: &skelpy_core::syntax::ast::Secret) -> String {
+    match (&secret.source, &secret.file) {
+        (skelpy_core::syntax::ast::Source::Connect, _) => secret.env.clone(),
+        (_, Some(file)) => file.clone(),
+        _ => std::env::var(&secret.env).unwrap_or_default(),
+    }
+}
 
 /// When a world without a clock starts, as the first build's does: 14 November 2023.
 const START: i64 = 1_700_000_000_000;
@@ -65,11 +76,16 @@ pub enum Ids {
     Seeded(u32),
 }
 
-/// Why the statements of a call or a test stopped.
+/// Why the statements of a call or a test stopped, or what a window reads.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum Thrown {
+pub enum Thrown {
     /// The call ends with an outcome, and what the server's log says of it.
-    Halt { failure: String, detail: Option<String> },
+    Halt {
+        /// The outcome, `forbidden` or `busy`.
+        failure: String,
+        /// What the server's log says.
+        detail: Option<String>,
+    },
     /// `reject "text"`.
     Reject(String),
     /// A mistake met as the program runs, or a line of a test that does not hold.
@@ -81,8 +97,9 @@ impl Thrown {
         Thrown::Halt { failure: failure.to_string(), detail: None }
     }
 
-    // What a test that stopped says of it.
-    fn said(&self) -> &str {
+    /// What it says.
+    #[must_use]
+    pub fn said(&self) -> &str {
         match self {
             Thrown::Halt { failure, .. } => failure,
             Thrown::Reject(text) | Thrown::Error(text) => text,
@@ -118,12 +135,17 @@ pub(crate) struct Turn {
 
 /// A thing a window is told when the call that tells it commits.
 #[derive(Clone, Debug)]
-pub(crate) struct Tell {
-    op: String,
-    arg: String,
-    args: Vec<Value>,
-    who: Arc<str>,
-    tenant: Option<Value>,
+pub struct Tell {
+    /// What it says: `go`, `back`, `scroll`, `focus`, or `download`.
+    pub op: String,
+    /// The screen, the word, or the name it is about.
+    pub arg: String,
+    /// What it gives with it.
+    pub args: Vec<Value>,
+    /// The window it is said to.
+    pub who: Arc<str>,
+    /// The organisation a screen it goes to is in.
+    pub tenant: Option<Value>,
 }
 
 /// What of a write a commit knows: the slots of the rows it touched, or that it wrote the whole of the name.
@@ -160,6 +182,9 @@ pub(crate) struct State {
     /// Each gate's identity, by its place among the gates, and each secret, as a program reads them.
     pub(crate) gates: Vec<(Arc<str>, Value)>,
     pub(crate) secrets: Vec<(Arc<str>, Value)>,
+    /// What each secret holds, by the same places: what its variable of the environment holds, its file, or its
+    /// address; empty when there is none.
+    pub(crate) material: Vec<String>,
     /// Of each shared name a place reads only part of, the field its rows belong to an organisation by.
     pub(crate) by: Vec<Option<Arc<str>>>,
     /// Where the call now running is among the organisations, whether its caller is a guest there, and each kept
@@ -170,6 +195,50 @@ pub(crate) struct State {
 }
 
 impl State {
+    // The state a program starts from, before its starts are worked out: each shared value none, no window, no event.
+    fn new(prog: &Program, c: &Compiled) -> State {
+        let count = c.shared.len();
+        let mut operator = [0u8; 16];
+        operator[0] = 1;
+        let secrets = prog
+            .secrets()
+            .map(|secret| (Arc::from(secret.name.as_str()), Value::Tag(format!("secret:{}", secret.name).into())))
+            .collect();
+        let by = c
+            .shared
+            .iter()
+            .map(|name| {
+                let tenant = prog.tenant.as_ref()?;
+                tenant::kept(tenant, name).then(|| Arc::from(tenant::by_field(tenant, name)))
+            })
+            .collect();
+        State {
+            shared: vec![Value::None; count],
+            draft: None,
+            keyed: vec![None; count],
+            starts: vec![None; count],
+            sessions: Sessions::default(),
+            present: HashSet::new(),
+            log: Vec::new(),
+            seq: 0,
+            time: START,
+            turn_time: None,
+            pending: Vec::new(),
+            outbox: Outbox::default(),
+            marks: Marks::new(),
+            forget_done: Forgotten::new(),
+            clock_id: numbered_id(0),
+            operator_id: Value::Id(operator),
+            gates: Vec::new(),
+            secrets,
+            material: prog.secrets().map(material).collect(),
+            by,
+            place: None,
+            guest: false,
+            views: (0..count).map(|_| std::cell::OnceCell::new()).collect(),
+        }
+    }
+
     /// A shared value as the call now running reads it: what it wrote, or what is there, of a kept collection only
     /// the rows of the organisation it runs in.
     pub(crate) fn read(&self, at: usize) -> &Value {
@@ -261,6 +330,10 @@ pub struct World {
     carrying: bool,
     // The time the clock's pass is at, which the events it makes are stamped with.
     due_now: Option<i64>,
+    // The answers of the calls a window gave an id.
+    answers: call::Answers,
+    // The calls that wait behind another.
+    waiters: Vec<call::Waiter>,
     /// How the messages a commit sends are delivered.
     pub delivery: Delivery,
 
@@ -276,7 +349,24 @@ pub struct World {
     /// The server's log.
     pub logs: ServerLog,
     screen: Arc<str>,
+    // The arguments of the screen a window went to last.
+    screen_args: Vec<Value>,
     effect_texts: HashMap<Arc<str>, Value>,
+    // What the windows were sent, and what changed since.
+    surf: surface::Surface,
+    /// What the windows are sent under `skelpy dev`.
+    pub dev: Dev,
+}
+
+/// What the windows are sent under `skelpy dev`, which a built server sends none of.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Dev {
+    /// Whether a patch says what caused it: who called the effect, and what each value it changed was.
+    pub causes: bool,
+    /// Whether a window checks what a person reads and reaches on its page.
+    pub audits: bool,
+    /// Whether the server is slow, `--slow`, as each frame says.
+    pub slow: bool,
 }
 
 impl World {
@@ -285,57 +375,23 @@ impl World {
     pub fn new(prog: Arc<Program>, ids: Ids) -> World {
         let c = Arc::new(Compiled::new(&prog));
         let count = c.shared.len();
-        let clock_id = numbered_id(0);
-        let mut operator = [0u8; 16];
-        operator[0] = 1;
         let origin = match ids {
             Ids::Seeded(seed) => format!("w{seed}"),
             Ids::Random => random_word(),
         };
-        let secrets = prog
-            .secrets()
-            .map(|secret| (Arc::from(secret.name.as_str()), Value::Tag(format!("secret:{}", secret.name).into())))
-            .collect();
         let effect_texts = c.effect_at.keys().map(|name| (name.clone(), Value::text(&**name))).collect();
         let screen = c.screens.first().map_or_else(|| Arc::from("Page"), |screen| screen.name.clone());
-        let by = c
-            .shared
-            .iter()
-            .map(|name| {
-                let tenant = prog.tenant.as_ref()?;
-                tenant::kept(tenant, name).then(|| Arc::from(tenant::by_field(tenant, name)))
-            })
-            .collect();
         let mut world = World {
-            st: State {
-                shared: vec![Value::None; count],
-                draft: None,
-                keyed: vec![None; count],
-                starts: vec![None; count],
-                sessions: Sessions::default(),
-                present: HashSet::new(),
-                log: Vec::new(),
-                seq: 0,
-                time: START,
-                turn_time: None,
-                pending: Vec::new(),
-                outbox: Outbox::default(),
-                marks: Marks::new(),
-                forget_done: Forgotten::new(),
-                clock_id,
-                operator_id: Value::Id(operator),
-                gates: Vec::new(),
-                secrets,
-                by,
-                place: None,
-                guest: false,
-                views: (0..count).map(|_| std::cell::OnceCell::new()).collect(),
-            },
+            st: State::new(&prog, &c),
             prog,
             c,
             turn: Turn::default(),
             rel: Releases::default(),
-            keys: Keys::new(),
+            // A world of a seed is the same on every machine, its people's keys too.
+            keys: match ids {
+                Ids::Seeded(_) => Keys::seeded(&origin),
+                Ids::Random => Keys::new(),
+            },
             ids,
             next_id: 1,
             ids_from: 1,
@@ -362,6 +418,8 @@ impl World {
             running_every: None,
             carrying: false,
             due_now: None,
+            answers: call::Answers::default(),
+            waiters: Vec::new(),
             delivery: Delivery { auto: true, running: false },
             last_crossing: None,
             origin,
@@ -371,6 +429,9 @@ impl World {
             logs: ServerLog { lines: Vec::new(), echo: true },
             screen,
             effect_texts,
+            screen_args: Vec::new(),
+            surf: surface::Surface::default(),
+            dev: Dev::default(),
         };
         let gates: Vec<Arc<str>> = world.prog.gates().map(|(_, gate)| Arc::from(gate.name.as_str())).collect();
         for name in gates {
@@ -412,6 +473,11 @@ impl World {
         }
         let c = self.c.clone();
         self.eval(&c.starts[at], &[], scope::Mode::Plain, &Value::None).unwrap_or(Value::None)
+    }
+
+    /// What the windows were told by the calls that committed, since this was last asked, in order.
+    pub fn take_tells(&mut self) -> Vec<Tell> {
+        std::mem::take(&mut self.tells)
     }
 
     /// A new identity: the next of the seed, or a random one.

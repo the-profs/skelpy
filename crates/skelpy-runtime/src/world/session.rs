@@ -9,11 +9,21 @@ use skelpy_core::value::Value;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-/// Whether a window is there, hidden, or behind.
+/// Whether a window is there or hidden.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Presence {
     Connected,
     Suspended,
+}
+
+impl Presence {
+    /// As a window is told it.
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Presence::Connected => "connected",
+            Presence::Suspended => "suspended",
+        }
+    }
 }
 
 /// A screen a window came from, which `back` returns to.
@@ -37,6 +47,12 @@ pub(crate) struct Session {
     pub(crate) tenant: Option<Value>,
     pub(crate) stack: Vec<Place>,
     pub(crate) mode: Presence,
+    /// The row of each flow the window scrolled to.
+    pub(crate) scroll: std::collections::BTreeMap<Arc<str>, i64>,
+    /// The languages the window's browser prefers, and the languages of the texts it was last sent, one for each set
+    /// of files of texts, joined.
+    pub(crate) languages: Vec<String>,
+    pub(crate) said: Option<String>,
 }
 
 /// The windows, in the order they opened, each found by its name.
@@ -113,6 +129,9 @@ impl World {
             tenant: None,
             stack: Vec::new(),
             mode: Presence::Connected,
+            scroll: std::collections::BTreeMap::new(),
+            languages: Vec::new(),
+            said: None,
         };
         let name: Arc<str> = name.into();
         self.st.sessions.insert(name.clone(), session);
@@ -152,24 +171,49 @@ impl World {
         self.st.sessions.remove(name);
     }
 
-    /// `=` in an effect changes the name on the caller's window, when the screen it is on keeps that name.
-    pub(crate) fn set_local(&mut self, session: &str, name: &str, value: Value) {
+    /// `=` in an effect, or a window's input, changes the name on the window, when the screen it is on keeps that name:
+    /// the window is sent what it set, and what its screen works out from it, and the others on its screen work out a
+    /// presence for themselves.
+    ///
+    /// # Errors
+    /// When an expression the screen reads stops.
+    pub fn set_local(&mut self, session: &str, name: &str, value: Value) -> Result<(), Thrown> {
+        let is_presence = self.keep_local(session, name, value.clone());
+        let Some(is_presence) = is_presence else { return Ok(()) };
+        // What a commit changed and the windows have not been sent yet stays, so a window that sets a value between a
+        // commit and its patches loses none of them.
+        if is_presence {
+            super::surface::put(&mut self.surf.last_changed, name, value.clone());
+            super::surface::put(
+                &mut self.surf.last_changed,
+                "presence",
+                skelpy_core::log::event::record(vec![("count", Value::Int(0))]),
+            );
+        }
+        self.publish_session(session, vec![(name.into(), value)])
+    }
+
+    // A name a window keeps set, and whether it is a presence; none when its screen keeps no such name.
+    fn keep_local(&mut self, session: &str, name: &str, value: Value) -> Option<bool> {
         if self.st.sessions.get(session).is_none() {
             self.session(session, None);
         }
-        let Some(state) = self.st.sessions.get(session) else { return };
+        let state = self.st.sessions.get(session)?;
         let keeps = self.prog.windows.get(&state.screen).is_some_and(|names| names.contains(name));
         if !keeps {
-            return;
+            return None;
         }
-        let Some(state) = self.st.sessions.get_mut(session) else { return };
+        let state = self.st.sessions.get_mut(session)?;
         if let Some(slot) = state.presence.iter_mut().find(|(held, _)| **held == *name) {
             slot.1 = value;
-        } else if let Some(slot) = state.locals.iter_mut().find(|(held, _)| **held == *name) {
+            return Some(true);
+        }
+        if let Some(slot) = state.locals.iter_mut().find(|(held, _)| **held == *name) {
             slot.1 = value;
         } else {
             state.locals.push((name.into(), value));
         }
+        Some(false)
     }
 
     /// The organisation a window is in: none outside any.
@@ -215,7 +259,10 @@ impl World {
 
     /// A window goes to a screen, in an organisation or the one it is in, when its `allow` holds: the screen it was on is
     /// kept for `back` unless `push` is off.
-    pub(crate) fn go(
+    ///
+    /// # Errors
+    /// When the screen's `allow` stops.
+    pub fn go(
         &mut self,
         session: &str,
         screen: &str,
@@ -249,18 +296,24 @@ impl World {
         state.locals = locals;
         state.presence = presence;
         self.screen = screen.into();
+        self.screen_args = state.args.clone();
         Ok(true)
     }
 
     /// A window goes back: a layer that is open closes first, and then it returns to the screen it came from.
-    pub(crate) fn back(&mut self, session: &str) -> Result<bool, Thrown> {
+    ///
+    /// # Errors
+    /// When the screen's `allow` stops.
+    pub fn back(&mut self, session: &str) -> Result<bool, Thrown> {
         self.session(session, None);
         let Some(state) = self.st.sessions.get(session) else { return Ok(false) };
         let flag = self.prog.screen(&state.screen).and_then(|screen| layer_local(&screen.ui));
         if let Some(flag) = flag {
-            let state = self.st.sessions.get_mut(session).expect("the window just opened");
+            let Some(state) = self.st.sessions.get_mut(session) else { return Ok(false) };
             if let Some(slot) = state.locals.iter_mut().find(|(name, value)| **name == *flag && value.is_truthy()) {
                 slot.1 = Value::Bool(false);
+                // Only this window is told its layer closed.
+                self.tell_own(session, &flag, Value::Bool(false));
                 return Ok(true);
             }
         }
@@ -286,10 +339,25 @@ impl World {
                 "back" => {
                     self.back(&told.who)?;
                 }
+                "scroll" => self.scroll_word(&told.who, &told.arg),
                 _ => {}
             }
         }
         Ok(())
+    }
+}
+
+impl World {
+    // `tell scroll top` or `bottom`: every flow of the window from its first row, or its last.
+    fn scroll_word(&mut self, session: &str, word: &str) {
+        self.session(session, None);
+        let offset = if word == "bottom" { 1_000_000 } else { 0 };
+        let flows: Vec<Arc<str>> = self.prog.flows.keys().map(Arc::from).collect();
+        if let Some(state) = self.st.sessions.get_mut(session) {
+            for flow in flows {
+                state.scroll.insert(flow, offset);
+            }
+        }
     }
 }
 

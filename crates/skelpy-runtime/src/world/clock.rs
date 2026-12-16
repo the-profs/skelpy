@@ -77,7 +77,10 @@ impl EveryJob {
 
 impl World {
     /// The clock moves on by `ms`, and what falls due runs.
-    pub(crate) fn advance(&mut self, ms: i64) -> Result<(), Thrown> {
+    ///
+    /// # Errors
+    /// When a call that falls due stops with a mistake the program cannot answer.
+    pub fn advance(&mut self, ms: i64) -> Result<(), Thrown> {
         // What falls due runs as calls of its own, outside the call that moved the clock.
         let writes = self.writes.take();
         let draft = self.st.draft.take();
@@ -286,6 +289,16 @@ impl World {
         }
         self.st.log.push(event);
         self.note_event(Some(&rewritten));
+        let changed: Vec<(Arc<str>, Value)> =
+            rewritten.iter().map(|item| (self.c.shared[item.at].clone(), item.after.clone())).collect();
+        self.surf.last_changed = if self.carrying {
+            super::surface::merged(std::mem::take(&mut self.surf.last_changed), changed)
+        } else {
+            changed
+        };
+        self.surf.cause_caller = None;
+        self.surf.cause_before = Vec::new();
+        self.note_session(name, None);
     }
 }
 

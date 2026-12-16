@@ -6,6 +6,7 @@ pub mod codec;
 pub mod delta;
 pub mod json;
 pub mod list;
+pub mod order;
 pub mod personal;
 pub mod tree;
 

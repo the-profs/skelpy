@@ -1,4 +1,12 @@
+{"file":"flows/command/call/app.sky","records":[{"name":"Item","version":1,"hash":"","fields":["id: Id","name: Text","qty: Int"],"legacy":""}]}
+{"file":"flows/command/mcp/app.sky","records":[{"name":"Item","version":1,"hash":"","fields":["id: Id","name: Text","qty: Int"],"legacy":""}]}
+{"file":"flows/command/place/app.sky","records":[{"name":"Booking","version":1,"hash":"","fields":["id: Id","room: Id","who: Id"],"legacy":""},{"name":"Room","version":1,"hash":"","fields":["id: Id","name: Text","seats: Int"],"legacy":""}]}
+{"file":"flows/command/simulate/app.sky","records":[{"name":"Claim","version":1,"hash":"","fields":["id: Id","pool: Id","amount: Int","state: State"],"legacy":""},{"name":"Pool","version":1,"hash":"","fields":["id: Id","size: Int","left: Int"],"legacy":""}]}
 {"file":"flows/eval/library/app.sky","records":[{"name":"Line","version":1,"hash":"","fields":["id: Id","qty: Int","price: Money[eur]","name: Text","stage: Stage"],"legacy":""}]}
+{"file":"flows/examples/bistro/bistro.sky","records":[{"name":"Booking","version":1,"hash":"","fields":["id: Id","personal name: Text","seats: Int","note: Text"],"legacy":""}]}
+{"file":"flows/examples/notes/notes.sky","records":[{"name":"Note","version":1,"hash":"","fields":["id: Id","n: Int","body: Text"],"legacy":""}]}
+{"file":"flows/examples/register/register.sky","records":[{"name":"Order","version":1,"hash":"","fields":["id: Id","customer: Text","total: Money[eur]","internal_cost: Money[eur]"],"legacy":""}]}
+{"file":"flows/examples/rooms/rooms.sky","records":[{"name":"Room","version":1,"hash":"","fields":["id: Id","title: Text","seats: Int"],"legacy":""}]}
 {"file":"flows/logs/checkpoint/app.sky","records":[{"name":"Note","version":1,"hash":"","fields":["id: Id","author: Id","personal text: Text"],"legacy":""}]}
 {"file":"flows/logs/file/app.sky","records":[{"name":"Note","version":1,"hash":"","fields":["id: Id","author: Id","personal text: Text"],"legacy":""}]}
 {"file":"flows/logs/format-1-0.1/app.sky","records":[{"name":"Note","version":1,"hash":"","fields":["id: Id","author: Id","personal body: Text"],"legacy":""}]}
@@ -6,6 +14,12 @@
 {"file":"flows/logs/format-2/app.sky","records":[{"name":"Note","version":1,"hash":"","fields":["id: Id","author: Id","personal body: Text"],"legacy":""}]}
 {"file":"flows/logs/format-3/app.sky","records":[{"name":"Note","version":1,"hash":"","fields":["id: Id","author: Id","personal body: Text"],"legacy":""}]}
 {"file":"flows/logs/sqlite/app.sky","records":[{"name":"Note","version":1,"hash":"","fields":["id: Id","author: Id","personal text: Text"],"legacy":""}]}
+{"file":"flows/projects/booking/booking.sky","records":[{"name":"Booking","version":1,"hash":"","fields":["id: Id","slot: Id","party: Int","state: State","personal name: Text","personal phone: Text"],"legacy":""},{"name":"Slot","version":1,"hash":"","fields":["id: Id","label: Text","seats_left: Int"],"legacy":""}]}
+{"file":"flows/projects/courses/courses.sky","records":[{"name":"catalog.Course","version":1,"hash":"","fields":["id: Id","title: Text","teacher: Id"],"legacy":""},{"name":"enrolments.Enrolment","version":1,"hash":"","fields":["id: Id","course: Id","teacher: Id","student: Id","state: enrolments.State","turn: Int","personal name: Text","personal mark: Option[Int]","registered: Bool"],"legacy":""},{"name":"enrolments.Registration","version":1,"hash":"","fields":["enrolment: Id","course: Id","student: Id"],"legacy":""},{"name":"seats.Seats","version":1,"hash":"","fields":["id: Id","left: Int"],"legacy":""}]}
+{"file":"flows/projects/teams/teams.sky","records":[{"name":"Company","version":1,"hash":"","fields":["id: Id","name: Text"],"legacy":""},{"name":"Member","version":1,"hash":"","fields":["id: Id","person: Id","company: Id"],"legacy":""},{"name":"Project","version":1,"hash":"","fields":["id: Id","title: Text","done: Bool","company: Id"],"legacy":""}]}
+{"file":"flows/server/cluster/a/app.sky","records":[{"name":"Account","version":1,"hash":"","fields":["id: Id","owner: Id","balance: Int"],"legacy":""}]}
+{"file":"flows/server/operator/notes.sky","records":[{"name":"Note","version":1,"hash":"","fields":["id: Id","n: Int","body: Text"],"legacy":""}]}
+{"file":"flows/server/rooms/rooms.sky","records":[{"name":"Room","version":1,"hash":"","fields":["id: Id","title: Text","seats: Int"],"legacy":""}]}
 {"file":"harvest/005a7573235d/app.sky","records":[{"name":"Booking","version":1,"hash":"","fields":["id: Id","personal name: Text","seats: Int","note: Text"],"legacy":""}]}
 {"file":"harvest/01280dd91f88/app.sky","records":[{"name":"G","version":1,"hash":"","fields":["id: Id","n: Int"],"legacy":""}]}
 {"file":"harvest/02a2fca78f05/app.sky","records":[{"name":"Answer","version":1,"hash":"","fields":["id: Id","owner: Id","personal text: Text"],"legacy":""},{"name":"Shown","version":1,"hash":"","fields":["title: Text","count: Int","price: Money[eur]","at: Option[Id]"],"legacy":""},{"name":"Ticket","version":1,"hash":"","fields":["id: Id","owner: Id","personal note: Text","personal card: Text","title: Text"],"legacy":""}]}

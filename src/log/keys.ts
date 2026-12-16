@@ -73,8 +73,9 @@ function ended(held: Iterable<string>, now: bigint): string[] {
   return [...held].filter((key) => key.includes("@") && BigInt(key.slice(key.indexOf("@") + 1)) <= now);
 }
 
-// The keys of a world that keeps no log: they live as long as it does.
-export function memoryKeys(): KeyStore {
+// The keys of a world that keeps no log: they live as long as it does. Each is random, or, for a world that is to
+// be the same on every machine, as one made from a seed, the SHA-256 of its name and the person's.
+export function memoryKeys(origin?: string): KeyStore {
   const keys = new Map<string, string>();
   const plans = new Map<string, bigint>();
   const derived = sealings(() => store);
@@ -83,7 +84,7 @@ export function memoryKeys(): KeyStore {
     make(subject) {
       const known = keys.get(subject);
       if (known) return known;
-      const key = randomBytes(32).toString("hex");
+      const key = origin === undefined ? randomBytes(32).toString("hex") : createHash("sha256").update(`${origin}:${subject}`).digest("hex");
       keys.set(subject, key);
       return key;
     },

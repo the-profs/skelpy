@@ -267,6 +267,8 @@ pub(crate) struct Compiled {
     pub(crate) schema: Arc<Vec<(String, i64)>>,
     /// What each name the code reads and does not make is, by its place among them.
     pub(crate) sources: Vec<super::scope::Source>,
+    /// What windows read of the program.
+    pub(crate) window: super::flow::WindowCode,
 }
 
 impl Compiled {
@@ -301,6 +303,7 @@ impl Compiled {
                 Arc::new(schema)
             },
             sources: Vec::new(),
+            window: super::flow::WindowCode::new(prog),
         };
         for name in prog.effects.keys() {
             let Some(effect) = prog.effect(name) else { continue };

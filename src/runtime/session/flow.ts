@@ -7,7 +7,8 @@ import { keptTo, sameOrganisation } from "../tenant.ts";
 import type { SExpr } from "../../syntax/expr.ts";
 import type { Item } from "../../syntax/parser.ts";
 import { fingerprint, rowAt, rowsStamp, rowsWith } from "../../value/rows.ts";
-import { equal, field, isTruthy, rec, reveal, show, NONE, type Value } from "../../value/value.ts";
+import { compareForSort } from "../../value/order.ts";
+import { equal, field, isTruthy, rec, reveal, NONE, type Value } from "../../value/value.ts";
 
 export type FlowCache = {
   on: boolean;
@@ -288,8 +289,9 @@ function computeWindow(prog: Program, cache: FlowCache, flow: Item & { k: "flow"
   if (flow.sort) {
     const key = flow.sort;
     const sign = flow.desc ? -1 : 1;
+    const tags = sortTags(prog, flow);
     // The sort is stable: rows of the same value keep the collection's order, which way it goes.
-    xs.sort((a, b) => sign * compareValues(field(a, key), field(b, key)));
+    xs.sort((a, b) => sign * compareForSort(field(a, key), field(b, key), tags));
   }
   const take = Math.min(flow.limit, cap);
   const last = Math.max(0, xs.length - take);
@@ -471,13 +473,12 @@ export function flowChanged(prog: Program, flow: Item & { k: "flow" }, changed: 
   return flowSources(prog, flow).some((name) => changed[name] !== undefined);
 }
 
-function compareValues(a: Value | undefined, b: Value | undefined): number {
-  a = reveal(a);
-  b = reveal(b);
-  if (!a && !b) return 0;
-  if (!a) return -1;
-  if (!b) return 1;
-  if (a.t === "int" && b.t === "int") return a.n < b.n ? -1 : a.n > b.n ? 1 : 0;
-  if (a.t === "money" && b.t === "money" && a.cur === b.cur) return a.cents < b.cents ? -1 : a.cents > b.cents ? 1 : 0;
-  return show(a).localeCompare(show(b));
+// The tags of the kind of the field a flow sorts by, in the order the kind declares them, when it is an enum, or one
+// in an Option.
+function sortTags(prog: Program, flow: Item & { k: "flow" }): readonly string[] {
+  const view = prog.views.get(flow.view);
+  const record = view ? prog.records.get(view.of) : undefined;
+  let type = record?.fields.find((item) => item.name === flow.sort)?.type;
+  if (type?.name === "Option" && type.arg) type = type.arg;
+  return (type && prog.enums.get(type.name)?.tags) ?? [];
 }

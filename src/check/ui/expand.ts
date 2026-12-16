@@ -5,18 +5,25 @@ import type { Item } from "../../syntax/parser.ts";
 import type { Program } from "../program.ts";
 import { childExprs, eachUi, innerUis, mapChildExprs, mapUiExprs } from "../walk.ts";
 
+// The names a program's components and setups make for what they copy, numbered in the order the program is read, so
+// a program gives the same names each time it is compiled, whatever else the process compiled before.
+export type Made = { n: number };
+
+// A name made for a copy, with a quote that a program cannot write.
+function fresh(made: Made, name: string): string {
+  return `${name}'${++made.n}`;
+}
+
 // `owns` renames a component's own values for one instance, which its actions assign by name.
-type Subst = { exprs: Map<string, SExpr>; actions: Map<string, Action>; owns?: Map<string, string> };
+type Subst = { exprs: Map<string, SExpr>; actions: Map<string, Action>; owns?: Map<string, string>; made: Made };
 
 // The attributes that fall through to a component's root when it does not take them as props.
 const FALLTHROUGH = /^(class|style|id|title|role|aria-[a-z-]+|data-[a-z-]+)$/;
 
-let counter = 0;
-
 // The nodes of a screen with each component put in its place: a copy of the component's nodes, with its arguments
 // in place of its parameters, what it was given in place of its slots, and the attributes that fall through on its
 // root. Each instance's own values are renamed for it, and kept on it.
-export function expandUi(ui: Ui[], components: Map<string, Item & { k: "component" }>, depth: number, chain: string[] = [], widgets: Map<string, Item & { k: "widget" }> = new Map()): Ui[] {
+export function expandUi(ui: Ui[], components: Map<string, Item & { k: "component" }>, made: Made, depth: number, chain: string[] = [], widgets: Map<string, Item & { k: "widget" }> = new Map()): Ui[] {
   return ui.flatMap((node) => {
     if (node.k === "component" && widgets.has(node.name)) return [widgetNode(widgets.get(node.name)!, node)];
     if (node.k === "component") {
@@ -24,25 +31,25 @@ export function expandUi(ui: Ui[], components: Map<string, Item & { k: "componen
       if (!component) fail(node.span, `unknown component ${node.name}`);
       if (chain.includes(node.name)) fail(node.span, `component ${node.name} holds itself: ${[...chain.slice(chain.indexOf(node.name)), node.name].join(" -> ")}`, "a component shows what it is given, and a list of them is a for");
       if (depth > 8) fail(node.span, "component nesting is too deep");
-      const subst = bindComponent(component, node.args, node.attrs ?? [], node.span);
+      const subst = bindComponent(component, node.args, node.attrs ?? [], node.span, made);
       const renamed = new Map<string, string>();
-      for (const own of component.own ?? []) if (own.k === "own") renamed.set(own.name, `${own.name}'${++counter}`);
+      for (const own of component.own ?? []) if (own.k === "own") renamed.set(own.name, fresh(made, own.name));
       for (const [name, fresh] of renamed) subst.exprs.set(name, { k: "name", n: fresh, span: node.span });
       subst.owns = renamed;
       const owns = (component.own ?? []).flatMap((own) => (own.k === "own" ? [{ name: renamed.get(own.name)!, expr: substExpr(structuredClone(own.expr), subst) }] : []));
       let body = component.ui.map((child) => substUi(structuredClone(child), subst));
       // What the component is given for its slots is the user's, put in place where the user wrote it: a Card in
       // the slot of a Card is two cards, and not a card that holds itself.
-      const slots = (node.slots ?? []).map((slot) => ({ name: slot.name, children: expandUi(slot.children, components, depth, chain, widgets) }));
+      const slots = (node.slots ?? []).map((slot) => ({ name: slot.name, children: expandUi(slot.children, components, made, depth, chain, widgets) }));
       body = fillSlots(body, component, slots, node.span);
       fallThrough(body, component, node.attrs ?? []);
       const props = component.params.flatMap((param) => {
         const expr = subst.exprs.get(param.name);
         return expr && param.type.name !== "Action" ? [{ name: param.name, expr, type: param.type }] : [];
       });
-      return [{ k: "given", component: component.name, props, owns, children: expandUi(body, components, depth + 1, [...chain, node.name], widgets), span: node.span }];
+      return [{ k: "given", component: component.name, props, owns, children: expandUi(body, components, made, depth + 1, [...chain, node.name], widgets), span: node.span }];
     }
-    for (const inner of innerUis(node)) inner.splice(0, inner.length, ...expandUi(inner, components, depth, chain, widgets));
+    for (const inner of innerUis(node)) inner.splice(0, inner.length, ...expandUi(inner, components, made, depth, chain, widgets));
     return [node];
   });
 }
@@ -119,6 +126,7 @@ function bindComponent(
   given: { name: string; expr?: SExpr; action?: Action }[],
   attrs: Attr[],
   span: Span,
+  made: Made,
 ): Subst {
   const exprs = new Map<string, SExpr>();
   const actions = new Map<string, Action>();
@@ -150,7 +158,7 @@ function bindComponent(
     if (!arg.expr) fail(span, `missing ${param.name}`);
     exprs.set(param.name, arg.expr);
   });
-  return { exprs, actions };
+  return { exprs, actions, made };
 }
 
 // An action of a component: one it was given, as its user wrote it, or its own, with its own values renamed.
@@ -170,9 +178,9 @@ function substUi(node: Ui, subst: Subst): Ui {
   let inner = subst;
   const key = node.k === "for" ? node.key : null;
   if (node.k === "for") {
-    const fresh = `${node.item}'${++counter}`;
-    inner = { ...subst, exprs: new Map(subst.exprs).set(node.item, { k: "name", n: fresh, span: node.span } as SExpr) };
-    node.item = fresh;
+    const renamed = fresh(subst.made, node.item);
+    inner = { ...subst, exprs: new Map(subst.exprs).set(node.item, { k: "name", n: renamed, span: node.span } as SExpr) };
+    node.item = renamed;
   }
   mapUiExprs(node, (e) => substExpr(e, subst));
   if (node.k === "for" && key) node.key = substExpr(key, inner);
@@ -191,18 +199,18 @@ function givenAction(action: Action, subst: Subst): Action {
   return action;
 }
 
-export function substExpr(expr: SExpr, subst: { exprs: Map<string, SExpr> }, bound = new Set<string>()): SExpr {
+export function substExpr(expr: SExpr, subst: { exprs: Map<string, SExpr>; made: Made }, bound = new Set<string>()): SExpr {
   if (expr.k === "name" && !bound.has(expr.n) && subst.exprs.has(expr.n)) return subst.exprs.get(expr.n)!;
   // A fold or a map inside a component names its own row and sum, renamed in the same way.
   if (expr.k === "fold") {
-    const acc = `${expr.acc}'${++counter}`;
-    const item = `${expr.item}'${++counter}`;
-    const inner = { exprs: new Map(subst.exprs).set(expr.acc, { k: "name", n: acc, span: expr.span } as SExpr).set(expr.item, { k: "name", n: item, span: expr.span } as SExpr) };
+    const acc = fresh(subst.made, expr.acc);
+    const item = fresh(subst.made, expr.item);
+    const inner = { made: subst.made, exprs: new Map(subst.exprs).set(expr.acc, { k: "name", n: acc, span: expr.span } as SExpr).set(expr.item, { k: "name", n: item, span: expr.span } as SExpr) };
     return { ...expr, acc, item, list: substExpr(expr.list, subst, bound), init: substExpr(expr.init, subst, bound), body: substExpr(expr.body, inner, bound) };
   }
   if (expr.k === "map") {
-    const item = `${expr.item}'${++counter}`;
-    const inner = { exprs: new Map(subst.exprs).set(expr.item, { k: "name", n: item, span: expr.span } as SExpr) };
+    const item = fresh(subst.made, expr.item);
+    const inner = { made: subst.made, exprs: new Map(subst.exprs).set(expr.item, { k: "name", n: item, span: expr.span } as SExpr) };
     return { ...expr, item, list: substExpr(expr.list, subst, bound), ...(expr.init ? { init: substExpr(expr.init, subst, bound) } : {}), body: substExpr(expr.body, inner, bound), ...(expr.where ? { where: substExpr(expr.where, inner, bound) } : {}) };
   }
   return mapChildExprs(expr, (child) => substExpr(child, subst, bound));
@@ -213,10 +221,10 @@ export function substExpr(expr: SExpr, subst: { exprs: Map<string, SExpr> }, bou
 // A derived value of a screen or a component (docs/design/views.md): each read of its name in the template is its
 // expression, so it is worked out again where it is read, and keeps the marks of what it reads. It is read only: an
 // action that sets it or an input bound to it does not compile, and its name is its own, as every name of a setup.
-export function derive(item: Item & ({ k: "screen" } | { k: "component" })) {
+export function derive(item: Item & ({ k: "screen" } | { k: "component" }), made: Made) {
   const exprs = new Map<string, SExpr>();
   for (const stmt of item.own ?? []) {
-    if (stmt.k === "derived") exprs.set(stmt.name, substExpr(stmt.expr, { exprs }));
+    if (stmt.k === "derived") exprs.set(stmt.name, substExpr(stmt.expr, { exprs, made }));
   }
   if (exprs.size === 0) return;
   eachUi(item.ui, (node) => {
@@ -228,7 +236,7 @@ export function derive(item: Item & ({ k: "screen" } | { k: "component" })) {
   });
   const visit = (ui: Ui[]) => {
     for (const node of ui) {
-      mapUiExprs(node, (e) => substExpr(e, { exprs }));
+      mapUiExprs(node, (e) => substExpr(e, { exprs, made }));
       for (const inner of innerUis(node)) visit(inner);
     }
   };

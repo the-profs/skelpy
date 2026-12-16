@@ -197,6 +197,27 @@ impl Hooks for Server<'_> {
         Some(32)
     }
 
+    fn verify(&mut self, secret: &Value, text: &str) -> Result<bool, Stop> {
+        let name = match secret {
+            Value::Tag(tag) => tag.strip_prefix("secret:"),
+            _ => None,
+        };
+        let Some(name) = name else { return Err(Stop::said("verify needs a secret")) };
+        let at = self.st.secrets.iter().position(|(held, _)| **held == *name);
+        let material = at.and_then(|at| self.st.material.get(at)).map_or("", String::as_str);
+        if material.is_empty() {
+            return Ok(false);
+        }
+        // Compared by their hashes, which take as long whatever the text is.
+        let digest = |bytes: &[u8]| {
+            let mut hash = skelpy_core::hash::Sha256::new();
+            hash.update(bytes);
+            hash.finish()
+        };
+        let (a, b) = (digest(material.as_bytes()), digest(text.as_bytes()));
+        Ok(a.iter().zip(&b).fold(0u8, |differ, (x, y)| differ | (x ^ y)) == 0)
+    }
+
     fn id_new(&mut self) -> Result<Value, Stop> {
         if !self.inside {
             return Err(Stop::said("Id.new is only available inside an effect"));

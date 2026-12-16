@@ -4,7 +4,7 @@
 //! earlier one refused.
 
 use super::effects::{analyze_effect, show_identity};
-use super::expand::{check_components, derive, expand_ui};
+use super::expand::{Made, check_components, derive, expand_ui};
 use super::expr::{check_value_expr, is_database, waits_on};
 use super::markup::check_markup;
 use super::modules::{Unit, link_modules};
@@ -84,11 +84,13 @@ fn compile_linked(mut items: Vec<Item>) -> Result<Program> {
     found.attempt(settle_tenant(&mut prog));
     found.attempt(settle_relations(&mut prog));
     found.settle()?;
+    // The names the program's components and setups make, numbered from the first for each program.
+    let made = Made::new();
     let shown: Vec<usize> = prog.screens.values().chain(prog.components.values()).copied().collect();
     for at in shown {
         let result = match &mut prog.items[at].kind {
-            ItemKind::Screen(screen) => derive(&screen.own, &mut screen.ui),
-            ItemKind::Component(component) => derive(&component.own, &mut component.ui),
+            ItemKind::Screen(screen) => derive(&screen.own, &mut screen.ui, &made),
+            ItemKind::Component(component) => derive(&component.own, &mut component.ui, &made),
             _ => Ok(()),
         };
         found.attempt(result);
@@ -104,7 +106,7 @@ fn compile_linked(mut items: Vec<Item>) -> Result<Program> {
             ItemKind::Screen(screen) => std::mem::take(&mut screen.ui),
             _ => continue,
         };
-        match expand_ui(ui, &prog, 0, &[]) {
+        match expand_ui(ui, &prog, &made, 0, &[]) {
             Ok(mut ui) => {
                 let span = prog.items[at].span.clone();
                 let ItemKind::Screen(screen) = &mut prog.items[at].kind else { unreachable!() };

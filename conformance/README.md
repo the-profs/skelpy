@@ -117,6 +117,16 @@ holds of each record of each program of the cases that compiles: its version, th
 writes it, the hash a log written before 0.4 holds, the hash under the names the program's renames had, and its fields,
 by which a log is opened by a program or refused. `bun scripts/schema.ts` writes it, `test/schema.test.ts` says when it
 is not current, and the schema of the Rust build is held to it, `crates/skelpy-runtime/tests/schema.rs`.
+`world.jsonl` is what the runtime of the TypeScript build does with each program of the cases that compiles: a world of
+a seed with two windows, `anna`'s and `bruno`'s, asked what a server asks of it when its windows send their frames,
+forty times, each step drawn from the seed: a call of an effect with arguments made from the kinds of its parameters,
+and an id that is sometimes one sent before, held as a window's call is until its answer is sent; the clock moved; a
+screen opened with arguments of its kinds; `back`; a value a window keeps set; and a flow scrolled. Each step says
+what it answered and the frames each window was sent after it, and the last line of a program its state and the events
+of its log; a value of 64 bytes or fewer as its bytes, and a longer one as its length and the start of its SHA-256,
+which `bun scripts/world.ts --show <file>` prints whole. `bun scripts/world.ts` writes it, `test/world.test.ts` says when
+it is not current, and the world of the Rust build is held to it, `crates/skelpy-runtime/tests/world.rs`, but for the
+programs that reach a database, a model, or a service, which wait for step B7.
 
 [The grammar](../docs/spec/grammar.md) is held by the files of the cases themselves: `test/grammar.test.ts` reads every
 `.sky`, `.skyview`, and icon of them with the grammar, and with the parser, and they agree on each, but where the
@@ -209,6 +219,7 @@ that ports that code, whose *Done when* waits on it. A program each test loads i
 | `logs` | none: it says `spec/logs.jsonl` is current | B5, by the record it holds current |
 | `measure` | none: the measure of agents, a tool of the repository | B12, with the measure |
 | `modules`, `packages` | harvest; flows: `move`, `graph`, the packages | B3 and B10 |
+| `order` | none: the windows of `spec/world.jsonl` sort their flows in it | B6, the order of a flow's rows, in `crates/skelpy-core/src/value/order.rs` |
 | `operate`, `security` | flows: `mcp`, gates, refused calls, `security` | B8 and B10 |
 | `outside` | harvest | B7, models and services |
 | `protocols` | `docs/spec/protocols.md`, against the routes, the frames, and the tools; flows: windows, the operator, gates, a cluster, `mcp` | B8, B9, and B10, each with its side |
@@ -221,6 +232,7 @@ that ports that code, whose *Done when* waits on it. A program each test loads i
 | `update` | flows: `check --log`, a server that takes over | B6 and B8 |
 | `values` | `spec/values.json` | B1: `crates/skelpy-core/tests/bytes.rs` |
 | `views` | harvest; the checks in a browser | B9 |
+| `world` | none: it says `spec/world.jsonl` is current | B6, by the record it holds current |
 | `zones` | none: it says `crates/skelpy-core/data/zones.txt` is current, and that `offsets.txt` lists its zones and agrees with the system's calendar | B3 and B6, by the list and the table it holds current |
 
 The checks in a browser, in `scripts/` and each project, run whichever build `SKELPY_BIN` names, so they are cases
