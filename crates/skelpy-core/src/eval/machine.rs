@@ -517,6 +517,30 @@ impl Machine {
                     }
                     self.stack.push(total);
                 }
+                Op::KeepValue => {
+                    let value = self.pop();
+                    self.gathered.last_mut().expect("a map gathers").1.push(value);
+                }
+                Op::Tally(total) => {
+                    if self.pop().is_truthy()
+                        && let Value::Int(n) = self.slot(base, total)
+                    {
+                        *n += 1;
+                    }
+                }
+                Op::AddTo(total) => {
+                    let value = self.pop();
+                    let held = self.slot(base, total);
+                    // Two whole numbers, as most totals are, are added in place.
+                    if let (Value::Int(x), Value::Int(y)) = (&*held, &value)
+                        && let Some(n) = int_bin(Bin::Add, *x, *y)
+                    {
+                        *held = n?;
+                        continue;
+                    }
+                    let before = std::mem::take(held);
+                    *self.slot(base, total) = bin(Bin::Add, &before, &value)?;
+                }
             }
         }
         Ok(())

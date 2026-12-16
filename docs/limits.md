@@ -21,6 +21,8 @@ Measured by `bench/commit.ts`, `bench/personal.ts`, `bench/fanout.ts`, and `benc
 
 - A row update reaches 300 windows in about 1 ms, with 500 rows or with 8000. The patch is built once for the windows that see the same thing.
 
+- A call that reads every row of a collection costs each row it reads: a report of a sum, a count, and a list of each row of 100,000 takes about 0.8 s, and one of 10,000 about 0.06 s (`bench/compute.ts`).
+
 - A flow whose `where` holds `field == something` that depends on the caller, a parameter, or shared state, such as `flow mine(bookings) ... where id == caller`, finds its rows by that field and does not test the others. The index is built once for a list and serves every session. 300 people each watching their own row cost 10 ms a commit with 8000 rows and 13 ms with 32000, where they cost 1090 ms with 8000. Other conditions in the `where`, the `sort`, and the `limit` are applied to the rows found. A flow whose `where` has no such equality, or a collection of fewer than 64 rows, reads every row. The index goes from one list to the list that a write makes, with the places of the rows, so a row written, added, or dropped changes it and a commit does not build it again. A write that puts a row in the middle, or changes many rows, builds it again at the next read, which is one pass over the list.
 - A scalar commit does not depend on the length of the log: about 0.02 ms at 200 events and at 6400.
 - A commit with a `personal` field costs about 0.16 ms with 8000 rows. It was 51 ms with 4000 rows before the sealing, the row patch, and the marks looked only at the rows written.

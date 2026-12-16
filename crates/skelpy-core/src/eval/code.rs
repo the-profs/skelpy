@@ -141,6 +141,12 @@ pub(crate) enum Op {
     Mean,
     /// The values kept, added to the start on top.
     Sum,
+    /// The value on top kept, without its row: a map that gives its values and no aggregate of them.
+    KeepValue,
+    /// One more in the count kept in a name of the frame when the value on top holds.
+    Tally(u16),
+    /// The value on top added to the total kept in a name of the frame.
+    AddTo(u16),
 }
 
 /// No field to order by.
@@ -267,7 +273,13 @@ impl Code {
     }
 
     fn compile(&mut self, name: &str, params: &[&str], expr: &Expr, bound: bool) -> Func {
-        let mut builder = Builder { code: self, ops: Vec::new(), scope: Vec::new(), slots: 0 };
+        let mut builder = Builder {
+            code: self,
+            ops: Vec::new(),
+            scope: Vec::new(),
+            slots: 0,
+            released: std::collections::HashSet::new(),
+        };
         for param in params {
             let slot = builder.slot();
             builder.scope.push(((*param).to_string(), slot));
@@ -348,6 +360,8 @@ struct Builder<'c> {
     ops: Vec<Op>,
     scope: Vec<(String, u16)>,
     slots: u16,
+    /// The expressions a `declassify` releases, whose aggregates keep the rows they read.
+    released: std::collections::HashSet<u32>,
 }
 
 impl Builder<'_> {
@@ -546,6 +560,7 @@ impl Builder<'_> {
             ExprKind::Declassify(inner) => {
                 let text = self.code.str("declassify is only available inside an effect");
                 self.op(Op::Server(text));
+                self.released.insert(inner.id);
                 self.expr(inner);
                 let site = self.site(inner);
                 self.op(Op::Declassify(site));
@@ -677,6 +692,26 @@ impl Builder<'_> {
         by: Option<&str>,
         where_: Option<&Expr>,
     ) {
+        // A count, or a sum from a start the program writes, that no `declassify` releases keeps no rows: it is worked
+        // out as the rows go by, in their order, with the start first as the first build adds it.
+        let start = match init {
+            None => Some(Value::Int(0)),
+            Some(Expr { kind: ExprKind::Int(n), .. }) => i64::try_from(*n).ok().map(Value::Int),
+            Some(Expr { kind: ExprKind::Money { cents, cur }, .. }) => {
+                Currency::of(cur).map(|currency| Value::Money { amount: *cents, currency })
+            }
+            Some(_) => None,
+        };
+        let streamed = match agg {
+            _ if self.released.contains(&e.id) => None,
+            Some(Aggregate::Count) => Some((Value::Int(0), false)),
+            Some(Aggregate::Sum) => start.map(|start| (start, true)),
+            _ => None,
+        };
+        if let Some((start, sum)) = streamed {
+            self.streamed(list, item, body, where_, start, sum);
+            return;
+        }
         self.expr(list);
         self.walk("map");
         self.op(Op::Gather);
@@ -689,7 +724,8 @@ impl Builder<'_> {
             self.op(Op::JumpUnless(top));
         }
         self.expr(body);
-        self.op(Op::Keep(each));
+        // A map of values keeps no rows: only `first` and `last`, and an aggregate a `declassify` reads, need them.
+        self.op(if agg.is_none() { Op::KeepValue } else { Op::Keep(each) });
         self.op(Op::Jump(top));
         self.patch(next);
         self.scope.pop();
@@ -723,6 +759,29 @@ impl Builder<'_> {
                 self.op(Op::Sum);
             }
         }
+    }
+
+    // A count or a sum worked out as the rows go by: the total kept in a name of the frame, from its start.
+    fn streamed(&mut self, list: &Expr, item: &str, body: &Expr, where_: Option<&Expr>, start: Value, sum: bool) {
+        self.expr(list);
+        self.walk("map");
+        let total = self.slot();
+        self.push(start);
+        self.op(Op::Store(total));
+        let each = self.slot();
+        self.scope.push((item.to_string(), each));
+        let top = self.here();
+        let next = self.op(Op::Next { item: each, exit: 0 });
+        if let Some(where_) = where_ {
+            self.expr(where_);
+            self.op(Op::JumpUnless(top));
+        }
+        self.expr(body);
+        self.op(if sum { Op::AddTo(total) } else { Op::Tally(total) });
+        self.op(Op::Jump(top));
+        self.patch(next);
+        self.scope.pop();
+        self.op(Op::Load(total));
     }
 
     fn call(&mut self, name: &str, args: &[Expr]) {
