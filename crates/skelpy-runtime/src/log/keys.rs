@@ -5,17 +5,35 @@
 use ring::aead::{AES_256_GCM, Aad, LessSafeKey, Nonce, UnboundKey};
 use skelpy_core::hash::Sha256;
 use skelpy_core::log::sqlite::{Database, Unread};
+use skelpy_core::map::Map;
 use skelpy_core::value::{Locked, Personal, Value};
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 /// The keys of the people of a log, each as 64 small hex digits, by its subject: the 32 small hex digits of a
 /// person's `Id`, or, for a value the program keeps for a time, those digits, `@`, and the end of its day.
-#[derive(Clone, Default)]
+#[derive(Default)]
 pub struct Keys {
-    keys: HashMap<String, String>,
+    by_subject: HashMap<String, String>,
     // The name of a world that is the same on every machine, whose keys are made from it.
     origin: Option<String>,
+    // The subjects whose keys were made since they were last taken, which a store writes before the events sealed
+    // with them.
+    fresh: Vec<String>,
+    // The key AES-256 takes for each subject, worked out once: a log holds many values of one person, each sealed or
+    // opened with it. A key deleted takes its own away.
+    sealers: Mutex<Map<String, Arc<LessSafeKey>>>,
+}
+
+impl Clone for Keys {
+    fn clone(&self) -> Keys {
+        Keys {
+            by_subject: self.by_subject.clone(),
+            origin: self.origin.clone(),
+            fresh: self.fresh.clone(),
+            sealers: Mutex::default(),
+        }
+    }
 }
 
 /// Why a person's value does not open.
@@ -33,7 +51,7 @@ impl Keys {
     /// the SHA-256 of its name and the person's.
     #[must_use]
     pub fn seeded(origin: &str) -> Keys {
-        Keys { keys: HashMap::new(), origin: Some(origin.to_string()) }
+        Keys { origin: Some(origin.to_string()), ..Keys::default() }
     }
 
     /// The keys a database of SQLite holds, as the first build kept them beside its log.
@@ -56,7 +74,7 @@ impl Keys {
     /// The key of a subject.
     #[must_use]
     pub fn get(&self, subject: &str) -> Option<&str> {
-        self.keys.get(subject).map(String::as_str)
+        self.by_subject.get(subject).map(String::as_str)
     }
 
     /// The key of a subject, made from the system's randomness when it has none.
@@ -64,8 +82,11 @@ impl Keys {
     /// # Panics
     /// When the system gives no randomness, which leaves nothing to seal a person's value with.
     pub fn make(&mut self, subject: &str) -> &str {
+        if !self.by_subject.contains_key(subject) {
+            self.fresh.push(subject.to_string());
+        }
         let origin = self.origin.as_deref();
-        self.keys.entry(subject.to_string()).or_insert_with(|| {
+        self.by_subject.entry(subject.to_string()).or_insert_with(|| {
             if let Some(origin) = origin {
                 let digest = ring::digest::digest(&ring::digest::SHA256, format!("{origin}:{subject}").as_bytes());
                 return skelpy_core::value::hex(digest.as_ref());
@@ -79,7 +100,8 @@ impl Keys {
 
     /// The keys of people forgotten deleted, with the keys of their values kept for a time.
     pub fn drop_people(&mut self, people: &[String]) {
-        self.keys.retain(|subject, _| {
+        self.sealers.get_mut().unwrap_or_else(PoisonError::into_inner).clear();
+        self.by_subject.retain(|subject, _| {
             let person = subject.split_once('@').map_or(subject.as_str(), |(person, _)| person);
             !people.iter().any(|gone| gone == person)
         });
@@ -87,26 +109,36 @@ impl Keys {
 
     /// The keys of the days that ended by `now` deleted: what the program kept for a time with them is gone.
     pub fn expire(&mut self, now: i64) {
-        self.keys.retain(|subject, _| {
+        self.sealers.get_mut().unwrap_or_else(PoisonError::into_inner).clear();
+        self.by_subject.retain(|subject, _| {
             subject.split_once('@').is_none_or(|(_, day)| day.parse::<i64>().map_or(true, |day| day > now))
         });
     }
 
+    /// The subjects whose keys were made since this was last asked, each once.
+    pub fn take_fresh(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.fresh)
+    }
+
     /// A key brought from elsewhere, kept unless the subject has one.
     pub fn adopt(&mut self, subject: &str, key: &str) {
-        self.keys.entry(subject.to_string()).or_insert_with(|| key.to_string());
+        self.by_subject.entry(subject.to_string()).or_insert_with(|| key.to_string());
     }
 
     /// The subjects that have a key, in their order.
     #[must_use]
     pub fn subjects(&self) -> Vec<&str> {
-        let mut subjects: Vec<&str> = self.keys.keys().map(String::as_str).collect();
+        let mut subjects: Vec<&str> = self.by_subject.keys().map(String::as_str).collect();
         subjects.sort_unstable();
         subjects
     }
 
     // The key AES-256 takes for a subject: the SHA-256 of `skelpy personal value`, a byte 0, and the key's bytes.
-    fn sealing(&self, subject: &str) -> Option<LessSafeKey> {
+    fn sealing(&self, subject: &str) -> Option<Arc<LessSafeKey>> {
+        let mut sealers = self.sealers.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(sealer) = sealers.get(subject) {
+            return Some(sealer.clone());
+        }
         let key = self.get(subject)?;
         let bytes: Option<Vec<u8>> =
             (0..key.len()).step_by(2).map(|at| u8::from_str_radix(key.get(at..at + 2)?, 16).ok()).collect();
@@ -114,7 +146,9 @@ impl Keys {
         hash.update(b"skelpy personal value\0");
         hash.update(bytes?);
         let unbound = UnboundKey::new(&AES_256_GCM, &hash.finish()).ok()?;
-        Some(LessSafeKey::new(unbound))
+        let sealer = Arc::new(LessSafeKey::new(unbound));
+        sealers.insert(subject.to_string(), sealer.clone());
+        Some(sealer)
     }
 }
 

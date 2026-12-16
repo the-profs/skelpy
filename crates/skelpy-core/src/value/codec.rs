@@ -1,7 +1,6 @@
 //! The bytes of a value (docs/spec/values.md): a byte that says its kind, then what the kind holds, little-endian.
 
 use super::{Currency, Locked, Personal, Rec, Value};
-use std::collections::HashMap;
 use std::sync::Arc;
 
 const NONE: u8 = 0;
@@ -59,7 +58,7 @@ pub fn size(value: &Value) -> Result<usize, TooLong> {
 /// Bytes that are not one value, as the specification says: a kind byte it does not know, a length longer than the
 /// bytes left, a text that is not UTF-8, or bytes left after the value.
 pub fn decode(bytes: &[u8]) -> Result<Value, NotAValue> {
-    let mut reader = Reader { bytes, at: 0, names: HashMap::new() };
+    let mut reader = Reader { bytes, at: 0 };
     let value = reader.value()?;
     if reader.at != bytes.len() {
         return Err(NotAValue(format!("{} bytes after the value", bytes.len() - reader.at)));
@@ -71,7 +70,7 @@ pub fn decode(bytes: &[u8]) -> Result<Value, NotAValue> {
 /// bytes that are not one, and where those start: the end of the bytes when all are values.
 #[must_use]
 pub fn decode_all(bytes: &[u8]) -> (Vec<Value>, usize) {
-    let mut reader = Reader { bytes, at: 0, names: HashMap::new() };
+    let mut reader = Reader { bytes, at: 0 };
     let mut values = Vec::new();
     while reader.at < bytes.len() {
         let start = reader.at;
@@ -203,9 +202,17 @@ fn write(value: &Value, out: &mut impl Sink) -> Result<(), TooLong> {
 struct Reader<'a> {
     bytes: &'a [u8],
     at: usize,
-    // The names of fields and of records read so far, each held once by all the records that have it, so the rows of
-    // a log read back share their names as the rows a program makes do.
-    names: HashMap<Box<[u8]>, Arc<str>>,
+}
+
+/// The names of fields and of records a thread read so far, each held once by all the records that have it, so the rows
+/// of a log read back share their names as the rows a program makes do, and a name is made once for a whole log and
+/// not once for each value. A program has few names; past this many, as bytes that are not a program's may hold, they
+/// are let go and read again.
+const NAMES: usize = 4096;
+
+thread_local! {
+    static READ_NAMES: std::cell::RefCell<crate::map::Map<Box<[u8]>, Arc<str>>> =
+        std::cell::RefCell::new(crate::map::Map::default());
 }
 
 impl<'a> Reader<'a> {
@@ -257,13 +264,18 @@ impl<'a> Reader<'a> {
     fn name(&mut self) -> Result<Arc<str>, NotAValue> {
         let n = self.u32()?;
         let bytes = self.take(n)?;
-        if let Some(name) = self.names.get(bytes) {
-            return Ok(name.clone());
-        }
-        let name: Arc<str> =
-            std::str::from_utf8(bytes).map_err(|_| NotAValue("a text that is not UTF-8".to_string()))?.into();
-        self.names.insert(bytes.into(), name.clone());
-        Ok(name)
+        READ_NAMES.with_borrow_mut(|names| {
+            if let Some(name) = names.get(bytes) {
+                return Ok(name.clone());
+            }
+            let name: Arc<str> =
+                std::str::from_utf8(bytes).map_err(|_| NotAValue("a text that is not UTF-8".to_string()))?.into();
+            if names.len() >= NAMES {
+                names.clear();
+            }
+            names.insert(bytes.into(), name.clone());
+            Ok(name)
+        })
     }
 
     fn fields(&mut self) -> Result<Vec<(Arc<str>, Value)>, NotAValue> {
