@@ -198,6 +198,10 @@ impl World {
                 match self.run_follow(&job, &job.then_name, &job.then_args, "then", None)? {
                     Ran::Done => Ok("done"),
                     Ran::Later => {
+                        // The write is done: taken again, the message is not sent to the database again.
+                        if self.outside.off_world {
+                            self.written.insert(job.key.clone(), Ok(Written::Done));
+                        }
                         self.st.outbox.add(job);
                         Ok("held")
                     }
@@ -214,7 +218,7 @@ impl World {
                 }
             }
             refused => {
-                self.server_log(match refused {
+                self.server_log(match &refused {
                     Ok(_) => format!(
                         "{db}: the key {key} was written before with another statement or other values, so this one is not"
                     ),
@@ -223,6 +227,10 @@ impl World {
                 Ok(match self.run_follow(&job, &job.else_name, &job.else_args, "else", None)? {
                     Ran::Done => "done",
                     Ran::Later => {
+                        // The database refused it: taken again, the message is not sent to it again.
+                        if self.outside.off_world {
+                            self.written.insert(job.key.clone(), refused);
+                        }
                         self.st.outbox.add(job);
                         "held"
                     }
