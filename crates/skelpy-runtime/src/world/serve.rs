@@ -1,0 +1,430 @@
+//! What a server asks of a world besides its calls (docs/spec/protocols.md): its wall clock, which moves the world's
+//! time and fires what falls due; the person of each device, by the hash of its token, kept with the log; the sockets
+//! an address and a person may hold open; a code that makes another device the same person; and a message of another
+//! system through a gate, signed with the gate's secret and run once for its key.
+
+use super::queue::{self, Quota};
+use super::{Outcome, Thrown, World};
+use skelpy_core::check::value_kind::words_args;
+use skelpy_core::value::json::{Json, parse_json};
+use skelpy_core::value::{Rec, Value, hex};
+use std::sync::Arc;
+
+/// The sockets an address may hold open at once.
+pub const SOCKETS_PER_ADDRESS: usize = 200;
+/// The sockets a person may hold open at once.
+pub const SOCKETS_PER_PERSON: usize = 16;
+/// The people new to this server an address may bring in an hour.
+pub const ADDRESS_QUOTA: f64 = 100.0;
+/// The most a gate's message holds, and its key.
+pub const GATE_BYTES: usize = 64 << 10;
+const GATE_KEY_MAX: usize = 256;
+/// How long a code that makes another device the same person lives, and how many a person holds at once.
+pub const CODE_LIFE_MS: i64 = 5 * 60_000;
+const CODES_PER_PERSON: usize = 5;
+/// How many codes that are not there an address may give, and for how long it is told to wait after.
+const JOIN_FAILURES: u32 = 10;
+const JOIN_WINDOW_MS: i64 = 10 * 60_000;
+/// The letters of a code a person types: none that looks like another.
+const CODE_ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+
+fn sha256_hex(text: &str) -> String {
+    hex(ring::digest::digest(&ring::digest::SHA256, text.as_bytes()).as_ref())
+}
+
+fn random<const N: usize>() -> [u8; N] {
+    let mut bytes = [0u8; N];
+    ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut bytes).expect("the system's randomness");
+    bytes
+}
+
+/// The milliseconds since 1970 on this machine's clock, the clock a server's world runs on.
+#[must_use]
+pub fn wall_clock() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| i64::try_from(since.as_millis()).unwrap_or(i64::MAX))
+}
+
+/// What the log keeps of a token, which is what a window holds in its cookie and proves who it is: its hash, so a
+/// copy of the log is not a way in.
+#[must_use]
+pub fn token_key(token: &str) -> String {
+    sha256_hex(&format!("skelpy-account\0{token}"))
+}
+
+/// A token: 128 random bits, as 32 small hex digits.
+#[must_use]
+pub fn new_token() -> String {
+    hex(&random::<16>())
+}
+
+/// A code of ten of the 32 letters, `ABCDE-FGHJK`: 50 bits.
+fn new_code() -> String {
+    let letters: String = random::<10>().iter().map(|byte| char::from(CODE_ALPHABET[usize::from(byte & 31)])).collect();
+    format!("{}-{}", &letters[..5], &letters[5..])
+}
+
+/// What a person typed, as the code it means: upper case, no dash or space, and the letters a code never has read as
+/// the digits they look like.
+fn typed_code(text: &str) -> String {
+    text.to_uppercase()
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .map(|c| match c {
+            'O' => '0',
+            'I' | 'L' => '1',
+            other => other,
+        })
+        .collect()
+}
+
+fn code_key(code: &str) -> String {
+    sha256_hex(&format!("skelpy-link\0{}", typed_code(code)))
+}
+
+/// A device of a person, as `/account/devices` lists it: the hash of its token, whether it is the one asking, and when
+/// this server last saw it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Device {
+    /// The hash of its token, which names it and lets no one in.
+    pub device: String,
+    /// Whether it is the device that asks.
+    pub current: bool,
+    /// When this server last saw it, on the wall clock: none when not since it started.
+    pub seen: Option<i64>,
+}
+
+/// What a second device gives to be the same person.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Joined {
+    /// The token of the new device.
+    Token(String),
+    /// No such code, or one that ran out.
+    Unknown,
+    /// The address gave too many codes that were not there.
+    Busy,
+}
+
+/// How a gate's message ended: its outcome, whether it ran before by its key, and what to tell the sender of a message
+/// that says nothing a gate can run.
+#[derive(Clone, Debug)]
+pub struct Delivered {
+    /// What the call came to.
+    pub outcome: Outcome,
+    /// Whether it ran before by its key, and not again.
+    pub duplicate: bool,
+    /// What the sender is told of a message that says nothing a gate runs.
+    pub why: Option<String>,
+}
+
+/// What the server keeps of devices and sockets, not in the log but the people: the wall clock, codes, the sockets open,
+/// and when each device was last seen.
+#[derive(Default)]
+pub(crate) struct Devices {
+    pub(crate) clock: Option<fn() -> i64>,
+    pub(crate) accounts: std::collections::HashMap<String, Value>,
+    links: std::collections::HashMap<String, (Value, i64)>,
+    failures: std::collections::HashMap<String, (u32, i64)>,
+    sockets: std::collections::HashMap<String, usize>,
+    addresses: std::collections::HashMap<Quota, queue::Bucket>,
+    seen: std::collections::HashMap<String, i64>,
+}
+
+impl World {
+    /// The world's time from now on is the wall clock's, which `clock` reads, as a server's is: a call is stamped with
+    /// it, and what falls due runs when `tick` reaches it.
+    pub fn start_clock(&mut self, clock: fn() -> i64) {
+        self.devices.clock = Some(clock);
+        let now = clock();
+        if self.st.time < now && self.st.seq == 0 {
+            self.st.time = now;
+        }
+    }
+
+    pub(crate) fn wall(&self) -> Option<i64> {
+        self.devices.clock.map(|clock| clock())
+    }
+
+    /// The clock has reached now: what fell due runs, each as one event of the clock.
+    ///
+    /// # Errors
+    /// When a call that falls due stops with a mistake the program cannot answer.
+    pub fn tick(&mut self) -> Result<(), Thrown> {
+        let Some(now) = self.wall() else { return Ok(()) };
+        self.advance((now - self.st.time).max(0))
+    }
+
+    /// The earliest time something falls due, on the wall clock: a job of `after` or of `every`, or a message to send.
+    #[must_use]
+    pub fn next_due(&self) -> Option<i64> {
+        let messages = self.st.outbox.iter().map(|(_, crossing)| crossing.at);
+        self.job_due().into_iter().chain(messages).min()
+    }
+
+    /// A token for a new device.
+    #[must_use]
+    pub fn fresh_token(&self) -> String {
+        new_token()
+    }
+
+    /// The person of a device, made when the device is new, and kept with the log.
+    pub fn account(&mut self, token: &str) -> Value {
+        let key = token_key(token);
+        if let Some(id) = self.devices.accounts.get(&key) {
+            return id.clone();
+        }
+        let id = self.new_id();
+        self.keep_account(key, id.clone());
+        id
+    }
+
+    fn keep_account(&mut self, key: String, id: Value) {
+        self.devices.accounts.insert(key, id);
+        self.save_accounts();
+    }
+
+    /// The accounts as the log keeps them: the person of each device, by the hash of its token.
+    pub(crate) fn accounts_value(&self) -> Value {
+        Value::Rec(Arc::new(Rec::sorted(
+            self.devices.accounts.iter().map(|(key, id)| (Arc::from(key.as_str()), id.clone())).collect(),
+        )))
+    }
+
+    /// A window bound to the device that holds `token`: its person is the device's.
+    pub fn bind(&mut self, name: &str, token: &str) -> Value {
+        let id = self.account(token);
+        self.session(name, Some(id))
+    }
+
+    /// The person of a device: none when it is not one.
+    #[must_use]
+    pub fn person_of(&self, token: &str) -> Option<Value> {
+        self.devices.accounts.get(&token_key(token)).cloned()
+    }
+
+    /// A device seen now, which its person's list of devices says.
+    pub fn seen(&mut self, token: &str) {
+        let key = token_key(token);
+        if self.devices.accounts.contains_key(&key) {
+            let now = self.wall().unwrap_or(self.st.time);
+            self.devices.seen.insert(key, now);
+        }
+    }
+
+    /// A socket let in, while its address and its person hold fewer than their share open, and a person new to this
+    /// server is one of the new people its address may bring in this hour.
+    pub fn admit(&mut self, address: &str, token: &str) -> bool {
+        let (from, person) = (format!("a:{address}"), format!("t:{}", token_key(token)));
+        let open = |key: &str| self.devices.sockets.get(key).copied().unwrap_or(0);
+        if open(&from) >= SOCKETS_PER_ADDRESS || open(&person) >= SOCKETS_PER_PERSON {
+            return false;
+        }
+        let now = self.wall().unwrap_or(self.st.time);
+        if self.person_of(token).is_none()
+            && !queue::take(&mut self.devices.addresses, &Quota::address(address), 1.0, ADDRESS_QUOTA, now)
+        {
+            return false;
+        }
+        *self.devices.sockets.entry(from).or_default() += 1;
+        *self.devices.sockets.entry(person).or_default() += 1;
+        true
+    }
+
+    /// A socket that closed.
+    pub fn leave(&mut self, address: &str, token: &str) {
+        for key in [format!("a:{address}"), format!("t:{}", token_key(token))] {
+            match self.devices.sockets.get(&key).copied().unwrap_or(1) {
+                0 | 1 => {
+                    self.devices.sockets.remove(&key);
+                }
+                left => {
+                    self.devices.sockets.insert(key, left - 1);
+                }
+            }
+        }
+    }
+
+    // A code for a person, the oldest of theirs let go past the most they hold.
+    fn code_for(&mut self, id: Value) -> String {
+        let now = self.wall().unwrap_or(self.st.time);
+        self.devices.links.retain(|_, (_, expires)| *expires > now);
+        let mut mine: Vec<(String, i64)> = self
+            .devices
+            .links
+            .iter()
+            .filter(|(_, (held, _))| *held == id)
+            .map(|(key, (_, expires))| (key.clone(), *expires))
+            .collect();
+        mine.sort_by_key(|(_, expires)| *expires);
+        while mine.len() >= CODES_PER_PERSON {
+            let (key, _) = mine.remove(0);
+            self.devices.links.remove(&key);
+        }
+        let code = new_code();
+        self.devices.links.insert(code_key(&code), (id, now + CODE_LIFE_MS));
+        code
+    }
+
+    /// A code that makes another device the person of the device that holds `token`; none for a device with no person.
+    pub fn link_code(&mut self, token: &str) -> Option<String> {
+        let id = self.person_of(token)?;
+        Some(self.code_for(id))
+    }
+
+    /// A code that makes a window the operator.
+    pub fn operator_code(&mut self) -> String {
+        let id = self.st.operator_id.clone();
+        self.code_for(id)
+    }
+
+    /// The token of a new device that is the person the code was made for, once; an address that keeps giving codes
+    /// that are not there is told to wait.
+    pub fn join(&mut self, code: &str, address: &str) -> Joined {
+        let now = self.wall().unwrap_or(self.st.time);
+        if self.devices.failures.get(address).is_some_and(|(_, since)| now - since >= JOIN_WINDOW_MS) {
+            self.devices.failures.remove(address);
+        }
+        let failed = self.devices.failures.get(address).copied();
+        if failed.is_some_and(|(count, _)| count >= JOIN_FAILURES) {
+            return Joined::Busy;
+        }
+        let key = code_key(code);
+        match self.devices.links.remove(&key) {
+            Some((id, expires)) if expires > now => {
+                let token = new_token();
+                self.keep_account(token_key(&token), id);
+                Joined::Token(token)
+            }
+            _ => {
+                let (count, since) = failed.unwrap_or((0, now));
+                self.devices.failures.insert(address.to_string(), (count + 1, since));
+                Joined::Unknown
+            }
+        }
+    }
+
+    /// Whether the device that holds `token` was a person and is not now.
+    #[must_use]
+    pub fn signed_out(&self, token: &str) -> bool {
+        self.person_of(token).is_none()
+    }
+
+    /// The devices of the person who holds `token`, this one first and then the last seen.
+    #[must_use]
+    pub fn devices(&self, token: &str) -> Vec<Device> {
+        let mine = token_key(token);
+        let Some(id) = self.devices.accounts.get(&mine) else { return Vec::new() };
+        let mut out: Vec<Device> = self
+            .devices
+            .accounts
+            .iter()
+            .filter(|(_, other)| *other == id)
+            .map(|(key, _)| Device {
+                device: key.clone(),
+                current: *key == mine,
+                seen: self.devices.seen.get(key).copied(),
+            })
+            .collect();
+        out.sort_by(|a, b| b.current.cmp(&a.current).then(b.seen.unwrap_or(0).cmp(&a.seen.unwrap_or(0))));
+        out
+    }
+
+    /// Every device of a person stops being them, but the one `keep` names, or only the one `only` names; the codes
+    /// not yet given go too when every other device does. The hashes of the tokens of the devices that went.
+    pub fn sign_out(&mut self, id: &Value, keep: Option<&str>, only: Option<&str>) -> Vec<String> {
+        let gone: Vec<String> = self
+            .devices
+            .accounts
+            .iter()
+            .filter(|(key, other)| {
+                *other == id && keep != Some(key.as_str()) && only.is_none_or(|only| only == key.as_str())
+            })
+            .map(|(key, _)| key.clone())
+            .collect();
+        for key in &gone {
+            self.devices.accounts.remove(key);
+            self.devices.seen.remove(key);
+        }
+        if only.is_none() {
+            self.devices.links.retain(|_, (held, _)| held != id);
+        }
+        if !gone.is_empty() {
+            self.save_accounts();
+        }
+        gone
+    }
+
+    /// Every other device of the person who holds `token` signed out, or the one `device` names: how many were.
+    pub fn sign_out_others(&mut self, token: &str, device: Option<&str>) -> usize {
+        let mine = token_key(token);
+        let Some(id) = self.devices.accounts.get(&mine).cloned() else { return 0 };
+        self.sign_out(&id, Some(&mine), device).len()
+    }
+
+    /// Every window that is the operator made a stranger: how many devices were.
+    pub fn unlink_operator(&mut self) -> usize {
+        let id = self.st.operator_id.clone();
+        self.sign_out(&id, None, None).len()
+    }
+
+    /// A message of another system through a gate: its body, JSON, `{"key", "call", "args"}`, signed whole with an
+    /// HMAC-SHA-256 under the gate's secret, compared in a time that does not depend on how much of it matches; run as
+    /// the gate, once for its key. A message not signed so is refused with nothing said of why.
+    pub fn deliver(&mut self, gate: &str, body: &str, signature: &str) -> Delivered {
+        let refused = |failure: &str, why: Option<String>| Delivered {
+            outcome: Outcome::Failed(failure.into()),
+            duplicate: false,
+            why,
+        };
+        let prog = self.prog.clone();
+        let Some((_, found)) = prog.gates().find(|(_, held)| held.name == gate) else {
+            return refused("unavailable", Some("no such gate".into()));
+        };
+        let at = self.st.secrets.iter().position(|(held, _)| **held == *found.secret);
+        let material = at.and_then(|at| self.st.material.get(at)).cloned().unwrap_or_default();
+        if material.is_empty() {
+            self.server_log(format!("gate {}: missing secret {}", found.name, found.secret));
+            return refused("unavailable", Some("the gate is closed".into()));
+        }
+        let key = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, material.as_bytes());
+        let given = (signature.len() == 64).then(|| skelpy_core::value::unhex(signature)).flatten();
+        if given.is_none_or(|given| ring::hmac::verify(&key, body.as_bytes(), &given).is_err()) {
+            return refused("forbidden", None);
+        }
+        let Some(Json::Object(message)) = parse_json(body) else {
+            return refused("unavailable", Some("the body is not JSON".into()));
+        };
+        let field = |name: &str| message.iter().find(|(held, _)| held == name).map(|(_, value)| value);
+        let Some(Json::Text(token)) = field("key")
+            .filter(|key| matches!(key, Json::Text(key) if !key.is_empty() && key.chars().count() <= GATE_KEY_MAX))
+        else {
+            return refused("unavailable", Some(format!("key is a text of 1 to {GATE_KEY_MAX} characters")));
+        };
+        let call = match field("call") {
+            Some(Json::Text(call)) => found.calls.iter().find(|one| one.name == *call),
+            _ => None,
+        };
+        let Some(listed) = call else {
+            let names: Vec<&str> = found.calls.iter().map(|one| one.name.as_str()).collect();
+            return refused("unavailable", Some(format!("call is one of {}", names.join(", "))));
+        };
+        let words: Option<Vec<String>> = match field("args") {
+            Some(Json::List(args)) => {
+                args.iter().map(|arg| if let Json::Text(text) = arg { Some(text.clone()) } else { None }).collect()
+            }
+            _ => None,
+        };
+        let Some(words) = words else {
+            return refused("unavailable", Some("args is a list of texts, one for each argument".into()));
+        };
+        let args = match words_args(&listed.name, &listed.params, &words) {
+            Ok(args) => args,
+            Err(why) => return refused("unavailable", Some(why)),
+        };
+        let token = format!("{gate}\0{token}");
+        let duplicate = self.gate_keys.contains(&token);
+        let outcome = self.take_from_gate(gate, &listed.name, args, &token);
+        Delivered { outcome, duplicate, why: None }
+    }
+}

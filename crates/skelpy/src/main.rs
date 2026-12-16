@@ -7,6 +7,7 @@
 
 mod args;
 mod check;
+mod dev;
 mod fix;
 mod place;
 mod test;
@@ -84,6 +85,7 @@ fn run(name: Option<&str>, argv: &[String]) -> End {
     };
     match name {
         "check" => return check::run(&parsed),
+        "dev" => return dev::run(&parsed),
         "place" => return place::run(&parsed),
         "test" => return test::run(&parsed),
         _ => {}

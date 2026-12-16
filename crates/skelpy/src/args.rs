@@ -435,8 +435,11 @@ fn digits(text: &str, most: usize) -> bool {
     (1..=most).contains(&text.len()) && text.bytes().all(|b| b.is_ascii_digit())
 }
 
-// A value of its kind, or the mistake of one that is not.
-fn flag_value(name: &str, kind: Kind, value: &str) -> Result<String, Usage> {
+/// A value of its kind, or the mistake of one that is not.
+///
+/// # Errors
+/// A value that is not of its kind.
+pub fn flag_value(name: &str, kind: Kind, value: &str) -> Result<String, Usage> {
     let quoted = || skelpy_core::value::json::Json::Text(value.to_string()).line();
     let fine = match kind {
         Kind::Instant => instant(value),

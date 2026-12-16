@@ -1,0 +1,200 @@
+//! What a window's socket asks of a world besides its calls (docs/spec/protocols.md, "What a window sends"): that it
+//! arrived from the last commit it drew, the languages of its browser, an address it opens as a link or the browser's
+//! back does, a value its screen keeps, and what it found wrong with its page.
+
+use super::session::{Place, Presence};
+use super::{Thrown, World};
+use skelpy_core::check::program::Program;
+use skelpy_core::check::value_kind::window_value_error;
+use skelpy_core::syntax::ast::SType;
+use skelpy_core::url::decode_component;
+use skelpy_core::value::{Currency, Value, codec};
+use std::sync::Arc;
+
+/// So long an address at most, as a window says it.
+pub const ADDRESS_MAX: usize = 2048;
+/// So many addresses behind the one a window opens, as its browser keeps them.
+pub const TRAIL_MAX: usize = 64;
+/// The most bytes a value a window sets holds.
+const WINDOW_VALUE_MAX: usize = 64 * 1024;
+
+/// The screen, its arguments, and its organisation, an address names.
+struct Named {
+    screen: Arc<str>,
+    args: Vec<Value>,
+    tenant: Option<Value>,
+}
+
+// A part of an address as a value of a parameter's kind: none when it is not one.
+fn read_part(prog: &Program, ty: &SType, part: &str) -> Option<Value> {
+    let number = |part: &str| -> Option<i64> {
+        let digits = part.strip_prefix('-').unwrap_or(part);
+        (!digits.is_empty() && digits.len() <= 19 && digits.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| part.parse().ok())?
+    };
+    match ty.name.as_str() {
+        "Text" => Some(Value::text(part)),
+        "Int" => number(part).map(Value::Int),
+        "Money" => {
+            let code = ty.arg.as_ref().map_or_else(|| "eur".to_string(), |arg| arg.name.clone()).to_uppercase();
+            Some(Value::Money { amount: number(part)?, currency: Currency::of(&code)? })
+        }
+        "Bool" => match part {
+            "true" => Some(Value::Bool(true)),
+            "false" => Some(Value::Bool(false)),
+            _ => None,
+        },
+        "Id" => Value::id_of_hex(part),
+        name => {
+            // A tag of the enum, by the name it is shown with.
+            let kind = prog.enum_of(name)?;
+            let tag = kind.tags.iter().find(|tag| tag.rsplit_once('.').map_or(tag.as_str(), |(_, own)| own) == part)?;
+            Some(Value::Tag(tag.as_str().into()))
+        }
+    }
+}
+
+// The screen and arguments an address names, or none for one that names none of this program.
+fn place_of_path(prog: &Program, path: &str) -> Option<Named> {
+    if path.len() > ADDRESS_MAX || !path.starts_with('/') {
+        return None;
+    }
+    let home = prog.screens.keys().next();
+    if path == "/" {
+        let home = home?;
+        return prog.screen(home).filter(|screen| screen.params.is_empty()).map(|_| Named {
+            screen: home.into(),
+            args: Vec::new(),
+            tenant: None,
+        });
+    }
+    let mut parts: Vec<String> = Vec::new();
+    for raw in path[1..].split('/') {
+        parts.push(decode_component(raw)?);
+    }
+    // The organisation first, for a screen of one; a screen outside any has none.
+    let tenant = if prog.tenant.is_some() && parts.len() > 1 { Value::id_of_hex(&parts[0]) } else { None };
+    if tenant.is_some() {
+        parts.remove(0);
+    }
+    // A module's name has dots where its path has slashes; the screen is the one whose name the first parts make and
+    // whose arguments are the rest.
+    for cut in 1..=parts.len() {
+        let name = parts[..cut].join(".");
+        let Some(screen) = prog.screen(&name) else { continue };
+        if screen.params.len() != parts.len() - cut {
+            continue;
+        }
+        if prog.tenant.is_some() && screen.outside == tenant.is_some() {
+            return None;
+        }
+        let args: Option<Vec<Value>> =
+            screen.params.iter().zip(&parts[cut..]).map(|(param, part)| read_part(prog, &param.ty, part)).collect();
+        return Some(Named { screen: name.into(), args: args?, tenant });
+    }
+    None
+}
+
+impl World {
+    /// A window arrived, from the last commit it drew: behind when that is before the log's last.
+    pub fn arrive(&mut self, name: &str, cursor: i64) {
+        self.session(name, None);
+        let seq = self.st.seq;
+        if let Some(state) = self.st.sessions.get_mut(name) {
+            state.mode = if cursor > 0 && cursor < seq { Presence::Late } else { Presence::CaughtUp };
+        }
+        self.st.present.insert(name.into());
+    }
+
+    /// The languages a window's browser prefers, of which the texts of its views are given in the first they have:
+    /// at most eight, each a short tag.
+    pub fn speaks(&mut self, name: &str, languages: &[String]) {
+        self.session(name, None);
+        let tag = |one: &str| {
+            let mut parts = one.split('-');
+            let first = parts.next().unwrap_or("");
+            (2..=3).contains(&first.len())
+                && first.bytes().all(|b| b.is_ascii_alphabetic())
+                && parts.clone().count() <= 3
+                && parts.all(|part| (1..=8).contains(&part.len()) && part.bytes().all(|b| b.is_ascii_alphanumeric()))
+        };
+        if let Some(state) = self.st.sessions.get_mut(name) {
+            state.languages = languages.iter().filter(|one| tag(one)).take(8).cloned().collect();
+        }
+    }
+
+    /// A window opens an address, as a link, a reload, or the browser's back and forward do: the screen it names, if
+    /// its allow holds, with the screens the browser keeps behind it, which `back` goes to and checks again then. A
+    /// back from the browser closes a layer that is open first, as `back` does. False when the window stays.
+    ///
+    /// # Errors
+    /// When the screen's `allow` stops.
+    pub fn visit(&mut self, session: &str, path: &str, trail: &[String], back: bool) -> Result<bool, Thrown> {
+        self.session(session, None);
+        if back && self.layer_open(session) {
+            self.back(session)?;
+            return Ok(false);
+        }
+        let prog = self.prog.clone();
+        let Some(place) = place_of_path(&prog, path) else { return Ok(false) };
+        if !self.screen_allowed(session, &place.screen, &place.args, place.tenant.clone())? {
+            return Ok(false);
+        }
+        let behind: Vec<Place> = trail
+            .iter()
+            .skip(trail.len().saturating_sub(TRAIL_MAX))
+            .filter_map(|step| place_of_path(&prog, step))
+            .map(|found| Place { screen: found.screen, args: found.args, tenant: found.tenant })
+            .collect();
+        if !self.go(session, &place.screen, place.args, false, place.tenant)? {
+            return Ok(false);
+        }
+        if let Some(state) = self.st.sessions.get_mut(session) {
+            state.stack = behind;
+        }
+        Ok(true)
+    }
+
+    /// Where a window is: its screen, its arguments, and its organisation, as a key that changes when it moves.
+    #[must_use]
+    pub fn place_of(&self, session: &str) -> String {
+        self.st
+            .sessions
+            .get(session)
+            .map_or_else(String::new, |state| self.path_at(&state.screen, &state.args, state.tenant.as_ref()))
+    }
+
+    /// What is wrong with a value a window sets: none when it is a `local` or a `presence` of the screen it is on, of
+    /// the kind the checker found for it, and of bounded size. Anything else is not from a window of this program.
+    #[must_use]
+    pub fn window_value_error(&self, session: &str, name: &str, value: &Value) -> Option<String> {
+        let Some(state) = self.st.sessions.get(session) else { return Some("no session".into()) };
+        let Some(kept) = self.prog.windows.get(&state.screen).and_then(|names| names.get(name)) else {
+            return Some(format!("{name} is not a local or a presence of screen {}", state.screen));
+        };
+        if let Some(wrong) = window_value_error(&self.prog, value, &kept.ty) {
+            return Some(format!("{name} is {wrong}"));
+        }
+        let size = codec::size(value).unwrap_or(usize::MAX);
+        (size > WINDOW_VALUE_MAX)
+            .then(|| format!("{name} is {size} bytes, and a window keeps at most {WINDOW_VALUE_MAX}"))
+    }
+
+    /// What a window found on its page, under `skelpy dev`: each line once, and nothing the page showed.
+    pub fn audit(&mut self, screen: &str, lines: &[String]) {
+        for line in lines.iter().take(50) {
+            let said = format!("{screen}: {}", line.chars().take(300).collect::<String>());
+            if self.audited.insert(said.clone()) {
+                self.server_log(format!("access: {said}"));
+            }
+        }
+    }
+}
+
+impl World {
+    /// Whether the windows on a screen show anything of who else is there: a `presence`, or `presence.count`.
+    #[must_use]
+    pub fn shows_presence(&self, screen: &str) -> bool {
+        self.c.screen_at.get(screen).is_some_and(|at| self.c.screens[*at].shows_presence)
+    }
+}

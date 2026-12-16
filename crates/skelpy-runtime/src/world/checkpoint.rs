@@ -88,7 +88,7 @@ pub(crate) fn renamed(prog: &Program, start: &CheckpointData) -> CheckpointData 
 
 impl World {
     /// What a checkpoint keeps now: what the world works out from its events, at its last.
-    pub(crate) fn checkpoint_data(&self, accounts: &Value) -> CheckpointData {
+    pub(crate) fn checkpoint_data(&self) -> CheckpointData {
         let base = self.base.clone().unwrap_or_default();
         let mut answered: Vec<(String, i64)> = base.answered.iter().map(|(key, seq)| (key.clone(), *seq)).collect();
         answered.extend(
@@ -111,10 +111,10 @@ impl World {
             schema.insert(name, *version);
         }
         let mut account_ids = Ordered::default();
-        if let Value::Rec(held) = accounts {
-            for (token, id) in &held.fields {
-                account_ids.insert(&**token, id.clone());
-            }
+        let mut keys: Vec<&String> = self.devices.accounts.keys().collect();
+        keys.sort_unstable();
+        for key in keys {
+            account_ids.insert(key, self.devices.accounts[key].clone());
         }
         let mut gate_ids = Ordered::default();
         for (name, id) in &self.st.gates {

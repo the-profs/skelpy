@@ -19,14 +19,16 @@ mod network;
 mod node;
 mod queue;
 mod scope;
+pub mod serve;
 mod session;
 mod simulate;
 mod stmt;
 mod surface;
 mod tenant;
 mod test;
+pub mod window;
 
-pub use call::{Kept, Outcome};
+pub use call::{Kept, Outcome, Woken};
 pub use journal::Root;
 pub use simulate::{Broken, ClusterRun, Random, Simulated};
 
@@ -370,6 +372,8 @@ pub struct World {
     answers: call::Answers,
     // The calls that wait behind another.
     waiters: Vec<call::Waiter>,
+    // The calls of windows that waited and have run since, for the server to answer.
+    woken: Vec<call::Woken>,
     /// How the messages a commit sends are delivered.
     pub delivery: Delivery,
 
@@ -395,6 +399,10 @@ pub struct World {
     // Where the log is kept on disk, for a world opened on one; and why it could not be written, after which nothing
     // more is committed.
     disk: Option<disk::Disk>,
+    // What the server keeps of devices and sockets, and its wall clock.
+    // What windows found wrong with their pages, each said once.
+    audited: HashSet<String>,
+    devices: serve::Devices,
     disk_failed: Option<String>,
     // The people the commit being saved forgets, whose keys go once it is on disk, and the events it cleared.
     forgetting: Vec<String>,
@@ -478,6 +486,7 @@ impl World {
             due_now: None,
             answers: call::Answers::default(),
             waiters: Vec::new(),
+            woken: Vec::new(),
             delivery: Delivery { auto: true, running: false },
             last_crossing: None,
             origin,
@@ -491,6 +500,8 @@ impl World {
             surf: surface::Surface::default(),
             dev: Dev::default(),
             disk: None,
+            devices: serve::Devices::default(),
+            audited: HashSet::new(),
             disk_failed: None,
             forgetting: Vec::new(),
             redacted: Vec::new(),
@@ -520,6 +531,12 @@ impl World {
     /// The program.
     #[must_use]
     pub fn program(&self) -> &Program {
+        &self.prog
+    }
+
+    /// The program, to hold: the same one until a new version takes its place.
+    #[must_use]
+    pub fn shared_program(&self) -> &Arc<Program> {
         &self.prog
     }
 
@@ -572,6 +589,10 @@ impl World {
     // The time the next event gets: the time the clock's pass is at, when it runs a job, and a second after the last
     // event when a call moves the time; always later than the last event.
     fn next_stamp(&self) -> i64 {
+        // A server's call is stamped with the wall clock, and never before the last event.
+        if let Some(now) = self.wall() {
+            return if now > self.st.time { now } else { self.st.time + 1 };
+        }
         match self.due_now {
             Some(due) if due > self.st.time => due,
             Some(_) => self.st.time + 1,

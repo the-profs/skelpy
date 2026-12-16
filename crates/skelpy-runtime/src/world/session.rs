@@ -33,9 +33,9 @@ impl Presence {
 /// A screen a window came from, which `back` returns to.
 #[derive(Clone, Debug)]
 pub(crate) struct Place {
-    screen: Arc<str>,
-    args: Vec<Value>,
-    tenant: Option<Value>,
+    pub(crate) screen: Arc<str>,
+    pub(crate) args: Vec<Value>,
+    pub(crate) tenant: Option<Value>,
 }
 
 /// A window.
@@ -325,6 +325,15 @@ impl World {
         self.screen = screen.into();
         self.screen_args = state.args.clone();
         Ok(true)
+    }
+
+    /// Whether the screen a window is on has a dialog open, which `back` closes first.
+    pub(crate) fn layer_open(&self, session: &str) -> bool {
+        let Some(state) = self.st.sessions.get(session) else { return false };
+        let Some(flag) = self.prog.screen(&state.screen).and_then(|screen| layer_local(&screen.ui)) else {
+            return false;
+        };
+        state.locals.iter().any(|(name, value)| **name == *flag && value.is_truthy())
     }
 
     /// A window goes back: a layer that is open closes first, and then it returns to the screen it came from.
