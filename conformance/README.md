@@ -94,8 +94,8 @@ simulation ([the generator of a seed](../docs/spec/seed.md)), which the runner m
 specification, and the TypeScript build's tests read them with its codec, so the two agree with the specification
 and with each other. `syntax.jsonl` is what the parser of the TypeScript build reads in each file of the programs of
 the cases, and in the texts the grammar writes at random: the items of each, by their kind, their name, their place,
-and the expressions that stand alone written back, or its mistake, with its place, its help, and how many mistakes it
-is. `bun scripts/syntax.ts` writes it, `test/syntax.test.ts` says when it is not current, and the parser of the Rust
+and the expressions that stand alone written back and written as the JSON a log hashed the steps of a migration with,
+by the hash of it, or its mistake, with its place, its help, and how many mistakes it is. `bun scripts/syntax.ts` writes it, `test/syntax.test.ts` says when it is not current, and the parser of the Rust
 build is held to it, `crates/skelpy-core/tests/syntax.rs`. `eval.jsonl` is what the evaluator of the TypeScript build
 gives of each program of the cases that compiles: the value each shared starts with, and each pure called ten times,
 as a server calls it, with the shared state, on arguments made from the kinds of its parameters, the first call on the
@@ -112,7 +112,11 @@ pages, so its tables have pages of pages and rows over pages of their own; `wal.
 write-ahead log, `wal.log-wal`, as a server that stopped without closing it leaves it; and `messages.log`, in the file,
 whose events send messages of every kind, take them, stop jobs, and send one again with other arguments. `bun scripts/logs.ts fixtures` makes them, and they are kept as made;
 `bun scripts/logs.ts` writes the record, `test/logs.test.ts` says when it is not current, and the reader of the Rust
-build is held to it, `crates/skelpy-runtime/tests/logs.rs`.
+build is held to it, `crates/skelpy-runtime/tests/logs.rs`. `schema.jsonl` is what the TypeScript build says a log
+holds of each record of each program of the cases that compiles: its version, the hash of its migrations as a log
+writes it, the hash a log written before 0.4 holds, the hash under the names the program's renames had, and its fields,
+by which a log is opened by a program or refused. `bun scripts/schema.ts` writes it, `test/schema.test.ts` says when it
+is not current, and the schema of the Rust build is held to it, `crates/skelpy-runtime/tests/schema.rs`.
 
 [The grammar](../docs/spec/grammar.md) is held by the files of the cases themselves: `test/grammar.test.ts` reads every
 `.sky`, `.skyview`, and icon of them with the grammar, and with the parser, and they agree on each, but where the
@@ -209,6 +213,7 @@ that ports that code, whose *Done when* waits on it. A program each test loads i
 | `outside` | harvest | B7, models and services |
 | `protocols` | `docs/spec/protocols.md`, against the routes, the frames, and the tools; flows: windows, the operator, gates, a cluster, `mcp` | B8, B9, and B10, each with its side |
 | `recap` | harvest; flows where a fix is a command's | each with its area |
+| `schema` | none: it says `spec/schema.jsonl` is current | B6, by the record it holds current |
 | `simulate` | flows: `test --simulate`, `--seed`; `spec/seeds.json` | B6 |
 | `skelpy` | harvest; flows: windows, calls, the operator; `spec/eval.jsonl` | B4, a preview and a row read by its key, in `crates/skelpy-core/src/eval/`; B6 |
 | `surface` | harvest; flows: `surface`, `why` | B10 |
