@@ -11,7 +11,7 @@ use skelpy_core::log::event::record;
 use skelpy_core::map::Map;
 use skelpy_core::value::{Value, base64, codec};
 use skelpy_runtime::world::operator::Stamp;
-use skelpy_runtime::world::serve::wall_clock;
+use skelpy_runtime::world::serve::{Delivered, GateAway, wall_clock};
 use skelpy_runtime::world::{Elsewhere, Outcome, Thrown, World};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
@@ -123,6 +123,12 @@ pub(crate) struct Ended {
     pub(crate) seq: i64,
 }
 type Answered = tokio::sync::oneshot::Sender<Ended>;
+
+/// How a gate's message ended: whether it was taken before by its key, and what its sender is told of one that says
+/// nothing a gate runs.
+pub(crate) type GateEnded = (Ended, bool, Option<String>);
+/// Where an answer given later is waited for.
+type Answering<T> = tokio::sync::oneshot::Receiver<T>;
 
 /// The world's thread started: it runs each job sent to the handle it gives, and what falls due on the clock, until
 /// every handle is gone.
@@ -765,18 +771,37 @@ impl Host {
 
     /// A message of another system through a gate: answered when its call ends, after what it committed is sent to the
     /// windows; one whose call waits off the world for another system is answered then. Whether it was taken before by
-    /// its key, and what its sender is told of a message that says nothing a gate runs, come with it.
+    /// its key, and what its sender is told of a message that says nothing a gate runs, come with it. On a node of a
+    /// cluster, one whose effect's domain another node holds is not run here, and says where it goes.
     pub(crate) fn deliver(
         &mut self,
         gate: &str,
         body: &str,
         signature: &str,
-    ) -> tokio::sync::oneshot::Receiver<(Ended, bool, Option<String>)> {
-        let (answer, answered) = tokio::sync::oneshot::channel();
+    ) -> Result<Answering<GateEnded>, GateAway> {
         self.asked += 1;
         let id = format!("gate-{}", self.asked);
         let before = self.world.seq();
         let delivered = self.world.deliver_as(gate, body, signature, Some(&id));
+        if let Some(away) = delivered.away {
+            return Err(away);
+        }
+        Ok(self.delivered(gate, id, before, delivered))
+    }
+
+    /// A gate's message another node took, whose effect's domain this node holds: run here once for its key, and
+    /// answered as `deliver` answers.
+    pub(crate) fn gate_from(&mut self, away: GateAway) -> Answering<GateEnded> {
+        self.asked += 1;
+        let id = format!("gate-{}", self.asked);
+        let before = self.world.seq();
+        let delivered = self.world.take_gate(&away.gate, &away.effect, away.args, &away.key, Some(&id));
+        self.delivered(&away.gate, id, before, delivered)
+    }
+
+    // A gate's message taken here: answered when its call ends, by the id it was given.
+    fn delivered(&mut self, gate: &str, id: String, before: i64, delivered: Delivered) -> Answering<GateEnded> {
+        let (answer, answered) = tokio::sync::oneshot::channel();
         if self.world.seq() != before {
             self.committed();
         }

@@ -8,7 +8,7 @@ import { checkManifest, diskTree, programUnits, resolveProgram, type Tree } from
 import type { Program } from "../check/program.ts";
 import { walkItem } from "../check/walk.ts";
 import { readSource } from "../syntax/source.ts";
-import { World } from "../runtime/world.ts";
+import { World, type GateAway } from "../runtime/world.ts";
 import { encode, decode } from "../value/codec.ts";
 import { field, NONE, rec, setField, vtext, type Value } from "../value/value.ts";
 import { ROUTES } from "../wire/wire.ts";
@@ -18,7 +18,7 @@ import { resultText } from "./args.ts";
 import { READS, readArgs, readName, readRunning, type Read } from "../tools/operate.ts";
 import { ACCOUNT_BYTES, OPERATOR_BYTES, readBody, WINDOW_FRAME_BYTES } from "./body.ts";
 import type { LiveCall, Outcome } from "../runtime/call/outcome.ts";
-import { CLUSTER_BYTES, clusterOf, clusterRoute, devicesElsewhere, forwardCall, joinAt, misplaced, placedOf, resolveAccount, signOutEverywhere, startSender, type Cluster } from "./cluster.ts";
+import { CLUSTER_BYTES, clusterOf, clusterRoute, devicesElsewhere, forwardCall, forwardGate, joinAt, misplaced, placedOf, resolveAccount, signOutEverywhere, startSender, type Cluster } from "./cluster.ts";
 
 const LATENCY_MS = 300;
 const BAND_BYTES = 256;
@@ -437,12 +437,14 @@ function listen(world: World, source: string, opts: ServeOptions, logPath?: stri
       // so its sender knows whether to send it again: 200 when it ran, was taken before, or was refused for good;
       // 403 when it is not signed so; 400 when it does not say what to call; 503 when it may be sent again later.
       if (url.pathname.startsWith(`${ROUTES.gates}/`) && req.method === "POST") {
-        if (opts.cluster) return Response.json({ ok: false, failure: "a gate is not served on a node of a cluster yet" }, { status: 501 });
         const bytes = await readBody(req, GATE_BYTES);
         if (!bytes) return new Response("too large", { status: 413 });
         const gate = decoded(url.pathname.slice(ROUTES.gates.length + 1));
         const before = world.log.length;
-        const outcome = await world.ended(world.deliver(gate ?? "", new TextDecoder().decode(bytes), req.headers.get("x-skelpy-signature") ?? ""));
+        const delivered = await world.ended(world.deliver(gate ?? "", new TextDecoder().decode(bytes), req.headers.get("x-skelpy-signature") ?? ""));
+        // On a node of a cluster, a message whose effect's domain another node holds is taken there, once for its key.
+        const away = (delivered as { away?: GateAway }).away;
+        const outcome = away && opts.cluster ? await forwardGate(world, opts.cluster, away) : delivered;
         if (world.log.length !== before) {
           await world.afterCommit?.();
           broadcast(false);

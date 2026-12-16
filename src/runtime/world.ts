@@ -53,7 +53,7 @@ import { createFlowCache } from "./session/flow.ts";
 import { renameAnswered, renameCrossKey, renameEvent, renameGateKey, renameHeader, renameValue } from "../log/rename.ts";
 import { checkpointValue, type CheckpointData } from "./journal/checkpoint.ts";
 import { lockPersonal, memoryKeys, type KeyStore } from "../log/keys.ts";
-import { exportJournal, foldShared, type RowChange, everyMark, lastEveryRun, nextEvery, ingestLog, patchesAfter, persistAccount, persistJournal, revertForgets, type EveryJob, type Journal } from "./journal/journal.ts";
+import { exportJournal, foldShared, gateId, type RowChange, everyMark, lastEveryRun, nextEvery, ingestLog, patchesAfter, persistAccount, persistJournal, revertForgets, type EveryJob, type Journal } from "./journal/journal.ts";
 import { type CallMode, type LiveCall, type Outcome, type Stamp } from "./call/outcome.ts";
 import { createPatchCache, fanout as runFanout } from "./session/patch.ts";
 import { homeOf, pathAt, placeOfPath } from "./session/address.ts";
@@ -106,6 +106,10 @@ export type Routed = {
   // The queues the line holds full, `queue stock full { ... }`.
   full: ReadonlySet<string>;
 };
+
+// A gate's message that reached a node that does not hold its effect's domain: the node that does, and what it takes
+// there once for the key.
+export type GateAway = { node: string; gate: string; effect: string; args: Value[]; key: string };
 
 export class World {
   shared = new Map<string, Value>();
@@ -808,18 +812,23 @@ export class World {
   // A message of another system through a gate (admit.ts `openGate`): it runs as the gate, once for each key, which
   // the event that commits it keeps, so a message sent again, as a sender does when it heard no answer, changes
   // nothing. A key whose call was refused, or did not run, may be sent again.
-  deliver(gate: string, body: string, signature: string): Outcome & { duplicate?: boolean; why?: string } {
+  // On a node of a cluster, a message whose effect's domain another node holds is not run here: it says the node, for
+  // the server to send it on with its key, and that node takes it once for that key.
+  deliver(gate: string, body: string, signature: string): Outcome & { duplicate?: boolean; why?: string; away?: GateAway } {
     const found = this.prog.gates.find((item) => item.name === gate);
     const opened = openGate(found, found ? (this.secretMaterial.get(found.secret) ?? "") : "", body, signature);
     if (!opened.ok) {
       if (opened.log) this.serverLog(opened.log);
       return { ok: false, failure: opened.failure, ...(opened.why ? { why: opened.why } : {}) };
     }
-    return this.takeFromGate(gate, opened.effect, opened.args, `${gate}\0${opened.key}`);
+    const key = `${gate}\0${opened.key}`;
+    const node = this.placed?.nodeOfCall(opened.effect, opened.args, this.gateIds.get(gate) ?? this.clockId, null);
+    if (node && node !== this.placed!.self) return { ok: false, failure: "elsewhere", away: { node, gate, effect: opened.effect, args: opened.args, key } };
+    return this.takeFromGate(gate, opened.effect, opened.args, key);
   }
 
-  // A gate's message, opened: run as the gate once for its key.
-  private takeFromGate(gate: string, effect: string, args: Value[], token: string): Outcome & { duplicate?: boolean } {
+  // A gate's message, opened: run as the gate once for its key, here or sent on from the node it reached.
+  takeFromGate(gate: string, effect: string, args: Value[], token: string): Outcome & { duplicate?: boolean } {
     if (this.gateKeys.has(token)) return { ok: true, result: NONE, duplicate: true };
     const before = this.seq;
     const outer = this.turnGateKey;
@@ -1408,10 +1417,10 @@ export class World {
   }
 
   // The callers the program names, by their identities now: the clock, the operator, and each gate, which a log read
-  // gives the identity it had, and a reload its new name, or one of its own when it is new. The window told who
+  // gives the identity it had, and a reload its new name, or its own when it is new. The window told who
   // called, `skelpy why`, and the conditions of rows read them here.
   private nameCallers() {
-    for (const gate of this.prog.gates) if (!this.gateIds.has(gate.name)) this.gateIds.set(gate.name, this.newId());
+    for (const gate of this.prog.gates) if (!this.gateIds.has(gate.name)) this.gateIds.set(gate.name, gateId(gate.name));
     this.flow.identities = new Map([["clock", this.clockId], ["operator", this.operatorId], ...this.prog.gates.map((gate): [string, Value] => [gate.name, this.gateIds.get(gate.name)!])]);
   }
 

@@ -6,7 +6,7 @@ import type { Program } from "../check/program.ts";
 import { placeOf } from "../check/place.ts";
 import { groupDomain, nodeOf, parseNodes, Placed, signedBy, signMessage, type Node } from "../runtime/cluster.ts";
 import { crossingOfValue, crossingValue } from "../runtime/journal/checkpoint.ts";
-import type { World } from "../runtime/world.ts";
+import type { GateAway, World } from "../runtime/world.ts";
 import { decode, encode } from "../value/codec.ts";
 import { codeKey, newToken, tokenKey } from "../runtime/call/admit.ts";
 import { field, NONE, rec, vbool, vint, vtext, type Value } from "../value/value.ts";
@@ -24,6 +24,7 @@ export const CLUSTER_ROUTES = {
   devices: "/cluster/devices",
   signout: "/cluster/signout",
   presence: "/cluster/presence",
+  gate: "/cluster/gate",
 } as const;
 
 // What a node does for the requests of the others beyond its state: tell its windows what changed, and close the
@@ -225,6 +226,25 @@ export async function clusterRoute(world: World, cluster: Cluster, req: Request,
       told();
       return new Response("");
     }
+    // A gate's message another node took, whose effect's domain this node holds: run here once for its key.
+    if (path === CLUSTER_ROUTES.gate) {
+      const gate = field(value, "gate");
+      const effect = field(value, "effect");
+      const args = field(value, "args");
+      const key = field(value, "key");
+      if (gate?.t !== "text" || effect?.t !== "text" || args?.t !== "list" || key?.t !== "text") return new Response("", { status: 400 });
+      const taken = world.takeFromGate(gate.s, effect.s, args.xs, key.s);
+      const outcome = await world.ended(taken);
+      if (world.afterCommit) await world.afterCommit();
+      told();
+      return new Response(encode(rec({
+        ok: vbool(outcome.ok),
+        failure: vtext(outcome.failure ?? ""),
+        reject: vtext(outcome.reject ?? ""),
+        result: outcome.ok ? outcome.result : NONE,
+        duplicate: vbool(taken.duplicate === true),
+      })));
+    }
     if (path === CLUSTER_ROUTES.call) {
       const effect = field(value, "effect");
       const caller = field(value, "caller");
@@ -269,6 +289,26 @@ export async function forwardCall(world: World, cluster: Cluster, node: string, 
   const failure = field(answer, "failure");
   const reject = field(answer, "reject");
   return { ok: false, ...(failure?.t === "text" && failure.s ? { failure: failure.s } : {}), ...(reject?.t === "text" && reject.s ? { reject: reject.s } : {}) };
+}
+
+// A gate's message sent on to the node of its effect's domain: how it ended there, or, when that node does not answer,
+// a failure its sender sends again later.
+export async function forwardGate(world: World, cluster: Cluster, away: GateAway, fetcher: typeof fetch = fetch): Promise<Outcome & { duplicate?: boolean; why?: string }> {
+  let answer: Value;
+  try {
+    const res = await toNode(cluster, away.node, CLUSTER_ROUTES.gate, rec({ gate: vtext(away.gate), effect: vtext(away.effect), args: { t: "list", xs: away.args }, key: vtext(away.key) }), fetcher);
+    answer = decode(new Uint8Array(await res.arrayBuffer()));
+  } catch {
+    world.serverLog(`node ${away.node}, where ${away.effect} runs, did not answer`);
+    return { ok: false, failure: "elsewhere", why: `node ${away.node}, which holds what ${away.effect} changes, does not answer` };
+  }
+  const ok = field(answer, "ok");
+  const duplicate = field(answer, "duplicate");
+  if (ok?.t === "bool" && ok.v) return { ok: true, result: field(answer, "result") ?? NONE, ...(duplicate?.t === "bool" && duplicate.v ? { duplicate: true } : {}) };
+  const failure = field(answer, "failure");
+  const reject = field(answer, "reject");
+  if (reject?.t === "text" && reject.s) return { ok: false, reject: reject.s };
+  return { ok: false, failure: failure?.t === "text" && failure.s ? failure.s : "elsewhere" };
 }
 
 // The loop that hands this node's messages to the nodes of their effects' domains, each first of its intention, one

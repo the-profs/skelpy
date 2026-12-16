@@ -1,0 +1,15 @@
+secret hook = env("PAY_HOOK")
+
+gate payments secret hook key event: Text {
+  paid(cents: Int)
+}
+
+shared total = 0
+
+effect paid(cents: Int) {
+  allow caller == payments
+  if cents <= 0 {
+    reject "nothing was paid"
+  }
+  total <- total + cents
+}

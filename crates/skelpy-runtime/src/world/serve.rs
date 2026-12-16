@@ -118,6 +118,25 @@ pub struct Delivered {
     pub duplicate: bool,
     /// What the sender is told of a message that says nothing a gate runs.
     pub why: Option<String>,
+    /// On a node of a cluster, a message whose effect's domain another node holds, which is not run here: where it is
+    /// sent on, and what that node takes once for its key.
+    pub away: Option<GateAway>,
+}
+
+/// A gate's message that reached a node that does not hold its effect's domain: the node that does, and what it takes
+/// there once for the key.
+#[derive(Clone, Debug)]
+pub struct GateAway {
+    /// The node of the effect's domain.
+    pub node: String,
+    /// The gate it came through.
+    pub gate: String,
+    /// The effect it calls, with its arguments.
+    pub effect: String,
+    /// The arguments.
+    pub args: Vec<Value>,
+    /// Its key, with the gate's name, as the node keeps it.
+    pub key: String,
 }
 
 /// What the server keeps of devices and sockets, not in the log but the people: the wall clock, codes, the sockets open,
@@ -506,6 +525,7 @@ impl World {
             outcome: Outcome::Failed(failure.into()),
             duplicate: false,
             why,
+            away: None,
         };
         let prog = self.prog.clone();
         let Some((_, found)) = prog.gates().find(|(_, held)| held.name == gate) else {
@@ -553,8 +573,18 @@ impl World {
             Err(why) => return refused("unavailable", Some(why)),
         };
         let token = format!("{gate}\0{token}");
-        let duplicate = self.gate_keys.contains(&token);
-        let outcome = self.take_from_gate_as(gate, &listed.name, args, &token, id);
-        Delivered { outcome, duplicate, why: None }
+        // On a node of a cluster, a message whose effect's domain another node holds is not run here: it says the node,
+        // for the server to send it on with its key, and that node takes it once for that key.
+        let caller = self.gate_caller(gate);
+        if let Some(node) = self.elsewhere(&listed.name, &args, &caller, None) {
+            let away = GateAway { node, gate: gate.to_string(), effect: listed.name.clone(), args, key: token };
+            return Delivered {
+                outcome: Outcome::Failed("elsewhere".into()),
+                duplicate: false,
+                why: None,
+                away: Some(away),
+            };
+        }
+        self.take_gate(gate, &listed.name, args, &token, id)
     }
 }

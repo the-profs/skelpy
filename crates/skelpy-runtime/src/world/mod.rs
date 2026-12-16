@@ -555,7 +555,7 @@ impl World {
         }
         let gates: Vec<Arc<str>> = world.prog.gates().map(|(_, gate)| Arc::from(gate.name.as_str())).collect();
         for name in gates {
-            let id = world.new_id();
+            let id = gate_id(&name);
             world.st.gates.push((name, id));
         }
         world.every = clock::jobs(&world.c, world.st.time);
@@ -727,4 +727,17 @@ pub(crate) fn random_word() -> String {
     let mut bytes = [0u8; 8];
     ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut bytes).expect("the system's randomness");
     skelpy_core::value::hex(&bytes)
+}
+
+/// The identity of a gate: the same on every node of a cluster and in every log, as the clock's and the operator's are,
+/// so a message one node took and another ran is the gate's wherever it is read.
+#[must_use]
+pub fn gate_id(name: &str) -> Value {
+    let mut hash = skelpy_core::hash::Sha256::new();
+    hash.update("skelpy-gate\0");
+    hash.update(name);
+    let digest = hash.finish();
+    let mut id = [0u8; 16];
+    id.copy_from_slice(&digest[..16]);
+    Value::Id(id)
 }
