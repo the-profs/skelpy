@@ -1415,6 +1415,9 @@
 {"file":"harvest/359588979126/app.sky","shared":"stock","value":"020500000000000000"}
 {"file":"harvest/363c36886579/app.sky","shared":"tickets","value":"0600000000"}
 {"file":"harvest/3691fddf1cd1/app.sky","shared":"orders.state","value":"080b0000006f72646572732e4f70656e"}
+{"file":"harvest/36b5fb18f19c/app.sky","shared":"notes","value":"0600000000"}
+{"file":"harvest/36b5fb18f19c/app.sky","shared":"n","value":"020000000000000000"}
+{"file":"harvest/36b5fb18f19c/app.sky","shared":"expired","value":"020000000000000000"}
 {"file":"harvest/36df497403f4/app.sky","shared":"out","value":"0600000000"}
 {"file":"harvest/37a45639aeaf/app.sky","shared":"orders","value":"0600000000"}
 {"file":"harvest/37a45639aeaf/app.sky","shared":"refused","value":"020000000000000000"}
