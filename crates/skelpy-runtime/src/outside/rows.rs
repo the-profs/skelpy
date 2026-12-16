@@ -26,6 +26,8 @@ pub enum Cell {
     Bool(bool),
     /// Bytes.
     Bytes(Vec<u8>),
+    /// A time, as its milliseconds since 1970.
+    Time(i64),
     /// NULL.
     Null,
 }
@@ -38,7 +40,7 @@ impl Cell {
             Cell::Number(_) => "number",
             Cell::Integer(_) => "bigint",
             Cell::Bool(_) => "boolean",
-            Cell::Bytes(_) | Cell::Null | Cell::Value(_) => "object",
+            Cell::Bytes(_) | Cell::Time(_) | Cell::Null | Cell::Value(_) => "object",
         }
     }
 }
@@ -143,6 +145,10 @@ pub fn cell_value(prog: &Program, type_: &SType, cell: &Cell, at: &str, mode: Ce
     let wrong = |what: String| format!("{at} is {what}, where {} is asked for", shown(type_));
     let within = |n: i128| i64::try_from(n).map_err(|_| wrong("outside 64 bits".into()));
     match type_.name.as_str() {
+        "Time" if matches!(cell, Cell::Time(_)) => match cell {
+            Cell::Time(ms) => Ok(Value::Int(*ms)),
+            _ => Err(wrong("not a time".into())),
+        },
         "Int" | "Time" => Ok(Value::Int(within(integer(cell, &wrong)?)?)),
         "Text" => match cell {
             Cell::Text(text) => Ok(Value::text(text.as_str())),

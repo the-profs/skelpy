@@ -209,6 +209,10 @@ jobs:
         run: bun test test/databases.test.ts
       - name: What a call that waits costs
         run: bun bench/query.ts
+      - name: Install the Rust of rust-toolchain.toml
+        run: rustup toolchain install
+      - name: The client of PostgreSQL of the Rust build
+        run: cargo test --locked -p skelpy-runtime --test postgres
 
   # MySQL, against a real one, as PostgreSQL is.
   mysql:
