@@ -152,6 +152,12 @@ pub fn subjects(value: &Value) -> Vec<Value> {
 /// too, and keeps of its readers the window's alone, so no window learns who else reads it.
 #[must_use]
 pub fn for_viewer(value: Value, viewer: Option<&Value>) -> Value {
+    viewer_changed(&value, viewer).unwrap_or(value)
+}
+
+// What a value is for a window, when that is not the value itself: what it holds of a person's changed as `for_viewer`
+// says, and the rest shared with it, so a value with nothing of a person's costs no copy.
+fn viewer_changed(value: &Value, viewer: Option<&Value>) -> Option<Value> {
     match value {
         Value::Personal(personal) => {
             let mine = viewer.is_some_and(|viewer| personal.subject == *viewer);
@@ -159,15 +165,14 @@ pub fn for_viewer(value: Value, viewer: Option<&Value>) -> Value {
             // A value already as the window keeps it, with no readers or the window's alone, is the same value.
             let readers: &[Value] = if mine { &[] } else { reads.map_or(&[], std::slice::from_ref) };
             if !mine && reads.is_none() {
-                Value::Sealed
+                Some(Value::Sealed)
             } else if personal.readers == readers {
-                Value::Personal(personal)
+                None
             } else {
-                let personal = Arc::unwrap_or_clone(personal);
-                Value::Personal(Arc::new(Personal { readers: readers.to_vec(), ..personal }))
+                Some(Value::Personal(Arc::new(Personal { readers: readers.to_vec(), ..(**personal).clone() })))
             }
         }
-        other => other.map_children(&mut |child| for_viewer(child, viewer)),
+        other => other.map_changed(&mut |child| viewer_changed(child, viewer)),
     }
 }
 

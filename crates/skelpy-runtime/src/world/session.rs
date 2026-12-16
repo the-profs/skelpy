@@ -4,9 +4,9 @@
 use super::scope::Mode;
 use super::{Tell, Thrown, World};
 use skelpy_core::check::walk::inner_uis;
+use skelpy_core::map::Map;
 use skelpy_core::syntax::ast::{ExprKind, Ui, UiKind};
 use skelpy_core::value::Value;
-use std::collections::HashMap;
 use std::sync::Arc;
 
 /// Whether a window is there, behind, hidden, or brought up to date after it was behind or hidden.
@@ -66,7 +66,7 @@ pub(crate) struct Session {
 #[derive(Default)]
 pub(crate) struct Sessions {
     order: Vec<Option<(Arc<str>, Session)>>,
-    at: HashMap<Arc<str>, usize>,
+    at: Map<Arc<str>, usize>,
 }
 
 impl Sessions {

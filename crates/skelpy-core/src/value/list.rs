@@ -6,8 +6,9 @@
 //! its rows holds, as the rows of an organisation are found by its field, made when first asked and carried as well.
 
 use super::Value;
+use super::order::{SortKey, sort_key};
 use super::tree::{Cursor, Tree};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, OnceLock, PoisonError};
 
 /// Below this many rows a list is read row by row rather than through an index, which costs more to make.
@@ -81,8 +82,69 @@ struct Index {
 // such field, is under none, and is one a reader tests itself.
 type ByField = Tree<(Option<RowKey>, u64), ()>;
 
+/// The index of a field, with the mark of the last change to the rows under each key: a number no other change was
+/// given, so two lists whose rows under a key bear the same mark hold the same rows there.
+#[derive(Clone, Debug)]
+struct FieldIndex {
+    by: ByField,
+    marks: Tree<Option<RowKey>, u64>,
+    /// The mark of the index's making, which every key it was not changed under since bears.
+    made: u64,
+}
+
 // The indexes of the fields a list was asked by, each with its field.
-type Fields = Vec<(Arc<str>, ByField)>;
+type Fields = Vec<(Arc<str>, FieldIndex)>;
+
+/// A row's place in an order: the key of its field, which way the order goes, and its number, so rows of one key keep
+/// the list's order whichever way the order goes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Ranked {
+    key: SortKey,
+    desc: bool,
+}
+
+impl PartialOrd for Ranked {
+    fn partial_cmp(&self, other: &Ranked) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for Ranked {
+    fn cmp(&self, other: &Ranked) -> std::cmp::Ordering {
+        if self.desc { other.key.cmp(&self.key) } else { self.key.cmp(&other.key) }
+    }
+}
+
+/// The rows in the order of a field, as a flow sorts them: its field, the tags of its kind, which way it goes, and the
+/// rows by their place in it.
+#[derive(Clone, Debug)]
+struct OrderIndex {
+    field: Arc<str>,
+    tags: Arc<[String]>,
+    desc: bool,
+    by: Tree<(Ranked, u64), ()>,
+}
+
+impl OrderIndex {
+    fn ranked(&self, row: &Value) -> Ranked {
+        Ranked { key: sort_key(row.field(&self.field), &self.tags), desc: self.desc }
+    }
+}
+
+// The marks given so far: each index made and each change it carries takes the next.
+static MARKS: AtomicU64 = AtomicU64::new(1);
+
+fn next_mark() -> u64 {
+    MARKS.fetch_add(1, Ordering::Relaxed)
+}
+
+/// What the rows of a list under a key of a field are at: the same while no row comes there, leaves, or is written,
+/// and the rows with no key there, which a reader tests itself, too.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Stamp {
+    keyed: u64,
+    loose: u64,
+}
 
 #[derive(Debug)]
 struct Inner {
@@ -90,6 +152,7 @@ struct Inner {
     index: OnceLock<Index>,
     asked: AtomicBool,
     fields: OnceLock<Mutex<Fields>>,
+    orders: OnceLock<Mutex<Vec<OrderIndex>>>,
 }
 
 // What a field of a row holds, as a key.
@@ -126,10 +189,15 @@ impl List {
     }
 
     fn of(rows: Tree<u64, Value>, index: Option<Index>) -> List {
-        List::with_fields(rows, index, None)
+        List::with_indexes(rows, index, None, None)
     }
 
-    fn with_fields(rows: Tree<u64, Value>, index: Option<Index>, fields: Option<Fields>) -> List {
+    fn with_indexes(
+        rows: Tree<u64, Value>,
+        index: Option<Index>,
+        fields: Option<Fields>,
+        orders: Option<Vec<OrderIndex>>,
+    ) -> List {
         let lock = OnceLock::new();
         if let Some(index) = index {
             let _ = lock.set(index);
@@ -138,7 +206,65 @@ impl List {
         if let Some(fields) = fields {
             let _ = by.set(Mutex::new(fields));
         }
-        List(Arc::new(Inner { rows, index: lock, asked: AtomicBool::new(false), fields: by }))
+        let ordered = OnceLock::new();
+        if let Some(orders) = orders {
+            let _ = ordered.set(Mutex::new(orders));
+        }
+        List(Arc::new(Inner { rows, index: lock, asked: AtomicBool::new(false), fields: by, orders: ordered }))
+    }
+
+    /// The rows at the places `from` to `from + count` in the order a flow sorts them by a field, as `sort_key` orders
+    /// its values, `desc` the other way, rows of one value in the list's order either way: through an index of the
+    /// order, made the first time the list is asked and carried by each change, so a page of the order costs the rows
+    /// on its path.
+    #[must_use]
+    pub fn in_order(&self, field: &str, tags: &[String], desc: bool, from: usize, count: usize) -> Vec<Slot> {
+        let orders = self.0.orders.get_or_init(|| Mutex::new(Vec::new()));
+        let mut orders = orders.lock().unwrap_or_else(PoisonError::into_inner);
+        let found =
+            orders.iter().position(|order| *order.field == *field && *order.tags == *tags && order.desc == desc);
+        let at = if let Some(at) = found {
+            at
+        } else {
+            let mut order = OrderIndex { field: field.into(), tags: tags.into(), desc, by: Tree::new() };
+            let mut ranked: Vec<((Ranked, u64), ())> =
+                self.0.rows.iter().map(|(number, row)| ((order.ranked(row), *number), ())).collect();
+            ranked.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+            order.by = Tree::from_sorted(ranked);
+            orders.push(order);
+            orders.len() - 1
+        };
+        let by = &orders[at].by;
+        (from..from.saturating_add(count).min(by.len()))
+            .filter_map(|place| by.nth(place).map(|((_, number), ())| Slot(*number)))
+            .collect()
+    }
+
+    // The indexes of orders after a change, when this list has any: a row's place taken away, and one put in.
+    fn carried_orders(&self, number: u64, gone: Option<&Value>, came: Option<&Value>) -> Option<Vec<OrderIndex>> {
+        let orders = self.0.orders.get()?.lock().unwrap_or_else(PoisonError::into_inner);
+        if orders.is_empty() {
+            return None;
+        }
+        Some(
+            orders
+                .iter()
+                .map(|order| {
+                    let (was, now) = (gone.map(|row| order.ranked(row)), came.map(|row| order.ranked(row)));
+                    if was.is_some() && was == now {
+                        return order.clone();
+                    }
+                    let mut by = order.by.clone();
+                    if let Some(was) = was {
+                        by = by.remove(&(was, number));
+                    }
+                    if let Some(now) = now {
+                        by = by.insert((now, number), ());
+                    }
+                    OrderIndex { by, ..order.clone() }
+                })
+                .collect(),
+        )
     }
 
     /// The rows whose field holds a key, with the rows whose field is not one key and any whose field shares its hash,
@@ -167,10 +293,12 @@ impl List {
             let mut keys: Vec<((Option<RowKey>, u64), ())> =
                 self.0.rows.iter().map(|(number, row)| ((field_key(row, field), *number), ())).collect();
             keys.sort_unstable_by_key(|entry| entry.0);
-            fields.push((field.into(), Tree::from_sorted(keys)));
+            // Every key bears the mark of the index's making, which no other list's index shares.
+            let index = FieldIndex { by: Tree::from_sorted(keys), marks: Tree::new(), made: next_mark() };
+            fields.push((field.into(), index));
             fields.len() - 1
         };
-        let by = &fields[at].1;
+        let by = &fields[at].1.by;
         let numbers = |key: Option<RowKey>| -> Vec<u64> {
             let mut at = by.rank(&(key, 0));
             let mut out = Vec::new();
@@ -199,13 +327,19 @@ impl List {
         all.into_iter().map(Slot).collect()
     }
 
+    /// What the rows whose field holds a key are at, with the rows whose field is not one key: none until the list was
+    /// asked for them by `rows_with`, which makes the index the stamp is read from.
+    #[must_use]
+    pub fn stamp(&self, field: &str, key: &Value) -> Option<Stamp> {
+        let wanted = RowKey::of(key)?;
+        let fields = self.0.fields.get()?.lock().unwrap_or_else(PoisonError::into_inner);
+        let (_, index) = fields.iter().find(|(name, _)| **name == *field)?;
+        let mark = |key: Option<RowKey>| index.marks.get(&key).copied().unwrap_or(index.made);
+        Some(Stamp { keyed: mark(Some(wanted)), loose: mark(None) })
+    }
+
     // The indexes of fields after a change, when this list has any: a row's key taken away, and one put in.
-    fn carried_fields(
-        &self,
-        number: u64,
-        gone: Option<&Value>,
-        came: Option<&Value>,
-    ) -> Option<Vec<(Arc<str>, ByField)>> {
+    fn carried_fields(&self, number: u64, gone: Option<&Value>, came: Option<&Value>) -> Option<Fields> {
         let fields = self.0.fields.get()?.lock().unwrap_or_else(PoisonError::into_inner);
         if fields.is_empty() {
             return None;
@@ -213,20 +347,26 @@ impl List {
         Some(
             fields
                 .iter()
-                .map(|(field, by)| {
+                .map(|(field, index)| {
                     let (was, now) = (gone.map(|row| field_key(row, field)), came.map(|row| field_key(row, field)));
+                    // The rows under the key the row left and the key it came to are no longer what they were.
+                    let change = next_mark();
+                    let mut marks = index.marks.clone();
+                    for key in was.iter().chain(now.iter()) {
+                        marks = marks.insert(*key, change);
+                    }
                     // A row whose field holds what it held leaves the index of the field as it was.
                     if was.is_some() && was == now {
-                        return (field.clone(), by.clone());
+                        return (field.clone(), FieldIndex { by: index.by.clone(), marks, made: index.made });
                     }
-                    let mut by = by.clone();
+                    let mut by = index.by.clone();
                     if let Some(was) = was {
                         by = by.remove(&(was, number));
                     }
                     if let Some(now) = now {
                         by = by.insert((now, number), ());
                     }
-                    (field.clone(), by)
+                    (field.clone(), FieldIndex { by, marks, made: index.made })
                 })
                 .collect(),
         )
@@ -409,7 +549,8 @@ impl List {
         let number = self.0.rows.last().map_or(0, |(number, _)| number + 1);
         let index = self.carried(number, None, Some(&value));
         let fields = self.carried_fields(number, None, Some(&value));
-        List::with_fields(self.0.rows.insert(number, value), index, fields)
+        let orders = self.carried_orders(number, None, Some(&value));
+        List::with_indexes(self.0.rows.insert(number, value), index, fields, orders)
     }
 
     /// The list with the row in a slot replaced, in its place.
@@ -417,7 +558,8 @@ impl List {
     pub fn set(&self, slot: Slot, value: Value) -> List {
         let index = self.carried(slot.0, self.row(slot), Some(&value));
         let fields = self.carried_fields(slot.0, self.row(slot), Some(&value));
-        List::with_fields(self.0.rows.insert(slot.0, value), index, fields)
+        let orders = self.carried_orders(slot.0, self.row(slot), Some(&value));
+        List::with_indexes(self.0.rows.insert(slot.0, value), index, fields, orders)
     }
 
     /// The list without the row in a slot.
@@ -425,7 +567,8 @@ impl List {
     pub fn remove(&self, slot: Slot) -> List {
         let index = self.carried(slot.0, self.row(slot), None);
         let fields = self.carried_fields(slot.0, self.row(slot), None);
-        List::with_fields(self.0.rows.remove(&slot.0), index, fields)
+        let orders = self.carried_orders(slot.0, self.row(slot), None);
+        List::with_indexes(self.0.rows.remove(&slot.0), index, fields, orders)
     }
 
     /// This list and then another.

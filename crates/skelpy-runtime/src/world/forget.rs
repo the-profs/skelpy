@@ -17,6 +17,10 @@ const ERASE: &str = ".forget";
 /// Whether a person is forgotten: their forget is done, nothing of them is left, and no service or other log is still
 /// asked to delete them.
 pub(crate) fn is_forgotten(st: &State, who: &Value) -> bool {
+    // No forget done: nobody is forgotten, which a window asks of its person every time it is sent something.
+    if st.forget_done.is_empty() {
+        return false;
+    }
     let key = who.key();
     if !st.forget_done.contains(&key) || st.marks.get(&key).is_some_and(|places| !places.is_empty()) {
         return false;

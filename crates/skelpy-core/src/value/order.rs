@@ -6,12 +6,17 @@
 
 use super::Value;
 use std::cmp::Ordering;
+use std::sync::Arc;
 use unicode_normalization::UnicodeNormalization;
 use unicode_normalization::char::is_combining_mark;
 
 /// The letters of a text as the order reads them: each character apart from its accents, in small letters.
 #[must_use]
 pub fn text_key(text: &str) -> String {
+    // A text of ASCII has no accents to take away, and its small letters are its bytes' own.
+    if text.is_ascii() {
+        return text.to_ascii_lowercase();
+    }
     let bare: String = text.nfd().filter(|c| !is_combining_mark(*c)).collect();
     bare.to_lowercase()
 }
@@ -82,6 +87,60 @@ pub fn compare_for_sort(a: Option<&Value>, b: Option<&Value>, tags: &[String]) -
     }
 }
 
+/// A value of a field as the order compares it, worked out once: a flow sorts many rows by comparing their keys, which
+/// costs no text made for each comparison. Two keys compare as `compare_for_sort` compares the two values.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum SortKey {
+    /// No value: the field is missing.
+    Missing,
+    /// `none`.
+    None,
+    /// A truth.
+    Bool(bool),
+    /// A number.
+    Int(i64),
+    /// An amount: its currency, then its value.
+    Money([u8; 3], i64),
+    /// A text: its letters, then its characters.
+    Text(String, Arc<str>),
+    /// A tag: whether its kind declares it, where, and its name.
+    Tag(bool, usize, Arc<str>),
+    /// An identity, by its bytes.
+    Id([u8; 16]),
+    /// Anything else, by its text.
+    Other(String, String),
+}
+
+/// The key of a value of a field, with the tags of the field's kind in the order it declares them.
+#[must_use]
+pub fn sort_key(value: Option<&Value>, tags: &[String]) -> SortKey {
+    let Some(mut value) = value.map(Value::reveal) else { return SortKey::Missing };
+    // An `Option` that holds a value sorts as the value.
+    while let Value::Some(inner) = value {
+        value = inner.reveal();
+    }
+    match value {
+        Value::None => SortKey::None,
+        Value::Bool(held) => SortKey::Bool(*held),
+        Value::Int(n) => SortKey::Int(*n),
+        Value::Money { amount, currency } => {
+            let mut code = [0u8; 3];
+            code.copy_from_slice(&currency.as_str().as_bytes()[..3]);
+            SortKey::Money(code, *amount)
+        }
+        Value::Text(text) => SortKey::Text(text_key(text), text.clone()),
+        Value::Tag(tag) => match tags.iter().position(|one| one == own_name(tag)) {
+            Some(at) => SortKey::Tag(false, at, tag.clone()),
+            None => SortKey::Tag(true, 0, tag.clone()),
+        },
+        Value::Id(bytes) => SortKey::Id(*bytes),
+        other => {
+            let shown = other.show();
+            SortKey::Other(text_key(&shown), shown)
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -104,5 +163,45 @@ mod tests {
         let mut ts = vec![Value::Tag("high".into()), Value::Tag("low".into()), Value::Tag("m.medium".into())];
         ts.sort_by(|a, b| compare_for_sort(Some(a), Some(b), &tags));
         assert_eq!(ts, [Value::Tag("low".into()), Value::Tag("m.medium".into()), Value::Tag("high".into())]);
+    }
+
+    #[test]
+    fn a_key_compares_as_its_values_do() {
+        use super::super::Currency;
+        let eur = Currency::of("EUR").unwrap();
+        let usd = Currency::of("USD").unwrap();
+        let tags: Vec<String> = ["low", "high"].map(String::from).to_vec();
+        let values = vec![
+            Value::None,
+            Value::Bool(false),
+            Value::Bool(true),
+            Value::Int(-3),
+            Value::Int(7),
+            Value::Money { amount: 5, currency: eur },
+            Value::Money { amount: -5, currency: usd },
+            Value::text("apple"),
+            Value::text("Apple"),
+            Value::text("Éclair"),
+            Value::text("eclair"),
+            Value::text(""),
+            Value::Tag("high".into()),
+            Value::Tag("m.low".into()),
+            Value::Tag("other".into()),
+            Value::Tag("another".into()),
+            Value::Id([1; 16]),
+            Value::Id([0; 16]),
+            Value::Some(Arc::new(Value::Int(4))),
+            Value::Some(Arc::new(Value::None)),
+            Value::List(vec![Value::Int(1)].into()),
+            Value::Forgotten,
+        ];
+        let mut all: Vec<Option<&Value>> = values.iter().map(Some).collect();
+        all.push(None);
+        for a in &all {
+            for b in &all {
+                let by_key = sort_key(*a, &tags).cmp(&sort_key(*b, &tags));
+                assert_eq!(by_key, compare_for_sort(*a, *b, &tags), "{a:?} and {b:?}");
+            }
+        }
     }
 }

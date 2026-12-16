@@ -21,18 +21,68 @@ pub fn is_delta(value: &Value) -> bool {
     matches!(value.field("k"), Some(Value::Text(k)) if &**k == "delta")
 }
 
+// What a row answers to in a delta, as `row_key` shows it: its `id`, or the row itself when it has none, compared and
+// hashed as a value, so a delta makes no text of a key but those it sends.
+#[derive(Clone, Copy)]
+struct Key<'v>(&'v Value);
+
+impl<'v> Key<'v> {
+    fn of(row: &'v Value) -> Key<'v> {
+        match row.field("id") {
+            Some(id) if *id != Value::None => Key(id),
+            _ => Key(row),
+        }
+    }
+
+    fn shown(self) -> Value {
+        Value::text(self.0.show())
+    }
+}
+
+impl PartialEq for Key<'_> {
+    fn eq(&self, other: &Key<'_>) -> bool {
+        self.0 == other.0
+    }
+}
+
+impl Eq for Key<'_> {}
+
+impl std::hash::Hash for Key<'_> {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        match super::list::RowKey::of(self.0.reveal()) {
+            Some(key) => key.hash(state),
+            None => self.0.show().hash(state),
+        }
+    }
+}
+
 /// The delta from the rows a window holds, `before`, to the rows it is to hold, `after`.
 #[must_use]
 pub fn row_delta(before: Option<&Value>, after: &Value) -> Value {
+    let delta = |drop: Vec<Value>, order: Option<Vec<Value>>, upsert: Vec<Value>| {
+        let mut fields: Vec<(Arc<str>, Value)> =
+            vec![("drop".into(), Value::List(drop.into())), ("k".into(), Value::text("delta"))];
+        if let Some(order) = order {
+            fields.push(("order".into(), Value::List(order.into())));
+        }
+        fields.push(("upsert".into(), Value::List(upsert.into())));
+        Value::Rec(Arc::new(Rec { fields, ty: None }))
+    };
+    // The same rows, as a window that nothing reached holds them: nothing to send.
+    if let (Some(Value::List(held)), Value::List(asked)) = (before, after)
+        && held.same(asked)
+    {
+        return delta(Vec::new(), None, Vec::new());
+    }
     let before = before.map_or(List::empty(), Value::items);
     let after = after.items();
-    let previous: HashMap<String, &Value> = before.iter().map(|row| (row_key(row), row)).collect();
+    let previous: HashMap<Key, &Value> = before.iter().map(|row| (Key::of(row), row)).collect();
     // The rows of `after` by their keys, the last of a key the one kept, in the order of their first place.
-    let mut keys: Vec<String> = Vec::new();
-    let mut current: HashMap<String, &Value> = HashMap::new();
+    let mut keys: Vec<Key> = Vec::new();
+    let mut current: HashMap<Key, &Value> = HashMap::new();
     for row in after {
-        let key = row_key(row);
-        if current.insert(key.clone(), row).is_none() {
+        let key = Key::of(row);
+        if current.insert(key, row).is_none() {
             keys.push(key);
         }
     }
@@ -42,21 +92,14 @@ pub fn row_delta(before: Option<&Value>, after: &Value) -> Value {
         .map(|key| current[key].clone())
         .collect();
     let mut seen = HashSet::new();
-    let old_keys: Vec<String> = before.iter().map(row_key).filter(|key| seen.insert(key.clone())).collect();
-    let drop: Vec<Value> =
-        old_keys.iter().filter(|key| !current.contains_key(*key)).map(|key| Value::text(key.as_str())).collect();
+    let old_keys: Vec<Key> = before.iter().map(Key::of).filter(|key| seen.insert(*key)).collect();
+    let drop: Vec<Value> = old_keys.iter().filter(|key| !current.contains_key(*key)).map(|key| key.shown()).collect();
     // The rows a window keeps stay where they were and a new one goes last; when the list holds them in another order,
     // as a row put among the others, the delta says the order too.
     let kept = old_keys.iter().filter(|key| current.contains_key(*key));
     let added = keys.iter().filter(|key| !previous.contains_key(*key));
     let moved = kept.chain(added).zip(&keys).any(|(one, other)| one != other);
-    let mut fields: Vec<(Arc<str>, Value)> =
-        vec![("drop".into(), Value::List(drop.into())), ("k".into(), Value::text("delta"))];
-    if moved {
-        fields.push(("order".into(), Value::List(keys.iter().map(|key| Value::text(key.as_str())).collect())));
-    }
-    fields.push(("upsert".into(), Value::List(upsert.into())));
-    Value::Rec(Arc::new(Rec { fields, ty: None }))
+    delta(drop, moved.then(|| keys.iter().map(|key| key.shown()).collect()), upsert)
 }
 
 /// The rows a window holds after a delta.
