@@ -1,0 +1,253 @@
+//! Another system a program sends to (docs/design/outside.md): a model, asked through the Messages API, which
+//! Anthropic and DeepSeek speak, or a service over HTTP. Each answers a text. The address is the program's, the key the
+//! environment's; what is sent goes to that address only, never to one a redirect names, and nothing of what comes
+//! back is run. TLS is spoken with the certificates the system trusts.
+
+use super::Asked;
+use skelpy_core::syntax::ast::{Secret, Source};
+use skelpy_core::value::json::{Json, parse_json};
+use std::io::Read;
+use std::sync::Arc;
+use std::time::Duration;
+
+/// The most an answer holds, in bytes: an answer that is longer fails the call, so a service cannot fill the server.
+pub const ANSWER_BYTES: u64 = 64 * 1024;
+/// How long a model is waited for, and a service.
+const MODEL: Duration = Duration::from_mins(1);
+const SERVICE: Duration = Duration::from_secs(10);
+/// The most a model writes in one answer.
+const MODEL_TOKENS: i64 = 2048;
+/// How many times a call that may be asked again is, after the first, and how long it waits before the first of them,
+/// twice as long before the next.
+const RETRIES: u32 = 2;
+const RETRY: Duration = Duration::from_millis(500);
+
+/// Why another system did not answer: what to say, whether it answered with a status, and whether asking again may
+/// help.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Failed {
+    /// What the server's log says.
+    pub message: String,
+    /// Whether the system answered, with a status that says it did not do what was asked.
+    pub answered: bool,
+    /// Whether the same call may be answered later: a status of 429 or 5xx, or a connection that failed.
+    pub retry: bool,
+}
+
+impl Failed {
+    /// A call that is refused before it is sent, or an answer that is not read: asking again the same way gives the
+    /// same.
+    #[must_use]
+    pub fn refused(message: impl Into<String>) -> Failed {
+        Failed { message: message.into(), answered: false, retry: false }
+    }
+
+    /// Whether a delete a forget asked may be sent again: until the service says it never will, since the person is
+    /// not forgotten until it is done.
+    #[must_use]
+    pub fn again(&self) -> bool {
+        !self.answered || self.retry
+    }
+}
+
+/// What a model or a service is reached by.
+pub enum Client {
+    /// A model at an address, by its name, with its key.
+    Model {
+        /// The address of the Messages API.
+        address: String,
+        /// The model.
+        model: String,
+        /// The key.
+        key: String,
+        /// The connections.
+        agent: ureq::Agent,
+    },
+    /// A service at an address, with its key.
+    Service {
+        /// The address, under which every path is.
+        address: String,
+        /// The key.
+        key: String,
+        /// The connections.
+        agent: ureq::Agent,
+    },
+}
+
+// The connections of a client: no redirect followed, which could take the request, and its key, to another address,
+// but read as the status it is, TLS with AWS-LC and the system's trust, and
+// a time for the whole of each call.
+fn agent(time: Duration) -> ureq::Agent {
+    let tls = ureq::tls::TlsConfig::builder()
+        .provider(ureq::tls::TlsProvider::Rustls)
+        .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+        .unversioned_rustls_crypto_provider(Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
+        .build();
+    ureq::Agent::config_builder()
+        .timeout_global(Some(time))
+        .max_redirects(0)
+        .max_redirects_will_error(false)
+        .http_status_as_error(false)
+        .tls_config(tls)
+        .build()
+        .new_agent()
+}
+
+/// The address of a path of a service: under the service's address, and never another host or a path above it, as a
+/// URL is read in a browser.
+///
+/// # Errors
+/// A path that does not start with `/`, or that leaves the address.
+pub fn path_of(address: &str, path: &str) -> Result<String, String> {
+    let quoted = Json::Text(path.to_string()).line();
+    if !path.starts_with('/') {
+        return Err(format!("a path starts with /, and {quoted} does not"));
+    }
+    let leaves = || format!("{quoted} leaves {address}");
+    let base = url::Url::parse(address).map_err(|_| leaves())?;
+    let url = url::Url::parse(&format!("{}{path}", address.trim_end_matches('/'))).map_err(|_| leaves())?;
+    let root = base.path().trim_end_matches('/');
+    let under = root.is_empty() || url.path() == root || url.path().starts_with(&format!("{root}/"));
+    if url.origin() != base.origin() || !under || url.fragment().is_some_and(|fragment| !fragment.is_empty()) {
+        return Err(leaves());
+    }
+    Ok(url.to_string())
+}
+
+impl Client {
+    /// The client of a model or a service at an address, with its key from the environment.
+    ///
+    /// # Errors
+    /// A key that is not set.
+    pub fn new(secret: &Secret, key: &str) -> Result<Client, Failed> {
+        let address = secret.address.clone().unwrap_or_default();
+        if key.is_empty() {
+            return Err(Failed::refused(format!("{} is not set, so {address} is not asked", secret.env)));
+        }
+        let key = key.to_string();
+        Ok(if secret.source == Source::Model {
+            Client::Model { address, model: secret.model.clone().unwrap_or_default(), key, agent: agent(MODEL) }
+        } else {
+            Client::Service { address, key, agent: agent(SERVICE) }
+        })
+    }
+
+    /// What the system answers. A model asked and a path read are asked again when the system was busy or could not
+    /// be reached, since asking again changes nothing there. A post is not, since it could be done twice; a delete is,
+    /// by the outbox, until done.
+    ///
+    /// # Errors
+    /// Why the system did not answer, and whether asking again may help.
+    pub fn answer(&self, asked: &Asked) -> Result<String, Failed> {
+        let again = matches!(asked, Asked::Ask(_) | Asked::Get(_));
+        let mut attempt = 0;
+        loop {
+            match self.once(asked) {
+                Err(failed) if again && failed.retry && attempt < RETRIES => {
+                    std::thread::sleep(RETRY * 2u32.pow(attempt));
+                    attempt += 1;
+                }
+                answered => return answered,
+            }
+        }
+    }
+
+    fn once(&self, asked: &Asked) -> Result<String, Failed> {
+        let refused = Failed::refused;
+        match self {
+            Client::Model { address, model, key, agent } => {
+                let Asked::Ask(prompt) = asked else { return Err(refused("a model is asked")) };
+                let body = Json::Object(vec![
+                    ("model".into(), Json::Text(model.clone())),
+                    ("max_tokens".into(), Json::Int(MODEL_TOKENS)),
+                    (
+                        "messages".into(),
+                        Json::List(vec![Json::Object(vec![
+                            ("role".into(), Json::Text("user".into())),
+                            ("content".into(), Json::Text(prompt.clone())),
+                        ])]),
+                    ),
+                ]);
+                let answer = agent
+                    .post(address)
+                    .header("x-api-key", key)
+                    .header("anthropic-version", "2023-06-01")
+                    .content_type("application/json")
+                    .send(body.line())
+                    .map_err(|err| link(&err))?;
+                // What a model said of a request it refused may hold what it was sent, so only its status is said.
+                let status = answer.status().as_u16();
+                if !answer.status().is_success() {
+                    return Err(status_failed(status, "the model"));
+                }
+                let text = bounded(answer)?;
+                let data = parse_json(&text).ok_or_else(|| refused("the answer of the model is not JSON"))?;
+                let mut said = String::new();
+                if let Json::Object(fields) = &data
+                    && let Some((_, Json::List(blocks))) = fields.iter().find(|(name, _)| name == "content")
+                {
+                    for block in blocks {
+                        let Json::Object(block) = block else { continue };
+                        let field = |name: &str| block.iter().find(|(key, _)| key == name).map(|(_, value)| value);
+                        if let (Some(Json::Text(kind)), Some(Json::Text(text))) = (field("type"), field("text"))
+                            && kind == "text"
+                        {
+                            said.push_str(text);
+                        }
+                    }
+                }
+                Ok(said)
+            }
+            Client::Service { address, key, agent } => {
+                let bearer = format!("Bearer {key}");
+                let url = |path: &str| path_of(address, path).map_err(Failed::refused);
+                let sent = match asked {
+                    Asked::Ask(_) => return Err(refused("a service is asked by get or post")),
+                    Asked::Get(path) => agent.get(&url(path)?).header("authorization", &bearer).call(),
+                    Asked::Post(path, body) => agent
+                        .post(&url(path)?)
+                        .header("authorization", &bearer)
+                        .content_type("application/json")
+                        .send(body.line()),
+                    Asked::Delete(path) => agent.delete(&url(path)?).header("authorization", &bearer).call(),
+                };
+                let answer = sent.map_err(|err| link(&err))?;
+                let status = answer.status().as_u16();
+                // A person who is not there is deleted too.
+                if matches!(asked, Asked::Delete(_)) && status == 404 {
+                    return Ok(String::new());
+                }
+                if !answer.status().is_success() {
+                    return Err(status_failed(status, "the service"));
+                }
+                bounded(answer)
+            }
+        }
+    }
+}
+
+// A status the system answered. 429 and 5xx say it may answer later; another says it never will.
+fn status_failed(status: u16, who: &str) -> Failed {
+    Failed { message: format!("{who} answered {status}"), answered: true, retry: status == 429 || status >= 500 }
+}
+
+// A connection that failed, which may come back; one that took longer than its time, which is not waited for again.
+fn link(err: &ureq::Error) -> Failed {
+    let retry = !matches!(err, ureq::Error::Timeout(_));
+    Failed { message: err.to_string(), answered: false, retry }
+}
+
+// The body of an answer, read up to the limit.
+fn bounded(answer: ureq::http::Response<ureq::Body>) -> Result<String, Failed> {
+    let mut bytes = Vec::new();
+    answer
+        .into_body()
+        .into_reader()
+        .take(ANSWER_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|err| link(&ureq::Error::from(err)))?;
+    if bytes.len() as u64 > ANSWER_BYTES {
+        return Err(Failed::refused(format!("the answer is over {ANSWER_BYTES} bytes")));
+    }
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}

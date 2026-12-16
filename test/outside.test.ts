@@ -293,6 +293,21 @@ effect count() -> Int {
     }
   }, 10_000);
 
+  test("a redirect is not followed: it fails the call with its status, and is not asked again", async () => {
+    let calls = 0;
+    const server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => (calls++, new Response("", { status: 302, headers: { location: "http://127.0.0.1:1/elsewhere" } })) });
+    try {
+      const crm = clientOf({ name: "crm", source: "http", address: `http://127.0.0.1:${server.port}`, env: "CRM_TOKEN" }, "token");
+      await expect(crm({ method: "get", path: "/status" })).rejects.toThrow("the service answered 302");
+      expect(calls).toBe(1);
+      const helper = clientOf({ name: "helper", source: "model", address: `http://127.0.0.1:${server.port}/v1/messages`, model: "m", env: "HELPER_KEY" }, "key");
+      await expect(helper({ method: "ask", prompt: "Hi" })).rejects.toThrow("the model answered 302");
+      expect(calls).toBe(2);
+    } finally {
+      void server.stop(true);
+    }
+  });
+
   test("a path stays under the service's address", () => {
     expect(pathOf("https://crm.example.com/api", "/tickets/1")).toBe("https://crm.example.com/api/tickets/1");
     expect(() => pathOf("https://crm.example.com/api", "tickets")).toThrow(/starts with \//);

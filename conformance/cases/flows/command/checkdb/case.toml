@@ -1,7 +1,8 @@
-about = "check --db asks SQLite of each statement, a file beside the program, and says a database whose address is not set"
+about = "check --db asks SQLite of each statement, a file beside the program, and says once a database whose address is not set, a file that is not there, and a server that cannot be reached"
 
 [[step]]
 run = ["check","app.sky","--db"]
+env = { SKELPY_FAR = "postgres://skelpy:skelpy@127.0.0.1:1/skelpy" }
 exit = 1
-stdout = "app.sky: ok (0 screens, 5 effects)\nshop: 4 statements, 3 mistakes\n"
-stderr = "app.sky:16:3: shop: no such column: nope (1)\napp.sky:20:3: shop: an amount is read as whole cents; read price as round(price * 100)::bigint, or keep cents in the table\napp.sky:24:3: shop: the statement asks for 2 values, and is given 1\nunset: not checked, since SKELPY_NOT_SET is not set\n"
+stdout = "app.sky: ok (0 screens, 7 effects)\nshop: 4 statements, 3 mistakes\n"
+stderr = "app.sky:18:3: shop: no such column: nope (1)\napp.sky:22:3: shop: an amount is read as whole cents; read price as round(price * 100)::bigint, or keep cents in the table\napp.sky:26:3: shop: the statement asks for 2 values, and is given 1\nunset: not checked, since SKELPY_NOT_SET is not set\ngone: not checked, since gone.db is not there\nfar: not checked, since Failed to connect\n"

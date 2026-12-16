@@ -9,6 +9,8 @@ dist/
 *.tmp
 # A database a program reads, made beside it to try it, as projects/courses/registry.db.
 *.db
+# The databases a case of the conformance suite reads are part of it.
+!conformance/**/*.db
 
 SKELPY.md
 .cursor/

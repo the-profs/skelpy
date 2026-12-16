@@ -353,16 +353,10 @@ impl Hooks for Server<'_> {
                 Asked::Post(path, body)
             }
         };
-        if !secret.address.as_deref().unwrap_or("").starts_with("memory://") {
-            return Err(unavailable(format!(
-                "{name}: a {} is reached in the build in Rust only as its stand-in, memory://; run this with `bun src/serve/cli.ts`",
-                if secret.source == Reached::Model { "model" } else { "service" }
-            )));
-        }
-        let answer = self
-            .outside
-            .answer(name, secret.source == Reached::Model, &asked)
-            .map_err(|why| unavailable(format!("{name}: {why}")))?;
+        let at = self.st.secrets.iter().position(|(held, _)| **held == *name);
+        let key = at.and_then(|at| self.st.material.get(at)).map_or("", String::as_str);
+        let answer =
+            self.outside.answer(secret, key, &asked).map_err(|why| unavailable(format!("{name}: {}", why.message)))?;
         let Some(kind) = kind else { return Ok(Value::text(answer)) };
         answer_value(prog, kind, &answer, &format!("the answer of {name}"))
             .map_err(|why| unavailable(format!("{name}: {why}")))

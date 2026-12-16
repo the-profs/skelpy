@@ -186,7 +186,8 @@ pub fn run(args: &Parsed) -> End {
 }
 
 // `--db`: each statement asked of the database it names, as the server would reach it, the address read from the
-// environment and a file of SQLite beside the program; how many mistakes there were, a database not reached among them.
+// environment and a file of SQLite beside the program; how many mistakes there were, a database not reached among them,
+// said once, as one, with none of its statements asked.
 fn check_databases(prog: &Program, file: &str) -> usize {
     use skelpy_core::syntax::ast::Source;
     use skelpy_runtime::outside::Link;
@@ -206,14 +207,25 @@ fn check_databases(prog: &Program, file: &str) -> usize {
             continue;
         };
         let folder = Path::new(file).parent().map_or_else(|| Path::new(".").to_path_buf(), Path::to_path_buf);
-        let mut link = Link::open(secret, &address, &folder);
+        // A file of SQLite that is not there is not made by a check.
+        if secret.source == Source::Sqlite && !folder.join(&address).exists() {
+            eprintln!("{}: not checked, since {address} is not there", secret.name);
+            problems += 1;
+            continue;
+        }
+        let reached =
+            Link::open(secret, &address, &folder).and_then(|mut link| link.describe("select 1", false).map(|_| link));
+        let mut link = match reached {
+            Ok(link) => link,
+            Err(why) => {
+                eprintln!("{}: not checked, since {why}", secret.name);
+                problems += 1;
+                continue;
+            }
+        };
         let mut wrong = 0;
         for statement in &mine {
-            let described = match &mut link {
-                Ok(link) => link.describe(&statement.sql, statement.write),
-                Err(why) => Err(why.clone()),
-            };
-            let found = match described {
+            let found = match link.describe(&statement.sql, statement.write) {
                 Ok(description) => problems_of(prog, statement, &description),
                 Err(why) => vec![why],
             };
