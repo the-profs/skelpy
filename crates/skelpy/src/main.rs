@@ -15,6 +15,7 @@ mod graph;
 mod map;
 mod moving;
 mod operate;
+mod packages;
 mod person;
 mod place;
 mod processing;
@@ -94,6 +95,7 @@ fn run(name: Option<&str>, argv: &[String]) -> End {
         Err(usage) => return End::Usage(usage),
     };
     match name {
+        "add" => return packages::add(&parsed),
         "agents" => return agents::run(&parsed),
         "check" => return check::run(&parsed),
         "call" => return operate::call(&parsed),
@@ -102,13 +104,16 @@ fn run(name: Option<&str>, argv: &[String]) -> End {
         "explain" => return explain::run(&parsed),
         "forget" => return operate::forget(&parsed),
         "graph" => return graph::run(&parsed),
+        "install" => return packages::install(&parsed),
         "map" => return map::run(&parsed),
         "move" => return moving::run(&parsed),
         "operator" => return operate::operator(&parsed),
+        "package" => return packages::package(&parsed),
         "why" => return operate::why(&parsed),
         "person" => return person::run(&parsed),
         "place" => return place::run(&parsed),
         "processing" => return processing::run(&parsed),
+        "publish" => return packages::publish(&parsed),
         "restore" => return operate::restore(&parsed),
         "security" => return security::run(&parsed),
         "surface" => return surface::run(&parsed),

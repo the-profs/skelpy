@@ -5,6 +5,7 @@
 //! What it `expect`s is its own: a store always has a segment, and a value of the log always has bytes.
 #![allow(clippy::missing_panics_doc)]
 
+use crate::disk::{replace_file, sync_dir};
 use skelpy_core::log::frame::{Found, frame, frame_kind, read_frame, read_value_frame, salt_of};
 use skelpy_core::value::Value;
 use skelpy_core::value::codec::encode;
@@ -125,28 +126,6 @@ fn u64_at(bytes: &[u8], at: usize) -> u64 {
     let mut eight = [0; 8];
     eight.copy_from_slice(&bytes[at..at + 8]);
     u64::from_le_bytes(eight)
-}
-
-// A file written whole beside the one it takes the place of, made durable, and renamed over it.
-pub(crate) fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let mut beside = path.as_os_str().to_owned();
-    beside.push(".tmp");
-    let beside = PathBuf::from(beside);
-    {
-        let mut file = File::create(&beside)?;
-        file.write_all(bytes)?;
-        file.sync_all()?;
-    }
-    fs::rename(&beside, path)?;
-    sync_dir(path.parent().unwrap_or(Path::new(".")))
-}
-
-// What a folder holds, its new names and those it lost, made durable where the system allows it.
-fn sync_dir(dir: &Path) -> io::Result<()> {
-    if cfg!(unix) {
-        File::open(dir)?.sync_all()?;
-    }
-    Ok(())
 }
 
 // The bytes of a frame of a value, summed with the salt.
@@ -425,7 +404,7 @@ impl Store {
         bytes.extend_from_slice(&checkpoint.seq.to_le_bytes());
         bytes.extend_from_slice(&framed(&checkpoint.value, None));
         let dir = self.dir.join("checkpoints");
-        replace(&dir.join(format!("{:016}.ckp", checkpoint.n)), &bytes)?;
+        replace_file(&dir.join(format!("{:016}.ckp", checkpoint.n)), &bytes)?;
         let mut held = checkpoint_paths(&dir)?;
         while held.len() > KEPT {
             fs::remove_file(held.remove(0))?;
@@ -475,13 +454,13 @@ impl Store {
             if !touched {
                 continue;
             }
-            replace(&segment.path, &out)?;
+            replace_file(&segment.path, &out)?;
             self.segments[at].len = out.len() as u64;
             if at + 1 == count {
                 self.last = OpenOptions::new().append(true).open(&segment.path)?;
                 self.index = index;
             } else {
-                replace(&segment.path.with_extension("idx"), &index_bytes(&index))?;
+                replace_file(&segment.path.with_extension("idx"), &index_bytes(&index))?;
             }
         }
         let dir = self.dir.join("checkpoints");
@@ -548,7 +527,7 @@ pub fn copy_dir(from: &Path, to: &Path) -> Result<(), Trouble> {
 fn write_root(dir: &Path, root: &Value) -> io::Result<()> {
     let mut bytes = ROOT.to_vec();
     bytes.extend_from_slice(&framed(root, None));
-    replace(&dir.join("root"), &bytes)
+    replace_file(&dir.join("root"), &bytes)
 }
 
 fn index_bytes(index: &[(u64, u64)]) -> Vec<u8> {

@@ -111,6 +111,37 @@ pub fn post(address: &str, headers: &[(&str, &str)], body: Vec<u8>, time: Durati
     Ok((status, text))
 }
 
+/// What an address answered to a GET: its status, the address a redirect names, and its body, or none when it is
+/// longer than the most asked for, which is found without reading it whole. A redirect is not followed: the one who
+/// asked decides whether the address it names may be asked.
+pub struct Got {
+    /// The status.
+    pub status: u16,
+    /// Where a redirect sends to, as it is written.
+    pub location: Option<String>,
+    /// The body, when it is no longer than the most asked for.
+    pub body: Option<Vec<u8>>,
+}
+
+/// An address asked for what it holds, at most `most` bytes of it, as `skelpy add` fetches a package.
+///
+/// # Errors
+/// When the address is not reached, or does not answer in time.
+pub fn get(address: &str, most: u64, time: Duration) -> Result<Got, String> {
+    let mut answer = agent(time).get(address).call().map_err(|err| err.to_string())?;
+    let status = answer.status().as_u16();
+    let location = answer.headers().get("location").and_then(|value| value.to_str().ok()).map(str::to_string);
+    // A length that says the body is too long is believed before any of it is read.
+    let said = answer.headers().get("content-length").and_then(|value| value.to_str().ok()?.parse::<u64>().ok());
+    if said.is_some_and(|length| length > most) {
+        return Ok(Got { status, location, body: None });
+    }
+    let mut body = Vec::new();
+    answer.body_mut().as_reader().take(most + 1).read_to_end(&mut body).map_err(|err| err.to_string())?;
+    let whole = body.len() as u64 <= most;
+    Ok(Got { status, location, body: whole.then_some(body) })
+}
+
 /// The address of a path of a service: under the service's address, and never another host or a path above it, as a
 /// URL is read in a browser.
 ///

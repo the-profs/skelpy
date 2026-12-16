@@ -1,6 +1,8 @@
 //! A folder on the disk, as the core reads a program's files: the command's and the server's.
 
 use skelpy_core::package::{ASSET_BYTES, FILE_BYTES, Tree};
+use std::fs::{self, File};
+use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 
 /// The files of a folder on the disk.
@@ -70,4 +72,32 @@ fn normal(path: &Path) -> PathBuf {
         }
     }
     out
+}
+
+/// A file written whole beside the one it takes the place of, made durable, and renamed over it.
+///
+/// # Errors
+/// What the disk said.
+pub fn replace_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let mut beside = path.as_os_str().to_owned();
+    beside.push(".tmp");
+    let beside = PathBuf::from(beside);
+    {
+        let mut file = File::create(&beside)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+    }
+    fs::rename(&beside, path)?;
+    sync_dir(path.parent().unwrap_or(Path::new(".")))
+}
+
+/// What a folder holds, its new names and those it lost, made durable where the system allows it.
+///
+/// # Errors
+/// What the disk said.
+pub fn sync_dir(dir: &Path) -> io::Result<()> {
+    if cfg!(unix) {
+        File::open(dir)?.sync_all()?;
+    }
+    Ok(())
 }

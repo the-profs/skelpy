@@ -183,5 +183,5 @@ pub fn write_forgets(path: &Path, forgets: &[(String, i64)]) -> io::Result<()> {
         .collect();
     let mut bytes = FORGETS.to_vec();
     bytes.extend_from_slice(&frame(&encode(&Value::List(items)).expect("a list has bytes"), None));
-    super::store::replace(path, &bytes)
+    crate::disk::replace_file(path, &bytes)
 }

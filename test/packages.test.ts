@@ -200,6 +200,30 @@ describe("where a package comes from", () => {
     await expect(addPackageSpec(app, "Not A Name", undefined)).rejects.toThrow(/not a folder, a URL, or a package name/);
   });
 
+  test("a redirect is followed only to where a package may be fetched from, and is not asked otherwise", async () => {
+    const app = folder();
+    const target = registry({ name: "shop", version: "1.0.0" }, { "lib.sky": lib("one") });
+    let away = 0;
+    const leaving = Bun.serve({
+      port: 0,
+      fetch(req) {
+        const path = new URL(req.url).pathname;
+        if (path.startsWith("/away/")) {
+          away++;
+          return Response.redirect(`http://example.com${path}`, 302);
+        }
+        return Response.redirect(`http://127.0.0.1:${target.port}${path.replace("/here", "/shop")}`, 302);
+      },
+    });
+    await expect(addPackageSpec(app, `http://127.0.0.1:${leaving.port}/away/shop`)).rejects.toThrow(/http:\/\/example.com\/away\/shop\/sky.json: a package is fetched over https/);
+    expect(away).toBe(1);
+    expect(readdirSync(app)).toEqual([]);
+    const added = await addPackageSpec(app, `http://127.0.0.1:${leaving.port}/here`);
+    expect(added.name).toBe("shop");
+    leaving.stop(true);
+    target.stop(true);
+  });
+
   test("a new package is made in an empty folder only", () => {
     const parent = folder();
     createPackage(parent, "shop");

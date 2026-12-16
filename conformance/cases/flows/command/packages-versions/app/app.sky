@@ -1,0 +1,5 @@
+use shop { hello }
+
+screen Home() {
+  allow anyone
+}

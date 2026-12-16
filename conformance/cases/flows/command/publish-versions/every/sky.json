@@ -1,0 +1,7 @@
+{
+  "name": "shop.tax",
+  "version": "1.0.0",
+  "internal": [
+    "inner.sky"
+  ]
+}

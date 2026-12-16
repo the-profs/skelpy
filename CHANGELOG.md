@@ -33,6 +33,9 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 
 ### Fixed
 
+- `skelpy add` with a URL followed every redirect a server sent and checked only where it ended, so a package could be fetched through a server elsewhere over plain `http` on the way back to this machine: each address a redirect names is held to what the first is, `https`, or `http` on this machine, before it is asked, and twenty redirects at most are followed. A file that does not come in a minute fails the fetch, where it waited for ever.
+- `skelpy publish` stopped with a fault of skelpy when `sky.published.json` was not what it writes: it says so.
+- `skelpy add` in a folder that held a folder whose name ended in `.sky` stopped with a fault of skelpy: a folder is not a file of the program.
 - A server that keeps a log could leave a window's call unanswered when many windows called at once: a call that waited behind another was matched with the call that waited last once its own commit was on disk, by when other windows' calls had come and waited too; and one that waited again when it ran was answered as failed. Each is now answered once it runs.
 - `sslrootcert` in the address of MySQL was not read, so a connection that asked to verify the server held it to the system's authorities only: it is read as it is for PostgreSQL.
 - A database address with a mode of TLS that is none of the six, `sslmode=bogus`, stopped `skelpy check --db` with a fault of skelpy, and failed a call with an error of the engine: `check --db` says the database is not checked, and why, and the call fails with `unavailable`, as for an address that is not set.

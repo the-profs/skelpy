@@ -359,20 +359,30 @@ fn implied_was(front: &mut Unit, uses: &[Item]) {
     }
 }
 
-// A file of a package: its name, and its text as the compiler reads it.
-struct File {
-    name: String,
-    text: String,
+/// A file of a package: its name, and its text as the compiler reads it.
+#[derive(Clone, Debug)]
+pub struct File {
+    /// Its name, beside the manifest.
+    pub name: String,
+    /// Its text.
+    pub text: String,
 }
 
-struct Contents {
-    manifest: Manifest,
-    files: Vec<File>,
+/// A package: its manifest and its files.
+#[derive(Clone, Debug)]
+pub struct Contents {
+    /// The manifest.
+    pub manifest: Manifest,
+    /// The files, its style among them.
+    pub files: Vec<File>,
 }
 
-// A package as its folder holds it: the manifest, the `.sky` files it lists or every one beside it, and its style. The
-// `.sky` files are read as the compiler reads them, so the hash is the same on every system.
-fn package_contents(tree: &dyn Tree, dir: &str, label: &str) -> Out<Contents> {
+/// A package as its folder holds it: the manifest, the `.sky` files it lists or every one beside it, and its style.
+/// The `.sky` files are read as the compiler reads them, so the hash is the same on every system.
+///
+/// # Errors
+/// A package that is not whole, said.
+pub fn package_contents(tree: &dyn Tree, dir: &str, label: &str) -> Out<Contents> {
     let at = |name: &str| if dir.is_empty() { name.to_string() } else { format!("{dir}/{name}") };
     let Some(text) = tree.read(&at("sky.json")).map_err(Failure::Said)? else {
         return said(format!("{label} has no sky.json"));
@@ -419,10 +429,11 @@ fn package_contents(tree: &dyn Tree, dir: &str, label: &str) -> Out<Contents> {
 }
 
 /// The hash of a package covers its manifest, in one form whatever the order of its keys, and its files.
-fn package_hash(manifest: &Manifest, files: &[File]) -> String {
+#[must_use]
+pub fn package_hash(manifest: &Manifest, files: &[File]) -> String {
     let mut hash = Sha256::new();
     hash.update("skelpy package 2\0");
-    hash.update(canonical_manifest(manifest));
+    hash.update(canonical_manifest(manifest).line());
     hash.update("\0");
     let mut sorted: Vec<&File> = files.iter().collect();
     sorted.sort_by(|a, b| order(&a.name, &b.name));
@@ -435,7 +446,9 @@ fn package_hash(manifest: &Manifest, files: &[File]) -> String {
     hash.hex()
 }
 
-fn canonical_manifest(manifest: &Manifest) -> String {
+/// A manifest in the one form its hash covers and a package's folder holds, whatever the order of its keys.
+#[must_use]
+pub fn canonical_manifest(manifest: &Manifest) -> Json {
     let raw = |key: &str| manifest.json.iter().find(|(one, _)| one == key).map(|(_, value)| value.clone());
     let mut fields = vec![
         ("name".to_string(), Json::Text(manifest.name.clone())),
@@ -454,11 +467,14 @@ fn canonical_manifest(manifest: &Manifest) -> String {
     if let Some(internal) = raw("internal").filter(|given| matches!(given, Json::List(items) if !items.is_empty())) {
         fields.push(("internal".into(), internal));
     }
-    Json::Object(fields).line()
+    Json::Object(fields)
 }
 
-// The hash a lock without a `format` holds: every `.sky` file of the folder and the style, as they are on disk.
-fn first_hash(tree: &dyn Tree, dir: &str) -> Out<Option<String>> {
+/// The hash a lock without a `format` holds: every `.sky` file of the folder and the style, as they are on disk.
+///
+/// # Errors
+/// A folder that cannot be read, or a manifest that is wrong.
+pub fn first_hash(tree: &dyn Tree, dir: &str) -> Out<Option<String>> {
     let Some(manifest) = tree.read(&format!("{dir}/sky.json")).map_err(Failure::Said)? else { return Ok(None) };
     let mut files = Vec::new();
     for name in tree.list(dir).into_iter().filter(|name| name.ends_with(".sky")) {
@@ -610,12 +626,18 @@ fn assert_package(items: &[Item]) -> Out<()> {
     Ok(())
 }
 
-// The files of a package, as modules of the program that uses it. Its front is `lib.sky`, or its one file, and is the
-// module named as the package, `shop`; each other file is a module of it, `shop.rounding` for `rounding.sky`, which the
-// package's own files import as `import rounding`. They come in an order where each is after what it imports. Each
-// `.skyview` is a component the package gives, `PriceTag.skyview` used as `use shop.PriceTag`, after the modules.
+/// The files of a package, as modules of the program that uses it. Its front is `lib.sky`, or its one file, and is the
+/// module named as the package, `shop`; each other file is a module of it, `shop.rounding` for `rounding.sky`, which the
+/// package's own files import as `import rounding`. They come in an order where each is after what it imports. Each
+/// `.skyview` is a component the package gives, `PriceTag.skyview` used as `use shop.PriceTag`, after the modules.
+///
+/// # Errors
+/// A mistake in the package's files, with its place.
+///
+/// # Panics
+/// Never: each file it orders is one it read.
 #[allow(clippy::too_many_lines)]
-fn package_units(
+pub fn package_units(
     name: &str,
     files: &[File],
     span: &Span,

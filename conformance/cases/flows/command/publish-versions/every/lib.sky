@@ -1,0 +1,33 @@
+import rates
+
+export record Rate {
+  name: Text
+  personal email of name: Text
+  value: Int
+}
+
+export enum Kind { Flat Share }
+
+export view Public(Rate) {
+  allow anyone
+  name
+  value
+}
+
+export message Notice(Rate) {
+  allow anyone
+  name
+}
+
+export effect charge(n: Int) -> Int {
+  allow anyone
+  n + rates.base()
+}
+
+export pure tax(n: Int) -> Int {
+  n / 5 + rates.base()
+}
+
+pure hidden() -> Int {
+  0
+}

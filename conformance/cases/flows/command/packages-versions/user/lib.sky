@@ -1,0 +1,5 @@
+use shop { hello }
+
+export pure greet() -> Text {
+  hello()
+}

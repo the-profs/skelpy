@@ -1,0 +1,34 @@
+about = "publish writes the signature of every kind a package exports, and holds a version to what it promises: a patch changes no signature, a minor only adds, and a version only goes up"
+
+[[step]]
+run = ["publish", "every"]
+files = ["every/sky.published.json"]
+
+[[step]]
+run = ["publish", "added"]
+files = ["added/sky.published.json"]
+
+[[step]]
+run = ["publish", "major"]
+
+[[step]]
+run = ["publish", "patch"]
+
+[[step]]
+run = ["publish", "minor"]
+
+[[step]]
+run = ["publish", "same"]
+
+[[step]]
+run = ["publish", "down"]
+
+[[step]]
+run = ["publish", "broken"]
+
+[[step]]
+run = ["publish", "wrong"]
+
+[[step]]
+run = ["publish", "wrong"]
+cwd = "wrong"

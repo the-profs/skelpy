@@ -1,0 +1,5 @@
+use shop.round { round }
+
+export pure tax(n: Int) -> Int {
+  round(n / 5)
+}
