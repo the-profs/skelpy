@@ -75,9 +75,10 @@ pub(crate) struct Host {
     /// The version of the page and of the program's screens a window was drawn with, for the program they were
     /// worked out for.
     versions: Option<(Arc<Program>, String, String)>,
-    /// The operator's calls that wait behind another, each answered when it runs, by the id it was given.
-    operator_waits: Map<String, Answered>,
-    operator_calls: u64,
+    /// The calls of the operator and of the gates that wait, behind another call or off the world for another system,
+    /// each answered when it ends, by who made it and the id it was given; and how many ids were given.
+    waits: Map<(Arc<str>, String), Answered>,
+    asked: u64,
     /// While the log is handed to a new version, the frames the windows send, held until this server takes it back.
     held: Option<Vec<(Arc<str>, Vec<u8>)>>,
     /// What the turn sends the windows, and the answers it gives, held until what it committed is on disk.
@@ -101,8 +102,10 @@ type Answered = tokio::sync::oneshot::Sender<Ended>;
 /// every handle is gone.
 pub(crate) fn start(mut world: World, opts: Arc<Options>, net: tokio::runtime::Handle) -> Handle {
     let (jobs, queue) = std::sync::mpsc::channel::<Job>();
-    // The commits of a turn share one wait for the disk, and nothing of them goes out before.
+    // The commits of a turn share one wait for the disk, and nothing of them goes out before; what is asked of other
+    // systems is asked off this thread.
     world.hold_commits();
+    world.ask_off_world();
     let merging = !world.dev.causes;
     let host = Host {
         world,
@@ -113,8 +116,8 @@ pub(crate) fn start(mut world: World, opts: Arc<Options>, net: tokio::runtime::H
         order: Vec::new(),
         opened: 0,
         versions: None,
-        operator_waits: Map::default(),
-        operator_calls: 0,
+        waits: Map::default(),
+        asked: 0,
         held: None,
         out: Vec::new(),
         replies: Vec::new(),
@@ -567,13 +570,13 @@ impl Host {
         stamp: Option<&Stamp>,
     ) -> tokio::sync::oneshot::Receiver<Ended> {
         let (answer, answered) = tokio::sync::oneshot::channel();
-        self.operator_calls += 1;
-        let id = format!("operator-{}", self.operator_calls);
+        self.asked += 1;
+        let id = format!("operator-{}", self.asked);
         let before = self.world.seq();
         let forgets = (effect == "forget").then(|| args.first().cloned()).flatten();
         let outcome = self.world.operator_call(effect, args, place, stamp, Some(&id));
         if matches!(outcome, Outcome::Waiting) {
-            self.operator_waits.insert(id, answer);
+            self.waits.insert(("operator".into(), id), answer);
             return answered;
         }
         if self.world.seq() != before {
@@ -589,15 +592,47 @@ impl Host {
         answered
     }
 
-    /// The calls of windows and of the operator that waited behind another and have run since, each answered.
+    /// A message of another system through a gate: answered when its call ends, after what it committed is sent to the
+    /// windows; one whose call waits off the world for another system is answered then. Whether it was taken before by
+    /// its key, and what its sender is told of a message that says nothing a gate runs, come with it.
+    pub(crate) fn deliver(
+        &mut self,
+        gate: &str,
+        body: &str,
+        signature: &str,
+    ) -> tokio::sync::oneshot::Receiver<(Ended, bool, Option<String>)> {
+        let (answer, answered) = tokio::sync::oneshot::channel();
+        self.asked += 1;
+        let id = format!("gate-{}", self.asked);
+        let before = self.world.seq();
+        let delivered = self.world.deliver_as(gate, body, signature, Some(&id));
+        if self.world.seq() != before {
+            self.committed();
+        }
+        if matches!(delivered.outcome, Outcome::Waiting) {
+            // Answered by the outcome its call ends with, through the same wait as the operator's.
+            let (waited, ended) = tokio::sync::oneshot::channel::<Ended>();
+            self.waits.insert((gate.into(), id), waited);
+            self.net.spawn(async move {
+                if let Ok(ended) = ended.await {
+                    let _ = answer.send((ended, false, None));
+                }
+            });
+            return answered;
+        }
+        self.later(move || {
+            let _ = answer.send(((delivered.outcome, Vec::new()), delivered.duplicate, delivered.why));
+        });
+        answered
+    }
+
+    /// The calls of windows, of the operator, and of the gates that waited and have run since, each answered.
     pub(crate) fn answer_woken(&mut self) {
         for woken in self.world.take_woken() {
-            if &*woken.window == "operator" {
-                if let Some(answer) = self.operator_waits.remove(&woken.id) {
-                    self.later(move || {
-                        let _ = answer.send((woken.outcome, Vec::new()));
-                    });
-                }
+            if let Some(answer) = self.waits.remove(&(woken.window.clone(), woken.id.clone())) {
+                self.later(move || {
+                    let _ = answer.send((woken.outcome, Vec::new()));
+                });
                 continue;
             }
             let window = woken.window.clone();

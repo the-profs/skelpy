@@ -228,8 +228,10 @@ jobs:
         run: bun bench/query.ts
       - name: Install the Rust of rust-toolchain.toml
         run: rustup toolchain install
-      - name: The client of PostgreSQL of the Rust build
-        run: cargo test --locked -p skelpy-runtime --test postgres
+      - name: The client of PostgreSQL of the Rust build, and a server's write to it
+        run: |
+          cargo test --locked -p skelpy-runtime --test postgres
+          cargo test --locked -p skelpy-server --test postgres
       # The cases of PostgreSQL (conformance/README.md), against both builds, each on the tables they read made anew.
       - name: The cases of PostgreSQL, against both builds
         run: |

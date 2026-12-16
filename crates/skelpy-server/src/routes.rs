@@ -158,21 +158,11 @@ async fn deliver(shared: &Arc<Shared>, req: Request<Incoming>, gate: String) -> 
     let signature = header(&req, "x-skelpy-signature").unwrap_or("").to_string();
     let Some(body) = read_body(req, GATE_BYTES).await else { return text(StatusCode::PAYLOAD_TOO_LARGE, "too large") };
     let body = String::from_utf8_lossy(&body).into_owned();
-    let Some(delivered) = shared
-        .handle
-        .ask(move |host| {
-            let before = host.world.seq();
-            let delivered = host.world.deliver(&gate, &body, &signature);
-            if host.world.seq() != before {
-                host.committed();
-            }
-            delivered
-        })
-        .await
-    else {
+    let Some(answered) = shared.handle.ask(move |host| host.deliver(&gate, &body, &signature)).await else {
         return stopped();
     };
-    gate_answer(&delivered.outcome, delivered.duplicate, delivered.why.as_deref())
+    let Ok(((outcome, _), duplicate, why)) = answered.await else { return stopped() };
+    gate_answer(&outcome, duplicate, why.as_deref())
 }
 
 // A window's socket: from a page of this server only, within the share of sockets its address and its person hold.

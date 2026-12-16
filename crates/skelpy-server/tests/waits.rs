@@ -1,6 +1,6 @@
 //! A call that asks another system waits for it off the world (docs/foundation-roadmap.md, step B8): while one
 //! window's call waits for a slow service, another window's call runs and is answered, and the first is answered once
-//! the service is.
+//! the service is; and while a job of the clock waits for it, the windows' calls run.
 
 use futures_util::{SinkExt, StreamExt};
 use skelpy_core::log::event::record;
@@ -48,7 +48,7 @@ fn slow_service() -> String {
 
 fn world(address: &str) -> World {
     let source = format!(
-        "secret svc = http(\"{address}\", env(\"PATH\")) keeps nothing\nshared count = 0\n\neffect slow() -> Text {{\n  allow anyone\n  svc.get(\"/slow\")\n}}\n\neffect quick() {{\n  allow anyone\n  count <- count + 1\n}}\n"
+        "secret svc = http(\"{address}\", env(\"PATH\")) keeps nothing\nshared count = 0\n\neffect slow() -> Text {{\n  allow anyone\n  svc.get(\"/slow\")\n}}\n\neffect kick() {{\n  allow anyone\n  after 0.ms ping()\n}}\n\neffect ping() -> Text {{\n  allow caller == clock\n  svc.get(\"/job\")\n}}\n\neffect quick() {{\n  allow anyone\n  count <- count + 1\n}}\n"
     );
     let source = skelpy_core::syntax::lexer::read_source(&source);
     let tree = skelpy_runtime::disk::DiskTree::new(std::env::temp_dir());
@@ -79,7 +79,7 @@ fn a_call_that_waits_for_a_service_holds_no_other() {
         ws.send(frame(vec![("k", Value::text("hello")), ("seq", Value::Int(0)), ("base", Value::Bool(false))]))
             .await
             .expect("sent");
-        let call = |name: &str, id: &str| {
+        let call = |name: &str, id: &str| -> Message {
             frame(vec![
                 ("k", Value::text("call")),
                 ("name", Value::text(name)),
@@ -104,6 +104,55 @@ fn a_call_that_waits_for_a_service_holds_no_other() {
         assert!(answers[0].2 < SLOW, "and before the service answers the slow one: {answers:?}");
         assert_eq!((answers[1].0.as_str(), answers[1].1.as_str()), ("c1", "ok"), "the slow call ends: {answers:?}");
         assert!(answers[1].2 >= SLOW, "once the service answered: {answers:?}");
+    });
+    drop(server);
+}
+
+#[test]
+fn a_job_of_the_clock_that_waits_for_a_service_holds_no_call() {
+    let mut world = world(&slow_service());
+    world.start_clock(skelpy_runtime::world::serve::wall_clock);
+    let server = serve(
+        world,
+        Options { port: 0, hostname: Some("127.0.0.1".into()), operator_token: "t".into(), ..Options::default() },
+    )
+    .expect("it listens");
+    let port = server.port;
+    let client = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("a runtime");
+    client.block_on(async move {
+        let mut request = format!("ws://127.0.0.1:{port}/live").into_client_request().expect("a request");
+        request.headers_mut().insert("origin", format!("http://127.0.0.1:{port}").parse().expect("an origin"));
+        let stream = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.expect("it connects");
+        let (mut ws, _) = tokio_tungstenite::client_async(request, stream).await.expect("the socket opens");
+        ws.send(frame(vec![("k", Value::text("hello")), ("seq", Value::Int(0)), ("base", Value::Bool(false))]))
+            .await
+            .expect("sent");
+        let call = |name: &str, id: &str| -> Message {
+            frame(vec![
+                ("k", Value::text("call")),
+                ("name", Value::text(name)),
+                ("args", Value::List(Vec::new().into())),
+                ("id", Value::text(id)),
+            ])
+        };
+        // The job runs at once, and asks the slow service; the calls after it are answered meanwhile.
+        ws.send(call("kick", "k")).await.expect("sent");
+        let started = Instant::now();
+        let mut answered = Vec::new();
+        for n in 0..3 {
+            ws.send(call("quick", &format!("q{n}"))).await.expect("sent");
+            loop {
+                let Some(Ok(Message::Binary(bytes))) = ws.next().await else { panic!("the socket closed") };
+                let value = codec::decode(&bytes).expect("a value");
+                if matches!(value.field("k"), Some(Value::Text(k)) if &**k == "ok")
+                    && matches!(value.field("id"), Some(Value::Text(id)) if id.starts_with('q'))
+                {
+                    answered.push(started.elapsed());
+                    break;
+                }
+            }
+        }
+        assert!(answered.iter().all(|took| *took < SLOW), "the calls are answered while the job waits: {answered:?}");
     });
     drop(server);
 }

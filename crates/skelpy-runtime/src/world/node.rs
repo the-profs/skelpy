@@ -220,14 +220,35 @@ impl World {
 
     // A gate's message, opened: run as the gate once for its key.
     pub(crate) fn take_from_gate(&mut self, gate: &str, effect: &str, args: Vec<Value>, token: &str) -> Outcome {
+        self.take_from_gate_as(gate, effect, args, token, None)
+    }
+
+    // A message through a gate, and on a server, with the id its sender is answered by once a call that waits off the
+    // world ends.
+    pub(crate) fn take_from_gate_as(
+        &mut self,
+        gate: &str,
+        effect: &str,
+        args: Vec<Value>,
+        token: &str,
+        id: Option<&str>,
+    ) -> Outcome {
         if self.gate_keys.contains(token) {
             return Outcome::Done(Value::None);
         }
         let before = self.st.seq;
         let outer = std::mem::replace(&mut self.turn.gate_key, token.to_string());
-        let id = self.st.gates.iter().find(|(name, _)| **name == *gate).map(|(_, id)| id.clone());
-        let caller = id.unwrap_or_else(|| self.st.clock_id.clone());
-        let outcome = self.call(effect, gate, args, Some(caller));
+        let caller_id = self.st.gates.iter().find(|(name, _)| **name == *gate).map(|(_, id)| id.clone());
+        let caller = caller_id.unwrap_or_else(|| self.st.clock_id.clone());
+        let outcome = if self.outside.off_world && id.is_some() {
+            self.made_by = super::call::Origin::Gate(token.to_string());
+            let asked = super::call::Asked { id: id.map(str::to_string), keep: false, waits: true };
+            let (outcome, _) = self.call_asked(effect, gate, args, Some(caller), asked);
+            self.made_by = super::call::Origin::Reply;
+            outcome
+        } else {
+            self.call(effect, gate, args, Some(caller))
+        };
         self.turn.gate_key = outer;
         if self.st.seq > before {
             self.gate_keys.insert(token.to_string());
