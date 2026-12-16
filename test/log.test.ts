@@ -215,7 +215,9 @@ describe("the log, as its specification says it", () => {
       expect((seqOf.get(checkpoint.n) as { seq: number }).seq).toBe(checkpoint.seq);
       const { value } = frameAt(checkpoint.frame, 0, new Uint8Array());
       expect(text(fieldOf(value, "k"))).toBe("checkpoint");
-      expect(names(value).filter((n) => n !== "k").sort()).toEqual(specified("## A checkpoint").sort());
+      // The log of the cases is of 0.5.0, whose checkpoints also hold `nextOrd`, which the specification says is read
+      // as nothing.
+      expect(names(value).filter((n) => n !== "k" && n !== "nextOrd").sort()).toEqual(specified("## A checkpoint").sort());
       expect(fieldOf(value, "seq")).toEqual({ t: "int", n: BigInt(checkpoint.seq) });
     }
     db.close();

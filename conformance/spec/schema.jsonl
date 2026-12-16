@@ -43,6 +43,7 @@
 {"file":"harvest/1a190158b0a9/app.sky","records":[{"name":"Order","version":2,"hash":"2:f88e015a","fields":["id: Id","note: Text"],"legacy":"72de30d7"}]}
 {"file":"harvest/1b0de4542058/app.sky","records":[{"name":"Message","version":1,"hash":"","fields":["id: Id","n: Int","body: Text"],"legacy":""}]}
 {"file":"harvest/1c0667cb5f5e/app.sky","records":[{"name":"Note","version":1,"hash":"","fields":["id: Id","owner: Id","personal text: Text"],"legacy":""}]}
+{"file":"harvest/1da8fe0c5101/app.sky","records":[{"name":"Item","version":1,"hash":"","fields":["id: Id","label: Text","org: Id"],"legacy":""},{"name":"Member","version":1,"hash":"","fields":["id: Id","person: Id","org: Id"],"legacy":""},{"name":"Org","version":1,"hash":"","fields":["id: Id","name: Text"],"legacy":""}]}
 {"file":"harvest/1e202fda5e00/app.sky","records":[{"name":"Booking","version":1,"hash":"","fields":["id: Id","name: Text","seats: Int"],"legacy":""}]}
 {"file":"harvest/1e565e24f6c7/app.sky","records":[{"name":"Cart","version":1,"hash":"","fields":["id: Id","total: Int"],"legacy":""},{"name":"Product","version":1,"hash":"","fields":["id: Id","price: Int"],"legacy":""}]}
 {"file":"harvest/1eb4b30880a7/app.sky","records":[{"name":"Pair","version":1,"hash":"","fields":["id: Id","guest: Id","host: Id","personal guest_note: Text","personal host_note: Text"],"legacy":""}]}
@@ -148,6 +149,7 @@
 {"file":"harvest/6b0f89b55119/app.sky","records":[{"name":"Foo","version":1,"hash":"","fields":["id: Id","a: Int"],"legacy":""}]}
 {"file":"harvest/6ce21d4c509a/app.sky","records":[{"name":"Item","version":1,"hash":"","fields":["id: Id","label: Text","n: Int","price: Money[eur]","state: State"],"legacy":""}]}
 {"file":"harvest/6d408aaaa012/app.sky","records":[{"name":"store.Sale","version":1,"hash":"","fields":["id: Int"],"legacy":""}]}
+{"file":"harvest/713384711fe8/app.sky","records":[{"name":"Product","version":1,"hash":"","fields":["id: Id","stock: Int"],"legacy":""}]}
 {"file":"harvest/7273af08902c/app.sky","records":[{"name":"Pair","version":1,"hash":"","fields":["id: Id","guest: Id","host: Id","personal guest_note: Text","personal host_note: Text"],"legacy":""}]}
 {"file":"harvest/737bea5fea9a/app.sky","records":[{"name":"Line","version":1,"hash":"","fields":["id: Id","product: Id","qty: Int","owner: Id"],"legacy":""},{"name":"Product","version":1,"hash":"","fields":["id: Id","title: Text","price: Int","personal note: Text"],"legacy":""}]}
 {"file":"harvest/73d9971433ee/app.sky","records":[{"name":"Account","version":1,"hash":"","fields":["id: Id","owner: Id","balance: Int"],"legacy":""}]}
@@ -226,6 +228,7 @@
 {"file":"harvest/b03e6431c06f/app.sky","records":[{"name":"Item","version":1,"hash":"","fields":["id: Id","label: Text","n: Int","price: Money[eur]","state: State"],"legacy":""}]}
 {"file":"harvest/b08ec669546f/app.sky","records":[{"name":"Answer","version":1,"hash":"","fields":["id: Id","owner: Id","personal text: Text"],"legacy":""},{"name":"Ticket","version":1,"hash":"","fields":["id: Id","owner: Id","personal note: Text","personal card: Text","title: Text"],"legacy":""}]}
 {"file":"harvest/b0966b432a4f/app.sky","records":[{"name":"Booking","version":1,"hash":"","fields":["id: Id","guest: Id","slot: Id","party: Int","personal name: Text","personal phone: Text"],"legacy":""},{"name":"Slot","version":1,"hash":"","fields":["id: Id","label: Text","seats_left: Int"],"legacy":""}]}
+{"file":"harvest/b19b46918a66/app.sky","records":[{"name":"Item","version":1,"hash":"","fields":["id: Id","label: Text","org: Id"],"legacy":""},{"name":"Member","version":1,"hash":"","fields":["id: Id","person: Id","org: Id"],"legacy":""},{"name":"Org","version":1,"hash":"","fields":["id: Id","name: Text"],"legacy":""}]}
 {"file":"harvest/b3f815364ec7/app.sky","records":[{"name":"Booking","version":1,"hash":"","fields":["id: Id","name: Text","seats: Int"],"legacy":""}]}
 {"file":"harvest/b4e5cbe62019/app.sky","records":[{"name":"Doc","version":1,"hash":"","fields":["id: Id","project: Id","title: Text","org: Id"],"legacy":""},{"name":"Member","version":1,"hash":"","fields":["id: Id","person: Id","org: Id"],"legacy":""},{"name":"Membership","version":1,"hash":"","fields":["id: Id","project: Id","person: Id","role: Role","org: Id"],"legacy":""},{"name":"Org","version":1,"hash":"","fields":["id: Id","name: Text"],"legacy":""},{"name":"Project","version":1,"hash":"","fields":["id: Id","name: Text","org: Id"],"legacy":""}]}
 {"file":"harvest/b8fe98943d9f/app.sky","records":[{"name":"Customer","version":1,"hash":"","fields":["id: Id","city: Text","personal spent: Money[eur]"],"legacy":""}]}

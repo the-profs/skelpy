@@ -1,0 +1,30 @@
+record Org {
+  id: Id
+  name: Text
+}
+
+record Member {
+  id: Id
+  person: Id
+}
+
+record Item {
+  id: Id
+  label: Text
+}
+
+shared orgs: List[Org] = []
+shared members: List[Member] = []
+shared items: List[Item] = []
+
+tenant Org members Member
+
+effect stamp() -> Int across tenants locks orgs {
+  allow caller == operator
+  count(orgs) { o in true }
+}
+
+effect sweep(id: Id) across tenants {
+  allow caller == operator
+  items[id].label <- "swept"
+}

@@ -95,6 +95,18 @@ type Flight = { gen: bigint; finish: () => Outcome; abort: () => void };
 
 export type Patch = { seq: bigint; changed: Record<string, Value>; bytes: number };
 
+// A call a test's line makes at one node of a simulated cluster, run at the node of its domain.
+export type Routed = {
+  effect: string;
+  caller: Value;
+  args: Value[];
+  tenant: Value | null;
+  // A gate's message, with the key it came with, which the node that runs it takes once.
+  gate: { name: string; token: string } | null;
+  // The queues the line holds full, `queue stock full { ... }`.
+  full: ReadonlySet<string>;
+};
+
 export class World {
   shared = new Map<string, Value>();
   sessions = new Map<string, SessionState>();
@@ -145,7 +157,6 @@ export class World {
   private personalIndex = new Map<string, Set<string>>();
   private personalDeclared: boolean | null = null;
   private forgetDone = new Set<string>();
-  private nextOrd = new Map<string, number>();
   // The name this world's messages are sent from: random, or one given, as a record that is the same each time asks.
   private readonly worldId: string;
   doneCross = new Set<string>();
@@ -330,7 +341,35 @@ export class World {
   // The people of a test run on many nodes, each the same person on every node.
   people: Map<string, Value> | null = null;
   // On a node of a test run on many nodes: how a test's call of a domain another node holds reaches it.
-  router: ((node: string, effect: string, caller: Value, args: Value[], tenant: Value | null) => Outcome) | null = null;
+  router: ((node: string, call: Routed) => Outcome) | null = null;
+  // On a node of a test run on many nodes: where the state a test starts from is put, each part on the node that
+  // holds it.
+  startRouter: ((name: string, value: Value) => void) | null = null;
+
+  // A test's start, `stock = 5`, on this world.
+  startAt(name: string, value: Value) {
+    this.starts.set(name, value);
+    this.shared.set(name, value);
+  }
+
+  // The call a test's line routes to another node: as whom, and, for a gate's message, the gate and the key it came
+  // with, and the queues the line holds full.
+  routed(effect: string, as: string, caller: Value, args: Value[], tenant: Value | null): Routed {
+    const gate = this.forcedAs === as && this.prog.gates.some((item) => item.name === as) ? { name: as, token: this.turnGateKey } : null;
+    return { effect, caller, args, tenant, gate, full: new Set(this.forcedFull) };
+  }
+
+  // A call a test's line routed here from another node: a gate's message is taken once for its key, as here.
+  takeRouted(call: Routed): Outcome {
+    const outer = this.forcedFull;
+    this.forcedFull = new Set([...outer, ...call.full]);
+    try {
+      if (call.gate) return this.inTenant(call.tenant, () => this.takeFromGate(call.gate!.name, call.effect, call.args, call.gate!.token));
+      return this.callFrom(call.effect, call.caller, call.args, undefined, call.tenant).outcome;
+    } finally {
+      this.forcedFull = outer;
+    }
+  }
 
   // The person of a device. On a node of a cluster, a device's account is on the node its token's hash falls on
   // (docs/design/domains.md): one this node does not hold is the one the server asked that node for when the window
@@ -776,15 +815,20 @@ export class World {
       if (opened.log) this.serverLog(opened.log);
       return { ok: false, failure: opened.failure, ...(opened.why ? { why: opened.why } : {}) };
     }
-    const token = `${gate}\0${opened.key}`;
+    return this.takeFromGate(gate, opened.effect, opened.args, `${gate}\0${opened.key}`);
+  }
+
+  // A gate's message, opened: run as the gate once for its key.
+  private takeFromGate(gate: string, effect: string, args: Value[], token: string): Outcome & { duplicate?: boolean } {
     if (this.gateKeys.has(token)) return { ok: true, result: NONE, duplicate: true };
     const before = this.seq;
+    const outer = this.turnGateKey;
     this.turnGateKey = token;
     let outcome: Outcome;
     try {
-      outcome = this.call(opened.effect, gate, opened.args, this.gateIds.get(gate) ?? this.clockId);
+      outcome = this.call(effect, gate, args, this.gateIds.get(gate) ?? this.clockId);
     } finally {
-      this.turnGateKey = "";
+      this.turnGateKey = outer;
     }
     if (this.seq > before) {
       this.gateKeys.add(token);
@@ -1686,7 +1730,7 @@ export class World {
     const caller = stmt.as === "operator" ? this.operatorId : stmt.as ? undefined : this.forcedCaller;
     const place = stmt.in ? this.ev(stmt.in, env) : undefined;
     const node = this.router ? this.inTenant(place, () => this.routeOf(stmt.name, as, args, caller)) : null;
-    const outcome = node && this.router ? this.router(node, stmt.name, caller ?? this.session(as), args, place ?? this.tenantOfSession(as)) : this.inTenant(place, () => this.call(stmt.name, as, args, caller));
+    const outcome = node && this.router ? this.router(node, this.routed(stmt.name, as, caller ?? this.session(as), args, place ?? this.tenantOfSession(as))) : this.inTenant(place, () => this.call(stmt.name, as, args, caller));
     this.lastOutcome = outcome;
     if (outcome.ok) this.sync(env);
     return outcome.ok ? outcome.result : NONE;
@@ -1991,7 +2035,9 @@ export class World {
       const args = field(window, "args");
       const tenant = field(window, "tenant");
       const presence = field(window, "presence");
-      if (name?.t !== "text" || !id || screen?.t !== "text" || args?.t !== "list" || presence?.t !== "rec" || !this.prog.screens.has(screen.s)) continue;
+      // A window is on a screen of the program, or, of a program with none, on the screen that shows nothing.
+      const known = screen?.t === "text" && (this.prog.screens.has(screen.s) || screen.s === this.homeScreen().name);
+      if (name?.t !== "text" || !id || !known || args?.t !== "list" || presence?.t !== "rec") continue;
       const phantom = `${prefix}${name.s}`;
       this.sessions.set(phantom, {
         id,
@@ -2637,7 +2683,6 @@ export class World {
       outbox: this.outbox.toArray(),
       crossHash: new Map(this.crossHash),
       gateKeys: [...this.gateKeys],
-      nextOrd: new Map(this.nextOrd),
       released: new Map([...this.released].map(([key, sets]) => [key, sets.map((rows) => [...rows])])),
       deliveries: [...this.deliveries],
       marks,
@@ -3010,13 +3055,14 @@ export class World {
     return out;
   }
 
+  // A message another world handed here. Its sender hands the messages of an intention one at a time, each once the
+  // one before it was taken, wherever that one ran, so this world takes each as it comes, once by its key.
   accept(job: Crossing, group?: string): string {
-    if (job.kind === "forget") return this.acceptForget(job, group);
-    if (this.mismatch(job)) return this.compensate(job, group);
+    if (job.kind === "forget") return this.acceptForget(job);
+    if (this.mismatch(job)) return this.compensate(job);
     if (this.doneCross.has(job.key)) return "duplicate";
     const intent = group ?? `${job.callerKey}:${job.intent}`;
-    if (job.ord !== (this.nextOrd.get(intent) ?? 0)) return "held";
-    const result = this.guard(() => {
+    return this.guard(() => {
       this.lastCrossing = job;
       const gate = `${CROSS}${job.key}\0${intent}\0${job.ord}`;
       const ran = this.runCrossing(job, job.name, job.args, gate, job.thenName ? job : undefined);
@@ -3029,14 +3075,10 @@ export class World {
       if (undone !== "refused") return undone === "done" ? "done" : "held";
       return "retry";
     });
-    if (result === "done") this.nextOrd.set(intent, job.ord + 1);
-    return result;
   }
 
-  private acceptForget(job: Crossing, group?: string): string {
+  private acceptForget(job: Crossing): string {
     if (this.doneCross.has(job.key)) return "duplicate";
-    const intent = group ?? `${job.callerKey}:forget:${job.key}`;
-    if (job.ord !== (this.nextOrd.get(intent) ?? 0)) return "held";
     const subject = job.args.find((arg) => arg.t === "id");
     if (!subject) return "retry";
     const ok = this.guard(() => this.commitDeletion(subject, CROSS + job.key));
@@ -3044,7 +3086,6 @@ export class World {
     // What the copy of the other nodes holds of the person goes too: the node that asked holds nothing of them now,
     // and the others are asked as this one was.
     this.forgetInCopies(subject);
-    this.nextOrd.set(intent, job.ord + 1);
     return "done";
   }
 
@@ -3055,20 +3096,16 @@ export class World {
     return !!known && !!hash && known !== hash;
   }
 
-  private compensate(job: Crossing, group?: string): string {
+  private compensate(job: Crossing): string {
     const hash = job.hash || this.hashArgs(job.args);
     const mark = conflictMark(job.key, hash);
     if (this.doneCross.has(mark)) return "duplicate";
-    const intent = group ?? `${job.callerKey}:${job.intent}`;
-    if (job.ord !== (this.nextOrd.get(intent) ?? 0)) return "held";
-    const result = this.guard(() => {
+    return this.guard(() => {
       this.lastCrossing = job;
       const undone = this.runFollow(job, job.elseName, job.elseArgs, "else", CROSS + mark);
       if (undone !== "refused") return undone === "done" ? "done" : "held";
       return "retry";
     });
-    if (result === "done") this.nextOrd.set(intent, job.ord + 1);
-    return result;
   }
 
   // An event of the clock that marks a message done. One that cannot be written leaves the message to send again.
@@ -3675,10 +3712,7 @@ export class World {
       get sessions() { return w.sessions; },
       get forcedFull() { return w.forcedFull; },
       get turnForgets() { return w.turnForgets; },
-      setStart: (name, value) => {
-        w.starts.set(name, value);
-        w.shared.set(name, value);
-      },
+      setStart: (name, value) => (w.startRouter ? w.startRouter(name, value) : w.startAt(name, value)),
       get turnFiled() { return w.turnFiled; },
       get turnSchedule() { return w.turnSchedule; },
       get gateSeen() { return w.gateSeen; },
@@ -3805,8 +3839,6 @@ export class World {
       get autoDeliver() { return w.autoDeliver; },
       get lastCrossing() { return w.lastCrossing; },
       set lastCrossing(value) { w.lastCrossing = value; },
-      get nextOrd() { return w.nextOrd; },
-      set nextOrd(value) { w.nextOrd = value; },
       get crossHash() { return w.crossHash; },
       get keys() { return w.keys; },
       get unsealed() { return w.unsealed; },

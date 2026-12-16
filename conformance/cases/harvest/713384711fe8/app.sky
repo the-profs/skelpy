@@ -1,0 +1,39 @@
+record Product {
+  id: Id
+  stock: Int
+}
+shared products: List[Product] = []
+shared asked = 0
+effect stock_up(id: Id, n: Int) {
+  allow caller == operator
+  products[id] <- Product { id: id, stock: n }
+}
+effect order(a: Id, b: Id, c: Id) {
+  allow anyone
+  after 0.ms take(a) key a else short()
+  after 0.ms take(b) key b else short()
+  after 0.ms take(c) key c else short()
+  asked <- asked + 3
+}
+effect take(id: Id) {
+  allow caller == clock
+  if products[id] is some(p) {
+    products[id].stock <- p.stock - 1
+  }
+}
+effect short() {
+  allow caller == clock
+  reject "short"
+}
+test "each line is taken" {
+  let a = Id.new()
+  let b = Id.new()
+  let c = Id.new()
+  stock_up(a, 5) as operator
+  stock_up(b, 5) as operator
+  stock_up(c, 5) as operator
+  order(a, b, c) as anna
+  expect products[a].stock == 4
+  expect products[b].stock == 4
+  expect products[c].stock == 4
+}

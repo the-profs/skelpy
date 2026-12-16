@@ -1,0 +1,24 @@
+shared stock = 10
+effect buy() {
+  allow anyone
+  if stock < 1 {
+    reject "sold out"
+  }
+  stock <- stock - 1
+}
+test "nothing left" {
+  session anna
+  stock = 0
+  buy() as anna
+  expect reject "sold out"
+  expect stock == 0
+}
+test "a full queue is busy" {
+  session anna
+  queue stock full {
+    buy() as anna
+    expect failure busy
+  }
+  buy() as anna
+  expect stock == 9
+}

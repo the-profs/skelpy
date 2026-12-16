@@ -1,0 +1,25 @@
+record Org {
+  id: Id
+  name: Text
+}
+
+record Member {
+  id: Id
+  person: Id
+}
+
+record Item {
+  id: Id
+  label: Text
+}
+
+shared orgs: List[Org] = []
+shared members: List[Member] = []
+shared items: List[Item] = []
+
+tenant Org members Member
+
+effect rename(org: Id, name: Text) across tenants {
+  allow caller == operator
+  orgs[org].name <- name
+}

@@ -77,6 +77,20 @@ function makePlan(prog: Program): Plan {
       problems.push(`effect ${effect.name} keeps ${orgs.join(", ")}, an organisation's, with ${others.join(", ")}, the whole program's, in one transaction`);
       continue;
     }
+    // An effect outside the organisations, or across them, reads their rows where they are: an organisation's rows
+    // are on the node of its Id, so it reads none whole, and finds a row only by the Id of its organisation.
+    if (effect.place && tenant) {
+      for (const name of [...found.whole].filter(byOrg)) {
+        problems.push(`effect ${effect.name} locks ${name} ${effect.place === "across" ? "across" : "outside"} the organisations, whose rows are each on the node of its organisation, so no node holds it whole; a replica of it is read whole on every node`);
+      }
+      for (const key of [...found.identities].sort()) {
+        const name = key.slice(0, key.indexOf("\0"));
+        const token = key.slice(key.indexOf("\0") + 1);
+        if (byOrg(name) && !tenant.organisations.has(name) && (token === "caller" || token.startsWith("param:"))) {
+          problems.push(`effect ${effect.name} finds a row of ${name} by its own Id ${effect.place === "across" ? "across" : "outside"} the organisations, and the node of its organisation does not follow from it`);
+        }
+      }
+    }
     if (others.length < 2) continue;
     for (const name of others.slice(1)) join(others[0]!, name);
     for (const name of others) {
@@ -116,7 +130,10 @@ function makePlan(prog: Program): Plan {
       routes.set(effect.name, { k: "group", name: group.name });
       continue;
     }
-    if (touches.some(byOrg)) {
+    // Outside the organisations, or across them, a call runs on the node of the organisation an argument names, or
+    // where it is called when it makes the organisation it touches.
+    const inside = !effect.place && touches.some(byOrg);
+    if (inside) {
       routes.set(effect.name, { k: "org" });
       continue;
     }

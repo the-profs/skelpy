@@ -1,0 +1,15 @@
+shared paid = 0
+secret key = env("PAY_KEY")
+gate pay secret key key event: Text {
+  settled()
+}
+effect settled() {
+  allow caller == pay
+  paid <- paid + 1
+}
+test "delivered once" {
+  gate pay key "e1" { settled() }
+  gate pay key "e1" { settled() }
+  expect paid == 1
+  expect history.of(settled) == 1
+}

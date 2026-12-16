@@ -1,4 +1,4 @@
-import { CROSS, type Crossing, type Event } from "../../log/log.ts";
+import type { Crossing } from "../../log/log.ts";
 
 // The first message of the earliest intention that is due. The head of each intention is found in one pass, so a
 // pass over an outbox of n messages is n steps and not n².
@@ -60,18 +60,4 @@ export function deliverReady(
     mark(false);
   }
   return count;
-}
-
-export function crossingOrders(log: Event[]): Map<string, number> {
-  const next = new Map<string, number>();
-  for (const event of log) {
-    if (!event.gateKey.startsWith(CROSS)) continue;
-    const parts = event.gateKey.slice(CROSS.length).split("\0");
-    if (parts.length < 3) continue;
-    const intent = parts[1]!;
-    const ord = Number(parts[2]);
-    const seen = next.get(intent) ?? 0;
-    if (ord + 1 > seen) next.set(intent, ord + 1);
-  }
-  return next;
 }

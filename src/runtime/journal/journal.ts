@@ -32,7 +32,6 @@ import {
   type Event,
   type PendingJob,
 } from "../../log/log.ts";
-import { crossingOrders } from "./crossing.ts";
 import { renameCrossKey, renameEvent, renameGateKey, renameHeader, renameValue } from "../../log/rename.ts";
 import { lockPersonal, unlockPersonal, type KeyStore } from "../../log/keys.ts";
 import type { CheckpointData } from "./checkpoint.ts";
@@ -94,7 +93,6 @@ export type Journal = {
   logCut: { bytes: number; events: number } | null;
   readonly autoDeliver: boolean;
   lastCrossing: Crossing | null;
-  nextOrd: Map<string, number>;
   crossHash: Map<string, string>;
   // The key of each person, by the hex of their id, kept apart from the log (log/keys.ts): every personal value
   // the log writes is sealed with it, and `forget` deletes it.
@@ -257,8 +255,6 @@ export function ingestLog(state: Journal, bytes: Uint8Array, hooks: { reindex():
   state.keys.drop(planned.filter((item) => item.seq <= state.seq).map((item) => item.subject));
   state.keys.cancel(planned.filter((item) => item.seq > state.seq).map((item) => item.subject));
   hooks.reindex();
-  state.nextOrd = crossingOrders(state.log);
-  for (const [intent, ord] of start?.nextOrd ?? []) if (ord > (state.nextOrd.get(intent) ?? 0)) state.nextOrd.set(intent, ord);
   if (state.autoDeliver) hooks.deliver();
   for (const job of state.everyNext) {
     const last = [...state.log].reverse().find((event) => event.name === job.name)?.time ?? lastOf(start, renames, `effect:${job.name}`);

@@ -216,12 +216,15 @@ Its value is `{k: "checkpoint", ...}`; a map is a list of pairs, each a list of 
 | `outbox` | The messages not yet settled, each `{intent, ord, source, callerKey, from, name, args, key, elseName, elseArgs, at, hash, kind, thenName, thenArgs}`, with `db` and `sql` for a write, `tenant`, and `node`: the event that sent it and its place among what it sent, the effect that sent it and its caller's hex, and `kind`, empty, `forget`, `exec`, or `then` |
 | `crossHash` | The hash of the arguments of each key of a message, a map |
 | `gateKeys` | The keys of the gates' calls already run |
-| `nextOrd` | The next place among the messages of each source, a map |
 | `released` | What each delivery let go of, a map of lists of lists of texts |
 | `deliveries` | Each message this log took from another, `{key, subjects}`, the people in its arguments by hex |
 | `marks` | Where each person's values are in the events before it, `log:<seq>` and the rows under it, a map by the hex of the person |
 | `answered` | The event that answered each call by its key, a map |
 | `everyLast` | When each job of `every` last ran, a map |
+
+A checkpoint of 0.5.0 also holds `nextOrd`, the next place among the messages of each sender that this log took, which
+is read as nothing: the order of an intention's messages is kept by the sender, which hands each once the one before it
+was taken.
 
 ## The keys
 

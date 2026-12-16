@@ -185,7 +185,6 @@ impl World {
                 .filter(|event| !event.call.is_empty())
                 .map(|event| (skelpy_core::log::event::call_key(&event.caller, &event.call), event.seq)),
         );
-        self.next_ord_base = start.map(|start| start.next_ord.clone()).unwrap_or_default();
         self.base = start.map(|start| Base {
             count: start.events,
             seq: start.seq,
