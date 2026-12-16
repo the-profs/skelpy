@@ -247,6 +247,17 @@ jobs:
           bun-version: 1.4.5
       - name: The tests of databases
         run: bun test test/databases.test.ts
+      - name: Install the Rust of rust-toolchain.toml
+        run: rustup toolchain install
+      - name: The client of MySQL of the Rust build
+        run: cargo test --locked -p skelpy-runtime --test mysql
+      - name: The cases of MySQL, against both builds
+        run: |
+          cargo build --locked --release -p skelpy
+          mysql -h 127.0.0.1 -u root -pskelpy skelpy < conformance/databases/mysql.sql
+          cargo run --locked --release -p skelpy-conformance -- conformance/databases/mysql -- bun src/serve/cli.ts
+          mysql -h 127.0.0.1 -u root -pskelpy skelpy < conformance/databases/mysql.sql
+          cargo run --locked --release -p skelpy-conformance -- conformance/databases/mysql -- target/release/skelpy
 
   bench:
     name: commit cost

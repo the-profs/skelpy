@@ -1,0 +1,43 @@
+enum Mood { Happy, Sad }
+record Item {
+  id: Int
+  name: Text
+  price: Money[eur]
+  note: Option[Text]
+}
+record Rich {
+  id: Int
+  mood: Mood
+  added: Time
+  at: Time
+  flag: Bool
+  uid: Id
+}
+secret shop = mysql(env("SKELPY_TEST_MYSQL"))
+effect all(shop: secret) -> List[Item] {
+  allow anyone
+  shop.query[Item]("select id, name, price_cents as price, note from skelpy_items")
+}
+effect misnamed(shop: secret) -> List[Item] {
+  allow anyone
+  shop.query[Item]("select id, nam, price_cents as price, note from skelpy_items")
+}
+effect loose(shop: secret) -> List[Item] {
+  allow anyone
+  shop.query[Item]("select id, note as name, price, note, flag from skelpy_items")
+}
+effect rich(shop: secret, m: Mood, t: Time) -> List[Rich] {
+  allow anyone
+  shop.query[Rich]("select id, mood, added, at, flag, uid from skelpy_items where mood = $1 and at > from_unixtime($2 / 1000)", m, t)
+}
+effect short(shop: secret, id: Int) -> List[Item] {
+  allow anyone
+  shop.query[Item]("select id, name, price_cents as price, note from skelpy_items where id = $1 and name = $2", id)
+}
+effect add(shop: secret, id: Int, name: Text, t: Time) {
+  allow anyone
+  after 0.ms shop.exec("insert into skelpy_items (id, name, price_cents, at) values ($1, $2, 0, from_unixtime($3 / 1000))", id, name, t) key id else no(id)
+}
+effect no(id: Int) {
+  allow caller == clock
+}
