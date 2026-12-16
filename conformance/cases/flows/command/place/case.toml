@@ -1,0 +1,28 @@
+about = "place says where each domain of a program runs on many nodes, and with --nodes the node of each group, and says a list of nodes it cannot read"
+
+[[step]]
+run = ["place","app.sky"]
+stdout = "bookings: spread by row; nothing keeps it whole, so each row is placed by its Id\nopened: group opened; a value of the whole program, one domain\nrooms: group opened; effect open_room keeps it with opened\nvisits: group visits; a value of the whole program, one domain\n"
+
+[[step]]
+run = ["place","app.sky","--nodes","a,b,c"]
+stdout = "bookings: spread by row; nothing keeps it whole, so each row is placed by its Id\nopened: group opened, on b; a value of the whole program, one domain\nrooms: group opened, on b; effect open_room keeps it with opened\nvisits: group visits, on c; a value of the whole program, one domain\n"
+
+[[step]]
+run = ["place","app.sky","--nodes","north=http://north:4173, south"]
+stdout = "bookings: spread by row; nothing keeps it whole, so each row is placed by its Id\nopened: group opened, on south; a value of the whole program, one domain\nrooms: group opened, on south; effect open_room keeps it with opened\nvisits: group visits, on north; a value of the whole program, one domain\n"
+
+[[step]]
+run = ["place","app.sky","--nodes","a,a"]
+exit = 1
+stderr = "skelpy: node a is listed twice\n"
+
+[[step]]
+run = ["place","app.sky","--nodes","a b"]
+exit = 1
+stderr = "skelpy: a b is not the name of a node: letters, digits, and - only\n"
+
+[[step]]
+run = ["place","app.sky","--nodes",","]
+exit = 1
+stderr = "skelpy: the list of nodes is empty\n"

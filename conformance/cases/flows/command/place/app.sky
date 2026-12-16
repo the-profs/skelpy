@@ -1,0 +1,35 @@
+record Room {
+  id: Id
+  name: Text
+  seats: Int
+}
+
+record Booking {
+  id: Id
+  room: Id
+  who: Id
+}
+
+shared rooms: List[Room] = []
+shared bookings: List[Booking] = []
+shared opened: Int = 0
+shared visits: Int = 0
+
+effect open_room(name: Text) -> Id {
+  allow anyone
+  let id = Id.new()
+  rooms[id] <- Room { id: id, name: name, seats: 10 }
+  opened <- opened + 1
+  id
+}
+
+effect book(room: Id) {
+  allow anyone
+  let id = Id.new()
+  bookings[id] <- Booking { id: id, room: room, who: caller }
+}
+
+effect visit() {
+  allow anyone
+  visits <- visits + 1
+}
