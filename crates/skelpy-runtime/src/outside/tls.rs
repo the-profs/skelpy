@@ -152,6 +152,8 @@ fn said(err: &rustls::Error) -> String {
         rustls::Error::InvalidCertificate(CertificateError::UnknownIssuer) => {
             "unable to verify the first certificate".into()
         }
+        // What `Named` said of a chain to no authority trusted.
+        rustls::Error::General(text) => text.clone(),
         other => other.to_string(),
     }
 }
@@ -174,6 +176,7 @@ fn verifier(tls: &Tls, provider: &Arc<CryptoProvider>) -> Result<Arc<dyn ServerC
         }
         None => Arc::new(rustls_platform_verifier::Verifier::new(provider.clone()).map_err(|err| said(&err))?),
     };
+    let checked: Arc<dyn ServerCertVerifier> = Arc::new(Named(checked));
     Ok(if tls.mode == Mode::VerifyCa { Arc::new(ChainOnly(checked)) } else { checked })
 }
 
@@ -258,5 +261,146 @@ impl ServerCertVerifier for ChainOnly {
 
     fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
         self.0.supported_verify_schemes()
+    }
+}
+
+// A verifier that says a chain to no authority trusted as the first build does, by what the server sent: a certificate
+// that signed itself, one that signed itself among those that came with it, others that lead to no authority, or the
+// server's alone.
+#[derive(Debug)]
+struct Named(Arc<dyn ServerCertVerifier>);
+
+impl ServerCertVerifier for Named {
+    fn verify_server_cert(
+        &self,
+        end_entity: &CertificateDer<'_>,
+        intermediates: &[CertificateDer<'_>],
+        server_name: &ServerName<'_>,
+        ocsp_response: &[u8],
+        now: UnixTime,
+    ) -> Result<ServerCertVerified, rustls::Error> {
+        match self.0.verify_server_cert(end_entity, intermediates, server_name, ocsp_response, now) {
+            Err(rustls::Error::InvalidCertificate(CertificateError::UnknownIssuer)) => {
+                let text = if self_signed(end_entity) {
+                    "self signed certificate"
+                } else if intermediates.iter().any(|cert| self_signed(cert)) {
+                    "self signed certificate in certificate chain"
+                } else if intermediates.is_empty() {
+                    "unable to verify the first certificate"
+                } else {
+                    "unable to get local issuer certificate"
+                };
+                Err(rustls::Error::General(text.into()))
+            }
+            checked => checked,
+        }
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        self.0.verify_tls12_signature(message, cert, dss)
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        self.0.verify_tls13_signature(message, cert, dss)
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+        self.0.supported_verify_schemes()
+    }
+}
+
+// Whether a certificate names itself as its issuer: its issuer and its subject the same bytes (RFC 5280, 4.1).
+fn self_signed(cert: &CertificateDer<'_>) -> bool {
+    names(cert.as_ref()).is_some_and(|(issuer, subject)| issuer == subject)
+}
+
+// The issuer and the subject of a certificate in DER, each whole with its tag and length.
+fn names(der: &[u8]) -> Option<(&[u8], &[u8])> {
+    let (_, certificate, _) = element(der)?;
+    let (_, tbs, _) = element(certificate)?;
+    let mut rest = tbs;
+    // The version, when it is there, is the element tagged [0].
+    if rest.first() == Some(&0xa0) {
+        rest = element(rest)?.2;
+    }
+    // The serial number, the algorithm of the signature, the issuer, the validity, and the subject.
+    rest = element(rest)?.2;
+    rest = element(rest)?.2;
+    let (issuer, _, after) = element(rest)?;
+    let after = element(after)?.2;
+    let (subject, _, _) = element(after)?;
+    Some((issuer, subject))
+}
+
+// The first element of DER: the whole of it, what it holds, and what follows it.
+fn element(der: &[u8]) -> Option<(&[u8], &[u8], &[u8])> {
+    let first = *der.get(1)?;
+    let (length, head) = if first < 0x80 {
+        (usize::from(first), 2)
+    } else {
+        let count = usize::from(first & 0x7f);
+        if count == 0 || count > 4 {
+            return None;
+        }
+        let bytes = der.get(2..2 + count)?;
+        (bytes.iter().fold(0usize, |length, byte| (length << 8) | usize::from(*byte)), 2 + count)
+    };
+    let end = head.checked_add(length)?;
+    Some((der.get(..end)?, der.get(head..end)?, der.get(end..)?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_mode_is_read_by_any_of_its_names_and_an_authority_raises_it() {
+        let tls =
+            |query: &str| Tls::of(&Address::parse(&format!("postgres://h/d?{query}"), &["postgres"], 5432).unwrap());
+        assert_eq!(tls("").map(|tls| tls.mode), Ok(Mode::Disable));
+        assert_eq!(tls("ssl-mode=PREFERRED").map(|tls| tls.mode), Ok(Mode::Prefer));
+        assert_eq!(tls("sslmode=verify_identity").map(|tls| tls.mode), Ok(Mode::VerifyFull));
+        assert_eq!(tls("sslmode=disable&sslrootcert=/ca.pem").map(|tls| tls.mode), Ok(Mode::VerifyFull));
+        assert_eq!(tls("sslmode=verify-ca&sslrootcert=/ca.pem").map(|tls| tls.mode), Ok(Mode::VerifyCa));
+        assert!(tls("sslmode=true").is_err());
+    }
+
+    #[test]
+    fn a_certificate_that_signed_itself_is_known_by_its_names() {
+        // An authority, and a certificate it signed, as openssl writes them.
+        const AUTHORITY: &str = "-----BEGIN CERTIFICATE-----
+MIIBhzCCAS2gAwIBAgIUMo8wYzkUDDYL5nYUB+SxSDNU40QwCgYIKoZIzj0EAwIw
+GTEXMBUGA1UEAwwOU2tlbHB5IFRlc3QgQ0EwHhcNMjYxMjE2MTExNjU5WhcNMzYx
+MjEzMTExNjU5WjAZMRcwFQYDVQQDDA5Ta2VscHkgVGVzdCBDQTBZMBMGByqGSM49
+AgEGCCqGSM49AwEHA0IABJ4gkpxpxUf3mY2HtYvb7Lmp+x7Uffa5hx31DELWVNJb
+HzuHxeL/CxZ8eYvXP5Bzz1GVv8c0PtbkPBf/FtU8l4mjUzBRMB0GA1UdDgQWBBQS
+QOXLTwf6KZs2ikC5vzh+hBaTpTAfBgNVHSMEGDAWgBQSQOXLTwf6KZs2ikC5vzh+
+hBaTpTAPBgNVHRMBAf8EBTADAQH/MAoGCCqGSM49BAMCA0gAMEUCIQCxz0E+5ZTr
+ySLMyuqFciXDu/F9uEn9bN9TauZP0dP2HAIgdoEDBCdZNYrkjt9jczWILkxHXdLd
+tv+KNsd0+0uz+ds=
+-----END CERTIFICATE-----";
+        const SIGNED: &str = "-----BEGIN CERTIFICATE-----
+MIIBLDCB0wIUap2mNXKion4gNW4AxmeVGyI+wrYwCgYIKoZIzj0EAwIwGTEXMBUG
+A1UEAwwOU2tlbHB5IFRlc3QgQ0EwHhcNMjYxMjE2MTExNjU5WhcNMzYxMjEzMTEx
+NjU5WjAZMRcwFQYDVQQDDA5kYi5za2VscHkudGVzdDBZMBMGByqGSM49AgEGCCqG
+SM49AwEHA0IABA1mqbzfI0eMeCkWNzeji3t2EmQiNx5CGNkC6fQMwhH/6/yJs3jg
+lZ/j3QQTXtQ5Z6CW+R/DkTG8iLFe4DRR/eowCgYIKoZIzj0EAwIDSAAwRQIhAMk8
+k8IpnfITLagobzdkIZX49Yx6u7UYNAx5a1G5OF6aAiAp5Z/xM6DonWukyVdQ0coH
+V0giWR5mIUofRSP9Ko34DQ==
+-----END CERTIFICATE-----";
+        let der = |pem: &str| CertificateDer::from_pem_slice(pem.as_bytes()).expect("it reads");
+        assert!(self_signed(&der(AUTHORITY)));
+        assert!(!self_signed(&der(SIGNED)));
+        assert!(!self_signed(&CertificateDer::from(vec![0x30, 0x03, 0x02, 0x01])));
     }
 }
