@@ -1,0 +1,27 @@
+shared runs: Int = 0
+
+effect tick() {
+  allow caller == clock
+  runs <- runs + 1
+}
+
+every 1.day at "02:30" in "Europe/Rome" { tick() }
+
+test "the job runs once a day, at half past two in Rome, through the changes of the clocks" {
+  expect runs == 0
+  at 1.day {
+    expect runs == 1
+  }
+  at 140.day {
+    expect runs == 141
+  }
+  at 230.day {
+    expect runs == 371
+  }
+}
+
+test "a day the clock does not reach runs nothing" {
+  at 36000.s {
+    expect runs <= 1
+  }
+}

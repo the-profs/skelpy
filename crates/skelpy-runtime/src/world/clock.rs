@@ -10,6 +10,7 @@ use skelpy_core::log::event::{Event, PendingJob, record};
 use skelpy_core::log::rows::row_patch;
 use skelpy_core::value::personal::clear_ended;
 use skelpy_core::value::{Rec, Value};
+use skelpy_core::zones::next_at;
 use std::sync::Arc;
 
 /// The longest a job that could not run waits before it is tried again.
@@ -24,15 +25,25 @@ pub(crate) struct EveryJob {
     daily: Option<String>,
 }
 
-/// The jobs of `every` of a program, each due a period after `time`. A job at a time of day waits for the calendar of
-/// the Rust build, which reads the zones, and is not due until then.
+/// When a job of `every` is next due after a time: a period later, or the next time of day in its zone.
+fn next_every(c: &Compiled, at_job: usize, after: i64) -> i64 {
+    let job = &c.everies[at_job];
+    match &job.daily {
+        Some(daily) => next_at(after, i64::from(daily.minute), 1, &daily.zone),
+        None => after + job.ms,
+    }
+}
+
+/// The jobs of `every` of a program, each next due after `time`.
 pub(crate) fn jobs(c: &Compiled, time: i64) -> Vec<EveryJob> {
     let mut keys: Vec<(String, usize)> = Vec::new();
     c.everies
         .iter()
         .enumerate()
         .map(|(at_job, job)| {
-            let Some(daily) = &job.daily else { return EveryJob { at_job, at: time + job.ms, daily: None } };
+            let Some(daily) = &job.daily else {
+                return EveryJob { at_job, at: next_every(c, at_job, time), daily: None };
+            };
             let base = format!("{} at {} in {}", job.name, daily.minute, daily.zone);
             let count = if let Some(seen) = keys.iter_mut().find(|(key, _)| *key == base) {
                 seen.1 += 1;
@@ -42,7 +53,7 @@ pub(crate) fn jobs(c: &Compiled, time: i64) -> Vec<EveryJob> {
                 1
             };
             let key = if count == 1 { base } else { format!("{base} #{count}") };
-            EveryJob { at_job, at: i64::MAX, daily: Some(key) }
+            EveryJob { at_job, at: next_every(c, at_job, time), daily: Some(key) }
         })
         .collect()
 }
@@ -58,11 +69,9 @@ impl EveryJob {
         self.at_job
     }
 
-    /// When it is next due after a time: a period later. A job at a time of day waits for the calendar.
+    /// When it is next due after a time: a period later, or the next time of day in its zone.
     pub(crate) fn due_after(&mut self, c: &Compiled, last: i64) {
-        if self.daily.is_none() {
-            self.at = last + c.everies[self.at_job].ms;
-        }
+        self.at = next_every(c, self.at_job, last);
     }
 }
 
@@ -132,7 +141,7 @@ impl World {
         let c = self.c.clone();
         for place in 0..self.every.len() {
             let job = &c.everies[self.every[place].at_job];
-            if job.ms <= 0 || self.every[place].daily.is_some() {
+            if job.ms <= 0 {
                 continue;
             }
             // Each time that came while the clock moved runs once.
@@ -142,8 +151,23 @@ impl World {
                 for arg in &job.args {
                     args.push(self.eval(arg, &[], Mode::Effect, &clock)?);
                 }
-                self.call_in(&job.name, "clock", args, Some(clock))?;
-                self.every[place].at += job.ms;
+                let Some(key) = self.every[place].daily.clone() else {
+                    self.call_in(&job.name, "clock", args, Some(clock))?;
+                    self.every[place].at += job.ms;
+                    continue;
+                };
+                // A run at a time of day is written to the log whether it commits or not, with the job it was, so a
+                // restart knows the day's run happened and does not run it again.
+                let before = self.st.seq;
+                self.running_every = Some(key.clone());
+                let outcome = self.call_in(&job.name, "clock", args.clone(), Some(clock));
+                self.running_every = None;
+                let outcome = outcome?;
+                if self.st.seq == before {
+                    self.refused(&job.name, args, &outcome, vec![every_mark(&key)]);
+                }
+                let at = self.every[place].at;
+                self.every[place].at = next_every(&c, self.every[place].at_job, at);
             }
         }
         Ok(())

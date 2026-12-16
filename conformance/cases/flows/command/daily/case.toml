@@ -1,0 +1,9 @@
+about = "a job at a time of day runs once a day at that hour of its zone, through the changes of the clocks, the same on every system"
+
+[[step]]
+run = ["test","app.sky"]
+stdout = "app.sky: ok\n2 tests in 1 program\n"
+
+[[step]]
+run = ["test","app.sky","--simulate","--runs","20"]
+stdout = "app.sky: \"the job runs once a day, at half past two in Rome, through the changes of the clocks\" holds in 20 runs\napp.sky: \"a day the clock does not reach runs nothing\" holds in 20 runs\n2 tests in 1 program\n"
