@@ -97,6 +97,8 @@ pub enum Thrown {
     Reject(String),
     /// A mistake met as the program runs, or a line of a test that does not hold.
     Error(String),
+    /// The call asked another system, and waits for its answer off the world: it is run again once it is there.
+    Wait,
 }
 
 impl Thrown {
@@ -110,6 +112,7 @@ impl Thrown {
         match self {
             Thrown::Halt { failure, .. } => failure,
             Thrown::Reject(text) | Thrown::Error(text) => text,
+            Thrown::Wait => "waiting",
         }
     }
 }
@@ -119,6 +122,7 @@ impl From<Stop> for Thrown {
         match stop {
             Stop::Said(text) => Thrown::Error(text),
             Stop::Halt { failure, detail } => Thrown::Halt { failure, detail },
+            Stop::Wait => Thrown::Wait,
         }
     }
 }
@@ -383,6 +387,12 @@ pub struct World {
     waiters: Vec<call::Waiter>,
     // The calls of windows that waited and have run since, for the server to answer.
     woken: Vec<call::Woken>,
+    // The calls that wait off the world for what they asked of another system, by their tickets; what they asked, for
+    // the server to do; the last ticket; and the answers a call is run again with.
+    suspended: HashMap<u64, call::Suspended>,
+    asks: Vec<(u64, crate::outside::Ask)>,
+    tickets: u64,
+    rerun: Option<HashMap<String, Result<crate::outside::Answer, String>>>,
     /// How the messages a commit sends are delivered.
     pub delivery: Delivery,
 
@@ -413,6 +423,8 @@ pub struct World {
     devices: serve::Devices,
     operator: operator::Operator,
     disk_failed: Option<String>,
+    // Whether commits are held for the server's turn, to share one wait for the disk.
+    holding: bool,
     // The people the commit being saved forgets, whose keys go once it is on disk, and the events it cleared.
     forgetting: Vec<String>,
     redacted: Vec<i64>,
@@ -496,6 +508,10 @@ impl World {
             answers: call::Answers::default(),
             waiters: Vec::new(),
             woken: Vec::new(),
+            suspended: HashMap::new(),
+            asks: Vec::new(),
+            tickets: 0,
+            rerun: None,
             delivery: Delivery { auto: true, running: false },
             last_crossing: None,
             origin,
@@ -512,6 +528,7 @@ impl World {
             operator: operator::Operator::default(),
             audited: HashSet::new(),
             disk_failed: None,
+            holding: false,
             forgetting: Vec::new(),
             redacted: Vec::new(),
             redacted_base: Vec::new(),

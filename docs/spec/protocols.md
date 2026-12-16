@@ -85,7 +85,7 @@ its person is; and `texts`, the texts of its language, when they are new to it. 
 address; `env`, the values the screen reads, each as the window may see it; `ui`, the screen's nodes; `pures`, the pures
 the screen runs; and `audit` under `skelpy dev`. A `patch` adds `changed`, the values that changed, and `cause`, under
 `skelpy dev`, the effect and who called it, with each value before and after. One sent after a move says `nav`, how the
-browser's history moves: `push`, `back`, `restore`, or `replace`; one sent after a `hello` says `page` and `drawn`.
+browser's history moves: `push`, `back`, `restore`, or `replace`; one sent after a `hello` says `page` and `drawn`. A server that says no cause, a built one, sends the commits of a turn, those whose calls came together, as one `patch`, whose `seq` is the last of them and whose `changed`, `fields`, and `flows` are what they changed together; a window is sent the `ok` of its call after the patch that holds what the call committed.
 
 ### The nodes of a screen
 

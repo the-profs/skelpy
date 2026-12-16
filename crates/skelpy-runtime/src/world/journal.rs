@@ -313,7 +313,9 @@ impl World {
         if self.base.as_ref().is_some_and(|base| seq < base.seq) {
             return None;
         }
-        let events: Vec<Event> = self.st.log.iter().filter(|event| event.seq > seq).cloned().collect();
+        // The log is in the order of its numbers, so the events after the place are found by halving, not read whole.
+        let from = self.st.log.partition_point(|event| event.seq <= seq);
+        let events: Vec<Event> = self.st.log[from..].to_vec();
         let mut changed = Vec::new();
         for event in events {
             let Value::Rec(writes) = &event.writes else { continue };

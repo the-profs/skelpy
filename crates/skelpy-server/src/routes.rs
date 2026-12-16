@@ -164,7 +164,7 @@ async fn deliver(shared: &Arc<Shared>, req: Request<Incoming>, gate: String) -> 
             let before = host.world.seq();
             let delivered = host.world.deliver(&gate, &body, &signature);
             if host.world.seq() != before {
-                host.broadcast(false, None);
+                host.committed();
             }
             delivered
         })

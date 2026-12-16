@@ -9,7 +9,6 @@ use skelpy_core::check::program::Program;
 use skelpy_core::hash::Sha256;
 use skelpy_core::log::event::{Event, record};
 use skelpy_core::package::read::resolve_program;
-use skelpy_core::syntax::ast::Source;
 use skelpy_core::syntax::lexer::read_source;
 use skelpy_core::value::json::{Json, parse_json};
 use skelpy_core::value::{Value, codec, hex};
@@ -29,9 +28,6 @@ pub struct Recorded {
     /// The seed its world was made with, from the file's name.
     pub seed: u32,
     pub lines: Vec<Json>,
-    /// Whether it reaches a database, a model, or a service beyond the stand-ins in memory, which wait for the rest of
-    /// step B7.
-    pub waits: bool,
 }
 
 /// The programs of the record, those `SKELPY_WORLD` names when it is set.
@@ -58,16 +54,9 @@ pub fn recorded() -> Vec<Recorded> {
             .0
             .unwrap_or_else(|err| panic!("{file} compiles in the first build and not here: {err:?}"));
         let seed = file.bytes().fold(0u32, |seed, byte| seed.wrapping_mul(31).wrapping_add(u32::from(byte)));
-        let waits = reaches_beyond(&prog);
-        out.push(Recorded { file, prog: Arc::new(prog), seed, lines: vec![line], waits });
+        out.push(Recorded { file, prog: Arc::new(prog), seed, lines: vec![line] });
     }
     out
-}
-
-/// Whether a program reaches a server of a database, which the first build waits for, so that its record holds what
-/// the server answered, and this build asks at once.
-pub fn reaches_beyond(prog: &Program) -> bool {
-    prog.secrets().any(|secret| matches!(secret.source, Source::Postgres | Source::Mysql))
 }
 
 fn text_field<'j>(line: &'j Json, name: &str) -> Option<&'j str> {

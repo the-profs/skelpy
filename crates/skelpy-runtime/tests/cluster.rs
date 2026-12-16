@@ -32,7 +32,7 @@ fn a_test_on_a_simulated_cluster_does_what_the_first_build_does() {
     let record = std::fs::read_to_string(root.join("spec/cluster.jsonl")).expect("the record");
     let only = std::env::var("SKELPY_CLUSTER").ok();
     let mut programs: HashMap<String, Arc<skelpy_core::check::program::Program>> = HashMap::new();
-    let (mut ran, mut waited) = (0, 0);
+    let mut ran = 0;
     let mut differs: Vec<String> = Vec::new();
     for line in record.lines().filter(|line| !line.is_empty()) {
         let line = parse_json(line).expect("a line of JSON");
@@ -53,11 +53,6 @@ fn a_test_on_a_simulated_cluster_does_what_the_first_build_does() {
                 Arc::new(prog)
             })
             .clone();
-        // A program that reaches a database, a model, or a service beyond the stand-ins waits for the rest of step B7.
-        if common::reaches_beyond(&prog) {
-            waited += 1;
-            continue;
-        }
         let name = text(&line, "test").expect("a test");
         let test = prog
             .tests
@@ -89,10 +84,5 @@ fn a_test_on_a_simulated_cluster_does_what_the_first_build_does() {
         }
     }
     assert!(ran > 0 || only.is_some(), "the record has runs");
-    assert!(
-        differs.is_empty(),
-        "{} of {ran} runs differ ({waited} wait for B7):\n{}",
-        differs.len(),
-        differs.join("\n")
-    );
+    assert!(differs.is_empty(), "{} of {ran} runs differ:\n{}", differs.len(), differs.join("\n"));
 }

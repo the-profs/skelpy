@@ -253,6 +253,30 @@ impl Server<'_> {
         let at = self.st.secrets.iter().position(|(held, _)| **held == *name);
         let address = at.and_then(|at| self.st.material.get(at)).cloned().unwrap_or_default();
         let data_dir = self.outside.data_dir.clone();
+        // A server's call waits for a database over the network off the world: it is run again with the rows, which are
+        // read once for the call however often it is run again.
+        if self.outside.waits && matches!(secret.source, Reached::Postgres | Reached::Mysql) {
+            let bytes = skelpy_core::value::codec::encode(&Value::List(params.to_vec().into())).unwrap_or_default();
+            let key = format!("{name}\0{sql}\0{}", skelpy_core::value::hex(&bytes));
+            return match self.outside.answers.get(&key) {
+                Some(Ok(crate::outside::Answer::Rows(rows, cells))) => {
+                    checked_rows(self.prog, name, read, rows, *cells)
+                }
+                Some(Err(why)) => Err(unavailable(format!("{name}: {why}"))),
+                _ => {
+                    let ask = crate::outside::Ask::Read {
+                        databases: self.outside.databases.clone(),
+                        secret: secret.clone(),
+                        address,
+                        data_dir,
+                        sql: sql.to_string(),
+                        params: params.to_vec(),
+                    };
+                    self.outside.asked = Some((key, ask));
+                    Err(Stop::Wait)
+                }
+            };
+        }
         let mut databases = self.outside.databases();
         let link =
             databases.link(name, secret, &address, &data_dir).map_err(|why| unavailable(format!("{name}: {why}")))?;
@@ -355,8 +379,24 @@ impl Hooks for Server<'_> {
         };
         let at = self.st.secrets.iter().position(|(held, _)| **held == *name);
         let key = at.and_then(|at| self.st.material.get(at)).map_or("", String::as_str);
-        let answer =
-            self.outside.answer(secret, key, &asked).map_err(|why| unavailable(format!("{name}: {}", why.message)))?;
+        // A server's call waits for a model or a service off the world, as for a database.
+        let answer = if self.outside.waits && crate::outside::Outside::reached(secret) {
+            let asking = format!("{name}\0{}", asked.json().line());
+            match self.outside.answers.get(&asking) {
+                Some(Ok(crate::outside::Answer::Text(text))) => text.clone(),
+                Some(Err(why)) => return Err(unavailable(format!("{name}: {why}"))),
+                _ => {
+                    let client = self
+                        .outside
+                        .client(secret, key)
+                        .map_err(|why| unavailable(format!("{name}: {}", why.message)))?;
+                    self.outside.asked = Some((asking, crate::outside::Ask::Answer { client, asked }));
+                    return Err(Stop::Wait);
+                }
+            }
+        } else {
+            self.outside.answer(secret, key, &asked).map_err(|why| unavailable(format!("{name}: {}", why.message)))?
+        };
         let Some(kind) = kind else { return Ok(Value::text(answer)) };
         answer_value(prog, kind, &answer, &format!("the answer of {name}"))
             .map_err(|why| unavailable(format!("{name}: {why}")))

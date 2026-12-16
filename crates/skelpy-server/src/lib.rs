@@ -119,7 +119,7 @@ pub fn serve(world: World, opts: Options) -> Result<Server, String> {
         if opts.at.is_some() { " --at" } else { "" },
     );
     let opts = Arc::new(opts);
-    let handle = host::start(world, opts.clone());
+    let handle = host::start(world, opts.clone(), runtime.handle().clone());
     let shared = Arc::new(routes::Shared {
         handle,
         opts,

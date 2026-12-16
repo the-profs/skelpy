@@ -184,6 +184,19 @@ impl World {
         self.snapshot(session, false)
     }
 
+    /// What the commits after a place in the log changed, as the one change the windows are sent next: a server sends
+    /// the commits of a turn as one patch. False when the events in memory do not reach back to the place.
+    pub fn changed_since(&mut self, seq: i64) -> bool {
+        let Some(changed) = self.patches_since(seq) else { return false };
+        let effect = self.st.log.last().map(|event| event.name.clone()).unwrap_or_default();
+        self.surf.last_patch_bytes = codec::size(&rec(changed.clone())).unwrap_or(usize::MAX);
+        self.surf.last_changed = changed;
+        self.surf.cause_caller = None;
+        self.surf.cause_before = Vec::new();
+        self.note_session(&effect, None);
+        true
+    }
+
     /// A window brought up to date is no longer behind.
     pub fn mark_caught_up(&mut self, name: &str) {
         if let Some(state) = self.st.sessions.get_mut(name)
