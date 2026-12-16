@@ -9,6 +9,7 @@ use skelpy_core::check::walk::walk_expr;
 use skelpy_core::eval::code::Code;
 use skelpy_core::syntax::ast::{self, CallRef, Expr, ExprKind, ItemKind, Param, Path, Step, Stmt, StmtKind};
 use skelpy_core::syntax::show::show_expr;
+use skelpy_core::value::personal::Mark;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -184,10 +185,11 @@ pub(crate) struct ParamOf {
     pub(crate) secret: bool,
 }
 
-/// An effect: its parameters, its `allow`, its other statements, how many places its frame has, the first its
-/// parameters, and what it holds while it runs.
+/// An effect: its declaration, by its place among the program's items, its parameters, its `allow`, its other
+/// statements, how many places its frame has, the first its parameters, and what it holds while it runs.
 #[derive(Debug)]
 pub(crate) struct EffectCode {
+    pub(crate) item: usize,
     pub(crate) name: Arc<str>,
     pub(crate) params: Vec<ParamOf>,
     pub(crate) allow: Option<Ex>,
@@ -257,6 +259,12 @@ pub(crate) struct Compiled {
     pub(crate) screen_at: HashMap<Arc<str>, usize>,
     pub(crate) messages: HashMap<String, MessageCode>,
     pub(crate) migrates: Vec<MigrateCode>,
+    /// What the program says of each field of each record, as sealing a value asks it, and whether any value of the
+    /// program can be a person's.
+    pub(crate) marks: HashMap<String, Vec<(String, skelpy_core::value::personal::Mark)>>,
+    pub(crate) personal: bool,
+    /// The version of each record, in the order of their names, as each event this world writes says it.
+    pub(crate) schema: Arc<Vec<(String, i64)>>,
     /// What each name the code reads and does not make is, by its place among them.
     pub(crate) sources: Vec<super::scope::Source>,
 }
@@ -284,6 +292,14 @@ impl Compiled {
             screen_at: HashMap::new(),
             messages: HashMap::new(),
             migrates: Vec::new(),
+            marks: HashMap::new(),
+            personal: false,
+            schema: {
+                let mut schema: Vec<(String, i64)> =
+                    prog.version.iter().map(|(name, version)| (name.clone(), *version)).collect();
+                schema.sort_by(|a, b| skelpy_core::text::order(&a.0, &b.0));
+                Arc::new(schema)
+            },
             sources: Vec::new(),
         };
         for name in prog.effects.keys() {
@@ -336,28 +352,10 @@ impl Compiled {
                 MessageCode { of: message.of.clone(), fields: message.fields.clone(), allow },
             );
         }
-        for at in &prog.migrates {
-            if let ItemKind::Migrate(step) = &prog.item(*at).kind {
-                // The names a step reads are the fields of the row it is given, and nothing else.
-                let mut fields: Vec<String> = Vec::new();
-                walk_expr(&step.body, &mut |e| {
-                    if let ExprKind::Name(name) = &e.kind
-                        && !fields.contains(name)
-                    {
-                        fields.push(name.clone());
-                    }
-                });
-                let params: Vec<&str> = fields.iter().map(String::as_str).collect();
-                let func = compiled.code.add(&step.body, &params);
-                compiled.migrates.push(MigrateCode {
-                    record: step.record.clone(),
-                    from: step.from,
-                    to: step.to,
-                    func,
-                    fields,
-                });
-            }
-        }
+        compiled.migrates = migrates_of(prog, &mut compiled.code);
+        compiled.marks = marks_of(prog);
+        compiled.personal = compiled.marks.values().flatten().any(|(_, mark)| matches!(mark, Mark::Personal { .. }))
+            || compiled.effects.iter().any(|effect| effect.params.iter().any(|param| param.personal.is_some()));
         compiled.sources = super::scope::sources(prog, &compiled);
         compiled
     }
@@ -375,7 +373,16 @@ impl Compiled {
         let body = self.block(prog, &effect.body, &mut scope, false);
         let mut needs = analyze_effect(prog, effect).needs;
         needs.extend(personal_locks(prog, effect));
+        // Each key once, the first of it kept, as a call takes them.
+        let mut seen: Vec<String> = Vec::new();
+        needs.retain(|need| {
+            let fresh = !seen.contains(&need.key);
+            seen.push(need.key.clone());
+            fresh
+        });
+        super::queue::sort_needs(&mut needs);
         EffectCode {
+            item: *prog.effects.get(&effect.name).unwrap_or(&usize::MAX),
             name: effect.name.as_str().into(),
             params: effect.params.iter().map(param_of).collect(),
             allow,
@@ -578,6 +585,13 @@ impl Compiled {
 }
 
 impl Compiled {
+    /// What the program says of a field of a record, as sealing a value asks it; with no field, whether the record is
+    /// the program's.
+    pub(crate) fn mark(&self, record: &str, field: &str) -> Mark {
+        let Some(fields) = self.marks.get(record) else { return Mark::NoRecord };
+        fields.iter().find(|(name, _)| *name == field).map_or(Mark::Plain, |(_, mark)| mark.clone())
+    }
+
     // The rows an expectation reads a field of, each before the ones inside it.
     fn rows(&mut self, expr: &Expr, scope: &Scope, out: &mut Vec<Row>) {
         let at = out.len();
@@ -593,6 +607,52 @@ impl Compiled {
             out[at].end = out.len();
         }
     }
+}
+
+// The steps of `migrate`, each a function of the fields of the row it is given.
+fn migrates_of(prog: &Program, code: &mut Code) -> Vec<MigrateCode> {
+    let mut out = Vec::new();
+    for at in &prog.migrates {
+        if let ItemKind::Migrate(step) = &prog.item(*at).kind {
+            // The names a step reads are the fields of the row it is given, and nothing else.
+            let mut fields: Vec<String> = Vec::new();
+            walk_expr(&step.body, &mut |e| {
+                if let ExprKind::Name(name) = &e.kind
+                    && !fields.contains(name)
+                {
+                    fields.push(name.clone());
+                }
+            });
+            let params: Vec<&str> = fields.iter().map(String::as_str).collect();
+            let func = code.add(&step.body, &params);
+            out.push(MigrateCode { record: step.record.clone(), from: step.from, to: step.to, func, fields });
+        }
+    }
+    out
+}
+
+// What the program says of each field of each record, as sealing a value asks it.
+fn marks_of(prog: &Program) -> HashMap<String, Vec<(String, Mark)>> {
+    let mut out = HashMap::new();
+    for name in prog.records.keys() {
+        let Some(record) = prog.record(name) else { continue };
+        let marks = record
+            .fields
+            .iter()
+            .map(|field| {
+                let mark = match &field.personal {
+                    #[allow(clippy::cast_possible_truncation)]
+                    Some(subject) => {
+                        Mark::Personal { subject: subject.clone(), keep: field.keep.map(|keep| keep as i64) }
+                    }
+                    None => Mark::Plain,
+                };
+                (field.name.clone(), mark)
+            })
+            .collect();
+        out.insert(name.to_string(), marks);
+    }
+    out
 }
 
 fn param_of(param: &Param) -> ParamOf {

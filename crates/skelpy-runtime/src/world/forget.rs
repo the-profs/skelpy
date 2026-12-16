@@ -32,13 +32,7 @@ pub(crate) fn is_forgotten(st: &State, who: &Value) -> bool {
 impl World {
     // Whether any value of the program can be a person's, so the marks are worth keeping.
     fn declares_personal(&self) -> bool {
-        let prog = &self.prog;
-        prog.records.keys().filter_map(|name| prog.record(name)).any(|r| r.fields.iter().any(|f| f.personal.is_some()))
-            || prog
-                .effects
-                .keys()
-                .filter_map(|name| prog.effect(name))
-                .any(|e| e.params.iter().any(|p| p.personal.is_some()))
+        self.c.personal
     }
 
     // The messages a forget sends: to each other log that took a message with the person in it, and to each service

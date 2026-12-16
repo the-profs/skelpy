@@ -110,7 +110,7 @@ impl World {
                 let mut next = current.clone();
                 let mut slots = Vec::new();
                 // Every row that answers to the key goes, as two rows of one key are one row to a key.
-                while let Some(slot) = next.find(&key) {
+                while let Some(slot) = next.find_to_write(&key) {
                     slots.push(slot);
                     next = next.remove(slot);
                 }
@@ -324,7 +324,7 @@ impl World {
                 let key = self.eval(key, frame, mode, caller)?;
                 let rows = self.st.read(root).items().clone();
                 // A field is written on a row that is there. A row is made whole, with `rows[id] <- Record { ... }`.
-                let Some(slot) = rows.find(&key) else {
+                let Some(slot) = rows.find_to_write(&key) else {
                     return Err(Thrown::Halt {
                         failure: "unavailable".into(),
                         detail: Some(format!("{name} has no row at that key, so its {field} is not written")),
@@ -347,7 +347,7 @@ impl World {
                     return Err(Thrown::halt("unavailable"));
                 }
                 let rows = self.st.read(root).items().clone();
-                let (next, slot) = if let Some(slot) = rows.find(&key) {
+                let (next, slot) = if let Some(slot) = rows.find_to_write(&key) {
                     (rows.set(slot, value), slot)
                 } else {
                     let next = rows.push(value);
@@ -381,12 +381,12 @@ impl World {
     // The parameters a write puts in a personal field are the person's whose field it is: the one the field's record
     // names, read from the row written. The first person a parameter is filed under keeps it.
     fn file(&mut self, files: &[String], written: &Value) {
-        let prog = self.prog.clone();
+        let c = &self.c;
+        // Whose a value is, and not until when: a filed parameter is the person's for as long as the log holds it.
         let mark = |record: &str, field: &str| -> Mark {
-            let Some(decl) = prog.record(record) else { return Mark::NoRecord };
-            match decl.fields.iter().find(|item| item.name == field).and_then(|item| item.personal.clone()) {
-                Some(subject) => Mark::Personal { subject, keep: None },
-                None => Mark::Plain,
+            match c.mark(record, field) {
+                Mark::Personal { subject, .. } => Mark::Personal { subject, keep: None },
+                other => other,
             }
         };
         let Some(subject) = subjects(&seal_value(written.clone(), &mark, None)).into_iter().next() else { return };

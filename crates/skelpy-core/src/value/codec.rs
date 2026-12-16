@@ -41,6 +41,17 @@ pub fn encode(value: &Value) -> Result<Vec<u8>, TooLong> {
     Ok(out)
 }
 
+/// How many bytes a value has, counted without making them, as a cap on what a commit writes reads it.
+///
+/// # Errors
+///
+/// As `encode`.
+pub fn size(value: &Value) -> Result<usize, TooLong> {
+    let mut count = Count(0);
+    write(value, &mut count)?;
+    Ok(count.0)
+}
+
 /// The one value the bytes hold.
 ///
 /// # Errors
@@ -72,40 +83,69 @@ pub fn decode_all(bytes: &[u8]) -> (Vec<Value>, usize) {
     (values, reader.at)
 }
 
-fn length(n: usize, out: &mut Vec<u8>) -> Result<(), TooLong> {
-    out.extend_from_slice(&u32::try_from(n).map_err(|_| TooLong)?.to_le_bytes());
+/// Where the bytes of a value go: a vector that keeps them, or a count of how many there are.
+trait Sink {
+    fn put(&mut self, bytes: &[u8]);
+    fn byte(&mut self, byte: u8);
+}
+
+impl Sink for Vec<u8> {
+    fn put(&mut self, bytes: &[u8]) {
+        self.extend_from_slice(bytes);
+    }
+
+    fn byte(&mut self, byte: u8) {
+        self.push(byte);
+    }
+}
+
+/// A count of the bytes a value has, which keeps none of them.
+struct Count(usize);
+
+impl Sink for Count {
+    fn put(&mut self, bytes: &[u8]) {
+        self.0 += bytes.len();
+    }
+
+    fn byte(&mut self, _byte: u8) {
+        self.0 += 1;
+    }
+}
+
+fn length(n: usize, out: &mut impl Sink) -> Result<(), TooLong> {
+    out.put(&u32::try_from(n).map_err(|_| TooLong)?.to_le_bytes());
     Ok(())
 }
 
-fn text(text: &str, out: &mut Vec<u8>) -> Result<(), TooLong> {
+fn text(text: &str, out: &mut impl Sink) -> Result<(), TooLong> {
     length(text.len(), out)?;
-    out.extend_from_slice(text.as_bytes());
+    out.put(text.as_bytes());
     Ok(())
 }
 
-fn write(value: &Value, out: &mut Vec<u8>) -> Result<(), TooLong> {
+fn write(value: &Value, out: &mut impl Sink) -> Result<(), TooLong> {
     match value {
-        Value::None => out.push(NONE),
-        Value::Bool(b) => out.extend_from_slice(&[BOOL, u8::from(*b)]),
+        Value::None => out.byte(NONE),
+        Value::Bool(b) => out.put(&[BOOL, u8::from(*b)]),
         Value::Int(n) => {
-            out.push(INT);
-            out.extend_from_slice(&n.to_le_bytes());
+            out.byte(INT);
+            out.put(&n.to_le_bytes());
         }
         Value::Text(s) => {
-            out.push(TEXT);
+            out.byte(TEXT);
             text(s, out)?;
         }
         Value::Id(bytes) => {
-            out.push(ID);
-            out.extend_from_slice(bytes);
+            out.byte(ID);
+            out.put(bytes);
         }
         Value::Money { amount, currency } => {
-            out.push(MONEY);
-            out.extend_from_slice(&amount.to_le_bytes());
+            out.byte(MONEY);
+            out.put(&amount.to_le_bytes());
             text(currency.as_str(), out)?;
         }
         Value::List(items) => {
-            out.push(LIST);
+            out.byte(LIST);
             length(items.len(), out)?;
             for item in items.iter() {
                 write(item, out)?;
@@ -113,11 +153,11 @@ fn write(value: &Value, out: &mut Vec<u8>) -> Result<(), TooLong> {
         }
         Value::Rec(rec) => {
             if let Some((name, version)) = &rec.ty {
-                out.push(TYPED);
+                out.byte(TYPED);
                 text(name, out)?;
-                out.extend_from_slice(&version.to_le_bytes());
+                out.put(&version.to_le_bytes());
             } else {
-                out.push(REC);
+                out.byte(REC);
             }
             length(rec.fields.len(), out)?;
             for (name, item) in &rec.fields {
@@ -126,35 +166,35 @@ fn write(value: &Value, out: &mut Vec<u8>) -> Result<(), TooLong> {
             }
         }
         Value::Tag(name) => {
-            out.push(TAG);
+            out.byte(TAG);
             text(name, out)?;
         }
         Value::Some(inner) => {
-            out.push(SOME);
+            out.byte(SOME);
             write(inner, out)?;
         }
         Value::Personal(personal) => {
             if let Some(day) = personal.until {
-                out.push(PERSONAL_UNTIL);
-                out.extend_from_slice(&day.to_le_bytes());
+                out.byte(PERSONAL_UNTIL);
+                out.put(&day.to_le_bytes());
             } else {
-                out.push(PERSONAL);
+                out.byte(PERSONAL);
             }
             write(&personal.subject, out)?;
             write(&personal.value, out)?;
         }
-        Value::Forgotten => out.push(FORGOTTEN),
-        Value::Sealed => out.push(SEALED),
+        Value::Forgotten => out.byte(FORGOTTEN),
+        Value::Sealed => out.byte(SEALED),
         Value::Locked(locked) => {
             if let Some(day) = locked.until {
-                out.push(LOCKED_UNTIL);
-                out.extend_from_slice(&day.to_le_bytes());
+                out.byte(LOCKED_UNTIL);
+                out.put(&day.to_le_bytes());
             } else {
-                out.push(LOCKED);
+                out.byte(LOCKED);
             }
             write(&locked.subject, out)?;
             length(locked.sealed.len(), out)?;
-            out.extend_from_slice(&locked.sealed);
+            out.put(&locked.sealed);
         }
     }
     Ok(())

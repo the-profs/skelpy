@@ -243,7 +243,7 @@ pub struct World {
     last_outcome: Outcome,
     gate_keys: HashSet<String>,
     gate_seen: HashMap<String, i64>,
-    usage: HashMap<String, queue::Bucket>,
+    usage: HashMap<queue::Quota, queue::Bucket>,
     cross_hash: HashMap<String, String>,
     done_cross: HashSet<String>,
     every: Vec<clock::EveryJob>,

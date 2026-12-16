@@ -31,60 +31,97 @@ pub enum Mark {
 /// `mark` says what the program says of a field of a record.
 #[must_use]
 pub fn seal_value(value: Value, mark: &impl Fn(&str, &str) -> Mark, now: Option<i64>) -> Value {
+    sealed(&value, mark, now).unwrap_or(value)
+}
+
+/// A value sealed as `seal_value` seals it, or none when it is sealed already, as most rows written are.
+#[must_use]
+pub fn sealed(value: &Value, mark: &impl Fn(&str, &str) -> Mark, now: Option<i64>) -> Option<Value> {
     match value {
         Value::List(_) | Value::Some(_) | Value::Personal(_) => {
-            value.map_children(&mut |child| seal_value(child, mark, now))
+            value.map_changed(&mut |child| sealed(child, mark, now))
         }
-        Value::Rec(rec) if rec.ty.is_some() => {
-            let Some((name, version)) = &rec.ty else { return Value::Rec(rec) };
+        Value::Rec(rec) => {
+            let (name, version) = rec.ty.as_ref()?;
             if mark(name, "") == Mark::NoRecord {
-                return Value::Rec(rec);
+                return None;
             }
             let fields = &rec.fields;
-            let sealed = fields
-                .iter()
-                .map(|(key, field)| {
-                    if matches!(field.reveal(), Value::Forgotten) || matches!(field, Value::Forgotten) {
-                        return (key.clone(), Value::Forgotten);
-                    }
-                    let inner = seal_value(field.reveal().clone(), mark, now);
-                    let Mark::Personal { subject, keep } = mark(name, key) else { return (key.clone(), inner) };
-                    let whose = fields
-                        .iter()
-                        .find(|(other, _)| **other == *subject)
-                        .map_or(Value::None, |(_, whose)| whose.reveal().clone());
-                    let kept = if let Value::Personal(personal) = field { personal.until } else { None };
-                    let until = match (keep, now) {
-                        (Some(keep), Some(now)) => {
-                            Some(kept.unwrap_or_else(|| (now + keep + DAY - 1).div_euclid(DAY) * DAY))
-                        }
-                        _ => None,
-                    };
-                    let personal = Personal { subject: whose, value: inner, until, readers: Vec::new() };
-                    (key.clone(), Value::Personal(Arc::new(personal)))
-                })
-                .collect();
-            Value::Rec(Arc::new(Rec { fields: sealed, ty: Some((name.clone(), *version)) }))
+            let mut out: Option<Vec<(Arc<str>, Value)>> = None;
+            for (at, (key, field)) in fields.iter().enumerate() {
+                if let Some(next) = sealed_field(fields, name, key, field, mark, now) {
+                    out.get_or_insert_with(|| fields.clone())[at] = (key.clone(), next);
+                }
+            }
+            out.map(|fields| Value::Rec(Arc::new(Rec { fields, ty: Some((name.clone(), *version)) })))
         }
-        other => other,
+        _ => None,
     }
+}
+
+// A field of a record of `name` sealed, or none when it is sealed already.
+fn sealed_field(
+    fields: &[(Arc<str>, Value)],
+    name: &str,
+    key: &str,
+    field: &Value,
+    mark: &impl Fn(&str, &str) -> Mark,
+    now: Option<i64>,
+) -> Option<Value> {
+    if matches!(field.reveal(), Value::Forgotten) || matches!(field, Value::Forgotten) {
+        return (!matches!(field, Value::Forgotten)).then_some(Value::Forgotten);
+    }
+    let revealed = field.reveal();
+    let inner = sealed(revealed, mark, now);
+    let Mark::Personal { subject, keep } = mark(name, key) else {
+        // A field that is not a person's holds its value as it is.
+        return match field {
+            Value::Personal(_) => Some(inner.unwrap_or_else(|| revealed.clone())),
+            _ => inner,
+        };
+    };
+    let whose =
+        fields.iter().find(|(other, _)| **other == *subject).map_or(Value::None, |(_, whose)| whose.reveal().clone());
+    let kept = if let Value::Personal(personal) = field { personal.until } else { None };
+    let until = match (keep, now) {
+        (Some(keep), Some(now)) => Some(kept.unwrap_or_else(|| (now + keep + DAY - 1).div_euclid(DAY) * DAY)),
+        _ => None,
+    };
+    if let Value::Personal(personal) = field
+        && inner.is_none()
+        && personal.subject == whose
+        && personal.until == until
+        && personal.readers.is_empty()
+    {
+        return None;
+    }
+    let value = inner.unwrap_or_else(|| revealed.clone());
+    Some(Value::Personal(Arc::new(Personal { subject: whose, value, until, readers: Vec::new() })))
 }
 
 /// The value with each person's value whose day has ended by `now` forgotten.
 #[must_use]
 pub fn clear_ended(value: Value, now: i64) -> Value {
+    ended(&value, now).unwrap_or(value)
+}
+
+fn ended(value: &Value, now: i64) -> Option<Value> {
     match value {
-        Value::Personal(personal) if personal.until.is_some_and(|day| day <= now) => Value::Forgotten,
-        other => other.map_children(&mut |child| clear_ended(child, now)),
+        Value::Personal(personal) if personal.until.is_some_and(|day| day <= now) => Some(Value::Forgotten),
+        other => other.map_changed(&mut |child| ended(child, now)),
     }
 }
 
 /// The value with each of a person's values forgotten.
 #[must_use]
 pub fn redact(value: Value, person: &Value) -> Value {
+    redacted(&value, person).unwrap_or(value)
+}
+
+fn redacted(value: &Value, person: &Value) -> Option<Value> {
     match value {
-        Value::Personal(personal) if personal.subject == *person => Value::Forgotten,
-        other => other.map_children(&mut |child| redact(child, person)),
+        Value::Personal(personal) if personal.subject == *person => Some(Value::Forgotten),
+        other => other.map_changed(&mut |child| redacted(child, person)),
     }
 }
 

@@ -149,7 +149,7 @@ pub fn rename_event(renames: &Renames, event: &Event) -> Event {
         return event.clone();
     }
     let mut schema: Vec<(String, i64)> = Vec::new();
-    for (name, version) in &event.schema {
+    for (name, version) in event.schema.iter() {
         let name = renamed(renames, name).to_string();
         match schema.iter_mut().find(|(known, _)| *known == name) {
             Some(held) => held.1 = *version,
@@ -206,7 +206,7 @@ pub fn rename_event(renames: &Renames, event: &Event) -> Event {
         result: rename_value(renames, &event.result),
         reads,
         writes,
-        schema,
+        schema: Arc::new(schema),
         schedule,
         declassify: rename_value(renames, &event.declassify),
         gate_key: rename_gate_key(renames, &event.gate_key),

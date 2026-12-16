@@ -86,8 +86,9 @@ pub struct Event {
     pub reads: Value,
     /// What it changed.
     pub writes: Value,
-    /// The version of each record when it was written, by its name, in the order the event gives them.
-    pub schema: Vec<(String, i64)>,
+    /// The version of each record when it was written, by its name, in the order the event gives them: shared by the
+    /// events written at the same versions.
+    pub schema: Arc<Vec<(String, i64)>>,
     /// What it sends.
     pub schedule: Value,
     /// The key of a gate's call, or of the message it took.
@@ -112,7 +113,7 @@ pub fn event_from(value: &Value) -> Event {
         result: Value::None,
         reads: list(Vec::new()),
         writes: record(Vec::new()),
-        schema: Vec::new(),
+        schema: Arc::default(),
         schedule: list(Vec::new()),
         gate_key: String::new(),
         declassify: Value::None,
@@ -144,15 +145,17 @@ pub fn event_from(value: &Value) -> Event {
         }
     }
     if let Some(Value::Rec(schema)) = schema {
+        let mut read: Vec<(String, i64)> = Vec::new();
         for (table, version) in &schema.fields {
             if let Value::Int(version) = version {
                 // A name given twice holds what it was given last, as an object of JavaScript does.
-                match event.schema.iter_mut().find(|(known, _)| **known == **table) {
+                match read.iter_mut().find(|(known, _)| **known == **table) {
                     Some(held) => held.1 = *version,
-                    None => event.schema.push((table.to_string(), *version)),
+                    None => read.push((table.to_string(), *version)),
                 }
             }
         }
+        event.schema = Arc::new(read);
     }
     event
 }

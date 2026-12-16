@@ -9,8 +9,9 @@ use skelpy_core::check::value_kind::argument_error;
 use skelpy_core::log::event::{CROSS, Event, apply_schedule, foreign_deliveries, record, text_of};
 use skelpy_core::log::outbox::fold_crossings;
 use skelpy_core::log::rows::{row_patch, row_patch_at, rows_known};
+use skelpy_core::syntax::ast::ItemKind;
 use skelpy_core::value::list::List;
-use skelpy_core::value::personal::{Mark, seal_value};
+use skelpy_core::value::personal::{Mark, seal_value, sealed};
 use skelpy_core::value::{Personal, Rec, Value, codec};
 use std::sync::Arc;
 
@@ -89,7 +90,9 @@ impl World {
         };
         // What a window sends is checked against what the effect asks for before anything reads it.
         let prog = self.prog.clone();
-        let decl = prog.effect(effect).expect("an effect the code has");
+        let ItemKind::Effect(decl) = &prog.item(self.c.effects[at].item).kind else {
+            return Ok(Outcome::Failed("unavailable".into()));
+        };
         if let Some(wrong) = argument_error(&prog, effect, &decl.params, &args, !self.is_clock(&caller)) {
             self.server_log(wrong);
             return Ok(Outcome::Failed("unavailable".into()));
@@ -186,10 +189,10 @@ impl World {
         let needs = queue::resolve_needs(&code.needs, &params, args, caller);
         let sent: Vec<Value> =
             args.iter().zip(&code.params).filter(|(_, param)| !param.secret).map(|(arg, _)| arg.clone()).collect();
-        let arg_bytes = codec::encode(&Value::List(sent.into())).map_or(usize::MAX, |bytes| bytes.len());
+        let arg_bytes = codec::size(&Value::List(sent.into())).unwrap_or(usize::MAX);
         self.depth += 1;
-        let held = match queue::acquire(&mut self.slots, &needs, 64, self.depth, self.st.time, &self.forced_full) {
-            Taken::Held(held) => held,
+        match queue::acquire(&mut self.slots, &needs, 64, self.depth, self.st.time, &self.forced_full) {
+            Taken::Held => {}
             Taken::Wait if self.is_clock(caller) || self.is_gate(caller) => {
                 self.depth -= 1;
                 return Ok(Outcome::Failed("busy".into()));
@@ -202,13 +205,13 @@ impl World {
                 self.depth -= 1;
                 return Ok(Outcome::Failed("busy".into()));
             }
-        };
+        }
         let outcome = self.held_body(at, as_, frame, args, caller, ids_from, arg_bytes);
         self.writes = None;
         self.st.draft = None;
         self.touched.iter_mut().for_each(|touched| *touched = None);
         self.depth -= 1;
-        queue::release(&mut self.slots, &held);
+        queue::release(&mut self.slots, &needs);
         // What a call that committed sent is delivered once it is on disk.
         if matches!(outcome, Ok(Outcome::Done(_))) && self.delivery.auto && !self.delivery.running {
             self.deliver_crossings()?;
@@ -313,12 +316,11 @@ impl World {
         if self.is_clock(caller) || self.is_gate(caller) {
             return true;
         }
-        let key = caller.key();
         let now = self.st.time;
         #[allow(clippy::cast_precision_loss)]
         let (calls, bytes, call_cap, byte_cap) = (1.0, bytes as f64, CALL_QUOTA as f64, BYTE_QUOTA as f64);
-        let call_key = format!("c:{key}");
-        let byte_key = format!("b:{key}");
+        let call_key = queue::Quota::calls(caller);
+        let byte_key = queue::Quota::bytes(caller);
         if !queue::has_room(&self.usage, &call_key, calls, call_cap, now)
             || !queue::has_room(&self.usage, &byte_key, bytes, byte_cap, now)
         {
@@ -363,8 +365,9 @@ impl World {
         for place in duplicates.into_iter().rev() {
             schedule.remove(place);
         }
-        let owner = caller.key();
         let added = schedule.iter().filter(|op| text_of(op, "op") == "after").count();
+        // Who sent what waits, by their hex, worked out only when anything waits or is sent.
+        let owner = if added > 0 || !self.st.pending.is_empty() { caller.key() } else { String::new() };
         let waiting = self.st.pending.iter().filter(|job| job.owner.as_deref() == Some(owner.as_str())).count();
         if waiting + added > AFTER_QUOTA {
             return Outcome::Failed("quota".into());
@@ -425,7 +428,7 @@ impl World {
             });
         }
         // The cap is on what one commit writes: the changed rows of a collection, not the collection.
-        let bytes = codec::encode(&Value::Rec(Arc::new(Rec::sorted(written)))).map_or(usize::MAX, |bytes| bytes.len());
+        let bytes = codec::size(&Value::Rec(Arc::new(Rec::sorted(written)))).unwrap_or(usize::MAX);
         if bytes > PATCH_MAX {
             self.tells.truncate(tells_before);
             self.server_log(format!("patch is {bytes} bytes, above {PATCH_MAX}"));
@@ -488,27 +491,16 @@ impl World {
 
     // A value sealed as the state keeps it: of a collection whose write says which rows it touched, those rows alone.
     fn seal_against(&self, before: &Value, value: Value, touched: Option<&Touched>, now: i64) -> Value {
-        let prog = self.prog.clone();
-        let mark = |record: &str, field: &str| -> Mark {
-            let Some(decl) = prog.record(record) else { return Mark::NoRecord };
-            match decl.fields.iter().find(|item| item.name == field) {
-                Some(item) => match &item.personal {
-                    #[allow(clippy::cast_possible_truncation)]
-                    Some(subject) => {
-                        Mark::Personal { subject: subject.clone(), keep: item.keep.map(|keep| keep as i64) }
-                    }
-                    None => Mark::Plain,
-                },
-                None => Mark::Plain,
-            }
-        };
+        let c = &self.c;
+        let mark = |record: &str, field: &str| -> Mark { c.mark(record, field) };
         match (before, &value, touched) {
             (Value::List(_), Value::List(rows), Some(Touched::Rows(slots))) => {
                 let mut rows = rows.clone();
                 for slot in slots {
-                    let Some(row) = rows.row(*slot) else { continue };
-                    let sealed = seal_value(row.clone(), &mark, Some(now));
-                    rows = rows.set(*slot, sealed);
+                    // A row sealed already, as a row of a record without a person's field is, stays where it is.
+                    if let Some(next) = rows.row(*slot).and_then(|row| sealed(row, &mark, Some(now))) {
+                        rows = rows.set(*slot, next);
+                    }
                 }
                 Value::List(rows)
             }
@@ -531,12 +523,10 @@ impl World {
         row_patch(&item.before, &item.sealed)
     }
 
-    // The version of each record, in the order of their names, as an event says the schema it was written in.
-    pub(crate) fn schema(&self) -> Vec<(String, i64)> {
-        let mut schema: Vec<(String, i64)> =
-            self.prog.version.iter().map(|(name, version)| (name.clone(), *version)).collect();
-        schema.sort_by(|a, b| skelpy_core::text::order(&a.0, &b.0));
-        schema
+    /// The version of each record, in the order of their names, as an event says the schema it was written in: one
+    /// list, shared by every event this world writes.
+    pub(crate) fn schema(&self) -> Arc<Vec<(String, i64)>> {
+        self.c.schema.clone()
     }
 
     // The arguments as the log keeps them: a person's parameter as theirs, and a secret not at all.
@@ -621,17 +611,17 @@ impl World {
         let needs = queue::resolve_needs(&code.needs, &params, &args, &caller);
         let sent: Vec<Value> =
             args.iter().zip(&code.params).filter(|(_, param)| !param.secret).map(|(arg, _)| arg.clone()).collect();
-        let arg_bytes = codec::encode(&Value::List(sent.into())).map_or(usize::MAX, |bytes| bytes.len());
+        let arg_bytes = codec::size(&Value::List(sent.into())).unwrap_or(usize::MAX);
         self.depth += 1;
         let saved_result = std::mem::take(&mut self.turn.result);
-        let held = match queue::acquire(&mut self.slots, &needs, 64, self.depth, self.st.time, &self.forced_full) {
-            Taken::Held(held) => held,
+        match queue::acquire(&mut self.slots, &needs, 64, self.depth, self.st.time, &self.forced_full) {
+            Taken::Held => {}
             Taken::Wait | Taken::Busy => {
                 self.turn.result = saved_result;
                 self.depth -= 1;
                 return Err(Thrown::halt("busy"));
             }
-        };
+        }
         let ran = if self.charge(&caller, arg_bytes) {
             self.run_stmts(&code.body, &mut frame, as_, &caller, Mode::Effect)
                 .map(|()| std::mem::take(&mut self.turn.result))
@@ -640,7 +630,7 @@ impl World {
         };
         self.turn.result = saved_result;
         self.depth -= 1;
-        queue::release(&mut self.slots, &held);
+        queue::release(&mut self.slots, &needs);
         ran.map(Outcome::Done)
     }
 

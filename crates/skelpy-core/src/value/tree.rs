@@ -106,37 +106,48 @@ impl<K: Ord + Clone, V: Clone> Node<K, V> {
     // The node with the entry put in, or its value replaced: whether it was new.
     fn insert(&self, key: K, value: V) -> (Grown<K, V>, bool) {
         match self {
-            Node::Leaf { keys, values } => {
-                let mut keys = keys.clone();
-                let mut values = values.clone();
-                let added = match keys.binary_search(&key) {
-                    Ok(at) => {
-                        values[at] = value;
-                        false
-                    }
-                    Err(at) => {
-                        keys.insert(at, key);
-                        values.insert(at, value);
-                        true
-                    }
-                };
-                (split_leaf(keys, values), added)
-            }
+            Node::Leaf { keys, values } => match keys.binary_search(&key) {
+                Ok(at) => {
+                    let mut values = values.clone();
+                    values[at] = value;
+                    ((Arc::new(Node::Leaf { keys: keys.clone(), values }), None), false)
+                }
+                Err(at) => {
+                    // The entries copied once, with room for the one put in among them.
+                    let mut grown_keys = Vec::with_capacity(keys.len() + 1);
+                    grown_keys.extend_from_slice(&keys[..at]);
+                    grown_keys.push(key);
+                    grown_keys.extend_from_slice(&keys[at..]);
+                    let mut grown_values = Vec::with_capacity(values.len() + 1);
+                    grown_values.extend_from_slice(&values[..at]);
+                    grown_values.push(value);
+                    grown_values.extend_from_slice(&values[at..]);
+                    (split_leaf(grown_keys, grown_values, at == keys.len()), true)
+                }
+            },
             Node::Branch { children, mins, counts } => {
                 let at = Self::child_of(mins, &key);
                 let ((child, sibling), added) = children[at].insert(key, value);
-                let mut children = children.clone();
-                let mut mins = mins.clone();
-                let mut counts = counts.clone();
-                mins[at] = child.min().clone();
-                counts[at] = child.count();
-                children[at] = child;
+                let room = children.len() + usize::from(sibling.is_some());
+                let mut new_children = Vec::with_capacity(room);
+                let mut new_mins = Vec::with_capacity(room);
+                let mut new_counts = Vec::with_capacity(room);
+                new_children.extend_from_slice(&children[..at]);
+                new_mins.extend_from_slice(&mins[..at]);
+                new_counts.extend_from_slice(&counts[..at]);
+                new_mins.push(child.min().clone());
+                new_counts.push(child.count());
+                new_children.push(child);
+                let last = at + 1 == children.len();
                 if let Some(sibling) = sibling {
-                    mins.insert(at + 1, sibling.min().clone());
-                    counts.insert(at + 1, sibling.count());
-                    children.insert(at + 1, sibling);
+                    new_mins.push(sibling.min().clone());
+                    new_counts.push(sibling.count());
+                    new_children.push(sibling);
                 }
-                (split_branch(children, mins, counts), added)
+                new_children.extend_from_slice(&children[at + 1..]);
+                new_mins.extend_from_slice(&mins[at + 1..]);
+                new_counts.extend_from_slice(&counts[at + 1..]);
+                (split_branch(new_children, new_mins, new_counts, last), added)
             }
         }
     }
@@ -189,12 +200,13 @@ impl<K: Ord + Clone, V: Clone> Node<K, V> {
 }
 
 // A leaf, split in two when it holds more than `B`: a leaf that grew at its end, as a list does, keeps `B` and gives one
-// away, so lists built one row after another fill their nodes.
-fn split_leaf<K: Clone, V: Clone>(mut keys: Vec<K>, mut values: Vec<V>) -> Grown<K, V> {
+// away, so lists built one row after another fill their nodes; one that grew inside, as an index does, splits in half,
+// so the next entries put in it find room.
+fn split_leaf<K: Clone, V: Clone>(mut keys: Vec<K>, mut values: Vec<V>, at_end: bool) -> Grown<K, V> {
     if keys.len() <= B {
         return (Arc::new(Node::Leaf { keys, values }), None);
     }
-    let at = if keys.len() == B + 1 { B } else { keys.len() / 2 };
+    let at = if at_end { B } else { keys.len() / 2 };
     let right_keys = keys.split_off(at);
     let right_values = values.split_off(at);
     (Arc::new(Node::Leaf { keys, values }), Some(Arc::new(Node::Leaf { keys: right_keys, values: right_values })))
@@ -204,11 +216,12 @@ fn split_branch<K: Clone, V: Clone>(
     mut children: Vec<Arc<Node<K, V>>>,
     mut mins: Vec<K>,
     mut counts: Vec<usize>,
+    at_end: bool,
 ) -> Grown<K, V> {
     if children.len() <= B {
         return (Arc::new(Node::Branch { children, mins, counts }), None);
     }
-    let at = if children.len() == B + 1 { B } else { children.len() / 2 };
+    let at = if at_end { B } else { children.len() / 2 };
     let right =
         Node::Branch { children: children.split_off(at), mins: mins.split_off(at), counts: counts.split_off(at) };
     (Arc::new(Node::Branch { children, mins, counts }), Some(Arc::new(right)))
@@ -224,9 +237,12 @@ impl<K: Ord + Clone, V: Clone> Tree<K, V> {
     /// A tree of entries given in the order of their keys, each key once, made in one pass with its nodes full.
     #[must_use]
     pub fn from_sorted(entries: impl IntoIterator<Item = (K, V)>) -> Tree<K, V> {
+        let entries = entries.into_iter();
+        // A short list is made with room for what it holds, and a long one a node at a time.
+        let first = entries.size_hint().0.min(B);
         let mut level: Vec<Arc<Node<K, V>>> = Vec::new();
-        let mut keys = Vec::with_capacity(B);
-        let mut values = Vec::with_capacity(B);
+        let mut keys = Vec::with_capacity(first);
+        let mut values = Vec::with_capacity(first);
         let mut len = 0;
         for (key, value) in entries {
             keys.push(key);
