@@ -10,7 +10,7 @@ use skelpy_runtime::world::operator::OperatorKey;
 use skelpy_runtime::world::serve::{new_token, wall_clock};
 use skelpy_runtime::world::{Dev, Ids, World};
 use skelpy_server::hand::ask_holder;
-use skelpy_server::{Cluster, Options, page, serve};
+use skelpy_server::{Cluster, Options, TlsFiles, page, serve};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -101,6 +101,11 @@ fn served(
     cluster: Option<Cluster>,
 ) -> End {
     let dir = Path::new(file).parent().map(Path::to_path_buf).filter(|dir| !dir.as_os_str().is_empty());
+    // TLS, when the deployment gives a certificate.
+    let tls = match TlsFiles::of_env(|name| std::env::var(name).ok()) {
+        Ok(tls) => tls,
+        Err(why) => return End::Failed(why),
+    };
     let opts = Options {
         file: Some(file.to_string()),
         dir: dir.unwrap_or_else(|| ".".into()),
@@ -114,6 +119,7 @@ fn served(
         trust_proxy: std::env::var("SKELPY_TRUST_PROXY").is_ok_and(|said| said == "1"),
         operator_token,
         cluster,
+        tls,
     };
     match serve(world, opts) {
         Ok(server) => server.wait(),

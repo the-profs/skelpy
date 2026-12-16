@@ -52,6 +52,8 @@ pub(crate) struct Shared {
     pub(crate) holder: String,
     /// On a node of a cluster, the way to the others.
     pub(crate) cluster: Option<Arc<Link>>,
+    /// TLS, when the server serves it.
+    pub(crate) tls: Option<Arc<crate::tls::Served>>,
 }
 
 /// The answer to a request, from the address of its socket.
@@ -600,12 +602,14 @@ async fn device(shared: &Arc<Shared>, req: &Request<Incoming>) -> (String, bool)
     }
 }
 
-// Whether a request came over https: to a proxy this server trusts, which says so in `x-forwarded-proto`. A browser
-// does not send a `Secure` cookie back over plain http, so one set on a plain connection would make every request a
-// stranger's; and a server reached by a name over plain http says once that its cookie cannot be `Secure` there.
+// Whether a request came over https: to this server, when it serves TLS, or to a proxy this server trusts, which says
+// so in `x-forwarded-proto`. A browser does not send a `Secure` cookie back over plain http, so one set on a plain
+// connection would make every request a stranger's; and a server reached by a name over plain http says once that its
+// cookie cannot be `Secure` there.
 fn secure(shared: &Shared, req: &Request<Incoming>) -> bool {
     let forwarded = header(req, "x-forwarded-proto").and_then(|said| said.rsplit(',').next()).map(str::trim);
-    let secure = shared.opts.trust_proxy && forwarded.is_some_and(|proto| proto.eq_ignore_ascii_case("https"));
+    let secure = shared.tls.is_some()
+        || (shared.opts.trust_proxy && forwarded.is_some_and(|proto| proto.eq_ignore_ascii_case("https")));
     let host = header(req, "host");
     if !secure && !page::loopback(host) && !shared.warned_plain.swap(true, Ordering::Relaxed) {
         eprintln!(

@@ -9,6 +9,7 @@ use crate::routes::{Answer, Shared, json, text};
 use http_body_util::{BodyExt, Full, Limited};
 use hyper::body::{Bytes, Incoming};
 use hyper::{Method, Request, StatusCode};
+use hyper_rustls::HttpsConnector;
 use hyper_util::client::legacy::Client;
 use hyper_util::client::legacy::connect::HttpConnector;
 use hyper_util::rt::TokioExecutor;
@@ -66,6 +67,8 @@ pub struct Cluster {
     own: String,
     nodes: Vec<Node>,
     key: String,
+    /// The authorities the nodes' certificates are held to beside the system's, `SKELPY_CLUSTER_CA`.
+    authorities: Vec<rustls::pki_types::CertificateDer<'static>>,
 }
 
 impl std::fmt::Debug for Cluster {
@@ -77,11 +80,13 @@ impl std::fmt::Debug for Cluster {
 
 impl Cluster {
     /// The cluster a server is a node of, from `SKELPY_NODES`, `SKELPY_NODE`, and `SKELPY_CLUSTER_KEY`, as `var` reads
-    /// them: none when no list is given. A node's address is on this machine until this build serves TLS; the key is
-    /// long enough not to be guessed.
+    /// them: none when no list is given. A node's address is https, but on this machine; the key is long enough not to
+    /// be guessed. The nodes' certificates are held to the authorities the system trusts, and to those in the file
+    /// `SKELPY_CLUSTER_CA` names, for a cluster with an authority of its own.
     ///
     /// # Errors
-    /// A list that is not one, a node this server is not, a key too short, or an address this build cannot reach.
+    /// A list that is not one, a node this server is not, a key too short, an address in clear to another machine, or
+    /// authorities that cannot be read.
     pub fn of_env(var: impl Fn(&str) -> Option<String>) -> Result<Option<Cluster>, String> {
         let Some(list) = var("SKELPY_NODES").map(|list| list.trim().to_string()).filter(|list| !list.is_empty()) else {
             return Ok(None);
@@ -109,14 +114,13 @@ impl Cluster {
                     node.name
                 ));
             }
-            if scheme == "https" {
-                return Err(format!(
-                    "node {} is reached over https, which this build does not speak between nodes yet: give the nodes on this machine their http address",
-                    node.name
-                ));
-            }
         }
-        Ok(Some(Cluster { own, nodes, key }))
+        let authorities =
+            match var("SKELPY_CLUSTER_CA").map(|path| path.trim().to_string()).filter(|path| !path.is_empty()) {
+                Some(path) => crate::tls::authorities(&path)?,
+                None => Vec::new(),
+            };
+        Ok(Some(Cluster { own, nodes, key, authorities }))
     }
 
     /// Where the program's domains are, from this node.
@@ -145,7 +149,7 @@ fn address_of(url: &str) -> Option<(String, String)> {
 /// requests it took, and what wakes those who wait for a copy or for something to send.
 pub(crate) struct Link {
     cluster: Cluster,
-    client: Client<HttpConnector, Full<Bytes>>,
+    client: Client<HttpsConnector<HttpConnector>, Full<Bytes>>,
     used: Mutex<Words>,
     /// Bumped each time a copy of another node is taken in, for a call that waits for one.
     copied: tokio::sync::watch::Sender<u64>,
@@ -161,17 +165,28 @@ struct Words {
 }
 
 impl Link {
-    pub(crate) fn new(cluster: Cluster) -> Link {
+    /// The way to the other nodes, over TLS to those whose address says https.
+    ///
+    /// # Errors
+    /// When the authorities the system trusts cannot be read.
+    pub(crate) fn new(cluster: Cluster) -> Result<Link, String> {
         let mut connector = HttpConnector::new();
         connector.set_nodelay(true);
+        connector.enforce_http(false);
+        let tls = crate::tls::to_nodes(&cluster.authorities)?;
+        let connector = hyper_rustls::HttpsConnectorBuilder::new()
+            .with_tls_config(tls)
+            .https_or_http()
+            .enable_http1()
+            .wrap_connector(connector);
         let client = Client::builder(TokioExecutor::new()).pool_idle_timeout(Duration::from_secs(90)).build(connector);
-        Link {
+        Ok(Link {
             cluster,
             client,
             used: Mutex::new(Words::default()),
             copied: tokio::sync::watch::Sender::new(0),
             kick: tokio::sync::Notify::new(),
-        }
+        })
     }
 
     // Whether a word is new, and from now on not.
