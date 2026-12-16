@@ -21,6 +21,7 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 
 ### Changed
 
+- `skelpy copy` says that the keys of the people stay beside the log, not in the copy, when the program keeps a person's value, where it named the file of keys when that file was there.
 - `skelpy map` and `skelpy security` order the readers of a field and the packages by their characters, the same on every system, where they followed the order of the system's language.
 - A gate has the same identity on every node of a cluster and in every log, as the clock and the operator have, where each log gave it one of its own; a log that already gave it one keeps it.
 - A checkpoint of the log no longer holds `nextOrd`, the next place among the messages of each sender it took, and one of 0.5.0 that holds it is read without it ([the log](docs/spec/log.md)): the order of an intention's messages is kept by the sender, which hands each once the one before it was taken.

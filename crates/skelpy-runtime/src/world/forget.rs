@@ -34,6 +34,12 @@ pub(crate) fn is_forgotten(st: &State, who: &Value) -> bool {
 }
 
 impl World {
+    /// Whether a person is forgotten: their forget is done, and nothing of them is left anywhere.
+    #[must_use]
+    pub fn forgotten(&self, who: &Value) -> bool {
+        is_forgotten(&self.st, who)
+    }
+
     // Whether any value of the program can be a person's, so the marks are worth keeping.
     fn declares_personal(&self) -> bool {
         self.c.personal

@@ -899,8 +899,8 @@ async function copy(sky: string, dest: string) {
   const copied = served ? { bytes: served.bytes ?? 0, path: served.path ?? dest } : copyLog(`${sky}.log`, dest);
   const check = World.reading(program, readLogBytes(copied.path));
   console.log(`copied ${copied.bytes} bytes, ${check.log.length} events, to ${copied.path}`);
-  // The copy holds each person's values sealed; the keys that open them are not in it.
-  if (existsSync(keysPath(`${sky}.log`))) console.log(`the keys of its people stay in ${keysPath(`${sky}.log`)}: back that file up apart`);
+  // The copy holds each person's values sealed, when the program keeps any; the keys that open them are not in it.
+  if ([...program.records.values()].some((record) => record.fields.some((field) => field.personal))) console.log("the keys of its people stay beside the log, not in the copy: back them up apart");
 }
 
 // A copy goes back in place of the log only while nothing holds the log, and only when it is a log of this program.

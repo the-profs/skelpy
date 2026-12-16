@@ -1,0 +1,77 @@
+//! A copy put back in place of a log (docs/spec/log.md, "A copy"), while nothing holds the log: a copy of a store, or a
+//! log the first build wrote, which is taken over as it is put back. The keys of the people stay the log's own: a copy
+//! holds none, and a person forgotten since the copy was made stays forgotten.
+
+use super::lock::{Held, Lock, holder};
+use super::store::copy_dir;
+use super::takeover::take_over;
+use std::path::{Path, PathBuf};
+
+// The parts of a store a copy replaces: what it holds, and not its keys, its lock, or who holds it.
+const PARTS: [&str; 3] = ["root", "segments", "checkpoints"];
+
+fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(suffix);
+    name.into()
+}
+
+/// A copy put back in place of the log at a path. A log the first build wrote is taken over first, so its people's
+/// keys are in the store; a copy in the first build's form is taken over beside it.
+///
+/// # Errors
+/// When a process holds the log, the copy is not there, or the disk refuses; the log is then as it was, but when the
+/// disk refused while the parts were swapped, which leaves the log's own beside them, ending `.old`.
+pub fn restore(log: &Path, copy: &Path) -> Result<(), String> {
+    let shown = log.display();
+    if let Some(held) = holder(log) {
+        return Err(format!("{shown} is open in process {}; stop it first", held.pid));
+    }
+    if !copy.exists() {
+        return Err(format!("no file {}", copy.display()));
+    }
+    take_over(log)?;
+    if !log.exists() {
+        std::fs::create_dir_all(log).map_err(|err| format!("{shown}: {err}"))?;
+    }
+    let _lock = Lock::take(log).map_err(|held| match held {
+        Held::By(_) => format!("{shown} is open in another process; stop it first"),
+        Held::Io(err) => format!("{shown}: {err}"),
+    })?;
+    // The copy, as a store, beside the log.
+    let made = with_suffix(log, ".restoring");
+    let trouble = |err: std::io::Error| format!("{}: {err}", made.display());
+    if made.exists() {
+        std::fs::remove_dir_all(&made).map_err(trouble)?;
+    }
+    if copy.is_dir() {
+        copy_dir(copy, &made).map_err(|err| format!("{}: {err}", made.display()))?;
+    } else {
+        let file = with_suffix(log, ".restoring.file");
+        std::fs::copy(copy, &file).map_err(|err| format!("{}: {err}", file.display()))?;
+        let taken = take_over(&file);
+        let kept = taken.as_ref().ok().and_then(|taken| taken.as_ref().map(|taken| taken.kept.clone()));
+        if let Some(kept) = kept {
+            let _ = std::fs::remove_file(kept);
+        }
+        taken?;
+        std::fs::rename(&file, &made).map_err(trouble)?;
+    }
+    // The parts of the log swapped for the copy's, its own kept aside until the copy's are in place.
+    let swap = |from: &Path, to: &Path| std::fs::rename(from, to).map_err(|err| format!("{}: {err}", from.display()));
+    for part in PARTS {
+        let own = log.join(part);
+        if own.exists() {
+            swap(&own, &with_suffix(&own, ".old"))?;
+        }
+    }
+    for part in PARTS {
+        swap(&made.join(part), &log.join(part))?;
+    }
+    for part in PARTS {
+        let old = with_suffix(&log.join(part), ".old");
+        let _ = if old.is_dir() { std::fs::remove_dir_all(&old) } else { std::fs::remove_file(&old) };
+    }
+    let _ = std::fs::remove_dir_all(&made);
+    Ok(())
+}

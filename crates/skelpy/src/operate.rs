@@ -101,7 +101,7 @@ fn program(given: &str) -> Result<(String, Arc<Program>), End> {
 
 /// A person or an organisation, by the 32 hex digits of their Id, and nothing near it: a wrong one would be someone
 /// else.
-fn id_from_hex(text: &str) -> Result<Value, String> {
+pub fn id_from_hex(text: &str) -> Result<Value, String> {
     if text.len() == 32
         && text.bytes().all(|b| b.is_ascii_hexdigit())
         && let Some(id) = Value::id_of_hex(&text.to_ascii_lowercase())
@@ -238,6 +238,136 @@ pub fn operator(args: &Parsed) -> End {
         1 => println!("1 window is no longer the operator"),
         n => println!("{n} windows are no longer the operator"),
     }
+    End::Code(0)
+}
+
+/// What a forget says: done, or done here while the services that delete a person have not yet said they did.
+fn forgotten_text(waiting: &[String]) -> String {
+    match waiting {
+        [] => "forgotten".into(),
+        [one] => format!(
+            "forgotten here; {one} has not yet said it deleted the person, and the server asks again until it does"
+        ),
+        many => format!(
+            "forgotten here; {} have not yet said they deleted the person, and the server asks again until they do",
+            many.join(" and ")
+        ),
+    }
+}
+
+/// Runs `skelpy forget`: through the server that holds the log, or on the log itself when none does.
+pub fn forget(args: &Parsed) -> End {
+    let id = match id_from_hex(&args.pos[0]) {
+        Ok(id) => id,
+        Err(why) => return End::Failed(why),
+    };
+    let (sky, prog) = match program(&args.pos[1]) {
+        Ok(found) => found,
+        Err(end) => return end,
+    };
+    let log = format!("{sky}.log");
+    let asked = record(vec![("effect", Value::text("forget")), ("args", Value::List(vec![id.clone()].into()))]);
+    match ask_local(&log, &asked) {
+        Ok(Some(answer)) => {
+            let waiting: Vec<String> = match answer.0.iter().find(|(name, _)| name == "erasing") {
+                Some((_, Json::List(items))) => items
+                    .iter()
+                    .filter_map(|item| if let Json::Text(text) = item { Some(text.clone()) } else { None })
+                    .collect(),
+                _ => Vec::new(),
+            };
+            return said_answer(&answer, &forgotten_text(&waiting));
+        }
+        Ok(None) => {}
+        Err(why) => return End::Failed(why),
+    }
+    let mut world = match World::open(&prog, Path::new(&log), Ids::Random) {
+        Ok(world) => world,
+        Err(why) => return End::Failed(why.join("\n")),
+    };
+    if let Some(dir) = Path::new(&log).parent().filter(|dir| !dir.as_os_str().is_empty()) {
+        world.outside.data_dir = dir.to_path_buf();
+    }
+    world.start_clock(wall_clock);
+    // A service that deletes a person is asked as the forget commits; a person is forgotten once each has said it did.
+    match world.operator_call("forget", vec![id.clone()], None, None, None) {
+        Outcome::Done(_) => said(true, None, None, &forgotten_text(&world.erasing(&id))),
+        Outcome::Failed(why) | Outcome::Rejected(why) => said(false, Some(&why), None, ""),
+        Outcome::Waiting => said(false, Some("busy"), None, ""),
+    }
+}
+
+/// Runs `skelpy copy`: the log written to another place, through the server that holds it, or by this process when none
+/// does; then read back with the program, which says how many events it holds.
+pub fn copy(args: &Parsed) -> End {
+    let (sky, prog) = match program(&args.pos[0]) {
+        Ok(found) => found,
+        Err(end) => return end,
+    };
+    let log = format!("{sky}.log");
+    let dest = args.pos[1].clone();
+    let absolute = std::path::absolute(&dest).map_or_else(|_| dest.clone(), |path| path.display().to_string());
+    let asked = record(vec![("op", Value::text("copy")), ("dest", Value::text(absolute.as_str()))]);
+    let copied = match ask_local(&log, &asked) {
+        Ok(Some(answer)) if answer.ok() => {
+            (answer.int("bytes").unwrap_or(0), answer.text("path").unwrap_or(&dest).to_string())
+        }
+        Ok(Some(answer)) => return End::Failed(answer.text("failure").unwrap_or("the copy failed").to_string()),
+        Ok(None) => {
+            let world = match World::open(&prog, Path::new(&log), Ids::Random) {
+                Ok(world) => world,
+                Err(why) => return End::Failed(why.join("\n")),
+            };
+            match world.copy_log(&dest) {
+                Ok((bytes, path)) => (i64::try_from(bytes).unwrap_or(i64::MAX), path),
+                Err(why) => return End::Failed(why),
+            }
+        }
+        Err(why) => return End::Failed(why),
+    };
+    let (bytes, path) = copied;
+    let events =
+        match World::reading(&prog, Path::new(&path)).and_then(|world| world.history().map_err(|why| vec![why])) {
+            Ok(events) => events.len(),
+            Err(why) => return End::Failed(why.join("\n")),
+        };
+    println!("copied {bytes} bytes, {events} events, to {path}");
+    // The copy holds each person's values sealed, when the program keeps any; the keys that open them are not in it.
+    let personal = prog
+        .records
+        .keys()
+        .filter_map(|name| prog.record(name))
+        .any(|record| record.fields.iter().any(|field| field.personal.is_some()));
+    if personal {
+        println!("the keys of its people stay beside the log, not in the copy: back them up apart");
+    }
+    End::Code(0)
+}
+
+/// Runs `skelpy restore`: a copy put back in place of the log, while nothing holds it, once it reads as a log of the
+/// program.
+pub fn restore(args: &Parsed) -> End {
+    let copy = args.pos[0].clone();
+    let (sky, prog) = match program(&args.pos[1]) {
+        Ok(found) => found,
+        Err(end) => return end,
+    };
+    let log = format!("{sky}.log");
+    if let Some(held) = holder(Path::new(&log)) {
+        return End::Failed(format!("{log} is open in process {}; stop it first", held.pid));
+    }
+    if !Path::new(&copy).exists() {
+        return End::Failed(format!("no file {copy}"));
+    }
+    let events =
+        match World::reading(&prog, Path::new(&copy)).and_then(|world| world.history().map_err(|why| vec![why])) {
+            Ok(events) => events.len(),
+            Err(why) => return End::Failed(why.join("\n")),
+        };
+    if let Err(why) = skelpy_runtime::log::restore::restore(Path::new(&log), Path::new(&copy)) {
+        return End::Failed(why);
+    }
+    println!("restored {events} events");
     End::Code(0)
 }
 

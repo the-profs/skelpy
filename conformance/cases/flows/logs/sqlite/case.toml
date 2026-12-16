@@ -38,7 +38,7 @@ stdout = "{\n  \"person\": \"33b26246dae90355da40b53e6d48d081\",\n  \"forgotten\
 
 [[step]]
 run = ["copy","app.sky","copy.log"]
-stdout = "copied 20480 bytes, 8 events, to copy.log\nthe keys of its people stay in app.sky.log.keys: back that file up apart\n"
+stdout = "copied {{int}} bytes, 8 events, to copy.log\nthe keys of its people stay beside the log, not in the copy: back them up apart\n"
 
 [[step]]
 run = ["restore","copy.log","app.sky"]

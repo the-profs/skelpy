@@ -9,8 +9,10 @@ mod args;
 mod check;
 mod dev;
 mod fix;
+mod graph;
 mod map;
 mod operate;
+mod person;
 mod place;
 mod processing;
 mod surface;
@@ -90,12 +92,17 @@ fn run(name: Option<&str>, argv: &[String]) -> End {
     match name {
         "check" => return check::run(&parsed),
         "call" => return operate::call(&parsed),
+        "copy" => return operate::copy(&parsed),
         "dev" => return dev::run(&parsed),
+        "forget" => return operate::forget(&parsed),
+        "graph" => return graph::run(&parsed),
         "map" => return map::run(&parsed),
         "operator" => return operate::operator(&parsed),
         "why" => return operate::why(&parsed),
+        "person" => return person::run(&parsed),
         "place" => return place::run(&parsed),
         "processing" => return processing::run(&parsed),
+        "restore" => return operate::restore(&parsed),
         "surface" => return surface::run(&parsed),
         "test" => return test::run(&parsed),
         _ => {}
