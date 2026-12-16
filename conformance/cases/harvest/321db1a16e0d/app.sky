@@ -1,0 +1,7 @@
+
+      shared count = 0
+      effect add() {
+        allow anyone
+        count <- count + 1
+      }
+    

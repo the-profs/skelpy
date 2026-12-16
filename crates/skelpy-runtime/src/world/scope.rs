@@ -265,7 +265,7 @@ impl Server<'_> {
                 Some(Err(why)) => Err(unavailable(format!("{name}: {why}"))),
                 _ => {
                     let ask = crate::outside::Ask::Read {
-                        databases: self.outside.databases.clone(),
+                        pools: self.outside.pools.clone(),
                         secret: secret.clone(),
                         address,
                         data_dir,
