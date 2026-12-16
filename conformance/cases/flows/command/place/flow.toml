@@ -1,0 +1,19 @@
+about = "place says where each domain of a program runs on many nodes, and with --nodes the node of each group, and says a list of nodes it cannot read"
+
+[[step]]
+run = ["place", "app.sky"]
+
+[[step]]
+run = ["place", "app.sky", "--nodes", "a,b,c"]
+
+[[step]]
+run = ["place", "app.sky", "--nodes", "north=http://north:4173, south"]
+
+[[step]]
+run = ["place", "app.sky", "--nodes", "a,a"]
+
+[[step]]
+run = ["place", "app.sky", "--nodes", "a b"]
+
+[[step]]
+run = ["place", "app.sky", "--nodes", ","]
