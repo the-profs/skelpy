@@ -24,15 +24,15 @@ impl World {
     /// The messages that are due delivered, round after round, until a round delivers none: order is kept within an
     /// intention, and a message that cannot be delivered now holds back the later ones of its own intention alone.
     pub(crate) fn deliver_crossings(&mut self) -> Result<usize, Thrown> {
-        if self.delivering {
+        if self.delivery.running {
             return Ok(0);
         }
-        self.delivering = true;
+        self.delivery.running = true;
         let outer = self.carrying;
         self.carrying = true;
         let delivered = self.deliver_rounds();
         self.carrying = outer;
-        self.delivering = false;
+        self.delivery.running = false;
         delivered
     }
 
@@ -88,7 +88,7 @@ impl World {
         if job.hash.is_empty() { self.hash_args(&job.args) } else { job.hash.clone() }
     }
 
-    fn receive(&mut self, job: &Crossing) -> Result<&'static str, Thrown> {
+    pub(crate) fn receive(&mut self, job: &Crossing) -> Result<&'static str, Thrown> {
         if job.kind == "forget" {
             return Ok("later");
         }
@@ -139,6 +139,13 @@ impl World {
         }
         let listed = self.st.outbox.delete(listed).expect("the message just found");
         self.last_crossing = Some(listed.clone());
+        if let Some((db, _)) = &listed.exec {
+            let db = db.clone();
+            self.st.outbox.add(listed);
+            return Err(Thrown::Error(format!(
+                "a write to the database {db} is not in the build in Rust yet; run this with `bun src/serve/cli.ts`"
+            )));
+        }
         let then = if listed.then_name.is_empty() { None } else { Some(&listed) };
         let ran = self.run_crossing(listed.tenant.as_ref(), &listed.name, &listed.args, None, then)?;
         match ran {

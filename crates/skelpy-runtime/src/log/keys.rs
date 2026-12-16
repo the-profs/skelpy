@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 /// The keys of the people of a log, each as 64 small hex digits, by its subject: the 32 small hex digits of a
 /// person's `Id`, or, for a value the program keeps for a time, those digits, `@`, and the end of its day.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Keys {
     keys: HashMap<String, String>,
 }

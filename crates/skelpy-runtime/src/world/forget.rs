@@ -113,6 +113,31 @@ impl World {
         self.remark_outbox();
     }
 
+    /// The marks found again from the whole of the state, the log, and the outbox, as after a log was read.
+    pub(crate) fn reindex(&mut self) {
+        self.st.marks.clear();
+        if !self.declares_personal() {
+            return;
+        }
+        let st = &mut self.st;
+        for (at, value) in st.shared.iter().enumerate() {
+            index_marks(&mut st.marks, &mut st.forget_done, value, &format!("name:{}", self.c.shared[at]));
+        }
+        for event in &st.log {
+            let domain = format!("log:{}", event.seq);
+            for value in [&event.writes, &event.args, &event.schedule, &event.result, &event.declassify] {
+                index_marks(&mut st.marks, &mut st.forget_done, value, &domain);
+            }
+        }
+        st.outbox.take_changes();
+        for (_, job) in st.outbox.iter() {
+            let domain = format!("msg:{}", job.key);
+            for arg in job.args.iter().chain(&job.else_args).chain(&job.then_args) {
+                index_marks(&mut st.marks, &mut st.forget_done, arg, &domain);
+            }
+        }
+    }
+
     // The marks of what a commit wrote, before a forget in it looks them up.
     pub(crate) fn reindex_live(&mut self, rewritten: &[Rewritten]) {
         if !self.declares_personal() {

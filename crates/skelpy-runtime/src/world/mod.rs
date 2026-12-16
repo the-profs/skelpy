@@ -11,14 +11,18 @@ mod clock;
 mod compile;
 mod crossing;
 mod forget;
+mod journal;
 mod queue;
 mod scope;
 mod session;
+mod simulate;
 mod stmt;
 mod tenant;
 mod test;
 
 pub use call::Outcome;
+pub use journal::Root;
+pub use simulate::{Broken, Random, Simulated};
 
 use compile::Compiled;
 use queue::Slots;
@@ -203,6 +207,16 @@ pub struct ServerLog {
     pub echo: bool,
 }
 
+/// How the messages a commit sends are delivered: at once, as a server delivers them, or one by one, in an order of
+/// its own, as a simulation does; and whether they are being delivered now, which a commit inside a delivery does not
+/// start again.
+#[derive(Clone, Copy, Debug)]
+pub struct Delivery {
+    /// Whether at once.
+    pub auto: bool,
+    running: bool,
+}
+
 /// A program running.
 pub struct World {
     prog: Arc<Program>,
@@ -245,8 +259,9 @@ pub struct World {
     running_every: Option<String>,
     // The commits of one pass of the clock are one change to the people watching.
     carrying: bool,
-    // Whether the messages are being delivered now, which a commit inside a delivery does not start again.
-    delivering: bool,
+    /// How the messages a commit sends are delivered.
+    pub delivery: Delivery,
+
     // The message taken last, whose key the call it runs is done under.
     last_crossing: Option<skelpy_core::log::event::Crossing>,
     // What the world calls itself in the messages it sends.
@@ -344,7 +359,7 @@ impl World {
             retries: HashMap::new(),
             running_every: None,
             carrying: false,
-            delivering: false,
+            delivery: Delivery { auto: true, running: false },
             last_crossing: None,
             origin,
             deliveries: Vec::new(),

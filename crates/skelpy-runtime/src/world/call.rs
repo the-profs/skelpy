@@ -210,7 +210,7 @@ impl World {
         self.depth -= 1;
         queue::release(&mut self.slots, &held);
         // What a call that committed sent is delivered once it is on disk.
-        if matches!(outcome, Ok(Outcome::Done(_))) && !self.delivering {
+        if matches!(outcome, Ok(Outcome::Done(_))) && self.delivery.auto && !self.delivery.running {
             self.deliver_crossings()?;
         }
         outcome
@@ -581,16 +581,16 @@ impl World {
     // After an event: the deliveries of other logs it took, the messages it sent and took, and the marks of the people
     // it wrote.
     pub(crate) fn note_event(&mut self, rewritten: Option<&[Rewritten]>) {
-        let Some(event) = self.st.log.last() else { return };
-        let found = foreign_deliveries(std::slice::from_ref(event), &[]);
+        let Some(event) = self.st.log.last().cloned() else { return };
+        let found = foreign_deliveries(std::slice::from_ref(&event), &[]);
         self.deliveries.extend(found);
         if let Some(rewritten) = rewritten {
             self.note_closed(rewritten);
         }
+        self.note_release(&event);
         let outbox = std::mem::take(&mut self.st.outbox);
-        let event = self.st.log.last().expect("the event just made");
         self.st.outbox =
-            fold_crossings(std::slice::from_ref(event), outbox, &mut self.done_cross, &mut self.cross_hash, true);
+            fold_crossings(std::slice::from_ref(&event), outbox, &mut self.done_cross, &mut self.cross_hash, true);
         if event.gate_key.starts_with(CROSS) {
             self.gate_keys.insert(event.gate_key.clone());
         }

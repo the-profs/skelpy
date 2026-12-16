@@ -423,6 +423,12 @@ impl Parsed {
     pub fn has(&self, flag: &str) -> bool {
         self.flags.iter().any(|(one, _)| *one == flag)
     }
+
+    /// The value a flag is given, when it is.
+    #[must_use]
+    pub fn value(&self, flag: &str) -> Option<&str> {
+        self.flags.iter().find(|(one, _)| *one == flag).and_then(|(_, value)| value.as_deref())
+    }
 }
 
 fn digits(text: &str, most: usize) -> bool {

@@ -11,7 +11,9 @@
 //!
 //! `--steps check,test` runs, of each case, only the steps that run those commands, and a case with none of them not
 //! at all: for a build that runs some of the commands yet, as the build in Rust while it is ported. A step it leaves
-//! out may make what a later one reads, so a flow that mixes commands is held whole only without it.
+//! out may make what a later one reads, so a flow that mixes commands is held whole only without it. `--skip` leaves
+//! out the cases it names, folders of cases, each said where it is run, for a step whose command is ported and that
+//! reaches what is not yet.
 
 mod case;
 mod http;
@@ -46,6 +48,15 @@ fn main() -> ExitCode {
         only = Some(list.split(',').map(str::to_string).collect());
         before.drain(at..=at + 1);
     }
+    let mut skip: Vec<PathBuf> = Vec::new();
+    if let Some(at) = before.iter().position(|arg| arg == "--skip") {
+        let Some(list) = before.get(at + 1).cloned() else {
+            eprintln!("usage: skelpy-conformance [--skip <case>,...] <cases>... -- <skelpy command>...");
+            return ExitCode::from(2);
+        };
+        skip = list.split(',').map(PathBuf::from).collect();
+        before.drain(at..=at + 1);
+    }
     let paths: Vec<PathBuf> = before.iter().map(PathBuf::from).collect();
     let command: Vec<String> = args[split + 1..].iter().map(|word| absolute(word)).collect();
     if paths.is_empty() || command.is_empty() {
@@ -59,6 +70,12 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    // A case named to be left out that is not a case is a mistake of the list, said rather than passed over.
+    if let Some(stray) = skip.iter().find(|folder| !cases.contains(folder)) {
+        eprintln!("skelpy-conformance: {} is not a case of the folders given", stray.display());
+        return ExitCode::from(2);
+    }
+    let cases: Vec<PathBuf> = cases.into_iter().filter(|folder| !skip.contains(folder)).collect();
     let cases: Vec<PathBuf> = match &only {
         Some(only) => cases
             .into_iter()

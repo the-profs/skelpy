@@ -230,6 +230,17 @@ pub(crate) struct MessageCode {
     pub(crate) allow: Option<Ex>,
 }
 
+/// A step of `migrate`: the record, the version it goes from, the one it goes to, and its body as a function of the
+/// names it reads, each a field of the row it is given.
+#[derive(Debug)]
+pub(crate) struct MigrateCode {
+    pub(crate) record: String,
+    pub(crate) from: i64,
+    pub(crate) to: i64,
+    pub(crate) func: usize,
+    pub(crate) fields: Vec<String>,
+}
+
 /// A program compiled for the world.
 pub(crate) struct Compiled {
     pub(crate) code: Code,
@@ -245,6 +256,7 @@ pub(crate) struct Compiled {
     pub(crate) screens: Vec<ScreenCode>,
     pub(crate) screen_at: HashMap<Arc<str>, usize>,
     pub(crate) messages: HashMap<String, MessageCode>,
+    pub(crate) migrates: Vec<MigrateCode>,
     /// What each name the code reads and does not make is, by its place among them.
     pub(crate) sources: Vec<super::scope::Source>,
 }
@@ -271,6 +283,7 @@ impl Compiled {
             screens: Vec::new(),
             screen_at: HashMap::new(),
             messages: HashMap::new(),
+            migrates: Vec::new(),
             sources: Vec::new(),
         };
         for name in prog.effects.keys() {
@@ -322,6 +335,28 @@ impl Compiled {
                 name.to_string(),
                 MessageCode { of: message.of.clone(), fields: message.fields.clone(), allow },
             );
+        }
+        for at in &prog.migrates {
+            if let ItemKind::Migrate(step) = &prog.item(*at).kind {
+                // The names a step reads are the fields of the row it is given, and nothing else.
+                let mut fields: Vec<String> = Vec::new();
+                walk_expr(&step.body, &mut |e| {
+                    if let ExprKind::Name(name) = &e.kind
+                        && !fields.contains(name)
+                    {
+                        fields.push(name.clone());
+                    }
+                });
+                let params: Vec<&str> = fields.iter().map(String::as_str).collect();
+                let func = compiled.code.add(&step.body, &params);
+                compiled.migrates.push(MigrateCode {
+                    record: step.record.clone(),
+                    from: step.from,
+                    to: step.to,
+                    func,
+                    fields,
+                });
+            }
         }
         compiled.sources = super::scope::sources(prog, &compiled);
         compiled

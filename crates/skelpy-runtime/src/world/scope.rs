@@ -79,6 +79,8 @@ pub(crate) enum Mode {
     Plain,
     /// The shared state alone, without the server, as a window's start values are worked out.
     Window,
+    /// No name but the row's, as a step of `migrate` reads it, whose records are of the version it goes to.
+    Migrate(i64),
 }
 
 /// The names of an evaluation.
@@ -96,6 +98,9 @@ pub(crate) struct Scope<'a> {
 impl Names for Scope<'_> {
     fn value(&self, name: Global<'_>) -> Option<&Value> {
         let source = self.c.sources.get(name.at as usize).copied().unwrap_or(Source::Other);
+        if matches!(self.mode, Mode::Migrate(_)) {
+            return None;
+        }
         if let Source::Shared(at) = source {
             return Some(self.st.read(at));
         }
@@ -164,6 +169,8 @@ pub(crate) struct Server<'a> {
     pub(crate) next_id: &'a mut u32,
     pub(crate) spare: &'a mut Machine,
     pub(crate) inside: bool,
+    /// The version every record made is of, as a step of `migrate` makes them.
+    pub(crate) made_at: Option<i64>,
 }
 
 impl Hooks for Server<'_> {
@@ -183,7 +190,7 @@ impl Hooks for Server<'_> {
     }
 
     fn version(&self, record: &str) -> Option<i64> {
-        self.prog.version.get(record).copied()
+        self.made_at.or_else(|| self.prog.version.get(record).copied())
     }
 
     fn pure_depth(&self) -> Option<usize> {
@@ -302,6 +309,7 @@ impl Hooks for Server<'_> {
                 next_id: self.next_id,
                 spare: &mut Machine::new(),
                 inside: self.inside,
+                made_at: self.made_at,
             };
             let held = self.spare.run(&self.c.code, allow.func, fields, &mut server, names)?;
             if !held.is_truthy() {
@@ -334,8 +342,8 @@ impl Hooks for Server<'_> {
 }
 
 impl World {
-    /// The value of an expression of the code, given the frame whose names it reads.
-    pub(crate) fn eval(&mut self, ex: &Ex, frame: &[Value], mode: Mode, caller: &Value) -> Result<Value, Thrown> {
+    // The names and the hooks of an evaluation, and the machine that runs it, each a part of the world of its own.
+    fn evaluation<'w>(&'w mut self, mode: Mode, caller: &'w Value) -> (Scope<'w>, Server<'w>, &'w mut Machine) {
         let World { prog, c, st, turn, rel, keys, ids, next_id, machine, spare, effect_texts, .. } = self;
         let scope = Scope {
             c,
@@ -347,10 +355,31 @@ impl World {
             history: OnceCell::new(),
             presence: OnceCell::new(),
         };
-        let mut server =
-            Server { prog, c, st, turn, rel, keys, ids: *ids, next_id, spare, inside: mode != Mode::Window };
+        let server = Server {
+            prog,
+            c,
+            st,
+            turn,
+            rel,
+            keys,
+            ids: *ids,
+            next_id,
+            spare,
+            inside: !matches!(mode, Mode::Window | Mode::Migrate(_)),
+            made_at: match mode {
+                Mode::Migrate(to) => Some(to),
+                _ => None,
+            },
+        };
+        (scope, server, machine)
+    }
+
+    /// The value of an expression of the code, given the frame whose names it reads.
+    pub(crate) fn eval(&mut self, ex: &Ex, frame: &[Value], mode: Mode, caller: &Value) -> Result<Value, Thrown> {
+        let code = self.c.clone();
+        let (scope, mut server, machine) = self.evaluation(mode, caller);
         let args = ex.args.iter().map(|slot| frame[usize::from(*slot)].clone());
-        Ok(machine.run(&c.code, ex.func, args, &mut server, &scope)?)
+        Ok(machine.run(&code.code, ex.func, args, &mut server, &scope)?)
     }
 
     /// The value of a condition, and the values of the names it binds when it holds.
@@ -362,20 +391,16 @@ impl World {
         caller: &Value,
         binds: &mut Vec<Value>,
     ) -> Result<Value, Thrown> {
-        let World { prog, c, st, turn, rel, keys, ids, next_id, machine, spare, effect_texts, .. } = self;
-        let scope = Scope {
-            c,
-            st,
-            effects: effect_texts,
-            caller,
-            now: Value::Int(st.now()),
-            mode,
-            history: OnceCell::new(),
-            presence: OnceCell::new(),
-        };
-        let mut server =
-            Server { prog, c, st, turn, rel, keys, ids: *ids, next_id, spare, inside: mode != Mode::Window };
+        let code = self.c.clone();
+        let (scope, mut server, machine) = self.evaluation(mode, caller);
         let args = ex.args.iter().map(|slot| frame[usize::from(*slot)].clone());
-        Ok(machine.run_bound(&c.code, ex.func, args, &mut server, &scope, binds)?)
+        Ok(machine.run_bound(&code.code, ex.func, args, &mut server, &scope, binds)?)
+    }
+
+    /// The value of a function of the code given its arguments, as a step of `migrate` or a message's `allow` is.
+    pub(crate) fn eval_with(&mut self, func: usize, args: Vec<Value>, mode: Mode) -> Result<Value, Thrown> {
+        let code = self.c.clone();
+        let (scope, mut server, machine) = self.evaluation(mode, &Value::None);
+        Ok(machine.run(&code.code, func, args, &mut server, &scope)?)
     }
 }

@@ -69,13 +69,14 @@ jobs:
         run: rustup toolchain install
       - name: The cases, against the TypeScript build
         run: cargo run --locked --release -p skelpy-conformance -- conformance/cases -- bun src/serve/cli.ts
-      # What the Rust build runs yet, held as the TypeScript build is: `check` and `place` of every program of the cases, and the
-      # flows that are only `check` (docs/foundation-roadmap.md, step B3).
-      - name: The steps of check, against the Rust build
+      # What the Rust build runs yet, held as the TypeScript build is: `check`, `place`, and `test` of every program of
+      # the cases, and the flows that are only those (docs/foundation-roadmap.md, steps B3 and B6). The cases left out
+      # reach what is not yet ported: a database or a service (B7), and commands of the tools (B10).
+      - name: The steps of check, place, and test, against the Rust build
         shell: bash
         run: |
           cargo build --locked --release -p skelpy
-          cargo run --locked --release -p skelpy-conformance -- --steps check,place conformance/cases/check conformance/cases/harvest conformance/cases/flows/command/fix conformance/cases/flows/command/views conformance/cases/flows/eval -- target/release/skelpy${{ runner.os == 'Windows' && '.exe' || '' }}
+          cargo run --locked --release -p skelpy-conformance -- --steps check,place,test --skip conformance/cases/flows/command/packages,conformance/cases/flows/projects/courses,conformance/cases/harvest/6d408aaaa012,conformance/cases/harvest/8cc4614ae2c9,conformance/cases/harvest/f72951b6405e conformance/cases/check conformance/cases/harvest conformance/cases/flows/command conformance/cases/flows/examples conformance/cases/flows/projects conformance/cases/flows/eval -- target/release/skelpy${{ runner.os == 'Windows' && '.exe' || '' }}
       # The harvested cases and the flows are what the TypeScript build says today: made again, they are what is
       # committed.
       - name: The harvest and the flows are current

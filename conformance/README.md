@@ -21,6 +21,10 @@ that mixes commands is held whole only without it:
 cargo run -p skelpy-conformance -- --steps check conformance/cases -- target/debug/skelpy
 ```
 
+`--skip` leaves out the cases it names, for a case whose step runs a command that is ported and reaches what is not
+yet, a database while B7 is to come; CI names each where it runs the Rust build, and a name that is not a case of the
+folders given is a mistake of the list.
+
 ## A case
 
 A case is a folder of `cases/`: the files of a program, and `case.toml`, which says what is run and what it gives.
