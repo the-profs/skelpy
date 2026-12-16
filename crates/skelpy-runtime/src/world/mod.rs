@@ -31,6 +31,7 @@ pub mod window;
 
 pub use call::{Kept, Outcome, Woken};
 pub use journal::Root;
+pub use node::Elsewhere;
 pub use simulate::{Broken, ClusterRun, Random, Simulated};
 
 use compile::Compiled;

@@ -10,7 +10,7 @@ use skelpy_runtime::world::operator::OperatorKey;
 use skelpy_runtime::world::serve::{new_token, wall_clock};
 use skelpy_runtime::world::{Dev, Ids, World};
 use skelpy_server::hand::ask_holder;
-use skelpy_server::{Options, page, serve};
+use skelpy_server::{Cluster, Options, page, serve};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -51,9 +51,23 @@ pub fn run(args: &Parsed) -> End {
             return End::Failed(why);
         }
         world.dev = Dev { causes: true, audits: true, slow: args.has("--slow") };
-        return served(world, &file, port, args, None, operator_token, Some(at));
+        // A world shown as it was at an instant runs nothing, so it is no node of a cluster: it sends and takes nothing.
+        return served(world, &file, port, args, None, operator_token, Some(at), None);
     }
-    let opened = if args.has("--take-over") { take_over(&prog, &log, port) } else { open(&prog, &log) };
+    // The cluster this server is a node of, from the environment the operator gives it.
+    let cluster = match Cluster::of_env(|name| std::env::var(name).ok()) {
+        Ok(cluster) => cluster,
+        Err(why) => return End::Failed(why),
+    };
+    let opened = match &cluster {
+        Some(_) if args.has("--take-over") => Err(
+            "a node of a cluster does not take over another's log yet: its nodes are updated one by one, stopped and started"
+                .to_string(),
+        ),
+        Some(cluster) => open_node(&prog, &log, cluster),
+        None if args.has("--take-over") => take_over(&prog, &log, port),
+        None => open(&prog, &log),
+    };
     let mut world = match opened {
         Ok(world) => world,
         Err(why) => return End::Failed(why),
@@ -71,10 +85,11 @@ pub fn run(args: &Parsed) -> End {
         Err(why) => return End::Failed(why),
     }
     world.start_clock(wall_clock);
-    served(world, &file, port, args, Some(log), operator_token, None)
+    served(world, &file, port, args, Some(log), operator_token, None, cluster)
 }
 
 // The world served, until the process ends.
+#[expect(clippy::too_many_arguments, reason = "how dev was started, as the server is told it")]
 fn served(
     world: World,
     file: &str,
@@ -83,6 +98,7 @@ fn served(
     log: Option<String>,
     operator_token: String,
     at: Option<i64>,
+    cluster: Option<Cluster>,
 ) -> End {
     let dir = Path::new(file).parent().map(Path::to_path_buf).filter(|dir| !dir.as_os_str().is_empty());
     let opts = Options {
@@ -97,6 +113,7 @@ fn served(
         runtime: page::RUNTIME_JS.to_string(),
         trust_proxy: std::env::var("SKELPY_TRUST_PROXY").is_ok_and(|said| said == "1"),
         operator_token,
+        cluster,
     };
     match serve(world, opts) {
         Ok(server) => server.wait(),
@@ -132,6 +149,18 @@ fn port_of(args: &Parsed) -> Result<u16, Usage> {
 
 fn open(prog: &Arc<skelpy_core::check::program::Program>, log: &str) -> Result<World, String> {
     World::open(prog, Path::new(log), Ids::Random).map_err(|why| why.join("\n"))
+}
+
+// A node of a cluster on its log, whose rows are checked against the list of nodes: a node does not move rows.
+fn open_node(prog: &Arc<skelpy_core::check::program::Program>, log: &str, cluster: &Cluster) -> Result<World, String> {
+    let placed = Arc::new(cluster.placed(prog)?);
+    let world = World::open_node(prog, Path::new(log), Ids::Random, placed).map_err(|why| why.join("\n"))?;
+    match world.misplaced() {
+        Some(away) => {
+            Err(format!("{away}: a node does not move rows, so give it the list of nodes the log was written with"))
+        }
+        None => Ok(world),
+    }
 }
 
 // A new version that takes the place of the server that holds the log (docs/design/updates.md): checked against the

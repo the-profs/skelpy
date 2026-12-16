@@ -134,6 +134,21 @@ impl World {
         outcome
     }
 
+    /// Where a call of the operator runs when another node holds its domain, in the organisation it names.
+    pub fn operator_route(&mut self, effect: &str, args: &[Value], tenant: Option<&Value>) -> Option<super::Elsewhere> {
+        let outer = std::mem::replace(&mut self.given_tenant, tenant.cloned().map_or(Given::Not, Given::In));
+        let operator = self.st.operator_id.clone();
+        let away = self.route_of(effect, "operator", args, Some(operator));
+        self.given_tenant = outer;
+        away
+    }
+
+    /// The Id of the operator, the person of every device linked to the operator's window.
+    #[must_use]
+    pub fn operator_id(&self) -> &Value {
+        &self.st.operator_id
+    }
+
     /// The services a forget asked to delete a person that have not said they did.
     #[must_use]
     pub fn erasing(&self, id: &Value) -> Vec<String> {
