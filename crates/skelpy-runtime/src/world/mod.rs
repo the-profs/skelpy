@@ -406,8 +406,9 @@ pub struct World {
     base: Option<checkpoint::Base>,
     // The node of a cluster this world is, with what it reaches of the others: none for a server alone.
     node: Option<Box<node::Node>>,
-    // The databases, models, and services the program reaches.
-    outside: crate::outside::Outside,
+    /// The databases, models, and services the program reaches, with the folder a file of SQLite is read from; a test
+    /// gives a database or a service its own here.
+    pub outside: crate::outside::Outside,
 }
 
 /// What the windows are sent under `skelpy dev`, which a built server sends none of.

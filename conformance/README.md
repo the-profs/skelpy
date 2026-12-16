@@ -234,7 +234,7 @@ that ports that code, whose *Done when* waits on it. A program each test loads i
 | `cli` | flows: the command, its help, and its mistakes | B10 |
 | `client` | none: the client's functions | B9 |
 | `cluster` | flows: two nodes, a call of a value the other holds; `spec/cluster.jsonl` | B6, the simulated network |
-| `databases` | none yet: they need PostgreSQL and MySQL | B7, with cases against the three databases |
+| `databases` | `databases/`: the statements of `check --db`, and TLS in each mode, against PostgreSQL and MySQL in their jobs of CI; `flows/command/checkdb`, against SQLite | B7: `crates/skelpy-runtime/tests/sqlite.rs`, a file of SQLite reached by a world, and `postgres.rs` and `mysql.rs`, the clients against the servers of the jobs, each mode of TLS with them |
 | `diagnostics`, `errors`, `names`, `types`, `kinds`, `fields`, `moved`, `wire`, `widget` | harvest: what `check` says of each program; flows: `explain`, `check --fix` | B3, the checker's inside |
 | `durability`, `keys`, `store`, `person` | flows: logs of every store, a checkpoint, forget, copy, restore | B5 |
 | `eval` | none: it says `spec/eval.jsonl` is current | B4, by the record it holds current |
@@ -246,7 +246,7 @@ that ports that code, whose *Done when* waits on it. A program each test loads i
 | `modules`, `packages` | harvest; flows: `move`, `graph`, the packages | B3 and B10 |
 | `order` | none: the windows of `spec/world.jsonl` sort their flows in it | B6, the order of a flow's rows, in `crates/skelpy-core/src/value/order.rs` |
 | `operate`, `security` | flows: `mcp`, gates, refused calls, `security` | B8 and B10 |
-| `outside` | harvest | B7, models and services |
+| `outside` | harvest; the stand-ins at `memory://` in `spec/world.jsonl` | B7: the stand-ins by the record, and the clients over HTTP, with a world whose service answers from this machine, by `crates/skelpy-runtime/tests/http.rs` |
 | `protocols` | `docs/spec/protocols.md`, against the routes, the frames, and the tools; flows: windows, the operator, gates, a cluster, `mcp` | B8, B9, and B10, each with its side |
 | `recap` | harvest; flows where a fix is a command's | each with its area |
 | `schema` | none: it says `spec/schema.jsonl` is current | B6, by the record it holds current |
