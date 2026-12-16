@@ -1,0 +1,542 @@
+{
+  "tools": [
+    {
+      "name": "list_sections",
+      "title": "List the documentation",
+      "description": "The sections of Skelpy's reference and guide, for this version of skelpy, each with its id and its first line. Call it first, then get_documentation for what the task needs.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "get_documentation",
+      "title": "Read the documentation",
+      "description": "The text of the sections named, by the ids list_sections gives, such as reference/databases or guide/tests.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sections": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1
+          }
+        },
+        "required": [
+          "sections"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "check",
+      "title": "Check a program",
+      "description": "Compile a program and give every mistake, each with its file, line, column, reason, what to try, its kind, and the edits that mend it when the compiler is sure of them. Give the path of the program; give source too to check that text as the program's file without writing it, for a file that is on disk or not yet. Call it after every change.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "The program's .sky file, or its folder with a sky.json that names it, that sky.json, or one of its views; relative to the folder the server runs in, and inside it."
+          },
+          "source": {
+            "type": "string",
+            "description": "The text of the program's file, checked in place of what is on disk."
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "file": {
+                  "type": "string"
+                },
+                "line": {
+                  "type": "integer"
+                },
+                "col": {
+                  "type": "integer"
+                },
+                "reason": {
+                  "type": "string"
+                },
+                "help": {
+                  "type": "string"
+                },
+                "kind": {
+                  "type": "string",
+                  "description": "The kind of mistake: get_documentation errors/<kind> gives its page."
+                },
+                "fix": {
+                  "type": "object",
+                  "description": "Edits the compiler is sure of, in the error's file. Lines and columns count from 1; endCol is the first character after the text replaced.",
+                  "properties": {
+                    "title": {
+                      "type": "string"
+                    },
+                    "edits": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "line": {
+                            "type": "integer"
+                          },
+                          "col": {
+                            "type": "integer"
+                          },
+                          "endLine": {
+                            "type": "integer"
+                          },
+                          "endCol": {
+                            "type": "integer"
+                          },
+                          "text": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "line",
+                          "col",
+                          "endLine",
+                          "endCol",
+                          "text"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "title",
+                    "edits"
+                  ]
+                }
+              },
+              "required": [
+                "file",
+                "line",
+                "col",
+                "reason"
+              ]
+            }
+          }
+        },
+        "required": [
+          "ok",
+          "errors"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "test",
+      "title": "Run a program's tests",
+      "description": "Run the test blocks of a program, in memory: no log is written and no server is started. Gives each failure.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "The program's .sky file, or its folder with a sky.json that names it, that sky.json, or one of its views; relative to the folder the server runs in, and inside it."
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "tests": {
+            "type": "integer"
+          },
+          "failures": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "ok",
+          "tests",
+          "failures"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "map",
+      "title": "Map a program's rules",
+      "description": "The rules of a program in its own words: who may call each effect, what it changes, what it schedules, what it reads from and writes to a database; which effects change each piece of state and which screens show it; whose personal data each field is, and who sees each field and through what. With diff_from, only what changed from that version: show it to the person, who reviews the logic there. With field, only who sees that field.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "The program's .sky file, or its folder with a sky.json that names it, that sky.json, or one of its views; relative to the folder the server runs in, and inside it."
+          },
+          "diff_from": {
+            "type": "string",
+            "description": "Another version of the program, to say what changed from it."
+          },
+          "field": {
+            "type": "string",
+            "description": "A field written Record.field, to say only who sees it and through what."
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "surface",
+      "title": "What a screen receives",
+      "description": "The contract of a screen, which no one writes: each name it reads and where it lives (on the server and kept current, a flow and its view, the address, the window, presence, the device only, a text, the window's state), what of it is a person's and what is a copy that may be old; each pure the window runs; each effect it may call, who may, and what that changes; and the screens it opens. Without screen, every screen.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "The program's .sky file, or its folder with a sky.json that names it, that sky.json, or one of its views; relative to the folder the server runs in, and inside it."
+          },
+          "screen": {
+            "type": "string",
+            "description": "The name of a screen, its file's name: Home for Home.skyview."
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "processing",
+      "title": "The record of processing",
+      "description": "The record of processing that article 30 of the GDPR asks for, from the program alone: each purpose and what it is for, the personal fields kept for it and whose, who receives them, the declarations that use them, the databases they are written to, and how long each is kept; the personal fields kept for no stated purpose; where it is all kept.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "The program's .sky file, or its folder with a sky.json that names it, that sky.json, or one of its views; relative to the folder the server runs in, and inside it."
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "security",
+      "title": "The security report",
+      "description": "The program's security report, as the Cyber Resilience Act asks a product's technical documentation (Annex VII), as far as the program says it: the product, its architecture, its attack surface (every route, gate, other system, and widget), what each screen receives, a risk assessment against each requirement of Annex I that says who answers for it, naming the effects open to anyone that change something and the personal fields kept for no purpose, and its tests run once and under the simulation; with its software bill of materials in CycloneDX, and what the manufacturer has still to give in sky.json. Show the person what is missing and what it names: it is evidence, not a declaration of conformity.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "The program's .sky file, or its folder with a sky.json that names it, that sky.json, or one of its views; relative to the folder the server runs in, and inside it."
+          },
+          "runs": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10000,
+            "description": "How many times each test runs under the simulation; 100."
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "server_state",
+      "title": "A value of the running server",
+      "description": "A value the running server holds now, `stock`, a row `orders[<id>]`, or a field `orders[<id>].qty`, as JSON; a person's value is said as \"a person's value\". The server holding the program's log on this machine, or the one `skelpy mcp --remote` names.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "The program's .sky file, or its folder with a sky.json that names it, that sky.json, or one of its views; relative to the folder the server runs in, and inside it."
+          },
+          "name": {
+            "type": "string",
+            "description": "The value: `stock`, `orders[<id>]`, or `orders[<id>].qty`."
+          }
+        },
+        "required": [
+          "path",
+          "name"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "server_events",
+      "title": "The last events of the running server",
+      "description": "The last events the running server committed, or those after a number: each its number, its time, the effect, who called it (the clock, the operator, a gate, or the short form of a person's Id), and the stored names it changed. No value is given: why says how one changed.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "The program's .sky file, or its folder with a sky.json that names it, that sky.json, or one of its views; relative to the folder the server runs in, and inside it."
+          },
+          "after": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Only the events after this number."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "description": "At most this many; 20."
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "server_log",
+      "title": "The log of the running server",
+      "description": "The last lines the running server wrote to its log: a call its allow refused, a message not delivered, a system that does not answer, a damaged log.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "The program's .sky file, or its folder with a sky.json that names it, that sky.json, or one of its views; relative to the folder the server runs in, and inside it."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "description": "At most this many lines; 20."
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "server_windows",
+      "title": "The windows of the running server",
+      "description": "How many windows are open on each screen of the running server, here and on the other nodes of its cluster.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "The program's .sky file, or its folder with a sky.json that names it, that sky.json, or one of its views; relative to the folder the server runs in, and inside it."
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "server_call",
+      "title": "Call an effect on the running server",
+      "description": "Call an effect of the program on its running server, as the operator, as skelpy call does: its arguments are words, one for each parameter, an Id as 32 hex digits; `in` names the organisation it runs in, in a program with a tenant. Nothing runs until a person says yes: the client is asked to show them what the call does, in the words of map, and the call runs only on their yes. A client that cannot ask a person (elicitation in form mode, MCP 2026-07-28) is told so, and nothing runs.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "The program's .sky file, or its folder with a sky.json that names it, that sky.json, or one of its views; relative to the folder the server runs in, and inside it."
+          },
+          "effect": {
+            "type": "string"
+          },
+          "args": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "One word for each parameter, as skelpy call takes them."
+          },
+          "in": {
+            "type": "string",
+            "description": "The organisation's Id, 32 hex digits."
+          }
+        },
+        "required": [
+          "path",
+          "effect"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "server_forget",
+      "title": "Forget a person on the running server",
+      "description": "Forget a person on the running server, as skelpy forget does: their values are cleared from the state and the log, their keys deleted, and the services that delete a person asked to. It cannot be undone. Nothing runs until a person says yes, as for server_call.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "The program's .sky file, or its folder with a sky.json that names it, that sky.json, or one of its views; relative to the folder the server runs in, and inside it."
+          },
+          "person": {
+            "type": "string",
+            "description": "The person's Id, 32 hex digits."
+          }
+        },
+        "required": [
+          "path",
+          "person"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "why",
+      "title": "Why a value is what it is",
+      "description": "With screen: through which flow, view, and allow a name the screen reads reaches its window, and what of it is a person's, as `o.note` for a row o of a for. Without: which events of the program's log changed a value, `stock`, `orders[<id>]`, or `orders[<id>].qty`, who called them, and when; a person's value is never printed.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "The program's .sky file, or its folder with a sky.json that names it, that sky.json, or one of its views; relative to the folder the server runs in, and inside it."
+          },
+          "name": {
+            "type": "string",
+            "description": "What the screen reads, `o.note`, or a value of the program, `orders[<id>].qty`."
+          },
+          "screen": {
+            "type": "string",
+            "description": "The screen that reads it."
+          }
+        },
+        "required": [
+          "path",
+          "name"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    }
+  ],
+  "prompts": [
+    {
+      "name": "write_program",
+      "title": "Write a Skelpy program",
+      "description": "Write or change a Skelpy program from what a person asks, checking and testing it, and showing them its rules.",
+      "arguments": [
+        {
+          "name": "task",
+          "description": "What the program should do, in the person's words.",
+          "required": true
+        }
+      ]
+    }
+  ]
+}

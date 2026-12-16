@@ -8,14 +8,17 @@
 mod agents;
 mod args;
 mod check;
+mod confirm;
 mod dev;
 mod explain;
 mod fix;
 mod graph;
 mod map;
+mod mcp;
 mod moving;
 mod operate;
 mod packages;
+mod paths;
 mod person;
 mod place;
 mod processing;
@@ -23,6 +26,7 @@ mod security;
 mod surface;
 mod test;
 mod views;
+mod why;
 
 use args::{COMMANDS, Usage, command, parse_args, usage, usage_of};
 use skelpy_core::errors::suggest::nearest;
@@ -106,10 +110,11 @@ fn run(name: Option<&str>, argv: &[String]) -> End {
         "graph" => return graph::run(&parsed),
         "install" => return packages::install(&parsed),
         "map" => return map::run(&parsed),
+        "mcp" => return mcp::run(&parsed),
         "move" => return moving::run(&parsed),
         "operator" => return operate::operator(&parsed),
         "package" => return packages::package(&parsed),
-        "why" => return operate::why(&parsed),
+        "why" => return why::run(&parsed),
         "person" => return person::run(&parsed),
         "place" => return place::run(&parsed),
         "processing" => return processing::run(&parsed),

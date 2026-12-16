@@ -427,9 +427,8 @@ pub fn security_report(prog: &Program, product: Product, evidence: Option<&Evide
 }
 
 impl SecurityReport {
-    /// As JSON, with the bill of materials after it.
-    #[must_use]
-    pub fn json(&self, sbom: Json) -> Json {
+    /// The report as JSON, by its parts.
+    fn fields(&self) -> Vec<(String, Json)> {
         let product = Json::Object(vec![
             ("name".into(), Json::Text(self.product.name.clone())),
             ("version".into(), Json::Text(self.product.version.clone())),
@@ -449,7 +448,7 @@ impl SecurityReport {
                 ])
             })
             .collect();
-        Json::Object(vec![
+        vec![
             ("product".into(), product),
             ("description".into(), texts(&self.description)),
             ("design".into(), texts(&self.design)),
@@ -460,8 +459,21 @@ impl SecurityReport {
             ("tests".into(), texts(&self.tests)),
             ("standards".into(), texts(&self.standards)),
             ("missing".into(), texts(&self.missing)),
-            ("sbom".into(), sbom),
-        ])
+        ]
+    }
+
+    /// As JSON, with the bill of materials after it.
+    #[must_use]
+    pub fn json(&self, sbom: Json) -> Json {
+        let mut fields = self.fields();
+        fields.push(("sbom".into(), sbom));
+        Json::Object(fields)
+    }
+
+    /// As JSON, without the bill of materials.
+    #[must_use]
+    pub fn report_json(&self) -> Json {
+        Json::Object(self.fields())
     }
 
     /// The report as Markdown, in the order of Annex VII.

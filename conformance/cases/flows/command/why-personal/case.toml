@@ -1,0 +1,9 @@
+about = "why with a screen says that a person's value reaches only the window of the person it is of, and every other window receives it sealed"
+
+[[step]]
+run = ["why",".","Home","b.note"]
+stdout = "b is a row of flow tonight: every row of bookings, at most 20, kept current\nview Table shows note, and is open to anyone\nnote is personal data of id: only the window of the person id names receives it, and every other receives it sealed\nscreen Home is open to anyone\n"
+
+[[step]]
+run = ["why",".","Home","tonight"]
+stdout = "tonight: rows of bookings through view Table: id, seats, note (personal data of id, to that person only); open to anyone; every row, at most 20, kept current\nscreen Home is open to anyone\n"

@@ -40,6 +40,12 @@
 {"file":"flows/command/simulate/app.sky","test":"a person claims and releases","nodes":3,"seed":1,"broken":"invariant count(pools) { s in s.left < 0 or s.left > s.size } == 0 does not hold at node a, after the lines before line 93","steps":28,"trace":"8d5d4da30278bd0107e334a3"}
 {"file":"flows/command/simulate/app.sky","test":"a person claims and releases","nodes":3,"seed":2,"broken":"invariant count(pools) { s in s.left < 0 or s.left > s.size } == 0 does not hold at node a, after the lines before line 93","steps":25,"trace":"44ccaf647319d8b7e8d7a0e0"}
 {"file":"flows/command/simulate/app.sky","test":"a person claims and releases","nodes":3,"seed":3,"broken":"invariant count(pools) { s in s.left < 0 or s.left > s.size } == 0 does not hold at node a, after the lines before line 93","steps":25,"trace":"c136ec574f727c7f02ef5078"}
+{"file":"flows/command/why-personal/bistro.sky","test":"a table for two, and none for thirteen","nodes":2,"seed":1,"broken":null,"steps":14,"trace":"181e286229b2e1029aaf01bc"}
+{"file":"flows/command/why-personal/bistro.sky","test":"a table for two, and none for thirteen","nodes":2,"seed":2,"broken":null,"steps":11,"trace":"84e32a16648179e6709e314f"}
+{"file":"flows/command/why-personal/bistro.sky","test":"a table for two, and none for thirteen","nodes":2,"seed":3,"broken":null,"steps":9,"trace":"2a44cf0438c2135574cb6fd0"}
+{"file":"flows/command/why-personal/bistro.sky","test":"a table for two, and none for thirteen","nodes":3,"seed":1,"broken":null,"steps":17,"trace":"8836f26073e9632ece382793"}
+{"file":"flows/command/why-personal/bistro.sky","test":"a table for two, and none for thirteen","nodes":3,"seed":2,"broken":null,"steps":15,"trace":"4a6f89ccf4ba42305940bcba"}
+{"file":"flows/command/why-personal/bistro.sky","test":"a table for two, and none for thirteen","nodes":3,"seed":3,"broken":null,"steps":17,"trace":"83c16d2dad5a212f1a8169fa"}
 {"file":"flows/examples/bistro/bistro.sky","test":"a table for two, and none for thirteen","nodes":2,"seed":1,"broken":null,"steps":14,"trace":"181e286229b2e1029aaf01bc"}
 {"file":"flows/examples/bistro/bistro.sky","test":"a table for two, and none for thirteen","nodes":2,"seed":2,"broken":null,"steps":11,"trace":"84e32a16648179e6709e314f"}
 {"file":"flows/examples/bistro/bistro.sky","test":"a table for two, and none for thirteen","nodes":2,"seed":3,"broken":null,"steps":9,"trace":"2a44cf0438c2135574cb6fd0"}

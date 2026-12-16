@@ -69,14 +69,12 @@ jobs:
         run: rustup toolchain install
       - name: The cases, against the TypeScript build
         run: cargo run --locked --release -p skelpy-conformance -- conformance/cases -- bun src/serve/cli.ts
-      # Every case against the Rust build but those of the commands it does not have yet (docs/foundation-roadmap.md,
-      # step B10): `mcp`, `move`, and the packages.
+      # Every case against the Rust build.
       - name: The cases, against the Rust build
         shell: bash
         run: |
           cargo build --locked --release -p skelpy
-          cases=conformance/cases
-          cargo run --locked --release -p skelpy-conformance -- --skip $cases/flows/command/mcp $cases -- target/release/skelpy${{ runner.os == 'Windows' && '.exe' || '' }}
+          cargo run --locked --release -p skelpy-conformance -- conformance/cases -- target/release/skelpy${{ runner.os == 'Windows' && '.exe' || '' }}
       # The harvested cases and the flows are what the TypeScript build says today: made again, they are what is
       # committed.
       - name: The harvest and the flows are current

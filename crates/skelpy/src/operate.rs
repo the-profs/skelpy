@@ -1,6 +1,6 @@
 //! The operator's commands that reach a server (docs/spec/protocols.md, "The operator"): `call`, through the server
 //! that holds the log, or one at another address signed with the operator's key, or on the log itself when none holds
-//! it; `operator link` and `unlink`; and `why`, which reads what the log says made a value.
+//! it; `operator link` and `unlink`; `forget`, `copy`, and `restore`.
 
 use crate::End;
 use crate::args::{Parsed, Usage};
@@ -9,9 +9,8 @@ use skelpy_core::check::program::Program;
 use skelpy_core::check::value_kind::words_args;
 use skelpy_core::errors::suggest::nearest;
 use skelpy_core::log::event::record;
-use skelpy_core::log::why::why_history;
 use skelpy_core::value::json::{Json, parse_json};
-use skelpy_core::value::{Value, codec, hex};
+use skelpy_core::value::{Rec, Value, codec, hex};
 use skelpy_runtime::log::lock::holder;
 use skelpy_runtime::outside::http::post;
 use skelpy_runtime::world::operator::operator_text;
@@ -23,43 +22,225 @@ use std::time::Duration;
 
 /// How long a command waits for the server it asks.
 const ASK: Duration = Duration::from_secs(30);
+/// How long a read of a running server waits.
+const READ: Duration = Duration::from_secs(10);
 
 /// What the operator's route answered: its JSON, by its fields.
-struct Answered(Vec<(String, Json)>);
+pub struct Answered(pub Vec<(String, Json)>);
 
 impl Answered {
-    fn text(&self, name: &str) -> Option<&str> {
+    /// A field of the answer.
+    #[must_use]
+    pub fn get(&self, name: &str) -> Option<&Json> {
+        self.0.iter().find(|(held, _)| held == name).map(|(_, value)| value)
+    }
+
+    /// A field of the answer that is a text.
+    #[must_use]
+    pub fn text(&self, name: &str) -> Option<&str> {
         self.0.iter().find(|(held, _)| held == name).and_then(|(_, value)| match value {
             Json::Text(text) => Some(text.as_str()),
             _ => None,
         })
     }
 
-    fn int(&self, name: &str) -> Option<i64> {
+    /// A field of the answer that is a whole number.
+    #[must_use]
+    pub fn int(&self, name: &str) -> Option<i64> {
         self.0.iter().find(|(held, _)| held == name).and_then(|(_, value)| match value {
             Json::Int(n) => Some(*n),
             _ => None,
         })
     }
 
-    fn ok(&self) -> bool {
+    /// Whether what was asked was done.
+    #[must_use]
+    pub fn ok(&self) -> bool {
         self.0.iter().any(|(name, value)| name == "ok" && *value == Json::Bool(true))
+    }
+
+    /// The texts of a field that is a list.
+    #[must_use]
+    pub fn texts(&self, name: &str) -> Vec<String> {
+        match self.get(name) {
+            Some(Json::List(items)) => items
+                .iter()
+                .filter_map(|item| if let Json::Text(text) = item { Some(text.clone()) } else { None })
+                .collect(),
+            _ => Vec::new(),
+        }
     }
 }
 
-// One request to the operator's route of the server that holds a log on this machine, with the token of its holder:
-// none when no server holds it. A refusal of the route is a mistake that says it; an outcome, refused by the program or
-// not, is the answer.
-fn ask_local(log: &str, asked: &Value) -> Result<Option<Answered>, String> {
-    let Some(held) = holder(Path::new(log)) else { return Ok(None) };
-    let (Some(port), Some(token)) = (held.port, held.token) else {
-        return Err(format!("{log} is open in process {}; try again when it is done", held.pid));
+/// Where a running server is, for `skelpy call` and `skelpy mcp`: on this machine, by the lock of its log, or at an
+/// address, asked with the operator's key.
+#[derive(Clone, Debug)]
+pub enum Running {
+    /// The server that holds this log on this machine.
+    Log(String),
+    /// A server at an address, by the operator's key and its name.
+    Remote { address: String, key: String, key_id: String },
+}
+
+/// What a stamp of the operator's key signs: a call's effect, its arguments, and its organisation, or a read's name.
+pub struct Signed<'a> {
+    pub name: &'a str,
+    pub args: &'a [Value],
+    pub tenant: Option<&'a Value>,
+}
+
+/// Why the operator's route did not give an answer: what it said, or that it did not answer in time, when what was
+/// asked may have been done.
+#[derive(Debug)]
+pub enum Unasked {
+    Said(String),
+    Late(String),
+}
+
+impl Unasked {
+    /// What it says, a server that was late said as one that did not answer.
+    #[must_use]
+    pub fn said(self) -> String {
+        match self {
+            Unasked::Said(why) => why,
+            Unasked::Late(who) => format!("{who} did not answer in time"),
+        }
+    }
+}
+
+/// One request to the operator's route of a running server: on this machine with the token of its log's lock, and at
+/// another address signed with the operator's key. None when no server holds the log on this machine. A refusal of the
+/// route is a mistake that says it; an outcome, refused by the program or not, is the answer.
+///
+/// # Errors
+/// A server that refused, did not answer, or is busy.
+pub fn ask_operator(
+    running: &Running,
+    asked: &Value,
+    signs: &Signed<'_>,
+    time: Duration,
+) -> Result<Option<Answered>, Unasked> {
+    let (address, headers, body, who) = match running {
+        Running::Log(log) => {
+            let Some(held) = holder(Path::new(log)) else { return Ok(None) };
+            let (Some(port), Some(token)) = (held.port, held.token) else {
+                return Err(Unasked::Said(format!("{log} is open in process {}; try again when it is done", held.pid)));
+            };
+            let body = codec::encode(asked).map_err(|_| Unasked::Said("the call is too large".into()))?;
+            let who = format!("the server in process {}", held.pid);
+            (format!("http://127.0.0.1:{port}/operator"), vec![("x-skelpy-operator".to_string(), token)], body, who)
+        }
+        Running::Remote { address, key, key_id } => {
+            let (time, nonce) = (wall_clock(), uuid());
+            let signed = operator_text(signs.name, signs.args, time, &nonce, signs.tenant);
+            let hmac =
+                ring::hmac::sign(&ring::hmac::Key::new(ring::hmac::HMAC_SHA256, key.as_bytes()), signed.as_bytes());
+            let stamp = record(vec![
+                ("key", Value::text(key_id.as_str())),
+                ("nonce", Value::text(nonce.as_str())),
+                ("time", Value::Int(time)),
+                ("signature", Value::text(hex(hmac.as_ref()).as_str())),
+            ]);
+            let mut fields = match asked {
+                Value::Rec(rec) => rec.fields.clone(),
+                _ => Vec::new(),
+            };
+            fields.push(("stamp".into(), stamp));
+            let asked = Value::Rec(std::sync::Arc::new(Rec::sorted(fields)));
+            let body = codec::encode(&asked).map_err(|_| Unasked::Said("the call is too large".into()))?;
+            (format!("{}/operator", origin_of(address)), Vec::new(), body, "the server".to_string())
+        }
     };
-    let body = codec::encode(asked).map_err(|_| "the call is too large".to_string())?;
-    let address = format!("http://127.0.0.1:{port}/operator");
-    let answer = post(&address, &[("x-skelpy-operator", &token)], body, ASK)
-        .map_err(|why| format!("the server in process {} did not answer: {why}", held.pid))?;
-    read_answer(answer, &format!("the server in process {}", held.pid)).map(Some)
+    let headers: Vec<(&str, &str)> = headers.iter().map(|(name, value)| (name.as_str(), value.as_str())).collect();
+    let answer = post(&address, &headers, body, time).map_err(|err| {
+        if err.late { Unasked::Late(who.clone()) } else { Unasked::Said(format!("{who} did not answer: {}", err.why)) }
+    })?;
+    read_answer(answer, &who).map(Some).map_err(Unasked::Said)
+}
+
+/// What a read of a running server answered, by its name and its words: none when no server holds the log on this
+/// machine.
+///
+/// # Errors
+/// A server that refused the read, or did not answer.
+pub fn ask_running(running: &Running, read: &str, args: &[String]) -> Result<Option<Json>, String> {
+    let words: Vec<Value> = args.iter().map(|word| Value::text(word.as_str())).collect();
+    let asked = record(vec![("read", Value::text(read)), ("args", Value::List(words.clone().into()))]);
+    let name = format!("read:{read}");
+    let signs = Signed { name: &name, args: &words, tenant: None };
+    let Some(answer) = ask_operator(running, &asked, &signs, READ).map_err(Unasked::said)? else {
+        return Ok(None);
+    };
+    if !answer.ok() {
+        return Err(answer.text("failure").unwrap_or("the server refused the read").to_string());
+    }
+    Ok(Some(answer.get("value").cloned().unwrap_or(Json::Null)))
+}
+
+/// A call of an effect as the operator makes it, read from its words: what is asked of the server, and what its stamp
+/// signs.
+pub struct Called {
+    pub asked: Value,
+    pub args: Vec<Value>,
+    pub tenant: Option<Value>,
+}
+
+/// Why a call cannot be made: what is wrong, said, in the words given for the effect's arguments, or in how the call
+/// was written.
+pub enum CallMistake {
+    Said(String),
+    Words(String),
+    Usage(String),
+}
+
+impl CallMistake {
+    /// What it says.
+    #[must_use]
+    pub fn said(self) -> String {
+        match self {
+            CallMistake::Said(why) | CallMistake::Words(why) | CallMistake::Usage(why) => why,
+        }
+    }
+}
+
+/// A call of an effect of a program as the operator makes it, from its words, as `skelpy call` and the agent's
+/// `server_call` take them; `within`, the organisation it runs in.
+///
+/// # Errors
+/// An effect the program does not have, words that are not its arguments, or an organisation that is wrong.
+pub fn operator_call_of(
+    prog: &Program,
+    place: &str,
+    effect: &str,
+    words: &[String],
+    within: Option<&str>,
+) -> Result<Called, CallMistake> {
+    let Some(decl) = prog.effect(effect) else {
+        let near =
+            nearest(effect, prog.effects.keys()).map(|near| format!("; did you mean {near}?")).unwrap_or_default();
+        return Err(CallMistake::Said(format!("{place} has no effect {effect}{near}")));
+    };
+    let args = words_args(effect, &decl.params, words).map_err(CallMistake::Words)?;
+    let tenant = within.map(id_from_hex).transpose().map_err(CallMistake::Said)?;
+    if tenant.is_some() && prog.tenant.is_none() {
+        return Err(CallMistake::Usage(format!("--in names an organisation, and {place} keeps none apart")));
+    }
+    if prog.tenant.is_some() && decl.place.is_none() && tenant.is_none() && effect != "forget" {
+        return Err(CallMistake::Usage(format!(
+            "{effect} runs inside an organisation, so the call says which: --in <id>"
+        )));
+    }
+    let mut fields = vec![("effect", Value::text(effect)), ("args", Value::List(args.clone().into()))];
+    if let Some(tenant) = &tenant {
+        fields.push(("in", tenant.clone()));
+    }
+    Ok(Called { asked: record(fields), args, tenant })
+}
+
+// One request to the server that holds a log on this machine, for what only it does.
+fn ask_local(log: &str, asked: &Value) -> Result<Option<Answered>, String> {
+    let signs = Signed { name: "", args: &[], tenant: None };
+    ask_operator(&Running::Log(log.to_string()), asked, &signs, ASK).map_err(Unasked::said)
 }
 
 fn read_answer((status, text): (u16, String), who: &str) -> Result<Answered, String> {
@@ -118,64 +299,38 @@ pub fn call(args: &Parsed) -> End {
         Ok(found) => found,
         Err(end) => return end,
     };
-    let Some(decl) = prog.effect(effect) else {
-        let near =
-            nearest(effect, prog.effects.keys()).map(|near| format!("; did you mean {near}?")).unwrap_or_default();
-        return End::Failed(format!("{sky} has no effect {effect}{near}"));
+    let called = match operator_call_of(&prog, &sky, effect, words, args.value("--in")) {
+        Ok(called) => called,
+        Err(CallMistake::Usage(why)) => return End::Usage(Usage(why)),
+        Err(CallMistake::Said(why)) => return End::Failed(why),
+        Err(CallMistake::Words(why)) => {
+            let Some(decl) = prog.effect(effect) else { return End::Failed(why) };
+            let params: Vec<String> = decl
+                .params
+                .iter()
+                .filter(|param| !param.secret)
+                .map(|param| format!(" <{}: {}>", param.name, param.ty.name))
+                .collect();
+            return End::Failed(format!("{why}. usage: skelpy call {effect} <file.sky>{}", params.concat()));
+        }
     };
-    let params: Vec<String> = decl
-        .params
-        .iter()
-        .filter(|param| !param.secret)
-        .map(|param| format!(" <{}: {}>", param.name, param.ty.name))
-        .collect();
-    let call_args = match words_args(effect, &decl.params, words) {
-        Ok(read) => read,
-        Err(read) => return End::Failed(format!("{read}. usage: skelpy call {effect} <file.sky>{}", params.concat())),
-    };
-    let tenant = match args.value("--in").map(id_from_hex) {
-        None => None,
-        Some(Ok(id)) => Some(id),
-        Some(Err(why)) => return End::Failed(why),
-    };
-    if tenant.is_some() && prog.tenant.is_none() {
-        return End::Usage(Usage(format!("--in names an organisation, and {sky} keeps none apart")));
-    }
-    if prog.tenant.is_some() && decl.place.is_none() && tenant.is_none() && effect != "forget" {
-        return End::Usage(Usage(format!("{effect} runs inside an organisation, so the call says which: --in <id>")));
-    }
-    let mut fields = vec![("effect", Value::text(effect.as_str())), ("args", Value::List(call_args.clone().into()))];
-    if let Some(tenant) = &tenant {
-        fields.push(("in", tenant.clone()));
-    }
     // `--remote <url>` sends the call, signed with the operator's key, to a server that may be on another machine.
     if let Some(remote) = args.value("--remote") {
         let secret = std::env::var("SKELPY_OPERATOR_KEY").unwrap_or_default();
         if secret.is_empty() {
             return End::Usage(Usage("skelpy call --remote signs with SKELPY_OPERATOR_KEY, and it is not set".into()));
         }
-        let key = std::env::var("SKELPY_OPERATOR_KEY_ID").unwrap_or_else(|_| "operator".into());
-        let (time, nonce) = (wall_clock(), uuid());
-        let signed = operator_text(effect, &call_args, time, &nonce, tenant.as_ref());
-        let hmac =
-            ring::hmac::sign(&ring::hmac::Key::new(ring::hmac::HMAC_SHA256, secret.as_bytes()), signed.as_bytes());
-        let stamp = record(vec![
-            ("key", Value::text(key.as_str())),
-            ("nonce", Value::text(nonce.as_str())),
-            ("time", Value::Int(time)),
-            ("signature", Value::text(hex(hmac.as_ref()).as_str())),
-        ]);
-        fields.push(("stamp", stamp));
-        let asked = record(fields);
-        let Ok(body) = codec::encode(&asked) else { return End::Failed("the call is too large".into()) };
-        let address = format!("{}/operator", origin_of(remote));
-        return match post(&address, &[], body, ASK).and_then(|answer| read_answer(answer, "the server")) {
-            Ok(answer) => said_answer(&answer, "ok"),
-            Err(why) => End::Failed(why),
+        let key_id = std::env::var("SKELPY_OPERATOR_KEY_ID").unwrap_or_else(|_| "operator".into());
+        let running = Running::Remote { address: remote.to_string(), key: secret, key_id };
+        let signs = Signed { name: effect, args: &called.args, tenant: called.tenant.as_ref() };
+        return match ask_operator(&running, &called.asked, &signs, ASK) {
+            Ok(Some(answer)) => said_answer(&answer, "ok"),
+            Ok(None) => End::Failed("the server did not answer".into()),
+            Err(err) => End::Failed(err.said()),
         };
     }
     let log = format!("{sky}.log");
-    match ask_local(&log, &record(fields)) {
+    match ask_local(&log, &called.asked) {
         Ok(Some(answer)) => return said_answer(&answer, "ok"),
         Ok(None) => {}
         Err(why) => return End::Failed(why),
@@ -189,7 +344,7 @@ pub fn call(args: &Parsed) -> End {
         world.outside.data_dir = dir.to_path_buf();
     }
     world.start_clock(wall_clock);
-    match world.operator_call(effect, call_args, tenant.as_ref(), None, None) {
+    match world.operator_call(effect, called.args, called.tenant.as_ref(), None, None) {
         Outcome::Done(result) => said(true, None, Some(&result.result_text()), "ok"),
         Outcome::Failed(why) | Outcome::Rejected(why) => said(false, Some(&why), None, "ok"),
         Outcome::Waiting => said(false, Some("busy"), None, "ok"),
@@ -242,7 +397,8 @@ pub fn operator(args: &Parsed) -> End {
 }
 
 /// What a forget says: done, or done here while the services that delete a person have not yet said they did.
-fn forgotten_text(waiting: &[String]) -> String {
+#[must_use]
+pub fn forgotten_text(waiting: &[String]) -> String {
     match waiting {
         [] => "forgotten".into(),
         [one] => format!(
@@ -269,14 +425,7 @@ pub fn forget(args: &Parsed) -> End {
     let asked = record(vec![("effect", Value::text("forget")), ("args", Value::List(vec![id.clone()].into()))]);
     match ask_local(&log, &asked) {
         Ok(Some(answer)) => {
-            let waiting: Vec<String> = match answer.0.iter().find(|(name, _)| name == "erasing") {
-                Some((_, Json::List(items))) => items
-                    .iter()
-                    .filter_map(|item| if let Json::Text(text) = item { Some(text.clone()) } else { None })
-                    .collect(),
-                _ => Vec::new(),
-            };
-            return said_answer(&answer, &forgotten_text(&waiting));
+            return said_answer(&answer, &forgotten_text(&answer.texts("erasing")));
         }
         Ok(None) => {}
         Err(why) => return End::Failed(why),
@@ -369,40 +518,6 @@ pub fn restore(args: &Parsed) -> End {
     }
     println!("restored {events} events");
     End::Code(0)
-}
-
-/// Runs `skelpy why`: without a screen, which events of the log changed a value, who called them, and when.
-pub fn why(args: &Parsed) -> End {
-    if args.pos.len() == 3 {
-        eprintln!(
-            "skelpy: why with a screen is not in the build in Rust yet; the command is `bun src/serve/cli.ts why`"
-        );
-        return End::Code(2);
-    }
-    let (sky, prog) = match program(&args.pos[0]) {
-        Ok(found) => found,
-        Err(end) => return end,
-    };
-    let log = format!("{sky}.log");
-    if !Path::new(&log).exists() {
-        return End::Failed(format!("{log} is not there: the program has no events yet"));
-    }
-    // Read as a server opens it, without its lock, also while a server holds it.
-    let world = match World::reading(&prog, Path::new(&log)) {
-        Ok(world) => world,
-        Err(why) => return End::Failed(why.join("\n")),
-    };
-    let events = match world.history() {
-        Ok(events) => events,
-        Err(why) => return End::Failed(why),
-    };
-    match why_history(&prog, &events, &args.pos[1], &world.named()) {
-        Ok(lines) => {
-            println!("{}", lines.join("\n"));
-            End::Code(0)
-        }
-        Err(why) => End::Failed(why),
-    }
 }
 
 // The scheme, the host, and the port of an address, under which `/operator` is.

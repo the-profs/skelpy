@@ -95,19 +95,40 @@ fn agent(time: Duration) -> ureq::Agent {
         .new_agent()
 }
 
+/// Why an address did not answer: what was said of it, and whether it was only late, when what was sent may have been
+/// done all the same.
+#[derive(Clone, Debug)]
+pub struct Unanswered {
+    /// What was said of it.
+    pub why: String,
+    /// Whether it did not answer in time.
+    pub late: bool,
+}
+
+impl From<ureq::Error> for Unanswered {
+    fn from(err: ureq::Error) -> Unanswered {
+        Unanswered { late: matches!(err, ureq::Error::Timeout(_)), why: err.to_string() }
+    }
+}
+
 /// Bytes posted to an address, with headers, as the operator's commands ask a server: its status and the text it
-/// answered, or why it could not be asked.
+/// answered, or why it did not answer.
 ///
 /// # Errors
 /// When the address is not reached, or does not answer in time.
-pub fn post(address: &str, headers: &[(&str, &str)], body: Vec<u8>, time: Duration) -> Result<(u16, String), String> {
+pub fn post(
+    address: &str,
+    headers: &[(&str, &str)],
+    body: Vec<u8>,
+    time: Duration,
+) -> Result<(u16, String), Unanswered> {
     let mut request = agent(time).post(address);
     for (name, value) in headers {
         request = request.header(*name, *value);
     }
-    let mut answer = request.send(body).map_err(|err| err.to_string())?;
+    let mut answer = request.send(body)?;
     let status = answer.status().as_u16();
-    let text = answer.body_mut().read_to_string().map_err(|err| err.to_string())?;
+    let text = answer.body_mut().read_to_string()?;
     Ok((status, text))
 }
 
