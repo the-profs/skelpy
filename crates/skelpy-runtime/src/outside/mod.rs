@@ -2,6 +2,7 @@
 //! services it sends to. What a test reaches is a stand-in in memory, `connect("memory://shop")` for a database and
 //! `model("memory://...")` or `http("memory://...")` for a model or a service, which answers at once.
 
+pub mod check;
 pub mod memory;
 pub mod postgres;
 pub mod rows;
@@ -62,6 +63,35 @@ pub enum Link {
 }
 
 impl Link {
+    /// The connection to the database of a secret at an address, a file of SQLite in a folder.
+    ///
+    /// # Errors
+    /// An address that does not read, or of a database this build does not reach yet.
+    pub fn open(
+        secret: &skelpy_core::syntax::ast::Secret,
+        address: &str,
+        folder: &std::path::Path,
+    ) -> Result<Link, String> {
+        use skelpy_core::syntax::ast::Source;
+        match secret.source {
+            Source::Sqlite => Ok(Link::Sqlite(sqlite::Sqlite::new(&folder.join(address)))),
+            Source::Postgres => Ok(Link::Postgres(postgres::Postgres::new(address)?)),
+            Source::Mysql => Err("a database of MySQL is not in the build in Rust yet".into()),
+            _ => Err(format!("{} is not a connection of this program", secret.name)),
+        }
+    }
+
+    /// A statement analyzed and not run, for `skelpy check --db`.
+    ///
+    /// # Errors
+    /// What the database said of the statement, or why it could not be reached.
+    pub fn describe(&mut self, sql: &str, write: bool) -> Result<check::Description, String> {
+        match self {
+            Link::Sqlite(db) => db.describe(sql, write),
+            Link::Postgres(db) => db.describe(sql, write),
+        }
+    }
+
     /// The rows of a query, at most one more than `limit`.
     ///
     /// # Errors
@@ -118,18 +148,11 @@ impl Databases {
         address: &str,
         data_dir: &std::path::Path,
     ) -> Result<&mut Link, String> {
-        use skelpy_core::syntax::ast::Source;
         if !self.links.contains_key(name) {
             if address.is_empty() {
                 return Err(format!("{} is not set, so the database is not reached", secret.env));
             }
-            let link = match secret.source {
-                Source::Sqlite => Link::Sqlite(sqlite::Sqlite::new(&data_dir.join(address))),
-                Source::Postgres => Link::Postgres(postgres::Postgres::new(address)?),
-                Source::Mysql => return Err("a database of MySQL is not in the build in Rust yet".into()),
-                _ => return Err(format!("{name} is not a connection of this program")),
-            };
-            self.links.insert(name.to_string(), link);
+            self.links.insert(name.to_string(), Link::open(secret, address, data_dir)?);
         }
         self.links.get_mut(name).ok_or_else(|| "the database is not open".to_string())
     }

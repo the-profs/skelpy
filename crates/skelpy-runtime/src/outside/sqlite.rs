@@ -158,6 +158,8 @@ fn said(err: &rusqlite::Error) -> (String, Option<&'static str>) {
         rusqlite::Error::SqliteFailure(failure, message) => {
             (message.clone().unwrap_or_else(|| failure.to_string()), code_name(failure.extended_code.get()))
         }
+        // What SQLite said of a statement it could not read, without the statement and the place, as SQLite says it.
+        rusqlite::Error::SqlInputError { error, msg, .. } => (msg.clone(), code_name(error.extended_code.get())),
         other => (other.to_string(), None),
     }
 }
@@ -338,5 +340,73 @@ impl Drop for Sqlite {
         if let Some(dir) = &self.made {
             let _ = std::fs::remove_dir_all(dir);
         }
+    }
+}
+
+// The kinds of SQLite, said with the names `skelpy check --db` knows. A column declared with no type, or computed, has
+// none, and is left to the row check.
+fn kind_of(declared: Option<&str>) -> String {
+    let type_ = declared.unwrap_or("").to_uppercase();
+    let kind = if type_.is_empty() {
+        ""
+    } else if type_.contains("INT") {
+        "bigint"
+    } else if type_.contains("BOOL") {
+        "boolean"
+    } else if type_.contains("UUID") {
+        "uuid"
+    } else if type_.contains("CHAR") || type_.contains("CLOB") || type_.contains("TEXT") {
+        "text"
+    } else if type_.contains("BLOB") {
+        "bytea"
+    } else if type_.contains("REAL") || type_.contains("FLOA") || type_.contains("DOUB") {
+        "double precision"
+    } else {
+        "numeric"
+    };
+    kind.to_string()
+}
+
+impl Sqlite {
+    /// A statement analyzed and not run, for `skelpy check --db`: preparing it analyzes it and runs nothing, and a
+    /// query is prepared as it is read, inside its limit.
+    ///
+    /// # Errors
+    /// What SQLite says of a statement it cannot analyze, with its code.
+    pub fn describe(&mut self, sql: &str, write: bool) -> Result<super::check::Description, String> {
+        if self.reader.is_none() {
+            self.reader = Some(self.open(true).map_err(|err| said(&err).0)?);
+        }
+        let db = self.reader.as_ref().ok_or_else(|| "the database is not open".to_string())?;
+        let text = if write { plain(sql).to_string() } else { format!("select * from ({}) limit 1", plain(sql)) };
+        let statement = db.prepare(&text).map_err(|err| {
+            let (message, _) = said(&err);
+            match &err {
+                rusqlite::Error::SqliteFailure(failure, _) | rusqlite::Error::SqlInputError { error: failure, .. } => {
+                    format!("{message} ({})", failure.extended_code)
+                }
+                _ => message,
+            }
+        })?;
+        let columns = if write {
+            Vec::new()
+        } else {
+            statement
+                .columns()
+                .map(|column| super::check::Column {
+                    name: column.name().to_string(),
+                    type_: kind_of(column.decl_type()),
+                    nullable: None,
+                    labels: None,
+                })
+                .collect()
+        };
+        Ok(super::check::Description {
+            params: vec![String::new(); statement.parameter_count()],
+            columns,
+            enums: Vec::new(),
+            bool_from_int: true,
+            mysql: false,
+        })
     }
 }

@@ -115,12 +115,6 @@ pub fn compiled(file: &str, tests: bool) -> Result<Program, End> {
 
 /// Runs `skelpy check`.
 pub fn run(args: &Parsed) -> End {
-    if args.has("--db") {
-        eprintln!(
-            "skelpy: check --db is not in the build in Rust yet; the command is `bun src/serve/cli.ts check --db`"
-        );
-        return End::Code(2);
-    }
     let file = match entry_of(&args.pos[0]) {
         Ok(file) => file,
         Err(why) => return End::Failed(why),
@@ -168,21 +162,72 @@ pub fn run(args: &Parsed) -> End {
     };
     let count = |n: usize, word: &str| format!("{n} {word}{}", if n == 1 { "" } else { "s" });
     println!("{file}: ok ({}, {})", count(prog.screens.len(), "screen"), count(prog.effects.len() - 1, "effect"));
-    let Some(log) = args.value("--log") else { return End::Code(0) };
-    if !Path::new(log).exists() {
-        return End::Usage(Usage(format!("{log} is not there")));
-    }
-    // Read as a server opens it, without its lock and without running what waits in it: what it refuses, this says.
-    match World::reading(&Arc::new(prog), Path::new(log)) {
-        Ok(world) => {
-            println!("{log}: the program reads it whole ({})", count(world.log().len(), "event"));
-            End::Code(0)
+    let prog = Arc::new(prog);
+    if let Some(log) = args.value("--log") {
+        if !Path::new(log).exists() {
+            return End::Usage(Usage(format!("{log} is not there")));
         }
-        Err(lines) => {
-            for line in lines.iter().flat_map(|line| line.split('\n')) {
-                eprintln!("{log}: {line}");
+        // Read as a server opens it, without its lock and without running what waits in it: what it refuses, this
+        // says.
+        match World::reading(&prog, Path::new(log)) {
+            Ok(world) => println!("{log}: the program reads it whole ({})", count(world.log().len(), "event")),
+            Err(lines) => {
+                for line in lines.iter().flat_map(|line| line.split('\n')) {
+                    eprintln!("{log}: {line}");
+                }
+                return End::Code(1);
             }
-            End::Code(1)
         }
     }
+    if !args.has("--db") {
+        return End::Code(0);
+    }
+    End::Code(u8::from(check_databases(&prog, &file) > 0))
+}
+
+// `--db`: each statement asked of the database it names, as the server would reach it, the address read from the
+// environment and a file of SQLite beside the program; how many mistakes there were, a database not reached among them.
+fn check_databases(prog: &Program, file: &str) -> usize {
+    use skelpy_core::syntax::ast::Source;
+    use skelpy_runtime::outside::Link;
+    use skelpy_runtime::outside::check::{problems_of, statements_of};
+    let statements = statements_of(prog);
+    let mut problems = 0;
+    for secret in prog.secrets() {
+        if !matches!(secret.source, Source::Postgres | Source::Mysql | Source::Sqlite) {
+            continue;
+        }
+        let mine: Vec<_> = statements.iter().filter(|statement| statement.db == secret.name).collect();
+        let address =
+            secret.file.clone().or_else(|| std::env::var(&secret.env).ok()).filter(|address| !address.is_empty());
+        let Some(address) = address else {
+            eprintln!("{}: not checked, since {} is not set", secret.name, secret.env);
+            problems += 1;
+            continue;
+        };
+        let folder = Path::new(file).parent().map_or_else(|| Path::new(".").to_path_buf(), Path::to_path_buf);
+        let mut link = Link::open(secret, &address, &folder);
+        let mut wrong = 0;
+        for statement in &mine {
+            let described = match &mut link {
+                Ok(link) => link.describe(&statement.sql, statement.write),
+                Err(why) => Err(why.clone()),
+            };
+            let found = match described {
+                Ok(description) => problems_of(prog, statement, &description),
+                Err(why) => vec![why],
+            };
+            let at = statement.at.file.as_deref().unwrap_or(file);
+            for problem in &found {
+                eprintln!("{at}:{}:{}: {}: {problem}", statement.at.line, statement.at.col, secret.name);
+            }
+            wrong += found.len();
+        }
+        let plural = if mine.len() == 1 { "" } else { "s" };
+        let said =
+            if wrong == 0 { "ok".to_string() } else { format!("{wrong} mistake{}", if wrong == 1 { "" } else { "s" }) };
+        println!("{}: {} statement{plural}, {said}", secret.name, mine.len());
+        problems += wrong;
+    }
+    problems
 }

@@ -1,0 +1,4 @@
+about = "check --db asks SQLite of each statement, a file beside the program, and says a database whose address is not set"
+
+[[step]]
+run = ["check", "app.sky", "--db"]
