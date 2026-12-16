@@ -187,7 +187,9 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:16
+        # Docker Hub's own images through Google's mirror of them, which has no limit on anonymous pulls that the
+        # runners share and reach.
+        image: mirror.gcr.io/library/postgres:16
         env:
           POSTGRES_PASSWORD: skelpy
         ports: ["5432:5432"]
@@ -238,7 +240,8 @@ jobs:
     runs-on: ubuntu-latest
     services:
       mysql:
-        image: mysql:8.4
+        # As PostgreSQL's, through the mirror.
+        image: mirror.gcr.io/library/mysql:8.4
         env:
           MYSQL_ROOT_PASSWORD: skelpy
           MYSQL_DATABASE: skelpy
