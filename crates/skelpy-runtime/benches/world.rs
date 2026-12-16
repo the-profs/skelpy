@@ -574,8 +574,9 @@ effect report(g: Int) -> Int locks items {
     };
     let (few, many) = (cost(10_000), cost(100_000));
     println!("  a report over 10000 rows: {few:.2} ms\n  a report over 100000 rows: {many:.2} ms");
-    // Ten times the rows cost ten times as much, and somewhat more as they outgrow the processor's caches.
-    bench.ratio("a row of a report got dearer as the rows grew", many / few.max(0.05), 20.0);
+    // Ten times the rows cost ten times as much, and up to twice that as they outgrow the processor's caches, which
+    // differ from one machine to another; a report that read every row for each row would cost a hundred times.
+    bench.ratio("a row of a report got dearer as the rows grew", many / few.max(0.05), 40.0);
 }
 
 fn main() {
