@@ -52,6 +52,20 @@ pub(crate) fn every_mark(key: &str) -> Value {
     record(vec![("op", Value::text("every")), ("job", Value::text(key))])
 }
 
+impl EveryJob {
+    /// The job of the program it is, by its place among them.
+    pub(crate) fn at_job(&self) -> usize {
+        self.at_job
+    }
+
+    /// When it is next due after a time: a period later. A job at a time of day waits for the calendar.
+    pub(crate) fn due_after(&mut self, c: &Compiled, last: i64) {
+        if self.daily.is_none() {
+            self.at = last + c.everies[self.at_job].ms;
+        }
+    }
+}
+
 impl World {
     /// The clock moves on by `ms`, and what falls due runs.
     pub(crate) fn advance(&mut self, ms: i64) -> Result<(), Thrown> {
@@ -66,7 +80,10 @@ impl World {
         let ran = ran.and_then(|()| {
             self.clear_kept();
             self.clear_closed()?;
-            self.deliver_crossings().map(|_| ())
+            if self.delivery.auto {
+                self.deliver_crossings()?;
+            }
+            Ok(())
         });
         self.writes = writes;
         self.st.draft = draft;

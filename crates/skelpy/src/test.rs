@@ -4,7 +4,9 @@
 use crate::End;
 use crate::args::{Parsed, Usage};
 use crate::check::{compiled, entry_of, join};
+use skelpy_core::check::program::Program;
 use skelpy_core::package::read::read_units;
+use skelpy_core::syntax::ast::ItemKind;
 use skelpy_core::syntax::lexer::read_source;
 use skelpy_runtime::disk::DiskTree;
 use skelpy_runtime::world::{Ids, World};
@@ -14,13 +16,8 @@ use std::sync::Arc;
 /// Runs `skelpy test`.
 pub fn run(args: &Parsed) -> End {
     let target = args.pos.first().map_or(".", String::as_str);
-    if args.has("--simulate") {
-        eprintln!(
-            "skelpy: test --simulate is not in the build in Rust yet; the command is `bun src/serve/cli.ts test --simulate`"
-        );
-        return End::Code(2);
-    }
-    if ["--runs", "--seed", "--nodes"].iter().any(|flag| args.has(flag)) {
+    let simulating = args.has("--simulate");
+    if !simulating && ["--runs", "--seed", "--nodes"].iter().any(|flag| args.has(flag)) {
         return End::Usage(Usage("--runs, --seed, and --nodes are for --simulate".into()));
     }
     let at = Path::new(target);
@@ -52,6 +49,13 @@ pub fn run(args: &Parsed) -> End {
         }
         programs += 1;
         tests += prog.tests.len();
+        if simulating {
+            match simulated(path, &prog, args) {
+                Ok(broken) => failed += broken,
+                Err(end) => return end,
+            }
+            continue;
+        }
         let errors = World::run_tests(&prog, Ids::Random);
         for error in &errors {
             eprintln!("{path}: {error}");
@@ -69,6 +73,66 @@ pub fn run(args: &Parsed) -> End {
     let failures = if failed > 0 { format!(", {failed} failed") } else { String::new() };
     println!("{tests} tests in {programs} program{plural}{failures}");
     End::Code(u8::from(failed > 0))
+}
+
+/// A program's tests run under `--simulate`: each many times from the first seed, or once with the seed given, saying
+/// its steps; how many broke.
+fn simulated(path: &str, prog: &Arc<Program>, args: &Parsed) -> Result<usize, End> {
+    let nodes: u32 = args.value("--nodes").map_or(1, |nodes| nodes.parse().unwrap_or(0));
+    if !(1..=26).contains(&nodes) {
+        return Err(End::Usage(Usage("--nodes is from 1 to 26".into())));
+    }
+    if nodes > 1 {
+        eprintln!(
+            "skelpy: test --simulate --nodes is not in the build in Rust yet; the command is `bun src/serve/cli.ts test --simulate --nodes`"
+        );
+        return Err(End::Code(2));
+    }
+    let mut broken = 0;
+    if let Some(seed) = args.value("--seed") {
+        let seed: u32 = seed.parse().unwrap_or(0);
+        let names = tests_of(prog);
+        for (at, name) in names.iter().enumerate() {
+            let Some(found) = World::simulate_test(prog, at, seed) else {
+                println!("{path}: \"{name}\" holds with seed {seed}");
+                continue;
+            };
+            broken += 1;
+            let steps: Vec<String> = found.trace.iter().map(|step| format!("  {step}")).collect();
+            eprintln!("{path}: \"{name}\" breaks with seed {seed}: {}\n{}", found.reason, steps.join("\n"));
+        }
+        return Ok(broken);
+    }
+    let runs: u32 = args.value("--runs").map_or(1000, |runs| runs.parse().unwrap_or(1000));
+    for result in World::simulate(prog, runs, 1) {
+        let Some(found) = result.broken else {
+            println!("{path}: \"{}\" holds in {} runs", result.test, result.runs);
+            continue;
+        };
+        broken += 1;
+        let from = found.trace.len().saturating_sub(12);
+        let steps: Vec<String> = found.trace[from..].iter().map(|step| format!("    {step}")).collect();
+        eprintln!(
+            "{path}: \"{}\" breaks with seed {}: {}\n  the last steps:\n{}\n  replay it: skelpy test {path} --simulate --seed {}",
+            result.test,
+            found.seed,
+            found.reason,
+            steps.join("\n"),
+            found.seed
+        );
+    }
+    Ok(broken)
+}
+
+// The names of a program's tests, in their order.
+fn tests_of(prog: &Program) -> Vec<String> {
+    prog.tests
+        .iter()
+        .filter_map(|at| match &prog.item(*at).kind {
+            ItemKind::Test(test) => Some(test.name.clone()),
+            _ => None,
+        })
+        .collect()
 }
 
 /// The `.sky` files under a folder that `test` runs: not those of installed packages, of a build, or of hidden
