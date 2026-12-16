@@ -18,10 +18,6 @@ use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::protocol::CloseFrame;
 
-/// A window sends calls, values it keeps, and where it is, each a few kilobytes at most: a frame larger is not from a
-/// window of this program, and closes it before it is read.
-pub(crate) const WINDOW_FRAME_BYTES: usize = 1 << 20;
-
 /// How a slow network carries frames, `--slow`: each arrives this long after it was sent, and this many bytes go at
 /// each tick.
 const LATENCY: Duration = Duration::from_millis(300);

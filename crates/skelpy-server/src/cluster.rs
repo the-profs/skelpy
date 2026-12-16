@@ -5,6 +5,7 @@
 //! node of the same cluster.
 
 use crate::host::{Ended, Handle, Host};
+use crate::page::CLUSTER_BYTES;
 use crate::routes::{Answer, Shared, json, text};
 use http_body_util::{BodyExt, Full, Limited};
 use hyper::body::{Bytes, Incoming};
@@ -39,8 +40,6 @@ pub(crate) const ROUTES: &str = "/cluster/";
 /// How far apart the clocks of two nodes may be, and how long a request is taken: one older, or from later, is refused,
 /// and one seen before within it is too, so a request caught on the way cannot be sent again.
 const SKEW_MS: i64 = 5 * 60_000;
-/// The most a request between nodes may hold: a node's copy of its whole state, to a node that holds none.
-const CLUSTER_BYTES: usize = 256 << 20;
 /// How often a node looks for what to send the others, at the latest; a commit sends at once.
 const PASS: Duration = Duration::from_millis(100);
 /// The longest a node waits before it tries again a node that did not answer, twice as long each time.

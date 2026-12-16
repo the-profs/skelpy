@@ -1,4 +1,4 @@
-about = "the program of projects/booking, as it is in the repository: what check, graph, map, surface, processing, place, test, its simulation, and security say of it"
+about = "the program of projects/booking, as it is in the repository: what check, graph, map, surface, processing, place, test, its simulation, and the check of its security report say of it"
 from = "projects/booking"
 
 [[step]]
@@ -30,5 +30,5 @@ run = ["test", ".", "--simulate", "--runs", "30"]
 timeout = 300
 
 [[step]]
-run = ["security", ".", "--json", "--runs", "10"]
+run = ["security", ".", "--check", "--runs", "10"]
 timeout = 300

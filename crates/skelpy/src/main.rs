@@ -15,6 +15,7 @@ mod operate;
 mod person;
 mod place;
 mod processing;
+mod security;
 mod surface;
 mod test;
 mod views;
@@ -103,6 +104,7 @@ fn run(name: Option<&str>, argv: &[String]) -> End {
         "place" => return place::run(&parsed),
         "processing" => return processing::run(&parsed),
         "restore" => return operate::restore(&parsed),
+        "security" => return security::run(&parsed),
         "surface" => return surface::run(&parsed),
         "test" => return test::run(&parsed),
         _ => {}

@@ -12,9 +12,10 @@ use std::time::Duration;
 
 /// The most an answer holds, in bytes: an answer that is longer fails the call, so a service cannot fill the server.
 pub const ANSWER_BYTES: u64 = 64 * 1024;
-/// How long a model is waited for, and a service.
+/// How long a model is waited for.
 pub const MODEL: Duration = Duration::from_mins(1);
-const SERVICE: Duration = Duration::from_secs(10);
+/// How long a service is waited for.
+pub const SERVICE: Duration = Duration::from_secs(10);
 /// The most a model writes in one answer.
 const MODEL_TOKENS: i64 = 2048;
 /// How many times a call that may be asked again is, after the first, and how long it waits before the first of them,

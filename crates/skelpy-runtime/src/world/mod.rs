@@ -66,11 +66,12 @@ const START: i64 = 1_700_000_000_000;
 const PATCH_MAX: usize = 65_536;
 
 /// The most jobs of `after` a caller may have waiting.
-const AFTER_QUOTA: usize = 100;
+pub const AFTER_QUOTA: usize = 100;
 
-/// Calls and bytes a caller may use in an hour.
-const CALL_QUOTA: i64 = 10_000;
-const BYTE_QUOTA: i64 = 1_000_000;
+/// The calls a caller may make in an hour.
+pub const CALL_QUOTA: i64 = 10_000;
+/// The bytes of arguments a caller may send in an hour.
+pub const BYTE_QUOTA: i64 = 1_000_000;
 
 /// The most lines of the server's log a world keeps.
 const LOGS_KEPT: usize = 1000;
