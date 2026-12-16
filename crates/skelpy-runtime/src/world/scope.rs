@@ -14,6 +14,79 @@ use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+use crate::outside::Asked;
+use crate::outside::rows::{Cell, Cells, QUERY_ROWS, answer_value, row_value};
+use skelpy_core::syntax::ast::{SType, Source as Reached};
+use skelpy_core::value::json::{Json, json_of};
+
+// The name of the secret a value of a secret is.
+fn secret_name(value: &Value) -> Option<&str> {
+    match value {
+        Value::Tag(tag) => tag.strip_prefix("secret:"),
+        _ => None,
+    }
+}
+
+// A call that fails as unavailable, with what the server's log says of it.
+fn unavailable(detail: String) -> Stop {
+    Stop::Halt { failure: "unavailable".into(), detail: Some(detail) }
+}
+
+// The word a program writes for where a database is.
+fn source_word(source: Reached) -> &'static str {
+    match source {
+        Reached::Sqlite => "SQLite",
+        Reached::Postgres => "PostgreSQL",
+        Reached::Mysql => "MySQL",
+        _ => "this kind",
+    }
+}
+
+// A value as another system is sent it: a person's value open, since the program says what for, and a sealed one not
+// at all.
+fn open(value: &Value) -> Result<Json, String> {
+    let mut sealed = false;
+    let mut opened = |held: &Value| {
+        if let Value::Personal(personal) = held
+            && let Ok(json) = open(&personal.value)
+        {
+            return json;
+        }
+        sealed = true;
+        Json::Null
+    };
+    let json = json_of(value, &mut opened);
+    if sealed { Err("a sealed value is not sent".into()) } else { Ok(json) }
+}
+
+// The rows a query gave, each checked against the record it names, and no more than a query gives.
+fn checked_rows(
+    prog: &Program,
+    name: &str,
+    read: &skelpy_core::eval::Read,
+    rows: &[Vec<(String, Cell)>],
+    mode: Cells,
+) -> Result<Value, Stop> {
+    if rows.len() > QUERY_ROWS {
+        return Err(unavailable(format!(
+            "{name}: a query gave more than {QUERY_ROWS} rows; ask for fewer, with limit"
+        )));
+    }
+    let values = rows
+        .iter()
+        .enumerate()
+        .map(|(i, row)| row_value(prog, &read.kind, row, &format!("row {} of a query of {name}", i + 1), mode))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|why| unavailable(format!("{name}: {why}")))?;
+    if !read.one {
+        return Ok(Value::List(values.into()));
+    }
+    if values.len() > 1 {
+        return Err(unavailable(format!("{name}: one gave {} rows", values.len())));
+    }
+    Ok(values.into_iter().next().map_or(Value::None, |row| Value::Some(Arc::new(row))))
+}
+
 /// What a name the code reads and does not make is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Source {
@@ -169,10 +242,43 @@ pub(crate) struct Server<'a> {
     pub(crate) next_id: &'a mut u32,
     /// On a node of a cluster, what it holds, so a new `Id` is one that falls on it.
     pub(crate) placed: Option<&'a crate::cluster::Placed>,
+    /// The databases, models, and services the program reaches.
+    pub(crate) outside: &'a mut crate::outside::Outside,
     pub(crate) spare: &'a mut Machine,
     pub(crate) inside: bool,
     /// The version every record made is of, as a step of `migrate` makes them.
     pub(crate) made_at: Option<i64>,
+}
+
+impl Server<'_> {
+    // The rows of a query of a database that is a file: one a test gave, or the program's own, opened when it is first
+    // asked, at the path its secret names, beside the program's data.
+    fn read_file(
+        &mut self,
+        name: &str,
+        secret: &skelpy_core::syntax::ast::Secret,
+        sql: &str,
+        params: &[Value],
+    ) -> Result<Vec<Vec<(String, Cell)>>, Stop> {
+        let data_dir = self.outside.data_dir.clone();
+        let mut databases = self.outside.databases();
+        if !databases.files.contains_key(name) {
+            if secret.source != Reached::Sqlite {
+                return Err(unavailable(format!(
+                    "{name}: a database of {} is not in the build in Rust yet; run this with `bun src/serve/cli.ts`",
+                    source_word(secret.source)
+                )));
+            }
+            let at = self.st.secrets.iter().position(|(held, _)| **held == *name);
+            let address = at.and_then(|at| self.st.material.get(at)).cloned().unwrap_or_default();
+            if address.is_empty() {
+                return Err(unavailable(format!("{name}: {} is not set, so the database is not reached", secret.env)));
+            }
+            databases.files.insert(name.to_string(), crate::outside::sqlite::Sqlite::new(&data_dir.join(address)));
+        }
+        let file = databases.files.get_mut(name).ok_or_else(|| Stop::said("the database is not open"))?;
+        file.read(sql, params, QUERY_ROWS).map_err(|why| unavailable(format!("{name}: {why}")))
+    }
 }
 
 impl Hooks for Server<'_> {
@@ -197,6 +303,88 @@ impl Hooks for Server<'_> {
 
     fn pure_depth(&self) -> Option<usize> {
         Some(32)
+    }
+
+    fn query(
+        &mut self,
+        db: &Value,
+        sql: &str,
+        params: Vec<Value>,
+        read: Option<&skelpy_core::eval::Read>,
+    ) -> Result<Value, Stop> {
+        if !self.inside {
+            return Err(Stop::said("query is only available on the server"));
+        }
+        let name = secret_name(db).ok_or_else(|| Stop::said("query needs a secret"))?;
+        let prog = self.prog;
+        let secret = prog
+            .secret(name)
+            .filter(|secret| {
+                matches!(secret.source, Reached::Connect | Reached::Sqlite | Reached::Postgres | Reached::Mysql)
+            })
+            .ok_or_else(|| Stop::said("query needs a connection"))?;
+        let at = self.st.secrets.iter().position(|(held, _)| **held == *name);
+        if at.and_then(|at| self.st.material.get(at)).is_some_and(|material| material == "down") {
+            return Err(Stop::said(format!("connection {name} is down")));
+        }
+        if secret.source != Reached::Connect {
+            let read = read.ok_or_else(|| Stop::said("query needs the kind of its rows"))?;
+            let rows = self.read_file(name, secret, sql, &params)?;
+            return checked_rows(prog, name, read, &rows, Cells { bool_from_int: true });
+        }
+        let rows = self.outside.databases().query(name, sql, &params).map_err(Stop::said)?;
+        // A query that names no kind gives the rows as they are, and may write: the stand-in of tests.
+        let Some(read) = read else { return Ok(rows) };
+        let rows: Vec<Vec<(String, Cell)>> = rows
+            .items()
+            .iter()
+            .map(|row| match row {
+                Value::Rec(rec) => {
+                    rec.fields.iter().map(|(name, value)| (name.to_string(), Cell::Value(value.clone()))).collect()
+                }
+                _ => Vec::new(),
+            })
+            .collect();
+        checked_rows(prog, name, read, &rows, Cells::default())
+    }
+
+    fn outside(&mut self, system: &Value, method: &str, args: Vec<Value>, kind: Option<&SType>) -> Result<Value, Stop> {
+        if !self.inside {
+            return Err(Stop::said(format!("{method} is only available on the server")));
+        }
+        let name = secret_name(system).ok_or_else(|| Stop::said(format!("{method} needs a secret")))?;
+        let prog = self.prog;
+        let secret = prog
+            .secret(name)
+            .filter(|secret| matches!(secret.source, Reached::Model | Reached::Http))
+            .ok_or_else(|| Stop::said(format!("{name} is not a model or a service")))?;
+        let text = |value: Option<&Value>| match value.map(open) {
+            Some(Ok(Json::Text(text))) => Ok(text),
+            Some(Err(why)) => Err(Stop::said(why)),
+            _ => Err(Stop::said(format!("{method} takes a Text"))),
+        };
+        let asked = match method {
+            "ask" => Asked::Ask(text(args.first())?),
+            "get" => Asked::Get(text(args.first())?),
+            _ => {
+                let path = text(args.first())?;
+                let body = open(args.get(1).unwrap_or(&Value::None)).map_err(Stop::said)?;
+                Asked::Post(path, body)
+            }
+        };
+        if !secret.address.as_deref().unwrap_or("").starts_with("memory://") {
+            return Err(unavailable(format!(
+                "{name}: a {} is reached in the build in Rust only as its stand-in, memory://; run this with `bun src/serve/cli.ts`",
+                if secret.source == Reached::Model { "model" } else { "service" }
+            )));
+        }
+        let answer = self
+            .outside
+            .answer(name, secret.source == Reached::Model, &asked)
+            .map_err(|why| unavailable(format!("{name}: {why}")))?;
+        let Some(kind) = kind else { return Ok(Value::text(answer)) };
+        answer_value(prog, kind, &answer, &format!("the answer of {name}"))
+            .map_err(|why| unavailable(format!("{name}: {why}")))
     }
 
     fn verify(&mut self, secret: &Value, text: &str) -> Result<bool, Stop> {
@@ -337,6 +525,7 @@ impl Hooks for Server<'_> {
                 ids: self.ids,
                 next_id: self.next_id,
                 placed: self.placed,
+                outside: self.outside,
                 spare: &mut Machine::new(),
                 inside: self.inside,
                 made_at: self.made_at,
@@ -374,7 +563,8 @@ impl Hooks for Server<'_> {
 impl World {
     // The names and the hooks of an evaluation, and the machine that runs it, each a part of the world of its own.
     fn evaluation<'w>(&'w mut self, mode: Mode, caller: &'w Value) -> (Scope<'w>, Server<'w>, &'w mut Machine) {
-        let World { prog, c, st, turn, rel, keys, ids, next_id, machine, spare, effect_texts, node, .. } = self;
+        let World { prog, c, st, turn, rel, keys, ids, next_id, machine, spare, effect_texts, node, outside, .. } =
+            self;
         let scope = Scope {
             c,
             st,
@@ -395,6 +585,7 @@ impl World {
             ids: *ids,
             next_id,
             placed: node.as_ref().map(|node| &*node.placed),
+            outside,
             spare,
             inside: !matches!(mode, Mode::Window | Mode::Migrate(_)),
             made_at: match mode {

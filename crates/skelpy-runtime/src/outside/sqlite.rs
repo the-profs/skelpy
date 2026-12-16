@@ -1,0 +1,342 @@
+//! A database of SQLite, a file on this machine, its engine compiled into the binary so a server needs nothing
+//! installed. It answers at once: a read runs inside the call, as a read of the memory stand-in does, and a write is
+//! answered when it is sent. The file is opened twice. The handle that reads is read-only, so a query that writes is
+//! refused by SQLite itself; the handle that writes runs each write in a transaction with its key.
+
+use super::Written;
+use super::rows::Cell;
+use rusqlite::types::ValueRef;
+use rusqlite::{Connection, OpenFlags, TransactionBehavior};
+use skelpy_core::value::Value;
+use skelpy_core::value::json::Json;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+/// The table that holds the key of each write that was done, made the first time a program writes, if it is not there.
+pub const DONE_TABLE: &str = "skelpy_done";
+
+/// How long a statement waits for another writer of the file before it fails as busy.
+const BUSY: Duration = Duration::from_secs(5);
+
+/// A connection to a file of SQLite.
+pub struct Sqlite {
+    path: PathBuf,
+    reader: Option<Connection>,
+    writer: Option<Connection>,
+    table_made: bool,
+    // A folder made for a test's database, removed with it.
+    made: Option<PathBuf>,
+}
+
+/// A row as SQLite gives it: each column and what it holds.
+pub type Row = Vec<(String, Cell)>;
+
+// The names of SQLite's result codes, the extended ones with them, as `sqlite3.h` writes them.
+const CODES: &[(i32, &str)] = &[
+    (0, "SQLITE_OK"),
+    (1, "SQLITE_ERROR"),
+    (2, "SQLITE_INTERNAL"),
+    (3, "SQLITE_PERM"),
+    (4, "SQLITE_ABORT"),
+    (5, "SQLITE_BUSY"),
+    (6, "SQLITE_LOCKED"),
+    (7, "SQLITE_NOMEM"),
+    (8, "SQLITE_READONLY"),
+    (9, "SQLITE_INTERRUPT"),
+    (10, "SQLITE_IOERR"),
+    (11, "SQLITE_CORRUPT"),
+    (12, "SQLITE_NOTFOUND"),
+    (13, "SQLITE_FULL"),
+    (14, "SQLITE_CANTOPEN"),
+    (15, "SQLITE_PROTOCOL"),
+    (16, "SQLITE_EMPTY"),
+    (17, "SQLITE_SCHEMA"),
+    (18, "SQLITE_TOOBIG"),
+    (19, "SQLITE_CONSTRAINT"),
+    (20, "SQLITE_MISMATCH"),
+    (21, "SQLITE_MISUSE"),
+    (22, "SQLITE_NOLFS"),
+    (23, "SQLITE_AUTH"),
+    (24, "SQLITE_FORMAT"),
+    (25, "SQLITE_RANGE"),
+    (26, "SQLITE_NOTADB"),
+    (27, "SQLITE_NOTICE"),
+    (28, "SQLITE_WARNING"),
+    (100, "SQLITE_ROW"),
+    (101, "SQLITE_DONE"),
+    (256, "SQLITE_OK_LOAD_PERMANENTLY"),
+    (257, "SQLITE_ERROR_MISSING_COLLSEQ"),
+    (261, "SQLITE_BUSY_RECOVERY"),
+    (262, "SQLITE_LOCKED_SHAREDCACHE"),
+    (264, "SQLITE_READONLY_RECOVERY"),
+    (266, "SQLITE_IOERR_READ"),
+    (267, "SQLITE_CORRUPT_VTAB"),
+    (270, "SQLITE_CANTOPEN_NOTEMPDIR"),
+    (275, "SQLITE_CONSTRAINT_CHECK"),
+    (279, "SQLITE_AUTH_USER"),
+    (283, "SQLITE_NOTICE_RECOVER_WAL"),
+    (284, "SQLITE_WARNING_AUTOINDEX"),
+    (512, "SQLITE_OK_SYMLINK"),
+    (513, "SQLITE_ERROR_RETRY"),
+    (516, "SQLITE_ABORT_ROLLBACK"),
+    (517, "SQLITE_BUSY_SNAPSHOT"),
+    (518, "SQLITE_LOCKED_VTAB"),
+    (520, "SQLITE_READONLY_CANTLOCK"),
+    (522, "SQLITE_IOERR_SHORT_READ"),
+    (523, "SQLITE_CORRUPT_SEQUENCE"),
+    (526, "SQLITE_CANTOPEN_ISDIR"),
+    (531, "SQLITE_CONSTRAINT_COMMITHOOK"),
+    (539, "SQLITE_NOTICE_RECOVER_ROLLBACK"),
+    (769, "SQLITE_ERROR_SNAPSHOT"),
+    (773, "SQLITE_BUSY_TIMEOUT"),
+    (776, "SQLITE_READONLY_ROLLBACK"),
+    (778, "SQLITE_IOERR_WRITE"),
+    (779, "SQLITE_CORRUPT_INDEX"),
+    (782, "SQLITE_CANTOPEN_FULLPATH"),
+    (787, "SQLITE_CONSTRAINT_FOREIGNKEY"),
+    (795, "SQLITE_NOTICE_RBU"),
+    (1032, "SQLITE_READONLY_DBMOVED"),
+    (1034, "SQLITE_IOERR_FSYNC"),
+    (1038, "SQLITE_CANTOPEN_CONVPATH"),
+    (1043, "SQLITE_CONSTRAINT_FUNCTION"),
+    (1288, "SQLITE_READONLY_CANTINIT"),
+    (1290, "SQLITE_IOERR_DIR_FSYNC"),
+    (1294, "SQLITE_CANTOPEN_DIRTYWAL"),
+    (1299, "SQLITE_CONSTRAINT_NOTNULL"),
+    (1544, "SQLITE_READONLY_DIRECTORY"),
+    (1546, "SQLITE_IOERR_TRUNCATE"),
+    (1550, "SQLITE_CANTOPEN_SYMLINK"),
+    (1555, "SQLITE_CONSTRAINT_PRIMARYKEY"),
+    (1802, "SQLITE_IOERR_FSTAT"),
+    (1811, "SQLITE_CONSTRAINT_TRIGGER"),
+    (2058, "SQLITE_IOERR_UNLOCK"),
+    (2067, "SQLITE_CONSTRAINT_UNIQUE"),
+    (2314, "SQLITE_IOERR_RDLOCK"),
+    (2323, "SQLITE_CONSTRAINT_VTAB"),
+    (2570, "SQLITE_IOERR_DELETE"),
+    (2579, "SQLITE_CONSTRAINT_ROWID"),
+    (2826, "SQLITE_IOERR_BLOCKED"),
+    (2835, "SQLITE_CONSTRAINT_PINNED"),
+    (3082, "SQLITE_IOERR_NOMEM"),
+    (3091, "SQLITE_CONSTRAINT_DATATYPE"),
+    (3338, "SQLITE_IOERR_ACCESS"),
+    (3594, "SQLITE_IOERR_CHECKRESERVEDLOCK"),
+    (3850, "SQLITE_IOERR_LOCK"),
+    (4106, "SQLITE_IOERR_CLOSE"),
+    (4362, "SQLITE_IOERR_DIR_CLOSE"),
+    (4618, "SQLITE_IOERR_SHMOPEN"),
+    (4874, "SQLITE_IOERR_SHMSIZE"),
+    (5130, "SQLITE_IOERR_SHMLOCK"),
+    (5386, "SQLITE_IOERR_SHMMAP"),
+    (5642, "SQLITE_IOERR_SEEK"),
+    (5898, "SQLITE_IOERR_DELETE_NOENT"),
+    (6154, "SQLITE_IOERR_MMAP"),
+    (6410, "SQLITE_IOERR_GETTEMPPATH"),
+    (6666, "SQLITE_IOERR_CONVPATH"),
+    (6922, "SQLITE_IOERR_VNODE"),
+    (7178, "SQLITE_IOERR_AUTH"),
+    (7434, "SQLITE_IOERR_BEGIN_ATOMIC"),
+    (7690, "SQLITE_IOERR_COMMIT_ATOMIC"),
+    (7946, "SQLITE_IOERR_ROLLBACK_ATOMIC"),
+    (8202, "SQLITE_IOERR_DATA"),
+    (8458, "SQLITE_IOERR_CORRUPTFS"),
+    (8714, "SQLITE_IOERR_IN_PAGE"),
+];
+
+// The name of a code, extended when SQLite says which.
+fn code_name(code: i32) -> Option<&'static str> {
+    CODES
+        .iter()
+        .find(|(held, _)| *held == code)
+        .or_else(|| CODES.iter().find(|(held, _)| *held == code & 0xff))
+        .map(|(_, name)| *name)
+}
+
+// What SQLite said of a statement, and the name of its code.
+fn said(err: &rusqlite::Error) -> (String, Option<&'static str>) {
+    match err {
+        rusqlite::Error::SqliteFailure(failure, message) => {
+            (message.clone().unwrap_or_else(|| failure.to_string()), code_name(failure.extended_code.get()))
+        }
+        other => (other.to_string(), None),
+    }
+}
+
+// The errors after which the same write may succeed: another writer holds the file, the disk failed or is full, the
+// file could not be opened, or it is read-only for now. Any other error is the statement's own.
+fn may_retry(code: Option<&str>) -> bool {
+    code.and_then(|code| code.strip_prefix("SQLITE_")).is_some_and(|rest| {
+        ["BUSY", "LOCKED", "IOERR", "FULL", "CANTOPEN", "READONLY", "PROTOCOL"]
+            .iter()
+            .any(|word| rest.starts_with(word))
+    })
+}
+
+/// A parameter as SQLite takes it: a number, a text, a truth, cents, an `Id` as its 16 bytes, a tag by its name, or
+/// NULL.
+///
+/// # Errors
+/// A value that is no parameter of a query, a list or a record.
+pub fn param(value: &Value) -> Result<rusqlite::types::Value, String> {
+    use rusqlite::types::Value as Sql;
+    Ok(match value {
+        Value::Int(n) => Sql::Integer(*n),
+        Value::Text(text) => Sql::Text(text.to_string()),
+        Value::Bool(truth) => Sql::Integer(i64::from(*truth)),
+        Value::Money { amount, .. } => Sql::Integer(*amount),
+        Value::Id(bytes) => Sql::Blob(bytes.to_vec()),
+        Value::Tag(name) => Sql::Text(name.rsplit('.').next().unwrap_or(name).to_string()),
+        Value::None => Sql::Null,
+        Value::Some(inner) => param(inner)?,
+        other => return Err(format!("a {} is not a parameter of a query", super::rows::value_kind(other))),
+    })
+}
+
+fn params(values: &[Value]) -> Result<Vec<rusqlite::types::Value>, String> {
+    values.iter().map(param).collect()
+}
+
+// A statement without the `;` it may end with.
+fn plain(sql: &str) -> &str {
+    let text = sql.trim();
+    text.strip_suffix(';').map_or(text, str::trim_end)
+}
+
+// What a column holds, as the program reads it.
+fn cell(value: ValueRef<'_>) -> Cell {
+    const SAFE: f64 = 9_007_199_254_740_991.0;
+    match value {
+        ValueRef::Null => Cell::Null,
+        ValueRef::Integer(n) => Cell::Integer(n),
+        #[allow(clippy::cast_possible_truncation)]
+        ValueRef::Real(n) if n.fract() == 0.0 && n.abs() <= SAFE => Cell::Number(Json::Int(n as i64)),
+        ValueRef::Real(n) => Cell::Number(Json::Number(n)),
+        ValueRef::Text(text) => Cell::Text(String::from_utf8_lossy(text).into_owned()),
+        ValueRef::Blob(bytes) => Cell::Bytes(bytes.to_vec()),
+    }
+}
+
+impl Sqlite {
+    /// A connection to a file, opened when it is first asked.
+    #[must_use]
+    pub fn new(path: &Path) -> Sqlite {
+        Sqlite { path: path.to_path_buf(), reader: None, writer: None, table_made: false, made: None }
+    }
+
+    /// A database of SQLite for one test: a file of its own in a new folder, made by the statements the test gives,
+    /// and removed when the test ends. It is a file and not one in memory, since it is opened twice.
+    ///
+    /// # Errors
+    /// A statement SQLite refuses, or a folder that could not be made.
+    pub fn for_test(sql: &str) -> Result<Sqlite, String> {
+        let dir = std::env::temp_dir().join(format!("skelpy-test-db-{}", crate::world::random_word()));
+        std::fs::create_dir_all(&dir).map_err(|err| err.to_string())?;
+        let path = dir.join("test.db");
+        let made = Connection::open(&path).and_then(|db| db.execute_batch(sql));
+        if let Err(err) = made {
+            let _ = std::fs::remove_dir_all(&dir);
+            return Err(said(&err).0);
+        }
+        let mut db = Sqlite::new(&path);
+        db.made = Some(dir);
+        Ok(db)
+    }
+
+    // A file that is not there is not made: a program connects to a database that is, and its tables are its owner's.
+    fn open(&self, read_only: bool) -> Result<Connection, rusqlite::Error> {
+        let flags = if read_only { OpenFlags::SQLITE_OPEN_READ_ONLY } else { OpenFlags::SQLITE_OPEN_READ_WRITE };
+        let db = Connection::open_with_flags(&self.path, flags | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
+        db.busy_timeout(BUSY)?;
+        Ok(db)
+    }
+
+    /// The rows of a query, at most one more than `limit`, so a query that gives too many is known.
+    ///
+    /// # Errors
+    /// What SQLite says of the query, or of a parameter it cannot take.
+    pub fn read(&mut self, sql: &str, values: &[Value], limit: usize) -> Result<Vec<Row>, String> {
+        let bound = params(values)?;
+        if self.reader.is_none() {
+            self.reader = Some(self.open(true).map_err(|err| said(&err).0)?);
+        }
+        let db = self.reader.as_ref().ok_or_else(|| "the database is not open".to_string())?;
+        let text = format!("select * from ({}) limit {}", plain(sql), limit + 1);
+        let run = || -> Result<Vec<Row>, rusqlite::Error> {
+            let mut statement = db.prepare_cached(&text)?;
+            let names: Vec<String> = statement.column_names().map(str::to_string).collect();
+            let mut rows = statement.query(rusqlite::params_from_iter(bound.iter()))?;
+            let mut out = Vec::new();
+            while let Some(row) = rows.next()? {
+                let mut cells = Vec::with_capacity(names.len());
+                for (at, name) in names.iter().enumerate() {
+                    cells.push((name.clone(), cell(row.get_ref(at)?)));
+                }
+                out.push(cells);
+            }
+            Ok(out)
+        };
+        run().map_err(|err| said(&err).0)
+    }
+
+    /// A write, once by its key: the statement and the key go into one transaction of the database, so a key already
+    /// there is not run again.
+    ///
+    /// # Errors
+    /// Why the write failed, and whether trying it again may help.
+    pub fn exec(&mut self, sql: &str, values: &[Value], key: &str, hash: &str) -> Result<Written, (String, bool)> {
+        let failure = |err: &rusqlite::Error| {
+            let (message, code) = said(err);
+            (code.map_or_else(|| message.clone(), |code| format!("{message} ({code})")), may_retry(code))
+        };
+        let bound = params(values).map_err(|why| (why, false))?;
+        if self.writer.is_none() {
+            self.writer = Some(self.open(false).map_err(|err| failure(&err))?);
+        }
+        let made = self.table_made;
+        let db = self.writer.as_mut().ok_or_else(|| ("the database is not open".to_string(), true))?;
+        // The table of keys is made by the first write that gets the file; one that found it busy leaves it to the next.
+        if !made {
+            db.execute_batch(&format!(
+                "create table if not exists {DONE_TABLE} (key text primary key, hash text not null, done_at integer not null)"
+            ))
+            .map_err(|err| failure(&err))?;
+            self.table_made = true;
+        }
+        let now = i64::try_from(
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis(),
+        )
+        .unwrap_or(i64::MAX);
+        // `immediate` takes the lock of the file when it begins, so two writers never both find a key missing.
+        let run = |db: &mut Connection| -> Result<Written, rusqlite::Error> {
+            let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let inserted = tx
+                .prepare_cached(&format!(
+                    "insert into {DONE_TABLE} (key, hash, done_at) values (?1, ?2, ?3) on conflict (key) do nothing"
+                ))?
+                .execute(rusqlite::params![key, hash, now])?;
+            let written = if inserted == 0 {
+                let known: Option<String> = tx
+                    .prepare_cached(&format!("select hash from {DONE_TABLE} where key = ?1"))?
+                    .query_row(rusqlite::params![key], |row| row.get(0))
+                    .ok();
+                if known.as_deref() == Some(hash) { Written::Done } else { Written::Conflict }
+            } else {
+                tx.prepare_cached(plain(sql))?.execute(rusqlite::params_from_iter(bound.iter()))?;
+                Written::Done
+            };
+            tx.commit()?;
+            Ok(written)
+        };
+        run(db).map_err(|err| failure(&err))
+    }
+}
+
+impl Drop for Sqlite {
+    fn drop(&mut self) {
+        self.reader = None;
+        self.writer = None;
+        if let Some(dir) = &self.made {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+}

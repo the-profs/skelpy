@@ -1,0 +1,346 @@
+//! What comes from another system, read as the kind a program names (docs/design/databases.md, outside.md): a row of
+//! a database as the record a query names, and the answer of a model or a service, as JSON, as the kind a call names,
+//! each checked field by field before the program sees it.
+
+use skelpy_core::check::program::Program;
+use skelpy_core::syntax::ast::SType;
+use skelpy_core::value::json::{Json, js_number, parse_json};
+use skelpy_core::value::{Currency, Rec, Value};
+use std::sync::Arc;
+
+/// The most rows a query gives, and the most items a list of an answer holds.
+pub const QUERY_ROWS: usize = 1000;
+
+/// What a column holds as a database gives it: a value of the language from the memory stand-in, or what JSON holds.
+#[derive(Clone, Debug)]
+pub enum Cell {
+    /// A value of the language.
+    Value(Value),
+    /// A text.
+    Text(String),
+    /// A number of JavaScript, whole or not, as JSON holds it.
+    Number(Json),
+    /// A whole number of 64 bits, as a database gives it.
+    Integer(i64),
+    /// A truth.
+    Bool(bool),
+    /// Bytes.
+    Bytes(Vec<u8>),
+    /// NULL.
+    Null,
+}
+
+impl Cell {
+    // What the first build calls the kind of a cell that is no value of the language.
+    fn kind(&self) -> &'static str {
+        match self {
+            Cell::Text(_) => "string",
+            Cell::Number(_) => "number",
+            Cell::Integer(_) => "bigint",
+            Cell::Bool(_) => "boolean",
+            Cell::Bytes(_) | Cell::Null | Cell::Value(_) => "object",
+        }
+    }
+}
+
+// The kind of a value, as the first build names it in a mistake.
+pub(crate) fn value_kind(value: &Value) -> &'static str {
+    match value {
+        Value::None => "none",
+        Value::Bool(_) => "bool",
+        Value::Int(_) => "int",
+        Value::Text(_) => "text",
+        Value::Id(_) => "id",
+        Value::Money { .. } => "money",
+        Value::List(_) => "list",
+        Value::Rec(_) => "rec",
+        Value::Tag(_) => "tag",
+        Value::Some(_) => "some",
+        Value::Personal(_) => "personal",
+        Value::Forgotten => "forgotten",
+        Value::Sealed => "sealed",
+        Value::Locked(_) => "locked",
+    }
+}
+
+fn shown(type_: &SType) -> String {
+    match &type_.arg {
+        Some(arg) => format!("{}[{}]", type_.name, arg.name),
+        None => type_.name.clone(),
+    }
+}
+
+// A number as JavaScript writes it.
+fn number_text(number: &Json) -> String {
+    match number {
+        Json::Int(n) => n.to_string(),
+        #[allow(clippy::cast_precision_loss)]
+        Json::Number(n) => js_number(*n),
+        _ => String::new(),
+    }
+}
+
+// A whole number of a cell: a whole number JavaScript holds exactly, or a text of digits.
+fn integer(cell: &Cell, wrong: &dyn Fn(String) -> String) -> Result<i128, String> {
+    const SAFE: i64 = (1 << 53) - 1;
+    match cell {
+        Cell::Number(Json::Int(n)) if n.abs() <= SAFE => Ok(i128::from(*n)),
+        Cell::Integer(n) => Ok(i128::from(*n)),
+        Cell::Text(text) if is_whole(text) => text.parse::<i128>().map_err(|_| wrong("outside 64 bits".into())),
+        Cell::Number(number) => Err(wrong(format!("the number {}, which is not a whole one", number_text(number)))),
+        other => Err(wrong(format!("a {}", other.kind()))),
+    }
+}
+
+fn is_whole(text: &str) -> bool {
+    let digits = text.strip_prefix('-').unwrap_or(text);
+    !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// How the values of a database's columns are told apart where it has fewer kinds than the language: a `Bool` as a
+/// whole number, 0 or 1, as SQLite and MySQL keep it.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Cells {
+    /// Whether a `Bool` is a whole number.
+    pub bool_from_int: bool,
+}
+
+/// A cell read as a kind: an `Option` from NULL or what it holds, and any other kind from what its column holds.
+///
+/// # Errors
+/// A cell that is not of the kind, said with where it is.
+pub fn cell_value(prog: &Program, type_: &SType, cell: &Cell, at: &str, mode: Cells) -> Result<Value, String> {
+    if type_.name == "Option" {
+        return match cell {
+            Cell::Null | Cell::Value(Value::None) => Ok(Value::None),
+            Cell::Value(some @ Value::Some(_)) => Ok(some.clone()),
+            _ => {
+                let inner = type_.arg.as_deref().ok_or_else(|| format!("{at} is of no kind"))?;
+                Ok(Value::Some(Arc::new(cell_value(prog, inner, cell, at, mode)?)))
+            }
+        };
+    }
+    if matches!(cell, Cell::Null) {
+        return Err(format!("{at} is NULL, and is not an Option"));
+    }
+    if let Cell::Value(value) = cell {
+        // A row of the memory stand-in holds values already, which are checked as a database's are.
+        let expected = match type_.name.as_str() {
+            "Int" | "Time" => Some("int"),
+            "Text" => Some("text"),
+            "Bool" => Some("bool"),
+            "Money" => Some("money"),
+            "Id" => Some("id"),
+            name if prog.enum_of(name).is_some() => Some("tag"),
+            _ => None,
+        };
+        let kind = value_kind(value);
+        if Some(kind) != expected {
+            return Err(format!("{at} is a {kind}, where {} is asked for", type_.name));
+        }
+        return Ok(value.clone());
+    }
+    let wrong = |what: String| format!("{at} is {what}, where {} is asked for", shown(type_));
+    let within = |n: i128| i64::try_from(n).map_err(|_| wrong("outside 64 bits".into()));
+    match type_.name.as_str() {
+        "Int" | "Time" => Ok(Value::Int(within(integer(cell, &wrong)?)?)),
+        "Text" => match cell {
+            Cell::Text(text) => Ok(Value::text(text.as_str())),
+            other => Err(wrong(format!("a {}", other.kind()))),
+        },
+        "Bool" => match cell {
+            Cell::Bool(truth) => Ok(Value::Bool(*truth)),
+            Cell::Integer(n @ (0 | 1)) if mode.bool_from_int => Ok(Value::Bool(*n == 1)),
+            Cell::Number(Json::Int(n @ (0 | 1))) if mode.bool_from_int => Ok(Value::Bool(*n == 1)),
+            Cell::Integer(n) => Err(wrong(format!("the number {n}"))),
+            Cell::Number(number) => Err(wrong(format!("the number {}", number_text(number)))),
+            other => Err(wrong(format!("a {}", other.kind()))),
+        },
+        // An amount is read as whole cents, so no float enters.
+        "Money" => {
+            let code = type_.arg.as_ref().map_or_else(String::new, |arg| arg.name.to_ascii_uppercase());
+            let currency = Currency::of(&code).ok_or_else(|| wrong("of no currency".into()))?;
+            Ok(Value::Money { amount: within(integer(cell, &wrong)?)?, currency })
+        }
+        "Id" => match cell {
+            Cell::Bytes(bytes) if bytes.len() == 16 => {
+                let mut id = [0u8; 16];
+                id.copy_from_slice(bytes);
+                Ok(Value::Id(id))
+            }
+            Cell::Text(text) => uuid(text).map(Value::Id).ok_or_else(|| wrong("not a uuid".into())),
+            _ => Err(wrong("not a uuid".into())),
+        },
+        name => match (prog.enum_of(name), cell) {
+            (Some(found), Cell::Text(text)) => found
+                .tags
+                .iter()
+                .find(|tag| tag.rsplit('.').next() == Some(text.as_str()))
+                .map(|tag| Value::Tag(tag.as_str().into()))
+                .ok_or_else(|| wrong(format!("\"{text}\", which is not a tag of {name}"))),
+            (_, other) => Err(wrong(format!("a {}", other.kind()))),
+        },
+    }
+}
+
+// The bytes of a uuid, `8-4-4-4-12` hex digits.
+fn uuid(text: &str) -> Option<[u8; 16]> {
+    let groups: Vec<&str> = text.split('-').collect();
+    if groups.iter().map(|group| group.len()).collect::<Vec<_>>() != [8, 4, 4, 4, 12] {
+        return None;
+    }
+    hex16(&groups.concat())
+}
+
+fn hex16(text: &str) -> Option<[u8; 16]> {
+    if text.len() != 32 || !text.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let mut out = [0u8; 16];
+    for (at, byte) in out.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&text[at * 2..at * 2 + 2], 16).ok()?;
+    }
+    Some(out)
+}
+
+/// A row read as the record a query names: every field from its column, and no column left that is not a field.
+///
+/// # Errors
+/// A record the program does not have, a column missing or left over, or a cell not of its field's kind.
+pub fn row_value(prog: &Program, kind: &str, row: &[(String, Cell)], at: &str, mode: Cells) -> Result<Value, String> {
+    let record = prog.record(kind).ok_or_else(|| format!("{kind} is not a record"))?;
+    let mut fields: Vec<(Arc<str>, Value)> = Vec::new();
+    for field in &record.fields {
+        let value = match row.iter().find(|(name, _)| *name == field.name) {
+            Some((_, cell)) => cell_value(prog, &field.ty, cell, &format!("{} of {at}", field.name), mode)?,
+            None if field.ty.name == "Option" => Value::None,
+            None => return Err(format!("{at} has no column {}, which {kind} asks for", field.name)),
+        };
+        fields.push((field.name.as_str().into(), value));
+    }
+    for (column, _) in row {
+        if !record.fields.iter().any(|field| field.name == *column) {
+            return Err(format!("{at} has a column {column}, which is not a field of {kind}"));
+        }
+    }
+    let mut read = Rec::sorted(fields);
+    read.ty = Some((kind.into(), prog.version.get(kind).copied().unwrap_or(1)));
+    Ok(Value::Rec(Arc::new(read)))
+}
+
+/// What a model or a service answered, read as the kind a call names.
+///
+/// # Errors
+/// An answer that is not JSON, or not of the kind, said with where.
+pub fn answer_value(prog: &Program, kind: &SType, text: &str, at: &str) -> Result<Value, String> {
+    let data = parse_json(text).ok_or_else(|| format!("{at} is not JSON"))?;
+    json_value(prog, kind, &data, at)
+}
+
+// A JSON value read as a kind: a record from an object, field by field, with no key that is not a field; a list from
+// an array of at most 1000 items; an Option from null or what it holds; and a value of one field as a row's column.
+fn json_value(prog: &Program, type_: &SType, data: &Json, at: &str) -> Result<Value, String> {
+    if type_.name == "Option" {
+        if matches!(data, Json::Null) {
+            return Ok(Value::None);
+        }
+        let inner = type_.arg.as_deref().ok_or_else(|| format!("{at} is of no kind"))?;
+        return Ok(Value::Some(Arc::new(json_value(prog, inner, data, at)?)));
+    }
+    if type_.name == "List" {
+        let Json::List(items) = data else {
+            return Err(format!(
+                "{at} is not a list, which {} is read from",
+                skelpy_core::syntax::show::show_type(type_)
+            ));
+        };
+        if items.len() > QUERY_ROWS {
+            return Err(format!("{at} holds more than {QUERY_ROWS} items"));
+        }
+        let inner = type_.arg.as_deref().ok_or_else(|| format!("{at} is of no kind"))?;
+        let values = items
+            .iter()
+            .enumerate()
+            .map(|(i, item)| json_value(prog, inner, item, &format!("item {} of {at}", i + 1)))
+            .collect::<Result<Vec<_>, _>>()?;
+        return Ok(Value::List(values.into()));
+    }
+    if let Some(record) = prog.record(&type_.name) {
+        let Json::Object(item) = data else {
+            return Err(format!("{at} is not an object, which {} is read from", record.name));
+        };
+        let mut fields: Vec<(Arc<str>, Value)> = Vec::new();
+        for field in &record.fields {
+            let value = match item.iter().find(|(key, _)| *key == field.name) {
+                Some((_, value)) => json_value(prog, &field.ty, value, &format!("{} of {at}", field.name))?,
+                None if field.ty.name == "Option" => Value::None,
+                None => return Err(format!("{at} has no {}, which {} asks for", field.name, record.name)),
+            };
+            fields.push((field.name.as_str().into(), value));
+        }
+        for (key, _) in item {
+            if !record.fields.iter().any(|field| field.name == *key) {
+                return Err(format!("{at} has {key}, which is not a field of {}", record.name));
+            }
+        }
+        let mut read = Rec::sorted(fields);
+        read.ty = Some((record.name.as_str().into(), prog.version.get(&record.name).copied().unwrap_or(1)));
+        return Ok(Value::Rec(Arc::new(read)));
+    }
+    if matches!(data, Json::Null) {
+        return Err(format!("{at} is null, and is not an Option"));
+    }
+    cell_value(prog, type_, &cell_of(type_, data, at)?, at, Cells::default())
+}
+
+// What the program sends of an amount and an Id, made what a row's column holds.
+fn cell_of(type_: &SType, data: &Json, at: &str) -> Result<Cell, String> {
+    match data {
+        Json::Object(fields) if type_.name == "Money" => {
+            let code = type_.arg.as_ref().map_or_else(String::new, |arg| arg.name.to_ascii_uppercase());
+            let get = |name: &str| fields.iter().find(|(key, _)| key == name).map(|(_, value)| value);
+            let amount = match get("amount") {
+                Some(Json::Text(amount)) if is_amount(amount) => amount.clone(),
+                _ => return Err(format!("{at} is an amount whose amount is not a number of at most two decimals")),
+            };
+            match get("currency") {
+                Some(Json::Text(currency)) if currency.to_ascii_uppercase() == code => {}
+                other => {
+                    let said = match other {
+                        Some(Json::Text(text)) => text.clone(),
+                        Some(Json::Null) => "null".into(),
+                        Some(Json::Int(n)) => n.to_string(),
+                        Some(Json::Bool(truth)) => truth.to_string(),
+                        None => "undefined".into(),
+                        Some(_) => "[object Object]".into(),
+                    };
+                    return Err(format!("{at} is in {said}, where {code} is asked for"));
+                }
+            }
+            let negative = amount.starts_with('-');
+            let plain = amount.trim_start_matches('-');
+            let (whole, frac) = plain.split_once('.').unwrap_or((plain, ""));
+            let cents = whole.parse::<i128>().unwrap_or(0) * 100 + format!("{frac:0<2}").parse::<i128>().unwrap_or(0);
+            Ok(Cell::Text((if negative { -cents } else { cents }).to_string()))
+        }
+        Json::Text(text) if type_.name == "Id" && text.len() == 32 => match hex16(text) {
+            Some(bytes) => Ok(Cell::Bytes(bytes.to_vec())),
+            None => Ok(Cell::Text(text.clone())),
+        },
+        Json::List(_) => Err(format!("{at} is a list, which no field of a row holds")),
+        Json::Object(_) => Err(format!("{at} is an object, which no field of a row holds")),
+        Json::Text(text) => Ok(Cell::Text(text.clone())),
+        Json::Bool(truth) => Ok(Cell::Bool(*truth)),
+        Json::Null => Ok(Cell::Null),
+        number => Ok(Cell::Number(number.clone())),
+    }
+}
+
+// `12.50`, `-3`: a number of at most two decimals.
+fn is_amount(text: &str) -> bool {
+    let plain = text.strip_prefix('-').unwrap_or(text);
+    let (whole, frac) = plain.split_once('.').map_or((plain, None), |(whole, frac)| (whole, Some(frac)));
+    is_whole(whole)
+        && !whole.starts_with('-')
+        && frac.is_none_or(|frac| (1..=2).contains(&frac.len()) && is_whole(frac))
+}

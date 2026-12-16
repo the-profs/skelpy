@@ -42,10 +42,10 @@ impl World {
                 let id = self.session(name, None);
                 frame[usize::from(*slot)] = id;
             }
-            Sk::Database { name, .. } => {
-                return Err(Thrown::Error(format!(
-                    "the database of {name} is not in the build in Rust yet; run this test with `bun src/serve/cli.ts test`"
-                )));
+            Sk::Database { name, sql } => {
+                // The connection reaches it from now, and it is removed with the world that made it.
+                let file = crate::outside::sqlite::Sqlite::for_test(sql).map_err(Thrown::Error)?;
+                self.outside.databases().files.insert(name.clone(), file);
             }
             Sk::Close(name) => self.close(name),
             Sk::Let { slot, value } => {

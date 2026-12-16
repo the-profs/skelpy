@@ -111,6 +111,8 @@ impl SimNetwork {
         ids: impl Fn(&str) -> Ids,
     ) -> Result<SimNetwork, String> {
         let people = Arc::new(Mutex::new(HashMap::new()));
+        // The nodes reach the same databases, as servers of one program do.
+        let databases = Arc::new(Mutex::new(crate::outside::Databases::default()));
         let mut placed = Vec::new();
         for name in names {
             placed.push(Arc::new(Placed::new(prog, name, names)?));
@@ -124,6 +126,7 @@ impl SimNetwork {
                     let mut world = World::on_node(prog.clone(), ids, placed, Some(people.clone()), Some(reach));
                     world.delivery.auto = false;
                     world.logs.echo = false;
+                    world.outside.databases = databases.clone();
                     Mutex::new(world)
                 })
                 .collect();
