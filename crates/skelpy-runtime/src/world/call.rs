@@ -167,6 +167,9 @@ impl World {
         if self.writes.is_some() {
             return self.nested_call(effect, as_, args, caller_id).map(|outcome| (outcome, Kept::default()));
         }
+        if self.disk_failed.is_some() {
+            return Ok((Outcome::Rejected("unavailable".into()), Kept::default()));
+        }
         // The identities handed out from here on, the caller's own included, are kept by the event of this call.
         self.ids_from = self.next_id;
         if asked.id.as_ref().is_some_and(|id| id.len() > CALL_ID_MAX) {
@@ -801,6 +804,7 @@ impl World {
     // it wrote.
     pub(crate) fn note_event(&mut self, rewritten: Option<&[Rewritten]>) {
         let Some(event) = self.st.log.last().cloned() else { return };
+        self.persist();
         let found = foreign_deliveries(std::slice::from_ref(&event), &[]);
         self.deliveries.extend(found);
         if let Some(rewritten) = rewritten {

@@ -216,6 +216,7 @@ impl World {
         }
         // The keys of the people go once the commit is on disk.
         self.keys.drop_people(&subjects);
+        self.forgetting.extend(subjects);
         names
     }
 
@@ -234,6 +235,7 @@ impl World {
         seqs.dedup();
         for seq in seqs {
             let Ok(at) = self.st.log.binary_search_by_key(&seq, |event| event.seq) else { continue };
+            self.redacted.push(seq);
             let event = &mut self.st.log[at];
             event.writes = walk(&event.writes);
             event.args = walk(&event.args);

@@ -1,0 +1,139 @@
+//! A world on its store does what a world in memory does, and its store holds it: each program of the record of what
+//! the first build does (conformance/spec/world.jsonl) replayed on a world opened on a store, held to the record as the
+//! world in memory is, and then opened again from the store, which gives the world that the one in memory gives when
+//! it starts again from its log: the same state, the same events, the same messages and jobs that wait, and the same
+//! people forgotten; and looked at, as `check --log` reads it, the same.
+
+mod common;
+
+use skelpy_core::check::program::Program;
+use skelpy_core::log::event::event_value;
+use skelpy_core::value::Value;
+use skelpy_runtime::world::{Ids, World};
+
+// What a world is, as a start again from its log reads it: each shared value, each event, what waits, and who was
+// forgotten. The time a clock moved to with no event after it is not in the log, and neither is an identity handed to
+// a window and to nothing else, which the server keeps with the window's account: they are not compared.
+fn summary(prog: &Program, world: &World) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for name in prog.shared.keys() {
+        out.push((format!("shared {name}"), world.read(name).map_or_else(|| "missing".into(), Value::show)));
+    }
+    for event in world.log() {
+        out.push((format!("event {}", event.seq), event_value(event).show()));
+    }
+    let root = world.root();
+    out.push(("seq".into(), root.seq.to_string()));
+    out.push(("forgotten".into(), root.forgotten.join(",")));
+    out.push(("waiting".into(), world.waiting().iter().map(Value::show).collect::<Vec<_>>().join(";")));
+    out
+}
+
+#[test]
+fn a_world_on_its_store_is_the_world_in_memory_and_opens_again_as_it_was() {
+    let base = std::env::temp_dir().join(format!("skelpy-disk-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).expect("a folder for the stores");
+    let mut wrong: Vec<String> = Vec::new();
+    let programs = common::recorded();
+    for (at, recorded) in programs.iter().enumerate() {
+        if recorded.waits {
+            continue;
+        }
+        let path = base.join(format!("{at}.log"));
+        let mut world = World::open(&recorded.prog, &path, Ids::Seeded(recorded.seed))
+            .unwrap_or_else(|why| panic!("{}: the store is made: {why:?}", recorded.file));
+        world.logs.echo = false;
+        world.dev.causes = recorded.seed % 2 == 1;
+        if let Some(why) = common::replay(&mut world, recorded) {
+            wrong.push(format!("on its store: {why}"));
+            continue;
+        }
+        let again = match World::open(&recorded.prog, &path, Ids::Seeded(recorded.seed)) {
+            Ok(again) => again,
+            Err(why) => {
+                wrong.push(format!("{}: the store does not open again: {why:?}", recorded.file));
+                continue;
+            }
+        };
+        // What only looks at the store, as `check --log` does, reads it the same.
+        match World::reading(&recorded.prog, &path) {
+            Ok(looked) if summary(&recorded.prog, &looked) == summary(&recorded.prog, &again) => {}
+            Ok(_) => wrong.push(format!("{}: looked at, the store reads otherwise than opened", recorded.file)),
+            Err(why) => wrong.push(format!("{}: looked at, the store does not read: {why:?}", recorded.file)),
+        }
+        let (want, got) = (summary(&recorded.prog, &world.restarted()), summary(&recorded.prog, &again));
+        if want != got {
+            let first = want.iter().zip(&got).find(|(a, b)| a != b);
+            wrong.push(format!(
+                "{}: opened again, it differs from the world started again in memory: {first:?} ({} and {} parts)",
+                recorded.file,
+                want.len(),
+                got.len()
+            ));
+        }
+    }
+    let _ = std::fs::remove_dir_all(&base);
+    assert!(
+        wrong.is_empty(),
+        "{} programs differ:\n{}",
+        wrong.len(),
+        wrong.iter().take(25).cloned().collect::<Vec<_>>().join("\n")
+    );
+}
+
+const NOTES: &str = "record Note {\n  id: Id\n  personal body of id: Text\n}\n\nshared notes: List[Note] = []\n\neffect keep(body: Text) {\n  allow anyone\n  notes[caller] <- Note { id: caller, body: body }\n}\n\neffect forget_me() {\n  allow anyone\n  forget caller\n}\n";
+
+fn notes() -> std::sync::Arc<Program> {
+    let source = skelpy_core::syntax::lexer::read_source(NOTES);
+    let dir = std::env::temp_dir();
+    let tree = skelpy_runtime::disk::DiskTree::new(&dir);
+    std::sync::Arc::new(
+        skelpy_core::package::read::resolve_program(&source, &tree, "app.sky", false).0.expect("it compiles"),
+    )
+}
+
+// The subjects of the keys a store holds.
+fn subjects(path: &std::path::Path) -> Vec<String> {
+    let keys = skelpy_runtime::log::keyfile::KeyFile::open(&path.join("keys")).expect("the keys");
+    let mut out: Vec<String> = keys.keys().subjects().into_iter().map(str::to_string).collect();
+    out.sort();
+    out
+}
+
+#[test]
+fn a_person_s_value_is_sealed_in_the_store_and_a_forget_deletes_their_key_and_clears_their_events() {
+    let base = std::env::temp_dir().join(format!("skelpy-forget-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).expect("a folder");
+    let path = base.join("app.sky.log");
+    let prog = notes();
+    let mut world = World::open(&prog, &path, Ids::Seeded(7)).expect("made");
+    world.logs.echo = false;
+    let anna = world.session("anna", None);
+    world.session("bruno", None);
+    assert!(world.call("keep", "anna", vec![Value::text("anna's note")], None).ok());
+    assert!(world.call("keep", "bruno", vec![Value::text("bruno's note")], None).ok());
+    // Each person has a key, and no frame holds their text as it is.
+    assert_eq!(subjects(&path).len(), 2);
+    let segments = std::fs::read_dir(path.join("segments")).expect("segments");
+    let bytes: Vec<u8> = segments.flatten().flat_map(|entry| std::fs::read(entry.path()).expect("a segment")).collect();
+    assert!(!bytes.windows(11).any(|window| window == b"anna's note"), "a person's value is sealed");
+    assert!(world.call("forget_me", "anna", Vec::new(), None).ok());
+    assert_eq!(subjects(&path), vec![world.session("bruno", None).key()], "anna's key is deleted, bruno's kept");
+    let again = World::open(&prog, &path, Ids::Seeded(7)).expect("opens again");
+    assert_eq!(summary(&prog, &again), summary(&prog, &world.restarted()));
+    assert!(again.root().forgotten.contains(&anna.key()), "the root says anna was forgotten");
+    // A crash between the log and the keys: the forget is in the log, its people's keys are not yet deleted. Opening
+    // deletes them.
+    let mut keys = skelpy_runtime::log::keyfile::KeyFile::open(&path.join("keys")).expect("the keys");
+    keys.insert(&anna.key(), &[9u8; 32]).expect("put back");
+    keys.sync().expect("on disk");
+    drop(keys);
+    let seq = again.log().last().map_or(0, |event| event.seq);
+    skelpy_runtime::log::keyfile::write_forgets(&path.join("forgets"), &[(anna.key(), seq)]).expect("written");
+    drop(again);
+    World::open(&prog, &path, Ids::Seeded(7)).expect("opens");
+    assert!(!subjects(&path).contains(&anna.key()), "a forget the log holds deletes its people's keys when it opens");
+    let _ = std::fs::remove_dir_all(&base);
+}

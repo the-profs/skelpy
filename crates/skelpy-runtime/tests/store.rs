@@ -11,7 +11,7 @@ use skelpy_core::value::{Rec, Value};
 use skelpy_runtime::log::keyfile::{KeyFile, SLOT};
 use skelpy_runtime::log::keys::open_value;
 use skelpy_runtime::log::old::read_old;
-use skelpy_runtime::log::store::{Checkpoint, Store, Trouble};
+use skelpy_runtime::log::store::{Checkpoint, Reading, Store, Trouble};
 use skelpy_runtime::log::takeover::take_over;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -84,7 +84,7 @@ fn what_is_appended_reads_back_and_each_event_by_its_number() {
     assert_eq!(store.event(60).expect("a read"), Some(all[59].clone()));
     assert_eq!(store.event(61).expect("a read"), None);
     drop(store);
-    let (store, opened) = Store::open(&dir).expect("it opens");
+    let (store, opened) = Store::open(&dir, Reading::FromCheckpoint).expect("it opens");
     assert_eq!((opened.root, opened.frames, opened.cut, opened.checkpoint), (root(), all.clone(), None, None));
     assert_eq!(store.next(), 61);
     assert_eq!(store.event(17).expect("a read"), Some(all[16].clone()));
@@ -107,14 +107,15 @@ fn a_crash_at_any_byte_loses_the_commit_it_cut_and_nothing_before_it() {
         let copy = base.join(format!("cut-{len}"));
         copy_tree(&dir, &copy);
         fs::write(copy.join("segments").join(format!("{:016}.seg", 1)), &full[..len]).expect("a write");
-        let (_, opened) = Store::open(&copy).unwrap_or_else(|err| panic!("cut at {len}: {err}"));
+        let (_, opened) =
+            Store::open(&copy, Reading::FromCheckpoint).unwrap_or_else(|err| panic!("cut at {len}: {err}"));
         // The commit of events 4 and 5 was one write: what of it reads is whole frames, and the rest is cut.
         assert!(opened.frames.len() >= 3 && opened.frames[..3] == events(1, 3)[..], "cut at {len}");
         // What was cut is the bytes after the last whole frame, and only those.
         let read: usize = opened.frames[3..].iter().map(|value| 8 + encode(value).expect("bytes").len()).sum();
         let cut = opened.cut.as_ref().map_or(0, |cut| usize::try_from(cut.bytes).expect("a length"));
         assert_eq!(whole + read + cut, len, "cut at {len}");
-        let (_, again) = Store::open(&copy).expect("it opens again");
+        let (_, again) = Store::open(&copy, Reading::FromCheckpoint).expect("it opens again");
         assert_eq!(again.cut, None, "a cut is made once, at {len}");
         fs::remove_dir_all(&copy).expect("a removal");
     }
@@ -131,7 +132,7 @@ fn damage_is_said_and_not_read_past() {
     let mut bytes = fs::read(&segment).expect("the segment");
     bytes[30] ^= 0xFF;
     fs::write(&segment, &bytes).expect("a write");
-    assert!(matches!(Store::open(&dir), Err(Trouble::Damage(_))));
+    assert!(matches!(Store::open(&dir, Reading::FromCheckpoint), Err(Trouble::Damage(_))));
 }
 
 #[test]
@@ -150,7 +151,7 @@ fn the_last_two_checkpoints_are_kept_and_one_that_does_not_read_is_passed_over()
     store.sync().expect("a sync");
     drop(store);
     assert_eq!(fs::read_dir(dir.join("checkpoints")).expect("checkpoints").count(), 2);
-    let (_, opened) = Store::open(&dir).expect("it opens");
+    let (_, opened) = Store::open(&dir, Reading::FromCheckpoint).expect("it opens");
     assert_eq!(opened.checkpoint.as_ref().map(|checkpoint| checkpoint.n), Some(30));
     assert_eq!(opened.frames, events(31, 32));
     let last = dir.join("checkpoints").join(format!("{:016}.ckp", 30));
@@ -158,7 +159,7 @@ fn the_last_two_checkpoints_are_kept_and_one_that_does_not_read_is_passed_over()
     let end = bytes.len() - 6;
     bytes[end] ^= 1;
     fs::write(&last, bytes).expect("a write");
-    let (_, opened) = Store::open(&dir).expect("it opens");
+    let (_, opened) = Store::open(&dir, Reading::FromCheckpoint).expect("it opens");
     assert_eq!(opened.checkpoint.as_ref().map(|checkpoint| checkpoint.n), Some(20));
     assert_eq!(opened.frames, events(21, 32));
 }
@@ -194,7 +195,7 @@ fn a_forget_writes_again_only_the_segments_it_changes() {
     assert_eq!(changed, 1, "only the last segment, which holds event 45 and took 51, changed");
     assert_eq!(store.event(45).expect("a read"), Some(event(45, "cleared")));
     drop(store);
-    let (store, opened) = Store::open(&dir).expect("it opens");
+    let (store, opened) = Store::open(&dir, Reading::FromCheckpoint).expect("it opens");
     assert_eq!(opened.checkpoint, None, "a forget takes the checkpoints away");
     assert_eq!(opened.frames.len(), 51);
     assert_eq!(opened.frames[44], event(45, "cleared"));
@@ -209,8 +210,8 @@ fn a_copy_opens_as_the_store() {
     store.append(&events(1, 30)).expect("an append");
     store.sync().expect("a sync");
     store.copy_to(&base.join("copy.log")).expect("a copy");
-    let (_, original) = Store::open(&dir).expect("it opens");
-    let (_, copy) = Store::open(&base.join("copy.log")).expect("the copy opens");
+    let (_, original) = Store::open(&dir, Reading::FromCheckpoint).expect("it opens");
+    let (_, copy) = Store::open(&base.join("copy.log"), Reading::FromCheckpoint).expect("the copy opens");
     assert_eq!(original, copy);
 }
 
@@ -261,7 +262,7 @@ fn every_log_the_first_build_wrote_is_taken_over() {
         let taken = take_over(&at).expect("it is taken over").expect("a log to take over");
         assert_eq!(taken.frames, scanned.values.len(), "{log}");
         assert!(at.is_dir() && taken.kept.is_file() && !base.join("app.sky.log.keys").exists(), "{log}");
-        let (_, opened) = Store::open(&at).expect("the store opens");
+        let (_, opened) = Store::open(&at, Reading::FromCheckpoint).expect("the store opens");
         let mut values = vec![opened.root.clone()];
         let from = opened.checkpoint.as_ref().map_or(0, |checkpoint| usize::try_from(checkpoint.n).expect("a place"));
         let last = old.checkpoints.last().map_or(0, |checkpoint| usize::try_from(checkpoint.n).expect("a place"));

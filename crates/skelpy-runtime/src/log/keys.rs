@@ -5,7 +5,7 @@
 use ring::aead::{AES_256_GCM, Aad, LessSafeKey, Nonce, UnboundKey};
 use skelpy_core::hash::Sha256;
 use skelpy_core::log::sqlite::{Database, Unread};
-use skelpy_core::value::{Personal, Value};
+use skelpy_core::value::{Locked, Personal, Value};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -126,6 +126,40 @@ pub fn subject_of(whose: &Value, until: Option<i64>) -> Option<String> {
         Some(day) => format!("{}@{day}", whose.key()),
         None => whose.key(),
     })
+}
+
+/// A value as the log writes it to disk: each person's value sealed with their key, made when they have none, by AES-256
+/// in GCM with a random nonce and the subject as what it binds, its bytes the nonce, the tag, and what is sealed.
+///
+/// # Panics
+/// When the system gives no randomness, without which nothing is sealed.
+pub fn lock_value(value: &Value, keys: &mut Keys) -> Value {
+    match value {
+        Value::Personal(personal) => {
+            let Some(subject) = subject_of(&personal.subject, personal.until) else { return value.clone() };
+            keys.make(&subject);
+            let Some(key) = keys.sealing(&subject) else { return value.clone() };
+            let mut nonce = [0u8; 12];
+            ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut nonce)
+                .expect("the system's randomness");
+            let Ok(mut held) = skelpy_core::value::codec::encode(&personal.value) else { return value.clone() };
+            let Ok(tag) = key.seal_in_place_separate_tag(
+                Nonce::assume_unique_for_key(nonce),
+                Aad::from(subject.as_bytes()),
+                &mut held,
+            ) else {
+                return value.clone();
+            };
+            let mut sealed = nonce.to_vec();
+            sealed.extend_from_slice(tag.as_ref());
+            sealed.extend_from_slice(&held);
+            Value::Locked(Arc::new(Locked { subject: personal.subject.clone(), sealed, until: personal.until }))
+        }
+        Value::List(_) | Value::Rec(_) | Value::Some(_) => {
+            value.clone().map_children(&mut |child| lock_value(&child, keys))
+        }
+        other => other.clone(),
+    }
 }
 
 /// A value as the log reads it from disk: each sealed value opened with its subject's key, and one whose key is gone

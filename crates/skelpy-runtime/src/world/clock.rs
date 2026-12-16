@@ -225,6 +225,7 @@ impl World {
             call: String::new(),
         };
         self.st.log.push(event);
+        self.persist();
     }
 
     // The values the program keeps for a time whose day has ended: forgotten, as one event of the clock, `keep`, and

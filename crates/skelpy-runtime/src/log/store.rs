@@ -71,6 +71,17 @@ pub struct Cut {
     pub frames: u64,
 }
 
+/// How much of a store opening reads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reading {
+    /// The last checkpoint that reads, and the frames after it.
+    FromCheckpoint,
+    /// Every frame after the root, whatever the checkpoints keep: for what reads the whole history.
+    Whole,
+    /// Every frame, as `Whole`, and a write a crash cut left where it is: for what only looks at the log.
+    Look,
+}
+
 /// What opening a store reads.
 #[derive(Debug, PartialEq)]
 pub struct Opened {
@@ -194,17 +205,20 @@ impl Store {
         })
     }
 
-    /// A store opened: its root, its last checkpoint that reads, and the frames after it. A frame cut short at the end
+    /// A store opened: its root, its last checkpoint that reads, and the frames after it, or every frame after the root. A frame cut short at the end
     /// of the last segment is a write a crash cut, which no commit answered, and is cut away.
     ///
     /// # Errors
     /// When what is on the disk is damaged, or the disk refuses.
-    pub fn open(dir: &Path) -> Result<(Store, Opened), Trouble> {
+    pub fn open(dir: &Path, reading: Reading) -> Result<(Store, Opened), Trouble> {
         let Some(root) = one_frame(&fs::read(dir.join("root"))?, ROOT, 0) else {
             return damage(format!("the root of {} is unreadable", dir.display()));
         };
         let salt = salt_of(&root);
-        let checkpoint = last_checkpoint(dir)?;
+        let checkpoint = match reading {
+            Reading::FromCheckpoint => last_checkpoint(dir)?,
+            Reading::Whole | Reading::Look => None,
+        };
         let mut segments = segments_of(dir)?;
         if segments.is_empty() {
             return damage(format!("{} has no segment", dir.display()));
@@ -263,9 +277,11 @@ impl Store {
                         // The end of the last segment, cut by a crash: cut away, so the next commit follows the last
                         // that was whole.
                         cut = Some(Cut { bytes: (bytes.len() - place) as u64, frames: tail_frames(&bytes, place) });
-                        let file = OpenOptions::new().write(true).open(&segment.path)?;
-                        file.set_len(place as u64)?;
-                        file.sync_all()?;
+                        if reading != Reading::Look {
+                            let file = OpenOptions::new().write(true).open(&segment.path)?;
+                            file.set_len(place as u64)?;
+                            file.sync_all()?;
+                        }
                         break;
                     }
                 }
@@ -285,6 +301,12 @@ impl Store {
     pub fn with_segment_bytes(mut self, bytes: u64) -> Store {
         self.segment_bytes = bytes;
         self
+    }
+
+    /// The salt its frames are summed with, which its root says.
+    #[must_use]
+    pub fn salt(&self) -> Option<&[u8]> {
+        self.salt.as_deref()
     }
 
     /// The number the next frame takes.
