@@ -324,6 +324,17 @@ impl Value {
         self.any(&|item| matches!(item, Value::Personal(_) | Value::Forgotten | Value::Sealed))
     }
 
+    /// The value as a word, as `skelpy call` and a gate say what a call gave: nothing for none, an amount of money in
+    /// cents, and anything else as it is shown.
+    #[must_use]
+    pub fn result_text(&self) -> String {
+        match self.reveal() {
+            Value::None => String::new(),
+            Value::Money { amount, .. } => amount.to_string(),
+            other => other.show(),
+        }
+    }
+
     /// The value as a program shows it in a text.
     #[must_use]
     pub fn show(&self) -> String {
@@ -394,6 +405,15 @@ impl Value {
     }
 }
 
+/// The bytes hex digits say, two for each byte; none when they are not hex.
+#[must_use]
+pub fn unhex(text: &str) -> Option<Vec<u8>> {
+    if !text.len().is_multiple_of(2) {
+        return None;
+    }
+    (0..text.len()).step_by(2).map(|at| u8::from_str_radix(text.get(at..at + 2)?, 16).ok()).collect()
+}
+
 /// Bytes as hex digits, two small ones for each byte.
 #[must_use]
 pub fn hex(bytes: &[u8]) -> String {
@@ -406,9 +426,56 @@ pub fn hex(bytes: &[u8]) -> String {
     out
 }
 
+const BASE64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+/// Bytes in base64, with its padding.
+#[must_use]
+pub fn base64(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let n = (u32::from(chunk[0]) << 16)
+            | (u32::from(chunk.get(1).copied().unwrap_or(0)) << 8)
+            | u32::from(chunk.get(2).copied().unwrap_or(0));
+        for at in 0..4 {
+            if at <= chunk.len() {
+                out.push(char::from(BASE64[((n >> (18 - 6 * at)) & 63) as usize]));
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
+}
+
+/// The bytes of base64; none when it is not base64.
+#[must_use]
+pub fn unbase64(text: &str) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(text.len() / 4 * 3);
+    let (mut held, mut bits) = (0u32, 0);
+    for c in text.bytes().filter(|c| *c != b'=') {
+        let value = u32::try_from(BASE64.iter().position(|letter| *letter == c)?).ok()?;
+        held = (held << 6) | value;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push(u8::try_from((held >> bits) & 0xff).ok()?);
+        }
+    }
+    Some(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn base64_goes_there_and_back() {
+        for text in ["", "f", "fo", "foo", "foob", "fooba", "foobar"] {
+            assert_eq!(unbase64(&base64(text.as_bytes())).as_deref(), Some(text.as_bytes()));
+        }
+        assert_eq!(base64(b"foobar"), "Zm9vYmFy");
+        assert_eq!(base64(b"fo"), "Zm8=");
+    }
 
     fn rec(fields: &[(&str, Value)]) -> Value {
         Value::Rec(Arc::new(Rec::sorted(fields.iter().map(|(key, value)| ((*key).into(), value.clone())).collect())))

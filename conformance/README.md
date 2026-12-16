@@ -249,6 +249,7 @@ that ports that code, whose *Done when* waits on it. A program each test loads i
 | `outside` | harvest; the stand-ins at `memory://` in `spec/world.jsonl` | B7: the stand-ins by the record, and the clients over HTTP, with a world whose service answers from this machine, by `crates/skelpy-runtime/tests/http.rs` |
 | `protocols` | `docs/spec/protocols.md`, against the routes, the frames, and the tools; flows: windows, the operator, gates, a cluster, `mcp` | B8, B9, and B10, each with its side |
 | `recap` | harvest; flows where a fix is a command's | each with its area |
+| `runtime` | none: it says `crates/skelpy-server/runtime.js`, the client the Rust build serves, is the client of this build | B8, by the file it holds current |
 | `schema` | none: it says `spec/schema.jsonl` is current | B6, by the record it holds current |
 | `simulate` | flows: `test --simulate`, `--seed`; `spec/seeds.json` | B6 |
 | `skelpy` | harvest; flows: windows, calls, the operator; `spec/eval.jsonl` | B4, a preview and a row read by its key, in `crates/skelpy-core/src/eval/`; B6 |

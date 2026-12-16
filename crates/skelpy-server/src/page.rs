@@ -1,0 +1,253 @@
+//! The pages a server sends, the headers of each, and the cookie of a device (docs/spec/protocols.md, "The routes", "A
+//! window", "The person of a device"): the same bytes as the first build sends.
+
+use skelpy_core::url::{decode_component, encode_component};
+use std::fmt::Write as _;
+
+/// A window's socket.
+pub const LIVE: &str = "/live";
+/// The operator's route.
+pub const OPERATOR: &str = "/operator";
+/// The page of the person of a device, and its posts.
+pub const ACCOUNT: &str = "/account";
+/// What a screen is, as a window draws it.
+pub const SCREENS: &str = "/screens";
+/// The stylesheet of a package.
+pub const STYLES: &str = "/styles";
+/// The runtime of a window.
+pub const RUNTIME: &str = "/runtime.js";
+/// The program's stylesheet.
+pub const SHEET: &str = "/app.css";
+/// A file a view imports.
+pub const ASSETS: &str = "/assets";
+/// A message of another system.
+pub const GATES: &str = "/gates";
+
+/// The browser's runtime, the client of the first build as it bundles it (`bun scripts/runtime.ts`), so a window of
+/// either build runs the same code.
+pub const RUNTIME_JS: &str = include_str!("../runtime.js");
+
+/// The headers of a page of the server, the program's or `/account`: never kept by a cache, never drawn inside another
+/// site's frame, where a click meant for that site could press a button of this one, and never read as another kind.
+pub const PAGE_HEADERS: [(&str, &str); 6] = [
+    ("content-type", "text/html; charset=utf-8"),
+    ("cache-control", "no-store"),
+    ("content-security-policy", "frame-ancestors 'none'"),
+    ("x-frame-options", "DENY"),
+    ("x-content-type-options", "nosniff"),
+    ("referrer-policy", "same-origin"),
+];
+
+/// What each kind of file a view imports is served as.
+#[must_use]
+pub fn asset_type(path: &str) -> Option<&'static str> {
+    let ext = path.rfind('.').map_or("", |at| &path[at..]).to_ascii_lowercase();
+    Some(match ext.as_str() {
+        ".css" => "text/css; charset=utf-8",
+        ".svg" => "image/svg+xml",
+        ".png" => "image/png",
+        ".jpg" | ".jpeg" => "image/jpeg",
+        ".gif" => "image/gif",
+        ".webp" => "image/webp",
+        ".avif" => "image/avif",
+        ".ico" => "image/x-icon",
+        ".pdf" => "application/pdf",
+        ".woff2" => "font/woff2",
+        ".woff" => "font/woff",
+        ".ttf" => "font/ttf",
+        ".otf" => "font/otf",
+        ".txt" => "text/plain; charset=utf-8",
+        ".json" => "application/json",
+        ".mp4" => "video/mp4",
+        ".webm" => "video/webm",
+        ".mp3" => "audio/mpeg",
+        _ => return None,
+    })
+}
+
+/// The headers of a file a view imports: kept by the browser as long as its address, which changes with its bytes, and
+/// opened on its own, as a picture of SVG may be, it runs nothing.
+#[must_use]
+pub fn asset_headers(path: &str) -> [(&'static str, &'static str); 4] {
+    [
+        ("content-type", asset_type(path).unwrap_or("application/octet-stream")),
+        ("cache-control", "public, max-age=31536000, immutable"),
+        ("x-content-type-options", "nosniff"),
+        ("content-security-policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox"),
+    ]
+}
+
+/// A stylesheet the page loads: where, and what it holds.
+#[derive(Clone, Debug)]
+pub struct Sheet {
+    /// Its address.
+    pub href: String,
+    /// Its text.
+    pub text: String,
+}
+
+/// The page every window opens: the stylesheets, the program's own and its packages' and then its views', in that
+/// order, and the fonts its views name, loaded before the text so it does not change its face as the page opens.
+#[must_use]
+pub fn page_html(sheets: &[Sheet], view_sheets: &[String], fonts: &[String]) -> String {
+    let mut preload = String::new();
+    for href in fonts {
+        let kind = asset_type(href).unwrap_or("font/woff2");
+        let _ = write!(preload, "<link rel=\"preload\" href=\"{href}\" as=\"font\" type=\"{kind}\" crossorigin>");
+    }
+    let mut links = String::new();
+    for href in sheets.iter().map(|sheet| sheet.href.as_str()).chain(view_sheets.iter().map(String::as_str)) {
+        let _ = write!(links, "<link rel=\"stylesheet\" href=\"{href}\">");
+    }
+    format!(
+        "<!doctype html><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>skelpy</title>{preload}\n<style>\n@layer skelpy {{\n  #note {{ color: #666; }}\n  body:not(.slow) #note {{ display: none; }}\n}}\n</style>\n{links}\n<div id=\"app\"></div><p id=\"note\"></p>\n<script src=\"{RUNTIME}\"></script>"
+    )
+}
+
+/// What `/account` shows, for the person who is on this device: a code that makes another device the same person, a
+/// place to type such a code, and the person's devices, each signed out on its own or all the others at once. It is
+/// the server's, not the program's.
+pub const ACCOUNT_PAGE: &str = "<!doctype html><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>This device</title>
+<style>
+  body { font: 16px/1.5 system-ui, sans-serif; margin: 2rem auto; max-width: 32rem; padding: 0 1rem; color: CanvasText; background: Canvas; }
+  h1 { font-size: 1.3rem; } h2 { font-size: 1rem; margin-top: 2rem; }
+  button, input { font: inherit; padding: 0.4rem 0.7rem; }
+  input { text-transform: uppercase; letter-spacing: 0.1em; width: 14ch; }
+  #code { font: 1.6rem/1.2 ui-monospace, monospace; letter-spacing: 0.15em; margin: 0.6rem 0; }
+  [role=\"status\"] { min-height: 1.5em; }
+</style>
+<h1>This device</h1>
+<p>You are the same person on every device that has the same code. A code works once, for five minutes.</p>
+<h2>Use this person on another device</h2>
+<button id=\"link\">Show a code</button>
+<p id=\"code\" aria-live=\"polite\"></p>
+<h2>Be a person you already are</h2>
+<form id=\"join\"><label for=\"typed\">Code from the other device</label><br><input id=\"typed\" autocomplete=\"off\" autocapitalize=\"characters\" spellcheck=\"false\" maxlength=\"14\"> <button>Use it</button></form>
+<h2>Your devices</h2>
+<p>Each device that is you, with when this server last saw it. Sign out one you do not know, or lost.</p>
+<ul id=\"devices\"></ul>
+<button id=\"others\">Sign out the other devices</button>
+<p role=\"status\" id=\"note\"></p>
+<p><a href=\"/\">Back</a></p>
+<script>
+const note = (text) => (document.getElementById(\"note\").textContent = text);
+const post = (path, body) => fetch(path, { method: \"POST\", headers: { \"content-type\": \"application/json\" }, body: JSON.stringify(body ?? {}) });
+document.getElementById(\"link\").onclick = async () => {
+  const res = await post(\"/account/link\");
+  if (res.status === 409) return note(\"Open the app on this device first, then come back.\");
+  const { code, minutes } = await res.json();
+  document.getElementById(\"code\").textContent = code;
+  note(\"Type it on the other device within \" + minutes + \" minutes.\");
+};
+document.getElementById(\"join\").onsubmit = async (ev) => {
+  ev.preventDefault();
+  const res = await post(\"/account/join\", { code: document.getElementById(\"typed\").value });
+  if (res.status === 429) return note(\"Too many tries. Wait a few minutes.\");
+  if (!res.ok) return note(\"That code is not valid. It may have been used, or it ran out.\");
+  location.href = \"/\";
+};
+const when = (ms) => (ms === null ? \"not seen since the server started\" : \"seen \" + new Date(ms).toLocaleString());
+const list = async () => {
+  const { devices } = await (await post(\"/account/devices\")).json();
+  const ul = document.getElementById(\"devices\");
+  ul.replaceChildren(...devices.map((d) => {
+    const li = document.createElement(\"li\");
+    li.append((d.current ? \"This device\" : \"Device \" + d.device.slice(0, 4).toUpperCase() + \"-\" + d.device.slice(4, 8).toUpperCase()) + \", \" + when(d.seen) + \" \");
+    if (!d.current) {
+      const out = document.createElement(\"button\");
+      out.textContent = \"Sign out\";
+      out.onclick = async () => {
+        const { gone } = await (await post(\"/account/others\", { device: d.device })).json();
+        note(gone === 1 ? \"That device was signed out.\" : \"That device was signed out already.\");
+        list();
+      };
+      li.append(out);
+    }
+    return li;
+  }));
+};
+list();
+document.getElementById(\"others\").onclick = async () => {
+  const { gone } = await (await post(\"/account/others\")).json();
+  note(gone === 0 ? \"There were no other devices.\" : gone === 1 ? \"One other device was signed out.\" : gone + \" other devices were signed out.\");
+  list();
+};
+</script>";
+
+/// The cookie of a device: its token, kept from scripts, sent with what the page's own site asks, and only over an
+/// encrypted connection, but on this machine, where WebKit does not take a `Secure` cookie from `http://localhost`.
+#[must_use]
+pub fn session_cookie(token: &str, secure: bool) -> String {
+    format!(
+        "skelpy={}; HttpOnly;{} SameSite=Lax; Path=/",
+        encode_component(token),
+        if secure { " Secure;" } else { "" }
+    )
+}
+
+/// Whether a request names the server's own origin, so a page of another site cannot ask for it: the host of the
+/// origin, read as a URL reads it, in small letters and without the port its scheme has by default, is the host the
+/// request was sent to. An origin that is not a URL is another origin.
+#[must_use]
+pub fn same_origin(origin: Option<&str>, host: Option<&str>) -> bool {
+    let (Some(origin), Some(host)) = (origin, host) else { return false };
+    let Some((scheme, rest)) = origin.split_once("://") else { return false };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let authority = authority.rsplit_once('@').map_or(authority, |(_, after)| after).to_ascii_lowercase();
+    let default = match scheme.to_ascii_lowercase().as_str() {
+        "http" | "ws" => ":80",
+        "https" | "wss" => ":443",
+        _ => "",
+    };
+    let named =
+        if default.is_empty() { authority.as_str() } else { authority.strip_suffix(default).unwrap_or(&authority) };
+    !named.is_empty() && named == host
+}
+
+/// Whether a host is this machine.
+#[must_use]
+pub fn loopback(host: Option<&str>) -> bool {
+    let host = host.unwrap_or("");
+    let name = match host.rsplit_once(':') {
+        Some((name, port)) if !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()) => name,
+        _ => host,
+    };
+    let name = name.trim_start_matches('[').trim_end_matches(']');
+    name == "localhost" || name == "127.0.0.1" || name == "::1" || name.ends_with(".localhost")
+}
+
+/// The token of a request's cookie.
+#[must_use]
+pub fn cookie_token(cookie: Option<&str>) -> Option<String> {
+    let found = cookie?.split(';').map(str::trim).find(|part| part.starts_with("skelpy="))?;
+    decode_component(&found["skelpy=".len()..]).filter(|token| !token.is_empty())
+}
+
+/// The first 16 hex digits of the SHA-256 of a text: a version a window says it was drawn with.
+#[must_use]
+pub fn digest(text: &str) -> String {
+    skelpy_core::value::hex(&ring::digest::digest(&ring::digest::SHA256, text.as_bytes()).as_ref()[..8])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_cookie_is_written_and_read_as_the_first_build_does() {
+        assert_eq!(session_cookie("ab12", false), "skelpy=ab12; HttpOnly; SameSite=Lax; Path=/");
+        assert_eq!(session_cookie("a b", true), "skelpy=a%20b; HttpOnly; Secure; SameSite=Lax; Path=/");
+        assert_eq!(cookie_token(Some("x=1; skelpy=a%20b")), Some("a b".into()));
+        assert_eq!(cookie_token(Some("skelpy=%E0")), None);
+    }
+
+    #[test]
+    fn an_origin_is_the_server_own_or_another() {
+        assert!(same_origin(Some("http://localhost:4173"), Some("localhost:4173")));
+        assert!(!same_origin(Some("http://evil.example"), Some("localhost:4173")));
+        assert!(!same_origin(None, Some("localhost:4173")));
+        assert!(same_origin(Some("http://LocalHost:80"), Some("localhost")));
+        assert!(!same_origin(Some("localhost:4173"), Some("localhost:4173")));
+        assert!(loopback(Some("localhost:4173")) && loopback(Some("[::1]:80")) && !loopback(Some("example.com")));
+    }
+}

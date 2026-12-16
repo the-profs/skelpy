@@ -81,6 +81,18 @@ pub(crate) struct Waiter {
     wall: i64,
 }
 
+/// A call of a window that waited behind another and has run since: the window, the id it gave the call, and how it
+/// ended, which the window is told then.
+#[derive(Clone, Debug)]
+pub struct Woken {
+    /// The window that made it.
+    pub window: Arc<str>,
+    /// The id it gave it.
+    pub id: String,
+    /// How it ended.
+    pub outcome: Outcome,
+}
+
 /// The answers of the calls a window gave an id, by who made each and its id, with when each was kept, the oldest first
 /// in `order`; the event of each that committed, so a call is never run twice; and the key and the id of the window's
 /// call now running.
@@ -111,6 +123,11 @@ impl World {
     /// and holding what its queue took until the answer is sent, when the caller gives it back to `unlock`.
     pub fn window_call(&mut self, effect: &str, as_: &str, args: Vec<Value>, id: Option<&str>) -> (Outcome, Kept) {
         self.call_asked(effect, as_, args, None, Asked { id: id.map(str::to_string), keep: true })
+    }
+
+    /// The calls of windows that waited behind another and have run since, each to be answered.
+    pub fn take_woken(&mut self) -> Vec<Woken> {
+        std::mem::take(&mut self.woken)
     }
 
     /// What a window's call held is given back once its answer is sent, and what it sent is delivered.
@@ -321,6 +338,7 @@ impl World {
     fn pump(&mut self) {
         let queued = std::mem::take(&mut self.waiters);
         for job in queued {
+            let answer = job.asked.id.clone().map(|id| (job.as_.clone(), id));
             let outcome = if queue::wait_expired(job.at, job.wall, self.st.time) {
                 Outcome::Failed("busy".into())
             } else {
@@ -330,6 +348,12 @@ impl World {
                 self.given_tenant = outer;
                 outcome
             };
+            // A call that waits again is answered when it runs; one that ran is answered now.
+            if let Some((window, id)) = answer
+                && !matches!(outcome, Outcome::Waiting)
+            {
+                self.woken.push(Woken { window, id, outcome: outcome.clone() });
+            }
             self.last_outcome = outcome;
         }
     }

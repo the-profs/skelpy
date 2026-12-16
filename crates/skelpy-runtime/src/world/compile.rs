@@ -5,7 +5,7 @@
 use skelpy_core::check::effects::analyze_effect;
 use skelpy_core::check::personal::personal_locks;
 use skelpy_core::check::program::{Program, QueueNeed};
-use skelpy_core::check::walk::walk_expr;
+use skelpy_core::check::walk::{walk_expr, walk_item};
 use skelpy_core::eval::code::Code;
 use skelpy_core::syntax::ast::{self, CallRef, Expr, ExprKind, ItemKind, Param, Path, Step, Stmt, StmtKind};
 use skelpy_core::syntax::show::show_expr;
@@ -224,6 +224,7 @@ pub(crate) struct ScreenCode {
     pub(crate) locals: Vec<(Arc<str>, Ex)>,
     pub(crate) presence: Vec<(Arc<str>, Ex)>,
     pub(crate) allow: Option<Ex>,
+    pub(crate) shows_presence: bool,
 }
 
 /// A message: its record, the fields it carries, and its `allow` over the fields of the row it is made of.
@@ -337,7 +338,14 @@ impl Compiled {
         }
         for name in prog.screens.keys() {
             let Some(screen) = prog.screen(name) else { continue };
-            let made = compiled.screen(screen);
+            let mut made = compiled.screen(screen);
+            // Whether its windows show anything of who else is there: a `presence`, or `presence.count`.
+            made.shows_presence = !made.presence.is_empty();
+            if let Some(at) = prog.screens.get(name) {
+                walk_item(prog.item(*at), &mut |e| {
+                    made.shows_presence |= matches!(&e.kind, ExprKind::Name(read) if read == "presence");
+                });
+            }
             compiled.screen_at.insert(made.name.clone(), compiled.screens.len());
             compiled.screens.push(made);
         }
@@ -416,7 +424,7 @@ impl Compiled {
             .allow
             .as_ref()
             .map(|allow| Ex { func: self.code.add(allow, &params), args: (0..params.len()).map(slot_of).collect() });
-        ScreenCode { name: screen.name.as_str().into(), locals, presence, allow }
+        ScreenCode { name: screen.name.as_str().into(), locals, presence, allow, shows_presence: false }
     }
 
     // An expression, given the names of the frame it reads.

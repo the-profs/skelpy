@@ -187,6 +187,11 @@ impl Quota {
         Quota { bytes: false, who: Who::of(caller) }
     }
 
+    /// The new people an address brings.
+    pub(crate) fn address(address: &str) -> Quota {
+        Quota { bytes: false, who: Who::Other(format!("a:{address}")) }
+    }
+
     /// The bytes of a caller.
     pub(crate) fn bytes(caller: &Value) -> Quota {
         Quota { bytes: true, who: Who::of(caller) }

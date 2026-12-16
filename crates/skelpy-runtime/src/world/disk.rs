@@ -27,8 +27,6 @@ pub(crate) struct Disk {
     path: PathBuf,
     store: Store,
     keys: KeyFile,
-    // The people of the devices, as the root holds them, which the server writes.
-    accounts: Value,
     // How many of the world's events are on disk.
     durable: usize,
     // Whether every key the world holds was written, after which only the keys made since are.
@@ -68,11 +66,10 @@ impl World {
             let mut salt = [0u8; 16];
             ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut salt)
                 .expect("the system's randomness");
-            let accounts = Value::Rec(Arc::new(Rec::default()));
-            let root = world.log_root(&hex(&salt), &accounts);
+            let root = world.log_root(&hex(&salt));
             let store = Store::create(path, &root).map_err(|err| vec![trouble(path)(err)])?;
             let keys = KeyFile::open(&path.join("keys")).map_err(|err| vec![io_trouble(path)(err)])?;
-            world.disk = Some(Disk::new(path, store, keys, accounts, 0));
+            world.disk = Some(Disk::new(path, store, keys, 0));
             return Ok(world);
         }
         let (store, mut opened) = Store::open(path, Reading::FromCheckpoint).map_err(|err| vec![trouble(path)(err)])?;
@@ -109,7 +106,10 @@ impl World {
         }
         world.keys = keys.keys().clone();
         world.read_whole(&opened.root, start.as_ref(), events)?;
-        let accounts = opened.root.field("accounts").cloned().unwrap_or_else(|| Value::Rec(Arc::new(Rec::default())));
+        // The people of the devices, as the root holds them.
+        if let Some(Value::Rec(accounts)) = opened.root.field("accounts") {
+            world.devices.accounts = accounts.fields.iter().map(|(key, id)| (key.to_string(), id.clone())).collect();
+        }
         let durable = world.st.log.len();
         let salt = match opened.root.field("salt") {
             Some(Value::Text(salt)) => salt.to_string(),
@@ -118,17 +118,16 @@ impl World {
         // A gate the log did not know is new to the program, and the root says its identity from now on.
         let known = super::journal::root_of(&opened.root).gates;
         let gates_new = world.st.gates.iter().any(|(name, _)| !known.iter().any(|(held, _)| **held == **name));
-        world.disk = Some(Disk::new(path, store, keys, accounts, durable));
+        world.disk = Some(Disk::new(path, store, keys, durable));
         if gates_new {
-            let root =
-                world.log_root(&salt, &world.disk.as_ref().map(|disk| disk.accounts.clone()).unwrap_or_default());
+            let root = world.log_root(&salt);
             world.write_root(&root).map_err(|why| vec![why])?;
         }
         Ok(world)
     }
 
     // The root of the log: its form, its salt, the records it holds, where it stands, and the people the server knows.
-    fn log_root(&self, salt: &str, accounts: &Value) -> Value {
+    fn log_root(&self, salt: &str) -> Value {
         let header: Vec<Value> = schema_header(&self.prog)
             .iter()
             .map(|item| {
@@ -153,7 +152,7 @@ impl World {
             ("next", Value::Int(i64::from(self.next_id))),
             ("seq", Value::Int(self.st.seq)),
             ("time", Value::Int(self.st.time)),
-            ("accounts", accounts.clone()),
+            ("accounts", self.accounts_value()),
             (
                 "gates",
                 Value::Rec(Arc::new(Rec::sorted(
@@ -163,6 +162,18 @@ impl World {
             ("events", Value::List(Vec::new().into())),
             ("forgotten", Value::List(forgotten.into_iter().map(|key| Value::text(key.as_str())).collect())),
         ])
+    }
+
+    /// The people of the devices written with the log, which the next server that opens it knows: a device that came or
+    /// went is said in the root, whole. A root that cannot be written is said, and the log takes no more commits.
+    pub(crate) fn save_accounts(&mut self) {
+        let Some(disk) = &self.disk else { return };
+        let salt = disk.store_salt().map(|salt| hex(&salt)).unwrap_or_default();
+        let root = self.log_root(&salt);
+        if let Err(why) = self.write_root(&root) {
+            self.server_log(format!("the log could not be written: {why}"));
+            self.disk_failed = Some(why);
+        }
     }
 
     fn write_root(&mut self, root: &Value) -> Result<(), String> {
@@ -269,8 +280,7 @@ impl World {
                 Some(salt) => hex(&salt),
                 None => String::new(),
             };
-            let accounts = disk.accounts.clone();
-            let root = self.log_root(&salt, &accounts);
+            let root = self.log_root(&salt);
             self.write_root(&root)?;
         }
         Ok(())
@@ -290,7 +300,7 @@ impl World {
         if disk.since < disk.every || disk.grown < disk.last_checkpoint {
             return Ok(());
         }
-        let data = self.checkpoint_data(&disk.accounts);
+        let data = self.checkpoint_data();
         let value = lock_value(&checkpoint_value(&data), &mut self.keys);
         let Some(disk) = &mut self.disk else { return Ok(()) };
         let n = disk.store.next() - 1;
@@ -349,12 +359,11 @@ impl World {
 }
 
 impl Disk {
-    fn new(path: &Path, store: Store, keys: KeyFile, accounts: Value, durable: usize) -> Disk {
+    fn new(path: &Path, store: Store, keys: KeyFile, durable: usize) -> Disk {
         Disk {
             path: path.to_path_buf(),
             store,
             keys,
-            accounts,
             durable,
             keys_written: false,
             every: CHECKPOINT_EVERY,

@@ -118,7 +118,7 @@ impl World {
     }
 
     // The earliest time a job of `after` or of `every` is due.
-    fn job_due(&self) -> Option<i64> {
+    pub(crate) fn job_due(&self) -> Option<i64> {
         let c = &self.c;
         let after = self.st.pending.iter().map(|job| job.at);
         let every = self.every.iter().filter(|job| c.everies[job.at_job].ms > 0).map(|job| job.at);

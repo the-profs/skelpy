@@ -15,12 +15,12 @@ use skelpy_core::eval::machine::Machine;
 use skelpy_core::log::event::record;
 use skelpy_core::map::Map;
 use skelpy_core::syntax::ast::{self, TextPart};
+use skelpy_core::url::encode_component;
 use skelpy_core::value::delta::row_delta;
 use skelpy_core::value::personal::{for_viewer, holds_personal};
 use skelpy_core::value::{Rec, Value, codec};
 use skelpy_core::wire::{expr_value, ui_value};
 use std::collections::BTreeSet;
-use std::fmt::Write;
 use std::sync::Arc;
 
 /// Names and their values in the order they were first set, as what changed is kept.
@@ -1036,6 +1036,21 @@ impl World {
     }
 
     // The pures a window previews, each with its parameters and body.
+    /// What a screen is, as a window draws it, `GET /screens/<screen>.bin`: its nodes, and the pures it runs.
+    #[must_use]
+    pub fn screen_payload(&self, name: &str) -> Value {
+        let on = On { name: name.into(), prog: self.prog.clone() };
+        let Some(screen) = on.screen() else {
+            return record(vec![("k", Value::text("screen")), ("screen", Value::text(name))]);
+        };
+        record(vec![
+            ("k", Value::text("screen")),
+            ("screen", Value::text(name)),
+            ("ui", ui_value(&screen.ui)),
+            ("pures", self.pure_payload(&on)),
+        ])
+    }
+
     fn pure_payload(&self, on: &On) -> Value {
         let Some(screen) = on.screen() else { return Value::List(Vec::new().into()) };
         let names = reachable_pures(&self.prog, screen);
@@ -1139,18 +1154,4 @@ fn arg_part(value: Option<&Value>) -> String {
         Some(Value::Money { amount, .. }) => amount.to_string(),
         Some(other) => other.show(),
     }
-}
-
-/// A part of an address as a browser's `encodeURIComponent` writes it: each byte of UTF-8 but the letters, the digits,
-/// and `-_.!~*'()` as `%` and two capital hex digits.
-pub(crate) fn encode_component(text: &str) -> String {
-    let mut out = String::new();
-    for byte in text.bytes() {
-        if byte.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&byte) {
-            out.push(char::from(byte));
-        } else {
-            let _ = write!(out, "%{byte:02X}");
-        }
-    }
-    out
 }

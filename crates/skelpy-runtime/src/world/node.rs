@@ -219,7 +219,7 @@ impl World {
     }
 
     // A gate's message, opened: run as the gate once for its key.
-    fn take_from_gate(&mut self, gate: &str, effect: &str, args: Vec<Value>, token: &str) -> Outcome {
+    pub(crate) fn take_from_gate(&mut self, gate: &str, effect: &str, args: Vec<Value>, token: &str) -> Outcome {
         if self.gate_keys.contains(token) {
             return Outcome::Done(Value::None);
         }

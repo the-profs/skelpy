@@ -77,6 +77,11 @@ jobs:
         run: |
           cargo build --locked --release -p skelpy
           cargo run --locked --release -p skelpy-conformance -- --steps check,place,test --skip conformance/cases/flows/command/packages conformance/cases/check conformance/cases/harvest conformance/cases/flows/command conformance/cases/flows/examples conformance/cases/flows/projects conformance/cases/flows/eval conformance/cases/flows/logs -- target/release/skelpy${{ runner.os == 'Windows' && '.exe' || '' }}
+      # The server's cases the Rust build serves whole (step B8): its routes, the windows of the stock example, rooms with
+      # presence, and the person of a device.
+      - name: The server's cases, against the Rust build
+        shell: bash
+        run: cargo run --locked --release -p skelpy-conformance -- conformance/cases/flows/server/routes conformance/cases/flows/server/windows conformance/cases/flows/server/rooms conformance/cases/flows/server/account -- target/release/skelpy${{ runner.os == 'Windows' && '.exe' || '' }}
       # The harvested cases and the flows are what the TypeScript build says today: made again, they are what is
       # committed.
       - name: The harvest and the flows are current

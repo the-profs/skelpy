@@ -1,7 +1,6 @@
 //! What the clients of databases share: the address of a server, the connection to it, base64, and the reading of the
 //! bytes a server sends.
 
-use std::fmt::Write as _;
 use std::net::{TcpStream, ToSocketAddrs};
 use std::time::Duration;
 
@@ -114,54 +113,6 @@ fn decode(text: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-
-/// Bytes in base64, with its padding.
-#[must_use]
-pub fn base64(bytes: &[u8]) -> String {
-    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
-    for chunk in bytes.chunks(3) {
-        let n = (u32::from(chunk[0]) << 16)
-            | (u32::from(chunk.get(1).copied().unwrap_or(0)) << 8)
-            | u32::from(chunk.get(2).copied().unwrap_or(0));
-        for at in 0..4 {
-            if at <= chunk.len() {
-                out.push(char::from(ALPHABET[((n >> (18 - 6 * at)) & 63) as usize]));
-            } else {
-                out.push('=');
-            }
-        }
-    }
-    out
-}
-
-/// The bytes of base64; none when it is not base64.
-#[must_use]
-pub fn unbase64(text: &str) -> Option<Vec<u8>> {
-    let mut out = Vec::with_capacity(text.len() / 4 * 3);
-    let (mut held, mut bits) = (0u32, 0);
-    for c in text.bytes().filter(|c| *c != b'=') {
-        let value = u32::try_from(ALPHABET.iter().position(|letter| *letter == c)?).ok()?;
-        held = (held << 6) | value;
-        bits += 6;
-        if bits >= 8 {
-            bits -= 8;
-            out.push(u8::try_from((held >> bits) & 0xff).ok()?);
-        }
-    }
-    Some(out)
-}
-
-/// Bytes in hex, small letters.
-#[must_use]
-pub fn hex(bytes: &[u8]) -> String {
-    let mut out = String::with_capacity(bytes.len() * 2);
-    for byte in bytes {
-        let _ = write!(out, "{byte:02x}");
-    }
-    out
-}
-
 /// The bytes a message of a server holds, read from the start.
 pub struct Reader<'b> {
     bytes: &'b [u8],
@@ -229,15 +180,6 @@ fn short() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn base64_goes_there_and_back() {
-        for text in ["", "f", "fo", "foo", "foob", "fooba", "foobar"] {
-            assert_eq!(unbase64(&base64(text.as_bytes())).as_deref(), Some(text.as_bytes()));
-        }
-        assert_eq!(base64(b"foobar"), "Zm9vYmFy");
-        assert_eq!(base64(b"fo"), "Zm8=");
-    }
 
     #[test]
     fn an_address_is_read_with_its_parts() {

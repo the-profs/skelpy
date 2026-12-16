@@ -838,7 +838,7 @@ fn float(n: f64) -> Cell {
 // RSA with OAEP (RFC 8017), to seal a password with the public key a server sends, as `caching_sha2_password` asks
 // when there is no TLS between the two. Only sealing, with a key that is public: nothing here holds a secret key.
 mod rsa {
-    use super::super::wire::unbase64;
+    use skelpy_core::value::unbase64;
 
     /// A message sealed with the key of a PEM, `-----BEGIN PUBLIC KEY-----`, with OAEP of SHA-1.
     pub fn seal(pem: &str, message: &[u8]) -> Result<Vec<u8>, String> {

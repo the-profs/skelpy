@@ -7,9 +7,10 @@
 use super::Written;
 use super::rows::Cell;
 use super::tls::{Mode, NOT_OFFERED, Stream, Tls, seal};
-use super::wire::{Address, Reader, base64, dial, hex, unbase64};
+use super::wire::{Address, Reader, dial};
 use skelpy_core::value::Value;
 use skelpy_core::value::json::Json;
+use skelpy_core::value::{base64, hex, unbase64};
 use std::io::{Read, Write};
 
 /// The table that holds the key of each write that was done.
