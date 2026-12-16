@@ -1,0 +1,21 @@
+about = "a program the tests of the TypeScript build load: what check says of it, what map, surface, processing, and place say"
+
+[[step]]
+run = ["check","app.sky","--json"]
+stdout = "{\"ok\":true,\"errors\":[]}\n"
+
+[[step]]
+run = ["map","app.sky"]
+stdout = "Effects\n- stamp() -> Int\n  allowed when: caller == operator\n  runs: across every org\n  run by: a window or skelpy call\n  changes nothing\n- sweep(id: Id)\n  allowed when: caller == operator\n  runs: across every org\n  run by: a window or skelpy call\n  changes: items (a row)\n\nState\n- orgs: List[Org]\n  changed by: nothing\n  shown on: no screen\n- members: List[Member]\n  changed by: nothing\n  shown on: no screen\n- items: List[Item]\n  changed by: sweep\n  shown on: no screen\n\nWho sees each field\n- Org.id: no window sees it\n- Org.name: no window sees it\n- Member.id: no window sees it\n- Member.person: no window sees it\n- Member.org: no window sees it\n- Item.id: no window sees it\n- Item.label: no window sees it\n- Item.org: no window sees it\n\nScreens\n- Home, open to: anyone\n\nGuarantees\n- each row of items, members is one org's, by org, which the server fills; an effect reads and writes the rows of the org of its call, whose members alone call it\n- a window sees the rows of the org it is in, which its address names and its person belongs to\n- across every org: stamp, sweep; outside any: nothing\n- Org.id reaches no window and no other effect\n- Org.name reaches no window and no other effect\n- Member.id reaches no window and no other effect\n- Member.person reaches no window and no other effect\n- Member.org reaches no window and no other effect\n- Item.id reaches no window and no other effect\n- Item.label reaches no window and no other effect\n- Item.org reaches no window and no other effect\n"
+
+[[step]]
+run = ["surface","app.sky"]
+stdout = "Screen Home, at /, open to anyone\n\nReads\n\nCalls\n- nothing\n"
+
+[[step]]
+run = ["processing","app.sky"]
+stdout = "Record of processing (GDPR article 30), from the program\n\nThe program keeps no personal data.\n\nWhere it is kept: the program's log, on its server, each personal value sealed with a key of its person kept apart from the log, so a copy or a backup of the log cannot open it once the key is deleted.\nA person's rights: skelpy person <id> exports what is held about a person; skelpy forget <id>, or forget in the program, deletes their key and clears their values.\n"
+
+[[step]]
+run = ["place","app.sky"]
+stdout = "items: with its organisation; each row is its organisation's, and stays with it\nmembers: with its organisation; each row is its organisation's, and stays with it\norgs: with its organisation; each row is its organisation's, and stays with it\ncannot be placed: effect stamp locks orgs across the organisations, whose rows are each on the node of its organisation, so no node holds it whole; a replica of it is read whole on every node\ncannot be placed: effect sweep finds a row of items by its own Id across the organisations, and the node of its organisation does not follow from it\n"

@@ -38,8 +38,6 @@ pub struct CheckpointData {
     pub cross_hash: Ordered<String>,
     /// The keys of the gates' calls already run.
     pub gate_keys: Vec<String>,
-    /// The next place among the messages of each source.
-    pub next_ord: Ordered<i64>,
     /// What each delivery let go of.
     pub released: Ordered<Vec<Vec<String>>>,
     /// Each message this log took from another.
@@ -138,7 +136,6 @@ pub fn checkpoint_value(data: &CheckpointData) -> Value {
         ("outbox", Value::List(data.outbox.iter().map(crossing_value).collect())),
         ("crossHash", pairs(&data.cross_hash, |hash| Value::text(hash.as_str()))),
         ("gateKeys", texts(&data.gate_keys)),
-        ("nextOrd", pairs(&data.next_ord, |n| Value::Int(*n))),
         ("released", pairs(&data.released, |sets| Value::List(sets.iter().map(|set| texts(set)).collect()))),
         ("deliveries", Value::List(deliveries)),
         ("marks", pairs(&data.marks, |marks| texts(marks))),
@@ -169,7 +166,6 @@ pub fn checkpoint_of(value: &Value) -> Option<CheckpointData> {
         outbox: field("outbox").map_or(List::empty(), Value::items).iter().map(crossing_of).collect(),
         cross_hash: unpair(field("crossHash"), |hash| text(Some(hash))),
         gate_keys: texts_of(field("gateKeys")),
-        next_ord: unpair(field("nextOrd"), |n| int(Some(n))),
         released: unpair(field("released"), |sets| sets.items().iter().map(|set| texts_of(Some(set))).collect()),
         deliveries: field("deliveries")
             .map_or(List::empty(), Value::items)

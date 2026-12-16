@@ -21,7 +21,6 @@ export type CheckpointData = {
   outbox: Crossing[];
   crossHash: Map<string, string>;
   gateKeys: string[];
-  nextOrd: Map<string, number>;
   released: Map<string, string[][]>;
   deliveries: Delivery[];
   // The marks of personal values in the events before it, by subject: `log:<seq>` and the rows under it.
@@ -125,7 +124,6 @@ export function checkpointValue(d: CheckpointData): Value {
     outbox: { t: "list", xs: d.outbox.map(crossingValue) },
     crossHash: pairs(d.crossHash, vtext),
     gateKeys: texts(d.gateKeys),
-    nextOrd: pairs(d.nextOrd, (n) => vint(BigInt(n))),
     released: pairs(d.released, (sets) => ({ t: "list", xs: sets.map(texts) })),
     deliveries: { t: "list", xs: d.deliveries.map((x) => rec({ key: vtext(x.key), subjects: texts(x.subjects) })) },
     marks: pairs(d.marks, texts),
@@ -151,7 +149,6 @@ export function checkpointOf(v: Value): CheckpointData {
     outbox: valuesOf(field(v, "outbox")).map(crossingOfValue),
     crossHash: unpair(field(v, "crossHash"), textOf),
     gateKeys: textsOf(field(v, "gateKeys")),
-    nextOrd: unpair(field(v, "nextOrd"), (x) => Number(intOf(x))),
     released: unpair(field(v, "released"), (x) => valuesOf(x).map(textsOf)),
     deliveries: valuesOf(field(v, "deliveries")).map((x) => ({ key: textOf(field(x, "key")), subjects: textsOf(field(x, "subjects")) })),
     marks: unpair(field(v, "marks"), textsOf),

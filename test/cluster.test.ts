@@ -1,13 +1,15 @@
 // Many domains on many nodes (roadmap 5.3, docs/design/domains.md): where each domain is placed, and a message
 // handed to the node of its effect's domain over a network that delays, duplicates, loses, reorders, and restarts.
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { CLUSTER, clusterRecord } from "../scripts/cluster.ts";
 import { encode } from "../src/value/codec.ts";
 import { tmpdir } from "os";
 import { dirname, join } from "path";
 import { placeOf, placeText } from "../src/check/place.ts";
 import { nodeOf, parseNodes, Placed, rowDomain, signedBy, signMessage } from "../src/runtime/cluster.ts";
 import { SimNetwork } from "../src/runtime/network.ts";
+import { clusterRun } from "../src/runtime/simulate.ts";
 import { World } from "../src/runtime/world.ts";
 import { answerMs, clusterOf, clusterRoute, devicesElsewhere, toNode, forwardCall, joinAt, misplaced, placedOf, resolveAccount, signOutEverywhere, startSender } from "../src/serve/cluster.ts";
 import { tokenKey } from "../src/runtime/call/admit.ts";
@@ -140,6 +142,22 @@ effect add(label: Text) {
     expect(plan.names.get("items")).toEqual({ k: "org" });
     expect(plan.names.get("orgs")).toEqual({ k: "org" });
     expect(plan.routes.get("add")).toEqual({ k: "org" });
+  });
+
+  test("an effect across the organisations runs on the node of the one it names, and does not lock their rows", () => {
+    const files = (effects: string) => ({
+      "sky.json": '{ "name": "app", "version": "0.1.0", "main": "app.sky" }',
+      "app.sky": `record Org {\n  id: Id\n  name: Text\n}\n\nrecord Member {\n  id: Id\n  person: Id\n}\n\nrecord Item {\n  id: Id\n  label: Text\n}\n\nshared orgs: List[Org] = []\nshared members: List[Member] = []\nshared items: List[Item] = []\n\ntenant Org members Member\n\n${effects}`,
+      "Home.skyview": "<skelpy setup screen home>\n  outside tenant\n</skelpy>\n\n<template>\n  <p>home</p>\n</template>\n",
+    });
+    const rename = placeOf(programOf(files(`effect rename(org: Id, name: Text) across tenants {\n  allow caller == operator\n  orgs[org].name <- name\n}\n`)));
+    expect(rename.problems).toEqual([]);
+    expect(rename.routes.get("rename")).toEqual({ k: "row", param: 0 });
+    const all = placeOf(programOf(files(`effect stamp() -> Int across tenants locks orgs {\n  allow caller == operator\n  count(orgs) { o in true }\n}\n\neffect sweep(id: Id) across tenants {\n  allow caller == operator\n  items[id].label <- "swept"\n}\n`)));
+    expect(all.problems).toEqual([
+      "effect stamp locks orgs across the organisations, whose rows are each on the node of its organisation, so no node holds it whole; a replica of it is read whole on every node",
+      "effect sweep finds a row of items by its own Id across the organisations, and the node of its organisation does not follow from it",
+    ]);
   });
 
   test("the hash spreads rows over the nodes, and a node added takes only rows it wins", () => {
@@ -762,3 +780,42 @@ effect close_org() locks orgs {
     expect(net.node("b").screenName("anna")).toBe("Home");
   });
 });
+
+describe("a test on many nodes", () => {
+  // Each test holds on one server, and on a cluster of two and of three nodes for every seed.
+  const holds = (source: string) => {
+    const prog = load(source);
+    for (const test of prog.tests) {
+      for (const nodes of [2, 3]) {
+        for (let seed = 1; seed <= 12; seed++) expect([test.name, nodes, seed, clusterRun(prog, test, seed, nodes).reason]).toEqual([test.name, nodes, seed, null]);
+      }
+    }
+  };
+
+  test("the messages of one intention to rows on different nodes are each taken, in the order they were sent", () => {
+    holds(`record Product {\n  id: Id\n  stock: Int\n}\nshared products: List[Product] = []\nshared asked = 0\neffect stock_up(id: Id, n: Int) {\n  allow caller == operator\n  products[id] <- Product { id: id, stock: n }\n}\neffect order(a: Id, b: Id, c: Id) {\n  allow anyone\n  after 0.ms take(a) key a else short()\n  after 0.ms take(b) key b else short()\n  after 0.ms take(c) key c else short()\n  asked <- asked + 3\n}\neffect take(id: Id) {\n  allow caller == clock\n  if products[id] is some(p) {\n    products[id].stock <- p.stock - 1\n  }\n}\neffect short() {\n  allow caller == clock\n  reject "short"\n}\ntest "each line is taken" {\n  let a = Id.new()\n  let b = Id.new()\n  let c = Id.new()\n  stock_up(a, 5) as operator\n  stock_up(b, 5) as operator\n  stock_up(c, 5) as operator\n  order(a, b, c) as anna\n  expect products[a].stock == 4\n  expect products[b].stock == 4\n  expect products[c].stock == 4\n}\n`);
+  });
+
+  test("the state a test starts from is on the node that holds it, and a held queue is that node's", () => {
+    holds(`shared stock = 10\neffect buy() {\n  allow anyone\n  if stock < 1 {\n    reject "sold out"\n  }\n  stock <- stock - 1\n}\ntest "nothing left" {\n  session anna\n  stock = 0\n  buy() as anna\n  expect reject "sold out"\n  expect stock == 0\n}\ntest "a full queue is busy" {\n  session anna\n  queue stock full {\n    buy() as anna\n    expect failure busy\n  }\n  buy() as anna\n  expect stock == 9\n}\n`);
+  });
+
+  test("a gate's message runs on the node of its domain, once for its key", () => {
+    holds(`shared paid = 0\nsecret key = env("PAY_KEY")\ngate pay secret key key event: Text {\n  settled()\n}\neffect settled() {\n  allow caller == pay\n  paid <- paid + 1\n}\ntest "delivered once" {\n  gate pay key "e1" { settled() }\n  gate pay key "e1" { settled() }\n  expect paid == 1\n  expect history.of(settled) == 1\n}\n`);
+  });
+
+  test("a program with no screen counts the windows of every node", () => {
+    holds(`shared n = 0\neffect bump() {\n  allow anyone\n  n <- n + 1\n}\ntest "two windows are present" {\n  session anna\n  session luigi\n  expect presence.count == 2\n}\n`);
+  });
+});
+
+// The record of what a simulated cluster does with the tests of the cases (conformance/spec/cluster.jsonl), which the
+// simulated network of the build in Rust is held to, is what it does today: a change of the network, of the runtime, or
+// of the cases writes it again, with `bun scripts/cluster.ts`.
+test("the record of what a simulated cluster does is current", () => {
+  const written = readFileSync(CLUSTER, "utf8").replaceAll("\r\n", "\n");
+  const now = clusterRecord();
+  const lines = written.split("\n");
+  const differs = now.split("\n").find((line, i) => line !== lines[i]) ?? null;
+  expect({ current: written === now, first: differs?.slice(0, 300) ?? null }).toEqual({ current: true, first: null });
+}, 120_000);

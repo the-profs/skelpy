@@ -18,7 +18,7 @@ stdout = "Record of processing (GDPR article 30), from the program\n\nThe progra
 
 [[step]]
 run = ["place","app.sky"]
-stdout = "items: with its organisation; each row is its organisation's, and stays with it\nmembers: with its organisation; each row is its organisation's, and stays with it\norg_names: with its organisation; each row is its organisation's, and stays with it; a copy of orgs, read on every node\norgs: with its organisation; each row is its organisation's, and stays with it\n"
+stdout = "items: with its organisation; each row is its organisation's, and stays with it\nmembers: with its organisation; each row is its organisation's, and stays with it\norg_names: with its organisation; each row is its organisation's, and stays with it; a copy of orgs, read on every node\norgs: with its organisation; each row is its organisation's, and stays with it\ncannot be placed: effect stamp_all locks orgs across the organisations, whose rows are each on the node of its organisation, so no node holds it whole; a replica of it is read whole on every node\ncannot be placed: effect sweep_org locks orgs across the organisations, whose rows are each on the node of its organisation, so no node holds it whole; a replica of it is read whole on every node\ncannot be placed: effect sweep finds a row of items by its own Id across the organisations, and the node of its organisation does not follow from it\n"
 
 [[step]]
 run = ["test","app.sky"]

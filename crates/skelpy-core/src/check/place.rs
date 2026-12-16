@@ -10,7 +10,7 @@
 use super::effects::analyze_effect;
 use super::program::Program;
 use crate::ordered::Ordered;
-use crate::syntax::ast::ExprKind;
+use crate::syntax::ast::{ExprKind, Place};
 use std::collections::{BTreeSet, HashMap};
 
 /// Where a name is: in a group, one domain; spread by row, each row placed by its `Id`; or with its organisation. A
@@ -137,6 +137,27 @@ pub fn plan(prog: &Program) -> Plan {
             ));
             continue;
         }
+        // An effect outside the organisations, or across them, reads their rows where they are: an organisation's rows
+        // are on the node of its Id, so it reads none whole, and finds a row only by the Id of its organisation.
+        if let (Some(place), Some(tenant)) = (effect.place, tenant) {
+            let way = if place == Place::Across { "across" } else { "outside" };
+            for one in found.whole.iter().filter(|one| by_org(one)) {
+                problems.push(format!(
+                    "effect {name} locks {one} {way} the organisations, whose rows are each on the node of its organisation, so no node holds it whole; a replica of it is read whole on every node"
+                ));
+            }
+            for key in &found.identities {
+                let (collection, token) = key.split_once('\0').unwrap_or((key, ""));
+                if by_org(collection)
+                    && !tenant.organisations.contains(collection)
+                    && (token == "caller" || token.starts_with("param:"))
+                {
+                    problems.push(format!(
+                        "effect {name} finds a row of {collection} by its own Id {way} the organisations, and the node of its organisation does not follow from it"
+                    ));
+                }
+            }
+        }
         if others.len() < 2 {
             continue;
         }
@@ -192,7 +213,9 @@ pub fn plan(prog: &Program) -> Plan {
             routes.insert(name, Route::Group(group.clone()));
             continue;
         }
-        if held.iter().any(|one| by_org(one)) {
+        // Outside the organisations, or across them, a call runs on the node of the organisation an argument names, or
+        // where it is called when it makes the organisation it touches.
+        if effect.place.is_none() && held.iter().any(|one| by_org(one)) {
             routes.insert(name, Route::Org);
             continue;
         }

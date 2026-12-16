@@ -6,10 +6,11 @@
 
 import type { Program } from "../check/program.ts";
 import type { Crossing } from "../log/log.ts";
-import type { Value } from "../value/value.ts";
+import { field, type Value } from "../value/value.ts";
 import { encode } from "../value/codec.ts";
 import type { Outcome } from "./call/outcome.ts";
-import { Placed } from "./cluster.ts";
+import { placeOf } from "../check/place.ts";
+import { nodeOf, Placed, rowDomain } from "./cluster.ts";
 import { World } from "./world.ts";
 
 export type Fault = "deliver" | "twice" | "lose" | "lose answer" | "restart" | "copy" | "lose copy" | "local" | "silent";
@@ -38,9 +39,11 @@ export class SimNetwork {
   }
 
   // A node's world: its own messages wait to be delivered by a step, as another node's do, and a call of a test made
-  // there reaches the node of its domain over this network, which a window waits for when it does not answer.
+  // there reaches the node of its domain over this network, which a window waits for when it does not answer. A
+  // network of a seed names each node's world by the node, so the seed replays the same in every build.
   private start(name: string): World {
-    return this.hook(name, new World(this.prog, undefined, { node: new Placed(this.prog, name, this.names), ...(this.ids ? { ids: this.ids(name) } : {}) }));
+    const seeded = this.ids ? { ids: this.ids(name), origin: `node ${name}` } : {};
+    return this.hook(name, new World(this.prog, undefined, { node: new Placed(this.prog, name, this.names), ...seeded }));
   }
 
   private hook(name: string, world: World): World {
@@ -49,13 +52,37 @@ export class SimNetwork {
     const first = this.nodes.get(this.names[0]!);
     if (first && first !== world) world.shareOutside(first);
     world.people = this.people;
-    world.router = (node, effect, caller, args, tenant) => {
-      const { outcome } = this.node(node).callFrom(effect, caller, args, undefined, tenant);
+    world.router = (node, call) => {
+      const outcome = this.node(node).takeRouted(call);
       this.ranOn = node;
-      this.trace.push(`call ${effect} from ${name} on ${node}: ${outcome.ok ? "ok" : (outcome.failure ?? outcome.reject)}`);
+      this.trace.push(`call ${call.effect} from ${name} on ${node}: ${outcome.ok ? "ok" : (outcome.failure ?? outcome.reject)}`);
       return outcome;
     };
+    world.startRouter = (shared, value) => this.placeStart(shared, value);
     return world;
+  }
+
+  // A test's start, `stock = 5`: a collection whose rows are placed by row or by organisation is put row by row on
+  // the node each row is on, and a value of a group on every node, which reads it from the node that holds it.
+  private placeStart(name: string, value: Value) {
+    const place = placeOf(this.prog).names.get(name);
+    const tenant = this.prog.tenant;
+    const owner = (row: Value): Value | undefined => {
+      if (place?.k === "org" && tenant && !tenant.organisations.has(name)) return field(row, tenant.field);
+      return field(row, "id");
+    };
+    for (const [node, world] of this.nodes) {
+      if ((place?.k !== "row" && place?.k !== "org") || value.t !== "list") {
+        world.startAt(name, value);
+        continue;
+      }
+      const xs = value.xs.filter((row) => {
+        // A row is on the node its Id, or its organisation's, falls on; one without is on the first.
+        const id = owner(row);
+        return id ? nodeOf(this.names, rowDomain(id)) === node : node === this.names[0];
+      });
+      world.startAt(name, { t: "list", xs });
+    }
   }
 
   node(name: string): World {
@@ -75,7 +102,7 @@ export class SimNetwork {
   call(node: string, effect: string, as: string, args: Value[] = []): Outcome {
     const here = this.node(node);
     const to = here.routeOf(effect, as, args);
-    return to ? here.router!(to, effect, here.session(as), args, here.tenantOfSession(as)) : here.call(effect, as, args);
+    return to ? here.router!(to, here.routed(effect, as, here.session(as), args, here.tenantOfSession(as))) : here.call(effect, as, args);
   }
 
   // The messages first of their intention whose effect runs on the node that sent them.

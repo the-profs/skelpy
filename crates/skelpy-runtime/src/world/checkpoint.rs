@@ -5,7 +5,7 @@
 use super::World;
 use skelpy_core::check::program::Program;
 use skelpy_core::log::checkpoint::CheckpointData;
-use skelpy_core::log::event::{CROSS, Crossing, Event, PendingJob, call_key, text_of};
+use skelpy_core::log::event::{Crossing, PendingJob, call_key, text_of};
 use skelpy_core::log::rename::{rename_answered, rename_cross_key, rename_gate_key, rename_value};
 use skelpy_core::ordered::Ordered;
 use skelpy_core::value::Value;
@@ -86,25 +86,6 @@ pub(crate) fn renamed(prog: &Program, start: &CheckpointData) -> CheckpointData 
     out
 }
 
-/// The place among the messages of each source that comes next, as the events that took them say.
-fn crossing_orders(log: &[Event], start: &Ordered<i64>) -> Ordered<i64> {
-    let mut next = start.clone();
-    for event in log {
-        let Some(carried) = event.gate_key.strip_prefix(CROSS) else { continue };
-        let parts: Vec<&str> = carried.split('\0').collect();
-        let (Some(intent), Some(ord)) = (parts.get(1), parts.get(2).and_then(|ord| ord.parse::<i64>().ok())) else {
-            continue;
-        };
-        if parts.len() < 3 {
-            continue;
-        }
-        if next.get(intent).is_none_or(|seen| ord + 1 > *seen) {
-            next.insert(*intent, ord + 1);
-        }
-    }
-    next
-}
-
 impl World {
     /// What a checkpoint keeps now: what the world works out from its events, at its last.
     pub(crate) fn checkpoint_data(&self, accounts: &Value) -> CheckpointData {
@@ -164,7 +145,6 @@ impl World {
             outbox: self.st.outbox.iter().map(|(_, job)| job.clone()).collect(),
             cross_hash: hashes,
             gate_keys,
-            next_ord: crossing_orders(&self.st.log, &self.next_ord_base),
             released: self.released_rows(),
             deliveries: self.deliveries.clone(),
             marks: self.log_marks(),

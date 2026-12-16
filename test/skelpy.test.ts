@@ -3511,7 +3511,7 @@ describe("two logs", () => {
     expect(receiver.log.map((event) => event.name)).toEqual(["undo"]);
   });
 
-  test("a later message waits until the earlier one is on the other log", () => {
+  test("a sender hands a later message only once the earlier one is on the other log", () => {
     const program = `
       shared first = 0
       shared second = 0
@@ -3535,8 +3535,8 @@ describe("two logs", () => {
     sender.autoDeliver = false;
     receiver.autoDeliver = false;
     sender.call("send", "anna", [vtext("a"), vtext("b")]);
-    expect(receiver.accept(sender.outbox.toArray()[1]!)).toBe("held");
-    expect(receiver.read("second")).toEqual(vint(0));
+    // The order of an intention is the sender's: it hands the first of it, and the next once that one was taken.
+    expect(sender.outbox.toArray().map((job) => job.name)).toEqual(["left", "right"]);
     expect(sender.hand(receiver)).toBe("done");
     expect(receiver.read("first")).toEqual(vint(1));
     expect(sender.hand(receiver)).toBe("done");

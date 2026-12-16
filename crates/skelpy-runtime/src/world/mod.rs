@@ -370,7 +370,6 @@ pub struct World {
     redacted_base: Vec<(i64, Value)>,
     // What a world opened from a checkpoint keeps of the events before it, and where its messages stood.
     base: Option<checkpoint::Base>,
-    next_ord_base: skelpy_core::ordered::Ordered<i64>,
 }
 
 /// What the windows are sent under `skelpy dev`, which a built server sends none of.
@@ -453,7 +452,6 @@ impl World {
             redacted: Vec::new(),
             redacted_base: Vec::new(),
             base: None,
-            next_ord_base: skelpy_core::ordered::Ordered::default(),
         };
         let gates: Vec<Arc<str>> = world.prog.gates().map(|(_, gate)| Arc::from(gate.name.as_str())).collect();
         for name in gates {

@@ -128,6 +128,11 @@ of its log; a value of 64 bytes or fewer as its bytes, and a longer one as its l
 which `bun scripts/world.ts --show <file>` prints whole. `bun scripts/world.ts` writes it, `test/world.test.ts` says when
 it is not current, and the world of the Rust build is held to it, `crates/skelpy-runtime/tests/world.rs`, but for the
 programs that reach a database, a model, or a service, which wait for step B7.
+`cluster.jsonl` is what `skelpy test --simulate --nodes` of the TypeScript build does with each test of the programs of
+the cases that compile and can be placed on many nodes, on two and on three nodes with the seeds 1, 2, and 3: each line
+one run, what broke it or null, how many steps the network took, and the start of the SHA-256 of the steps, which
+`bun scripts/cluster.ts --show <file>` prints whole. `bun scripts/cluster.ts` writes it, and `test/cluster.test.ts` says
+when it is not current.
 
 [The grammar](../docs/spec/grammar.md) is held by the files of the cases themselves: `test/grammar.test.ts` reads every
 `.sky`, `.skyview`, and icon of them with the grammar, and with the parser, and they agree on each, but where the
@@ -209,7 +214,7 @@ that ports that code, whose *Done when* waits on it. A program each test loads i
 | `build` | none yet: `build` writes servers for each system | B10, with a case of the built server |
 | `cli` | flows: the command, its help, and its mistakes | B10 |
 | `client` | none: the client's functions | B9 |
-| `cluster` | flows: two nodes, a call of a value the other holds | B6, the simulated network |
+| `cluster` | flows: two nodes, a call of a value the other holds; `spec/cluster.jsonl` | B6, the simulated network |
 | `databases` | none yet: they need PostgreSQL and MySQL | B7, with cases against the three databases |
 | `diagnostics`, `errors`, `names`, `types`, `kinds`, `fields`, `moved`, `wire`, `widget` | harvest: what `check` says of each program; flows: `explain`, `check --fix` | B3, the checker's inside |
 | `durability`, `keys`, `store`, `person` | flows: logs of every store, a checkpoint, forget, copy, restore | B5 |

@@ -137,6 +137,12 @@ export function simulateTest(prog: Program, test: Item & { k: "test" }, seed: nu
 // answer for a while. Before each `expect` every message and copy arrives, and every invariant holds of what each
 // node's windows see.
 export function simulateClusterTest(prog: Program, test: Item & { k: "test" }, seed: number, count: number): Broken | null {
+  const run = clusterRun(prog, test, seed, count);
+  return run.reason === null ? null : { test: test.name, seed, reason: run.reason, trace: run.trace };
+}
+
+// A run of a test on a cluster: why it broke, or null, and the steps it took.
+export function clusterRun(prog: Program, test: Item & { k: "test" }, seed: number, count: number): { reason: string | null; trace: string[] } {
   const roll = random(seed);
   const names = Array.from({ length: count }, (_, i) => String.fromCharCode(97 + i));
   const net = new SimNetwork(prog, names, roll, (node) => seededIds((Math.imul(seed, 31) + node.charCodeAt(0)) >>> 0));
@@ -195,10 +201,9 @@ export function simulateClusterTest(prog: Program, test: Item & { k: "test" }, s
   try {
     for (const stmt of test.body) run(stmt);
     settle("the last line");
-    return null;
+    return { reason: null, trace: [...trace] };
   } catch (err) {
-    const reason = err instanceof Error ? err.message : String(err);
-    return { test: test.name, seed, reason, trace: [...trace] };
+    return { reason: err instanceof Error ? err.message : String(err), trace: [...trace] };
   } finally {
     for (const name of names) net.node(name).removeTestDatabases();
   }

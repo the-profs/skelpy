@@ -1,0 +1,10 @@
+shared n = 0
+effect bump() {
+  allow anyone
+  n <- n + 1
+}
+test "two windows are present" {
+  session anna
+  session luigi
+  expect presence.count == 2
+}

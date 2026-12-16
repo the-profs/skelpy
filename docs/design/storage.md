@@ -47,7 +47,7 @@ What the server derives from the history today, and where each goes:
 | the state, `foldShared` | the state, with the schema version of each record | `--at` before the checkpoint folds from the start |
 | the last `seq`, time, and identity handed out | yes | |
 | jobs waiting, `replayPending` | yes | |
-| messages to deliver, their hashes, and their order (`foldCrossings`, `crossingOrders`) | yes | |
+| messages to deliver, their hashes, and their order (`foldCrossings`) | yes | |
 | gate keys already used, and crossings done | yes | |
 | the index of marks of personal values | the marks of the events before it | `forget` reads the events it names, by `seq` |
 | the last run of each daily job | yes | |
