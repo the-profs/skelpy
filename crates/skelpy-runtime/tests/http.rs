@@ -202,3 +202,100 @@ fn the_world_asks_a_stand_in_at_memory_and_a_client_elsewhere() {
     // The client is made once, with the key it was first given.
     assert_eq!(outside.answer(&real, "", &Asked::Get("/b".into())).unwrap(), "second");
 }
+
+// A world whose program reaches a service on this machine, with the effects of the first build's tests of a service's
+// answers. The key is `PATH`, which every system sets, so the world reads one; the service here takes any.
+fn world_of_service(address: &str) -> skelpy_runtime::world::World {
+    let source = format!(
+        r#"record Shown {{
+  title: Text
+  count: Int
+  price: Money[eur]
+}}
+record Item {{
+  name: Text
+  qty: Int
+}}
+record Order {{
+  id: Id
+  items: List[Item]
+  note: Option[Text]
+  total: Money[eur]
+}}
+secret crm = http("{address}", env("PATH")) keeps nothing
+effect all() -> List[Shown] {{
+  allow anyone
+  crm.get[List[Shown]]("/tickets")
+}}
+effect status() -> Text {{
+  allow anyone
+  crm.get("/status")
+}}
+effect order() -> Order {{
+  allow anyone
+  crm.get[Order]("/orders/1")
+}}
+effect count() -> Int {{
+  allow anyone
+  crm.get[Int]("/count")
+}}
+"#
+    );
+    let source = skelpy_core::syntax::lexer::read_source(&source);
+    let tree = skelpy_runtime::disk::DiskTree::new(std::env::temp_dir());
+    let prog = skelpy_core::package::read::resolve_program(&source, &tree, "app.sky", false).0.expect("it compiles");
+    let mut world = skelpy_runtime::world::World::new(std::sync::Arc::new(prog), skelpy_runtime::world::Ids::Seeded(1));
+    world.logs.echo = false;
+    world
+}
+
+#[test]
+fn a_service_answer_is_read_as_the_kind_the_call_names_and_a_failure_fails_the_call() {
+    use skelpy_core::value::Value;
+    use skelpy_runtime::world::Outcome;
+    let id = "0123456789abcdef0123456789abcdef";
+    let order = format!(
+        r#"{{"id":"{id}","items":[{{"name":"pen","qty":2}},{{"name":"ink","qty":1}}],"note":null,"total":{{"amount":"4.20","currency":"EUR"}}}}"#
+    );
+    let server = serve(vec![
+        (
+            200,
+            r#"[{"title":"A","count":1,"price":{"amount":"1","currency":"EUR"}},{"title":"B","count":true,"price":5}]"#
+                .into(),
+        ),
+        (
+            200,
+            r#"[{"title":"A","count":1,"price":{"amount":"1","currency":"EUR"}},{"title":"B","count":2,"price":5}]"#
+                .into(),
+        ),
+        (503, String::new()),
+        (503, String::new()),
+        (503, String::new()),
+        (200, order),
+        (200, "3".into()),
+        (200, format!(r#"{{"id":"{id}","items":[{{"name":"pen","qty":2,"colour":"red"}}],"total":5}}"#)),
+    ]);
+    let mut world = world_of_service(&server.address);
+    let last = |world: &skelpy_runtime::world::World| world.logs.lines.last().cloned().unwrap_or_default();
+    assert_eq!(world.call("all", "anna", Vec::new(), None), Outcome::Failed("unavailable".into()));
+    assert!(last(&world).contains("crm: count of item 2 of the answer of crm is a boolean"), "{}", last(&world));
+    let Outcome::Done(Value::List(all)) = world.call("all", "anna", Vec::new(), None) else { panic!("it reads") };
+    let shown: Vec<String> = all.iter().map(Value::show).collect();
+    assert_eq!(shown, ["{ count: 1, price: EUR 1.00, title: A }", "{ count: 2, price: EUR 0.05, title: B }"]);
+    // Busy three times: asked twice more, and then the call fails.
+    assert_eq!(world.call("status", "anna", Vec::new(), None), Outcome::Failed("unavailable".into()));
+    assert!(last(&world).contains("crm: the service answered 503"), "{}", last(&world));
+    let Outcome::Done(read) = world.call("order", "anna", Vec::new(), None) else { panic!("it reads") };
+    let shown = read.show();
+    assert!(shown.contains("pen") && shown.contains("ink") && shown.contains("4.20"), "{shown}");
+    assert_eq!(world.call("count", "anna", Vec::new(), None), Outcome::Done(Value::Int(3)));
+    assert_eq!(world.call("order", "anna", Vec::new(), None), Outcome::Failed("unavailable".into()));
+    assert!(
+        last(&world).contains("crm: item 1 of items of the answer of crm has colour, which is not a field of Item"),
+        "{}",
+        last(&world)
+    );
+    let sent = server.sent.lock().unwrap();
+    assert_eq!(sent.len(), 8);
+    assert!(sent.iter().all(|request| request.header("authorization").is_some_and(|key| key.starts_with("Bearer "))));
+}

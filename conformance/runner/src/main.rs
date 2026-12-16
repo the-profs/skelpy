@@ -293,19 +293,23 @@ fn run_step(step: &Step, command: &[String], dir: &Path, held: &mut Held) -> Res
         let got = out.code.map_or_else(|| "a stop by a signal".to_string(), |code| code.to_string());
         return Err(format!("exit code: expected {}, got {got}\n{}", step.exit, shown_output(&stdout, &stderr)));
     }
-    match (&step.stdout, &step.stdout_json) {
-        (_, Some(expected)) => {
-            let want: serde_json::Value =
-                serde_json::from_str(expected).map_err(|err| format!("stdout_json of the case: {err}"))?;
-            let got: serde_json::Value =
-                serde_json::from_str(&out.stdout).map_err(|err| format!("stdout is not JSON ({err}):\n{stdout}"))?;
-            if let Some(why) = json::difference(&want, &json::normalized(got, &dirs)) {
-                return Err(format!("stdout: {why}"));
+    // An output that differs is shown whole with the other, since what one says is often why the other differs.
+    let outputs = || -> Result<(), String> {
+        match (&step.stdout, &step.stdout_json) {
+            (_, Some(expected)) => {
+                let want: serde_json::Value =
+                    serde_json::from_str(expected).map_err(|err| format!("stdout_json of the case: {err}"))?;
+                let got: serde_json::Value =
+                    serde_json::from_str(&out.stdout).map_err(|err| format!("stdout is not JSON ({err})"))?;
+                if let Some(why) = json::difference(&want, &json::normalized(got, &dirs)) {
+                    return Err(format!("stdout: {why}"));
+                }
             }
+            (expected, None) => text("stdout", expected.as_deref().unwrap_or(""), &stdout)?,
         }
-        (expected, None) => text("stdout", expected.as_deref().unwrap_or(""), &stdout)?,
-    }
-    text("stderr", step.stderr.as_deref().unwrap_or(""), &stderr)?;
+        text("stderr", step.stderr.as_deref().unwrap_or(""), &stderr)
+    };
+    outputs().map_err(|why| format!("{why}\n{}", shown_output(&stdout, &stderr)))?;
     for (name, expected) in &step.files {
         let path = dir.join(name);
         let got = std::fs::read_to_string(&path).map_err(|err| format!("file {name}: {err}"))?;
