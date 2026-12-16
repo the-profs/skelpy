@@ -71,6 +71,7 @@
 {"file":"harvest/345fa2fbac04/app.sky","records":[{"name":"Answer","version":1,"hash":"","fields":["id: Id","owner: Id","personal text: Text"],"legacy":""},{"name":"Ticket","version":1,"hash":"","fields":["id: Id","owner: Id","personal note: Text","personal card: Text","title: Text"],"legacy":""}]}
 {"file":"harvest/34a643945634/app.sky","records":[{"name":"Order","version":1,"hash":"","fields":["id: Id","owner: Id","total: Money[eur]","state: State"],"legacy":""}]}
 {"file":"harvest/363c36886579/app.sky","records":[{"name":"Ticket","version":1,"hash":"","fields":["id: Id","owner: Id","turn: Int","personal note: Text","personal phone: Text"],"legacy":""}]}
+{"file":"harvest/36b5fb18f19c/app.sky","records":[{"name":"Note","version":1,"hash":"","fields":["id: Id","personal text: Text"],"legacy":""}]}
 {"file":"harvest/37a45639aeaf/app.sky","records":[{"name":"Order","version":1,"hash":"","fields":["id: Id","total: Money[eur]","state: Text"],"legacy":""},{"name":"Product","version":1,"hash":"","fields":["id: Int","name: Text","price: Money[eur]","note: Option[Text]"],"legacy":""},{"name":"Sale","version":1,"hash":"","fields":["id: Id","total: Money[eur]"],"legacy":""}]}
 {"file":"harvest/381817e842a8/app.sky","records":[{"name":"Box","version":1,"hash":"","fields":["id: Id","n: Int"],"legacy":""}]}
 {"file":"harvest/394f477e1283/app.sky","records":[{"name":"Customer","version":1,"hash":"","fields":["id: Id","personal name: Text","city: Text"],"legacy":""}]}

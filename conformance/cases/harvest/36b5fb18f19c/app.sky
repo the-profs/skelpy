@@ -1,0 +1,20 @@
+record Note {
+  id: Id
+  personal text of id: Text
+}
+shared notes: List[Note] = []
+export shared n = 0
+shared expired = 0
+effect bump() {
+  allow anyone
+  n <- n + 1
+  after 1.day expire()
+}
+effect expire() {
+  allow caller == clock
+  expired <- expired + 1
+}
+effect write(personal text of caller: Text) {
+  allow anyone
+  notes[caller] <- Note { id: caller, text: text }
+}
