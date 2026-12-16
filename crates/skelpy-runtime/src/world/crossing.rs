@@ -5,10 +5,10 @@
 use super::{Outcome, Thrown, World};
 use crate::outside::{Asked, Written};
 use skelpy_core::log::event::{CROSS, Crossing, Event, conflict_mark, record};
+use skelpy_core::map::{Map, Set};
 use skelpy_core::syntax::ast::Source;
 use skelpy_core::value::personal::subjects;
 use skelpy_core::value::{Rec, Value};
-use std::collections::HashSet;
 use std::sync::Arc;
 
 /// How many writes a database takes at once; the others wait in the outbox, in their order.
@@ -16,6 +16,32 @@ const WRITERS: usize = 8;
 
 /// The longest a message that was not delivered waits before it is tried again.
 const RETRY_MAX: i64 = 3_600_000;
+
+/// The writes a server sent off the world, by their tickets and by their keys, so a write in flight is known as one at
+/// once, and its message is left in the outbox untouched until it is answered.
+#[derive(Default)]
+pub(crate) struct Flying {
+    by_ticket: Map<u64, String>,
+    keys: Set<String>,
+}
+
+impl Flying {
+    fn send(&mut self, ticket: u64, key: &str) {
+        self.by_ticket.insert(ticket, key.to_string());
+        self.keys.insert(key.to_string());
+    }
+
+    /// The key of a write answered, which is in flight no more.
+    pub(crate) fn answered(&mut self, ticket: u64) -> Option<String> {
+        let key = self.by_ticket.remove(&ticket)?;
+        self.keys.remove(&key);
+        Some(key)
+    }
+
+    fn holds(&self, key: &str) -> bool {
+        self.keys.contains(key)
+    }
+}
 
 /// What became of a message: taken, refused, or to be run later.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,7 +70,7 @@ impl World {
 
     fn deliver_rounds(&mut self) -> Result<usize, Thrown> {
         let mut count = 0;
-        let mut skip: HashSet<i64> = HashSet::new();
+        let mut skip: Set<i64> = Set::default();
         loop {
             let mut delivered = false;
             for job in self.ready(&skip) {
@@ -66,15 +92,16 @@ impl World {
 
     // The messages that are due and first of their intention, earliest intention first: to effects, and to each
     // database as many writes as it takes at once, which it answers before the pass goes on.
-    fn ready(&self, skip: &HashSet<i64>) -> Vec<Crossing> {
+    // A write in flight is one of those a database takes at once, and is left where it is until it is answered.
+    fn ready(&self, skip: &Set<i64>) -> Vec<Crossing> {
         let due = |job: &&Crossing| job.at <= self.st.time && !skip.contains(&job.intent);
         let mut ready: Vec<Crossing> = Vec::new();
         for group in self.st.outbox.head_groups() {
-            let heads = self.st.outbox.heads_of(group).iter().filter_map(|id| self.st.outbox.get(*id));
+            let heads = self.st.outbox.heads_of(group).filter_map(|id| self.st.outbox.get(id));
             if group.is_empty() {
                 ready.extend(heads.filter(|job| job.kind != "forget").filter(due).cloned());
             } else {
-                ready.extend(heads.filter(due).take(WRITERS).cloned());
+                ready.extend(heads.filter(due).take(WRITERS).filter(|job| !self.writing.holds(&job.key)).cloned());
             }
         }
         ready.sort_by(|a, b| a.intent.cmp(&b.intent).then(a.ord.cmp(&b.ord)));
@@ -142,6 +169,13 @@ impl World {
             .find(|id| self.st.outbox.get(*id).is_some_and(|item| item.intent == job.intent));
         let Some(listed) = listed else { return Ok("duplicate") };
         if self.st.outbox.head(job.intent) != Some(listed) {
+            return Ok("held");
+        }
+        // A write that goes off the world leaves its message where it is, first of its intention, until it is answered.
+        if let Some((db, sql)) = &job.exec
+            && let Some(ask) = self.off_world_ask(job, db, sql)
+        {
+            self.write_off(job, ask);
             return Ok("held");
         }
         let listed = self.st.outbox.delete(listed).expect("the message just found");
@@ -248,7 +282,11 @@ impl World {
             if let Some(answer) = self.written.remove(&job.key) {
                 return Some(answer);
             }
-            if self.writing.values().any(|key| *key == job.key) {
+            if self.writing.holds(&job.key) {
+                return None;
+            }
+            if let Some(ask) = self.off_world_ask(job, db, sql) {
+                self.write_off(job, ask);
                 return None;
             }
         }
@@ -259,13 +297,6 @@ impl World {
         {
             let at = self.st.secrets.iter().position(|(held, _)| **held == *db);
             let key = at.and_then(|at| self.st.material.get(at)).cloned().unwrap_or_default();
-            if self.outside.off_world && crate::outside::Outside::reached(secret) {
-                let client = match self.outside.client(secret, &key) {
-                    Ok(client) => client,
-                    Err(why) => return Some(Err((why.message.clone(), why.again()))),
-                };
-                return self.write_off(job, crate::outside::Ask::Delete { client, path: sql.to_string() });
-            }
             return Some(
                 self.outside
                     .answer(secret, &key, &Asked::Delete(sql.to_string()))
@@ -273,63 +304,81 @@ impl World {
                     .map_err(|why| (why.message.clone(), why.again())),
             );
         }
-        self.send_to_database(job, db, sql)
+        Some(self.send_to_database(job, db, sql))
+    }
+
+    // The ask of a write that a server does off the world now: to a database over the network, or the delete a forget
+    // asks of a service; none for one answered here, at once or with what is wrong with it, and for one whose answer has
+    // come or is awaited.
+    fn off_world_ask(&mut self, job: &Crossing, db: &str, sql: &str) -> Option<crate::outside::Ask> {
+        if !self.outside.off_world || self.written.contains_key(&job.key) || self.writing.holds(&job.key) {
+            return None;
+        }
+        let prog = self.prog.clone();
+        let secret = prog.secret(db)?;
+        let at = self.st.secrets.iter().position(|(held, _)| **held == *db);
+        let material = at.and_then(|at| self.st.material.get(at)).cloned().unwrap_or_default();
+        if secret.source == Source::Http && job.name == format!("{db}.forget") {
+            if !crate::outside::Outside::reached(secret) {
+                return None;
+            }
+            let client = self.outside.client(secret, &material).ok()?;
+            return Some(crate::outside::Ask::Delete { client, path: sql.to_string() });
+        }
+        // A database that is down, and a write of a person forgotten before it was sent, are answered here.
+        let forgotten = job.args.iter().any(|arg| arg.any(&|item| matches!(item, Value::Forgotten)));
+        if !matches!(secret.source, Source::Postgres | Source::Mysql) || material == "down" || forgotten {
+            return None;
+        }
+        Some(crate::outside::Ask::Write {
+            pools: self.outside.pools.clone(),
+            secret: secret.clone(),
+            address: material,
+            data_dir: self.outside.data_dir.clone(),
+            sql: sql.to_string(),
+            params: job.args.clone(),
+            key: job.key.clone(),
+            hash: job.hash.clone(),
+        })
     }
 
     // A write's ask, done off the world by the server; its answer is delivered when it comes.
-    fn write_off(&mut self, job: &Crossing, ask: crate::outside::Ask) -> Option<Result<Written, (String, bool)>> {
+    fn write_off(&mut self, job: &Crossing, ask: crate::outside::Ask) {
         self.tickets += 1;
-        self.writing.insert(self.tickets, job.key.clone());
+        self.writing.send(self.tickets, &job.key);
         self.asks.push((self.tickets, ask));
-        None
     }
 
-    // A write to a database: what it came to, or none while a server's is off the world.
-    fn send_to_database(&mut self, job: &Crossing, db: &str, sql: &str) -> Option<Result<Written, (String, bool)>> {
+    // A write to a database, done here: what it came to, or why not, and whether it may be done later.
+    fn send_to_database(&mut self, job: &Crossing, db: &str, sql: &str) -> Result<Written, (String, bool)> {
         let prog = self.prog.clone();
         let secret = prog.secret(db);
         let Some(secret) = secret.filter(|secret| {
             matches!(secret.source, Source::Connect | Source::Sqlite | Source::Postgres | Source::Mysql)
         }) else {
-            return Some(Err((format!("{db} is not a connection of this program"), false)));
+            return Err((format!("{db} is not a connection of this program"), false));
         };
         let at = self.st.secrets.iter().position(|(held, _)| **held == *db);
         if at.and_then(|at| self.st.material.get(at)).is_some_and(|material| material == "down") {
-            return Some(Err((format!("connection {db} is down"), true)));
+            return Err((format!("connection {db} is down"), true));
         }
         // A person forgotten before the write was sent is not written to the database: the write is refused, and `else`
         // records that it was not done.
         if job.args.iter().any(|arg| arg.any(&|item| matches!(item, Value::Forgotten))) {
-            return Some(Err((
-                "a value of the write was forgotten before it was sent, so it is not sent".into(),
-                false,
-            )));
+            return Err(("a value of the write was forgotten before it was sent, so it is not sent".into(), false));
         }
         let address = at.and_then(|at| self.st.material.get(at)).cloned().unwrap_or_default();
         let data_dir = self.outside.data_dir.clone();
-        if self.outside.off_world && matches!(secret.source, Source::Postgres | Source::Mysql) {
-            let ask = crate::outside::Ask::Write {
-                pools: self.outside.pools.clone(),
-                secret: secret.clone(),
-                address,
-                data_dir,
-                sql: sql.to_string(),
-                params: job.args.clone(),
-                key: job.key.clone(),
-                hash: job.hash.clone(),
-            };
-            return self.write_off(job, ask);
-        }
         let mut databases = self.outside.databases();
         if secret.source == Source::Connect && !databases.links.contains_key(db) {
-            return Some(databases.write(db, sql, &job.args, &job.key, &job.hash).map_err(|why| (why, false)));
+            return databases.write(db, sql, &job.args, &job.key, &job.hash).map_err(|why| (why, false));
         }
         // An address that is not set is a server that is not ready yet, which an operator mends.
         let link = match databases.link(db, secret, &address, &data_dir) {
             Ok(link) => link,
-            Err(why) => return Some(Err((why, true))),
+            Err(why) => return Err((why, true)),
         };
-        Some(link.exec(sql, &job.args, &job.key, &job.hash))
+        link.exec(sql, &job.args, &job.key, &job.hash)
     }
 
     // The `else` of a message its effect refused, or the `then` of a write that was done, run here.

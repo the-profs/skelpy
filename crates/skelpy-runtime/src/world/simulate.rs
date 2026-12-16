@@ -191,7 +191,7 @@ impl World {
         let mut heads: Vec<(JobId, Crossing)> = outbox
             .head_groups()
             .into_iter()
-            .flat_map(|group| outbox.heads_of(group).iter().copied())
+            .flat_map(|group| outbox.heads_of(group))
             .filter_map(|id| outbox.get(id).map(|job| (id, job.clone())))
             .filter(|(_, job)| job.kind != "forget" && job.at <= self.st.time)
             .collect();

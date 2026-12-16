@@ -365,9 +365,9 @@ pub struct World {
     last_outcome: Outcome,
     gate_keys: HashSet<String>,
     gate_seen: HashMap<String, i64>,
-    usage: HashMap<queue::Quota, queue::Bucket>,
-    cross_hash: HashMap<String, String>,
-    done_cross: HashSet<String>,
+    usage: queue::Buckets,
+    cross_hash: skelpy_core::map::Map<String, String>,
+    done_cross: skelpy_core::map::Set<String>,
     every: Vec<clock::EveryJob>,
     // The organisation a message, a job, or a test gives the calls it makes, over a window's: none when it gives none,
     // and some of none when it says the call runs in none.
@@ -394,8 +394,8 @@ pub struct World {
     suspended: HashMap<u64, call::Suspended>,
     asks: Vec<(u64, crate::outside::Ask)>,
     tickets: u64,
-    // The writes a server sent off the world, their keys by their tickets, and what each came to once answered.
-    writing: HashMap<u64, String>,
+    // The writes a server sent off the world, and what each came to once answered.
+    writing: crossing::Flying,
     written: HashMap<String, Result<crate::outside::Written, (String, bool)>>,
     rerun: Option<HashMap<String, Result<crate::outside::Answer, String>>>,
     // What makes the call about to run, should it wait off the world; the ticket of the last call that did; and the jobs
@@ -505,9 +505,9 @@ impl World {
             last_outcome: Outcome::Done(Value::None),
             gate_keys: HashSet::new(),
             gate_seen: HashMap::new(),
-            usage: HashMap::new(),
-            cross_hash: HashMap::new(),
-            done_cross: HashSet::new(),
+            usage: queue::Buckets::default(),
+            cross_hash: skelpy_core::map::Map::default(),
+            done_cross: skelpy_core::map::Set::default(),
             every: Vec::new(),
             given_tenant: tenant::Given::Not,
             closing: None,
@@ -521,7 +521,7 @@ impl World {
             suspended: HashMap::new(),
             asks: Vec::new(),
             tickets: 0,
-            writing: HashMap::new(),
+            writing: crossing::Flying::default(),
             written: HashMap::new(),
             rerun: None,
             made_by: call::Origin::Reply,
@@ -585,6 +585,15 @@ impl World {
     #[must_use]
     pub fn read(&self, name: &str) -> Option<&Value> {
         self.c.shared_at.get(name).map(|at| &self.st.shared[*at])
+    }
+
+    /// What a secret holds, given in place of what its variable of the environment says: the address of a database a
+    /// test or a bench answers itself, as the first build's tests give a world its driver. False for a secret the program
+    /// does not have.
+    pub fn hold_secret(&mut self, name: &str, material: &str) -> bool {
+        let Some(at) = self.prog.secrets().position(|secret| secret.name == name) else { return false };
+        self.st.material[at] = material.to_string();
+        true
     }
 
     /// Where the log is: the number of its last event.

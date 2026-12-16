@@ -107,23 +107,30 @@ pub struct Cells {
     pub bool_from_int: bool,
 }
 
-/// A cell read as a kind: an `Option` from NULL or what it holds, and any other kind from what its column holds.
+/// A cell read as a kind: an `Option` from NULL or what it holds, and any other kind from what its column holds. Where
+/// it is, `at`, is worked out only to say a mistake, so a row read whole costs no text.
 ///
 /// # Errors
 /// A cell that is not of the kind, said with where it is.
-pub fn cell_value(prog: &Program, type_: &SType, cell: &Cell, at: &str, mode: Cells) -> Result<Value, String> {
+pub fn cell_value(
+    prog: &Program,
+    type_: &SType,
+    cell: &Cell,
+    at: &dyn Fn() -> String,
+    mode: Cells,
+) -> Result<Value, String> {
     if type_.name == "Option" {
         return match cell {
             Cell::Null | Cell::Value(Value::None) => Ok(Value::None),
             Cell::Value(some @ Value::Some(_)) => Ok(some.clone()),
             _ => {
-                let inner = type_.arg.as_deref().ok_or_else(|| format!("{at} is of no kind"))?;
+                let inner = type_.arg.as_deref().ok_or_else(|| format!("{} is of no kind", at()))?;
                 Ok(Value::Some(Arc::new(cell_value(prog, inner, cell, at, mode)?)))
             }
         };
     }
     if matches!(cell, Cell::Null) {
-        return Err(format!("{at} is NULL, and is not an Option"));
+        return Err(format!("{} is NULL, and is not an Option", at()));
     }
     if let Cell::Value(value) = cell {
         // A row of the memory stand-in holds values already, which are checked as a database's are.
@@ -138,11 +145,11 @@ pub fn cell_value(prog: &Program, type_: &SType, cell: &Cell, at: &str, mode: Ce
         };
         let kind = value_kind(value);
         if Some(kind) != expected {
-            return Err(format!("{at} is a {kind}, where {} is asked for", type_.name));
+            return Err(format!("{} is a {kind}, where {} is asked for", at(), type_.name));
         }
         return Ok(value.clone());
     }
-    let wrong = |what: String| format!("{at} is {what}, where {} is asked for", shown(type_));
+    let wrong = |what: String| format!("{} is {what}, where {} is asked for", at(), shown(type_));
     let within = |n: i128| i64::try_from(n).map_err(|_| wrong("outside 64 bits".into()));
     match type_.name.as_str() {
         "Time" if matches!(cell, Cell::Time(_)) => match cell {
@@ -213,20 +220,26 @@ fn hex16(text: &str) -> Option<[u8; 16]> {
 ///
 /// # Errors
 /// A record the program does not have, a column missing or left over, or a cell not of its field's kind.
-pub fn row_value(prog: &Program, kind: &str, row: &[(String, Cell)], at: &str, mode: Cells) -> Result<Value, String> {
+pub fn row_value(
+    prog: &Program,
+    kind: &str,
+    row: &[(String, Cell)],
+    at: &dyn Fn() -> String,
+    mode: Cells,
+) -> Result<Value, String> {
     let record = prog.record(kind).ok_or_else(|| format!("{kind} is not a record"))?;
-    let mut fields: Vec<(Arc<str>, Value)> = Vec::new();
+    let mut fields: Vec<(Arc<str>, Value)> = Vec::with_capacity(record.fields.len());
     for field in &record.fields {
         let value = match row.iter().find(|(name, _)| *name == field.name) {
-            Some((_, cell)) => cell_value(prog, &field.ty, cell, &format!("{} of {at}", field.name), mode)?,
+            Some((_, cell)) => cell_value(prog, &field.ty, cell, &|| format!("{} of {}", field.name, at()), mode)?,
             None if field.ty.name == "Option" => Value::None,
-            None => return Err(format!("{at} has no column {}, which {kind} asks for", field.name)),
+            None => return Err(format!("{} has no column {}, which {kind} asks for", at(), field.name)),
         };
         fields.push((field.name.as_str().into(), value));
     }
     for (column, _) in row {
         if !record.fields.iter().any(|field| field.name == *column) {
-            return Err(format!("{at} has a column {column}, which is not a field of {kind}"));
+            return Err(format!("{} has a column {column}, which is not a field of {kind}", at()));
         }
     }
     let mut read = Rec::sorted(fields);
@@ -296,7 +309,7 @@ fn json_value(prog: &Program, type_: &SType, data: &Json, at: &str) -> Result<Va
     if matches!(data, Json::Null) {
         return Err(format!("{at} is null, and is not an Option"));
     }
-    cell_value(prog, type_, &cell_of(type_, data, at)?, at, Cells::default())
+    cell_value(prog, type_, &cell_of(type_, data, at)?, &|| at.to_string(), Cells::default())
 }
 
 // What the program sends of an amount and an Id, made what a row's column holds.

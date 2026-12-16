@@ -174,7 +174,7 @@ impl World {
     /// answered once it ends, as a call that waited behind another is; or it asks again.
     pub fn answered(&mut self, ticket: u64, answer: Result<crate::outside::Answer, String>) {
         // A write is delivered with what it came to when the outbox is next delivered.
-        if let Some(key) = self.writing.remove(&ticket) {
+        if let Some(key) = self.writing.answered(ticket) {
             let written = match answer {
                 Ok(crate::outside::Answer::Written(written)) => written,
                 Ok(_) => Err(("the database answered a write with something else".into(), true)),
@@ -731,8 +731,7 @@ impl World {
         let now = self.st.time;
         #[allow(clippy::cast_precision_loss)]
         let (calls, bytes, call_cap, byte_cap) = (1.0, bytes as f64, CALL_QUOTA as f64, BYTE_QUOTA as f64);
-        let call_key = queue::Quota::calls(caller);
-        let byte_key = queue::Quota::bytes(caller);
+        let (call_key, byte_key) = queue::Quota::of(caller);
         if !queue::has_room(&self.usage, &call_key, calls, call_cap, now)
             || !queue::has_room(&self.usage, &byte_key, bytes, byte_cap, now)
         {

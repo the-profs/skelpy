@@ -148,7 +148,7 @@ pub(crate) struct Devices {
     links: std::collections::HashMap<String, (Value, i64)>,
     failures: std::collections::HashMap<String, (u32, i64)>,
     sockets: std::collections::HashMap<String, usize>,
-    addresses: std::collections::HashMap<Quota, queue::Bucket>,
+    addresses: queue::Buckets,
     seen: std::collections::HashMap<String, i64>,
     /// On a node of a cluster, the people of devices whose accounts are on other nodes, as those nodes said when the
     /// windows came; and when each other node last said its windows.

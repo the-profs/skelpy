@@ -469,10 +469,7 @@ fn install_package(app: &Path, fetched: &Fetched, direct: bool, reading: &mut Re
 fn random_hex() -> String {
     let mut bytes = [0u8; 6];
     SystemRandom::new().fill(&mut bytes).expect("the system's randomness");
-    bytes.iter().fold(String::new(), |mut out, byte| {
-        let _ = write!(out, "{byte:02x}");
-        out
-    })
+    skelpy_core::value::hex(&bytes)
 }
 
 // A package's files written in a folder beside its place, whose name starts with `.` and so is never a package's.

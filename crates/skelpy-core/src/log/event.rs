@@ -2,7 +2,7 @@
 //! its value and written back to one.
 
 use crate::hash::sha256_hex;
-use crate::value::codec::encode;
+use crate::value::codec::encode_list;
 use crate::value::list::List;
 use crate::value::{Rec, Value};
 use std::sync::Arc;
@@ -201,8 +201,16 @@ pub fn args_hash(args: &[Value], seal: Option<&dyn Fn(&Value) -> Value>) -> Stri
             _ => value.map_children(&mut |child| canonical(child, seal)),
         }
     }
-    let canonical: Vec<Value> = args.iter().map(|arg| canonical(arg.clone(), seal)).collect();
-    sha256_hex(encode(&list(canonical)).expect("arguments have bytes"))
+    // Arguments that hold no person's value are their own canonical form, hashed as they are.
+    let personal = |arg: &Value| arg.any(&|item| matches!(item, Value::Personal(_)));
+    let bytes = match seal {
+        Some(_) if args.iter().any(personal) => {
+            let canonical: Vec<Value> = args.iter().map(|arg| canonical(arg.clone(), seal)).collect();
+            encode_list(&canonical)
+        }
+        _ => encode_list(args),
+    };
+    sha256_hex(bytes.expect("arguments have bytes"))
 }
 
 /// The mark of a message sent again under its key with other arguments.

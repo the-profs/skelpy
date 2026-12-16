@@ -6,38 +6,40 @@
 use super::event::{
     CROSS, Crossing, Event, args_hash, carried_key, conflict_mark, crossing_from, list_of, same_args, text_of,
 };
+use crate::map::Map;
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, BinaryHeap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap, HashSet};
 use std::hash::BuildHasher;
 
 /// A message in a box: a number of its own, which it keeps while it is there.
 pub type JobId = u64;
 
-/// The messages that wait.
+/// The messages that wait. Each lookup is kept ordered by the messages' numbers, which are given in the order they
+/// come, so a message comes in or goes out at the cost of a path through each, and not of a walk through the box.
 #[derive(Default)]
 pub struct Outbox {
     // The messages by their numbers, which are given in the order they come, so the box is read in that order.
     jobs: BTreeMap<JobId, Crossing>,
     next: JobId,
-    keys: HashMap<String, Vec<JobId>>,
-    intents: HashMap<i64, Vec<JobId>>,
-    callers: HashMap<String, Vec<JobId>>,
-    // The first message of each intention, and those firsts by what delivers them, each in the order of their
-    // intentions, the groups in the order they first came.
-    firsts: HashMap<i64, JobId>,
-    groups: Vec<(String, Vec<JobId>)>,
+    keys: Map<String, BTreeSet<JobId>>,
+    intents: Map<i64, BTreeSet<JobId>>,
+    callers: Map<String, BTreeSet<JobId>>,
+    // The first message of each intention, and the group that delivers it; and those firsts by what delivers them,
+    // each by its intention, the groups in the order they first came.
+    firsts: Map<i64, (JobId, String)>,
+    groups: Vec<(String, BTreeMap<i64, JobId>)>,
     due: BinaryHeap<Reverse<(i64, JobId)>>,
-    added: Vec<JobId>,
+    added: BTreeSet<JobId>,
     removed: Vec<Crossing>,
 }
 
-fn put<K: std::hash::Hash + Eq>(map: &mut HashMap<K, Vec<JobId>>, key: K, job: JobId) {
-    map.entry(key).or_default().push(job);
+fn put<K: std::hash::Hash + Eq>(map: &mut Map<K, BTreeSet<JobId>>, key: K, job: JobId) {
+    map.entry(key).or_default().insert(job);
 }
 
-fn take<K: std::hash::Hash + Eq>(map: &mut HashMap<K, Vec<JobId>>, key: &K, job: JobId) {
+fn take<K: std::hash::Hash + Eq>(map: &mut Map<K, BTreeSet<JobId>>, key: &K, job: JobId) {
     if let Some(jobs) = map.get_mut(key) {
-        jobs.retain(|held| *held != job);
+        jobs.remove(&job);
         if jobs.is_empty() {
             map.remove(key);
         }
@@ -95,7 +97,7 @@ impl Outbox {
         let intent = job.intent;
         self.jobs.insert(id, job);
         self.settle_head(intent);
-        self.added.push(id);
+        self.added.insert(id);
         self.shrink_due();
         id
     }
@@ -107,9 +109,7 @@ impl Outbox {
         take(&mut self.intents, &job.intent, id);
         take(&mut self.callers, &job.caller_key, id);
         self.settle_head(job.intent);
-        if let Some(at) = self.added.iter().position(|added| *added == id) {
-            self.added.remove(at);
-        } else {
+        if !self.added.remove(&id) {
             self.removed.push(job.clone());
         }
         Some(job)
@@ -118,26 +118,26 @@ impl Outbox {
     /// The messages of a key, in the order they came.
     #[must_use]
     pub fn with_key(&self, key: &str) -> Vec<JobId> {
-        self.keys.get(key).cloned().unwrap_or_default()
+        self.keys.get(key).map(|jobs| jobs.iter().copied().collect()).unwrap_or_default()
     }
 
     /// The messages a caller sent, in the order they came.
     #[must_use]
     pub fn of_caller(&self, key: &str) -> Vec<JobId> {
-        self.callers.get(key).cloned().unwrap_or_default()
+        self.callers.get(key).map(|jobs| jobs.iter().copied().collect()).unwrap_or_default()
     }
 
     /// The first message of an intention, which the ones after it wait for.
     #[must_use]
     pub fn head(&self, intent: i64) -> Option<JobId> {
-        self.firsts.get(&intent).copied()
+        self.firsts.get(&intent).map(|(id, _)| *id)
     }
 
     /// The firsts of the intentions a group delivers, in the order of the intentions: `""` for the messages to effects
     /// and the forgets, and a database's name for its writes.
-    #[must_use]
-    pub fn heads_of(&self, group: &str) -> &[JobId] {
-        self.groups.iter().find(|(name, _)| name == group).map_or(&[], |(_, heads)| heads)
+    pub fn heads_of(&self, group: &str) -> impl Iterator<Item = JobId> + '_ {
+        let heads = self.groups.iter().find(|(name, _)| name == group).map(|(_, heads)| heads);
+        heads.into_iter().flat_map(|heads| heads.values().copied())
     }
 
     /// The groups that have a first message.
@@ -146,43 +146,33 @@ impl Outbox {
         self.groups.iter().map(|(name, _)| name.as_str()).collect()
     }
 
-    // The place an intention has, or takes, among the firsts of a group, in the order of their intentions.
-    fn place_of(&self, heads: &[JobId], intent: i64) -> usize {
-        heads.partition_point(|id| self.jobs.get(id).map_or(i64::MIN, |job| job.intent) < intent)
-    }
-
     // The first message of an intention found again after one of its messages came or went.
     fn settle_head(&mut self, intent: i64) {
         let first =
             self.intents.get(&intent).and_then(|ids| ids.iter().copied().min_by_key(|id| (self.jobs[id].ord, *id)));
-        let was = self.firsts.get(&intent).copied();
+        let was = self.firsts.get(&intent).map(|(id, _)| *id);
         if was == first {
             return;
         }
-        if let Some(was) = was {
-            // The message that was first may be gone already: its group is found among the groups.
-            if let Some(at) = self.groups.iter().position(|(_, heads)| heads.contains(&was)) {
-                self.groups[at].1.retain(|id| *id != was);
-                if self.groups[at].1.is_empty() {
-                    self.groups.remove(at);
-                }
+        // The message that was first may be gone already: its group is the one it was put in.
+        if let Some((_, group)) = self.firsts.remove(&intent)
+            && let Some(at) = self.groups.iter().position(|(name, _)| *name == group)
+        {
+            self.groups[at].1.remove(&intent);
+            if self.groups[at].1.is_empty() {
+                self.groups.remove(at);
             }
         }
-        let Some(first) = first else {
-            self.firsts.remove(&intent);
-            return;
-        };
-        self.firsts.insert(intent, first);
+        let Some(first) = first else { return };
         let group = group_of(&self.jobs[&first]).to_string();
-        if !self.groups.iter().any(|(name, _)| *name == group) {
-            self.groups.push((group.clone(), Vec::new()));
-        }
-        let at = self.groups.iter().position(|(name, _)| *name == group).expect("its group");
-        let heads = std::mem::take(&mut self.groups[at].1);
-        let place = self.place_of(&heads, intent);
-        let mut heads = heads;
-        heads.insert(place, first);
-        self.groups[at].1 = heads;
+        let at = if let Some(at) = self.groups.iter().position(|(name, _)| *name == group) {
+            at
+        } else {
+            self.groups.push((group.clone(), BTreeMap::new()));
+            self.groups.len() - 1
+        };
+        self.groups[at].1.insert(intent, first);
+        self.firsts.insert(intent, (first, group));
     }
 
     /// When the earliest message is due; none when none waits.
@@ -206,7 +196,7 @@ impl Outbox {
 
     /// What came in and went out since the last time this was asked.
     pub fn take_changes(&mut self) -> (Vec<Crossing>, Vec<Crossing>) {
-        let added = self.added.drain(..).filter_map(|id| self.jobs.get(&id).cloned()).collect();
+        let added = std::mem::take(&mut self.added).into_iter().filter_map(|id| self.jobs.get(&id).cloned()).collect();
         (added, std::mem::take(&mut self.removed))
     }
 }
