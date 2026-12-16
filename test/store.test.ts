@@ -8,7 +8,7 @@ import { fileKeys } from "../src/log/keys.ts";
 import { isSqliteFile, writeSqliteLog } from "../src/log/sqlite.ts";
 import { World } from "../src/runtime/world.ts";
 import { load } from "./helpers.ts";
-import { idKey, seededIds, vint, vtext, type Value } from "../src/value/value.ts";
+import { field, idKey, seededIds, vint, vtext, type Value } from "../src/value/value.ts";
 
 const folder = folders("store");
 
@@ -189,6 +189,32 @@ describe("checkpoints", () => {
       // Each commit is written to disk before it is answered, and a disk of Windows takes longer to say so.
     }, 30_000);
   }
+
+  test("a window that comes back from before the checkpoint a server opened from is sent its screen whole", () => {
+    const path = join(folder(), "app.sky.log");
+    let world = open(path, 3);
+    const screen = `${rich}screen Page { text "{n}" }\n`;
+    world.closeLog?.();
+    const reopen = () => {
+      const opened = new World(load(screen));
+      opened.checkpointEvery = 3;
+      attachLog(opened, path);
+      return opened;
+    };
+    world = reopen();
+    for (let i = 0; i < 10; i++) world.call("bump", "bruno", []);
+    world.flush?.();
+    world.closeLog?.();
+    world = reopen();
+    expect(world.log.length).toBeLessThan(10);
+    const sent = world.reconnect("anna", 1n);
+    expect(field(sent, "k")).toEqual(vtext("snap"));
+    // From where its events are in memory, it is sent what changed.
+    world.call("bump", "bruno", []);
+    const patch = world.reconnect("anna", world.seq - 1n);
+    expect(field(patch, "k")).toEqual(vtext("patch"));
+    world.closeLog?.();
+  });
 
   test("a forget after a checkpoint clears the events before it, and the checkpoints", () => {
     const path = join(folder(), "app.sky.log");

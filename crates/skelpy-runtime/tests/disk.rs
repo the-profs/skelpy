@@ -19,8 +19,8 @@ fn summary(prog: &Program, world: &World) -> Vec<(String, String)> {
     for name in prog.shared.keys() {
         out.push((format!("shared {name}"), world.read(name).map_or_else(|| "missing".into(), Value::show)));
     }
-    for event in world.log() {
-        out.push((format!("event {}", event.seq), event_value(event).show()));
+    for event in world.history().expect("the history reads") {
+        out.push((format!("event {}", event.seq), event_value(&event).show()));
     }
     let root = world.root();
     out.push(("seq".into(), root.seq.to_string()));
@@ -45,6 +45,8 @@ fn a_world_on_its_store_is_the_world_in_memory_and_opens_again_as_it_was() {
             .unwrap_or_else(|why| panic!("{}: the store is made: {why:?}", recorded.file));
         world.logs.echo = false;
         world.dev.causes = recorded.seed % 2 == 1;
+        // A checkpoint as often as the bytes let it, so opening again reads one.
+        world.checkpoint_every(1);
         if let Some(why) = common::replay(&mut world, recorded) {
             wrong.push(format!("on its store: {why}"));
             continue;
@@ -82,12 +84,16 @@ fn a_world_on_its_store_is_the_world_in_memory_and_opens_again_as_it_was() {
     );
 }
 
-const NOTES: &str = "record Note {\n  id: Id\n  personal body of id: Text\n}\n\nshared notes: List[Note] = []\n\neffect keep(body: Text) {\n  allow anyone\n  notes[caller] <- Note { id: caller, body: body }\n}\n\neffect forget_me() {\n  allow anyone\n  forget caller\n}\n";
+const NOTES: &str = "record Note {\n  id: Id\n  personal body of id: Text\n}\n\nshared notes: List[Note] = []\n\neffect keep(personal body of caller: Text) {\n  allow anyone\n  notes[caller] <- Note { id: caller, body: body }\n}\n\neffect forget_me() {\n  allow anyone\n  forget caller\n}\n";
 
 fn notes() -> std::sync::Arc<Program> {
-    let source = skelpy_core::syntax::lexer::read_source(NOTES);
-    let dir = std::env::temp_dir();
-    let tree = skelpy_runtime::disk::DiskTree::new(&dir);
+    compiled(NOTES, &std::env::temp_dir())
+}
+
+// A program, its views read from a folder.
+fn compiled(text: &str, dir: &std::path::Path) -> std::sync::Arc<Program> {
+    let source = skelpy_core::syntax::lexer::read_source(text);
+    let tree = skelpy_runtime::disk::DiskTree::new(dir);
     std::sync::Arc::new(
         skelpy_core::package::read::resolve_program(&source, &tree, "app.sky", false).0.expect("it compiles"),
     )
@@ -124,6 +130,7 @@ fn a_person_s_value_is_sealed_in_the_store_and_a_forget_deletes_their_key_and_cl
     let again = World::open(&prog, &path, Ids::Seeded(7)).expect("opens again");
     assert_eq!(summary(&prog, &again), summary(&prog, &world.restarted()));
     assert!(again.root().forgotten.contains(&anna.key()), "the root says anna was forgotten");
+    drop(world);
     // A crash between the log and the keys: the forget is in the log, its people's keys are not yet deleted. Opening
     // deletes them.
     let mut keys = skelpy_runtime::log::keyfile::KeyFile::open(&path.join("keys")).expect("the keys");
@@ -135,5 +142,90 @@ fn a_person_s_value_is_sealed_in_the_store_and_a_forget_deletes_their_key_and_cl
     drop(again);
     World::open(&prog, &path, Ids::Seeded(7)).expect("opens");
     assert!(!subjects(&path).contains(&anna.key()), "a forget the log holds deletes its people's keys when it opens");
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn a_world_opened_from_a_checkpoint_reads_the_events_before_it_from_the_store_and_a_forget_clears_them_there() {
+    let base = std::env::temp_dir().join(format!("skelpy-checkpoint-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).expect("a folder");
+    let path = base.join("app.sky.log");
+    let prog = notes();
+    let mut world = World::open(&prog, &path, Ids::Seeded(9)).expect("made");
+    world.logs.echo = false;
+    world.checkpoint_every(1);
+    let carla = world.session("carla", None);
+    world.session("dario", None);
+    for n in 0..40 {
+        assert!(world.call("keep", "carla", vec![Value::text(format!("carla {n}").as_str())], None).ok());
+        assert!(world.call("keep", "dario", vec![Value::text(format!("dario {n}").as_str())], None).ok());
+    }
+    let checkpoints = std::fs::read_dir(path.join("checkpoints")).expect("checkpoints").count();
+    assert!(checkpoints > 0, "a checkpoint was written");
+    let want = summary(&prog, &world.restarted());
+    drop(world);
+    let mut again = World::open(&prog, &path, Ids::Seeded(9)).expect("opens from its checkpoint");
+    again.logs.echo = false;
+    assert!(again.log().len() < 80, "the events before the checkpoint are not read into memory");
+    assert_eq!(summary(&prog, &again), want, "it is the world that was, its history read from the store");
+    // Carla is forgotten, from her window, which comes back as the person she is: the events before the checkpoint that
+    // hold her values are cleared where they are.
+    assert!(again.call("forget_me", "carla", Vec::new(), Some(carla.clone())).ok());
+    let history = again.history().expect("the history reads");
+    let held = |event: &skelpy_core::log::event::Event| {
+        let shown = event_value(event).show();
+        shown.contains("carla ")
+    };
+    if let Some(event) = history.iter().find(|event| held(event)) {
+        panic!("an event holds carla's values: {}", event_value(event).show());
+    }
+    assert!(again.root().forgotten.contains(&carla.key()));
+    assert!(!subjects(&path).contains(&carla.key()), "her key is deleted");
+    // And in the store itself: no frame holds a value sealed with her key, before the checkpoint or after it.
+    let (_, opened) =
+        skelpy_runtime::log::store::Store::open(&path, skelpy_runtime::log::store::Reading::Look).expect("it reads");
+    let sealed_hers =
+        |value: &Value| value.any(&|item| matches!(item, Value::Locked(locked) if locked.subject == carla));
+    assert!(!opened.frames.iter().any(sealed_hers), "no frame holds a value sealed with carla's key");
+    let after = summary(&prog, &again);
+    drop(again);
+    let third = World::open(&prog, &path, Ids::Seeded(9)).expect("opens again");
+    assert_eq!(summary(&prog, &third), after, "the store holds the forget");
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn a_window_that_comes_back_from_before_the_checkpoint_a_world_opened_from_is_sent_its_screen_whole() {
+    let base = std::env::temp_dir().join(format!("skelpy-reconnect-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).expect("a folder");
+    let path = base.join("app.sky.log");
+    let view = "<skelpy setup screen home>\n  import app { n }\n</skelpy>\n\n<template>\n  <p>{n}</p>\n</template>\n";
+    std::fs::write(base.join("Home.skyview"), view).expect("the view");
+    std::fs::write(base.join("sky.json"), r#"{ "name": "app", "version": "0.1.0", "main": "app.sky" }"#)
+        .expect("the package");
+    let prog = compiled("export shared n = 0\n\neffect bump() {\n  allow anyone\n  n <- n + 1\n}\n", &base);
+    let mut world = World::open(&prog, &path, Ids::Seeded(3)).expect("made");
+    world.logs.echo = false;
+    world.checkpoint_every(3);
+    for _ in 0..10 {
+        assert!(world.call("bump", "bruno", Vec::new(), None).ok());
+    }
+    drop(world);
+    let mut again = World::open(&prog, &path, Ids::Seeded(3)).expect("opens from its checkpoint");
+    again.logs.echo = false;
+    assert!(again.log().len() < 10, "it opened from a checkpoint");
+    let kind = |sent: &Value| match sent {
+        Value::Rec(rec) => rec.get("k").map(Value::show),
+        _ => None,
+    };
+    let sent = again.reconnect("anna", 1).expect("it is sent");
+    assert_eq!(kind(&sent).as_deref(), Some("snap"), "what changed since is not all there");
+    // From where its events are in memory, it is sent what changed.
+    assert!(again.call("bump", "bruno", Vec::new(), None).ok());
+    let seq = again.log().last().map_or(0, |event| event.seq);
+    let sent = again.reconnect("anna", seq - 1).expect("it is sent");
+    assert_eq!(kind(&sent).as_deref(), Some("patch"));
     let _ = std::fs::remove_dir_all(&base);
 }

@@ -104,13 +104,13 @@ describe("stock", () => {
     world.session("anna");
     world.session("luigi");
     expect(world.call("buy", "anna").ok).toBe(true);
-    const anna = world.patchesSince(0n).stock;
+    const anna = world.patchesSince(0n)?.stock;
     const luigi = world.read("stock");
     expect(anna && luigi && equal(anna, luigi)).toBe(true);
     expect(equal(luigi!, vint(4))).toBe(true);
     world.call("buy", "luigi");
     expect(equal(world.read("stock")!, vint(3))).toBe(true);
-    expect(world.patchesSince(world.seq).stock).toBeUndefined();
+    expect(world.patchesSince(world.seq)?.stock).toBeUndefined();
   });
 
   test("file tests pass", async () => {

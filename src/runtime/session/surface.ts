@@ -47,7 +47,7 @@ export type SurfaceHost = {
   scopeTo(env: Env, tenant: Value | null, names: Iterable<string>): void;
   callerForgotten(session: string): boolean;
   openEffects(session: string): string[];
-  patchesSince(seq: bigint): Record<string, Value>;
+  patchesSince(seq: bigint): Record<string, Value> | null;
 };
 
 export function projectSnapshot(host: SurfaceHost, session: string, full = true): Value {
@@ -122,8 +122,10 @@ export function screenDocument(host: SurfaceHost, name: string): Value {
 
 export function reconnectView(host: SurfaceHost, session: string, cursor: bigint): Value {
   host.session(session);
-  if (cursor <= 0n || cursor > host.seq) return projectSnapshot(host, session, true);
-  const changed = host.patchesSince(cursor);
+  const changed = cursor <= 0n || cursor > host.seq ? null : host.patchesSince(cursor);
+  // A window from before what the log holds in memory, as before the checkpoint a server opened from, is sent its
+  // screen whole: what changed since it is not all there.
+  if (!changed) return projectSnapshot(host, session, true);
   host.lastChanged = changed;
   host.lastPatchBytes = encode(rec(changed)).length;
   return projectSnapshot(host, session, false);

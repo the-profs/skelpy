@@ -113,6 +113,13 @@ impl World {
         if !self.declares_personal() {
             return;
         }
+        // The marks of the events before a checkpoint are the checkpoint's: a person they hold is not yet forgotten.
+        if let Some(base) = &self.base {
+            for (subject, places) in &base.marks {
+                self.st.marks.entry(subject.clone()).or_default().extend(places.iter().cloned());
+                self.st.forget_done.remove(subject);
+            }
+        }
         let st = &mut self.st;
         for (at, value) in st.shared.iter().enumerate() {
             index_marks(&mut st.marks, &mut st.forget_done, value, &format!("name:{}", self.c.shared[at]));
@@ -234,7 +241,13 @@ impl World {
         seqs.sort_unstable();
         seqs.dedup();
         for seq in seqs {
-            let Ok(at) = self.st.log.binary_search_by_key(&seq, |event| event.seq) else { continue };
+            let Ok(at) = self.st.log.binary_search_by_key(&seq, |event| event.seq) else {
+                // An event before the checkpoint the world opened from is on the store alone, and is cleared there.
+                if self.base.as_ref().is_some_and(|base| seq <= base.seq) {
+                    self.redacted_base.push((seq, id.clone()));
+                }
+                continue;
+            };
             self.redacted.push(seq);
             let event = &mut self.st.log[at];
             event.writes = walk(&event.writes);
@@ -296,6 +309,9 @@ impl World {
         }
         self.st.forget_done.insert(key.clone());
         self.st.marks.remove(&key);
+        if let Some(base) = &mut self.base {
+            base.marks.remove(&key);
+        }
         self.st.outbox.take_changes();
     }
 }

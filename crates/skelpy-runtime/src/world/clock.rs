@@ -111,6 +111,9 @@ impl World {
         });
         self.writes = writes;
         self.st.draft = draft;
+        if self.writes.is_none() {
+            self.maybe_checkpoint();
+        }
         ran
     }
 
