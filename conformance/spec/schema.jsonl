@@ -1,4 +1,5 @@
 {"file":"flows/command/call/app.sky","records":[{"name":"Item","version":1,"hash":"","fields":["id: Id","name: Text","qty: Int"],"legacy":""}]}
+{"file":"flows/command/checkdb/app.sky","records":[{"name":"Item","version":1,"hash":"","fields":["id: Id","name: Text","price: Money[eur]","fresh: Bool","note: Option[Text]"],"legacy":""}]}
 {"file":"flows/command/mcp/app.sky","records":[{"name":"Item","version":1,"hash":"","fields":["id: Id","name: Text","qty: Int"],"legacy":""}]}
 {"file":"flows/command/place/app.sky","records":[{"name":"Booking","version":1,"hash":"","fields":["id: Id","room: Id","who: Id"],"legacy":""},{"name":"Room","version":1,"hash":"","fields":["id: Id","name: Text","seats: Int"],"legacy":""}]}
 {"file":"flows/command/simulate/app.sky","records":[{"name":"Claim","version":1,"hash":"","fields":["id: Id","pool: Id","amount: Int","state: State"],"legacy":""},{"name":"Pool","version":1,"hash":"","fields":["id: Id","size: Int","left: Int"],"legacy":""}]}
