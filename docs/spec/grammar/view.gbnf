@@ -1,6 +1,6 @@
-# The grammar of Skelpy, as GBNF, for llama.cpp, of a .skyview file. Made by scripts/grammar.ts from docs/spec/grammar.md, which is where it is
-# written; do not change this file, change that one. A text this grammar takes parses, but for the rules the
-# specification lists as held by the compiler.
+# The grammar of Skelpy, as GBNF, for llama.cpp, of a .skyview file. Made by conformance/grammar from docs/spec/grammar.md, which is where
+# it is written; do not change this file, change that one. A text this grammar takes parses, but for the rules
+# the specification lists as held by the compiler.
 
 root ::= view
 

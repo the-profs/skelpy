@@ -1289,8 +1289,19 @@ dependencies = [
  "regex",
  "serde_json",
  "sha2",
+ "skelpy-grammar",
  "triomphe",
  "unicode-normalization",
+]
+
+[[package]]
+name = "skelpy-grammar"
+version = "0.5.0"
+dependencies = [
+ "foldhash",
+ "indexmap",
+ "regex",
+ "skelpy-core",
 ]
 
 [[package]]

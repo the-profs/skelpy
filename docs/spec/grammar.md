@@ -4,7 +4,7 @@ Status: a specification, held by the tests and the conformance suite ([foundatio
 step A4). This file is the one place the grammar of Skelpy is written. The grammars published for constrained decoding
 are made from it: [`skelpy.gbnf`](grammar/skelpy.gbnf), [`view.gbnf`](grammar/view.gbnf), and
 [`icon.gbnf`](grammar/icon.gbnf) for llama.cpp, one for each kind of file, and [`skelpy.lark`](grammar/skelpy.lark) for
-Lark, whose start symbols are `module`, `view`, and `icon`. `bun scripts/grammar.ts` writes them, and the tests say when
+Lark, whose start symbols are `module`, `view`, and `icon`. `cargo run -p skelpy-grammar` writes them, and its tests say when
 they are not what this file makes: they read each one back and find in it, rule by rule, what this file makes. CI has
 Lark, and llama.cpp's own reader of GBNF, `test-gbnf-validator`, built from a release named in the workflow, read the
 files of the programs of the conformance suite with the published grammars, from the smallest, each with the GBNF of

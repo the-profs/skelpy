@@ -23,6 +23,8 @@ unicode-normalization.workspace = true
 [dev-dependencies]
 # The examples of the specification are JSON.
 serde_json.workspace = true
+# The texts the grammar writes at random, which the record of what the parser reads holds.
+skelpy-grammar = { path = "../../conformance/grammar" }
 
 [lints]
 workspace = true
