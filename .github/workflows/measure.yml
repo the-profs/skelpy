@@ -41,11 +41,14 @@ jobs:
     timeout-minutes: 240
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          bun-version: 1.4.5
-      # The TypeScript tasks are checked by the type checker, which is a dependency of development.
-      - run: bun install
+          node-version: 24
+      # The TypeScript tasks are checked by the type checker, of scripts/package.json; the Skelpy tasks are served by the
+      # command, and checked by the checks, of the Rust build.
+      - run: npm ci --prefix scripts
+      - run: rustup toolchain install
+      - run: cargo build --locked --release -p skelpy -p skelpy-measure
       - name: Runs
         # What was typed in the form is read from the environment, never written into the script.
         env:
@@ -63,10 +66,10 @@ jobs:
           if [ "$ALONE" = "true" ]; then args+=(--alone); fi
           if [ -n "$TASK" ]; then args+=(--task "$TASK"); fi
           if [ -n "$LANGUAGE" ]; then args+=(--language "$LANGUAGE"); fi
-          bun measure/run.ts "${args[@]}"
+          node measure/run.ts "${args[@]}"
       - name: Table
         if: always()
-        run: bun measure/report.ts
+        run: node measure/report.ts
       # The results as data, in the log, which is read where the artifact cannot be downloaded: they are what
       # measure/results/ keeps, and the table is written from them.
       - name: Results
@@ -76,7 +79,7 @@ jobs:
       # an artifact cannot be downloaded.
       - name: Digest
         if: always()
-        run: bun measure/digest.ts
+        run: node measure/digest.ts
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

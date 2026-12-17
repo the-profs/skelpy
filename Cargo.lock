@@ -1305,6 +1305,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "skelpy-measure"
+version = "0.5.0"
+dependencies = [
+ "skelpy-core",
+ "skelpy-runtime",
+]
+
+[[package]]
 name = "skelpy-runtime"
 version = "0.5.0"
 dependencies = [

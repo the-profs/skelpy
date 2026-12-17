@@ -1,16 +1,16 @@
 // What the runs of a measure did, as text for a log that is read where the folders of the runs cannot be: each tool
 // a model called and the start of what it answered, the kinds of the mistakes, and the files it wrote at the end.
 //
-//   bun measure/digest.ts [measure/work/<stamp>]
+//   node measure/digest.ts [measure/work/<stamp>]
 //
 // Without a folder, the last one under measure/work/.
-import { existsSync, readdirSync, readFileSync, statSync } from "fs";
-import { join, relative } from "path";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { join, relative } from "node:path";
 import type { Message } from "./agent.ts";
 
 const WIDTH = 600;
 
-const work = join(import.meta.dir, "work");
+const work = join(import.meta.dirname, "work");
 const stamp = process.argv[2] ?? (existsSync(work) ? readdirSync(work).sort().at(-1) : undefined);
 if (!stamp) {
   console.log("no run under measure/work/");
@@ -56,7 +56,7 @@ for (const name of readdirSync(root).filter((item) => item.endsWith(".transcript
   }
 }
 
-const results = join(import.meta.dir, "results");
+const results = join(import.meta.dirname, "results");
 if (existsSync(results)) {
   for (const name of readdirSync(results).sort()) {
     const { runs } = JSON.parse(readFileSync(join(results, name), "utf8")) as { runs: { task: string; language: string; kinds?: Record<string, number> }[] };

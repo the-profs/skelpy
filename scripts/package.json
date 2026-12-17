@@ -1,12 +1,14 @@
 {
   "name": "skelpy-scripts",
   "private": true,
-  "description": "The tools of the repository that run on Node: the checks in a browser and the measure of agents.",
+  "description": "The tools of the repository that run on Node: the checks in a browser, the measure of agents, and the type checker of both.",
   "type": "module",
   "engines": {
     "node": ">=22.18"
   },
   "devDependencies": {
-    "playwright": "1.63.0"
+    "@types/node": "24.19.5",
+    "playwright": "1.63.0",
+    "typescript": "6.0.3"
   }
 }

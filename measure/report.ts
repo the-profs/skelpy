@@ -1,7 +1,7 @@
 // The table of the measure: every file under measure/results/, summed by model, task, and language, written in
 // docs/measure.md between its markers. Nothing is estimated: a cell with no runs says so.
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "fs";
-import { join } from "path";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import type { Run } from "./agent.ts";
 
 const BEGIN = "<!-- measure:begin -->";
@@ -16,7 +16,7 @@ const mean = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / xs.length;
 const fixed = (n: number) => n.toFixed(1);
 
 export function table(all: Run[]): string {
-  if (!all.length) return "No run has been made yet: the numbers come from `bun measure/run.ts`, with a key of the model's API.";
+  if (!all.length) return "No run has been made yet: the numbers come from `node measure/run.ts`, with a key of the model's API.";
   // A run the model's API ended is not the language's to win or lose: it is said, and not counted.
   const runs = all.filter((run) => !run.error);
   const lost = all.filter((run) => run.error);
@@ -72,13 +72,13 @@ export function readResults(dir: string): Run[] {
   return readdirSync(dir).filter((name) => name.endsWith(".json")).sort().flatMap((name) => (JSON.parse(readFileSync(join(dir, name), "utf8")) as { runs: Run[] }).runs);
 }
 
-if (import.meta.main) {
-  const doc = join(import.meta.dir, "../docs/measure.md");
+if (process.argv[1] === import.meta.filename) {
+  const doc = join(import.meta.dirname, "../docs/measure.md");
   const text = readFileSync(doc, "utf8");
   const begin = text.indexOf(BEGIN);
   const end = text.indexOf(END);
   if (begin < 0 || end < begin) throw new Error(`docs/measure.md has no ${BEGIN} ... ${END}`);
-  const written = table(readResults(join(import.meta.dir, "results")));
+  const written = table(readResults(join(import.meta.dirname, "results")));
   writeFileSync(doc, `${text.slice(0, begin + BEGIN.length)}\n${written}\n${text.slice(end)}`);
   // The table in the log too, which is read where the artifact of a run cannot be downloaded.
   console.log(`docs/measure.md written:\n${written}`);
