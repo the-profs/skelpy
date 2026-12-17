@@ -1,0 +1,18 @@
+shared done = 0
+
+effect place(n: Int) {
+  allow anyone
+  let k = Id.new()
+  let k = if n > 0 { k } else { caller }
+  after 0.ms settle(n) key k else undo(n)
+}
+
+effect settle(n: Int) {
+  allow caller == clock
+  done <- n
+}
+
+effect undo(n: Int) {
+  allow caller == clock
+  done <- 0 - n
+}

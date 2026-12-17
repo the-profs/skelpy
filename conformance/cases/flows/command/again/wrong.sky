@@ -1,0 +1,11 @@
+shared stock = 5
+
+effect take(n: Int) {
+  allow anyone
+  let n = n + 1
+  let caller = n
+  let stock = n
+  for n in [1, 2] limit 2 {
+    stock <- n
+  }
+}

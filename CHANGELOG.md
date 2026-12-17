@@ -4,16 +4,20 @@ Versions follow `major.minor.patch`. The number in `Cargo.toml` is the latest re
 
 ## [Unreleased]
 
+### Added
+
+- A local is declared again by a `let`, as in Rust, `let total = total + line.price` ([reference](docs/reference.md#names), design limits rule 11): a parameter, a `let`, a row of a `for`, or a name a test of `if` holds, from its line to the end of its block. A declaration of the program, a session, `caller`, `operator`, and `clock` still mean one thing, and every rule read from names, a key made with `Id.new()` among them, reads the local each line means.
+
 ### Changed
 
 - Every kind is known before the program runs ([reference](docs/reference.md#what-the-compiler-checks), [kind-unknown](docs/errors.md#kind-unknown)). A `shared` that does not say its kind takes it from every write of its effects and tests, `labels <- labels + [label]` and `orders[id] <- Order { ... }` alike, where it took it only from the records written into it; one that nothing writes, `List` or `Option` without what it holds, and a query that does not name the kind of its rows, which the stand-in of tests ran as it was, do not compile. `check --fix` writes the kind where it knows it: the result of an effect or a pure that its body gives, and the record whose fields are the columns a query selects. A query of the stand-in reads, as a database's does, and a write is sent by `exec`.
 - A value kept by an `Id` in a collection is a row, a record with an id, and the mistake says so ([row-key](docs/errors.md#row-key)).
 - The first step of a `migrate` says the fields it reads, with their kinds, `migrate Order 1 -> 2 (id: Id, price: Int)`, which were open ([migrate-reads](docs/errors.md#migrate-reads)). When a log opens, and in `check --log`, they are held to its header, and in a log written before the header kept the fields of records, to each row; a record changed without a step is told the step to write with the fields the log's rows hold. A step before the last is a record literal.
-
 - A gate keeps the keys of the messages it took thirty days, or as long as it says, `gate bank secret bank_key key transfer: Text keep 90.days { ... }`, a day at least ([reference](docs/reference.md#forms)); it kept them for ever, so what a server held of them grew with every message a gate ever took. A message sent again in that time is a duplicate, as before, and one sent after it runs again. A gate named `cross`, whose keys the log mixed with those of the messages between effects, does not compile.
 
 ### Fixed
 
+- `surface` said a name the compiler made for a total of a screen, `count(all) { b'1 in true }`, where the program wrote `b`; it says it as written.
 - An effect, a pure, or a view that read `history` or `presence` compiled and failed when it ran; it does not compile. A line of a test reads the history, the sessions, and the names of effects, which only an `expect` could.
 - A step of `migrate` that named a tag, `state: Open`, read it as a field of the row and made the field empty; it is the tag. A step that failed on a row, as a division by zero, left the row as it was and the log opened; the log is refused, saying the step and why. A log written before its header kept the fields of records opened with rows that were not the record of the program, which then read fields they did not have; it is refused.
 

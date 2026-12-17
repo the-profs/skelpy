@@ -13,7 +13,7 @@ use skelpy_core::check::replica::replica_record;
 use skelpy_core::check::walk::{each_ui, inner_blocks, ui_actions, walk_expr, walk_stmts};
 use skelpy_core::errors::suggest::nearest;
 use skelpy_core::syntax::ast::{self, Action, Expr, ExprKind, ItemKind, Place, Source, Stmt, StmtKind, UiKind};
-use skelpy_core::syntax::show::{show_duration, show_expr, show_type};
+use skelpy_core::syntax::show::{show_duration, show_type, show_written};
 use skelpy_core::value::json::{Json, js_number};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -454,7 +454,7 @@ fn init_text(item: &ast::Shared) -> String {
         ExprKind::Text(_) | ExprKind::Interp(_) => "Text".into(),
         ExprKind::Bool(_) => "Bool".into(),
         ExprKind::Money { cur, .. } => format!("Money[{}]", cur.to_lowercase()),
-        _ => show_expr(&item.init),
+        _ => show_written(&item.init),
     }
 }
 
@@ -519,7 +519,7 @@ fn sql_line(sql: Option<&Expr>) -> String {
 }
 
 fn all_shown(exprs: &[Expr]) -> String {
-    exprs.iter().map(show_expr).collect::<Vec<_>>().join(", ")
+    exprs.iter().map(show_written).collect::<Vec<_>>().join(", ")
 }
 
 // What an effect's statements do: what they change, call, schedule, and write, and whether they forget a person.
@@ -550,7 +550,7 @@ fn statements(stmts: &[Stmt], each: &str, done: &mut Statements) {
                     after.then.as_ref().map(|then| format!(" then {}", then.name)).unwrap_or_default(),
                     after.compensate.as_ref().map(|els| format!(" else {}", els.name)).unwrap_or_default()
                 );
-                let key = after.key.as_ref().map(|key| format!(" once by {}", show_expr(key))).unwrap_or_default();
+                let key = after.key.as_ref().map(|key| format!(" once by {}", show_written(key))).unwrap_or_default();
                 match &after.exec {
                     Some(conn) => {
                         done.writes.push(format!("{conn}: {}{key}{outcome}{each}", sql_line(after.args.first())));
@@ -568,7 +568,7 @@ fn statements(stmts: &[Stmt], each: &str, done: &mut Statements) {
         }
         let inner = match &stmt.kind {
             StmtKind::For { item, list, limit, .. } => {
-                format!(", for each {item} in {}, at most {limit}", show_expr(list))
+                format!(", for each {item} in {}, at most {limit}", show_written(list))
             }
             _ => each.to_string(),
         };
@@ -610,7 +610,7 @@ fn effect_map(prog: &Program, effect: &ast::Effect) -> EffectMap {
         }
     });
     let allow = effect.body.iter().find_map(|stmt| match &stmt.kind {
-        StmtKind::Allow(expr) => Some(show_expr(expr)),
+        StmtKind::Allow(expr) => Some(show_written(expr)),
         _ => None,
     });
     EffectMap {
@@ -634,7 +634,7 @@ fn effect_map(prog: &Program, effect: &ast::Effect) -> EffectMap {
             .reads
             .iter()
             .map(|read| match &read.key {
-                Some(key) => format!("{}[{}]", read.name, show_expr(key)),
+                Some(key) => format!("{}[{}]", read.name, show_written(key)),
                 None => read.name.clone(),
             })
             .collect(),
@@ -662,7 +662,7 @@ fn screen_map(prog: &Program, screen: &ast::Screen) -> ScreenMap {
             runs.insert(format!("{short}, {path}"));
         }
     });
-    let allow = screen.allow.as_ref().map(show_expr);
+    let allow = screen.allow.as_ref().map(show_written);
     let allow = match (members_text(prog, screen), allow) {
         (Some(members), Some(allow)) => format!("{members}, when {allow}"),
         (Some(members), None) => members,
@@ -742,7 +742,7 @@ fn state_maps(prog: &Program, effects: &[EffectMap], screens: &[ScreenMap]) -> V
 fn flow_maps(prog: &Program) -> Vec<FlowMap> {
     flows(prog)
         .map(|flow| {
-            let own = flow.where_.as_ref().map(show_expr);
+            let own = flow.where_.as_ref().map(show_written);
             let where_ = match (kept_text(prog, &flow.collection), own) {
                 (Some(kept), Some(own)) => format!("{kept}, and {own}"),
                 (Some(kept), None) => kept,
@@ -854,7 +854,7 @@ pub fn program_map(prog: &Program) -> ProgramMap {
             name: view.name.clone(),
             of: view.of.clone(),
             fields: view_fields(view),
-            allow: view.allow.as_ref().map_or_else(|| "anyone".into(), show_expr),
+            allow: view.allow.as_ref().map_or_else(|| "anyone".into(), show_written),
         })
         .collect();
     let invariants = prog
@@ -969,7 +969,7 @@ fn reader_of(allow: Option<&Expr>) -> String {
     match allow {
         None => "anyone".into(),
         Some(allow) if matches!(&allow.kind, ExprKind::Name(name) if name == "anyone") => "anyone".into(),
-        Some(allow) => format!("whoever {} lets in", show_expr(allow)),
+        Some(allow) => format!("whoever {} lets in", show_written(allow)),
     }
 }
 
@@ -982,7 +982,7 @@ pub fn readers_of(prog: &Program, record: &ast::Record, item: &ast::Field) -> Ve
         flows(prog)
             .filter(|flow| flow.view == view)
             .map(|flow| match &flow.where_ {
-                Some(where_) => format!("flow {} (rows where {})", flow.name, show_expr(where_)),
+                Some(where_) => format!("flow {} (rows where {})", flow.name, show_written(where_)),
                 None => format!("flow {}", flow.name),
             })
             .collect()
@@ -1139,7 +1139,7 @@ fn field_maps(prog: &Program) -> Vec<FieldMap> {
     let who = |allow: Option<&Expr>| match allow {
         None => "anyone".to_string(),
         Some(allow) if matches!(&allow.kind, ExprKind::Name(name) if name == "anyone") => "anyone".into(),
-        Some(allow) => format!("when {}", show_expr(allow)),
+        Some(allow) => format!("when {}", show_written(allow)),
     };
     let shown_on = |flow: &str| -> Vec<String> {
         screens(prog)
@@ -1175,7 +1175,7 @@ fn field_maps(prog: &Program) -> Vec<FieldMap> {
                 .map(|flow| {
                     let screens = shown_on(&flow.name);
                     let rows =
-                        flow.where_.as_ref().map(|w| format!(", rows where {}", show_expr(w))).unwrap_or_default();
+                        flow.where_.as_ref().map(|w| format!(", rows where {}", show_written(w))).unwrap_or_default();
                     let on = if screens.is_empty() {
                         ", which no screen shows".to_string()
                     } else {

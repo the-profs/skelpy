@@ -11,7 +11,7 @@ use skelpy_core::check::program::{Program, Relation};
 use skelpy_core::check::walk::{each_ui, walk_expr};
 use skelpy_core::log::why::why_history;
 use skelpy_core::syntax::ast::{Expr, ExprKind, ForHead, UiKind};
-use skelpy_core::syntax::show::show_expr;
+use skelpy_core::syntax::show::show_written;
 use skelpy_runtime::world::World;
 use std::path::Path;
 
@@ -77,7 +77,7 @@ fn row_reaches(prog: &Program, row: &ForHead, fields: &[&str], open: String) -> 
     let view = prog.view(&flow.view).expect("a view the checker found");
     let record = prog.record(&view.of);
     let rows = match &flow.where_ {
-        Some(condition) => format!("the rows of {} where {}", flow.collection, show_expr(condition)),
+        Some(condition) => format!("the rows of {} where {}", flow.collection, show_written(condition)),
         None => format!("every row of {}", flow.collection),
     };
     let mut out =

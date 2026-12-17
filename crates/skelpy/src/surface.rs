@@ -14,7 +14,7 @@ use skelpy_core::check::relation::reads_guests;
 use skelpy_core::check::types::show_marked;
 use skelpy_core::check::walk::{each_ui, ui_actions, walk_expr, walk_ui};
 use skelpy_core::syntax::ast::{self, Action, Expr, ExprKind, StmtKind, UiKind};
-use skelpy_core::syntax::show::{show_expr, show_type};
+use skelpy_core::syntax::show::{show_type, show_written};
 use skelpy_core::value::json::Json;
 use std::collections::BTreeSet;
 
@@ -108,7 +108,7 @@ pub fn screen_surface(prog: &Program, name: &str, map: &ProgramMap) -> Option<Su
             "the {agg} of flow {}, worked out on the server over every row the window may see, and sent as the one value, kept current",
             total.flow
         );
-        reads.add(Reached { name: show_expr(&total.expr), lives: "total", says });
+        reads.add(Reached { name: show_written(&total.expr), lives: "total", says });
     }
     for (local, window) in prog.windows.get(name).into_iter().flat_map(skelpy_core::ordered::Ordered::iter) {
         let across = screen
@@ -131,7 +131,7 @@ pub fn screen_surface(prog: &Program, name: &str, map: &ProgramMap) -> Option<Su
     }
     for stmt in &screen.own {
         if let StmtKind::Derived { name, expr } = &stmt.kind {
-            let says = format!("derived, {}, worked out again where it is read, and read only", show_expr(expr));
+            let says = format!("derived, {}, worked out again where it is read, and read only", show_written(expr));
             reads.add(Reached { name: name.clone(), lives: "window", says });
         }
     }
@@ -207,7 +207,7 @@ fn window_reads(prog: &Program, screen: &ast::Screen, reads: &mut Reads) -> BTre
             says: "whether the window has lost the server".into(),
         }),
         ExprKind::Forgotten(subject) => reads.add(Reached {
-            name: format!("forgotten {}", show_expr(subject)),
+            name: format!("forgotten {}", show_written(subject)),
             lives: "window state",
             says: "whether that person was forgotten".into(),
         }),
@@ -252,7 +252,7 @@ pub fn surfaces_of(prog: &Program, name: Option<&str>) -> Result<Vec<Surface>, S
 pub fn open_to(allow: Option<&Expr>) -> String {
     match allow {
         Some(allow) if !matches!(&allow.kind, ExprKind::Name(name) if name == "anyone") => {
-            format!("when {}", show_expr(allow))
+            format!("when {}", show_written(allow))
         }
         _ => "to anyone".into(),
     }
@@ -313,7 +313,7 @@ fn flow_text(prog: &Program, flow: &ast::Flow) -> String {
         .iter()
         .map(|lookup| format!("{} (a copy read from {}, which may be old)", lookup.name, lookup.replica));
     let all: Vec<String> = fields.chain(copies).collect();
-    let own = flow.where_.as_ref().map(show_expr);
+    let own = flow.where_.as_ref().map(show_written);
     let rows = match (kept_text(prog, &flow.collection), own) {
         (Some(kept), Some(own)) => format!("{kept}, where {own}"),
         (Some(kept), None) => kept,
