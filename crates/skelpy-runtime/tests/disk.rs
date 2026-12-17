@@ -397,3 +397,64 @@ every 1.day at \"03:00\" { tidy() }
     drop(world);
     let _ = std::fs::remove_dir_all(&base);
 }
+
+#[test]
+fn a_value_is_never_written_deeper_than_a_log_reads_it() {
+    // On a thread of the stack a server's world has.
+    std::thread::Builder::new()
+        .stack_size(skelpy_runtime::THREAD_STACK)
+        .spawn(deepest)
+        .expect("a thread")
+        .join()
+        .expect("it runs");
+}
+
+fn deepest() {
+    let base = std::env::temp_dir().join(format!("skelpy-deep-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).expect("a folder");
+    let path = base.join("app.sky.log");
+    let prog = compiled(
+        "record Node {
+  id: Id
+  next: Option[Node]
+}
+shared head: Option[Node] = none
+effect push() {
+  allow anyone
+  head <- some(Node { id: Id.new(), next: head })
+}
+effect keep(node: Option[Node]) {
+  allow anyone
+  head <- node
+}
+",
+        &base,
+    );
+    let mut world = World::open(&prog, &path, Ids::Seeded(7)).expect("made");
+    world.logs.echo = false;
+    // Each push nests the list two deeper: it is written until it would be deeper than a value may be, and then not.
+    let mut pushed = 0;
+    while world.call("push", "anna", Vec::new(), None).ok() {
+        pushed += 1;
+        assert!(pushed < 1000, "a value deeper than any log reads was written");
+    }
+    let limit = skelpy_core::value::codec::VALUE_DEPTH;
+    let head = world.read("head").cloned().expect("the list");
+    assert!(!head.deeper_than(limit) && head.deeper_than(limit - 4), "{pushed} pushes");
+    // A call whose argument is deeper than a value may be is refused before it runs.
+    let mut deep = head.clone();
+    for _ in 0..4 {
+        deep = Value::Some(std::sync::Arc::new(Value::Rec(skelpy_core::value::Rec::new(
+            vec![("id".into(), Value::Id([1; 16])), ("next".into(), deep)],
+            Some(("Node".into(), 1)),
+        ))));
+    }
+    assert!(!world.call("keep", "anna", vec![deep], None).ok());
+    // The log opens again with all it holds.
+    drop(world);
+    let again = World::open(&prog, &path, Ids::Seeded(7)).expect("opens again");
+    assert_eq!(again.read("head"), Some(&head));
+    drop(again);
+    let _ = std::fs::remove_dir_all(&base);
+}

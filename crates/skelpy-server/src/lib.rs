@@ -116,6 +116,7 @@ pub fn serve(world: World, opts: Options) -> Result<Server, String> {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .thread_name("skelpy-net")
+        .thread_stack_size(skelpy_runtime::THREAD_STACK)
         .build()
         .map_err(|why| why.to_string())?;
     let (where_, reach) = addresses(host.as_deref(), port, if tls.is_some() { "https" } else { "http" });

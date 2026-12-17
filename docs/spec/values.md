@@ -55,8 +55,11 @@ at its start is part of it.
 
 A `bool` written with a byte other than 0 or 1 reads as false. Bytes are read as one value or as values one after
 another, a frame of the log or a message, and what is read must end where the bytes end. A reader refuses, and does
-not guess at, a kind byte it does not know, a length longer than the bytes left, a text that is not UTF-8, and a
-currency that is not three capital letters.
+not guess at, a kind byte it does not know, a length longer than the bytes left, a text that is not UTF-8, a
+currency that is not three capital letters, and a value nested more than 512 deep, each value one level and each value
+inside a `list`, a `rec`, a `some`, a `personal`, or a `locked` one more, so bytes from a window or a file cannot run a
+reader out of its stack; a value nested deeper has no bytes. A program's value is held to 448 levels, when a call
+commits it and when a call is given it, so what carries one, an event, a frame to a window, or a checkpoint, is read.
 
 ## Its text
 

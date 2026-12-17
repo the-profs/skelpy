@@ -26,6 +26,7 @@ Versions follow `major.minor.patch`. The number in `Cargo.toml` is the latest re
 
 ### Changed
 
+- A value is nested at most 512 deep in its bytes, and 448 in a program: a window, a node, or a file that sends deeper bytes is refused as one that sends what is not a value, where a reader could run out of its stack and stop the server; an argument deeper is not of its kind, and a call that would write a value of the state deeper is refused, `unavailable`, so the log and every window read what is written ([the bytes of a value](docs/spec/values.md)).
 - `skelpy build` makes the server of another system from that system's command, which `--runtime <folder>` gives as a release publishes them, for Linux on ARM too; run from a checkout of the repository, it no longer compiles the command of another system itself.
 - `skelpy copy` says that the keys of the people stay beside the log, not in the copy, when the program keeps a person's value, where it named the file of keys when that file was there.
 - `skelpy map` and `skelpy security` order the readers of a field and the packages by their characters, the same on every system, where they followed the order of the system's language.

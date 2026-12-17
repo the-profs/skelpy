@@ -136,6 +136,18 @@
 {"file":"flows/server/account/stock.sky","test":"two windows are present","nodes":3,"seed":1,"broken":null,"steps":24,"trace":"e342311d266da7c2dc1c0677"}
 {"file":"flows/server/account/stock.sky","test":"two windows are present","nodes":3,"seed":2,"broken":null,"steps":20,"trace":"418288f44ea6bbdd2e2de98f"}
 {"file":"flows/server/account/stock.sky","test":"two windows are present","nodes":3,"seed":3,"broken":null,"steps":18,"trace":"fe5e5a703df2cde5d393fe57"}
+{"file":"flows/server/deep/stock.sky","test":"two buys drop the stock","nodes":2,"seed":1,"broken":null,"steps":25,"trace":"9315c354f614468376e06ab8"}
+{"file":"flows/server/deep/stock.sky","test":"two buys drop the stock","nodes":2,"seed":2,"broken":null,"steps":19,"trace":"91f2378ec5c3ebc60c6dcee4"}
+{"file":"flows/server/deep/stock.sky","test":"two buys drop the stock","nodes":2,"seed":3,"broken":null,"steps":20,"trace":"313dd15f49f753546bbf26a0"}
+{"file":"flows/server/deep/stock.sky","test":"two buys drop the stock","nodes":3,"seed":1,"broken":null,"steps":30,"trace":"990db0ffec1f84a248bc6a63"}
+{"file":"flows/server/deep/stock.sky","test":"two buys drop the stock","nodes":3,"seed":2,"broken":null,"steps":30,"trace":"e62e7efffdb1cd3a826d3b47"}
+{"file":"flows/server/deep/stock.sky","test":"two buys drop the stock","nodes":3,"seed":3,"broken":null,"steps":27,"trace":"2d70b04de4ef1272ed01a7a8"}
+{"file":"flows/server/deep/stock.sky","test":"two windows are present","nodes":2,"seed":1,"broken":null,"steps":18,"trace":"35a3af8645e2f338a1a8ea25"}
+{"file":"flows/server/deep/stock.sky","test":"two windows are present","nodes":2,"seed":2,"broken":null,"steps":12,"trace":"31c7bc145a0401eee65a8e59"}
+{"file":"flows/server/deep/stock.sky","test":"two windows are present","nodes":2,"seed":3,"broken":null,"steps":13,"trace":"1e1fce8e8e3a2851ceed7b35"}
+{"file":"flows/server/deep/stock.sky","test":"two windows are present","nodes":3,"seed":1,"broken":null,"steps":24,"trace":"e342311d266da7c2dc1c0677"}
+{"file":"flows/server/deep/stock.sky","test":"two windows are present","nodes":3,"seed":2,"broken":null,"steps":20,"trace":"418288f44ea6bbdd2e2de98f"}
+{"file":"flows/server/deep/stock.sky","test":"two windows are present","nodes":3,"seed":3,"broken":null,"steps":18,"trace":"fe5e5a703df2cde5d393fe57"}
 {"file":"flows/server/operator/notes.sky","test":"a note is kept","nodes":2,"seed":1,"broken":null,"steps":8,"trace":"12e468fae2994bc6f86a9984"}
 {"file":"flows/server/operator/notes.sky","test":"a note is kept","nodes":2,"seed":2,"broken":null,"steps":6,"trace":"c6be7ccfa351cffebffadd8e"}
 {"file":"flows/server/operator/notes.sky","test":"a note is kept","nodes":2,"seed":3,"broken":null,"steps":6,"trace":"085f05ab3cdc2b5392b3ec62"}

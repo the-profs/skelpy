@@ -176,6 +176,21 @@ impl Value {
         !matches!(self, Value::Bool(false) | Value::None | Value::Forgotten)
     }
 
+    /// Whether the value nests deeper than `limit` levels, each list, record, `some`, and person's value one, found
+    /// without walking deeper than the limit.
+    #[must_use]
+    pub fn deeper_than(&self, limit: usize) -> bool {
+        let Some(below) = limit.checked_sub(1) else { return true };
+        match self {
+            Value::List(items) => items.iter().any(|item| item.deeper_than(below)),
+            Value::Rec(rec) => rec.values().iter().any(|item| item.deeper_than(below)),
+            Value::Some(inner) => inner.deeper_than(below),
+            Value::Personal(personal) => personal.subject.deeper_than(below) || personal.value.deeper_than(below),
+            Value::Locked(locked) => locked.subject.deeper_than(below),
+            _ => false,
+        }
+    }
+
     /// The value with each value it holds in a list, a record, `some`, or a person's value given to `change`, in one
     /// walk; a value that holds none is itself.
     #[must_use]

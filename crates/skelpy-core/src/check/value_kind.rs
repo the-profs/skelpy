@@ -104,6 +104,13 @@ pub fn argument_error(prog: &Program, effect: &str, all: &[Param], args: &[Value
         if outside && arg.made_by_server() {
             return Some(format!("{} of {effect} holds a value that only the server makes", param.name));
         }
+        if arg.deeper_than(crate::value::codec::VALUE_DEPTH) {
+            return Some(format!(
+                "{} of {effect} nests deeper than {}, which no value does",
+                param.name,
+                crate::value::codec::VALUE_DEPTH
+            ));
+        }
         if let Some(wrong) = kind_error(prog, arg, &param.ty) {
             return Some(format!("{} of {effect} is {wrong}", param.name));
         }

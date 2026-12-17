@@ -167,6 +167,7 @@ pub(crate) fn start(
     };
     std::thread::Builder::new()
         .name("skelpy-world".into())
+        .stack_size(skelpy_runtime::THREAD_STACK)
         .spawn(move || run(host, &queue))
         .expect("a thread for the world");
     Handle(jobs)
