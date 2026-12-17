@@ -422,3 +422,56 @@ impl World {
         Ok(out)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::call::Outcome;
+    use super::{Ids, World};
+    use crate::disk::DiskTree;
+    use skelpy_core::package::read::resolve_program;
+    use skelpy_core::value::Value;
+    use std::path::Path;
+    use std::sync::Arc;
+
+    // The booking of `projects/booking`, its messages delivered one by one, as this test says.
+    fn booking() -> World {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../projects/booking");
+        let source = std::fs::read_to_string(dir.join("booking.sky")).expect("the booking");
+        let (prog, _) = resolve_program(&source, &DiskTree::new(&dir), "booking.sky", false);
+        let mut world = World::new(Arc::new(prog.expect("the booking compiles")), Ids::Seeded(1));
+        world.delivery.auto = false;
+        world
+    }
+
+    // The first message that waits, delivered.
+    fn deliver(world: &mut World) -> &'static str {
+        let (_, job) = world.ready_heads().into_iter().next().expect("a message waits");
+        world.step(&job).expect("the message is taken")
+    }
+
+    // What the booking's own tests cannot say, since a test of the language delivers each message at once: the order
+    // in which the server delivers them. A confirm that finds the booking no longer pending gives the seats back.
+    #[test]
+    fn a_confirm_that_finds_the_booking_no_longer_pending_gives_the_seats_back() {
+        let mut world = booking();
+        let operator = world.operator_id().clone();
+        let Outcome::Done(slot) =
+            world.call("open_slot", "host", vec![Value::text("19:00"), Value::Int(4)], Some(operator))
+        else {
+            panic!("the host opens a slot");
+        };
+        let anna = world.session("anna", None);
+        let request = vec![slot, Value::Int(2), Value::text("Anna"), Value::text("555")];
+        assert!(world.call("request", "anna", request, None).ok());
+        assert_eq!(deliver(&mut world), "done");
+        let seats = |world: &World| match world.read("slots") {
+            Some(Value::List(rows)) => rows.iter().next().and_then(|row| row.field("seats_left")).cloned(),
+            _ => None,
+        };
+        assert_eq!(seats(&world), Some(Value::Int(2)));
+        let clock = world.named().into_iter().find(|(name, _)| name == "clock").map(|(_, id)| id).expect("the clock");
+        assert!(world.call("decline", "clock", vec![anna], Some(clock)).ok());
+        assert_eq!(deliver(&mut world), "done");
+        assert_eq!(seats(&world), Some(Value::Int(4)));
+    }
+}
