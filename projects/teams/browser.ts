@@ -1,7 +1,7 @@
 // Two people and two companies in a real browser. Anna makes Acme and Bruno Globex, and each works in theirs at
 // once and adds a project; Bruno adds Anna to Globex by her number; Anna then works in each company in turn, and
 // sees in each only its projects. Bruno's window, and Bruno at the address of Acme, never hold what is Acme's. Run it with
-// `bun projects/teams/browser.ts`. It needs Playwright with Chromium.
+// `node projects/teams/browser.ts`. It needs Playwright with Chromium.
 import type { Page } from "playwright";
 import { loadBrowser, reporter, startDev } from "../../scripts/lib/dev.ts";
 

@@ -1,6 +1,6 @@
 // Two guests in a real browser. Anna books, Luigi is declined, the seats follow in both windows,
 // Anna cancels and then asks to be forgotten, and Luigi's window never holds her name or phone.
-// Run it with `bun projects/booking/browser.ts`. It needs Playwright with Chromium.
+// Run it with `node projects/booking/browser.ts`. It needs Playwright with Chromium.
 import { spawnSync } from "child_process";
 import type { Page } from "playwright";
 import { loadBrowser, reporter, skelpyCommand, startDev } from "../../scripts/lib/dev.ts";

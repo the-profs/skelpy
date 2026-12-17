@@ -1,10 +1,13 @@
 // Shared by the browser checks: Playwright when it is installed, and a dev server on a copy of a
 // program, so the log of the repository copy is never written.
-import { cpSync, existsSync, mkdtempSync, rmSync } from "fs";
-import { tmpdir } from "os";
-import { basename, dirname, join } from "path";
+import { spawn } from "node:child_process";
+import { cpSync, existsSync, mkdtempSync, rmSync } from "node:fs";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { basename, dirname, join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 
-const root = join(import.meta.dir, "../..");
+const root = join(import.meta.dirname, "../..");
 
 // The browser the check runs in: BROWSER=chromium (the default), firefox, or webkit.
 export async function loadBrowser() {
@@ -48,31 +51,35 @@ export async function startDev(program: string, before: (copy: string) => void =
   if (options.folder || existsSync(join(dirname(join(root, program)), "sky.json"))) cpSync(dirname(join(root, program)), dir, { recursive: true });
   else cpSync(join(root, program), copy);
   before(copy);
-  const server = Bun.spawn([...skelpyCommand(), "dev", copy], { stdout: "pipe", stderr: "pipe", env: { ...process.env, ...options.env } });
+  const [command, ...words] = skelpyCommand();
+  const server = spawn(command!, [...words, "dev", copy], { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, ...options.env } });
   let logged = "";
-  const read = (async () => {
-    const decoder = new TextDecoder();
-    for await (const chunk of server.stderr) logged += decoder.decode(chunk);
-  })();
-  const reader = server.stdout.getReader();
+  server.stderr.setEncoding("utf8").on("data", (chunk: string) => (logged += chunk));
   let seen = "";
-  const stop = Date.now() + 15_000;
-  let url = "";
-  while (Date.now() < stop && !url) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    seen += new TextDecoder().decode(value);
-    url = seen.match(/http:\/\/localhost:\d+/)?.[0] ?? "";
-  }
+  const exited = new Promise<number | string>((done) => server.once("exit", (code, signal) => done(code ?? signal ?? "")));
+  const url = await new Promise<string>((done) => {
+    const timer = setTimeout(() => done(""), 15_000);
+    server.stdout.setEncoding("utf8").on("data", (chunk: string) => {
+      seen += chunk;
+      const found = seen.match(/http:\/\/localhost:\d+/)?.[0];
+      if (found) {
+        clearTimeout(timer);
+        done(found);
+      }
+    });
+    void exited.then(() => {
+      clearTimeout(timer);
+      done("");
+    });
+  });
   const end = () => {
     server.kill();
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   };
   if (!url) {
     // What it said on standard error, and how it ended, say why, as a port another process took.
     server.kill();
-    const code = await Promise.race([server.exited, Bun.sleep(2_000).then(() => "running")]);
-    await Promise.race([read, Bun.sleep(1_000)]);
+    const code = await Promise.race([exited, sleep(2_000).then(() => "running")]);
     end();
     throw new Error(`the server did not start (exit ${code}): ${seen}${logged}`);
   }
@@ -99,15 +106,15 @@ export function reporter() {
 // A port of this machine that nothing listens on now, for a server the script starts later. It is below the ports
 // the systems hand out to whoever asks for any (from 32768 on Linux, 49152 on Windows and macOS), so a server started
 // in between, which asks for any, is not given it.
-export function freePort(): number {
+export async function freePort(): Promise<number> {
   for (let tries = 0; tries < 100; tries++) {
     const port = 20_000 + Math.floor(Math.random() * 10_000);
-    try {
-      Bun.serve({ port, hostname: "127.0.0.1", fetch: () => new Response("") }).stop(true);
-      return port;
-    } catch {
-      // Taken: another.
-    }
+    const free = await new Promise<boolean>((done) => {
+      const probe = createServer();
+      probe.once("error", () => done(false));
+      probe.listen(port, "127.0.0.1", () => probe.close(() => done(true)));
+    });
+    if (free) return port;
   }
   throw new Error("no port from 20000 to 29999 is free");
 }

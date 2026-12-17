@@ -52,7 +52,7 @@ catalog.enrol  ->  enrolments.ask  ->  seats.take  then enrolments.admitted  -> 
 
 ```sh
 bun src/serve/cli.ts test projects/courses/courses.sky
-bun projects/courses/browser.ts
+node projects/courses/browser.ts
 ```
 
 Each test gives the registry a new database of SQLite made from `registry.sql`, with `database enrolments.registry from "registry.sql"`, and reads it back through `enrolments.registrations`. The browser check opens a teacher and two students: the office opens the course with the teacher's number, one student is admitted and the other waits, the first withdraws and the seat passes to the second in his window, the teacher sees the class by name and marks him, he sees his mark, and no student's window holds another student's name.

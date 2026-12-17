@@ -163,7 +163,7 @@ describe("what runs is what the documents list", () => {
     // CI runs them all through the one script that finds them, once for the first build and once for the Rust build.
     expect(browserChecks(root).length).toBeGreaterThan(5);
     expect(read("scripts/browsers.ts")).toContain("browserChecks(root)");
-    expect(ci.split("bun scripts/browsers.ts").length - 1).toBe(2);
+    expect(ci.split("node scripts/browsers.ts").length - 1).toBe(2);
   });
 
   test("the scripts of package.json name files that are there", () => {
