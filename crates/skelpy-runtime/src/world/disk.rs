@@ -40,10 +40,20 @@ pub(crate) struct Disk {
     since: usize,
     grown: u64,
     last_checkpoint: u64,
+    // What each checkpoint this world wrote stands for, the oldest first: the world lets go of the events before the
+    // last of them that is at least `kept_events` events old, so a server that runs long holds in memory the events
+    // since about then and not every event since it started, and a window that comes back after a moment, or a call
+    // made again, still finds what it missed in memory.
+    written: std::collections::VecDeque<super::checkpoint::Base>,
+    kept_events: i64,
 }
 
 /// The events after which a store takes a checkpoint, unless a world says otherwise.
 const CHECKPOINT_EVERY: usize = 1000;
+
+/// How many of the last events a world on its store keeps in memory at least, when it lets go of those before, unless
+/// a world says otherwise: a window that comes back within them is sent what it missed, and not its screen whole.
+const KEPT_EVENTS: i64 = 10_000;
 
 // The bytes of the files under a folder.
 fn bytes_under(dir: &Path) -> u64 {
@@ -497,7 +507,54 @@ impl World {
         disk.since = 0;
         disk.grown = 0;
         disk.last_checkpoint = codec::size(&value).map_or(0, |size| size as u64 + 8);
+        // The world stands from now on on the last checkpoint old enough, as one opened from it does.
+        let written = super::checkpoint::Base {
+            count: data.events,
+            seq: data.seq,
+            marks: std::collections::HashMap::new(),
+            answered: data.answered.iter().map(|(key, seq)| (key.to_string(), *seq)).collect(),
+            every_last: data.every_last.iter().map(|(key, at)| (key.to_string(), *at)).collect(),
+        };
+        disk.written.push_back(written);
+        let old = self.st.seq - disk.kept_events;
+        let mut stand = None;
+        while disk.written.front().is_some_and(|base| base.seq <= old) {
+            stand = disk.written.pop_front();
+        }
+        if let Some(base) = stand {
+            self.rebase(base);
+        }
         Ok(())
+    }
+
+    // The events up to a checkpoint let go of: the store holds them, read from it when something asks for the whole
+    // history, the answer of a call made again, or what a forget clears, and what they say of the people in them is
+    // the world's marks of them as they are now.
+    fn rebase(&mut self, mut base: super::checkpoint::Base) {
+        let gone = self.st.log.partition_point(|event| event.seq <= base.seq);
+        if gone == 0 {
+            return;
+        }
+        for (subject, places) in &self.st.marks {
+            let before: Vec<String> = places
+                .iter()
+                .filter(|place| {
+                    place
+                        .strip_prefix("log:")
+                        .and_then(|rest| rest.split(':').next()?.parse::<i64>().ok())
+                        .is_some_and(|seq| seq <= base.seq)
+                })
+                .cloned()
+                .collect();
+            if !before.is_empty() {
+                base.marks.insert(subject.clone(), before);
+            }
+        }
+        self.st.log.drain(..gone);
+        if let Some(disk) = &mut self.disk {
+            disk.durable -= gone;
+        }
+        self.base = Some(base);
     }
 
     // The events before the checkpoint that a forget cleared, read from the store, opened, and cleared of the person.
@@ -524,6 +581,15 @@ impl World {
         Ok(out.into_iter().map(|(seq, event)| (seq, event_value(&event))).collect())
     }
 
+    /// What the event of a number gave back, read from the store and opened: for a call made again whose event the
+    /// world let go of.
+    pub(crate) fn stored_result(&self, seq: i64) -> Option<Value> {
+        let disk = self.disk.as_ref()?;
+        let frame = disk.store.event(u64::try_from(seq).ok()?).ok()??;
+        let opened = open_value(&frame, &self.keys).ok()?;
+        Some(event_from(&opened).result)
+    }
+
     /// Every event of the log, those before the checkpoint the world opened from read from its store, for what reads the
     /// whole history and changes nothing.
     ///
@@ -535,6 +601,14 @@ impl World {
         let mut events = events_of(&self.prog, &frames, &self.keys).map_err(|why| why.join("\n"))?;
         events.extend(self.st.log.iter().cloned());
         Ok(events)
+    }
+
+    /// How many of the last events the world keeps in memory at least, once it lets go of those a checkpoint stands
+    /// for.
+    pub fn keep_events(&mut self, events: i64) {
+        if let Some(disk) = &mut self.disk {
+            disk.kept_events = events.max(0);
+        }
     }
 
     /// The events after which the world's store takes a checkpoint, when it has grown by as many bytes as the last one
@@ -559,6 +633,8 @@ impl Disk {
             since: 0,
             grown: 0,
             last_checkpoint: 0,
+            written: std::collections::VecDeque::new(),
+            kept_events: KEPT_EVENTS,
         }
     }
 }

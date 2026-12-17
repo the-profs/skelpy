@@ -555,6 +555,13 @@ effect place(qty: Int, personal note of caller: Text) {
                 vec![Value::Int(qty), Value::text(format!("order {i}, left at the door"))],
             );
         }
+        // A server that runs long holds in memory the last events, and not every one since it started.
+        let held = writer.log().len();
+        println!("  after {events} events, {held} held in memory");
+        if held > 20_000 {
+            eprintln!("  a world on its store held every event in memory");
+            bench.failed = true;
+        }
         drop(writer);
         let times: Vec<f64> = (0..5)
             .map(|_| {

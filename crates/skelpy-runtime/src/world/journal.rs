@@ -63,7 +63,9 @@ impl World {
         next.delivery.auto = self.delivery.auto;
         next.st.starts.clone_from(&self.st.starts);
         let root = self.root();
-        next.read_log(&root, self.st.log.clone());
+        // A world that stands on a checkpoint reads the events before it from its store, as a server started again does.
+        let events = self.history().unwrap_or_else(|_| self.st.log.clone());
+        next.read_log(&root, events);
         let windows: Vec<(Arc<str>, Value)> = self
             .st
             .sessions
