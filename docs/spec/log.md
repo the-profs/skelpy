@@ -74,7 +74,7 @@ today's.
 | `k` | `skelpy-log` |
 | `salt` | The salt, as 32 small hex digits; empty in a log of format 2 |
 | `format` | The log's format, an `int`. A build that reads a log of a format newer than it knows stops and says which version to open it with, and does not read it as a damaged one |
-| `header` | The records of the program as the log was last written whole, each `{name, version, hash, fields}`: its name, its version, the hash of its fields and their kinds, and the names of its fields |
+| `header` | The records of the program as the log was last written whole, each `{name, version, hash, fields}`: its name, its version, the hash of its migrations, `2:` and the hex of the hash of what each says, empty for a record with none, and its fields, each `name: Kind`, after `personal ` for a person's |
 | `next` | The next identity to hand out, an `int` |
 | `seq` | The number of the last event as the log was last written whole |
 | `time` | The time of that event, in milliseconds since 1970 |
@@ -176,7 +176,7 @@ unless said otherwise.
 | `segments/<n>.idx` | Of each segment but the last: for each event it holds, in order, its `seq` and the place of its frame in the segment, two `u64`s |
 | `checkpoints/<n>.ckp` | `SKC1`, `53 4B 43 31`, then `n`, the last frame it is of, and its last event, two `u64`s, then the checkpoint, one frame summed with no salt. The last two are kept |
 | `lock`, `holder` | The lock of its one writer, and who that is ([the lock](#the-lock)) |
-| `forgets` | `SKF1`, `53 4B 46 31`, then one frame summed with no salt: a list of `{subject, seq}`, the forgets begun and not ended, each subject with the event its forget is to be, written whole as `root` is |
+| `forgets` | `SKF1`, `53 4B 46 31`, then one frame summed with no salt, whose value is a list and not a record: `{subject, seq}`, the forgets begun and not ended, each subject with the event its forget is to be, written whole as `root` is |
 | `keys` | Slots of 128 bytes. A slot that holds a key: a byte 1, the subject's bytes and zeros after them to 79 bytes, the key's 32 bytes, 12 bytes of zeros, and the CRC-32 of the 124 bytes before it. A slot that holds none is zeros. A key is written into a slot that holds none, or after the last, and deleted by writing its slot over with zeros, then made durable. A slot cut short at the end holds none |
 
 A commit appends its frames to the last segment in one write and makes it durable; the commits of one turn share it.
@@ -188,7 +188,11 @@ segment's name and `.tmp`, made durable and renamed over it, with its index, and
 the root, the checkpoints, and the segments, the last up to its last frame that reads.
 
 A log in another form is taken over when it is opened: its frames, its checkpoints, and its keys are written to a store
-in `app.sky.log.new`, which is then renamed into its place; the old log is kept beside it as `app.sky.log.sqlite` or
+in `app.sky.log.new`, which is then renamed into its place. The people who came after it was last written whole go into
+its root, each device by the hash of its token, and the identity handed out next is past theirs. A log of a format before
+today's is written again in today's, as the first build did once it had read one: with a salt of its own, without the
+keys a log of format 3 kept in itself, each person's value sealed with their key, made when they have none, and none of
+its checkpoints, which hold its values as they were; the old log is kept beside it as `app.sky.log.sqlite` or
 `app.sky.log.file`, and its keys, now in the store, are deleted, so a `forget` clears a person from the old log too. The
 key of a person whose forget the log holds is not taken. A store left half made, as when the process stopped, is made
 again from the old log, which stays where it was until the store is whole.
@@ -196,8 +200,8 @@ again from the old log, which stays where it was until the store is whole.
 ## A checkpoint
 
 What a server works out from the events, at one event, so that opening a log reads the last checkpoint and the events
-after it, and not every event. It is kept only in SQLite, in `checkpoints`: `n` the last frame it is of, `seq` the last
-event, and `frame` one frame, summed with no salt. A checkpoint is written when the commits it is of are on disk, in a
+after it, and not every event. The store keeps it in `checkpoints` ([the store](#the-store)), and SQLite in its table
+`checkpoints`: `n` the last frame it is of, `seq` the last event, and `frame` one frame, summed with no salt. A checkpoint is written when the commits it is of are on disk, in a
 transaction of its own, when the log has grown by as many bytes as the last checkpoint had; the last two are kept. A
 `forget`, and a log written whole, take them all away, since they hold what was cleared. A checkpoint that cannot be
 read, or does not fit the log, is passed over, and the log is read whole: none is ever needed to be right.

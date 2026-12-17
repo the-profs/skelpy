@@ -1292,6 +1292,7 @@ name = "skelpy-conformance"
 version = "0.5.0"
 dependencies = [
  "regex",
+ "ring",
  "serde",
  "serde_json",
  "toml",

@@ -1,15 +1,16 @@
 //! The store of the log: what it writes reads back, a crash at any byte of a commit loses that commit and nothing
 //! else, damage is said and not read past, checkpoints are kept two at a time and passed over when they do not read, a
 //! forget writes again only what it changes, a copy opens as the store, the keys are deleted where they are, and every
-//! log the first build wrote is taken over with its frames, its checkpoints, and its keys.
+//! log the first build wrote is taken over with its frames, its checkpoints, and its keys, and written again in today's
+//! format when it is of an earlier one.
 
-use skelpy_core::hash::Sha256;
-use skelpy_core::log::frame::{framed, legacy_frames, scan_frames};
+use skelpy_core::hash::{Sha256, sha256_hex};
+use skelpy_core::log::frame::{frame, frame_kind, framed, legacy_frames, scan_frames};
 use skelpy_core::value::codec::encode;
 use skelpy_core::value::json::{Json, parse_json};
 use skelpy_core::value::{Rec, Value};
 use skelpy_runtime::log::keyfile::{KeyFile, SLOT};
-use skelpy_runtime::log::keys::open_value;
+use skelpy_runtime::log::keys::{Keys, open_value};
 use skelpy_runtime::log::old::read_old;
 use skelpy_runtime::log::store::{Checkpoint, Reading, Store, Trouble};
 use skelpy_runtime::log::takeover::take_over;
@@ -53,6 +54,17 @@ fn event(seq: i64, text: &str) -> Value {
 
 fn events(from: i64, to: i64) -> Vec<Value> {
     (from..=to).map(|seq| event(seq, &"x".repeat(usize::try_from(seq).expect("a count") * 3))).collect()
+}
+
+// Whether a value holds a person's value as it is, which the log keeps sealed.
+fn holds_personal(value: &Value) -> bool {
+    match value {
+        Value::Personal(_) => true,
+        Value::List(items) => items.iter().any(holds_personal),
+        Value::Rec(rec) => rec.values().iter().any(holds_personal),
+        Value::Some(inner) => holds_personal(inner),
+        _ => false,
+    }
 }
 
 fn copy_tree(from: &Path, to: &Path) {
@@ -258,42 +270,106 @@ fn every_log_the_first_build_wrote_is_taken_over() {
         let old = read_old(&at).expect("the old log");
         let scanned =
             if framed(&old.bytes) { scan_frames(&old.bytes) } else { Ok(legacy_frames(&old.bytes)) }.expect("it reads");
-        let taken = take_over(&at).expect("it is taken over").expect("a log to take over");
-        assert_eq!(taken.frames, scanned.values.len(), "{log}");
-        assert!(at.is_dir() && taken.kept.is_file() && !base.join("app.sky.log.keys").exists(), "{log}");
-        let (_, opened) = Store::open(&at, Reading::FromCheckpoint).expect("the store opens");
-        let mut values = vec![opened.root.clone()];
-        let from = opened.checkpoint.as_ref().map_or(0, |checkpoint| usize::try_from(checkpoint.n).expect("a place"));
-        let last = old.checkpoints.last().map_or(0, |checkpoint| usize::try_from(checkpoint.n).expect("a place"));
-        assert_eq!(from, last, "{log}");
-        values.extend(opened.frames);
-        assert_eq!(values[..], [&scanned.values[..1], &scanned.values[1 + from..]].concat()[..], "{log}");
-        // Each person's value opens with the keys the store took as it opened with the old keys: the record's sum.
-        if from == 0 {
-            let keys = KeyFile::open(&at.join("keys")).expect("the keys");
-            let mut held = keys.keys().subjects().iter().map(|subject| (*subject).to_string()).collect::<Vec<_>>();
-            held.sort();
-            let mut keys_of = skelpy_runtime::log::keys::Keys::new();
-            for subject in &held {
-                keys_of.adopt(subject, keys.keys().get(subject).expect("a key"));
-            }
-            if let Some(Value::Rec(inside)) = values[0].field("keys") {
-                for (subject, key) in &inside.fields() {
-                    if let Value::Text(key) = key {
-                        keys_of.adopt(subject, key);
-                    }
+        // The old log opened with its keys: those beside it, and those a log of format 3 kept in itself.
+        let mut old_keys = Keys::new();
+        for subject in old.keys.subjects() {
+            old_keys.adopt(subject, old.keys.get(subject).expect("a key"));
+        }
+        if let Some(Value::Rec(inside)) = scanned.values[0].field("keys") {
+            for (subject, key) in &inside.fields() {
+                if let Value::Text(key) = key {
+                    old_keys.adopt(subject, key);
                 }
             }
-            let mut opened = Sha256::new();
-            for value in &values {
-                let bytes = encode(&open_value(value, &keys_of).expect("it opens")).expect("bytes");
-                opened.update(u32::try_from(bytes.len()).expect("a length").to_le_bytes());
-                opened.update(&bytes);
+        }
+        let mut sum = Sha256::new();
+        for value in &scanned.values {
+            let bytes = encode(&open_value(value, &old_keys).expect("it opens")).expect("bytes");
+            sum.update(u32::try_from(bytes.len()).expect("a length").to_le_bytes());
+            sum.update(&bytes);
+        }
+        assert_eq!(Some(sum.hex()), text("opened"), "{log}");
+        let old_root = &scanned.values[0];
+        let again = !matches!(old_root.field("format"), Some(Value::Int(4)));
+        let taken = take_over(&at).expect("it is taken over").expect("a log to take over");
+        let events: Vec<&Value> = scanned.values[1..].iter().filter(|value| frame_kind(value).is_empty()).collect();
+        assert_eq!(taken.frames, events.len() + 1, "{log}");
+        assert!(at.is_dir() && taken.kept.is_file() && !base.join("app.sky.log.keys").exists(), "{log}");
+        let (_, opened) = Store::open(&at, Reading::FromCheckpoint).expect("the store opens");
+        let from = opened.checkpoint.as_ref().map_or(0, |checkpoint| usize::try_from(checkpoint.n).expect("a place"));
+        // A log of today's format keeps its checkpoints; one of an earlier format is written again, and keeps none.
+        let last = old.checkpoints.last().map_or(0, |checkpoint| usize::try_from(checkpoint.n).expect("a place"));
+        assert_eq!(from, if again { 0 } else { last }, "{log}");
+        // The root is the old one in today's format: with a salt of its own, and without the keys it kept in itself.
+        let root = &opened.root;
+        assert_eq!(root.field("format"), Some(&Value::Int(4)), "{log}");
+        assert!(root.field("keys").is_none(), "{log}");
+        for (name, value) in match old_root {
+            Value::Rec(rec) => rec.fields(),
+            _ => Vec::new(),
+        } {
+            match &*name {
+                "keys" | "format" => {}
+                "salt" if again => {
+                    let Some(Value::Text(salt)) = root.field("salt") else { panic!("{log}: a salt") };
+                    assert!(salt.len() == 32 && Some(&value) != root.field("salt"), "{log}");
+                }
+                _ => assert_eq!(root.field(&name), Some(&value), "{log}: {name}"),
             }
-            assert_eq!(Some(opened.hex()), text("opened"), "{log}");
+        }
+        // Each event opens with the keys of the store as it opened with the old ones, sealed now if it was not.
+        let keys = KeyFile::open(&at.join("keys")).expect("the keys");
+        assert_eq!(opened.frames.len(), events.len() - from, "{log}");
+        for (taken, event) in opened.frames.iter().zip(&events[from..]) {
+            let as_was = open_value(event, &old_keys).expect("it opens");
+            assert_eq!(open_value(taken, keys.keys()).expect("it opens"), as_was, "{log}");
+            assert!(!holds_personal(taken), "{log}: a person's value as it is");
         }
         fs::remove_dir_all(&base).expect("a removal");
     }
+}
+
+#[test]
+fn the_people_of_the_devices_are_taken_over_by_the_hash_of_their_tokens() {
+    // A log of format 2 in the file: one device in its root by its token, from before tokens were hashed, and a person
+    // who came after it was last written whole, with the identity handed out after them.
+    let base = scratch("devices");
+    let at = base.join("app.sky.log");
+    let anna = Value::Id([1; 16]);
+    let bruno = Value::Id([2; 16]);
+    let old_token = "0123456789abcdef0123456789abcdef";
+    let new_hash = sha256_hex("skelpy-account\0fedcba9876543210fedcba9876543210");
+    let root = rec(vec![
+        ("k", Value::text("skelpy-log")),
+        ("salt", Value::text("")),
+        ("format", Value::Int(2)),
+        ("seq", Value::Int(0)),
+        ("next", Value::Int(3)),
+        ("accounts", rec(vec![(old_token, anna.clone())])),
+    ]);
+    let came = rec(vec![
+        ("k", Value::text("account")),
+        ("token", Value::text(new_hash.as_str())),
+        ("id", bruno.clone()),
+        ("next", Value::Int(7)),
+    ]);
+    let mut bytes = b"SKL3".to_vec();
+    bytes.extend_from_slice(&1u32.to_le_bytes());
+    for value in [&root, &came, &event(1, "x")] {
+        bytes.extend_from_slice(&frame(&encode(value).expect("bytes"), None));
+    }
+    fs::write(&at, &bytes).expect("the old log");
+    take_over(&at).expect("it is taken over").expect("a log to take over");
+    let (_, opened) = Store::open(&at, Reading::Whole).expect("the store opens");
+    let old_hash = sha256_hex(format!("skelpy-account\0{old_token}"));
+    let mut accounts = vec![(old_hash.as_str(), anna), (new_hash.as_str(), bruno)];
+    accounts.sort_by(|a, b| a.0.cmp(b.0));
+    assert_eq!(opened.root.field("accounts"), Some(&rec(accounts)));
+    assert_eq!(opened.root.field("next"), Some(&Value::Int(7)));
+    assert_eq!(opened.frames, vec![event(1, "x")]);
+    let Some(Value::Text(salt)) = opened.root.field("salt") else { panic!("a salt") };
+    assert_eq!(salt.len(), 32);
+    fs::remove_dir_all(&base).expect("a removal");
 }
 
 #[test]

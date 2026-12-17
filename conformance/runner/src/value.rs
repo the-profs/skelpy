@@ -8,15 +8,142 @@ use std::fmt::Write;
 #[derive(Debug, PartialEq, Eq)]
 pub struct NotAValue(pub String);
 
-/// The text of the one value the bytes hold; what is left after it is refused.
-pub fn text_of(bytes: &[u8]) -> Result<String, NotAValue> {
+/// A value, as its bytes say it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Value {
+    /// `none`.
+    None,
+    /// `true` or `false`.
+    Bool(bool),
+    /// A whole number.
+    Int(i64),
+    /// A text.
+    Text(String),
+    /// An `Id`.
+    Id([u8; 16]),
+    /// An amount in the minor unit of its currency.
+    Money(i64, String),
+    /// A list.
+    List(Vec<Value>),
+    /// A record, with its type and version when it has one, and its fields in the order of the bytes.
+    Rec(Option<(String, i64)>, Vec<(String, Value)>),
+    /// A tag.
+    Tag(String),
+    /// `some` of a value.
+    Some(Box<Value>),
+    /// A person's value, whose it is, the value, and the end of the day it is kept until, when it is kept for a time.
+    Personal(Box<Value>, Box<Value>, Option<i64>),
+    /// A person's value that `forget` cleared.
+    Forgotten,
+    /// A person's value sent to a window that is not theirs.
+    Sealed,
+    /// A person's value sealed with their key: whose it is, its sealed bytes, and the end of its day.
+    Locked(Box<Value>, Vec<u8>, Option<i64>),
+}
+
+impl Value {
+    /// A field of a record, by its name: the first of that name.
+    pub fn field(&self, name: &str) -> Option<&Value> {
+        match self {
+            Value::Rec(_, fields) => fields.iter().find(|(key, _)| key == name).map(|(_, value)| value),
+            _ => None,
+        }
+    }
+
+    /// The text of a value, as a case writes it.
+    pub fn text(&self) -> String {
+        let mut out = String::new();
+        self.write(&mut out);
+        out
+    }
+
+    fn write(&self, out: &mut String) {
+        match self {
+            Value::None => out.push_str("none"),
+            Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
+            Value::Int(n) => {
+                let _ = write!(out, "{n}");
+            }
+            Value::Text(text) => out.push_str(&quoted(text)),
+            Value::Id(bytes) => {
+                out.push('#');
+                for byte in bytes {
+                    let _ = write!(out, "{byte:02x}");
+                }
+            }
+            Value::Money(amount, currency) => {
+                let _ = write!(out, "money({amount}, {})", quoted(currency));
+            }
+            Value::List(items) => {
+                out.push('[');
+                for (i, item) in items.iter().enumerate() {
+                    if i > 0 {
+                        out.push_str(", ");
+                    }
+                    item.write(out);
+                }
+                out.push(']');
+            }
+            Value::Rec(ty, fields) => {
+                if let Some((name, version)) = ty {
+                    let _ = write!(out, "{name}@{version}");
+                }
+                out.push('{');
+                for (i, (name, value)) in fields.iter().enumerate() {
+                    if i > 0 {
+                        out.push_str(", ");
+                    }
+                    let _ = write!(out, "{name}: ");
+                    value.write(out);
+                }
+                out.push('}');
+            }
+            Value::Tag(name) => {
+                let _ = write!(out, ".{name}");
+            }
+            Value::Some(value) => {
+                out.push_str("some(");
+                value.write(out);
+                out.push(')');
+            }
+            Value::Personal(owner, value, until) => {
+                out.push_str("personal(");
+                owner.write(out);
+                out.push_str(", ");
+                value.write(out);
+                if let Some(day) = until {
+                    let _ = write!(out, ", until {day}");
+                }
+                out.push(')');
+            }
+            Value::Forgotten => out.push_str("forgotten"),
+            Value::Sealed => out.push_str("sealed"),
+            Value::Locked(owner, bytes, until) => {
+                out.push_str("locked(");
+                owner.write(out);
+                let _ = write!(out, ", {} bytes", bytes.len());
+                if let Some(day) = until {
+                    let _ = write!(out, ", until {day}");
+                }
+                out.push(')');
+            }
+        }
+    }
+}
+
+/// The one value the bytes hold; what is left after it is refused.
+pub fn decode(bytes: &[u8]) -> Result<Value, NotAValue> {
     let mut reader = Reader { bytes, at: 0 };
-    let mut out = String::new();
-    reader.value(&mut out)?;
+    let value = reader.value()?;
     if reader.at != bytes.len() {
         return Err(NotAValue(format!("{} bytes after the value", bytes.len() - reader.at)));
     }
-    Ok(out)
+    Ok(value)
+}
+
+/// The text of the one value the bytes hold; what is left after it is refused.
+pub fn text_of(bytes: &[u8]) -> Result<String, NotAValue> {
+    decode(bytes).map(|value| value.text())
 }
 
 struct Reader<'a> {
@@ -67,24 +194,17 @@ impl Reader<'_> {
         Ok(n)
     }
 
-    fn value(&mut self, out: &mut String) -> Result<(), NotAValue> {
+    fn value(&mut self) -> Result<Value, NotAValue> {
         let kind = self.u8()?;
-        match kind {
-            0 => out.push_str("none"),
-            1 => out.push_str(if self.u8()? == 1 { "true" } else { "false" }),
-            2 => {
-                let n = self.i64()?;
-                let _ = write!(out, "{n}");
-            }
-            3 => {
-                let text = self.text()?;
-                out.push_str(&quoted(&text));
-            }
+        Ok(match kind {
+            0 => Value::None,
+            1 => Value::Bool(self.u8()? == 1),
+            2 => Value::Int(self.i64()?),
+            3 => Value::Text(self.text()?),
             4 => {
-                out.push('#');
-                for byte in self.take(16)? {
-                    let _ = write!(out, "{byte:02x}");
-                }
+                let mut id = [0; 16];
+                id.copy_from_slice(self.take(16)?);
+                Value::Id(id)
             }
             5 => {
                 let amount = self.i64()?;
@@ -92,78 +212,40 @@ impl Reader<'_> {
                 if currency.len() != 3 || !currency.bytes().all(|byte| byte.is_ascii_uppercase()) {
                     return Err(NotAValue(format!("a currency that is not three capital letters, {currency}")));
                 }
-                let _ = write!(out, "money({amount}, {})", quoted(&currency));
+                Value::Money(amount, currency)
             }
             6 => {
                 let n = self.count()?;
-                out.push('[');
-                for i in 0..n {
-                    if i > 0 {
-                        out.push_str(", ");
-                    }
-                    self.value(out)?;
-                }
-                out.push(']');
+                Value::List((0..n).map(|_| self.value()).collect::<Result<_, _>>()?)
             }
-            7 => self.fields(out)?,
-            8 => {
-                let name = self.text()?;
-                let _ = write!(out, ".{name}");
-            }
-            9 => {
-                out.push_str("some(");
-                self.value(out)?;
-                out.push(')');
-            }
+            7 => Value::Rec(None, self.fields()?),
+            8 => Value::Tag(self.text()?),
+            9 => Value::Some(Box::new(self.value()?)),
             10 | 15 => {
                 let until = if kind == 15 { Some(self.i64()?) } else { None };
-                out.push_str("personal(");
-                self.value(out)?;
-                out.push_str(", ");
-                self.value(out)?;
-                if let Some(day) = until {
-                    let _ = write!(out, ", until {day}");
-                }
-                out.push(')');
+                let owner = self.value()?;
+                Value::Personal(Box::new(owner), Box::new(self.value()?), until)
             }
-            11 => out.push_str("forgotten"),
+            11 => Value::Forgotten,
             12 => {
                 let name = self.text()?;
                 let version = self.i64()?;
-                let _ = write!(out, "{name}@{version}");
-                self.fields(out)?;
+                Value::Rec(Some((name, version)), self.fields()?)
             }
-            13 => out.push_str("sealed"),
+            13 => Value::Sealed,
             14 | 16 => {
                 let until = if kind == 16 { Some(self.i64()?) } else { None };
-                out.push_str("locked(");
-                self.value(out)?;
+                let owner = self.value()?;
                 let n = self.u32()?;
-                self.take(n)?;
-                let _ = write!(out, ", {n} bytes");
-                if let Some(day) = until {
-                    let _ = write!(out, ", until {day}");
-                }
-                out.push(')');
+                Value::Locked(Box::new(owner), self.take(n)?.to_vec(), until)
             }
             other => return Err(NotAValue(format!("no kind is the byte {other}"))),
-        }
-        Ok(())
+        })
     }
 
-    fn fields(&mut self, out: &mut String) -> Result<(), NotAValue> {
+    fn fields(&mut self) -> Result<Vec<(String, Value)>, NotAValue> {
         let n = self.count()?;
-        out.push('{');
-        for i in 0..n {
-            if i > 0 {
-                out.push_str(", ");
-            }
-            let name = self.text()?;
-            let _ = write!(out, "{name}: ");
-            self.value(out)?;
-        }
-        out.push('}');
-        Ok(())
+        (0..n).map(|_| Ok((self.text()?, self.value()?))).collect()
     }
 }
 
