@@ -1,5 +1,6 @@
 
-      shared customers = []
+      record Customer { id: Id }
+      shared customers: List[Customer] = []
       shared published = 0
       effect bad() locks customers {
         allow anyone

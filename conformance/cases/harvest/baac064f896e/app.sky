@@ -1,7 +1,8 @@
 
     enum State { Held Paid }
     export shared stock = 5
-    shared orders = []
+    record Order { id: Id, state: State }
+    shared orders: List[Order] = []
     effect buy() {
       allow anyone
       stock <- stock - 1

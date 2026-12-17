@@ -1,3 +1,3 @@
 record Box { id: Id, n: Int }
  migrate Box 1 -> 2 { Box { id: id, n: old + 1 } }
- shared boxes = []
+ shared boxes: List[Box] = []

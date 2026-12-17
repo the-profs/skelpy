@@ -3,5 +3,5 @@
       migrate Order 1 -> 2 {
         Order { id: id, owner: owner, total: cents eur, lines: [] }
       }
-      shared orders = []
+      shared orders: List[Order] = []
     

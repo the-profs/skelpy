@@ -1,7 +1,8 @@
 
       secret db = connect("memory://app")
       export shared stock = 5
-      shared found = []
+      record Found { id: Id }
+      shared found: List[Found] = []
       export effect search() {
         allow anyone
         stock <- stock - 1

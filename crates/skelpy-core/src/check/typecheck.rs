@@ -252,6 +252,11 @@ struct Checker<'a> {
     types: HashMap<u32, Ty>,
     windows: Ordered<Ordered<WindowName>>,
     found: Notes,
+    // While the kinds of the shared values a program does not fix are found from what is written into them: each
+    // such value's kind, as what is written says it.
+    learning: Option<HashMap<String, Ty>>,
+    // The places of written kinds that do not say what they hold, each said once.
+    bare: HashSet<(u32, u32, Option<std::sync::Arc<str>>)>,
 }
 
 impl<'a> Checker<'a> {
@@ -287,6 +292,8 @@ impl<'a> Checker<'a> {
             types: HashMap::new(),
             windows: Ordered::default(),
             found: Notes::default(),
+            learning: None,
+            bare: HashSet::new(),
         }
     }
 
@@ -304,6 +311,7 @@ impl<'a> Checker<'a> {
                 self.declare_shared(shared);
             }
         }
+        self.infer_shared();
         for name in prog.flows.keys() {
             self.flow(prog.flow(name).expect("a flow"));
         }
@@ -333,6 +341,91 @@ impl<'a> Checker<'a> {
             }
         }
         self.window_assigns();
+        self.open_shared();
+    }
+
+    // The kinds of the shared values the program does not fix, found from what its effects and tests write into them:
+    // each body is read once more with what is known, and what a write says of a value whose kind is open is learned,
+    // until nothing more is. What is still open after it is said where the program declares it.
+    fn infer_shared(&mut self) {
+        let prog = self.prog;
+        for _ in 0..4 {
+            if !self.shared.iter().any(|(_, t)| holds_any(t)) {
+                break;
+            }
+            let mut probe = Checker {
+                gate_calls: self.gate_calls.clone(),
+                rows: self.rows.clone(),
+                shared: self.shared.clone(),
+                learning: Some(HashMap::new()),
+                ..Checker::new(prog)
+            };
+            for name in prog.effects.keys() {
+                probe.effect(
+                    prog.effect(name).expect("an effect"),
+                    prog.span(*prog.effects.get(name).expect("an effect")),
+                );
+            }
+            for item in &prog.items {
+                match &item.kind {
+                    ItemKind::Test(test) => probe.test(test),
+                    ItemKind::Every(every) => probe.every(every, &item.span),
+                    _ => {}
+                }
+            }
+            let learned = probe.learning.take().unwrap_or_default();
+            let mut changed = false;
+            let names: Vec<String> = self.shared.keys().map(str::to_string).collect();
+            for name in names {
+                let (Some(known), Some(written)) = (self.shared.get(&name).cloned(), learned.get(&name)) else {
+                    continue;
+                };
+                let Some(now) = refine(&known, written) else { continue };
+                if show(&now) == show(&known) {
+                    continue;
+                }
+                // A replica is what its source is.
+                let replicas = prog.shared.keys().filter(|other| {
+                    prog.shared_of(other).expect("a shared").replica_of.as_deref() == Some(name.as_str())
+                });
+                for one in replicas.chain([name.as_str()]) {
+                    if let TyKind::List(of) = &now.kind {
+                        self.rows.insert(one, (**of).clone());
+                    }
+                    self.put_shared(one, now.clone());
+                }
+                changed = true;
+            }
+            if !changed {
+                break;
+            }
+        }
+    }
+
+    // A shared value whose kind nothing says is a mistake where it is declared. Another mistake can leave a kind open, so
+    // it is said only of a program without one.
+    fn open_shared(&mut self) {
+        if !self.errors.is_empty() {
+            return;
+        }
+        let prog = self.prog;
+        for (name, at) in prog.shared.iter() {
+            let shared = prog.shared_of(name).expect("a shared");
+            let Some(t) = self.shared.get(name) else { continue };
+            if shared.replica_of.is_some() || shared.ty.is_some() || !holds_any(t) {
+                continue;
+            }
+            let span = prog.span(*at).clone();
+            let help = match &t.kind {
+                TyKind::Opt(_) => format!("shared {name}: Option[Kind] = none, with the kind it holds"),
+                _ => format!("shared {name}: List[Row] = [], with the record of its rows"),
+            };
+            self.err(
+                &span,
+                format!("nothing says what {name} holds: no effect writes it, and it does not say its kind"),
+                Some(help),
+            );
+        }
     }
 
     fn err(&mut self, span: &Span, message: impl Into<String>, help: Option<String>) {
@@ -405,8 +498,23 @@ impl<'a> Checker<'a> {
         t
     }
 
+    // Whether a written kind holds something and does not say what, `List` for `List[Item]`, and the place, which is said
+    // once, as the first to ask it takes it.
+    fn says_nothing(&mut self, ty: &SType) -> bool {
+        ty.arg.is_none()
+            && matches!(ty.name.as_str(), "List" | "Option" | "Personal" | "Replica")
+            && self.bare.insert((ty.span.line, ty.span.col, ty.span.file.clone()))
+    }
+
     /// The kind that a written type stands for.
     fn declared(&mut self, ty: &SType) -> Ty {
+        if self.says_nothing(ty) {
+            self.err(
+                &ty.span,
+                format!("{0} says what it holds, {0}[...]", ty.name),
+                Some(format!("{}[Item], with the kind it holds", ty.name)),
+            );
+        }
         let arg = |checker: &mut Self| ty.arg.as_deref().map_or_else(Ty::any, |arg| checker.declared(arg));
         match ty.name.as_str() {
             "Int" => return int(),
@@ -660,8 +768,13 @@ impl<'a> Checker<'a> {
         {
             t = Ty::list(self.rows.get(&item.name).cloned().unwrap_or_else(Ty::any));
         }
-        // What is read of a replica is a copy, row by row too, and what is read of its source is the source now.
-        let marks = marks_of_shared(self.prog, &item.name);
+        self.put_shared(&item.name, t);
+    }
+
+    // A shared value's kind, as what is read of it: what is read of a replica is a copy, row by row too, and what is read
+    // of its source is the source now.
+    fn put_shared(&mut self, name: &str, mut t: Ty) {
+        let marks = marks_of_shared(self.prog, name);
         t.marks.copies.clear();
         t.marks.sources.clear();
         if let TyKind::List(of) = &mut t.kind {
@@ -669,7 +782,7 @@ impl<'a> Checker<'a> {
             of.marks.sources.clear();
             **of = of.with_marks([&marks]);
         }
-        self.shared.insert(item.name.clone(), t.with_marks([&marks]));
+        self.shared.insert(name, t.with_marks([&marks]));
     }
 
     // What every body may read: the shared state, and the names the server gives.
@@ -692,10 +805,7 @@ impl<'a> Checker<'a> {
         scope.set("operator", id());
         scope.set("clock", id());
         scope.set("anyone", boolean());
-        // In a screen `presence.name` is what the windows put there, which the program does not fix. A test gets its own.
-        scope.set("presence", Ty::any());
-        scope.set("history", Ty::any());
-        // A gate is a caller with an identity, and an effect's name is a value a test can compare to the history.
+        // A gate is a caller with an identity.
         for (_, gate) in self.prog.gates() {
             scope.set(gate.name.clone(), id());
         }
@@ -776,9 +886,13 @@ impl<'a> Checker<'a> {
         // the caller, the clock, a secret, is given to it as an argument.
         let state = self.state();
         let mut scope = self.param_scope(&pure.params, &state);
+        let bare = self.says_nothing(&pure.ret);
         let want = self.declared(&pure.ret);
         let got = self.expr(&pure.body, &mut scope);
         self.typing.remove(&pure.name);
+        if bare {
+            self.bare_result(&pure.ret, Some(&got));
+        }
         if !fits(&got, &want) {
             self.err(&pure.body.span, format!("{} returns {}, found {}", pure.name, show(&want), show(&got)), None);
         }
@@ -812,9 +926,14 @@ impl<'a> Checker<'a> {
         // `now` is the time of the event the effect makes, so a replay reads the same one.
         scope.set("now", time());
         let mut ctx = Ctx { effect: Some(effect), result: None };
+        // A result that does not say what it holds is told what its body gives, when that is known.
+        let bare = effect.ret.as_ref().filter(|ret| self.says_nothing(ret));
         let want = effect.ret.as_ref().map(|ret| self.declared(ret));
         self.results.insert(effect.name.clone(), want.clone().unwrap_or_else(Ty::any));
         self.stmts(&effect.body, &mut scope, &mut ctx);
+        if let Some(ret) = bare {
+            self.bare_result(ret, ctx.result.as_ref());
+        }
         match want {
             Some(want) => {
                 if ctx.result.is_none() && !any_stmt(&effect.body, &|stmt| matches!(stmt.kind, StmtKind::Result(_))) {
@@ -827,15 +946,34 @@ impl<'a> Checker<'a> {
         }
     }
 
+    // A result written `List` or `Option`, which does not say what it holds: the kind its body gives is written in, when
+    // the body says it.
+    fn bare_result(&mut self, ret: &SType, got: Option<&Ty>) {
+        let message = format!("{0} says what it holds, {0}[...]", ret.name);
+        match got.filter(|got| !holds_any(got) && matches!(got.kind, TyKind::List(_) | TyKind::Opt(_))) {
+            Some(got) => {
+                let shown = show(got);
+                let replace = vec![Replace::Text {
+                    span: ret.span.clone(),
+                    old: ret.name.clone(),
+                    text: shown.clone(),
+                    short: None,
+                }];
+                self.err_edit(&ret.span, message, Some(format!("{shown}, as the body gives")), replace);
+            }
+            None => self.err(&ret.span, message, Some(format!("{}[Item], with the kind it holds", ret.name))),
+        }
+    }
+
     fn test(&mut self, test: &'a ast::Test) {
         // What a test can ask of the run so far, which the runtime puts in scope for it and nowhere else.
         let mut scope = self.globals();
         scope.set("presence", rec("Presence"));
         scope.set("history", rec("History"));
-        // A test compares the names in the history with the names of effects.
+        // A test compares the names in the history with the names of effects, each the text of its name.
         for name in self.prog.effects.keys() {
             if !scope.has(name) {
-                scope.set(name, Ty::any());
+                scope.set(name, text());
             }
         }
         self.stmts(&test.body, &mut scope, &mut Ctx::none());
@@ -1187,6 +1325,23 @@ impl<'a> Checker<'a> {
     fn write(&mut self, path: &'a Path, expr: &'a Expr, span: &Span, scope: &mut Scope) {
         let got = self.expr(expr, scope);
         let root = &path.root;
+        // A shared value whose kind is open learns it from what is written into it: whole, or a row by its key.
+        if self.learning.is_some() && (scope.is_shared(root) || (!scope.has(root) && self.shared.contains(root))) {
+            let said = match path.steps.as_slice() {
+                [] => Some(got.clone()),
+                [Step::Index(_)] => Some(Ty::list(got.clone())),
+                _ => None,
+            };
+            if let (Some(said), Some(learning)) = (said, &mut self.learning) {
+                let now = match learning.get(root) {
+                    Some(before) => refine(before, &said),
+                    None => Some(said),
+                };
+                if let Some(now) = now {
+                    learning.insert(root.clone(), now);
+                }
+            }
+        }
         let want = if path.steps.is_empty() {
             if !scope.has(root) && !self.shared.contains(root) {
                 let names: Vec<String> = self.shared.keys().map(str::to_string).collect();
@@ -1767,6 +1922,16 @@ impl<'a> Checker<'a> {
         if self.open {
             return Ty::any();
         }
+        // The run so far is a test's to ask, and the windows on a screen are the screen's.
+        let whose = match n {
+            "history" => Some("history is read in a test, which asks what the program did"),
+            "presence" => Some("presence is read on a screen, and a test reads presence.count"),
+            _ => None,
+        };
+        if let Some(whose) = whose {
+            self.err(&e.span, whose, None);
+            return Ty::any();
+        }
         let names = self.names_in(scope);
         self.err_name(&e.span, format!("unknown name {n}"), n, names.iter().map(String::as_str));
         Ty::any()
@@ -1837,6 +2002,18 @@ impl<'a> Checker<'a> {
                     Some(help.into()),
                 );
             }
+        } else if let Some(shared) = shared
+            && matches!(key.kind, TyKind::Id | TyKind::Any)
+        {
+            // Only a row, a record with an id, is kept by an Id.
+            self.err(
+                span,
+                format!("{shared} holds {}, and what is kept by an Id is a row, a record with an id", show(of)),
+                Some(format!(
+                    "record Row {{ id: Id, value: {} }}, written {shared}[id] <- Row {{ id: id, value: ... }}",
+                    show(of)
+                )),
+            );
         } else if let Some(shared) = shared {
             self.err(
                 span,
@@ -2435,9 +2612,7 @@ impl<'a> Checker<'a> {
                 let row = self.query_row(kind);
                 return if name == "query" { Ty::list(row) } else { Ty::opt(row) };
             }
-            if name == "query" {
-                return Ty::any();
-            }
+
             if name == "verify" {
                 if given.len() != 1 || !fits(&given[0], &text()) {
                     self.err(
@@ -2975,5 +3150,26 @@ fn mark_inputs(ui: &mut [Ui], notes: &Notes) {
         for inner in inner_uis_mut(node) {
             mark_inputs(inner, notes);
         }
+    }
+}
+
+// Whether a kind is open anywhere in it: itself, or what a list or an Option holds.
+fn holds_any(t: &Ty) -> bool {
+    match &t.kind {
+        TyKind::Any => true,
+        TyKind::List(of) | TyKind::Opt(of) => holds_any(of),
+        _ => false,
+    }
+}
+
+// The kind two sayings of one value share, the more known of the two wherever one of them is open; none when they
+// cannot be one.
+fn refine(a: &Ty, b: &Ty) -> Option<Ty> {
+    match (&a.kind, &b.kind) {
+        (TyKind::Any, _) => Some(b.clone()),
+        (_, TyKind::Any) => Some(a.clone()),
+        (TyKind::List(x), TyKind::List(y)) => refine(x, y).map(Ty::list),
+        (TyKind::Opt(x), TyKind::Opt(y)) => refine(x, y).map(Ty::opt),
+        _ => join(a, b),
     }
 }

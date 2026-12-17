@@ -1,0 +1,27 @@
+record Item {
+  id: Id
+  label: Text
+}
+
+secret shop = connect("memory://shop")
+shared labels = []
+
+effect name(label: Text) locks labels {
+  allow anyone
+  labels <- labels + [label]
+}
+
+pure named() -> List { labels }
+
+effect find(label: Text) -> Option[Item] {
+  allow anyone
+  shop.one("select id, label from items where label = $1", label)
+}
+
+test "a name is kept" {
+  session anna
+  name("tea") as anna
+  let last = history.last.name
+  expect last == name
+  expect labels == ["tea"]
+}

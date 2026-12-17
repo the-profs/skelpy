@@ -393,7 +393,7 @@ impl Machine {
                 Op::Query { sql, read, n } => {
                     let params = self.pop_n(n);
                     let db = self.pop();
-                    let read = code.reads[read as usize].as_ref();
+                    let read = &code.reads[read as usize];
                     let value = run.hooks.query(&db, &code.strs[sql as usize], params, read)?;
                     self.stack.push(value);
                 }

@@ -1,5 +1,6 @@
 
-      shared items = []
+      record Item { id: Id }
+      shared items: List[Item] = []
       export shared total = 0
       pure has(k: Id) -> Bool { items[k] is some }
       pure wrapped(k: Id) -> Bool { has(k) }

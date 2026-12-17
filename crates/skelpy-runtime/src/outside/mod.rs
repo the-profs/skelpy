@@ -165,12 +165,12 @@ impl Databases {
         self.links.get_mut(name).ok_or_else(|| "the database is not open".to_string())
     }
 
-    /// A statement run on a database of the stand-in.
+    /// A query of a database of the stand-in, which reads.
     ///
     /// # Errors
     /// What the stand-in says of a statement it does not run.
     pub fn query(&mut self, db: &str, sql: &str, params: &[Value]) -> Result<Value, String> {
-        memory::run_query(self.tables.entry(db.to_string()).or_default(), sql, params)
+        memory::run_query(self.tables.entry(db.to_string()).or_default(), sql, params, false)
     }
 
     /// A write of the stand-in, as a database writes: once by its key, with the key in the same step as the statement.
@@ -181,7 +181,7 @@ impl Databases {
         if let Some(known) = self.done.get(db).and_then(|done| done.get(key)) {
             return Ok(if known == hash { Written::Done } else { Written::Conflict });
         }
-        self.query(db, sql, params)?;
+        memory::run_query(self.tables.entry(db.to_string()).or_default(), sql, params, true)?;
         self.done.entry(db.to_string()).or_default().insert(key.to_string(), hash.to_string());
         Ok(Written::Done)
     }

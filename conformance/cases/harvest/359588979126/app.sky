@@ -1,9 +1,10 @@
 
+      record Order { id: Id }
       shared orders = []
       shared stock = 5
       effect fill(id: Id) {
         allow anyone
-        orders[id] <- id
+        orders[id] <- Order { id: id }
         stock <- stock - 1
       }
     

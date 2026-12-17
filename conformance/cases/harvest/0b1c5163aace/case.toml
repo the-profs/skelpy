@@ -2,20 +2,25 @@ about = "a program the tests of the TypeScript build load: what check says of it
 
 [[step]]
 run = ["check","app.sky","--json"]
-stdout = "{\"ok\":true,\"errors\":[]}\n"
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":3,\"col\":9,\"reason\":\"things holds Int, and what is kept by an Id is a row, a record with an id\",\"help\":\"record Row { id: Id, value: Int }, written things[id] <- Row { id: id, value: ... }\",\"kind\":\"row-key\"},{\"file\":\"app.sky\",\"line\":4,\"col\":17,\"reason\":\"things holds Int, and what is kept by an Id is a row, a record with an id\",\"help\":\"record Row { id: Id, value: Int }, written things[id] <- Row { id: id, value: ... }\",\"kind\":\"row-key\"},{\"file\":\"app.sky\",\"line\":4,\"col\":25,\"reason\":\"Int has no field anything\",\"kind\":\"no-field\"}]}\n"
+exit = 1
 
 [[step]]
 run = ["map","app.sky"]
-stdout = "Effects\n- f()\n  allowed when: anyone\n  run by: a window or skelpy call\n  changes: things (a row)\n\nState\n- things: a list\n  changed by: f\n  shown on: no screen\n\nScreens\n- Page, open to: anyone\n"
+exit = 1
+stderr = "error: things holds Int, and what is kept by an Id is a row, a record with an id\n --> app.sky:3:9\n  |\n3 |  things[caller] <- 5\n  |         ^^^^^^\n  = help: record Row { id: Id, value: Int }, written things[id] <- Row { id: id, value: ... }\n  = see: skelpy explain row-key\n\nerror: things holds Int, and what is kept by an Id is a row, a record with an id\n --> app.sky:4:17\n  |\n4 |  let x = things[caller].anything\n  |                 ^^^^^^\n  = help: record Row { id: Id, value: Int }, written things[id] <- Row { id: id, value: ... }\n  = see: skelpy explain row-key\n\nerror: Int has no field anything\n --> app.sky:4:25\n  |\n4 |  let x = things[caller].anything\n  |                         ^^^^^^^^\n  = see: skelpy explain no-field\n\n3 errors\n"
 
 [[step]]
 run = ["surface","app.sky"]
-stdout = "Screen Page, at /, open to anyone\n\nReads\n\nCalls\n- nothing\n"
+exit = 1
+stderr = "error: things holds Int, and what is kept by an Id is a row, a record with an id\n --> app.sky:3:9\n  |\n3 |  things[caller] <- 5\n  |         ^^^^^^\n  = help: record Row { id: Id, value: Int }, written things[id] <- Row { id: id, value: ... }\n  = see: skelpy explain row-key\n\nerror: things holds Int, and what is kept by an Id is a row, a record with an id\n --> app.sky:4:17\n  |\n4 |  let x = things[caller].anything\n  |                 ^^^^^^\n  = help: record Row { id: Id, value: Int }, written things[id] <- Row { id: id, value: ... }\n  = see: skelpy explain row-key\n\nerror: Int has no field anything\n --> app.sky:4:25\n  |\n4 |  let x = things[caller].anything\n  |                         ^^^^^^^^\n  = see: skelpy explain no-field\n\n3 errors\n"
 
 [[step]]
 run = ["processing","app.sky"]
-stdout = "Record of processing (GDPR article 30), from the program\n\nThe program keeps no personal data.\n\nWhere it is kept: the program's log, on its server, each personal value sealed with a key of its person kept apart from the log, so a copy or a backup of the log cannot open it once the key is deleted.\nA person's rights: skelpy person <id> exports what is held about a person; skelpy forget <id>, or forget in the program, deletes their key and clears their values.\n"
+exit = 1
+stderr = "error: things holds Int, and what is kept by an Id is a row, a record with an id\n --> app.sky:3:9\n  |\n3 |  things[caller] <- 5\n  |         ^^^^^^\n  = help: record Row { id: Id, value: Int }, written things[id] <- Row { id: id, value: ... }\n  = see: skelpy explain row-key\n\nerror: things holds Int, and what is kept by an Id is a row, a record with an id\n --> app.sky:4:17\n  |\n4 |  let x = things[caller].anything\n  |                 ^^^^^^\n  = help: record Row { id: Id, value: Int }, written things[id] <- Row { id: id, value: ... }\n  = see: skelpy explain row-key\n\nerror: Int has no field anything\n --> app.sky:4:25\n  |\n4 |  let x = things[caller].anything\n  |                         ^^^^^^^^\n  = see: skelpy explain no-field\n\n3 errors\n"
 
 [[step]]
 run = ["place","app.sky"]
-stdout = "things: spread by row; nothing keeps it whole, so each row is placed by its Id\n"
+exit = 1
+stderr = "error: things holds Int, and what is kept by an Id is a row, a record with an id\n --> app.sky:3:9\n  |\n3 |  things[caller] <- 5\n  |         ^^^^^^\n  = help: record Row { id: Id, value: Int }, written things[id] <- Row { id: id, value: ... }\n  = see: skelpy explain row-key\n\nerror: things holds Int, and what is kept by an Id is a row, a record with an id\n --> app.sky:4:17\n  |\n4 |  let x = things[caller].anything\n  |                 ^^^^^^\n  = help: record Row { id: Id, value: Int }, written things[id] <- Row { id: id, value: ... }\n  = see: skelpy explain row-key\n\nerror: Int has no field anything\n --> app.sky:4:25\n  |\n4 |  let x = things[caller].anything\n  |                         ^^^^^^^^\n  = see: skelpy explain no-field\n\n3 errors\n"

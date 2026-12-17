@@ -8,6 +8,16 @@ use std::sync::OnceLock;
 // entry of its own with what it refuses, since the patterns here look at no more than they match.
 const KINDS: &[(&str, &str, Option<&str>)] = &[
     ("keyword", r"is a word of the language, and not a name", None),
+    (
+        "kind-unknown",
+        r"^nothing says what \S+ holds: |^\S+ says what it holds, \S+\[\.\.\.\]$|^a query of \S+ names the kind of its rows, ",
+        None,
+    ),
+    (
+        "row-key",
+        r", and what is kept by an Id is a row, a record with an id$|^\S+ is shared, and a position in it moves when someone else writes it$|^(\S+|a list of rows) is read by the id of a row, an Id, and this is ",
+        None,
+    ),
     ("screen-address", r"a screen's address ", None),
     ("tenant", r"organisation| tenant apart$|, so it has no tenant$", None),
     (
@@ -100,7 +110,7 @@ const KINDS: &[(&str, &str, Option<&str>)] = &[
     ("arguments", r" takes \d+ arguments?, found |^missing \S+$| needs [a-z_, ]+$", None),
     (
         "unknown-name",
-        r"^unknown (name|effect|pure|record|type|screen|tag|view|flow|collection|component|shared) |^no screen has an input named | has no method |^\S+ has no methods$",
+        r"^unknown (name|effect|pure|record|type|screen|tag|view|flow|collection|component|shared) |^no screen has an input named | has no method |^\S+ has no methods$|^history is read in a test, |^presence is read on a screen, ",
         None,
     ),
     ("unknown-name", r"^\S+ has no \S+$", Some(r"^\S+ has no field ")),
@@ -160,7 +170,11 @@ mod tests {
         assert_eq!(kind_of("Item has no field lable"), Some("no-field"));
         assert_eq!(kind_of("Item has no lable"), Some("unknown-name"));
         assert_eq!(kind_of("let is a word of the language, and not a name"), Some("keyword"));
-        assert_eq!(kind_of("x is read by the id of a row, an Id, and this is Text"), None);
+        assert_eq!(kind_of("x is read by the id of a row, an Id, and this is Text"), Some("row-key"));
+        assert_eq!(
+            kind_of("nothing says what out holds: no effect writes it, and it does not say its kind"),
+            Some("kind-unknown")
+        );
         assert_eq!(kind_of("x is read by the id of a row, an Id, and y is Text"), Some("replica-field"));
         assert_eq!(kind_of("nothing like it"), None);
     }

@@ -2,6 +2,7 @@
       secret db = connect("memory://app")
       export shared stock = 5
       shared published = 0
+      record Order { id: Id }
       shared orders = []
       effect buy() {
         allow anyone
@@ -14,7 +15,7 @@
       effect hold() {
         allow anyone
         let id = Id.new()
-        orders[id] <- id
+        orders[id] <- Order { id: id }
         tell go Detail(id)
         tell scroll "top"
         tell back

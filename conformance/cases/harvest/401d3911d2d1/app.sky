@@ -1,6 +1,7 @@
 
       enum OrderState { Held Paid }
       export shared state = Held
+      record Order { id: Id }
       shared orders = []
       shared seen = 0
       effect pay() {
@@ -9,7 +10,7 @@
       }
       effect put(id: Id) {
         allow anyone
-        orders[id] <- id
+        orders[id] <- Order { id: id }
       }
       effect take(id: Id) {
         allow anyone
