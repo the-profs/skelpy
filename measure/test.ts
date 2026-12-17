@@ -1,7 +1,8 @@
 // The measure (docs/measure.md): its checks pass the reference programs and fail programs with a known mistake, and a
-// run with a scripted model goes through the loop and the score end to end. `node --test measure/` runs it, with the
-// command and the checks of the Rust build built (`cargo build --release -p skelpy -p skelpy-measure`) and the type
-// checker of `npm ci --prefix scripts`; the checks of Skelpy have tests of their own, in `measure/checks/`.
+// run with a scripted model goes through the loop and the score end to end. `node --test measure/test.ts` runs it,
+// with the command and the checks of the Rust build built (`cargo build --release -p skelpy -p skelpy-measure`) and
+// the type checker of `npm ci --prefix scripts`; its name keeps it out of `bun test`, which runs every `*.test.ts`. The
+// checks of Skelpy have tests of their own, in `measure/checks/`.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";

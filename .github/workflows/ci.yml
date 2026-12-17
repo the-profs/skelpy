@@ -332,7 +332,7 @@ jobs:
       - name: The measure
         run: |
           cargo build --locked --release -p skelpy -p skelpy-measure
-          node --test measure/measure.test.ts
+          node --test measure/test.ts
 
   browser:
     name: browser (${{ matrix.engine }})
