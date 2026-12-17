@@ -4,7 +4,7 @@ record Order {
   lines: Int
 }
 
-migrate Order 1 -> 2 {
+migrate Order 1 -> 2 (id: Id, price: Int) {
   Order { id: id, cents: price * 100, n: 1 }
 }
 

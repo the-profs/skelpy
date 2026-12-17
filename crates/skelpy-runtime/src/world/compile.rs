@@ -244,6 +244,8 @@ pub(crate) struct MigrateCode {
     pub(crate) to: i64,
     pub(crate) func: usize,
     pub(crate) fields: Vec<String>,
+    // The kind of each field the first step says it reads, which a row is held to before the step runs.
+    pub(crate) kinds: Vec<Option<skelpy_core::syntax::ast::SType>>,
 }
 
 /// A program compiled for the world.
@@ -629,18 +631,29 @@ fn migrates_of(prog: &Program, code: &mut Code) -> Vec<MigrateCode> {
     let mut out = Vec::new();
     for at in &prog.migrates {
         if let ItemKind::Migrate(step) = &prog.item(*at).kind {
-            // The names a step reads are the fields of the row it is given, and nothing else.
-            let mut fields: Vec<String> = Vec::new();
-            walk_expr(&step.body, &mut |e| {
-                if let ExprKind::Name(name) = &e.kind
-                    && !fields.contains(name)
-                {
-                    fields.push(name.clone());
-                }
-            });
+            // The names a step reads are the fields of the row it is given: those the first says, or those it reads that
+            // are not a tag.
+            let mut fields: Vec<String> = match &step.reads {
+                Some(reads) => reads.iter().map(|param| param.name.clone()).collect(),
+                None => Vec::new(),
+            };
+            if step.reads.is_none() {
+                walk_expr(&step.body, &mut |e| {
+                    if let ExprKind::Name(name) = &e.kind
+                        && !prog.tags.contains(name)
+                        && !fields.contains(name)
+                    {
+                        fields.push(name.clone());
+                    }
+                });
+            }
             let params: Vec<&str> = fields.iter().map(String::as_str).collect();
             let func = code.add(&step.body, &params);
-            out.push(MigrateCode { record: step.record.clone(), from: step.from, to: step.to, func, fields });
+            let kinds = match &step.reads {
+                Some(reads) => reads.iter().map(|param| Some(param.ty.clone())).collect(),
+                None => vec![None; fields.len()],
+            };
+            out.push(MigrateCode { record: step.record.clone(), from: step.from, to: step.to, func, fields, kinds });
         }
     }
     out

@@ -1,4 +1,4 @@
 record Order { id: Id, owner: Id, total: Money[eur] }
 shared orders: List[Order] = []
-migrate Order 1 -> 2 { Order { id: id, owner: owner, cents: total_cents, n: 1 } }
+migrate Order 1 -> 2 (id: Id, owner: Id, total_cents: Int) { Order { id: id, owner: owner, cents: total_cents, n: 1 } }
 migrate Order 2 -> 3 { Order { id: id, owner: owner, total: cnts eur } }

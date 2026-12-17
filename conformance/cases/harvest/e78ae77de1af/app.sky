@@ -3,7 +3,7 @@ record Order {
   note: Text
 }
 
-migrate Order 1 -> 2 { Order { id: id, note: "" } }
+migrate Order 1 -> 2 (id: Id) { Order { id: id, note: "" } }
 
 shared orders: List[Order] = []
 

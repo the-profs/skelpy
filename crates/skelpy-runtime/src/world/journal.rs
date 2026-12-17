@@ -303,12 +303,41 @@ impl World {
                     else {
                         break;
                     };
-                    let args: Vec<Value> = step
-                        .fields
-                        .iter()
-                        .map(|field| current.field(field).map_or(Value::None, |v| v.reveal().clone()))
-                        .collect();
-                    let Ok(Value::Rec(made)) = self.eval_with(step.func, args, Mode::Migrate(step.to)) else { break };
+                    let step_name = format!("migrate {name} {} -> {}", step.from, step.to);
+                    let mut args: Vec<Value> = Vec::with_capacity(step.fields.len());
+                    for (field, kind) in step.fields.iter().zip(&step.kinds) {
+                        let value = current.field(field);
+                        // A row is held to the kinds the first step says it reads.
+                        if let Some(kind) = kind {
+                            let wrong = match value {
+                                None => Some(format!("it has no {field}")),
+                                Some(value) => skelpy_core::check::value_kind::kind_error(&self.prog, value, kind)
+                                    .map(|why| format!("its {field} is {why}")),
+                            };
+                            if let Some(why) = wrong {
+                                self.unmigrated.get_or_insert_with(|| {
+                                    format!("a row of {name} at version {version} cannot go through {step_name}: {why}")
+                                });
+                                return current;
+                            }
+                        }
+                        args.push(value.map_or(Value::None, |v| v.reveal().clone()));
+                    }
+                    let made = match self.eval_with(step.func, args, Mode::Migrate(step.to)) {
+                        Ok(Value::Rec(made)) => made,
+                        Ok(other) => {
+                            self.unmigrated.get_or_insert_with(|| {
+                                format!("{step_name} made {} of a row, and not a record", other.kind_name())
+                            });
+                            return current;
+                        }
+                        Err(thrown) => {
+                            self.unmigrated.get_or_insert_with(|| {
+                                format!("{step_name} stops on a row of {name}: {}", super::test::thrown_text(&thrown))
+                            });
+                            return current;
+                        }
+                    };
                     let mut made = made;
                     if let Some(tenant) = &self.prog.tenant
                         && made.get(&tenant.field).is_none()
@@ -318,6 +347,24 @@ impl World {
                     }
                     current = Value::Rec(made.with_type(&Some((name.clone(), step.to))));
                     version = step.to;
+                }
+                if version == now
+                    && self.unsaid_rows.contains(&*name)
+                    && let Some(why) = skelpy_core::check::value_kind::kind_error(
+                        &self.prog,
+                        &current,
+                        &skelpy_core::syntax::ast::SType {
+                            name: name.to_string(),
+                            arg: None,
+                            span: skelpy_core::errors::Span::default(),
+                        },
+                    )
+                {
+                    self.unmigrated.get_or_insert_with(|| {
+                        format!(
+                            "a row of {name} in the log is not a {name} of the program: {why}; write a migrate for it"
+                        )
+                    });
                 }
                 current
             }
@@ -534,8 +581,19 @@ impl World {
             .flatten()
             .filter(|name| !prog.shared.contains(name) && !prog.retired.contains(name))
             .collect();
+        // A log whose header does not say a record's fields, as one written before they were kept, has its rows of it held
+        // to the record as they are read.
+        let header = header_of(&prog, root);
+        self.unsaid_rows = prog
+            .records
+            .keys()
+            .filter(|name| !header.iter().any(|record| record.name == **name && record.fields.is_some()))
+            .map(str::to_string)
+            .collect();
         self.read_from(&root_of(root), start, events);
-        let lost = lost_by_program(&prog, &written, &self.st.pending, &self.st.outbox);
+        self.unsaid_rows.clear();
+        let mut lost = lost_by_program(&prog, &written, &self.st.pending, &self.st.outbox);
+        lost.extend(self.unmigrated.take());
         if lost.is_empty() { Ok(()) } else { Err(lost) }
     }
 }

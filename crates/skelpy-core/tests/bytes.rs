@@ -121,8 +121,9 @@ fn every_frame_of_the_logs_of_the_cases_is_a_value_written_to_the_same_bytes() {
             read += 1;
         }
     }
-    // The file of this version, and those of 0.1.0, 0.2.0, the format 2, and 0.3.0, each a root and its events.
-    assert_eq!(files, 5);
+    // The file of this version, and those of 0.1.0, 0.2.0, the format 2, and 0.3.0, each a root and its events, and the
+    // log of 0.1.0 that later versions of its program migrate.
+    assert_eq!(files, 6);
     assert!(read >= files * 7, "{read} frames");
 }
 

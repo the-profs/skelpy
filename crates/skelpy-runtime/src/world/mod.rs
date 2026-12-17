@@ -433,6 +433,11 @@ pub struct World {
     devices: serve::Devices,
     operator: operator::Operator,
     disk_failed: Option<String>,
+    // Why a row of the log could not be brought to the version of its record now, which refuses the log.
+    unmigrated: Option<String>,
+    // The records whose fields the header of the log being read does not say, whose rows are held to the record as they
+    // are read.
+    unsaid_rows: HashSet<String>,
     // Whether commits are held for the server's turn, to share one wait for the disk.
     holding: bool,
     // The people the commit being saved forgets, whose keys go once it is on disk, and the events it cleared.
@@ -543,6 +548,8 @@ impl World {
             operator: operator::Operator::default(),
             audited: HashSet::new(),
             disk_failed: None,
+            unmigrated: None,
+            unsaid_rows: HashSet::new(),
             holding: false,
             forgetting: Vec::new(),
             redacted: Vec::new(),

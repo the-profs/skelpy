@@ -1,0 +1,10 @@
+about = "the steps of a migrate: the first says the fields it reads, with their kinds, a later one reads what the step before it made, and a step before the last is a record literal; mended, the program compiles"
+
+[[step]]
+run = ["check", "app.sky"]
+
+[[step]]
+run = ["check", "app.sky", "--json"]
+
+[[step]]
+run = ["check", "mended.sky"]

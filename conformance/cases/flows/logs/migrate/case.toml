@@ -1,0 +1,17 @@
+about = "a log the TypeScript build 0.1.0 wrote, whose header does not say the fields of its records, read by later versions of its program: one whose first step of migrate says what it reads reads it whole; one whose step reads a field as another kind, and one that changed the record without a step, are refused, each with why"
+
+[[step]]
+run = ["check", "later.sky", "--log", "app.sky.log"]
+stdout = "later.sky: ok (0 screens, 0 effects)\napp.sky.log: the program reads it whole (6 events)\n"
+
+[[step]]
+run = ["check", "wrong.sky", "--log", "app.sky.log"]
+exit = 1
+stdout = "wrong.sky: ok (0 screens, 0 effects)\n"
+stderr = "app.sky.log: a row of Note at version 1 cannot go through migrate Note 1 -> 2: its author is Id where Text is asked for\n"
+
+[[step]]
+run = ["check", "changed.sky", "--log", "app.sky.log"]
+exit = 1
+stdout = "changed.sky: ok (0 screens, 0 effects)\n"
+stderr = "app.sky.log: a row of Note in the log is not a Note of the program: Note has no words; write a migrate for it\n"

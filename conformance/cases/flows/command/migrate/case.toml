@@ -1,0 +1,15 @@
+about = "the steps of a migrate: the first says the fields it reads, with their kinds, a later one reads what the step before it made, and a step before the last is a record literal; mended, the program compiles"
+
+[[step]]
+run = ["check", "app.sky"]
+exit = 1
+stderr = "error: the first step of a migration of Box says the fields it reads, with their kinds: id, w\n --> app.sky:6:1\n  |\n6 | migrate Box 1 -> 2 {\n  | ^^^^^^^\n  = help: migrate Box 1 -> 2 (id: Id, w: ...) {\n  = see: skelpy explain migrate-reads\n\nerror: migrate Box 2 -> 3 reads what the step before it made, and says nothing of it\n  --> app.sky:10:1\n   |\n10 | migrate Box 2 -> 3 (id: Id, width: Int) {\n   | ^^^^^^^\n   = help: migrate Box 2 -> 3 { ... }\n   = see: skelpy explain migrate-reads\n\nerror: a step of a migration of Box before the last is a record literal, the Box as it was at version 4\n  --> app.sky:15:3\n   |\n15 |   if size > 0 { Box { id: id, size: size } } else { Box { id: id, size: 1 } }\n   |   ^^\n   = help: Box { ... }, with an if inside a field\n   = see: skelpy explain migrate-reads\n\n3 errors\n"
+
+[[step]]
+run = ["check", "app.sky", "--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":6,\"col\":1,\"reason\":\"the first step of a migration of Box says the fields it reads, with their kinds: id, w\",\"help\":\"migrate Box 1 -> 2 (id: Id, w: ...) {\",\"kind\":\"migrate-reads\"},{\"file\":\"app.sky\",\"line\":10,\"col\":1,\"reason\":\"migrate Box 2 -> 3 reads what the step before it made, and says nothing of it\",\"help\":\"migrate Box 2 -> 3 { ... }\",\"kind\":\"migrate-reads\"},{\"file\":\"app.sky\",\"line\":15,\"col\":3,\"reason\":\"a step of a migration of Box before the last is a record literal, the Box as it was at version 4\",\"help\":\"Box { ... }, with an if inside a field\",\"kind\":\"migrate-reads\"}]}\n"
+
+[[step]]
+run = ["check", "mended.sky"]
+stdout = "mended.sky: ok (0 screens, 0 effects)\n"

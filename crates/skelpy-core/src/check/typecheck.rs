@@ -227,8 +227,9 @@ struct Checker<'a> {
     at: String,
     // Inside an `expect`, where a missing row fails the line and is not an error of the program.
     asserting: bool,
-    // Where a name the program does not declare is a field of an older record, and is not an error.
-    open: bool,
+    // In the first step of a migration that does not say what it reads: the names it reads, which it says with their
+    // kinds; and whether they are said, which they are not after a step before that is a mistake.
+    unsaid: Option<(Vec<String>, bool)>,
     // Whether the last step of a migration is checked, which may leave out the field the compiler adds.
     migrating: bool,
     shared: Ordered<Ty>,
@@ -275,7 +276,7 @@ impl<'a> Checker<'a> {
             errors: Vec::new(),
             at: String::new(),
             asserting: false,
-            open: false,
+            unsaid: None,
             migrating: false,
             shared: Ordered::default(),
             rows: Ordered::default(),
@@ -979,24 +980,19 @@ impl<'a> Checker<'a> {
         self.stmts(&test.body, &mut scope, &mut Ctx::none());
     }
 
-    // A step of a migration reads the fields the record had, and the program says them only as the step before made
-    // them. The first step has nothing before it, so a name it does not know is open. A later step reads what the step
-    // before it wrote, and a name that was not written is a mistake. The last step makes the record as it is now, and
-    // that is held to the record.
+    // A step of a migration reads the fields the record had, which the program no longer declares. The first step says
+    // them with their kinds, `migrate Order 1 -> 2 (price: Int)`; a later step reads what the step before it wrote, and a
+    // name that was not written is a mistake. The last step makes the record as it is now, and that is held to the record.
     fn migrate(&mut self, index: usize, item: &'a ast::Migrate) {
         if Some(&item.to) != self.prog.version.get(&item.record) {
             self.made(index);
             return;
         }
-        let input = self.step_before(item);
-        let was = self.open;
-        self.open = input.is_none();
+        let mut scope = self.step_scope(index, item);
         self.migrating = true;
-        let mut scope = Scope::default();
-        for (name, ty) in input.iter().flat_map(Ordered::iter) {
-            scope.set(name, ty.clone());
-        }
         let got = self.expr(&item.body, &mut scope);
+        self.migrating = false;
+        self.step_said(index, item);
         if !fits(&got, &rec(&item.record)) {
             self.err(
                 &item.body.span,
@@ -1004,13 +1000,86 @@ impl<'a> Checker<'a> {
                 None,
             );
         }
-        self.open = was;
-        self.migrating = false;
     }
 
-    // What the migration into this step's version made, as the fields it has: none where the step does not say (it is
-    // the first, or the one before it is not a single record, or the ones before it are not one).
-    fn step_before(&mut self, item: &ast::Migrate) -> Option<Ordered<Ty>> {
+    // What a step reads: what the step before it made, or, for the first, what it says it reads. A first step that says
+    // nothing has each name it reads gathered, and said at its end.
+    fn step_scope(&mut self, index: usize, item: &ast::Migrate) -> Scope {
+        let mut scope = Scope::default();
+        let span = self.prog.span(index).clone();
+        let before = self.step_before(item);
+        if !matches!(before, Before::First) && item.reads.is_some() {
+            self.err(
+                &span,
+                format!(
+                    "migrate {} {} -> {} reads what the step before it made, and says nothing of it",
+                    item.record, item.from, item.to
+                ),
+                Some(format!("migrate {} {} -> {} {{ ... }}", item.record, item.from, item.to)),
+            );
+        }
+        match &before {
+            Before::Made(fields) => {
+                for (name, ty) in fields.iter() {
+                    scope.set(name, ty.clone());
+                }
+                return scope;
+            }
+            // The step before is a mistake, said where it is.
+            Before::Mistaken => {
+                self.unsaid = Some((Vec::new(), false));
+                return scope;
+            }
+            Before::First => {}
+        }
+        let Some(reads) = &item.reads else {
+            self.unsaid = Some((Vec::new(), true));
+            return scope;
+        };
+        for param in reads {
+            if param.personal.is_some() || param.secret {
+                self.err(
+                    &param.span,
+                    format!("a step reads {} by its kind, and whose it is is the record's to say", param.name),
+                    Some(format!("{}: {}", param.name, show_type(&param.ty))),
+                );
+            }
+            let t = self.declared(&param.ty);
+            scope.set(param.name.clone(), t);
+        }
+        scope
+    }
+
+    // The names a first step read without saying them, said at the step.
+    fn step_said(&mut self, index: usize, item: &ast::Migrate) {
+        let Some((unsaid, said)) = self.unsaid.take() else { return };
+        if unsaid.is_empty() || !said {
+            return;
+        }
+        let span = self.prog.span(index).clone();
+        // A field the record still has is offered with its kind now, which is most often what it was.
+        let record = self.prog.record(&item.record);
+        let kinds: Vec<String> = unsaid
+            .iter()
+            .map(|name| {
+                let now = record.and_then(|record| record.fields.iter().find(|field| field.name == *name));
+                format!("{name}: {}", now.map_or_else(|| "...".to_string(), |field| show_type(&field.ty)))
+            })
+            .collect();
+        self.err(
+            &span,
+            format!(
+                "the first step of a migration of {} says the fields it reads, with their kinds: {}",
+                item.record,
+                unsaid.join(", ")
+            ),
+            Some(format!("migrate {} {} -> {} ({}) {{", item.record, item.from, item.to, kinds.join(", "))),
+        );
+    }
+
+    // What the migration into this step's version made, as the fields it has: none for the first step, and none inside
+    // for one whose step before is a mistake.
+    fn step_before(&mut self, item: &ast::Migrate) -> Before {
         let prog = self.prog;
         let before: Vec<usize> = prog
             .items
@@ -1019,7 +1088,10 @@ impl<'a> Checker<'a> {
             .filter(|(_, other)| matches!(&other.kind, ItemKind::Migrate(other) if other.record == item.record && other.to == item.from))
             .map(|(at, _)| at)
             .collect();
-        if before.len() == 1 { self.made(before[0]) } else { None }
+        match before.first() {
+            None => Before::First,
+            Some(at) => self.made(*at).map_or(Before::Mistaken, Before::Made),
+        }
     }
 
     // A step that is not the last makes the record as it was, which the program does not declare, so its literal is
@@ -1031,20 +1103,26 @@ impl<'a> Checker<'a> {
         self.shapes.insert(index, None);
         let prog = self.prog;
         let ItemKind::Migrate(item) = &prog.items[index].kind else { unreachable!() };
-        let ExprKind::Record { fields, .. } = &item.body.kind else { return None };
-        let input = self.step_before(item);
-        let was = self.open;
-        self.open = input.is_none();
-        let mut scope = Scope::default();
-        for (name, ty) in input.iter().flat_map(Ordered::iter) {
-            scope.set(name, ty.clone());
-        }
+        let mut scope = self.step_scope(index, item);
+        let ExprKind::Record { fields, .. } = &item.body.kind else {
+            // Read as the record now, its fields would be mistakes of their own: the literal is what to write.
+            self.unsaid = None;
+            self.err(
+                &item.body.span,
+                format!(
+                    "a step of a migration of {0} before the last is a record literal, the {0} as it was at version {1}",
+                    item.record, item.to
+                ),
+                Some(format!("{} {{ ... }}, with an if inside a field", item.record)),
+            );
+            return None;
+        };
         let mut out = Ordered::default();
         for field in fields {
             let t = self.expr(&field.value, &mut scope);
             out.insert(field.name.clone(), t);
         }
-        self.open = was;
+        self.step_said(index, item);
         self.shapes.insert(index, Some(out.clone()));
         Some(out)
     }
@@ -1919,7 +1997,10 @@ impl<'a> Checker<'a> {
             );
             return Ty::list(Ty::any());
         }
-        if self.open {
+        if let Some((unsaid, _)) = &mut self.unsaid {
+            if !unsaid.iter().any(|one| one == n) {
+                unsaid.push(n.to_string());
+            }
             return Ty::any();
         }
         // The run so far is a test's to ask, and the windows on a screen are the screen's.
@@ -2358,7 +2439,7 @@ impl<'a> Checker<'a> {
         }
         if let Some(effect) = prog.effect(name) {
             // An effect runs as a line, which commits or not; inside an expression it would run in the middle of one.
-            if self.let_call != Some(e.id) && !self.open {
+            if self.let_call != Some(e.id) {
                 self.err(
                     &e.span,
                     format!("{name} is an effect, and it is called on a line of its own"),
@@ -3151,6 +3232,14 @@ fn mark_inputs(ui: &mut [Ui], notes: &Notes) {
             mark_inputs(inner, notes);
         }
     }
+}
+
+// What a step of a migration reads from the step before it: nothing, for the first; the fields it made; or nothing known,
+// when that step is a mistake.
+enum Before {
+    First,
+    Made(Ordered<Ty>),
+    Mistaken,
 }
 
 // Whether a kind is open anywhere in it: itself, or what a list or an Option holds.

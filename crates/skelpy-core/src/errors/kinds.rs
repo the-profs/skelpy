@@ -14,6 +14,11 @@ const KINDS: &[(&str, &str, Option<&str>)] = &[
         None,
     ),
     (
+        "migrate-reads",
+        r"^the first step of a migration of \S+ says the fields it reads|, and says nothing of it$|^a step of a migration of \S+ before the last is a record literal, |^a step reads \S+ by its kind, ",
+        None,
+    ),
+    (
         "row-key",
         r", and what is kept by an Id is a row, a record with an id$|^\S+ is shared, and a position in it moves when someone else writes it$|^(\S+|a list of rows) is read by the id of a row, an Id, and this is ",
         None,

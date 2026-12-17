@@ -349,14 +349,39 @@ pub fn schema_problems(prog: &Program, prior: &[RecordHeader]) -> Vec<String> {
                 said.push(format!("removes {}", removed.join(", ")));
             }
             let said = if said.is_empty() { "changes its fields".to_string() } else { said.join(" and ") };
+            // The step reads the fields as the log holds them, which it says with their kinds.
+            let reads: Vec<&str> = was.iter().map(|field| field.strip_prefix("personal ").unwrap_or(field)).collect();
             problems.push(format!(
-                "record {} {said} without a migration, and the log holds rows of it as they were: write migrate {} {} -> {} {{ {} {{ ... }} }}",
+                "record {} {said} without a migration, and the log holds rows of it as they were: write migrate {} {} -> {} ({}) {{ {} {{ ... }} }}",
                 record.name,
                 record.name,
                 record.version,
                 record.version + 1,
+                reads.join(", "),
                 record.name
             ));
+        } else if current.version > record.version
+            && let Some(was) = &record.fields
+            && let Some(step) = steps_of(prog, &record.name).into_iter().find(|step| step.from == record.version)
+            && let Some(reads) = &step.reads
+        {
+            // The first step the log needs says what it reads, and the log says what its rows hold.
+            for param in reads {
+                let said = format!("{}: {}", param.name, type_text(&param.ty));
+                let held = was
+                    .iter()
+                    .map(|field| field.strip_prefix("personal ").unwrap_or(field))
+                    .find(|field| field.split(':').next().is_some_and(|name| name == param.name));
+                let wrong = match held {
+                    Some(held) if held == said => continue,
+                    Some(held) => format!("its rows hold {held}"),
+                    None => format!("its rows have no {}", param.name),
+                };
+                problems.push(format!(
+                    "migrate {} {} -> {} reads {said}, and the log holds {} at version {}, where {wrong}",
+                    record.name, step.from, step.to, record.name, record.version
+                ));
+            }
         }
     }
     problems
