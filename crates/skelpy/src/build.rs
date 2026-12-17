@@ -35,7 +35,7 @@ const TRAILER: usize = 8 + 32 + MAGIC.len();
 pub const ENTRY: &str = "_program.sky";
 
 /// The systems a server is built for, besides this one.
-const TARGETS: [&str; 4] = ["linux-x64", "windows-x64", "darwin-x64", "darwin-arm64"];
+const TARGETS: [&str; 5] = ["linux-x64", "linux-arm64", "windows-x64", "darwin-x64", "darwin-arm64"];
 
 /// What a built server carries: the program's name, the version of skelpy that built it, the program's files, and the
 /// files its views import, as they are. The browser's runtime is the server's own.

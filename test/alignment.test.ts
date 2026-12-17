@@ -144,7 +144,9 @@ describe("what runs is what the documents list", () => {
     expect(holding.filter((name) => !PROGRAMS.includes(name) && !NOT_PROGRAMS.includes(name))).toEqual([]);
     const loop = `for folder in ${PROGRAMS.join(" ")}; do bun src/serve/cli.ts test $folder`;
     expect(ci.split(loop).length - 1).toBe(3);
-    expect(read(".github/workflows/release.yml")).toContain(loop);
+    // The release runs them with its tool, on each system, from the same list.
+    expect(read(".github/workflows/release.yml")).toContain("-p skelpy-release -- run");
+    expect(read("scripts/release/src/main.rs")).toContain(`const PROGRAMS: [&str; ${PROGRAMS.length}] = [${PROGRAMS.map((folder) => `"${folder}"`).join(", ")}];`);
   });
 
   test("each test file is accounted for in the conformance suite", () => {
