@@ -1,6 +1,6 @@
 # What the checks of the published grammars share: the files of the programs of the conformance suite, each with its
-# rule and whether the grammar of the specification takes it, as `bun scripts/grammar.ts verdicts` says on standard
-# input, read by another reader from the smallest, which must say the same of each in its time.
+# rule and whether the grammar of the specification takes it, as `cargo run -p skelpy-grammar -- verdicts` says on
+# standard input, read by another reader from the smallest, which must say the same of each in its time.
 import sys
 import time
 

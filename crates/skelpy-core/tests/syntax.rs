@@ -10,7 +10,7 @@ use skelpy_core::syntax::ast::{Item, ItemKind};
 use skelpy_core::syntax::parser::{item_kind, parse};
 use skelpy_core::syntax::show::show_expr;
 use skelpy_core::syntax::view::{parse_icon, parse_view};
-use skelpy_core::value::json::{Json, parse_json};
+use skelpy_core::value::json::Json;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -142,8 +142,8 @@ fn line(file: &str, entry: &str, text: Option<&str>, read: (String, Json)) -> St
     Json::Object(fields).line()
 }
 
-/// The record: every file of the programs of the cases, read; then the texts the grammar wrote at random
-/// (`scripts/lib/grammar/sample.ts`), which the record keeps as they were written and this build reads again.
+/// The record: every file of the programs of the cases, read; then the texts the grammar writes at random
+/// (`conformance/grammar/src/sample.rs`).
 fn syntax_record() -> String {
     let cases = root().join("conformance/cases");
     let mut files = Vec::new();
@@ -155,19 +155,15 @@ fn syntax_record() -> String {
         out.push_str(&line(file, entry, None, verdict(entry, &text, file)));
         out.push('\n');
     }
-    let held = std::fs::read_to_string(root().join("conformance/spec/syntax.jsonl")).unwrap_or_default();
-    for held in held.lines() {
-        let held = parse_json(held).expect("a line of JSON");
-        let Json::Object(fields) = &held else { continue };
-        let get = |name: &str| {
-            fields.iter().find(|(key, _)| key == name).and_then(|(_, value)| match value {
-                Json::Text(text) => Some(text.clone()),
-                _ => None,
-            })
-        };
-        let (Some(file), Some(entry), Some(text)) = (get("file"), get("entry"), get("text")) else { continue };
-        out.push_str(&line(&file, &entry, Some(&text), verdict(&entry, &text, &file)));
-        out.push('\n');
+    // The texts the grammar writes at random, as the tests of the grammar give them to the parser.
+    let core = skelpy_grammar::grammar_core();
+    for (entry, file) in [("module", "s.sky"), ("view", "Sample.skyview"), ("icon", "icons/Sample.svg")] {
+        let mut sampler = skelpy_grammar::sample::Sampler::new(&core, 20_261_215);
+        for _ in 0..300 {
+            let text = sampler.sample(entry);
+            out.push_str(&line(file, entry, Some(&text), verdict(entry, &text, file)));
+            out.push('\n');
+        }
     }
     out
 }
@@ -193,7 +189,7 @@ fn every_program_of_the_cases_and_every_text_of_the_grammar_is_read_as_the_recor
 }
 
 // What the parser reads on a line, as the grammar's `~` says it: on the line where what comes before ends, ported with
-// the assertions of `test/grammar.test.ts`.
+// the assertions of the first build's tests of the grammar.
 mod on_a_line {
     use skelpy_core::syntax::ast;
     use skelpy_core::syntax::ast::{Aggregate, ExprKind, Item, ItemKind, Stmt, StmtKind};

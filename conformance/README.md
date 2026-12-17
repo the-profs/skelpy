@@ -131,7 +131,7 @@ SKELPY_WRITE=1 cargo test -p skelpy-runtime --test eval --test schema --test wor
 ```
 
 `syntax.jsonl` is what the parser reads in each file of the programs of the cases, in the order of their paths, and in
-the texts the grammar wrote at random (`scripts/lib/grammar/sample.ts`), which it keeps as they were written: the
+the texts the grammar writes at random (`grammar/src/sample.rs`): the
 items of each, by their kind, their name, their place, and the expressions that stand alone written back and written as
 the JSON a log hashed the steps of a migration with, by the hash of it, or its mistake, with its place, its help, and
 how many mistakes it is; `crates/skelpy-core/tests/syntax.rs`. `eval.jsonl` is what the evaluator gives of each program
@@ -166,9 +166,9 @@ on many nodes, on two and on three nodes with the seeds 1, 2, and 3: each line o
 steps the network took, and the start of the SHA-256 of the steps; `crates/skelpy-runtime/tests/cluster.rs`, where
 `SKELPY_CLUSTER=<part of a file>` prints the steps of the runs of the programs it names.
 
-[The grammar](../docs/spec/grammar.md) is held by the files of the cases themselves: `test/grammar.test.ts` reads every
+[The grammar](../docs/spec/grammar.md) is held by the files of the cases themselves: `grammar/tests/grammar.rs` reads every
 `.sky`, `.skyview`, and icon of them with the grammar, and with the parser, and they agree on each, but where the
-parser refuses by a rule the grammar lists as one it does not hold. `bun scripts/grammar.ts verdicts` says, for each,
+parser refuses by a rule the grammar lists as one it does not hold. `cargo run -p skelpy-grammar -- verdicts` says, for each,
 its rule and whether the grammar takes it, for another reader of the published grammars to agree with: CI gives it to
 Lark, `grammar/lark_reads.py`, which reads each file with the published Lark grammar, and to llama.cpp's
 `test-gbnf-validator`, `grammar/llama_reads.py`, which reads each with the published GBNF of its kind; both read from
