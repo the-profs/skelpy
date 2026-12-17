@@ -5,6 +5,14 @@ dist/
 *.log-shm
 # The keys of the people of a log, beside it.
 *.log.keys
+# A log of the first build kept beside the store that took it over, and a store being made, copied, or put back.
+*.log.sqlite
+*.log.sqlite-wal
+*.log.file
+*.log.new
+*.log.copy
+*.log.restoring
+*.log.restoring.file
 *.tmp
 # A database a program reads, made beside it to try it, as projects/courses/registry.db.
 *.db
