@@ -6,13 +6,15 @@
 // kept whole, its last key last.
 // It needs Playwright with a browser (BROWSER=chromium, firefox, or webkit), which is not a dependency of this repository.
 import type { Page } from "playwright";
-import { loadBrowser, reporter, startDev, type Dev } from "./lib/dev.ts";
+import { freePort, loadBrowser, reporter, startDev, type Dev } from "./lib/dev.ts";
 
 const engine = await loadBrowser();
 const report = reporter();
 const problems: string[] = [];
-const base = 21000 + Math.floor(Math.random() * 20000);
-const ports = { a: base, b: base + 1, c: base + 2 };
+// Each node's port is one nothing listens on, below the ports the system hands out to whoever asks for any.
+const ports = { a: await freePort(), b: 0, c: 0 };
+do ports.b = await freePort(); while (ports.b === ports.a);
+do ports.c = await freePort(); while (ports.c === ports.a || ports.c === ports.b);
 const cluster = {
   SKELPY_NODES: `a=http://127.0.0.1:${ports.a},b=http://127.0.0.1:${ports.b},c=http://127.0.0.1:${ports.c}`,
   SKELPY_CLUSTER_KEY: "a key of the cluster, long enough to sign with",
