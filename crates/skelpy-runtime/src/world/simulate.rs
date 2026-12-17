@@ -430,6 +430,7 @@ mod tests {
     use crate::disk::DiskTree;
     use skelpy_core::package::read::resolve_program;
     use skelpy_core::value::Value;
+    use skelpy_core::value::json::{Json, parse_json};
     use std::path::Path;
     use std::sync::Arc;
 
@@ -447,6 +448,30 @@ mod tests {
     fn deliver(world: &mut World) -> &'static str {
         let (_, job) = world.ready_heads().into_iter().next().expect("a message waits");
         world.step(&job).expect("the message is taken")
+    }
+
+    // The numbers of a seed, as `conformance/spec/seeds.json` says them (docs/spec/seed.md).
+    #[test]
+    fn a_seed_gives_its_numbers() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../conformance/spec/seeds.json");
+        let text = std::fs::read_to_string(path).expect("the examples are there");
+        let Some(Json::Object(spec)) = parse_json(&text) else {
+            panic!("they are JSON");
+        };
+        let numbers = spec.into_iter().find(|(name, _)| name == "numbers").map(|(_, numbers)| numbers);
+        let Some(Json::List(examples)) = numbers else { panic!("the numbers") };
+        assert!(!examples.is_empty());
+        for example in examples {
+            let Json::Object(fields) = example else { panic!("an example") };
+            let get = |name: &str| fields.iter().find(|(key, _)| key == name).map(|(_, value)| value.clone());
+            let Some(Json::Int(seed)) = get("seed") else { panic!("a seed") };
+            let Some(Json::List(states)) = get("states") else { panic!("its states") };
+            let mut random = super::Random::new(u32::try_from(seed).expect("32 bits"));
+            for state in states {
+                random.roll();
+                assert_eq!(Json::Int(i64::from(random.0)), state, "seed {seed}");
+            }
+        }
     }
 
     // What the booking's own tests cannot say, since a test of the language delivers each message at once: the order

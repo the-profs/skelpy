@@ -49,7 +49,7 @@ Each is a text the report copies; none is checked against the world. A missing o
 
 ## The software bill of materials
 
-CycloneDX 1.6, JSON: the program as the component it describes, with its version; Skelpy, with its version, and the platform its server runs on, the Bun runtime it carries in the first build and the Rust that compiled it in the Rust build; each package of `sky.lock.json`, with its version and the hash the lock holds; each widget's file, with its hash; and, as services, each database, model, and service the program reaches, by the address it is given in, never the secret. The version of Skelpy that a built server carries is the one its binary reports.
+CycloneDX 1.6, JSON: the program as the component it describes, with its version; Skelpy, with its version, and the platform its server runs on, and the Rust that compiled it (the first build named the Bun runtime it carried); each package of `sky.lock.json`, with its version and the hash the lock holds; each widget's file, with its hash; and, as services, each database, model, and service the program reaches, by the address it is given in, never the secret. The version of Skelpy that a built server carries is the one its binary reports.
 
 ## What is built, in order
 
