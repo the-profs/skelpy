@@ -587,6 +587,7 @@
 {"file":"flows/logs/format-3/app.sky","shared":"count","value":"020000000000000000"}
 {"file":"flows/logs/sqlite/app.sky","shared":"notes","value":"0600000000"}
 {"file":"flows/logs/sqlite/app.sky","shared":"count","value":"020000000000000000"}
+{"file":"flows/logs/store/notes.sky","shared":"notes","value":"0600000000"}
 {"file":"flows/projects/booking/booking.sky","shared":"slots","value":"0600000000"}
 {"file":"flows/projects/booking/booking.sky","shared":"bookings","value":"0600000000"}
 {"file":"flows/projects/booking/booking.sky","shared":"deposit","value":"05e80300000000000003000000455552"}

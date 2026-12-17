@@ -101,7 +101,8 @@ fn every_frame_of_the_logs_of_the_cases_is_a_value_written_to_the_same_bytes() {
     let logs = root().join("conformance/cases/flows/logs");
     let (mut read, mut files) = (0, 0);
     for entry in std::fs::read_dir(&logs).expect("the logs") {
-        let log = std::fs::read(entry.expect("a log").path().join("app.sky.log")).expect("a log");
+        // A case whose log the command writes itself holds none of the first build.
+        let Ok(log) = std::fs::read(entry.expect("a log").path().join("app.sky.log")) else { continue };
         // A log in SQLite is read with the log (step B5).
         if log.starts_with(b"SQLite format 3\0") {
             continue;
