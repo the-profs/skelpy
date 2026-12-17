@@ -1,7 +1,8 @@
 // The logs of the conformance suite: logs written by the TypeScript build, kept as they are, so every build after it
 // is measured on whether it opens them (docs/foundation-roadmap.md, step A3). This writes each one once into a flow of
-// `cases/flows/logs/`, with the steps that read it; `flows.ts` writes their cases. It is not run again in CI: the
-// logs are what a build of this version wrote, and a new log would be another one. Run again, it writes them anew.
+// `cases/flows/logs/`, with the steps that read it; their cases were written by the script of the flows, which left
+// with the harvest. It is not run again in CI: the logs are what a build of this version wrote, and a new log would be
+// another one. Run again, it writes them anew.
 // The logs of the formats before this one are written by the release that wrote each, checked out beside the
 // repository, with `old-log.ts`, and are read with the program as it is written today.
 //

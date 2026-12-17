@@ -180,29 +180,26 @@ events, the tables, the checkpoint, and the keys that open a person's values, an
 
 ## Harvested cases
 
-`cases/harvest/` is made, not written: each program the tests of the TypeScript build load, with every file the
-loading read, is a case, named by a hash of its files, so the harvest does not depend on which test loads it or in
-which order the tests run, and what it expects is what the TypeScript
-command says of it: `check --json`, and for a program that compiles, `map`, `surface`, `processing`, `place`, and
-`test` when it has tests. The command is the oracle, so a case holds what `skelpy` does, whatever a test of the
-inside expected. A program whose files name a folder or a server of the machine the tests ran on is left out, since
+`cases/harvest/` was made, not written: each program the tests of the TypeScript build loaded, with every file the
+loading read, is a case, named by a hash of its files, so the harvest did not depend on which test loaded it or in
+which order the tests ran, and what it expects is what the TypeScript
+command said of it: `check --json`, and for a program that compiles, `map`, `surface`, `processing`, `place`, and
+`test` when it has tests. The command was the oracle, so a case holds what `skelpy` does, whatever a test of the
+inside expected. A program whose files named a folder or a server of the machine the tests ran on was left out, since
 it is another program on another machine.
 
-```sh
-SKELPY_HARVEST=/tmp/harvest bun test --preload ./conformance/harvest/record.ts
-bun conformance/harvest/make.ts /tmp/harvest
-```
-
-`record.ts` writes down each program the tests load, and `make.ts` makes the folder again from nothing. A change of
-the TypeScript build that changes what it says of a program makes the harvest again in the same commit; CI makes it
-and fails when it differs from what is committed. A harvested case is never edited by hand.
+The harvest was made again with each change of the TypeScript build until the records of `spec/` moved to the Rust
+build (step B12), whose tests no longer load programs of the first build's tests; the harvested cases are kept as they
+were last made, and a change of the language that changes what one of them gives writes it again with the runner's
+`--write`, in the same commit, as any case.
 
 ## Flows
 
 `cases/flows/` holds what a person does with the command, step by step: each folder has a program, the files it
-needs, and `flow.toml`, which says what is run, as a case does, and which files a step writes; `flows.ts` writes its
-`case.toml` beside it, with what the TypeScript command gives at each step, run twice in two folders, so what differs
-from run to run, an `Id`, a time, is written as its placeholder. A flow may say `from`, a folder of the repository,
+needs, and `flow.toml`, which says what is run, as a case does, and which files a step writes; `case.toml` beside it holds what
+the TypeScript command gave at each step, run twice in two folders, so what differs from run to run, an `Id`, a time,
+is written as its placeholder. The script of the first build that wrote them left with the harvest; a flow is now
+written as any case is, its runs with `--write` and what a server or a window gives by hand. A flow may say `from`, a folder of the repository,
 an example or a project, which is copied into it first, so the case runs on the program as the repository has it.
 The flows are the command's help and `explain`; `agents`, `check --fix`, which mends a slip and moves screens of nodes to views, `move`, `call`, `operator`, the packages,
 `test --simulate`, and `mcp`; a server's routes, its windows, which send frames and are sent them, each said as the
@@ -210,20 +207,15 @@ text of its value, its account with a device linked by its code and signed out, 
 operator's commands that reach it, a new server that takes its place, and two nodes of a cluster; each example and project, with what every
 tool says of it; and the logs below.
 
-```sh
-bun conformance/harvest/flows.ts
-```
-
 `cases/flows/logs/` holds logs the TypeScript build wrote, in SQLite, in the file of 0.3, and with a checkpoint,
 with the keys of their people, and logs of each format before today's, `format-1-0.1`, `format-1`, `format-2`, and
 `format-3`, which 0.1.0, 0.2.0, the build of `main` that wrote format 2, and 0.3.0 wrote, each checked out beside the
 repository and run with `old-log.ts`; they are read with the program as it is written today. Each is kept as it was
 written, so every build after it is measured on whether it opens them: `why`, `person`, `check --log`, `call`,
 `forget`, `copy`, and `restore` on each. `logs.ts` wrote them once, or the ones it is named; it is not run again in
-CI, since a new log would be another one. CI writes the flows again, with the harvest, and fails when
-a case differs from what is committed. Where the two runs of a flow give the same `Id`, or the same time before the day
-they run, the case holds it as it is, since it is a log's or a program's; any other piece that may differ is its
-placeholder.
+CI, since a new log would be another one. Where the two runs of a flow gave the same `Id`, or the same time before
+the day they ran, the case holds it as it is, since it is a log's or a program's; any other piece that may differ is
+its placeholder.
 
 ## What each test of the TypeScript build holds
 
