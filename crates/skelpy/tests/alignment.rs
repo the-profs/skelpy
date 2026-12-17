@@ -37,7 +37,7 @@ fn documents() -> Vec<String> {
             let path = entry.path();
             if path.is_dir() {
                 walk(&path, out);
-            } else if name.ends_with(".md") {
+            } else if path.extension().is_some_and(|ext| ext == "md") {
                 let relative = path.strip_prefix(root()).expect("in the repository");
                 out.push(relative.to_string_lossy().replace('\\', "/"));
             }
@@ -133,7 +133,7 @@ fn every_link_to_a_file_of_the_repository_and_to_a_heading_in_one_is_there() {
                 continue;
             }
             if let Some(anchor) = anchor
-                && path.ends_with(".md")
+                && Path::new(&path).extension().is_some_and(|ext| ext == "md")
                 && !anchors_of(&read(&path)).contains(anchor)
             {
                 broken.push(format!("{document}: {target} (no such heading)"));
@@ -254,7 +254,9 @@ fn sky_under(dir: &Path) -> bool {
 // The folders whose programs' tests run, as the release's tool lists them, which CI runs too.
 fn programs() -> Vec<String> {
     let release = read("scripts/release/src/main.rs");
-    let list = re(r"const PROGRAMS: \[&str; \d+\] = \[([^\]]*)\];").captures(&release).expect("the list of the release")[1].to_string();
+    let list =
+        re(r"const PROGRAMS: \[&str; \d+\] = \[([^\]]*)\];").captures(&release).expect("the list of the release")[1]
+            .to_string();
     re(r#""([^"]+)""#).captures_iter(&list).map(|found| found[1].to_string()).collect()
 }
 
@@ -275,7 +277,11 @@ fn the_tests_of_every_folder_of_programs_run_in_ci_and_in_the_release() {
     assert!(holding.is_empty(), "folders of programs whose tests run nowhere: {holding:?}");
     let ci = read(".github/workflows/ci.yml");
     let each = format!("for folder in {}; do", programs.join(" "));
-    assert_eq!(ci.matches(&each).count(), 3, "CI runs the tests of {programs:?} plainly, simulated, and on three nodes");
+    assert_eq!(
+        ci.matches(&each).count(),
+        3,
+        "CI runs the tests of {programs:?} plainly, simulated, and on three nodes"
+    );
     assert!(read(".github/workflows/release.yml").contains("-p skelpy-release -- run"));
 }
 
@@ -339,11 +345,17 @@ fn a_design_built_on_main_is_a_step_the_roadmap_says_is_built_and_a_step_it_says
     // A step is the paragraph that starts with its number in bold.
     for step in re(r"(?m)^\*\*\d+\.\d+ [^\n]*").find_iter(&roadmap).map(|found| found.as_str()) {
         let Some(design) = linked.captures(step).map(|found| found[1].to_string()) else { continue };
-        let said = status.captures(&read(&format!("docs/design/{design}"))).map(|found| found[1].to_string()).unwrap_or_default();
+        let said = status
+            .captures(&read(&format!("docs/design/{design}")))
+            .map(|found| found[1].to_string())
+            .unwrap_or_default();
         let step_built = built.is_match(step);
         if step_built != said.starts_with("built") {
             let says = if step_built { "built" } else { "not built" };
-            wrong.push(format!("{design}: the roadmap says {says}, the design \"{}\"", said.chars().take(60).collect::<String>()));
+            wrong.push(format!(
+                "{design}: the roadmap says {says}, the design \"{}\"",
+                said.chars().take(60).collect::<String>()
+            ));
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
