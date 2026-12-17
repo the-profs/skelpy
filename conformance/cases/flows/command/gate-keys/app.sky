@@ -1,0 +1,38 @@
+secret stripe_key = env("STRIPE_KEY")
+secret bank_key = env("BANK_KEY")
+
+gate stripe secret stripe_key key event: Text {
+  paid(id: Id)
+}
+
+gate bank secret bank_key key transfer: Text keep 90.days {
+  paid(id: Id)
+}
+
+shared settled = 0
+
+effect paid(id: Id) {
+  allow caller == stripe or caller == bank
+  settled <- settled + 1
+}
+
+test "a key is kept thirty days, unless its gate says" {
+  session anna
+  gate stripe key "evt_1" { paid(anna) }
+  gate bank key "tr_1" { paid(anna) }
+  expect settled == 2
+  at 29.days {
+    gate stripe key "evt_1" { paid(anna) }
+    gate bank key "tr_1" { paid(anna) }
+  }
+  expect settled == 2
+  at 2.days {
+    gate stripe key "evt_1" { paid(anna) }
+    gate bank key "tr_1" { paid(anna) }
+  }
+  expect settled == 3
+  at 60.days {
+    gate bank key "tr_1" { paid(anna) }
+  }
+  expect settled == 4
+}

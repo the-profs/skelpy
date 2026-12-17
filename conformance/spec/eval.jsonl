@@ -5,6 +5,7 @@
 {"file":"flows/command/daily/app.sky","shared":"runs","value":"020000000000000000"}
 {"file":"flows/command/every/app.sky","shared":"runs","value":"020000000000000000"}
 {"file":"flows/command/every/app.sky","shared":"later","value":"020000000000000000"}
+{"file":"flows/command/gate-keys/app.sky","shared":"settled","value":"020000000000000000"}
 {"file":"flows/command/mcp/app.sky","shared":"items","value":"0600000000"}
 {"file":"flows/command/mcp/app.sky","shared":"total","value":"020000000000000000"}
 {"file":"flows/command/migrate/mended.sky","shared":"boxes","value":"0600000000"}

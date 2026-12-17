@@ -499,6 +499,8 @@ impl World {
             return Ok(());
         }
         self.let_go_of_old_answers();
+        let now = self.st.now();
+        self.gate_keys.let_go(now);
         let data = self.checkpoint_data();
         let value = lock_value(&checkpoint_value(&data), &mut self.keys);
         let Some(disk) = &mut self.disk else { return Ok(()) };

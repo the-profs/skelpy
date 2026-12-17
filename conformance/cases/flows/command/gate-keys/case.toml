@@ -1,0 +1,14 @@
+about = "a gate keeps the keys of the messages it took thirty days, or as long as it says with keep, so a message sent again in that time is not run again and one sent after it is; a gate keeps them a day at least"
+
+[[step]]
+run = ["test", "app.sky"]
+stdout = "app.sky: ok\n1 tests in 1 program\n"
+
+[[step]]
+run = ["test", "app.sky", "--simulate", "--runs", "50"]
+stdout = "app.sky: \"a key is kept thirty days, unless its gate says\" holds in 50 runs\n1 tests in 1 program\n"
+
+[[step]]
+run = ["check", "short.sky"]
+exit = 1
+stderr = "error: gate bank keeps its keys a day at least, as another system sends a message again for days\n --> short.sky:8:6\n  |\n8 | gate bank secret bank_key key transfer: Text keep 1.min {\n  |      ^^^^\n  = help: gate bank ... keep 30.days\n"

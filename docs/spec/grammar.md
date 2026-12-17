@@ -195,7 +195,7 @@ memory_address := "\"memory://" (text_char | escape)* "\""
 file_path := "\"" (text_char | escape)+ "\""
 forget_path := "\"/" path_char* "{" inline_space? "id" inline_space? "}" path_char* "\""
 path_char := [^"\\{}?#]
-gate = "gate" name "secret" name "key" name ":" type was? "{" (name parameters)* "}"
+gate = "gate" name "secret" name "key" name ":" type ("keep" duration)? was? "{" (name parameters)* "}"
 ```
 
 ## Statements

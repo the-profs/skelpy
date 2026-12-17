@@ -151,13 +151,19 @@ impl World {
         }
         self.fold(&events);
         self.st.pending = replay_pending(&events, start.map(|start| start.pending.clone()).unwrap_or_default());
-        self.gate_keys = start
-            .map(|start| start.gate_keys.clone())
-            .unwrap_or_default()
-            .into_iter()
-            .chain(events.iter().map(|event| event.gate_key.clone()))
-            .filter(|key| !key.is_empty())
-            .collect();
+        // Each key a gate took, with when: those the checkpoint stands for as of its time, which it does not keep.
+        self.gate_keys = super::gatekeys::GateKeys::new(&self.prog);
+        if let Some(start) = start {
+            for key in &start.gate_keys {
+                self.gate_keys.take(key.clone(), start.time);
+            }
+        }
+        for event in &events {
+            if !event.gate_key.is_empty() {
+                self.gate_keys.take(event.gate_key.clone(), event.time);
+            }
+        }
+        self.gate_keys.let_go(self.st.now());
         self.done_cross = self
             .gate_keys
             .iter()

@@ -124,6 +124,8 @@ impl World {
             }
             Sk::GateCall { name, key, body } => {
                 let token = format!("{name}\0{key}");
+                let now = self.st.now();
+                self.gate_keys.let_go(now);
                 if !self.gate_keys.contains(&token) {
                     let before = self.st.seq;
                     let gate = self.st.gates.iter().find(|(gate, _)| gate == name).map(|(_, id)| id.clone());
@@ -137,9 +139,8 @@ impl World {
                     self.forced_as = prev_as;
                     self.turn.gate_key = prev_key;
                     if self.st.seq > before {
-                        self.gate_keys.insert(token.clone());
                         let now = self.st.now();
-                        self.gate_seen.insert(token, now);
+                        self.gate_keys.take(token, now);
                     }
                 }
             }

@@ -223,7 +223,7 @@ Its value is `{k: "checkpoint", ...}`; a map is a list of pairs, each a list of 
 | `pending` | The jobs of `after` without a key that wait, each `{name, args, at, owner, tenant}`: `owner` the hex of who sent it, or none |
 | `outbox` | The messages not yet settled, each `{intent, ord, source, callerKey, from, name, args, key, elseName, elseArgs, at, hash, kind, thenName, thenArgs}`, with `db` and `sql` for a write, `tenant`, and `node`: the event that sent it and its place among what it sent, the effect that sent it and its caller's hex, and `kind`, empty, `forget`, `exec`, or `then` |
 | `crossHash` | The hash of the arguments of each key of a message, a map |
-| `gateKeys` | The keys of the gates' calls already run |
+| `gateKeys` | The keys of the gates' calls already run, of the time each gate keeps them, thirty days unless it says, and every key of a crossing; a reader takes the time of each as the checkpoint's |
 | `released` | What each delivery let go of, a map of lists of lists of texts |
 | `deliveries` | Each message this log took from another, `{key, subjects}`, the people in its arguments by hex |
 | `marks` | Where each person's values are in the events before it, `log:<seq>` and the rows under it, a map by the hex of the person |

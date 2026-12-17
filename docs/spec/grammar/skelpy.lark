@@ -423,8 +423,9 @@ _secret_source_5: (_postfix_text_nothing_nothing_1 "keeps" SPACE "nothing")?
 _secret_source_6: (_module_2 "," _module_2 environment)?
 _secret_source_7: (_postfix_text_nothing_nothing_1 "keeps" SPACE "nothing" | _postfix_text_nothing_nothing_1 "forget" _module_2 FORGET_PATH)?
 environment: "env" _module_2 "(" _module_2 PLAIN _module_2 ")"
-gate: "gate" SPACE NAME SPACE "secret" SPACE NAME SPACE "key" SPACE NAME _module_2 ":" _module_2 type _shared_2 _module_2 "{" _gate_1 _module_2 "}"
-_gate_1: (_module_2 NAME _module_2 parameters)*
+gate: "gate" SPACE NAME SPACE "secret" SPACE NAME SPACE "key" SPACE NAME _module_2 ":" _module_2 type _gate_1 _shared_2 _module_2 "{" _gate_2 _module_2 "}"
+_gate_1: (SPACE "keep" SPACE DURATION)?
+_gate_2: (_module_2 NAME _module_2 parameters)*
 purpose: "purpose" LINE_SPACE NAME _module_2 PLAIN
 import: "import" SPACE module_path _import_1
 _import_1: (SPACE "as" SPACE NAME | _module_2 "{" _module_2 import_names _module_2 "}")?
