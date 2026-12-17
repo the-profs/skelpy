@@ -214,6 +214,27 @@ fn a_forget_writes_again_only_the_segments_it_changes() {
 }
 
 #[test]
+fn an_index_that_is_not_there_or_out_of_date_is_made_again_from_its_segment() {
+    let dir = scratch("index").join("app.sky.log");
+    let mut store = Store::create(&dir, &root()).expect("a store").with_segment_bytes(300);
+    store.append(&events(1, 30)).expect("an append");
+    store.append(&events(31, 40)).expect("an append");
+    store.sync().expect("a sync");
+    let first = dir.join("segments").join(format!("{:016}.idx", 1));
+    let held = fs::read(&first).expect("the index of the first segment");
+    // As a stop between a forget's segment and its index leaves it: not there, then with places that are not the events'.
+    fs::remove_file(&first).expect("a removal");
+    assert_eq!(store.event(2).expect("a read"), Some(event(2, &"x".repeat(6))));
+    assert_eq!(fs::read(&first).expect("made again"), held);
+    let mut wrong = held.clone();
+    wrong[8..16].copy_from_slice(&999u64.to_le_bytes());
+    fs::write(&first, &wrong).expect("an index out of date");
+    assert_eq!(store.event(1).expect("a read"), Some(event(1, &"x".repeat(3))));
+    assert_eq!(fs::read(&first).expect("made again"), held);
+    assert_eq!(store.event(41).expect("a read"), None);
+}
+
+#[test]
 fn a_copy_opens_as_the_store() {
     let base = scratch("copy");
     let dir = base.join("app.sky.log");
@@ -544,6 +565,13 @@ fn one_process_holds_a_store_and_says_where_it_is() {
     let dir = scratch("lock");
     let lock = skelpy_runtime::log::lock::Lock::take(&dir).expect("the lock");
     lock.announce("{\"pid\":1,\"port\":4000}").expect("said");
+    // It says the token of the operator's route: no one but the owner reads it.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = fs::metadata(dir.join("holder")).expect("the holder").permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
     match skelpy_runtime::log::lock::Lock::take(&dir) {
         Err(skelpy_runtime::log::lock::Held::By(said)) => {
             assert_eq!(said.as_deref(), Some("{\"pid\":1,\"port\":4000}"));
