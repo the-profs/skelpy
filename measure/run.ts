@@ -1,8 +1,11 @@
 // The measure (roadmap 2.3): each task, in Skelpy and in TypeScript, given to the same model the same number of
 // times. Run it with a key of the provider, in the environment:
 //
-//   ANTHROPIC_API_KEY=... bun measure/run.ts --model <model> [--runs 3] [--task bookings] [--language skelpy]
-//   DEEPSEEK_API_KEY=... bun measure/run.ts --provider deepseek --model deepseek-flash [--runs 3] [--parallel 4] [--alone]
+//   ANTHROPIC_API_KEY=... node measure/run.ts --model <model> [--runs 3] [--task bookings] [--language skelpy]
+//   DEEPSEEK_API_KEY=... node measure/run.ts --provider deepseek --model deepseek-flash [--runs 3] [--parallel 4] [--alone]
+//
+// It runs the command and the checks of the Rust build, `cargo build --release -p skelpy -p skelpy-measure`, and the
+// type checker of `npm ci --prefix scripts`.
 //
 // Each run of a language is a session: the tasks one after the other in one conversation, the first cold and the
 // others warm, starting each run at the next task, so with as many runs as tasks each task is once cold and else warm.
@@ -10,12 +13,12 @@
 // them at once.
 //
 // Each task works in a folder of its own under measure/work/, which is kept so what the agent wrote can be read. The
-// runs are written to measure/results/<date>-<model>.json, and `bun measure/report.ts` writes the table of every
+// runs are written to measure/results/<date>-<model>.json, and `node measure/report.ts` writes the table of every
 // result in docs/measure.md.
-import { mkdirSync, rmSync, writeFileSync } from "fs";
-import { join } from "path";
-import { MessagesModel, PROVIDERS, runSession, TASKS, withoutKeys, type Provider, type Run } from "./agent.ts";
-import type { Language, Task } from "./tasks.ts";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { MessagesModel, PROVIDERS, runSession, withoutKeys, type Provider, type Run } from "./agent.ts";
+import { TASKS, type Language, type Task } from "./tasks.ts";
 
 const args = process.argv.slice(2);
 const flag = (name: string): string | undefined => {
@@ -27,7 +30,7 @@ if (!(provider in PROVIDERS)) throw new Error(`no provider ${provider}; the prov
 const model = flag("--model");
 const key = process.env[PROVIDERS[provider].key] ?? "";
 if (!model || !key) {
-  console.error(`usage: ${PROVIDERS[provider].key}=... bun measure/run.ts [--provider ${Object.keys(PROVIDERS).join("|")}] --model <model> [--runs 3] [--task <id>] [--language skelpy|typescript] [--parallel 4] [--alone]`);
+  console.error(`usage: ${PROVIDERS[provider].key}=... node measure/run.ts [--provider ${Object.keys(PROVIDERS).join("|")}] --model <model> [--runs 3] [--task <id>] [--language skelpy|typescript] [--parallel 4] [--alone]`);
   process.exit(2);
 }
 // The key is held by the model alone: the programs a run writes, and the tools that run them, find none.
@@ -57,7 +60,7 @@ const all: Run[] = [];
 const queue = [...sessions];
 await Promise.all(Array.from({ length: Math.min(parallel, queue.length) }, async () => {
   for (let session = queue.shift(); session; session = queue.shift()) {
-    const dirs = session.tasks.map((task) => join(import.meta.dir, "work", stamp, `${task.id}-${session.language}-${session.i}`));
+    const dirs = session.tasks.map((task) => join(import.meta.dirname, "work", stamp, `${task.id}-${session.language}-${session.i}`));
     for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
     const done = await runSession(session.tasks, session.language, new MessagesModel(model, key, provider), dirs);
     all.push(...done);
@@ -65,7 +68,7 @@ await Promise.all(Array.from({ length: Math.min(parallel, queue.length) }, async
     for (const task of session.tasks.slice(done.length)) console.log(`${task.id} ${session.language} ${session.i}: not run, the session stopped before it`);
   }
 }));
-mkdirSync(join(import.meta.dir, "results"), { recursive: true });
-const out = join(import.meta.dir, "results", `${stamp}-${model.replace(/[^A-Za-z0-9._-]/g, "_")}.json`);
+mkdirSync(join(import.meta.dirname, "results"), { recursive: true });
+const out = join(import.meta.dirname, "results", `${stamp}-${model.replace(/[^A-Za-z0-9._-]/g, "_")}.json`);
 writeFileSync(out, `${JSON.stringify({ provider, model, date: new Date().toISOString(), runs: all }, null, 2)}\n`);
-console.log(`written ${out}; bun measure/report.ts writes the table`);
+console.log(`written ${out}; node measure/report.ts writes the table`);

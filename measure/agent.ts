@@ -4,18 +4,18 @@
 //
 // The two languages get the same model, the same words for the task, the same turns, and the tools each has: for
 // Skelpy, the tools of `skelpy mcp` (its documentation, check, test, map) and files; for TypeScript, files, the type
-// checker, and `bun test`. Neither is given the hidden checks.
+// checker, and `node --test`. Neither is given the hidden checks.
 //
 // The model has read a great deal of TypeScript and little Skelpy, which it learns in the run from the documentation.
 // So a session gives one model several tasks in one conversation, each in a folder of its own: the first task is
 // done cold, and the ones after it warm, by a model that has learned the language on the tasks before. And each task
 // counts apart the turns before its first file is written, which are mostly learning in Skelpy.
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "fs";
-import { dirname, isAbsolute, join, relative, resolve } from "path";
-import { INSTRUCTIONS, McpServer, MODERN, TOOLS as MCP_TOOLS } from "../src/tools/mcp.ts";
-import { resolveProgram } from "../src/package/package.ts";
-import { readSource } from "../src/syntax/source.ts";
-import { TASKS, written, type Check, type Language, type Task } from "./tasks.ts";
+import { spawn, type ChildProcess } from "node:child_process";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { binary, checkSkelpy, checkTypescript, output, TASKS, wrote, type Check, type Language, type Task } from "./tasks.ts";
 
 // ---- the model, as the Messages API speaks: a model gives text and calls of tools, and is given what they answered.
 
@@ -57,7 +57,15 @@ export function withoutKeys(env: Record<string, string | undefined>): Record<str
 // The Messages API. The key and the model are the person's, from the environment; nothing is sent elsewhere than
 // to the provider.
 export class MessagesModel implements Model {
-  constructor(readonly name: string, private readonly key: string, private readonly provider: Provider = "anthropic") {}
+  readonly name: string;
+  private readonly key: string;
+  private readonly provider: Provider;
+
+  constructor(name: string, key: string, provider: Provider = "anthropic") {
+    this.name = name;
+    this.key = key;
+    this.provider = provider;
+  }
 
   async next(system: string, messages: Message[], tools: ToolSpec[]): Promise<Turn> {
     for (let attempt = 0; ; attempt++) {
@@ -107,7 +115,7 @@ export function cached(system: string, messages: Message[]): { system: Block[]; 
 
 // ---- the tools of each language
 
-type Tools = { specs: ToolSpec[]; call(name: string, input: Record<string, unknown>): Promise<{ text: string; error: boolean; seen?: Seen }> };
+type Tools = { specs: ToolSpec[]; call(name: string, input: Record<string, unknown>): Promise<{ text: string; error: boolean; seen?: Seen }>; close?(): void };
 // What a tool's answer says for the counts: a check that failed, and the kinds of its mistakes.
 type Seen = { checked?: boolean; failed?: boolean; kinds?: string[] };
 
@@ -149,39 +157,121 @@ export function fileTools(dir: string): Tools {
   };
 }
 
-// Skelpy: the tools of `skelpy mcp`, through the server itself, as an agent's client would call them.
-function skelpyTools(dir: string): Tools {
-  const server = new McpServer(dir, "measure");
+// A client of `skelpy mcp`, as an agent's client is: the server runs in the folder, and is asked on its standard input
+// in the revision it says it speaks first, each request with it.
+type Reply = { result?: Record<string, unknown>; error?: { message: string } };
+
+class McpClient {
+  private readonly server: ChildProcess;
+  private readonly waiting = new Map<number, (reply: Reply) => void>();
+  private said = "";
+  private id = 0;
+  private version = "";
+
+  constructor(dir: string) {
+    this.server = spawn(binary("skelpy"), ["mcp"], { cwd: dir, env: withoutKeys(process.env), stdio: ["pipe", "pipe", "ignore"] });
+    let buffer = "";
+    this.server.stdout!.setEncoding("utf8").on("data", (chunk: string) => {
+      buffer += chunk;
+      for (let at = buffer.indexOf("\n"); at >= 0; at = buffer.indexOf("\n")) {
+        const line = buffer.slice(0, at);
+        buffer = buffer.slice(at + 1);
+        if (!line.trim()) continue;
+        const reply = JSON.parse(line) as Reply & { id: number };
+        this.waiting.get(reply.id)?.(reply);
+        this.waiting.delete(reply.id);
+      }
+    });
+    this.server.on("close", () => {
+      for (const done of this.waiting.values()) done({ error: { message: "skelpy mcp ended" } });
+      this.waiting.clear();
+    });
+  }
+
+  private send(method: string, params: Record<string, unknown>): Promise<Reply> {
+    const id = ++this.id;
+    const meta = this.version ? { _meta: { "io.modelcontextprotocol/protocolVersion": this.version } } : {};
+    return new Promise((done) => {
+      this.waiting.set(id, done);
+      this.server.stdin!.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, params: { ...params, ...meta } })}\n`);
+    });
+  }
+
+  // What the server is: the revision it speaks first, and what it says an agent must know.
+  async discover(): Promise<string> {
+    const reply = await this.send("server/discover", {});
+    if (!reply.result) throw new Error(`skelpy mcp: ${reply.error?.message}`);
+    this.version = (reply.result.supportedVersions as string[])[0]!;
+    this.said = reply.result.instructions as string;
+    return this.said;
+  }
+
+  async tools(): Promise<ToolSpec[]> {
+    const reply = await this.send("tools/list", {});
+    if (!reply.result) throw new Error(`skelpy mcp: ${reply.error?.message}`);
+    return (reply.result.tools as { name: string; description: string; inputSchema: Record<string, unknown> }[]).map((tool) => ({ name: tool.name, description: tool.description, input_schema: tool.inputSchema }));
+  }
+
+  call(name: string, input: Record<string, unknown>): Promise<Reply> {
+    return this.send("tools/call", { name, arguments: input });
+  }
+
+  close() {
+    this.server.stdin!.end();
+    this.server.kill();
+  }
+}
+
+// What `skelpy mcp` tells an agent it must know, asked once.
+let instructions: Promise<string> | undefined;
+function skelpyInstructions(): Promise<string> {
+  instructions ??= (async () => {
+    const client = new McpClient(tmpdir());
+    try {
+      return await client.discover();
+    } finally {
+      client.close();
+    }
+  })();
+  return instructions;
+}
+
+// Skelpy: the tools of `skelpy mcp`, through the server itself, as an agent's client calls them, and the files.
+async function skelpyTools(dir: string): Promise<Tools> {
+  const server = new McpClient(dir);
+  await server.discover();
   const files = fileTools(dir);
-  let id = 0;
   return {
-    specs: [...files.specs, ...MCP_TOOLS.map((tool) => ({ name: tool.name, description: tool.description, input_schema: tool.inputSchema as Record<string, unknown> }))],
+    specs: [...files.specs, ...(await server.tools())],
     async call(name, input) {
       if (files.specs.some((spec) => spec.name === name)) return files.call(name, input);
-      const reply = await server.answer({ jsonrpc: "2.0", id: ++id, method: "tools/call", params: { name, arguments: input, _meta: { "io.modelcontextprotocol/protocolVersion": MODERN } } });
-      if (reply?.error) return { text: reply.error.message, error: true };
-      const result = reply!.result as { content: { text: string }[]; structuredContent?: { ok?: boolean; errors?: { kind?: string }[] }; isError: boolean };
+      const reply = await server.call(name, input);
+      if (!reply.result) return { text: reply.error?.message ?? "no answer", error: true };
+      const result = reply.result as { content: { text: string }[]; structuredContent?: { ok?: boolean; errors?: { kind?: string }[] }; isError: boolean };
       const text = result.content.map((item) => item.text).join("\n");
       const seen: Seen | undefined = name === "check" || name === "test"
         ? { checked: true, failed: result.isError || result.structuredContent?.ok === false, kinds: (result.structuredContent?.errors ?? []).map((e) => e.kind ?? "") }
         : undefined;
       return { text, error: result.isError, ...(seen ? { seen } : {}) };
     },
+    close: () => server.close(),
   };
 }
 
-// The type checker, strict, as a TypeScript project of today is checked. It is the repository's own `typescript`.
+// The type checker, strict, as a TypeScript project of today is checked, and held to what Node runs: TypeScript whose
+// types are only erased, with each import of a type said as one. It is the `typescript` of scripts/package.json.
+const scripts = createRequire(join(import.meta.dirname, "..", "scripts", "package.json"));
 async function typecheck(dir: string): Promise<{ ok: boolean; text: string }> {
   let ts: typeof import("typescript");
   try {
-    ts = (await import("typescript")).default ?? (await import("typescript"));
+    ts = scripts("typescript") as typeof import("typescript");
   } catch {
-    throw new Error("the measure needs the package typescript: run bun install");
+    throw new Error("the measure needs the package typescript: run npm ci --prefix scripts");
   }
   const files = readdirSync(dir).filter((name) => name.endsWith(".ts")).map((name) => join(dir, name));
   if (!files.length) return { ok: false, text: "no .ts file: write server.ts" };
-  const types = join(import.meta.dir, "../node_modules/@types");
-  const program = ts.createProgram(files, { strict: true, noEmit: true, target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext, moduleResolution: ts.ModuleResolutionKind.Bundler, typeRoots: [types], types: ["bun"], skipLibCheck: true, allowImportingTsExtensions: true });
+  const types = join(import.meta.dirname, "..", "scripts", "node_modules", "@types");
+  const program = ts.createProgram(files, { strict: true, noEmit: true, target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext, moduleResolution: ts.ModuleResolutionKind.Bundler, typeRoots: [types], types: ["node"], skipLibCheck: true, allowImportingTsExtensions: true, erasableSyntaxOnly: true, verbatimModuleSyntax: true });
   const found = ts.getPreEmitDiagnostics(program);
   const text = found.map((d) => {
     const where = d.file && d.start !== undefined ? d.file.getLineAndCharacterOfPosition(d.start) : null;
@@ -196,7 +286,7 @@ function typescriptTools(dir: string): Tools {
     specs: [
       ...files.specs,
       { name: "typecheck", description: "Check the types of the .ts files of the folder, strict, and give every error.", input_schema: { type: "object", properties: {} } },
-      { name: "run_tests", description: "Run the tests of the folder with bun test (files named *.test.ts) and give the output.", input_schema: { type: "object", properties: {} } },
+      { name: "run_tests", description: "Run the tests of the folder with node --test (files named *.test.ts, with node:test) and give the output.", input_schema: { type: "object", properties: {} } },
     ],
     async call(name, input) {
       if (files.specs.some((spec) => spec.name === name)) return files.call(name, input);
@@ -206,10 +296,11 @@ function typescriptTools(dir: string): Tools {
       }
       if (name === "run_tests") {
         // Not waited on in place: the runs of a measure go on together, and one that tests holds up none of the others.
-        const run = Bun.spawn(["bun", "test"], { cwd: dir, env: { ...withoutKeys(process.env), NO_COLOR: "1" }, timeout: 60_000, stdout: "pipe", stderr: "pipe" });
-        const [out, err, code] = await Promise.all([new Response(run.stdout).text(), new Response(run.stderr).text(), run.exited]);
-        const text = `${out}\n${err}`.trim().slice(-6000);
-        return { text: text || "no output", error: false, seen: { checked: true, failed: code !== 0 } };
+        const tests = readdirSync(dir, { recursive: true, encoding: "utf8" }).filter((file) => file.endsWith(".test.ts") && !file.split(/[\\/]/).includes("node_modules"));
+        if (!tests.length) return { text: "no file named *.test.ts", error: false, seen: { checked: true, failed: true } };
+        const run = await output(process.execPath, ["--test", ...tests], dir, { ...withoutKeys(process.env), NO_COLOR: "1" });
+        const text = `${run.text}\n${run.error}`.trim().slice(-6000);
+        return { text: text || "no output", error: false, seen: { checked: true, failed: run.code !== 0 } };
       }
       throw new Error(`no tool ${name}`);
     },
@@ -255,10 +346,10 @@ export type Run = {
 
 const MAX_TURNS = 40;
 
-export function systemPrompt(language: Language): string {
+export async function systemPrompt(language: Language): Promise<string> {
   const tools = language === "skelpy"
-    ? `You have the tools of the skelpy MCP server, and tools for the files of the folder.\n\n${INSTRUCTIONS}`
-    : "You have tools for the files of the folder, a type checker, and bun test. The program runs on Bun.";
+    ? `You have the tools of the skelpy MCP server, and tools for the files of the folder.\n\n${await skelpyInstructions()}`
+    : "You have tools for the files of the folder, a type checker, and node --test. The program runs on Node 24, which runs TypeScript by erasing its types: an enum, a namespace, or a parameter property does not run, and an import of a type says `import type`. Tests use node:test.";
   return `You are a programmer. Write the program the person asks for, in ${language === "skelpy" ? "Skelpy" : "TypeScript"}, in the folder you are given, and check it before you finish. When it is done, say so in one line and call no tool.
 
 ${tools}`;
@@ -286,13 +377,13 @@ const NO_TOKENS: Tokens = { input: 0, cached: 0, output: 0 };
 // its own turns. The runs of the tasks that started; when the model's API fails for good, the tasks after it are not
 // run, rather than counted as failed. A task whose turns run out is scored as it is, and the next one goes on.
 export async function runSession(tasks: Task[], language: Language, model: Model, dirs: string[]): Promise<Run[]> {
-  const system = systemPrompt(language);
+  const system = await systemPrompt(language);
   const messages: Message[] = [];
   const runs: Run[] = [];
   for (const [at, task] of tasks.entries()) {
     const dir = dirs[at]!;
     mkdirSync(dir, { recursive: true });
-    const tools = language === "skelpy" ? skelpyTools(dir) : typescriptTools(dir);
+    const tools = language === "skelpy" ? await skelpyTools(dir) : typescriptTools(dir);
     // After a task whose turns ran out, the last message is the answers to its calls, and the next task is said with them.
     const last = messages.at(-1);
     const ask: Block = { type: "text", text: taskText(task, language, !last ? undefined : last.role === "assistant" ? "done" : "out of turns") };
@@ -332,6 +423,7 @@ export async function runSession(tasks: Task[], language: Language, model: Model
     run.seconds = Math.round((Date.now() - started) / 100) / 10;
     // What was said in this task, beside its folder and not in it, so the checks read only what the model wrote.
     writeFileSync(`${dir}.transcript.json`, `${JSON.stringify({ system, messages: messages.slice(from) }, null, 2)}\n`);
+    tools.close?.();
     await score(run, task, language, dir);
     runs.push(run);
     if (run.error) break;
@@ -365,33 +457,19 @@ async function answer(calls: Extract<Block, { type: "tool_use" }>[], tools: Tool
 
 // What was written, by the hidden checks: whether it compiles, how many checks hold, and how many leaked.
 export async function score(run: Run, task: Task, language: Language, dir: string) {
-  if (!written(dir, language)) {
+  if (!wrote(dir, language)) {
     run.results = [{ name: "the program is there", ok: false }];
+  } else if (language === "skelpy") {
+    const scored = await checkSkelpy(task, dir);
+    run.compiles = scored.compiles;
+    run.results = scored.checks;
   } else {
-    run.compiles = language === "skelpy" ? compilesSkelpy(dir) : (await typecheck(dir)).ok;
-    run.results = run.compiles || language === "typescript" ? await task.check[language](dir) : [];
+    run.compiles = (await typecheck(dir)).ok;
+    run.results = await checkTypescript(task, dir);
   }
-  run.total = await countChecks(task, language);
+  run.total = task.checks.length;
   run.passed = run.results.filter((check) => check.ok).length;
   // A program that does not compile shows nothing to anyone, so it leaks nothing; it is not counted as passing either.
   // A check that could not run, a crash or a route that is not there, is a failure and not a leak.
   run.leaked = run.results.filter((check) => check.leak && !check.ok && !check.detail).length;
 }
-
-function compilesSkelpy(dir: string): boolean {
-  try {
-    resolveProgram(readSource(readFileSync(join(dir, "app.sky"), "utf8")), dir, "app.sky");
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-const totals = new Map<string, number>();
-async function countChecks(task: Task, language: Language): Promise<number> {
-  const key = `${task.id}:${language}`;
-  if (!totals.has(key)) totals.set(key, (await task.check[language](join(import.meta.dir, "reference", task.id))).length);
-  return totals.get(key)!;
-}
-
-export { TASKS };
