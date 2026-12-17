@@ -248,7 +248,7 @@ On Windows, in PowerShell:
 irm https://raw.githubusercontent.com/the-profs/skelpy/main/install.ps1 | iex
 ```
 
-`SKELPY_VERSION=0.5.0` installs that release, and `SKELPY_INSTALL` names the folder it goes into, `~/.local/bin` unless said, or `%LOCALAPPDATA%\Programs\skelpy` on Windows, which the installer puts on your PATH. Or download the file for your system from the release yourself.
+`SKELPY_VERSION=0.5.0` installs that release, and `SKELPY_INSTALL` names the folder it goes into, `~/.local/bin` unless said, or `%LOCALAPPDATA%\Programs\skelpy` on Windows, which the installer puts on your PATH. Or download the file for your system from the release yourself. The command runs on Linux with glibc 2.28 or later, every distribution since 2018 but those with musl, as Alpine, on x64 and ARM; on macOS, on Intel and on Apple's chips; and on Windows on x64.
 
 ```sh
 skelpy dev examples/bistro/bistro.sky
