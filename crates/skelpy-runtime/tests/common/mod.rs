@@ -5,6 +5,8 @@
 
 #![allow(dead_code)]
 
+pub mod records;
+
 use skelpy_core::check::program::Program;
 use skelpy_core::hash::Sha256;
 use skelpy_core::log::event::{Event, record};

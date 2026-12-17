@@ -1,4 +1,5 @@
-//! The reader of the logs the first build wrote held to what that build reads of them (conformance/spec/logs.jsonl):
+//! The reader of the logs the first build wrote held to the record of what they read as (conformance/spec/logs.jsonl),
+//! which the first build wrote and this one writes now:
 //! of each log of the conformance suite, and of the logs of `conformance/spec/logs/`, its bytes as the journal reads
 //! them, its frames, each person's value opened with the keys beside it, its checkpoints, and its keys.
 
@@ -12,11 +13,13 @@ use skelpy_core::log::rows::{RowFold, is_row_patch, row_patch};
 use skelpy_core::value::Value;
 use skelpy_core::value::codec::decode;
 use skelpy_core::value::codec::encode;
-use skelpy_core::value::json::{Json, parse_json};
+use skelpy_core::value::json::Json;
 use skelpy_runtime::log::keys::open_value;
 use skelpy_runtime::log::old::{Form, read_old};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
+
+mod common;
 
 fn line_of(path: &str, root: &Path) -> Json {
     let old = match read_old(&root.join(path)) {
@@ -178,18 +181,39 @@ fn said(events: &[Event]) -> Vec<(String, Json)> {
     ]
 }
 
-#[test]
-fn every_log_reads_as_the_first_build_reads_it() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let record = std::fs::read_to_string(root.join("conformance/spec/logs.jsonl")).expect("the record");
-    let mut lines = 0;
-    for line in record.lines().filter(|line| !line.is_empty()) {
-        let want = parse_json(line).expect("a line of JSON");
-        let Json::Object(mut fields) = want.clone() else { panic!("a record") };
-        let (_, Json::Text(path)) = fields.remove(0) else { panic!("the log first") };
-        let got = line_of(&path, &root);
-        assert_eq!(got.line(), Json::Object(fields).line(), "{path}");
-        lines += 1;
+// The logs read: those of the cases, and those of `conformance/spec/logs/`, kept as the first build made them.
+fn logs(dir: &Path, root: &Path, out: &mut Vec<String>) {
+    let Ok(read) = std::fs::read_dir(dir) else { return };
+    for entry in read.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            logs(&path, root, out);
+        } else if path.extension().is_some_and(|ext| ext == "log") {
+            out.push(path.strip_prefix(root).expect("in the repository").to_string_lossy().replace('\\', "/"));
+        }
     }
-    assert!(lines >= 9, "the record has its logs");
+}
+
+/// The record: of each log, the form it is kept in, its bytes, its frames, each person's value opened with the keys
+/// beside it, what its events say, its checkpoints, and the subjects of its keys.
+fn logs_record() -> String {
+    let root = common::records::conformance().parent().expect("the repository").to_path_buf();
+    let mut found = Vec::new();
+    logs(&root.join("conformance/cases"), &root, &mut found);
+    logs(&root.join("conformance/spec/logs"), &root, &mut found);
+    found.sort_by(|a, b| skelpy_core::text::order(a, b));
+    let mut out = String::new();
+    for path in found {
+        let Json::Object(fields) = line_of(&path, &root) else { unreachable!("a line is an object") };
+        let mut line = vec![("log".to_string(), Json::Text(path))];
+        line.extend(fields);
+        out.push_str(&Json::Object(line).line());
+        out.push('\n');
+    }
+    out
+}
+
+#[test]
+fn every_log_reads_as_the_record_says() {
+    common::records::hold("logs.jsonl", &logs_record());
 }

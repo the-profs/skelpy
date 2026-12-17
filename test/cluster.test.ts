@@ -2,8 +2,7 @@
 // handed to the node of its effect's domain over a network that delays, duplicates, loses, reorders, and restarts.
 import { describe, expect, test } from "bun:test";
 import { createHmac } from "crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
-import { CLUSTER, clusterRecord } from "../scripts/cluster.ts";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
 import { encode } from "../src/value/codec.ts";
 import { tmpdir } from "os";
 import { dirname, join } from "path";
@@ -835,14 +834,3 @@ describe("a test on many nodes", () => {
     holds(`shared n = 0\neffect bump() {\n  allow anyone\n  n <- n + 1\n}\ntest "two windows are present" {\n  session anna\n  session luigi\n  expect presence.count == 2\n}\n`);
   });
 });
-
-// The record of what a simulated cluster does with the tests of the cases (conformance/spec/cluster.jsonl), which the
-// simulated network of the build in Rust is held to, is what it does today: a change of the network, of the runtime, or
-// of the cases writes it again, with `bun scripts/cluster.ts`.
-test("the record of what a simulated cluster does is current", () => {
-  const written = readFileSync(CLUSTER, "utf8").replaceAll("\r\n", "\n");
-  const now = clusterRecord();
-  const lines = written.split("\n");
-  const differs = now.split("\n").find((line, i) => line !== lines[i]) ?? null;
-  expect({ current: written === now, first: differs?.slice(0, 300) ?? null }).toEqual({ current: true, first: null });
-}, 120_000);

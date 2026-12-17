@@ -109,49 +109,53 @@ cargo run -p skelpy-conformance -- conformance/databases/postgres -- target/debu
 with their text, and bytes that are not a value; `seeds.json`, the first numbers and identities of some seeds of the
 simulation ([the generator of a seed](../docs/spec/seed.md)), which the runner makes with a generator of its own. The runner reads them with a reader of its own, written from the
 specification, and the TypeScript build's tests read them with its codec, so the two agree with the specification
-and with each other. `syntax.jsonl` is what the parser of the TypeScript build reads in each file of the programs of
-the cases, and in the texts the grammar writes at random: the items of each, by their kind, their name, their place,
-and the expressions that stand alone written back and written as the JSON a log hashed the steps of a migration with,
-by the hash of it, or its mistake, with its place, its help, and how many mistakes it is. `bun scripts/syntax.ts` writes it, `test/syntax.test.ts` says when it is not current, and the parser of the Rust
-build is held to it, `crates/skelpy-core/tests/syntax.rs`. `eval.jsonl` is what the evaluator of the TypeScript build
-gives of each program of the cases that compiles: the value each shared starts with, and each pure called ten times,
-as a server calls it, with the shared state, on arguments made from the kinds of its parameters, the first call on the
-first of each kind's values and the second on the last, so zero, the empty ones, the ends of 64 bits, and the longest
-text are reached, and the rest at random from a seed: each value as its bytes in hex, and a call that stops as what it
-says. `flows/eval/library` is a program of every expression the evaluator knows, for the record to call. `bun
-scripts/eval.ts` writes it, `test/eval.test.ts` says when it is not current, and the virtual machine of the Rust build
-is held to it, `crates/skelpy-runtime/tests/eval.rs`. `logs.jsonl` is what the TypeScript build reads of each log of
-the cases and of `spec/logs/`: the form it is kept in, its bytes as the journal reads them, its frames, each person's
-value opened with the keys beside it, its events written back and read under other names, what they wrote of each name,
-the messages and the jobs that wait after them, its checkpoints read and written back, and its keys, each by its
-SHA-256. `spec/logs/` holds logs the cases do not: `pages.log`, in SQLite, whose frames run from a few bytes to many
-pages, so its tables have pages of pages and rows over pages of their own; `wal.log`, whose commits are still in its
-write-ahead log, `wal.log-wal`, as a server that stopped without closing it leaves it; and `messages.log`, in the file,
-whose events send messages of every kind, take them, stop jobs, and send one again with other arguments. `bun scripts/logs.ts fixtures` makes them, and they are kept as made;
-`bun scripts/logs.ts` writes the record, `test/logs.test.ts` says when it is not current, and the reader of the Rust
-build is held to it, `crates/skelpy-runtime/tests/logs.rs`. `schema.jsonl` is what the TypeScript build says a log
-holds of each record of each program of the cases that compiles: its version, the hash of its migrations as a log
-writes it, the hash a log written before 0.4 holds, the hash under the names the program's renames had, and its fields,
-by which a log is opened by a program or refused. `bun scripts/schema.ts` writes it, `test/schema.test.ts` says when it
-is not current, and the schema of the Rust build is held to it, `crates/skelpy-runtime/tests/schema.rs`.
-`world.jsonl` is what the runtime of the TypeScript build does with each program of the cases that compiles: a world of
-a seed with two windows, `anna`'s and `bruno`'s, asked what a server asks of it when its windows send their frames,
-forty times, each step drawn from the seed: a call of an effect with arguments made from the kinds of its parameters,
-and an id that is sometimes one sent before, held as a window's call is until its answer is sent; the clock moved; a
-screen opened with arguments of its kinds; `back`; a value a window keeps set; a flow scrolled; a window hidden and
-woken; and one connected again from a place in the log, as after its connection dropped. Each step says
-what it answered and the frames each window was sent after it, and the last line of a program its state and the events
-of its log; a value of 64 bytes or fewer as its bytes, and a longer one as its length and the start of its SHA-256,
-which `bun scripts/world.ts --show <file>` prints whole. `bun scripts/world.ts` writes it, `test/world.test.ts` says when
-it is not current, and the world of the Rust build is held to it, `crates/skelpy-runtime/tests/world.rs`, but for the
-programs that reach a server of PostgreSQL or MySQL, which the first build waits for and the build in Rust asks at once
-until step B8.
-`cluster.jsonl` is what `skelpy test --simulate --nodes` of the TypeScript build does with each test of the programs of
-the cases that compile and can be placed on many nodes, on two and on three nodes with the seeds 1, 2, and 3: each line
-one run, what broke it or null, how many steps the network took, and the start of the SHA-256 of the steps, which
-`bun scripts/cluster.ts --show <file>` prints whole. `bun scripts/cluster.ts` writes it, `test/cluster.test.ts` says
-when it is not current, and the simulated network of the Rust build is held to it,
-`crates/skelpy-runtime/tests/cluster.rs`, but for the same programs.
+and with each other.
+
+The other records were written by the TypeScript build, and each held the Rust build to it while it was ported; now the
+test of the Rust build that holds it makes it whole, from the programs of the cases as they are, and says the first
+line that differs from it, and the same test run with `SKELPY_WRITE=1` writes it again, so a case added to the suite
+is in the records at once:
+
+```sh
+SKELPY_WRITE=1 cargo test -p skelpy-core --test syntax
+SKELPY_WRITE=1 cargo test -p skelpy-runtime --test eval --test schema --test world --test logs --test cluster
+```
+
+`syntax.jsonl` is what the parser reads in each file of the programs of the cases, in the order of their paths, and in
+the texts the grammar wrote at random (`scripts/lib/grammar/sample.ts`), which it keeps as they were written: the
+items of each, by their kind, their name, their place, and the expressions that stand alone written back and written as
+the JSON a log hashed the steps of a migration with, by the hash of it, or its mistake, with its place, its help, and
+how many mistakes it is; `crates/skelpy-core/tests/syntax.rs`. `eval.jsonl` is what the evaluator gives of each program
+of the cases that compiles: the value each shared starts with, and each pure called ten times, as a server calls it,
+with the shared state, on arguments made from the kinds of its parameters, the first call on the first of each kind's
+values and the second on the last, so zero, the empty ones, the ends of 64 bits, and the longest text are reached, and
+the rest at random from a seed of the program's file: each value as its bytes in hex, and a call that stops as what it
+says. `flows/eval/library` is a program of every expression the evaluator knows, for the record to call;
+`crates/skelpy-runtime/tests/eval.rs`. `logs.jsonl` is what is read of each log of the cases and of `spec/logs/`: the
+form it is kept in, its bytes as the journal reads them, its frames, each person's value opened with the keys beside
+it, its events written back and read under other names, what they wrote of each name, the messages and the jobs that
+wait after them, its checkpoints read and written back, and its keys, each by its SHA-256;
+`crates/skelpy-runtime/tests/logs.rs`. `spec/logs/` holds logs the cases do not, which the first build made and which
+are kept as made: `pages.log`, in SQLite, whose frames run from a few bytes to many pages, so its tables have pages of
+pages and rows over pages of their own; `wal.log`, whose commits are still in its write-ahead log, `wal.log-wal`, as a
+server that stopped without closing it leaves it; and `messages.log`, in the file, whose events send messages of every
+kind, take them, stop jobs, and send one again with other arguments. `schema.jsonl` is what a log holds of each record
+of each program of the cases that compiles: its version, the hash of its migrations as a log writes it, the hash a log
+written before 0.4 holds, the hash under the names the program's renames had, and its fields, by which a log is opened
+by a program or refused; `crates/skelpy-runtime/tests/schema.rs`. `world.jsonl` is what the runtime does with each
+program of the cases that compiles: a world of a seed with two windows, `anna`'s and `bruno`'s, asked what a server
+asks of it when its windows send their frames, forty times, each step drawn from the seed: a call of an effect with
+arguments made from the kinds of its parameters, and an id that is sometimes one sent before, held as a window's call
+is until its answer is sent; the clock moved; a screen opened with arguments of its kinds; `back`; a value a window
+keeps set; a flow scrolled; a window hidden and woken; and one connected again from a place in the log, as after its
+connection dropped. Each step says what it answered and the frames each window was sent after it, and the last line of
+a program its state and the events of its log; a value of 64 bytes or fewer as its bytes, and a longer one as its
+length and the start of its SHA-256; `crates/skelpy-runtime/tests/world.rs`, where `SKELPY_WORLD=<part of a file>`
+replays the record of the programs it names, step by step, with the first that differs shown whole. `cluster.jsonl` is
+what `skelpy test --simulate --nodes` does with each test of the programs of the cases that compile and can be placed
+on many nodes, on two and on three nodes with the seeds 1, 2, and 3: each line one run, what broke it or null, how many
+steps the network took, and the start of the SHA-256 of the steps; `crates/skelpy-runtime/tests/cluster.rs`, where
+`SKELPY_CLUSTER=<part of a file>` prints the steps of the runs of the programs it names.
 
 [The grammar](../docs/spec/grammar.md) is held by the files of the cases themselves: `test/grammar.test.ts` reads every
 `.sky`, `.skyview`, and icon of them with the grammar, and with the parser, and they agree on each, but where the
@@ -237,11 +241,9 @@ that ports that code, whose *Done when* waits on it. A program each test loads i
 | `databases` | `databases/`: the statements of `check --db`, and TLS in each mode, against PostgreSQL and MySQL in their jobs of CI; `flows/command/checkdb`, against SQLite | B7: `crates/skelpy-runtime/tests/sqlite.rs`, a file of SQLite reached by a world, and `postgres.rs` and `mysql.rs`, the clients against the servers of the jobs, each mode of TLS with them |
 | `diagnostics`, `errors`, `names`, `types`, `kinds`, `fields`, `moved`, `wire`, `widget` | harvest: what `check` says of each program; flows: `explain`, `check --fix` | B3, the checker's inside |
 | `durability`, `keys`, `store`, `person` | flows: logs of every store, a checkpoint, forget, copy, restore | B5 |
-| `eval` | none: it says `spec/eval.jsonl` is current | B4, by the record it holds current |
 | `for`, `lookup`, `owned`, `reads`, `relation`, `shapes`, `tenant`, `total`, `purpose` | harvest | B6, what a call does and what a window is sent |
 | `grammar` | the files of every program of the cases; `spec/syntax.jsonl` | B2: `crates/skelpy-core/tests/syntax.rs`, with the parser against the grammar by the texts it writes, and what is on a line |
 | `log` | the logs of `flows/logs`, read as `docs/spec/log.md` says | B5 |
-| `logs` | none: it says `spec/logs.jsonl` is current | B5, by the record it holds current |
 | `measure` | none: the measure of agents, a tool of the repository | B12, with the measure |
 | `modules`, `packages` | harvest; flows: `move`, `graph`, the packages | B3 and B10 |
 | `order` | none: the windows of `spec/world.jsonl` sort their flows in it | B6, the order of a flow's rows, in `crates/skelpy-core/src/value/order.rs` |
@@ -249,15 +251,12 @@ that ports that code, whose *Done when* waits on it. A program each test loads i
 | `outside` | harvest; the stand-ins at `memory://` in `spec/world.jsonl` | B7: the stand-ins by the record, and the clients over HTTP, with a world whose service answers from this machine, by `crates/skelpy-runtime/tests/http.rs` |
 | `protocols` | `docs/spec/protocols.md`, against the routes, the frames, and the tools; flows: windows, the operator, gates, a cluster, `mcp` | B8, B9, and B10, each with its side |
 | `recap` | harvest; flows where a fix is a command's | each with its area |
-| `schema` | none: it says `spec/schema.jsonl` is current | B6, by the record it holds current |
 | `simulate` | flows: `test --simulate`, `--seed`; `spec/seeds.json` | B6 |
 | `skelpy` | harvest; flows: windows, calls, the operator; `spec/eval.jsonl` | B4, a preview and a row read by its key, in `crates/skelpy-core/src/eval/`; B6 |
 | `surface` | harvest; flows: `surface`, `why` | B10 |
-| `syntax` | none: it says `spec/syntax.jsonl` is current | B2, by the record it holds current |
 | `update` | flows: `check --log`, a server that takes over | B6 and B8 |
 | `values` | `spec/values.json` | B1: `crates/skelpy-core/tests/bytes.rs` |
 | `views` | harvest; the checks in a browser | B9 |
-| `world` | none: it says `spec/world.jsonl` is current | B6, by the record it holds current |
 | `zones` | none: it says `crates/skelpy-core/data/zones.txt` is current, and that `offsets.txt` lists its zones and agrees with the system's calendar | B3 and B6, by the list and the table it holds current |
 
 The checks in a browser, in `scripts/` and each project, run whichever build `SKELPY_BIN` names, so they are cases

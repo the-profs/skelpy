@@ -111,9 +111,10 @@ pub fn argument_error(prog: &Program, effect: &str, all: &[Param], args: &[Value
     None
 }
 
-// The kind the checker found for a name, said the way a program says a type, so one check serves both; none for a
-// value of any kind, and for a secret, which no window or log holds.
-fn type_of(ty: &Ty, span: &crate::errors::Span) -> Option<SType> {
+/// The kind the checker found for a name, said the way a program says a type, so one check serves both; none for a
+/// value of any kind, and for a secret, which no window or log holds.
+#[must_use]
+pub fn type_of(ty: &Ty, span: &crate::errors::Span) -> Option<SType> {
     let plain = |name: &str| Some(SType { name: name.into(), arg: None, span: span.clone() });
     match &ty.kind {
         TyKind::Any | TyKind::Secret => None,
