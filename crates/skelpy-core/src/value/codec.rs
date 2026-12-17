@@ -21,6 +21,15 @@ const LOCKED: u8 = 14;
 const PERSONAL_UNTIL: u8 = 15;
 const LOCKED_UNTIL: u8 = 16;
 
+/// How deep the bytes of a value may nest, each list, record, `some`, and person's value one level: deeper bytes are
+/// not a value, and a value deeper has no bytes. It bounds what a window, a node, or a file can make a reader walk, so
+/// no bytes run a reader out of its stack.
+pub const MAX_DEPTH: usize = 512;
+
+/// How deep a value of a program may be, which a commit and a call's arguments are held to: what carries one, an
+/// event, a frame to a window, a checkpoint, nests it less than `MAX_DEPTH - VALUE_DEPTH` deeper.
+pub const VALUE_DEPTH: usize = MAX_DEPTH - 64;
+
 /// Why bytes are not a value.
 #[derive(Debug, PartialEq, Eq)]
 pub struct NotAValue(pub String);
@@ -31,12 +40,13 @@ pub struct NotAValue(pub String);
 /// # Errors
 /// When the bytes are not a value.
 pub fn int_field(bytes: &[u8], name: &str) -> Result<Option<i64>, NotAValue> {
-    let mut reader = Reader { bytes, at: 0 };
+    let mut reader = Reader { bytes, at: 0, depth: 0 };
     if reader.u8()? != REC {
         reader.at = 0;
         reader.skip()?;
         return if reader.at == bytes.len() { Ok(None) } else { Err(NotAValue("bytes after the value".to_string())) };
     }
+    reader.depth = 1;
     let mut found = None;
     for _ in 0..reader.count()? {
         let n = reader.u32()?;
@@ -54,7 +64,7 @@ pub fn int_field(bytes: &[u8], name: &str) -> Result<Option<i64>, NotAValue> {
     Ok(found)
 }
 
-/// Why a value has no bytes: a length that a `u32` does not hold.
+/// Why a value has no bytes: a length that a `u32` does not hold, or a nesting deeper than `MAX_DEPTH`.
 #[derive(Debug, PartialEq, Eq)]
 pub struct TooLong;
 
@@ -111,7 +121,7 @@ pub fn size(value: &Value) -> Result<usize, TooLong> {
 /// Bytes that are not one value, as the specification says: a kind byte it does not know, a length longer than the
 /// bytes left, a text that is not UTF-8, or bytes left after the value.
 pub fn decode(bytes: &[u8]) -> Result<Value, NotAValue> {
-    let mut reader = Reader { bytes, at: 0 };
+    let mut reader = Reader { bytes, at: 0, depth: 0 };
     let value = reader.value()?;
     if reader.at != bytes.len() {
         return Err(NotAValue(format!("{} bytes after the value", bytes.len() - reader.at)));
@@ -123,7 +133,7 @@ pub fn decode(bytes: &[u8]) -> Result<Value, NotAValue> {
 /// bytes that are not one, and where those start: the end of the bytes when all are values.
 #[must_use]
 pub fn decode_all(bytes: &[u8]) -> (Vec<Value>, usize) {
-    let mut reader = Reader { bytes, at: 0 };
+    let mut reader = Reader { bytes, at: 0, depth: 0 };
     let mut values = Vec::new();
     while reader.at < bytes.len() {
         let start = reader.at;
@@ -176,6 +186,13 @@ fn text(text: &str, out: &mut impl Sink) -> Result<(), TooLong> {
 }
 
 fn write(value: &Value, out: &mut impl Sink) -> Result<(), TooLong> {
+    written(value, out, 0)
+}
+
+fn written(value: &Value, out: &mut impl Sink, depth: usize) -> Result<(), TooLong> {
+    if depth >= MAX_DEPTH {
+        return Err(TooLong);
+    }
     match value {
         Value::None => out.byte(NONE),
         Value::Bool(b) => out.put(&[BOOL, u8::from(*b)]),
@@ -200,7 +217,7 @@ fn write(value: &Value, out: &mut impl Sink) -> Result<(), TooLong> {
             out.byte(LIST);
             length(items.len(), out)?;
             for item in items.iter() {
-                write(item, out)?;
+                written(item, out, depth + 1)?;
             }
         }
         Value::Rec(rec) => {
@@ -214,7 +231,7 @@ fn write(value: &Value, out: &mut impl Sink) -> Result<(), TooLong> {
             length(rec.len(), out)?;
             for (name, item) in rec.iter() {
                 text(name, out)?;
-                write(item, out)?;
+                written(item, out, depth + 1)?;
             }
         }
         Value::Tag(name) => {
@@ -223,7 +240,7 @@ fn write(value: &Value, out: &mut impl Sink) -> Result<(), TooLong> {
         }
         Value::Some(inner) => {
             out.byte(SOME);
-            write(inner, out)?;
+            written(inner, out, depth + 1)?;
         }
         Value::Personal(personal) => {
             if let Some(day) = personal.until {
@@ -232,8 +249,8 @@ fn write(value: &Value, out: &mut impl Sink) -> Result<(), TooLong> {
             } else {
                 out.byte(PERSONAL);
             }
-            write(&personal.subject, out)?;
-            write(&personal.value, out)?;
+            written(&personal.subject, out, depth + 1)?;
+            written(&personal.value, out, depth + 1)?;
         }
         Value::Forgotten => out.byte(FORGOTTEN),
         Value::Sealed => out.byte(SEALED),
@@ -244,7 +261,7 @@ fn write(value: &Value, out: &mut impl Sink) -> Result<(), TooLong> {
             } else {
                 out.byte(LOCKED);
             }
-            write(&locked.subject, out)?;
+            written(&locked.subject, out, depth + 1)?;
             length(locked.sealed.len(), out)?;
             out.put(&locked.sealed);
         }
@@ -255,6 +272,8 @@ fn write(value: &Value, out: &mut impl Sink) -> Result<(), TooLong> {
 struct Reader<'a> {
     bytes: &'a [u8],
     at: usize,
+    // How deep the value being read is nested.
+    depth: usize,
 }
 
 /// The names of fields and of records a thread read so far, each held once by all the records that have it, so the rows
@@ -343,6 +362,22 @@ impl<'a> Reader<'a> {
 
     // A value passed over: its bytes, as far as its kind and its lengths say, and nothing made of them.
     fn skip(&mut self) -> Result<(), NotAValue> {
+        self.enter()?;
+        let skipped = self.skip_inner();
+        self.depth -= 1;
+        skipped
+    }
+
+    // One level deeper, refused past `MAX_DEPTH`.
+    fn enter(&mut self) -> Result<(), NotAValue> {
+        if self.depth >= MAX_DEPTH {
+            return Err(NotAValue(format!("a value nested deeper than {MAX_DEPTH}")));
+        }
+        self.depth += 1;
+        Ok(())
+    }
+
+    fn skip_inner(&mut self) -> Result<(), NotAValue> {
         let kind = self.u8()?;
         match kind {
             NONE | FORGOTTEN | SEALED => {}
@@ -402,6 +437,13 @@ impl<'a> Reader<'a> {
     }
 
     fn value(&mut self) -> Result<Value, NotAValue> {
+        self.enter()?;
+        let value = self.value_inner();
+        self.depth -= 1;
+        value
+    }
+
+    fn value_inner(&mut self) -> Result<Value, NotAValue> {
         let kind = self.u8()?;
         Ok(match kind {
             NONE => Value::None,

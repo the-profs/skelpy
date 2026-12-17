@@ -134,3 +134,41 @@ fn values_one_after_another_are_read_up_to_the_first_that_is_not_one() {
     joined.extend([3, 9, 0, 0, 0]);
     assert_eq!(decode_all(&joined), (vec![Value::Int(1), Value::text("x")], whole));
 }
+
+// Bytes of lists one inside the other, `levels` deep, the innermost holding `none`.
+fn nested(levels: usize) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(levels * 5 + 1);
+    for _ in 1..levels {
+        bytes.extend_from_slice(&[6, 1, 0, 0, 0]);
+    }
+    bytes.push(0);
+    bytes
+}
+
+#[test]
+fn bytes_nested_deeper_than_a_reader_walks_are_not_a_value_and_run_no_reader_out_of_its_stack() {
+    use skelpy_core::value::codec::{MAX_DEPTH, size};
+    // As deep as a value may be: read, written again, and counted, in a build that is optimised on an eighth of the
+    // stack a server's threads have, 2 MiB; a build for debugging takes many times the stack for each level.
+    let stack = if cfg!(debug_assertions) { 64 << 20 } else { 256 << 10 };
+    let deepest = std::thread::Builder::new()
+        .stack_size(stack)
+        .spawn(|| {
+            let bytes = nested(MAX_DEPTH);
+            let value = decode(&bytes).expect("as deep as a value may be");
+            assert_eq!(encode(&value).expect("its bytes"), bytes);
+            assert_eq!(size(&value), Ok(bytes.len()));
+            assert!(!value.deeper_than(MAX_DEPTH) && value.deeper_than(MAX_DEPTH - 1));
+            assert_eq!(int_field(&bytes, "seq"), Ok(None));
+            // One deeper is refused, read or written, and so are the bytes a window could send to crash a reader.
+            assert!(decode(&nested(MAX_DEPTH + 1)).is_err());
+            assert!(int_field(&nested(MAX_DEPTH + 1), "seq").is_err());
+            assert!(decode(&nested(1_000_000)).is_err());
+            assert_eq!(decode_all(&nested(1_000_000)).0, Vec::<Value>::new());
+            let deeper = Value::List(vec![value].into());
+            assert!(encode(&deeper).is_err() && size(&deeper).is_err());
+        })
+        .expect("a thread")
+        .join();
+    assert!(deepest.is_ok());
+}

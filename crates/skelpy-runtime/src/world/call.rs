@@ -838,8 +838,21 @@ impl World {
                 rows: patch,
             });
         }
+        // A value of the state is no deeper than a log, a window, and a checkpoint read, with what carries it: a value
+        // written whole, or each row a collection's patch writes, three deeper than the patch, under its rows and its
+        // change. Only what the commit writes is walked.
+        // What is written and what is rewritten go together, one of each for each name.
+        let too_deep = written.iter().zip(&rewritten).any(|((_, value), change)| {
+            value.deeper_than(if change.rows.is_some() { codec::VALUE_DEPTH + 3 } else { codec::VALUE_DEPTH })
+        });
+        let written = Value::Rec(Rec::sorted(written));
+        if too_deep {
+            self.tells.truncate(tells_before);
+            self.server_log(format!("a value written nests deeper than {}", codec::VALUE_DEPTH));
+            return Outcome::Rejected("unavailable".into());
+        }
         // The cap is on what one commit writes: the changed rows of a collection, not the collection.
-        let bytes = codec::size(&Value::Rec(Rec::sorted(written))).unwrap_or(usize::MAX);
+        let bytes = codec::size(&written).unwrap_or(usize::MAX);
         if bytes > PATCH_MAX {
             self.tells.truncate(tells_before);
             self.server_log(format!("patch is {bytes} bytes, above {PATCH_MAX}"));

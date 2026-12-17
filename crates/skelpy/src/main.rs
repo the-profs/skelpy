@@ -53,11 +53,22 @@ fn main() -> ExitCode {
     // A built server is this command with a program after it: it serves that program, and is not a command.
     let carried = std::env::current_exe().map_or(Ok(None), |exe| build::carried_by(&exe));
     let name = argv.first().map(String::as_str);
-    let end = match carried {
-        Ok(Some(carried)) => build::serve_carried(carried, &argv),
-        Ok(None) => run(name, &argv),
-        Err(why) => End::Failed(why),
-    };
+    // A command runs on a thread of the stack a world takes, which the main thread's is not on every system: 1 MiB on
+    // Windows.
+    let end = std::thread::scope(|scope| {
+        std::thread::Builder::new()
+            .name("skelpy".into())
+            .stack_size(skelpy_runtime::THREAD_STACK)
+            .spawn_scoped(scope, || match carried {
+                Ok(Some(carried)) => build::serve_carried(carried, &argv),
+                Ok(None) => run(name, &argv),
+                Err(why) => End::Failed(why),
+            })
+            .map_or_else(
+                |err| End::Failed(format!("no thread to run on: {err}")),
+                |thread| thread.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
+            )
+    });
     match end {
         End::Code(code) => ExitCode::from(code),
         // A mistake in how a command was called is said with its usage.
