@@ -1,11 +1,8 @@
-//! The parser held to the one of the TypeScript build (docs/foundation-roadmap.md, step B2): every file of the
-//! programs of the conformance suite, and the texts the grammar writes at random, read to the same items, each by its
-//! kind, its name, its place, and its expression when it stands alone, or to the same mistake, at the same place, as
-//! `conformance/spec/syntax.jsonl` records them. That record says what the TypeScript parser reads, and its own test
-//! says it is current; the texts of the grammar are those the grammar's test gives that parser, so this parser agrees
-//! with the grammar as that one does.
+//! The parser held to the record of what a parser reads (conformance/spec/syntax.jsonl), which the parser of the
+//! TypeScript build wrote and this one writes now (docs/foundation-roadmap.md, steps B2 and B12): every file of the
+//! programs of the conformance suite, and the texts the grammar wrote at random, read to their items, each by its kind,
+//! its name, its place, and its expression when it stands alone, or to their mistake, at its place.
 
-use serde_json::{Value as Json, json};
 use skelpy_core::check::schema::expr_json;
 use skelpy_core::errors::CompileError;
 use skelpy_core::syntax::ast;
@@ -13,6 +10,7 @@ use skelpy_core::syntax::ast::{Item, ItemKind};
 use skelpy_core::syntax::parser::{item_kind, parse};
 use skelpy_core::syntax::show::show_expr;
 use skelpy_core::syntax::view::{parse_icon, parse_view};
+use skelpy_core::value::json::{Json, parse_json};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -59,19 +57,19 @@ fn sketch(item: &Item) -> Json {
         ItemKind::Invariant(ast::Invariant { expr, .. }) => Some(expr),
         _ => None,
     };
-    let mut out = json!({
-        "kind": item_kind(&item.kind),
-        "name": name_of(&item.kind),
-        "at": format!("{}:{}", item.span.line, item.span.col),
-    });
+    let mut out = vec![
+        ("kind".to_string(), Json::Text(item_kind(&item.kind).to_string())),
+        ("name".to_string(), Json::Text(name_of(&item.kind))),
+        ("at".to_string(), Json::Text(format!("{}:{}", item.span.line, item.span.col))),
+    ];
     if let Some(expr) = alone {
-        out["shown"] = json!(show_expr(expr));
-        out["json"] = json!(written_hash(expr));
+        out.push(("shown".to_string(), Json::Text(show_expr(expr))));
+        out.push(("json".to_string(), Json::Text(written_hash(expr))));
     }
     if item.exported {
-        out["exported"] = json!(true);
+        out.push(("exported".to_string(), Json::Bool(true)));
     }
-    out
+    Json::Object(out)
 }
 
 // An expression as the first build writes it as JSON, with where its parts are, hashed as a log before 0.4 hashed
@@ -85,7 +83,8 @@ fn written_hash(expr: &ast::Expr) -> String {
     format!("{hash:x}")
 }
 
-fn verdict(entry: &str, text: &str, file: &str) -> Json {
+// What a text reads to: its items, or its mistake.
+fn verdict(entry: &str, text: &str, file: &str) -> (String, Json) {
     let file: Arc<str> = Arc::from(file);
     let read: Result<Vec<Item>, CompileError> = match entry {
         "module" => parse(text, Some(&file)),
@@ -93,52 +92,103 @@ fn verdict(entry: &str, text: &str, file: &str) -> Json {
         _ => parse_icon(text, &file).map(|item| vec![item]),
     };
     match read {
-        Ok(items) => json!({ "items": items.iter().map(sketch).collect::<Vec<_>>() }),
+        Ok(items) => ("items".to_string(), Json::List(items.iter().map(sketch).collect())),
         Err(err) => {
-            let mut mistake = json!({
-                "reason": err.reason,
-                "at": format!("{}:{}", err.span.line, err.span.col),
-                "count": err.all.len().max(1),
-            });
+            let mut mistake = vec![
+                ("reason".to_string(), Json::Text(err.reason.clone())),
+                ("at".to_string(), Json::Text(format!("{}:{}", err.span.line, err.span.col))),
+            ];
             if let Some(help) = &err.help {
-                mistake["help"] = json!(help);
+                mistake.push(("help".to_string(), Json::Text(help.clone())));
             }
-            json!({ "mistake": mistake })
+            mistake.push(("count".to_string(), Json::Int(i64::try_from(err.all.len().max(1)).expect("a count"))));
+            ("mistake".to_string(), Json::Object(mistake))
         }
     }
 }
 
-#[test]
-fn every_program_of_the_cases_and_every_text_of_the_grammar_is_read_as_the_typescript_build_reads_it() {
-    let record = std::fs::read_to_string(root().join("conformance/spec/syntax.jsonl")).expect("the record");
-    let cases = root().join("conformance/cases");
-    let mut wrong = Vec::new();
-    let mut read = 0;
-    for line in record.lines() {
-        let expected: Json = serde_json::from_str(line).expect("a line of JSON");
-        let file = expected["file"].as_str().expect("a file");
-        let entry = expected["entry"].as_str().expect("an entry");
-        let text = match expected["text"].as_str() {
-            Some(text) => text.to_string(),
-            None => std::fs::read_to_string(cases.join(file)).expect("a file of the cases"),
+// Each file of the programs of the cases the grammar is of, by its path from the cases with `/`, and its rule: a
+// module, a view, or an icon of an `icons` folder; in the order of their UTF-16.
+fn program_files(dir: &Path, cases: &Path, out: &mut Vec<(String, &'static str)>) {
+    for entry in std::fs::read_dir(dir).expect("a folder").flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            program_files(&path, cases, out);
+            continue;
+        }
+        let name = path.strip_prefix(cases).expect("in the cases").to_string_lossy().replace('\\', "/");
+        // Written in lower case, as the compiler reads them.
+        let extension = path.extension().and_then(|ext| ext.to_str()).unwrap_or("");
+        let rule = if extension == "sky" {
+            "module"
+        } else if extension == "skyview" {
+            "view"
+        } else if extension == "svg" && (name.starts_with("icons/") || name.contains("/icons/")) {
+            "icon"
+        } else {
+            continue;
         };
-        let mut got = verdict(entry, &text, file);
-        got["file"] = json!(file);
-        got["entry"] = json!(entry);
-        if let Some(text) = expected.get("text") {
-            got["text"] = text.clone();
-        }
-        if got != expected {
-            wrong.push(format!("expected {expected}\n     got {got}"));
-        }
-        read += 1;
+        out.push((name, rule));
     }
-    assert!(read > 3000, "{read} texts");
+}
+
+fn line(file: &str, entry: &str, text: Option<&str>, read: (String, Json)) -> String {
+    let mut fields =
+        vec![("file".to_string(), Json::Text(file.to_string())), ("entry".to_string(), Json::Text(entry.to_string()))];
+    if let Some(text) = text {
+        fields.push(("text".to_string(), Json::Text(text.to_string())));
+    }
+    fields.push(read);
+    Json::Object(fields).line()
+}
+
+/// The record: every file of the programs of the cases, read; then the texts the grammar wrote at random
+/// (`scripts/lib/grammar/sample.ts`), which the record keeps as they were written and this build reads again.
+fn syntax_record() -> String {
+    let cases = root().join("conformance/cases");
+    let mut files = Vec::new();
+    program_files(&cases, &cases, &mut files);
+    files.sort_by(|a, b| skelpy_core::text::order(&a.0, &b.0));
+    let mut out = String::new();
+    for (file, entry) in &files {
+        let text = std::fs::read_to_string(cases.join(file)).expect("a file of the cases");
+        out.push_str(&line(file, entry, None, verdict(entry, &text, file)));
+        out.push('\n');
+    }
+    let held = std::fs::read_to_string(root().join("conformance/spec/syntax.jsonl")).unwrap_or_default();
+    for held in held.lines() {
+        let held = parse_json(held).expect("a line of JSON");
+        let Json::Object(fields) = &held else { continue };
+        let get = |name: &str| {
+            fields.iter().find(|(key, _)| key == name).and_then(|(_, value)| match value {
+                Json::Text(text) => Some(text.clone()),
+                _ => None,
+            })
+        };
+        let (Some(file), Some(entry), Some(text)) = (get("file"), get("entry"), get("text")) else { continue };
+        out.push_str(&line(&file, &entry, Some(&text), verdict(&entry, &text, &file)));
+        out.push('\n');
+    }
+    out
+}
+
+#[test]
+fn every_program_of_the_cases_and_every_text_of_the_grammar_is_read_as_the_record_says() {
+    let made = syntax_record();
+    assert!(made.lines().count() > 3000, "{} texts", made.lines().count());
+    let path = root().join("conformance/spec/syntax.jsonl");
+    if std::env::var_os("SKELPY_WRITE").is_some() {
+        std::fs::write(&path, &made).expect("the record is written");
+        return;
+    }
+    let held = std::fs::read_to_string(&path).expect("the record");
+    let first = held.lines().zip(made.lines()).position(|(a, b)| a != b);
     assert!(
-        wrong.is_empty(),
-        "{} of {read} differ:\n{}",
-        wrong.len(),
-        wrong.iter().take(15).cloned().collect::<Vec<_>>().join("\n")
+        held == made,
+        "conformance/spec/syntax.jsonl is not what this build reads, from line {}; `SKELPY_WRITE=1 cargo test` writes it:\n  held {}\n  made {}",
+        first.map_or(held.lines().count().min(made.lines().count()), |at| at) + 1,
+        first.and_then(|at| held.lines().nth(at)).unwrap_or(""),
+        first.and_then(|at| made.lines().nth(at)).unwrap_or(""),
     );
 }
 

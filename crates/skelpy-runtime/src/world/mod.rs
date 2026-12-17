@@ -596,6 +596,12 @@ impl World {
         true
     }
 
+    /// How many jobs of `after` wait for their time.
+    #[must_use]
+    pub fn jobs_waiting(&self) -> usize {
+        self.st.pending.len()
+    }
+
     /// Where the log is: the number of its last event.
     #[must_use]
     pub fn seq(&self) -> i64 {
