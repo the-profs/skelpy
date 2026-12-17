@@ -235,6 +235,8 @@ impl World {
         token: &str,
         id: Option<&str>,
     ) -> super::serve::Delivered {
+        let now = self.st.now();
+        self.gate_keys.let_go(now);
         let duplicate = self.gate_keys.contains(token);
         let outcome = self.take_once(gate, effect, args, token, id);
         super::serve::Delivered { outcome, duplicate, why: None, away: None }
@@ -265,9 +267,8 @@ impl World {
         };
         self.turn.gate_key = outer;
         if self.st.seq > before {
-            self.gate_keys.insert(token.to_string());
             let now = self.st.now();
-            self.gate_seen.insert(token.to_string(), now);
+            self.gate_keys.take(token.to_string(), now);
         }
         outcome
     }

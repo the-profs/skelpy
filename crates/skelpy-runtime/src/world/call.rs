@@ -254,9 +254,8 @@ impl World {
             }
             Origin::Gate(token) => {
                 if self.st.seq > before {
-                    self.gate_keys.insert(token.clone());
                     let now = self.st.now();
-                    self.gate_seen.insert(token, now);
+                    self.gate_keys.take(token, now);
                 }
             }
         }
@@ -1089,7 +1088,7 @@ impl World {
         self.st.outbox =
             fold_crossings(std::slice::from_ref(&event), outbox, &mut self.done_cross, &mut self.cross_hash, true);
         if event.gate_key.starts_with(CROSS) {
-            self.gate_keys.insert(event.gate_key.clone());
+            self.gate_keys.take(event.gate_key.clone(), event.time);
         }
         self.reindex_event(rewritten);
     }

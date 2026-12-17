@@ -14,6 +14,7 @@ mod crossing;
 mod disk;
 mod flow;
 pub mod forget;
+mod gatekeys;
 mod journal;
 mod network;
 mod node;
@@ -363,8 +364,7 @@ pub struct World {
     forced_as: Option<Arc<str>>,
     tells: Vec<Tell>,
     last_outcome: Outcome,
-    gate_keys: HashSet<String>,
-    gate_seen: HashMap<String, i64>,
+    gate_keys: gatekeys::GateKeys,
     usage: queue::Buckets,
     cross_hash: skelpy_core::map::Map<String, String>,
     done_cross: skelpy_core::map::Set<String>,
@@ -479,6 +479,7 @@ impl World {
 
     // A world of a program with the name its messages are sent from, as a node of a cluster when it is one.
     fn made(prog: Arc<Program>, ids: Ids, origin: String, node: Option<Box<node::Node>>) -> World {
+        let gate_keys = gatekeys::GateKeys::new(&prog);
         let c = Arc::new(Compiled::new(&prog));
         let count = c.shared.len();
         let effect_texts = c.effect_at.keys().map(|name| (name.clone(), Value::text(&**name))).collect();
@@ -508,8 +509,7 @@ impl World {
             forced_as: None,
             tells: Vec::new(),
             last_outcome: Outcome::Done(Value::None),
-            gate_keys: HashSet::new(),
-            gate_seen: HashMap::new(),
+            gate_keys,
             usage: queue::Buckets::default(),
             cross_hash: skelpy_core::map::Map::default(),
             done_cross: skelpy_core::map::Set::default(),

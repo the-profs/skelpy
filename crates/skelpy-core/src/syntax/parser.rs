@@ -1560,6 +1560,12 @@ impl Parser {
         let key = self.eat_id()?;
         self.eat_sym(":")?;
         self.ty()?;
+        let keep = if self.is_id("keep") {
+            self.i += 1;
+            Some(self.duration()?)
+        } else {
+            None
+        };
         let was = self.was()?;
         self.eat_sym("{")?;
         let mut calls = Vec::new();
@@ -1568,7 +1574,7 @@ impl Parser {
             calls.push(GateCall { name: call, params: self.params()? });
         }
         self.eat_sym("}")?;
-        Ok(item(span, ItemKind::Gate(ast::Gate { name, secret, key, calls, was })))
+        Ok(item(span, ItemKind::Gate(ast::Gate { name, secret, key, keep, calls, was })))
     }
 
     // ---- the setup of a view ----

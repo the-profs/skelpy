@@ -140,7 +140,7 @@ Each change is declared where it applies, said by `skelpy map` and the security 
 
 **C5. The log archived (rule 4).** Old segments moved to an archive, each sealed by the hash of the one before it, and a retention the program declares for events with nothing personal in them.
 
-**C6. The program's bounds (rules 8 and 18).** The numbers written where they apply; a flow that pages past 100 rows; the threshold of a `declassify`, never below three.
+**C6. The program's bounds (rules 8 and 18).** The numbers written where they apply; a flow that pages past 100 rows; the threshold of a `declassify`, never below three. The first of them came before it: how long a gate keeps the keys of the messages it took, `keep 90.days`, thirty days unless it says, where it kept them for ever.
 
 ## Stage D. The language
 

@@ -1,0 +1,10 @@
+about = "a gate keeps the keys of the messages it took thirty days, or as long as it says with keep, so a message sent again in that time is not run again and one sent after it is; a gate keeps them a day at least"
+
+[[step]]
+run = ["test", "app.sky"]
+
+[[step]]
+run = ["test", "app.sky", "--simulate", "--runs", "50"]
+
+[[step]]
+run = ["check", "short.sky"]

@@ -1096,6 +1096,8 @@ pub struct Gate {
     pub secret: String,
     /// The field of the key.
     pub key: String,
+    /// How long a key it took is kept, so that the message sent again is not run again, in milliseconds: `keep 90.days`.
+    pub keep: Option<f64>,
     /// The calls it takes.
     pub calls: Vec<GateCall>,
     /// The names the log knew.

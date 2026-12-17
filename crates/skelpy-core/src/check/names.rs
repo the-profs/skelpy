@@ -135,6 +135,25 @@ pub fn check_names(items: &[Item], outside: &[(String, String)], tenant: bool) -
                 scope.expr(allow)?;
             }
             ItemKind::Gate(gate) => {
+                // The log keeps the keys of the messages between effects under `cross`, beside the keys of the gates.
+                if gate.name == "cross" {
+                    return fail_help(
+                        &item.span,
+                        "cross names the keys of the messages between effects in the log, and is not a gate's name",
+                        "gate payments ...",
+                    );
+                }
+                // Another system sends a message again for days, so a gate keeps its keys a day at least.
+                if gate.keep.is_some_and(|keep| keep < GATE_KEEP_LEAST) {
+                    return fail_help(
+                        &item.span,
+                        format!(
+                            "gate {} keeps its keys a day at least, as another system sends a message again for days",
+                            gate.name
+                        ),
+                        format!("gate {} ... keep 30.days", gate.name),
+                    );
+                }
                 for call in &gate.calls {
                     let params: Vec<(&str, &Span)> = call.params.iter().map(|p| (p.name.as_str(), &p.span)).collect();
                     once(&params, "parameter", "")?;
@@ -145,6 +164,9 @@ pub fn check_names(items: &[Item], outside: &[(String, String)], tenant: bool) -
     }
     Ok(())
 }
+
+/// The least time a gate keeps the keys it took, a day.
+pub const GATE_KEEP_LEAST: f64 = 86_400_000.0;
 
 fn declare(names: &mut Names, items: &[Item]) -> Result<()> {
     let mut tests: HashMap<&str, &Span> = HashMap::new();

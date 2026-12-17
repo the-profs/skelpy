@@ -22,6 +22,12 @@
 {"file":"flows/command/every/app.sky","test":"a job of after runs at its time, among the jobs of every","nodes":3,"seed":1,"broken":null,"steps":18,"trace":"bcab7a8f2f8d8d03d3ac8805"}
 {"file":"flows/command/every/app.sky","test":"a job of after runs at its time, among the jobs of every","nodes":3,"seed":2,"broken":null,"steps":14,"trace":"089204f084ab96d061cad154"}
 {"file":"flows/command/every/app.sky","test":"a job of after runs at its time, among the jobs of every","nodes":3,"seed":3,"broken":null,"steps":15,"trace":"2b197e1cdc50ab21dd8715c3"}
+{"file":"flows/command/gate-keys/app.sky","test":"a key is kept thirty days, unless its gate says","nodes":2,"seed":1,"broken":null,"steps":38,"trace":"3c195280250ebea8d5538b8c"}
+{"file":"flows/command/gate-keys/app.sky","test":"a key is kept thirty days, unless its gate says","nodes":2,"seed":2,"broken":null,"steps":36,"trace":"911e21b243d8ebbfab21a52e"}
+{"file":"flows/command/gate-keys/app.sky","test":"a key is kept thirty days, unless its gate says","nodes":2,"seed":3,"broken":null,"steps":29,"trace":"a9c7eb954e0b86f7663bfd3d"}
+{"file":"flows/command/gate-keys/app.sky","test":"a key is kept thirty days, unless its gate says","nodes":3,"seed":1,"broken":null,"steps":46,"trace":"706be1f5587f0eb66829edb6"}
+{"file":"flows/command/gate-keys/app.sky","test":"a key is kept thirty days, unless its gate says","nodes":3,"seed":2,"broken":null,"steps":42,"trace":"634c8224e32308bf0787e9bb"}
+{"file":"flows/command/gate-keys/app.sky","test":"a key is kept thirty days, unless its gate says","nodes":3,"seed":3,"broken":null,"steps":39,"trace":"d111b0eef07a758b4d0b2806"}
 {"file":"flows/command/move/app.sky","test":"a total","nodes":2,"seed":1,"broken":null,"steps":3,"trace":"c9ad11ae51b0d841da19093e"}
 {"file":"flows/command/move/app.sky","test":"a total","nodes":2,"seed":2,"broken":null,"steps":3,"trace":"85406bca46bd9cf86da8dcbb"}
 {"file":"flows/command/move/app.sky","test":"a total","nodes":2,"seed":3,"broken":null,"steps":3,"trace":"85406bca46bd9cf86da8dcbb"}
