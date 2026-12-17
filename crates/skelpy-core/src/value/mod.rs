@@ -8,9 +8,11 @@ pub mod json;
 pub mod list;
 pub mod order;
 pub mod personal;
+pub mod rec;
 pub mod tree;
 
 use list::List;
+pub use rec::{Rec, Shape};
 
 use std::sync::Arc;
 
@@ -41,8 +43,9 @@ pub enum Value {
     },
     /// Values in order, persistent and indexed by the key each answers to (`list`).
     List(List),
-    /// Fields in order, with a type's name and its version or without.
-    Rec(Arc<Rec>),
+    /// Fields in order, with a type's name and its version or without, in one allocation after a shape that records of
+    /// the same names share (`rec`).
+    Rec(Rec),
     /// A tag of an enum, by its name, `Paid` or `orders.Paid`.
     Tag(Arc<str>),
     /// An `Option` that holds a value.
@@ -94,15 +97,6 @@ pub struct Locked {
     pub until: Option<i64>,
 }
 
-/// A record: its fields in order, and its type with its version when it says one.
-#[derive(Clone, Debug, Default)]
-pub struct Rec {
-    /// The fields, each a name and a value.
-    pub fields: Vec<(Arc<str>, Value)>,
-    /// The record's type and its version, `Order@2`, or none.
-    pub ty: Option<(Arc<str>, i64)>,
-}
-
 /// A person's value.
 #[derive(Clone, Debug)]
 pub struct Personal {
@@ -118,21 +112,6 @@ pub struct Personal {
     pub readers: Vec<Value>,
 }
 
-impl Rec {
-    /// A record without a type, its fields in the order of their names, as the log writes the records it makes.
-    #[must_use]
-    pub fn sorted(mut fields: Vec<(Arc<str>, Value)>) -> Rec {
-        fields.sort_by(|a, b| crate::text::order(&a.0, &b.0));
-        Rec { fields, ty: None }
-    }
-
-    /// A field, by its name: the first of that name.
-    #[must_use]
-    pub fn get(&self, name: &str) -> Option<&Value> {
-        self.fields.iter().find(|(key, _)| **key == *name).map(|(_, value)| value)
-    }
-}
-
 impl PartialEq for Value {
     fn eq(&self, other: &Value) -> bool {
         match (self, other) {
@@ -143,7 +122,7 @@ impl PartialEq for Value {
             (Value::Id(a), Value::Id(b)) => a == b,
             (Value::Money { amount: a, currency: x }, Value::Money { amount: b, currency: y }) => a == b && x == y,
             (Value::List(a), Value::List(b)) => a == b,
-            (Value::Rec(a), Value::Rec(b)) => a.ty == b.ty && a.fields == b.fields,
+            (Value::Rec(a), Value::Rec(b)) => a == b,
             (Value::Some(a), Value::Some(b)) => a == b,
             (Value::Personal(a), Value::Personal(b)) => {
                 a.subject == b.subject && a.value == b.value && a.until == b.until
@@ -204,11 +183,8 @@ impl Value {
         match self {
             Value::List(items) => Value::List(items.iter().cloned().map(&mut *change).collect()),
             Value::Rec(rec) => {
-                let rec = Arc::unwrap_or_clone(rec);
-                Value::Rec(Arc::new(Rec {
-                    fields: rec.fields.into_iter().map(|(key, child)| (key, change(child))).collect(),
-                    ty: rec.ty,
-                }))
+                let values: Vec<Value> = rec.values().iter().cloned().map(&mut *change).collect();
+                Value::Rec(rec.with_values(values.into_iter()))
             }
             Value::Some(inner) => Value::Some(Arc::new(change(Arc::unwrap_or_clone(inner)))),
             Value::Personal(personal) => {
@@ -243,13 +219,13 @@ impl Value {
                 Some(Value::List(next))
             }
             Value::Rec(rec) => {
-                let mut fields: Option<Vec<(Arc<str>, Value)>> = None;
-                for (at, (key, child)) in rec.fields.iter().enumerate() {
+                let mut values: Option<Vec<Value>> = None;
+                for (at, child) in rec.values().iter().enumerate() {
                     if let Some(next) = change(child) {
-                        fields.get_or_insert_with(|| rec.fields.clone())[at] = (key.clone(), next);
+                        values.get_or_insert_with(|| rec.values().to_vec())[at] = next;
                     }
                 }
-                fields.map(|fields| Value::Rec(Arc::new(Rec { fields, ty: rec.ty.clone() })))
+                values.map(|values| Value::Rec(rec.with_values(values.into_iter())))
             }
             Value::Some(inner) => change(inner).map(|next| Value::Some(Arc::new(next))),
             Value::Personal(personal) => change(&personal.value).map(|next| {
@@ -272,7 +248,7 @@ impl Value {
         }
         match self {
             Value::List(items) => items.iter().any(|child| child.any(test)),
-            Value::Rec(rec) => rec.fields.iter().any(|(_, child)| child.any(test)),
+            Value::Rec(rec) => rec.values().iter().any(|child| child.any(test)),
             Value::Some(inner) => inner.any(test),
             Value::Personal(personal) => personal.value.any(test),
             _ => false,
@@ -282,7 +258,7 @@ impl Value {
     /// Whether the value holds a record with a field of that name.
     #[must_use]
     pub fn has_field(&self, name: &str) -> bool {
-        self.any(&|item| matches!(item, Value::Rec(rec) if rec.fields.iter().any(|(key, _)| **key == *name)))
+        self.any(&|item| matches!(item, Value::Rec(rec) if rec.shape().position(name).is_some()))
     }
 
     /// An `Id` as its 32 hex digits, small: the key it is kept under, and how `skelpy call` and a screen's address
@@ -306,7 +282,7 @@ impl Value {
             Value::Id(_) => "Id".to_string(),
             Value::Money { currency, .. } => format!("Money[{}]", currency.as_str().to_ascii_lowercase()),
             Value::List(_) => "List".to_string(),
-            Value::Rec(rec) => rec.ty.as_ref().map_or_else(|| "a record".to_string(), |(name, _)| name.to_string()),
+            Value::Rec(rec) => rec.ty().as_ref().map_or_else(|| "a record".to_string(), |(name, _)| name.to_string()),
             Value::Tag(name) => name.to_string(),
             Value::None => "none".to_string(),
             Value::Some(_) => "some".to_string(),
@@ -358,7 +334,7 @@ impl Value {
             Value::List(items) => format!("[{}]", items.iter().map(Value::show).collect::<Vec<_>>().join(", ")),
             Value::Rec(rec) => format!(
                 "{{ {} }}",
-                rec.fields.iter().map(|(key, value)| format!("{key}: {}", value.show())).collect::<Vec<_>>().join(", ")
+                rec.iter().map(|(key, value)| format!("{key}: {}", value.show())).collect::<Vec<_>>().join(", ")
             ),
         }
     }
@@ -500,7 +476,7 @@ mod tests {
     }
 
     fn rec(fields: &[(&str, Value)]) -> Value {
-        Value::Rec(Arc::new(Rec::sorted(fields.iter().map(|(key, value)| ((*key).into(), value.clone())).collect())))
+        Value::Rec(Rec::sorted(fields.iter().map(|(key, value)| ((*key).into(), value.clone())).collect()))
     }
 
     #[test]

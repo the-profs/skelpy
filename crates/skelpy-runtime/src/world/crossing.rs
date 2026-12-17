@@ -9,7 +9,6 @@ use skelpy_core::map::{Map, Set};
 use skelpy_core::syntax::ast::Source;
 use skelpy_core::value::personal::subjects;
 use skelpy_core::value::{Rec, Value};
-use std::sync::Arc;
 
 /// How many writes a database takes at once; the others wait in the outbox, in their order.
 const WRITERS: usize = 8;
@@ -507,7 +506,7 @@ impl World {
             args: Value::List(people.into()),
             result: Value::None,
             reads: Value::List(Vec::new().into()),
-            writes: Value::Rec(Arc::new(Rec::default())),
+            writes: Value::Rec(Rec::empty()),
             schema: self.schema(),
             schedule: Value::List(schedule.into()),
             gate_key,

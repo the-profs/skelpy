@@ -702,7 +702,7 @@ fn collect_subjects(values: &[Value], visit: &mut impl FnMut(String)) {
         match value {
             Value::Personal(personal) => visit(personal.subject.key()),
             Value::List(items) => items.iter().for_each(|item| walk(item, visit)),
-            Value::Rec(rec) => rec.fields.iter().for_each(|(_, item)| walk(item, visit)),
+            Value::Rec(rec) => rec.iter().for_each(|(_, item)| walk(item, visit)),
             Value::Some(inner) => walk(inner, visit),
             _ => {}
         }

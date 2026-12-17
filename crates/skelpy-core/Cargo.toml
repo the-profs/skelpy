@@ -9,6 +9,8 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+# A record in one allocation after its shape, by a pointer of one word.
+triomphe = { version = "0.1", default-features = false }
 # The maps of what runs, hashed fast and seeded at random.
 foldhash.workspace = true
 # The kinds of mistakes are told by patterns of their reasons.

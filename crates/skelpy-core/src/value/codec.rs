@@ -166,15 +166,15 @@ fn write(value: &Value, out: &mut impl Sink) -> Result<(), TooLong> {
             }
         }
         Value::Rec(rec) => {
-            if let Some((name, version)) = &rec.ty {
+            if let Some((name, version)) = &rec.ty() {
                 out.byte(TYPED);
                 text(name, out)?;
                 out.put(&version.to_le_bytes());
             } else {
                 out.byte(REC);
             }
-            length(rec.fields.len(), out)?;
-            for (name, item) in &rec.fields {
+            length(rec.len(), out)?;
+            for (name, item) in rec.iter() {
                 text(name, out)?;
                 write(item, out)?;
             }
@@ -331,11 +331,11 @@ impl<'a> Reader<'a> {
                 }
                 Value::List(items.into())
             }
-            REC => Value::Rec(Arc::new(Rec { fields: self.fields()?, ty: None })),
+            REC => Value::Rec(Rec::new(self.fields()?, None)),
             TYPED => {
                 let name = self.name()?;
                 let version = self.i64()?;
-                Value::Rec(Arc::new(Rec { ty: Some((name, version)), fields: self.fields()? }))
+                Value::Rec(Rec::new(self.fields()?, Some((name, version))))
             }
             TAG => Value::Tag(self.name()?),
             SOME => Value::Some(Arc::new(self.value()?)),

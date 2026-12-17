@@ -7,8 +7,8 @@ use super::{Thrown, Touched, World};
 use skelpy_core::check::program::Tenant;
 use skelpy_core::check::relation::{allow_of, reads_guests};
 use skelpy_core::syntax::ast;
-use skelpy_core::value::Value;
 use skelpy_core::value::list::{List, Slot};
+use skelpy_core::value::{Rec, Value};
 use std::collections::HashSet;
 use std::sync::Arc;
 
@@ -76,14 +76,14 @@ pub(crate) fn view_of(by: &str, value: &Value, place: &Place) -> Value {
 // build tells two objects apart; a row that is not a record by its value.
 fn same_row_held(a: &Value, b: &Value) -> bool {
     match (a, b) {
-        (Value::Rec(a), Value::Rec(b)) => Arc::ptr_eq(a, b),
+        (Value::Rec(a), Value::Rec(b)) => Rec::ptr_eq(a, b),
         _ => a == b,
     }
 }
 
 fn holds(rows: &List, row: &Value, pointers: &HashSet<usize>) -> bool {
     match row {
-        Value::Rec(rec) => pointers.contains(&(Arc::as_ptr(rec) as usize)),
+        Value::Rec(rec) => pointers.contains(&rec.addr()),
         _ => rows.iter().any(|held| same_row_held(held, row)),
     }
 }
@@ -91,7 +91,7 @@ fn holds(rows: &List, row: &Value, pointers: &HashSet<usize>) -> bool {
 fn pointers(rows: &List) -> HashSet<usize> {
     rows.iter()
         .filter_map(|row| match row {
-            Value::Rec(rec) => Some(Arc::as_ptr(rec) as usize),
+            Value::Rec(rec) => Some(rec.addr()),
             _ => None,
         })
         .collect()
@@ -261,9 +261,7 @@ impl World {
                 let kind = skelpy_core::log::event::text_of(&op, "op");
                 let Value::Rec(rec) = &op else { return op };
                 if (kind == "after" || kind == "then") && op.field("tenant").is_none() {
-                    let mut rec = (**rec).clone();
-                    rec.fields.push(("tenant".into(), id.clone()));
-                    Value::Rec(Arc::new(rec))
+                    Value::Rec(rec.with_field(&"tenant".into(), id.clone()))
                 } else {
                     op
                 }

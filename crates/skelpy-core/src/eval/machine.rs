@@ -6,7 +6,7 @@ use super::library::{Bin, bin, checked, chosen, library, mean, order, parse_int}
 use super::{Global, Hooks, Names, Stop};
 use crate::text;
 use crate::value::tree::Cursor;
-use crate::value::{Rec, Value};
+use crate::value::{Rec, Shape, Value};
 use std::sync::Arc;
 
 /// A machine, which keeps its stack between runs so a run does not make one.
@@ -18,6 +18,9 @@ pub struct Machine {
     // The walks of the lists the loops being run go over, the innermost last.
     walks: Vec<Cursor<u64, Value>>,
     depth: usize,
+    // For each name of a field the code reads, the shape of the record it was last read of and its place there: a
+    // loop over rows of one kind finds each field where it found it the row before, without comparing names.
+    places: Vec<Option<(Arc<Shape>, usize)>>,
 }
 
 // What a run reads: the code, the hooks, and the names.
@@ -294,16 +297,15 @@ impl Machine {
                 }
                 Op::Field { name, blank, end } => {
                     let value = self.pop();
-                    if let Some(field) = field_of(&value, &code.strs[name as usize], blank)? {
+                    if let Some(field) = field_of(&mut self.places, &value, &code.strs[name as usize], name, blank)? {
                         self.stack.push(field);
                         pc = end as usize;
                     }
                 }
                 Op::LocalField { slot, name, blank, end } => {
                     // A field of a name of the frame is read where the name is kept, and only the field is copied.
-                    if let Some(field) =
-                        field_of(&self.frames[base + usize::from(slot)], &code.strs[name as usize], blank)?
-                    {
+                    let value = &self.frames[base + usize::from(slot)];
+                    if let Some(field) = field_of(&mut self.places, value, &code.strs[name as usize], name, blank)? {
                         self.stack.push(field);
                         pc = end as usize;
                     }
@@ -344,7 +346,7 @@ impl Machine {
                         .collect();
                     self.stack.truncate(first);
                     let ty = Some((record.name.clone(), run.hooks.version(&record.name).unwrap_or(1)));
-                    self.stack.push(Value::Rec(Arc::new(Rec { fields, ty })));
+                    self.stack.push(Value::Rec(Rec::new(fields, ty)));
                 }
                 Op::IfMessage { name, other } => {
                     if !run.hooks.is_message(&code.strs[name as usize]) {
@@ -549,7 +551,13 @@ impl Machine {
 
 // A field of a value, and of what an Option holds: none of none; nothing when it is forgotten and the code that
 // follows says what it reads as, which the checker wrote: a forgotten value no longer counts.
-fn field_of(value: &Value, name: &str, blank: bool) -> Result<Option<Value>, Stop> {
+fn field_of(
+    places: &mut Vec<Option<(Arc<Shape>, usize)>>,
+    value: &Value,
+    name: &str,
+    at: u32,
+    blank: bool,
+) -> Result<Option<Value>, Stop> {
     let value = match value {
         Value::Some(inner) => inner,
         other => other,
@@ -557,13 +565,33 @@ fn field_of(value: &Value, name: &str, blank: bool) -> Result<Option<Value>, Sto
     if matches!(value, Value::None) {
         return Ok(Some(Value::None));
     }
-    let Some(field) = value.field(name).map(Value::reveal) else {
+    let found = match value {
+        Value::Rec(rec) => place_in(places, rec, name, at as usize).map(|place| &rec.values()[place]),
+        other => other.field(name),
+    };
+    let Some(field) = found.map(Value::reveal) else {
         return Err(Stop::said(format!("missing field {name}")));
     };
     if blank && matches!(field, Value::Forgotten) {
         return Ok(None);
     }
     Ok(Some(field.clone()))
+}
+
+// The place of a field in a record: where it was in the last record of the same shape, or found by its name and kept.
+fn place_in(places: &mut Vec<Option<(Arc<Shape>, usize)>>, rec: &Rec, name: &str, at: usize) -> Option<usize> {
+    if let Some(Some((shape, place))) = places.get(at)
+        && Arc::ptr_eq(shape, rec.shape())
+        && rec.names().get(*place).is_some_and(|held| **held == *name)
+    {
+        return Some(*place);
+    }
+    let place = rec.shape().position(name)?;
+    if places.len() <= at {
+        places.resize(at + 1, None);
+    }
+    places[at] = Some((rec.shape().clone(), place));
+    Some(place)
 }
 
 // An operator of two whole numbers, as `bin` works it out, or none for one that is not of them alone.
@@ -709,11 +737,11 @@ mod tests {
     #[test]
     fn a_person_is_related_to_a_row_by_a_row_of_the_relation() {
         let member = |project: u8, person: u8, role: &str| {
-            Value::Rec(Arc::new(Rec::sorted(vec![
+            Value::Rec(Rec::sorted(vec![
                 ("project".into(), Value::Id([project; 16])),
                 ("person".into(), Value::Id([person; 16])),
                 ("role".into(), Value::Tag(role.into())),
-            ])))
+            ]))
         };
         let related = |roles: Option<Vec<String>>| {
             expr(ExprKind::Related {
@@ -730,7 +758,7 @@ mod tests {
         let owners = code.add(&related(Some(vec!["Owner".into()])), &["who", "row"]);
         let mut names: HashMap<String, Value> = HashMap::new();
         names.insert("members".into(), Value::List(vec![member(1, 7, "Editor"), member(2, 8, "Owner")].into()));
-        let project = |id: u8| Value::Rec(Arc::new(Rec::sorted(vec![("id".into(), Value::Id([id; 16]))])));
+        let project = |id: u8| Value::Rec(Rec::sorted(vec![("id".into(), Value::Id([id; 16]))]));
         let mut machine = Machine::new();
         let mut ask = |func, who: u8, row: Value| {
             machine.run(&code, func, vec![Value::Id([who; 16]), row], &mut NoHooks, &names).expect("it runs")

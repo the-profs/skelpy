@@ -66,7 +66,7 @@ pub fn row_delta(before: Option<&Value>, after: &Value) -> Value {
             fields.push(("order".into(), Value::List(order.into())));
         }
         fields.push(("upsert".into(), Value::List(upsert.into())));
-        Value::Rec(Arc::new(Rec { fields, ty: None }))
+        Value::Rec(Rec::new(fields, None))
     };
     // The same rows, as a window that nothing reached holds them: nothing to send.
     if let (Some(Value::List(held)), Value::List(asked)) = (before, after)
@@ -141,7 +141,7 @@ mod tests {
     use super::*;
 
     fn row(id: i64, qty: i64) -> Value {
-        Value::Rec(Arc::new(Rec::sorted(vec![("id".into(), Value::Int(id)), ("qty".into(), Value::Int(qty))])))
+        Value::Rec(Rec::sorted(vec![("id".into(), Value::Int(id)), ("qty".into(), Value::Int(qty))]))
     }
 
     #[test]

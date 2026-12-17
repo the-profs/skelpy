@@ -265,9 +265,7 @@ impl World {
                 .into_iter()
                 .map(|event| {
                     let changed = match &event.writes {
-                        Value::Rec(writes) => {
-                            writes.fields.iter().map(|(name, _)| Json::Text(name.to_string())).collect()
-                        }
+                        Value::Rec(writes) => writes.iter().map(|(name, _)| Json::Text(name.to_string())).collect(),
                         _ => Vec::new(),
                     };
                     Json::Object(vec![

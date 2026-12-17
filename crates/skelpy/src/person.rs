@@ -79,7 +79,7 @@ fn holds(value: &Value, id: &Value) -> bool {
     match value {
         Value::Personal(personal) => personal.subject == *id || holds(&personal.value, id),
         Value::Locked(locked) => locked.subject == *id,
-        Value::Rec(rec) => rec.fields.iter().any(|(_, inner)| holds(inner, id)),
+        Value::Rec(rec) => rec.iter().any(|(_, inner)| holds(inner, id)),
         Value::List(items) => items.iter().any(|inner| holds(inner, id)),
         Value::Some(inner) => holds(inner, id),
         _ => false,
@@ -90,7 +90,7 @@ fn holds(value: &Value, id: &Value) -> bool {
 fn names(value: &Value, id: &Value) -> bool {
     match value {
         Value::Id(_) => value == id,
-        Value::Rec(rec) => rec.fields.iter().any(|(_, inner)| names(inner, id)),
+        Value::Rec(rec) => rec.iter().any(|(_, inner)| names(inner, id)),
         Value::List(items) => items.iter().any(|inner| names(inner, id)),
         Value::Some(inner) => names(inner, id),
         Value::Personal(personal) => names(&personal.value, id),

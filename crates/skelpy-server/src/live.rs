@@ -136,20 +136,20 @@ pub(crate) fn thin(world: &World, value: &Value) -> Value {
         })
         .collect();
     let kept: Vec<(Arc<str>, Value)> =
-        changed.fields.iter().filter(|(name, _)| !names.contains(&&**name)).cloned().collect();
-    if kept.len() == changed.fields.len() {
+        changed.fields().iter().filter(|(name, _)| !names.contains(&&**name)).cloned().collect();
+    if kept.len() == changed.fields().len() {
         return value.clone();
     }
     let fields = rec
-        .fields
+        .fields()
         .iter()
         .map(|(name, held)| {
             if &**name == "changed" {
-                (name.clone(), Value::Rec(Arc::new(Rec { fields: kept.clone(), ty: changed.ty.clone() })))
+                (name.clone(), Value::Rec(Rec::new(kept.clone(), changed.ty().clone())))
             } else {
                 (name.clone(), held.clone())
             }
         })
         .collect();
-    Value::Rec(Arc::new(Rec { fields, ty: rec.ty.clone() }))
+    Value::Rec(Rec::new(fields, rec.ty().clone()))
 }

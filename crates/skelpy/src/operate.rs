@@ -142,11 +142,11 @@ pub fn ask_operator(
                 ("signature", Value::text(hex(hmac.as_ref()).as_str())),
             ]);
             let mut fields = match asked {
-                Value::Rec(rec) => rec.fields.clone(),
+                Value::Rec(rec) => rec.fields(),
                 _ => Vec::new(),
             };
             fields.push(("stamp".into(), stamp));
-            let asked = Value::Rec(std::sync::Arc::new(Rec::sorted(fields)));
+            let asked = Value::Rec(Rec::sorted(fields));
             let body = codec::encode(&asked).map_err(|_| Unasked::Said("the call is too large".into()))?;
             (format!("{}/operator", origin_of(address)), Vec::new(), body, "the server".to_string())
         }

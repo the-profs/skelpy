@@ -693,10 +693,13 @@ fn option_of(value: &Value) -> Value {
 /// A row as it reaches a window: the fields its view lists, and no other, and those it reads from a row of a replica as
 /// an `Option`; a field that reaches only its owner, or the people a relation ties to the row, marked as theirs.
 pub(crate) fn project(prog: &Program, c: &Compiled, flow: &FlowCode, row: &Value, env: &Env) -> Value {
-    let Some(view) = prog.view(&flow.decl.view) else { return Value::Rec(Arc::new(Rec::default())) };
-    let Value::Rec(fields) = row else { return Value::Rec(Arc::new(Rec::default())) };
-    let mut shown: Vec<(Arc<str>, Value)> =
-        fields.fields.iter().filter(|(key, _)| view.fields.iter().any(|field| **field == **key)).cloned().collect();
+    let Some(view) = prog.view(&flow.decl.view) else { return Value::Rec(Rec::empty()) };
+    let Value::Rec(fields) = row else { return Value::Rec(Rec::empty()) };
+    let mut shown: Vec<(Arc<str>, Value)> = fields
+        .iter()
+        .filter(|(key, _)| view.fields.iter().any(|field| **field == ***key))
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect();
     for lookup in &view.lookups {
         let found = match (env.get(c, &lookup.replica), row.field(&lookup.key)) {
             (Some(Value::List(replica)), Some(key)) => {
@@ -733,7 +736,7 @@ pub(crate) fn project(prog: &Program, c: &Compiled, flow: &FlowCode, row: &Value
         };
     }
     shown.sort_by(|a, b| skelpy_core::text::order(&a.0, &b.0));
-    Value::Rec(Arc::new(Rec { fields: shown, ty: None }))
+    Value::Rec(Rec::new(shown, None))
 }
 
 // Whether a row read from a copy, for a row of a flow, is of the same organisation, or of the whole program.

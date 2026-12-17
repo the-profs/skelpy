@@ -65,7 +65,7 @@ pub fn kind_error(prog: &Program, value: &Value, ty: &SType) -> Option<String> {
     // A record names its record when it says one, and it has every field it is made of: one that a window left out would
     // be a row that the program reads and finds without it.
     let named = if record.is_some() { ty.name.as_str() } else { message.expect("a message").of.as_str() };
-    if let Some((said, _)) = &rec.ty
+    if let Some((said, _)) = rec.ty()
         && **said != *named
     {
         return Some(format!("{said} where {} is asked for", ty.name));
@@ -75,11 +75,11 @@ pub fn kind_error(prog: &Program, value: &Value, ty: &SType) -> Option<String> {
         None => message.expect("a message").fields.iter().map(String::as_str).collect(),
     };
     for name in &wanted {
-        if !rec.fields.iter().any(|(key, _)| **key == **name) {
+        if !rec.iter().any(|(key, _)| **key == **name) {
             return Some(format!("{} has no {name}", ty.name));
         }
     }
-    for (key, item) in &rec.fields {
+    for (key, item) in rec.iter() {
         let declared = source.and_then(|source| source.fields.iter().find(|field| *field.name == **key));
         let Some(declared) = declared.filter(|_| wanted.contains(&&**key)) else {
             return Some(format!("{key} is not a field of {}", ty.name));
@@ -218,7 +218,6 @@ mod tests {
     use crate::syntax::ast::SType;
     use crate::syntax::parser::parse;
     use crate::value::{Currency, Rec, Value};
-    use std::sync::Arc;
 
     const NOTES: &str = "record Note {\n  id: Id\n  body: Text\n}\n\nmessage Brief(Note) {\n  allow anyone\n  body\n}\n\nshared notes: List[Note] = []\n\neffect write(body: Text, n: Int, price: Money[eur]) {\n  allow anyone\n}\n";
 
@@ -227,10 +226,10 @@ mod tests {
     }
 
     fn rec(fields: &[(&str, Value)], ty: Option<&str>) -> Value {
-        Value::Rec(Arc::new(Rec {
-            fields: fields.iter().map(|(name, value)| ((*name).into(), value.clone())).collect(),
-            ty: ty.map(|ty| (ty.into(), 1)),
-        }))
+        Value::Rec(Rec::new(
+            fields.iter().map(|(name, value)| ((*name).into(), value.clone())).collect(),
+            ty.map(|ty| (ty.into(), 1)),
+        ))
     }
 
     fn named(name: &str) -> SType {

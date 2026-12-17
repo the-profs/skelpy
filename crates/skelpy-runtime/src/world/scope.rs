@@ -345,7 +345,7 @@ impl Hooks for Server<'_> {
             .iter()
             .map(|row| match row {
                 Value::Rec(rec) => {
-                    rec.fields.iter().map(|(name, value)| (name.to_string(), Cell::Value(value.clone()))).collect()
+                    rec.iter().map(|(name, value)| (name.to_string(), Cell::Value(value.clone()))).collect()
                 }
                 _ => Vec::new(),
             })
@@ -569,10 +569,8 @@ impl Hooks for Server<'_> {
             };
             fields.push((field_name.as_str().into(), value));
         }
-        let mut made = Rec::sorted(fields);
-        let version = row.ty.as_ref().map_or(1, |(_, version)| *version);
-        made.ty = Some((message.of.as_str().into(), version));
-        Ok(Value::Rec(Arc::new(made)))
+        let version = row.ty().as_ref().map_or(1, |(_, version)| *version);
+        Ok(Value::Rec(Rec::sorted_as(fields, Some((message.of.as_str().into(), version)))))
     }
 }
 

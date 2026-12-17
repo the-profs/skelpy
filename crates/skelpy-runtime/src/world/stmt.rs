@@ -514,7 +514,7 @@ impl World {
 fn set_field(value: &Value, name: &str, next: Value) -> Value {
     let mut fields: Vec<(Arc<str>, Value)> = Vec::new();
     if let Value::Rec(rec) = value {
-        for (key, held) in &rec.fields {
+        for (key, held) in rec.iter() {
             match fields.iter_mut().find(|(seen, _)| seen == key) {
                 Some(slot) => slot.1 = held.clone(),
                 None => fields.push((key.clone(), held.clone())),
@@ -525,17 +525,13 @@ fn set_field(value: &Value, name: &str, next: Value) -> Value {
         Some(slot) => slot.1 = next,
         None => fields.push((name.into(), next)),
     }
-    Value::Rec(Arc::new(Rec::sorted(fields)))
+    Value::Rec(Rec::sorted(fields))
 }
 
 /// A row changed keeps the record it was, and its version.
 fn keep_type(row: &Value, next: Value) -> Value {
     match (row, next) {
-        (Value::Rec(row), Value::Rec(next)) => {
-            let mut next = Arc::unwrap_or_clone(next);
-            next.ty.clone_from(&row.ty);
-            Value::Rec(Arc::new(next))
-        }
+        (Value::Rec(row), Value::Rec(next)) => Value::Rec(next.with_type(row.ty())),
         (_, next) => next,
     }
 }

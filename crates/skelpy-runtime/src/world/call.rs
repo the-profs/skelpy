@@ -839,7 +839,7 @@ impl World {
             });
         }
         // The cap is on what one commit writes: the changed rows of a collection, not the collection.
-        let bytes = codec::size(&Value::Rec(Arc::new(Rec::sorted(written)))).unwrap_or(usize::MAX);
+        let bytes = codec::size(&Value::Rec(Rec::sorted(written))).unwrap_or(usize::MAX);
         if bytes > PATCH_MAX {
             self.tells.truncate(tells_before);
             self.server_log(format!("patch is {bytes} bytes, above {PATCH_MAX}"));
@@ -880,7 +880,7 @@ impl World {
             args: Value::List(self.mark_args(at, args, caller).into()),
             result: result.clone(),
             reads: Value::List(reads.into()),
-            writes: Value::Rec(Arc::new(Rec::sorted(logged))),
+            writes: Value::Rec(Rec::sorted(logged)),
             schema: self.schema(),
             schedule: Value::List(schedule.clone().into()),
             gate_key,

@@ -41,7 +41,7 @@ pub fn list_of(value: Option<&Value>) -> Vec<Value> {
 /// A record of fields, in the order of their names.
 #[must_use]
 pub fn record(fields: Vec<(&str, Value)>) -> Value {
-    Value::Rec(Arc::new(Rec::sorted(fields.into_iter().map(|(name, value)| (name.into(), value)).collect())))
+    Value::Rec(Rec::sorted(fields.into_iter().map(|(name, value)| (name.into(), value)).collect()))
 }
 
 fn list(items: Vec<Value>) -> Value {
@@ -120,9 +120,10 @@ pub fn event_from(value: &Value) -> Event {
         next: -1,
         call: String::new(),
     };
-    let fields: &[(Arc<str>, Value)] = match value {
-        Value::Rec(rec) => &rec.fields,
-        _ => &[],
+    let empty = Rec::empty();
+    let fields = match value {
+        Value::Rec(rec) => rec,
+        _ => &empty,
     };
     let mut schema: Option<&Value> = None;
     for (key, item) in fields.iter().rev() {
@@ -146,7 +147,7 @@ pub fn event_from(value: &Value) -> Event {
     }
     if let Some(Value::Rec(schema)) = schema {
         let mut read: Vec<(String, i64)> = Vec::new();
-        for (table, version) in &schema.fields {
+        for (table, version) in schema.iter() {
             if let Value::Int(version) = version {
                 // A name given twice holds what it was given last, as an object of JavaScript does.
                 match read.iter_mut().find(|(known, _)| **known == **table) {
@@ -163,9 +164,9 @@ pub fn event_from(value: &Value) -> Event {
 /// The value an event is written as.
 #[must_use]
 pub fn event_value(event: &Event) -> Value {
-    let schema = Value::Rec(Arc::new(Rec::sorted(
+    let schema = Value::Rec(Rec::sorted(
         event.schema.iter().map(|(name, version)| (name.as_str().into(), Value::Int(*version))).collect(),
-    )));
+    ));
     let schedule = if matches!(event.schedule, Value::List(_)) { event.schedule.clone() } else { list(Vec::new()) };
     let mut fields = vec![
         ("seq", Value::Int(event.seq)),
@@ -451,7 +452,7 @@ pub fn foreign_deliveries(events: &[Event], saved: &[Delivery]) -> Vec<Delivery>
 #[must_use]
 pub fn touches(event: &Event, name: &str) -> bool {
     let Value::Rec(writes) = &event.writes else { return false };
-    writes.fields.iter().any(|(key, value)| **key == *name || value.has_field(name))
+    writes.iter().any(|(key, value)| **key == *name || value.has_field(name))
 }
 
 /// A key of a message as a text: of a text, a number, or an identity; none of anything else.
