@@ -6,17 +6,17 @@ It is the third program of the [roadmap](../../docs/roadmap.md) (step 1.4), writ
 
 ```sh
 cd projects/courses
-bun -e 'import { Database } from "bun:sqlite"; const db = new Database("registry.db", { create: true }); db.exec(await Bun.file("registry.sql").text())'
+sqlite3 registry.db < registry.sql
 export COURSES_DB=registry.db
-bun ../../src/serve/cli.ts dev courses.sky
+skelpy dev courses.sky
 ```
 
 Open `http://localhost:4173` in three windows. One is the teacher: it shows "Your number: ...". The office opens the course with that number, and `skelpy call` prints the course's `Id` for the next call:
 
 ```sh
-course=$(bun ../../src/serve/cli.ts call catalog.open_course courses.sky "Spanish A1" <the teacher's number> | tail -1)
-bun ../../src/serve/cli.ts call seats.add_seats courses.sky $course 1
-bun ../../src/serve/cli.ts call enrolments.registrations courses.sky $course
+course=$(skelpy call catalog.open_course courses.sky "Spanish A1" <the teacher's number> | tail -1)
+skelpy call seats.add_seats courses.sky $course 1
+skelpy call enrolments.registrations courses.sky $course
 ```
 
 ## What is in it
@@ -51,7 +51,7 @@ catalog.enrol  ->  enrolments.ask  ->  seats.take  then enrolments.admitted  -> 
 ## Checks
 
 ```sh
-bun src/serve/cli.ts test projects/courses/courses.sky
+skelpy test projects/courses/courses.sky
 node projects/courses/browser.ts
 ```
 

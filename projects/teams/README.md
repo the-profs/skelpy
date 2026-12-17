@@ -6,14 +6,14 @@ It is the program of roadmap step 5.1, written as a user would write it: what go
 
 ```sh
 cd projects/teams
-bun ../../src/serve/cli.ts dev teams.sky
+skelpy dev teams.sky
 ```
 
 Open `http://localhost:4173` in two windows of two browsers, make a company in each, and give one person's number to the other's company. The operator works in a company by naming it:
 
 ```sh
-company=$(bun ../../src/serve/cli.ts call open_company teams.sky "Acme" | tail -1)
-bun ../../src/serve/cli.ts call add_project teams.sky "Rockets" --in $company
+company=$(skelpy call open_company teams.sky "Acme" | tail -1)
+skelpy call add_project teams.sky "Rockets" --in $company
 ```
 
 ## What is in it

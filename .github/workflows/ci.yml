@@ -10,6 +10,7 @@ permissions:
   contents: read
 
 jobs:
+  # The tests of every program of the repository, with the command built for each system.
   test:
     name: test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -19,20 +20,17 @@ jobs:
         os: [ubuntu-latest, windows-latest, macos-latest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-        with:
-          bun-version: 1.4.5
-      - name: Bun version
-        run: bun --version
-      - name: Interpreter suite
-        run: bun test
+      - name: Install the Rust of rust-toolchain.toml
+        run: rustup toolchain install
+      - name: Build the command
+        run: cargo build --locked --release -p skelpy
       # The folders that hold programs; conformance/cases holds programs that are wrong on purpose.
       - name: Program tests
         shell: bash
-        run: for folder in examples projects measure; do bun src/serve/cli.ts test $folder || exit 1; done
+        run: for folder in examples projects measure; do target/release/skelpy${{ runner.os == 'Windows' && '.exe' || '' }} test $folder || exit 1; done
 
-  # The new base in Rust (docs/foundation-roadmap.md), which grows beside the TypeScript build until its switch. The
-  # Rust that builds it is the one rust-toolchain.toml names, installed by rustup, which every runner has.
+  # The crates of Skelpy (docs/foundation-roadmap.md), built by the Rust that rust-toolchain.toml names, installed by
+  # rustup, which every runner has.
   rust:
     name: rust (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -49,10 +47,14 @@ jobs:
       # With the versions of Cargo.lock, which a build that would change it refuses.
       - name: Lints
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      # The browser's window, built for WebAssembly, held to the same lints.
+      - name: Lints of the window
+        run: cargo clippy --locked --target wasm32-unknown-unknown -p skelpy-web -- -D warnings
       - name: Tests
         run: cargo test --locked --workspace
 
-  # The conformance suite against the TypeScript build: the behaviour the Rust build must keep (conformance/README.md).
+  # The conformance suite (conformance/README.md): what skelpy does, seen from outside, against the command built for
+  # each system.
   conformance:
     name: conformance (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -62,15 +64,9 @@ jobs:
         os: [ubuntu-latest, windows-latest, macos-latest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-        with:
-          bun-version: 1.4.5
       - name: Install the Rust of rust-toolchain.toml
         run: rustup toolchain install
-      - name: The cases, against the TypeScript build
-        run: cargo run --locked --release -p skelpy-conformance -- conformance/cases -- bun src/serve/cli.ts
-      # Every case against the Rust build.
-      - name: The cases, against the Rust build
+      - name: Every case
         shell: bash
         run: |
           cargo build --locked --release -p skelpy
@@ -132,21 +128,21 @@ jobs:
         shell: bash
         run: cargo run -q --locked --release -p skelpy-grammar -- verdicts | python3 conformance/grammar/llama_reads.py "$RUNNER_TEMP/llama/bin/test-gbnf-validator"
 
-  # The types of the source, the tests, the scripts, and the harvest of the conformance suite, which Bun runs without
-  # checking. It installs what bun.lock holds, for development only: the types of Bun, the compiler, and Playwright's
-  # package, whose types the scripts need; the language itself needs nothing installed.
+  # The types of the tools of the repository that run on Node: the scripts, the checks in a browser, and the measure
+  # (scripts/tsconfig.json), with what scripts/package-lock.json holds, for development only: the compiler, the types
+  # of Node, and Playwright's package; the language itself needs nothing installed.
   types:
     name: types
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          bun-version: 1.4.5
-      - name: Install the types and the compiler
-        run: bun install --frozen-lockfile
+          node-version: 24
+      - name: Install the compiler and the types
+        run: npm ci --prefix scripts
       - name: Check the types
-        run: bun run types
+        run: scripts/node_modules/.bin/tsc -p scripts
 
   # Every program's tests, again and again, with messages delayed and reordered, delivered twice, the clock moving,
   # and the server stopping between commits (skelpy test --simulate).
@@ -155,15 +151,16 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-        with:
-          bun-version: 1.4.5
+      - name: Install the Rust of rust-toolchain.toml
+        run: rustup toolchain install
+      - name: Build the command
+        run: cargo build --locked --release -p skelpy
       - name: Each test of each program, 500 seeds
-        run: for folder in examples projects measure; do bun src/serve/cli.ts test $folder --simulate --runs 500 || exit 1; done
+        run: for folder in examples projects measure; do target/release/skelpy test $folder --simulate --runs 500 || exit 1; done
       - name: Each test of each program on three nodes, 300 seeds
-        run: for folder in examples projects measure; do bun src/serve/cli.ts test $folder --simulate --nodes 3 --runs 300 || exit 1; done
+        run: for folder in examples projects measure; do target/release/skelpy test $folder --simulate --nodes 3 --runs 300 || exit 1; done
       - name: The security report of each project has all it asks for
-        run: for project in projects/*/; do bun src/serve/cli.ts security "$project" --check --runs 200 || exit 1; done
+        run: for project in projects/*/; do target/release/skelpy security "$project" --check --runs 200 || exit 1; done
 
   # The connections to PostgreSQL, against a real one. A service runs only on Linux, so this is a job of its own.
   postgres:
@@ -187,9 +184,6 @@ jobs:
       SKELPY_TEST_TLS: /tmp/skelpy-tls
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-        with:
-          bun-version: 1.4.5
       # TLS on the server, with a certificate for db.skelpy.test, a name of the runner, of an authority made for the
       # tests, which the cases of TLS read from the same folder.
       - name: TLS on the server
@@ -199,22 +193,16 @@ jobs:
           docker cp "$SKELPY_TEST_TLS" ${{ job.services.postgres.id }}:/etc/skelpy-tls
           docker exec ${{ job.services.postgres.id }} chown -R postgres:postgres /etc/skelpy-tls
           psql "$SKELPY_TEST_POSTGRES" -q -c "alter system set ssl_cert_file = '/etc/skelpy-tls/server.pem'" -c "alter system set ssl_key_file = '/etc/skelpy-tls/server.key'" -c "alter system set ssl = on" -c "select pg_reload_conf()"
-      - name: The tests of databases
-        run: bun test test/databases.test.ts
-      - name: What a call that waits costs
-        run: bun bench/query.ts
       - name: Install the Rust of rust-toolchain.toml
         run: rustup toolchain install
-      - name: The client of PostgreSQL of the Rust build, and a server's write to it
+      - name: The client of PostgreSQL, and a server's write to it
         run: |
           cargo test --locked -p skelpy-runtime --test postgres
           cargo test --locked -p skelpy-server --test postgres
-      # The cases of PostgreSQL (conformance/README.md), against both builds, each on the tables they read made anew.
-      - name: The cases of PostgreSQL, against both builds
+      # The cases of PostgreSQL (conformance/README.md), on the tables they read made anew.
+      - name: The cases of PostgreSQL
         run: |
           cargo build --locked --release -p skelpy
-          psql "$SKELPY_TEST_POSTGRES" -q -f conformance/databases/postgres.sql
-          cargo run --locked --release -p skelpy-conformance -- conformance/databases/postgres -- bun src/serve/cli.ts
           psql "$SKELPY_TEST_POSTGRES" -q -f conformance/databases/postgres.sql
           cargo run --locked --release -p skelpy-conformance -- conformance/databases/postgres -- target/release/skelpy
 
@@ -240,9 +228,6 @@ jobs:
       SKELPY_TEST_TLS: /tmp/skelpy-tls
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-        with:
-          bun-version: 1.4.5
       - name: TLS on the server
         run: |
           sh conformance/databases/certs.sh "$SKELPY_TEST_TLS"
@@ -250,55 +235,28 @@ jobs:
           docker cp "$SKELPY_TEST_TLS" ${{ job.services.mysql.id }}:/etc/skelpy-tls
           docker exec ${{ job.services.mysql.id }} chown -R mysql:mysql /etc/skelpy-tls
           mysql -h 127.0.0.1 -u root -pskelpy -e "set persist ssl_ca = '/etc/skelpy-tls/ca.pem'; set persist ssl_cert = '/etc/skelpy-tls/server.pem'; set persist ssl_key = '/etc/skelpy-tls/server.key'; alter instance reload tls"
-      - name: The tests of databases
-        run: bun test test/databases.test.ts
       - name: Install the Rust of rust-toolchain.toml
         run: rustup toolchain install
-      - name: The client of MySQL of the Rust build
+      - name: The client of MySQL
         run: cargo test --locked -p skelpy-runtime --test mysql
-      - name: The cases of MySQL, against both builds
+      - name: The cases of MySQL
         run: |
           cargo build --locked --release -p skelpy
           mysql -h 127.0.0.1 -u root -pskelpy skelpy < conformance/databases/mysql.sql
-          cargo run --locked --release -p skelpy-conformance -- conformance/databases/mysql -- bun src/serve/cli.ts
-          mysql -h 127.0.0.1 -u root -pskelpy skelpy < conformance/databases/mysql.sql
           cargo run --locked --release -p skelpy-conformance -- conformance/databases/mysql -- target/release/skelpy
 
+  # What a call costs, at a small and a large state, and what the browser's window costs, at 10 and at 100 rows: each
+  # bench fails when the large costs more than its bound times the small, and says what it measured.
   bench:
-    name: commit cost
+    name: benchmarks
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-        with:
-          bun-version: 1.4.5
-      - name: Commit cost at a short and a long log
-        run: bun bench/commit.ts
-      - name: A commit that sends messages, with many waiting
-        run: bun bench/outbox.ts
-      - name: Commit cost with personal fields, a drop, and a forget
-        run: bun bench/personal.ts
-      - name: A row update reaching 300 windows
-        run: bun bench/fanout.ts
-      - name: Commit cost with a window for each person
-        run: bun bench/mine.ts
-      - name: A call in an organisation among many
-        run: bun bench/tenant.ts
-      - name: Commit cost with the disk
-        run: bun bench/disk.ts
-      - name: Opening a log on disk
-        run: bun bench/open.ts
-      - name: The file against SQLite
-        run: bun bench/store.ts
-      - name: A report over the rows of a collection
-        run: bun bench/compute.ts
       - name: Install the Rust of rust-toolchain.toml
         run: rustup toolchain install
-      # The same programs against the world of the Rust build, each at a small and a large state.
-      - name: The world of the Rust build
+      - name: The world
         run: cargo bench --locked -p skelpy-runtime --bench world
-      # The browser's window of the Rust build: a screen drawn, a patch, and a key typed, at 10 and at 100 rows.
-      - name: The window of the Rust build
+      - name: The window
         run: cargo bench --locked -p skelpy-web --bench window
 
   # What the release builds, for this machine, run as the release runs it (scripts/release/).
@@ -373,11 +331,7 @@ jobs:
       BROWSER: ${{ matrix.engine }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # The TypeScript build, which the first run serves, runs on Bun; the scripts run on Node, with Playwright from
-      # scripts/package-lock.json.
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-        with:
-          bun-version: 1.4.5
+      # The scripts run on Node, with Playwright from scripts/package-lock.json.
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
@@ -391,13 +345,10 @@ jobs:
             echo "the install of ${{ matrix.engine }} did not end, try $try"
           done
           exit 1
-      - name: Every browser script, against the TypeScript build
-        run: node scripts/browsers.ts
-      # The same scripts against the Rust build, its server serving the browser's window of its own, compiled to
-      # WebAssembly as the server is built.
+      # The server serves the browser's window of its own, compiled to WebAssembly as the server is built.
       - name: Install the Rust of rust-toolchain.toml
         run: rustup toolchain install
-      - name: Every browser script, against the Rust build
+      - name: Every browser script
         run: |
           cargo build --locked --release -p skelpy
-          SKELPY_BIN="$PWD/target/release/skelpy" node scripts/browsers.ts
+          node scripts/browsers.ts

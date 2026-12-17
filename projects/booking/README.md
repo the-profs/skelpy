@@ -3,9 +3,9 @@
 Evening bookings for one restaurant. The host opens slots with a number of seats. A guest asks for a slot. The seats are held on the slot and the booking is confirmed. A guest can cancel, and can ask to be forgotten.
 
 ```sh
-bun src/serve/cli.ts call open_slot projects/booking/booking.sky 19:00 4
-bun src/serve/cli.ts call open_slot projects/booking/booking.sky 21:00 6
-bun src/serve/cli.ts dev projects/booking/booking.sky
+skelpy call open_slot projects/booking/booking.sky 19:00 4
+skelpy call open_slot projects/booking/booking.sky 21:00 6
+skelpy dev projects/booking/booking.sky
 ```
 
 Open `http://localhost:4173` in two windows. Each window is one guest. Book in one, and the seats change in the other.
@@ -34,7 +34,7 @@ A slot with too few seats rejects `take`, and the booking becomes `Declined`. A 
 ## Checks
 
 ```sh
-bun src/serve/cli.ts test projects/booking/booking.sky
+skelpy test projects/booking/booking.sky
 node projects/booking/browser.ts
 ```
 

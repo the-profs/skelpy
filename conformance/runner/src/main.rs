@@ -2,8 +2,7 @@
 //! given, whichever language builds it, and says each difference with the step and the line where it is:
 //!
 //! ```sh
-//! cargo run -p skelpy-conformance -- conformance/cases -- bun src/serve/cli.ts
-//! cargo run -p skelpy-conformance -- conformance/cases -- target/debug/skelpy
+//! cargo run -p skelpy-conformance -- conformance/cases -- target/release/skelpy
 //! ```
 //!
 //! What comes before `--` is the cases, folders searched for `case.toml`; what comes after is the command, whose

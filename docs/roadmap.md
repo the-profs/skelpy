@@ -179,7 +179,7 @@ This is not absolute consistency at an unbounded scale. The absolute consistency
 
 ## Phase 7. A foundation of its own
 
-Skelpy is rebuilt in Rust, on a runtime of its own, for any client and not only a browser, and the rules too rigid for the programs people write are made flexible by declaration ([foundation](design/foundation.md)). Its steps, from a conformance suite to machine code, are in the [foundation roadmap](foundation-roadmap.md), which is followed until it is complete. It comes before 6.4, which is built on its client library, and nothing is released before its switch: what is on `main` is released with the first build in Rust, 0.6.0. New features of the language wait for the switch, so nothing is made twice. *Why:* Skelpy's guarantees ended where another language's runtime began, one thread ran every domain, and only a browser could reach a program.
+Skelpy is rebuilt in Rust, on a runtime of its own, for any client and not only a browser, and the rules too rigid for the programs people write are made flexible by declaration ([foundation](design/foundation.md)). Its steps, from a conformance suite to machine code, are in the [foundation roadmap](foundation-roadmap.md), which is followed until it is complete. It comes before 6.4, which is built on its client library, and nothing is released before its switch: what is on `main` is released with the first build in Rust, 0.6.0. Its switch was made on 17 December 2026: the Rust build is `skelpy`, and 0.6.0 waits for the owner's yes. New features of the language waited for the switch, so nothing was made twice. *Why:* Skelpy's guarantees ended where another language's runtime began, one thread ran every domain, and only a browser could reach a program.
 
 ## Not now
 

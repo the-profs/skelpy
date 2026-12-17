@@ -1,6 +1,6 @@
-// Every check that drives a real browser (scripts/lib/checks.ts finds them), one after another, against the build
-// `SKELPY_BIN` names, or the first build when it names none: what CI runs in each engine, for each build. It exits with
-// 1 when any of them failed.
+// Every check that drives a real browser (scripts/lib/checks.ts finds them), one after another, against the command
+// `SKELPY_BIN` names, or the one `cargo build --release -p skelpy` built: what CI runs in each engine. It exits with 1
+// when any of them failed.
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { browserChecks } from "./lib/checks.ts";

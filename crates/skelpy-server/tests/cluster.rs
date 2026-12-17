@@ -216,7 +216,7 @@ fn a_request_between_nodes_is_taken_once_when_another_node_signs_it_with_the_key
 
 #[test]
 fn a_request_is_signed_as_the_first_build_signs_it_and_a_long_body_is_signed_whole() {
-    // The first build's signature of the same request, from `signMessage` in src/runtime/cluster.ts.
+    // The first build's signature of the same request, from `signMessage` in its `src/runtime/cluster.ts`.
     let body: Vec<u8> = (0..200_000u32).map(|i| u8::try_from((i * 7) & 255).expect("a byte")).collect();
     let head = signed("a", KEY, "/cluster/copy", 1_700_000_000_000, &"0123456789abcdef".repeat(2), &body);
     assert!(head.contains("x-skelpy-signature: 6482e61ba1429ed7a4b79fc6980b5f9e2b8643c0be9abd0771f51a7184fa4eb7\r\n"));

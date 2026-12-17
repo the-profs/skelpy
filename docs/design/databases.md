@@ -69,7 +69,7 @@ A value read from a database is personal only if the record that reads it says s
 
 ## How reads were built
 
-A query that waits is not a promise inside the language: an effect is evaluated as it always is, and when it asks for rows that are not there yet, the call stops and is run again from its start once they are, with every row it has read so far. An effect that queries writes no shared state, so running it again changes nothing but what it reads; the rows it read are kept for the call, so each query goes to the database once. A call that does not query costs nothing more. `bench/query.ts` measures it: the runtime's part of a call that waits for one row is about 0.1 ms, beside 0.07 ms for a call that commits a write, and a call that reads one row of a local PostgreSQL about 0.4 ms, 500 of them at once 50 ms. The bench fails when the runtime's part is more than six times a call that writes.
+A query that waits is not a promise inside the language: an effect is evaluated as it always is, and when it asks for rows that are not there yet, the call stops and is run again from its start once they are, with every row it has read so far. An effect that queries writes no shared state, so running it again changes nothing but what it reads; the rows it read are kept for the call, so each query goes to the database once. A call that does not query costs nothing more. The first build's `bench/query.ts` measured it, and `query` of the bench of the world measures it on the Rust build: the runtime's part of a call that waits for one row is about 0.1 ms, beside 0.07 ms for a call that commits a write, and a call that reads one row of a local PostgreSQL about 0.4 ms, 500 of them at once 50 ms. The bench fails when the runtime's part is more than six times a call that writes.
 
 ## How writes were built
 
@@ -83,7 +83,7 @@ What was decided, and why:
 - **How many at once.** A database takes so many writes at once, 8 for PostgreSQL, the size of the pool that writes. Without a bound, 500 writes queued at once waited for a connection longer than its 5 s and failed. The others wait in the outbox, and are not looked at until there is room, so each pass over the outbox is one walk and not one for each waiting write.
 - **The key's table.** `skelpy_done (key text primary key, hash text, done_at timestamptz)` is made by the first write with `create table if not exists`. A database where the program may not create it is given it by its owner. The keys stay: a write sent after a long time is still known. A program that wants them gone deletes old rows itself, as it would any table.
 
-Measured by `bench/query.ts`. The runtime's part of a call that sends a write and of the `then` that records it is about 0.07 ms, beside 0.05 ms for a call that commits. Against a local PostgreSQL, 500 writes, each in its own transaction with its key, are sent and recorded in about 0.5 s; the driver alone does one in 0.14 ms with 8 at once, and the rest is the round trips of the transaction and the commit of each. The outbox was a cost found by measuring: finding the head of each intention walked the outbox once for each message, so 2000 queued writes took 28 s to drain. The heads are now found in one walk for each round of a pass, and the writes that wait for room are not looked at: 2000 take 1.5 s.
+Measured by the first build's `bench/query.ts`, and by `query` of `cargo bench -p skelpy-runtime --bench world` since. The runtime's part of a call that sends a write and of the `then` that records it is about 0.07 ms, beside 0.05 ms for a call that commits. Against a local PostgreSQL, 500 writes, each in its own transaction with its key, are sent and recorded in about 0.5 s; the driver alone does one in 0.14 ms with 8 at once, and the rest is the round trips of the transaction and the commit of each. The outbox was a cost found by measuring: finding the head of each intention walked the outbox once for each message, so 2000 queued writes took 28 s to drain. The heads are now found in one walk for each round of a pass, and the writes that wait for room are not looked at: 2000 take 1.5 s.
 
 ## How the check was built
 
@@ -95,7 +95,7 @@ Measured by `bench/query.ts`. The runtime's part of a call that sends a write an
 
 SQLite has fewer kinds than the language. A `Bool` is 0 or 1, which the driver says, and the row check takes it for SQLite only; a `Time` is milliseconds; an `Id` is 16 bytes or the text of a uuid. Its error codes say which errors pass: `SQLITE_BUSY`, `LOCKED`, `IOERR`, `FULL`, `CANTOPEN`, `READONLY`, and `PROTOCOL` are tried again, and any other is the statement's own. The table of keys is made by the first write that gets the file, and not before: a first write that found the file busy left no handle that believed it was made, which a test caught.
 
-Measured by `bench/query.ts` on a file in WAL mode: a call that reads one row costs about 0.02 ms in all, less than the runtime's part of a call that waits for PostgreSQL; a write with its key, and the `then` that records it, about 0.33 ms, most of it SQLite's commit on disk, which the file's owner sets.
+Measured by the first build's `bench/query.ts` on a file in WAL mode: a call that reads one row costs about 0.02 ms in all, less than the runtime's part of a call that waits for PostgreSQL; a write with its key, and the `then` that records it, about 0.33 ms, most of it SQLite's commit on disk, which the file's owner sets.
 
 A statement that is two was found while testing SQLite: `bun:sqlite` prepares the first statement of a text and leaves the rest unread, so a write of `insert ...; delete ...` would have run its insert only, without a word. PostgreSQL refuses such a text. The compiler now refuses a `;` that is not inside quotes and not at the end, for every database.
 
@@ -108,14 +108,14 @@ An `Id` was the one finding of the first run in CI: it was given as the text of 
 ## How it is built
 
 1. A driver interface: open a pool, prepare, run a read with parameters, run a write in a transaction with its key, describe a query's columns, close. `memory()` is the first implementation, the one of today, extended to the same interface.
-2. PostgreSQL, through Bun's built-in `Bun.SQL`, so the binary still needs nothing installed. Tests run against a real PostgreSQL in CI (a service container) and locally when one is there.
+2. PostgreSQL, through Bun's built-in `Bun.SQL` in the first build, and through a client of its own in the Rust build (`crates/skelpy-runtime/src/outside/`), so the binary still needs nothing installed. Tests run against a real PostgreSQL in CI (a service container) and locally when one is there.
 3. The language: `postgres(...)`, `query[Kind]`, `one[Kind]`, `exec` as a message, the row check, the limit, `skelpy check --db`.
-4. MySQL and SQLite, through the same `Bun.SQL` and `bun:sqlite`.
+4. MySQL and SQLite, through the same `Bun.SQL` and `bun:sqlite` in the first build, and in the Rust build through a client of its own for MySQL and SQLite compiled into the binary.
 5. MongoDB: a decision is open, below.
 
 ## MongoDB: the decision that is open
 
-MongoDB has no SQL and no protocol that Bun speaks. There are three ways, and the choice is the owner's, since the first would be the runtime's first dependency.
+MongoDB has no SQL, and no protocol the runtime speaks. There are three ways, and the choice is the owner's, since the first would be the runtime's first dependency.
 
 1. **The official driver, `mongodb`, bundled into the binary.** `skelpy build` compiles the runtime into one file, so a user still installs nothing; the repository gains a dependency of the runtime, its lockfile, and its updates. It speaks every topology (a replica set, its elections, `mongodb+srv`), every way to sign in, and TLS, and is what MongoDB tests. Its size in the binary is to be measured; it is a few megabytes of JavaScript.
 2. **A client of our own**, of the wire protocol: BSON, `OP_MSG`, SCRAM to sign in, TLS, a pool, and the discovery of a replica set. Each is written down, and the first two are small; discovery and failover are where clients spend years. A mistake there loses writes or reads from a node that is behind.

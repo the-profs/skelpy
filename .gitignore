@@ -1,6 +1,5 @@
 node_modules/
 dist/
-.bun-cache/
 *.log
 *.log-wal
 *.log-shm

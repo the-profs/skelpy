@@ -1,4 +1,4 @@
-//! A file of SQLite reached by a world, as the first build's tests of it hold it (`test/databases.test.ts`): a read
+//! A file of SQLite reached by a world, as the first build's tests of it held it (`test/databases.test.ts`): a read
 //! answered inside the call and read as its record, a handle that reads and cannot write, a write once by its key that
 //! a world started again without its memory does not do twice, a refused one that goes to `else`, a file another
 //! writer holds tried again, and one that is not there failing the read.

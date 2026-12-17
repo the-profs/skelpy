@@ -256,16 +256,16 @@ skelpy dev examples/bistro/bistro.sky
 
 Open [http://localhost:4173](http://localhost:4173) in two windows, or on two devices with `--host 0.0.0.0`.
 
-To work on the language itself, use [Bun](https://bun.sh) 1.4.5 or newer:
+To work on the language itself, use [Rust](https://rustup.rs), which `rust-toolchain.toml` pins and rustup installs:
 
 ```sh
 git clone https://github.com/the-profs/skelpy.git
 cd skelpy
-bun test
-bun src/serve/cli.ts dev examples/bistro/bistro.sky
+cargo test --workspace
+cargo run --release -p skelpy -- dev examples/bistro/bistro.sky
 ```
 
-`bun src/serve/cli.ts` is the `skelpy` command. The commands you will use most:
+`cargo run --release -p skelpy --` is the `skelpy` command, and `cargo build --release -p skelpy` writes it to `target/release/skelpy`. The commands you will use most:
 
 | Command | What it does |
 | --- | --- |
@@ -318,7 +318,7 @@ Skelpy suits applications where people share live data: bookings, orders, classe
 
 ## Contributing
 
-`bun test` runs the language's test suite, and `bun src/serve/cli.ts test examples` (and `projects`, and `measure`) runs the tests of the programs of the repository. Both must pass before you propose a change. See [CONTRIBUTING.md](CONTRIBUTING.md), and [SECURITY.md](SECURITY.md) to report a vulnerability.
+`cargo test --workspace` runs the language's test suite, the [conformance suite](conformance/README.md) what `skelpy` does from outside, and `target/release/skelpy test examples` (and `projects`, and `measure`) the tests of the programs of the repository. All must pass before you propose a change. See [CONTRIBUTING.md](CONTRIBUTING.md), and [SECURITY.md](SECURITY.md) to report a vulnerability.
 
 ## License
 

@@ -1,6 +1,6 @@
 # A foundation of its own
 
-Status: designed; stage A of its roadmap is built, the workspace, the conformance suite, and the specifications, and the port, stage B, is not started. For the [roadmap](../roadmap.md)'s phase 7, built in the order of the [foundation roadmap](../foundation-roadmap.md). The choices below were made with the owner on 15 December 2026, who left the details of the language and of the machine to this design:
+Status: built in part; stages A and B of its roadmap are built, the workspace, the conformance suite, the specifications, and the port, whose switch made the Rust build `skelpy` on 17 December 2026, with 0.6.0 to be released on the owner's yes; the stages after it are designed. For the [roadmap](../roadmap.md)'s phase 7, built in the order of the [foundation roadmap](../foundation-roadmap.md). The choices below were made with the owner on 15 December 2026, who left the details of the language and of the machine to this design:
 
 - Skelpy is written in Rust, on a runtime of its own, and runs on no other language's runtime. It is meant to be as fast as any stack that does what it does, measured, and to run wherever Rust runs.
 - A program is reached by any client, an application on a phone or a computer, a terminal, another system, a device, and not only by a browser. It stays the same kind of program.
@@ -10,7 +10,7 @@ Status: designed; stage A of its roadmap is built, the workspace, the conformanc
 
 ## Why
 
-Skelpy is about 32,000 lines of TypeScript, with 20,000 more of tests and scripts, run by Bun 1.4.5. Bun serves HTTP and the windows' sockets (`Bun.serve`), opens SQLite (`bun:sqlite`), speaks to PostgreSQL and MySQL (`Bun.SQL`), bundles the browser's runtime (`Bun.build`), and makes a server one file (`bun build --compile`). A person who uses `skelpy` installs Bun, and a built server carries a JavaScript engine inside it.
+When this was decided, Skelpy was about 32,000 lines of TypeScript, with 20,000 more of tests and scripts, run by Bun 1.4.5. Bun served HTTP and the windows' sockets (`Bun.serve`), opened SQLite (`bun:sqlite`), spoke to PostgreSQL and MySQL (`Bun.SQL`), bundled the browser's runtime (`Bun.build`), and made a server one file (`bun build --compile`). A built server carried a JavaScript engine inside it.
 
 That is five weaknesses for a language whose promises are about data that lasts:
 
@@ -145,5 +145,5 @@ The structure is the new one from the first line of Rust: the parts above, the c
 - **A behaviour no test saw.** The suite is the measure, so a gap in it is a gap in the port. Each step adds to the suite what its code does that no test says, before it is ported.
 - **A rule made flexible that lets a guarantee go without a word.** Each change of a rule comes with the line of the map and of the security report that says where it applies, and a test that a program which does not declare it is held as before.
 - **Time.** This is the largest piece of work since 0.1. The order keeps a working TypeScript build until the switch, and every step is done before the next starts.
-- **Speed that is lost somewhere.** The benchmarks in `bench/` run on both builds, and the switch waits on them.
+- **Speed that is lost somewhere.** The benchmarks of the first build, in its `bench/`, ran on both builds, and the switch waited on them; the bench of the world runs the same programs on the Rust build since.
 - **A browser that does not behave.** The browser's scripts run in Chromium, Firefox, and WebKit against the Rust build, as they do today.
