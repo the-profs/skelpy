@@ -4,6 +4,8 @@ Versions follow `major.minor.patch`. The number in `Cargo.toml` is the latest re
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-17
+
 ### Added
 
 - Skelpy is written in Rust, on a runtime of its own ([foundation](docs/design/foundation.md), [foundation roadmap](docs/foundation-roadmap.md)): `skelpy` is one binary of about 20 MB that carries no other language's engine, where it was 110 MB with Bun's, and a server `skelpy build` makes is that binary with the program after it. It does what the build in TypeScript did, held by every case of the [conformance suite](conformance/README.md), and on the same programs it does it faster: a commit takes about 0.0015 ms, where it took 0.02; a row update reaches 300 windows in 0.3 ms, where it took 1 ms; a commit with a person's field 0.007 ms at 8000 rows, where it took 0.16; a call among 20,000 rows of 100 organisations, with a window in each, 0.6 ms, where it took 12; a report over 100,000 rows 45 ms, where it took 0.8 s; 32,000 events open in 0.13 s, where they took 0.5; and 2000 writes queued for a database are sent and recorded in 22 ms, where they took 0.4 s ([known limits](docs/limits.md)). A commit that seals a person's value takes the same time whether the log holds the keys of 500 people or of 20,000, about 0.1 ms with its fsync. Every program runs on mimalloc.
@@ -488,7 +490,8 @@ What a program written for 0.2.0 may need to change:
 - First public release. The stock example is a standalone server for Windows, Linux, and macOS. Those binaries are the example, not the `skelpy` command.
 - One program for the screen and the server: `shared`, `effect`, `allow`, screens, views, the append-only log, and `skelpy dev`.
 
-[Unreleased]: https://github.com/the-profs/skelpy/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/the-profs/skelpy/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/the-profs/skelpy/releases/tag/v0.6.0
 [0.5.0]: https://github.com/the-profs/skelpy/releases/tag/v0.5.0
 [0.4.0]: https://github.com/the-profs/skelpy/releases/tag/v0.4.0
 [0.3.0]: https://github.com/the-profs/skelpy/releases/tag/v0.3.0
