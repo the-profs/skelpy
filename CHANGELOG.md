@@ -26,6 +26,7 @@ Versions follow `major.minor.patch`. The number in `package.json` is the latest 
 
 ### Changed
 
+- `skelpy build` makes the server of another system from that system's command, which `--runtime <folder>` gives as a release publishes them, for Linux on ARM too; run from a checkout of the repository, it no longer compiles the command of another system itself.
 - `skelpy copy` says that the keys of the people stay beside the log, not in the copy, when the program keeps a person's value, where it named the file of keys when that file was there.
 - `skelpy map` and `skelpy security` order the readers of a field and the packages by their characters, the same on every system, where they followed the order of the system's language.
 - A gate has the same identity on every node of a cluster and in every log, as the clock and the operator have, where each log gave it one of its own; a log that already gave it one keeps it.
