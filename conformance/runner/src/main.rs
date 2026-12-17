@@ -14,6 +14,10 @@
 //! out may make what a later one reads, so a flow that mixes commands is held whole only without it. `--skip` leaves
 //! out the cases it names, folders of cases, each said where it is run, for a step whose command is ported and that
 //! reaches what is not yet.
+//!
+//! `--write` writes into each case what its runs give where it differs from what the case says: the exit code, the
+//! outputs, and the files a run step names, so a case is written by its runs and read before it is kept. What another
+//! step gives is not written, and a difference there fails as it does without it.
 
 mod case;
 mod http;
@@ -57,6 +61,12 @@ fn main() -> ExitCode {
         skip = list.split(',').map(PathBuf::from).collect();
         before.drain(at..=at + 1);
     }
+    let write = if let Some(at) = before.iter().position(|arg| arg == "--write") {
+        before.remove(at);
+        true
+    } else {
+        false
+    };
     let paths: Vec<PathBuf> = before.iter().map(PathBuf::from).collect();
     let command: Vec<String> = args[split + 1..].iter().map(|word| absolute(word)).collect();
     if paths.is_empty() || command.is_empty() {
@@ -93,7 +103,7 @@ fn main() -> ExitCode {
                 loop {
                     let index = next.fetch_add(1, Ordering::Relaxed);
                     let Some(folder) = cases.get(index) else { break };
-                    if let Err(why) = check(folder, &command, index, only.as_deref()) {
+                    if let Err(why) = check(folder, &command, index, only.as_deref(), write) {
                         failed.fetch_add(1, Ordering::Relaxed);
                         println!("FAIL {}\n     {}", folder.display(), why.replace('\n', "\n     "));
                     }
@@ -124,8 +134,9 @@ fn runs(step: &Step, only: &[String]) -> bool {
 }
 
 // A case run in a copy of its folder, which is removed after; with `only`, its steps that run those commands.
-fn check(folder: &Path, command: &[String], index: usize, only: Option<&[String]>) -> Result<(), String> {
+fn check(folder: &Path, command: &[String], index: usize, only: Option<&[String]>, write: bool) -> Result<(), String> {
     let case = Case::read(folder)?;
+    let mut written: Vec<(usize, Given)> = Vec::new();
     let dir = std::env::temp_dir().join(format!("skelpy-conformance-{}-{index}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     copy(folder, &dir).map_err(|err| format!("copying the case: {err}"))?;
@@ -136,13 +147,87 @@ fn check(folder: &Path, command: &[String], index: usize, only: Option<&[String]
     let result =
         case.steps.iter().enumerate().filter(|(_, step)| only.is_none_or(|only| runs(step, only))).try_for_each(
             |(at, step)| {
-                one_step(step, command, &dir, &mut held)
-                    .map_err(|why| format!("step {} ({}): {why}", at + 1, said(step)))
+                let mut given = write.then(Given::default);
+                let result = one_step(step, command, &dir, &mut held, given.as_mut())
+                    .map_err(|why| format!("step {} ({}): {why}", at + 1, said(step)));
+                if let Some(given) = given.filter(|given| !given.is_empty()) {
+                    written.push((at, given));
+                }
+                result
             },
         );
     drop(held);
     let _ = std::fs::remove_dir_all(&dir);
+    if !written.is_empty() {
+        write_case(folder, &written)?;
+        println!("WROTE {}", folder.display());
+    }
     result.map_err(|why| format!("{}\n{why}", case.about))
+}
+
+/// What a run step gave where the case says otherwise, for `--write` to put in the case.
+#[derive(Default)]
+struct Given {
+    exit: Option<i32>,
+    stdout: Option<String>,
+    stdout_json: Option<String>,
+    stderr: Option<String>,
+    files: Vec<(String, String)>,
+}
+
+impl Given {
+    fn is_empty(&self) -> bool {
+        self.exit.is_none()
+            && self.stdout.is_none()
+            && self.stdout_json.is_none()
+            && self.stderr.is_none()
+            && self.files.is_empty()
+    }
+}
+
+// A text as the cases write one: on one line, between quotes, its ends of lines and the rest escaped as JSON escapes
+// them, which TOML reads the same.
+fn one_line(text: &str) -> Result<toml_edit::Value, String> {
+    let quoted = serde_json::to_string(text).map_err(|err| err.to_string())?;
+    quoted.parse().map_err(|err: toml_edit::TomlError| err.to_string())
+}
+
+// What the runs of a case gave written into its `case.toml`, each in its step, the rest of the file as it was.
+fn write_case(folder: &Path, written: &[(usize, Given)]) -> Result<(), String> {
+    let path = folder.join(case::FILE);
+    let text = std::fs::read_to_string(&path).map_err(|err| format!("{}: {err}", path.display()))?;
+    let mut doc: toml_edit::DocumentMut = text.parse().map_err(|err| format!("{}: {err}", path.display()))?;
+    let steps = doc["step"].as_array_of_tables_mut().ok_or("a case without steps")?;
+    for (at, given) in written {
+        let step = steps.get_mut(*at).ok_or("a step that is not in the case")?;
+        if let Some(exit) = given.exit {
+            if exit == 0 {
+                step.remove("exit");
+            } else {
+                step["exit"] = toml_edit::value(i64::from(exit));
+            }
+        }
+        for (key, given) in [("stdout", &given.stdout), ("stdout_json", &given.stdout_json), ("stderr", &given.stderr)]
+        {
+            let Some(given) = given else { continue };
+            // A stream that says nothing is left out, as a case says it.
+            if given.is_empty() {
+                step.remove(key);
+            } else {
+                step[key] = toml_edit::Item::Value(one_line(given)?);
+            }
+        }
+        if !given.files.is_empty() {
+            let files = step
+                .entry("files")
+                .or_insert(toml_edit::Item::Value(toml_edit::Value::InlineTable(toml_edit::InlineTable::default())));
+            let table = files.as_inline_table_mut().ok_or("files of a step are a table on one line")?;
+            for (name, text) in &given.files {
+                table.insert(name, one_line(text)?);
+            }
+        }
+    }
+    std::fs::write(&path, doc.to_string()).map_err(|err| format!("{}: {err}", path.display()))
 }
 
 // What the steps of a case started and the next ones use: a server, and its windows by name.
@@ -237,8 +322,14 @@ fn said(step: &Step) -> String {
     format!("skelpy {}", step.run.as_deref().unwrap_or_default().join(" "))
 }
 
-fn one_step(step: &Step, command: &[String], dir: &Path, held: &mut Held) -> Result<(), String> {
-    let said = run_step(step, command, dir, held)?;
+fn one_step(
+    step: &Step,
+    command: &[String],
+    dir: &Path,
+    held: &mut Held,
+    given: Option<&mut Given>,
+) -> Result<(), String> {
+    let said = run_step(step, command, dir, held, given)?;
     for (name, kind) in &step.keep {
         let value = pattern::first_of(kind, &said)
             .ok_or_else(|| format!("nothing of the kind {kind} to keep as {name} in:\n{said}"))?;
@@ -248,7 +339,13 @@ fn one_step(step: &Step, command: &[String], dir: &Path, held: &mut Held) -> Res
 }
 
 // A step run, and what it gave, its output, body, or frames, for what the step keeps.
-fn run_step(step: &Step, command: &[String], dir: &Path, held: &mut Held) -> Result<String, String> {
+fn run_step(
+    step: &Step,
+    command: &[String],
+    dir: &Path,
+    held: &mut Held,
+    given: Option<&mut Given>,
+) -> Result<String, String> {
     let limit = Duration::from_secs(step.timeout.unwrap_or(60));
     let at = step.cwd.as_ref().map_or_else(|| dir.to_path_buf(), |cwd| dir.join(cwd));
     let dirs = names_of(dir);
@@ -289,6 +386,9 @@ fn run_step(step: &Step, command: &[String], dir: &Path, held: &mut Held) -> Res
     let out = run::run(command, &args, &env, &at, stdin.as_deref(), limit)?;
     let stdout = pattern::normalize(&out.stdout, &dirs);
     let stderr = pattern::normalize(&out.stderr, &dirs);
+    if let Some(given) = given {
+        return write_given(step, dir, &dirs, &out, &stdout, &stderr, given);
+    }
     if out.code != Some(step.exit) {
         let got = out.code.map_or_else(|| "a stop by a signal".to_string(), |code| code.to_string());
         return Err(format!("exit code: expected {}, got {got}\n{}", step.exit, shown_output(&stdout, &stderr)));
@@ -319,6 +419,49 @@ fn run_step(step: &Step, command: &[String], dir: &Path, held: &mut Held) -> Res
         return Err(format!("file {name} is there, and the case says it is not"));
     }
     Ok(stdout)
+}
+
+// What a run step gave, kept where it differs from what the step says, for `--write`.
+fn write_given(
+    step: &Step,
+    dir: &Path,
+    dirs: &[String],
+    out: &run::Output,
+    stdout: &str,
+    stderr: &str,
+    given: &mut Given,
+) -> Result<String, String> {
+    let code = out.code.ok_or("a stop by a signal, which a case does not say")?;
+    if code != step.exit {
+        given.exit = Some(code);
+    }
+    if let Some(expected) = &step.stdout_json {
+        let want: Result<serde_json::Value, _> = serde_json::from_str(expected);
+        let got: Result<serde_json::Value, _> = serde_json::from_str(&out.stdout);
+        let same = match (want, got) {
+            (Ok(want), Ok(got)) => json::difference(&want, &json::normalized(got, dirs)).is_none(),
+            _ => false,
+        };
+        if !same {
+            given.stdout_json = Some(stdout.trim_end().to_string());
+        }
+    } else if text("stdout", step.stdout.as_deref().unwrap_or(""), stdout).is_err() {
+        given.stdout = Some(stdout.to_string());
+    }
+    if text("stderr", step.stderr.as_deref().unwrap_or(""), stderr).is_err() {
+        given.stderr = Some(stderr.to_string());
+    }
+    for (name, expected) in &step.files {
+        let got = std::fs::read_to_string(dir.join(name)).map_err(|err| format!("file {name}: {err}"))?;
+        let got = pattern::normalize(&got, dirs);
+        if text(name, expected, &got).is_err() {
+            given.files.push((name.clone(), got));
+        }
+    }
+    if let Some(name) = step.absent.iter().find(|name| dir.join(name).exists()) {
+        return Err(format!("file {name} is there, and the case says it is not"));
+    }
+    Ok(stdout.to_string())
 }
 
 // A frame a window sends, and the frames it is sent then.
@@ -432,4 +575,32 @@ fn copy(from: &Path, to: &Path) -> std::io::Result<()> {
         if path.is_dir() { copy(&path, &target)? } else { std::fs::copy(&path, &target).map(|_| ())? }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod writing {
+    use super::{Given, write_case};
+
+    #[test]
+    fn what_a_run_gave_is_written_into_its_step_and_the_rest_stays_as_it_was() {
+        let dir = std::env::temp_dir().join(format!("skelpy-conformance-write-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("a folder");
+        let case = "about = \"a case\"\n\n# The first run.\n[[step]]\nrun = [\"check\", \"app.sky\"]\nstdout = \"old\\n\"\n\n[[step]]\nrun = [\"test\", \"app.sky\"]\nexit = 1\nstderr = \"why\\n\"\n";
+        std::fs::write(dir.join("case.toml"), case).expect("written");
+        let first = Given { stdout: Some("new\n\"quoted\"\ttab\n".into()), ..Given::default() };
+        let second = Given {
+            exit: Some(0),
+            stdout: Some("app.sky: ok\n".into()),
+            stderr: Some(String::new()),
+            ..Given::default()
+        };
+        write_case(&dir, &[(0, first), (1, second)]).expect("written");
+        let written = std::fs::read_to_string(dir.join("case.toml")).expect("read");
+        assert_eq!(
+            written,
+            "about = \"a case\"\n\n# The first run.\n[[step]]\nrun = [\"check\", \"app.sky\"]\nstdout = \"new\\n\\\"quoted\\\"\\ttab\\n\"\n\n[[step]]\nrun = [\"test\", \"app.sky\"]\nstdout = \"app.sky: ok\\n\"\n"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
