@@ -305,7 +305,7 @@ fn a_flow_keeps_its_rows_by_their_keys_and_a_dialog_comes_and_goes() {
 fn expressions(node: &Value, out: &mut Vec<Value>) {
     match node {
         Value::Rec(rec) => {
-            for (name, value) in &rec.fields {
+            for (name, value) in rec.iter() {
                 if matches!(&**name, "e" | "cond" | "source" | "key" | "when" | "expr" | "init" | "body" | "subject")
                     && matches!(value, Value::Rec(_))
                 {

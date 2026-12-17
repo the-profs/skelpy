@@ -268,9 +268,9 @@ impl World {
 
     /// The accounts as the log keeps them: the person of each device, by the hash of its token.
     pub(crate) fn accounts_value(&self) -> Value {
-        Value::Rec(Arc::new(Rec::sorted(
+        Value::Rec(Rec::sorted(
             self.devices.accounts.iter().map(|(key, id)| (Arc::from(key.as_str()), id.clone())).collect(),
-        )))
+        ))
     }
 
     /// A window bound to the device that holds `token`: its person is the device's.

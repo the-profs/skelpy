@@ -42,18 +42,17 @@ pub fn sealed(value: &Value, mark: &impl Fn(&str, &str) -> Mark, now: Option<i64
             value.map_changed(&mut |child| sealed(child, mark, now))
         }
         Value::Rec(rec) => {
-            let (name, version) = rec.ty.as_ref()?;
+            let (name, _) = rec.ty().as_ref()?;
             if mark(name, "") == Mark::NoRecord {
                 return None;
             }
-            let fields = &rec.fields;
-            let mut out: Option<Vec<(Arc<str>, Value)>> = None;
-            for (at, (key, field)) in fields.iter().enumerate() {
-                if let Some(next) = sealed_field(fields, name, key, field, mark, now) {
-                    out.get_or_insert_with(|| fields.clone())[at] = (key.clone(), next);
+            let mut out: Option<Vec<Value>> = None;
+            for (at, (key, field)) in rec.iter().enumerate() {
+                if let Some(next) = sealed_field(rec, name, key, field, mark, now) {
+                    out.get_or_insert_with(|| rec.values().to_vec())[at] = next;
                 }
             }
-            out.map(|fields| Value::Rec(Arc::new(Rec { fields, ty: Some((name.clone(), *version)) })))
+            out.map(|values| Value::Rec(rec.with_values(values.into_iter())))
         }
         _ => None,
     }
@@ -61,7 +60,7 @@ pub fn sealed(value: &Value, mark: &impl Fn(&str, &str) -> Mark, now: Option<i64
 
 // A field of a record of `name` sealed, or none when it is sealed already.
 fn sealed_field(
-    fields: &[(Arc<str>, Value)],
+    fields: &Rec,
     name: &str,
     key: &str,
     field: &Value,
@@ -80,8 +79,7 @@ fn sealed_field(
             _ => inner,
         };
     };
-    let whose =
-        fields.iter().find(|(other, _)| **other == *subject).map_or(Value::None, |(_, whose)| whose.reveal().clone());
+    let whose = fields.get(&subject).map_or(Value::None, |whose| whose.reveal().clone());
     let kept = if let Value::Personal(personal) = field { personal.until } else { None };
     let until = match (keep, now) {
         (Some(keep), Some(now)) => Some(kept.unwrap_or_else(|| (now + keep + DAY - 1).div_euclid(DAY) * DAY)),
@@ -137,7 +135,7 @@ pub fn subjects(value: &Value) -> Vec<Value> {
                 walk(&personal.value, out);
             }
             Value::List(items) => items.iter().for_each(|item| walk(item, out)),
-            Value::Rec(rec) => rec.fields.iter().for_each(|(_, item)| walk(item, out)),
+            Value::Rec(rec) => rec.iter().for_each(|(_, item)| walk(item, out)),
             Value::Some(inner) => walk(inner, out),
             _ => {}
         }
@@ -210,7 +208,7 @@ fn walk_marks<'a>(value: &'a Value, rows: &mut Vec<&'a Value>, domain: &str, vis
                 }
             }
         }
-        Value::Rec(rec) => rec.fields.iter().for_each(|(_, item)| walk_marks(item, rows, domain, visit)),
+        Value::Rec(rec) => rec.iter().for_each(|(_, item)| walk_marks(item, rows, domain, visit)),
         Value::Some(inner) => walk_marks(inner, rows, domain, visit),
         _ => {}
     }
@@ -244,14 +242,10 @@ mod tests {
     const BRUNO: [u8; 16] = [2; 16];
 
     fn note(author: [u8; 16], text: Value) -> Value {
-        Value::Rec(Arc::new(Rec {
-            fields: vec![
-                ("id".into(), Value::Id([9; 16])),
-                ("author".into(), Value::Id(author)),
-                ("text".into(), text),
-            ],
-            ty: Some(("Note".into(), 1)),
-        }))
+        Value::Rec(Rec::new(
+            vec![("id".into(), Value::Id([9; 16])), ("author".into(), Value::Id(author)), ("text".into(), text)],
+            Some(("Note".into(), 1)),
+        ))
     }
 
     fn marks(record: &str, field: &str) -> Mark {

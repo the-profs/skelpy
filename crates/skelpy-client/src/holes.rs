@@ -88,7 +88,7 @@ impl Default for Holes {
 // Where a value sent is held, which names it until what holds it is let go.
 fn place_of(expr: &Value) -> Option<usize> {
     match expr {
-        Value::Rec(rec) => Some(Arc::as_ptr(rec) as usize),
+        Value::Rec(rec) => Some(rec.addr()),
         _ => None,
     }
 }

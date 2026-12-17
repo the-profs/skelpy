@@ -39,7 +39,7 @@ fn line_of(path: &str, root: &Path) -> Json {
     let subjects: Vec<Json> = old.keys.subjects().into_iter().map(|subject| Json::Text(subject.into())).collect();
     let mut keys = old.keys;
     if let Some(Value::Rec(held)) = values.first().and_then(|root| root.field("keys")) {
-        for (subject, key) in &held.fields {
+        for (subject, key) in &held.fields() {
             if let Value::Text(key) = key {
                 keys.adopt(subject, key);
             }
@@ -125,7 +125,7 @@ fn said(events: &[Event]) -> Vec<(String, Json)> {
     let mut folds: HashMap<String, RowFold> = HashMap::new();
     for event in events {
         let Value::Rec(writes) = &event.writes else { continue };
-        for (name, value) in &writes.fields {
+        for (name, value) in &writes.fields() {
             let name = name.to_string();
             if is_row_patch(value) {
                 let before = match folds.remove(&name) {

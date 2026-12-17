@@ -533,7 +533,7 @@ impl Host {
         // What the window had set there, when it opens where it was: it connects again, and its inputs still hold it.
         // A value its screen does not keep, or not of its kind, is left out.
         if opened && let Some(Value::Rec(kept)) = msg.field("kept") {
-            for (local, value) in &kept.fields {
+            for (local, value) in &kept.fields() {
                 if self.world.window_value_error(name, local, value).is_none() {
                     self.world.set_local(name, local, value.clone())?;
                 }
@@ -987,10 +987,13 @@ fn navigated(snapshot: Value, how: &str) -> Value {
 fn with(value: Value, name: &str, set: Value) -> Value {
     match value {
         Value::Rec(rec) => {
-            let mut fields: Vec<(Arc<str>, Value)> =
-                rec.fields.iter().filter(|(held, _)| &**held != name).cloned().collect();
+            let mut fields: Vec<(Arc<str>, Value)> = rec
+                .iter()
+                .filter(|(held, _)| &***held != name)
+                .map(|(held, value)| (held.clone(), value.clone()))
+                .collect();
             fields.push((name.into(), set));
-            Value::Rec(Arc::new(skelpy_core::value::Rec::sorted(fields)))
+            Value::Rec(skelpy_core::value::Rec::sorted(fields))
         }
         other => other,
     }

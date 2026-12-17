@@ -15,7 +15,6 @@ use skelpy_runtime::log::store::{Checkpoint, Reading, Store, Trouble};
 use skelpy_runtime::log::takeover::take_over;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 // A folder of its own for each test, made empty.
@@ -32,7 +31,7 @@ fn scratch(name: &str) -> PathBuf {
 }
 
 fn rec(fields: Vec<(&str, Value)>) -> Value {
-    Value::Rec(Arc::new(Rec::sorted(fields.into_iter().map(|(name, value)| (name.into(), value)).collect())))
+    Value::Rec(Rec::sorted(fields.into_iter().map(|(name, value)| (name.into(), value)).collect()))
 }
 
 fn root() -> Value {
@@ -279,7 +278,7 @@ fn every_log_the_first_build_wrote_is_taken_over() {
                 keys_of.adopt(subject, keys.keys().get(subject).expect("a key"));
             }
             if let Some(Value::Rec(inside)) = values[0].field("keys") {
-                for (subject, key) in &inside.fields {
+                for (subject, key) in &inside.fields() {
                     if let Value::Text(key) = key {
                         keys_of.adopt(subject, key);
                     }

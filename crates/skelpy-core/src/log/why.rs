@@ -126,7 +126,7 @@ pub fn why_history(
     let mut out = Vec::new();
     for event in events {
         let Value::Rec(writes) = &event.writes else { continue };
-        for (key, written) in &writes.fields {
+        for (key, written) in writes.iter() {
             if !old.contains(&&**key) {
                 continue;
             }
@@ -201,7 +201,7 @@ fn row_change(written: &Value, id: &str) -> Change {
 fn has_personal(value: &Value) -> bool {
     match value {
         Value::Personal(_) | Value::Locked(_) | Value::Sealed | Value::Forgotten => true,
-        Value::Rec(rec) => rec.fields.iter().any(|(_, inner)| has_personal(inner)),
+        Value::Rec(rec) => rec.iter().any(|(_, inner)| has_personal(inner)),
         Value::List(items) => items.iter().any(has_personal),
         Value::Some(inner) => has_personal(inner),
         _ => false,

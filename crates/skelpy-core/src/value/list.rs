@@ -648,10 +648,9 @@ impl<'a> IntoIterator for &'a List {
 mod tests {
     use super::{List, same_row};
     use crate::value::{Rec, Value};
-    use std::sync::Arc;
 
     fn row(id: i64, n: i64) -> Value {
-        Value::Rec(Arc::new(Rec::sorted(vec![("id".into(), Value::Int(id)), ("n".into(), Value::Int(n))])))
+        Value::Rec(Rec::sorted(vec![("id".into(), Value::Int(id)), ("n".into(), Value::Int(n))]))
     }
 
     fn numbers(seed: u64) -> impl FnMut(u64) -> u64 {
@@ -704,7 +703,7 @@ mod tests {
             if let Some(org) = org {
                 fields.push(("org".into(), Value::Int(org)));
             }
-            Value::Rec(Arc::new(Rec::sorted(fields)))
+            Value::Rec(Rec::sorted(fields))
         };
         let mut list: List = (0..100).map(|n| made(n, Some(n % 5))).collect();
         for step in 0..3_000 {
@@ -736,7 +735,7 @@ mod tests {
         let list: List = (0..50)
             .map(|n: i64| {
                 let id = if n % 2 == 1 { Value::Int(n) } else { Value::text(n.to_string()) };
-                Value::Rec(Arc::new(Rec::sorted(vec![("id".into(), id)])))
+                Value::Rec(Rec::sorted(vec![("id".into(), id)]))
             })
             .collect();
         for _ in 0..2 {

@@ -8,7 +8,7 @@ use crate::value::{Rec, Value};
 use std::sync::Arc;
 
 fn rec(fields: Vec<(&str, Value)>) -> Value {
-    Value::Rec(Arc::new(Rec::sorted(fields.into_iter().map(|(name, value)| (Arc::from(name), value)).collect())))
+    Value::Rec(Rec::sorted(fields.into_iter().map(|(name, value)| (Arc::from(name), value)).collect()))
 }
 
 fn text(s: &str) -> Value {

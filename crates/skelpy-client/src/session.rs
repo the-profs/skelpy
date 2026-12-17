@@ -182,7 +182,7 @@ impl Session {
     #[must_use]
     pub fn new(kept: &[u8], seed: &str) -> Session {
         let kept = match codec::decode(kept) {
-            Ok(Value::Rec(rec)) => rec.fields.iter().map(|(name, value)| (name.to_string(), value.clone())).collect(),
+            Ok(Value::Rec(rec)) => rec.iter().map(|(name, value)| (name.to_string(), value.clone())).collect(),
             _ => Vec::new(),
         };
         Session {
@@ -231,9 +231,9 @@ impl Session {
     }
 
     fn kept_value(&self) -> Value {
-        Value::Rec(Arc::new(Rec::sorted(
+        Value::Rec(Rec::sorted(
             self.kept.iter().map(|(name, value)| (Arc::from(name.as_str()), value.clone())).collect(),
-        )))
+        ))
     }
 
     /// The connection opened: the window says where it is, which languages its person prefers, what it set, and the
@@ -383,9 +383,7 @@ impl Session {
             // A snapshot is the window's values whole, as at a new place, where it set nothing yet.
             self.unanswered.clear();
             self.env = match msg.field("env") {
-                Some(Value::Rec(rec)) => {
-                    rec.fields.iter().map(|(name, value)| (name.to_string(), value.clone())).collect()
-                }
+                Some(Value::Rec(rec)) => rec.iter().map(|(name, value)| (name.to_string(), value.clone())).collect(),
                 _ => Map::default(),
             };
             self.ui = msg.field("ui").cloned().unwrap_or_else(|| Value::List(Vec::new().into()));
@@ -393,7 +391,7 @@ impl Session {
             self.has_view = true;
             happened.push(Happened::Snapshot);
         } else if let Some(Value::Rec(changed)) = msg.field("changed") {
-            for (key, value) in &changed.fields {
+            for (key, value) in changed.iter() {
                 if own_newer(&mut self.unanswered, key, value) {
                     continue;
                 }
@@ -402,7 +400,7 @@ impl Session {
         }
         // The texts of the window's language, sent when it opens and when its language changes.
         if let Some(Value::Rec(said)) = msg.field("texts") {
-            for (key, value) in &said.fields {
+            for (key, value) in said.iter() {
                 self.put(key, value);
             }
         }
@@ -416,7 +414,7 @@ impl Session {
             self.told.forgotten = *flag;
         }
         if let Some(Value::Rec(scrolls)) = msg.field("scrolls") {
-            for (name, value) in &scrolls.fields {
+            for (name, value) in scrolls.iter() {
                 if let Value::Int(offset) = value {
                     self.flows.insert(name.to_string(), *offset);
                 }

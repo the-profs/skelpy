@@ -41,7 +41,7 @@ pub struct Root {
 /// A write of an event as the state takes it: the value after, of a write that says what was before and after.
 fn committed(value: &Value) -> &Value {
     match value {
-        Value::Rec(rec) if rec.fields.len() == 2 => match (rec.get("before"), rec.get("after")) {
+        Value::Rec(rec) if rec.len() == 2 => match (rec.get("before"), rec.get("after")) {
             (Some(_), Some(after)) => after,
             _ => value,
         },
@@ -234,7 +234,7 @@ impl World {
             let Value::Rec(writes) = &event.writes else { continue };
             let schema: HashMap<&str, i64> =
                 event.schema.iter().map(|(name, version)| (name.as_str(), *version)).collect();
-            for (name, value) in &writes.fields {
+            for (name, value) in writes.iter() {
                 // A name the program gave up with `retired` is read by nothing: its history stays in the log.
                 if self.prog.retired.contains(name) {
                     continue;
@@ -284,8 +284,8 @@ impl World {
             Value::List(_) | Value::Some(_) | Value::Personal(_) => {
                 value.map_children(&mut |child| self.migrate(child, schema))
             }
-            Value::Rec(rec) if rec.ty.is_some() => {
-                let (name, ver) = rec.ty.clone().unwrap_or_default();
+            Value::Rec(rec) if rec.ty().is_some() => {
+                let (name, ver) = rec.ty().clone().unwrap_or_default();
                 let now = self.prog.version.get(&*name).copied().unwrap_or(1);
                 let mut version = if ver > 0 { ver } else { schema.get(&*name).copied().unwrap_or(now) };
                 let mut current = Value::Rec(rec);
@@ -304,15 +304,14 @@ impl World {
                         .map(|field| current.field(field).map_or(Value::None, |v| v.reveal().clone()))
                         .collect();
                     let Ok(Value::Rec(made)) = self.eval_with(step.func, args, Mode::Migrate(step.to)) else { break };
-                    let mut made = Arc::unwrap_or_clone(made);
+                    let mut made = made;
                     if let Some(tenant) = &self.prog.tenant
                         && made.get(&tenant.field).is_none()
                         && let Some(kept) = current.field(&tenant.field)
                     {
-                        made.fields.push((tenant.field.as_str().into(), kept.clone()));
+                        made = made.with_field(&tenant.field.as_str().into(), kept.clone());
                     }
-                    made.ty = Some((name.clone(), step.to));
-                    current = Value::Rec(Arc::new(made));
+                    current = Value::Rec(made.with_type(&Some((name.clone(), step.to))));
                     version = step.to;
                 }
                 current
@@ -335,7 +334,7 @@ impl World {
         for event in events {
             let Value::Rec(writes) = &event.writes else { continue };
             let schema: HashMap<&str, i64> = event.schema.iter().map(|(name, ver)| (name.as_str(), *ver)).collect();
-            for (name, value) in &writes.fields {
+            for (name, value) in writes.iter() {
                 let value =
                     if is_row_patch(value) { value.clone() } else { self.migrate(committed(value).clone(), &schema) };
                 super::surface::put(&mut changed, name, value);
@@ -475,7 +474,7 @@ impl World {
         // The keys: those beside the log, those a log of format 3 kept in itself, and those its frames give.
         let mut keys = old.keys;
         if let Some(Value::Rec(held)) = root.field("keys") {
-            for (subject, key) in &held.fields {
+            for (subject, key) in held.iter() {
                 if let Value::Text(key) = key {
                     keys.adopt(subject, key);
                 }
@@ -524,7 +523,7 @@ impl World {
         let written: Vec<String> = events
             .iter()
             .filter_map(|event| match &event.writes {
-                Value::Rec(writes) => Some(writes.fields.iter().map(|(name, _)| name.to_string()).collect::<Vec<_>>()),
+                Value::Rec(writes) => Some(writes.iter().map(|(name, _)| name.to_string()).collect::<Vec<_>>()),
                 _ => None,
             })
             .flatten()
@@ -573,7 +572,7 @@ pub(crate) fn events_of(
 /// What a log's root says besides its events.
 pub(crate) fn root_of(root: &Value) -> Root {
     let gates = match root.field("gates") {
-        Some(Value::Rec(gates)) => gates.fields.iter().map(|(name, id)| (name.to_string(), id.clone())).collect(),
+        Some(Value::Rec(gates)) => gates.iter().map(|(name, id)| (name.to_string(), id.clone())).collect(),
         _ => Vec::new(),
     };
     let forgotten = root.field("forgotten").map_or_else(Vec::new, |list| {

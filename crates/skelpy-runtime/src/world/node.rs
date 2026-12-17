@@ -470,7 +470,7 @@ impl World {
             args: Value::List(vec![subject.clone()].into()),
             result: Value::None,
             reads: Value::List(Vec::new().into()),
-            writes: Value::Rec(Arc::new(Rec::default())),
+            writes: Value::Rec(Rec::empty()),
             schema: self.schema(),
             schedule: Value::List(Vec::new().into()),
             gate_key: gate,
@@ -615,7 +615,7 @@ impl World {
             let mut ids: Vec<(Arc<str>, Vec<Value>)> = Vec::new();
             for event in self.st.log.iter().filter(|event| event.seq > since) {
                 let Value::Rec(writes) = &event.writes else { continue };
-                for (name, written) in &writes.fields {
+                for (name, written) in writes.iter() {
                     if !placed.holds_name(name) {
                         continue;
                     }
@@ -699,7 +699,7 @@ impl World {
             held.values.clear();
         }
         let mut changed: Vec<(Arc<str>, Value)> = Vec::new();
-        for (name, value) in &values.fields {
+        for (name, value) in values.iter() {
             let Some(&at) = self.c.shared_at.get(&**name) else { continue };
             held.values.insert(at, value.clone());
             super::surface::put(&mut changed, name, value.clone());
@@ -874,7 +874,7 @@ impl World {
             let session = Session {
                 id: id.clone(),
                 locals: Vec::new(),
-                presence: presence.fields.clone(),
+                presence: presence.fields(),
                 cursor: 0,
                 screen: (**screen).into(),
                 args: args.iter().cloned().collect(),

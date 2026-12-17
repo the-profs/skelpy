@@ -47,7 +47,7 @@ pub struct Carried {
 }
 
 fn record_of(fields: impl Iterator<Item = (String, Value)>) -> Value {
-    Value::Rec(Arc::new(Rec::sorted(fields.map(|(name, value)| (Arc::from(name.as_str()), value)).collect())))
+    Value::Rec(Rec::sorted(fields.map(|(name, value)| (Arc::from(name.as_str()), value)).collect()))
 }
 
 /// What comes after the command in a built server: the program's files, and the trailer that says they are there.
@@ -119,7 +119,6 @@ pub fn carried_by(path: &Path) -> Result<Option<Carried>, String> {
     let fields = |name: &str| -> Vec<(String, String)> {
         match value.field(name) {
             Some(Value::Rec(rec)) => rec
-                .fields
                 .iter()
                 .filter_map(|(path, text)| match text {
                     Value::Text(text) => Some((path.to_string(), text.to_string())),

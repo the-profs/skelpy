@@ -168,7 +168,7 @@ impl World {
         world.read_whole(&opened.root, start.as_ref(), events)?;
         // The people of the devices, as the root holds them.
         if let Some(Value::Rec(accounts)) = opened.root.field("accounts") {
-            world.devices.accounts = accounts.fields.iter().map(|(key, id)| (key.to_string(), id.clone())).collect();
+            world.devices.accounts = accounts.iter().map(|(key, id)| (key.to_string(), id.clone())).collect();
         }
         let durable = world.st.log.len();
         let salt = match opened.root.field("salt") {
@@ -215,9 +215,7 @@ impl World {
             ("accounts", self.accounts_value()),
             (
                 "gates",
-                Value::Rec(Arc::new(Rec::sorted(
-                    self.st.gates.iter().map(|(name, id)| (name.clone(), id.clone())).collect(),
-                ))),
+                Value::Rec(Rec::sorted(self.st.gates.iter().map(|(name, id)| (name.clone(), id.clone())).collect())),
             ),
             ("events", Value::List(Vec::new().into())),
             ("forgotten", Value::List(forgotten.into_iter().map(|key| Value::text(key.as_str())).collect())),

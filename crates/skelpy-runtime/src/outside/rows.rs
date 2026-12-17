@@ -242,9 +242,7 @@ pub fn row_value(
             return Err(format!("{} has a column {column}, which is not a field of {kind}", at()));
         }
     }
-    let mut read = Rec::sorted(fields);
-    read.ty = Some((kind.into(), prog.version.get(kind).copied().unwrap_or(1)));
-    Ok(Value::Rec(Arc::new(read)))
+    Ok(Value::Rec(Rec::sorted_as(fields, Some((kind.into(), prog.version.get(kind).copied().unwrap_or(1))))))
 }
 
 /// What a model or a service answered, read as the kind a call names.
@@ -302,9 +300,8 @@ fn json_value(prog: &Program, type_: &SType, data: &Json, at: &str) -> Result<Va
                 return Err(format!("{at} has {key}, which is not a field of {}", record.name));
             }
         }
-        let mut read = Rec::sorted(fields);
-        read.ty = Some((record.name.as_str().into(), prog.version.get(&record.name).copied().unwrap_or(1)));
-        return Ok(Value::Rec(Arc::new(read)));
+        let ty = Some((record.name.as_str().into(), prog.version.get(&record.name).copied().unwrap_or(1)));
+        return Ok(Value::Rec(Rec::sorted_as(fields, ty)));
     }
     if matches!(data, Json::Null) {
         return Err(format!("{at} is null, and is not an Option"));

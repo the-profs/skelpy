@@ -43,7 +43,7 @@ pub(crate) fn merged(mut base: Changes, over: Changes) -> Changes {
 }
 
 pub(crate) fn rec(fields: Vec<(Arc<str>, Value)>) -> Value {
-    Value::Rec(Arc::new(Rec::sorted(fields)))
+    Value::Rec(Rec::sorted(fields))
 }
 
 fn texts(names: &[Arc<str>]) -> Value {
@@ -752,12 +752,11 @@ impl World {
         match (fields, value) {
             (Some(fields), Value::Rec(record)) => {
                 let kept: Vec<(Arc<str>, Value)> = record
-                    .fields
                     .iter()
-                    .filter(|(key, _)| fields.iter().any(|field| **field == **key))
-                    .cloned()
+                    .filter(|(key, _)| fields.iter().any(|field| **field == ***key))
+                    .map(|(key, value)| (key.clone(), value.clone()))
                     .collect();
-                Some(for_viewer(Value::Rec(Arc::new(Rec { fields: kept, ty: record.ty.clone() })), viewer))
+                Some(for_viewer(Value::Rec(Rec::new(kept, record.ty().clone())), viewer))
             }
             _ => Some(for_viewer(value.clone(), viewer)),
         }

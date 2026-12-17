@@ -56,9 +56,9 @@ pub fn rename_value(renames: &Renames, value: &Value) -> Value {
             None => value.clone(),
         },
         Value::Rec(rec) => {
-            let fields = rec.fields.iter().map(|(key, item)| (key.clone(), rename_value(renames, item))).collect();
-            let ty = rec.ty.as_ref().map(|(name, version)| (renamed(renames, name).into(), *version));
-            Value::Rec(Arc::new(Rec { fields, ty }))
+            let fields = rec.iter().map(|(key, item)| (key.clone(), rename_value(renames, item))).collect();
+            let ty = rec.ty().as_ref().map(|(name, version)| (renamed(renames, name).into(), *version));
+            Value::Rec(Rec::new(fields, ty))
         }
         other => other.clone().map_children(&mut |child| rename_value(renames, &child)),
     }
@@ -70,7 +70,6 @@ fn rename_op(renames: &Renames, op: &Value) -> Value {
     let kind = text_of(op, "op");
     let db = text_of(op, "db");
     let fields = rec
-        .fields
         .iter()
         .map(|(key, item)| {
             let Value::Text(text) = item else { return (key.clone(), rename_value(renames, item)) };
@@ -91,7 +90,7 @@ fn rename_op(renames: &Renames, op: &Value) -> Value {
             (key.clone(), Value::text(new))
         })
         .collect();
-    Value::Rec(Arc::new(Rec { fields, ty: rec.ty.clone() }))
+    Value::Rec(Rec::new(fields, rec.ty().clone()))
 }
 
 /// What a gate's message is known by, its call id `gate:<gate>:<key>`: a renamed gate keeps the messages it took.
@@ -160,7 +159,7 @@ pub fn rename_event(renames: &Renames, event: &Event) -> Event {
         Value::Rec(rec) => {
             // Two names written that one rename makes one hold what the last of them wrote.
             let mut fields: Vec<(Arc<str>, Value)> = Vec::new();
-            for (name, value) in &rec.fields {
+            for (name, value) in rec.iter() {
                 let name: Arc<str> = renamed(renames, name).into();
                 let value = rename_value(renames, value);
                 match fields.iter_mut().find(|(known, _)| *known == name) {
@@ -168,7 +167,7 @@ pub fn rename_event(renames: &Renames, event: &Event) -> Event {
                     None => fields.push((name, value)),
                 }
             }
-            Value::Rec(Arc::new(Rec::sorted(fields)))
+            Value::Rec(Rec::sorted(fields))
         }
         other => other.clone(),
     };
@@ -179,7 +178,6 @@ pub fn rename_event(renames: &Renames, event: &Event) -> Event {
                 .map(|read| match read {
                     Value::Rec(rec) => {
                         let fields = rec
-                            .fields
                             .iter()
                             .map(|(key, item)| match item {
                                 Value::Text(name) if &**key == "name" => {
@@ -188,7 +186,7 @@ pub fn rename_event(renames: &Renames, event: &Event) -> Event {
                                 _ => (key.clone(), item.clone()),
                             })
                             .collect();
-                        Value::Rec(Arc::new(Rec { fields, ty: rec.ty.clone() }))
+                        Value::Rec(Rec::new(fields, rec.ty().clone()))
                     }
                     other => other.clone(),
                 })

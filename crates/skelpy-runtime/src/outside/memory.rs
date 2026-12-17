@@ -34,7 +34,7 @@ pub fn run_query(db: &mut Database, sql: &str, params: &[Value]) -> Result<Value
 }
 
 fn record(row: Row) -> Value {
-    Value::Rec(Arc::new(Rec::sorted(row.into_iter().map(|(name, value)| (Arc::from(name.as_str()), value)).collect())))
+    Value::Rec(Rec::sorted(row.into_iter().map(|(name, value)| (Arc::from(name.as_str()), value)).collect()))
 }
 
 fn unsupported() -> String {

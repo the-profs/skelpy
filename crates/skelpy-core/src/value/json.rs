@@ -47,7 +47,7 @@ pub fn json_of(value: &Value, personal: &mut impl FnMut(&Value) -> Json) -> Json
         Value::Id(_) => Json::Text(value.key()),
         Value::List(items) => Json::List(items.iter().map(|item| json_of(item, personal)).collect()),
         Value::Rec(rec) => {
-            Json::Object(rec.fields.iter().map(|(key, item)| (key.to_string(), json_of(item, personal))).collect())
+            Json::Object(rec.iter().map(|(key, item)| (key.to_string(), json_of(item, personal))).collect())
         }
         Value::None => Json::Null,
         Value::Some(inner) => json_of(inner, personal),
@@ -434,16 +434,16 @@ mod tests {
 
     #[test]
     fn a_value_is_json_as_a_service_reads_it() {
-        let shown = Value::Rec(Arc::new(Rec {
-            fields: vec![
+        let shown = Value::Rec(Rec::new(
+            vec![
                 ("title".into(), Value::text("Late \"one\"\n")),
                 ("price".into(), Value::Money { amount: -1250, currency: Currency::of("EUR").expect("a currency") }),
                 ("at".into(), Value::None),
                 ("big".into(), Value::Int(1 << 53)),
                 ("tag".into(), Value::Tag("orders.Paid".into())),
             ],
-            ty: Some(("Shown".into(), 1)),
-        }));
+            Some(("Shown".into(), 1)),
+        ));
         assert_eq!(
             plain(&shown),
             r#"{"title":"Late \"one\"\n","price":{"amount":"-12.50","currency":"EUR"},"at":null,"big":"9007199254740992","tag":"orders.Paid"}"#

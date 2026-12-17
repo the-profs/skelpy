@@ -28,8 +28,8 @@ fn text(value: &Value) -> String {
         Value::Money { amount, currency } => format!("money({amount}, {})", quoted(currency.as_str())),
         Value::List(items) => format!("[{}]", list(&mut items.iter().map(text))),
         Value::Rec(rec) => {
-            let fields = list(&mut rec.fields.iter().map(|(name, item)| format!("{name}: {}", text(item))));
-            match &rec.ty {
+            let fields = list(&mut rec.iter().map(|(name, item)| format!("{name}: {}", text(item))));
+            match &rec.ty() {
                 Some((name, version)) => format!("{name}@{version}{{{fields}}}"),
                 None => format!("{{{fields}}}"),
             }

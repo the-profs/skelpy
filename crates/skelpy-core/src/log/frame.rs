@@ -250,7 +250,6 @@ mod tests {
     use super::{Found, crc32, frame, read_frame};
     use crate::value::codec::encode;
     use crate::value::{Rec, Value};
-    use std::sync::Arc;
 
     #[test]
     fn the_sum_is_the_crc_of_zlib() {
@@ -260,10 +259,7 @@ mod tests {
 
     #[test]
     fn a_frame_reads_back_only_with_its_salt() {
-        let event = Value::Rec(Arc::new(Rec::sorted(vec![
-            ("name".into(), Value::text("bump")),
-            ("seq".into(), Value::Int(1)),
-        ])));
+        let event = Value::Rec(Rec::sorted(vec![("name".into(), Value::text("bump")), ("seq".into(), Value::Int(1))]));
         let bytes = frame(&encode(&event).expect("a value"), Some(b"salt"));
         assert_eq!(read_frame(&bytes, 0, Some(b"salt")), Found::Frame(event, bytes.len()));
         assert_eq!(read_frame(&bytes, 0, None), Found::Not);

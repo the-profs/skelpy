@@ -69,7 +69,7 @@ pub fn take_over(path: &Path) -> Result<Option<TakenOver>, String> {
     // log holds, as when the process stopped between the log and the keys.
     let mut keys = old.keys;
     if let Some(Value::Rec(held)) = root.field("keys") {
-        for (subject, key) in &held.fields {
+        for (subject, key) in held.iter() {
             if let Value::Text(key) = key {
                 keys.adopt(subject, key);
             }
