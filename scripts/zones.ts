@@ -7,13 +7,13 @@
 // calendar of both builds reads, so a job at a time of day runs at the same instant on every system (step B6): a line
 // for each zone, its name, the offset in seconds it starts 1970 with, and each change after, as the seconds since the
 // change before in base 36 and the offset from then; a zone whose changes are another's says only `=` and that name.
-// `bun scripts/zones.ts` writes both; the offsets take a few minutes.
-import { existsSync, readdirSync, statSync, writeFileSync } from "node:fs";
+// `node scripts/zones.ts` writes both; the offsets take a few minutes. With `--check`, it writes nothing and exits 1
+// when the names are not those of this system's calendar, or the offsets of a few zones are not what it says of them.
+import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { systemZone } from "../src/runtime/calendar.ts";
 
-export const ZONES = join(import.meta.dir, "..", "crates/skelpy-core/data/zones.txt");
-export const OFFSETS = join(import.meta.dir, "..", "crates/skelpy-core/data/offsets.txt");
+const ZONES = join(import.meta.dirname, "..", "crates/skelpy-core/data/zones.txt");
+const OFFSETS = join(import.meta.dirname, "..", "crates/skelpy-core/data/offsets.txt");
 
 // The years the offsets cover: from 1970, to 2100. Before the first change a zone keeps the offset it starts with,
 // and after the last the one it ends with.
@@ -21,6 +21,15 @@ const FROM = Date.UTC(1970, 0, 1) / 1000;
 const TO = Date.UTC(2100, 0, 1) / 1000;
 // How far apart the offsets are looked at; a change between two looks is found to the second.
 const LOOK = 12 * 3600;
+
+// The calendar of a zone, as this system has it, to the second; none for a zone it does not know.
+function formatOf(zone: string): Intl.DateTimeFormat | undefined {
+  try {
+    return new Intl.DateTimeFormat("en-US", { timeZone: zone, hourCycle: "h23", year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", second: "numeric" });
+  } catch {
+    return undefined;
+  }
+}
 
 // The offset of a zone at an instant, in seconds, as this system's calendar says it.
 function systemOffset(format: Intl.DateTimeFormat, seconds: number): number {
@@ -32,11 +41,11 @@ function systemOffset(format: Intl.DateTimeFormat, seconds: number): number {
 }
 
 // Each zone's offsets as the file writes them.
-export function zoneOffsets(names: string[]): string {
+function zoneOffsets(names: string[]): string {
   const lines: string[] = [];
   const first = new Map<string, string>();
   for (const name of names) {
-    const format = new Intl.DateTimeFormat("en-US", { timeZone: name, hourCycle: "h23", year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", second: "numeric" });
+    const format = formatOf(name)!;
     let offset = systemOffset(format, FROM);
     let last = FROM;
     const changes: string[] = [String(offset)];
@@ -67,9 +76,9 @@ export function zoneOffsets(names: string[]): string {
 
 // Names some systems' calendars do not know: the zones of POSIX rules that the time-zone database of 2024b made
 // links, which the calendar of macOS no longer has.
-export const NOT_EVERYWHERE = new Set(["CST6CDT", "EST5EDT", "MST7MDT", "PST8PDT"]);
+const NOT_EVERYWHERE = new Set(["CST6CDT", "EST5EDT", "MST7MDT", "PST8PDT"]);
 
-export function zoneNames(): string[] {
+function zoneNames(): string[] {
   const found = new Set<string>(Intl.supportedValuesOf("timeZone"));
   const root = "/usr/share/zoneinfo";
   const walk = (dir: string, prefix: string) => {
@@ -83,10 +92,45 @@ export function zoneNames(): string[] {
     }
   };
   if (existsSync(root)) walk(root, "");
-  return [...found].filter((name) => systemZone(name) && !NOT_EVERYWHERE.has(name)).sort();
+  return [...found].filter((name) => formatOf(name) && !NOT_EVERYWHERE.has(name)).sort();
 }
 
-if (import.meta.main) {
+// What the files hold against what this system's calendar says: each name listed is one it knows, each it lists is
+// listed but those some system does not know, and a few zones have the offsets it gives them. Where a system's
+// time-zone database is older than the one the table was made from, a zone whose rules changed since may differ, which
+// the table, made once, settles for every system; these do not.
+function check(): string[] {
+  const wrong: string[] = [];
+  const listed = readFileSync(ZONES, "utf8").trim().split("\n");
+  const all = new Set(listed);
+  for (const name of listed) if (!formatOf(name)) wrong.push(`${name} is listed, and this system's calendar does not know it`);
+  for (const name of Intl.supportedValuesOf("timeZone")) {
+    if (!all.has(name) && !NOT_EVERYWHERE.has(name)) wrong.push(`${name} is a zone of this system's calendar, and is not listed`);
+  }
+  const table = new Map<string, string>();
+  for (const line of readFileSync(OFFSETS, "utf8").trim().split("\n")) {
+    const same = /^([^ =]+)=(.+)$/.exec(line);
+    const at = line.indexOf(" ");
+    if (same) table.set(same[1]!, table.get(same[2]!) ?? "");
+    else table.set(line.slice(0, at), line.slice(at + 1));
+  }
+  if ([...table.keys()].join("\n") !== listed.join("\n")) wrong.push("the table of offsets is not of the zones listed, in their order");
+  for (const zone of ["Europe/Rome", "America/New_York", "Australia/Lord_Howe", "Asia/Kolkata", "UTC"]) {
+    const made = zoneOffsets([zone]).trim().slice(zone.length + 1);
+    if (table.get(zone) !== made) wrong.push(`the offsets of ${zone} are not those this system's calendar gives it`);
+  }
+  return wrong;
+}
+
+if (process.argv[2] === "--check") {
+  const wrong = check();
+  for (const line of wrong) console.error(line);
+  if (wrong.length) {
+    console.error("node scripts/zones.ts writes them again");
+    process.exit(1);
+  }
+  console.log("the zones and their offsets are this system's calendar's");
+} else {
   const names = zoneNames();
   writeFileSync(ZONES, `${names.join("\n")}\n`);
   console.log(`${names.length} zones in ${ZONES}`);
