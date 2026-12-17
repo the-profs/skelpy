@@ -233,3 +233,119 @@ fn a_window_that_comes_back_from_before_the_checkpoint_a_world_opened_from_is_se
     assert_eq!(kind(&sent).as_deref(), Some("patch"));
     let _ = std::fs::remove_dir_all(&base);
 }
+
+// The wall clock of the test of a value kept for a time, which the test moves.
+static NOW: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(1_700_000_000_000);
+
+fn now() -> i64 {
+    NOW.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+#[test]
+fn a_server_wakes_at_the_end_of_the_day_a_value_is_kept_until_and_clears_it() {
+    let base = std::env::temp_dir().join(format!("skelpy-kept-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).expect("a folder");
+    let path = base.join("app.sky.log");
+    let prog = compiled(
+        "purpose help \"Helping a person\"
+record Note {
+  id: Id
+  owner: Id
+  personal text of owner: Text keep 1.day for help
+}
+shared notes: List[Note] = []
+effect write(personal text of caller: Text) for help {
+  allow anyone
+  notes[caller] <- Note { id: caller, owner: caller, text: text }
+}
+",
+        &base,
+    );
+    let mut world = World::open(&prog, &path, Ids::Seeded(7)).expect("made");
+    world.logs.echo = false;
+    world.start_clock(now);
+    // A program with no job of the clock: nothing is due but the end of the day the note is kept until.
+    assert_eq!(world.next_due(), None);
+    let anna = world.session("anna", None);
+    assert!(world.call("write", "anna", vec![Value::text("anna's note")], None).ok());
+    let day = world.next_due().expect("the end of the day the note is kept until");
+    assert!(day > now());
+    assert!(subjects(&path).iter().any(|subject| *subject == format!("{}@{day}", anna.key())));
+    // The clock reaches it: the note is cleared, the key of its day deleted, and nothing is due any more.
+    NOW.store(day, std::sync::atomic::Ordering::Relaxed);
+    world.tick().expect("the clock moves");
+    let note = world.read("notes").and_then(|notes| notes.items().first().cloned()).expect("the note's row");
+    assert_eq!(note.field("text"), Some(&Value::Forgotten));
+    // The argument of the call, which the parameter does not keep for a time, is sealed with anna's own key, which stays.
+    assert_eq!(subjects(&path), vec![anna.key()]);
+    assert_eq!(world.next_due(), None);
+    drop(world);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn a_server_wakes_to_clear_the_rows_of_an_organisation_taken_away() {
+    let base = std::env::temp_dir().join(format!("skelpy-closing-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).expect("a folder");
+    let path = base.join("app.sky.log");
+    let prog = compiled(
+        "record Org {
+  id: Id
+  name: Text
+}
+record Member {
+  id: Id
+  person: Id
+}
+record Task {
+  id: Id
+  title: Text
+}
+shared orgs: List[Org] = []
+shared members: List[Member] = []
+shared tasks: List[Task] = []
+tenant Org members Member
+effect open_org(name: Text) -> Id outside tenant {
+  allow anyone
+  let id = Id.new()
+  orgs[id] <- Org { id: id, name: name }
+  id
+}
+effect add(title: Text) {
+  allow anyone
+  let id = Id.new()
+  tasks[id] <- Task { id: id, title: title }
+}
+effect close_org() locks orgs {
+  allow anyone
+  drop orgs[tenant]
+}
+",
+        &base,
+    );
+    let mut world = World::open(&prog, &path, Ids::Seeded(7)).expect("made");
+    world.logs.echo = false;
+    world.start_clock(now);
+    // On starting, the clock wakes at once to find the organisations already taken away, and then sleeps.
+    assert_eq!(world.next_due(), Some(now()));
+    world.tick().expect("the clock moves");
+    assert_eq!(world.next_due(), None);
+    let outcome = world.operator_call("open_org", vec![Value::text("acme")], None, None, None);
+    let skelpy_runtime::world::Outcome::Done(org) = outcome else { panic!("{outcome:?}") };
+    for n in 0..3 {
+        assert!(world.operator_call("add", vec![Value::text(format!("task {n}"))], Some(&org), None, None).ok());
+    }
+    assert_eq!(world.read("tasks").map(|tasks| tasks.items().len()), Some(3));
+    assert!(world.operator_call("close_org", Vec::new(), Some(&org), None, None).ok());
+    // Its rows are cleared when the clock wakes, at once, with no job of the program to wake it: at the world's time,
+    // which the calls moved on from the wall clock's by a millisecond each.
+    assert!(world.next_due().is_some_and(|due| due <= now() + 10), "{:?}", world.next_due());
+    world.tick().expect("the clock moves");
+    assert_eq!(world.read("tasks").map(|tasks| tasks.items().len()), Some(0));
+    world.tick().expect("the clock moves");
+    assert_eq!(world.next_due(), None);
+    drop(world);
+    let _ = std::fs::remove_dir_all(&base);
+}

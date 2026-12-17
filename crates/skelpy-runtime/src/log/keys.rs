@@ -23,6 +23,9 @@ pub struct Keys {
     // The subjects whose keys were let go of since they were last taken, which a store deletes once the log holds what
     // cleared them.
     gone: Vec<String>,
+    // The ends of the days a value is kept until, each with how many subjects have a key for it: the first is when the
+    // clock is next to clear what was kept.
+    days: std::collections::BTreeMap<i64, usize>,
     // The key AES-256 takes for each subject, worked out once: a log holds many values of one person, each sealed or
     // opened with it. A key deleted takes its own away.
     sealers: Mutex<Map<String, Arc<LessSafeKey>>>,
@@ -35,6 +38,7 @@ impl Clone for Keys {
             origin: self.origin.clone(),
             fresh: self.fresh.clone(),
             gone: self.gone.clone(),
+            days: self.days.clone(),
             sealers: Mutex::default(),
         }
     }
@@ -88,6 +92,7 @@ impl Keys {
     pub fn make(&mut self, subject: &str) -> &str {
         if !self.by_subject.contains_key(subject) {
             self.fresh.push(subject.to_string());
+            self.count_day(subject, true);
         }
         let origin = self.origin.as_deref();
         self.by_subject.entry(subject.to_string()).or_insert_with(|| {
@@ -112,24 +117,30 @@ impl Keys {
 
     /// The keys of the days that ended by `now` deleted: what the program kept for a time with them is gone.
     pub fn expire(&mut self, now: i64) {
-        self.let_go(|subject| {
-            subject.split_once('@').is_some_and(|(_, day)| day.parse::<i64>().is_ok_and(|day| day <= now))
-        });
+        // No key is gone while the first day has not ended, and the keys are not looked through.
+        if self.next_day().is_none_or(|day| day > now) {
+            return;
+        }
+        self.let_go(|subject| day_of(subject).is_some_and(|day| day <= now));
     }
 
     // The keys of the subjects that go deleted, with what was worked out of them, and kept to be deleted on disk.
     fn let_go(&mut self, goes: impl Fn(&str) -> bool) {
         let sealers = self.sealers.get_mut().unwrap_or_else(PoisonError::into_inner);
-        let gone = &mut self.gone;
+        let mut went = Vec::new();
         self.by_subject.retain(|subject, _| {
             if goes(subject) {
                 sealers.remove(subject.as_str());
-                gone.push(subject.clone());
+                went.push(subject.clone());
                 false
             } else {
                 true
             }
         });
+        for subject in &went {
+            self.count_day(subject, false);
+        }
+        self.gone.extend(went);
     }
 
     /// The subjects whose keys were let go of since this was last asked, each once.
@@ -144,7 +155,30 @@ impl Keys {
 
     /// A key brought from elsewhere, kept unless the subject has one.
     pub fn adopt(&mut self, subject: &str, key: &str) {
-        self.by_subject.entry(subject.to_string()).or_insert_with(|| key.to_string());
+        if !self.by_subject.contains_key(subject) {
+            self.by_subject.insert(subject.to_string(), key.to_string());
+            self.count_day(subject, true);
+        }
+    }
+
+    // A key of a day, counted when it comes and when it goes.
+    fn count_day(&mut self, subject: &str, comes: bool) {
+        let Some(day) = day_of(subject) else { return };
+        if comes {
+            *self.days.entry(day).or_default() += 1;
+        } else if let Some(count) = self.days.get_mut(&day) {
+            *count -= 1;
+            if *count == 0 {
+                self.days.remove(&day);
+            }
+        }
+    }
+
+    /// The end of the first day a value is kept until, when the clock is next to clear what was kept: none when no
+    /// value is kept for a time.
+    #[must_use]
+    pub fn next_day(&self) -> Option<i64> {
+        self.days.keys().next().copied()
     }
 
     /// The subjects that have a key, in their order.
@@ -172,6 +206,11 @@ impl Keys {
         sealers.insert(subject.to_string(), sealer.clone());
         Some(sealer)
     }
+}
+
+// The end of the day of a subject's key, for a value kept for a time.
+fn day_of(subject: &str) -> Option<i64> {
+    subject.split_once('@').and_then(|(_, day)| day.parse().ok())
 }
 
 /// The subject of a person's value: the hex of whose it is, and, for one kept for a time, `@` and the end of its day.
