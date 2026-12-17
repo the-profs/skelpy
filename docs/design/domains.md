@@ -32,6 +32,51 @@ The operator gives the list: `SKELPY_NODES="a=https://one.example:8080,b=https:/
 
 A person is the same at every node: a device's account is on the node its token's hash falls on, as a row is, and the others ask that node when the device comes to them; when it does not answer, the window waits and asks again, as when the connection drops, and is never another person. A window is on one node. Each node keeps a copy of the rows of the others, sent after each of their commits, and a window's flows read its node's own rows and the copy, node by node in the order of their names, so every node lists them alike: what is another node's may be a moment old, as a replica is. A call goes to the node of its domain, whose commit the window sees when its copy arrives. A person's value in a copy keeps its mark, and enters the index of the node that keeps the copy, so `forget` clears it there and waits for the confirmation, as for a message.
 
+## Domains of several rows
+
+Status: built on main, not released yet, for C3 of the [foundation roadmap](../foundation-roadmap.md), from rule 1 as [decided for the new base](../design-limits.md#decided-for-the-new-base): the compiler (`crates/skelpy-core/src/check/domain.rs`), the world, which reads a domain's collections as its rows and puts back what a call wrote among the other domains' rows as an organisation's are (`crates/skelpy-runtime/src/world/tenant.rs`), the plan of the nodes, `map`, and `place` ([its case](../../conformance/cases/flows/command/domains)).
+
+An order with its lines, a customer with their accounts: rows that are one thing to the person who writes the program, and that rule 1 kept apart, so that adding a line and changing the order's total was a chain of messages. A program says that rows of one record belong to a row of another, and the row with its rows is one domain: one log, one commit, one place, as an organisation is.
+
+```sky fragment
+record Order {
+  id: Id
+  total: Money[eur]
+}
+
+record Line of Order {
+  id: Id
+  product: Text
+  price: Money[eur]
+}
+
+shared orders: List[Order] = []
+shared lines: List[Line] = []
+
+effect add_line(order: Id, product: Text, price: Money[eur]) locks orders[order] {
+  allow anyone
+  let id = Id.new()
+  lines[id] <- Line { id: id, product: product, price: price }
+  if orders[order] is some(o) {
+    orders[order] <- Order { id: order, total: o.total + price }
+  }
+}
+```
+
+**`record Line of Order` says it.** Each row of `Line` belongs to one row of `Order`, by a field the compiler adds, named after the record, `order: Id`, as a tenant adds its own. `Order` is kept in one collection, the domain's roots; `Line` in as many as the program likes. A domain is one root with the rows of it: a record of a record that is of another says the root, `record Line of Customer`, and keeps the order it is of as a field of its own, so a customer's domain is the customer with their orders and their lines. A record is not of itself, nor of the tenant's records, whose rows an organisation already holds together.
+
+**`locks orders[order]` is an effect's domain.** It holds the row of its parameter and every row of it, and reads and writes them in one transaction: `lines` read in it are that order's lines, a `count`, a `sum`, or a `for` walks them, `lines[id]` is none for another order's, and a line it writes is the order's, which it fills. `orders[order]` is the root; another row of `orders` does not compile. What else it writes, a scalar, joins the domain's collection into a group, as a row with a scalar does.
+
+**Rows of a domain are reached through it.** An effect reaches a line in the domain of its order, or reads every line with `locks lines`; `lines[id]` in an effect of no domain does not compile, since nothing would hold the line's order with it. A window reads them through flows, as any rows.
+
+**A domain is made with its first rows.** An effect that makes a root, `orders[o] <- Order { ... }` with `let o = Id.new()`, writes rows of it in the same commit, each with a new `Id` and saying `order: o`, the one place a program writes the field, as an organisation is made with its first members.
+
+**Dropping the root drops its rows,** in the same commit, which is bounded as any commit is (rule 18).
+
+**Placement.** A domain is placed by its root's `Id`, as a row of a collection spread by row, and each row of it by the field of its root, so `add_line(order, ...)` runs on the node of the order, and its lines are there. `skelpy place` says each collection of a domain and its root. Inside an organisation, a domain is one of its parts, and placed with it.
+
+**The queue.** A call in a domain holds its root's row alone, and the collections of the domain with an intent, so calls in other domains run together, and `locks lines` waits for them.
+
 ## What is built, in order
 
 1. The plan: the groups from the program, the hash, `skelpy place`; a message handed to the node of its domain over a network that delays, duplicates, drops, and reorders, in one process; two processes on one machine that hand each other a message over HTTP, signed, in CI. Built.

@@ -82,6 +82,8 @@ pub struct EffectMap {
     pub allow: String,
     /// In a program with a tenant, where it runs.
     pub place: Option<String>,
+    /// The domain it works in, a row with the rows of it.
+    pub domain: Option<String>,
     pub changes: Vec<String>,
     pub calls: Vec<String>,
     pub schedules: Vec<String>,
@@ -109,6 +111,7 @@ impl Entry for EffectMap {
             ("result", opt(self.result.as_ref())),
             ("allow", Val::Text(self.allow.clone())),
             ("place", opt(self.place.as_ref())),
+            ("domain", opt(self.domain.as_ref())),
             ("changes", Val::List(self.changes.clone())),
             ("calls", Val::List(self.calls.clone())),
             ("schedules", Val::List(self.schedules.clone())),
@@ -627,7 +630,24 @@ fn effect_map(prog: &Program, effect: &ast::Effect) -> EffectMap {
         result: effect.ret.as_ref().map(show_type),
         allow: allow.unwrap_or_else(|| "nobody".into()),
         place: prog.tenant.as_ref().map(|_| place_text(prog, effect.place)),
-        changes: changes.into_iter().collect(),
+        domain: effect.domain.as_ref().map(|domain| {
+            let rows: Vec<&str> = prog
+                .domains
+                .kept
+                .iter()
+                .filter(|(_, (roots, _))| *roots == domain.collection)
+                .map(|(name, _)| name)
+                .collect();
+            format!("the domain of {}[{}], with its {}", domain.collection, domain.param, rows.join(", "))
+        }),
+        // A row of a domain's collection is one of the rows of its domain.
+        changes: changes
+            .into_iter()
+            .map(|change| match change.strip_suffix(" (a row)") {
+                Some(name) if prog.domains.kept.contains(name) => format!("{name} (rows of a domain)"),
+                _ => change,
+            })
+            .collect(),
         calls: calls.into_iter().collect(),
         schedules,
         copies: effect
@@ -1274,6 +1294,9 @@ pub fn effect_text(effect: &EffectMap) -> Vec<String> {
     out.push(format!("  allowed when: {}", effect.allow));
     if let Some(place) = &effect.place {
         out.push(format!("  runs: {place}"));
+    }
+    if let Some(domain) = &effect.domain {
+        out.push(format!("  works in: {domain}"));
     }
     let run_by = if effect.from.is_empty() { vec!["a window or skelpy call".to_string()] } else { effect.from.clone() };
     out.extend(list("run by", &run_by));

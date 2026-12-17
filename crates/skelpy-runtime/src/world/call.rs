@@ -628,6 +628,31 @@ impl World {
         caller: &Value,
         asked: &Asked,
     ) -> Result<(Outcome, Kept), Thrown> {
+        let outer = self.enter_domain(at, args);
+        let ran = self.run_in_domain(at, as_, args, caller, asked);
+        self.st.set_domain(outer);
+        ran
+    }
+
+    // The domain a call of an effect works in, from the argument that names its root, entered: and the one before.
+    // A call inside a domain keeps it: what it calls is of the same domain, which the compiler holds.
+    pub(crate) fn enter_domain(&mut self, at: usize, args: &[Value]) -> Option<(usize, Value)> {
+        let c = self.c.clone();
+        let domain = match (c.effects[at].domain, &self.st.domain) {
+            (Some((roots, param)), None) => Some((roots, args.get(param).cloned().unwrap_or_default())),
+            _ => self.st.domain.clone(),
+        };
+        self.st.set_domain(domain)
+    }
+
+    fn run_in_domain(
+        &mut self,
+        at: usize,
+        as_: &str,
+        args: &[Value],
+        caller: &Value,
+        asked: &Asked,
+    ) -> Result<(Outcome, Kept), Thrown> {
         let c = self.c.clone();
         let code = &c.effects[at];
         let ids_from = self.ids_from;
@@ -1103,18 +1128,31 @@ impl World {
     ) -> Result<Outcome, Thrown> {
         let Some(&at) = self.c.effect_at.get(effect) else { return Err(Thrown::halt("unavailable")) };
         let args = self.with_secrets(at, args);
+        let outer = self.enter_domain(at, &args);
+        let ran = self.nested_in_domain(at, as_, &args, caller_id);
+        self.st.set_domain(outer);
+        ran
+    }
+
+    fn nested_in_domain(
+        &mut self,
+        at: usize,
+        as_: &str,
+        args: &[Value],
+        caller_id: Option<Value>,
+    ) -> Result<Outcome, Thrown> {
         let caller = match caller_id {
             Some(id) => id,
             None => self.session(as_, None),
         };
-        let mut frame = self.frame_of(at, &args);
+        let mut frame = self.frame_of(at, args);
         if !self.allowed(at, &frame, &caller)? {
             return Err(Thrown::halt("forbidden"));
         }
         let c = self.c.clone();
         let code = &c.effects[at];
         let params: Vec<&str> = code.params.iter().map(|param| &*param.name).collect();
-        let needs = queue::resolve_needs(&code.needs, &params, &args, &caller);
+        let needs = queue::resolve_needs(&code.needs, &params, args, &caller);
         let sent: Vec<Value> =
             args.iter().zip(&code.params).filter(|(_, param)| !param.secret).map(|(arg, _)| arg.clone()).collect();
         let arg_bytes = codec::size(&Value::List(sent.into())).unwrap_or(usize::MAX);

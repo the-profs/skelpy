@@ -122,6 +122,26 @@ pub struct Tenant {
     pub scoped: Ordered<String>,
 }
 
+/// The domains of several rows (docs/design/domains.md): a record of another, `record Line of Order`, whose rows each
+/// belong to a row of it.
+#[derive(Clone, Debug, Default)]
+pub struct Domains {
+    /// The collections of the roots, each with its record.
+    pub roots: Ordered<String>,
+    /// The collections of the rows of a domain, each with the collection of its roots and the field its rows hold.
+    pub kept: Ordered<(String, String)>,
+    /// The records of the rows of a domain, each with the collection of its roots and the field.
+    pub records: Ordered<(String, String)>,
+}
+
+impl Domains {
+    /// The collection of the roots and the field, of a collection of the rows of a domain.
+    #[must_use]
+    pub fn of(&self, collection: &str) -> Option<(&str, &str)> {
+        self.kept.get(collection).map(|(roots, field)| (roots.as_str(), field.as_str()))
+    }
+}
+
 /// The texts a view reads, by the files that hold them: the languages in their order, and each one's texts.
 #[derive(Clone, Debug, Default)]
 pub struct Texts {
@@ -172,6 +192,8 @@ pub struct Program {
     pub tenant: Option<Tenant>,
     /// The relations, by name.
     pub relations: Ordered<Relation>,
+    /// The domains of several rows, a row with the rows of it.
+    pub domains: Domains,
     /// The widgets the views import.
     pub widgets: Ordered<usize>,
     /// The components.

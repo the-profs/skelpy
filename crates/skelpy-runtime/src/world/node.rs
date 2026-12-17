@@ -297,15 +297,16 @@ impl World {
     fn part_of(&self, placed: &Placed, name: &str, node: &str, value: &Value) -> Value {
         let place = placed.placement(name);
         let Value::List(rows) = value else { return value.clone() };
-        if !matches!(place, Some(Placement::Row | Placement::Org)) {
+        if !matches!(place, Some(Placement::Row | Placement::Org | Placement::Domain(_))) {
             return value.clone();
         }
         let tenant = self.prog.tenant.as_ref();
         let field = match (place, tenant) {
             (Some(Placement::Org), Some(tenant)) if !tenant.organisations.contains(name) => tenant.field.as_str(),
+            (Some(Placement::Domain(field)), _) => field.as_str(),
             _ => "id",
         };
-        // A row is on the node its Id, or its organisation's, falls on; one without is on the first.
+        // A row is on the node its Id, its organisation's, or its root's falls on; one without is on the first.
         let xs: Vec<Value> = rows
             .iter()
             .filter(|row| match row.field(field) {
@@ -943,13 +944,14 @@ impl World {
         for (at, name) in self.c.shared.iter().enumerate() {
             let Some(placement) = placed.placement(name) else { continue };
             let value = &self.st.shared[at];
-            // A row is placed by its Id, and a row of an organisation by the organisation's.
+            // A row is placed by its Id, a row of an organisation by the organisation's, and a row of a domain by its root's.
             let by =
                 match placement {
                     skelpy_core::check::place::Placement::Row => Some("id"),
                     skelpy_core::check::place::Placement::Org => self.prog.tenant.as_ref().map(|tenant| {
                         if tenant.organisations.contains(&**name) { "id" } else { tenant.field.as_str() }
                     }),
+                    skelpy_core::check::place::Placement::Domain(field) => Some(field.as_str()),
                     skelpy_core::check::place::Placement::Group(_) => None,
                 };
             if let (Some(by), Value::List(rows)) = (by, value)

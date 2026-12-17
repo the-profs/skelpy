@@ -23,6 +23,8 @@ pub enum Placement {
     Row,
     /// With its organisation.
     Org,
+    /// Each row with the root of its domain, by the field that names it.
+    Domain(String),
 }
 
 /// How the domain of a call follows from its arguments: a group's; the row an argument names, by its place among the
@@ -126,7 +128,8 @@ pub fn plan(prog: &Program) -> Plan {
             }
         }
         let orgs: Vec<&String> = names.iter().filter(|one| by_org(one)).collect();
-        let others: Vec<&String> = names.iter().filter(|one| !by_org(one)).collect();
+        // The rows of a domain go where their root is, and join nothing themselves.
+        let others: Vec<&String> = names.iter().filter(|one| !by_org(one) && prog.domains.of(one).is_none()).collect();
         touched.insert(name.to_string(), Touched { names: names.clone(), rows, identities: found.identities.clone() });
         if !orgs.is_empty() && !others.is_empty() {
             let list = |all: &[&String]| all.iter().map(|one| one.as_str()).collect::<Vec<_>>().join(", ");
@@ -178,6 +181,24 @@ pub fn plan(prog: &Program) -> Plan {
     let mut names: Ordered<Placement> = Ordered::default();
     let mut grouped: Ordered<Vec<String>> = Ordered::default();
     for name in prog.shared.keys() {
+        // The rows of a domain are where its root is: with it in a group, or each on the node of its root.
+        if let Some((roots, field)) = prog.domains.of(name)
+            && !by_org(name)
+        {
+            if whole.contains(roots) {
+                let group = groups.find(roots);
+                names.insert(name, Placement::Group(group.clone()));
+                let mut members = grouped.get(&group).cloned().unwrap_or_default();
+                members.push(name.to_string());
+                members.sort_by(|a, b| crate::text::order(a, b));
+                grouped.insert(group, members);
+                why.insert(name, format!("each row is of the domain of a row of {roots}, which is kept whole"));
+            } else {
+                names.insert(name, Placement::Domain(field.to_string()));
+                why.insert(name, format!("each row is of the domain of a row of {roots}, and stays with it"));
+            }
+            continue;
+        }
         if by_org(name) {
             names.insert(name, Placement::Org);
             why.insert(name, "each row is its organisation's, and stays with it".to_string());
@@ -249,6 +270,7 @@ pub fn place_text(prog: &Program, plan: &Plan, node_of_group: Option<&dyn Fn(&st
             ),
             Placement::Row => "spread by row".into(),
             Placement::Org => "with its organisation".into(),
+            Placement::Domain(field) => format!("with the root its {field} names"),
         };
         let copy = prog
             .shared_of(name)

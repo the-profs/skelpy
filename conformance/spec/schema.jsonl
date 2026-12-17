@@ -1,6 +1,8 @@
 {"file":"flows/command/again/app.sky","records":[{"name":"Line","version":1,"hash":"","fields":["id: Id","price: Int"],"legacy":""}]}
 {"file":"flows/command/call/app.sky","records":[{"name":"Item","version":1,"hash":"","fields":["id: Id","name: Text","qty: Int"],"legacy":""}]}
 {"file":"flows/command/checkdb/app.sky","records":[{"name":"Item","version":1,"hash":"","fields":["id: Id","name: Text","price: Money[eur]","fresh: Bool","note: Option[Text]"],"legacy":""}]}
+{"file":"flows/command/domains/app.sky","records":[{"name":"Line","version":1,"hash":"","fields":["id: Id","product: Text","price: Int","order: Id"],"legacy":""},{"name":"Order","version":1,"hash":"","fields":["id: Id","owner: Id","total: Int"],"legacy":""}]}
+{"file":"flows/command/domains/teams.sky","records":[{"name":"Company","version":1,"hash":"","fields":["id: Id","name: Text"],"legacy":""},{"name":"Member","version":1,"hash":"","fields":["id: Id","person: Id","company: Id"],"legacy":""},{"name":"Project","version":1,"hash":"","fields":["id: Id","title: Text","done: Int","company: Id"],"legacy":""},{"name":"Task","version":1,"hash":"","fields":["id: Id","title: Text","done: Bool","company: Id","project: Id"],"legacy":""}]}
 {"file":"flows/command/mcp/app.sky","records":[{"name":"Item","version":1,"hash":"","fields":["id: Id","name: Text","qty: Int"],"legacy":""}]}
 {"file":"flows/command/migrate/mended.sky","records":[{"name":"Box","version":5,"hash":"2:45d5e4d0","fields":["id: Id","size: Int"],"legacy":"cc3c510e"}]}
 {"file":"flows/command/place/app.sky","records":[{"name":"Booking","version":1,"hash":"","fields":["id: Id","room: Id","who: Id"],"legacy":""},{"name":"Room","version":1,"hash":"","fields":["id: Id","name: Text","seats: Int"],"legacy":""}]}

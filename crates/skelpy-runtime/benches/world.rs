@@ -763,14 +763,76 @@ fn query(bench: &mut Bench) {
     );
 }
 
+const DOMAINS: &str = "record Order {
+  id: Id
+  total: Int
+}
+record Line of Order {
+  id: Id
+  price: Int
+}
+shared orders: List[Order] = []
+shared lines: List[Line] = []
+effect open(price: Int) {
+  allow anyone
+  let o = Id.new()
+  orders[o] <- Order { id: o, total: price }
+  let l = Id.new()
+  lines[l] <- Line { id: l, order: o, price: price }
+  o
+}
+effect add_line(order: Id, price: Int) locks orders[order] {
+  allow anyone
+  let id = Id.new()
+  lines[id] <- Line { id: id, price: price }
+  let total = sum(lines, 0) { l in l.price }
+  if orders[order] is some(o) {
+    orders[order] <- Order { id: order, total: total }
+  }
+}
+";
+
+// A call in the domain of an order, which adds a line and sums the order's lines, with 10 orders of 10 lines and
+// with 2000: it reads the lines of its order through the index of their field, so it costs the same.
+fn domains(bench: &mut Bench) {
+    println!("domains");
+    let measure = |orders: usize| -> f64 {
+        let mut world = world(program("domains", &[("app.sky", DOMAINS)]));
+        world.session("anna", None);
+        let mut ids = Vec::new();
+        for n in 0..orders {
+            let outcome = world.call("open", "anna", vec![Value::Int(1)], None);
+            let skelpy_runtime::world::Outcome::Done(id) = outcome else { panic!("open: {outcome:?}") };
+            for _ in 0..9 {
+                call(&mut world, "add_line", "anna", vec![id.clone(), Value::Int(i64::try_from(n).unwrap_or(0))]);
+            }
+            ids.push(id);
+        }
+        let calls = samples();
+        median(
+            (0..calls)
+                .map(|n| {
+                    let id = ids[n % ids.len()].clone();
+                    timed(|| call(&mut world, "add_line", "anna", vec![id, Value::Int(1)]))
+                })
+                .collect(),
+        )
+    };
+    let small = measure(10);
+    let large = measure(2000);
+    println!("  a call in a domain, 10 orders: {small:.4} ms\n  a call in a domain, 2000 orders: {large:.4} ms");
+    bench.ratio("a call in a domain got slower with the other domains' rows", large / small.max(0.005), 4.0);
+}
+
 fn main() {
     let only: Vec<String> = std::env::args().skip(1).filter(|arg| !arg.starts_with('-')).collect();
     let mut bench = Bench { failed: false };
-    let all: [Named; 11] = [
+    let all: [Named; 12] = [
         ("commit", commit),
         ("fanout", fanout),
         ("outbox", outbox),
         ("tenant", tenant),
+        ("domains", domains),
         ("mine", mine),
         ("personal", personal),
         ("disk", disk),

@@ -138,7 +138,7 @@ State, records, and what a window reads:
 ```ebnf
 shared = "shared" name (":" type)? "=" value was?
 replica = "replica" name "of" qname "=" value was?
-record_declaration = "record" name was? "{" fields? "}"
+record_declaration = "record" name ("of" qname)? was? "{" fields? "}"
 fields = field(name) (/ field(name) | "," field(name) | field(unkept))* ","?
 field(n) = (n | "personal" name "of" name) ":" type (~ field_clause)*
 unkept := name - "keep"
@@ -170,7 +170,7 @@ What runs:
 ```ebnf
 pure = "pure" name parameters "->" type purposes? "{" value "}"
 effect = "effect" name parameters ("->" type)? effect_clause* was? statements
-effect_clause = "locks" qname | "reads" qname ("[" value "]")? | purposes | "outside" "tenant" | "across" "tenants"
+effect_clause = "locks" qname ("[" name "]")? | "reads" qname ("[" value "]")? | purposes | "outside" "tenant" | "across" "tenants"
 every = "every" duration ("at" time_of_day ("in" plain)?)? "{" qname arguments(text)? "}"
 time_of_day := "\"" ([01] [0-9] | "2" [0-3]) ":" [0-5] [0-9] "\""
 test = "test" plain statements

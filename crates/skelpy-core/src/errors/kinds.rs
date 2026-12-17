@@ -14,6 +14,11 @@ const KINDS: &[(&str, &str, Option<&str>)] = &[
         None,
     ),
     (
+        "domain",
+        r" are kept in the domains of | is the roots of domains, | works in the domain of \S+, and reads no other row | is kept in domains, each with its node| is a row of the domain of a row of | is the domain the effect works in, | names a row of \S+, and is an Id$| is not a collection of the roots of a domain$|, and a domain is one root with the rows of it$|^the roots of a domain are kept in one collection|, and the compiler adds it$|^\S+ is of itself$|^\S+ is of \S+, which is not a record$|^an organisation keeps its rows together already|^an effect works in one domain",
+        None,
+    ),
+    (
         "migrate-reads",
         r"^the first step of a migration of \S+ says the fields it reads|, and says nothing of it$|^a step of a migration of \S+ before the last is a record literal, |^a step reads \S+ by its kind, ",
         None,

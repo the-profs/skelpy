@@ -148,6 +148,15 @@ struct Walk<'a> {
 }
 
 impl Walk<'_> {
+    // Whether a collection holds rows of the domain the effect works in, which it reads as that domain's: no row of it
+    // is a second row, and none is held but the root.
+    fn in_domain(&self, collection: &str) -> bool {
+        self.effect
+            .domain
+            .as_ref()
+            .is_some_and(|domain| self.prog.domains.of(collection).is_some_and(|(roots, _)| roots == domain.collection))
+    }
+
     fn qualify(&self, who: &str) -> String {
         if who == "caller" {
             return who.into();
@@ -199,7 +208,7 @@ impl Walk<'_> {
     }
 
     fn demand(&mut self, name: &str, span: &Span) {
-        if self.locked.contains(name) || !self.seen_missing.insert(name.to_string()) {
+        if self.in_domain(name) || self.locked.contains(name) || !self.seen_missing.insert(name.to_string()) {
             return;
         }
         self.missing.push((name.to_string(), span.clone()));
@@ -212,6 +221,9 @@ impl Walk<'_> {
     }
 
     fn row(&mut self, collection: &str, index: &Expr, origin: &HashMap<String, Origin>, span: &Span) {
+        if self.in_domain(collection) {
+            return;
+        }
         let indexed = index_param(index, origin);
         self.note_row(collection, index, origin);
         match indexed {
@@ -361,6 +373,11 @@ fn analyze(
     };
     let mut origin: HashMap<String, Origin> =
         effect.params.iter().map(|param| (param.name.clone(), Origin::Param)).collect();
+    // An effect of a domain touches its root, whether its body reads it or not.
+    if let Some(domain) = &effect.domain {
+        let key = Expr::new(domain.span.clone(), ExprKind::Name(domain.param.clone()));
+        walk.row(&domain.collection, &key, &origin, &domain.span);
+    }
     for stmt in &effect.body {
         walk.stmt(stmt, &mut origin);
     }
@@ -404,6 +421,20 @@ fn analyze(
             mode: Mode::Exclusive,
             param: Some(param.clone()),
         });
+    }
+    // The collections of the domain's rows are held with an intent, so a call in another domain runs beside it.
+    if let Some(domain) = &effect.domain {
+        for (collection, (roots, _)) in prog.domains.kept.iter() {
+            if *roots == domain.collection && intents.insert(collection.to_string()) {
+                needs.push(QueueNeed {
+                    level: 2,
+                    key: format!("2:{collection}"),
+                    name: collection.to_string(),
+                    mode: Mode::Intent,
+                    param: None,
+                });
+            }
+        }
     }
     let scalars = std::mem::take(&mut walk.scalars);
     for name in &scalars {

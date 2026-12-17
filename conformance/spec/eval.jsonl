@@ -5,6 +5,13 @@
 {"file":"flows/command/call/app.sky","shared":"items","value":"0600000000"}
 {"file":"flows/command/call/app.sky","shared":"total","value":"020000000000000000"}
 {"file":"flows/command/daily/app.sky","shared":"runs","value":"020000000000000000"}
+{"file":"flows/command/domains/app.sky","shared":"orders","value":"0600000000"}
+{"file":"flows/command/domains/app.sky","shared":"lines","value":"0600000000"}
+{"file":"flows/command/domains/app.sky","shared":"all_lines","value":"0600000000"}
+{"file":"flows/command/domains/teams.sky","shared":"companies","value":"0600000000"}
+{"file":"flows/command/domains/teams.sky","shared":"members","value":"0600000000"}
+{"file":"flows/command/domains/teams.sky","shared":"projects","value":"0600000000"}
+{"file":"flows/command/domains/teams.sky","shared":"tasks","value":"0600000000"}
 {"file":"flows/command/every/app.sky","shared":"runs","value":"020000000000000000"}
 {"file":"flows/command/every/app.sky","shared":"later","value":"020000000000000000"}
 {"file":"flows/command/gate-keys/app.sky","shared":"settled","value":"020000000000000000"}

@@ -906,6 +906,12 @@ impl Parser {
         self.eat_kw("record")?;
         let span = self.peek().span.clone();
         let name = self.eat_id()?;
+        let of = if self.is_id("of") {
+            self.i += 1;
+            Some(self.qname()?)
+        } else {
+            None
+        };
         let was = self.was()?;
         self.eat_sym("{")?;
         let mut fields = Vec::new();
@@ -942,7 +948,7 @@ impl Parser {
             fields.push(field);
         }
         self.eat_sym("}")?;
-        Ok(item(span, ItemKind::Record(ast::Record { name, fields, was })))
+        Ok(item(span, ItemKind::Record(ast::Record { name, of, fields, was })))
     }
 
     fn message(&mut self) -> Result<Item> {
@@ -1049,6 +1055,7 @@ impl Parser {
         let (mut locks, mut reads) = (Vec::new(), Vec::new());
         let mut purposes = None;
         let mut place = None;
+        let mut domain = None;
         // What the effect holds, what it reads that may be old, what it uses a person's data for, and where it runs
         // among the organisations, in any order.
         while self.is_id("locks")
@@ -1075,7 +1082,20 @@ impl Parser {
                 continue;
             }
             if self.eat_id()? == "locks" {
-                locks.push(self.qname()?);
+                let at = self.peek().span.clone();
+                let name = self.qname()?;
+                // `locks orders[order]`: the domain of the row a parameter names.
+                if self.is_sym("[") {
+                    self.eat_sym("[")?;
+                    let param = self.eat_id()?;
+                    self.eat_sym("]")?;
+                    if domain.is_some() {
+                        return fail(&at, "an effect works in one domain, and says it once");
+                    }
+                    domain = Some(ast::DomainLock { collection: name, param, span: at });
+                    continue;
+                }
+                locks.push(name);
                 continue;
             }
             let at = self.peek().span.clone();
@@ -1094,7 +1114,10 @@ impl Parser {
         let body = self.stmts();
         self.secret_params = outer;
         let body = body?;
-        Ok(item(span, ItemKind::Effect(ast::Effect { name, params, ret, locks, reads, body, was, purposes, place })))
+        Ok(item(
+            span,
+            ItemKind::Effect(ast::Effect { name, params, ret, locks, domain, reads, body, was, purposes, place }),
+        ))
     }
 
     // `outside tenant` or `across tenants`.

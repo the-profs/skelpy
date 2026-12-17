@@ -909,6 +909,8 @@ pub struct Shared {
 pub struct Record {
     /// Its name.
     pub name: String,
+    /// The record whose rows its rows belong to, each with its domain, `record Line of Order`.
+    pub of: Option<String>,
     /// Its fields.
     pub fields: Vec<Field>,
     /// The names the log knew.
@@ -975,6 +977,9 @@ pub struct Effect {
     pub ret: Option<SType>,
     /// What it holds.
     pub locks: Vec<String>,
+    /// The domain it works in, a row and the rows of it, `locks orders[order]`: the collection of its roots and the
+    /// parameter that names the row.
+    pub domain: Option<DomainLock>,
     /// The replicas it reads.
     pub reads: Vec<Read>,
     /// Its body.
@@ -1540,4 +1545,15 @@ pub struct OldInput {
     pub els: Option<CallRef>,
     /// Whether it reads an `Int`.
     pub int: bool,
+}
+
+/// The domain an effect works in, `locks orders[order]`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DomainLock {
+    /// The collection of the roots.
+    pub collection: String,
+    /// The parameter that names the root.
+    pub param: String,
+    /// Where.
+    pub span: Span,
 }
