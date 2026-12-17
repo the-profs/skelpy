@@ -1270,7 +1270,7 @@ checksum = "e3a9fe34e3e7a50316060351f37187a3f546bce95496156754b601a5fa71b76e"
 
 [[package]]
 name = "skelpy"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "regex",
  "ring",
@@ -1282,14 +1282,14 @@ dependencies = [
 
 [[package]]
 name = "skelpy-client"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "skelpy-core",
 ]
 
 [[package]]
 name = "skelpy-conformance"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "regex",
  "ring",
@@ -1302,7 +1302,7 @@ dependencies = [
 
 [[package]]
 name = "skelpy-core"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "crc32fast",
  "foldhash",
@@ -1316,7 +1316,7 @@ dependencies = [
 
 [[package]]
 name = "skelpy-grammar"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "foldhash",
  "indexmap",
@@ -1326,7 +1326,7 @@ dependencies = [
 
 [[package]]
 name = "skelpy-measure"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "skelpy-core",
  "skelpy-runtime",
@@ -1334,7 +1334,7 @@ dependencies = [
 
 [[package]]
 name = "skelpy-release"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "sha2",
  "skelpy-core",
@@ -1343,7 +1343,7 @@ dependencies = [
 
 [[package]]
 name = "skelpy-runtime"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "mimalloc",
  "ring",
@@ -1357,7 +1357,7 @@ dependencies = [
 
 [[package]]
 name = "skelpy-server"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "brotli",
  "flate2",
@@ -1380,7 +1380,7 @@ dependencies = [
 
 [[package]]
 name = "skelpy-web"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "skelpy-client",
  "skelpy-core",

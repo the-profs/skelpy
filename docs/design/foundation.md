@@ -1,6 +1,6 @@
 # A foundation of its own
 
-Status: built in part; stages A and B of its roadmap are built, the workspace, the conformance suite, the specifications, and the port, whose switch made the Rust build `skelpy` on 17 December 2026, with 0.6.0 to be released on the owner's yes; the stages after it are designed. For the [roadmap](../roadmap.md)'s phase 7, built in the order of the [foundation roadmap](../foundation-roadmap.md). The choices below were made with the owner on 15 December 2026, who left the details of the language and of the machine to this design:
+Status: built in part; stages A and B of its roadmap are built, the workspace, the conformance suite, the specifications, and the port, whose switch made the Rust build `skelpy` on 17 December 2026, released as 0.6.0; the stages after it are designed. For the [roadmap](../roadmap.md)'s phase 7, built in the order of the [foundation roadmap](../foundation-roadmap.md). The choices below were made with the owner on 15 December 2026, who left the details of the language and of the machine to this design:
 
 - Skelpy is written in Rust, on a runtime of its own, and runs on no other language's runtime. It is meant to be as fast as any stack that does what it does, measured, and to run wherever Rust runs.
 - A program is reached by any client, an application on a phone or a computer, a terminal, another system, a device, and not only by a browser. It stays the same kind of program.
