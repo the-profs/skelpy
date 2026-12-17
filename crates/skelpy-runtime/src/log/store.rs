@@ -6,9 +6,10 @@
 #![allow(clippy::missing_panics_doc)]
 
 use crate::disk::{replace_file, sync_dir};
-use skelpy_core::log::frame::{Found, frame, frame_kind, read_frame, read_value_frame, salt_of};
+use skelpy_core::log::frame::{
+    Found, Skimmed, frame_into, frame_kind, read_frame, read_value_frame, salt_of, skim_frame,
+};
 use skelpy_core::value::Value;
-use skelpy_core::value::codec::encode;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
@@ -130,7 +131,9 @@ fn u64_at(bytes: &[u8], at: usize) -> u64 {
 
 // The bytes of a frame of a value, summed with the salt.
 fn framed(value: &Value, salt: Option<&[u8]>) -> Vec<u8> {
-    frame(&encode(value).expect("a value of the log has bytes"), salt)
+    let mut out = Vec::new();
+    frame_into(value, salt, &mut out).expect("a value of the log has bytes");
+    out
 }
 
 /// The root of the store in a folder; none when there is none, or it does not read.
@@ -236,6 +239,18 @@ impl Store {
             let mut place = 12usize;
             let mut n = segment.first;
             loop {
+                // A frame the checkpoint stands for is skimmed: its sum checked and its event's number read, and no
+                // value made of it.
+                if n <= from
+                    && let Skimmed::Frame(seq, next) = skim_frame(&bytes, place, salt.as_deref())
+                {
+                    if last && let Some(seq) = seq {
+                        index.push((seq, place as u64));
+                    }
+                    n += 1;
+                    place = next;
+                    continue;
+                }
                 match read_frame(&bytes, place, salt.as_deref()) {
                     Found::Frame(value, next) => {
                         if last && let Some(seq) = seq_of(&value) {
@@ -315,7 +330,7 @@ impl Store {
             if let Some(seq) = seq_of(value) {
                 self.index.push((seq, segment.len + bytes.len() as u64));
             }
-            bytes.extend_from_slice(&framed(value, self.salt.as_deref()));
+            frame_into(value, self.salt.as_deref(), &mut bytes).expect("a value of the log has bytes");
         }
         self.last.write_all(&bytes)?;
         segment.len += bytes.len() as u64;
@@ -404,10 +419,10 @@ impl Store {
         let mut index = Vec::new();
         let mut place = 12;
         while place < bytes.len() {
-            let Found::Frame(value, next) = read_frame(&bytes, place, self.salt.as_deref()) else {
+            let Skimmed::Frame(seq, next) = skim_frame(&bytes, place, self.salt.as_deref()) else {
                 return damage(format!("unreadable log record at byte {place} of {}", segment.path.display()));
             };
-            if let Some(seq) = seq_of(&value) {
+            if let Some(seq) = seq {
                 index.push((seq, place as u64));
             }
             place = next;
@@ -501,16 +516,22 @@ impl Store {
             let mut index = Vec::new();
             let mut place = 12;
             while place < end {
-                let Found::Frame(value, next) = read_frame(&bytes, place, self.salt.as_deref()) else {
-                    return damage(format!("unreadable log record at byte {place} of {}", segment.path.display()));
+                let unread = || format!("unreadable log record at byte {place} of {}", segment.path.display());
+                let Skimmed::Frame(seq, next) = skim_frame(&bytes, place, self.salt.as_deref()) else {
+                    return damage(unread());
                 };
-                let seq = seq_of(&value);
-                let value =
-                    if seq.is_some_and(|seq| wanted.binary_search(&seq).is_ok()) { change(value) } else { value };
                 if let Some(seq) = seq {
                     index.push((seq, out.len() as u64));
                 }
-                out.extend_from_slice(&framed(&value, self.salt.as_deref()));
+                // A frame that does not change is kept as its bytes are; one that does is read, changed, and framed.
+                if seq.is_some_and(|seq| wanted.binary_search(&seq).is_ok()) {
+                    let Found::Frame(value, _) = read_frame(&bytes, place, self.salt.as_deref()) else {
+                        return damage(unread());
+                    };
+                    out.extend_from_slice(&framed(&change(value), self.salt.as_deref()));
+                } else {
+                    out.extend_from_slice(&bytes[place..next]);
+                }
                 place = next;
             }
             // The index of a full segment goes before the segment and comes back after it, so one that a stop left
@@ -563,7 +584,7 @@ pub fn copy_dir(from: &Path, to: &Path) -> Result<(), Trouble> {
         if at + 1 == segments.len() {
             // The last is copied up to the last frame that reads: what follows is a commit being written.
             let mut place = 12;
-            while let Found::Frame(_, next) = read_frame(&bytes, place, salt.as_deref()) {
+            while let Skimmed::Frame(_, next) = skim_frame(&bytes, place, salt.as_deref()) {
                 place = next;
             }
             bytes.truncate(place.min(bytes.len()));

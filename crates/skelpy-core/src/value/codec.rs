@@ -25,6 +25,35 @@ const LOCKED_UNTIL: u8 = 16;
 #[derive(Debug, PartialEq, Eq)]
 pub struct NotAValue(pub String);
 
+/// The whole number a field of the record the bytes hold says, read without making the record: each value before it
+/// is passed over by its length. None when the bytes hold no record, or the record has no such field that is an `Int`.
+///
+/// # Errors
+/// When the bytes are not a value.
+pub fn int_field(bytes: &[u8], name: &str) -> Result<Option<i64>, NotAValue> {
+    let mut reader = Reader { bytes, at: 0 };
+    if reader.u8()? != REC {
+        reader.at = 0;
+        reader.skip()?;
+        return if reader.at == bytes.len() { Ok(None) } else { Err(NotAValue("bytes after the value".to_string())) };
+    }
+    let mut found = None;
+    for _ in 0..reader.count()? {
+        let n = reader.u32()?;
+        let field = reader.take(n)?;
+        if found.is_none() && field == name.as_bytes() && reader.bytes.get(reader.at) == Some(&INT) {
+            reader.at += 1;
+            found = Some(reader.i64()?);
+        } else {
+            reader.skip()?;
+        }
+    }
+    if reader.at != bytes.len() {
+        return Err(NotAValue("bytes after the value".to_string()));
+    }
+    Ok(found)
+}
+
 /// Why a value has no bytes: a length that a `u32` does not hold.
 #[derive(Debug, PartialEq, Eq)]
 pub struct TooLong;
@@ -38,6 +67,15 @@ pub fn encode(value: &Value) -> Result<Vec<u8>, TooLong> {
     let mut out = Vec::new();
     write(value, &mut out)?;
     Ok(out)
+}
+
+/// The bytes of a value written after what a buffer holds.
+///
+/// # Errors
+///
+/// As `encode`; the buffer then holds what was written before the value was found too long.
+pub fn encode_into(value: &Value, out: &mut Vec<u8>) -> Result<(), TooLong> {
+    write(value, out)
 }
 
 /// The bytes of a list of these values, the same as those of the list, without making the list.
@@ -301,6 +339,66 @@ impl<'a> Reader<'a> {
             fields.push((name, self.value()?));
         }
         Ok(fields)
+    }
+
+    // A value passed over: its bytes, as far as its kind and its lengths say, and nothing made of them.
+    fn skip(&mut self) -> Result<(), NotAValue> {
+        let kind = self.u8()?;
+        match kind {
+            NONE | FORGOTTEN | SEALED => {}
+            BOOL => {
+                self.take(1)?;
+            }
+            INT => {
+                self.take(8)?;
+            }
+            ID => {
+                self.take(16)?;
+            }
+            TEXT | TAG => {
+                let n = self.u32()?;
+                self.take(n)?;
+            }
+            MONEY => {
+                self.take(8)?;
+                let n = self.u32()?;
+                self.take(n)?;
+            }
+            LIST => {
+                for _ in 0..self.count()? {
+                    self.skip()?;
+                }
+            }
+            REC | TYPED => {
+                if kind == TYPED {
+                    let n = self.u32()?;
+                    self.take(n + 8)?;
+                }
+                for _ in 0..self.count()? {
+                    let n = self.u32()?;
+                    self.take(n)?;
+                    self.skip()?;
+                }
+            }
+            SOME => self.skip()?,
+            PERSONAL | PERSONAL_UNTIL => {
+                if kind == PERSONAL_UNTIL {
+                    self.take(8)?;
+                }
+                self.skip()?;
+                self.skip()?;
+            }
+            LOCKED | LOCKED_UNTIL => {
+                if kind == LOCKED_UNTIL {
+                    self.take(8)?;
+                }
+                self.skip()?;
+                let n = self.u32()?;
+                self.take(n)?;
+            }
+            other => return Err(NotAValue(format!("no kind is the byte {other}"))),
+        }
+        Ok(())
     }
 
     fn value(&mut self) -> Result<Value, NotAValue> {

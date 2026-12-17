@@ -12,34 +12,14 @@ pub const MAGIC_V2: [u8; 4] = *b"SKL2";
 // The first byte of a record's bytes: every frame holds one.
 const REC: u8 = 7;
 
-const fn crc_table() -> [u32; 256] {
-    let mut table = [0u32; 256];
-    let mut n = 0;
-    while n < 256 {
-        // A number below 256, which 32 bits hold.
-        #[allow(clippy::cast_possible_truncation)]
-        let mut c = n as u32;
-        let mut k = 0;
-        while k < 8 {
-            c = if c & 1 == 1 { 0xEDB8_8320 ^ (c >> 1) } else { c >> 1 };
-            k += 1;
-        }
-        table[n] = c;
-        n += 1;
-    }
-    table
-}
-
-const CRC: [u32; 256] = crc_table();
-
-/// The CRC-32 of zlib and PNG of the salt, when there is one, and then the bytes.
+/// The CRC-32 of zlib and PNG of the salt, when there is one, and then the bytes, with the processor's instructions for
+/// it where it has them.
 #[must_use]
 pub fn crc32(bytes: &[u8], salt: Option<&[u8]>) -> u32 {
-    let mut c = 0xFFFF_FFFF_u32;
-    for byte in salt.unwrap_or_default().iter().chain(bytes) {
-        c = CRC[((c ^ u32::from(*byte)) & 0xFF) as usize] ^ (c >> 8);
-    }
-    c ^ 0xFFFF_FFFF
+    let mut sum = crc32fast::Hasher::new();
+    sum.update(salt.unwrap_or_default());
+    sum.update(bytes);
+    sum.finalize()
 }
 
 /// The bytes of a frame of a value's bytes, summed with the salt.
@@ -54,6 +34,28 @@ pub fn frame(payload: &[u8], salt: Option<&[u8]>) -> Vec<u8> {
     let sum = crc32(&out, salt);
     out.extend_from_slice(&sum.to_le_bytes());
     out
+}
+
+/// A frame of a value, summed with the salt, written after what a buffer holds, its bytes made once and in place.
+///
+/// # Errors
+/// When the value has no bytes, or more than 32 bits count; the buffer is then as it was.
+pub fn frame_into(value: &Value, salt: Option<&[u8]>, out: &mut Vec<u8>) -> Result<(), crate::value::codec::TooLong> {
+    let start = out.len();
+    out.extend_from_slice(&[0; 4]);
+    let written = crate::value::codec::encode_into(value, out)
+        .and_then(|()| u32::try_from(out.len() - start - 4).map_err(|_| crate::value::codec::TooLong));
+    let length = match written {
+        Ok(length) => length,
+        Err(err) => {
+            out.truncate(start);
+            return Err(err);
+        }
+    };
+    out[start..start + 4].copy_from_slice(&length.to_le_bytes());
+    let sum = crc32(&out[start..], salt);
+    out.extend_from_slice(&sum.to_le_bytes());
+    Ok(())
 }
 
 fn u32_at(bytes: &[u8], at: usize) -> u32 {
@@ -101,6 +103,39 @@ pub fn read_frame(bytes: &[u8], at: usize, salt: Option<&[u8]>) -> Found {
         Found::Frame(..) => Found::Not,
         other => other,
     }
+}
+
+/// What is at a place of a log's bytes, as `read_frame` says it, without making its value: for a frame, the number of
+/// the event it holds, if it holds one, and where the next begins. Its sum is checked, and its bytes walked as a value
+/// is, so damage is found as `read_frame` finds it; what is passed over this way costs its sum and a walk, and no value.
+#[must_use]
+pub fn skim_frame(bytes: &[u8], at: usize, salt: Option<&[u8]>) -> Skimmed {
+    if bytes.len().saturating_sub(at) < 8 || bytes.len() - at - 8 < u32_at(bytes, at) as usize {
+        return Skimmed::Short;
+    }
+    let length = u32_at(bytes, at) as usize;
+    if length == 0 || bytes[at + 4] != REC {
+        return Skimmed::Not;
+    }
+    let end = at + 4 + length;
+    if crc32(&bytes[at..end], salt) != u32_at(bytes, end) {
+        return Skimmed::Not;
+    }
+    match crate::value::codec::int_field(&bytes[at + 4..end], "seq") {
+        Ok(seq) => Skimmed::Frame(seq.and_then(|seq| u64::try_from(seq).ok()), end + 4),
+        Err(_) => Skimmed::Not,
+    }
+}
+
+/// What is at a place of a log's bytes, skimmed.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Skimmed {
+    /// A frame: the event it holds, if it holds one, and where the next begins.
+    Frame(Option<u64>, usize),
+    /// Something that is not a frame.
+    Not,
+    /// Too few bytes for the frame its length says: the end, cut.
+    Short,
 }
 
 /// A frame of any value at a place of bytes, summed with the salt, as a checkpoint and the files beside a log keep one.
@@ -247,7 +282,7 @@ pub fn framed(bytes: &[u8]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{Found, crc32, frame, read_frame};
+    use super::{Found, crc32, frame, frame_into, read_frame};
     use crate::value::codec::encode;
     use crate::value::{Rec, Value};
 
@@ -255,6 +290,11 @@ mod tests {
     fn the_sum_is_the_crc_of_zlib() {
         assert_eq!(crc32(b"123456789", None), 0xCBF4_3926);
         assert_eq!(crc32(b"6789", Some(b"12345")), 0xCBF4_3926);
+        // A frame written in place is the frame of the value's bytes.
+        let value = Value::Rec(Rec::sorted(vec![("seq".into(), Value::Int(4))]));
+        let mut out = b"before".to_vec();
+        frame_into(&value, Some(b"salt"), &mut out).expect("a frame");
+        assert_eq!(out, [&b"before"[..], &frame(&encode(&value).expect("bytes"), Some(b"salt"))].concat());
     }
 
     #[test]

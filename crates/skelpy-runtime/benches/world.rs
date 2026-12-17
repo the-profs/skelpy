@@ -486,6 +486,40 @@ effect look() -> Int {
     }
 }
 
+// A commit of a person's value on disk, when the log holds the keys of few people and of many: what a commit does for
+// the keys is of the people it seals for, and not of every person the log has.
+fn people(bench: &mut Bench) {
+    println!("people");
+    let source = "record Note {
+  id: Id
+  owner: Id
+  personal text of owner: Text
+}
+shared notes: List[Note] = []
+effect write(personal text of caller: Text) {
+  allow anyone
+  let id = Id.new()
+  notes[id] <- Note { id: id, owner: caller, text: text }
+}
+";
+    let prog = with_page("people", source, "<p>notes</p>");
+    let folder = Folder::new("people");
+    let mut each = Vec::new();
+    for people in [500, 20000] {
+        let path = folder.0.join(format!("people-{people}.sky.log"));
+        let mut world = World::open(&prog, &path, Ids::Seeded(1)).expect("a store");
+        world.logs.echo = false;
+        for person in 0..people {
+            call(&mut world, "write", &format!("p{person}"), vec![Value::text("a note")]);
+        }
+        let ms =
+            median((0..200).map(|_| timed(|| call(&mut world, "write", "p0", vec![Value::text("again")]))).collect());
+        println!("  a commit of a person's value, the log holding {people} people's keys: {ms:.4} ms");
+        each.push(ms);
+    }
+    bench.ratio("a commit got slower with the people the log holds", each[1] / each[0], 2.0);
+}
+
 fn open(bench: &mut Bench) {
     println!("open");
     let source = "record Order {
@@ -725,7 +759,7 @@ fn query(bench: &mut Bench) {
 fn main() {
     let only: Vec<String> = std::env::args().skip(1).filter(|arg| !arg.starts_with('-')).collect();
     let mut bench = Bench { failed: false };
-    let all: [Named; 10] = [
+    let all: [Named; 11] = [
         ("commit", commit),
         ("fanout", fanout),
         ("outbox", outbox),
@@ -733,6 +767,7 @@ fn main() {
         ("mine", mine),
         ("personal", personal),
         ("disk", disk),
+        ("people", people),
         ("open", open),
         ("compute", compute),
         ("query", query),

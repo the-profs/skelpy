@@ -17,6 +17,8 @@ foldhash.workspace = true
 regex.workspace = true
 # SHA-256, with the processor's instructions for it where it has them.
 sha2.workspace = true
+# The sum of a frame of the log, with the processor's instructions for CRC-32 where it has them.
+crc32fast.workspace = true
 # A text sorts by its letters apart from their accents, the same in every build.
 unicode-normalization.workspace = true
 

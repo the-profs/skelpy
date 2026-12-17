@@ -438,13 +438,11 @@ impl World {
         }
         // The keys the world let go of, a forget's people's and those of the days a value was kept for that ended, are
         // deleted once the log holds what cleared them.
-        let gone: Vec<String> = disk
+        let gone: Vec<String> = self
             .keys
-            .keys()
-            .subjects()
+            .take_gone()
             .into_iter()
-            .filter(|subject| self.keys.get(subject).is_none())
-            .map(str::to_string)
+            .filter(|subject| self.keys.get(subject).is_none() && disk.keys.keys().get(subject).is_some())
             .collect();
         if !gone.is_empty() {
             let gone: Vec<&str> = gone.iter().map(String::as_str).collect();

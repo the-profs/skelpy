@@ -3,7 +3,7 @@
 //! form, which the releases of the TypeScript build wrote.
 
 use skelpy_core::value::Value;
-use skelpy_core::value::codec::{decode, decode_all, encode};
+use skelpy_core::value::codec::{decode, decode_all, encode, int_field};
 use std::path::{Path, PathBuf};
 
 fn root() -> PathBuf {
@@ -62,6 +62,17 @@ fn every_example_of_the_specification_is_read_as_its_value_and_written_to_its_by
         assert_eq!(text(&value), example["text"].as_str().expect("text"), "{hex}");
         assert_eq!(encode(&value).expect("bytes"), bytes(hex), "{hex}");
     }
+    // Each example is passed over whole, and what is not a value is refused when it is passed over too.
+    for example in values {
+        let value = bytes(example["hex"].as_str().expect("hex"));
+        assert_eq!(int_field(&value, "seq"), Ok(None), "{example}");
+    }
+    // A record of one field, `seq: 5`; cut short, or with bytes after it, it is not a value.
+    let record = [&[7u8, 1, 0, 0, 0, 3, 0, 0, 0][..], b"seq", &[2], &5i64.to_le_bytes()].concat();
+    assert_eq!(int_field(&record, "seq"), Ok(Some(5)));
+    assert_eq!(int_field(&record, "time"), Ok(None));
+    assert!(int_field(&record[..record.len() - 1], "seq").is_err());
+    assert!(int_field(&[&record[..], &[0]].concat(), "seq").is_err());
     // A bool written with a byte that is not 1 reads as false.
     assert_eq!(decode(&[1, 2]), Ok(Value::Bool(false)));
     for refused in spec["refused"].as_array().expect("refused") {
@@ -100,6 +111,12 @@ fn every_frame_of_the_logs_of_the_cases_is_a_value_written_to_the_same_bytes() {
             let value = decode(frame).unwrap_or_else(|why| panic!("{why:?}"));
             assert!(matches!(value, Value::Rec(_)));
             assert_eq!(encode(&value).expect("bytes"), frame);
+            // A field read without making the record, each value before it passed over, is the record's.
+            let seq = match value.field("seq") {
+                Some(Value::Int(seq)) => Some(*seq),
+                _ => None,
+            };
+            assert_eq!(int_field(frame, "seq"), Ok(seq));
             read += 1;
         }
     }

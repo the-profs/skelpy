@@ -20,6 +20,9 @@ pub struct Keys {
     // The subjects whose keys were made since they were last taken, which a store writes before the events sealed
     // with them.
     fresh: Vec<String>,
+    // The subjects whose keys were let go of since they were last taken, which a store deletes once the log holds what
+    // cleared them.
+    gone: Vec<String>,
     // The key AES-256 takes for each subject, worked out once: a log holds many values of one person, each sealed or
     // opened with it. A key deleted takes its own away.
     sealers: Mutex<Map<String, Arc<LessSafeKey>>>,
@@ -31,6 +34,7 @@ impl Clone for Keys {
             by_subject: self.by_subject.clone(),
             origin: self.origin.clone(),
             fresh: self.fresh.clone(),
+            gone: self.gone.clone(),
             sealers: Mutex::default(),
         }
     }
@@ -100,19 +104,37 @@ impl Keys {
 
     /// The keys of people forgotten deleted, with the keys of their values kept for a time.
     pub fn drop_people(&mut self, people: &[String]) {
-        self.sealers.get_mut().unwrap_or_else(PoisonError::into_inner).clear();
-        self.by_subject.retain(|subject, _| {
-            let person = subject.split_once('@').map_or(subject.as_str(), |(person, _)| person);
-            !people.iter().any(|gone| gone == person)
+        self.let_go(|subject| {
+            let person = subject.split_once('@').map_or(subject, |(person, _)| person);
+            people.iter().any(|gone| gone == person)
         });
     }
 
     /// The keys of the days that ended by `now` deleted: what the program kept for a time with them is gone.
     pub fn expire(&mut self, now: i64) {
-        self.sealers.get_mut().unwrap_or_else(PoisonError::into_inner).clear();
-        self.by_subject.retain(|subject, _| {
-            subject.split_once('@').is_none_or(|(_, day)| day.parse::<i64>().map_or(true, |day| day > now))
+        self.let_go(|subject| {
+            subject.split_once('@').is_some_and(|(_, day)| day.parse::<i64>().is_ok_and(|day| day <= now))
         });
+    }
+
+    // The keys of the subjects that go deleted, with what was worked out of them, and kept to be deleted on disk.
+    fn let_go(&mut self, goes: impl Fn(&str) -> bool) {
+        let sealers = self.sealers.get_mut().unwrap_or_else(PoisonError::into_inner);
+        let gone = &mut self.gone;
+        self.by_subject.retain(|subject, _| {
+            if goes(subject) {
+                sealers.remove(subject.as_str());
+                gone.push(subject.clone());
+                false
+            } else {
+                true
+            }
+        });
+    }
+
+    /// The subjects whose keys were let go of since this was last asked, each once.
+    pub fn take_gone(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.gone)
     }
 
     /// The subjects whose keys were made since this was last asked, each once.
@@ -162,6 +184,27 @@ pub fn subject_of(whose: &Value, until: Option<i64>) -> Option<String> {
     })
 }
 
+// A nonce of 12 bytes, never one given before: the system's randomness, asked for 4 KiB at a time and given out in
+// pieces that are never given again, so sealing a person's value does not ask the system each time.
+fn nonce() -> [u8; 12] {
+    const HELD: usize = 4096 - 4096 % 12;
+    thread_local! {
+        static RANDOM: std::cell::RefCell<([u8; HELD], usize)> = const { std::cell::RefCell::new(([0; HELD], HELD)) };
+    }
+    RANDOM.with_borrow_mut(|(held, at)| {
+        if *at == HELD {
+            ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), held).expect("the system's randomness");
+            *at = 0;
+        }
+        let mut nonce = [0u8; 12];
+        nonce.copy_from_slice(&held[*at..*at + 12]);
+        // What was given is not kept, so nothing holds it once it is used.
+        held[*at..*at + 12].fill(0);
+        *at += 12;
+        nonce
+    })
+}
+
 /// A value as the log writes it to disk: each person's value sealed with their key, made when they have none, by AES-256
 /// in GCM with a random nonce and the subject as what it binds, its bytes the nonce, the tag, and what is sealed.
 ///
@@ -173,9 +216,7 @@ pub fn lock_value(value: &Value, keys: &mut Keys) -> Value {
             let Some(subject) = subject_of(&personal.subject, personal.until) else { return value.clone() };
             keys.make(&subject);
             let Some(key) = keys.sealing(&subject) else { return value.clone() };
-            let mut nonce = [0u8; 12];
-            ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut nonce)
-                .expect("the system's randomness");
+            let nonce = nonce();
             let Ok(mut held) = skelpy_core::value::codec::encode(&personal.value) else { return value.clone() };
             let Ok(tag) = key.seal_in_place_separate_tag(
                 Nonce::assume_unique_for_key(nonce),
