@@ -2,20 +2,25 @@ about = "a program the tests of the TypeScript build load: what check says of it
 
 [[step]]
 run = ["check","app.sky","--json"]
-stdout = "{\"ok\":true,\"errors\":[]}\n"
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":12,\"col\":20,\"reason\":\"a query of db names the kind of its rows, which are checked against it\",\"help\":\"db.query[Row](\\\"select ...\\\"), with a record Row of a field for each column\",\"kind\":\"kind-unknown\"},{\"file\":\"app.sky\",\"line\":17,\"col\":20,\"reason\":\"a query of db names the kind of its rows, which are checked against it\",\"help\":\"db.query[Found](...), whose fields are the columns it selects\",\"kind\":\"kind-unknown\",\"fix\":{\"title\":\"`query(` to `query[Found](`\",\"edits\":[{\"line\":17,\"col\":23,\"endLine\":17,\"endCol\":29,\"text\":\"query[Found](\"}]}}]}\n"
+exit = 1
 
 [[step]]
 run = ["map","app.sky"]
-stdout = "Effects\n- search()\n  allowed when: anyone\n  run by: screen Page\n  changes: stock\n- lookup(id: Id) -> List\n  allowed when: anyone\n  run by: a window or skelpy call\n  reads from a database: db: insert into item (id) values ($1)\n  changes nothing\n- load(id: Id) -> List\n  allowed when: anyone\n  run by: a window or skelpy call\n  reads from a database: db: select id from item where id = $1\n  changes nothing\n\nState\n- stock: Int\n  changed by: search\n  shown on: Page\n- found: a list\n  changed by: nothing\n  shown on: no screen\n\nScreens\n- Page, open to: anyone\n  shows: stock\n  calls: search\n\nDatabases\n- db: connect\n\nGuarantees\n- stock reaches the windows of Page, and no other\n- secret db reaches no window and no log\n"
+exit = 1
+stderr = "error: a query of db names the kind of its rows, which are checked against it\n  --> app.sky:12:20\n   |\n12 |         let rows = db.query(\"insert into item (id) values ($1)\", id)\n   |                    ^^\n   = help: db.query[Row](\"select ...\"), with a record Row of a field for each column\n   = see: skelpy explain kind-unknown\n\nerror: a query of db names the kind of its rows, which are checked against it\n  --> app.sky:17:20\n   |\n17 |         let rows = db.query(\"select id from item where id = $1\", id)\n   |                    ^^\n   = help: db.query[Found](...), whose fields are the columns it selects\n   = fix: `query(` to `query[Found](`; skelpy check --fix makes it\n   = see: skelpy explain kind-unknown\n\n2 errors\n"
 
 [[step]]
 run = ["surface","app.sky"]
-stdout = "Screen Page, at /, open to anyone\n\nReads\n- stock: on the server, of kind Int; the window receives it whole, kept current, changed by search\n- q: in the window, of kind Text, which the server receives only as what a call is given\n\nRuns\n- shown, run in the window\n\nCalls\n- search(), allowed to anyone\n  changes stock\n"
+exit = 1
+stderr = "error: a query of db names the kind of its rows, which are checked against it\n  --> app.sky:12:20\n   |\n12 |         let rows = db.query(\"insert into item (id) values ($1)\", id)\n   |                    ^^\n   = help: db.query[Row](\"select ...\"), with a record Row of a field for each column\n   = see: skelpy explain kind-unknown\n\nerror: a query of db names the kind of its rows, which are checked against it\n  --> app.sky:17:20\n   |\n17 |         let rows = db.query(\"select id from item where id = $1\", id)\n   |                    ^^\n   = help: db.query[Found](...), whose fields are the columns it selects\n   = fix: `query(` to `query[Found](`; skelpy check --fix makes it\n   = see: skelpy explain kind-unknown\n\n2 errors\n"
 
 [[step]]
 run = ["processing","app.sky"]
-stdout = "Record of processing (GDPR article 30), from the program\n\nThe program keeps no personal data.\n\nWhere it is kept: the program's log, on its server, each personal value sealed with a key of its person kept apart from the log, so a copy or a backup of the log cannot open it once the key is deleted.\nA person's rights: skelpy person <id> exports what is held about a person; skelpy forget <id>, or forget in the program, deletes their key and clears their values.\n"
+exit = 1
+stderr = "error: a query of db names the kind of its rows, which are checked against it\n  --> app.sky:12:20\n   |\n12 |         let rows = db.query(\"insert into item (id) values ($1)\", id)\n   |                    ^^\n   = help: db.query[Row](\"select ...\"), with a record Row of a field for each column\n   = see: skelpy explain kind-unknown\n\nerror: a query of db names the kind of its rows, which are checked against it\n  --> app.sky:17:20\n   |\n17 |         let rows = db.query(\"select id from item where id = $1\", id)\n   |                    ^^\n   = help: db.query[Found](...), whose fields are the columns it selects\n   = fix: `query(` to `query[Found](`; skelpy check --fix makes it\n   = see: skelpy explain kind-unknown\n\n2 errors\n"
 
 [[step]]
 run = ["place","app.sky"]
-stdout = "found: spread by row; nothing keeps it whole, so each row is placed by its Id\nstock: group stock; a value of the whole program, one domain\n"
+exit = 1
+stderr = "error: a query of db names the kind of its rows, which are checked against it\n  --> app.sky:12:20\n   |\n12 |         let rows = db.query(\"insert into item (id) values ($1)\", id)\n   |                    ^^\n   = help: db.query[Row](\"select ...\"), with a record Row of a field for each column\n   = see: skelpy explain kind-unknown\n\nerror: a query of db names the kind of its rows, which are checked against it\n  --> app.sky:17:20\n   |\n17 |         let rows = db.query(\"select id from item where id = $1\", id)\n   |                    ^^\n   = help: db.query[Found](...), whose fields are the columns it selects\n   = fix: `query(` to `query[Found](`; skelpy check --fix makes it\n   = see: skelpy explain kind-unknown\n\n2 errors\n"

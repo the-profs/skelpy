@@ -2,20 +2,25 @@ about = "a program the tests of the TypeScript build load: what check says of it
 
 [[step]]
 run = ["check","app.sky","--json"]
-stdout = "{\"ok\":true,\"errors\":[]}\n"
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":6,\"col\":20,\"reason\":\"a query of shop names the kind of its rows, which are checked against it\",\"help\":\"shop.query[Row](\\\"select ...\\\"), with a record Row of a field for each column\",\"kind\":\"kind-unknown\"}]}\n"
+exit = 1
 
 [[step]]
 run = ["map","app.sky"]
-stdout = "Effects\n- count() -> List\n  allowed when: anyone\n  run by: a window or skelpy call\n  reads from a database: shop: select k from keys\n  changes nothing\n\nState\n\nScreens\n- Page, open to: anyone\n\nDatabases\n- shop: connect\n- admin: connect\n\nGuarantees\n- secret shop reaches no window and no log\n- secret admin reaches no window and no log\n"
+exit = 1
+stderr = "error: a query of shop names the kind of its rows, which are checked against it\n --> app.sky:6:20\n  |\n6 |         let rows = shop.query(\"select k from keys\")\n  |                    ^^^^\n  = help: shop.query[Row](\"select ...\"), with a record Row of a field for each column\n  = see: skelpy explain kind-unknown\n"
 
 [[step]]
 run = ["surface","app.sky"]
-stdout = "Screen Page, at /, open to anyone\n\nReads\n\nCalls\n- nothing\n"
+exit = 1
+stderr = "error: a query of shop names the kind of its rows, which are checked against it\n --> app.sky:6:20\n  |\n6 |         let rows = shop.query(\"select k from keys\")\n  |                    ^^^^\n  = help: shop.query[Row](\"select ...\"), with a record Row of a field for each column\n  = see: skelpy explain kind-unknown\n"
 
 [[step]]
 run = ["processing","app.sky"]
-stdout = "Record of processing (GDPR article 30), from the program\n\nThe program keeps no personal data.\n\nWhere it is kept: the program's log, on its server, each personal value sealed with a key of its person kept apart from the log, so a copy or a backup of the log cannot open it once the key is deleted.\nA person's rights: skelpy person <id> exports what is held about a person; skelpy forget <id>, or forget in the program, deletes their key and clears their values.\n"
+exit = 1
+stderr = "error: a query of shop names the kind of its rows, which are checked against it\n --> app.sky:6:20\n  |\n6 |         let rows = shop.query(\"select k from keys\")\n  |                    ^^^^\n  = help: shop.query[Row](\"select ...\"), with a record Row of a field for each column\n  = see: skelpy explain kind-unknown\n"
 
 [[step]]
 run = ["place","app.sky"]
-stdout = "\n"
+exit = 1
+stderr = "error: a query of shop names the kind of its rows, which are checked against it\n --> app.sky:6:20\n  |\n6 |         let rows = shop.query(\"select k from keys\")\n  |                    ^^^^\n  = help: shop.query[Row](\"select ...\"), with a record Row of a field for each column\n  = see: skelpy explain kind-unknown\n"

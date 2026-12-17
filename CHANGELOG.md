@@ -4,6 +4,15 @@ Versions follow `major.minor.patch`. The number in `Cargo.toml` is the latest re
 
 ## [Unreleased]
 
+### Changed
+
+- Every kind is known before the program runs ([reference](docs/reference.md#what-the-compiler-checks), [kind-unknown](docs/errors.md#kind-unknown)). A `shared` that does not say its kind takes it from every write of its effects and tests, `labels <- labels + [label]` and `orders[id] <- Order { ... }` alike, where it took it only from the records written into it; one that nothing writes, `List` or `Option` without what it holds, and a query that does not name the kind of its rows, which the stand-in of tests ran as it was, do not compile. `check --fix` writes the kind where it knows it: the result of an effect or a pure that its body gives, and the record whose fields are the columns a query selects. A query of the stand-in reads, as a database's does, and a write is sent by `exec`.
+- A value kept by an `Id` in a collection is a row, a record with an id, and the mistake says so ([row-key](docs/errors.md#row-key)).
+
+### Fixed
+
+- An effect, a pure, or a view that read `history` or `presence` compiled and failed when it ran; it does not compile. A line of a test reads the history, the sessions, and the names of effects, which only an `expect` could.
+
 ## [0.6.0] - 2026-12-17
 
 ### Added

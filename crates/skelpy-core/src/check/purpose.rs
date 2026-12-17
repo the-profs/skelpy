@@ -231,7 +231,7 @@ fn check_sends(
     let mut fields = MadeFrom::new(prog, effect);
     let sender = User::Effect(effect);
     walk_stmts(&effect.body, &mut |e| {
-        let ExprKind::Method { recv, name, args, kind, purpose, .. } = &e.kind else { return };
+        let ExprKind::Method { recv, name, args, purpose, .. } = &e.kind else { return };
         let call = format!("{}.{name}(...)", if let ExprKind::Name(n) = &recv.kind { n.as_str() } else { "..." });
         let Some(secret) = waits_on(prog, e) else {
             if let Some(purpose) = purpose {
@@ -330,20 +330,6 @@ fn check_sends(
                     secret.name
                 ),
                 Some(help),
-            );
-        }
-        // The stand-in of tests runs a query that names no kind as it is, an insert too.
-        if secret.source == Source::Connect && kind.is_none() {
-            found.err(
-                &e.span,
-                format!(
-                    "{call} sends a person's data to {}, which may keep it where forget does not reach",
-                    secret.name
-                ),
-                Some(format!(
-                    "{}.{name}[Row](\"select ...\"): a query that names the kind of its rows only reads",
-                    secret.name
-                )),
             );
         }
         if !effect.purposes.as_ref().is_some_and(|all| all.contains(wanted)) {

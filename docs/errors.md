@@ -84,6 +84,59 @@ effect restock(n: Int) {
 }
 ```
 
+## kind-unknown
+
+A value whose kind nothing says. Every kind is known before the program runs: a shared value takes its kind from its start and from what its effects and tests write into it, `shared totals = []` from `totals <- [5 eur]`, and `orders = []` from `orders[id] <- Order { ... }`. A collection that nothing writes says its kind, `shared items: List[Item] = []`; a kind written in the program says what it holds, `List[Item]` and not `List`; and a query names the kind of its rows, `db.query[Row]("select ...")`, since what it gives is whatever the SQL selects, and its rows are checked against it. When the compiler knows the kind, `check --fix` writes it: the result of an effect or a pure, as its body gives it, and the record of a query whose fields are the columns it selects.
+
+```sky wrong
+record Item {
+  id: Id
+  label: Text
+}
+
+shared items = []
+
+pure listed(id: Id) -> Bool { items[id] is some }
+```
+
+```sky
+record Item {
+  id: Id
+  label: Text
+}
+
+shared items: List[Item] = []
+
+pure listed(id: Id) -> Bool { items[id] is some }
+```
+
+## row-key
+
+A collection is read and written by the id of a row, and a row is a record with an `id`. A list of anything else is read by a position, and a shared one never, since a position moves when someone else writes it. So a value kept by an `Id` is a field of a record.
+
+```sky wrong
+shared seen = []
+
+effect visit() {
+  allow anyone
+  seen[caller] <- now
+}
+```
+
+```sky
+record Visit {
+  id: Id
+  at: Time
+}
+
+shared seen: List[Visit] = []
+
+effect visit() {
+  allow anyone
+  seen[caller] <- Visit { id: caller, at: now }
+}
+```
+
 ## option-not-tested
 
 A row read by its id may not be there, `orders[id]`, and so may a field of it: the value is an `Option`. It is tested with `is some` before it is used, and `is some(found)` names what is there.
@@ -1437,7 +1490,7 @@ effect suggest(personal question of caller: Text) -> Int for support {
 
 ## kept-elsewhere
 
-`forget` clears every copy of a person's data the program makes, and could not reach one another system keeps. So a model or a service is sent a person's data only when the program says what becomes of it there: `secret helper = model(...) keeps nothing`, when it keeps nothing of what it is sent, as a model under an agreement that it keeps no request; or, for a service that stores, `secret crm = http(...) forget "/people/{id}"`, the path where it deletes a person, which a forget asks and waits for. That is the program's word, which the record of processing states as such; when neither is true, send it nothing of a person's. A query of a database only reads what it is sent; the stand-in of tests runs a query that names no kind as it is, an insert too, so a person's data goes only to a query that names the kind of its rows.
+`forget` clears every copy of a person's data the program makes, and could not reach one another system keeps. So a model or a service is sent a person's data only when the program says what becomes of it there: `secret helper = model(...) keeps nothing`, when it keeps nothing of what it is sent, as a model under an agreement that it keeps no request; or, for a service that stores, `secret crm = http(...) forget "/people/{id}"`, the path where it deletes a person, which a forget asks and waits for. That is the program's word, which the record of processing states as such; when neither is true, send it nothing of a person's. A query of a database only reads what it is sent.
 
 ```sky wrong
 purpose support "Answering a person's questions about their order"

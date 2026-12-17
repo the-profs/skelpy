@@ -2,7 +2,7 @@
     record Note { id: Id, body: Text }
     export shared n = 0
     shared ticks = 0
-    shared notes = []
+    shared notes: List[Note] = []
     effect look() -> Int { allow anyone
  n }
     effect same() { allow anyone

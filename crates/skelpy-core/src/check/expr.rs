@@ -4,7 +4,7 @@
 use super::program::Program;
 use super::walk::children;
 use crate::errors::suggest::slip_in_file;
-use crate::errors::{CompileError, Result};
+use crate::errors::{CompileError, Replace, Result};
 use crate::syntax::ast::{Expr, ExprKind, Pattern, Secret, Source};
 
 /// Whether a secret is a connection to a database: the memory stand-in, or a database a program reads and writes.
@@ -110,18 +110,10 @@ pub fn check_value_expr(e: &Expr, prog: &Program) -> Result<()> {
             }
             let ExprKind::Name(conn) = &recv.kind else { unreachable!("a connection is named") };
             let secret = prog.secret(conn).expect("a declared secret");
-            if secret.source != Source::Connect && kind.is_none() {
-                return Err(CompileError::new(
-                    e.span.clone(),
-                    format!("a query of {} names the kind of its rows, which are checked against it", secret.name),
-                )
-                .help(format!("{}.{name}[Row](\"select ...\")", secret.name)));
+            if kind.is_none() {
+                return Err(kindless(prog, e, &secret.name, name, sql));
             }
-            if name == "one" && kind.is_none() {
-                return Err(CompileError::new(e.span.clone(), "one names the kind of the row it gives")
-                    .help(format!("{}.one[Row](\"select ...\")", secret.name)));
-            }
-            if secret.source != Source::Connect && !reads(sql) {
+            if !reads(sql) {
                 return Err(CompileError::new(span.clone(), "a query reads: it is a select")
                     .help("a write to a database is a message, sent when the event is on disk"));
             }
@@ -165,4 +157,59 @@ pub fn reject_id_new(e: &Expr) -> Result<()> {
         return Err(CompileError::new(e.span.clone(), "Id.new is only available inside an effect"));
     }
     Ok(())
+}
+
+// A query that does not name the kind of its rows, which are checked against it. The record whose fields are the columns
+// it selects, when one is and no other, is written in.
+fn kindless(prog: &Program, e: &Expr, conn: &str, name: &str, sql: &str) -> CompileError {
+    let reason = format!("a query of {conn} names the kind of its rows, which are checked against it");
+    let fitting: Vec<&str> = selected(sql)
+        .map(|columns| {
+            prog.records
+                .keys()
+                .filter(|record| {
+                    let fields = &prog.record(record).expect("a record").fields;
+                    fields.len() == columns.len() && fields.iter().all(|field| columns.contains(&field.name))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let err = CompileError::new(e.span.clone(), reason);
+    match fitting.as_slice() {
+        [record] => {
+            let mut err = err.help(format!("{conn}.{name}[{record}](...), whose fields are the columns it selects"));
+            err.replace = vec![Replace::Text {
+                span: e.span.clone(),
+                old: format!("{name}("),
+                text: format!("{name}[{record}]("),
+                short: None,
+            }];
+            err
+        }
+        _ => err.help(format!("{conn}.{name}[Row](\"select ...\"), with a record Row of a field for each column")),
+    }
+}
+
+// The names of the columns a `select` gives, each a column or `... as name`; none for anything else, `*` among them.
+fn selected(sql: &str) -> Option<Vec<String>> {
+    let lower = sql.to_ascii_lowercase();
+    let start = lower.trim_start();
+    let list = start.strip_prefix("select")?;
+    let end = list.find(" from ").unwrap_or(list.len());
+    let offset = sql.len() - start.len() + "select".len();
+    let list = &sql[offset..offset + end];
+    let mut out = Vec::new();
+    for part in list.split(',') {
+        let words: Vec<&str> = part.split_whitespace().collect();
+        let name = match words.as_slice() {
+            [one] => one.rsplit('.').next()?,
+            [_, as_, name] if as_.eq_ignore_ascii_case("as") => name,
+            _ => return None,
+        };
+        if !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') || name.is_empty() {
+            return None;
+        }
+        out.push(name.to_string());
+    }
+    Some(out)
 }

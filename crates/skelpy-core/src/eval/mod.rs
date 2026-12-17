@@ -166,7 +166,7 @@ pub trait Hooks {
     ///
     /// # Errors
     /// When the database refuses, or there is none here.
-    fn query(&mut self, _db: &Value, _sql: &str, _params: Vec<Value>, _read: Option<&Read>) -> Result<Value, Stop> {
+    fn query(&mut self, _db: &Value, _sql: &str, _params: Vec<Value>, _read: &Read) -> Result<Value, Stop> {
         Err(Stop::said("query is only available on the server"))
     }
 

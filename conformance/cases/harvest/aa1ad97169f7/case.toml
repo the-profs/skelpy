@@ -2,20 +2,25 @@ about = "a program the tests of the TypeScript build load: what check says of it
 
 [[step]]
 run = ["check","app.sky","--json"]
-stdout = "{\"ok\":true,\"errors\":[]}\n"
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":10,\"col\":3,\"reason\":\"a query of shop names the kind of its rows, which are checked against it\",\"help\":\"shop.query[Row](\\\"select ...\\\"), with a record Row of a field for each column\",\"kind\":\"kind-unknown\"},{\"file\":\"app.sky\",\"line\":14,\"col\":3,\"reason\":\"a query of shop names the kind of its rows, which are checked against it\",\"help\":\"shop.query[Row](\\\"select ...\\\"), with a record Row of a field for each column\",\"kind\":\"kind-unknown\"}]}\n"
+exit = 1
 
 [[step]]
 run = ["map","app.sky"]
-stdout = "Effects\n- add(id: Int, name: Text, cents: Money[eur])\n  allowed when: anyone\n  run by: a window or skelpy call\n  reads from a database: shop: insert into products (id, name, price, note) values ($1, $2, $3, $4)\n  changes nothing\n- wrong(id: Int, cents: Int)\n  allowed when: anyone\n  run by: a window or skelpy call\n  reads from a database: shop: insert into products (id, name, price, note) values ($1, $2, $3, $4)\n  changes nothing\n- find(id: Int) -> Option[Product]\n  allowed when: anyone\n  run by: a window or skelpy call\n  reads from a database: shop: select id, name, price, note from products where id = $1\n  changes nothing\n- all() -> List[Product]\n  allowed when: anyone\n  run by: a window or skelpy call\n  reads from a database: shop: select id, name, price, note from products\n  changes nothing\n\nState\n\nWho sees each field\n- Product.id: no window sees it\n- Product.name: no window sees it\n- Product.price: no window sees it\n- Product.note: no window sees it\n\nScreens\n- Page, open to: anyone\n\nDatabases\n- shop: connect\n\nGuarantees\n- Product.id reaches no window and no other effect\n- Product.name reaches no window and no other effect\n- Product.price reaches no window and no other effect\n- Product.note reaches no window and no other effect\n- secret shop reaches no window and no log\n"
+exit = 1
+stderr = "error: a query of shop names the kind of its rows, which are checked against it\n  --> app.sky:10:3\n   |\n10 |   shop.query(\"insert into products (id, name, price, note) values ($1, $2, $3, $4)\", id, name, cents, none)\n   |   ^^^^\n   = help: shop.query[Row](\"select ...\"), with a record Row of a field for each column\n   = see: skelpy explain kind-unknown\n\nerror: a query of shop names the kind of its rows, which are checked against it\n  --> app.sky:14:3\n   |\n14 |   shop.query(\"insert into products (id, name, price, note) values ($1, $2, $3, $4)\", id, \"x\", cents, none)\n   |   ^^^^\n   = help: shop.query[Row](\"select ...\"), with a record Row of a field for each column\n   = see: skelpy explain kind-unknown\n\n2 errors\n"
 
 [[step]]
 run = ["surface","app.sky"]
-stdout = "Screen Page, at /, open to anyone\n\nReads\n\nCalls\n- nothing\n"
+exit = 1
+stderr = "error: a query of shop names the kind of its rows, which are checked against it\n  --> app.sky:10:3\n   |\n10 |   shop.query(\"insert into products (id, name, price, note) values ($1, $2, $3, $4)\", id, name, cents, none)\n   |   ^^^^\n   = help: shop.query[Row](\"select ...\"), with a record Row of a field for each column\n   = see: skelpy explain kind-unknown\n\nerror: a query of shop names the kind of its rows, which are checked against it\n  --> app.sky:14:3\n   |\n14 |   shop.query(\"insert into products (id, name, price, note) values ($1, $2, $3, $4)\", id, \"x\", cents, none)\n   |   ^^^^\n   = help: shop.query[Row](\"select ...\"), with a record Row of a field for each column\n   = see: skelpy explain kind-unknown\n\n2 errors\n"
 
 [[step]]
 run = ["processing","app.sky"]
-stdout = "Record of processing (GDPR article 30), from the program\n\nThe program keeps no personal data.\n\nWhere it is kept: the program's log, on its server, each personal value sealed with a key of its person kept apart from the log, so a copy or a backup of the log cannot open it once the key is deleted.\nA person's rights: skelpy person <id> exports what is held about a person; skelpy forget <id>, or forget in the program, deletes their key and clears their values.\n"
+exit = 1
+stderr = "error: a query of shop names the kind of its rows, which are checked against it\n  --> app.sky:10:3\n   |\n10 |   shop.query(\"insert into products (id, name, price, note) values ($1, $2, $3, $4)\", id, name, cents, none)\n   |   ^^^^\n   = help: shop.query[Row](\"select ...\"), with a record Row of a field for each column\n   = see: skelpy explain kind-unknown\n\nerror: a query of shop names the kind of its rows, which are checked against it\n  --> app.sky:14:3\n   |\n14 |   shop.query(\"insert into products (id, name, price, note) values ($1, $2, $3, $4)\", id, \"x\", cents, none)\n   |   ^^^^\n   = help: shop.query[Row](\"select ...\"), with a record Row of a field for each column\n   = see: skelpy explain kind-unknown\n\n2 errors\n"
 
 [[step]]
 run = ["place","app.sky"]
-stdout = "\n"
+exit = 1
+stderr = "error: a query of shop names the kind of its rows, which are checked against it\n  --> app.sky:10:3\n   |\n10 |   shop.query(\"insert into products (id, name, price, note) values ($1, $2, $3, $4)\", id, name, cents, none)\n   |   ^^^^\n   = help: shop.query[Row](\"select ...\"), with a record Row of a field for each column\n   = see: skelpy explain kind-unknown\n\nerror: a query of shop names the kind of its rows, which are checked against it\n  --> app.sky:14:3\n   |\n14 |   shop.query(\"insert into products (id, name, price, note) values ($1, $2, $3, $4)\", id, \"x\", cents, none)\n   |   ^^^^\n   = help: shop.query[Row](\"select ...\"), with a record Row of a field for each column\n   = see: skelpy explain kind-unknown\n\n2 errors\n"

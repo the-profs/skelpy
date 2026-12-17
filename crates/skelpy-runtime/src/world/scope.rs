@@ -134,9 +134,10 @@ pub(crate) fn sources(prog: &Program, c: &Compiled) -> Vec<Source> {
 pub(crate) enum Mode {
     /// An effect's: the shared state with what the call wrote, the caller, and what the server gives.
     Effect,
-    /// A test's line: as an effect's, for no caller.
+    /// A test's line: as an effect's, for no caller, with the history, the presence, the sessions, and the effects by
+    /// name.
     Test,
-    /// A test's expectation: as a line's, with the history, the presence, the windows, and the effects by name.
+    /// A test's expectation: as a line's, with the windows.
     Expect,
     /// The shared state alone, as a start reads it.
     Plain,
@@ -184,7 +185,7 @@ impl Names for Scope<'_> {
             },
             // Inside an organisation, anyone is anyone who belongs to it, so a guest's call reads it false.
             Source::Anyone => self.st.guest.then_some(&NO),
-            _ if self.mode != Mode::Expect => None,
+            _ if !matches!(self.mode, Mode::Test | Mode::Expect) => None,
             Source::History => Some(self.history.get_or_init(|| history(self.st))),
             Source::Presence => Some(self.presence.get_or_init(|| {
                 record(vec![("count", Value::Int(i64::try_from(self.st.present.len()).unwrap_or(i64::MAX)))])
@@ -316,7 +317,7 @@ impl Hooks for Server<'_> {
         db: &Value,
         sql: &str,
         params: Vec<Value>,
-        read: Option<&skelpy_core::eval::Read>,
+        read: &skelpy_core::eval::Read,
     ) -> Result<Value, Stop> {
         if !self.inside {
             return Err(Stop::said("query is only available on the server"));
@@ -334,12 +335,9 @@ impl Hooks for Server<'_> {
             return Err(Stop::said(format!("connection {name} is down")));
         }
         if secret.source != Reached::Connect {
-            let read = read.ok_or_else(|| Stop::said("query needs the kind of its rows"))?;
             return self.read_link(name, secret, sql, &params, read);
         }
         let rows = self.outside.databases().query(name, sql, &params).map_err(Stop::said)?;
-        // A query that names no kind gives the rows as they are, and may write: the stand-in of tests.
-        let Some(read) = read else { return Ok(rows) };
         let rows: Vec<Vec<(String, Cell)>> = rows
             .items()
             .iter()

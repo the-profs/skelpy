@@ -3,4 +3,4 @@ about = "a program the tests of the TypeScript build load: what check says of it
 [[step]]
 run = ["check","app.sky","--json"]
 exit = 1
-stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":43,\"col\":14,\"reason\":\"shop.query(...) sends a person's data to shop, which may keep it where forget does not reach\",\"help\":\"shop.query[Row](\\\"select ...\\\"): a query that names the kind of its rows only reads\",\"kind\":\"kept-elsewhere\"}]}\n"
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":43,\"col\":14,\"reason\":\"a query of shop names the kind of its rows, which are checked against it\",\"help\":\"shop.query[Person](...), whose fields are the columns it selects\",\"kind\":\"kind-unknown\",\"fix\":{\"title\":\"`query(` to `query[Person](`\",\"edits\":[{\"line\":43,\"col\":19,\"endLine\":43,\"endCol\":25,\"text\":\"query[Person](\"}]}}]}\n"

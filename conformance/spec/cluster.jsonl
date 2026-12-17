@@ -316,12 +316,12 @@
 {"file":"harvest/3dcddc085d96/app.sky","test":"the quoted deposit moves when the host publishes it","nodes":3,"seed":1,"broken":null,"steps":23,"trace":"38fa7289ef3071893e0cf950"}
 {"file":"harvest/3dcddc085d96/app.sky","test":"the quoted deposit moves when the host publishes it","nodes":3,"seed":2,"broken":null,"steps":19,"trace":"11cd283ffd6148415605048c"}
 {"file":"harvest/3dcddc085d96/app.sky","test":"the quoted deposit moves when the host publishes it","nodes":3,"seed":3,"broken":null,"steps":17,"trace":"a8a6c96589b433956592e577"}
-{"file":"harvest/401d3911d2d1/app.sky","test":"pay once","nodes":2,"seed":1,"broken":null,"steps":23,"trace":"0197e73512be6f61b79edbc7"}
-{"file":"harvest/401d3911d2d1/app.sky","test":"pay once","nodes":2,"seed":2,"broken":null,"steps":19,"trace":"19e1469be46e11d19b7d7cc3"}
-{"file":"harvest/401d3911d2d1/app.sky","test":"pay once","nodes":2,"seed":3,"broken":null,"steps":16,"trace":"3c29bb74b50f4bf3ee58f790"}
-{"file":"harvest/401d3911d2d1/app.sky","test":"pay once","nodes":3,"seed":1,"broken":null,"steps":26,"trace":"83629dfe2278352a285b5dda"}
-{"file":"harvest/401d3911d2d1/app.sky","test":"pay once","nodes":3,"seed":2,"broken":null,"steps":28,"trace":"b5701dcbd1a1365ee90bf7f2"}
-{"file":"harvest/401d3911d2d1/app.sky","test":"pay once","nodes":3,"seed":3,"broken":null,"steps":27,"trace":"b933b85b4e513c848cd9d605"}
+{"file":"harvest/401d3911d2d1/app.sky","test":"pay once","nodes":2,"seed":1,"broken":null,"steps":23,"trace":"e3f489a9bff1acfaa4ee08b9"}
+{"file":"harvest/401d3911d2d1/app.sky","test":"pay once","nodes":2,"seed":2,"broken":null,"steps":19,"trace":"6a82ca5524d9306bc5c6f238"}
+{"file":"harvest/401d3911d2d1/app.sky","test":"pay once","nodes":2,"seed":3,"broken":null,"steps":16,"trace":"c0a77a7bbcd23808f41deaed"}
+{"file":"harvest/401d3911d2d1/app.sky","test":"pay once","nodes":3,"seed":1,"broken":null,"steps":26,"trace":"cd80645d12fb03603f54a6fb"}
+{"file":"harvest/401d3911d2d1/app.sky","test":"pay once","nodes":3,"seed":2,"broken":null,"steps":28,"trace":"bf66ff7982b42a8c6ef943ab"}
+{"file":"harvest/401d3911d2d1/app.sky","test":"pay once","nodes":3,"seed":3,"broken":null,"steps":27,"trace":"4f59366f50171cff6448d2a3"}
 {"file":"harvest/464feaa00bbf/app.sky","test":"forms","nodes":2,"seed":1,"broken":"expected count(xs) { x in x > 0 } == 3 at seq 0","steps":3,"trace":"c1fe3f74616c5c4e32b55608"}
 {"file":"harvest/464feaa00bbf/app.sky","test":"forms","nodes":2,"seed":2,"broken":"expected count(xs) { x in x > 0 } == 3 at seq 0","steps":3,"trace":"04b892d74c0422cb62c9483a"}
 {"file":"harvest/464feaa00bbf/app.sky","test":"forms","nodes":2,"seed":3,"broken":"expected count(xs) { x in x > 0 } == 3 at seq 0","steps":3,"trace":"04b892d74c0422cb62c9483a"}
@@ -394,12 +394,12 @@
 {"file":"harvest/6089e0ebf338/app.sky","test":"a tax","nodes":3,"seed":1,"broken":null,"steps":7,"trace":"b3c7a101d8d6fdf7f2cb154c"}
 {"file":"harvest/6089e0ebf338/app.sky","test":"a tax","nodes":3,"seed":2,"broken":null,"steps":7,"trace":"744754d409df7381c4f937e7"}
 {"file":"harvest/6089e0ebf338/app.sky","test":"a tax","nodes":3,"seed":3,"broken":null,"steps":7,"trace":"159b74c41894a74868bf6285"}
-{"file":"harvest/63b56114fd71/app.sky","test":"t","nodes":2,"seed":1,"broken":"expected orders[anna] is some(found) at seq 1","steps":9,"trace":"97742cd617f62b0de6fdc8bd"}
-{"file":"harvest/63b56114fd71/app.sky","test":"t","nodes":2,"seed":2,"broken":"expected orders[anna] is some(found) at seq 1","steps":9,"trace":"e3404e5c955a1c45df4216c2"}
-{"file":"harvest/63b56114fd71/app.sky","test":"t","nodes":2,"seed":3,"broken":"expected orders[anna] is some(found) at seq 1","steps":9,"trace":"ce6290cfb102241f66d0c18d"}
-{"file":"harvest/63b56114fd71/app.sky","test":"t","nodes":3,"seed":1,"broken":"expected orders[anna] is some(found) at seq 1","steps":14,"trace":"2bf931453057d381b472d204"}
-{"file":"harvest/63b56114fd71/app.sky","test":"t","nodes":3,"seed":2,"broken":"expected orders[anna] is some(found) at seq 1","steps":14,"trace":"b34a2bd36962de2ba1fb82fc"}
-{"file":"harvest/63b56114fd71/app.sky","test":"t","nodes":3,"seed":3,"broken":"expected orders[anna] is some(found) at seq 1","steps":11,"trace":"e098a733f93195cb7be361a4"}
+{"file":"harvest/63b56114fd71/app.sky","test":"t","nodes":2,"seed":1,"broken":"expected orders[anna] is some(found) at seq 1","steps":9,"trace":"9f59158072f7a5b7d4f0f6d6"}
+{"file":"harvest/63b56114fd71/app.sky","test":"t","nodes":2,"seed":2,"broken":"expected orders[anna] is some(found) at seq 1","steps":9,"trace":"998cdaa4028bc21ac8f77d55"}
+{"file":"harvest/63b56114fd71/app.sky","test":"t","nodes":2,"seed":3,"broken":"expected orders[anna] is some(found) at seq 1","steps":9,"trace":"ff2002bd0bca73c7ba4119d1"}
+{"file":"harvest/63b56114fd71/app.sky","test":"t","nodes":3,"seed":1,"broken":"expected orders[anna] is some(found) at seq 1","steps":14,"trace":"5efb85d0d82118c37884c413"}
+{"file":"harvest/63b56114fd71/app.sky","test":"t","nodes":3,"seed":2,"broken":"expected orders[anna] is some(found) at seq 1","steps":14,"trace":"135d88b7a2e77e6b93637a1b"}
+{"file":"harvest/63b56114fd71/app.sky","test":"t","nodes":3,"seed":3,"broken":"expected orders[anna] is some(found) at seq 1","steps":11,"trace":"8ddf6861e2e4396f559e206c"}
 {"file":"harvest/645a9c50a379/shop.sky","test":"a sale","nodes":2,"seed":1,"broken":null,"steps":10,"trace":"3d53a3d325501c5dc9533c77"}
 {"file":"harvest/645a9c50a379/shop.sky","test":"a sale","nodes":2,"seed":2,"broken":null,"steps":8,"trace":"ef0bd8b87852410cedf1f9c8"}
 {"file":"harvest/645a9c50a379/shop.sky","test":"a sale","nodes":2,"seed":3,"broken":null,"steps":7,"trace":"041c9d7fef28dc8dbb6855ea"}
@@ -454,18 +454,18 @@
 {"file":"harvest/7685610dd472/app.sky","test":"a buy","nodes":3,"seed":1,"broken":null,"steps":13,"trace":"f4f80adfa485d62b8f540fd6"}
 {"file":"harvest/7685610dd472/app.sky","test":"a buy","nodes":3,"seed":2,"broken":null,"steps":14,"trace":"d595ff3157a404f2c6a629e1"}
 {"file":"harvest/7685610dd472/app.sky","test":"a buy","nodes":3,"seed":3,"broken":null,"steps":13,"trace":"ca00bebf325bd518688fc9a7"}
-{"file":"harvest/80b08f4d1b4e/app.sky","test":"t","nodes":2,"seed":1,"broken":"expected stock == 7 and history.last.name == \"sell\" at seq 1","steps":9,"trace":"97742cd617f62b0de6fdc8bd"}
-{"file":"harvest/80b08f4d1b4e/app.sky","test":"t","nodes":2,"seed":2,"broken":"expected stock == 7 and history.last.name == \"sell\" at seq 1","steps":9,"trace":"e3404e5c955a1c45df4216c2"}
-{"file":"harvest/80b08f4d1b4e/app.sky","test":"t","nodes":2,"seed":3,"broken":"expected stock == 7 and history.last.name == \"sell\" at seq 1","steps":9,"trace":"ce6290cfb102241f66d0c18d"}
-{"file":"harvest/80b08f4d1b4e/app.sky","test":"t","nodes":3,"seed":1,"broken":"expected stock == 7 and history.last.name == \"sell\" at seq 1","steps":14,"trace":"2bf931453057d381b472d204"}
-{"file":"harvest/80b08f4d1b4e/app.sky","test":"t","nodes":3,"seed":2,"broken":"expected stock == 7 and history.last.name == \"sell\" at seq 1","steps":14,"trace":"b34a2bd36962de2ba1fb82fc"}
-{"file":"harvest/80b08f4d1b4e/app.sky","test":"t","nodes":3,"seed":3,"broken":"expected stock == 7 and history.last.name == \"sell\" at seq 1","steps":11,"trace":"e098a733f93195cb7be361a4"}
-{"file":"harvest/878d208250b1/app.sky","test":"an order expires after fifteen minutes","nodes":2,"seed":1,"broken":null,"steps":21,"trace":"3dc7de724e7b8cf4531c4dad"}
-{"file":"harvest/878d208250b1/app.sky","test":"an order expires after fifteen minutes","nodes":2,"seed":2,"broken":null,"steps":19,"trace":"3707e26c42bdea5810ce3e67"}
-{"file":"harvest/878d208250b1/app.sky","test":"an order expires after fifteen minutes","nodes":2,"seed":3,"broken":null,"steps":12,"trace":"73c0b7ab75e8a35023c92f39"}
-{"file":"harvest/878d208250b1/app.sky","test":"an order expires after fifteen minutes","nodes":3,"seed":1,"broken":null,"steps":27,"trace":"d5702bb60642bef2399cb402"}
-{"file":"harvest/878d208250b1/app.sky","test":"an order expires after fifteen minutes","nodes":3,"seed":2,"broken":null,"steps":25,"trace":"475fa42dde04911da3a6b179"}
-{"file":"harvest/878d208250b1/app.sky","test":"an order expires after fifteen minutes","nodes":3,"seed":3,"broken":null,"steps":19,"trace":"5dc84508732332eb5c607f49"}
+{"file":"harvest/80b08f4d1b4e/app.sky","test":"t","nodes":2,"seed":1,"broken":"expected stock == 7 and history.last.name == \"sell\" at seq 1","steps":9,"trace":"9f59158072f7a5b7d4f0f6d6"}
+{"file":"harvest/80b08f4d1b4e/app.sky","test":"t","nodes":2,"seed":2,"broken":"expected stock == 7 and history.last.name == \"sell\" at seq 1","steps":9,"trace":"998cdaa4028bc21ac8f77d55"}
+{"file":"harvest/80b08f4d1b4e/app.sky","test":"t","nodes":2,"seed":3,"broken":"expected stock == 7 and history.last.name == \"sell\" at seq 1","steps":9,"trace":"ff2002bd0bca73c7ba4119d1"}
+{"file":"harvest/80b08f4d1b4e/app.sky","test":"t","nodes":3,"seed":1,"broken":"expected stock == 7 and history.last.name == \"sell\" at seq 1","steps":14,"trace":"5efb85d0d82118c37884c413"}
+{"file":"harvest/80b08f4d1b4e/app.sky","test":"t","nodes":3,"seed":2,"broken":"expected stock == 7 and history.last.name == \"sell\" at seq 1","steps":14,"trace":"135d88b7a2e77e6b93637a1b"}
+{"file":"harvest/80b08f4d1b4e/app.sky","test":"t","nodes":3,"seed":3,"broken":"expected stock == 7 and history.last.name == \"sell\" at seq 1","steps":11,"trace":"8ddf6861e2e4396f559e206c"}
+{"file":"harvest/878d208250b1/app.sky","test":"an order expires after fifteen minutes","nodes":2,"seed":1,"broken":null,"steps":21,"trace":"1b96e408c1068ae35a446b1d"}
+{"file":"harvest/878d208250b1/app.sky","test":"an order expires after fifteen minutes","nodes":2,"seed":2,"broken":null,"steps":19,"trace":"05d3dc786e7371db9767095c"}
+{"file":"harvest/878d208250b1/app.sky","test":"an order expires after fifteen minutes","nodes":2,"seed":3,"broken":null,"steps":12,"trace":"bf1fb9d31449d6e1556aaef5"}
+{"file":"harvest/878d208250b1/app.sky","test":"an order expires after fifteen minutes","nodes":3,"seed":1,"broken":null,"steps":27,"trace":"8e13fef1d63c830b7133212b"}
+{"file":"harvest/878d208250b1/app.sky","test":"an order expires after fifteen minutes","nodes":3,"seed":2,"broken":null,"steps":25,"trace":"ad067ee84e2290633a74fcca"}
+{"file":"harvest/878d208250b1/app.sky","test":"an order expires after fifteen minutes","nodes":3,"seed":3,"broken":null,"steps":19,"trace":"f05a389836c8dbaa6277f83d"}
 {"file":"harvest/8965b744cc45/app.sky","test":"a total","nodes":2,"seed":1,"broken":null,"steps":3,"trace":"c9ad11ae51b0d841da19093e"}
 {"file":"harvest/8965b744cc45/app.sky","test":"a total","nodes":2,"seed":2,"broken":null,"steps":3,"trace":"85406bca46bd9cf86da8dcbb"}
 {"file":"harvest/8965b744cc45/app.sky","test":"a total","nodes":2,"seed":3,"broken":null,"steps":3,"trace":"85406bca46bd9cf86da8dcbb"}
@@ -502,12 +502,12 @@
 {"file":"harvest/8cc4614ae2c9/app.sky","test":"a database of its own for each test","nodes":3,"seed":1,"broken":null,"steps":18,"trace":"91b4a34ad22895b444d4104d"}
 {"file":"harvest/8cc4614ae2c9/app.sky","test":"a database of its own for each test","nodes":3,"seed":2,"broken":null,"steps":13,"trace":"d1650349cbd96cccc8bba065"}
 {"file":"harvest/8cc4614ae2c9/app.sky","test":"a database of its own for each test","nodes":3,"seed":3,"broken":null,"steps":11,"trace":"e4bbc492b315583d8a5ab7d7"}
-{"file":"harvest/96197eac27a3/app.sky","test":"t","nodes":2,"seed":1,"broken":"expected stock == 5 at seq 1","steps":9,"trace":"97742cd617f62b0de6fdc8bd"}
-{"file":"harvest/96197eac27a3/app.sky","test":"t","nodes":2,"seed":2,"broken":"expected stock == 5 at seq 1","steps":9,"trace":"e3404e5c955a1c45df4216c2"}
-{"file":"harvest/96197eac27a3/app.sky","test":"t","nodes":2,"seed":3,"broken":"expected stock == 5 at seq 1","steps":9,"trace":"ce6290cfb102241f66d0c18d"}
-{"file":"harvest/96197eac27a3/app.sky","test":"t","nodes":3,"seed":1,"broken":"expected stock == 5 at seq 1","steps":14,"trace":"2bf931453057d381b472d204"}
-{"file":"harvest/96197eac27a3/app.sky","test":"t","nodes":3,"seed":2,"broken":"expected stock == 5 at seq 1","steps":14,"trace":"b34a2bd36962de2ba1fb82fc"}
-{"file":"harvest/96197eac27a3/app.sky","test":"t","nodes":3,"seed":3,"broken":"expected stock == 5 at seq 1","steps":11,"trace":"e098a733f93195cb7be361a4"}
+{"file":"harvest/96197eac27a3/app.sky","test":"t","nodes":2,"seed":1,"broken":"expected stock == 5 at seq 1","steps":9,"trace":"9f59158072f7a5b7d4f0f6d6"}
+{"file":"harvest/96197eac27a3/app.sky","test":"t","nodes":2,"seed":2,"broken":"expected stock == 5 at seq 1","steps":9,"trace":"998cdaa4028bc21ac8f77d55"}
+{"file":"harvest/96197eac27a3/app.sky","test":"t","nodes":2,"seed":3,"broken":"expected stock == 5 at seq 1","steps":9,"trace":"ff2002bd0bca73c7ba4119d1"}
+{"file":"harvest/96197eac27a3/app.sky","test":"t","nodes":3,"seed":1,"broken":"expected stock == 5 at seq 1","steps":14,"trace":"5efb85d0d82118c37884c413"}
+{"file":"harvest/96197eac27a3/app.sky","test":"t","nodes":3,"seed":2,"broken":"expected stock == 5 at seq 1","steps":14,"trace":"135d88b7a2e77e6b93637a1b"}
+{"file":"harvest/96197eac27a3/app.sky","test":"t","nodes":3,"seed":3,"broken":"expected stock == 5 at seq 1","steps":11,"trace":"8ddf6861e2e4396f559e206c"}
 {"file":"harvest/9f9e27169914/app.sky","test":"a buy is refused when nothing is left","nodes":2,"seed":1,"broken":null,"steps":19,"trace":"b5b167a4c1706e09c0473e85"}
 {"file":"harvest/9f9e27169914/app.sky","test":"a buy is refused when nothing is left","nodes":2,"seed":2,"broken":null,"steps":10,"trace":"4b61a3cd0b87bb25ca50c8f3"}
 {"file":"harvest/9f9e27169914/app.sky","test":"a buy is refused when nothing is left","nodes":2,"seed":3,"broken":null,"steps":10,"trace":"e8d3fe5c46316fac9f31c962"}
@@ -556,12 +556,12 @@
 {"file":"harvest/b2931af20f69/app.sky","test":"two","nodes":3,"seed":1,"broken":"invariant stock >= 0 does not hold at node a, after the last line","steps":20,"trace":"2cccc30ac0c739d524bd293e"}
 {"file":"harvest/b2931af20f69/app.sky","test":"two","nodes":3,"seed":2,"broken":"invariant stock >= 0 does not hold at node a, after the last line","steps":20,"trace":"2bb3d71d0b7334c15729106e"}
 {"file":"harvest/b2931af20f69/app.sky","test":"two","nodes":3,"seed":3,"broken":"invariant stock >= 0 does not hold at node a, after the last line","steps":12,"trace":"5330176ea3e1b3cd64aeb577"}
-{"file":"harvest/baac064f896e/app.sky","test":"t","nodes":2,"seed":1,"broken":"expected orders[anna].state is Paid at seq 1","steps":9,"trace":"97742cd617f62b0de6fdc8bd"}
-{"file":"harvest/baac064f896e/app.sky","test":"t","nodes":2,"seed":2,"broken":"expected orders[anna].state is Paid at seq 1","steps":9,"trace":"e3404e5c955a1c45df4216c2"}
-{"file":"harvest/baac064f896e/app.sky","test":"t","nodes":2,"seed":3,"broken":"expected orders[anna].state is Paid at seq 1","steps":9,"trace":"ce6290cfb102241f66d0c18d"}
-{"file":"harvest/baac064f896e/app.sky","test":"t","nodes":3,"seed":1,"broken":"expected orders[anna].state is Paid at seq 1","steps":14,"trace":"2bf931453057d381b472d204"}
-{"file":"harvest/baac064f896e/app.sky","test":"t","nodes":3,"seed":2,"broken":"expected orders[anna].state is Paid at seq 1","steps":14,"trace":"b34a2bd36962de2ba1fb82fc"}
-{"file":"harvest/baac064f896e/app.sky","test":"t","nodes":3,"seed":3,"broken":"expected orders[anna].state is Paid at seq 1","steps":11,"trace":"e098a733f93195cb7be361a4"}
+{"file":"harvest/baac064f896e/app.sky","test":"t","nodes":2,"seed":1,"broken":"expected orders[anna].state is Paid at seq 1","steps":9,"trace":"9f59158072f7a5b7d4f0f6d6"}
+{"file":"harvest/baac064f896e/app.sky","test":"t","nodes":2,"seed":2,"broken":"expected orders[anna].state is Paid at seq 1","steps":9,"trace":"998cdaa4028bc21ac8f77d55"}
+{"file":"harvest/baac064f896e/app.sky","test":"t","nodes":2,"seed":3,"broken":"expected orders[anna].state is Paid at seq 1","steps":9,"trace":"ff2002bd0bca73c7ba4119d1"}
+{"file":"harvest/baac064f896e/app.sky","test":"t","nodes":3,"seed":1,"broken":"expected orders[anna].state is Paid at seq 1","steps":14,"trace":"5efb85d0d82118c37884c413"}
+{"file":"harvest/baac064f896e/app.sky","test":"t","nodes":3,"seed":2,"broken":"expected orders[anna].state is Paid at seq 1","steps":14,"trace":"135d88b7a2e77e6b93637a1b"}
+{"file":"harvest/baac064f896e/app.sky","test":"t","nodes":3,"seed":3,"broken":"expected orders[anna].state is Paid at seq 1","steps":11,"trace":"8ddf6861e2e4396f559e206c"}
 {"file":"harvest/bb6f944eacee/app.sky","test":"claim","nodes":2,"seed":1,"broken":null,"steps":9,"trace":"5dc526db990fcfae1c9835f6"}
 {"file":"harvest/bb6f944eacee/app.sky","test":"claim","nodes":2,"seed":2,"broken":null,"steps":9,"trace":"24460607c8010332a2ad6bd2"}
 {"file":"harvest/bb6f944eacee/app.sky","test":"claim","nodes":2,"seed":3,"broken":null,"steps":9,"trace":"517f54d9913e904cd78b7b42"}
@@ -652,12 +652,12 @@
 {"file":"harvest/f72951b6405e/app.sky","test":"a refund goes to the service and back","nodes":3,"seed":1,"broken":null,"steps":18,"trace":"55243d6e15c3b8f33dcf0347"}
 {"file":"harvest/f72951b6405e/app.sky","test":"a refund goes to the service and back","nodes":3,"seed":2,"broken":null,"steps":16,"trace":"cb823e08a29686f6f3f3246a"}
 {"file":"harvest/f72951b6405e/app.sky","test":"a refund goes to the service and back","nodes":3,"seed":3,"broken":null,"steps":10,"trace":"c1bed73cdf0394fe7b074338"}
-{"file":"harvest/fc498ef0bb32/shop.sky","test":"an order expires after fifteen minutes","nodes":2,"seed":1,"broken":null,"steps":21,"trace":"3dc7de724e7b8cf4531c4dad"}
-{"file":"harvest/fc498ef0bb32/shop.sky","test":"an order expires after fifteen minutes","nodes":2,"seed":2,"broken":null,"steps":19,"trace":"3707e26c42bdea5810ce3e67"}
-{"file":"harvest/fc498ef0bb32/shop.sky","test":"an order expires after fifteen minutes","nodes":2,"seed":3,"broken":null,"steps":12,"trace":"73c0b7ab75e8a35023c92f39"}
-{"file":"harvest/fc498ef0bb32/shop.sky","test":"an order expires after fifteen minutes","nodes":3,"seed":1,"broken":null,"steps":27,"trace":"d5702bb60642bef2399cb402"}
-{"file":"harvest/fc498ef0bb32/shop.sky","test":"an order expires after fifteen minutes","nodes":3,"seed":2,"broken":null,"steps":25,"trace":"475fa42dde04911da3a6b179"}
-{"file":"harvest/fc498ef0bb32/shop.sky","test":"an order expires after fifteen minutes","nodes":3,"seed":3,"broken":null,"steps":19,"trace":"5dc84508732332eb5c607f49"}
+{"file":"harvest/fc498ef0bb32/shop.sky","test":"an order expires after fifteen minutes","nodes":2,"seed":1,"broken":null,"steps":21,"trace":"1b96e408c1068ae35a446b1d"}
+{"file":"harvest/fc498ef0bb32/shop.sky","test":"an order expires after fifteen minutes","nodes":2,"seed":2,"broken":null,"steps":19,"trace":"05d3dc786e7371db9767095c"}
+{"file":"harvest/fc498ef0bb32/shop.sky","test":"an order expires after fifteen minutes","nodes":2,"seed":3,"broken":null,"steps":12,"trace":"bf1fb9d31449d6e1556aaef5"}
+{"file":"harvest/fc498ef0bb32/shop.sky","test":"an order expires after fifteen minutes","nodes":3,"seed":1,"broken":null,"steps":27,"trace":"8e13fef1d63c830b7133212b"}
+{"file":"harvest/fc498ef0bb32/shop.sky","test":"an order expires after fifteen minutes","nodes":3,"seed":2,"broken":null,"steps":25,"trace":"ad067ee84e2290633a74fcca"}
+{"file":"harvest/fc498ef0bb32/shop.sky","test":"an order expires after fifteen minutes","nodes":3,"seed":3,"broken":null,"steps":19,"trace":"f05a389836c8dbaa6277f83d"}
 {"file":"harvest/fc9d2bc26450/stock.sky","test":"two buys drop the stock","nodes":2,"seed":1,"broken":null,"steps":25,"trace":"9315c354f614468376e06ab8"}
 {"file":"harvest/fc9d2bc26450/stock.sky","test":"two buys drop the stock","nodes":2,"seed":2,"broken":null,"steps":19,"trace":"91f2378ec5c3ebc60c6dcee4"}
 {"file":"harvest/fc9d2bc26450/stock.sky","test":"two buys drop the stock","nodes":2,"seed":3,"broken":null,"steps":20,"trace":"313dd15f49f753546bbf26a0"}

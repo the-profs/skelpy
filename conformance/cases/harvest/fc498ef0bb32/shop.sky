@@ -58,9 +58,13 @@ effect paid(id: Id) {
   settled <- settled + 1
 }
 
-effect lookup(id: Id) -> List {
+record Item {
+  id: Id
+}
+
+effect lookup(id: Id) -> List[Item] {
   allow anyone
-  db.query("select id from item where id = $1", id)
+  db.query[Item]("select id from item where id = $1", id)
 }
 
 export effect search(q: Text) {

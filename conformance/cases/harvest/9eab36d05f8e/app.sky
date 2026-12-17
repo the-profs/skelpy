@@ -1,7 +1,8 @@
 
+      record Order { id: Id, n: Int }
       shared orders = []
       effect set(id: Id) {
         allow anyone
-        orders[id] <- 1
+        orders[id] <- Order { id: id, n: 1 }
       }
     

@@ -12,17 +12,21 @@ pub type Row = Vec<(String, Value)>;
 /// The tables of a database, by their names.
 pub type Database = HashMap<String, Vec<Row>>;
 
-/// What a statement gives, each row a record of its columns, or why it is not run.
+/// What a statement gives, each row a record of its columns, or why it is not run. A query reads, as the connections of
+/// a database are read-only; a write is a statement sent by `exec`.
 ///
 /// # Errors
-/// A statement of a form the stand-in does not read, a column or a parameter that is not there, or one that would
-/// build a command from a text.
-pub fn run_query(db: &mut Database, sql: &str, params: &[Value]) -> Result<Value, String> {
+/// A statement of a form the stand-in does not read, a column or a parameter that is not there, one that would build a
+/// command from a text, or a query that writes.
+pub fn run_query(db: &mut Database, sql: &str, params: &[Value], write: bool) -> Result<Value, String> {
     if sql.contains(['\'', '"', '`', '+']) || sql.contains("||") {
         return Err("a query cannot build a command".into());
     }
     let text = sql.split_whitespace().collect::<Vec<_>>().join(" ");
     let head: String = text.chars().take(6).collect::<String>().to_lowercase();
+    if !write && head != "select" {
+        return Err("a query reads, and a write is sent by exec".into());
+    }
     let rows = match head.as_str() {
         "select" => select(db, &text, params)?,
         "insert" => insert(db, &text, params)?,

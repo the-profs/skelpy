@@ -200,7 +200,7 @@ pub struct Code {
     pub(crate) records: Vec<RecordCode>,
     pub(crate) sites: Vec<Site>,
     pub(crate) totals: Vec<Totalled>,
-    pub(crate) reads: Vec<Option<Read>>,
+    pub(crate) reads: Vec<Read>,
     pub(crate) kinds: Vec<Option<SType>>,
 }
 
@@ -840,15 +840,19 @@ impl Builder<'_> {
             ExprKind::Name(n) => Some(n.as_str()),
             _ => None,
         };
-        if name == "query" || (name == "one" && kind.is_some()) {
+        if name == "query" || name == "one" {
             let Some(Expr { kind: ExprKind::Text(sql), .. }) = args.first() else {
                 self.fail("a query is a literal and its parameters stay separate");
+                return;
+            };
+            let Some(kind) = kind else {
+                self.fail("a query names the kind of its rows");
                 return;
             };
             self.expr(recv);
             let n = self.all(&args[1..]);
             let sql = self.code.str(sql.clone());
-            self.code.reads.push(kind.map(|kind| Read { kind: kind.name.clone(), one: name == "one" }));
+            self.code.reads.push(Read { kind: kind.name.clone(), one: name == "one" });
             let read = place(self.code.reads.len() - 1);
             self.op(Op::Query { sql, read, n });
             return;

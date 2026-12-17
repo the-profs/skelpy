@@ -1,9 +1,10 @@
 
       shared price = 5
       replica listed of price = 5
+      record Order { id: Id, total: Int }
       shared orders = []
       effect bill(id: Id) reads listed {
         allow anyone
-        orders[id] <- listed
+        orders[id] <- Order { id: id, total: listed }
       }
     

@@ -3,4 +3,4 @@ about = "a program the tests of the TypeScript build load: what check says of it
 [[step]]
 run = ["check","app.sky","--json"]
 exit = 1
-stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":10,\"col\":3,\"reason\":\"a query of shop names the kind of its rows, which are checked against it\",\"help\":\"shop.query[Row](\\\"select ...\\\")\"}]}\n"
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":10,\"col\":3,\"reason\":\"a query of shop names the kind of its rows, which are checked against it\",\"help\":\"shop.query[Row](\\\"select ...\\\"), with a record Row of a field for each column\",\"kind\":\"kind-unknown\"}]}\n"

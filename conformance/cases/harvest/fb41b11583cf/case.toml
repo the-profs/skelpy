@@ -6,7 +6,7 @@ stdout = "{\"ok\":true,\"errors\":[]}\n"
 
 [[step]]
 run = ["map","app.sky"]
-stdout = "Effects\n- copy()\n  allowed when: anyone\n  run by: a window or skelpy call\n  changes: listed\n- nudge()\n  allowed when: anyone\n  run by: a window or skelpy call\n  changes: listed\n\nState\n- price: Int\n  changed by: nothing\n  shown on: no screen\n- listed: Int\n  changed by: copy, nudge\n  shown on: Page\n- orders: a list\n  changed by: nothing\n  shown on: no screen\n\nScreens\n- Page, open to: anyone\n  shows: listed\n\nGuarantees\n- price reaches no window\n- listed reaches the windows of Page, and no other\n"
+stdout = "Effects\n- copy()\n  allowed when: anyone\n  run by: a window or skelpy call\n  changes: listed\n- nudge()\n  allowed when: anyone\n  run by: a window or skelpy call\n  changes: listed\n\nState\n- price: Int\n  changed by: nothing\n  shown on: no screen\n- listed: Int\n  changed by: copy, nudge\n  shown on: Page\n- orders: List[Order]\n  changed by: nothing\n  shown on: no screen\n\nWho sees each field\n- Order.id: no window sees it\n\nScreens\n- Page, open to: anyone\n  shows: listed\n\nGuarantees\n- Order.id reaches no window and no other effect\n- price reaches no window\n- listed reaches the windows of Page, and no other\n"
 
 [[step]]
 run = ["surface","app.sky"]

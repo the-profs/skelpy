@@ -1,0 +1,24 @@
+about = "every kind is known: a shared list from what is written into it, and a result and a query that do not say what they hold are told, with the edits --fix makes; a test line reads the history and the names of effects"
+
+[[step]]
+run = ["check", "app.sky"]
+exit = 1
+stderr = "error: a query of shop names the kind of its rows, which are checked against it\n  --> app.sky:18:3\n   |\n18 |   shop.one(\"select id, label from items where label = $1\", label)\n   |   ^^^^\n   = help: shop.one[Item](...), whose fields are the columns it selects\n   = fix: `one(` to `one[Item](`; skelpy check --fix makes it\n   = see: skelpy explain kind-unknown\n"
+
+[[step]]
+run = ["check", "app.sky", "--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":18,\"col\":3,\"reason\":\"a query of shop names the kind of its rows, which are checked against it\",\"help\":\"shop.one[Item](...), whose fields are the columns it selects\",\"kind\":\"kind-unknown\",\"fix\":{\"title\":\"`one(` to `one[Item](`\",\"edits\":[{\"line\":18,\"col\":8,\"endLine\":18,\"endCol\":12,\"text\":\"one[Item](\"}]}}]}\n"
+
+[[step]]
+run = ["check", "app.sky", "--fix"]
+files = { "app.sky" = "record Item {\n  id: Id\n  label: Text\n}\n\nsecret shop = connect(\"memory://shop\")\nshared labels = []\n\neffect name(label: Text) locks labels {\n  allow anyone\n  labels <- labels + [label]\n}\n\npure named() -> List[Text] { labels }\n\neffect find(label: Text) -> Option[Item] {\n  allow anyone\n  shop.one[Item](\"select id, label from items where label = $1\", label)\n}\n\ntest \"a name is kept\" {\n  session anna\n  name(\"tea\") as anna\n  let last = history.last.name\n  expect last == name\n  expect labels == [\"tea\"]\n}\n" }
+stdout = "app.sky:18:8: `one(` to `one[Item](`\napp.sky:14:17: `List` to `List[Text]`\napp.sky: ok (0 screens, 2 effects)\n"
+
+[[step]]
+run = ["check", "app.sky"]
+stdout = "app.sky: ok (0 screens, 2 effects)\n"
+
+[[step]]
+run = ["test", "app.sky"]
+stdout = "app.sky: ok\n1 tests in 1 program\n"

@@ -1,0 +1,17 @@
+about = "every kind is known: a shared list from what is written into it, and a result and a query that do not say what they hold are told, with the edits --fix makes; a test line reads the history and the names of effects"
+
+[[step]]
+run = ["check", "app.sky"]
+
+[[step]]
+run = ["check", "app.sky", "--json"]
+
+[[step]]
+run = ["check", "app.sky", "--fix"]
+files = ["app.sky"]
+
+[[step]]
+run = ["check", "app.sky"]
+
+[[step]]
+run = ["test", "app.sky"]

@@ -6,7 +6,7 @@ stdout = "{\"ok\":true,\"errors\":[]}\n"
 
 [[step]]
 run = ["map","app.sky"]
-stdout = "Effects\n\nState\n- boxes: a list\n  changed by: nothing\n  shown on: no screen\n\nWho sees each field\n- Box.id: no window sees it\n- Box.n: no window sees it\n\nScreens\n- Page, open to: anyone\n\nGuarantees\n- Box.id reaches no window and no other effect\n- Box.n reaches no window and no other effect\n"
+stdout = "Effects\n\nState\n- boxes: List[Box]\n  changed by: nothing\n  shown on: no screen\n\nWho sees each field\n- Box.id: no window sees it\n- Box.n: no window sees it\n\nScreens\n- Page, open to: anyone\n\nGuarantees\n- Box.id reaches no window and no other effect\n- Box.n reaches no window and no other effect\n"
 
 [[step]]
 run = ["surface","app.sky"]
