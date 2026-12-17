@@ -88,8 +88,19 @@ pub fn restore(log: &Path, copy: &Path) -> Result<(), String> {
             own_keys.sync().map_err(|err| format!("{shown}: {err}"))?;
         }
     }
-    // The parts of the log swapped for the copy's, its own kept aside until the copy's are in place.
+    // The parts of the log swapped for the copy's, its own kept aside until the copy's are in place. What a restore that
+    // stopped left aside is the log's old parts, which the log's own replaced: gone first, so a folder is renamed into
+    // a place that is free, as every system asks.
     let swap = |from: &Path, to: &Path| std::fs::rename(from, to).map_err(|err| format!("{}: {err}", from.display()));
+    for part in PARTS {
+        let old = with_suffix(&log.join(part), ".old");
+        let cleared = if old.is_dir() { std::fs::remove_dir_all(&old) } else { std::fs::remove_file(&old) };
+        if let Err(err) = cleared
+            && err.kind() != std::io::ErrorKind::NotFound
+        {
+            return Err(format!("{}: {err}", old.display()));
+        }
+    }
     for part in PARTS {
         let own = log.join(part);
         if own.exists() {
