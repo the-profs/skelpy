@@ -1,6 +1,6 @@
 // The wall time of a place, for `every 1.day at "03:00" in "Europe/Rome"`. An instant is milliseconds since the
 // epoch, as every time of the log is. The offsets of each time zone from 1970 to 2100 are one table that both builds
-// read (crates/skelpy-core/data/offsets.txt, which `bun scripts/zones.ts` writes from the time-zone database), so a
+// read (crates/skelpy-core/data/offsets.txt, which `node scripts/zones.ts` writes from the time-zone database), so a
 // change of the clocks for summer is where the zone says it is, and a job at a time of day runs at the same instant
 // on every system.
 
@@ -11,7 +11,7 @@ const DAY = 86_400_000;
 const formats = new Map<string, Intl.DateTimeFormat>();
 
 // The names of the time zones a program may write, the same for every build and on every system: those each system's
-// calendar knows (crates/skelpy-core/data/zones.txt, which `bun scripts/zones.ts` writes), read without regard to case.
+// calendar knows (crates/skelpy-core/data/zones.txt, which `node scripts/zones.ts` writes), read without regard to case.
 const NAMES = new Set(zonesText.trim().split("\n").map((name) => name.toLowerCase()));
 
 // Whether a program may name a time zone: a name of the list, such as `Europe/Rome` or `UTC`, or an offset from UTC,

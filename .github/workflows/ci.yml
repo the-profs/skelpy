@@ -326,6 +326,19 @@ jobs:
       - name: Build the command and the stock server for this machine, and run them
         run: bun scripts/release.ts --host
 
+  # The tools of the repository that run on Node: the list of time zones and their offsets, against the calendar of
+  # the system (crates/skelpy-core/data/).
+  scripts:
+    name: scripts
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: The time zones are the calendar's
+        run: node scripts/zones.ts --check
+
   browser:
     name: browser (${{ matrix.engine }})
     runs-on: ubuntu-latest

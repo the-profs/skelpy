@@ -1,7 +1,7 @@
 //! The time zones a program may name, `every 1.day at "03:00" in "Europe/Rome"`: a name of the time-zone database,
 //! read without regard to case, or an offset from UTC, `+01:00`, `-0530`, or `+01`. The names are those the calendar
-//! of the TypeScript build knows, written by `bun scripts/zones.ts`, with the offsets of each from 1970 to 2100, which
-//! the calendar reads, so a job at a time of day runs at the same instant in every build and on every system.
+//! of every system knows, written by `node scripts/zones.ts`, with the offsets of each from 1970 to 2100, which the
+//! calendar reads, so a job at a time of day runs at the same instant on every system.
 
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock};
@@ -235,7 +235,7 @@ pub fn iso_instant(instant: i64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{civil, days_of, instant_of, known_zone, next_at, read_instant};
+    use super::{NAMES, OFFSETS, civil, days_of, instant_of, known_zone, next_at, read_instant};
 
     #[test]
     fn an_instant_is_read_as_javascript_reads_it() {
@@ -291,5 +291,16 @@ mod tests {
                 .into_iter()
                 .any(known_zone)
         );
+    }
+
+    #[test]
+    fn the_offsets_are_of_the_zones_listed_and_a_zone_some_system_does_not_know_is_not_one() {
+        let listed: Vec<&str> = NAMES.lines().collect();
+        let table: Vec<&str> = OFFSETS.lines().map(|line| line.split([' ', '=']).next().unwrap_or_default()).collect();
+        assert!(listed.len() > 500, "{} zones", listed.len());
+        assert_eq!(table, listed);
+        // The zones of POSIX rules that the time-zone database of 2024b made links, which the calendar of macOS no
+        // longer has.
+        assert!(!["CST6CDT", "EST5EDT", "MST7MDT", "PST8PDT"].into_iter().any(known_zone));
     }
 }
