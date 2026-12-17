@@ -193,6 +193,10 @@ impl World {
     /// When a call that falls due stops with a mistake the program cannot answer.
     pub fn tick(&mut self) -> Result<(), Thrown> {
         let Some(now) = self.wall() else { return Ok(()) };
+        // A clock that jumped over two times of day of a job is a server that did not run meanwhile, as when its machine
+        // slept: as after a restart, the job runs once, now, and not once for each day. A test that moves its clock
+        // runs each one, by `advance`.
+        self.catch_up_daily(now);
         self.advance((now - self.st.time).max(0))
     }
 

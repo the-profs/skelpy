@@ -234,12 +234,19 @@ fn a_window_that_comes_back_from_before_the_checkpoint_a_world_opened_from_is_se
     let _ = std::fs::remove_dir_all(&base);
 }
 
-// The wall clock of the test of a value kept for a time, which the test moves.
-static NOW: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(1_700_000_000_000);
-
-fn now() -> i64 {
-    NOW.load(std::sync::atomic::Ordering::Relaxed)
+// A wall clock of its own for each test that moves it, as the tests run at once.
+macro_rules! wall_clock {
+    ($time:ident, $read:ident, $start:expr) => {
+        static $time: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new($start);
+        fn $read() -> i64 {
+            $time.load(std::sync::atomic::Ordering::Relaxed)
+        }
+    };
 }
+
+wall_clock!(KEPT, kept_now, 1_700_000_000_000);
+wall_clock!(CLOSING, closing_now, 1_700_000_000_000);
+wall_clock!(DAILY, daily_now, 1_700_006_400_000);
 
 #[test]
 fn a_server_wakes_at_the_end_of_the_day_a_value_is_kept_until_and_clears_it() {
@@ -264,16 +271,16 @@ effect write(personal text of caller: Text) for help {
     );
     let mut world = World::open(&prog, &path, Ids::Seeded(7)).expect("made");
     world.logs.echo = false;
-    world.start_clock(now);
+    world.start_clock(kept_now);
     // A program with no job of the clock: nothing is due but the end of the day the note is kept until.
     assert_eq!(world.next_due(), None);
     let anna = world.session("anna", None);
     assert!(world.call("write", "anna", vec![Value::text("anna's note")], None).ok());
     let day = world.next_due().expect("the end of the day the note is kept until");
-    assert!(day > now());
+    assert!(day > kept_now());
     assert!(subjects(&path).iter().any(|subject| *subject == format!("{}@{day}", anna.key())));
     // The clock reaches it: the note is cleared, the key of its day deleted, and nothing is due any more.
-    NOW.store(day, std::sync::atomic::Ordering::Relaxed);
+    KEPT.store(day, std::sync::atomic::Ordering::Relaxed);
     world.tick().expect("the clock moves");
     let note = world.read("notes").and_then(|notes| notes.items().first().cloned()).expect("the note's row");
     assert_eq!(note.field("text"), Some(&Value::Forgotten));
@@ -327,9 +334,9 @@ effect close_org() locks orgs {
     );
     let mut world = World::open(&prog, &path, Ids::Seeded(7)).expect("made");
     world.logs.echo = false;
-    world.start_clock(now);
+    world.start_clock(closing_now);
     // On starting, the clock wakes at once to find the organisations already taken away, and then sleeps.
-    assert_eq!(world.next_due(), Some(now()));
+    assert_eq!(world.next_due(), Some(closing_now()));
     world.tick().expect("the clock moves");
     assert_eq!(world.next_due(), None);
     let outcome = world.operator_call("open_org", vec![Value::text("acme")], None, None, None);
@@ -341,11 +348,52 @@ effect close_org() locks orgs {
     assert!(world.operator_call("close_org", Vec::new(), Some(&org), None, None).ok());
     // Its rows are cleared when the clock wakes, at once, with no job of the program to wake it: at the world's time,
     // which the calls moved on from the wall clock's by a millisecond each.
-    assert!(world.next_due().is_some_and(|due| due <= now() + 10), "{:?}", world.next_due());
+    assert!(world.next_due().is_some_and(|due| due <= closing_now() + 10), "{:?}", world.next_due());
     world.tick().expect("the clock moves");
     assert_eq!(world.read("tasks").map(|tasks| tasks.items().len()), Some(0));
     world.tick().expect("the clock moves");
     assert_eq!(world.next_due(), None);
+    drop(world);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn a_job_at_a_time_of_day_that_a_server_missed_more_than_once_runs_once_when_it_wakes() {
+    let base = std::env::temp_dir().join(format!("skelpy-daily-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).expect("a folder");
+    let path = base.join("app.sky.log");
+    let prog = compiled(
+        "shared runs = 0
+effect tidy() {
+  allow caller == clock
+  runs <- runs + 1
+}
+every 1.day at \"03:00\" { tidy() }
+",
+        &base,
+    );
+    let mut world = World::open(&prog, &path, Ids::Seeded(7)).expect("made");
+    world.logs.echo = false;
+    // 15 November 2023, 00:00 UTC: the job is due at 03:00.
+    world.start_clock(daily_now);
+    world.tick().expect("the clock moves");
+    assert_eq!(world.read("runs"), Some(&Value::Int(0)));
+    // The machine sleeps three days and wakes at 05:00: the job runs once, now, and then at 03:00 the next day.
+    let day = 86_400_000;
+    DAILY.store(daily_now() + 3 * day + 5 * 3_600_000, std::sync::atomic::Ordering::Relaxed);
+    world.tick().expect("the clock moves");
+    assert_eq!(world.read("runs"), Some(&Value::Int(1)));
+    let next = world.next_due().expect("the next run");
+    assert_eq!(next, daily_now() + day - 2 * 3_600_000);
+    // The server stops, and starts again three days later at 05:00: the job runs once.
+    drop(world);
+    DAILY.store(daily_now() + 3 * day, std::sync::atomic::Ordering::Relaxed);
+    let mut world = World::open(&prog, &path, Ids::Seeded(7)).expect("opens again");
+    world.logs.echo = false;
+    world.start_clock(daily_now);
+    world.tick().expect("the clock moves");
+    assert_eq!(world.read("runs"), Some(&Value::Int(2)));
     drop(world);
     let _ = std::fs::remove_dir_all(&base);
 }

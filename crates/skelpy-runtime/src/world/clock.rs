@@ -76,6 +76,16 @@ impl EveryJob {
 }
 
 impl World {
+    /// Each job at a time of day whose time came twice or more by `now` made due once, now.
+    pub(crate) fn catch_up_daily(&mut self, now: i64) {
+        let c = &self.c;
+        for job in &mut self.every {
+            if job.daily.is_some() && job.at <= now && next_every(c, job.at_job, job.at) <= now {
+                job.at = now;
+            }
+        }
+    }
+
     /// The clock moves on by `ms`, and what falls due runs.
     ///
     /// # Errors
