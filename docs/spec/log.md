@@ -184,8 +184,10 @@ A commit appends its frames to the last segment in one write and makes it durabl
 Opening reads the root, the last checkpoint that reads, and the frames after it: a full segment whose frames all come
 before the checkpoint is not read. A frame of the last segment that is cut short, or does not read with nothing that
 reads after it, is a write a crash cut, never answered: the segment is cut before it. Any other frame that does not read
-is damage, and the log is not read. A `forget` writes each segment that holds an event it clears again, whole, to the
-segment's name and `.tmp`, made durable and renamed over it, with its index, and takes the checkpoints away. A copy is
+is damage, and the log is not read. A `forget`, once its event is on disk, takes the checkpoints away, then writes each
+segment that holds an event it clears again, whole, to the segment's name and `.tmp`, made durable and renamed over it:
+the index of a full one is deleted before and written after, and an index that is not there, or does not say where an
+event is, is made again from its segment. A copy is
 the root, the checkpoints, and the segments, the last up to its last frame that reads.
 
 A log in another form is taken over when it is opened: its frames, its checkpoints, and its keys are written to a store
@@ -253,7 +255,7 @@ keys are deleted.
 ## The lock
 
 A log has one writer. A store is held by the system's lock of its file `lock`, which the system lets go of when the
-process that holds it ends, however it ends; beside it, `holder` says who holds it, in JSON: `pid`, the process that
+process that holds it ends, however it ends; beside it, `holder`, readable by its owner only, says who holds it, in JSON: `pid`, the process that
 writes the log, and, for a server, `port` and `token`, where its operator route answers on this machine, and `control`,
 the port on which it gives the log to a new version. Another process that wants the log reads `holder` and asks that
 server. The first build kept the same JSON in `app.sky.log.lock`, made only if it was not there, readable by its owner

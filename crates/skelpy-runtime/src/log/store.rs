@@ -336,7 +336,7 @@ impl Store {
     fn begin_segment(&mut self) -> Result<(), Trouble> {
         self.last.sync_all()?;
         let full = self.segments.last().expect("a segment");
-        fs::write(full.path.with_extension("idx"), index_bytes(&self.index))?;
+        replace_file(&full.path.with_extension("idx"), &index_bytes(&self.index))?;
         let path = self.dir.join("segments").join(segment_name(self.next));
         let mut last = File::create(&path)?;
         last.write_all(&SEGMENT)?;
@@ -349,30 +349,71 @@ impl Store {
         Ok(())
     }
 
-    /// The event of this number, read from its segment by the index.
+    /// The event of this number, read from its segment at the place its index says, and only its bytes. The index of a
+    /// full segment that is not there, or does not say where the event is, as when a process stopped between a forget's
+    /// segment and its index, is made again from the segment.
     ///
     /// # Errors
     /// When its segment does not read.
     pub fn event(&self, seq: u64) -> Result<Option<Value>, Trouble> {
-        for (at, segment) in self.segments.iter().enumerate().rev() {
-            let index = if at + 1 == self.segments.len() {
-                self.index.clone()
-            } else {
-                read_index(&segment.path.with_extension("idx"))?
-            };
-            let Some(first) = index.first() else { continue };
-            if first.0 > seq {
+        let count = self.segments.len();
+        for at in (0..count).rev() {
+            let segment = &self.segments[at];
+            let last = at + 1 == count;
+            let index = if last { self.index.clone() } else { self.index_of(segment)? };
+            // The events of a segment come after those of the segments before it: the first that begins at or before
+            // the event is the one that holds it, if any does.
+            if index.first().is_none_or(|(first, _)| *first > seq) {
                 continue;
             }
-            let Ok(found) = index.binary_search_by_key(&seq, |(seq, _)| *seq) else { return Ok(None) };
-            let bytes = fs::read(&segment.path)?;
-            let place = usize::try_from(index[found].1).unwrap_or(usize::MAX);
-            return match read_frame(&bytes, place, self.salt.as_deref()) {
-                Found::Frame(value, _) => Ok(Some(value)),
-                _ => damage(format!("the event {seq} is not where its index says")),
-            };
+            if let Some(value) = self.at_index(segment, &index, seq)? {
+                return Ok(Some(value));
+            }
+            if last {
+                return if index.last().is_some_and(|(held, _)| *held >= seq) {
+                    damage(format!("the event {seq} is not where its index says"))
+                } else {
+                    Ok(None)
+                };
+            }
+            let index = self.make_index(segment)?;
+            return self.at_index(segment, &index, seq);
         }
         Ok(None)
+    }
+
+    // The event of a number at the place an index says, when it is there.
+    fn at_index(&self, segment: &Segment, index: &[(u64, u64)], seq: u64) -> Result<Option<Value>, Trouble> {
+        let Ok(found) = index.binary_search_by_key(&seq, |(seq, _)| *seq) else { return Ok(None) };
+        Ok(frame_at(&segment.path, index[found].1, self.salt.as_deref())?.filter(|value| seq_of(value) == Some(seq)))
+    }
+
+    // The index of a full segment, or the one made from it when it has none.
+    fn index_of(&self, segment: &Segment) -> Result<Vec<(u64, u64)>, Trouble> {
+        match read_index(&segment.path.with_extension("idx")) {
+            Ok(index) => Ok(index),
+            Err(Trouble::Io(err)) if err.kind() == io::ErrorKind::NotFound => self.make_index(segment),
+            Err(Trouble::Damage(_)) => self.make_index(segment),
+            Err(other) => Err(other),
+        }
+    }
+
+    // The index of a full segment made from its frames, and written beside it.
+    fn make_index(&self, segment: &Segment) -> Result<Vec<(u64, u64)>, Trouble> {
+        let bytes = fs::read(&segment.path)?;
+        let mut index = Vec::new();
+        let mut place = 12;
+        while place < bytes.len() {
+            let Found::Frame(value, next) = read_frame(&bytes, place, self.salt.as_deref()) else {
+                return damage(format!("unreadable log record at byte {place} of {}", segment.path.display()));
+            };
+            if let Some(seq) = seq_of(&value) {
+                index.push((seq, place as u64));
+            }
+            place = next;
+        }
+        replace_file(&segment.path.with_extension("idx"), &index_bytes(&index))?;
+        Ok(index)
     }
 
     /// The events up to this number, in their order, read from the segments that hold them.
@@ -435,45 +476,59 @@ impl Store {
     /// # Errors
     /// When a segment does not read, or the disk refuses.
     pub fn rewrite(&mut self, seqs: &[u64], change: &mut impl FnMut(Value) -> Value) -> Result<(), Trouble> {
+        let mut wanted = seqs.to_vec();
+        wanted.sort_unstable();
+        wanted.dedup();
+        let holds = |index: &[(u64, u64)]| index.iter().any(|(seq, _)| wanted.binary_search(seq).is_ok());
+        // The checkpoints hold what changes, and none is needed to be right: they go first.
+        let dir = self.dir.join("checkpoints");
+        for path in checkpoint_paths(&dir)? {
+            fs::remove_file(path)?;
+        }
+        sync_dir(&dir)?;
         let count = self.segments.len();
         for at in 0..count {
             let segment = self.segments[at].clone();
+            let last = at + 1 == count;
+            // A segment that holds none of the events is not read: its index says what it holds.
+            let held = if last { holds(&self.index) } else { holds(&self.index_of(&segment)?) };
+            if !held {
+                continue;
+            }
             let bytes = fs::read(&segment.path)?;
+            let end = usize::try_from(segment.len).unwrap_or(usize::MAX).min(bytes.len());
             let mut out = bytes[..12].to_vec();
             let mut index = Vec::new();
             let mut place = 12;
-            let mut touched = false;
-            while let Found::Frame(value, next) = read_frame(&bytes, place, self.salt.as_deref()) {
-                let seq = seq_of(&value);
-                let value = if seq.is_some_and(|seq| seqs.contains(&seq)) {
-                    touched = true;
-                    change(value)
-                } else {
-                    value
+            while place < end {
+                let Found::Frame(value, next) = read_frame(&bytes, place, self.salt.as_deref()) else {
+                    return damage(format!("unreadable log record at byte {place} of {}", segment.path.display()));
                 };
+                let seq = seq_of(&value);
+                let value =
+                    if seq.is_some_and(|seq| wanted.binary_search(&seq).is_ok()) { change(value) } else { value };
                 if let Some(seq) = seq {
                     index.push((seq, out.len() as u64));
                 }
                 out.extend_from_slice(&framed(&value, self.salt.as_deref()));
                 place = next;
             }
-            if !touched {
-                continue;
+            // The index of a full segment goes before the segment and comes back after it, so one that a stop left
+            // out of date is not there, and is made again from the segment.
+            let idx = segment.path.with_extension("idx");
+            if !last && idx.exists() {
+                fs::remove_file(&idx)?;
+                sync_dir(&self.dir.join("segments"))?;
             }
             replace_file(&segment.path, &out)?;
             self.segments[at].len = out.len() as u64;
-            if at + 1 == count {
+            if last {
                 self.last = OpenOptions::new().append(true).open(&segment.path)?;
                 self.index = index;
             } else {
-                replace_file(&segment.path.with_extension("idx"), &index_bytes(&index))?;
+                replace_file(&idx, &index_bytes(&index))?;
             }
         }
-        let dir = self.dir.join("checkpoints");
-        for path in checkpoint_paths(&dir)? {
-            fs::remove_file(path)?;
-        }
-        sync_dir(&dir)?;
         Ok(())
     }
 
@@ -534,6 +589,27 @@ fn write_root(dir: &Path, root: &Value) -> io::Result<()> {
     let mut bytes = ROOT.to_vec();
     bytes.extend_from_slice(&framed(root, None));
     replace_file(&dir.join("root"), &bytes)
+}
+
+// The frame at a place of a segment, read alone: its length, then its bytes and its sum; none when it is not one.
+fn frame_at(path: &Path, place: u64, salt: Option<&[u8]>) -> Result<Option<Value>, Trouble> {
+    use std::io::{Read as _, Seek as _, SeekFrom};
+    let mut file = File::open(path)?;
+    file.seek(SeekFrom::Start(place))?;
+    let mut length = [0u8; 4];
+    if file.read_exact(&mut length).is_err() {
+        return Ok(None);
+    }
+    let size = u32::from_le_bytes(length) as usize;
+    let mut bytes = vec![0u8; 8 + size];
+    bytes[..4].copy_from_slice(&length);
+    if file.read_exact(&mut bytes[4..]).is_err() {
+        return Ok(None);
+    }
+    Ok(match read_frame(&bytes, 0, salt) {
+        Found::Frame(value, _) => Some(value),
+        _ => None,
+    })
 }
 
 fn index_bytes(index: &[(u64, u64)]) -> Vec<u8> {

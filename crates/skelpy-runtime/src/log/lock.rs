@@ -51,7 +51,14 @@ impl Lock {
     /// # Errors
     /// When the disk refuses.
     pub fn announce(&self, json: &str) -> io::Result<()> {
-        let mut file = File::create(&self.holder)?;
+        // It holds the token of the operator's route: readable by the owner of the log only, as its keys are.
+        let mut options = OpenOptions::new();
+        options.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let mut file = options.open(&self.holder)?;
+        #[cfg(unix)]
+        file.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
         file.write_all(json.as_bytes())?;
         file.sync_all()
     }

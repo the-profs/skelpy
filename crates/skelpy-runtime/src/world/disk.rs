@@ -388,6 +388,7 @@ impl World {
             .map(|(seq, value)| (seq, lock_value(&value, &mut self.keys)))
             .collect();
         let last = fresh.last().map_or(self.st.seq, |event| event.seq);
+        let cleared_any = !cleared.is_empty();
         let Some(disk) = &mut self.disk else { return Ok(()) };
         let path = disk.path.clone();
         // A key is on disk before any event sealed with it, so an event that is durable always opens: every key the
@@ -410,24 +411,27 @@ impl World {
             let planned: Vec<(String, i64)> = forgetting.iter().map(|subject| (subject.clone(), last)).collect();
             write_forgets(&path.join("forgets"), &planned).map_err(io_trouble(&path))?;
         }
+        disk.store.append(&frames).map_err(trouble(&path))?;
+        disk.store.sync().map_err(trouble(&path))?;
+        // The events a forget cleared, written again once the forget is on disk: a stop before leaves them sealed with
+        // keys that opening the log deletes, as the forgets begun say, so nothing of the person is read either way.
         if !cleared.is_empty() {
             let seqs: Vec<u64> = cleared.iter().map(|(seq, _)| *seq).collect();
+            let mut by_seq: std::collections::HashMap<u64, Value> = cleared.into_iter().collect();
             disk.store
                 .rewrite(&seqs, &mut |old| {
                     let seq = old.field("seq").and_then(|seq| match seq {
                         Value::Int(seq) => u64::try_from(*seq).ok(),
                         _ => None,
                     });
-                    cleared.iter().find(|(at, _)| Some(*at) == seq).map_or(old, |(_, value)| value.clone())
+                    seq.and_then(|seq| by_seq.remove(&seq)).unwrap_or(old)
                 })
                 .map_err(trouble(&path))?;
         }
-        disk.store.append(&frames).map_err(trouble(&path))?;
-        disk.store.sync().map_err(trouble(&path))?;
         disk.durable = self.st.log.len();
         disk.since += frames.len();
         disk.grown += frames.iter().map(|frame| codec::size(frame).map_or(0, |size| size as u64 + 8)).sum::<u64>();
-        if !cleared.is_empty() {
+        if cleared_any {
             // A forget took the checkpoints away, since they held what it cleared.
             disk.since = disk.every;
             disk.last_checkpoint = 0;
