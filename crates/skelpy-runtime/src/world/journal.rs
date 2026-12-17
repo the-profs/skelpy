@@ -184,21 +184,24 @@ impl World {
         for event in &events {
             self.note_release(event);
         }
-        // Each call that committed with an id is answered again from its event, and never run again.
-        self.answers.answered = start
-            .map(|start| start.answered.iter().map(|(key, seq)| (key.to_string(), *seq)).collect())
+        // Each call that committed with an id is answered again from its event, and never run again, with when each
+        // was answered: those the checkpoint stands for as of its time, which it does not keep.
+        let mut answered: Vec<(i64, String, i64)> = start
+            .map(|start| start.answered.iter().map(|(key, seq)| (start.time, key.to_string(), *seq)).collect())
             .unwrap_or_default();
-        self.answers.answered.extend(
+        answered.sort_by_key(|(_, _, seq)| *seq);
+        answered.extend(
             events
                 .iter()
                 .filter(|event| !event.call.is_empty())
-                .map(|event| (skelpy_core::log::event::call_key(&event.caller, &event.call), event.seq)),
+                .map(|event| (event.time, skelpy_core::log::event::call_key(&event.caller, &event.call), event.seq)),
         );
+        self.answers.answered = answered.iter().map(|(_, key, seq)| (key.clone(), *seq)).collect();
+        self.answers.answered_at = answered.into();
         self.base = start.map(|start| Base {
             count: start.events,
             seq: start.seq,
             marks: start.marks.iter().map(|(subject, places)| (subject.to_string(), places.clone())).collect(),
-            answered: start.answered.iter().map(|(key, seq)| (key.to_string(), *seq)).collect(),
             every_last: start.every_last.iter().map(|(key, at)| (key.to_string(), *at)).collect(),
         });
         self.st.log = events;

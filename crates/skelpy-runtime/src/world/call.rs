@@ -135,6 +135,8 @@ pub(crate) struct Answers {
     order: BTreeMap<u64, String>,
     stamp: u64,
     pub(crate) answered: HashMap<String, i64>,
+    // When each call was answered, the oldest first, so the ids of calls older than `ANSWERED_MS` are let go of.
+    pub(crate) answered_at: std::collections::VecDeque<(i64, String, i64)>,
     key: Option<String>,
     id: Option<String>,
 }
@@ -144,6 +146,12 @@ const CALL_ID_MAX: usize = 64;
 
 /// The answers kept in memory for the ids of calls; the oldest go first.
 const MEMO_MAX: usize = 10_000;
+
+/// How long the id of a call that committed is kept, so the call is answered again and not run again when its window
+/// sends it once more: thirty days, longer than a window stays away with a call it did not hear the answer of. Past
+/// it, the id is let go of, so the memory and the checkpoints of a server that runs long do not hold every call it
+/// ever answered.
+pub(crate) const ANSWERED_MS: i64 = 30 * 24 * 3_600_000;
 
 impl World {
     /// A call of an effect as a window, a test, or the clock makes it: `as_` is the window, and `caller` the person when
@@ -473,6 +481,19 @@ impl World {
             }
         }
         outcome
+    }
+
+    /// The ids of the calls answered more than `ANSWERED_MS` ago let go of.
+    pub(crate) fn let_go_of_old_answers(&mut self) {
+        let old = self.st.time - ANSWERED_MS;
+        while let Some((at, _, _)) = self.answers.answered_at.front()
+            && *at < old
+        {
+            let Some((_, key, seq)) = self.answers.answered_at.pop_front() else { break };
+            if self.answers.answered.get(&key) == Some(&seq) {
+                self.answers.answered.remove(&key);
+            }
+        }
     }
 
     // The answer of a call that committed, read from its event, in memory or, before the checkpoint the world stands
@@ -929,7 +950,9 @@ impl World {
         };
         self.st.log.push(event);
         if let Some(key) = self.answers.key.clone() {
-            self.answers.answered.insert(key, self.st.seq);
+            self.answers.answered.insert(key.clone(), self.st.seq);
+            self.answers.answered_at.push_back((self.st.time, key, self.st.seq));
+            self.let_go_of_old_answers();
         }
         // What the windows are sent of it: each name it wrote, and each a forget cleared.
         let mut changed: Changes =
