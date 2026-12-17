@@ -289,6 +289,13 @@ jobs:
         run: |
           SKELPY_INSTALL="$RUNNER_TEMP/skelpy" sh install.sh
           "$RUNNER_TEMP/skelpy/skelpy" --version
+      # A system with musl cannot run the command for Linux, and is told so before anything is downloaded.
+      - name: install.sh on musl
+        if: runner.os == 'Linux'
+        run: |
+          if docker run --rm -v "$PWD/install.sh:/install.sh:ro" alpine:3.22 sh /install.sh 2> said.txt; then exit 1; fi
+          cat said.txt
+          grep -q "needs glibc 2.28 or later, and this system has musl" said.txt
       - name: install.ps1
         if: runner.os == 'Windows'
         shell: pwsh

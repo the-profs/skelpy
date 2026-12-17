@@ -29,6 +29,21 @@ esac
 if [ "$os" = darwin ] && [ "$arch" = x64 ] && [ "$(sysctl -n sysctl.proc_translated 2>/dev/null || echo 0)" = 1 ]; then
   arch=arm64
 fi
+# The command for Linux is built against glibc 2.28: a system with musl, as Alpine, or an older glibc cannot run it.
+if [ "$os" = linux ]; then
+  if { ldd --version 2>&1 || true; } | grep -qi musl; then
+    fail "the command for Linux needs glibc 2.28 or later, and this system has musl: use a distribution with glibc"
+  fi
+  glibc="$(getconf GNU_LIBC_VERSION 2>/dev/null | awk '{ print $2 }')"
+  if [ -n "$glibc" ]; then
+    major="${glibc%%.*}"
+    minor="${glibc#*.}"
+    minor="${minor%%.*}"
+    if [ "$major" -lt 2 ] || { [ "$major" -eq 2 ] && [ "$minor" -lt 28 ]; }; then
+      fail "the command for Linux needs glibc 2.28 or later, and this system has $glibc"
+    fi
+  fi
+fi
 name="skelpy-$os-$arch"
 
 if [ -n "${SKELPY_VERSION:-}" ]; then
