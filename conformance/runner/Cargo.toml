@@ -13,6 +13,8 @@ regex.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 toml.workspace = true
+# A case written by its runs, the rest of its file as it was.
+toml_edit = "0.25"
 tungstenite.workspace = true
 
 [lints]

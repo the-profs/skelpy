@@ -25,6 +25,15 @@ cargo run -p skelpy-conformance -- --steps check conformance/cases -- target/deb
 yet, a command of the tools while B10 is to come; CI names each where it runs the Rust build, and a name that is not a case of the
 folders given is a mistake of the list.
 
+`--write` writes into each case what its runs give where it differs from what the case says: the exit code, the
+outputs, and the files a run step names, each in its step, the rest of `case.toml` as it was. A new case is written so:
+its files and its steps, run once with `--write`, and read before it is kept; what a server, a window, or a request
+gives is written by hand.
+
+```sh
+cargo run -p skelpy-conformance -- --write conformance/cases/flows/command/move -- target/debug/skelpy
+```
+
 ## A case
 
 A case is a folder of `cases/`: the files of a program, and `case.toml`, which says what is run and what it gives.
