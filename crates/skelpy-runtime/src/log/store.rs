@@ -133,6 +133,12 @@ fn framed(value: &Value, salt: Option<&[u8]>) -> Vec<u8> {
     frame(&encode(value).expect("a value of the log has bytes"), salt)
 }
 
+/// The root of the store in a folder; none when there is none, or it does not read.
+#[must_use]
+pub fn read_root(dir: &Path) -> Option<Value> {
+    one_frame(&fs::read(dir.join("root")).ok()?, ROOT, 0)
+}
+
 // The value of a file that is a magic and one frame summed with no salt, after `head` bytes of its own.
 fn one_frame(bytes: &[u8], magic: [u8; 4], head: usize) -> Option<Value> {
     if !bytes.starts_with(&magic) {

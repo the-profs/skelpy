@@ -373,6 +373,173 @@ fn the_people_of_the_devices_are_taken_over_by_the_hash_of_their_tokens() {
 }
 
 #[test]
+fn a_checkpoint_is_taken_over_at_the_frame_it_was_of() {
+    // A log of SQLite of today's format, whose first frame after the root is a person who came, and whose checkpoint
+    // is of the event after: in the store, where that person is in the root, it is of one frame less.
+    let base = scratch("checkpoint-place");
+    let at = base.join("app.sky.log");
+    let salt = [7u8; 16];
+    let root = rec(vec![
+        ("k", Value::text("skelpy-log")),
+        ("salt", Value::text(skelpy_core::value::hex(&salt).as_str())),
+        ("format", Value::Int(4)),
+        ("seq", Value::Int(0)),
+        ("next", Value::Int(1)),
+    ]);
+    let came = rec(vec![
+        ("k", Value::text("account")),
+        ("token", Value::text(sha256_hex("skelpy-account\0token").as_str())),
+        ("id", Value::Id([3; 16])),
+        ("next", Value::Int(2)),
+    ]);
+    let checkpoint = rec(vec![("k", Value::text("checkpoint")), ("seq", Value::Int(2))]);
+    let db = rusqlite::Connection::open(&at).expect("a database");
+    db.execute_batch(
+        "CREATE TABLE root (id INTEGER PRIMARY KEY CHECK (id = 1), frame BLOB NOT NULL, committed INTEGER NOT NULL);
+         CREATE TABLE frames (n INTEGER PRIMARY KEY, frame BLOB NOT NULL, seq INTEGER);
+         CREATE INDEX frames_seq ON frames (seq);
+         CREATE TABLE checkpoints (n INTEGER PRIMARY KEY, seq INTEGER NOT NULL, frame BLOB NOT NULL);",
+    )
+    .expect("the tables");
+    let bytes = |value: &Value, salt: Option<&[u8]>| frame(&encode(value).expect("bytes"), salt);
+    db.execute("INSERT INTO root VALUES (1, ?1, 2)", [bytes(&root, None)]).expect("the root");
+    for (n, value, seq) in [(1, &came, None), (2, &event(1, "a"), Some(1)), (3, &event(2, "b"), Some(2))] {
+        db.execute("INSERT INTO frames VALUES (?1, ?2, ?3)", rusqlite::params![n, bytes(value, Some(&salt)), seq])
+            .expect("a frame");
+    }
+    db.execute("INSERT INTO checkpoints VALUES (3, 2, ?1)", [bytes(&checkpoint, None)]).expect("the checkpoint");
+    drop(db);
+    take_over(&at).expect("it is taken over").expect("a log to take over");
+    let (_, opened) = Store::open(&at, Reading::FromCheckpoint).expect("the store opens");
+    let held = opened.checkpoint.expect("the checkpoint");
+    assert_eq!((held.n, held.seq), (2, 2));
+    assert!(opened.frames.is_empty());
+    let (_, whole) = Store::open(&at, Reading::Whole).expect("the store opens");
+    assert_eq!(whole.frames, vec![event(1, "a"), event(2, "b")]);
+    assert_eq!(whole.root.field("next"), Some(&Value::Int(2)));
+    fs::remove_dir_all(&base).expect("a removal");
+}
+
+#[test]
+fn a_taking_over_that_stopped_after_the_old_log_was_set_aside_is_finished() {
+    let base = scratch("finish");
+    let at = base.join("app.sky.log");
+    let mut bytes = b"SKL3".to_vec();
+    bytes.extend_from_slice(&1u32.to_le_bytes());
+    let salt: Vec<u8> = (0..16u8).map(|at| at * 0x11).collect();
+    bytes.extend_from_slice(&frame(&encode(&root()).expect("bytes"), None));
+    bytes.extend_from_slice(&frame(&encode(&event(1, "x")).expect("bytes"), Some(&salt)));
+    fs::write(&at, &bytes).expect("the old log");
+    let old_keys = || {
+        let db = rusqlite::Connection::open(base.join("app.sky.log.keys")).expect("the old keys");
+        db.execute_batch(
+            "CREATE TABLE IF NOT EXISTS keys (subject TEXT PRIMARY KEY, key TEXT NOT NULL);
+             CREATE TABLE IF NOT EXISTS forgets (subject TEXT PRIMARY KEY, seq INTEGER NOT NULL);",
+        )
+        .expect("its tables");
+    };
+    old_keys();
+    take_over(&at).expect("it is taken over").expect("a log to take over");
+    assert!(!base.join("app.sky.log.keys").exists());
+    // As if the process stopped after the old log was set aside: the store not yet in its place, the old keys there.
+    fs::rename(&at, base.join("app.sky.log.new")).expect("a rename");
+    old_keys();
+    assert_eq!(take_over(&at), Ok(None));
+    assert!(at.is_dir() && !base.join("app.sky.log.new").exists() && !base.join("app.sky.log.keys").exists());
+    let (_, opened) = Store::open(&at, Reading::Whole).expect("the store opens");
+    assert_eq!(opened.frames, vec![event(1, "x")]);
+    // As if it stopped after the store was in its place, before the old keys were deleted.
+    old_keys();
+    assert_eq!(take_over(&at), Ok(None));
+    assert!(!base.join("app.sky.log.keys").exists());
+    fs::remove_dir_all(&base).expect("a removal");
+}
+
+// A log of format 3 in the file, with a value of each person as it is: what a copy of the first build was.
+fn copy_of_format_3(path: &Path, people: &[[u8; 16]]) {
+    let root = rec(vec![
+        ("k", Value::text("skelpy-log")),
+        ("salt", Value::text("00112233445566778899aabbccddeeff")),
+        ("format", Value::Int(3)),
+        ("seq", Value::Int(0)),
+        ("next", Value::Int(1)),
+    ]);
+    let salt: Vec<u8> = (0..16u8).map(|at| at * 0x11).collect();
+    let mut bytes = b"SKL3".to_vec();
+    bytes.extend_from_slice(&u32::try_from(people.len()).expect("a count").to_le_bytes());
+    bytes.extend_from_slice(&frame(&encode(&root).expect("bytes"), None));
+    for (at, person) in people.iter().enumerate() {
+        let seq = i64::try_from(at).expect("a number") + 1;
+        let value = personal(*person, &format!("note {seq}"));
+        let event = rec(vec![
+            ("seq", Value::Int(seq)),
+            ("name", Value::text("write")),
+            ("args", Value::List(vec![value].into())),
+        ]);
+        bytes.extend_from_slice(&frame(&encode(&event).expect("bytes"), Some(&salt)));
+    }
+    fs::write(path, &bytes).expect("the copy");
+}
+
+fn personal(person: [u8; 16], text: &str) -> Value {
+    Value::Personal(std::sync::Arc::new(skelpy_core::value::Personal {
+        subject: Value::Id(person),
+        value: Value::text(text),
+        until: None,
+        readers: Vec::new(),
+    }))
+}
+
+// The values of the people in the events of a store, each opened with its keys.
+fn values_of(log: &Path) -> Vec<Value> {
+    let (_, opened) = Store::open(log, Reading::Whole).expect("the store opens");
+    let keys = KeyFile::open(&log.join("keys")).expect("the keys");
+    opened
+        .frames
+        .iter()
+        .map(|frame| {
+            assert!(!holds_personal(frame), "a person's value as it is");
+            open_value(frame, keys.keys()).expect("it opens").field("args").expect("its arguments").items()[0].clone()
+        })
+        .collect()
+}
+
+#[test]
+fn a_copy_of_the_first_build_is_put_back_sealed_and_gives_back_no_one_forgotten() {
+    use skelpy_runtime::log::restore::restore;
+    let (anna, bruno) = ([1u8; 16], [2u8; 16]);
+    // Into a log that has none: each person's value comes back, sealed with a key the log keeps.
+    let base = scratch("restore-new");
+    let copy = base.join("copy.log");
+    copy_of_format_3(&copy, &[anna, bruno]);
+    let log = base.join("app.sky.log");
+    restore(&log, &copy).expect("it is put back");
+    assert_eq!(values_of(&log), vec![personal(anna, "note 1"), personal(bruno, "note 2")]);
+    // Into a log that has forgotten anna since: her value stays forgotten, and she has no key; bruno's opens with his.
+    let base = scratch("restore-forgotten");
+    let log = base.join("app.sky.log");
+    let root = rec(vec![
+        ("k", Value::text("skelpy-log")),
+        ("salt", Value::text("00112233445566778899aabbccddeeff")),
+        ("format", Value::Int(4)),
+        ("seq", Value::Int(0)),
+        ("forgotten", Value::List(vec![Value::text(skelpy_core::value::hex(&anna).as_str())].into())),
+    ]);
+    drop(Store::create(&log, &root).expect("a store"));
+    let mut keys = KeyFile::open(&log.join("keys")).expect("the keys");
+    keys.insert(&skelpy_core::value::hex(&bruno), &[9; 32]).expect("a key");
+    keys.sync().expect("durable");
+    drop(keys);
+    let copy = base.join("copy.log");
+    copy_of_format_3(&copy, &[anna, bruno]);
+    restore(&log, &copy).expect("it is put back");
+    assert_eq!(values_of(&log), vec![Value::Forgotten, personal(bruno, "note 2")]);
+    let keys = KeyFile::open(&log.join("keys")).expect("the keys");
+    assert_eq!(keys.keys().subjects(), vec![skelpy_core::value::hex(&bruno).as_str()]);
+    assert_eq!(keys.keys().get(&skelpy_core::value::hex(&bruno)), Some(skelpy_core::value::hex(&[9; 32]).as_str()));
+}
+
+#[test]
 fn one_process_holds_a_store_and_says_where_it_is() {
     let dir = scratch("lock");
     let lock = skelpy_runtime::log::lock::Lock::take(&dir).expect("the lock");

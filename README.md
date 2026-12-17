@@ -226,7 +226,7 @@ Screens
 | **Organisations kept apart** | `tenant Company members Member`: every row belongs to one company, an effect and a window read only their company's rows, and what would cross from one company to another does not compile. |
 | **Permissions as relationships** | `relation members of Project in memberships by project`, and `allow caller in project.members as Owner` in an effect, a view, or a screen: who may do what is a row of data, a window is sent the rows of its person's projects, and a relation `across tenants` lets a guest of another company into only what it names. |
 | **Messages between effects** | `after 0.ms take(line.product, line.qty) key line.id then done(id) else undo(id)` is a step that runs once, survives a restart, and says what follows. A bounded `for` sends one message for each line. |
-| **Durable log** | Every commit is an event in a SQLite log, synced before the answer is sent. `skelpy dev --at <instant>` shows the state as it was then. `skelpy copy` and `skelpy restore` back the log up and put it back. |
+| **Durable log** | Every commit is an event appended to the log, a store of Skelpy's own, made durable before the answer is sent. `skelpy dev --at <instant>` shows the state as it was then. `skelpy copy` and `skelpy restore` back the log up and put it back. |
 | **Slow networks** | `skelpy dev --slow` shows what a phone on a weak connection would wait for. Each patch shows its size. |
 | **Why it changed** | Under `skelpy dev` each patch says its cause in the browser's console: `buy, called by another person: stock 6 -> 5`. |
 | **Addresses** | Each screen has its own URL, so the browser's back button and a reload work. |
