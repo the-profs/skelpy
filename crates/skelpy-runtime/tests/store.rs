@@ -561,6 +561,29 @@ fn a_copy_of_the_first_build_is_put_back_sealed_and_gives_back_no_one_forgotten(
 }
 
 #[test]
+fn a_copy_is_put_back_over_what_a_restore_that_stopped_left_aside() {
+    use skelpy_runtime::log::restore::restore;
+    let base = scratch("restore-again");
+    let log = base.join("app.sky.log");
+    let mut store = Store::create(&log, &root()).expect("a store");
+    store.append(&events(1, 3)).expect("an append");
+    store.sync().expect("a sync");
+    let copy = base.join("copy.log");
+    store.copy_to(&copy).expect("a copy");
+    store.append(&events(4, 6)).expect("an append");
+    store.sync().expect("a sync");
+    drop(store);
+    // What a restore that stopped between the parts left aside.
+    fs::create_dir_all(log.join("segments.old")).expect("a folder");
+    fs::write(log.join("segments.old").join("x.seg"), b"old").expect("a file");
+    fs::write(log.join("root.old"), b"old").expect("a file");
+    restore(&log, &copy).expect("it is put back");
+    let (_, opened) = Store::open(&log, Reading::Whole).expect("it opens");
+    assert_eq!(opened.frames, events(1, 3));
+    assert!(!log.join("segments.old").exists() && !log.join("root.old").exists());
+}
+
+#[test]
 fn one_process_holds_a_store_and_says_where_it_is() {
     let dir = scratch("lock");
     let lock = skelpy_runtime::log::lock::Lock::take(&dir).expect("the lock");
