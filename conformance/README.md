@@ -261,6 +261,6 @@ that ports that code, whose *Done when* waits on it. A program each test loads i
 | `zones` | none: it says `crates/skelpy-core/data/zones.txt` is current, and that `offsets.txt` lists its zones and agrees with the system's calendar | B3 and B6, by the list and the table it holds current |
 
 The checks in a browser, in `scripts/` and each project, run whichever build `SKELPY_BIN` names, so they are cases
-of the Rust build as they are of the TypeScript one, but two: `update.ts`, which runs versions of a program in this
-process, on one log from folders of their own, and `keeps.ts`, which runs a server `skelpy build` made. They are
-ported with B10, as the built server is.
+of the Rust build as they are of the TypeScript one: `update.ts` among them, which builds each version of a program
+with `skelpy build` and runs it on one log, as a new version takes the place of the running one. That a built server
+keeps its log across a restart is checked by the release, on each system (`scripts/release/`).

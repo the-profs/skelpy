@@ -10,8 +10,8 @@ publish.workspace = true
 
 [dependencies]
 # The allocator of every program that runs: a call among many rows and windows, opening a log, and a report over many
-# rows take 10 to 40% less time than with the system's (`cargo bench -p skelpy-runtime --bench world`), and a Linux
-# binary linked statically with musl allocates as fast as any.
+# rows take 10 to 40% less time than with the system's (`cargo bench -p skelpy-runtime --bench world`), the same on
+# every system.
 mimalloc = { version = "0.1", default-features = false }
 ring.workspace = true
 rusqlite.workspace = true

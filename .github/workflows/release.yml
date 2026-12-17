@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "The version to release, as in package.json (0.3.0). Empty only tries the release."
+        description: "The version to release, as the workspace says it (0.6.0). Empty only tries the release."
         required: false
         default: ""
 
@@ -21,111 +21,153 @@ env:
   TAG: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || (inputs.version != '' && format('v{0}', inputs.version)) || '' }}
 
 jobs:
-  # A tag publishes only the version that package.json and the changelog say. A version asked for by hand is
+  # A tag publishes only the version that the workspace and the changelog say. A version asked for by hand is
   # released from main only, and only once.
   check:
     name: the tag is the version
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-        with:
-          bun-version: 1.4.5
-      - if: ${{ env.TAG != '' }}
-        run: bun scripts/release.ts --tag "$TAG" --check
+      - name: Install the Rust of rust-toolchain.toml
+        run: rustup toolchain install
+      - run: cargo run -q --locked -p skelpy-release -- check ${{ env.TAG != '' && format('--tag {0}', env.TAG) || '' }}
       - if: ${{ github.event_name == 'workflow_dispatch' && env.TAG != '' }}
         name: A version by hand is from main, and not released already
         run: |
           [ "$GITHUB_REF" = "refs/heads/main" ] || { echo "a release is made from main, and this is $GITHUB_REF"; exit 1; }
           if [ -n "$(git ls-remote --tags origin "refs/tags/$TAG")" ]; then echo "$TAG is released already"; exit 1; fi
 
-  test:
-    name: test (${{ matrix.os }})
+  # The command, built on each system for itself, with the commit it is built at written in, and the suite run against
+  # it there: the tests of the workspace, every case of the conformance suite, and what a person who downloaded it
+  # would do. The Linux commands are built against glibc 2.28, so they run on every distribution since 2018, as fast
+  # as one built on the newest; the Windows one carries its C runtime, so it needs nothing installed.
+  build:
+    name: build (${{ matrix.system }})
     needs: check
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        include:
+          - system: linux-x64
+            os: ubuntu-latest
+            zig: x86_64-unknown-linux-gnu
+          - system: linux-arm64
+            os: ubuntu-24.04-arm
+            zig: aarch64-unknown-linux-gnu
+          - system: windows-x64
+            os: windows-latest
+            exe: .exe
+          - system: darwin-x64
+            os: macos-15-intel
+          - system: darwin-arm64
+            os: macos-latest
+    defaults:
+      run:
+        shell: bash
+    env:
+      COMMAND: release/skelpy-${{ matrix.system }}${{ matrix.exe }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+      - name: Install the Rust of rust-toolchain.toml
+        run: rustup toolchain install
+      - name: The commit the command is built at
+        run: echo "SKELPY_COMMIT=${GITHUB_SHA::12}" >> "$GITHUB_ENV"
+      - name: Install Zig, which links against glibc 2.28
+        if: ${{ matrix.zig }}
+        uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
         with:
-          bun-version: 1.4.5
-      - run: bun --version
-      - run: bun test
-      - shell: bash
-        run: for folder in examples projects measure; do bun src/serve/cli.ts test $folder || exit 1; done
+          version: 0.17.1
+      - name: Install cargo-zigbuild
+        if: ${{ matrix.zig }}
+        run: cargo install --locked cargo-zigbuild --version 0.25.0
+      - name: Build the command
+        run: |
+          mkdir -p release
+          if [ -n "${{ matrix.zig }}" ]; then
+            cargo zigbuild --locked --release -p skelpy --target "${{ matrix.zig }}.2.28"
+            cp "target/${{ matrix.zig }}/release/skelpy" "$COMMAND"
+          else
+            if [ "${{ matrix.system }}" = windows-x64 ]; then export RUSTFLAGS="-C target-feature=+crt-static"; fi
+            cargo build --locked --release -p skelpy
+            cp "target/release/skelpy${{ matrix.exe }}" "$COMMAND"
+          fi
+      - name: The tests of the workspace
+        run: cargo test --locked --workspace
+      - name: Every case of the conformance suite, against the command
+        run: cargo run --locked --release -p skelpy-conformance -- conformance/cases -- "$COMMAND"
+      - name: The command runs as a person who downloaded it would run it
+        run: cargo run --locked --release -p skelpy-release -- run "$COMMAND"
+      - name: Keep the command
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: command-${{ matrix.system }}
+          path: ${{ env.COMMAND }}
+          retention-days: 3
 
-  build:
-    name: build
-    needs: test
+  # The stock server for each system, built by the command of Linux from the commands of every system, as a person
+  # who downloaded them would build one, and the sums of every file.
+  gather:
+    name: gather
+    needs: build
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+      - name: Install the Rust of rust-toolchain.toml
+        run: rustup toolchain install
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          bun-version: 1.4.5
-      - run: bun --version
-      - name: Build the command and the stock server for four platforms, and run the Linux ones
-        run: bun scripts/release.ts ${{ env.TAG != '' && format('--tag {0}', env.TAG) || '' }}
-      - name: Keep what was built
+          pattern: command-*
+          merge-multiple: true
+          path: release
+      - name: The stock servers and the sums
+        run: |
+          chmod +x release/skelpy-*
+          cargo run --locked --release -p skelpy-release -- gather release
+      - name: Keep what is published
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release
           path: release/*
           retention-days: 3
 
-  # What was built for Windows and macOS is started on Windows and macOS before anything is published.
+  # What was gathered is started on each system before anything is published: the command, and the stock server that
+  # the command of Linux built for that system.
   run:
-    name: run what was built (${{ matrix.os }})
-    needs: build
+    name: run what is published (${{ matrix.system }})
+    needs: gather
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - os: windows-latest
-            command: skelpy-windows-x64.exe
-            stock: stock-windows-x64.exe
-          - os: macos-latest
-            command: skelpy-darwin-arm64
-            stock: stock-darwin-arm64
-          - os: macos-15-intel
-            command: skelpy-darwin-x64
-            stock: stock-darwin-x64
+          - system: linux-x64
+            os: ubuntu-latest
+          - system: linux-arm64
+            os: ubuntu-24.04-arm
+          - system: windows-x64
+            os: windows-latest
+            exe: .exe
+          - system: darwin-x64
+            os: macos-15-intel
+          - system: darwin-arm64
+            os: macos-latest
     defaults:
       run:
         shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-        with:
-          bun-version: 1.4.5
+      - name: Install the Rust of rust-toolchain.toml
+        run: rustup toolchain install
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release
           path: release
-      - name: The command says its version and runs every program's tests
+      - name: The command and the stock server run
         run: |
-          chmod +x "release/${{ matrix.command }}" "release/${{ matrix.stock }}" || true
-          "release/${{ matrix.command }}" --version | grep -F "$(bun -p 'require("./package.json").version')"
-          "release/${{ matrix.command }}" test
-      - name: The stock server serves its page and its client
-        run: |
-          port=4391
-          PORT=$port "release/${{ matrix.stock }}" &
-          pid=$!
-          ok=0
-          for _ in $(seq 1 50); do
-            if curl -fs -o /dev/null "http://localhost:$port/"; then ok=1; break; fi
-            sleep 0.3
-          done
-          size=$(curl -fs "http://localhost:$port/runtime.js" | wc -c)
-          kill "$pid" || true
-          [ "$ok" = 1 ] && [ "$size" -gt 1000 ]
-      - name: The stock server keeps its log across a restart
-        run: bun scripts/keeps.ts "release/${{ matrix.stock }}"
+          export SKELPY_COMMIT="${GITHUB_SHA::12}"
+          chmod +x release/skelpy-* release/stock-* || true
+          cargo run --locked --release -p skelpy-release -- run "release/skelpy-${{ matrix.system }}${{ matrix.exe }}" "release/stock-${{ matrix.system }}${{ matrix.exe }}"
 
   publish:
     name: publish
@@ -156,7 +198,7 @@ jobs:
           `skelpy-*` is the command. It runs a `.sky` program.
           `stock-*` is the stock example as a server, not the toolchain.
           `SHA256SUMS` lists the checksum of each file: `sha256sum --check SHA256SUMS`.
-          To change the language, clone the repository and use Bun. See the README.
+          To change the language, clone the repository and build it with cargo. See the README.
           TEXT
       - name: Publish
         uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5

@@ -2,7 +2,7 @@
 # Until the switch (step B12) it grows beside the TypeScript build in src/, which stays the one released.
 [workspace]
 resolver = "3"
-members = ["crates/*", "conformance/runner", "conformance/grammar", "measure/checks"]
+members = ["crates/*", "conformance/runner", "conformance/grammar", "measure/checks", "scripts/release"]
 
 [workspace.package]
 # The version of the last release; it moves only with a release's tag.

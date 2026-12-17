@@ -236,7 +236,19 @@ Screens
 
 ## Get started
 
-Download `skelpy` for your system from the [latest release](https://github.com/the-profs/skelpy/releases/latest). That one file is the whole command.
+Install `skelpy`, one file that is the whole command, from the [latest release](https://github.com/the-profs/skelpy/releases/latest), checked against the sums the release publishes:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/the-profs/skelpy/main/install.sh | sh
+```
+
+On Windows, in PowerShell:
+
+```powershell
+irm https://raw.githubusercontent.com/the-profs/skelpy/main/install.ps1 | iex
+```
+
+`SKELPY_VERSION=0.5.0` installs that release, and `SKELPY_INSTALL` names the folder it goes into, `~/.local/bin` unless said, or `%LOCALAPPDATA%\Programs\skelpy` on Windows, which the installer puts on your PATH. Or download the file for your system from the release yourself.
 
 ```sh
 skelpy dev examples/bistro/bistro.sky

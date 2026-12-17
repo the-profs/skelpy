@@ -1,8 +1,7 @@
 // Runs everything that can be run on one machine: the suite, the program tests, the benchmarks, the build the
 // release uses, and the checks in a real browser when Playwright is installed. It stops at the first failure, and
 // runs on Linux, macOS, and Windows: `bun run verify`. `bun run bench` runs the benchmarks alone.
-import { existsSync, mkdtempSync, renameSync, rmSync } from "fs";
-import { tmpdir } from "os";
+import { existsSync } from "fs";
 import { join, resolve } from "path";
 import { benches, PROGRAMS } from "./lib/checks.ts";
 
@@ -31,16 +30,10 @@ for (const folder of PROGRAMS) run("src/serve/cli.ts", "test", folder);
 step("benchmarks");
 for (const bench of benches(root)) run(bench);
 step("release build");
-// The release script replaces dist/ and release/, so what was there is put away first and put back after.
-const kept = mkdtempSync(join(tmpdir(), "skelpy-verify-"));
-const away = ["dist", "release"].filter((dir) => existsSync(join(root, dir)));
-for (const dir of away) renameSync(join(root, dir), join(kept, dir));
-try {
-  run("scripts/release.ts", "--host");
-} finally {
-  for (const dir of ["dist", "release"]) rmSync(join(root, dir), { recursive: true, force: true });
-  for (const dir of away) renameSync(join(kept, dir), join(root, dir));
-  rmSync(kept, { recursive: true, force: true });
+// The command as a release builds it, run as the release runs it.
+for (const words of [["build", "--release", "-p", "skelpy"], ["run", "-q", "--release", "-p", "skelpy-release", "--", "run", join("target", "release", process.platform === "win32" ? "skelpy.exe" : "skelpy")]]) {
+  const proc = Bun.spawnSync(["cargo", ...words], { cwd: root, stdout: "inherit", stderr: "inherit" });
+  if (proc.exitCode !== 0) throw new Error(`cargo ${words.join(" ")} failed`);
 }
 
 // The checks in a browser run on Node, with the Playwright of scripts/package.json.
