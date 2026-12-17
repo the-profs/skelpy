@@ -138,6 +138,11 @@ pub(crate) fn touch(slots: &mut Slots, needs: &[QueueNeed], time: i64) {
     }
 }
 
+/// When a call that began to wait at this time of the wall has waited too long, on the wall's clock.
+pub(crate) fn wait_ends(walled: i64) -> i64 {
+    walled + WAIT_MS + 1
+}
+
 /// Whether a call that waits has waited too long, a second by the world's time or the wall's.
 pub(crate) fn wait_expired(at: i64, walled: i64, time: i64) -> bool {
     time - at > WAIT_MS || wall_clock() - walled > WAIT_MS

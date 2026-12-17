@@ -491,6 +491,27 @@ impl World {
         }
     }
 
+    /// The calls that waited a second and were not run, refused as busy, as a call that waits is even when nothing it
+    /// waits for is given back; a server's clock wakes for them.
+    pub(crate) fn expire_waits(&mut self) {
+        let (expired, waiting): (Vec<Waiter>, Vec<Waiter>) = std::mem::take(&mut self.waiters)
+            .into_iter()
+            .partition(|job| queue::wait_expired(job.at, job.wall, self.st.time));
+        self.waiters = waiting;
+        for job in expired {
+            let outcome = Outcome::Failed("busy".into());
+            if let Some(id) = job.asked.id.clone() {
+                self.woken.push(Woken { window: job.as_.clone(), id, outcome: outcome.clone() });
+            }
+            self.last_outcome = outcome;
+        }
+    }
+
+    /// When the first call that waits has waited a second, on the wall's clock.
+    pub(crate) fn first_wait_ends(&self) -> Option<i64> {
+        self.waiters.iter().map(|job| queue::wait_ends(job.wall)).min()
+    }
+
     // The calls that waited are run again, each as it was made, or refused as busy once it waited a second.
     fn pump(&mut self) {
         let queued = std::mem::take(&mut self.waiters);

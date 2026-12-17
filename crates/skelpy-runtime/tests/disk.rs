@@ -458,3 +458,42 @@ effect keep(node: Option[Node]) {
     drop(again);
     let _ = std::fs::remove_dir_all(&base);
 }
+
+wall_clock!(WAITS, waits_now, 1_700_000_000_000);
+
+#[test]
+fn a_call_that_waits_a_second_is_refused_as_busy_though_nothing_it_waits_for_is_given_back() {
+    let base = std::env::temp_dir().join(format!("skelpy-waits-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).expect("a folder");
+    let prog = compiled(
+        "shared count = 0
+effect add() {
+  allow anyone
+  count <- count + 1
+}
+",
+        &base,
+    );
+    let mut world = World::new(prog, Ids::Seeded(7));
+    world.logs.echo = false;
+    world.start_clock(waits_now);
+    world.session("anna", None);
+    world.session("bruno", None);
+    // Anna's call holds what it took until its answer is sent; Bruno's waits behind it.
+    let (first, _kept) = world.window_call("add", "anna", Vec::new(), Some("a1"));
+    assert!(first.ok());
+    let (second, _) = world.window_call("add", "bruno", Vec::new(), Some("b1"));
+    assert_eq!(second, skelpy_runtime::world::Outcome::Waiting);
+    // The clock wakes when it has waited a second, and it is refused then, though Anna's call never gives back.
+    let due = world.next_due().expect("the end of the wait");
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    WAITS.store(due.max(waits_now()), std::sync::atomic::Ordering::Relaxed);
+    world.tick().expect("the clock moves");
+    let woken = world.take_woken();
+    assert_eq!(woken.len(), 1);
+    assert_eq!((&*woken[0].window, woken[0].id.as_str()), ("bruno", "b1"));
+    assert_eq!(woken[0].outcome, skelpy_runtime::world::Outcome::Failed("busy".into()));
+    assert_eq!(world.next_due(), None);
+    let _ = std::fs::remove_dir_all(&base);
+}
