@@ -33,6 +33,23 @@ pub fn read(folder: &Path) -> Result<String, String> {
             root.field("format").map_or_else(|| "none".to_string(), Value::text)
         ));
     }
+    // Each device by the hash of its token, never the token, and each person forgotten by their `Id`.
+    if let Some(Value::Rec(_, accounts)) = root.field("accounts") {
+        for (hash, id) in accounts {
+            if hash.len() != 64 || !hash.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f')) {
+                return Err(format!("root: a device by {hash}, which is not the hash of a token"));
+            }
+            if !matches!(id, Value::Id(_)) {
+                return Err(format!("root: the device {hash} is of {}, which is not an Id", id.text()));
+            }
+        }
+    }
+    if let Some(Value::List(people)) = root.field("forgotten")
+        && let Some(person) =
+            people.iter().find(|person| !matches!(person, Value::Text(hex) if is_subject(hex) && !hex.contains('@')))
+    {
+        return Err(format!("root: {} is forgotten, and is not an Id", person.text()));
+    }
     let salt = salt(&root)?;
     let mut reader = Events { keys: &keys, seq: 0, time: i64::MIN, frames: 0 };
     let _ = writeln!(out, "root {}", root.text());

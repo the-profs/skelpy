@@ -1,0 +1,10 @@
+<skelpy setup screen home>
+  import notes { write, forget_me }
+</skelpy>
+
+<template>
+  <main>
+    <button type="button" @click="write('a note', 'calm')">write</button>
+    <button type="button" @click="forget_me()">forget me</button>
+  </main>
+</template>

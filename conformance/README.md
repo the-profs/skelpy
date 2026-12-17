@@ -218,7 +218,9 @@ written, so every build after it is measured on whether it opens them: `why`, `p
 `forget`, `copy`, and `restore` on each. `logs.ts` wrote them once, or the ones it is named; it is not run again in
 CI, since a new log would be another one. Where the two runs of a flow gave the same `Id`, or the same time before
 the day they ran, the case holds it as it is, since it is a log's or a program's; any other piece that may differ is
-its placeholder.
+its placeholder. Each ends with a step `log`, which reads the store the command took the old log over into, by the
+runner's own reader; and `store` holds a log the command writes itself, through its server, with two people's values,
+one kept for a time, and one person forgotten, read the same way.
 
 ## What each test of the TypeScript build holds
 
