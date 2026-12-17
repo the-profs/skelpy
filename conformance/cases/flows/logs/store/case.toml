@@ -1,0 +1,38 @@
+about = "a log the command writes as a store, read by the runner as its specification says: two people's values sealed with their keys, one kept for 30 days with the key of its day, and one person forgotten"
+
+[[step]]
+run = ["check", "notes.sky"]
+stdout = "notes.sky: ok (1 screen, 2 effects)\n"
+
+[[step]]
+serve = ["dev", ".", "--port", "{{free:p}}"]
+
+[[step]]
+window = "anna"
+
+[[step]]
+send = { window = "anna", frame = "{k: \"hello\", seq: 0, base: false}" }
+drain = true
+
+[[step]]
+send = { window = "anna", frame = "{k: \"call\", name: \"write\", args: [\"anna's note\", \"calm\"], id: \"c1\"}" }
+drain = true
+
+[[step]]
+window = "bruno"
+
+[[step]]
+send = { window = "bruno", frame = "{k: \"hello\", seq: 0, base: false}" }
+drain = true
+
+[[step]]
+send = { window = "bruno", frame = "{k: \"call\", name: \"write\", args: [\"bruno's note\", \"glad\"], id: \"c1\"}" }
+drain = true
+
+[[step]]
+send = { window = "anna", frame = "{k: \"call\", name: \"forget_me\", args: [], id: \"c2\"}" }
+drain = true
+
+[[step]]
+log = "notes.sky.log"
+stdout = "root {accounts: {{text}}, events: [], forgotten: [\"{{id:a}}\"], format: 4, gates: {}, header: [{fields: [\"id: Id\", \"owner: Id\", \"personal text: Text\", \"personal mood: Text\"], hash: \"\", name: \"Note\", version: 1}], k: \"skelpy-log\", next: 3, salt: \"{{id}}\", seq: 3, time: {{int}}}\n#1 {args: [forgotten, forgotten], call: \"c1\", caller: #{{id:a}}, declassify: none, gate: \"\", name: \"write\", next: 2, reads: [], result: none, schedule: [], schema: {Note: 1}, seq: 1, time: {{int}}, writes: {notes: {k: \"rows\", rows: [{after: Note@1{id: #{{id:a}}, mood: forgotten, owner: #{{id:a}}, text: forgotten}, before: none, id: #{{id:a}}}]}}}\n#2 {args: [personal(#{{id:b}}, \"bruno's note\"), personal(#{{id:b}}, \"glad\")], call: \"c1\", caller: #{{id:b}}, declassify: none, gate: \"\", name: \"write\", next: 3, reads: [], result: none, schedule: [], schema: {Note: 1}, seq: 2, time: {{int}}, writes: {notes: {k: \"rows\", rows: [{after: Note@1{id: #{{id:b}}, mood: personal(#{{id:b}}, \"glad\", until {{int:d}}), owner: #{{id:b}}, text: personal(#{{id:b}}, \"bruno's note\")}, before: none, id: #{{id:b}}}]}}}\n#3 {args: [], call: \"c2\", caller: #{{id:a}}, declassify: none, gate: \"\", name: \"forget_me\", next: 3, reads: [], result: none, schedule: [], schema: {Note: 1}, seq: 3, time: {{int}}, writes: {}}\ncheckpoint of frame 3, event 3\nkey {{id:b}}\nkey {{id:b}}@{{int:d}}\n"

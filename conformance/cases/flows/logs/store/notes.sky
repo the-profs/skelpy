@@ -1,0 +1,20 @@
+purpose help "Helping a person with their notes"
+
+record Note {
+  id: Id
+  owner: Id
+  personal text of owner: Text for help
+  personal mood of owner: Text keep 30.days for help
+}
+
+export shared notes: List[Note] = []
+
+export effect write(personal text of caller: Text, personal mood of caller: Text) for help {
+  allow anyone
+  notes[caller] <- Note { id: caller, owner: caller, text: text, mood: mood }
+}
+
+export effect forget_me() {
+  allow anyone
+  forget caller
+}
