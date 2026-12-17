@@ -51,6 +51,6 @@ impl World {
     }
 }
 
-fn thrown_text(thrown: &Thrown) -> String {
+pub(crate) fn thrown_text(thrown: &Thrown) -> String {
     thrown.said().to_string()
 }

@@ -438,7 +438,8 @@ use: "use" SPACE qname _use_2
 _use_1: (_module_2 import_names)?
 _use_2: (SPACE "as" SPACE NAME | _module_2 "{" _use_1 _module_2 "}")?
 test: "test" _module_2 PLAIN _module_2 statements
-migrate: "migrate" SPACE qname SPACE INT _module_2 "->" _module_2 INT _module_2 "{" _module_2 value _module_2 "}"
+migrate: "migrate" SPACE qname SPACE INT _module_2 "->" _module_2 INT _migrate_1 _module_2 "{" _module_2 value _module_2 "}"
+_migrate_1: (_module_2 parameters)?
 every: "every" SPACE DURATION _every_2 _module_2 "{" _module_2 qname _prefixed_text_nothing_nothing_1 _module_2 "}"
 _every_1: (_module_2 "in" _module_2 PLAIN)?
 _every_2: (SPACE "at" _module_2 TIME_OF_DAY _every_1)?
@@ -596,8 +597,7 @@ _widget_2: (_module_2 widget_part _widget_1 _record_text_2)?
 _widget_3: (_module_2 "{" _widget_2 _module_2 "}")?
 script_path: "\"" _script_path_1 ".js\""
 _script_path_1: (TEXT_CHAR | ESCAPE)*
-widget_part: "on" SPACE NAME _widget_part_1 | WIDGET_PART_WORD _module_2 ":" _module_2 type
-_widget_part_1: (_module_2 parameters)?
+widget_part: "on" SPACE NAME _migrate_1 | WIDGET_PART_WORD _module_2 ":" _module_2 type
 # template(slot)
 template_slot: "<template" _setup_1 ">" _view_1 element_slot_attributes _view_1 "</template" _setup_1 ">"
 # element(slot, attributes)

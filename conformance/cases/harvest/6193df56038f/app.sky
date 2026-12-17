@@ -14,7 +14,7 @@ record Item {
   label: Text
 }
 
-migrate Item 1 -> 2 {
+migrate Item 1 -> 2 (id: Id, title: Text) {
   Item { id: id, label: title }
 }
 

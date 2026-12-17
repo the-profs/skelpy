@@ -7,6 +7,7 @@
 {"file":"flows/command/every/app.sky","shared":"later","value":"020000000000000000"}
 {"file":"flows/command/mcp/app.sky","shared":"items","value":"0600000000"}
 {"file":"flows/command/mcp/app.sky","shared":"total","value":"020000000000000000"}
+{"file":"flows/command/migrate/mended.sky","shared":"boxes","value":"0600000000"}
 {"file":"flows/command/move/app.sky","shared":"shop.orders","value":"020000000000000000"}
 {"file":"flows/command/move/app.sky","pure":"shop.rate","args":[],"value":"020100000000000000"}
 {"file":"flows/command/move/app.sky","pure":"shop.rate","args":[],"value":"020100000000000000"}
@@ -585,6 +586,12 @@
 {"file":"flows/logs/format-2/app.sky","shared":"count","value":"020000000000000000"}
 {"file":"flows/logs/format-3/app.sky","shared":"notes","value":"0600000000"}
 {"file":"flows/logs/format-3/app.sky","shared":"count","value":"020000000000000000"}
+{"file":"flows/logs/migrate/changed.sky","shared":"notes","value":"0600000000"}
+{"file":"flows/logs/migrate/changed.sky","shared":"count","value":"020000000000000000"}
+{"file":"flows/logs/migrate/later.sky","shared":"notes","value":"0600000000"}
+{"file":"flows/logs/migrate/later.sky","shared":"count","value":"020000000000000000"}
+{"file":"flows/logs/migrate/wrong.sky","shared":"notes","value":"0600000000"}
+{"file":"flows/logs/migrate/wrong.sky","shared":"count","value":"020000000000000000"}
 {"file":"flows/logs/sqlite/app.sky","shared":"notes","value":"0600000000"}
 {"file":"flows/logs/sqlite/app.sky","shared":"count","value":"020000000000000000"}
 {"file":"flows/logs/store/notes.sky","shared":"notes","value":"0600000000"}

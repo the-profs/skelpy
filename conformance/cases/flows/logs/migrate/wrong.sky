@@ -1,0 +1,13 @@
+record Note {
+  id: Id
+  author: Id
+  personal body of author: Text
+  words: Int
+}
+
+migrate Note 1 -> 2 (id: Id, author: Text, body: Text) {
+  Note { id: id, author: id, body: body, words: 1 }
+}
+
+shared notes: List[Note] = []
+shared count = 0

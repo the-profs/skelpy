@@ -1,0 +1,9 @@
+record Note {
+  id: Id
+  author: Id
+  personal body of author: Text
+  words: Int
+}
+
+shared notes: List[Note] = []
+shared count = 0

@@ -877,10 +877,11 @@ impl Parser {
         let from = self.eat_num()?;
         self.eat_sym("->")?;
         let to = self.eat_num()?;
+        let reads = if self.is_sym("(") { Some(self.params()?) } else { None };
         self.eat_sym("{")?;
         let body = self.expr()?;
         self.eat_sym("}")?;
-        Ok(item(span, ItemKind::Migrate(ast::Migrate { record, from, to, body })))
+        Ok(item(span, ItemKind::Migrate(ast::Migrate { record, from, to, reads, body })))
     }
 
     fn enum_item(&mut self) -> Result<Item> {

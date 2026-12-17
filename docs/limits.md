@@ -64,7 +64,7 @@ Measured by the bench of the world, `cargo bench -p skelpy-runtime --bench world
 - A test gives a database only to a connection of SQLite; one of PostgreSQL or MySQL is tested with `connect("memory://...")`.
 - A window draws a view whole at each paint and changes only what differs on the page: a screen of 100 rows of a component is drawn again in about 1 ms in Chrome on a laptop, measured by hand with `scripts/fixtures/views` and 100 notes. A `for` over a list has no window as a flow has, so a long list is drawn whole.
 - A view imports modules, other views, files, stylesheets, fonts, icons, and the texts of each language of its program; a component of a package is a `.skyview` of the package, whose look is the package's one stylesheet, so a package's view imports no file, font, or texts of its own, and a package gives no icons yet. A text of a language has no plural forms of its own: a view chooses between two keys with `s-if`. A file a view imports is at most 8 MiB, and a built server carries every one in its binary.
-- The kinds of a program are checked when it loads, and every kind is known, from what the program writes and declares, but one: the first step of a `migrate` reads fields the program no longer says, so what it reads is open.
+- The kinds of a program are checked when it loads, and every kind is known, from what the program writes and declares. The kinds the first step of a `migrate` says it reads are held to the log when it opens: to the fields its header keeps, and, in a log written before the header kept them, row by row.
 
 
 ## Organisations

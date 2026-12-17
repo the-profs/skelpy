@@ -92,8 +92,8 @@ Each rule says what it forbids, why, and what would break if it were lifted. If 
 *Forbids:* `orders[id].total + 1` and `allow orders[id].owner == caller`. A program says `is some(held)` first. In an `expect`, a missing row fails the line.
 *Why:* a missing row is a case, not an error that appears later.
 
-**17. A name whose kind a program does not fix is open, never wrong.**
-*Forbids:* refusing a program for what it did not say. The checker is gradual: it refuses what it can show is wrong and does not guess the rest.
+**17. Every kind is known, by inference where the program does not write it.**
+*Forbids:* a value whose kind nothing says. A shared value takes its kind from its start and from every write of its effects and tests; a written kind says what it holds, `List[Item]`; a query names the kind of its rows; the first step of a `migrate` says the fields it reads, with their kinds, which the log is held to when it opens. A mistake is found before the program runs, and `check --fix` writes the kind where the compiler knows it. Changed with C1 of the [foundation roadmap](foundation-roadmap.md) on 17 December 2026; before, a name whose kind the program did not fix was open, never wrong.
 
 ## Bounded work
 
@@ -120,5 +120,5 @@ On 15 December 2026 the owner decided that Skelpy is rebuilt in Rust on a runtim
 - **Rule 6.** An effect may ask a model, a service, a database, or a device, and then write the state: the wait comes before its transaction opens, and what came back is kept in its event. *Why:* a call and its result took two effects. *What stays:* no row is held while an effect waits, a replay never asks again, and a secret is still never stored, shown, or sent.
 - **Rules 8 and 18.** The numbers of a bound are the program's, written where they apply, with today's as the defaults: a flow pages past 100 rows, and a `declassify` says its threshold, never below three. *Why:* one number cannot fit every program. *What stays:* every commit, window, and wait has a bound, and the map says each one a program changed.
 - **Rule 11.** A local may be declared again, `let total = total + line.price`. *Why:* it is how a computation is written in Rust and in most languages. *What stays:* `caller`, `operator`, `clock`, and every declaration mean one thing.
-- **Rule 17.** Every kind is known, by inference where the program does not write it. *Why:* a mistake is found before the program runs, and the runtime does not check what the compiler knows. *What it replaces:* a name whose kind is open; `check --fix` writes the kind it found.
+- **Rule 17.** Every kind is known, by inference where the program does not write it. *Why:* a mistake is found before the program runs, and the runtime does not check what the compiler knows. *What it replaces:* a name whose kind is open; `check --fix` writes the kind it found. Built with C1, 17 December 2026, and written above.
 - **Rule 20.** Any client and the server are one program: the contract between them is made from the program, never a second schema or an API written by hand, and a client that draws in its own way writes its look in its own language, as a view writes HTML and CSS. *Why:* a program is reached by applications, terminals, systems, and devices, not only by a browser.

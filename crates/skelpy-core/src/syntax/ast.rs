@@ -1067,6 +1067,9 @@ pub struct Migrate {
     pub from: i64,
     /// To this one.
     pub to: i64,
+    /// The fields of the row as it was that the first step reads, each with its kind, `(price: Int)`: the program no
+    /// longer declares the record they were of.
+    pub reads: Option<Vec<Param>>,
     /// How.
     pub body: Expr,
 }

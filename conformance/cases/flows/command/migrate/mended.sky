@@ -1,0 +1,22 @@
+record Box {
+  id: Id
+  size: Int
+}
+
+migrate Box 1 -> 2 (id: Id, w: Int) {
+  Box { id: id, width: w }
+}
+
+migrate Box 2 -> 3 {
+  Box { id: id, size: width }
+}
+
+migrate Box 3 -> 4 {
+  Box { id: id, size: if size > 0 { size } else { 1 } }
+}
+
+migrate Box 4 -> 5 {
+  Box { id: id, size: size }
+}
+
+shared boxes: List[Box] = []

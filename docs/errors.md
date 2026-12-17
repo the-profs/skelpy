@@ -110,6 +110,36 @@ shared items: List[Item] = []
 pure listed(id: Id) -> Bool { items[id] is some }
 ```
 
+## migrate-reads
+
+A step of a `migrate` reads the record as it was, which the program no longer declares. The first step says the fields it reads, with their kinds as the log holds them, `migrate Order 1 -> 2 (id: Id, price: Int)`; a later step reads what the step before it made, and says nothing. A step before the last is a record literal, the record as it was at its version. When a log holds rows of a record that changed without a step, opening it says the step to write, with the fields its rows hold.
+
+```sky wrong
+record Order {
+  id: Id
+  total: Money[eur]
+}
+
+migrate Order 1 -> 2 {
+  Order { id: id, total: price eur }
+}
+
+shared orders: List[Order] = []
+```
+
+```sky
+record Order {
+  id: Id
+  total: Money[eur]
+}
+
+migrate Order 1 -> 2 (id: Id, price: Int) {
+  Order { id: id, total: price eur }
+}
+
+shared orders: List[Order] = []
+```
+
 ## row-key
 
 A collection is read and written by the id of a row, and a row is a record with an `id`. A list of anything else is read by a position, and a shared one never, since a position moves when someone else writes it. So a value kept by an `Id` is a field of a record.

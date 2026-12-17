@@ -789,6 +789,9 @@ impl Resolver<'_> {
             }
             ItemKind::Migrate(migrate) => {
                 migrate.record = self.reference(&migrate.record.clone(), &span);
+                for param in migrate.reads.iter_mut().flatten() {
+                    self.ty(&mut param.ty);
+                }
                 self.expr(&mut migrate.body);
             }
             ItemKind::View(view) => {

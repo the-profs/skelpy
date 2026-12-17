@@ -4,7 +4,7 @@ record Line was Order {
   note: Text
 }
 
-migrate Line 1 -> 2 { Line { id: id, qty: qty, note: "" } }
+migrate Line 1 -> 2 (id: Id, qty: Int) { Line { id: id, qty: qty, note: "" } }
 
 shared orders: List[Line] = []
 

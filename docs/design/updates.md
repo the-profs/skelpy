@@ -10,7 +10,7 @@ A new version is a new program, or a new binary of it. To run it, the operator s
 
 `skelpy check app.sky --log shop.sky.log` reads the log, also while a server holds it, and says what the program would lose of it, each with its place and the fix. It changes nothing, and it is what a new version runs before it takes over. It refuses:
 
-- A record whose fields changed without a `migrate`, or a record the log holds rows of that the program no longer declares, as opening the log refuses today.
+- A record whose fields changed without a `migrate`, or a record the log holds rows of that the program no longer declares, as opening the log refuses today; the mistake writes the first step with the fields the log's rows hold, `migrate Order 1 -> 2 (id: Id, price: Int) { Order { ... } }`. A first step that reads a field as another kind than the log holds, a row that does not hold what it reads, a step that stops on a row, and, in a log written before its header kept the fields of records, a row that is not a record of the program, are refused too.
 - A stored name, a `shared`, a `replica`, or a relation's collection, that the log holds and the program neither declares nor names with `was`. A name dropped on purpose is said so in the program, `retired orders`, so the loss is written where it is reviewed; its history stays in the log, and nothing reads it.
 - A message, a job of `after` or `every`, or an `else`, waiting in the log for an effect the program no longer has, or whose parameters are no longer the ones it was sent with.
 - A write waiting for a connection the program no longer has, under its name or a `was`.
