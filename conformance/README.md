@@ -228,7 +228,7 @@ that ports that code, whose *Done when* waits on it. A program each test loads i
 | `address` | harvest, flows: a screen with an argument, back, a refused screen | B6 and B8, addresses read back |
 | `aggregate` | harvest; `spec/eval.jsonl` | B4, the values of a mean and of a map, in `crates/skelpy-core/src/eval/machine.rs`; B6, the totals as they move |
 | `ai` | flows: `mcp`, `map`, `check --json` | B10, the tools' inside |
-| `alignment`, `docs` | none: they hold the repository's documents | B12, into the workspace, with what they check |
+| `alignment`, `docs` | none: they hold the repository's documents | B12: the programs of the documents, by `crates/skelpy/tests/documents.rs`; what the documents say of the repository, into the workspace at the switch |
 | `boundary` | flows: refused routes, frames, and addresses | B6 and B8, the limits of a call and a window |
 | `build` | none yet: `build` writes servers for each system | B10, with a case of the built server |
 | `cli` | flows: the command, its help, and its mistakes | B10 |
