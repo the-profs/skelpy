@@ -592,7 +592,7 @@ bare-aggregate-text ::= aggregate-name space? arguments-text
 aggregate-text-record-bare-aggregate ::= "fold" space? "(" space? full-text space? "," space? full-text space? ")" space? "{" space? name space? "," space? name space "in" space expr-text-record-bare-aggregate space? "}" | "sum" space? "(" space? full-text (space? "," space? full-text)? space? ")" space? "{" space? name space "in" space expr-text-record-bare-aggregate (space "where" space expr-text-record-bare-aggregate)? space? "}" | ("map" | "count" | "mean") space? "(" space? full-text space? ")" space? "{" space? name space "in" space expr-text-record-bare-aggregate (space "where" space expr-text-record-bare-aggregate)? space? "}" | ("first" | "last") space? "(" space? full-text space? ")" space? "{" space? name space "in" space expr-text-record-bare-aggregate space? "}" (line-space? "by" space name)?
 was ::= "was" space qname (space? "," space? qname)*
 replica ::= "replica" space name space "of" space qname space? "=" space? value (space was)?
-record-declaration ::= "record" space name (space was)? space? "{" (space? fields)? space? "}"
+record-declaration ::= "record" space name (space "of" space qname)? (space was)? space? "{" (space? fields)? space? "}"
 fields ::= field-name (new-line field-name | space? "," space? field-name | space field-unkept)* (space? ",")?
 # field(name)
 field-name ::= (name | "personal" space name space "of" space name) space? ":" space? type (line-space field-clause)*
@@ -1017,7 +1017,7 @@ pure ::= "pure" space name space? parameters space? "->" space? type (space purp
 parameters ::= "(" (space? parameter (space? "," space? parameter)*)? space? ")"
 parameter ::= (name | "personal" space name space "of" space name) space? ":" space? ("secret" | type)
 effect ::= "effect" space name space? parameters (space? "->" space? type)? (space effect-clause)* (space was)? space? statements
-effect-clause ::= "locks" space qname | "reads" space qname (space? "[" space? value space? "]")? | purposes | "outside" space "tenant" | "across" space "tenants"
+effect-clause ::= "locks" space qname (space? "[" space? name space? "]")? | "reads" space qname (space? "[" space? value space? "]")? | purposes | "outside" space "tenant" | "across" space "tenants"
 statements ::= "{" (space? statement (new-line statement | line-space statement-on-line)*)? space? "}"
 statement ::= keyword-statement | for-statement | named-statement-statement-name-text
 keyword-statement ::= "allow" space value | "reject" space? text | "forget" space value | after | "stop" space qname space? arguments-text | "drop" space path-statement-name | "at" space duration space? statements | "gate" space name space "key" space? plain space? statements | "queue" space name space "full" space? statements | "let" space name space? "=" space? (value | acting-name) | if-statement | "session" space name | "close" space "session" space name | "database" line-space qname (space "from" space? plain | space? plain) | tell | "expect" space ("failure" space qname | "reject" space? plain | value)

@@ -5,6 +5,7 @@
 #![allow(clippy::missing_panics_doc)]
 
 pub mod compile;
+pub mod domain;
 pub mod effects;
 pub mod expand;
 pub mod expr;

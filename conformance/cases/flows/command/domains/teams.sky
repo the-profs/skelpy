@@ -1,0 +1,71 @@
+record Company {
+  id: Id
+  name: Text
+}
+
+tenant Company members Member
+
+record Member {
+  id: Id
+  person: Id
+}
+
+record Project {
+  id: Id
+  title: Text
+  done: Int
+}
+
+record Task of Project {
+  id: Id
+  title: Text
+  done: Bool
+}
+
+shared companies: List[Company] = []
+shared members: List[Member] = []
+shared projects: List[Project] = []
+shared tasks: List[Task] = []
+
+effect start(name: Text) outside tenant {
+  allow anyone
+  let id = Id.new()
+  companies[id] <- Company { id: id, name: name }
+  let m = Id.new()
+  members[m] <- Member { id: m, person: caller, company: id }
+  id
+}
+
+effect add_project(title: Text) {
+  allow anyone
+  let p = Id.new()
+  projects[p] <- Project { id: p, title: title, done: 0 }
+  let t = Id.new()
+  tasks[t] <- Task { id: t, project: p, title: "first", done: false }
+  p
+}
+
+effect finish(project: Id, task: Id) locks projects[project] {
+  allow anyone
+  if tasks[task] is some(t) {
+    tasks[task] <- Task { id: task, title: t.title, done: true }
+  }
+  let n = count(tasks) { t in t.done }
+  if projects[project] is some(p) {
+    projects[project] <- Project { id: project, title: p.title, done: n }
+  }
+}
+
+test "tasks of a project in a company" {
+  session anna
+  let acme = start("Acme") as anna
+  let p = add_project("site") as anna in acme
+  let q = add_project("app") as anna in acme
+  let t = first(tasks) { x in x.project == p }
+  if t is some(found) {
+    finish(p, found.id) as anna in acme
+  }
+  expect projects[p].done == 1
+  expect projects[q].done == 0
+  expect count(tasks) { x in x.done } == 1
+}

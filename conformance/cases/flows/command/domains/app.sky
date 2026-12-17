@@ -1,0 +1,68 @@
+record Order {
+  id: Id
+  owner: Id
+  total: Int
+}
+
+record Line of Order {
+  id: Id
+  product: Text
+  price: Int
+}
+
+shared orders: List[Order] = []
+shared lines: List[Line] = []
+
+effect open(product: Text, price: Int) {
+  allow anyone
+  let o = Id.new()
+  orders[o] <- Order { id: o, owner: caller, total: price }
+  let l = Id.new()
+  lines[l] <- Line { id: l, order: o, product: product, price: price }
+  o
+}
+
+effect add_line(order: Id, product: Text, price: Int) locks orders[order] {
+  allow anyone
+  let id = Id.new()
+  lines[id] <- Line { id: id, product: product, price: price }
+  if orders[order] is some(o) {
+    orders[order] <- Order { id: order, owner: o.owner, total: o.total + price }
+  }
+}
+
+effect recount(order: Id) locks orders[order] {
+  allow anyone
+  let total = sum(lines, 0) { l in l.price }
+  if orders[order] is some(o) {
+    orders[order] <- Order { id: order, owner: o.owner, total: total }
+  }
+}
+
+effect shut(order: Id) locks orders[order] {
+  allow anyone
+  drop orders[order]
+}
+
+replica all_lines of lines = []
+
+effect report() reads all_lines {
+  allow anyone
+  count(all_lines) { l in true }
+}
+
+test "an order with its lines" {
+  session anna
+  let o = open("tea", 3) as anna
+  add_line(o, "cake", 4) as anna
+  let p = open("coffee", 2) as anna
+  add_line(p, "milk", 1) as anna
+  recount(o) as anna
+  expect orders[o].total == 7
+  expect count(lines) { l in l.order == o } == 2
+  expect count(lines) { l in true } == 4
+  shut(o) as anna
+  expect orders[o] is none
+  expect count(lines) { l in true } == 2
+  expect count(lines) { l in l.order == p } == 2
+}

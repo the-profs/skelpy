@@ -6,6 +6,7 @@ Versions follow `major.minor.patch`. The number in `Cargo.toml` is the latest re
 
 ### Added
 
+- Rows that are one thing are one domain, written in one transaction ([design](docs/design/domains.md#domains-of-several-rows), [reference](docs/reference.md#crossing), design limits rule 1): `record Line of Order` adds the field `order`, and `effect add_line(order: Id, ...) locks orders[order]` reads that order's lines as the collection, fills the field of each line it makes, and writes them with the order. An effect that makes an order makes its first lines with it, dropping the order drops its lines, and the domain is placed on the node of its order. What reaches a domain's rows from outside it does not compile ([domain](docs/errors.md#domain)).
 - A local is declared again by a `let`, as in Rust, `let total = total + line.price` ([reference](docs/reference.md#names), design limits rule 11): a parameter, a `let`, a row of a `for`, or a name a test of `if` holds, from its line to the end of its block. A declaration of the program, a session, `caller`, `operator`, and `clock` still mean one thing, and every rule read from names, a key made with `Id.new()` among them, reads the local each line means.
 
 ### Changed

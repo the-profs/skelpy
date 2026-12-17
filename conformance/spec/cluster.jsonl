@@ -16,6 +16,18 @@
 {"file":"flows/command/daily/app.sky","test":"a day the clock does not reach runs nothing","nodes":3,"seed":1,"broken":null,"steps":11,"trace":"855e8623445fca36d1806992"}
 {"file":"flows/command/daily/app.sky","test":"a day the clock does not reach runs nothing","nodes":3,"seed":2,"broken":null,"steps":11,"trace":"63dba71bacbe39b34f8c6dcd"}
 {"file":"flows/command/daily/app.sky","test":"a day the clock does not reach runs nothing","nodes":3,"seed":3,"broken":null,"steps":13,"trace":"1a6317e475b37261549fe8ee"}
+{"file":"flows/command/domains/app.sky","test":"an order with its lines","nodes":2,"seed":1,"broken":null,"steps":31,"trace":"915bdab0e08d0945581c750f"}
+{"file":"flows/command/domains/app.sky","test":"an order with its lines","nodes":2,"seed":2,"broken":null,"steps":31,"trace":"159ad9ed67ecac8c9af71fb9"}
+{"file":"flows/command/domains/app.sky","test":"an order with its lines","nodes":2,"seed":3,"broken":null,"steps":23,"trace":"c7a032a199d0edc916f533b1"}
+{"file":"flows/command/domains/app.sky","test":"an order with its lines","nodes":3,"seed":1,"broken":null,"steps":38,"trace":"d0127543fa21193a88636ce6"}
+{"file":"flows/command/domains/app.sky","test":"an order with its lines","nodes":3,"seed":2,"broken":null,"steps":42,"trace":"3199d56488732533f638bd37"}
+{"file":"flows/command/domains/app.sky","test":"an order with its lines","nodes":3,"seed":3,"broken":null,"steps":30,"trace":"1bb1ea80606a12d7e59ed613"}
+{"file":"flows/command/domains/teams.sky","test":"tasks of a project in a company","nodes":2,"seed":1,"broken":null,"steps":27,"trace":"f55a6d836a37da1e8cf2df5f"}
+{"file":"flows/command/domains/teams.sky","test":"tasks of a project in a company","nodes":2,"seed":2,"broken":null,"steps":29,"trace":"b0d6ae06914731bd3959bf23"}
+{"file":"flows/command/domains/teams.sky","test":"tasks of a project in a company","nodes":2,"seed":3,"broken":null,"steps":21,"trace":"44dfff3da976e9333fc7b4bc"}
+{"file":"flows/command/domains/teams.sky","test":"tasks of a project in a company","nodes":3,"seed":1,"broken":null,"steps":30,"trace":"fa8470d8d1f28ca5c3767871"}
+{"file":"flows/command/domains/teams.sky","test":"tasks of a project in a company","nodes":3,"seed":2,"broken":"expected projects[p].done == 1 at seq 3","steps":29,"trace":"f718b4c5008268a4add7acc4"}
+{"file":"flows/command/domains/teams.sky","test":"tasks of a project in a company","nodes":3,"seed":3,"broken":"expected projects[p].done == 1 at seq 0","steps":19,"trace":"de20f95fad35eb042a4ba7df"}
 {"file":"flows/command/every/app.sky","test":"a job of every whose period is shorter than a second runs once for each period, each at its time","nodes":2,"seed":1,"broken":"expected runs == 8 at seq 0","steps":13,"trace":"71cde199a4d58d0cb051fc79"}
 {"file":"flows/command/every/app.sky","test":"a job of every whose period is shorter than a second runs once for each period, each at its time","nodes":2,"seed":2,"broken":null,"steps":8,"trace":"09f1a5ed74d054ccc8c353d5"}
 {"file":"flows/command/every/app.sky","test":"a job of every whose period is shorter than a second runs once for each period, each at its time","nodes":2,"seed":3,"broken":"expected runs == 4 at seq 0","steps":10,"trace":"ceb4ba7ca16601f5813f90a6"}

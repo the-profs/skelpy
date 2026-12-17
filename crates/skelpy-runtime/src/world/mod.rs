@@ -206,6 +206,12 @@ pub(crate) struct State {
     pub(crate) place: Option<tenant::Place>,
     pub(crate) guest: bool,
     pub(crate) views: Vec<std::cell::OnceCell<Value>>,
+    /// Of each collection of the rows of a domain, the place of its roots and the field its rows belong to one by; the
+    /// domain the call now running works in, its roots' place and its root's Id; and each collection of it as the call
+    /// reads it, found when first read.
+    pub(crate) domain_of: Vec<Option<(usize, Arc<str>)>>,
+    pub(crate) domain: Option<(usize, Value)>,
+    pub(crate) in_domain: Vec<std::cell::OnceCell<Value>>,
     /// On a node of a cluster, what it last received of the other nodes' state; and, found when first read, each name
     /// with the copy: a replica as an effect reads it, and every name as a window of the node reads it, when `seeing`.
     pub(crate) copies: Option<node::Copies>,
@@ -254,6 +260,16 @@ impl State {
             secrets,
             material: prog.secrets().map(material).collect(),
             by,
+            domain_of: c
+                .shared
+                .iter()
+                .map(|name| {
+                    let (roots, field) = prog.domains.of(name)?;
+                    Some((*c.shared_at.get(roots)?, Arc::from(field)))
+                })
+                .collect(),
+            domain: None,
+            in_domain: (0..count).map(|_| std::cell::OnceCell::new()).collect(),
             place: None,
             guest: false,
             views: (0..count).map(|_| std::cell::OnceCell::new()).collect(),
@@ -271,6 +287,7 @@ impl State {
     /// What was found of the names as they are read is found again: the state or the copy changed.
     pub(crate) fn unsee(&mut self) {
         self.views.iter_mut().for_each(|view| *view = std::cell::OnceCell::new());
+        self.in_domain.iter_mut().for_each(|view| *view = std::cell::OnceCell::new());
         self.seen.iter_mut().for_each(|seen| *seen = std::cell::OnceCell::new());
     }
 
@@ -299,12 +316,30 @@ impl State {
         if let Some(written) = self.draft.as_ref().and_then(|draft| draft[at].as_ref()) {
             return written;
         }
+        // Inside a domain, a collection of its rows is the rows of its root.
+        if let (Some((roots, key)), Some((of, field))) = (&self.domain, &self.domain_of[at])
+            && roots == of
+        {
+            return self.in_domain[at]
+                .get_or_init(|| tenant::view_of(field, self.placed(at), &tenant::Place::Inside(key.clone())));
+        }
+        self.placed(at)
+    }
+
+    // A shared value as the place of the call now running reads it: of a kept collection, the organisation's rows.
+    pub(crate) fn placed(&self, at: usize) -> &Value {
         match (&self.place, &self.by[at]) {
             (Some(place), Some(by)) if *place != tenant::Place::Across => {
                 self.views[at].get_or_init(|| tenant::view_of(by, self.own(at), place))
             }
             _ => self.own(at),
         }
+    }
+
+    /// The domain the calls work in from now, and the one before; what a call read there is read again.
+    pub(crate) fn set_domain(&mut self, domain: Option<(usize, Value)>) -> Option<(usize, Value)> {
+        self.in_domain.iter_mut().for_each(|view| *view = std::cell::OnceCell::new());
+        std::mem::replace(&mut self.domain, domain)
     }
 
     /// The place the calls run in from now, and the one before; what a call read there is read again.

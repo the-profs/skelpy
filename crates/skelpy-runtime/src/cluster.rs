@@ -148,12 +148,12 @@ impl Placed {
         self.node_of_call(&job.name, &job.args, clock, job.tenant.as_ref()).to_string()
     }
 
-    /// Whether this node holds a name: one spread by row or by organisation, or a group on this node.
+    /// Whether this node holds a name: one spread by row, by organisation, or by domain, or a group on this node.
     #[must_use]
     pub fn holds_name(&self, name: &str) -> bool {
         use skelpy_core::check::place::Placement;
         match self.placement(name) {
-            Some(Placement::Row | Placement::Org) => true,
+            Some(Placement::Row | Placement::Org | Placement::Domain(_)) => true,
             Some(Placement::Group(group)) => self.node_of(&group_domain(group)) == self.own,
             None => false,
         }

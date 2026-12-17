@@ -103,6 +103,7 @@ fn compile_linked(mut items: Vec<Item>) -> Result<Program> {
     let mut prog = index_items(items)?;
     found.attempt(settle_tenant(&mut prog));
     found.attempt(settle_relations(&mut prog));
+    found.attempt(super::domain::settle_domains(&mut prog));
     found.settle()?;
     // The names the program's components and setups make, numbered from the first for each program.
     let made = Made::new();
@@ -543,6 +544,21 @@ fn makes_organisation(prog: &Program, effect: &ast::Effect, identities: &BTreeSe
         && rows.iter().all(|(collection, _)| *collection == tenant.collection || tenant.scoped.contains(collection))
 }
 
+// An effect that makes the root of a domain with its first rows: one new root, and new rows of that domain.
+fn makes_domain(prog: &Program, identities: &BTreeSet<String>) -> bool {
+    let rows: Vec<(&str, &str)> = identities.iter().map(|key| key.split_once('\0').unwrap_or((key, ""))).collect();
+    let roots: Vec<&str> = rows
+        .iter()
+        .filter(|(collection, _)| prog.domains.roots.contains(collection))
+        .map(|(collection, _)| *collection)
+        .collect();
+    let [root] = roots.as_slice() else { return false };
+    rows.iter().all(|(collection, who)| {
+        who.starts_with("fresh:")
+            && (collection == root || prog.domains.of(collection).is_some_and(|(roots, _)| roots == *root))
+    })
+}
+
 fn check_effects(prog: &Program) -> Result<()> {
     for (name, at) in prog.effects.iter() {
         let effect = prog.effect(name).expect("an effect");
@@ -554,6 +570,7 @@ fn check_effects(prog: &Program) -> Result<()> {
         if found.identities.len() > 1
             && !makes_organisation(prog, effect, &found.identities)
             && !makes_with_ties(prog, effect, &found.identities)
+            && !makes_domain(prog, &found.identities)
         {
             let shown: Vec<String> = found.identities.iter().map(|key| show_identity(key)).collect();
             return fail(span, format!("effect {name} touches {}", shown.join(" and ")));

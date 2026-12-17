@@ -114,6 +114,55 @@ pub(crate) fn merge_into(
         return Ok((after.clone(), Touched::Whole));
     }
     let by = by_field(tenant, name);
+    // A row made inside an organisation is its own, which the compiler filled; outside any, only an organisation.
+    let own = |row: &Value| -> Result<(), String> {
+        match place {
+            Place::Inside(id) if !belongs(by, row, id) => {
+                Err(format!("a row of {name} that is not this organisation's"))
+            }
+            Place::Outside if !tenant.organisations.contains(name) && !fresh.iter().any(|id| belongs(by, row, id)) => {
+                Err(format!("a row of {name} of an organisation the call did not make"))
+            }
+            _ => Ok(()),
+        }
+    };
+    let ours = |held: &Value| match place {
+        Place::Inside(id) => belongs(by, held, id),
+        _ => false,
+    };
+    merge_rows(whole, before, after, &own, &ours).map_err(|why| {
+        if why.is_empty() { format!("{name} has a row of that Id in another organisation") } else { why }
+    })
+}
+
+/// What a call in a domain wrote of a collection of its rows, put back among the rows of the other domains, as an
+/// organisation's are: a row it makes is its root's, which the compiler filled, and a row of another domain is not its
+/// to write.
+pub(crate) fn merge_domain(
+    name: &str,
+    by: &str,
+    whole: &Value,
+    before: &Value,
+    after: &Value,
+    key: &Value,
+) -> Result<(Value, Touched), String> {
+    let own = |row: &Value| -> Result<(), String> {
+        if belongs(by, row, key) { Ok(()) } else { Err(format!("a row of {name} of another domain")) }
+    };
+    merge_rows(whole, before, after, &own, &|held: &Value| belongs(by, held, key))
+        .map_err(|why| if why.is_empty() { format!("{name} has a row of that Id in another domain") } else { why })
+}
+
+// The rows a call wrote of the part of a collection it read, put back in the whole: each row it dropped gone, each it
+// changed where it is, each it made at the end, when it is one it may write (`own`), over a row of that Id only when
+// that one was its to see (`ours`), and an empty reason when it was not; with the slots it touched.
+fn merge_rows(
+    whole: &Value,
+    before: &Value,
+    after: &Value,
+    own: &dyn Fn(&Value) -> Result<(), String>,
+    ours: &dyn Fn(&Value) -> bool,
+) -> Result<(Value, Touched), String> {
     let read = before.items().clone();
     let wrote = after.items().clone();
     let (read_at, wrote_at) = (pointers(&read), pointers(&wrote));
@@ -133,26 +182,10 @@ pub(crate) fn merge_into(
         if holds(&read, row, &read_at) {
             continue;
         }
-        // A row made inside an organisation is its own, which the compiler filled; outside any, only an organisation.
-        if let Place::Inside(id) = place
-            && !belongs(by, row, id)
-        {
-            return Err(format!("a row of {name} that is not this organisation's"));
-        }
-        if *place == Place::Outside
-            && !tenant.organisations.contains(name)
-            && !fresh.iter().any(|id| belongs(by, row, id))
-        {
-            return Err(format!("a row of {name} of an organisation the call did not make"));
-        }
-        let found = at(&rows, row);
-        if let Some(slot) = found {
-            let other = match place {
-                Place::Inside(id) => !rows.row(slot).is_some_and(|held| belongs(by, held, id)),
-                _ => true,
-            };
-            if other {
-                return Err(format!("{name} has a row of that Id in another organisation"));
+        own(row)?;
+        if let Some(slot) = at(&rows, row) {
+            if !rows.row(slot).is_some_and(ours) {
+                return Err(String::new());
             }
             rows = rows.set(slot, row.clone());
             touched.push(slot);
@@ -272,6 +305,7 @@ impl World {
     // What a call wrote of the collections of an organisation, put back among the rows it did not see. One that wrote a
     // row that is not its own is refused, and the server log says which.
     pub(crate) fn put_back(&mut self) -> Result<(), Thrown> {
+        self.put_back_domain()?;
         let (Some(tenant), Some(place)) = (self.prog.tenant.clone(), self.st.place.clone()) else { return Ok(()) };
         let Some(mut writes) = self.writes.take() else { return Ok(()) };
         let fresh = match place {
@@ -304,6 +338,72 @@ impl World {
                         detail: Some(format!("{why}, which the call does not write")),
                     });
                 }
+            }
+        }
+        self.writes = Some(writes);
+        Ok(())
+    }
+}
+
+impl World {
+    // What a call in a domain wrote of the collections of its rows, put back among the rows of the other domains, as
+    // the place of the call reads them; and, when it dropped its root, its rows dropped with it.
+    fn put_back_domain(&mut self) -> Result<(), Thrown> {
+        let Some((roots, key)) = self.st.domain.clone() else { return Ok(()) };
+        let Some(mut writes) = self.writes.take() else { return Ok(()) };
+        let tenant = self.prog.tenant.clone();
+        for (at, value) in &mut writes {
+            let Some((of, by)) = self.st.domain_of[*at].clone() else { continue };
+            if of != roots {
+                continue;
+            }
+            let name = self.c.shared[*at].clone();
+            let base = self.st.placed(*at).clone();
+            let before = view_of(&by, &base, &Place::Inside(key.clone()));
+            match merge_domain(&name, &by, &base, &before, value, &key) {
+                Ok((merged, touched)) => {
+                    *value = merged;
+                    if !tenant.as_ref().is_some_and(|tenant| kept(tenant, &name)) {
+                        self.touched[*at] = Some(touched);
+                    }
+                }
+                Err(why) => {
+                    self.writes = Some(writes);
+                    return Err(Thrown::Halt {
+                        failure: "forbidden".into(),
+                        detail: Some(format!("{why}, which the call does not write")),
+                    });
+                }
+            }
+        }
+        // A root dropped takes the rows of its domain: each collection of them, as it is now, without them.
+        let dropped = writes
+            .iter()
+            .rev()
+            .find(|(at, _)| *at == roots)
+            .is_some_and(|(_, value)| value.items().find(&key).is_none());
+        if dropped {
+            for at in 0..self.c.shared.len() {
+                let Some((of, by)) = self.st.domain_of[at].clone() else { continue };
+                if of != roots {
+                    continue;
+                }
+                let name = self.c.shared[at].clone();
+                let base = match writes.iter().rev().find(|(one, _)| *one == at) {
+                    Some((_, value)) => value.clone(),
+                    None => self.st.placed(at).clone(),
+                };
+                let before = view_of(&by, &base, &Place::Inside(key.clone()));
+                if before.items().is_empty() {
+                    continue;
+                }
+                let empty = Value::List(List::new());
+                let (merged, touched) = merge_domain(&name, &by, &base, &before, &empty, &key)
+                    .map_err(|why| Thrown::Halt { failure: "forbidden".into(), detail: Some(why) })?;
+                if !tenant.as_ref().is_some_and(|tenant| kept(tenant, &name)) {
+                    self.touched[at] = Some(touched);
+                }
+                writes.push((at, merged));
             }
         }
         self.writes = Some(writes);

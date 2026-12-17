@@ -1,0 +1,30 @@
+record Order {
+  id: Id
+  total: Int
+}
+
+record Line of Order {
+  id: Id
+  price: Int
+}
+
+shared orders: List[Order] = []
+shared lines: List[Line] = []
+
+effect add_line(order: Id, price: Int) {
+  allow anyone
+  let id = Id.new()
+  lines[id] <- Line { id: id, order: order, price: price }
+}
+
+effect other(order: Id, next: Id) locks orders[order] {
+  allow anyone
+  if orders[next] is some(o) {
+    reject "taken"
+  }
+}
+
+effect all() locks lines {
+  allow anyone
+  reject "no"
+}

@@ -198,6 +198,8 @@ pub(crate) struct EffectCode {
     pub(crate) body: Vec<St>,
     pub(crate) slots: usize,
     pub(crate) needs: Vec<QueueNeed>,
+    // The domain it works in: the place of the collection of its roots, and of the parameter that names its root.
+    pub(crate) domain: Option<(usize, usize)>,
 }
 
 /// A test: its name, its lines, and how many places its frame has.
@@ -404,6 +406,10 @@ impl Compiled {
             body,
             slots: scope.max,
             needs,
+            domain: effect.domain.as_ref().and_then(|domain| {
+                let roots = *self.shared_at.get(domain.collection.as_str())?;
+                Some((roots, effect.params.iter().position(|param| param.name == domain.param)?))
+            }),
         }
     }
 

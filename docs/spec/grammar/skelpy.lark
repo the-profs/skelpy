@@ -282,8 +282,9 @@ _aggregate_text_record_bare_aggregate_1: (SPACE "where" SPACE expr_text_record_b
 was: "was" SPACE qname _was_1
 _was_1: (_module_2 "," _module_2 qname)*
 replica: "replica" SPACE NAME SPACE "of" SPACE qname _module_2 "=" _module_2 value _shared_2
-record_declaration: "record" SPACE NAME _shared_2 _module_2 "{" _record_declaration_1 _module_2 "}"
-_record_declaration_1: (_module_2 fields)?
+record_declaration: "record" SPACE NAME _record_declaration_1 _shared_2 _module_2 "{" _record_declaration_2 _module_2 "}"
+_record_declaration_1: (SPACE "of" SPACE qname)?
+_record_declaration_2: (_module_2 fields)?
 fields: field_name _fields_1 _record_text_2
 _fields_1: (NEW_LINE field_name | _module_2 "," _module_2 field_name | SPACE field_unkept)*
 # field(name)
@@ -334,8 +335,9 @@ _parameter_1: "secret" | type
 effect: "effect" SPACE NAME _module_2 parameters _effect_1 _effect_2 _shared_2 _module_2 statements
 _effect_1: (_module_2 "->" _module_2 type)?
 _effect_2: (SPACE effect_clause)*
-effect_clause: "locks" SPACE qname | "reads" SPACE qname _effect_clause_1 | purposes | "outside" SPACE "tenant" | "across" SPACE "tenants"
-_effect_clause_1: (_module_2 "[" _module_2 value _module_2 "]")?
+effect_clause: "locks" SPACE qname _effect_clause_1 | "reads" SPACE qname _effect_clause_2 | purposes | "outside" SPACE "tenant" | "across" SPACE "tenants"
+_effect_clause_1: (_module_2 "[" _module_2 NAME _module_2 "]")?
+_effect_clause_2: (_module_2 "[" _module_2 value _module_2 "]")?
 statements: "{" _statements_2 _module_2 "}"
 _statements_1: (NEW_LINE statement | LINE_SPACE statement_on_line)*
 _statements_2: (_module_2 statement _statements_1)?

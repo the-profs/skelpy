@@ -110,6 +110,55 @@ shared items: List[Item] = []
 pure listed(id: Id) -> Bool { items[id] is some }
 ```
 
+## domain
+
+Rows that are one thing, an order with its lines, are one domain: `record Line of Order` says each line belongs to an order, by a field the compiler adds, `order`, and an effect that works in an order's domain says so, `locks orders[order]`. In it, `lines` are that order's lines, and a line it makes is the order's, which the server fills. Rows of a domain are reached through it: an effect of no domain, or of another, reaches no line, and nothing holds the lines or the orders whole, which are each on the node of their root; a replica reads them all. An effect that makes an order writes its first lines with it, each saying `order: o`, the `Id` made for the order.
+
+```sky wrong
+record Order {
+  id: Id
+  total: Int
+}
+
+record Line of Order {
+  id: Id
+  price: Int
+}
+
+shared orders: List[Order] = []
+shared lines: List[Line] = []
+
+effect add_line(order: Id, price: Int) {
+  allow anyone
+  let id = Id.new()
+  lines[id] <- Line { id: id, order: order, price: price }
+}
+```
+
+```sky
+record Order {
+  id: Id
+  total: Int
+}
+
+record Line of Order {
+  id: Id
+  price: Int
+}
+
+shared orders: List[Order] = []
+shared lines: List[Line] = []
+
+effect add_line(order: Id, price: Int) locks orders[order] {
+  allow anyone
+  let id = Id.new()
+  lines[id] <- Line { id: id, price: price }
+  if orders[order] is some(o) {
+    orders[order] <- Order { id: order, total: o.total + price }
+  }
+}
+```
+
 ## migrate-reads
 
 A step of a `migrate` reads the record as it was, which the program no longer declares. The first step says the fields it reads, with their kinds as the log holds them, `migrate Order 1 -> 2 (id: Id, price: Int)`; a later step reads what the step before it made, and says nothing. A step before the last is a record literal, the record as it was at its version. When a log holds rows of a record that changed without a step, opening it says the step to write, with the fields its rows hold.
