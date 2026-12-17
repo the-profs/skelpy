@@ -7,14 +7,14 @@ use skelpy_core::hash::Sha256;
 use skelpy_core::log::sqlite::{Database, Unread};
 use skelpy_core::map::Map;
 use skelpy_core::value::{Locked, Personal, Value};
-use std::collections::HashMap;
+
 use std::sync::{Arc, Mutex, PoisonError};
 
 /// The keys of the people of a log, each as 64 small hex digits, by its subject: the 32 small hex digits of a
 /// person's `Id`, or, for a value the program keeps for a time, those digits, `@`, and the end of its day.
 #[derive(Default)]
 pub struct Keys {
-    by_subject: HashMap<String, String>,
+    by_subject: Map<String, String>,
     // The name of a world that is the same on every machine, whose keys are made from it.
     origin: Option<String>,
     // The subjects whose keys were made since they were last taken, which a store writes before the events sealed
