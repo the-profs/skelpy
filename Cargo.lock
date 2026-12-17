@@ -1304,6 +1304,7 @@ dependencies = [
 name = "skelpy-core"
 version = "0.5.0"
 dependencies = [
+ "crc32fast",
  "foldhash",
  "regex",
  "serde_json",

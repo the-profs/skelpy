@@ -31,6 +31,8 @@ skelpy-client = { path = "crates/skelpy-client" }
 # A hash of keys an order of magnitude cheaper than SipHash, seeded at random in each process.
 foldhash = "0.2"
 sha2 = "0.11"
+# The sum of a frame of the log, with the processor's instructions for CRC-32 where it has them.
+crc32fast = "1.5"
 regex = "1.13"
 ring = "0.17"
 serde = { version = "1.0", features = ["derive"] }
