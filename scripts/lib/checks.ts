@@ -1,8 +1,8 @@
 // What this repository runs to check itself, found in its folders and not listed by hand, so a bench or a check in a
 // browser that is added runs where the others run: `bun run verify`, `bun run bench`, and the test that holds CI to
 // the same list (test/alignment.test.ts).
-import { existsSync, readdirSync, readFileSync, statSync } from "fs";
-import { join } from "path";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
 
 // The folders whose programs' tests are run, by CI, by the release, and by `bun run verify`. The other folders that
 // hold `.sky` files hold what is not a program to test: the cases of the conformance suite, many wrong on purpose,

@@ -1,7 +1,7 @@
 // A teacher and two students in a real browser. The office opens a course for the teacher with one seat; Anna takes
 // it, Bruno waits; Anna withdraws and the seat passes to Bruno in his window; the teacher marks Bruno. The teacher
-// reads the names and the marks of the class, for teaching it; a student's window holds no other student's name. Run it with `bun projects/courses/browser.ts`. It needs Playwright with Chromium.
-import { Database } from "bun:sqlite";
+// reads the names and the marks of the class, for teaching it; a student's window holds no other student's name. Run it with `node projects/courses/browser.ts`. It needs Playwright with Chromium.
+import { DatabaseSync } from "node:sqlite";
 import { spawnSync } from "child_process";
 import { readFileSync } from "fs";
 import { dirname, join } from "path";
@@ -19,7 +19,7 @@ const call = (copy: string, ...args: string[]) => {
 };
 // The registry is the school's database: made here from registry.sql, as its owner would.
 const dev = await startDev("projects/courses/courses.sky", (copy) => {
-  const db = new Database(join(dirname(copy), "registry.db"), { create: true });
+  const db = new DatabaseSync(join(dirname(copy), "registry.db"));
   db.exec(readFileSync(join(dirname(copy), "registry.sql"), "utf8"));
   db.close();
 }, { folder: true, env: { COURSES_DB: "registry.db" } });

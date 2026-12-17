@@ -8,9 +8,8 @@
 // It needs Playwright with a browser (BROWSER=chromium, firefox, or webkit); without it the script says so and exits
 // with 0.
 import type { Page } from "playwright";
-import { decode } from "../src/value/codec.ts";
-import { field } from "../src/value/value.ts";
 import { loadBrowser, reporter, startDev } from "./lib/dev.ts";
+import { decode, field } from "./lib/values.ts";
 
 const text = (value: ReturnType<typeof decode>, name: string) => {
   const found = field(value, name);

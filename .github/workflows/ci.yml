@@ -339,21 +339,26 @@ jobs:
       BROWSER: ${{ matrix.engine }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The TypeScript build, which the first run serves, runs on Bun; the scripts run on Node, with Playwright from
+      # scripts/package-lock.json.
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: 1.4.5
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
       # A download of the browser that hangs is tried again, at most three times five minutes, and does not hold the
       # job until GitHub ends it.
       - name: Install Playwright and the browser
         run: |
-          bun install --frozen-lockfile
+          npm ci --prefix scripts
           for try in 1 2 3; do
-            timeout 300 bunx playwright install --with-deps ${{ matrix.engine }} && exit 0
+            timeout 300 scripts/node_modules/.bin/playwright install --with-deps ${{ matrix.engine }} && exit 0
             echo "the install of ${{ matrix.engine }} did not end, try $try"
           done
           exit 1
       - name: Every browser script, against the TypeScript build
-        run: bun scripts/browsers.ts
+        run: node scripts/browsers.ts
       # The same scripts against the Rust build, its server serving the browser's window of its own, compiled to
       # WebAssembly as the server is built.
       - name: Install the Rust of rust-toolchain.toml
@@ -361,4 +366,4 @@ jobs:
       - name: Every browser script, against the Rust build
         run: |
           cargo build --locked --release -p skelpy
-          SKELPY_BIN="$PWD/target/release/skelpy" bun scripts/browsers.ts
+          SKELPY_BIN="$PWD/target/release/skelpy" node scripts/browsers.ts

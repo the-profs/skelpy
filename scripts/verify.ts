@@ -4,7 +4,7 @@
 import { existsSync, mkdtempSync, renameSync, rmSync } from "fs";
 import { tmpdir } from "os";
 import { join, resolve } from "path";
-import { benches, browserChecks, PROGRAMS } from "./lib/checks.ts";
+import { benches, PROGRAMS } from "./lib/checks.ts";
 
 const root = resolve(import.meta.dir, "..");
 const step = (what: string) => console.log(`\n== ${what}`);
@@ -43,16 +43,12 @@ try {
   rmSync(kept, { recursive: true, force: true });
 }
 
-let playwright = true;
-try {
-  await import("playwright");
-} catch {
-  playwright = false;
-}
-if (playwright) {
+// The checks in a browser run on Node, with the Playwright of scripts/package.json.
+if (existsSync(join(root, "scripts/node_modules/playwright"))) {
   step("browser");
-  for (const check of browserChecks(root)) run(check);
+  const proc = Bun.spawnSync(["node", "scripts/browsers.ts"], { cwd: root, stdout: "inherit", stderr: "inherit" });
+  if (proc.exitCode !== 0) throw new Error("node scripts/browsers.ts failed");
 } else {
-  step("browser: skipped, Playwright is not installed (bun install, then bunx playwright install)");
+  step("browser: skipped, Playwright is not installed (npm ci --prefix scripts, then scripts/node_modules/.bin/playwright install)");
 }
 console.log("\nall checks passed");

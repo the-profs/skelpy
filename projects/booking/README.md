@@ -35,7 +35,7 @@ A slot with too few seats rejects `take`, and the booking becomes `Declined`. A 
 
 ```sh
 bun src/serve/cli.ts test projects/booking/booking.sky
-bun projects/booking/browser.ts
+node projects/booking/browser.ts
 ```
 
 The browser check opens two windows, books in one, is refused in the other, cancels, and forgets. It checks that the seats follow in both windows, that the second guest never receives the first one's name or phone, and that the console stays clean. It needs Playwright with Chromium and skips itself without it.
