@@ -1,6 +1,6 @@
 //! The window: its session with the server (skelpy-client), the code of its screen's expressions, and the page it drew.
-//! What the session says happened becomes what the page is to do (`crate::ops`), as the first build's client does
-//! (src/client/socket.ts).
+//! What the session says happened becomes what the page is to do (`crate::ops`), as the first build's client did
+//! (its `src/client/socket.ts`).
 
 use crate::ops::{self, Ops};
 use crate::page::Page;

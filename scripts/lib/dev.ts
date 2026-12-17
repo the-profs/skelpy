@@ -33,11 +33,15 @@ export async function loadBrowser() {
   }
 }
 
-// The `skelpy` a check runs: the build `SKELPY_BIN` names, as the build in Rust of the foundation roadmap, or the
-// TypeScript build of this repository. A check in a browser measures any build the same way.
+// The `skelpy` a check runs: the one `SKELPY_BIN` names, or the one `cargo build --release -p skelpy` built. A check in
+// a browser measures any build the same way.
 export function skelpyCommand(): string[] {
-  const bin = process.env.SKELPY_BIN;
-  return bin ? [bin] : ["bun", join(root, "src/serve/cli.ts")];
+  const bin = process.env.SKELPY_BIN ?? join(root, "target", "release", process.platform === "win32" ? "skelpy.exe" : "skelpy");
+  if (!existsSync(bin)) {
+    console.log(`FAIL no ${bin}: cargo build --release -p skelpy builds it, or SKELPY_BIN names another`);
+    process.exit(1);
+  }
+  return [bin];
 }
 
 // `logs` is what the server wrote to its log so far.

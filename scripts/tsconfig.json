@@ -1,0 +1,20 @@
+{
+  // The types of the tools of the repository that run on Node: the scripts, the checks in a browser of the projects,
+  // and the measure, with the types of Node and of Playwright from scripts/package.json, and TypeScript as Node runs
+  // it, its types only erased.
+  "compilerOptions": {
+    "target": "ES2024",
+    "module": "Preserve",
+    "moduleResolution": "Bundler",
+    "strict": true,
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "erasableSyntaxOnly": true,
+    "verbatimModuleSyntax": true,
+    "skipLibCheck": true,
+    "types": ["node"],
+    "paths": { "playwright": ["./node_modules/playwright"], "typescript": ["./node_modules/typescript"] }
+  },
+  "include": ["**/*.ts", "../measure/**/*.ts", "../projects/*/browser.ts"],
+  "exclude": ["node_modules", "../measure/work", "../measure/reference"]
+}

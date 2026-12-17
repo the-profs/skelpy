@@ -1,29 +1,26 @@
 # Conformance
 
-The behaviour of `skelpy`, held from outside its code, so that any build of it can be measured: the TypeScript build
-of today, and the Rust build of the [foundation](../docs/design/foundation.md), which replaces it only when it passes
-every case ([foundation roadmap](../docs/foundation-roadmap.md), steps A2 and A3).
+The behaviour of `skelpy`, held from outside its code, so that any build of it can be measured. It held the Rust
+build of the [foundation](../docs/design/foundation.md) to what the TypeScript build did, until the Rust build passed
+every case and took its place, with 0.6.0 ([foundation roadmap](../docs/foundation-roadmap.md), steps A2, A3, and
+B12); it holds every change to it since.
 
 ```sh
-cargo run -p skelpy-conformance -- conformance/cases -- bun src/serve/cli.ts
-cargo run -p skelpy-conformance -- conformance/cases -- target/debug/skelpy
+cargo run --release -p skelpy-conformance -- conformance/cases -- target/release/skelpy
 ```
 
 What comes before `--` is the cases: a folder, or many, searched for cases. What comes after is the command that is
-`skelpy`; a word of it that is a path from where the runner starts is made absolute. CI runs every case against the
-TypeScript build on Linux, Windows, and macOS.
+`skelpy`; a word of it that is a path from where the runner starts is made absolute. CI runs every case on Linux,
+Windows, and macOS, and the release against the command of each of the five systems it builds, on that system.
 
-The Rust build runs some commands while it is ported, and `--steps check,test` runs of each case only the steps that run
-those commands, and leaves out a case that has none; a step it leaves out may make what a later one reads, so a flow
-that mixes commands is held whole only without it:
+`--steps check,test` runs of each case only the steps that run those commands, and leaves out a case that has none; a
+step it leaves out may make what a later one reads, so a flow that mixes commands is held whole only without it:
 
 ```sh
 cargo run -p skelpy-conformance -- --steps check conformance/cases -- target/debug/skelpy
 ```
 
-`--skip` leaves out the cases it names, for a case whose step runs a command that is ported and reaches what is not
-yet, a command of the tools while B10 is to come; CI names each where it runs the Rust build, and a name that is not a case of the
-folders given is a mistake of the list.
+`--skip` leaves out the cases it names, and a name that is not a case of the folders given is a mistake of the list.
 
 `--write` writes into each case what its runs give where it differs from what the case says: the exit code, the
 outputs, and the files a run step names, each in its step, the rest of `case.toml` as it was. A new case is written so:
@@ -117,8 +114,8 @@ cargo run -p skelpy-conformance -- conformance/databases/postgres -- target/debu
 `spec/` holds what a specification of `docs/spec/` says by example: `values.json`, the bytes of values of every kind
 with their text, and bytes that are not a value; `seeds.json`, the first numbers and identities of some seeds of the
 simulation ([the generator of a seed](../docs/spec/seed.md)), which the runner makes with a generator of its own. The runner reads them with a reader of its own, written from the
-specification, and the TypeScript build's tests read them with its codec, so the two agree with the specification
-and with each other.
+specification, and the tests of the build read them with its codec (`crates/skelpy-core/tests/bytes.rs`), so the two
+agree with the specification and with each other.
 
 The other records were written by the TypeScript build, and each held the Rust build to it while it was ported; now the
 test of the Rust build that holds it makes it whole, from the programs of the cases as they are, and says the first
@@ -175,8 +172,9 @@ Lark, `grammar/lark_reads.py`, which reads each file with the published Lark gra
 the smallest and say how long each took, with `grammar/reads.py`.
 
 [The log](../docs/spec/log.md) is held by the logs of `flows/logs`, which the TypeScript build wrote in each of its
-forms and formats: `test/log.test.ts` reads them with a reader of its own, written from the specification, the sums, the root, the
-events, the tables, the checkpoint, and the keys that open a person's values, and the flows read them with the build.
+forms and formats: the first build's tests read them with a reader of their own, written from the specification, the
+sums, the root, the events, the tables, the checkpoint, and the keys that open a person's values; the flows read them
+with the build, and `spec/logs.jsonl` records what each reads as.
 
 ## Harvested cases
 
@@ -219,7 +217,8 @@ its placeholder.
 
 ## What each test of the TypeScript build holds
 
-Every file of `test/` was read for what it holds (step A3). What a person or another system meets, what the command
+Every file of the first build's `test/` was read for what it holds (step A3), and each left with it at the switch,
+held as this table says. What a person or another system meets, what the command
 prints, what a server answers and sends, what a log holds, is a case above. What a test reaches through the inside
 of the TypeScript code, `World` and its calls, the checker's types, the client's functions, is a behaviour too, but
 one no case can reach from outside without a door the language does not have; it is held by porting the test with
@@ -245,7 +244,7 @@ that ports that code, whose *Done when* waits on it. A program each test loads i
 | `for`, `lookup`, `owned`, `reads`, `relation`, `shapes`, `tenant`, `total`, `purpose` | harvest | B6, what a call does and what a window is sent |
 | `grammar` | the files of every program of the cases; `spec/syntax.jsonl` | B2: `crates/skelpy-core/tests/syntax.rs`, with the parser against the grammar by the texts it writes, and what is on a line |
 | `log` | the logs of `flows/logs`, read as `docs/spec/log.md` says | B5 |
-| `measure` | none: the measure of agents, a tool of the repository | B12, with the measure |
+| `measure` | none: the measure of agents, a tool of the repository | B12: `measure/test.ts` and `measure/checks/tests/`, with the measure on Node and its checks of Skelpy in Rust |
 | `modules`, `packages` | harvest; flows: `move`, `graph`, the packages | B3 and B10 |
 | `order` | none: the windows of `spec/world.jsonl` sort their flows in it | B6, the order of a flow's rows, in `crates/skelpy-core/src/value/order.rs` |
 | `operate`, `security` | flows: `mcp`, gates, refused calls, `security` | B8 and B10 |
@@ -258,9 +257,9 @@ that ports that code, whose *Done when* waits on it. A program each test loads i
 | `update` | flows: `check --log`, a server that takes over | B6 and B8 |
 | `values` | `spec/values.json` | B1: `crates/skelpy-core/tests/bytes.rs` |
 | `views` | harvest; the checks in a browser | B9 |
-| `zones` | none: it says `crates/skelpy-core/data/zones.txt` is current, and that `offsets.txt` lists its zones and agrees with the system's calendar | B3 and B6, by the list and the table it holds current |
+| `zones` | none: it says `crates/skelpy-core/data/zones.txt` is current, and that `offsets.txt` lists its zones and agrees with the system's calendar | B12: `node scripts/zones.ts --check`, and the tests of `crates/skelpy-core/src/zones.rs` |
 
-The checks in a browser, in `scripts/` and each project, run whichever build `SKELPY_BIN` names, so they are cases
-of the Rust build as they are of the TypeScript one: `update.ts` among them, which builds each version of a program
+The checks in a browser, in `scripts/` and each project, run whichever build `SKELPY_BIN` names, or the one
+`cargo build --release -p skelpy` writes: `update.ts` among them, which builds each version of a program
 with `skelpy build` and runs it on one log, as a new version takes the place of the running one. That a built server
 keeps its log across a restart is checked by the release, on each system (`scripts/release/`).

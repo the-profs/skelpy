@@ -11,7 +11,7 @@ What is open is the medium: the file Skelpy writes today, or a database engine t
 ## What the store must do
 
 1. Durability: a commit is answered after it is on disk, and a crash loses only what was not answered. Commits share an `fsync`.
-2. Opening in a time that does not grow with the history. Today it is about 30 µs per event (`bench/open.ts`), so a million events take about half a minute.
+2. Opening in a time that does not grow with the history. When this was written it was about 30 µs per event (the first build's `bench/open.ts`), so a million events take about half a minute.
 3. Reading the history when it is needed: `--at`, an answer to a call sent again, a `forget`, `skelpy copy`.
 4. `forget` that clears a person's values where they are, without rewriting the whole log. Today a forget on disk rewrites the file.
 5. One writer per log, and a copy or a backup taken while the server runs.
@@ -22,7 +22,7 @@ What is open is the medium: the file Skelpy writes today, or a database engine t
 
 **A. The file of today.** An append-only file of CRC-framed events, with a salt, a lock, and a header. It works, and it is tested on three systems. Points 2, 3, and 4 are ours to build: an index of the frames, a checkpoint, reads by position, and a forget that rewrites only the frames it changes. Each is a piece of storage engine that we would write, test against crashes, and keep.
 
-**B. SQLite, through `bun:sqlite`.** It is part of Bun, so the binary stays one file and nothing is installed. The log is a table of events, `seq` as the key and the event as bytes in our codec. A checkpoint is a row in another table. A commit is a transaction, and a group of commits shares one. Opening reads the last checkpoint and the events after it. `--at` and a call sent again read events by `seq`. `forget` updates the rows that the index of marks names and nothing else, with `secure_delete` on so the old bytes are overwritten. A copy while the server runs uses SQLite's backup. The engine has decades of tests against crashes and power loss. The costs: the file is SQLite's format and not ours, a commit is a transaction where it is an append today, and its speed must be measured.
+**B. SQLite, through `bun:sqlite`.** It was part of Bun, which ran the first build, so the binary stayed one file and nothing was installed. The log is a table of events, `seq` as the key and the event as bytes in our codec. A checkpoint is a row in another table. A commit is a transaction, and a group of commits shares one. Opening reads the last checkpoint and the events after it. `--at` and a call sent again read events by `seq`. `forget` updates the rows that the index of marks names and nothing else, with `secure_delete` on so the old bytes are overwritten. A copy while the server runs uses SQLite's backup. The engine has decades of tests against crashes and power loss. The costs: the file is SQLite's format and not ours, a commit is a transaction where it is an append today, and its speed must be measured.
 
 **C. PostgreSQL.** The same tables on a server. This is the store for a deployment that wants managed backups, replication, and several machines. It needs a server, so it is not the default for `skelpy dev`, and every commit pays a round trip.
 
@@ -31,7 +31,7 @@ What is open is the medium: the file Skelpy writes today, or a database engine t
 ## Proposal
 
 1. A `Store` interface between the journal and the medium: append a group of events, write a checkpoint, read events by `seq`, rewrite the events of a person, open, lock, copy. The file of today is its first implementation, so nothing changes for users while the interface is made.
-2. A SQLite store behind it, measured against the file with the same benchmarks: `bench/disk.ts` (a commit alone and in a group), `bench/open.ts` (8000 and 32000 events), and a forget on disk. **Decision gate:** SQLite becomes the default if a commit in a group is no more than twice the cost of the file's, and opening and forget no longer grow with the history. Otherwise the file stays the default, and checkpoints are built on it.
+2. A SQLite store behind it, measured against the file with the same benchmarks of the first build: `bench/disk.ts` (a commit alone and in a group), `bench/open.ts` (8000 and 32000 events), and a forget on disk. **Decision gate:** SQLite becomes the default if a commit in a group is no more than twice the cost of the file's, and opening and forget no longer grow with the history. Otherwise the file stays the default, and checkpoints are built on it.
 3. Checkpoints, in the store that wins. A checkpoint is the state after one event, with the schema version of each record, written every N events or M megabytes. Opening reads it and the events after it. `--at` before it reads the events from the store. A migration reads a checkpoint as it reads the events. A `forget` writes the checkpoint again with the person cleared. Rule 4 holds, since no event is removed.
 4. `skelpy copy` converts: a `.sky.log` into the new store, and back, for as long as the file format is supported. A log of 0.3.0 is opened by the next release.
 5. PostgreSQL as a second store, after the connections of [databases](databases.md) bring a PostgreSQL driver into the codebase. Then the store of a deployment is chosen by the address: `skelpy serve app.sky --store postgres://...`.
@@ -66,7 +66,7 @@ The file of 0.3 has no checkpoints; it is read whole, as it is today.
 
 ## The measurement
 
-`bench/store.ts` writes 32000 events with a personal field through the server (17.2 MB), then stores the same frames in the file and in SQLite (WAL, `synchronous = FULL`, so a commit answered is on disk in both) on the same disk, and measures each. Two runs on a Linux machine of the cloud:
+The first build's `bench/store.ts` wrote 32000 events with a personal field through the server (17.2 MB), then stores the same frames in the file and in SQLite (WAL, `synchronous = FULL`, so a commit answered is on disk in both) on the same disk, and measures each. Two runs on a Linux machine of the cloud:
 
 | | file | SQLite |
 | --- | --- | --- |
@@ -88,7 +88,7 @@ The language, the rules in [design limits](../design-limits.md), the event, the 
 
 ## The store of the Rust build
 
-Status: decided on 15 December 2026, for the foundation ([roadmap](../foundation-roadmap.md), step B5); being built.
+Status: decided on 15 December 2026, for the foundation, and built on 15 December 2026 ([roadmap](../foundation-roadmap.md), step B5); the store of `skelpy` since the switch.
 
 The Rust build keeps the log in a store of its own, option A grown into an engine, and reads the log of SQLite and the file of 0.3 to take them over. What decided it is what the foundation is for ([design](foundation.md)): the code that opens a log in twenty years is code the project owns; a commit is an append, which the disk does best and `io_uring` does without a call for each write; the bytes of a value are read where they are, without copying them; and a log too long to keep whole is archived a segment at a time (step C5). SQLite in Rust is a library in C, whose format is not ours and whose every commit is a transaction. Option D was rejected for the first build because SQLite came with Bun; in Rust nothing comes for free, and the pieces option A lacked, an index, a checkpoint, a read by position, and a forget that rewrites only what it changes, are each written once, with tests against crashes at every byte.
 

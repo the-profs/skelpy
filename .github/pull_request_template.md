@@ -4,8 +4,9 @@
 
 ## Tests
 
-- [ ] `bun test`, which checks that the documents name what is there
-- [ ] `bun src/serve/cli.ts test`
+- [ ] `cargo test --workspace`, which checks that the documents name what is there
+- [ ] The conformance suite: `cargo run --release -p skelpy-conformance -- conformance/cases -- target/release/skelpy`
+- [ ] `target/release/skelpy test` in `examples/`, `projects/`, and `measure/`
 
 ## Documents
 

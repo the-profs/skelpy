@@ -1,5 +1,5 @@
-# The new base of Skelpy, in Rust (docs/design/foundation.md), built in the order of docs/foundation-roadmap.md.
-# Until the switch (step B12) it grows beside the TypeScript build in src/, which stays the one released.
+# Skelpy, in Rust, on a runtime of its own (docs/design/foundation.md), built in the order of
+# docs/foundation-roadmap.md; since its switch (step B12) it is `skelpy`.
 [workspace]
 resolver = "3"
 members = ["crates/*", "conformance/runner", "conformance/grammar", "measure/checks", "scripts/release"]
