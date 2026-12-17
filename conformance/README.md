@@ -54,7 +54,12 @@ what the other nodes of a cluster say comes at no time a case can say; or is clo
 staying for the window opened again; a server, `serve`, which says its address on its first lines and
 runs until the case ends, its `stdout` being what it said up to its address; or a request to that server, `http`,
 with its `method`, `path`, `headers`, in which `{{base}}` is the server's address, as a window's origin is, and `body`, whose answer is said by its `status`, `body` or `body_json`, and
-`headers`, each a header compared, the others not. A run has:
+`headers`, each a header compared, the others not; or a log of the folder in the form of the store, `log`, read by
+the runner as [its specification](../docs/spec/log.md#the-store) says and by nothing of the build's, whose `stdout` is
+then its root, each frame after it with each person's value opened with their key, the checkpoints, the keys, and the
+forgets begun, a line each: a frame that does not sum, is out of its place, or keeps a person's value as it is, a
+record of the log whose fields are not in the order of their names, or a key or a checkpoint that does not read, is
+said, so a log the build writes is held to the bytes another build reads. A run has:
 
 - `run`, the arguments; `env`, variables of its environment, as the secret of a gate, which a server is given too;
   `cwd`, the folder of the case it runs in, as a command run in a program's folder is; `stdin`,
@@ -70,7 +75,7 @@ with its `method`, `path`, `headers`, in which `{{base}}` is the server's addres
 
 A server has `serve`, its arguments, with `env`, `cwd`, `timeout`, and `stdout`, anything when not said; a request
 its `status`, `body` or `body_json`, and `headers`; a window that sends or is sent frames its `frames`, `closed`, or
-`drain`; each of them `keep`, and a server, a request, and a window `server`. A step that says a field its kind does not
+`drain`; each of them `keep`, and a server, a request, and a window `server`; a log only `stdout`. A step that says a field its kind does not
 read, or drains and says frames, is refused, so a case says nothing the runner does not check.
 
 A case may start several servers, each named by `server` on its `serve` step and on the `http` and `window` steps

@@ -4,11 +4,15 @@
 //! without its keys, which are now in the store, so a forget clears a person from the old log too.
 
 use super::keyfile::KeyFile;
+use super::keys::{Keys, lock_value};
 use super::old::{Form, read_old};
 use super::store::{Checkpoint, Store};
+use crate::world::serve::token_key;
+use skelpy_core::log::event::LOG_FORMAT;
 use skelpy_core::log::frame::{Damage, Found, frame_kind, framed, legacy_frames, read_value_frame, scan_frames};
-use skelpy_core::value::Value;
+use skelpy_core::value::{Rec, Value, hex};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 /// What taking a log over did.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -92,8 +96,15 @@ pub fn take_over(path: &Path) -> Result<Option<TakenOver>, String> {
             _ => {}
         }
     }
-    let forgotten: Vec<&str> =
+    // The people forgotten: those the root says, and those of a forget the log holds whose keys were not deleted.
+    let mut forgotten: Vec<&str> =
         old.forgets.iter().filter(|(_, seq)| *seq <= last_seq).map(|(subject, _)| subject.as_str()).collect();
+    if let Some(people) = root.field("forgotten") {
+        forgotten.extend(people.items().iter().filter_map(|person| match person {
+            Value::Text(hex) => Some(&**hex),
+            _ => None,
+        }));
+    }
     let gone = |subject: &str| {
         let person = subject.split('@').next().unwrap_or(subject);
         forgotten.contains(&person)
@@ -103,15 +114,18 @@ pub fn take_over(path: &Path) -> Result<Option<TakenOver>, String> {
         // What a taking over that stopped half way left: the old log is still where it was, and is read again.
         std::fs::remove_dir_all(&new).map_err(|err| format!("{}: {err}", new.display()))?;
     }
+    let today = today(root, &scanned.values[1..], &mut keys, &gone);
     let written = (|| -> Result<(), String> {
         let trouble = |err: super::store::Trouble| format!("{}: {err}", new.display());
-        let mut store = Store::create(&new, root).map_err(trouble)?;
-        for chunk in scanned.values[1..].chunks(1024) {
+        let mut store = Store::create(&new, &today.root).map_err(trouble)?;
+        for chunk in today.frames.chunks(1024) {
             store.append(chunk).map_err(trouble)?;
         }
         store.sync().map_err(trouble)?;
-        let frames = scanned.values.len() as u64 - 1;
-        for checkpoint in &old.checkpoints {
+        let frames = today.frames.len() as u64;
+        // A checkpoint of a log of an earlier format holds its values as they were, and is of frames written again.
+        let checkpoints: &[super::old::Checkpoint] = if today.again { &[] } else { &old.checkpoints };
+        for checkpoint in checkpoints {
             let (Ok(n), Ok(seq)) = (u64::try_from(checkpoint.n), u64::try_from(checkpoint.seq)) else { continue };
             // A checkpoint that does not read, or is of frames the log does not hold, is passed over.
             if let Some(value) = checkpoint_value(&checkpoint.frame).filter(|_| n <= frames) {
@@ -147,5 +161,103 @@ pub fn take_over(path: &Path) -> Result<Option<TakenOver>, String> {
     if old_keys.exists() {
         std::fs::remove_file(&old_keys).map_err(|err| format!("{}: {err}", old_keys.display()))?;
     }
-    Ok(Some(TakenOver { kept, frames: scanned.values.len(), lost: scanned.lost }))
+    Ok(Some(TakenOver { kept, frames: today.frames.len() + 1, lost: scanned.lost }))
+}
+
+// A log as today's format writes it, from one the first build wrote.
+struct Today {
+    root: Value,
+    frames: Vec<Value>,
+    // Whether its frames were written again, as those of a log of an earlier format are.
+    again: bool,
+}
+
+// The root and the frames of an old log as the store keeps them. The people who came after it was last written whole
+// are in its root, each device by the hash of its token, as a log from before tokens were hashed did not keep it, and
+// the identity it is to hand out next is past theirs. A log of a format before today's is written again in today's, as
+// the first build did once it had read one: with a salt of its own, without the keys a log of format 3 kept in itself,
+// and each person's value sealed with their key, so a copy of the store taken after holds none of them as they are.
+fn today(root: &Value, frames: &[Value], keys: &mut Keys, gone: &impl Fn(&str) -> bool) -> Today {
+    let format = match root.field("format") {
+        Some(Value::Int(format)) => *format,
+        _ => 1,
+    };
+    let again = format < LOG_FORMAT;
+    let mut accounts: Vec<(Arc<str>, Value)> = match root.field("accounts") {
+        Some(Value::Rec(accounts)) => {
+            accounts.iter().map(|(token, id)| (Arc::from(hashed(token)), id.clone())).collect()
+        }
+        _ => Vec::new(),
+    };
+    let mut next = match root.field("next") {
+        Some(Value::Int(next)) => *next,
+        _ => 0,
+    };
+    // A log given whole in one value holds its events in its root.
+    let embedded = root.field("events").map(|events| events.items().to_vec()).unwrap_or_default();
+    let frames = if frames.is_empty() { embedded } else { frames.to_vec() };
+    let mut kept = Vec::with_capacity(frames.len());
+    for frame in frames {
+        match frame_kind(&frame) {
+            "account" => {
+                if let (Some(Value::Text(token)), Some(id)) = (frame.field("token"), frame.field("id")) {
+                    let token: Arc<str> = Arc::from(hashed(token));
+                    accounts.retain(|(held, _)| *held != token);
+                    accounts.push((token, id.clone()));
+                }
+                if let Some(Value::Int(after)) = frame.field("next") {
+                    next = next.max(*after);
+                }
+            }
+            "key" => {}
+            _ if again => kept.push(lock_value(&cleared(frame, gone), keys)),
+            _ => kept.push(frame),
+        }
+    }
+    // The root as it was, but for what today's format says of it; the events of a log on disk are in its frames.
+    let mut set = vec![
+        ("accounts", Value::Rec(Rec::sorted(accounts))),
+        ("next", Value::Int(next)),
+        ("events", Value::List(Vec::new().into())),
+    ];
+    if again {
+        set.extend([("format", Value::Int(LOG_FORMAT)), ("salt", Value::text(hex(&salt())))]);
+    }
+    let old = match root {
+        Value::Rec(rec) => rec.fields(),
+        _ => Vec::new(),
+    };
+    let changed: Vec<&str> = set.iter().map(|(name, _)| *name).collect();
+    let fields: Vec<(Arc<str>, Value)> = old
+        .into_iter()
+        .filter(|(name, _)| &**name != "keys" && !changed.contains(&&**name))
+        .chain(set.into_iter().map(|(name, value)| (Arc::from(name), value)))
+        .collect();
+    Today { root: Value::Rec(Rec::sorted(fields)), frames: kept, again }
+}
+
+// What the log keeps of a device's token: its hash, which a token of 32 characters, from before they were hashed, is
+// made into.
+fn hashed(token: &str) -> String {
+    if token.len() == 64 { token.to_string() } else { token_key(token) }
+}
+
+// A value with each value of a person whose forget the log holds cleared, which is not sealed with a key made anew.
+fn cleared(value: Value, gone: &impl Fn(&str) -> bool) -> Value {
+    match value {
+        Value::Personal(ref personal) if matches!(personal.subject, Value::Id(_)) && gone(&personal.subject.key()) => {
+            Value::Forgotten
+        }
+        Value::List(_) | Value::Rec(_) | Value::Some(_) | Value::Personal(_) => {
+            value.map_children(&mut |child| cleared(child, gone))
+        }
+        other => other,
+    }
+}
+
+// A new salt, from the system's randomness.
+fn salt() -> [u8; 16] {
+    let mut salt = [0u8; 16];
+    ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut salt).expect("the system's randomness");
+    salt
 }

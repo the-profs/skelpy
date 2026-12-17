@@ -21,6 +21,7 @@
 mod case;
 mod http;
 mod json;
+mod log;
 mod pattern;
 mod run;
 #[cfg(test)]
@@ -312,6 +313,9 @@ fn said(step: &Step) -> String {
     if let Some(name) = &step.close {
         return format!("the window {name} closes");
     }
+    if let Some(log) = &step.log {
+        return format!("the log {log} is read");
+    }
     if let Some(args) = &step.serve {
         return format!("skelpy {}, serving", args.join(" "));
     }
@@ -379,6 +383,17 @@ fn run_step(
     }
     if step.http.is_some() {
         return http_step(step, held, &dirs);
+    }
+    if let Some(log) = &step.log {
+        let read = log::read(&dir.join(log)).map_err(|why| format!("the log {log} does not read: {why}"))?;
+        match given {
+            Some(given) if text("stdout", step.stdout.as_deref().unwrap_or(""), &read).is_err() => {
+                given.stdout = Some(read.clone());
+            }
+            Some(_) => {}
+            None => text("stdout", step.stdout.as_deref().unwrap_or(""), &read)?,
+        }
+        return Ok(read);
     }
     let args: Vec<String> = step.run.as_deref().unwrap_or_default().iter().map(|arg| held.filled(arg)).collect();
     let stdin = step.stdin.as_ref().map(|text| held.filled(text));

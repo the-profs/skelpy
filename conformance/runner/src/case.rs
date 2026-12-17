@@ -21,7 +21,7 @@ pub struct Case {
 
 /// One step: a run of `skelpy` that ends, `run`; a server it starts and leaves running until the case ends, `serve`;
 /// a request to that server, `http`; a window of it to open, `window`, a frame it sends, `send`, or frames it is sent,
-/// `receive`. Each in the folder of the case, with what it must give.
+/// `receive`; or a log of the folder to read, `log`. Each in the folder of the case, with what it must give.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Step {
@@ -43,6 +43,10 @@ pub struct Step {
     pub receive: Option<String>,
     /// A window to close, as a person closes a tab; its person stays, and a `window` step opens it again.
     pub close: Option<String>,
+    /// A log in the form of the store, a folder of the case's, read as its specification says and by nothing of the
+    /// build's: `stdout` is then its root, each frame after it with each person's value opened, its checkpoints, its
+    /// keys, and its forgets begun, a line each.
+    pub log: Option<String>,
     /// What the window of `send` or `receive` is sent next, each frame as the text of its value with placeholders.
     #[serde(default)]
     pub frames: Vec<String>,
@@ -145,11 +149,12 @@ impl Case {
                 ("send", step.send.is_some()),
                 ("receive", step.receive.is_some()),
                 ("close", step.close.is_some()),
+                ("log", step.log.is_some()),
             ];
             let mut named = kinds.iter().filter(|(_, set)| *set).map(|(kind, _)| *kind);
             let (Some(kind), None) = (named.next(), named.next()) else {
                 return Err(format!(
-                    "{}: a step is one of run, serve, http, window, send, receive, and close",
+                    "{}: a step is one of run, serve, http, window, send, receive, close, and log",
                     path.display()
                 ));
             };
@@ -206,6 +211,7 @@ fn allowed(kind: &str, field: &str) -> bool {
         "http" => &["server", "status", "body", "body_json", "headers", "keep"],
         "window" => &["server"],
         "send" | "receive" => &["frames", "drain", "closed", "keep"],
+        "log" => &["stdout"],
         _ => &[],
     };
     reads.contains(&field)
