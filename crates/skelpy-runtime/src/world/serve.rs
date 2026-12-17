@@ -196,14 +196,21 @@ impl World {
         self.advance((now - self.st.time).max(0))
     }
 
-    /// The earliest time something falls due, on the wall clock: a job of `after` or of `every`, or a message to send.
+    /// The earliest time something falls due, on the wall clock: a job of `after` or of `every`, a message to send, the
+    /// end of a day a value is kept until, or the rows of an organisation taken away, which are cleared at once.
     #[must_use]
     pub fn next_due(&self) -> Option<i64> {
         // A message due already is delivered at the end of each turn, and one that is held, by a write off the world or
         // by an effect another call holds, is tried again then: the clock wakes for those due later.
         let now = self.st.time;
         let messages = self.st.outbox.iter().map(|(_, crossing)| crossing.at).filter(|at| *at > now);
-        self.job_due().into_iter().chain(messages).min()
+        // The end of a day a value is kept until, when the clock clears it and deletes its key.
+        let kept = self.keys.next_day();
+        // The rows of an organisation taken away, cleared at once, a bounded number at each wake; in a program with
+        // organisations, those found from the state when it starts too.
+        let closing = (self.prog.tenant.is_some() && self.closing.as_ref().is_none_or(|closing| !closing.is_empty()))
+            .then_some(now);
+        self.job_due().into_iter().chain(messages).chain(kept).chain(closing).min()
     }
 
     /// A token for a new device: on a node of a cluster, one whose account is on this node.

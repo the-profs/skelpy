@@ -291,6 +291,9 @@ impl World {
             .filter_map(|name| self.prog.record(name))
             .any(|record| record.fields.iter().any(|field| field.keep.is_some()));
         if !keeps {
+            // The keys of days a program that keeps nothing for a time no longer reads go at the end of their day too,
+            // so the clock does not wake for them again.
+            self.expire_keys();
             return;
         }
         let now = self.st.time;
@@ -305,7 +308,23 @@ impl World {
         if !after.is_empty() {
             self.clock_event("keep", vec![Value::Int(now)], after);
         }
-        self.keys.expire(now);
+        self.expire_keys();
+    }
+
+    // The keys of the days that ended deleted, in the world and then on the disk, once the log holds the event of the
+    // clock that cleared their values: every copy of the log loses them at once.
+    fn expire_keys(&mut self) {
+        if self.keys.next_day().is_none_or(|day| day > self.st.time) {
+            return;
+        }
+        self.keys.expire(self.st.time);
+        if self.holding {
+            return;
+        }
+        if let Err(why) = self.delete_gone_keys() {
+            self.server_log(format!("the log could not be written: {why}"));
+            self.disk_failed = Some(why);
+        }
     }
 
     // One event of the clock that writes `after`, as `keep` is.

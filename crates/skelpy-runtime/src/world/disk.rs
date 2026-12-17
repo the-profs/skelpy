@@ -436,18 +436,8 @@ impl World {
             disk.since = disk.every;
             disk.last_checkpoint = 0;
         }
-        // The keys the world let go of, a forget's people's and those of the days a value was kept for that ended, are
-        // deleted once the log holds what cleared them.
-        let gone: Vec<String> = self
-            .keys
-            .take_gone()
-            .into_iter()
-            .filter(|subject| self.keys.get(subject).is_none() && disk.keys.keys().get(subject).is_some())
-            .collect();
-        if !gone.is_empty() {
-            let gone: Vec<&str> = gone.iter().map(String::as_str).collect();
-            disk.keys.delete(&gone).map_err(io_trouble(&path))?;
-        }
+        self.delete_gone_keys()?;
+        let Some(disk) = &mut self.disk else { return Ok(()) };
         if !forgetting.is_empty() {
             write_forgets(&path.join("forgets"), &[]).map_err(io_trouble(&path))?;
             let salt = match disk.store_salt() {
@@ -456,6 +446,29 @@ impl World {
             };
             let root = self.log_root(&salt);
             self.write_root(&root)?;
+        }
+        Ok(())
+    }
+
+    /// The keys the world let go of, a forget's people's and those of the days a value was kept for that ended, deleted
+    /// from the disk: called once the log holds what cleared them.
+    ///
+    /// # Errors
+    /// When the disk refuses.
+    pub(crate) fn delete_gone_keys(&mut self) -> Result<(), String> {
+        let Some(disk) = &mut self.disk else {
+            self.keys.take_gone();
+            return Ok(());
+        };
+        let gone: Vec<String> = self
+            .keys
+            .take_gone()
+            .into_iter()
+            .filter(|subject| self.keys.get(subject).is_none() && disk.keys.keys().get(subject).is_some())
+            .collect();
+        if !gone.is_empty() {
+            let gone: Vec<&str> = gone.iter().map(String::as_str).collect();
+            disk.keys.delete(&gone).map_err(io_trouble(&disk.path))?;
         }
         Ok(())
     }
