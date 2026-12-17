@@ -8,6 +8,7 @@ pub mod compile;
 pub mod effects;
 pub mod expand;
 pub mod expr;
+pub mod fresh;
 pub mod markup;
 pub mod modules;
 pub mod names;

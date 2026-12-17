@@ -1,0 +1,42 @@
+record Line {
+  id: Id
+  price: Int
+}
+
+shared lines: List[Line] = []
+shared total = 0
+
+effect add(price: Int) locks lines {
+  allow anyone
+  let price = price * 2
+  let id = Id.new()
+  lines[id] <- Line { id: id, price: price }
+  let id = caller
+  if lines[id] is some(found) {
+    let found = found.price
+    total <- found
+  }
+}
+
+effect sum(n: Int) {
+  allow anyone
+  let t = 0
+  let t = t + n
+  if n > 0 {
+    let t = t + 1
+    total <- t
+  }
+  let t = t + 100
+  total <- total + t
+}
+
+test "a name declared again" {
+  session anna
+  add(5) as anna
+  expect total == 0
+  sum(2) as anna
+  expect total == 105
+  let x = 1
+  let x = x + 1
+  expect x == 2
+}

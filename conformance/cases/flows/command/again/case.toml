@@ -1,0 +1,19 @@
+about = "a local declared again, as in Rust: from its line to the end of its block, its own value reading the one before; a declaration, caller, and a loop's row are not, and a key read from names reads the local a line means"
+
+[[step]]
+run = ["check", "app.sky"]
+stdout = "app.sky: ok (0 screens, 2 effects)\n"
+
+[[step]]
+run = ["test", "app.sky"]
+stdout = "app.sky: ok\n1 tests in 1 program\n"
+
+[[step]]
+run = ["check", "wrong.sky"]
+exit = 1
+stderr = "error: caller is the identity of whoever is calling, and a variable cannot take its name\n --> wrong.sky:6:3\n  |\n6 |   let caller = n\n  |   ^^^\n  = help: use another name\n"
+
+[[step]]
+run = ["check", "key.sky"]
+exit = 1
+stderr = "error: a crossing key is a literal Text or Int, caller, a parameter of the kind Text, Int, or Id, a name bound by let x = Id.new(), or a field of the item of a for\n --> key.sky:7:28\n  |\n7 |   after 0.ms settle(n) key k else undo(n)\n  |                            ^\n  = see: skelpy explain crossing\n"

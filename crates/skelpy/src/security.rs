@@ -15,7 +15,7 @@ use skelpy_core::check::place::{place_text, plan};
 use skelpy_core::check::program::Program;
 use skelpy_core::package::manifest::{Lock, check_lock, check_manifest};
 use skelpy_core::syntax::ast::ItemKind;
-use skelpy_core::syntax::show::show_expr;
+use skelpy_core::syntax::show::show_written;
 use skelpy_core::value::hex;
 use skelpy_core::value::json::{Json, parse_json};
 use skelpy_runtime::outside::http::{MODEL, SERVICE};
@@ -759,7 +759,7 @@ pub fn program_report(
         .invariants
         .iter()
         .filter_map(|at| {
-            if let ItemKind::Invariant(rule) = &prog.items[*at].kind { Some(show_expr(&rule.expr)) } else { None }
+            if let ItemKind::Invariant(rule) = &prog.items[*at].kind { Some(show_written(&rule.expr)) } else { None }
         })
         .collect();
     let evidence = Evidence {

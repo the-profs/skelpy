@@ -208,7 +208,11 @@ fn get<'a>(list: &'a [(String, Decl)], key: &str) -> Option<&'a Decl> {
 ///
 /// Every mistake of the names of the files: one alone, or all of them.
 #[allow(clippy::too_many_lines)]
-pub fn link_modules(units: Vec<Unit>) -> Result<Vec<Item>> {
+pub fn link_modules(mut units: Vec<Unit>) -> Result<Vec<Item>> {
+    // A local declared again takes a name of its own before any name is read.
+    for unit in &mut units {
+        super::fresh::declare_again(&mut unit.items);
+    }
     // A program that keeps organisations apart binds `tenant` in every file.
     let kept_apart =
         units.iter().any(|unit| unit.items.iter().any(|item| matches!(item.kind, ItemKind::Tenant { .. })));

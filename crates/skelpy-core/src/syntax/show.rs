@@ -43,7 +43,41 @@ pub fn quoted(text: &str) -> String {
     out
 }
 
-/// An expression as a program writes it.
+/// What marks a name a local was declared again under, after the name the program wrote: `total'1`, which no program
+/// can write (`check/fresh.rs`).
+pub const AGAIN: char = '\'';
+
+/// A text with each name a local was declared again under said as the program wrote it, `total'1` as `total`.
+#[must_use]
+pub fn as_written(text: &str) -> String {
+    if !text.contains(AGAIN) {
+        return text.to_string();
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.char_indices().peekable();
+    let mut last: Option<char> = None;
+    while let Some((_, c)) = chars.next() {
+        let after_name = last.is_some_and(|last| last.is_alphanumeric() || last == '_');
+        if c == AGAIN && after_name && chars.peek().is_some_and(|(_, next)| next.is_ascii_digit()) {
+            while chars.peek().is_some_and(|(_, next)| next.is_ascii_digit()) {
+                chars.next();
+            }
+            continue;
+        }
+        out.push(c);
+        last = Some(c);
+    }
+    out
+}
+
+/// An expression as the program wrote it, each local declared again under the name the program gave it, for a person
+/// to read; `show_expr` keeps them apart, for what compares expressions.
+#[must_use]
+pub fn show_written(expr: &Expr) -> String {
+    as_written(&show_expr(expr))
+}
+
+/// An expression as a program writes it, each name as the checker holds it.
 #[must_use]
 #[allow(clippy::too_many_lines)]
 pub fn show_expr(expr: &Expr) -> String {
@@ -196,4 +230,16 @@ pub fn show_duration(ms: f64) -> String {
         return say(ms / DAY, "day");
     }
     format!("{} ms", crate::value::json::js_number(ms))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::as_written;
+
+    #[test]
+    fn a_name_declared_again_is_said_as_written() {
+        assert_eq!(as_written("total'2 is Int, found Text"), "total is Int, found Text");
+        assert_eq!(as_written("a text 'quoted' and it's 3"), "a text 'quoted' and it's 3");
+        assert_eq!(as_written("x'1 + y'12"), "x + y");
+    }
 }

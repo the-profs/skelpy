@@ -8,7 +8,7 @@ use skelpy_core::check::program::{Program, QueueNeed};
 use skelpy_core::check::walk::{walk_expr, walk_item};
 use skelpy_core::eval::code::Code;
 use skelpy_core::syntax::ast::{self, CallRef, Expr, ExprKind, ItemKind, Param, Path, Step, Stmt, StmtKind};
-use skelpy_core::syntax::show::show_expr;
+use skelpy_core::syntax::show::show_written;
 use skelpy_core::value::personal::Mark;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -561,7 +561,7 @@ impl Compiled {
                 StmtKind::Expect(expr) => {
                     let mut rows = Vec::new();
                     self.rows(expr, scope, &mut rows);
-                    Sk::Expect { value: self.ex(expr, scope), shown: show_expr(expr), rows }
+                    Sk::Expect { value: self.ex(expr, scope), shown: show_written(expr), rows }
                 }
                 StmtKind::ExpectFailure(name) => Sk::ExpectFailure(name.clone()),
                 StmtKind::ExpectReject(text) => Sk::ExpectReject(text.clone()),
@@ -582,7 +582,7 @@ impl Compiled {
                         name: item.clone(),
                         list: list_ex,
                         limit: *limit,
-                        shown: show_expr(list),
+                        shown: show_written(list),
                         body,
                     }
                 }
@@ -615,7 +615,7 @@ impl Compiled {
         if let ExprKind::Field { a, .. } = &expr.kind
             && matches!(a.kind, ExprKind::Index { .. })
         {
-            out.push(Row { ex: self.ex(a, scope), shown: show_expr(a), end: 0 });
+            out.push(Row { ex: self.ex(a, scope), shown: show_written(a), end: 0 });
         }
         for child in skelpy_core::check::walk::children(expr) {
             self.rows(child, scope, out);

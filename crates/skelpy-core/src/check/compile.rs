@@ -46,7 +46,7 @@ fn operator_forget() -> Item {
 ///
 /// Every mistake of the program.
 pub fn compile(items: Vec<Item>) -> Result<Program> {
-    compile_linked(link_modules(vec![Unit { items, ..Unit::default() }])?)
+    link_modules(vec![Unit { items, ..Unit::default() }]).and_then(compile_linked).map_err(written)
 }
 
 /// A program of many files, checked: the files are linked first, each name resolved to its declaration.
@@ -55,7 +55,27 @@ pub fn compile(items: Vec<Item>) -> Result<Program> {
 ///
 /// Every mistake of the program.
 pub fn compile_units(units: Vec<Unit>) -> Result<Program> {
-    compile_linked(link_modules(units)?)
+    link_modules(units).and_then(compile_linked).map_err(written)
+}
+
+// A mistake said with each local declared again under the name the program wrote.
+fn written(mut err: CompileError) -> CompileError {
+    use crate::errors::Replace;
+    use crate::syntax::show::as_written;
+    err.reason = as_written(&err.reason);
+    err.help = err.help.map(|help| as_written(&help));
+    for replace in &mut err.replace {
+        if let Replace::Text { old, text, short, .. } = replace {
+            *old = as_written(old);
+            *text = as_written(text);
+            if let Some((a, b)) = short {
+                *a = as_written(a);
+                *b = as_written(b);
+            }
+        }
+    }
+    err.all = err.all.into_iter().map(written).collect();
+    err
 }
 
 #[allow(clippy::too_many_lines)]
