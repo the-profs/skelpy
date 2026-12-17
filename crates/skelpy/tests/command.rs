@@ -10,7 +10,9 @@ fn skelpy(args: &[&str]) -> std::process::Output {
 fn says_its_version() {
     let out = skelpy(&["--version"]);
     assert!(out.status.success());
-    assert_eq!(String::from_utf8_lossy(&out.stdout), format!("skelpy {} (source)\n", env!("CARGO_PKG_VERSION")));
+    // The commit a release builds at, or `source`, as the command was built with it.
+    let commit = option_env!("SKELPY_COMMIT").unwrap_or("source");
+    assert_eq!(String::from_utf8_lossy(&out.stdout), format!("skelpy {} ({commit})\n", env!("CARGO_PKG_VERSION")));
 }
 
 #[test]

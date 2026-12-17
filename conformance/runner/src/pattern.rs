@@ -2,7 +2,8 @@
 //!
 //! `{{id}}` is an `Id`, 32 hex digits; `{{token}}` a token a server makes, 20 letters, digits, `-`, or `_` at least;
 //! `{{int}}` a whole number; `{{time}}` an instant as ISO 8601 says it; `{{short}}` the short form of an `Id`,
-//! `7KQH-3MZP`; `{{code}}` a code that links a device or the operator, `1KRP0-GWNT6`; `{{port}}` a port; `{{text}}`
+//! `7KQH-3MZP`; `{{code}}` a code that links a device or the operator, `1KRP0-GWNT6`; `{{port}}` a port; `{{commit}}`
+//! the commit a command was built at, 12 hex digits, or `source` for one built from a checkout; `{{text}}`
 //! the rest of a line, at least one character; `{{any}}` anything, across lines too; `{{dir}}` the folder the case
 //! runs in; and `{{open}}` the two braces `{{` themselves, so a text that holds them is written. A placeholder may be
 //! named, `{{id:order}}`, and every place that names it must then hold the same value.
@@ -36,6 +37,7 @@ fn kind_regex(kind: &str) -> Option<&'static str> {
         "short" => r"[0-9A-Z]{4}-[0-9A-Z]{4}",
         "code" => r"[0-9A-Z]{5}-[0-9A-Z]{5}",
         "port" => r"[0-9]{1,5}",
+        "commit" => r"(?:source|[0-9a-f]{12})",
         "text" => r"[^\n]+?",
         "token" => r"[A-Za-z0-9_-]{20,}",
         _ => return None,
