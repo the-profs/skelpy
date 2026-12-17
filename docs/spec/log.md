@@ -227,7 +227,7 @@ Its value is `{k: "checkpoint", ...}`; a map is a list of pairs, each a list of 
 | `released` | What each delivery let go of, a map of lists of lists of texts |
 | `deliveries` | Each message this log took from another, `{key, subjects}`, the people in its arguments by hex |
 | `marks` | Where each person's values are in the events before it, `log:<seq>` and the rows under it, a map by the hex of the person |
-| `answered` | The event that answered each call by its key, a map |
+| `answered` | The event that answered each call by its key, a map, of the calls answered in the thirty days before it; one before that is let go of |
 | `everyLast` | When each job of `every` last ran, a map |
 
 A checkpoint of 0.5.0 also holds `nextOrd`, the next place among the messages of each sender that this log took, which

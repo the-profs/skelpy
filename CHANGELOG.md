@@ -26,6 +26,7 @@ Versions follow `major.minor.patch`. The number in `Cargo.toml` is the latest re
 
 ### Changed
 
+- The id of a call that committed is kept thirty days, and then let go of, so a server and its checkpoints do not hold every call they ever answered: a window that sends a call again within them is answered and the call is not run again, as before ([reference](docs/reference.md)).
 - A server that runs long holds in memory its state and its last events, and not every event since it started: once a checkpoint is written it lets go of the events before the last checkpoint at least 10,000 events old, which it reads from its store when the whole history, the answer to a call made again, or a forget needs them ([known limits](docs/limits.md)).
 - A value is nested at most 512 deep in its bytes, and 448 in a program: a window, a node, or a file that sends deeper bytes is refused as one that sends what is not a value, where a reader could run out of its stack and stop the server; an argument deeper is not of its kind, and a call that would write a value of the state deeper is refused, `unavailable`, so the log and every window read what is written ([the bytes of a value](docs/spec/values.md)).
 - `skelpy build` makes the server of another system from that system's command, which `--runtime <folder>` gives as a release publishes them, for Linux on ARM too; run from a checkout of the repository, it no longer compiles the command of another system itself.

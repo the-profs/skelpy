@@ -498,6 +498,7 @@ impl World {
         if disk.since < disk.every || disk.grown < disk.last_checkpoint || disk.durable < self.st.log.len() {
             return Ok(());
         }
+        self.let_go_of_old_answers();
         let data = self.checkpoint_data();
         let value = lock_value(&checkpoint_value(&data), &mut self.keys);
         let Some(disk) = &mut self.disk else { return Ok(()) };
@@ -512,7 +513,6 @@ impl World {
             count: data.events,
             seq: data.seq,
             marks: std::collections::HashMap::new(),
-            answered: data.answered.iter().map(|(key, seq)| (key.to_string(), *seq)).collect(),
             every_last: data.every_last.iter().map(|(key, at)| (key.to_string(), *at)).collect(),
         };
         disk.written.push_back(written);

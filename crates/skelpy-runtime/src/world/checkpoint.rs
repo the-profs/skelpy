@@ -5,21 +5,20 @@
 use super::World;
 use skelpy_core::check::program::Program;
 use skelpy_core::log::checkpoint::CheckpointData;
-use skelpy_core::log::event::{Crossing, PendingJob, call_key, text_of};
+use skelpy_core::log::event::{Crossing, PendingJob, text_of};
 use skelpy_core::log::rename::{rename_answered, rename_cross_key, rename_gate_key, rename_value};
 use skelpy_core::ordered::Ordered;
 use skelpy_core::value::Value;
 use std::collections::HashMap;
 
 /// What a world opened from a checkpoint keeps of the events before it, which are on its store and not in memory: how
-/// many they are and the last of them, where each person's values are in them, the call each answered, and when each
-/// effect and job last ran.
+/// many they are and the last of them, where each person's values are in them, and when each effect and job last ran;
+/// the calls they answered are the world's, with the others.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Base {
     pub(crate) count: i64,
     pub(crate) seq: i64,
     pub(crate) marks: HashMap<String, Vec<String>>,
-    pub(crate) answered: HashMap<String, i64>,
     pub(crate) every_last: HashMap<String, i64>,
 }
 
@@ -90,14 +89,11 @@ impl World {
     /// What a checkpoint keeps now: what the world works out from its events, at its last.
     pub(crate) fn checkpoint_data(&self) -> CheckpointData {
         let base = self.base.clone().unwrap_or_default();
-        let mut answered: Vec<(String, i64)> = base.answered.iter().map(|(key, seq)| (key.clone(), *seq)).collect();
-        answered.extend(
-            self.st
-                .log
-                .iter()
-                .filter(|event| !event.call.is_empty())
-                .map(|event| (call_key(&event.caller, &event.call), event.seq)),
-        );
+        // The calls answered in the last `ANSWERED_MS`, which the world keeps, those before the checkpoint it stands on
+        // and those of its events alike.
+        let mut answered: Vec<(String, i64)> =
+            self.answers.answered.iter().map(|(key, seq)| (key.clone(), *seq)).collect();
+        answered.sort_unstable_by_key(|(_, seq)| *seq);
         let mut answers = Ordered::default();
         for (key, seq) in answered {
             answers.insert(key, seq);

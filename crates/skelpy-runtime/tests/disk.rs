@@ -549,3 +549,42 @@ fn a_world_on_its_store_lets_go_of_the_events_a_checkpoint_stands_for_and_reads_
     drop(again);
     let _ = std::fs::remove_dir_all(&base);
 }
+
+#[test]
+fn the_id_of_a_call_is_kept_thirty_days_and_then_let_go_of() {
+    let base = std::env::temp_dir().join(format!("skelpy-answered-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).expect("a folder");
+    let prog = compiled(
+        "shared count = 0
+effect add() {
+  allow anyone
+  count <- count + 1
+}
+",
+        &base,
+    );
+    let mut world = World::new(prog, Ids::Seeded(3));
+    world.logs.echo = false;
+    world.session("anna", None);
+    let call = |world: &mut World, id: &str| {
+        let (outcome, kept) = world.window_call("add", "anna", Vec::new(), Some(id));
+        world.unlock(kept);
+        outcome
+    };
+    assert!(call(&mut world, "a1").ok());
+    let day = 86_400_000;
+    // Sent again within thirty days, it is answered and not run again, also once the answers in memory are gone.
+    world.advance(29 * day).expect("the clock moves");
+    for n in 0..10_001 {
+        assert!(call(&mut world, &format!("b{n}")).ok());
+    }
+    assert!(call(&mut world, "a1").ok());
+    assert_eq!(world.read("count"), Some(&Value::Int(10_002)));
+    // After thirty days the id is let go of, and the same id is a new call.
+    world.advance(2 * day).expect("the clock moves");
+    assert!(call(&mut world, "c1").ok());
+    assert!(call(&mut world, "a1").ok());
+    assert_eq!(world.read("count"), Some(&Value::Int(10_004)));
+    let _ = std::fs::remove_dir_all(&base);
+}
