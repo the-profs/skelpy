@@ -475,12 +475,17 @@ impl World {
         outcome
     }
 
-    // The answer of a call that committed, read from its event: a call is never run a second time, and one whose event
-    // a compaction took is answered as unavailable.
+    // The answer of a call that committed, read from its event, in memory or, before the checkpoint the world stands
+    // on, from its store: a call is never run a second time, and one whose event cannot be read is answered as
+    // unavailable.
     fn answered_before(&self, key: &str) -> Option<Outcome> {
         let seq = *self.answers.answered.get(key)?;
-        let event = self.st.log.iter().rev().find(|event| event.seq == seq);
-        Some(event.map_or_else(|| Outcome::Failed("unavailable".into()), |event| Outcome::Done(event.result.clone())))
+        let at = self.st.log.binary_search_by_key(&seq, |event| event.seq).ok();
+        let result = match at {
+            Some(at) => Some(self.st.log[at].result.clone()),
+            None => self.stored_result(seq),
+        };
+        Some(result.map_or_else(|| Outcome::Failed("unavailable".into()), Outcome::Done))
     }
 
     // The queue gives back what a call held, and the calls that waited for it are run.

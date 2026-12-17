@@ -100,7 +100,9 @@ fn state_differs(place: &str, world: &World, line: &Json) -> Option<String> {
         }
     }
     let Some(Json::List(events)) = field(line, "events") else { return None };
-    let got: Vec<String> = world.log().iter().map(|event| answered(&event_value(event))).collect();
+    // Every event of the log, those a world on its store let go of read from it.
+    let history = world.history().expect("the history reads");
+    let got: Vec<String> = history.iter().map(|event| answered(&event_value(event))).collect();
     let want: Vec<String> = events
         .iter()
         .map(|event| match event {
@@ -112,7 +114,7 @@ fn state_differs(place: &str, world: &World, line: &Json) -> Option<String> {
         return None;
     }
     let first = got.iter().zip(&want).position(|(a, b)| a != b).unwrap_or(got.len().min(want.len()));
-    let shown = world.log().get(first).map(|event| event_value(event).show()).unwrap_or_default();
+    let shown = history.get(first).map(|event| event_value(event).show()).unwrap_or_default();
     Some(format!(
         "{place}: {} events where the first build has {}, the first different the {}th: {}",
         got.len(),
@@ -264,23 +266,24 @@ pub fn step(world: &mut World, line: &Json) -> Result<(Option<String>, Vec<Value
     }
     if let Some(effect) = text(line, "call") {
         let who = text(line, "as").expect("who calls");
-        let before = world.log().len();
+        // A commit is told by the number of the last event, which a world on its store keeps as it lets go of events.
+        let before = world.seq();
         let (outcome, kept) = world.window_call(effect, who, values(line, "args"), text(line, "id"));
-        let mut frames = if world.log().len() == before { Vec::new() } else { patches(world)? };
+        let mut frames = if world.seq() == before { Vec::new() } else { patches(world)? };
         frames.extend(tells(world));
         if outcome.ok() {
-            let held = world.log().len();
+            let held = world.seq();
             world.unlock(kept);
-            if world.log().len() != held {
+            if world.seq() != held {
                 frames.extend(patches(world)?);
             }
         }
         return Ok((Some(answered(&outcome_value(&outcome))), frames));
     }
     if let Some(Json::Int(ms)) = field(line, "advance") {
-        let before = world.log().len();
+        let before = world.seq();
         world.advance(*ms).map_err(said)?;
-        let mut frames = if world.log().len() == before { Vec::new() } else { patches(world)? };
+        let mut frames = if world.seq() == before { Vec::new() } else { patches(world)? };
         frames.extend(tells(world));
         return Ok((None, frames));
     }

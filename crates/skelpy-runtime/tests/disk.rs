@@ -497,3 +497,55 @@ effect add() {
     assert_eq!(world.next_due(), None);
     let _ = std::fs::remove_dir_all(&base);
 }
+
+#[test]
+fn a_world_on_its_store_lets_go_of_the_events_a_checkpoint_stands_for_and_reads_them_from_the_store() {
+    let base = std::env::temp_dir().join(format!("skelpy-rebase-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).expect("a folder");
+    let path = base.join("app.sky.log");
+    let prog = notes();
+    let mut world = World::open(&prog, &path, Ids::Seeded(11)).expect("made");
+    let mut memory = World::new(prog.clone(), Ids::Seeded(11));
+    world.logs.echo = false;
+    memory.logs.echo = false;
+    world.checkpoint_every(1);
+    world.keep_events(5);
+    for each in [&mut world, &mut memory] {
+        each.session("carla", None);
+        each.session("dario", None);
+    }
+    let mut first = None;
+    for n in 0..30 {
+        for who in ["carla", "dario"] {
+            let id = format!("{who}{n}");
+            let args = vec![Value::text(format!("{who} {n}").as_str())];
+            let (on_disk, kept) = world.window_call("keep", who, args.clone(), Some(&id));
+            world.unlock(kept);
+            let (in_memory, kept) = memory.window_call("keep", who, args, Some(&id));
+            memory.unlock(kept);
+            assert_eq!(on_disk, in_memory);
+            first.get_or_insert(on_disk);
+        }
+    }
+    // It holds in memory only the last events, and is the world that holds them all.
+    assert!(world.log().len() < 30, "{} events in memory", world.log().len());
+    assert_eq!(world.history().expect("the history").len(), 60);
+    assert_eq!(summary(&prog, &world), summary(&prog, &memory));
+    // A call made again, whose event the world let go of, is answered from the store, and not run again.
+    let seq = world.seq();
+    let (again, _) = world.window_call("keep", "carla", vec![Value::text("carla 0")], Some("carla0"));
+    assert_eq!(Some(again), first);
+    assert_eq!(world.seq(), seq);
+    // A forget clears the person from the events in memory and from those on the store alone.
+    assert!(world.call("forget_me", "carla", Vec::new(), None).ok());
+    assert!(memory.call("forget_me", "carla", Vec::new(), None).ok());
+    assert_eq!(summary(&prog, &world), summary(&prog, &memory));
+    let restarted = world.restarted();
+    drop(world);
+    let again = World::open(&prog, &path, Ids::Seeded(11)).expect("opens again");
+    assert_eq!(summary(&prog, &again), summary(&prog, &restarted));
+    assert_eq!(summary(&prog, &again), summary(&prog, &memory));
+    drop(again);
+    let _ = std::fs::remove_dir_all(&base);
+}
