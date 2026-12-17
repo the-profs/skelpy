@@ -31,4 +31,5 @@ On a cluster of the simulation, the node whose name is one letter hands out the 
 the code of its letter, of 32 bits: node `a` those of the seed × 31 + 97.
 
 [`seeds.json`](../../conformance/spec/seeds.json) holds the first numbers of some seeds, as their states, and the first
-identities, which the TypeScript build and the runner of the conformance suite each make and compare.
+identities, which the build (`crates/skelpy-core/tests/seeds.rs`, and the tests of its simulation) and the runner of the
+conformance suite each make and compare.

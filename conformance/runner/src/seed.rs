@@ -1,5 +1,5 @@
 //! The generator of a seed, written from its specification (`docs/spec/seed.md`) alone, against the examples of
-//! `conformance/spec/seeds.json`, which the TypeScript build makes: a seed one build found is replayed by another.
+//! `conformance/spec/seeds.json`, which the build makes too: a seed one build found is replayed by another.
 
 /// The numbers of a seed, as their states: a number is its state divided by 2³².
 struct Numbers(u32);
