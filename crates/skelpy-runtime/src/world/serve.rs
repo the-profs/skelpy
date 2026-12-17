@@ -197,11 +197,14 @@ impl World {
         // slept: as after a restart, the job runs once, now, and not once for each day. A test that moves its clock
         // runs each one, by `advance`.
         self.catch_up_daily(now);
-        self.advance((now - self.st.time).max(0))
+        let ran = self.advance((now - self.st.time).max(0));
+        self.expire_waits();
+        ran
     }
 
     /// The earliest time something falls due, on the wall clock: a job of `after` or of `every`, a message to send, the
-    /// end of a day a value is kept until, or the rows of an organisation taken away, which are cleared at once.
+    /// end of a day a value is kept until, the rows of an organisation taken away, which are cleared at once, or the
+    /// second a call that waits may wait.
     #[must_use]
     pub fn next_due(&self) -> Option<i64> {
         // A message due already is delivered at the end of each turn, and one that is held, by a write off the world or
@@ -214,7 +217,9 @@ impl World {
         // organisations, those found from the state when it starts too.
         let closing = (self.prog.tenant.is_some() && self.closing.as_ref().is_none_or(|closing| !closing.is_empty()))
             .then_some(now);
-        self.job_due().into_iter().chain(messages).chain(kept).chain(closing).min()
+        // A call that waits is refused as busy once it has waited a second, whether or not what it waits for comes.
+        let waits = self.first_wait_ends();
+        self.job_due().into_iter().chain(messages).chain(kept).chain(closing).chain(waits).min()
     }
 
     /// A token for a new device: on a node of a cluster, one whose account is on this node.
