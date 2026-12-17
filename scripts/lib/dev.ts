@@ -56,7 +56,7 @@ export async function startDev(program: string, before: (copy: string) => void =
   let logged = "";
   server.stderr.setEncoding("utf8").on("data", (chunk: string) => (logged += chunk));
   let seen = "";
-  const exited = new Promise<number | string>((done) => server.once("exit", (code, signal) => done(code ?? signal ?? "")));
+  const exited = new Promise<number | string>((done) => server.once("close", (code, signal) => done(code ?? signal ?? "")));
   const url = await new Promise<string>((done) => {
     const timer = setTimeout(() => done(""), 15_000);
     server.stdout.setEncoding("utf8").on("data", (chunk: string) => {
