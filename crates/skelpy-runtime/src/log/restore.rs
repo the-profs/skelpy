@@ -2,9 +2,11 @@
 //! log the first build wrote, which is taken over as it is put back. The keys of the people stay the log's own: a copy
 //! holds none, and a person forgotten since the copy was made stays forgotten.
 
+use super::keyfile::KeyFile;
 use super::lock::{Held, Lock, holder};
 use super::store::copy_dir;
-use super::takeover::take_over;
+use super::store::read_root;
+use super::takeover::{key_bytes, take_over, take_over_copy};
 use std::path::{Path, PathBuf};
 
 // The parts of a store a copy replaces: what it holds, and not its keys, its lock, or who holds it.
@@ -38,6 +40,7 @@ pub fn restore(log: &Path, copy: &Path) -> Result<(), String> {
         Held::By(_) => format!("{shown} is open in another process; stop it first"),
         Held::Io(err) => format!("{shown}: {err}"),
     })?;
+    let mut own_keys = KeyFile::open(&log.join("keys")).map_err(|err| format!("{shown}: {err}"))?;
     // The copy, as a store, beside the log.
     let made = with_suffix(log, ".restoring");
     let trouble = |err: std::io::Error| format!("{}: {err}", made.display());
@@ -49,13 +52,41 @@ pub fn restore(log: &Path, copy: &Path) -> Result<(), String> {
     } else {
         let file = with_suffix(log, ".restoring.file");
         std::fs::copy(copy, &file).map_err(|err| format!("{}: {err}", file.display()))?;
-        let taken = take_over(&file);
+        // A copy of a format before today's is sealed with the log's keys, and a person the log has forgotten since
+        // stays forgotten.
+        let forgotten: Vec<String> = read_root(log)
+            .and_then(|root| root.field("forgotten").map(|people| people.items().to_vec()))
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|person| match person {
+                skelpy_core::value::Value::Text(hex) => Some(hex.to_string()),
+                _ => None,
+            })
+            .collect();
+        let taken = take_over_copy(&file, own_keys.keys(), &forgotten);
         let kept = taken.as_ref().ok().and_then(|taken| taken.as_ref().map(|taken| taken.kept.clone()));
         if let Some(kept) = kept {
             let _ = std::fs::remove_file(kept);
         }
         taken?;
         std::fs::rename(&file, &made).map_err(trouble)?;
+    }
+    // The keys a copy of a format before today's was sealed with that the log did not hold, kept before the copy is.
+    let made_keys = made.join("keys");
+    if made_keys.is_file() {
+        let copied = KeyFile::open(&made_keys).map_err(|err| format!("{}: {err}", made_keys.display()))?;
+        let mut added = false;
+        for subject in copied.keys().subjects() {
+            if own_keys.keys().get(subject).is_none()
+                && let Some(key) = copied.keys().get(subject).and_then(key_bytes)
+            {
+                own_keys.insert(subject, &key).map_err(|err| format!("{shown}: {err}"))?;
+                added = true;
+            }
+        }
+        if added {
+            own_keys.sync().map_err(|err| format!("{shown}: {err}"))?;
+        }
     }
     // The parts of the log swapped for the copy's, its own kept aside until the copy's are in place.
     let swap = |from: &Path, to: &Path| std::fs::rename(from, to).map_err(|err| format!("{}: {err}", from.display()));

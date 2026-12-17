@@ -249,7 +249,7 @@ view ClassRow(Enrolment) for teaching {
 
 `forget` removes that person's marked values. What is read of one afterwards is the empty value of its kind, `""`, `0`, `0 eur`, `false`, `none`, or `[]`, so a count or a sum of what is left no longer counts it. It rewrites them in the log, in the live state, in a message that has not been delivered yet, and in the checkpoints this process holds. The event that records the deletion does not contain the deleted values. A copy already committed on another log receives a deletion. `forgotten caller` is true only when the local index is empty and every delivered copy has been confirmed deleted. Until the acknowledgement, `forgotten` is false, even when the text on this log is already gone. A node that never answers leaves `forgotten` false.
 
-The log keeps a person's values sealed with a key of theirs, in a file beside it, `<file.sky>.log.keys`, and `forget` deletes that key. So a copy of the log made with `skelpy copy`, or a backup of the disk, holds nothing of a forgotten person that anyone can read, and it is not rewritten. Back up the file of keys apart from the log: without it, the log has no one's personal values.
+The log keeps a person's values sealed with a key of theirs, in the file of keys in the log's folder, `<file.sky>.log/keys`, and `forget` deletes that key. So a copy of the log made with `skelpy copy`, which holds no keys, or a backup of the disk, holds nothing of a forgotten person that anyone can read, and it is not rewritten. Back up the file of keys apart from the copies of the log: without it, a copy has no one's personal values.
 
 ## Organisations
 

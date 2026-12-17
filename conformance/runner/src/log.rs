@@ -163,8 +163,14 @@ impl Events<'_> {
                     .collect::<Result<_, String>>()?,
             ),
             Value::Some(inner) => Value::Some(Box::new(self.opened(inner)?)),
-            // A log of format 4 seals each person's value with their key, and keeps none as it is.
-            Value::Personal(owner, ..) => return Err(format!("a value of {} as it is, not sealed", owner.text())),
+            // A log of format 4 seals each person's value with their key, and keeps none as it is but one written
+            // before its subject was known, which has no key.
+            Value::Personal(owner, ..) if matches!(**owner, Value::Id(_)) => {
+                return Err(format!("a value of {} as it is, not sealed", owner.text()));
+            }
+            Value::Personal(owner, inner, until) => {
+                Value::Personal(owner.clone(), Box::new(self.opened(inner)?), *until)
+            }
             Value::Locked(owner, sealed, until) => {
                 let Value::Id(id) = **owner else { return Err(format!("a locked value of {}", owner.text())) };
                 let mut subject = id.iter().fold(String::new(), |mut hex, byte| {

@@ -135,6 +135,7 @@ A `personal` value is written as `locked`: whose it is, and its bytes sealed wit
 the day it is cleared after. The seal is AES-256-GCM. The key is the SHA-256 of `skelpy personal value`, a byte 0, and
 the 32 bytes of the person's key; the additional data is the text of the key's subject, below; and the sealed bytes are
 the 12 bytes of the nonce, a new one for each value, the 16 bytes of the tag, and then the bytes of the value. A value
+written before its subject was known, whose subject is `none`, has no key, and is kept as it is. A value
 whose key is gone, as `forget` deletes it, is read as `forgotten`. One whose key is there and which does not open is
 damage, and the log is not read.
 
@@ -195,7 +196,8 @@ keys a log of format 3 kept in itself, each person's value sealed with their key
 its checkpoints, which hold its values as they were; the old log is kept beside it as `app.sky.log.sqlite` or
 `app.sky.log.file`, and its keys, now in the store, are deleted, so a `forget` clears a person from the old log too. The
 key of a person whose forget the log holds is not taken. A store left half made, as when the process stopped, is made
-again from the old log, which stays where it was until the store is whole.
+again from the old log, which stays where it was until the store is whole; a store whole whose old log was set aside, or
+old keys that were not yet deleted, are finished by the next process that opens the log.
 
 ## A checkpoint
 
