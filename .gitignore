@@ -15,7 +15,8 @@ dist/
 SKELPY.md
 .cursor/
 .cursorrules
-release/
+# What the release builds, at the top of the repository.
+/release/
 # What the agents of the measure wrote, kept to be read and not committed.
 measure/work/
 

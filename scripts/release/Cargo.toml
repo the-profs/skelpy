@@ -1,0 +1,17 @@
+[package]
+name = "skelpy-release"
+description = "What a release of Skelpy checks: that its tag is the version, that what it built runs, and the servers and sums it publishes."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+sha2.workspace = true
+skelpy-core.workspace = true
+tungstenite.workspace = true
+
+[lints]
+workspace = true
