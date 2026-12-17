@@ -102,7 +102,7 @@ for (const folder of PROGRAMS) run([command, "test", folder]);
 
 // A server is started and asked for its page and its client, the way a person who downloaded it would.
 async function serves(what: string, cmd: string[], cwd: string) {
-  const port = freePort();
+  const port = await freePort();
   const proc = Bun.spawn([...cmd, "--port", String(port)], { cwd, stdout: "pipe", stderr: "pipe" });
   let ok = false;
   try {

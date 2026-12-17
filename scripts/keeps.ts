@@ -17,7 +17,7 @@ copyFileSync(binary, server);
 
 
 async function run<T>(use: (port: number) => Promise<T>): Promise<T> {
-  const port = freePort();
+  const port = await freePort();
   const proc = Bun.spawn([server], { cwd: dir, env: { ...process.env, PORT: String(port) }, stdout: "pipe", stderr: "pipe" });
   try {
     for (let i = 0; i < 50; i++) {
