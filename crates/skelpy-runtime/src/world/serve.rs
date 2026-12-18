@@ -17,7 +17,6 @@ pub const SOCKETS_PER_PERSON: usize = 16;
 /// The people new to this server an address may bring in an hour.
 pub const ADDRESS_QUOTA: f64 = 100.0;
 /// The most a gate's message holds, and its key.
-pub const GATE_BYTES: usize = 64 << 10;
 const GATE_KEY_MAX: usize = 256;
 /// How long a code that makes another device the same person lives, and how many a person holds at once.
 pub const CODE_LIFE_MS: i64 = 5 * 60_000;
@@ -217,9 +216,14 @@ impl World {
         // organisations, those found from the state when it starts too.
         let closing = (self.prog.tenant.is_some() && self.closing.as_ref().is_none_or(|closing| !closing.is_empty()))
             .then_some(now);
+        // The rows of a root of a domain taken away, which a commit clears after it, and the clock when they are left:
+        // in a program with domains, those found from the state when it starts too.
+        let dropping = (!self.prog.domains.roots.is_empty()
+            && self.dropping.as_ref().is_none_or(|dropping| !dropping.is_empty()))
+        .then_some(now);
         // A call that waits is refused as busy once it has waited a second, whether or not what it waits for comes.
         let waits = self.first_wait_ends();
-        self.job_due().into_iter().chain(messages).chain(kept).chain(closing).chain(waits).min()
+        self.job_due().into_iter().chain(messages).chain(kept).chain(closing).chain(dropping).chain(waits).min()
     }
 
     /// A token for a new device: on a node of a cluster, one whose account is on this node.

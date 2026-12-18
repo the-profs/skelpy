@@ -293,35 +293,42 @@ fn check_was(prog: &mut Program) -> Result<()> {
 
 // The bounds an effect or a secret says, each within the line no program crosses: `commits 256.kib`, `waits 5.s`.
 fn check_bounds(item: &Item) -> Result<()> {
-    let span = &item.span;
+    let mut wrong = Vec::new();
     match &item.kind {
         ItemKind::Effect(effect) => {
-            if let Some(bytes) = effect.commits
-                && !(bounds::COMMIT_BYTES_LEAST..=bounds::COMMIT_BYTES_MOST).contains(&bytes)
+            if let Some(bytes) = &effect.commits
+                && !(bounds::COMMIT_BYTES_LEAST..=bounds::COMMIT_BYTES_MOST).contains(&bytes.value)
             {
-                return fail_help(
-                    span,
+                let least = bounds::written_size(bounds::COMMIT_BYTES_LEAST);
+                let most = bounds::written_size(bounds::COMMIT_BYTES_MOST);
+                let nearest = bytes.value.clamp(bounds::COMMIT_BYTES_LEAST, bounds::COMMIT_BYTES_MOST);
+                wrong.push(bound_error(
+                    bytes,
                     format!(
-                        "effect {} commits from {} to {}, as one commit is one event sent to every window it reaches",
-                        effect.name,
-                        bounds::written_size(bounds::COMMIT_BYTES_LEAST),
-                        bounds::written_size(bounds::COMMIT_BYTES_MOST)
+                        "effect {} commits from {least} to {most}, as one commit is one event sent to every window it reaches",
+                        effect.name
                     ),
-                    format!("effect {}(...) commits {}", effect.name, bounds::written_size(bounds::COMMIT_BYTES_MOST)),
-                );
+                    format!("effect {}(...) commits {}", effect.name, bounds::written_size(nearest)),
+                    &bounds::written_size(nearest),
+                ));
             }
-            if let Some(ms) = effect.waits
-                && !(1..=bounds::WAIT_MS_MOST).contains(&ms)
+            if let Some(ms) = &effect.waits
+                && !(1..=bounds::WAIT_MS_MOST).contains(&ms.value)
             {
-                return fail_help(
-                    span,
+                wrong.push(bound_error(
+                    ms,
                     format!(
                         "a call of effect {} waits from 1.ms to {}, as a call that waits holds its caller's window",
                         effect.name,
                         bounds::written_duration(bounds::WAIT_MS_MOST)
                     ),
-                    format!("effect {}(...) waits {}", effect.name, bounds::written_duration(bounds::WAIT_MS_MOST)),
-                );
+                    format!(
+                        "effect {}(...) waits {}",
+                        effect.name,
+                        bounds::written_duration(ms.value.clamp(1, bounds::WAIT_MS_MOST))
+                    ),
+                    &bounds::written_duration(ms.value.clamp(1, bounds::WAIT_MS_MOST)),
+                ));
             }
         }
         ItemKind::Secret(secret) => {
@@ -330,23 +337,41 @@ fn check_bounds(item: &Item) -> Result<()> {
             } else {
                 (bounds::SERVICE_WAIT_MS_MOST, "service")
             };
-            if let Some(ms) = secret.waits
-                && !(1..=most).contains(&ms)
+            if let Some(ms) = &secret.waits
+                && !(1..=most).contains(&ms.value)
             {
-                let most = bounds::written_duration(most);
-                return fail_help(
-                    span,
+                wrong.push(bound_error(
+                    ms,
                     format!(
-                        "secret {} waits for its {what} from 1.ms to {most}, as a call that waits holds its caller's window",
-                        secret.name
+                        "secret {} waits for its {what} from 1.ms to {}, as a call that waits holds its caller's window",
+                        secret.name,
+                        bounds::written_duration(most)
                     ),
-                    format!("secret {} = ... waits {most}", secret.name),
-                );
+                    format!("secret {} = ... waits {}", secret.name, bounds::written_duration(ms.value.clamp(1, most))),
+                    &bounds::written_duration(ms.value.clamp(1, most)),
+                ));
             }
         }
         _ => {}
     }
-    Ok(())
+    match wrong.len() {
+        0 => Ok(()),
+        1 => Err(wrong.remove(0)),
+        _ => Err(CompileError::many(wrong)),
+    }
+}
+
+/// A bound a program wrote out of its range: the mistake at the number, with the nearest number in range as what to
+/// try, and the edit that writes it there.
+pub(crate) fn bound_error(bound: &ast::Bound, reason: String, help: String, nearest: &str) -> CompileError {
+    let mut err = CompileError::new(bound.span.clone(), reason).help(help);
+    err.replace = vec![crate::errors::Replace::Text {
+        span: bound.span.clone(),
+        old: bound.written.clone(),
+        text: nearest.to_string(),
+        short: None,
+    }];
+    err
 }
 
 // `log keep 2.years`, once in a program, for thirty days at least.
@@ -365,7 +390,7 @@ fn settle_log_keep(prog: &mut Program) -> Result<()> {
         if bounds::whole_ms(*keep) < bounds::LOG_KEEP_MS_LEAST {
             return fail_help(
                 &item.span,
-                "a log keeps its events thirty days at least, as long as the ids of calls and the keys of gates",
+                "a log keeps its events thirty days at least, as long as the ids of calls",
                 "log keep 30.days",
             );
         }
@@ -603,14 +628,30 @@ fn check_secrets(prog: &Program) -> Result<()> {
             if found.is_err() {
                 return;
             }
+            // A call of an effect that waits, as a statement or as a value, `let r = fetch(q)`.
+            let mut called: Option<(&Span, &str)> = match &stmt.kind {
+                StmtKind::Call { name, .. } if waiting.contains_key(name) => Some((&stmt.span, name.as_str())),
+                _ => None,
+            };
+            for e in stmt_exprs(stmt) {
+                walk_expr(e, &mut |e| {
+                    if called.is_none()
+                        && let ExprKind::Call { name, .. } = &e.kind
+                        && waiting.contains_key(name)
+                    {
+                        called = Some((&e.span, name.as_str()));
+                    }
+                });
+            }
+            if let Some((at, name)) = called {
+                found = fail_help(
+                    at,
+                    format!("{name} waits for {}, and an effect does not call it", waiting[name]),
+                    "run it with after, or call it from a window",
+                );
+                return;
+            }
             match &stmt.kind {
-                StmtKind::Call { name, .. } if waiting.contains_key(name) => {
-                    found = fail_help(
-                        &stmt.span,
-                        format!("{name} waits for {}, and an effect does not call it", waiting[name]),
-                        "run it with after, or call it from a window",
-                    );
-                }
                 StmtKind::After(after) if after.key.is_some() => {
                     let names = [
                         if after.exec.is_some() { "" } else { after.name.as_str() },

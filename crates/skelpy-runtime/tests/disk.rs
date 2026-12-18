@@ -588,3 +588,256 @@ effect add() {
     assert_eq!(world.read("count"), Some(&Value::Int(10_004)));
     let _ = std::fs::remove_dir_all(&base);
 }
+
+// A program whose one call makes several rows, of one number each, so a flow sorted by it keeps the collection's order.
+const LINES: &str = "record Line {
+  id: Id
+  n: Int
+  body: Text
+}
+view Row(Line) {
+  allow anyone
+  id
+  n
+  body
+}
+shared lines: List[Line] = []
+export flow by_n(lines) as Row limit 100 sort n
+export flow recent(lines) as Row limit 5 from end sort n
+effect make(bodies: List[Text]) {
+  allow anyone
+  for body in bodies limit 10 {
+    let id = Id.new()
+    lines[id] <- Line { id: id, n: 1, body: body }
+  }
+}
+effect change(id: Id, body: Text) {
+  allow anyone
+  lines[id] <- Line { id: id, n: 1, body: body }
+}
+effect take_out(id: Id) {
+  allow anyone
+  drop lines[id]
+}
+";
+
+const LINES_PAGE: &str = "<skelpy setup screen home>
+  import app
+</skelpy>
+
+<template>
+  <main>
+  <p s-for=\"r in app.by_n key r.id\">{r.body}</p>
+  <p s-for=\"r in app.recent key r.id\">{r.body}</p>
+  </main>
+</template>
+";
+
+// What a world holds and shows of its lines: the bytes of the collection, and the bodies each flow's window shows.
+fn lines_shown(world: &mut World) -> (Vec<u8>, Vec<String>, Vec<String>) {
+    let lines = world.read("lines").expect("the lines");
+    let bytes = skelpy_core::value::codec::encode(lines).expect("bytes");
+    let snapshot = world.snapshot("anna", true).expect("the window");
+    let bodies = |flow: &str| -> Vec<String> {
+        let Some(Value::List(rows)) = snapshot.field("env").and_then(|env| env.field(flow)) else { panic!("{flow}") };
+        rows.iter().map(|row| row.field("body").map(Value::show).unwrap_or_default()).collect()
+    };
+    (bytes, bodies("by_n"), bodies("recent"))
+}
+
+// The ids of the rows the last call made, in the order the collection holds them.
+fn made_last(world: &World, count: usize) -> Vec<Value> {
+    let Some(Value::List(lines)) = world.read("lines") else { panic!("the lines") };
+    lines.iter().skip(lines.len() - count).map(|row| row.field("id").cloned().expect("an id")).collect()
+}
+
+#[test]
+fn rows_one_commit_makes_come_back_after_a_restart_in_the_order_they_were_made_from_the_log_and_from_a_checkpoint() {
+    let base = std::env::temp_dir().join(format!("skelpy-made-order-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).expect("a folder");
+    std::fs::write(base.join("Home.skyview"), LINES_PAGE).expect("the view");
+    std::fs::write(base.join("sky.json"), r#"{ "name": "app", "version": "0.1.0", "main": "app.sky" }"#)
+        .expect("the package");
+    let prog = compiled(LINES, &base);
+    let bodies = |round: usize| -> Value {
+        Value::List((0..6).map(|n| Value::text(format!("line {round}.{n}").as_str())).collect())
+    };
+    for checkpoints in [false, true] {
+        let path = base.join(format!("{checkpoints}.log"));
+        let mut world = World::open(&prog, &path, Ids::Seeded(5)).expect("made");
+        world.logs.echo = false;
+        if checkpoints {
+            world.checkpoint_every(1);
+        }
+        world.session("anna", None);
+        let mut unordered = false;
+        for round in 0..12 {
+            assert!(world.call("make", "anna", vec![bodies(round)], None).ok());
+            let made = made_last(&world, 6);
+            let mut sorted = made.clone();
+            sorted.sort_by(|a, b| match (a, b) {
+                (Value::Id(a), Value::Id(b)) => a.cmp(b),
+                _ => unreachable!(),
+            });
+            unordered |= sorted != made;
+            // A row changed keeps its place, and one taken away leaves the others in theirs.
+            if round % 3 == 1 {
+                assert!(world.call("change", "anna", vec![made[2].clone(), Value::text("changed")], None).ok());
+                assert!(world.call("take_out", "anna", vec![made[4].clone()], None).ok());
+            }
+        }
+        assert!(unordered, "the identities of the rows of a commit are not all in the order the rows were made");
+        let want = lines_shown(&mut world);
+        assert_eq!(want.1.first().map(String::as_str), Some("line 0.0"), "{:?}", want.1);
+        assert_eq!(want.2.last().map(String::as_str), Some("line 11.5"), "{:?}", want.2);
+        let mut restarted = world.restarted();
+        assert_eq!(lines_shown(&mut restarted), want, "started again from its log in memory");
+        let total = world.seq();
+        drop(world);
+        let mut again = World::open(&prog, &path, Ids::Seeded(5)).expect("opens again");
+        again.logs.echo = false;
+        let read = usize::try_from(total).expect("a count");
+        if checkpoints {
+            assert!(again.log().len() < read, "it opened from a checkpoint and the events after it");
+            assert!(!again.log().is_empty(), "commits that made several rows come after the checkpoint");
+        } else {
+            assert_eq!(again.log().len(), read, "it read every event");
+        }
+        assert_eq!(lines_shown(&mut again), want, "opened again from its store, checkpoints {checkpoints}");
+        assert_eq!(summary(&prog, &again), summary(&prog, &restarted));
+        drop(again);
+    }
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+wall_clock!(DROPPING, dropping_now, 1_700_000_000_000);
+
+const ORDERS: &str = "record Order {
+  id: Id
+  total: Int
+}
+record Line of Order {
+  id: Id
+  price: Int
+}
+shared orders: List[Order] = []
+shared lines: List[Line] = []
+effect open(price: Int) -> Id {
+  allow anyone
+  let o = Id.new()
+  orders[o] <- Order { id: o, total: price }
+  o
+}
+effect add_line(order: Id, price: Int) locks orders[order] {
+  allow anyone
+  let id = Id.new()
+  lines[id] <- Line { id: id, price: price }
+}
+effect shut(order: Id) locks orders[order] {
+  allow anyone
+  drop orders[order]
+}
+";
+
+// The store with its last frame cut in half, as a crash cuts a write that was never answered.
+fn cut_last_frame(path: &std::path::Path) {
+    let mut segments: Vec<std::path::PathBuf> = std::fs::read_dir(path.join("segments"))
+        .expect("the segments")
+        .map(|entry| entry.expect("a segment").path())
+        .filter(|segment| segment.extension().is_some_and(|ext| ext == "seg"))
+        .collect();
+    segments.sort();
+    let last = segments.last().expect("a segment");
+    let bytes = std::fs::read(last).expect("the segment");
+    let (mut at, mut start) = (12, 12);
+    while at + 4 <= bytes.len() {
+        let length = u32::from_le_bytes(bytes[at..at + 4].try_into().expect("four bytes")) as usize;
+        start = at;
+        at += 4 + length + 4;
+    }
+    std::fs::write(last, &bytes[..start + 6]).expect("the segment cut");
+    // A checkpoint of the state after the cut is the log's no more.
+    for checkpoint in std::fs::read_dir(path.join("checkpoints")).expect("the checkpoints") {
+        std::fs::remove_file(checkpoint.expect("a checkpoint").path()).expect("a checkpoint taken away");
+    }
+}
+
+#[test]
+fn a_server_wakes_at_once_to_clear_the_rows_of_a_domain_whose_root_was_dropped_before_a_crash() {
+    let base = std::env::temp_dir().join(format!("skelpy-dropping-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).expect("a folder");
+    let path = base.join("app.sky.log");
+    let prog = compiled(ORDERS, &base);
+    let lines = |world: &World| world.read("lines").map(|lines| lines.items().len());
+    let mut world = World::open(&prog, &path, Ids::Seeded(7)).expect("made");
+    world.logs.echo = false;
+    world.start_clock(dropping_now);
+    // On starting, the clock wakes at once to find the rows of roots already dropped, and then sleeps.
+    assert_eq!(world.next_due(), Some(dropping_now()));
+    world.tick().expect("the clock moves");
+    assert_eq!(world.next_due(), None);
+    let outcome = world.operator_call("open", vec![Value::Int(1)], None, None, None);
+    let skelpy_runtime::world::Outcome::Done(order) = outcome else { panic!("{outcome:?}") };
+    for price in 0..3 {
+        assert!(world.operator_call("add_line", vec![order.clone(), Value::Int(price)], None, None, None).ok());
+    }
+    assert!(world.operator_call("shut", vec![order.clone()], None, None, None).ok());
+    // The commit that dropped the order cleared its lines after it, and nothing is left to wake for.
+    assert_eq!(lines(&world), Some(0));
+    assert_eq!(world.next_due(), None);
+    drop(world);
+    // A crash cut the event that cleared them: the server that opens the log wakes at once, with no job of the program
+    // to wake it, and clears them.
+    cut_last_frame(&path);
+    let mut again = World::open(&prog, &path, Ids::Seeded(7)).expect("opens again");
+    again.logs.echo = false;
+    again.start_clock(dropping_now);
+    assert_eq!(lines(&again), Some(3), "the lines of the order dropped are there");
+    assert!(again.next_due().is_some_and(|due| due <= dropping_now() + 10), "{:?}", again.next_due());
+    again.tick().expect("the clock moves");
+    assert_eq!(lines(&again), Some(0));
+    assert_eq!(again.next_due(), None);
+    drop(again);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn the_copy_another_node_keeps_holds_the_rows_of_one_commit_in_the_order_they_were_made() {
+    let base = std::env::temp_dir().join(format!("skelpy-copy-order-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).expect("a folder");
+    std::fs::write(base.join("Home.skyview"), LINES_PAGE).expect("the view");
+    std::fs::write(base.join("sky.json"), r#"{ "name": "app", "version": "0.1.0", "main": "app.sky" }"#)
+        .expect("the package");
+    let prog = compiled(LINES, &base);
+    let names = vec!["a".to_string(), "b".to_string()];
+    let node = |name: &str, seed: u32| {
+        let placed = skelpy_runtime::cluster::Placed::new(&prog, name, &names).expect("placed");
+        let mut world = World::on_node(prog.clone(), Ids::Seeded(seed), std::sync::Arc::new(placed), None, None);
+        world.logs.echo = false;
+        world.session("anna", None);
+        world
+    };
+    let (mut a, mut b) = (node("a", 5), node("b", 6));
+    let bodies = |round: usize| -> Value {
+        Value::List((0..6).map(|n| Value::text(format!("line {round}.{n}").as_str())).collect())
+    };
+    for round in 0..8 {
+        assert!(a.call("make", "anna", vec![bodies(round)], None).ok());
+        if round % 3 == 1 {
+            let made = made_last(&a, 6);
+            assert!(a.call("change", "anna", vec![made[2].clone(), Value::text("changed")], None).ok());
+            assert!(a.call("take_out", "anna", vec![made[4].clone()], None).ok());
+        }
+        // The first copy is whole, and each after it the rows its commits wrote.
+        let copy = a.copy_for(b.copy_seq("a")).expect("a copy");
+        assert_eq!(copy.field("whole"), Some(&Value::Bool(round == 0)));
+        assert_eq!(b.apply_copy("a", &copy), a.seq());
+        let (_, by_n, recent) = lines_shown(&mut b);
+        let (_, want_by_n, want_recent) = lines_shown(&mut a);
+        assert_eq!((by_n, recent), (want_by_n, want_recent), "after round {round}");
+    }
+    let _ = std::fs::remove_dir_all(&base);
+}

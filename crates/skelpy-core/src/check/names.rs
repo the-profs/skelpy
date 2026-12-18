@@ -7,6 +7,7 @@ use super::walk::{children, inner_blocks, inner_uis, stmt_exprs, ui_exprs};
 use crate::errors::{CompileError, Result, Span};
 use crate::syntax::ast::{self, Expr, ExprKind, Item, ItemKind, Param, Pattern, Stmt, StmtKind, Ui, UiKind};
 use crate::syntax::parser::item_kind;
+use crate::syntax::show::written_name;
 use std::collections::{HashMap, HashSet};
 
 // The names the runtime binds before a program runs. `tenant` is one in a program that keeps organisations apart, and
@@ -143,8 +144,10 @@ pub fn check_names(items: &[Item], outside: &[(String, String)], tenant: bool) -
                         "gate payments ...",
                     );
                 }
-                // Another system sends a message again for days, so a gate keeps its keys a day at least.
-                if gate.keep.is_some_and(|keep| crate::bounds::whole_ms(keep) < crate::bounds::GATE_KEEP_MS_LEAST) {
+                // Another system sends a message again for days, so a gate keeps its keys a day at least; and a server
+                // holds them as long as they are kept, so a year at most.
+                let keep = gate.keep.map(crate::bounds::whole_ms);
+                if keep.is_some_and(|keep| keep < crate::bounds::GATE_KEEP_MS_LEAST) {
                     return fail_help(
                         &item.span,
                         format!(
@@ -152,6 +155,16 @@ pub fn check_names(items: &[Item], outside: &[(String, String)], tenant: bool) -
                             gate.name
                         ),
                         format!("gate {} ... keep 30.days", gate.name),
+                    );
+                }
+                if keep.is_some_and(|keep| keep > crate::bounds::GATE_KEEP_MS_MOST) {
+                    return fail_help(
+                        &item.span,
+                        format!(
+                            "gate {} keeps its keys a year at most, as a server holds each key as long as it is kept",
+                            gate.name
+                        ),
+                        format!("gate {} ... keep 365.days", gate.name),
                     );
                 }
                 for call in &gate.calls {
@@ -280,9 +293,12 @@ fn once(names: &[(&str, &Span)], what: &str, of: &str) -> Result<()> {
     Ok(())
 }
 
+// The names made in a scope, as the checker holds them, and as the program wrote them with whether a `let` may declare
+// one again: a parameter's, a `let`'s, or a row's may be, a session's or a screen's own value's may not.
 #[derive(Default)]
 struct Scope {
     names: HashSet<String>,
+    written: HashMap<String, bool>,
 }
 
 // The scopes from the item's to the innermost, and the names declared at the top.
@@ -296,8 +312,22 @@ impl Scoped<'_, '_> {
         self.scopes.iter().any(|scope| scope.names.contains(name))
     }
 
-    // A name made here: a parameter, a `let`, a loop variable, a name a pattern holds.
-    fn make(&mut self, name: &str, span: &Span, what: &str, remember: bool, asks: bool) -> Result<()> {
+    // Whether a name as the program wrote it can be seen: by anything, or by what a `let` may not declare again.
+    fn has_written(&self, name: &str, fixed_only: bool) -> bool {
+        self.scopes.iter().any(|scope| scope.written.get(name).is_some_and(|again| !(fixed_only && *again)))
+    }
+
+    // A name made here: a parameter, a `let`, a loop variable, a name a pattern holds. Each is held to what can be seen
+    // as the program wrote it, a local bound again (`fresh.rs`) by the name it was written with; a `let` alone may take
+    // the place of a local that can be seen, which `fresh.rs` gave it a name of its own for, and not of a session or of
+    // anything else made here.
+    fn make(&mut self, held: &str, span: &Span, what: &str, remember: bool, asks: bool) -> Result<()> {
+        let name = written_name(held);
+        let hides = if what == "variable" {
+            self.has(held) || self.has_written(name, true)
+        } else {
+            self.has_written(name, false)
+        };
         if let Some(said) = self.names.reserved(name) {
             return fail_help(span, format!("{name} is {said}, and a {what} cannot take its name"), "use another name");
         }
@@ -313,7 +343,7 @@ impl Scoped<'_, '_> {
                 format!("use another name for the {what}"),
             );
         }
-        if self.has(name) {
+        if hides {
             return fail_help(
                 span,
                 format!("{name} is already made here, and a {what} of that name would hide it"),
@@ -321,7 +351,10 @@ impl Scoped<'_, '_> {
             );
         }
         if remember {
-            self.scopes.last_mut().expect("a scope").names.insert(name.to_string());
+            let scope = self.scopes.last_mut().expect("a scope");
+            scope.names.insert(held.to_string());
+            let again = matches!(what, "parameter" | "variable" | "loop variable" | "fold variable" | "map variable");
+            scope.written.insert(name.to_string(), again);
         }
         Ok(())
     }

@@ -226,8 +226,8 @@ struct EffectHeader {
     purposes: Option<Vec<String>>,
     place: Option<ast::Place>,
     domain: Option<ast::DomainLock>,
-    commits: Option<i64>,
-    waits: Option<i64>,
+    commits: Option<ast::Bound>,
+    waits: Option<ast::Bound>,
 }
 
 /// The kind of an item, as a mistake names it.
@@ -311,11 +311,21 @@ struct Parser {
     no_record: bool,
     // Mistakes the parser reads past, as it knows what was meant: each is said with the others.
     slips: Vec<CompileError>,
+    // The numbers the `declassify`s read since the body of the effect being read began, by where each is.
+    declassify_rows: Vec<(Span, ast::Bound)>,
 }
 
 impl Parser {
     fn new(toks: Vec<Tok>) -> Parser {
-        Parser { toks, i: 0, nest: 0, secret_params: HashSet::new(), no_record: false, slips: Vec::new() }
+        Parser {
+            toks,
+            i: 0,
+            nest: 0,
+            secret_params: HashSet::new(),
+            no_record: false,
+            slips: Vec::new(),
+            declassify_rows: Vec::new(),
+        }
     }
 
     // What `read` gives, or every mistake it met: those read past, and the one that stopped it.
@@ -1076,8 +1086,10 @@ impl Parser {
         let was = self.was()?;
         let secrets = params.iter().filter(|param| param.secret).map(|param| param.name.clone()).collect();
         let outer = std::mem::replace(&mut self.secret_params, secrets);
+        let outer_rows = std::mem::take(&mut self.declassify_rows);
         let body = self.stmts();
         self.secret_params = outer;
+        let declassify_rows = std::mem::replace(&mut self.declassify_rows, outer_rows);
         let body = body?;
         Ok(item(
             span,
@@ -1094,6 +1106,7 @@ impl Parser {
                 place,
                 commits,
                 waits,
+                declassify_rows,
             }),
         ))
     }
@@ -1116,7 +1129,7 @@ impl Parser {
                     return fail(&self.peek().span, "an effect says once how much it commits");
                 }
                 self.i += 1;
-                h.commits = Some(self.size()?);
+                h.commits = Some(self.bound(Self::size)?);
                 continue;
             }
             if self.is_id("waits") {
@@ -1124,7 +1137,7 @@ impl Parser {
                     return fail(&self.peek().span, "an effect says once how long a call of it waits");
                 }
                 self.i += 1;
-                h.waits = Some(crate::bounds::whole_ms(self.duration()?));
+                h.waits = Some(self.bound(|p| p.duration().map(crate::bounds::whole_ms))?);
                 continue;
             }
             if self.is_id("outside") || self.is_id("across") {
@@ -1287,7 +1300,7 @@ impl Parser {
         // How many rows a window holds: the program's, or the default.
         let limit = if self.is_id("limit") {
             self.i += 1;
-            Some(self.eat_num()?)
+            Some(self.bound(Self::eat_num)?)
         } else {
             None
         };
@@ -1295,12 +1308,12 @@ impl Parser {
         if self.is_id("from") {
             self.i += 1;
             if !self.is_id("end") {
-                let shown = limit.map_or(String::new(), |limit| format!(" limit {limit}"));
+                let shown = limit.as_ref().map_or(String::new(), |limit| format!(" limit {}", limit.value));
                 return fail_help(
                     &self.peek().span,
                     format!(
                         "{}from end shows the last rows",
-                        limit.map_or(String::new(), |limit| format!("limit {limit} "))
+                        limit.as_ref().map_or(String::new(), |limit| format!("limit {} ", limit.value))
                     ),
                     format!("flow {name}({collection}) as {view}{shown} from end"),
                 );
@@ -2735,7 +2748,10 @@ impl Parser {
             // `declassify(total, 10)`: how many rows it counts at least.
             let rows = if self.is_sym(",") {
                 self.eat_sym(",")?;
-                Some(self.eat_num()?)
+                let rows = self.bound(Self::eat_num)?;
+                let value = rows.value;
+                self.declassify_rows.push((span.clone(), rows));
+                Some(value)
             } else {
                 None
             };
@@ -3077,7 +3093,7 @@ impl Parser {
 
     // What a model's or a service's secret says after its address: that it keeps nothing of what it is sent, or the
     // path where a service deletes a person, and how long it is waited for.
-    fn outside_clauses(&mut self, name: &str, model_kind: bool) -> Result<(bool, Option<String>, Option<i64>)> {
+    fn outside_clauses(&mut self, name: &str, model_kind: bool) -> Result<(bool, Option<String>, Option<ast::Bound>)> {
         let mut keeps_nothing = false;
         let mut forget_path = None;
         let word = if model_kind { "model" } else { "http" };
@@ -3125,11 +3141,27 @@ impl Parser {
         // `waits 30.s`: how long the model or the service is waited for.
         let waits = if self.is_id("waits") && self.on_line() {
             self.i += 1;
-            Some(crate::bounds::whole_ms(self.duration()?))
+            Some(self.bound(|p| p.duration().map(crate::bounds::whole_ms))?)
         } else {
             None
         };
         Ok((keeps_nothing, forget_path, waits))
+    }
+
+    // A number a program writes as a bound, read by `read`, with where it is and how it is written: its tokens, a
+    // number and a unit after a dot, as a program writes them.
+    fn bound(&mut self, read: impl FnOnce(&mut Parser) -> Result<i64>) -> Result<ast::Bound> {
+        let (from, span) = (self.i, self.peek().span.clone());
+        let value = read(self)?;
+        let written = self.toks[from..self.i]
+            .iter()
+            .map(|tok| match &tok.kind {
+                TokKind::Num(n) => n.to_string(),
+                TokKind::Id(word) | TokKind::Kw(word) | TokKind::Sym(word) => word.clone(),
+                _ => String::new(),
+            })
+            .collect();
+        Ok(ast::Bound { value, span, written })
     }
 
     // A size, `256.kib`, in bytes.

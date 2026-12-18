@@ -295,7 +295,7 @@ impl Walk<'_> {
     }
 
     // A statement's own rows first, a write's or a drop's; then each expression it holds, what a `let` binds, and the
-    // blocks it holds: each branch of an `if` with its own names, the other blocks with the body's.
+    // blocks it holds, each with its own names.
     fn stmt(&mut self, stmt: &Stmt, origin: &mut HashMap<String, Origin>) {
         let prog = self.prog;
         if let StmtKind::Write { path, .. } | StmtKind::Drop(path) = &stmt.kind {
@@ -315,25 +315,23 @@ impl Walk<'_> {
         for e in stmt_exprs(stmt) {
             self.expr(e, origin, false);
         }
-        if let StmtKind::Let { name, expr } = &stmt.kind
-            && origin_of(expr, origin) == Origin::Fresh
-        {
-            origin.insert(name.clone(), Origin::Fresh);
+        // A `let` is fresh when its value is `Id.new()` or a fresh local, and is not otherwise, whatever a local of its
+        // name was before.
+        if let StmtKind::Let { name, expr } = &stmt.kind {
+            if origin_of(expr, origin) == Origin::Fresh {
+                origin.insert(name.clone(), Origin::Fresh);
+            } else {
+                origin.remove(name);
+            }
         }
         if let StmtKind::Call { name, args, .. } = &stmt.kind {
             self.absorb(name, args, origin);
         }
-        let branches = matches!(stmt.kind, StmtKind::If { .. });
+        // What a block makes ends with it: each block, a branch of an `if` or the body of a `for`, works on its own copy.
         for block in inner_blocks(stmt) {
-            let mut own;
-            let names = if branches {
-                own = origin.clone();
-                &mut own
-            } else {
-                &mut *origin
-            };
+            let mut own = origin.clone();
             for s in block {
-                self.stmt(s, names);
+                self.stmt(s, &mut own);
             }
         }
     }

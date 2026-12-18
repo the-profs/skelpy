@@ -8,20 +8,21 @@ use crate::hand::{self, Hand};
 use crate::host::{Ended, Handle};
 use crate::live;
 use crate::page::{
-    self, ACCOUNT_BYTES, ACCOUNT_PAGE, OPERATOR_BYTES, PAGE_HEADERS, WINDOW_FRAME_BYTES, asset_headers, cookie_token,
-    same_origin, session_cookie,
+    self, ACCOUNT_BYTES, ACCOUNT_PAGE, OPERATOR_BYTES, PAGE_HEADERS, asset_headers, cookie_token, same_origin,
+    session_cookie,
 };
 use http_body_util::{BodyExt, Full, Limited};
 use hyper::body::{Bytes, Incoming};
 use hyper::header::{HeaderValue, SEC_WEBSOCKET_ACCEPT, SEC_WEBSOCKET_KEY, SEC_WEBSOCKET_VERSION};
 use hyper::{Method, Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
+use skelpy_core::bounds::MESSAGE_BYTES;
 use skelpy_core::url::decode_component;
 use skelpy_core::value::json::{Json, parse_json};
 use skelpy_core::value::{Value, codec};
 use skelpy_runtime::world::Outcome;
 use skelpy_runtime::world::operator::{READS, Stamp, read_name};
-use skelpy_runtime::world::serve::{GATE_BYTES, Joined, token_key};
+use skelpy_runtime::world::serve::{Joined, token_key};
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -166,7 +167,9 @@ async fn read(shared: &Arc<Shared>, req: &Request<Incoming>, path: String) -> An
 // signed so; 400 when it does not say what to call; 503 when it may be sent again later.
 async fn deliver(shared: &Arc<Shared>, req: Request<Incoming>, gate: String) -> Answer {
     let signature = header(&req, "x-skelpy-signature").unwrap_or("").to_string();
-    let Some(body) = read_body(req, GATE_BYTES).await else { return text(StatusCode::PAYLOAD_TOO_LARGE, "too large") };
+    let Some(body) = read_body(req, MESSAGE_BYTES).await else {
+        return text(StatusCode::PAYLOAD_TOO_LARGE, "too large");
+    };
     let body = String::from_utf8_lossy(&body).into_owned();
     let Some(delivered) = shared.handle.ask(move |host| host.deliver(&gate, &body, &signature)).await else {
         return stopped();
@@ -218,9 +221,8 @@ async fn live_socket(shared: &Arc<Shared>, req: &mut Request<Incoming>, peer: So
             handle.tell(move |host| host.world.leave(&address, &token));
             return;
         };
-        let config = WebSocketConfig::default()
-            .max_message_size(Some(WINDOW_FRAME_BYTES))
-            .max_frame_size(Some(WINDOW_FRAME_BYTES));
+        let config =
+            WebSocketConfig::default().max_message_size(Some(MESSAGE_BYTES)).max_frame_size(Some(MESSAGE_BYTES));
         let ws = WebSocketStream::from_raw_socket(TokioIo::new(upgraded), Role::Server, Some(config)).await;
         live::run(ws, handle, token, address, slow).await;
     });

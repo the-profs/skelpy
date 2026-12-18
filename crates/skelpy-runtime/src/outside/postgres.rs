@@ -17,7 +17,7 @@ use std::io::{Read, Write};
 const DONE_TABLE: &str = super::sqlite::DONE_TABLE;
 
 /// How long a statement runs before the database stops it, in milliseconds.
-pub const STATEMENT_MS: u64 = 5000;
+use skelpy_core::bounds::STATEMENT_MS;
 
 /// A row as PostgreSQL gives it: each column and what it holds.
 pub type Row = Vec<(String, Cell)>;

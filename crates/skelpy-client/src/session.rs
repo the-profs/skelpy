@@ -607,4 +607,28 @@ mod tests {
         assert!(!session.pending("add"));
         assert_eq!(session.env.get("refusal:add"), Some(&Value::None));
     }
+
+    // A flow kept from a snapshot takes each patch's delta: a row put first and the last gone, by the row's place, as a
+    // flow sorted down is sent it.
+    #[test]
+    fn a_flow_takes_the_deltas_of_its_patches() {
+        use skelpy_core::value::delta::row_delta;
+        let row = |n: i64| Value::Rec(Rec::sorted(vec![("id".into(), Value::Int(n)), ("n".into(), Value::Int(n))]));
+        let before = Value::List((1..=50).rev().map(row).collect());
+        let after = Value::List((2..=51).rev().map(row).collect());
+        let mut session = Session::new(&[], "s");
+        let snap = record(vec![
+            ("k", Value::text("snap")),
+            ("screen", Value::text("home")),
+            ("env", record(vec![("down", before.clone())])),
+            ("ui", Value::List(Vec::new().into())),
+        ]);
+        session.receive(&codec::encode(&snap).unwrap());
+        assert_eq!(session.env.get("down"), Some(&before));
+        let delta = row_delta(Some(&before), &after);
+        assert_eq!(delta.field("at").map(|at| at.items().to_vec()), Some(vec![Value::Int(0)]));
+        let patch = record(vec![("k", Value::text("patch")), ("changed", record(vec![("down", delta)]))]);
+        session.receive(&codec::encode(&patch).unwrap());
+        assert_eq!(session.env.get("down"), Some(&after));
+    }
 }

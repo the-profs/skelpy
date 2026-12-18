@@ -11,13 +11,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 /// The most an answer holds, in bytes: an answer that is longer fails the call, so a service cannot fill the server.
-pub const ANSWER_BYTES: u64 = 64 * 1024;
+use skelpy_core::bounds::ANSWER_BYTES;
 /// The most a model writes in one answer.
 const MODEL_TOKENS: i64 = 2048;
 /// How many times a call that may be asked again is, after the first, and how long it waits before the first of them,
 /// twice as long before the next.
-const RETRIES: u32 = 2;
-const RETRY: Duration = Duration::from_millis(500);
+const RETRIES: u32 = skelpy_core::bounds::ASK_ATTEMPTS - 1;
+#[allow(clippy::cast_sign_loss)]
+const RETRY: Duration = Duration::from_millis(skelpy_core::bounds::ASK_AGAIN_MS as u64);
 
 /// Why another system did not answer: what to say, whether it answered with a status, and whether asking again may
 /// help.

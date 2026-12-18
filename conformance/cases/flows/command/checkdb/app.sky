@@ -15,7 +15,7 @@ effect all(shop: secret) -> List[Item] {
 }
 effect bad(shop: secret) -> List[Item] {
   allow anyone
-  shop.query[Item]("select id, nope, weight as price from items")
+  shop.query[Item]("select id, nope as name, weight as price, fresh, note from items")
 }
 effect heavy(shop: secret) -> List[Item] {
   allow anyone

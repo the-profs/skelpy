@@ -5,8 +5,8 @@ use super::event::record;
 use crate::text;
 use crate::value::Value;
 use crate::value::list::{List, Slot};
-use std::collections::HashMap;
 use std::collections::hash_map::Entry;
+use std::collections::{HashMap, HashSet};
 
 /// Whether a write is of rows.
 #[must_use]
@@ -45,21 +45,42 @@ pub fn shared_ends(prev: &[Value], next: &[Value]) -> (usize, usize) {
 }
 
 /// The rows a write of a collection changed, from its rows before to its rows after; none when a row of either is not
-/// known by an `id`, and the collection is written whole.
+/// known by an `id`, or when the patch, applied to the rows before, would not give the rows after in their order, as
+/// when a write moves a row: the collection is then written whole.
 #[must_use]
 pub fn row_patch(before: &Value, after: &Value) -> Option<Value> {
     let Value::List(next) = after else { return None };
-    let prev: Vec<Value> = match before {
-        Value::List(prev) => prev.to_vec(),
-        Value::None => Vec::new(),
+    let held = match before {
+        Value::List(prev) => prev,
+        Value::None => List::empty(),
         _ => return None,
     };
-    let next = next.to_vec();
-    let (start, end) = shared_ends(&prev, &next);
+    let (prev, next_rows) = (held.to_vec(), next.to_vec());
+    let (start, end) = shared_ends(&prev, &next_rows);
     if !prev.iter().all(|row| written_id(row).is_some()) {
         return None;
     }
-    patch_of(&prev[start..prev.len() - end], &next[start..next.len() - end])
+    let (gone, fresh) = (&prev[start..prev.len() - end], &next_rows[start..next_rows.len() - end]);
+    let matched = Matched::of(gone, fresh)?;
+    // The rows kept are in their order before, and the rows made after them all, and after every row of the list,
+    // where a patch puts them.
+    let mut last = None;
+    let mut made = false;
+    for pair in &matched.pairs {
+        match pair {
+            Some(at) if made || last.is_some_and(|last| last >= *at) => return None,
+            Some(at) => last = Some(*at),
+            None => made = true,
+        }
+    }
+    if made && end > 0 {
+        return None;
+    }
+    // A row of the patch is the first of its id in the list, as a patch is applied to the first.
+    let first = |id: &Value| held.find(id).map(|slot| held.place(slot));
+    let kept_first = matched.before.iter().enumerate().all(|(at, (id, _))| first(id) == Some(start + at));
+    let made_new = matched.made().all(|(id, _)| first(id).is_none());
+    (kept_first && made_new).then(|| matched.patch())
 }
 
 /// Whether every row of a list is known by an `id`, as a collection written by its rows is.
@@ -70,90 +91,125 @@ pub fn rows_known(rows: &List) -> bool {
 
 /// The rows a write of a collection changed, from rows that were all known by an `id`, when the write says which
 /// slots of the list it touched: what was in them before, and what is in them after, so the patch costs the rows
-/// written and not the rows the collection holds. None when a row written is not known by an `id`.
+/// written and not the rows the collection holds. None when a row written is not known by an `id`, or when the patch,
+/// applied to the rows before, would not give the rows after in their order.
 #[must_use]
 pub fn row_patch_at(before: &List, after: &List, slots: &[Slot]) -> Option<Value> {
-    let gone: Vec<Value> = slots.iter().filter_map(|slot| before.row(*slot).cloned()).collect();
-    let fresh: Vec<Value> = slots.iter().filter_map(|slot| after.row(*slot).cloned()).collect();
-    patch_of(&gone, &fresh)
+    let mut slots = slots.to_vec();
+    slots.sort_unstable();
+    slots.dedup();
+    let gone_at: Vec<Slot> = slots.iter().copied().filter(|slot| before.row(*slot).is_some()).collect();
+    let fresh_at: Vec<Slot> = slots.iter().copied().filter(|slot| after.row(*slot).is_some()).collect();
+    let gone: Vec<Value> = gone_at.iter().filter_map(|slot| before.row(*slot).cloned()).collect();
+    let fresh: Vec<Value> = fresh_at.iter().filter_map(|slot| after.row(*slot).cloned()).collect();
+    let matched = Matched::of(&gone, &fresh)?;
+    // A row kept stays in its slot, as a patch keeps it in its place; and a row is the first of its id in the list, as
+    // a patch is applied to the first.
+    for (at, pair) in matched.pairs.iter().enumerate() {
+        if pair.is_some_and(|was| gone_at[was] != fresh_at[at]) {
+            return None;
+        }
+    }
+    // The list written is found in through its index, which the lists made from it carry.
+    if !matched.before.iter().zip(&gone_at).all(|((id, _), slot)| before.find_to_write(id) == Some(*slot)) {
+        return None;
+    }
+    // The rows made come after every other row of the list, in the order of their slots, where a patch puts them.
+    let made: Vec<Slot> =
+        matched.pairs.iter().zip(&fresh_at).filter(|(pair, _)| pair.is_none()).map(|(_, slot)| *slot).collect();
+    if let Some(first) = made.first()
+        && after.place(*first) + made.len() != after.len()
+    {
+        return None;
+    }
+    matched.made().all(|(id, _)| before.find_to_write(id).is_none()).then(|| matched.patch())
 }
 
-// Each row by its id, the last of an id the one kept, in the order ids first come; every row here was found to have one.
+// Each row by its id, in the order of the rows; none when two rows have one id, whose patch could not say which.
 // A few rows are matched one with another, and many through a map of their keys.
-fn by_id(rows: &[Value]) -> Vec<(&Value, &Value)> {
+fn by_id(rows: &[Value]) -> Option<Vec<(&Value, &Value)>> {
     let mut out: Vec<(&Value, &Value)> = Vec::with_capacity(rows.len());
     if rows.len() <= 16 {
         for row in rows {
-            let Some(id) = written_id(row) else { continue };
-            match out.iter_mut().find(|(seen, _)| *seen == id) {
-                Some(held) => held.1 = row,
-                None => out.push((id, row)),
+            let id = written_id(row)?;
+            if out.iter().any(|(seen, _)| *seen == id) {
+                return None;
             }
+            out.push((id, row));
         }
-        return out;
+        return Some(out);
     }
-    let mut at: HashMap<String, usize> = HashMap::with_capacity(rows.len());
+    let mut seen: HashSet<String> = HashSet::with_capacity(rows.len());
     for row in rows {
-        let Some(id) = written_id(row) else { continue };
-        match at.entry(id.key()) {
-            Entry::Occupied(held) => out[*held.get()].1 = row,
-            Entry::Vacant(free) => {
-                free.insert(out.len());
-                out.push((id, row));
-            }
+        let id = written_id(row)?;
+        if !seen.insert(id.key()) {
+            return None;
         }
+        out.push((id, row));
     }
-    out
+    Some(out)
 }
 
-// The patch of the rows that were there and the rows that are there now: each row taken away, changed, or made, by
-// its `id`, in the order of the keys of their ids.
-fn patch_of(gone: &[Value], fresh: &[Value]) -> Option<Value> {
-    if !fresh.iter().all(|row| written_id(row).is_some()) {
-        return None;
-    }
-    let before = by_id(gone);
-    let after = by_id(fresh);
-    let find = |rows: &[(&Value, &Value)], id: &Value| -> Option<usize> {
-        if rows.len() <= 16 {
-            return rows.iter().position(|(seen, _)| *seen == id);
-        }
-        None
-    };
-    // Many rows are found through a map of their keys, as a few are by a look at each.
-    let index = |rows: &[(&Value, &Value)]| -> HashMap<String, usize> {
-        if rows.len() <= 16 {
-            return HashMap::new();
-        }
-        rows.iter().enumerate().map(|(at, (id, _))| (id.key(), at)).collect()
-    };
-    let (before_at, after_at) = (index(&before), index(&after));
-    let place = |rows: &[(&Value, &Value)], at: &HashMap<String, usize>, id: &Value| -> Option<usize> {
-        if rows.len() <= 16 { find(rows, id) } else { at.get(&id.key()).copied() }
-    };
-    let mut patches: Vec<(&Value, Value)> = Vec::new();
-    for (id, row) in &before {
-        let changed = match place(&after, &after_at, id) {
-            None => Value::None,
-            Some(at) if after[at].1 != *row => after[at].1.clone(),
-            Some(_) => continue,
+// The rows a write touched, before and after it, each by its id, and each row after with the row before of its id,
+// none for a row made.
+struct Matched<'a> {
+    before: Vec<(&'a Value, &'a Value)>,
+    after: Vec<(&'a Value, &'a Value)>,
+    pairs: Vec<Option<usize>>,
+}
+
+impl<'a> Matched<'a> {
+    fn of(gone: &'a [Value], fresh: &'a [Value]) -> Option<Matched<'a>> {
+        let before = by_id(gone)?;
+        let after = by_id(fresh)?;
+        // Many rows are found through a map of their keys, as a few are by a look at each.
+        let pairs = if before.len() <= 16 {
+            after.iter().map(|(id, _)| before.iter().position(|(seen, _)| seen == id)).collect()
+        } else {
+            let at: HashMap<String, usize> = before.iter().enumerate().map(|(at, (id, _))| (id.key(), at)).collect();
+            after.iter().map(|(id, _)| at.get(&id.key()).copied()).collect()
         };
-        patches.push((id, record(vec![("id", (*id).clone()), ("before", (*row).clone()), ("after", changed)])));
+        Some(Matched { before, after, pairs })
     }
-    for (id, row) in &after {
-        if place(&before, &before_at, id).is_none() {
-            patches.push((id, record(vec![("id", (*id).clone()), ("before", Value::None), ("after", (*row).clone())])));
+
+    // The rows made, in their order.
+    fn made(&self) -> impl Iterator<Item = &(&'a Value, &'a Value)> {
+        self.after.iter().zip(&self.pairs).filter(|(_, pair)| pair.is_none()).map(|(row, _)| row)
+    }
+
+    // The patch: each row taken away or changed, in the order of the keys of their ids, and then each row made, in the
+    // order the rows after hold them, which is the order a patch puts them in.
+    fn patch(&self) -> Value {
+        let mut now: Vec<Option<&Value>> = vec![None; self.before.len()];
+        for (row, pair) in self.after.iter().zip(&self.pairs) {
+            if let Some(at) = pair {
+                now[*at] = Some(row.1);
+            }
         }
+        let mut patches: Vec<(&Value, Value)> = Vec::new();
+        for ((id, row), now) in self.before.iter().zip(now) {
+            let changed = match now {
+                None => Value::None,
+                Some(now) if now != *row => now.clone(),
+                Some(_) => continue,
+            };
+            patches.push((id, record(vec![("id", (*id).clone()), ("before", (*row).clone()), ("after", changed)])));
+        }
+        // In the order of the keys of their ids: an identity's is its hex, whose order is its bytes'.
+        if patches.len() > 1 {
+            patches.sort_by(|a, b| match (a.0, b.0) {
+                (Value::Id(x), Value::Id(y)) => x.cmp(y),
+                _ => text::order(&a.0.key(), &b.0.key()),
+            });
+        }
+        let mut rows: Vec<Value> = patches.into_iter().map(|(_, patch)| patch).collect();
+        rows.extend(
+            self.made().map(|(id, row)| {
+                record(vec![("id", (*id).clone()), ("before", Value::None), ("after", (*row).clone())])
+            }),
+        );
+        record(vec![("k", Value::text("rows")), ("rows", Value::List(rows.into()))])
     }
-    // In the order of the keys of their ids: an identity's is its hex, whose order is its bytes'.
-    if patches.len() > 1 {
-        patches.sort_by(|a, b| match (a.0, b.0) {
-            (Value::Id(x), Value::Id(y)) => x.cmp(y),
-            _ => text::order(&a.0.key(), &b.0.key()),
-        });
-    }
-    let rows = patches.into_iter().map(|(_, patch)| patch).collect();
-    Some(record(vec![("k", Value::text("rows")), ("rows", Value::List(rows))]))
 }
 
 /// The rows of a collection while row patches are applied to it one after another, as a log is read: each row is

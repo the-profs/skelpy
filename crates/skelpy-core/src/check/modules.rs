@@ -7,6 +7,7 @@ use super::names::{check_names, declared_name};
 use super::walk::{children_mut, inner_blocks_mut, inner_uis_mut, stmt_exprs_mut, ui_exprs_mut};
 use crate::errors::suggest::slip;
 use crate::errors::{CompileError, Replace, Result, Span};
+use crate::ordered::Ordered;
 use crate::syntax::ast::{
     Action, Alias, Expr, ExprKind, Item, ItemKind, Param, Pattern, SType, Stmt, StmtKind, TextsRead, Ui, UiKind,
 };
@@ -75,12 +76,9 @@ fn folder(path: &str) -> &str {
 }
 
 // The declarations a file makes, by the name it gives them. An enum's tags are values of the whole program.
-fn declared(unit: &Unit) -> Vec<(String, Decl)> {
-    let mut own: Vec<(String, Decl)> = Vec::new();
-    let mut set = |key: String, decl: Decl| match own.iter_mut().find(|(name, _)| *name == key) {
-        Some(slot) => slot.1 = decl,
-        None => own.push((key, decl)),
-    };
+fn declared(unit: &Unit) -> Ordered<Decl> {
+    let mut own: Ordered<Decl> = Ordered::default();
+    let mut set = |key: String, decl: Decl| own.insert(key, decl);
     for item in &unit.items {
         let kind = item_kind(&item.kind);
         let Some(name) = declared_name(&item.kind) else { continue };
@@ -173,13 +171,13 @@ fn export_edit(decl: &Decl) -> Vec<Replace> {
 // The names of a file, each with what it stands for and the import that brought it, none for its own.
 #[derive(Default)]
 struct FileNames {
-    names: Vec<(String, Decl)>,
+    names: Ordered<Decl>,
     origin: HashMap<String, Option<usize>>,
 }
 
 impl FileNames {
     fn get(&self, name: &str) -> Option<&Decl> {
-        self.names.iter().find(|(key, _)| key == name).map(|(_, decl)| decl)
+        self.names.get(name)
     }
 
     fn has(&self, name: &str) -> bool {
@@ -187,18 +185,16 @@ impl FileNames {
     }
 
     fn set(&mut self, name: &str, decl: Decl, origin: Option<usize>) {
-        match self.names.iter_mut().find(|(key, _)| key == name) {
-            Some(slot) => slot.1 = decl,
-            None => self.names.push((name.to_string(), decl)),
-        }
+        self.names.insert(name, decl);
         self.origin.insert(name.to_string(), origin);
     }
 }
 
-type Exports = HashMap<String, Vec<(String, Decl)>>;
+// The names a module gives, and those each file declares, each with its declaration, in the order they were first given.
+type Exports = HashMap<String, Ordered<Decl>>;
 
-fn get<'a>(list: &'a [(String, Decl)], key: &str) -> Option<&'a Decl> {
-    list.iter().find(|(name, _)| name == key).map(|(_, decl)| decl)
+fn get<'a>(list: &'a Ordered<Decl>, key: &str) -> Option<&'a Decl> {
+    list.get(key)
 }
 
 /// The files of a program linked into one: every name resolved to its declaration in the whole program, the entry's
@@ -222,8 +218,7 @@ pub fn link_modules(mut units: Vec<Unit>) -> Result<Vec<Item>> {
             linker.files.insert(unit.path.clone(), file.clone());
         }
     }
-    let owns: HashMap<String, Vec<(String, Decl)>> =
-        units.iter().map(|unit| (unit.path.clone(), declared(unit))).collect();
+    let owns: HashMap<String, Ordered<Decl>> = units.iter().map(|unit| (unit.path.clone(), declared(unit))).collect();
     let mut exports: Exports = HashMap::new();
     // A view's screen or component is one name of the whole program, as the address of a screen is.
     let mut views: HashMap<String, Decl> = HashMap::new();
@@ -307,7 +302,7 @@ pub fn link_modules(mut units: Vec<Unit>) -> Result<Vec<Item>> {
         let mut aliases: Vec<(String, String, Span)> = Vec::new();
         // A tag brought with its enum: using the tag uses the name the enum was brought by.
         let mut tag_of: HashMap<String, String> = HashMap::new();
-        for (name, decl) in own {
+        for (name, decl) in own.iter() {
             names.set(name, decl.clone(), None);
         }
         let import_at: Vec<usize> = unit
@@ -353,7 +348,7 @@ pub fn link_modules(mut units: Vec<Unit>) -> Result<Vec<Item>> {
                 names.set(local, decl.clone(), Some(at));
                 // An enum brings its tags with it. A tag that is already a name of the file is reached through its module.
                 if decl.kind == "enum" {
-                    for (tag, tag_decl) in &owns[&decl.module] {
+                    for (tag, tag_decl) in owns[&decl.module].iter() {
                         if !tag_decl.tag || tag_decl.of.as_deref() != Some(decl.name.as_str()) {
                             continue;
                         }
@@ -369,7 +364,7 @@ pub fn link_modules(mut units: Vec<Unit>) -> Result<Vec<Item>> {
                             continue;
                         }
                         names.set(tag, tag_decl.clone(), Some(at));
-                        tag_of.insert(tag.clone(), local.to_string());
+                        tag_of.insert(tag.to_string(), local.to_string());
                     }
                 }
             };
@@ -417,7 +412,7 @@ pub fn link_modules(mut units: Vec<Unit>) -> Result<Vec<Item>> {
                             let help = linker.export_help(&hidden);
                             linker.err(&item_span, reason, Some(help), export_edit(&hidden));
                         } else {
-                            let near = slip(&item_span, &one.name, theirs.iter().map(|(name, _)| name.as_str()));
+                            let near = slip(&item_span, &one.name, theirs.keys());
                             let source = if module.is_empty() { linker.file_of("") } else { module.clone() };
                             linker.err(&item_span, format!("{source} has no {}", one.name), near.help, near.replace);
                         }
@@ -450,7 +445,7 @@ pub fn link_modules(mut units: Vec<Unit>) -> Result<Vec<Item>> {
             .names
             .iter()
             .filter(|(name, _)| get(own, name).is_none())
-            .map(|(name, decl)| (name.clone(), decl.kind.clone()))
+            .map(|(name, decl)| (name.to_string(), decl.kind.clone()))
             .collect();
         for (alias, _, _) in &aliases {
             outside.push((alias.clone(), "module".into()));
@@ -516,7 +511,10 @@ pub fn link_modules(mut units: Vec<Unit>) -> Result<Vec<Item>> {
         let mut used_from = used_from;
 
         // What this module gives: what it exports, and what it brings in to give again.
-        let mut mine: Vec<(String, Decl)> = own.iter().filter(|(_, decl)| decl.exported).cloned().collect();
+        let mut mine: Ordered<Decl> = Ordered::default();
+        for (name, decl) in own.iter().filter(|(_, decl)| decl.exported) {
+            mine.insert(name, decl.clone());
+        }
         for import in &imports {
             if !import.exported {
                 continue;
@@ -535,10 +533,7 @@ pub fn link_modules(mut units: Vec<Unit>) -> Result<Vec<Item>> {
                 used_from.insert(one.as_.clone());
                 for key in [one.as_.clone(), for_key(&one.as_)] {
                     if let Some(decl) = names.get(&key) {
-                        match mine.iter_mut().find(|(name, _)| *name == key) {
-                            Some(slot) => slot.1 = decl.clone(),
-                            None => mine.push((key, decl.clone())),
-                        }
+                        mine.insert(key, decl.clone());
                     }
                 }
             }
@@ -608,7 +603,7 @@ struct Resolver<'a> {
     names: &'a FileNames,
     aliases: &'a [(String, String, Span)],
     exports: &'a Exports,
-    owns: &'a HashMap<String, Vec<(String, Decl)>>,
+    owns: &'a HashMap<String, Ordered<Decl>>,
     used_from: BTreeSet<String>,
     used_alias: BTreeSet<String>,
     tag_of: &'a HashMap<String, String>,
@@ -659,8 +654,7 @@ impl Resolver<'_> {
                 self.linker.err(span, reason, Some(help), Vec::new());
             } else {
                 // A slip of the keys in the member: `orders.plce` for `orders.place`.
-                let near =
-                    slip(span, member, self.exports.get(&target).into_iter().flatten().map(|(name, _)| name.as_str()));
+                let near = slip(span, member, self.exports.get(&target).into_iter().flat_map(Ordered::keys));
                 let named = if target.is_empty() { alias.to_string() } else { target.clone() };
                 self.linker.err(span, format!("{named} has no {member}"), near.help, near.replace);
             }

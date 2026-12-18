@@ -2,7 +2,7 @@
 //! expressions, and which hold blocks or nodes of their own: each walk of the checker reads the program through these.
 
 use crate::syntax::ast;
-use crate::syntax::ast::{Action, Expr, ExprKind, Item, ItemKind, Part, Step, Stmt, StmtKind, Ui, UiKind};
+use crate::syntax::ast::{Action, Expr, ExprKind, Item, ItemKind, Part, Pattern, Step, Stmt, StmtKind, Ui, UiKind};
 use std::collections::BTreeSet;
 
 /// The expressions an expression holds, in the order they are written.
@@ -171,7 +171,37 @@ pub fn free_names(expr: &Expr, bound: &BTreeSet<String>) -> Vec<String> {
             }
             out
         }
+        // `x is some(found)` names what x holds for the branch it guards, and for the rest of an `and`.
+        ExprKind::If { cond, then, els } => {
+            let mut inner = bound.clone();
+            bound_by(cond, &mut inner);
+            let mut out = free_names(cond, bound);
+            out.extend(free_names(then, &inner));
+            out.extend(free_names(els, bound));
+            out
+        }
+        ExprKind::Binop { op, a, b } if op == "and" => {
+            let mut inner = bound.clone();
+            bound_by(a, &mut inner);
+            let mut out = free_names(a, bound);
+            out.extend(free_names(b, &inner));
+            out
+        }
         _ => children(expr).into_iter().flat_map(|child| free_names(child, bound)).collect(),
+    }
+}
+
+// The names a condition binds: `found` of `x is some(found)`, and of each side of an `and`.
+fn bound_by(cond: &Expr, bound: &mut BTreeSet<String>) {
+    match &cond.kind {
+        ExprKind::Is { pattern: Pattern::Some(name), .. } if !name.is_empty() => {
+            bound.insert(name.clone());
+        }
+        ExprKind::Binop { op, a, b } if op == "and" => {
+            bound_by(a, bound);
+            bound_by(b, bound);
+        }
+        _ => {}
     }
 }
 

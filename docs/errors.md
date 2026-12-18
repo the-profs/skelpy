@@ -32,7 +32,7 @@ A name of another module is reached through it, `orders.place`, and must be expo
 
 ## no-field
 
-A field that the record does not have, read or written. A slip of the keys gets the edit, as for a name.
+A field that the record does not have, read or written. A slip of the keys gets the edit, as for a name. A query reads its rows as the record it names, so the columns its select names are the fields of that record: a column the record does not have is refused, and so is a field no column gives, unless it is an `Option`.
 
 ```sky wrong
 record Item {
@@ -86,7 +86,7 @@ effect restock(n: Int) {
 
 ## kind-unknown
 
-A value whose kind nothing says. Every kind is known before the program runs: a shared value takes its kind from its start and from what its effects and tests write into it, `shared totals = []` from `totals <- [5 eur]`, and `orders = []` from `orders[id] <- Order { ... }`. A collection that nothing writes says its kind, `shared items: List[Item] = []`; a kind written in the program says what it holds, `List[Item]` and not `List`; and a query names the kind of its rows, `db.query[Row]("select ...")`, since what it gives is whatever the SQL selects, and its rows are checked against it. When the compiler knows the kind, `check --fix` writes it: the result of an effect or a pure, as its body gives it, and the record of a query whose fields are the columns it selects.
+A value whose kind nothing says. Every kind is known before the program runs: a shared value takes its kind from its start and from what its effects and tests write into it, `shared totals = []` from `totals <- [5 eur]`, and `orders = []` from `orders[id] <- Order { ... }`. A collection that nothing writes says its kind, `shared items: List[Item] = []`; a kind written in the program says what it holds, `List[Item]` and not `List`; and a query names the kind of its rows, `db.query[Row]("select ...")`, since what it gives is whatever the SQL selects, and its rows are checked against it. When the compiler knows the kind, `check --fix` writes it: the result of an effect or a pure as its body gives it, `List[Int]` for `List` and `Option[List[Int]]` for `Option[List]`, and the record of a query whose fields are the columns it selects.
 
 ```sky wrong
 record Item {
@@ -112,7 +112,7 @@ pure listed(id: Id) -> Bool { items[id] is some }
 
 ## domain
 
-Rows that are one thing, an order with its lines, are one domain: `record Line of Order` says each line belongs to an order, by a field the compiler adds, `order`, and an effect that works in an order's domain says so, `locks orders[order]`. In it, `lines` are that order's lines, and a line it makes is the order's, which the server fills. Rows of a domain are reached through it: an effect of no domain, or of another, reaches no line, and nothing holds the lines or the orders whole, which are each on the node of their root; a replica reads them all. An effect that makes an order writes its first lines with it, each saying `order: o`, the `Id` made for the order.
+Rows that are one thing, an order with its lines, are one domain: `record Line of Order` says each line belongs to an order, by a field the compiler adds, `order`, and an effect that works in an order's domain says so, `locks orders[order]`. In it, `lines` are that order's lines, and a line it makes is the order's, which the server fills. Rows of a domain are reached through it: an effect of no domain, or of another, reaches no line, and nothing holds the lines or the orders whole, which are each on the node of their root; a replica reads them all. An effect that makes an order writes its first lines with it, each with a new `Id` and built in the effect, `Line { id: l, order: o, ... }`, saying `order: o`, the `Id` made for the order; a line a pure built, or one of an order that was there, is not written so. The field is written there and nowhere else, so `lines[id].order <- other` is a mistake: a line is made again in its order's domain. An order is dropped in its domain, `drop orders[order]` in an effect that locks it, which takes its lines with it.
 
 ```sky wrong
 record Order {
@@ -704,7 +704,7 @@ effect short(who: Id) {
 
 ## bound
 
-A bound the program writes is out of the range the language keeps. Each commit, window, and wait has a bound, and a program writes its own where it applies: how many rows a window holds of a flow, `limit 500`, from 1 to 1000; how much an effect's commit writes, `commits 256.kib`, from 1.kib to 1.mib; how long a call waits behind another, `waits 5.s`, up to 10.s; how long a model or a service is waited for, `waits 30.s` after its secret, up to 5.min and 1.min; how many rows a `declassify` counts at least, `declassify(total, 10)`, never below 3; how long a gate keeps its keys, a day at least; and how long the log keeps what holds nothing of a person's, thirty days at least. Without a number the bound is the language's: 100 rows, 64.kib, 1.s, 1.min for a model and 10.s for a service, 5 rows. A ceiling keeps the machine for every caller, and a window from holding a whole table; a floor keeps a person from being read back out of a total, or a message sent again from running twice. `skelpy map` says the bounds each effect, flow, and secret has.
+A bound the program writes is out of the range the language keeps. Each commit, window, and wait has a bound, and a program writes its own where it applies: how many rows a window holds of a flow, `limit 500`, from 1 to 1000; how much an effect's commit writes, `commits 256.kib`, from 1.kib to 1.mib; how long a call waits behind another, `waits 5.s`, up to 10.s; how long a model or a service is waited for, `waits 30.s` after its secret, up to 5.min and 1.min; how many rows a `declassify` counts at least, `declassify(total, 10)`, from 3 to 1000000; how long a gate keeps its keys, `keep 90.days`, from a day to a year; and how long the log keeps what holds nothing of a person's, thirty days at least. Without a number the bound is the language's: 100 rows, 64.kib, 1.s, 1.min for a model and 10.s for a service, 5 rows. A ceiling keeps the machine for every caller, and a window from holding a whole table; a floor keeps a person from being read back out of a total, or a message sent again from running twice. The mistake points at the number, every number out of its range in an item is said, and `skelpy check --fix` writes the nearest number in range in its place. `skelpy map` says the bounds each effect, flow, and secret has.
 
 ```sky wrong
 record Order {

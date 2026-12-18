@@ -4,7 +4,7 @@
 
 use super::tenant::Given;
 use super::{Outcome, World};
-use skelpy_core::log::why::{fields_at, value_path, why_history};
+use skelpy_core::log::why::{fields_at, value_path};
 use skelpy_core::value::json::{Json, json_of};
 use skelpy_core::value::{Value, codec, hex};
 use skelpy_core::zones::iso_instant;
@@ -127,7 +127,8 @@ impl World {
             Outcome::Failed("forbidden".into())
         } else {
             let operator = self.st.operator_id.clone();
-            let asked = super::call::Asked { id: id.map(str::to_string), keep: false, waits: id.is_some() };
+            let asked =
+                super::call::Asked { id: id.map(str::to_string), keep: false, waits: id.is_some(), began: None };
             self.call_asked(effect, "operator", args, Some(operator), asked).0
         };
         self.given_tenant = outer;
@@ -215,7 +216,7 @@ impl World {
             }
             "windows" => Ok(self.read_windows()),
             "why" => {
-                let lines = why_history(&self.prog, &self.history()?, args.first().map_or("", String::as_str), &named)?;
+                let lines = self.why(args.first().map_or("", String::as_str))?;
                 Ok(Json::List(lines.into_iter().map(Json::Text).collect()))
             }
             _ => Err(format!("a read is one of {}, with texts for its arguments", READS.join(", "))),

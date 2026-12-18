@@ -22,12 +22,12 @@
 {"file":"flows/command/daily/app.sky","test":"a day the clock does not reach runs nothing","nodes":3,"seed":1,"broken":null,"steps":11,"trace":"855e8623445fca36d1806992"}
 {"file":"flows/command/daily/app.sky","test":"a day the clock does not reach runs nothing","nodes":3,"seed":2,"broken":null,"steps":11,"trace":"63dba71bacbe39b34f8c6dcd"}
 {"file":"flows/command/daily/app.sky","test":"a day the clock does not reach runs nothing","nodes":3,"seed":3,"broken":null,"steps":13,"trace":"1a6317e475b37261549fe8ee"}
-{"file":"flows/command/domains/app.sky","test":"an order with its lines","nodes":2,"seed":1,"broken":null,"steps":31,"trace":"915bdab0e08d0945581c750f"}
-{"file":"flows/command/domains/app.sky","test":"an order with its lines","nodes":2,"seed":2,"broken":null,"steps":31,"trace":"159ad9ed67ecac8c9af71fb9"}
-{"file":"flows/command/domains/app.sky","test":"an order with its lines","nodes":2,"seed":3,"broken":null,"steps":23,"trace":"c7a032a199d0edc916f533b1"}
-{"file":"flows/command/domains/app.sky","test":"an order with its lines","nodes":3,"seed":1,"broken":null,"steps":38,"trace":"d0127543fa21193a88636ce6"}
-{"file":"flows/command/domains/app.sky","test":"an order with its lines","nodes":3,"seed":2,"broken":null,"steps":42,"trace":"3199d56488732533f638bd37"}
-{"file":"flows/command/domains/app.sky","test":"an order with its lines","nodes":3,"seed":3,"broken":null,"steps":30,"trace":"1bb1ea80606a12d7e59ed613"}
+{"file":"flows/command/domains/app.sky","test":"an order with its lines","nodes":2,"seed":1,"broken":null,"steps":31,"trace":"b5066a9abe96787bec964737"}
+{"file":"flows/command/domains/app.sky","test":"an order with its lines","nodes":2,"seed":2,"broken":null,"steps":31,"trace":"b3026ccc3b15bd09db8aa997"}
+{"file":"flows/command/domains/app.sky","test":"an order with its lines","nodes":2,"seed":3,"broken":null,"steps":23,"trace":"31315c3cc48ca2a3c71f2541"}
+{"file":"flows/command/domains/app.sky","test":"an order with its lines","nodes":3,"seed":1,"broken":null,"steps":38,"trace":"c70ee16621661e1ce4c83690"}
+{"file":"flows/command/domains/app.sky","test":"an order with its lines","nodes":3,"seed":2,"broken":null,"steps":42,"trace":"3c4ed94ad8684ed08cfff447"}
+{"file":"flows/command/domains/app.sky","test":"an order with its lines","nodes":3,"seed":3,"broken":null,"steps":30,"trace":"5316a9c42a913c401bd2f956"}
 {"file":"flows/command/domains/teams.sky","test":"tasks of a project in a company","nodes":2,"seed":1,"broken":null,"steps":27,"trace":"f55a6d836a37da1e8cf2df5f"}
 {"file":"flows/command/domains/teams.sky","test":"tasks of a project in a company","nodes":2,"seed":2,"broken":null,"steps":29,"trace":"b0d6ae06914731bd3959bf23"}
 {"file":"flows/command/domains/teams.sky","test":"tasks of a project in a company","nodes":2,"seed":3,"broken":null,"steps":21,"trace":"44dfff3da976e9333fc7b4bc"}

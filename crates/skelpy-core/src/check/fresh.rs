@@ -1,20 +1,23 @@
 //! A local declared again, as in Rust: `let total = total + line.price` makes a new `total`, from its line to the end of
-//! its block, and the one before it is read in its own value. The new one takes a name of its own, `total'1`, which no
-//! program can write, so every rule read from names, a key made with `Id.new()`, a person's value, the rows an effect
-//! writes, reads the one each line means. A mistake says the name as the program wrote it. Only a `let` declares a
-//! name again, and only a local's: a parameter, a `let`, a row of a `for`, or a name a test of `if` holds; a
-//! declaration of the program, a session, and `caller`, `operator`, and `clock` mean one thing.
+//! its block, and the one before it is read in its own value. Every name a declaration binds is one local of its own: a
+//! `let`, a row of a `for`, a name a test `is some(x)` holds, and a variable of a block such as `sum` or `fold`. The
+//! first of a spelling in a declaration keeps it; each later one, whether the one before can be seen from it or ended
+//! with its block, takes a name of its own, `total` and the marker and a number, which no program can write. So every
+//! rule read from names, a key made with `Id.new()`, a person's value, the rows an effect writes, reads the one each line
+//! means, also a rule that reads the locals of a whole effect by name. A mistake says the name as the program wrote it
+//! (`show::as_written`). A declaration of the program, a parameter, a session, and `caller`, `operator`, and `clock` keep
+//! their names; only a `let` may take the place of a local that can be seen (`names.rs`).
 
-use super::walk::{conjuncts, inner_blocks_mut, stmt_exprs_mut, walk_expr_mut};
-use crate::syntax::ast::{ExprKind, Item, ItemKind, Param, Pattern, Stmt, StmtKind};
+use super::walk::{children_mut, inner_blocks_mut, stmt_exprs_mut};
+use crate::syntax::ast::{Expr, ExprKind, Item, ItemKind, Param, Pattern, Stmt, StmtKind};
 use crate::syntax::show::AGAIN;
 use std::collections::HashMap;
 
 // The locals that can be seen, innermost last, each by the name the program wrote and the one it reads as now; and how
-// many times each name was declared again in the declaration.
+// many times each spelling was bound in the declaration so far.
 struct Locals {
     scopes: Vec<HashMap<String, String>>,
-    again: HashMap<String, usize>,
+    bound: HashMap<String, usize>,
 }
 
 impl Locals {
@@ -22,76 +25,155 @@ impl Locals {
         self.scopes.iter().rev().find_map(|scope| scope.get(name))
     }
 
-    fn make(&mut self, name: &str) {
-        self.scopes.last_mut().expect("a scope").insert(name.to_string(), name.to_string());
+    // A name bound in the scope on top: the first of its spelling keeps it, a later one takes a name of its own.
+    fn bind(&mut self, name: &mut String) {
+        let times = self.bound.entry(name.clone()).or_insert(0);
+        let made = if *times == 0 { name.clone() } else { format!("{name}{AGAIN}{times}") };
+        *times += 1;
+        let written = std::mem::replace(name, made.clone());
+        self.scopes.last_mut().expect("a scope").insert(written, made);
     }
 
-    // A `let`: a local of the name seen already is declared again, under a name of its own.
-    fn declare(&mut self, name: &mut String) {
-        if self.seen(name).is_some() {
-            let n = self.again.entry(name.clone()).or_insert(0);
-            *n += 1;
-            let made = format!("{name}{AGAIN}{n}");
-            self.scopes.last_mut().expect("a scope").insert(name.clone(), made.clone());
-            *name = made;
-        } else {
-            self.make(name);
-        }
-    }
-
-    fn block(&mut self, body: &mut [Stmt], made: &[String]) {
+    fn inner(&mut self, within: impl FnOnce(&mut Self)) {
         self.scopes.push(HashMap::new());
-        for name in made {
-            self.make(name);
-        }
-        for stmt in body.iter_mut() {
-            self.stmt(stmt);
-        }
+        within(self);
         self.scopes.pop();
     }
 
+    fn block(&mut self, body: &mut [Stmt]) {
+        self.inner(|locals| {
+            for stmt in body.iter_mut() {
+                locals.stmt(stmt);
+            }
+        });
+    }
+
     fn stmt(&mut self, stmt: &mut Stmt) {
-        for e in stmt_exprs_mut(stmt) {
-            walk_expr_mut(e, &mut |e| {
-                if let ExprKind::Name(name) = &mut e.kind
-                    && let Some(now) = self.seen(name)
-                {
+        match &mut stmt.kind {
+            // What a test of `if` holds is seen by its first branch alone.
+            StmtKind::If { cond, then, els } => {
+                self.inner(|locals| {
+                    locals.cond(cond);
+                    locals.block(then);
+                });
+                self.block(els);
+                return;
+            }
+            // The row of a `for` is seen by its body.
+            StmtKind::For { item, list, body, .. } => {
+                self.expr(list);
+                self.inner(|locals| {
+                    locals.bind(item);
+                    locals.block(body);
+                });
+                return;
+            }
+            // `x = ...` sets the local that can be seen.
+            StmtKind::Assign { name, .. } => {
+                if let Some(now) = self.seen(name) {
                     name.clone_from(now);
                 }
-            });
+            }
+            _ => {}
         }
-        // What a block holds sees what its statement makes for it: the row of a `for`, the names a test of `if` holds.
-        let inner: Vec<String> = match &stmt.kind {
-            StmtKind::For { item, .. } => vec![item.clone()],
-            StmtKind::If { cond, .. } => conjuncts(cond)
-                .into_iter()
-                .filter_map(|e| match &e.kind {
-                    ExprKind::Is { pattern: Pattern::Some(name), .. } => Some(name.clone()),
-                    _ => None,
-                })
-                .collect(),
-            _ => Vec::new(),
-        };
-        let is_if = matches!(stmt.kind, StmtKind::If { .. });
+        for e in stmt_exprs_mut(stmt) {
+            self.expr(e);
+        }
+        // A `let` is bound after its value is read: `let total = total + 1` reads the one before.
         if let StmtKind::Let { name, .. } = &mut stmt.kind {
-            self.declare(name);
+            self.bind(name);
         }
-        for (at, block) in inner_blocks_mut(stmt).into_iter().enumerate() {
-            // The `else` of an `if` does not see what its test holds.
-            let made: &[String] = if is_if && at > 0 { &[] } else { &inner };
-            self.block(block, made);
+        for block in inner_blocks_mut(stmt) {
+            self.block(block);
+        }
+    }
+
+    fn expr(&mut self, e: &mut Expr) {
+        if matches!(&e.kind, ExprKind::Binop { op, .. } if op == "and") {
+            self.inner(|locals| locals.cond(e));
+            return;
+        }
+        match &mut e.kind {
+            ExprKind::Name(name) => {
+                if let Some(now) = self.seen(name) {
+                    name.clone_from(now);
+                }
+            }
+            ExprKind::If { cond, then, els } => {
+                self.inner(|locals| {
+                    locals.cond(cond);
+                    locals.expr(then);
+                });
+                self.expr(els);
+            }
+            // A test that guards nothing holds its name for nothing, and binds it all the same.
+            ExprKind::Is { a, pattern } => {
+                self.expr(a);
+                if let Pattern::Some(name) = pattern
+                    && !name.is_empty()
+                {
+                    self.inner(|locals| locals.bind(name));
+                }
+            }
+            ExprKind::Fold { list, init, acc, item, body } => {
+                self.expr(list);
+                self.expr(init);
+                self.inner(|locals| {
+                    locals.bind(acc);
+                    locals.bind(item);
+                    locals.expr(body);
+                });
+            }
+            ExprKind::Map { list, init, item, body, where_, .. } => {
+                self.expr(list);
+                if let Some(init) = init {
+                    self.expr(init);
+                }
+                self.inner(|locals| {
+                    locals.bind(item);
+                    locals.expr(body);
+                    if let Some(where_) = where_ {
+                        locals.expr(where_);
+                    }
+                });
+            }
+            _ => {
+                for child in children_mut(e) {
+                    self.expr(child);
+                }
+            }
+        }
+    }
+
+    // A condition, in the scope on top: what each `is some(x)` of its `and` holds is seen by the rest of the `and` and
+    // by what the condition guards, as the checker and the runtime read it.
+    fn cond(&mut self, e: &mut Expr) {
+        match &mut e.kind {
+            ExprKind::Binop { op, a, b } if op.as_str() == "and" => {
+                self.cond(a);
+                self.cond(b);
+            }
+            ExprKind::Is { a, pattern: Pattern::Some(name) } if !name.is_empty() => {
+                self.expr(a);
+                self.bind(name);
+            }
+            _ => self.expr(e),
         }
     }
 }
 
-// The body of a declaration, with the names it is given.
+// The body of a declaration, with the names it is given, which keep theirs.
 fn body(params: &[Param], body: &mut [Stmt]) {
-    let mut locals = Locals { scopes: Vec::new(), again: HashMap::new() };
-    let names: Vec<String> = params.iter().map(|param| param.name.clone()).collect();
-    locals.block(body, &names);
+    let mut locals = Locals { scopes: vec![HashMap::new()], bound: HashMap::new() };
+    for param in params {
+        locals.bound.insert(param.name.clone(), 1);
+        locals.scopes[0].insert(param.name.clone(), param.name.clone());
+    }
+    locals.block(body);
 }
 
-/// Each local declared again in the program's effects and tests given a name of its own.
+/// Each local the program's effects and tests bind given a name of its own, where its spelling was bound before in
+/// the same declaration.
 pub fn declare_again(items: &mut [Item]) {
     for item in items {
         match &mut item.kind {
@@ -99,5 +181,74 @@ pub fn declare_again(items: &mut [Item]) {
             ItemKind::Test(test) => body(&[], &mut test.body),
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::declare_again;
+    use crate::syntax::ast::{ItemKind, StmtKind};
+    use crate::syntax::parser::parse;
+    use crate::syntax::show::{AGAIN, show_expr};
+
+    fn lets(source: &str) -> Vec<String> {
+        let mut items = parse(source, None).expect("it parses");
+        declare_again(&mut items);
+        let ItemKind::Effect(effect) = &items[0].kind else { panic!("an effect") };
+        let mut out = Vec::new();
+        crate::check::walk::each_stmt(&effect.body, &mut |stmt| match &stmt.kind {
+            StmtKind::Let { name, expr } => out.push(format!("{name} = {}", show_expr(expr))),
+            StmtKind::For { item, .. } => out.push(format!("for {item}")),
+            _ => {}
+        });
+        out
+    }
+
+    #[test]
+    fn a_name_bound_again_in_a_declaration_is_a_local_of_its_own_whether_or_not_the_one_before_is_seen() {
+        let source = "effect e(n: Int) {
+  if n > 0 {
+    let s = 1
+  }
+  let s = 2
+  let n = n + s
+  for i in [1] limit 1 {
+    let k = i
+  }
+  for i in [2] limit 1 {
+    let k = i
+  }
+}";
+        let a = AGAIN;
+        assert_eq!(
+            lets(source),
+            vec![
+                "s = 1".to_string(),
+                format!("s{a}1 = 2"),
+                format!("n{a}1 = n + s{a}1"),
+                "for i".to_string(),
+                "k = i".to_string(),
+                format!("for i{a}1"),
+                format!("k{a}1 = i{a}1"),
+            ]
+        );
+    }
+
+    #[test]
+    fn what_a_test_holds_is_read_by_the_rest_of_its_and_and_by_what_it_guards() {
+        let source = "effect e(a: Option[Int], b: Option[Int]) {
+  if a is some(x) and x > 1 {
+    let y = x
+  }
+  if b is some(x) and x > 2 {
+    let y = x
+  }
+  let z = sum([1]) { x in x }
+}";
+        let a = AGAIN;
+        assert_eq!(
+            lets(source),
+            vec!["y = x".to_string(), format!("y{a}1 = x{a}1"), format!("z = sum([1]) {{ x{a}2 in x{a}2 }}")]
+        );
     }
 }

@@ -117,6 +117,12 @@ pub fn check_value_expr(e: &Expr, prog: &Program) -> Result<()> {
                 return Err(CompileError::new(span.clone(), "a query reads: it is a select")
                     .help("a write to a database is a message, sent when the event is on disk"));
             }
+            if let Some(kind) = kind
+                && let Some(record) = prog.record(&kind.name)
+                && let Some(columns) = selected(sql)
+            {
+                columns_of(record, &columns, span)?;
+            }
         }
         _ => {}
     }
@@ -135,8 +141,10 @@ pub fn check_value_expr(e: &Expr, prog: &Program) -> Result<()> {
     Ok(())
 }
 
-// Whether a statement reads: `^\s*(select|with)\b`, in any case.
-fn reads(sql: &str) -> bool {
+/// Whether a statement reads: `^\s*(select|with)\b`, in any case. The compiler takes a query by it, and the stand-in of a
+/// database in tests reads by the same.
+#[must_use]
+pub fn reads(sql: &str) -> bool {
     let text = sql.trim_start_matches(super::super::syntax::parser::js_space);
     ["select", "with"].iter().any(|word| {
         text.get(..word.len()).is_some_and(|start| start.eq_ignore_ascii_case(word))
@@ -190,16 +198,51 @@ fn kindless(prog: &Program, e: &Expr, conn: &str, name: &str, sql: &str) -> Comp
     }
 }
 
-// The names of the columns a `select` gives, each a column or `... as name`; none for anything else, `*` among them.
+// A query's rows are read as the record it names, so the columns its select gives, when they are written out, are the
+// fields of the record: none that is not one, and every one that is not an Option. A column is named as SQL names it,
+// in any case.
+fn columns_of(record: &crate::syntax::ast::Record, columns: &[String], span: &crate::errors::Span) -> Result<()> {
+    let field = |column: &str| record.fields.iter().any(|field| field.name.eq_ignore_ascii_case(column));
+    if let Some(column) = columns.iter().find(|column| !field(column)) {
+        let names = record.fields.iter().map(|field| field.name.as_str());
+        let help = crate::errors::suggest::did_you_mean(column, names.clone())
+            .unwrap_or_else(|| format!("the fields of {} are {}", record.name, names.collect::<Vec<_>>().join(", ")));
+        return Err(CompileError::new(
+            span.clone(),
+            format!("{} has no field {column}, and the query selects it", record.name),
+        )
+        .help(help));
+    }
+    if let Some(missing) = record.fields.iter().find(|field| {
+        field.ty.name != "Option" && !columns.iter().any(|column| column.eq_ignore_ascii_case(&field.name))
+    }) {
+        return Err(CompileError::new(
+            span.clone(),
+            format!("the query selects no column {}, which {} asks for", missing.name, record.name),
+        )
+        .help(format!("select {0}, or make {0} an Option in {1}", missing.name, record.name)));
+    }
+    Ok(())
+}
+
+// The names of the columns a `select` gives, each a column or `... as name`, up to the first `from` that is a word of
+// its own; none for anything else, `*` among them.
 fn selected(sql: &str) -> Option<Vec<String>> {
-    let lower = sql.to_ascii_lowercase();
-    let start = lower.trim_start();
-    let list = start.strip_prefix("select")?;
-    let end = list.find(" from ").unwrap_or(list.len());
-    let offset = sql.len() - start.len() + "select".len();
-    let list = &sql[offset..offset + end];
+    let start = sql.trim_start_matches(super::super::syntax::parser::js_space);
+    let list = start.get(.."select".len()).filter(|word| word.eq_ignore_ascii_case("select")).map(|_| &start[6..])?;
+    if !list.starts_with(char::is_whitespace) {
+        return None;
+    }
+    let bytes = list.as_bytes();
+    let end = (1..list.len())
+        .find(|&at| {
+            list.get(at..at + 4).is_some_and(|word| word.eq_ignore_ascii_case("from"))
+                && bytes[at - 1].is_ascii_whitespace()
+                && bytes.get(at + 4).is_none_or(u8::is_ascii_whitespace)
+        })
+        .unwrap_or(list.len());
     let mut out = Vec::new();
-    for part in list.split(',') {
+    for part in list[..end].split(',') {
         let words: Vec<&str> = part.split_whitespace().collect();
         let name = match words.as_slice() {
             [one] => one.rsplit('.').next()?,

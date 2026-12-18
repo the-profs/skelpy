@@ -24,8 +24,14 @@ pub fn run_query(db: &mut Database, sql: &str, params: &[Value], write: bool) ->
     }
     let text = sql.split_whitespace().collect::<Vec<_>>().join(" ");
     let head: String = text.chars().take(6).collect::<String>().to_lowercase();
-    if !write && head != "select" {
+    // A query is what the compiler takes as one, a select or a with; the stand-in reads a select.
+    if !write && !skelpy_core::check::expr::reads(&text) {
         return Err("a query reads, and a write is sent by exec".into());
+    }
+    if !write && head != "select" {
+        return Err(
+            "the stand-in of a database reads a select, and not a with; test this query on a database of SQLite".into(),
+        );
     }
     let rows = match head.as_str() {
         "select" => select(db, &text, params)?,

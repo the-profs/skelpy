@@ -13,6 +13,7 @@ use skelpy_core::eval::{Global, Hooks, Names, Stop};
 use skelpy_core::map::Map;
 use skelpy_core::syntax::ast::{self, Expr, ExprKind, Ui, UiKind};
 use skelpy_core::value::order::{SortKey, sort_key};
+use skelpy_core::value::personal::holds_personal;
 use skelpy_core::value::{Personal, Rec, Value};
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
@@ -139,6 +140,8 @@ pub(crate) struct ScreenWindow {
     pub(crate) locals: Vec<(Arc<str>, usize)>,
     pub(crate) presence: Vec<(Arc<str>, usize, bool)>,
     pub(crate) calls: Vec<(Arc<str>, Vec<usize>)>,
+    /// The names the arguments of each flow it draws read, by the flow, in the order of `calls`.
+    pub(crate) call_reads: Vec<Vec<String>>,
     pub(crate) totals: Vec<(usize, usize)>,
     /// The shared names its conditions read, which a window in an organisation reads of its organisation alone.
     pub(crate) condition_reads: Vec<String>,
@@ -322,6 +325,8 @@ fn screen_window(prog: &Program, code: &mut Code, screen: &ast::Screen, flows: &
             }
         }
     });
+    out.call_reads =
+        calls.iter().map(|(_, args)| args.iter().flat_map(|arg| free_names(arg, &BTreeSet::new())).collect()).collect();
     out.calls =
         calls.into_iter().map(|(name, args)| (name, args.iter().map(|arg| code.add(arg, &[])).collect())).collect();
     for (at, total) in prog.totals.values().enumerate() {
@@ -587,20 +592,34 @@ pub(crate) fn plan_stamp(
 
 /// A window of a flow: its rows, sorted, from the row it scrolled to, at most its limit, each as its view shows it;
 /// and the row it starts at. `offset` is the first row a window scrolled to, or none for one that did not: it shows the
-/// first rows, or the last for a flow `from end`, and goes on showing the last as rows come.
+/// first rows, or the last for a flow `from end`, and goes on showing the last as rows come. A row its view showed
+/// before is taken as it was shown, when `shown` keeps it. And whether a row holds a person's value.
 pub(crate) fn window(
     r: &mut Reader,
     flow: &FlowCode,
     env: &Env,
     over: &[(Arc<str>, Value)],
     offset: Option<i64>,
-) -> Result<(Value, i64), Stop> {
+    mut shown: Option<&mut Shown>,
+) -> Result<(Value, i64, bool), Stop> {
     let (prog, c) = (r.prog, r.c);
+    let mut personal = false;
+    let mut show = |row: &Value| {
+        let (row, mine) = if let Some(shown) = shown.as_deref_mut() {
+            shown.of(row, || project(prog, c, flow, row, env))
+        } else {
+            let row = project(prog, c, flow, row, env);
+            let mine = holds_personal(&row);
+            (row, mine)
+        };
+        personal |= mine;
+        row
+    };
     // The rows its limit says, which the checker holds to what a window holds at once.
     let take = flow.decl.rows().clamp(0, skelpy_core::bounds::FLOW_ROWS_MOST);
     if let Some((rows, start)) = paged(r, flow, env, over, offset, usize::try_from(take).unwrap_or(0))? {
-        let shown: Vec<Value> = rows.iter().map(|row| project(prog, c, flow, row, env)).collect();
-        return Ok((Value::List(shown.into()), start));
+        let rows: Vec<Value> = rows.iter().map(&mut show).collect();
+        return Ok((Value::List(rows.into()), start, personal));
     }
     let rows = rows_of(r, flow, env, over)?;
     let total = i64::try_from(rows.len()).unwrap_or(i64::MAX);
@@ -612,14 +631,56 @@ pub(crate) fn window(
     };
     let from = usize::try_from(start).unwrap_or(0);
     let upto = from.saturating_add(usize::try_from(take).unwrap_or(0)).min(rows.len());
-    let shown: Vec<Value> = match &flow.decl.sort {
-        None => rows[from..upto].iter().map(|row| project(prog, c, flow, row, env)).collect(),
+    let rows: Vec<Value> = match &flow.decl.sort {
+        None => rows[from..upto].iter().map(&mut show).collect(),
         Some(sort) => sorted_upto(&rows, sort, &flow.tags, flow.decl.desc, upto)[from..]
             .iter()
-            .map(|at| project(prog, c, flow, &rows[*at], env))
+            .map(|at| show(&rows[*at]))
             .collect(),
     };
-    Ok((Value::List(shown.into()), start))
+    Ok((Value::List(rows.into()), start, personal))
+}
+
+/// The rows of a collection as a flow's view showed them, by the row: a row the collection still holds, unchanged, is
+/// shown as it was, the same value, which a window's delta compares at the cost of a pointer. Only for a view that
+/// shows a row by the row alone, with no field of a replica or of a relation, which change apart from it.
+#[derive(Default)]
+pub(crate) struct Shown {
+    now: Map<usize, (Rec, Value, bool)>,
+    before: Map<usize, (Rec, Value, bool)>,
+}
+
+/// So many rows a flow's view keeps as it showed them, four windows of the most rows, and as many again of before.
+const SHOWN: usize = 4096;
+
+impl Shown {
+    // A row as the view shows it, and whether that holds a person's value.
+    fn of(&mut self, row: &Value, show: impl FnOnce() -> Value) -> (Value, bool) {
+        let Value::Rec(rec) = row else {
+            let shown = show();
+            let personal = holds_personal(&shown);
+            return (shown, personal);
+        };
+        let at = rec.addr();
+        if let Some((held, shown, personal)) = self.now.get(&at)
+            && Rec::ptr_eq(held, rec)
+        {
+            return (shown.clone(), *personal);
+        }
+        let (shown, personal) = match self.before.remove(&at) {
+            Some((held, shown, personal)) if Rec::ptr_eq(&held, rec) => (shown, personal),
+            _ => {
+                let shown = show();
+                let personal = holds_personal(&shown);
+                (shown, personal)
+            }
+        };
+        if self.now.len() >= SHOWN {
+            self.before = std::mem::take(&mut self.now);
+        }
+        self.now.insert(at, (rec.clone(), shown.clone(), personal));
+        (shown, personal)
+    }
 }
 
 /// The places of the first `upto` rows in the flow's order: each row's key worked out once, and only the rows that

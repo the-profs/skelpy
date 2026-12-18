@@ -922,8 +922,14 @@ impl Host {
     /// The log taken back, when the new version could not open it: this server goes on, with its clock and what the
     /// windows sent meanwhile.
     pub(crate) fn resume(&mut self, log: &std::path::Path, holder: &str) -> Result<(), String> {
+        let before = self.world.seq();
+        // Taking the log back runs the calls that other systems answered meanwhile.
         self.world.reopen_log(log).map_err(|why| why.join("\n"))?;
         self.world.announce(holder)?;
+        if self.world.seq() != before {
+            self.committed();
+        }
+        self.answer_woken();
         for (name, bytes) in self.held.take().unwrap_or_default() {
             self.receive(&name, &bytes);
         }

@@ -322,6 +322,16 @@ pub enum Answer {
     Text(String),
     /// What a write came to, or why it was not done and whether it may be done later.
     Written(Result<Written, (String, bool)>),
+    /// An answer as the call read it, as the kind `how` names, kept with the answer: a call run again with its
+    /// answers reads each once, and not every earlier one again each time it is run.
+    Read {
+        /// The answer as it came.
+        answer: Box<Answer>,
+        /// The kind it was read as.
+        how: String,
+        /// What it was read as.
+        value: skelpy_core::value::Value,
+    },
 }
 
 impl Ask {
@@ -333,7 +343,7 @@ impl Ask {
         match self {
             Ask::Read { pools, secret, address, data_dir, sql, params } => {
                 let mut link = pools.take(&secret, &address, &data_dir)?;
-                let rows = link.read(&sql, &params, rows::QUERY_ROWS);
+                let rows = link.read(&sql, &params, skelpy_core::bounds::QUERY_ROWS);
                 let cells = link.cells();
                 pools.give(&secret.name, link, rows.is_ok());
                 Ok(Answer::Rows(rows?, cells))

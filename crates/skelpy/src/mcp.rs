@@ -815,15 +815,16 @@ impl McpServer {
                         Some(Json::List(items)) => items.iter().map(|item| js_string(Some(item))).collect(),
                         Some(_) => Vec::new(),
                         None => {
+                            // Read as `skelpy why` reads it, from the last checkpoint: of the events before, only
+                            // those that wrote the value.
                             let log = format!("{file}.log");
-                            let (events, named) = if Path::new(&log).exists() {
-                                let world = World::reading(&prog, Path::new(&log))
+                            if Path::new(&log).exists() {
+                                let world = World::looking_up(&prog, Path::new(&log))
                                     .map_err(|why| Fault::Tool(why.join("\n")))?;
-                                (world.history().map_err(Fault::Tool)?, world.named())
+                                world.why(&wanted).map_err(Fault::Tool)?
                             } else {
-                                (Vec::new(), Vec::new())
-                            };
-                            why_history(&prog, &events, &wanted, &named).map_err(Fault::Tool)?
+                                why_history(&prog, &[], &wanted, &[]).map_err(Fault::Tool)?
+                            }
                         }
                     },
                 };

@@ -53,16 +53,36 @@ const COPY_WAIT: Duration = Duration::from_secs(2);
 /// How long a person's devices are signed out on the other nodes before the count is given; the nodes that did not
 /// answer are asked again, after the answer too, until they do.
 const SIGN_OUT_WAIT: Duration = Duration::from_secs(5);
-/// How long a node waits for another's answer before it takes the other as not answering, as when it is down: a call
-/// there may wait for a model or a service, so it waits twice as long as the program waits for the slowest of them;
-/// anything else, 30 s, a copy whole included. A node that takes a request and never answers then holds nothing up for
-/// good.
-fn answer_wait(path: &str, call_wait_ms: i64) -> Duration {
-    if path == CALL {
-        2 * Duration::from_millis(u64::try_from(call_wait_ms).unwrap_or(0))
-    } else {
-        Duration::from_secs(30)
-    }
+/// How long a node waits for another's answer before it takes the other as not answering, as when it is down: 30 s, a
+/// copy whole included. A node that takes a request and never answers then holds nothing up for good. A call sent to
+/// the node of its domain is waited for as long as it may take there, and this besides (`call_wait`).
+const ANSWER_WAIT: Duration = Duration::from_secs(30);
+
+/// How long a node waits for the answer of a call it sent to the node of its domain: the longest the call may take
+/// there, as the program says it (`skelpy_core::bounds::call_ms`), and `ANSWER_WAIT` besides. The call waits behind
+/// another as long as its effect says; when the program reaches a model, a service, or a database over the network, it
+/// may ask as often as a call may, each ask as long as the slowest of them takes with every attempt, and wait behind
+/// another again after each. So the node there is never taken as not answering while the call still runs, which would
+/// answer the window `unavailable` for a call that commits; and a node that is down is still found, at that bound.
+///
+/// A node could instead answer at once and send the outcome later, but the window that made the call waits for it all
+/// the same, and a node that stops after it answered would leave it waiting without bound: the request held open is the
+/// one way the sender learns that the other node went away, and a bound worked out from the program keeps it short for a
+/// program that asks nothing, a second and the 30 s, where it was two minutes for every program.
+fn call_wait(prog: &skelpy_core::check::program::Program, effect: &str) -> Duration {
+    use skelpy_core::bounds;
+    use skelpy_core::syntax::ast::{self, Source};
+    let queue = prog.effects().find(|one| one.name == effect).map_or(bounds::WAIT_MS_MOST, ast::Effect::wait_ms);
+    let ask = prog
+        .secrets()
+        .filter_map(|secret| match secret.source {
+            Source::Model | Source::Http => Some(bounds::ask_ms(secret.wait_ms())),
+            Source::Postgres | Source::Mysql => Some(bounds::DATABASE_ASK_MS),
+            _ => None,
+        })
+        .max();
+    let ms = u64::try_from(bounds::call_ms(queue, ask)).unwrap_or(u64::MAX);
+    Duration::from_millis(ms).saturating_add(ANSWER_WAIT)
 }
 
 /// The cluster a server is a node of: its own name, the list of nodes, and the key their requests are signed with.
@@ -153,8 +173,6 @@ fn address_of(url: &str) -> Option<(String, String)> {
 /// requests it took, and what wakes those who wait for a copy or for something to send.
 pub(crate) struct Link {
     cluster: Cluster,
-    /// The longest the program waits for one answer of another system, in milliseconds.
-    call_wait_ms: i64,
     client: Client<HttpsConnector<HttpConnector>, Full<Bytes>>,
     used: Mutex<Words>,
     /// Bumped each time a copy of another node is taken in, for a call that waits for one.
@@ -171,11 +189,13 @@ struct Words {
 }
 
 impl Link {
-    /// The way to the other nodes, over TLS to those whose address says https.
+    /// The way to the other nodes, over TLS to those whose address says https. How long a call sent to another node is
+    /// waited for is worked out for each call from the program the server runs, so the longest wait of the program,
+    /// which this was once given, is not read.
     ///
     /// # Errors
     /// When the authorities the system trusts cannot be read.
-    pub(crate) fn new(cluster: Cluster, call_wait_ms: i64) -> Result<Link, String> {
+    pub(crate) fn new(cluster: Cluster, _longest_wait_ms: i64) -> Result<Link, String> {
         let mut connector = HttpConnector::new();
         connector.set_nodelay(true);
         connector.enforce_http(false);
@@ -188,7 +208,6 @@ impl Link {
         let client = Client::builder(TokioExecutor::new()).pool_idle_timeout(Duration::from_secs(90)).build(connector);
         Ok(Link {
             cluster,
-            call_wait_ms,
             client,
             used: Mutex::new(Words::default()),
             copied: tokio::sync::watch::Sender::new(0),
@@ -228,8 +247,13 @@ impl Link {
         skelpy_core::value::hex(mac.sign().as_ref())
     }
 
-    /// A request to another node, signed: the body of its answer, or why there was none.
+    /// A request to another node, signed: the body of its answer, or why there was none, within `ANSWER_WAIT`.
     pub(crate) async fn to_node(&self, node: &str, path: &str, body: Vec<u8>) -> Result<Bytes, String> {
+        self.to_node_within(node, path, body, ANSWER_WAIT).await
+    }
+
+    /// A request to another node, signed, whose answer is waited for as long as `wait`.
+    async fn to_node_within(&self, node: &str, path: &str, body: Vec<u8>, wait: Duration) -> Result<Bytes, String> {
         let url = self
             .cluster
             .nodes
@@ -256,9 +280,7 @@ impl Link {
             let body = res.into_body().collect().await.map_err(|why| why.to_string())?.to_bytes();
             if status.is_success() { Ok(body) } else { Err(format!("node {node} answered {}", status.as_u16())) }
         };
-        tokio::time::timeout(answer_wait(path, self.call_wait_ms), asked)
-            .await
-            .unwrap_or_else(|_| Err(format!("node {node} did not answer")))
+        tokio::time::timeout(wait, asked).await.unwrap_or_else(|_| Err(format!("node {node} did not answer")))
     }
 
     // A request of another node: signed with the key by the node it names, which is in the list and not this one, within
@@ -331,8 +353,15 @@ impl Link {
             ("tenant", away.tenant.unwrap_or(Value::None)),
         ]);
         let node = away.node;
+        let wait = {
+            let effect = effect.to_string();
+            handle.ask(move |host| call_wait(host.world.program(), &effect)).await
+        };
+        let Some(wait) = wait else { return Outcome::Failed("unavailable".into()) };
         let answer = match codec::encode(&asked) {
-            Ok(body) => self.to_node(&node, CALL, body).await.ok().and_then(|bytes| codec::decode(&bytes).ok()),
+            Ok(body) => {
+                self.to_node_within(&node, CALL, body, wait).await.ok().and_then(|bytes| codec::decode(&bytes).ok())
+            }
             Err(_) => None,
         };
         let Some(answer) = answer else {

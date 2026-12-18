@@ -36,7 +36,10 @@ pub struct CheckpointData {
     pub outbox: Vec<Crossing>,
     /// The hash of the arguments of each key of a message.
     pub cross_hash: Ordered<String>,
-    /// The keys of the gates' calls already run.
+    /// The keys of the gates' calls already run, by gate and by the hour each was taken in.
+    pub gate_hours: Vec<GateHour>,
+    /// The keys of the crossings settled, `cross\0...`, by their texts; and, of a checkpoint written before the keys of
+    /// gates were kept by the hour, those too, which a reader takes as taken at the checkpoint's time.
     pub gate_keys: Vec<String>,
     /// What each delivery let go of.
     pub released: Ordered<Vec<Vec<String>>>,
@@ -48,6 +51,55 @@ pub struct CheckpointData {
     pub answered: Ordered<i64>,
     /// When each job of `every` last ran.
     pub every_last: Ordered<i64>,
+}
+
+/// The keys one gate took in one hour: when the hour starts, a multiple of `GATE_HOUR_MS` since the epoch, and the hash
+/// of each key (`gate_key_hash`), so the time each was taken survives a restart to within the hour.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct GateHour {
+    /// The gate's name.
+    pub gate: String,
+    /// When the hour starts, in milliseconds since the epoch.
+    pub start: i64,
+    /// The hash of each key taken in it.
+    pub keys: Vec<u128>,
+}
+
+/// The time the keys of a gate are kept by: an hour. A key is let go of with its hour, once the whole hour is older
+/// than its gate keeps its keys: never before that time, at most an hour after.
+pub const GATE_HOUR_MS: i64 = 3_600_000;
+
+/// The hash a gate's key is kept by: the first 16 bytes of the SHA-256 of what its sender keyed it with, `evt_1` of
+/// `stripe\0evt_1`, so two keys are one only as two texts are, and a gate renamed keeps its keys.
+#[must_use]
+pub fn gate_key_hash(key: &str) -> u128 {
+    let mut hash = crate::hash::Sha256::new();
+    hash.update(key.as_bytes());
+    let digest = hash.finish();
+    let mut first = [0u8; 16];
+    first.copy_from_slice(&digest[..16]);
+    u128::from_be_bytes(first)
+}
+
+fn hour_value(hour: &GateHour) -> Value {
+    record(vec![
+        ("gate", Value::text(hour.gate.as_str())),
+        ("start", Value::Int(hour.start)),
+        ("keys", Value::List(hour.keys.iter().map(|key| Value::Id(key.to_be_bytes())).collect())),
+    ])
+}
+
+fn hour_of(value: &Value) -> GateHour {
+    GateHour {
+        gate: text(value.field("gate")),
+        start: int(value.field("start")),
+        keys: value
+            .field("keys")
+            .map_or(List::empty(), Value::items)
+            .iter()
+            .filter_map(|key| if let Value::Id(bytes) = key { Some(u128::from_be_bytes(*bytes)) } else { None })
+            .collect(),
+    }
 }
 
 fn texts(items: &[String]) -> Value {
@@ -135,6 +187,7 @@ pub fn checkpoint_value(data: &CheckpointData) -> Value {
         ("pending", Value::List(data.pending.iter().map(job).collect())),
         ("outbox", Value::List(data.outbox.iter().map(crossing_value).collect())),
         ("crossHash", pairs(&data.cross_hash, |hash| Value::text(hash.as_str()))),
+        ("gateHours", Value::List(data.gate_hours.iter().map(hour_value).collect())),
         ("gateKeys", texts(&data.gate_keys)),
         ("released", pairs(&data.released, |sets| Value::List(sets.iter().map(|set| texts(set)).collect()))),
         ("deliveries", Value::List(deliveries)),
@@ -165,6 +218,7 @@ pub fn checkpoint_of(value: &Value) -> Option<CheckpointData> {
         pending: field("pending").map_or(List::empty(), Value::items).iter().map(job_of).collect(),
         outbox: field("outbox").map_or(List::empty(), Value::items).iter().map(crossing_of).collect(),
         cross_hash: unpair(field("crossHash"), |hash| text(Some(hash))),
+        gate_hours: field("gateHours").map_or(List::empty(), Value::items).iter().map(hour_of).collect(),
         gate_keys: texts_of(field("gateKeys")),
         released: unpair(field("released"), |sets| sets.items().iter().map(|set| texts_of(Some(set))).collect()),
         deliveries: field("deliveries")
@@ -176,4 +230,38 @@ pub fn checkpoint_of(value: &Value) -> Option<CheckpointData> {
         answered: unpair(field("answered"), |n| int(Some(n))),
         every_last: unpair(field("everyLast"), |n| int(Some(n))),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CheckpointData, GateHour, checkpoint_of, checkpoint_value, gate_key_hash};
+    use crate::value::Value;
+
+    #[test]
+    fn the_keys_of_the_gates_are_read_back_by_the_hour_with_their_hashes() {
+        let data = CheckpointData {
+            time: 7,
+            gate_hours: vec![GateHour {
+                gate: "stripe".into(),
+                start: 3_600_000,
+                keys: vec![gate_key_hash("evt_1"), 1],
+            }],
+            gate_keys: vec!["cross\0place|n\0k".into()],
+            ..CheckpointData::default()
+        };
+        assert_eq!(checkpoint_of(&checkpoint_value(&data)), Some(data));
+        assert_ne!(gate_key_hash("evt_1"), gate_key_hash("evt_2"));
+    }
+
+    #[test]
+    fn a_checkpoint_written_before_the_hours_keeps_its_keys_by_their_texts() {
+        let earlier = crate::log::event::record(vec![
+            ("k", Value::text("checkpoint")),
+            ("time", Value::Int(20)),
+            ("gateKeys", Value::List(vec![Value::text("stripe\0evt_1"), Value::text("cross\0a")].into())),
+        ]);
+        let read = checkpoint_of(&earlier).expect("a checkpoint");
+        assert!(read.gate_hours.is_empty());
+        assert_eq!(read.gate_keys, vec!["stripe\0evt_1".to_string(), "cross\0a".to_string()]);
+    }
 }

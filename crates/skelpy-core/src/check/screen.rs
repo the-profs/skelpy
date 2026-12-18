@@ -169,20 +169,24 @@ fn read_in_screen(prog: &Program, e: &Expr, own: &HashSet<String>, hidden: &Hash
 #[allow(clippy::too_many_lines)]
 pub fn check_flow(flow: &ast::Flow, span: &crate::errors::Span, prog: &Program) -> Result<()> {
     // A window holds the rows of a flow it says, and never a whole table.
-    if let Some(limit) = flow.limit
-        && !(1..=FLOW_ROWS_MOST).contains(&limit)
+    if let Some(limit) = &flow.limit
+        && !(1..=FLOW_ROWS_MOST).contains(&limit.value)
     {
-        return fail_help(
-            span,
-            format!("limit {limit} of a flow is from 1 to {FLOW_ROWS_MOST}, as many rows as a window holds at once"),
+        return Err(super::compile::bound_error(
+            limit,
+            format!(
+                "limit {} of a flow is from 1 to {FLOW_ROWS_MOST}, as many rows as a window holds at once",
+                limit.value
+            ),
             format!(
                 "flow {}({}) as {} limit {}",
                 flow.name,
                 flow.collection,
                 flow.view,
-                limit.clamp(1, FLOW_ROWS_MOST)
+                limit.value.clamp(1, FLOW_ROWS_MOST)
             ),
-        );
+            &limit.value.clamp(1, FLOW_ROWS_MOST).to_string(),
+        ));
     }
     if !prog.shared.contains(&flow.collection) {
         return fail(span, format!("unknown collection {}", flow.collection));

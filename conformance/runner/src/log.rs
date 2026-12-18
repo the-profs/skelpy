@@ -506,11 +506,17 @@ fn archive(
     for name in names(folder)? {
         let (number, extension) = name.split_once('.').unwrap_or((&name, ""));
         let numbered = !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit());
+        // A checkpoint is named by its frame, or by its frame and its time.
+        let timed = extension
+            .strip_suffix(".ckp")
+            .is_some_and(|time| !time.is_empty() && time.bytes().all(|byte| byte.is_ascii_digit()));
         match extension {
             _ if name == "chain" => {}
+            _ if name == "kept" => kept(&folder.join("kept"))?,
             "seg" if numbered => files.push(name),
             "idx" if numbered => indexes.push(number.to_string()),
             "ckp" if numbered => checkpoints.push(name),
+            _ if numbered && timed => checkpoints.push(name),
             _ => return Err(format!("archive: a file {name}")),
         }
     }
@@ -587,6 +593,28 @@ fn archive(
     Ok(checkpoints)
 }
 
+// `archive/kept`, what the events a retention kept in each segment depend on: `SKK1`, then frames summed with no salt,
+// each `{first, hash, subjects, until}`; one cut short at the end is a write a stop cut. Nothing of the log is read from
+// it, and it says nothing of the log's text.
+fn kept(path: &Path) -> Result<(), String> {
+    let bytes = std::fs::read(path).map_err(|err| format!("archive/kept: {err}"))?;
+    let mut body = framed(&bytes, *b"SKK1", "archive/kept")?;
+    while !body.is_empty() {
+        let (note, length) = match frame(body, None) {
+            Ok(found) => found,
+            Err(Cut::Short) => break,
+            Err(Cut::Wrong(why)) => return Err(format!("archive/kept: {why}")),
+        };
+        sorted(&note, "archive/kept")?;
+        let subjects = matches!(note.field("subjects"), Some(Value::List(subjects)) if subjects.iter().all(|subject| matches!(subject, Value::Text(subject) if is_subject(subject))));
+        if int_field(&note, "first").is_none() || text_field(&note, "hash").and_then(unhex).is_none() || !subjects {
+            return Err(format!("archive/kept: {} is not a note of a segment", note.text()));
+        }
+        body = &body[length..];
+    }
+    Ok(())
+}
+
 fn sha256(bytes: &[u8]) -> [u8; 32] {
     let mut hash = [0; 32];
     hash.copy_from_slice(digest(&SHA256, bytes).as_ref());
@@ -634,7 +662,9 @@ fn checkpoints(
         let (Some(last), Some(event)) = (u64_at(body, 0), u64_at(body, 8)) else {
             return Err(format!("{name}: no frame and event"));
         };
-        if name.strip_suffix(".ckp").and_then(|number| number.parse::<u64>().ok()) != Some(last) {
+        let stem = name.strip_suffix(".ckp").unwrap_or(name);
+        let (number, time) = stem.split_once('.').map_or((stem, None), |(number, time)| (number, Some(time)));
+        if number.parse::<u64>().ok() != Some(last) {
             return Err(format!("{name}: a checkpoint of frame {last}"));
         }
         let (value, length) = frame(&body[16..], None).map_err(|why| format!("{name}: {why}"))?;
@@ -644,6 +674,11 @@ fn checkpoints(
         let event_seq = i64::try_from(event).map_err(|_| format!("{name}: a checkpoint of event {event}"))?;
         if text_field(&value, "k") != Some("checkpoint") || int_field(&value, "seq") != Some(event_seq) {
             return Err(format!("{name}: it is not a checkpoint of event {event}"));
+        }
+        if let Some(time) = time
+            && time.parse::<i64>().ok() != int_field(&value, "time")
+        {
+            return Err(format!("{name}: named by a time that is not the checkpoint's"));
         }
         if last > frames || event_seq > seq {
             return Err(format!("{name}: a checkpoint of frame {last}, event {event}, which the log does not have"));

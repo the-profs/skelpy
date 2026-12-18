@@ -4,13 +4,13 @@
 //! makes is filled with the order. An effect that makes an order writes its first lines with it, each saying
 //! `order: o`. Rows of a domain are reached through it, and nothing reads a domain's collections whole but a replica.
 
-use super::program::{Domains, Program};
+use super::program::{Domains, Mode, Program, QueueNeed};
 use super::pure::pure_reads;
 use super::walk::{each_stmt, each_stmt_mut, stmt_exprs, stmt_exprs_mut, walk_expr, walk_expr_mut};
 use crate::errors::{Found, Result, Span};
 use crate::ordered::Ordered;
 use crate::syntax::ast::{self, Expr, ExprKind, Field, FieldValue, ItemKind, SType, Step, StmtKind};
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 // The field a row of a domain holds, named after the record of its root, `order` of `Order`.
 fn field_of(record: &str) -> String {
@@ -280,7 +280,17 @@ fn check_effects(prog: &mut Program) -> Result<()> {
             }
         };
         let body = &effect.body;
+        let built = built_rows(body);
+        let mut checked = HashSet::new();
         each_stmt(body, &mut |stmt| {
+            let Some(reason) = written_wrong(prog, &name, own.as_ref(), &fresh, &built, stmt) else { return };
+            checked.insert((stmt.span.line, stmt.span.col));
+            wrong.push(reason);
+        });
+        each_stmt(body, &mut |stmt| {
+            if checked.contains(&(stmt.span.line, stmt.span.col)) {
+                return;
+            }
             if let StmtKind::Write { path, .. } | StmtKind::Drop(path) = &stmt.kind {
                 let index = path.steps.iter().find_map(|step| match step {
                     Step::Index(i) => Some(i),
@@ -360,6 +370,184 @@ fn check_effects(prog: &mut Program) -> Result<()> {
         }
     }
     found.settle()
+}
+
+// The names a body binds to a record built in it, `let line = Line { ... }`, with the record.
+fn built_rows(body: &[ast::Stmt]) -> HashMap<String, String> {
+    let mut out = HashMap::new();
+    each_stmt(body, &mut |stmt| {
+        if let StmtKind::Let { name, expr } = &stmt.kind
+            && let ExprKind::Record { name: record, .. } = &expr.kind
+        {
+            out.insert(name.clone(), record.clone());
+        }
+    });
+    out
+}
+
+// What a write or a drop of a statement does wrong to a domain, which the compiler can tell: the field of a row of a
+// domain written, which says the root it belongs to and is written once, when the row is made; a root dropped outside
+// its domain, which would leave its rows to none; and, outside its domain, a row written that is not a first row made
+// here, with a new Id and as a record built in the effect, whose field the compiler checks names the root made with it.
+fn written_wrong(
+    prog: &Program,
+    effect: &str,
+    own: Option<&(String, String)>,
+    fresh: &HashSet<String>,
+    built: &HashMap<String, String>,
+    stmt: &ast::Stmt,
+) -> Option<(Span, String, Option<String>)> {
+    let (path, value) = match &stmt.kind {
+        StmtKind::Write { path, expr, .. } => (path, Some(expr)),
+        StmtKind::Drop(path) => (path, None),
+        _ => return None,
+    };
+    let domains = &prog.domains;
+    let collection = &path.root;
+    let key = path.steps.iter().find_map(|step| match step {
+        Step::Index(key) => Some(key),
+        Step::Field { .. } => None,
+    });
+    let key_name = key.and_then(|key| match &key.kind {
+        ExprKind::Name(key) => Some(key.as_str()),
+        _ => None,
+    });
+    if domains.roots.contains(collection) {
+        let in_own = own.is_some_and(|(mine, param)| mine == collection && key_name == Some(param.as_str()));
+        if value.is_none() && !in_own {
+            let param = key_name.unwrap_or("id");
+            return Some((
+                path.span.clone(),
+                format!(
+                    "{collection} is the roots of domains, and effect {effect} drops a row of it in that row's domain, which holds the rows that go with it"
+                ),
+                Some(format!("effect {effect}({param}: Id, ...) locks {collection}[{param}]")),
+            ));
+        }
+        return None;
+    }
+    let (roots, field) = domains.of(collection)?;
+    let record = prog
+        .shared_of(collection)
+        .and_then(|shared| shared.ty.as_ref())
+        .and_then(|ty| ty.arg.as_ref())
+        .map_or("", |arg| arg.name.as_str());
+    if path.steps.iter().any(|step| matches!(step, Step::Field { name, .. } if name == field)) {
+        return Some((
+            path.span.clone(),
+            format!(
+                "{field} of a row of {collection} is the {} it belongs to, and the compiler adds it",
+                domains.roots.get(roots).map_or(roots, String::as_str)
+            ),
+            Some(format!("make the row in the domain it belongs to, as {record} {{ ... }}")),
+        ));
+    }
+    if own.is_some_and(|(mine, _)| mine == roots) {
+        return None;
+    }
+    // Outside its domain: a first row, by a new Id, made whole as a record built here.
+    let first = key_name.is_some_and(|key| fresh.contains(key));
+    let whole = path.steps.len() == 1;
+    let built_here = match value.map(|value| &value.kind) {
+        Some(ExprKind::Record { name, .. }) => name == record,
+        Some(ExprKind::Name(name)) => built.get(name).is_some_and(|one| one == record),
+        None => true,
+        Some(_) => false,
+    };
+    if first && (!whole || built_here) {
+        return None;
+    }
+    Some((
+        path.span.clone(),
+        format!(
+            "{collection} written outside its domain is a row of the domain of a row of {roots} made with it, by a new Id, as {record} {{ ..., {field}: o }} with o the Id made for the root"
+        ),
+        Some(format!("effect {effect}({field}: Id, ...) locks {roots}[{field}]")),
+    ))
+}
+
+/// What an effect of no domain holds of the domains of the effects it calls, as they would: the root an argument it
+/// was given names, alone, and the collections of the domain's rows with an intent; so the call waits for that domain
+/// from its start, as the effect it calls would, and is not refused as busy halfway.
+#[must_use]
+pub fn nested_domain_needs(prog: &Program, effect: &ast::Effect) -> Vec<QueueNeed> {
+    let mut needs = Vec::new();
+    if effect.domain.is_some() {
+        return needs;
+    }
+    let params: HashMap<String, String> =
+        effect.params.iter().map(|param| (param.name.clone(), param.name.clone())).collect();
+    let mut seen = HashSet::from([effect.name.clone()]);
+    callee_needs(prog, effect, &params, &mut seen, &mut needs);
+    needs
+}
+
+// The needs of the domains of the effects a body calls, each by the parameter of the effect at the top its argument is.
+fn callee_needs(
+    prog: &Program,
+    effect: &ast::Effect,
+    params: &HashMap<String, String>,
+    seen: &mut HashSet<String>,
+    needs: &mut Vec<QueueNeed>,
+) {
+    let mut calls: Vec<(&str, &[Expr])> = Vec::new();
+    each_stmt(&effect.body, &mut |stmt| {
+        if let StmtKind::Call { name, args, .. } = &stmt.kind {
+            calls.push((name.as_str(), args.as_slice()));
+        }
+        for e in stmt_exprs(stmt) {
+            walk_expr(e, &mut |e| {
+                if let ExprKind::Call { name, args, .. } = &e.kind {
+                    calls.push((name.as_str(), args.as_slice()));
+                }
+            });
+        }
+    });
+    for (name, args) in calls {
+        let Some(callee) = prog.effect(name) else { continue };
+        let given: HashMap<String, String> = callee
+            .params
+            .iter()
+            .zip(args)
+            .filter_map(|(param, arg)| match &arg.kind {
+                ExprKind::Name(arg) => Some((param.name.clone(), params.get(arg)?.clone())),
+                _ => None,
+            })
+            .collect();
+        if let Some(domain) = &callee.domain {
+            let Some(param) = given.get(&domain.param) else { continue };
+            needs.push(QueueNeed {
+                level: 2,
+                key: format!("2:{}", domain.collection),
+                name: domain.collection.clone(),
+                mode: Mode::Intent,
+                param: None,
+            });
+            needs.push(QueueNeed {
+                level: 3,
+                key: format!("3:{}:{param}", domain.collection),
+                name: domain.collection.clone(),
+                mode: Mode::Exclusive,
+                param: Some(param.clone()),
+            });
+            for (collection, (roots, _)) in prog.domains.kept.iter() {
+                if *roots == domain.collection {
+                    needs.push(QueueNeed {
+                        level: 2,
+                        key: format!("2:{collection}"),
+                        name: collection.to_string(),
+                        mode: Mode::Intent,
+                        param: None,
+                    });
+                }
+            }
+            continue;
+        }
+        if seen.insert(callee.name.clone()) {
+            callee_needs(prog, callee, &given, seen, needs);
+            seen.remove(&callee.name);
+        }
+    }
 }
 
 // The collection of the roots and the field of a record of a domain's rows, by its record.

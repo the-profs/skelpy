@@ -67,8 +67,9 @@ pub fn same_row(row: &Value, key: &Value) -> bool {
     row == key || row.field("id").map_or(&Value::None, Value::reveal) == key
 }
 
-/// A row of a list, by the number it keeps while it is there: its place among the rows is the place of its number.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// A row of a list, by the number it keeps while it is there: its place among the rows is the place of its number, so
+/// slots of one list are ordered as their rows are.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Slot(u64);
 
 // Each key's row, the first of the key; `twins` when two rows answer to one key, and a row is then found row by row.
@@ -78,9 +79,30 @@ struct Index {
     twins: bool,
 }
 
-// The rows by what a field of theirs holds, then by their number: a row whose field is not one key, or that has no
-// such field, is under none, and is one a reader tests itself.
-type ByField = Tree<(Option<RowKey>, u64), ()>;
+// The rows by what a field of theirs holds, each key's rows by their number: a row whose field is not one key, or that
+// has no such field, is under none, and is one a reader tests itself.
+type ByField = Tree<Option<RowKey>, Under>;
+
+/// The rows under one key of a field, by their number, the rows themselves and not where they are: so the rows of an
+/// organisation or of a domain are a list of their own at the cost of finding their key, and walked as fast as any
+/// list. `mixed` when two of them do not hold the same in the field, as values that share a hash, or a value and the
+/// same as a person's: a reader then tests each.
+#[derive(Clone, Debug)]
+struct Under {
+    rows: Tree<u64, Value>,
+    mixed: bool,
+}
+
+impl Under {
+    // The rows with a row put in under its number, and whether they still hold the same in the field.
+    fn with(&self, field: &str, number: u64, row: &Value) -> Under {
+        let rows = self.rows.insert(number, row.clone());
+        // Another row of the key, which every row of it held the same as when it was not mixed.
+        let other = rows.iter().take(2).find(|(held, _)| **held != number).map(|(_, other)| other);
+        let mixed = (self.mixed || other.is_some_and(|other| other.field(field) != row.field(field))) && rows.len() > 1;
+        Under { rows, mixed }
+    }
+}
 
 /// The index of a field, with the mark of the last change to the rows under each key: a number no other change was
 /// given, so two lists whose rows under a key bear the same mark hold the same rows there.
@@ -285,31 +307,9 @@ impl List {
                 .map(|(number, _)| Slot(*number))
                 .collect();
         }
-        let fields = self.0.fields.get_or_init(|| Mutex::new(Vec::new()));
-        let mut fields = fields.lock().unwrap_or_else(PoisonError::into_inner);
-        let at = if let Some(at) = fields.iter().position(|(name, _)| **name == *field) {
-            at
-        } else {
-            let mut keys: Vec<((Option<RowKey>, u64), ())> =
-                self.0.rows.iter().map(|(number, row)| ((field_key(row, field), *number), ())).collect();
-            keys.sort_unstable_by_key(|entry| entry.0);
-            // Every key bears the mark of the index's making, which no other list's index shares.
-            let index = FieldIndex { by: Tree::from_sorted(keys), marks: Tree::new(), made: next_mark() };
-            fields.push((field.into(), index));
-            fields.len() - 1
-        };
-        let by = &fields[at].1.by;
+        let by = self.field_index(field);
         let numbers = |key: Option<RowKey>| -> Vec<u64> {
-            let mut at = by.rank(&(key, 0));
-            let mut out = Vec::new();
-            while let Some(((held, number), ())) = by.nth(at) {
-                if *held != key {
-                    break;
-                }
-                out.push(*number);
-                at += 1;
-            }
-            out
+            by.get(&key).map(|under| under.rows.iter().map(|(number, _)| *number).collect()).unwrap_or_default()
         };
         let hit = numbers(wanted);
         let loose = numbers(None);
@@ -325,6 +325,65 @@ impl List {
             }
         }
         all.into_iter().map(Slot).collect()
+    }
+
+    // The index of a field, made the first time the list is asked by it.
+    fn field_index(&self, field: &str) -> ByField {
+        let fields = self.0.fields.get_or_init(|| Mutex::new(Vec::new()));
+        let mut fields = fields.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((_, index)) = fields.iter().find(|(name, _)| **name == *field) {
+            return index.by.clone();
+        }
+        let mut keys: Vec<(Option<RowKey>, u64, &Value)> =
+            self.0.rows.iter().map(|(number, row)| (field_key(row, field), *number, row)).collect();
+        // By key, and the rows of one key by their number, as the rows are.
+        keys.sort_by_key(|entry| entry.0);
+        let mut unders: Vec<(Option<RowKey>, Under)> = Vec::new();
+        for run in keys.chunk_by(|a, b| a.0 == b.0) {
+            let first = run[0].2.field(field);
+            let mixed = run.iter().any(|(_, _, row)| row.field(field) != first);
+            let rows = Tree::from_sorted(run.iter().map(|(_, number, row)| (*number, (*row).clone())));
+            unders.push((run[0].0, Under { rows, mixed }));
+        }
+        // Every key bears the mark of the index's making, which no other list's index shares.
+        let index = FieldIndex { by: Tree::from_sorted(unders), marks: Tree::new(), made: next_mark() };
+        let by = index.by.clone();
+        fields.push((field.into(), index));
+        by
+    }
+
+    /// The rows whose field holds a value, in their order, as a list of their own: of a long list, the rows its index
+    /// of the field keeps under the value, shared and not copied, so the rows of an organisation or of a domain cost
+    /// the finding of their key and not the rows there are; of a short one, each row tested.
+    #[must_use]
+    pub fn holding(&self, field: &str, value: &Value) -> List {
+        let holds = |row: &Value| row.field(field).unwrap_or(&Value::None) == value;
+        let Some(wanted) = RowKey::of(value).filter(|_| self.len() >= SMALL) else {
+            return self.iter().filter(|row| holds(row)).cloned().collect();
+        };
+        let by = self.field_index(field);
+        let Some(under) = by.get(&Some(wanted)) else { return List::new() };
+        if under.mixed {
+            return under.rows.iter().map(|(_, row)| row).filter(|row| holds(row)).cloned().collect();
+        }
+        // Every row here holds what the first holds.
+        match under.rows.nth(0) {
+            Some((_, first)) if holds(first) => List::of(under.rows.clone(), None),
+            _ => List::new(),
+        }
+    }
+
+    /// The first rows, at most `most`, whose field holds a value, in their order: of a long list through its index of
+    /// the field, so they cost the rows found and not the rows there are.
+    #[must_use]
+    pub fn slots_holding(&self, field: &str, value: &Value, most: usize) -> Vec<Slot> {
+        let holds = |row: &Value| row.field(field).unwrap_or(&Value::None) == value;
+        let Some(wanted) = RowKey::of(value).filter(|_| self.len() >= SMALL) else {
+            return self.0.rows.iter().filter(|(_, row)| holds(row)).take(most).map(|(at, _)| Slot(*at)).collect();
+        };
+        let by = self.field_index(field);
+        let Some(under) = by.get(&Some(wanted)) else { return Vec::new() };
+        under.rows.iter().filter(|(_, row)| holds(row)).take(most).map(|(at, _)| Slot(*at)).collect()
     }
 
     /// What the rows whose field holds a key are at, with the rows whose field is not one key: none until the list was
@@ -355,16 +414,25 @@ impl List {
                     for key in was.iter().chain(now.iter()) {
                         marks = marks.insert(*key, change);
                     }
-                    // A row whose field holds what it held leaves the index of the field as it was.
-                    if was.is_some() && was == now {
-                        return (field.clone(), FieldIndex { by: index.by.clone(), marks, made: index.made });
-                    }
                     let mut by = index.by.clone();
-                    if let Some(was) = was {
-                        by = by.remove(&(was, number));
+                    // A row whose field holds what it held stays under its key, the row written in its place.
+                    if let Some(was) = was
+                        && now != Some(was)
+                        && let Some(under) = by.get(&was)
+                    {
+                        let rows = under.rows.remove(&number);
+                        by = if rows.is_empty() {
+                            by.remove(&was)
+                        } else {
+                            by.insert(was, Under { mixed: under.mixed && rows.len() > 1, rows })
+                        };
                     }
-                    if let Some(now) = now {
-                        by = by.insert((now, number), ());
+                    if let (Some(now), Some(row)) = (now, came) {
+                        let under = match by.get(&now) {
+                            Some(under) => under.with(field, number, row),
+                            None => Under { rows: Tree::new().insert(number, row.clone()), mixed: false },
+                        };
+                        by = by.insert(now, under);
                     }
                     (field.clone(), FieldIndex { by, marks, made: index.made })
                 })
@@ -406,6 +474,11 @@ impl List {
     #[must_use]
     pub fn iter(&self) -> impl ExactSizeIterator<Item = &Value> {
         self.0.rows.iter().map(|(_, value)| value)
+    }
+
+    /// The values in order, a run of them at a time, each a slice: a loop over every row runs as fast as over one.
+    pub fn runs(&self) -> impl Iterator<Item = &[Value]> {
+        self.0.rows.leaves()
     }
 
     /// A walk of the values, in order, which holds the list it walks.
@@ -716,6 +789,12 @@ mod tests {
                 .map(|(at, _)| at)
                 .collect();
             assert_eq!(found, scan, "step {step}");
+            // The rows that hold the key, as a list of their own and the first of them, as a scan finds them.
+            let holding: Vec<Value> = list.iter().filter(|row| row.field("org") == Some(&org)).cloned().collect();
+            assert_eq!(list.holding("org", &org).to_vec(), holding, "step {step}");
+            let first: Vec<Value> =
+                list.slots_holding("org", &org, 3).into_iter().filter_map(|slot| list.row(slot).cloned()).collect();
+            assert_eq!(first, holding.iter().take(3).cloned().collect::<Vec<_>>(), "step {step}");
             let at = usize::try_from(draw(u64::try_from(list.len()).expect("a length"))).expect("a place");
             let slot = list.slot_at(at).expect("a slot");
             let next = made(
@@ -728,6 +807,36 @@ mod tests {
                 _ => list.push(next),
             };
         }
+    }
+
+    #[test]
+    fn the_rows_that_hold_a_value_that_shares_its_hash_or_is_a_person_s_are_told_apart() {
+        use crate::value::Personal;
+        let made =
+            |id: i64, org: Value| Value::Rec(Rec::sorted(vec![("id".into(), Value::Int(id)), ("org".into(), org)]));
+        let theirs = |org: i64| {
+            Value::Personal(std::sync::Arc::new(Personal {
+                subject: Value::Int(9),
+                value: Value::Int(org),
+                until: None,
+                readers: Vec::new(),
+            }))
+        };
+        // A person's value is under the key of what it holds, and is not the value itself.
+        let mut list: List = (0..60).map(|n| made(n, Value::Int(n % 3))).collect();
+        list = list.push(made(60, theirs(1)));
+        let plain = |list: &List| list.iter().filter(|row| row.field("org") == Some(&Value::Int(1))).count();
+        assert_eq!(list.holding("org", &Value::Int(1)).len(), plain(&list));
+        assert_eq!(list.holding("org", &Value::Int(1)).len(), 20);
+        // Through every change, as a scan finds them.
+        let slot = list.find(&Value::Int(60)).expect("a row");
+        list = list.set(slot, made(60, Value::Int(1)));
+        assert_eq!(list.holding("org", &Value::Int(1)).len(), 21);
+        let slot = list.find(&Value::Int(1)).expect("a row");
+        list = list.set(slot, made(1, theirs(1)));
+        assert_eq!(list.holding("org", &Value::Int(1)).len(), plain(&list));
+        assert_eq!(list.holding("org", &Value::Int(2)).len(), 20);
+        assert_eq!(list.holding("org", &Value::Int(7)).len(), 0);
     }
 
     #[test]

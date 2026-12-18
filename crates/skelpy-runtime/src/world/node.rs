@@ -13,6 +13,9 @@ use skelpy_core::value::{Rec, Value};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
+// The rows the patches of a copy named, each with whether one took it away.
+type Named = Vec<(Value, bool)>;
+
 /// What a node reaches of the others: a test's call of a domain another node holds, and the part of a test's start
 /// another node holds.
 pub trait Reach: Send + Sync {
@@ -253,12 +256,11 @@ impl World {
         if self.gate_keys.contains(token) {
             return Outcome::Done(Value::None);
         }
-        let before = self.st.seq;
         let outer = std::mem::replace(&mut self.turn.gate_key, token.to_string());
         let caller = self.gate_caller(gate);
         let outcome = if self.outside.off_world && id.is_some() {
-            self.made_by = super::call::Origin::Gate(token.to_string());
-            let asked = super::call::Asked { id: id.map(str::to_string), keep: false, waits: true };
+            self.made_by = super::call::Origin::Gate;
+            let asked = super::call::Asked { id: id.map(str::to_string), keep: false, waits: true, began: None };
             let (outcome, _) = self.call_asked(effect, gate, args, Some(caller), asked);
             self.made_by = super::call::Origin::Reply;
             outcome
@@ -266,10 +268,6 @@ impl World {
             self.call(effect, gate, args, Some(caller))
         };
         self.turn.gate_key = outer;
-        if self.st.seq > before {
-            let now = self.st.now();
-            self.gate_keys.take(token.to_string(), now);
-        }
         outcome
     }
 
@@ -615,7 +613,8 @@ impl World {
             }
         } else {
             let mut names: Vec<Arc<str>> = Vec::new();
-            let mut ids: Vec<(Arc<str>, Vec<Value>)> = Vec::new();
+            // Each row a patch named, and whether one took it away.
+            let mut ids: Vec<(Arc<str>, Named)> = Vec::new();
             for event in self.st.log.iter().filter(|event| event.seq > since) {
                 let Value::Rec(writes) = &event.writes else { continue };
                 for (name, written) in writes.iter() {
@@ -631,7 +630,10 @@ impl World {
                                 ids.push((name.clone(), Vec::new()));
                                 ids.len() - 1
                             };
-                            ids[at].1.extend(patched.iter().filter_map(|patch| patch.field("id").cloned()));
+                            ids[at].1.extend(patched.iter().filter_map(|patch| {
+                                let gone = matches!(patch.field("after"), None | Some(Value::None));
+                                patch.field("id").map(|id| (id.clone(), gone))
+                            }));
                         }
                         _ => {
                             if !names.contains(name) {
@@ -654,17 +656,32 @@ impl World {
                     Value::List(list) => Some(list),
                     _ => None,
                 };
+                // A row taken away is taken away from the copy first, and the rows there now are then put in it in
+                // their order, each in its place when the copy holds it and after its rows when not: a row taken away
+                // and made again since, which a patch puts after the rows, comes after them in the copy too.
+                let mut gone: HashSet<String> = HashSet::new();
                 let mut seen: HashSet<String> = HashSet::new();
-                for id in list {
+                let mut there: Vec<(usize, Value, Value)> = Vec::new();
+                let row_of =
+                    |id: Value, row: Value| record(vec![("name", Value::text(&*name)), ("id", id), ("row", row)]);
+                for (id, taken) in &list {
+                    if *taken && gone.insert(id.key()) {
+                        rows.push(row_of(id.clone(), Value::None));
+                    }
+                }
+                for (id, _) in list {
                     if !seen.insert(id.key()) {
                         continue;
                     }
-                    let row = current.and_then(|list| list.find(&id).and_then(|slot| list.row(slot)).cloned());
-                    rows.push(record(vec![
-                        ("name", Value::text(&*name)),
-                        ("id", id),
-                        ("row", row.map_or(Value::None, |row| Value::Some(Arc::new(row)))),
-                    ]));
+                    match current.and_then(|list| list.find(&id).map(|slot| (list.place(slot), list.row(slot)))) {
+                        Some((place, Some(row))) => there.push((place, id, row.clone())),
+                        _ if !gone.contains(&id.key()) => rows.push(row_of(id, Value::None)),
+                        _ => {}
+                    }
+                }
+                there.sort_by_key(|(place, _, _)| *place);
+                for (_, id, row) in there {
+                    rows.push(row_of(id, Value::Some(Arc::new(row))));
                 }
             }
         }
@@ -714,20 +731,18 @@ impl World {
                 continue;
             };
             let Some(&at) = self.c.shared_at.get(&**name) else { continue };
-            let mut xs: Vec<Value> = match held.values.get(&at) {
-                Some(Value::List(list)) => list.iter().cloned().collect(),
-                _ => Vec::new(),
+            let mut xs = match held.values.get(&at) {
+                Some(Value::List(list)) => list.clone(),
+                _ => skelpy_core::value::list::List::new(),
             };
-            let place = xs.iter().position(|item| skelpy_core::value::list::same_row(item, id));
-            match (row, place) {
-                (Value::Some(row), None) => xs.push((**row).clone()),
-                (Value::Some(row), Some(place)) => xs[place] = (**row).clone(),
-                (_, Some(place)) => {
-                    xs.remove(place);
-                }
+            // A row is found through the copy's index, and the copy changed where it is, not read whole.
+            match (row, xs.find_to_write(id)) {
+                (Value::Some(row), None) => xs = xs.push((**row).clone()),
+                (Value::Some(row), Some(slot)) => xs = xs.set(slot, (**row).clone()),
+                (_, Some(slot)) => xs = xs.remove(slot),
                 _ => {}
             }
-            let value = Value::List(xs.into());
+            let value = Value::List(xs);
             held.values.insert(at, value.clone());
             super::surface::put(&mut changed, name, value);
         }
@@ -928,7 +943,8 @@ impl World {
     ) -> Outcome {
         let outer = std::mem::replace(&mut self.given_tenant, super::tenant::Given::of(tenant));
         let as_ = format!("@{}", caller.key());
-        let asked = super::call::Asked { id: id.map(str::to_string), keep: false, waits: self.outside.off_world };
+        let asked =
+            super::call::Asked { id: id.map(str::to_string), keep: false, waits: self.outside.off_world, began: None };
         let (outcome, _) = self.call_asked(effect, &as_, args, Some(caller), asked);
         self.given_tenant = outer;
         outcome

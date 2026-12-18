@@ -3,6 +3,7 @@
 //! messages that carry them, and reads nothing else.
 
 use super::call::Rewritten;
+use super::checkpoint::log_seq;
 use super::{State, World};
 use skelpy_core::check::program::Program;
 use skelpy_core::log::event::{Crossing, record};
@@ -208,6 +209,28 @@ impl World {
             for arg in job.args.iter().chain(&job.else_args).chain(&job.then_args) {
                 index_marks(&mut st.marks, &mut st.forget_done, arg, &domain);
             }
+        }
+    }
+
+    /// Where people's values are in the events of the archive let go of, but of those the world holds in memory: a
+    /// forget clears them in the archive by deleting the people's keys, and the notes of `archive/kept` say which of
+    /// its segments a retention looks at again, so what the world keeps of them does not grow with the history.
+    pub(crate) fn drop_archived_marks(&mut self) {
+        let held_from = self.base.as_ref().map_or(0, |base| base.seq);
+        let until = self.archived_until().min(held_from);
+        if until <= 0 {
+            return;
+        }
+        let archived = |place: &String| log_seq(place).is_some_and(|seq| seq <= until);
+        for places in self.st.marks.values_mut() {
+            places.retain(|place| !archived(place));
+        }
+        self.st.marks.retain(|_, places| !places.is_empty());
+        if let Some(base) = &mut self.base {
+            for places in base.marks.values_mut() {
+                places.retain(|place| !archived(place));
+            }
+            base.marks.retain(|_, places| !places.is_empty());
         }
     }
 

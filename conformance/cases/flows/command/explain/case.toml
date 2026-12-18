@@ -10,7 +10,7 @@ stdout = "## unknown-name\n\nA name that the program does not declare: a value, 
 
 [[step]]
 run = ["explain","no-field"]
-stdout = "## no-field\n\nA field that the record does not have, read or written. A slip of the keys gets the edit, as for a name.\n\n```sky wrong\nrecord Item {\n  id: Id\n  label: Text\n}\n\nshared items: List[Item] = []\n\neffect add(text: Text) {\n  allow anyone\n  items[caller] <- Item { id: caller, lable: text }\n}\n```\n\n```sky\nrecord Item {\n  id: Id\n  label: Text\n}\n\nshared items: List[Item] = []\n\neffect add(text: Text) {\n  allow anyone\n  items[caller] <- Item { id: caller, label: text }\n}\n```\n"
+stdout = "## no-field\n\nA field that the record does not have, read or written. A slip of the keys gets the edit, as for a name. A query reads its rows as the record it names, so the columns its select names are the fields of that record: a column the record does not have is refused, and so is a field no column gives, unless it is an `Option`.\n\n```sky wrong\nrecord Item {\n  id: Id\n  label: Text\n}\n\nshared items: List[Item] = []\n\neffect add(text: Text) {\n  allow anyone\n  items[caller] <- Item { id: caller, lable: text }\n}\n```\n\n```sky\nrecord Item {\n  id: Id\n  label: Text\n}\n\nshared items: List[Item] = []\n\neffect add(text: Text) {\n  allow anyone\n  items[caller] <- Item { id: caller, label: text }\n}\n```\n"
 
 [[step]]
 run = ["explain","wrong-kind"]

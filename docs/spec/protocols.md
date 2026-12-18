@@ -52,7 +52,7 @@ when the request came over https, to the server or to a proxy it trusts, `SKELPY
 
 `/live` is upgraded to a WebSocket when the request comes from the server's own origin and the address it comes from
 has not opened too many: a request of another origin is answered 403, and one past the quota 429. Each frame is
-binary and the bytes of one record, at most 1 MiB; one larger, or that is not a value, closes the socket with 1003,
+binary and the bytes of one record, at most 2 MiB, the largest commit and room for the JSON around it; one larger, or that is not a value, closes the socket with 1003,
 and a frame of text is not read. A record's `k` says what it is.
 
 ### What a window sends
@@ -88,7 +88,17 @@ made it; `scrolls`, the place of each flow; `open`, the effects whose `allow` ho
 its person is; and `texts`, the texts of its language, when they are new to it. A `snap` adds `path`, the window's
 address; `env`, the values the screen reads, each as the window may see it; `ui`, the screen's nodes; `pures`, the pures
 the screen runs; and `audit` under `skelpy dev`. A `patch` adds `changed`, the values that changed, and `cause`, under
-`skelpy dev`, the effect and who called it, with each value before and after. One sent after a move says `nav`, how the
+`skelpy dev`, the effect and who called it, with each value before and after. Of a flow, `changed` says the rows whole
+when the window holds none of it yet, and else what changed of them, `{k: "delta", drop, upsert, place?, at?,
+order?}`, and nothing when they did not; a window's own patch, after it typed or scrolled, says the flows whose rows or
+arguments read what it set, or the flow it scrolled, so, and not the others. A row answers to a key, its `id`, or the
+row itself when it has none, which a delta sends as it is, a value and not a text. A window keeps the rows it holds
+where they are, drops those whose keys `drop` says, puts each row of `upsert` in the place of the row of its key, or
+last when it holds none, and then, when the delta says `place`, puts the row of each key of `place` at the index of
+`at`, the same place in its list, among the rows it holds after, the others filling the places left in the order they
+had: the server says the place of a new row that does not go last and of the fewest rows kept that moved, those
+outside a longest run of rows that kept their order. When most rows moved, the delta says `order` instead, the key of
+every row in its order, and a row it does not name goes last. One sent after a move says `nav`, how the
 browser's history moves: `push`, `back`, `restore`, or `replace`; one sent after a `hello` says `page` and `drawn`. A server that says no cause, a built one, sends the commits of a turn, those whose calls came together, as one `patch`, whose `seq` is the last of them and whose `changed`, `fields`, and `flows` are what they changed together; a window is sent the `ok` of its call after the patch that holds what the call committed.
 
 ### The nodes of a screen
@@ -172,7 +182,7 @@ windows so they connect to the new one, and ends it. The lock says this port as 
 
 ## A gate
 
-`POST /gates/<gate>` carries JSON, at most 64 KiB: `{key, call, args}`, a key of 1 to 256 characters that the call is
+`POST /gates/<gate>` carries JSON, at most 2 MiB: `{key, call, args}`, a key of 1 to 256 characters that the call is
 run once for, the effect, one the gate lists, and its arguments, each a text. `x-skelpy-signature` is the
 HMAC-SHA-256, as 64 hex digits, of the body as it is sent, keyed with the gate's secret. The answer is JSON:
 
@@ -234,9 +244,9 @@ documentation, `skelpy://docs/<section>`, and the prompt is `write_program`. The
 
 | What | At most |
 | --- | --- |
-| A frame of a window | 1 MiB |
+| A frame of a window | 2 MiB |
 | A request of the operator | 1 MiB |
-| A message through a gate | 64 KiB, and a key of 256 characters |
+| A message through a gate | 2 MiB, and a key of 256 characters |
 | A request between nodes | 256 MiB |
 | How far two clocks of a cluster may differ, and a stamp of the operator from the server's | 5 minutes |
 | An address a window says, and the addresses before it | 2048 characters, and 64 |

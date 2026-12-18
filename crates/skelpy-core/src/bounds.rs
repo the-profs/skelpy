@@ -1,7 +1,9 @@
 //! The bounds of a program (docs/design-limits.md, rules 8 and 18): each number with the default it has when the program
 //! says none, and the line no program crosses. A program writes a bound where it applies, on its flow, its effect, its
 //! `declassify`, its secret, its gate, or its log; what is bounded stays bounded whatever it writes. A floor keeps a
-//! person safe, and a ceiling keeps the machine for every caller.
+//! person safe, and a ceiling keeps the machine for every caller. The bounds no program sets, the quotas of a caller
+//! and what a server reads of a window, a gate, a database, or another system, are here too, each in step with the
+//! ones a program sets: every bound of Skelpy is a number of this file.
 
 /// The rows a window holds of a flow that says no `limit`.
 pub const FLOW_ROWS: i64 = 100;
@@ -23,6 +25,14 @@ pub const WAIT_MS: i64 = 1000;
 /// The longest an effect may say: a call that waits holds its caller's window.
 pub const WAIT_MS_MOST: i64 = 10_000;
 
+/// The most answers of other systems one call is run again with: a call that asks for one more fails `busy`.
+pub const CALL_ASKS_MOST: usize = 32;
+/// The most calls of one caller that wait for other systems at once: one more fails `busy`, so a caller's slow calls
+/// do not hold the threads that ask for every other caller.
+pub const WAITING_CALLS_PER_CALLER: usize = 8;
+/// The most calls of all callers that wait for other systems at once, each asking on a thread of its own.
+pub const WAITING_CALLS_MOST: usize = 256;
+
 /// How long a model is waited for, when its secret says no `waits`.
 pub const MODEL_WAIT_MS: i64 = 60_000;
 /// The longest a model's secret may say.
@@ -37,6 +47,70 @@ pub const SERVICE_WAIT_MS_MOST: i64 = 60_000;
 pub const DECLASSIFY_ROWS: i64 = 5;
 /// The fewest a `declassify` may say: fewer can be read back to one of them.
 pub const DECLASSIFY_ROWS_LEAST: i64 = 3;
+/// The most a `declassify` may say: a million rows, more than a collection a call folds over holds, so a number past
+/// it is a mistake that would never let a total out, and not a threshold.
+pub const DECLASSIFY_ROWS_MOST: i64 = 1_000_000;
+/// How long after the last release of a collection the next one may be, so a total is not published at each row that
+/// comes and read back to it by time. A program does not set it.
+pub const DECLASSIFY_EVERY_MS: i64 = 60_000;
+
+/// How many times a model or a service is asked for one answer, the first included, when it was busy or could not be
+/// reached: a read changes nothing there. A post is asked once, since it could be done twice.
+pub const ASK_ATTEMPTS: u32 = 3;
+/// How long before a model or a service is asked again, twice as long before each next time.
+pub const ASK_AGAIN_MS: i64 = 500;
+/// How long a database over the network is waited for to connect, and for each answer it sends: a statement runs for
+/// `STATEMENT_MS` at most there, so the answer is a guard against a server that stopped, not the time a query takes.
+pub const DATABASE_CONNECT_MS: i64 = 5_000;
+/// How long a database is waited for each answer it sends.
+pub const DATABASE_ANSWER_MS: i64 = 60_000;
+/// How long a statement runs in PostgreSQL or MySQL before the database stops it.
+pub const STATEMENT_MS: u64 = 5_000;
+/// The most rows a query of a database gives, and the most items a list of an answer holds: as many as a flow shows.
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+pub const QUERY_ROWS: usize = FLOW_ROWS_MOST as usize;
+/// The most an answer of a model or a service holds, in bytes: the most an event keeps of what other systems answered
+/// a call, which is what its effect `commits`. An answer longer than any event could keep is not read further.
+#[allow(clippy::cast_sign_loss)]
+pub const ANSWER_BYTES: u64 = COMMIT_BYTES_MOST as u64;
+
+/// The longest one ask of a model or a service takes when it is waited for `wait_ms` each time: every attempt, and the
+/// pauses between them.
+#[must_use]
+pub fn ask_ms(wait_ms: i64) -> i64 {
+    let attempts = i64::from(ASK_ATTEMPTS);
+    let pauses = ASK_AGAIN_MS * ((1_i64 << (ASK_ATTEMPTS - 1)) - 1);
+    attempts.saturating_mul(wait_ms).saturating_add(pauses)
+}
+
+/// The longest one ask of a database over the network takes: its connection, and its answer.
+pub const DATABASE_ASK_MS: i64 = DATABASE_CONNECT_MS + DATABASE_ANSWER_MS;
+
+/// The longest a call of an effect takes from when it is made to its answer, when it waits behind another for
+/// `queue_wait_ms` at most and each system it may ask takes `ask_ms` at most: it waits behind another, then for each
+/// answer it may ask, `CALL_ASKS_MOST` of them, and behind another again when it is run with it. A node of a cluster
+/// waits this long for the call it sent to the node of its domain.
+#[must_use]
+pub fn call_ms(queue_wait_ms: i64, ask_ms: Option<i64>) -> i64 {
+    let asks = i64::try_from(CALL_ASKS_MOST).unwrap_or(i64::MAX);
+    let each = ask_ms.map_or(0, |ask| asks.saturating_mul(ask.saturating_add(queue_wait_ms)));
+    queue_wait_ms.saturating_add(each)
+}
+
+/// The jobs of `after` a caller may have waiting: as many as a `for` sends.
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+pub const AFTER_QUOTA: usize = FOR_ITEMS_MOST as usize;
+/// The calls a caller may make in an hour.
+pub const CALL_QUOTA: i64 = 10_000;
+/// The bytes of arguments a caller may send in an hour: sixteen of the largest commit, so a call that writes all an
+/// effect may commit, `commits 1.mib`, is one a caller can make.
+pub const BYTE_QUOTA: i64 = 16 * COMMIT_BYTES_MOST;
+/// The most a window sends in one frame, and a gate is sent in one message with its key, in bytes: the largest commit,
+/// and as much again for the JSON it is written in and the call around it, so a call that writes all an effect may
+/// commit is one a window or another system can send. A frame larger is not from a window of this program, and closes
+/// it before it is read.
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+pub const MESSAGE_BYTES: usize = 2 * COMMIT_BYTES_MOST as usize;
 
 /// How long the id of a call that committed is kept, so the call is answered again and not run again when its window
 /// sends it once more: thirty days, longer than a window stays away with a call it did not hear the answer of. Past it,
@@ -48,9 +122,15 @@ pub const CALL_IDS_KEPT_MS: i64 = 30 * 86_400_000;
 pub const GATE_KEEP_MS: i64 = CALL_IDS_KEPT_MS;
 /// The shortest a gate may say: another system sends a message again for hours or days.
 pub const GATE_KEEP_MS_LEAST: i64 = 86_400_000;
+/// The longest a gate may say: a year. A server holds each key its gates took for as long as they keep them, so the
+/// keep bounds its memory and its checkpoints by what came in that time; a year is past any schedule by which a system
+/// sends a message again, a retry that waits days or a reconciliation at the end of a month, a quarter, or a year, and
+/// a message sent again after a year is one its sender has had a year to know the answer of.
+pub const GATE_KEEP_MS_MOST: i64 = 365 * 86_400_000;
 
-/// The shortest a program may keep its log's events that hold nothing of a person's: as long as the ids of calls and
-/// the keys of gates are kept, so a call sent again finds its answer in the log.
+/// The shortest a program may keep its log's events that hold nothing of a person's: as long as the ids of calls are
+/// kept, so a call sent again finds its answer in the log. The keys of gates are not read from the events a log lets
+/// go of: a checkpoint keeps them, with the hour each was taken in, whatever the log keeps.
 pub const LOG_KEEP_MS_LEAST: i64 = CALL_IDS_KEPT_MS;
 
 /// A duration the parser read, in milliseconds, as a whole number: every duration is written in whole units.
@@ -81,3 +161,13 @@ pub fn written_duration(ms: i64) -> String {
     let n = ms / size;
     if unit == "days" && n == 1 { "1.day".to_string() } else { format!("{n}.{unit}") }
 }
+
+// The bounds no program sets are in step with those it sets, held when the core compiles: a call that writes all its
+// effect may commit is within a caller's quota of bytes, and a window and a gate can send it; an answer is no larger
+// than what an event keeps.
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+const _: () = {
+    assert!(BYTE_QUOTA % COMMIT_BYTES_MOST == 0 && BYTE_QUOTA >= 2 * COMMIT_BYTES_MOST);
+    assert!(MESSAGE_BYTES > COMMIT_BYTES_MOST as usize);
+    assert!(ANSWER_BYTES == COMMIT_BYTES_MOST as u64);
+};

@@ -38,6 +38,27 @@ pub struct Root {
     pub forgotten: Vec<String>,
 }
 
+// What keeps a row the last step of a migration made from being a row of its record now: a field it lacks, a field the
+// record does not have, or a field of another kind. A field the compiler adds, which a step may leave out, is not asked.
+fn unlike_record(prog: &Program, name: &str, row: &Value) -> Option<String> {
+    let record = prog.record(name)?;
+    let Value::Rec(rec) = row else { return Some(format!("it is {}, and not a record", row.kind_name())) };
+    for field in &record.fields {
+        match rec.get(&field.name) {
+            None if field.implicit => {}
+            None => return Some(format!("it has no {}", field.name)),
+            Some(value) => {
+                if let Some(why) = skelpy_core::check::value_kind::kind_error(prog, value, &field.ty) {
+                    return Some(format!("its {} is {why}", field.name));
+                }
+            }
+        }
+    }
+    rec.iter()
+        .find(|(key, _)| !record.fields.iter().any(|field| *field.name == ***key))
+        .map(|(key, _)| format!("{key} is not a field of {name}"))
+}
+
 /// A write of an event as the state takes it: the value after, of a write that says what was before and after.
 fn committed(value: &Value) -> &Value {
     match value {
@@ -151,9 +172,14 @@ impl World {
         }
         self.fold(&events);
         self.st.pending = replay_pending(&events, start.map(|start| start.pending.clone()).unwrap_or_default());
-        // Each key a gate took, with when: those the checkpoint stands for as of its time, which it does not keep.
+        // Each key a gate took, with when: those the checkpoint kept by the hour each was taken in, and those of the
+        // events after it at their times. A checkpoint written before the keys were kept by the hour kept them without
+        // their times, and they are taken as of its time; a crossing's key is kept by its text.
         self.gate_keys = super::gatekeys::GateKeys::new(&self.prog);
         if let Some(start) = start {
+            for hour in &start.gate_hours {
+                self.gate_keys.restore(hour);
+            }
             for key in &start.gate_keys {
                 self.gate_keys.take(key.clone(), start.time);
             }
@@ -166,7 +192,7 @@ impl World {
         self.gate_keys.let_go(self.st.now());
         self.done_cross = self
             .gate_keys
-            .iter()
+            .texts()
             .filter(|key| key.starts_with(CROSS))
             .map(|key| carried_key(key).to_string())
             .collect();
@@ -185,6 +211,7 @@ impl World {
         if let Some(start) = start {
             for (key, sets) in start.released.iter() {
                 self.rel.past.insert(key.to_string(), sets.iter().map(|rows| rows.iter().cloned().collect()).collect());
+                self.rel.restored(key, start.time);
             }
         }
         for event in &events {
@@ -233,8 +260,8 @@ impl World {
         self.st.shared = fresh.st.shared;
         // A log whose archive no longer holds every event is worked out from the newest checkpoint at or before the
         // instant, when no event between was removed.
-        if let Some(rewinding) = self.rewinding.take() {
-            let start = rewinding.points.iter().find(|point| point.time <= until).cloned();
+        if let Some(mut rewinding) = self.rewinding.take() {
+            let start = rewinding.newest_at(&self.prog, &self.keys, until);
             let gap = start.as_ref().is_none_or(|start| {
                 rewinding.removed.iter().any(|(last, first_time)| {
                     i64::try_from(*last).unwrap_or(i64::MAX) > start.seq && *first_time <= until
@@ -340,19 +367,21 @@ impl World {
                     let mut args: Vec<Value> = Vec::with_capacity(step.fields.len());
                     for (field, kind) in step.fields.iter().zip(&step.kinds) {
                         let value = current.field(field);
-                        // A row is held to the kinds the first step says it reads.
-                        if let Some(kind) = kind {
-                            let wrong = match value {
-                                None => Some(format!("it has no {field}")),
-                                Some(value) => skelpy_core::check::value_kind::kind_error(&self.prog, value, kind)
-                                    .map(|why| format!("its {field} is {why}")),
-                            };
-                            if let Some(why) = wrong {
-                                self.unmigrated.get_or_insert_with(|| {
-                                    format!("a row of {name} at version {version} cannot go through {step_name}: {why}")
-                                });
-                                return current;
+                        // A row has every field the step reads, of the kind the first step says it reads; a later step
+                        // reads what the step before made, which it was checked against.
+                        let wrong = match (value, kind) {
+                            (None, _) => Some(format!("it has no {field}")),
+                            (Some(value), Some(kind)) => {
+                                skelpy_core::check::value_kind::kind_error(&self.prog, value, kind)
+                                    .map(|why| format!("its {field} is {why}"))
                             }
+                            (Some(_), None) => None,
+                        };
+                        if let Some(why) = wrong {
+                            self.unmigrated.get_or_insert_with(|| {
+                                format!("a row of {name} at version {version} cannot go through {step_name}: {why}")
+                            });
+                            return current;
                         }
                         args.push(value.map_or(Value::None, |v| v.reveal().clone()));
                     }
@@ -380,6 +409,14 @@ impl World {
                     }
                     current = Value::Rec(made.with_type(&Some((name.clone(), step.to))));
                     version = step.to;
+                    // The last step makes the row as the program reads it now, and is held to the record.
+                    if version == now
+                        && let Some(why) = unlike_record(&self.prog, &name, &current)
+                    {
+                        self.unmigrated.get_or_insert_with(|| {
+                            format!("{step_name} made a row of {name} that is not a {name} of the program: {why}")
+                        });
+                    }
                 }
                 if version == now
                     && self.unsaid_rows.contains(&*name)
@@ -429,7 +466,7 @@ impl World {
     }
 
     // What an event let out by `declassify`, kept by the line of the release, so a total after a restart still differs
-    // by as many rows from every earlier one.
+    // by as many rows from every earlier one, and its collection is not released again sooner than it may be.
     pub(crate) fn note_release(&mut self, event: &Event) {
         let Some(Value::Text(key)) = event.declassify.field("key") else { return };
         let rows: HashSet<String> = event
@@ -446,6 +483,7 @@ impl World {
             })
             .unwrap_or_default();
         self.rel.past.entry(key.to_string()).or_default().push(rows);
+        self.rel.released_at(&event.declassify, event.time);
     }
 }
 
@@ -539,15 +577,56 @@ fn waiting(prog: &Program, effect: &str, args: &[Value], what: &str) -> Option<S
 }
 
 /// Of a log read whose archive no longer holds every event: the checkpoints it may be worked out from, the newest
-/// first, and each segment events were removed from, by its last event and the time of its first.
+/// first, each read only when an instant asks for it, and each segment events were removed from, by its last event and
+/// the time of its first.
 pub(crate) struct Rewinding {
-    points: Vec<CheckpointData>,
+    points: Vec<Point>,
     removed: Vec<(u64, i64)>,
 }
 
-// The time of the first event of a segment of the archive, as its first record says.
-fn archive_first_time(archive: &crate::log::archive::Archive, first: u64) -> i64 {
-    archive.records().iter().find(|record| record.first == first).map_or(i64::MIN, |record| record.first_time)
+// A checkpoint of a log by its file, and what it holds once it was read; none when it does not read or fit the log.
+struct Point {
+    file: crate::log::store::CheckpointFile,
+    read: bool,
+    data: Option<CheckpointData>,
+}
+
+impl Point {
+    // What it holds, read the first time it is asked for.
+    fn data(&mut self, prog: &Program, keys: &crate::log::keys::Keys) -> Option<&CheckpointData> {
+        if !self.read {
+            self.read = true;
+            self.data = self.file.read().ok().flatten().and_then(|one| {
+                let value = open_value(&one.value, keys).ok()?;
+                let start = skelpy_core::log::checkpoint::checkpoint_of(&value)?;
+                (u64::try_from(start.seq).ok() == Some(one.seq)).then(|| super::checkpoint::renamed(prog, &start))
+            });
+        }
+        self.data.as_ref()
+    }
+
+    // Its time: from its name, or from what it holds.
+    fn time(&mut self, prog: &Program, keys: &crate::log::keys::Keys) -> Option<i64> {
+        match self.file.time {
+            Some(time) => Some(time),
+            None => self.data(prog, keys).map(|data| data.time),
+        }
+    }
+}
+
+impl Rewinding {
+    // The newest checkpoint at or before an instant that reads, its time read from its name where it says it, and each
+    // read only when it is the newest left.
+    fn newest_at(&mut self, prog: &Program, keys: &crate::log::keys::Keys, until: i64) -> Option<CheckpointData> {
+        for point in &mut self.points {
+            if point.time(prog, keys).is_some_and(|time| time <= until)
+                && let Some(data) = point.data(prog, keys)
+            {
+                return Some(data.clone());
+            }
+        }
+        None
+    }
 }
 
 impl World {
@@ -593,17 +672,58 @@ impl World {
         Ok(world)
     }
 
+    /// A program reading a log to look a few of its events up, as `why` and `person` do: a store as a server opens it,
+    /// from its last checkpoint, without its lock and writing nothing, the archive's chain read whole and its links
+    /// checked, and the events before the checkpoint read from it when they are asked for, each alone; a log of
+    /// another form, or a store whose checkpoint does not read, read whole, as `reading` reads it. A forget the log
+    /// holds whose keys a stop left is taken as done, as the server that opens the log next does.
+    ///
+    /// # Errors
+    /// As `reading`.
+    pub fn looking_up(prog: &Arc<Program>, path: &std::path::Path) -> Result<World, Vec<String>> {
+        use crate::log::store::{Reading, Store};
+        if !path.is_dir() {
+            return World::reading(prog, path);
+        }
+        let shown = |err: &dyn std::fmt::Display| vec![format!("{}: {err}", path.display())];
+        let (store, opened) = Store::open(path, Reading::Peek).map_err(|err| shown(&err))?;
+        readable(prog, &opened.root)?;
+        let file = crate::log::keyfile::KeyFile::open(&path.join("keys")).map_err(|err| shown(&err))?;
+        let mut keys = file.keys().clone();
+        let removed_after = |seq: u64| store.archive().is_some_and(|archive| archive.removed_after(seq));
+        let start = opened.checkpoint.as_ref().filter(|checkpoint| !removed_after(checkpoint.seq)).and_then(|one| {
+            let value = open_value(&one.value, &keys).ok()?;
+            skelpy_core::log::checkpoint::checkpoint_of(&value).filter(|start| u64::try_from(start.seq) == Ok(one.seq))
+        });
+        let Some(start) = start else {
+            drop(store);
+            return World::looking(prog, path);
+        };
+        let events = events_of(prog, &opened.frames, &keys)?;
+        let last = events.last().map_or(start.seq, |event| event.seq);
+        let forgets = crate::log::keyfile::read_forgets(&path.join("forgets")).map_err(|err| shown(&err))?;
+        let done: Vec<String> =
+            forgets.into_iter().filter(|(_, seq)| *seq <= last).map(|(subject, _)| subject).collect();
+        keys.drop_people(&done);
+        let mut world = World::new(prog.clone(), super::Ids::Random);
+        world.delivery.auto = false;
+        world.keys = keys;
+        world.read_whole(&opened.root, Some(&super::checkpoint::renamed(prog, &start)), events)?;
+        world.looked = Some(store);
+        world.drop_archived_marks();
+        Ok(world)
+    }
+
     // A store read as `reading` reads a log: every event, opened with the keys beside it, and nothing written; its
-    // archive held to its seal, each segment to its hash. A log whose archive no longer holds every event is folded
-    // from the newest checkpoint after which none was removed, and every event it holds is its history.
+    // archive held to its seal, each segment to its hash as it is read. A log whose archive no longer holds every event
+    // is folded from the newest checkpoint after which none was removed, and every event it holds is its history.
     fn looking(prog: &Arc<Program>, path: &std::path::Path) -> Result<World, Vec<String>> {
         let shown = |err: &dyn std::fmt::Display| vec![format!("{}: {err}", path.display())];
+        // Opened only to be looked at, the store reads the archive's chain whole, checks its links, and holds each
+        // archived file to its record as it reads it.
         let (store, opened) =
             crate::log::store::Store::open(path, crate::log::store::Reading::Look).map_err(|err| shown(&err))?;
         readable(prog, &opened.root)?;
-        if let Some(archive) = store.archive() {
-            archive.check_files().map_err(|err| shown(&err))?;
-        }
         let keys = crate::log::keyfile::KeyFile::open(&path.join("keys")).map_err(|err| shown(&err))?;
         let mut events = events_of(prog, &opened.frames, keys.keys())?;
         let mut world = World::new(prog.clone(), super::Ids::Random);
@@ -613,23 +733,26 @@ impl World {
             world.read_whole(&opened.root, None, events)?;
             return Ok(world);
         };
-        let removed: Vec<(u64, i64)> = archive
-            .segments()
-            .iter()
-            .filter(|one| one.removed)
-            .map(|one| (one.last_seq, archive_first_time(archive, one.first)))
+        let removed = archive.removed().map_err(|err| shown(&err))?;
+        let after_removed = |seq: u64| removed.iter().any(|(last, _)| *last > seq);
+        let mut points: Vec<Point> = store
+            .checkpoint_files()
+            .map_err(|err| shown(&err))?
+            .into_iter()
+            .map(|file| Point { file, read: false, data: None })
             .collect();
-        let mut points: Vec<CheckpointData> = Vec::new();
-        for one in store.checkpoints().map_err(|err| shown(&err))? {
-            let Ok(value) = open_value(&one.value, keys.keys()) else { continue };
-            let Some(start) = skelpy_core::log::checkpoint::checkpoint_of(&value) else { continue };
-            if u64::try_from(start.seq).ok() == Some(one.seq) {
-                points.push(super::checkpoint::renamed(prog, &start));
+        // The newest checkpoint after which no event was removed, each read only when it is the newest left.
+        let mut start = None;
+        for point in &mut points {
+            if point.file.seq().is_none_or(after_removed) {
+                continue;
+            }
+            if let Some(data) = point.data(prog, keys.keys()) {
+                start = Some(data.clone());
+                break;
             }
         }
-        points.sort_by_key(|point| std::cmp::Reverse(point.seq));
-        let after_removed = |seq: i64| removed.iter().any(|(last, _)| i64::try_from(*last).unwrap_or(i64::MAX) > seq);
-        let Some(start) = points.iter().find(|point| !after_removed(point.seq)).cloned() else {
+        let Some(start) = start else {
             return Err(shown(
                 &"no checkpoint of the log reads, and its archive no longer holds every event, as the program keeps them for a time: put back a copy with skelpy restore",
             ));

@@ -179,8 +179,7 @@ fn window_reads(prog: &Program, screen: &ast::Screen, reads: &mut Reads) -> BTre
         let UiKind::Given { component, owns, .. } = &node.kind else { return };
         let each = if component == name { "window of the screen".to_string() } else { format!("{component} it shows") };
         for (own, _) in owns {
-            let bare = own.rsplit_once('\'').filter(|(_, n)| n.chars().all(|c| c.is_ascii_digit()) && !n.is_empty());
-            let bare = bare.map_or(own.as_str(), |(bare, _)| bare);
+            let bare = skelpy_core::syntax::show::written_name(own);
             let says = format!("on the device only, for each {each}; the server never receives it");
             reads.add(Reached { name: bare.to_string(), lives: "device", says });
         }

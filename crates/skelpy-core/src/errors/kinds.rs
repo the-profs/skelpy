@@ -37,7 +37,7 @@ const KINDS: &[(&str, &str, Option<&str>)] = &[
     ),
     (
         "bound",
-        r"^limit -?\d+ of a flow is from 1 to |^effect \S+ commits from |^a call of effect \S+ waits from |^secret \S+ waits for its (model|service) from |^a declassify counts \d+ rows at least|^gate \S+ keeps its keys a day at least|^a log keeps its events thirty days at least|^a program says once how long its log is kept|^an effect says once how (much it commits|long a call of it waits)",
+        r"^limit -?\d+ of a flow is from 1 to |^effect \S+ commits from |^a call of effect \S+ waits from |^secret \S+ waits for its (model|service) from |^a declassify counts \d+ rows at least|^gate \S+ keeps its keys (a day at least|a year at most)|^a log keeps its events thirty days at least|^a program says once how long its log is kept|^an effect says once how (much it commits|long a call of it waits)",
         None,
     ),
     (
@@ -129,7 +129,7 @@ const KINDS: &[(&str, &str, Option<&str>)] = &[
         None,
     ),
     ("unknown-name", r"^\S+ has no \S+$", Some(r"^\S+ has no field ")),
-    ("no-field", r" has no field |^\S+ is not a field of ", None),
+    ("no-field", r" has no field |^\S+ is not a field of |^the query selects no column ", None),
     (
         "syntax",
         r"^expected .+, found |^unexpected |^a kind takes what it holds in brackets|^a let is a line of an effect or a test|, and takes no block$",
@@ -191,6 +191,12 @@ mod tests {
             Some("kind-unknown")
         );
         assert_eq!(kind_of("x is read by the id of a row, an Id, and y is Text"), Some("replica-field"));
+        assert_eq!(kind_of("Item has no field name, and the query selects it"), Some("no-field"));
+        assert_eq!(kind_of("the query selects no column label, which Item asks for"), Some("no-field"));
+        assert_eq!(
+            kind_of("the first step of a migration of Box says the fields it reads, each once, and n is said twice"),
+            Some("migrate-reads")
+        );
         assert_eq!(kind_of("nothing like it"), None);
     }
 }

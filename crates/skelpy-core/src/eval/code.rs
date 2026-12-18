@@ -147,10 +147,28 @@ pub(crate) enum Op {
     Tally(u16),
     /// The value on top added to the total kept in a name of the frame.
     AddTo(u16),
+    /// A count of the rows of the list under the top whose field holds, or a sum of their field from the start on top,
+    /// worked out in one step over the rows as the list keeps them: a `count` or a `sum` whose body reads a field of
+    /// the row and nothing else, as most do, which then costs no step of the machine for each row.
+    FieldTotal { name: u32, sum: bool },
+    /// The field of each row of the list on top, as a list, in one step: a `map` whose body reads a field of the row
+    /// and nothing else.
+    FieldsOf(u32),
 }
 
 /// No field to order by.
 pub(crate) const NO_FIELD: u32 = u32::MAX;
+
+// The field a body reads of the row it is given and nothing else, `l.price` of `l`: one that is no person's, whose
+// forgotten value the code says nothing of.
+fn row_field<'e>(item: &str, body: &'e Expr) -> Option<&'e str> {
+    match &body.kind {
+        ExprKind::Field { a, name, blank: None, .. } if matches!(&a.kind, ExprKind::Name(held) if held == item) => {
+            Some(name)
+        }
+        _ => None,
+    }
+}
 
 /// A function: its operations, and how many names its frame has, the first its parameters.
 pub(crate) struct Func {
@@ -202,7 +220,12 @@ pub struct Code {
     pub(crate) totals: Vec<Totalled>,
     pub(crate) reads: Vec<Read>,
     pub(crate) kinds: Vec<Option<SType>>,
+    /// What tells this code from every other made in the process, by which a machine knows the code it ran last.
+    pub(crate) serial: u64,
 }
+
+/// The serial of the next code made.
+static SERIALS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 impl Code {
     /// The code of a program's pures.
@@ -221,6 +244,7 @@ impl Code {
     #[must_use]
     pub fn of_pures<'p>(pures: impl IntoIterator<Item = (&'p str, Vec<&'p str>, &'p Expr)>) -> Code {
         let mut code = Code {
+            serial: SERIALS.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             funcs: Vec::new(),
             pures: HashMap::new(),
             consts: Vec::new(),
@@ -732,6 +756,17 @@ impl Builder<'_> {
             self.streamed(list, item, body, where_, start, sum);
             return;
         }
+        if agg.is_none()
+            && where_.is_none()
+            && let Some(name) = row_field(item, body)
+        {
+            self.expr(list);
+            let text = self.code.str("map expects a list".to_string());
+            self.op(Op::ListOf(text));
+            let name = self.code.str(name.to_string());
+            self.op(Op::FieldsOf(name));
+            return;
+        }
         self.expr(list);
         self.walk("map");
         self.op(Op::Gather);
@@ -783,6 +818,17 @@ impl Builder<'_> {
 
     // A count or a sum worked out as the rows go by: the total kept in a name of the frame, from its start.
     fn streamed(&mut self, list: &Expr, item: &str, body: &Expr, where_: Option<&Expr>, start: Value, sum: bool) {
+        if where_.is_none()
+            && let Some(name) = row_field(item, body)
+        {
+            self.expr(list);
+            let text = self.code.str("map expects a list".to_string());
+            self.op(Op::ListOf(text));
+            self.push(start);
+            let name = self.code.str(name.to_string());
+            self.op(Op::FieldTotal { name, sum });
+            return;
+        }
         self.expr(list);
         self.walk("map");
         let total = self.slot();
