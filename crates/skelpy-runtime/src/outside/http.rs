@@ -12,10 +12,6 @@ use std::time::Duration;
 
 /// The most an answer holds, in bytes: an answer that is longer fails the call, so a service cannot fill the server.
 pub const ANSWER_BYTES: u64 = 64 * 1024;
-/// How long a model is waited for.
-pub const MODEL: Duration = Duration::from_mins(1);
-/// How long a service is waited for.
-pub const SERVICE: Duration = Duration::from_secs(10);
 /// The most a model writes in one answer.
 const MODEL_TOKENS: i64 = 2048;
 /// How many times a call that may be asked again is, after the first, and how long it waits before the first of them,
@@ -195,10 +191,12 @@ impl Client {
             return Err(Failed::refused(format!("{} is not set, so {address} is not asked", secret.env)));
         }
         let key = key.to_string();
+        // As long as its secret says, or a minute for a model and ten seconds for a service.
+        let time = Duration::from_millis(u64::try_from(secret.wait_ms()).unwrap_or(0));
         Ok(if secret.source == Source::Model {
-            Client::Model { address, model: secret.model.clone().unwrap_or_default(), key, agent: agent(MODEL) }
+            Client::Model { address, model: secret.model.clone().unwrap_or_default(), key, agent: agent(time) }
         } else {
-            Client::Service { address, key, agent: agent(SERVICE) }
+            Client::Service { address, key, agent: agent(time) }
         })
     }
 

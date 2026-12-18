@@ -6,7 +6,7 @@ stdout = "{\"ok\":true,\"errors\":[]}\n"
 
 [[step]]
 run = ["map","app.sky"]
-stdout = "Effects\n- add(n: Int)\n  allowed when: anyone\n  run by: a window or skelpy call\n  changes: items (a row)\n\nState\n- items: a list\n  changed by: add\n  shown on: Page, through page\n\nFlows\n- page: rows of items through the view Row, where every row\n\nViews\n- Row of Item: id, n; to anyone\n\nWho sees each field\n- Item.id: seen by anyone, through view Row and flow page on Page\n- Item.n: seen by anyone, through view Row and flow page on Page\n\nScreens\n- Page, open to: anyone\n  shows: page\n\nGuarantees\n- Item.id reaches anyone, through flow page, and no one else\n- Item.n reaches anyone, through flow page, and no one else\n"
+stdout = "Effects\n- add(n: Int)\n  allowed when: anyone\n  run by: a window or skelpy call\n  changes: items (a row)\n\nState\n- items: a list\n  changed by: add\n  shown on: Page, through page\n\nFlows\n- page: rows of items through the view Row, where every row, 2 at a time\n\nViews\n- Row of Item: id, n; to anyone\n\nWho sees each field\n- Item.id: seen by anyone, through view Row and flow page on Page\n- Item.n: seen by anyone, through view Row and flow page on Page\n\nScreens\n- Page, open to: anyone\n  shows: page\n\nGuarantees\n- Item.id reaches anyone, through flow page, and no one else\n- Item.n reaches anyone, through flow page, and no one else\n"
 
 [[step]]
 run = ["surface","app.sky"]

@@ -90,6 +90,7 @@ view_path := (lower_name ".")* [A-Z] [A-Za-z0-9]*
 int := [0-9]+
 duration := int "." unit
 unit := "ms" | "min" | "s" | "day" | "days" | "year" | "years"
+size := int "." ("kib" | "mib")
 ```
 
 Three small letters after a value, on its line, are a currency: `5 eur`, `price usd`. `was` and `key` are not, as they
@@ -155,7 +156,7 @@ message = "message" name "(" qname ")" purposes? "{" message_body? "}"
 message_body = allow_line (/ message_fields(name) | "," message_fields(name) | message_fields(after_value))?
   | message_fields(name)
 message_fields(n) = n (","? name)* ","?
-flow = "flow" name "(" qname ("," name ":" type)* ")" "as" qname "limit" int ("from" "end")? flow_clause*
+flow = "flow" name "(" qname ("," name ":" type)* ")" "as" qname ("limit" int)? ("from" "end")? flow_clause*
 flow_clause = "where" value | "sort" name ("desc" | "asc")?
 migrate = "migrate" qname int "->" int parameters? "{" value "}"
 tenant = "tenant" ~ capital_name ("." name)* "members" qname
@@ -172,6 +173,7 @@ What runs:
 pure = "pure" name parameters "->" type purposes? "{" value "}"
 effect = "effect" name parameters ("->" type)? effect_clause* was? statements
 effect_clause = "locks" qname ("[" name "]")? | "reads" qname ("[" value "]")? | purposes | "outside" "tenant" | "across" "tenants"
+  | "commits" size | "waits" duration
 every = "every" duration ("at" time_of_day ("in" plain)?)? "{" qname arguments(text)? "}"
 time_of_day := "\"" ([01] [0-9] | "2" [0-3]) ":" [0-5] [0-9] "\""
 test = "test" plain statements
@@ -189,8 +191,8 @@ secret_source = "env" "(" plain ")"
   | "connect" "(" memory_address ")"
   | ("postgres" | "mysql") "(" environment ")"
   | "sqlite" "(" (file_path | environment) ")"
-  | "model" "(" plain ("," plain "," environment | "," environment)? ")" (~ "keeps" "nothing")?
-  | "http" "(" plain ("," environment)? ")" (~ "keeps" "nothing" | ~ "forget" forget_path)?
+  | "model" "(" plain ("," plain "," environment | "," environment)? ")" (~ "keeps" "nothing")? (~ "waits" duration)?
+  | "http" "(" plain ("," environment)? ")" (~ "keeps" "nothing" | ~ "forget" forget_path)? (~ "waits" duration)?
 environment = "env" "(" plain ")"
 memory_address := "\"memory://" (text_char | escape)* "\""
 file_path := "\"" (text_char | escape)+ "\""
@@ -283,7 +285,7 @@ prefixed(t, r, a) = "forgotten" unary(t, r, a)
   | "preview" qname arguments(t)?
   | "refusal" ~ qname
   | "pending" qname
-  | "declassify" "(" expr(t, r, a) ")"
+  | "declassify" "(" expr(t, r, a) ("," int)? ")"
 pattern = "none" | "some" ("(" name ")")? | qname
 member(t, r, a) = (name | "history" | "presence") ("." name | "[" expr(t, r, a) "]")* "." name
   | "(" member(t, record(t), bare_aggregate(t)) ")"

@@ -3,7 +3,7 @@
 //! Of the program's state a window receives what its screen reads, a collection only through its flows, and a person's
 //! value sealed unless it is theirs; of its flows the rows it may see, and then what changed of them.
 
-use super::flow::{self, Env, FLOW_CAP, Scope};
+use super::flow::{self, Env, Scope};
 use super::forget::is_forgotten;
 use super::session::Presence as WindowMode;
 use super::tenant::{Place, by_field, kept, view_of};
@@ -933,7 +933,7 @@ impl World {
         offset: Option<i64>,
     ) -> Result<(Value, i64), Thrown> {
         let key = if self.surf.on { flow::window_key(r.prog, r.c, at, flow, env, over, offset) } else { None };
-        let Some(key) = key else { return flow::window(r, flow, env, over, offset, FLOW_CAP).map_err(Thrown::from) };
+        let Some(key) = key else { return flow::window(r, flow, env, over, offset).map_err(Thrown::from) };
         if let Some(shared) = self.surf.windows.get(&key) {
             return Ok(shared.clone());
         }
@@ -945,7 +945,7 @@ impl World {
         let worked = if let Some(kept) = kept {
             (kept.value.clone(), kept.start)
         } else {
-            let worked = flow::window(r, flow, env, over, offset, FLOW_CAP).map_err(Thrown::from)?;
+            let worked = flow::window(r, flow, env, over, offset).map_err(Thrown::from)?;
             // The rows were asked for by the window, so a collection that is long enough has its index now.
             if let Some(stamp) = if apart { None } else { flow::plan_stamp(r, flow, env, over) } {
                 if self.surf.lasting.len() >= LASTING {

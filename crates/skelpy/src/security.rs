@@ -14,11 +14,10 @@ use crate::surface::{surface_text, surfaces_of};
 use skelpy_core::check::place::{place_text, plan};
 use skelpy_core::check::program::Program;
 use skelpy_core::package::manifest::{Lock, check_lock, check_manifest};
-use skelpy_core::syntax::ast::ItemKind;
+use skelpy_core::syntax::ast::{self, ItemKind, Source};
 use skelpy_core::syntax::show::show_written;
 use skelpy_core::value::hex;
 use skelpy_core::value::json::{Json, parse_json};
-use skelpy_runtime::outside::http::{MODEL, SERVICE};
 use skelpy_runtime::world::serve::{ADDRESS_QUOTA, GATE_BYTES, SOCKETS_PER_ADDRESS, SOCKETS_PER_PERSON};
 use skelpy_runtime::world::{AFTER_QUOTA, BYTE_QUOTA, CALL_QUOTA, Ids, Simulated, World};
 use skelpy_server::page::{
@@ -103,6 +102,21 @@ pub struct SecurityReport {
 }
 
 // A size as it is set: in MiB or KiB when it is a whole number of them, in MB when it is one of those, in bytes else.
+// The largest of the bounds the program says, or the default when it says none.
+fn longest(said: impl Iterator<Item = i64>, default: i64) -> i64 {
+    said.max().unwrap_or(default)
+}
+
+// The longest the program waits for a model or a service, as their secrets say.
+fn outside_wait(prog: &Program, source: Source, default: i64) -> i64 {
+    longest(prog.secrets().filter(|secret| secret.source == source).map(ast::Secret::wait_ms), default)
+}
+
+// A time in milliseconds as the report says it: in seconds when it is whole seconds.
+fn seconds(ms: i64) -> String {
+    if ms % 1000 == 0 { format!("{} s", ms / 1000) } else { format!("{ms} ms") }
+}
+
 fn bytes(n: usize) -> String {
     if n >= 1 << 20 && n.is_multiple_of(1 << 20) {
         return format!("{} MiB", n >> 20);
@@ -293,8 +307,10 @@ pub fn security_report(prog: &Program, product: Product, evidence: Option<&Evide
             who: &["Skelpy", "the operator"],
             how: vec![
                 format!(
-                    "A caller is held to {CALL_QUOTA} calls and {} of arguments an hour, and {AFTER_QUOTA} jobs waiting; every route reads at most what it takes before it knows who sent it; a call that waits for the queue waits a second at most.",
-                    bytes(usize::try_from(BYTE_QUOTA).unwrap_or(usize::MAX))
+                    "A caller is held to {CALL_QUOTA} calls and {} of arguments an hour, and {AFTER_QUOTA} jobs waiting; every route reads at most what it takes before it knows who sent it; a call that waits for the queue waits {} at most, and a commit writes at most {}, as the program's effects say.",
+                    bytes(usize::try_from(BYTE_QUOTA).unwrap_or(usize::MAX)),
+                    seconds(longest(prog.effects().map(ast::Effect::wait_ms), skelpy_core::bounds::WAIT_MS)),
+                    bytes(usize::try_from(longest(prog.effects().map(ast::Effect::commit_bytes), skelpy_core::bounds::COMMIT_BYTES)).unwrap_or(usize::MAX))
                 ),
                 "A server that stops opens its log again where it was, and a commit answered was on the disk. Many machines in front of it, and a node that stands in for a dead one, are the operator's.".into(),
             ],
@@ -304,9 +320,9 @@ pub fn security_report(prog: &Program, product: Product, evidence: Option<&Evide
             asks: "no undue harm to the availability of other devices and networks",
             who: &["Skelpy"],
             how: vec![format!(
-                "A model is given {} s to answer and a service {} s; a message that is not delivered is sent again, each time later; a write a database did not take waits, and is sent once it may be.",
-                MODEL.as_secs(),
-                SERVICE.as_secs()
+                "A model is given {} to answer and a service {}, as the program's secrets say; a message that is not delivered is sent again, each time later; a write a database did not take waits, and is sent once it may be.",
+                seconds(outside_wait(prog, Source::Model, skelpy_core::bounds::MODEL_WAIT_MS)),
+                seconds(outside_wait(prog, Source::Http, skelpy_core::bounds::SERVICE_WAIT_MS))
             )],
         },
         Requirement {

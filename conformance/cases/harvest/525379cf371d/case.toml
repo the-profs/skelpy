@@ -6,7 +6,7 @@ stdout = "{\"ok\":true,\"errors\":[]}\n"
 
 [[step]]
 run = ["map","app.sky"]
-stdout = "Effects\n- place()\n  allowed when: anyone\n  run by: a window or skelpy call\n  changes: orders (a row)\n\nState\n- orders: a list\n  changed by: place\n  shown on: Page, through rows\n\nFlows\n- rows: rows of orders through the view Ticket, where every row\n\nViews\n- Ticket of Order: id, seat; to anyone\n\nWho sees each field\n- Order.id: seen by anyone, through view Ticket and flow rows on Page\n- Order.seat: seen by anyone, through view Ticket and flow rows on Page\n- Order.hidden: no window sees it\n\nScreens\n- Page, open to: anyone\n  shows: rows\n\nGuarantees\n- Order.id reaches anyone, through flow rows, and no one else\n- Order.seat reaches anyone, through flow rows, and no one else\n- Order.hidden reaches no window and no other effect\n"
+stdout = "Effects\n- place()\n  allowed when: anyone\n  run by: a window or skelpy call\n  changes: orders (a row)\n\nState\n- orders: a list\n  changed by: place\n  shown on: Page, through rows\n\nFlows\n- rows: rows of orders through the view Ticket, where every row, 4 at a time\n\nViews\n- Ticket of Order: id, seat; to anyone\n\nWho sees each field\n- Order.id: seen by anyone, through view Ticket and flow rows on Page\n- Order.seat: seen by anyone, through view Ticket and flow rows on Page\n- Order.hidden: no window sees it\n\nScreens\n- Page, open to: anyone\n  shows: rows\n\nGuarantees\n- Order.id reaches anyone, through flow rows, and no one else\n- Order.seat reaches anyone, through flow rows, and no one else\n- Order.hidden reaches no window and no other effect\n"
 
 [[step]]
 run = ["surface","app.sky"]

@@ -4,6 +4,12 @@
 {"file":"flows/command/again/app.sky","test":"a name declared again","nodes":3,"seed":1,"broken":null,"steps":20,"trace":"e7b1c20ec12598a3b2a3d9ce"}
 {"file":"flows/command/again/app.sky","test":"a name declared again","nodes":3,"seed":2,"broken":null,"steps":26,"trace":"d7e5b32369bd404a9097732c"}
 {"file":"flows/command/again/app.sky","test":"a name declared again","nodes":3,"seed":3,"broken":null,"steps":23,"trace":"ad855acb280d127425e9c6e3"}
+{"file":"flows/command/bounds/app.sky","test":"a declassify of ten rows is refused with nine and published with ten","nodes":2,"seed":1,"broken":null,"steps":75,"trace":"3354ff41413b89b6841e4843"}
+{"file":"flows/command/bounds/app.sky","test":"a declassify of ten rows is refused with nine and published with ten","nodes":2,"seed":2,"broken":null,"steps":74,"trace":"0d2472e95ae04c65ea411890"}
+{"file":"flows/command/bounds/app.sky","test":"a declassify of ten rows is refused with nine and published with ten","nodes":2,"seed":3,"broken":null,"steps":70,"trace":"52a20a54d988ab14bf65bd0d"}
+{"file":"flows/command/bounds/app.sky","test":"a declassify of ten rows is refused with nine and published with ten","nodes":3,"seed":1,"broken":null,"steps":102,"trace":"f3f2bdefae756718ce978b12"}
+{"file":"flows/command/bounds/app.sky","test":"a declassify of ten rows is refused with nine and published with ten","nodes":3,"seed":2,"broken":null,"steps":93,"trace":"53f4e36a54603677066715b7"}
+{"file":"flows/command/bounds/app.sky","test":"a declassify of ten rows is refused with nine and published with ten","nodes":3,"seed":3,"broken":null,"steps":83,"trace":"2d610fc1ed0efbd748f9955d"}
 {"file":"flows/command/daily/app.sky","test":"the job runs once a day, at half past two in Rome, through the changes of the clocks","nodes":2,"seed":1,"broken":null,"steps":14,"trace":"9558bbf8afbf1bcc9b0512da"}
 {"file":"flows/command/daily/app.sky","test":"the job runs once a day, at half past two in Rome, through the changes of the clocks","nodes":2,"seed":2,"broken":null,"steps":13,"trace":"102d5044449993da74bdc5a4"}
 {"file":"flows/command/daily/app.sky","test":"the job runs once a day, at half past two in Rome, through the changes of the clocks","nodes":2,"seed":3,"broken":null,"steps":14,"trace":"2bea3831334004cfb3097ec3"}

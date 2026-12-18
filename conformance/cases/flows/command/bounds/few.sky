@@ -1,0 +1,12 @@
+record Guest {
+  id: Id
+  personal name of id: Text
+}
+
+shared guests: List[Guest] = []
+shared total = 0
+
+effect sum_up() locks guests {
+  allow caller == operator
+  total <- declassify(sum(guests) { g in g.name.length() }, 2)
+}

@@ -63,9 +63,6 @@ fn material(secret: &skelpy_core::syntax::ast::Secret) -> String {
 /// When a world without a clock starts, as the first build's does: 14 November 2023.
 const START: i64 = 1_700_000_000_000;
 
-/// The most bytes one commit may write.
-const PATCH_MAX: usize = 65_536;
-
 /// The most jobs of `after` a caller may have waiting.
 pub const AFTER_QUOTA: usize = 100;
 

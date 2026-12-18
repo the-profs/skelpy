@@ -702,6 +702,44 @@ effect short(who: Id) {
 }
 ```
 
+## bound
+
+A bound the program writes is out of the range the language keeps. Each commit, window, and wait has a bound, and a program writes its own where it applies: how many rows a window holds of a flow, `limit 500`, from 1 to 1000; how much an effect's commit writes, `commits 256.kib`, from 1.kib to 1.mib; how long a call waits behind another, `waits 5.s`, up to 10.s; how long a model or a service is waited for, `waits 30.s` after its secret, up to 5.min and 1.min; how many rows a `declassify` counts at least, `declassify(total, 10)`, never below 3; how long a gate keeps its keys, a day at least; and how long the log keeps what holds nothing of a person's, thirty days at least. Without a number the bound is the language's: 100 rows, 64.kib, 1.s, 1.min for a model and 10.s for a service, 5 rows. A ceiling keeps the machine for every caller, and a window from holding a whole table; a floor keeps a person from being read back out of a total, or a message sent again from running twice. `skelpy map` says the bounds each effect, flow, and secret has.
+
+```sky wrong
+record Order {
+  id: Id
+  total: Int
+}
+
+view OrderRow(Order) {
+  allow anyone
+  id
+  total
+}
+
+shared orders: List[Order] = []
+
+flow all(orders) as OrderRow limit 100000
+```
+
+```sky
+record Order {
+  id: Id
+  total: Int
+}
+
+view OrderRow(Order) {
+  allow anyone
+  id
+  total
+}
+
+shared orders: List[Order] = []
+
+flow all(orders) as OrderRow limit 1000
+```
+
 ## replica-kind
 
 A value read from a replica is of the kind `Replica[T]`: a copy that may be old. It is read, shown, and written into a row like any value, and what is made from it is a copy too. It is never taken for the value it copies: no operator has the copy on one side and that value as it is now on the other, and the copy is not written back into it. An effect that takes a copy says so, `n: Replica[Int]`, since a message may bring it long after it was read; such a parameter is a copy of a value it does not name, so it is not written into, compared with, or combined with any value that has a replica. A row and a shared value hold what is written into them, so `Replica[...]` is the kind of a parameter.

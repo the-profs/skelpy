@@ -6,7 +6,7 @@ stdout = "{\"ok\":true,\"errors\":[]}\n"
 
 [[step]]
 run = ["map","app.sky"]
-stdout = "Effects\n\nState\n- shelf.books: List[shelf.Book]\n  changed by: nothing\n  shown on: Home, through shelf.all\n\nFlows\n- shelf.all: rows of shelf.books through the view shelf.Card, where every row\n\nViews\n- shelf.Card of shelf.Book: id, title; to anyone\n\nWho sees each field\n- shelf.Book.id: seen by anyone, through view shelf.Card and flow shelf.all on Home\n- shelf.Book.title: seen by anyone, through view shelf.Card and flow shelf.all on Home\n\nScreens\n- Home, open to: anyone\n  shows: shelf.all\n\nGuarantees\n- shelf.Book.id reaches anyone, through flow shelf.all, and no one else\n- shelf.Book.title reaches anyone, through flow shelf.all, and no one else\n"
+stdout = "Effects\n\nState\n- shelf.books: List[shelf.Book]\n  changed by: nothing\n  shown on: Home, through shelf.all\n\nFlows\n- shelf.all: rows of shelf.books through the view shelf.Card, where every row, 50 at a time\n\nViews\n- shelf.Card of shelf.Book: id, title; to anyone\n\nWho sees each field\n- shelf.Book.id: seen by anyone, through view shelf.Card and flow shelf.all on Home\n- shelf.Book.title: seen by anyone, through view shelf.Card and flow shelf.all on Home\n\nScreens\n- Home, open to: anyone\n  shows: shelf.all\n\nGuarantees\n- shelf.Book.id reaches anyone, through flow shelf.all, and no one else\n- shelf.Book.title reaches anyone, through flow shelf.all, and no one else\n"
 
 [[step]]
 run = ["surface","app.sky"]

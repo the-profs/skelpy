@@ -332,7 +332,7 @@ fn flow_text(prog: &Program, flow: &ast::Flow) -> String {
         view.name,
         all.join(", "),
         open_to(view.allow.as_ref()),
-        flow.limit
+        flow.rows()
     )
 }
 

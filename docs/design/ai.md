@@ -49,7 +49,7 @@ The rules of a program, computed from the program each time, so they cannot drif
   shown on: Page, through mine
 ```
 
-For each effect: who may call it (its `allow`, as written), who runs it (a screen's button, the clock, a gate, another effect's `after`, `then`, or `else`), what it changes, what it schedules, what it reads from a database and writes to one, whether it forgets or declassifies. For each piece of state: the effects that change it and the screens that show it, directly or through a flow. The flows with their condition, the views with their fields, the personal fields with their subject, the screens, the clock, the gates, the databases.
+For each effect: who may call it (its `allow`, as written), who runs it (a screen's button, the clock, a gate, another effect's `after`, `then`, or `else`), what it changes, what it schedules, what it reads from a database and writes to one, whether it forgets or declassifies, and its bounds, what it says of its commit and its wait and the rows each `declassify` counts at least. For each piece of state: the effects that change it and the screens that show it, directly or through a flow. The flows with their condition and the rows a window holds of each, the views with their fields, the personal fields with their subject, the screens, the clock, the gates, the databases, each model and service with its address, the variable of its key, and how long it is waited for.
 
 `skelpy map app.sky --diff old/app.sky` says what changed, one line for each: `~ effect refund: allow was caller == operator, is anyone`. A person reviewing an agent's change reads that, and not the code. `--json` gives either as data.
 

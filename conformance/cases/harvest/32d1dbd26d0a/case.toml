@@ -6,7 +6,7 @@ stdout = "{\"ok\":true,\"errors\":[]}\n"
 
 [[step]]
 run = ["map","app.sky"]
-stdout = "Effects\n\nState\n- orders: List[Order]\n  changed by: nothing\n  shown on: Page, through found\n\nFlows\n- found: rows of orders through the view Card, where customer == q\n\nViews\n- Card of Order: id, customer; to anyone\n\nWho sees each field\n- Order.id: seen by anyone, through view Card and flow found, rows where customer == q on Page\n- Order.customer: seen by anyone, through view Card and flow found, rows where customer == q on Page\n\nScreens\n- Page, open to: anyone\n  shows: found\n\nGuarantees\n- Order.id reaches anyone, through flow found (rows where customer == q), and no one else\n- Order.customer reaches anyone, through flow found (rows where customer == q), and no one else\n"
+stdout = "Effects\n\nState\n- orders: List[Order]\n  changed by: nothing\n  shown on: Page, through found\n\nFlows\n- found: rows of orders through the view Card, where customer == q, 10 at a time\n\nViews\n- Card of Order: id, customer; to anyone\n\nWho sees each field\n- Order.id: seen by anyone, through view Card and flow found, rows where customer == q on Page\n- Order.customer: seen by anyone, through view Card and flow found, rows where customer == q on Page\n\nScreens\n- Page, open to: anyone\n  shows: found\n\nGuarantees\n- Order.id reaches anyone, through flow found (rows where customer == q), and no one else\n- Order.customer reaches anyone, through flow found (rows where customer == q), and no one else\n"
 
 [[step]]
 run = ["surface","app.sky"]

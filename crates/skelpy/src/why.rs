@@ -81,7 +81,7 @@ fn row_reaches(prog: &Program, row: &ForHead, fields: &[&str], open: String) -> 
         None => format!("every row of {}", flow.collection),
     };
     let mut out =
-        vec![format!("{} is a row of flow {}: {rows}, at most {}, kept current", row.item, flow.name, flow.limit)];
+        vec![format!("{} is a row of flow {}: {rows}, at most {}, kept current", row.item, flow.name, flow.rows())];
     let to = open_to(view.allow.as_ref());
     let Some(name) = fields.first() else {
         out.push(format!("through view {}, open {to}, which shows {}", view.name, view.fields.join(", ")));

@@ -11,13 +11,14 @@
 
 use super::expr::{is_database, second_statement};
 use super::personal::personal_access;
-use super::program::{FOR_CAP, Program, WindowName};
+use super::program::{Program, WindowName};
 use super::pure::pure_reads;
 use super::replica::replica_record;
 use super::types::{
     ANY_SOURCE, Marks, ROUNDINGS, Ty, TyKind, Whose, fits, join, mixed_source, show, show_marked, unpersonal,
 };
 use super::walk::{any_stmt, children, inner_blocks, inner_uis_mut, walk_expr, walk_ui};
+use crate::bounds::FOR_ITEMS_MOST;
 use crate::errors::suggest::{did_you_mean, slip, slip_in_file};
 use crate::errors::{CompileError, Found, Replace, Result, Span};
 use crate::ordered::Ordered;
@@ -1248,11 +1249,11 @@ impl<'a> Checker<'a> {
                 if !matches!(t.kind, TyKind::List(_) | TyKind::Any) {
                     self.err(&list.span, format!("a for walks a list, found {}", show(&t)), None);
                 }
-                if *limit < 1 || *limit > FOR_CAP {
-                    let clamped = (*limit).clamp(1, FOR_CAP);
+                if *limit < 1 || *limit > FOR_ITEMS_MOST {
+                    let clamped = (*limit).clamp(1, FOR_ITEMS_MOST);
                     self.err(
                         &stmt.span,
-                        format!("limit {limit} of a for is from 1 to {FOR_CAP}"),
+                        format!("limit {limit} of a for is from 1 to {FOR_ITEMS_MOST}"),
                         Some(format!("for {item} in {} limit {clamped} {{ ... }}", show_expr(list))),
                     );
                 }
@@ -1694,7 +1695,7 @@ impl<'a> Checker<'a> {
         }
         let mut t = t.with_marks(&from);
         // What `declassify` publishes is of many people, and no one's.
-        if matches!(e.kind, ExprKind::Declassify(_)) {
+        if matches!(e.kind, ExprKind::Declassify { .. }) {
             t = unpersonal(&t);
         }
         self.types.insert(e.id, t.clone());
@@ -1766,7 +1767,7 @@ impl<'a> Checker<'a> {
             ExprKind::Related { who, row, relation, roles, .. } => {
                 self.related(e, who, row, relation, roles.as_deref(), scope)
             }
-            ExprKind::Declassify(inner) => self.expr(inner, scope),
+            ExprKind::Declassify { expr: inner, .. } => self.expr(inner, scope),
             ExprKind::Name(n) => self.name(e, n, scope),
             ExprKind::Unop { op, a } => {
                 let t = self.expr(a, scope);

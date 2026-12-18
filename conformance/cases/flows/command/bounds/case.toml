@@ -1,0 +1,51 @@
+about = "a program writes its own bounds, the rows a flow holds, what an effect commits and how long it waits, how long a service is waited for, and the rows a declassify counts, which map says, and a bound out of its range does not compile"
+
+[[step]]
+run = ["check", "app.sky"]
+stdout = "app.sky: ok (0 screens, 3 effects)\n"
+
+[[step]]
+run = ["map", "app.sky"]
+stdout = "Effects\n- book(name: Text, seats: Int)\n  allowed when: anyone\n  run by: a window or skelpy call\n  changes: guests (a row)\n  bounds: commits 256.kib; waits 5.s\n- sum_up()\n  allowed when: caller == operator\n  run by: a window or skelpy call\n  changes: total\n  bounds: a declassify at line 29 counts 10 rows at least\n  declassifies a value\n- status()\n  allowed when: anyone\n  run by: a window or skelpy call\n  changes: sent\n  sends to another system: crm, a service at https://crm.example, which keeps nothing of it, as the program says: get, nothing of a person's\n\nState\n- guests: List[Guest]\n  changed by: book\n  shown on: no screen\n- total: Int\n  changed by: sum_up\n  shown on: no screen\n- sent: Text\n  changed by: status\n  shown on: no screen\n\nFlows\n- front: rows of guests through the view GuestRow, where every row, 100 at a time\n- many: rows of guests through the view GuestRow, where every row, 500 at a time\n\nViews\n- GuestRow of Guest: id, seats; to anyone\n\nPersonal data\n- Guest: name of id\n\nWho sees each field\n- Guest.id: seen by anyone, through view GuestRow and flow front, which no screen shows; anyone, through view GuestRow and flow many, which no screen shows\n- Guest.name: personal data of id; no window sees it\n- Guest.seats: seen by anyone, through view GuestRow and flow front, which no screen shows; anyone, through view GuestRow and flow many, which no screen shows\n\nScreens\n\nDatabases\n- crm: http at https://crm.example, its key in CRM_TOKEN, waited for 30.s at most\n\nGuarantees\n- Guest.id reaches anyone, through flow front, flow many, and no one else\n- Guest.name is personal data of id, which forget clears; it reaches no window and no other effect\n- Guest.seats reaches anyone, through flow front, flow many, and no one else\n- total reaches no window\n- sent reaches no window\n- secret crm reaches no window and no log\n"
+
+[[step]]
+run = ["map", "app.sky", "--json"]
+stdout = "{\n  \"effects\": [\n    {\n      \"name\": \"book\",\n      \"params\": [\n        \"name: Text\",\n        \"seats: Int\"\n      ],\n      \"allow\": \"anyone\",\n      \"changes\": [\n        \"guests (a row)\"\n      ],\n      \"calls\": [],\n      \"schedules\": [],\n      \"copies\": [],\n      \"reads\": [],\n      \"writes\": [],\n      \"sends\": [],\n      \"forgets\": false,\n      \"declassifies\": false,\n      \"bounds\": [\n        \"commits 256.kib\",\n        \"waits 5.s\"\n      ],\n      \"from\": []\n    },\n    {\n      \"name\": \"sum_up\",\n      \"params\": [],\n      \"allow\": \"caller == operator\",\n      \"changes\": [\n        \"total\"\n      ],\n      \"calls\": [],\n      \"schedules\": [],\n      \"copies\": [],\n      \"reads\": [],\n      \"writes\": [],\n      \"sends\": [],\n      \"forgets\": false,\n      \"declassifies\": true,\n      \"bounds\": [\n        \"a declassify at line 29 counts 10 rows at least\"\n      ],\n      \"from\": []\n    },\n    {\n      \"name\": \"status\",\n      \"params\": [],\n      \"allow\": \"anyone\",\n      \"changes\": [\n        \"sent\"\n      ],\n      \"calls\": [],\n      \"schedules\": [],\n      \"copies\": [],\n      \"reads\": [],\n      \"writes\": [],\n      \"sends\": [\n        \"crm, a service at https://crm.example, which keeps nothing of it, as the program says: get, nothing of a person's\"\n      ],\n      \"forgets\": false,\n      \"declassifies\": false,\n      \"bounds\": [],\n      \"from\": []\n    }\n  ],\n  \"state\": [\n    {\n      \"name\": \"guests\",\n      \"type\": \"List[Guest]\",\n      \"changedBy\": [\n        \"book\"\n      ],\n      \"shownOn\": []\n    },\n    {\n      \"name\": \"total\",\n      \"type\": \"Int\",\n      \"changedBy\": [\n        \"sum_up\"\n      ],\n      \"shownOn\": []\n    },\n    {\n      \"name\": \"sent\",\n      \"type\": \"Text\",\n      \"changedBy\": [\n        \"status\"\n      ],\n      \"shownOn\": []\n    }\n  ],\n  \"records\": [\n    {\n      \"name\": \"Guest\",\n      \"personal\": [\n        \"name of id\"\n      ]\n    }\n  ],\n  \"fields\": [\n    {\n      \"name\": \"Guest.id\",\n      \"seen\": [\n        \"anyone, through view GuestRow and flow front, which no screen shows\",\n        \"anyone, through view GuestRow and flow many, which no screen shows\"\n      ]\n    },\n    {\n      \"name\": \"Guest.name\",\n      \"personal\": \"id\",\n      \"seen\": []\n    },\n    {\n      \"name\": \"Guest.seats\",\n      \"seen\": [\n        \"anyone, through view GuestRow and flow front, which no screen shows\",\n        \"anyone, through view GuestRow and flow many, which no screen shows\"\n      ]\n    }\n  ],\n  \"screens\": [],\n  \"flows\": [\n    {\n      \"name\": \"front\",\n      \"of\": \"guests\",\n      \"view\": \"GuestRow\",\n      \"where\": \"every row\",\n      \"rows\": 100\n    },\n    {\n      \"name\": \"many\",\n      \"of\": \"guests\",\n      \"view\": \"GuestRow\",\n      \"where\": \"every row\",\n      \"rows\": 500\n    }\n  ],\n  \"views\": [\n    {\n      \"name\": \"GuestRow\",\n      \"of\": \"Guest\",\n      \"fields\": [\n        \"id\",\n        \"seats\"\n      ],\n      \"allow\": \"anyone\"\n    }\n  ],\n  \"clock\": [],\n  \"gates\": [],\n  \"connections\": [\n    \"crm: http at https://crm.example, its key in CRM_TOKEN, waited for 30.s at most\"\n  ],\n  \"invariants\": [],\n  \"guarantees\": [\n    \"Guest.id reaches anyone, through flow front, flow many, and no one else\",\n    \"Guest.name is personal data of id, which forget clears; it reaches no window and no other effect\",\n    \"Guest.seats reaches anyone, through flow front, flow many, and no one else\",\n    \"total reaches no window\",\n    \"sent reaches no window\",\n    \"secret crm reaches no window and no log\"\n  ]\n}\n"
+
+[[step]]
+run = ["test", "app.sky"]
+stdout = "app.sky: ok\n1 tests in 1 program\n"
+
+[[step]]
+run = ["check", "rows.sky"]
+exit = 1
+stderr = "error: limit 1001 of a flow is from 1 to 1000, as many rows as a window holds at once\n  --> rows.sky:14:6\n   |\n14 | flow all(orders) as OrderRow limit 1001\n   |      ^^^\n   = help: flow all(orders) as OrderRow limit 1000\n   = see: skelpy explain bound\n"
+
+[[step]]
+run = ["check", "commits.sky"]
+exit = 1
+stderr = "error: effect bump commits from 1.kib to 1.mib, as one commit is one event sent to every window it reaches\n --> commits.sky:3:8\n  |\n3 | effect bump() commits 2.mib {\n  |        ^^^^\n  = help: effect bump(...) commits 1.mib\n  = see: skelpy explain bound\n"
+
+[[step]]
+run = ["check", "waits.sky"]
+exit = 1
+stderr = "error: a call of effect bump waits from 1.ms to 10.s, as a call that waits holds its caller's window\n --> waits.sky:3:8\n  |\n3 | effect bump() waits 11.s {\n  |        ^^^^\n  = help: effect bump(...) waits 10.s\n  = see: skelpy explain bound\n"
+
+[[step]]
+run = ["check", "service.sky"]
+exit = 1
+stderr = "error: secret crm waits for its service from 1.ms to 1.min, as a call that waits holds its caller's window\n --> service.sky:3:8\n  |\n3 | secret crm = http(\"https://crm.example\", env(\"CRM_TOKEN\")) keeps nothing waits 61.s\n  |        ^^^\n  = help: secret crm = ... waits 1.min\n  = see: skelpy explain bound\n"
+
+[[step]]
+run = ["check", "few.sky"]
+exit = 1
+stderr = "error: a declassify counts 3 rows at least, as fewer can be read back to one of them\n  --> few.sky:11:12\n   |\n11 |   total <- declassify(sum(guests) { g in g.name.length() }, 2)\n   |            ^^^^^^^^^^\n   = help: declassify(..., 5)\n   = see: skelpy explain bound\n"
+
+[[step]]
+run = ["check", "few.sky", "--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"few.sky\",\"line\":11,\"col\":12,\"reason\":\"a declassify counts 3 rows at least, as fewer can be read back to one of them\",\"help\":\"declassify(..., 5)\",\"kind\":\"bound\"}]}\n"
+
+[[step]]
+run = ["explain", "bound"]
+stdout = "## bound\n\nA bound the program writes is out of the range the language keeps. Each commit, window, and wait has a bound, and a program writes its own where it applies: how many rows a window holds of a flow, `limit 500`, from 1 to 1000; how much an effect's commit writes, `commits 256.kib`, from 1.kib to 1.mib; how long a call waits behind another, `waits 5.s`, up to 10.s; how long a model or a service is waited for, `waits 30.s` after its secret, up to 5.min and 1.min; how many rows a `declassify` counts at least, `declassify(total, 10)`, never below 3; how long a gate keeps its keys, a day at least; and how long the log keeps what holds nothing of a person's, thirty days at least. Without a number the bound is the language's: 100 rows, 64.kib, 1.s, 1.min for a model and 10.s for a service, 5 rows. A ceiling keeps the machine for every caller, and a window from holding a whole table; a floor keeps a person from being read back out of a total, or a message sent again from running twice. `skelpy map` says the bounds each effect, flow, and secret has.\n\n```sky wrong\nrecord Order {\n  id: Id\n  total: Int\n}\n\nview OrderRow(Order) {\n  allow anyone\n  id\n  total\n}\n\nshared orders: List[Order] = []\n\nflow all(orders) as OrderRow limit 100000\n```\n\n```sky\nrecord Order {\n  id: Id\n  total: Int\n}\n\nview OrderRow(Order) {\n  allow anyone\n  id\n  total\n}\n\nshared orders: List[Order] = []\n\nflow all(orders) as OrderRow limit 1000\n```\n"

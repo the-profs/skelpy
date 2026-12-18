@@ -200,6 +200,9 @@ pub(crate) struct EffectCode {
     pub(crate) needs: Vec<QueueNeed>,
     // The domain it works in: the place of the collection of its roots, and of the parameter that names its root.
     pub(crate) domain: Option<(usize, usize)>,
+    // How many bytes its commit writes at most, and how long a call of it waits behind another.
+    pub(crate) commit_bytes: usize,
+    pub(crate) wait_ms: i64,
 }
 
 /// A test: its name, its lines, and how many places its frame has.
@@ -406,6 +409,8 @@ impl Compiled {
             body,
             slots: scope.max,
             needs,
+            commit_bytes: usize::try_from(effect.commit_bytes()).unwrap_or(usize::MAX),
+            wait_ms: effect.wait_ms(),
             domain: effect.domain.as_ref().and_then(|domain| {
                 let roots = *self.shared_at.get(domain.collection.as_str())?;
                 Some((roots, effect.params.iter().position(|param| param.name == domain.param)?))

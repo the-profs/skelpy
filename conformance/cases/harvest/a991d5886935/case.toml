@@ -6,7 +6,7 @@ stdout = "{\"ok\":true,\"errors\":[]}\n"
 
 [[step]]
 run = ["map","app.sky"]
-stdout = "Effects\n\nState\n- rows: List[Row]\n  changed by: nothing\n  shown on: Page, through mine\n\nFlows\n- mine: rows of rows through the view Card, where owner == caller\n\nViews\n- Card of Row: id, n; to anyone\n\nWho sees each field\n- Row.id: seen by anyone, through view Card and flow mine, rows where owner == caller on Page\n- Row.owner: no window sees it\n- Row.n: seen by anyone, through view Card and flow mine, rows where owner == caller on Page\n\nScreens\n- Page, open to: anyone\n  shows: mine\n\nGuarantees\n- Row.id reaches anyone, through flow mine (rows where owner == caller), and no one else\n- Row.owner reaches no window and no other effect\n- Row.n reaches anyone, through flow mine (rows where owner == caller), and no one else\n"
+stdout = "Effects\n\nState\n- rows: List[Row]\n  changed by: nothing\n  shown on: Page, through mine\n\nFlows\n- mine: rows of rows through the view Card, where owner == caller, 10 at a time\n\nViews\n- Card of Row: id, n; to anyone\n\nWho sees each field\n- Row.id: seen by anyone, through view Card and flow mine, rows where owner == caller on Page\n- Row.owner: no window sees it\n- Row.n: seen by anyone, through view Card and flow mine, rows where owner == caller on Page\n\nScreens\n- Page, open to: anyone\n  shows: mine\n\nGuarantees\n- Row.id reaches anyone, through flow mine (rows where owner == caller), and no one else\n- Row.owner reaches no window and no other effect\n- Row.n reaches anyone, through flow mine (rows where owner == caller), and no one else\n"
 
 [[step]]
 run = ["surface","app.sky"]

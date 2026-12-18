@@ -54,10 +54,15 @@ const COPY_WAIT: Duration = Duration::from_secs(2);
 /// answer are asked again, after the answer too, until they do.
 const SIGN_OUT_WAIT: Duration = Duration::from_secs(5);
 /// How long a node waits for another's answer before it takes the other as not answering, as when it is down: a call
-/// there may wait for a model, so it waits twice as long as a model is given; anything else, 30 s, a copy whole
-/// included. A node that takes a request and never answers then holds nothing up for good.
-fn answer_wait(path: &str) -> Duration {
-    if path == CALL { 2 * skelpy_runtime::outside::http::MODEL } else { Duration::from_secs(30) }
+/// there may wait for a model or a service, so it waits twice as long as the program waits for the slowest of them;
+/// anything else, 30 s, a copy whole included. A node that takes a request and never answers then holds nothing up for
+/// good.
+fn answer_wait(path: &str, call_wait_ms: i64) -> Duration {
+    if path == CALL {
+        2 * Duration::from_millis(u64::try_from(call_wait_ms).unwrap_or(0))
+    } else {
+        Duration::from_secs(30)
+    }
 }
 
 /// The cluster a server is a node of: its own name, the list of nodes, and the key their requests are signed with.
@@ -148,6 +153,8 @@ fn address_of(url: &str) -> Option<(String, String)> {
 /// requests it took, and what wakes those who wait for a copy or for something to send.
 pub(crate) struct Link {
     cluster: Cluster,
+    /// The longest the program waits for one answer of another system, in milliseconds.
+    call_wait_ms: i64,
     client: Client<HttpsConnector<HttpConnector>, Full<Bytes>>,
     used: Mutex<Words>,
     /// Bumped each time a copy of another node is taken in, for a call that waits for one.
@@ -168,7 +175,7 @@ impl Link {
     ///
     /// # Errors
     /// When the authorities the system trusts cannot be read.
-    pub(crate) fn new(cluster: Cluster) -> Result<Link, String> {
+    pub(crate) fn new(cluster: Cluster, call_wait_ms: i64) -> Result<Link, String> {
         let mut connector = HttpConnector::new();
         connector.set_nodelay(true);
         connector.enforce_http(false);
@@ -181,6 +188,7 @@ impl Link {
         let client = Client::builder(TokioExecutor::new()).pool_idle_timeout(Duration::from_secs(90)).build(connector);
         Ok(Link {
             cluster,
+            call_wait_ms,
             client,
             used: Mutex::new(Words::default()),
             copied: tokio::sync::watch::Sender::new(0),
@@ -248,7 +256,7 @@ impl Link {
             let body = res.into_body().collect().await.map_err(|why| why.to_string())?.to_bytes();
             if status.is_success() { Ok(body) } else { Err(format!("node {node} answered {}", status.as_u16())) }
         };
-        tokio::time::timeout(answer_wait(path), asked)
+        tokio::time::timeout(answer_wait(path, self.call_wait_ms), asked)
             .await
             .unwrap_or_else(|_| Err(format!("node {node} did not answer")))
     }

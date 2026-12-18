@@ -28,6 +28,8 @@ pub enum Val {
     Bool(bool),
     /// Texts.
     List(Vec<String>),
+    /// A whole number.
+    Int(i64),
 }
 
 impl Val {
@@ -37,6 +39,7 @@ impl Val {
             Val::Text(text) => Some(Json::Text(text.clone())),
             Val::Bool(said) => Some(Json::Bool(*said)),
             Val::List(items) => Some(Json::List(items.iter().cloned().map(Json::Text).collect())),
+            Val::Int(n) => Some(Json::Int(*n)),
         }
     }
 
@@ -47,6 +50,7 @@ impl Val {
             Val::Text(text) => text.clone(),
             Val::Bool(said) => said.to_string(),
             Val::List(items) => items.join(","),
+            Val::Int(n) => n.to_string(),
         }
     }
 }
@@ -95,6 +99,8 @@ pub struct EffectMap {
     pub sends: Vec<String>,
     pub forgets: bool,
     pub declassifies: bool,
+    /// The bounds it says, and the rows each `declassify` counts at least, as the program writes them.
+    pub bounds: Vec<String>,
     /// Who runs it besides a window.
     pub from: Vec<String>,
 }
@@ -121,6 +127,7 @@ impl Entry for EffectMap {
             ("sends", Val::List(self.sends.clone())),
             ("forgets", Val::Bool(self.forgets)),
             ("declassifies", Val::Bool(self.declassifies)),
+            ("bounds", Val::List(self.bounds.clone())),
             ("from", Val::List(self.from.clone())),
         ]
     }
@@ -222,6 +229,8 @@ pub struct FlowMap {
     pub of: String,
     pub view: String,
     pub where_: String,
+    /// How many rows a window holds of it at once.
+    pub rows: i64,
 }
 
 impl Entry for FlowMap {
@@ -235,6 +244,7 @@ impl Entry for FlowMap {
             ("of", Val::Text(self.of.clone())),
             ("view", Val::Text(self.view.clone())),
             ("where", Val::Text(self.where_.clone())),
+            ("rows", Val::Int(self.rows)),
         ]
     }
 }
@@ -314,10 +324,6 @@ fn declared<'p, T: 'p>(
     of: impl Fn(&'p ItemKind) -> Option<&'p T> + 'p,
 ) -> impl Iterator<Item = &'p T> + 'p {
     names.values().filter_map(move |at| of(&prog.items[*at].kind))
-}
-
-fn effects(prog: &Program) -> impl Iterator<Item = &ast::Effect> {
-    declared(prog, &prog.effects, |kind| if let ItemKind::Effect(effect) = kind { Some(effect) } else { None })
 }
 
 fn screens(prog: &Program) -> impl Iterator<Item = &ast::Screen> {
@@ -406,7 +412,7 @@ pub fn tenant_guarantees(prog: &Program) -> Vec<String> {
     let Some(tenant) = &prog.tenant else { return Vec::new() };
     let one = one_of(prog);
     let named = |place: Place| -> Vec<String> {
-        effects(prog).filter(|effect| effect.place == Some(place)).map(|effect| effect.name.clone()).collect()
+        prog.effects().filter(|effect| effect.place == Some(place)).map(|effect| effect.name.clone()).collect()
     };
     let (across, outside) = (named(Place::Across), named(Place::Outside));
     let or_nothing = |names: &[String]| if names.is_empty() { "nothing".to_string() } else { names.join(", ") };
@@ -432,7 +438,8 @@ pub fn tenant_guarantees(prog: &Program) -> Vec<String> {
             .collect();
         let views =
             views(prog).filter(|view| reads_guests(prog, view.allow.as_ref())).map(|view| view.name.clone()).collect();
-        let calls = effects(prog)
+        let calls = prog
+            .effects()
             .filter(|effect| reads_guests(prog, allow_of(effect)))
             .map(|effect| effect.name.clone())
             .collect();
@@ -587,11 +594,20 @@ fn effect_map(prog: &Program, effect: &ast::Effect) -> EffectMap {
     statements(&effect.body, "", &mut done);
     let Statements { changes, calls, schedules, writes, forgets } = done;
     let (mut reads, mut sends) = (Vec::new(), Vec::new());
+    let mut bounds = Vec::new();
+    if let Some(bytes) = effect.commits {
+        bounds.push(format!("commits {}", skelpy_core::bounds::written_size(bytes)));
+    }
+    if let Some(ms) = effect.waits {
+        bounds.push(format!("waits {}", skelpy_core::bounds::written_duration(ms)));
+    }
     let mut declassifies = false;
     walk_stmts(&effect.body, &mut |e| {
         let ExprKind::Method { recv, name, args, purpose, .. } = &e.kind else {
-            if matches!(e.kind, ExprKind::Declassify(_)) {
+            if let ExprKind::Declassify { rows, .. } = &e.kind {
                 declassifies = true;
+                let rows = rows.unwrap_or(skelpy_core::bounds::DECLASSIFY_ROWS);
+                bounds.push(format!("a declassify at line {} counts {rows} rows at least", e.span.line));
             }
             return;
         };
@@ -663,6 +679,7 @@ fn effect_map(prog: &Program, effect: &ast::Effect) -> EffectMap {
         sends,
         forgets,
         declassifies,
+        bounds,
         from: Vec::new(),
     }
 }
@@ -769,7 +786,13 @@ fn flow_maps(prog: &Program) -> Vec<FlowMap> {
                 (None, Some(own)) => own,
                 (None, None) => "every row".into(),
             };
-            FlowMap { name: flow.name.clone(), of: flow.collection.clone(), view: flow.view.clone(), where_ }
+            FlowMap {
+                name: flow.name.clone(),
+                of: flow.collection.clone(),
+                view: flow.view.clone(),
+                where_,
+                rows: flow.rows(),
+            }
         })
         .collect()
 }
@@ -794,6 +817,18 @@ fn connections(prog: &Program) -> Vec<String> {
     prog.secrets()
         .filter(|secret| secret.source != Source::Env)
         .map(|secret| {
+            // A model or a service is at its address, with its key in the environment, and waited for as long as its
+            // secret says.
+            if matches!(secret.source, Source::Model | Source::Http) {
+                let address = secret.address.as_deref().unwrap_or_default();
+                let key = if secret.env.is_empty() { String::new() } else { format!(", its key in {}", secret.env) };
+                return format!(
+                    "{}: {} at {address}{key}, waited for {} at most",
+                    secret.name,
+                    secret.source.name(),
+                    skelpy_core::bounds::written_duration(secret.wait_ms())
+                );
+            }
             let where_ = match &secret.file {
                 Some(file) => format!(" {file}"),
                 None if !secret.env.is_empty() && secret.source != Source::Connect => {
@@ -811,7 +846,7 @@ fn connections(prog: &Program) -> Vec<String> {
 pub fn program_map(prog: &Program) -> ProgramMap {
     // The built-in `forget` is the language's, and is said once with what it does, not as an effect of the program.
     let mut effect_maps: Vec<EffectMap> =
-        effects(prog).filter(|effect| effect.name != "forget").map(|effect| effect_map(prog, effect)).collect();
+        prog.effects().filter(|effect| effect.name != "forget").map(|effect| effect_map(prog, effect)).collect();
     let mut from: Vec<(String, String)> = Vec::new();
     let screen_maps: Vec<ScreenMap> = screens(prog).map(|screen| screen_map(prog, screen)).collect();
     for screen in &screen_maps {
@@ -824,7 +859,7 @@ pub fn program_map(prog: &Program) -> ProgramMap {
             from.push((call.clone(), format!("effect {}", effect.name)));
         }
     }
-    for effect in effects(prog) {
+    for effect in prog.effects() {
         messages_from(&effect.body, &effect.name, &mut from);
     }
     let clock: Vec<String> = prog
@@ -1136,7 +1171,8 @@ impl Seen {
 fn message_lines(prog: &Program, seen: &mut Seen) {
     for message in messages(prog) {
         let Some(record) = prog.record(&message.of) else { continue };
-        let senders: Vec<&str> = effects(prog)
+        let senders: Vec<&str> = prog
+            .effects()
             .filter(|effect| {
                 let mut sends = false;
                 walk_stmts(&effect.body, &mut |e| {
@@ -1315,6 +1351,7 @@ pub fn effect_text(effect: &EffectMap) -> Vec<String> {
     out.extend(list("reads from a database", &effect.reads));
     out.extend(list("writes to a database", &effect.writes));
     out.extend(list("sends to another system", &effect.sends));
+    out.extend(list("bounds", &effect.bounds));
     if effect.forgets {
         out.push("  forgets a person".into());
     }
@@ -1351,8 +1388,8 @@ pub fn map_text(map: &ProgramMap) -> String {
         out.extend([String::new(), "Flows".into()]);
         for flow in &map.flows {
             out.push(format!(
-                "- {}: rows of {} through the view {}, where {}",
-                flow.name, flow.of, flow.view, flow.where_
+                "- {}: rows of {} through the view {}, where {}, {} at a time",
+                flow.name, flow.of, flow.view, flow.where_, flow.rows
             ));
         }
     }
@@ -1422,13 +1459,14 @@ pub fn diff_maps(before: &ProgramMap, after: &ProgramMap) -> Vec<String> {
             "sends",
             "forgets",
             "declassifies",
+            "bounds",
         ],
     );
     compare(&mut out, "state", &before.state, &after.state, &["type", "changedBy", "shownOn"]);
     compare(&mut out, "record", &before.records, &after.records, &["personal"]);
     compare(&mut out, "field", &before.fields, &after.fields, &["personal", "seen"]);
     compare(&mut out, "screen", &before.screens, &after.screens, &["allow", "shows", "calls", "runs"]);
-    compare(&mut out, "flow", &before.flows, &after.flows, &["of", "view", "where"]);
+    compare(&mut out, "flow", &before.flows, &after.flows, &["of", "view", "where", "rows"]);
     compare(&mut out, "view", &before.views, &after.views, &["of", "fields", "allow"]);
     for (kind, a, b) in [
         ("clock", &before.clock, &after.clock),
